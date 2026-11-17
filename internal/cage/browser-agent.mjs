@@ -22,7 +22,7 @@ import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 const config = JSON.parse(
-  readFileSync("/etc/claude-cage/browser-control.json", "utf8"),
+  readFileSync("/etc/workbench/browser-control.json", "utf8"),
 );
 const displayScale = config.display_scale === 1.5 ? 1.5 : 2;
 // Started before Chromium, which then opens at this density.

@@ -26,7 +26,7 @@ _runtime = None
 def client_runtime():
     global _runtime
     if _runtime is None:
-        helper = Path(shutil.which("cage-claude-account") or "/usr/local/bin/cage-claude-account").resolve()
+        helper = Path(shutil.which("ws-cli-account") or "/usr/local/bin/ws-cli-account").resolve()
         paths = (Path(__file__).with_name("client_runtime.py"),
                  helper.with_name("client_runtime.py"), helper.parent.parent / "client_runtime.py",
                  Path("/usr/local/bin/client_runtime.py"),
@@ -106,7 +106,7 @@ def config_directory(account):
         return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
     if not re.fullmatch(r"[0-9a-f]{24}", account):
         raise ValueError("invalid account")
-    root = Path(_controller_context["CAGE_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-accounts"
+    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-accounts"
     return root / account / "config"
 
 
@@ -707,12 +707,12 @@ def launch(request):
         account_id = request.get("account") or "default"
         os.environ["CLAUDE_CONFIG_DIR"] = str(config_directory(account_id))
         if request.get("subject"):
-            _controller_context["CAGE_CLAUDE_SUBJECT"] = request["subject"]
-        prefix = [_controller_context["CAGE_CLI_BINARY"]]
+            _controller_context["WS_CLI_SUBJECT"] = request["subject"]
+        prefix = [_controller_context["WS_CLI_BINARY"]]
         request["prefix"] = prefix
-    elif len(prefix) == 5 and Path(prefix[2]).name == "cage-claude-account" and prefix[3] == "run":
+    elif len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run":
         os.environ["CLAUDE_CONFIG_DIR"] = str(config_directory(prefix[4]))
-        _controller_context["CAGE_CLAUDE_SUBJECT"] = prefix[1].split("=", 1)[1]
+        _controller_context["WS_CLI_SUBJECT"] = prefix[1].split("=", 1)[1]
     elif request.get("config"):
         os.environ["CLAUDE_CONFIG_DIR"] = request["config"]
     session_id = identifier(request.get("resume") or request.get("session_id") or connection)
@@ -733,7 +733,7 @@ def launch(request):
         if not account["has_status_line"](account["profile"](account_id)):
             status_command = _runtime["command_text"](_controller_context["CAGE_CLI_ACCOUNT_HELPER"], ["statusline", account_id])
             settings["statusLine"] = {"type": "command", "command": status_command}
-    elif len(prefix) == 5 and Path(prefix[2]).name == "cage-claude-account" and prefix[3] == "run":
+    elif len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run":
         account = runpy.run_path(prefix[2])
         if not account["has_status_line"](account["profile"](prefix[4])):
             settings["statusLine"] = {"type": "command", "command": _runtime["command_text"](prefix[2], ["statusline", prefix[4]])}

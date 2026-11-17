@@ -44,13 +44,13 @@ func clientRuntimeScript() string {
 
 func claudeAccountScript() string {
 	return clientRuntimeScript() +
-		"sudo tee /usr/local/bin/cage-claude-account >/dev/null <<'CAGE_CLAUDE_ACCOUNT'\n" + claudeAccountHelper + "\nCAGE_CLAUDE_ACCOUNT\nsudo chmod 0755 /usr/local/bin/cage-claude-account\n" +
-		`sudo install -d -m 0755 /usr/local/lib/cage-claude-bin
-sudo tee /usr/local/lib/cage-claude-bin/claude >/dev/null <<'CAGE_CLAUDE_SHIM'
+		"sudo tee /usr/local/bin/ws-cli-account >/dev/null <<'WS_CLI_ACCOUNT_SCRIPT'\n" + claudeAccountHelper + "\nWS_CLI_ACCOUNT_SCRIPT\nsudo chmod 0755 /usr/local/bin/ws-cli-account\n" +
+		`sudo install -d -m 0755 /usr/local/lib/ws-cli-bin
+sudo tee /usr/local/lib/ws-cli-bin/claude >/dev/null <<'WS_CLI_SHIM_SCRIPT'
 #!/bin/sh
-exec /usr/local/bin/cage-claude-account run "$CAGE_CLAUDE_ACCOUNT_ID" "$@"
-CAGE_CLAUDE_SHIM
-sudo chmod 0755 /usr/local/lib/cage-claude-bin/claude
+exec /usr/local/bin/ws-cli-account run "$WS_CLI_ACCOUNT_ID" "$@"
+WS_CLI_SHIM_SCRIPT
+sudo chmod 0755 /usr/local/lib/ws-cli-bin/claude
 `
 }
 
@@ -323,12 +323,12 @@ func (c Config) StartScript() string {
 func (c Config) SetupScript() string { return c.GuestProfile.Linux(GuestSetup) }
 
 func componentStartScript() string {
-	return APTBootstrapScript + "\n" + claudeAccountScript() + browserServices() + "\nsudo tee /etc/claude-cage/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet cage-editor.service; then sudo systemctl stop cage-editor.service; fi\n" + guestStart
+	return APTBootstrapScript + "\n" + claudeAccountScript() + browserServices() + "\nsudo tee /etc/workbench/editor-theme.json >/dev/null <<'CAGE_EDITOR_THEME'\n" + editorTheme + "\nCAGE_EDITOR_THEME\nif systemctl is-active --quiet cage-editor.service; then sudo systemctl stop cage-editor.service; fi\n" + guestStart
 }
 
 func markGuestStart(body string) string {
 	manifest, _ := json.Marshal(RequiredGuestManifest())
-	return "set -euo pipefail\nsudo rm -f /etc/claude-cage/components.json\n(\n" + body + "\n)\nsudo python3 - <<'CAGE_COMPONENT_MANIFEST'\nfrom pathlib import Path\nimport os,tempfile\np=Path('/etc/claude-cage/components.json')\nfd,name=tempfile.mkstemp(prefix='.components-',dir=p.parent)\nwith os.fdopen(fd,'w') as f:\n f.write(" + fmt.Sprintf("%q", string(manifest)) + ")\n f.flush();os.fsync(f.fileno())\nos.chmod(name,0o644)\nos.replace(name,p)\nCAGE_COMPONENT_MANIFEST\n"
+	return "set -euo pipefail\nsudo rm -f /etc/workbench/components.json\n(\n" + body + "\n)\nsudo python3 - <<'CAGE_COMPONENT_MANIFEST'\nfrom pathlib import Path\nimport os,tempfile\np=Path('/etc/workbench/components.json')\nfd,name=tempfile.mkstemp(prefix='.components-',dir=p.parent)\nwith os.fdopen(fd,'w') as f:\n f.write(" + fmt.Sprintf("%q", string(manifest)) + ")\n f.flush();os.fsync(f.fileno())\nos.chmod(name,0o644)\nos.replace(name,p)\nCAGE_COMPONENT_MANIFEST\n"
 }
 
 type GuestManifest struct {

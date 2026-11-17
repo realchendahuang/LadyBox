@@ -41,7 +41,7 @@ def check_login(browser, env):
     master, slave = pty.openpty()
     try:
         account = secrets.token_hex(12)
-        with subprocess.Popen(["/usr/local/bin/cage-claude-account", "login", account],
+        with subprocess.Popen(["/usr/local/bin/ws-cli-account", "login", account],
                               stdin=slave, stdout=slave, stderr=slave, env=env,
                               start_new_session=True) as cli:
             try:

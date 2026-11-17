@@ -53,7 +53,7 @@ internal static class WindowsCliRpc
             var arguments=new List<string>{"-X","utf8","-I"};
             var env=EnvironmentFor(layout,account);
             using var lease=AccountLease(layout,account);
-            if(kind=="claude-login")arguments.AddRange([Path.Combine(layout.Code,"cage-claude-account.py"),"login",account]);
+            if(kind=="claude-login")arguments.AddRange([Path.Combine(layout.Code,"ws-cli-account.py"),"login",account]);
             else
             {
                 var id=request["project_id"]?.GetValue<string>()??"";var grant=request["grant"]?.GetValue<string>()??"";
@@ -108,7 +108,7 @@ internal static class WindowsCliRpc
                 if(ids.Count is <1 or >100||ids.Any(x=>!AccountID.IsMatch(x?.GetValue<string>()??"")))throw new InvalidDataException("cli_account_invalid");
                 args=[mode,..ids.Select(x=>x!.GetValue<string>())];
             }
-            script=Path.Combine(layout.Code,"cage-claude-account.py");
+            script=Path.Combine(layout.Code,"ws-cli-account.py");
         }
         else if(action=="channel")
         {
@@ -135,7 +135,7 @@ internal static class WindowsCliRpc
         var accounts=Path.Combine(root,"accounts");var state=Path.Combine(root,"channels");var shared=Path.Combine(root,"shared");
         foreach(var path in new[]{root,accounts,state,shared})PrivateDirectory(path,sandbox);
         string Read(string resource){using var input=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)??throw new InvalidDataException("cli_helper_missing");using var reader=new StreamReader(input,Protocol.Utf8);return reader.ReadToEnd();}
-        var files=new Dictionary<string,string>{{"client_runtime.py",Read("Cage.ClientRuntime")},{"cli_channel.py",Read("Cage.CliChannel")},{"cage-claude-account.py",Read("Cage.CliAccount")},{"windows_cli_platform.py",Read("Cage.CliPlatform")},{"windows_ccs_launch.cjs",Read("Cage.CliCCS")},{"mobile_cli_identity.py",Read("Cage.CliIdentity")},{"cli_channel.resume.md",Read("Cage.CliResume")},{"cli_channel.account-resume.md",Read("Cage.CliAccountResume")}};
+        var files=new Dictionary<string,string>{{"client_runtime.py",Read("Cage.ClientRuntime")},{"cli_channel.py",Read("Cage.CliChannel")},{"ws-cli-account.py",Read("Cage.CliAccount")},{"windows_cli_platform.py",Read("Cage.CliPlatform")},{"windows_ccs_launch.cjs",Read("Cage.CliCCS")},{"mobile_cli_identity.py",Read("Cage.CliIdentity")},{"cli_channel.resume.md",Read("Cage.CliResume")},{"cli_channel.account-resume.md",Read("Cage.CliAccountResume")}};
         var digest=Convert.ToHexString(SHA256.HashData(Protocol.Utf8.GetBytes(string.Join("\n",files.Values)))).ToLowerInvariant();
         var code=Path.Combine(root,"code",digest);PrivateDirectory(code,sandbox,readOnly:true);
         foreach(var file in files){var path=Path.Combine(code,file.Key);if(!File.Exists(path))File.WriteAllText(path,file.Value,Protocol.Utf8);else if(File.ReadAllText(path,Protocol.Utf8)!=file.Value)throw new InvalidDataException("cli_helper_changed");}
@@ -224,10 +224,10 @@ internal static class WindowsCliRpc
     private static Dictionary<string,string> EnvironmentFor(Layout layout,string account)
     {
         var env=layout.Sandbox?.WorkloadEnvironment()??Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(x=>(string)x.Key,x=>x.Value?.ToString()??"",StringComparer.OrdinalIgnoreCase);
-        env["CAGE_CLI_BINARY"]=layout.Tools.Claude;env["CAGE_CLI_STATE_ROOT"]=layout.State;env["CAGE_CLI_ACCOUNT_ROOT"]=layout.Accounts;env["CAGE_CLI_SHARED_ROOT"]=layout.Shared;
-        env["CAGE_CLI_ACCOUNT_HELPER"]=Path.Combine(layout.Code,"cage-claude-account.py");env["CLAUDE_CODE_GIT_BASH_PATH"]=layout.Tools.Bash;
+        env["WS_CLI_BINARY"]=layout.Tools.Claude;env["CAGE_CLI_STATE_ROOT"]=layout.State;env["WS_CLI_ACCOUNT_ROOT"]=layout.Accounts;env["WS_CLI_SHARED_ROOT"]=layout.Shared;
+        env["CAGE_CLI_ACCOUNT_HELPER"]=Path.Combine(layout.Code,"ws-cli-account.py");env["CLAUDE_CODE_GIT_BASH_PATH"]=layout.Tools.Bash;
         env["CAGE_CLI_IDENTITY_HELPER"]=Path.Combine(layout.Code,"mobile_cli_identity.py");
-        env["CAGE_CLI_PYTHON"]=layout.Tools.Python;env["CAGE_CLI_SHELL"]=layout.Sandbox is null?TerminalRpc.PowerShellPath():RemoteSandbox.ShellPath();env["CAGE_CLAUDE_ACCOUNT_ID"]=account;
+        env["CAGE_CLI_PYTHON"]=layout.Tools.Python;env["CAGE_CLI_SHELL"]=layout.Sandbox is null?TerminalRpc.PowerShellPath():RemoteSandbox.ShellPath();env["WS_CLI_ACCOUNT_ID"]=account;
         if(layout.Sandbox is not null)env["CAGE_REMOTE_APP_CONTAINER"]="1";
         AddToolPath(env,layout.Tools);
         if(account!="default")env["CLAUDE_CONFIG_DIR"]=Path.Combine(layout.Accounts,account,"config");

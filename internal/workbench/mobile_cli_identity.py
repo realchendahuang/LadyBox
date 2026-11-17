@@ -346,7 +346,7 @@ def official_turn(helper_path, account, args, snapshot, sid, resume, verify_only
                     raise Changed()
             elif key.startswith(("ANTHROPIC_", "CLAUDE_")) and key not in harmless_env:
                 raise Unverified()
-    subject = os.environ.get("CAGE_CLAUDE_SUBJECT")
+    subject = os.environ.get("WS_CLI_SUBJECT")
     if not subject:
         raise Unverified()
     def bind_subscription(reading):

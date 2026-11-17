@@ -9,7 +9,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 )
 
-const guestIdentityLabel = "cn.cage.guest-identity"
+const guestIdentityLabel = "io.workbench.guest-identity"
 
 // A missing label means an existing environment, whose identity we preserve.
 // A present but invalid label must never silently fall back to shared defaults.

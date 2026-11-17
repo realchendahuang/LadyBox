@@ -16,8 +16,8 @@ os.environ["PATH"] = "/usr/local/libexec/cage-cli/bin:/usr/local/bin:" + os.envi
 
 def macos_launch(request):
     prefix = request["prefix"]
-    managed = (len(prefix) == 5 and prefix[0] == "env" and re.fullmatch(r"CAGE_CLAUDE_SUBJECT=[a-f0-9]{64}", prefix[1])
-               and prefix[2:4] == ["/usr/local/bin/cage-claude-account", "run"]
+    managed = (len(prefix) == 5 and prefix[0] == "env" and re.fullmatch(r"WS_CLI_SUBJECT=[a-f0-9]{64}", prefix[1])
+               and prefix[2:4] == ["/usr/local/bin/ws-cli-account", "run"]
                and (prefix[4] == "default" or re.fullmatch("[a-f0-9]{24}", prefix[4])))
     ccs = len(prefix) == 2 and prefix[0] == "ccs" and re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", prefix[1])
     if prefix != ["claude"] and not managed and not ccs:

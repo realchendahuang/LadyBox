@@ -20,35 +20,35 @@ if cage_is_ubuntu; then
 fi
 sudo install -d -m 0755 /usr/local/share
 sudo ln -sfn "$cage_novnc_root" /usr/local/share/cage-webvnc
-sudo install -d -m 0755 /etc/claude-cage /usr/local/lib
+sudo install -d -m 0755 /etc/workbench /usr/local/lib
 # New website passwords belong to the host vault. Keep existing browser data.
 cage_browser_policy_dir=/etc/chromium/policies/managed
 if cage_is_ubuntu; then cage_browser_policy_dir=/etc/chromium-browser/policies/managed; fi
 sudo install -d -m 0755 "$cage_browser_policy_dir"
-printf '%s\n' '{"PasswordManagerEnabled":false}' | sudo tee "$cage_browser_policy_dir/cage-password-vault.json" >/dev/null
-sudo chmod 0644 "$cage_browser_policy_dir/cage-password-vault.json"
+printf '%s\n' '{"PasswordManagerEnabled":false}' | sudo tee "$cage_browser_policy_dir/password-vault.json" >/dev/null
+sudo chmod 0644 "$cage_browser_policy_dir/password-vault.json"
 # Resolve Tailscale application links in the workbench browser's user session.
 if ! command -v xdg-mime >/dev/null; then
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends xdg-utils </dev/null
 fi
 sudo install -d -m 0755 /usr/local/share/applications
-printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Tailscale' 'NoDisplay=true' 'Exec=/usr/local/bin/cage-open %u' 'MimeType=x-scheme-handler/tailscale;' | sudo tee /usr/local/share/applications/tailnet-login.desktop >/dev/null
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Tailscale' 'NoDisplay=true' 'Exec=/usr/local/bin/ws-open %u' 'MimeType=x-scheme-handler/tailscale;' | sudo tee /usr/local/share/applications/tailnet-login.desktop >/dev/null
 sudo -H -u cage-browser xdg-mime default tailnet-login.desktop x-scheme-handler/tailscale
 sudo tee /usr/local/bin/cage-editor-start >/dev/null <<'SCRIPT'
 #!/bin/sh
 set -eu
-workspace=$(cat /home/cage/.config/claude-cage/editor-workspace)
-exec /usr/bin/code-server --bind-addr 127.0.0.1:18080 --config /home/cage/.config/claude-cage/code-server.yaml --disable-telemetry --disable-update-check --disable-workspace-trust --disable-proxy "$workspace"
+workspace=$(cat /home/cage/.config/workbench/editor-workspace)
+exec /usr/bin/code-server --bind-addr 127.0.0.1:18080 --config /home/cage/.config/workbench/code-server.yaml --disable-telemetry --disable-update-check --disable-workspace-trust --disable-proxy "$workspace"
 SCRIPT
 sudo chmod 0755 /usr/local/bin/cage-editor-start
 sudo tee /etc/systemd/system/cage-editor.service >/dev/null <<'UNIT'
 [Unit]
-Description=Cage file editor
+Description=Workspace file editor
 [Service]
 User=cage
 WorkingDirectory=/home/cage
 Environment=HOME=/home/cage
-EnvironmentFile=/etc/claude-cage/environment
+EnvironmentFile=/etc/workbench/environment
 ExecStart=/usr/local/bin/cage-log-run /usr/local/bin/cage-editor-start
 LogNamespace=cage
 Restart=on-failure
@@ -57,21 +57,21 @@ TimeoutStopSec=15
 UNIT
 printf 'cage-browser ALL=(root) NOPASSWD: /usr/bin/systemctl restart cage-editor.service\n' | sudo tee /etc/sudoers.d/cage-editor >/dev/null
 sudo chmod 0440 /etc/sudoers.d/cage-editor
-sudo tee /etc/profile.d/claude-cage.sh >/dev/null <<'SCRIPT'
-if [ -f /etc/claude-cage/environment ]; then
+sudo tee /etc/profile.d/workbench-env.sh >/dev/null <<'SCRIPT'
+if [ -f /etc/workbench/environment ]; then
   set -a
-  . /etc/claude-cage/environment
+  . /etc/workbench/environment
   set +a
 fi
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY NO_PROXY http_proxy https_proxy all_proxy ftp_proxy no_proxy
-export BROWSER=/usr/local/bin/cage-open
+export BROWSER=/usr/local/bin/ws-open
 SCRIPT
-if ! grep -q '/etc/profile.d/claude-cage.sh' /etc/zsh/zshenv; then
-  echo '. /etc/profile.d/claude-cage.sh' | sudo tee -a /etc/zsh/zshenv >/dev/null
+if ! grep -q '/etc/profile.d/workbench-env.sh' /etc/zsh/zshenv; then
+  echo '. /etc/profile.d/workbench-env.sh' | sudo tee -a /etc/zsh/zshenv >/dev/null
 fi
 sudo tee /etc/systemd/system/cage-display.service >/dev/null <<'UNIT'
 [Unit]
-Description=Claude Cage virtual browser display
+Description=Virtual browser display
 Wants=cage-display-governor.service
 [Service]
 User=cage-browser
@@ -80,7 +80,7 @@ ExecStart=/usr/local/bin/cage-log-run /usr/bin/Xtigervnc :77 -geometry 2880x1800
 LogNamespace=cage
 Restart=on-failure
 UNIT
-sudo tee /etc/claude-cage/openbox.xml >/dev/null <<'WINDOW_CONFIG'
+sudo tee /etc/workbench/openbox.xml >/dev/null <<'WINDOW_CONFIG'
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
 <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
@@ -91,25 +91,25 @@ sudo tee /etc/claude-cage/openbox.xml >/dev/null <<'WINDOW_CONFIG'
 WINDOW_CONFIG
 sudo tee /etc/systemd/system/cage-window-manager.service >/dev/null <<'UNIT'
 [Unit]
-Description=Cage window geometry and focus (no desktop shell)
+Description=Window geometry and focus (no desktop shell)
 Requires=cage-display.service
 After=cage-display.service
 [Service]
 User=cage-browser
 Environment=DISPLAY=:77
-ExecStart=/usr/local/bin/cage-log-run /usr/bin/openbox --config-file /etc/claude-cage/openbox.xml
+ExecStart=/usr/local/bin/cage-log-run /usr/bin/openbox --config-file /etc/workbench/openbox.xml
 LogNamespace=cage
 Restart=on-failure
 UNIT
 sudo tee /etc/systemd/system/cage-browser.service >/dev/null <<'UNIT'
 [Unit]
-Description=Claude Cage persistent browser
+Description=Persistent workspace browser
 Requires=cage-display.service cage-window-manager.service
 After=cage-display.service cage-window-manager.service
 [Service]
 User=cage-browser
 Environment=DISPLAY=:77
-EnvironmentFile=/etc/claude-cage/environment
+EnvironmentFile=/etc/workbench/environment
 ExecStart=/usr/local/bin/cage-log-run /usr/local/bin/cage-input-session /usr/bin/node /usr/local/lib/cage-browser-agent.mjs
 LogNamespace=cage
 # Let the controller close Chromium and flush its tabs and profile before
@@ -122,7 +122,7 @@ UNIT
 # wants it: a guest without python3-xlib keeps its full refresh rate.
 sudo tee /etc/systemd/system/cage-display-governor.service >/dev/null <<'UNIT'
 [Unit]
-Description=Claude Cage browser display pacing
+Description=Browser display pacing
 PartOf=cage-display.service
 After=cage-display.service
 [Service]
@@ -143,7 +143,7 @@ if [ -e /etc/systemd/system/cage-vnc.service ]; then
 fi
 sudo tee /etc/systemd/system/cage-webvnc.service >/dev/null <<'UNIT'
 [Unit]
-Description=Claude Cage browser web access
+Description=Browser web access
 Requires=cage-display.service
 After=cage-display.service
 [Service]
@@ -154,10 +154,10 @@ Restart=on-failure
 UNIT
 sudo systemctl daemon-reload
 
-if ! grep -q 'CAGE_WORKBENCH_PROMPT' /home/cage/.bashrc; then
+if ! grep -q 'WORKBENCH_PROMPT' /home/cage/.bashrc; then
   sudo tee -a /home/cage/.bashrc >/dev/null <<'PROMPT'
-# CAGE_WORKBENCH_PROMPT
-if [ "${CAGE_WORKBENCH:-}" = 1 ]; then
+# WORKBENCH_PROMPT
+if [ "${WORKBENCH_TERMINAL:-}" = 1 ]; then
   PS1='\[\e[32m\]\u\[\e[0m\]:\[\e[34m\]\W\[\e[0m\]\$ '
 fi
 PROMPT

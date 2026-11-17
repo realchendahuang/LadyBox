@@ -399,7 +399,7 @@ func (s *Server) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[s
 			}
 			continue
 		}
-		data, err := s.guest(ctx, "exec /usr/local/bin/cage-claude-account quotas "+strings.Join(chunk, " "))
+		data, err := s.guest(ctx, "exec /usr/local/bin/ws-cli-account quotas "+strings.Join(chunk, " "))
 		if err != nil {
 			return readings, err
 		}

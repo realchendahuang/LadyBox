@@ -70,7 +70,7 @@ def process_fingerprint(pid):
 
 def terminate_cli(pid, force=False):
     fingerprint = process_fingerprint(pid)
-    expected = _controller_context.get("CAGE_CLI_BINARY")
+    expected = _controller_context.get("WS_CLI_BINARY")
     own = wintypes.DWORD()
     try:
         same_binary = bool(fingerprint and expected and os.path.samefile(fingerprint[1], expected))
@@ -146,7 +146,7 @@ def launch_cli(args, request, connection, state_file):
         return code
     # As on other guests, exiting Claude keeps the existing terminal usable.
     # The fixed function scopes later invocations to the same verified account.
-    setup = 'function global:claude { & $env:CAGE_CLI_PYTHON -X utf8 -I $env:CAGE_CLI_ACCOUNT_HELPER run $env:CAGE_CLAUDE_ACCOUNT_ID @args }'
+    setup = 'function global:claude { & $env:CAGE_CLI_PYTHON -X utf8 -I $env:CAGE_CLI_ACCOUNT_HELPER run $env:WS_CLI_ACCOUNT_ID @args }'
     return subprocess.call([shell, "-NoLogo", "-NoExit", "-Command", setup], env={**os.environ, **env})
 
 
@@ -218,7 +218,7 @@ def launch_ccs_parent(request, channel):
     root = channel['ROOT'] / connection
     root.mkdir(parents=True, exist_ok=True)
     context = {'id':connection, 'session_id':sid, 'profile':profile, 'folder':str(root),
-               'binary':_controller_context['CAGE_CLI_BINARY'], 'python':sys.executable,
+               'binary':_controller_context['WS_CLI_BINARY'], 'python':sys.executable,
                'helper':str(Path(channel['__file__']).resolve()), 'main':_controller_context['CAGE_CCS_MAIN'],
                'resume':bool(request.get('resume'))}
     channel['save'](root / 'ccs-launch.json', context)
@@ -246,7 +246,7 @@ def launch_ccs_parent(request, channel):
     shell = env.get('CAGE_CLI_SHELL')
     if not shell:
         return 0
-    setup = 'function global:ccs { & $env:CAGE_CCS_NODE $env:CAGE_CCS_MAIN @args }; function global:claude { & $env:CAGE_CLI_BINARY @args }'
+    setup = 'function global:ccs { & $env:CAGE_CCS_NODE $env:CAGE_CCS_MAIN @args }; function global:claude { & $env:WS_CLI_BINARY @args }'
     return subprocess.call([shell, '-NoLogo', '-NoExit', '-Command', setup], env=env)
 
 
@@ -274,7 +274,7 @@ def launch_ccs_live(filename, channel):
     original = metadata['actual_args']
     if not isinstance(original, list) or any(not isinstance(arg, str) for arg in original):
         raise ValueError('CCS 参数无效')
-    binary = _controller_context['CAGE_CLI_BINARY']
+    binary = _controller_context['WS_CLI_BINARY']
     args = original.copy()
     identity = runpy.run_path(_controller_context['CAGE_CLI_IDENTITY_HELPER'])
     snapshot = tempfile.NamedTemporaryFile(dir=folder, suffix='.settings.json', delete=False)

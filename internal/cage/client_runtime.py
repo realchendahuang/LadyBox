@@ -9,8 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-_KEYS = ("CAGE_CLI_STATE_ROOT", "CAGE_CLI_ACCOUNT_ROOT", "CAGE_CLI_SHARED_ROOT",
-         "CAGE_CLI_ACCOUNT_HELPER", "CAGE_CLI_BINARY", "CAGE_CLAUDE_SUBJECT", "CAGE_REMOTE_APP_CONTAINER")
+_KEYS = ("CAGE_CLI_STATE_ROOT", "WS_CLI_ACCOUNT_ROOT", "WS_CLI_SHARED_ROOT",
+         "CAGE_CLI_ACCOUNT_HELPER", "WS_CLI_BINARY", "WS_CLI_SUBJECT", "CAGE_REMOTE_APP_CONTAINER")
 
 _context = {**os.environ, **globals().get("_controller_context", {})}
 _remote_windows = os.name == "nt" and _context.get("CAGE_REMOTE_APP_CONTAINER") == "1"
@@ -102,14 +102,14 @@ def command_text(script, args=()):
 
 
 def environment(values):
-    clean = {key: value for key, value in values.items() if not key.upper().startswith("CAGE_")}
+    clean = {key: value for key, value in values.items() if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL"))}
     if "PATH" in clean:
         clean["PATH"] = os.pathsep.join(path(entry) if entry else entry for entry in clean["PATH"].split(os.pathsep))
     for key in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "XDG_RUNTIME_DIR", "XAUTHORITY"):
         if clean.get(key):
             clean[key] = path(clean[key])
     browser = clean.get("BROWSER", "")
-    if "cage" in browser.lower() and Path(browser).is_file():
+    if ("cage" in browser.lower() or Path(browser).name == "ws-open") and Path(browser).is_file():
         clean["BROWSER"] = launcher(browser, executable=True)
     for key, prefix in (("PULSE_SERVER", "unix:"), ("IBUS_ADDRESS", "unix:path=")):
         value = clean.get(key, "")

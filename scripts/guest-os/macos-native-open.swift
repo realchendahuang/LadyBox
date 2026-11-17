@@ -85,16 +85,16 @@ final class MacNativeOpen: NSObject {
             request.setParam(list, forKeyword: AEKeyword(keyDirectObject))
             return request
         }
-        let valid = event(["file:///tmp/cage-open-self-test/a%20b.txt", "file://localhost/tmp/cage-open-self-test/c.txt"])
-        guard try fileURLs(valid).map(\.path) == ["/tmp/cage-open-self-test/a b.txt", "/tmp/cage-open-self-test/c.txt"],
+        let valid = event(["file:///tmp/ws-open-self-test/a%20b.txt", "file://localhost/tmp/ws-open-self-test/c.txt"])
+        guard try fileURLs(valid).map(\.path) == ["/tmp/ws-open-self-test/a b.txt", "/tmp/ws-open-self-test/c.txt"],
               MacOpenSender(valid) == nil else { throw Failure(8, "file_open_self_test_valid_paths") }
         let invalid = [[], ["https://example.invalid/file"], ["file://example.invalid/tmp/a"],
             ["file:///tmp/a?query=1"], ["file:///tmp/a#fragment"], ["file:///tmp/a%00b"],
-            Array(repeating: "file:///tmp/cage-open-self-test/a", count: 33)]
+            Array(repeating: "file:///tmp/ws-open-self-test/a", count: 33)]
         for (index, values) in invalid.enumerated() {
             if (try? fileURLs(event(values))) != nil { throw Failure(8, "file_open_self_test_invalid_\(index)") }
         }
-        guard try fileURLs(event(Array(repeating: "file:///tmp/cage-open-self-test/a", count: 32))).count == 32 else {
+        guard try fileURLs(event(Array(repeating: "file:///tmp/ws-open-self-test/a", count: 32))).count == 32 else {
             throw Failure(8, "file_open_self_test_failed")
         }
         valid.setAttribute(NSAppleEventDescriptor(int32: getpid()), forKeyword: AEKeyword(keySenderPIDAttr))

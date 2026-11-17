@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-login="${CAGE_CLAUDE_LOGIN:-}"
+login="${WS_CLI_LOGIN:-}"
 if [ "${1:-}" = --login-id ]; then
   [ "$#" -ge 3 ] || exit 2
   login="$2"
@@ -18,7 +18,7 @@ case "${1:-}" in
     exec sudo -n -H -u cage /usr/local/bin/cage-tailnet --browser-return
     ;;
   claude://*)
-    sudo -u cage /usr/local/bin/cage-claude-open "$1"
+    sudo -u cage /usr/local/bin/ws-cli-open "$1"
     # Publish focus only after the running application accepted the handoff.
     # The browser service never receives the login URL or its credentials.
     set -- /desktop-focus
@@ -48,7 +48,7 @@ browser_request() {
 }
 printf '%s' "${2:-}" | browser_request --input-type=module -e '
 import {readFileSync} from "node:fs";
-const {token}=JSON.parse(readFileSync("/etc/claude-cage/browser-control.json","utf8"));
+const {token}=JSON.parse(readFileSync("/etc/workbench/browser-control.json","utf8"));
 const response=await fetch("http://127.0.0.1:18500"+process.argv[1],{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({url:readFileSync(0,"utf8"),login:process.argv[2]})});
 if(!response.ok)process.exit(1);
 ' "$1" "${3:-}"

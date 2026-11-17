@@ -68,7 +68,7 @@ class NativeMaintenance(unittest.TestCase):
             if name == 'claude_account_resume.md':
                 target = 'usr/local/libexec/cage-cli/cli_channel.account-resume.md'
             if name == 'claude-account.py':
-                target = 'usr/local/libexec/cage-cli/bin/cage-claude-account'
+                target = 'usr/local/libexec/cage-cli/bin/ws-cli-account'
             files.append((name, target))
         for app, executable in (('Window', 'CageGuestWindow'), ('Clipboard', 'CageGuestClipboard')):
             name = f'Cage Guest {app}.app/Contents/MacOS/{executable}'

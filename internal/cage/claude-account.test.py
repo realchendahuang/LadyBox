@@ -49,7 +49,7 @@ printf '%s\\n' "$@"
         self.email = "owner@example.test"
         self.subject = hashlib.sha256((self.email + "\ntest-org").encode()).hexdigest()
         self.env = {"HOME": str(self.home), "PATH": os.defpath, "TEST_EMAIL": self.email,
-                    "CAGE_CLAUDE_SUBJECT": self.subject, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(self.home)}
+                    "WS_CLI_SUBJECT": self.subject, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(self.home)}
 
     def run_helper(self, mode, account, *args, data=None, env=None, check=True, cwd=None):
         return subprocess.run([sys.executable, str(source), mode, account, *args], env=env or self.env,
@@ -355,10 +355,10 @@ printf '%s\\n' "$@"
 
     def test_official_process_receives_no_controller_flags_and_callbacks_still_work(self):
         capture = self.home / "child-environment"
-        env = {**self.env, "CAGE_LANGUAGE": "en-US", "CAGE_WORKBENCH": "1", "TEST_CAPTURE_ENV": str(capture)}
+        env = {**self.env, "CAGE_LANGUAGE": "en-US", "WORKBENCH_TERMINAL": "1", "TEST_CAPTURE_ENV": str(capture)}
         args = self.run_helper("run", FIRST, "--model", "sonnet", env=env).stdout.splitlines()
         child_env = dict(line.split("=", 1) for line in capture.read_text().splitlines())
-        self.assertFalse(any(key.upper().startswith("CAGE_") for key in child_env))
+        self.assertFalse(any(key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL")) for key in child_env))
         self.assertNotIn("cage", child_env["CLAUDE_CONFIG_DIR"].lower())
         self.assertNotIn("cage", args[1].lower())
         settings = json.loads(Path(args[1]).read_text())
@@ -374,7 +374,7 @@ printf '%s\\n' "$@"
     def test_callback_state_does_not_enter_its_process_environment(self):
         runtime = runpy.run_path(source.with_name("client_runtime.py"), init_globals={"_controller_context": self.env})
         probe = self.home / "probe.py"
-        probe.write_text('import json,os\nprint(json.dumps({"flags":[k for k in os.environ if k.startswith("CAGE_")],"subject":globals()["_controller_context"]["CAGE_CLAUDE_SUBJECT"]}))\n')
+        probe.write_text('import json,os\nprint(json.dumps({"flags":[k for k in os.environ if k.startswith(("CAGE_", "WS_"))],"subject":globals()["_controller_context"]["WS_CLI_SUBJECT"]}))\n')
         result = subprocess.run(runtime["command"](probe), env=runtime["environment"](self.env),
                                 text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout), {"flags": [], "subject": self.subject})
@@ -382,10 +382,10 @@ printf '%s\\n' "$@"
     def test_installed_account_symlink_finds_its_versioned_runtime(self):
         installed = self.home / "version"
         (installed / "bin").mkdir(parents=True)
-        account = installed / "bin/cage-claude-account"
+        account = installed / "bin/ws-cli-account"
         account.write_bytes(source.read_bytes())
         (installed / "client_runtime.py").write_bytes(source.with_name("client_runtime.py").read_bytes())
-        entry = self.home / "cage-claude-account"
+        entry = self.home / "ws-cli-account"
         entry.symlink_to(account)
         result = subprocess.run([sys.executable, str(entry), "snapshot", FIRST], env=self.env,
                                 cwd=self.home, text=True, capture_output=True, check=True)
@@ -497,7 +497,7 @@ printf '%s\\n' "$@"
             self.assertEqual(run.call_args.args[0], ["/bin/true", "--login-id", FIRST, "--finish-login"])
 
     def test_login_callback_retains_account_without_passing_controller_flags(self):
-        opener = self.home / "cage-open"
+        opener = self.home / "ws-open"
         opener.write_text('#!/bin/sh\n[ "$1" = --login-id ] || exit 2\nlogin="$2"; shift 2\nprintf "%s:%s\\n" "$login" "$1" >> "$HOME/opened"\n')
         opener.chmod(0o700)
         capture = self.home / "login-environment"
@@ -509,8 +509,9 @@ printf '%s\\n' "$@"
         self.assertEqual((self.home / "opened").read_text().splitlines(),
                          [FIRST + ":https://claude.ai/oauth/authorize", FIRST + ":--finish-login"])
         child_env = dict(line.split("=", 1) for line in capture.read_text().splitlines())
-        self.assertFalse(any(key.upper().startswith("CAGE_") for key in child_env))
+        self.assertFalse(any(key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL")) for key in child_env))
         self.assertNotIn("cage", child_env["BROWSER"].lower())
+        self.assertNotIn("ws-open", child_env["BROWSER"].lower())
         self.assertNotIn("cage", child_env["CLAUDE_CONFIG_DIR"].lower())
 
     def install_usage_fixture(self):

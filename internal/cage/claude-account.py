@@ -34,14 +34,14 @@ if os.name == "nt":
 else:
     import fcntl
 
-SHIM = "/usr/local/lib/cage-claude-bin"
-OPEN = "/usr/local/libexec/cage-cli/bin/cage-open" if sys.platform == "darwin" else "/usr/local/bin/cage-open"
-HELPER = "/usr/local/bin/cage-claude-account"
+SHIM = "/usr/local/lib/ws-cli-bin"
+OPEN = "/usr/local/libexec/cage-cli/bin/ws-open" if sys.platform == "darwin" else "/usr/local/bin/ws-open"
+HELPER = "/usr/local/bin/ws-cli-account"
 DEFAULT = "default"
 
 
 def shared_root():
-    return Path(_controller_context["CAGE_CLI_SHARED_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-shared"
+    return Path(_controller_context["WS_CLI_SHARED_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-shared"
 
 
 class SharedResourceConflict(ValueError):
@@ -59,7 +59,7 @@ class SubscriptionStatusTimeout(SubscriptionStatusError):
 def profile(account_id):
     if account_id != DEFAULT and not re.fullmatch("[0-9a-f]{24}", account_id):
         raise ValueError("invalid account ID")
-    root = Path(_controller_context["CAGE_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-accounts"
+    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-accounts"
     return root / account_id
 
 
@@ -334,7 +334,7 @@ def query_usage(binary, env, base, expected):
     status = "error"
     summary = {}
     options = ["--setting-sources", "user", "--settings", '{"disableAllHooks":true}']
-    with tempfile.TemporaryDirectory(prefix="cage-claude-usage-") as cwd:
+    with tempfile.TemporaryDirectory(prefix="ws-cli-usage-") as cwd:
         try:
             summary = identity(binary, env, cwd, options, timeout=4)
             if subject(summary) != expected:
@@ -676,7 +676,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 print(json.dumps(changed_identity() if mode == "usage" else {"logged_in": False}))
                 return 0
             raise ValueError("not the default subscription configuration")
-    binary = os.environ.get("CAGE_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
+    binary = os.environ.get("WS_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
     if not binary:
         raise ValueError("Claude is not installed")
     if mode == "recover-login":
@@ -689,7 +689,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
             raise ValueError("usage requires an expected account")
         print(json.dumps(query_usage(binary, env, base, rest[0])))
         return 0
-    expected = _controller_context.get("CAGE_CLAUDE_SUBJECT")
+    expected = _controller_context.get("WS_CLI_SUBJECT")
     if mode == "statusline":
         raw = sys.stdin.buffer.read((1 << 20) + 1)
         if len(raw) <= 1 << 20:
@@ -748,7 +748,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
 
 
 def macos_open(args):
-    login = _controller_context.get("CAGE_CLAUDE_LOGIN", "")
+    login = _controller_context.get("WS_CLI_LOGIN", "")
     if len(args) == 3 and args[0] == "--login-id":
         login, args = args[1], args[2:]
     if len(args) != 1 or not re.fullmatch("[0-9a-f]{24}", login):
@@ -777,7 +777,7 @@ def macos_open(args):
 
 def entrypoint(args):
     try:
-        return macos_open(args) if sys.platform == "darwin" and Path(sys.argv[0]).name == "cage-open" else main(args)
+        return macos_open(args) if sys.platform == "darwin" and Path(sys.argv[0]).name == "ws-open" else main(args)
     except KeyboardInterrupt:
         return 130
     except SharedResourceConflict as error:

@@ -643,7 +643,7 @@ func run() int {
 		}
 		fmt.Println("Lady Box local services are ready. Open Lady Box or run ladybox desktop to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
 		if args[0] == "login" {
-			return cli.Main([]string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/claude-cage.sh; exec claude auth login"}, cli.Stdio())
+			return cli.Main([]string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
 		}
 		return 0
 	}
@@ -657,7 +657,7 @@ func run() int {
 		return 0
 	}
 	if args[0] == "access" {
-		args = []string{"run", "bash", "-c", `printf 'Editor password: '; sed -n 's/^password: //p' "$HOME/.config/claude-cage/code-server.yaml"; printf 'Browser password: '; cat "$HOME/.config/claude-cage/browser-password"; printf '\n'`}
+		args = []string{"run", "bash", "-c", `printf 'Editor password: '; sed -n 's/^password: //p' "$HOME/.config/workbench/code-server.yaml"; printf 'Browser password: '; cat "$HOME/.config/workbench/browser-password"; printf '\n'`}
 	}
 	allowed := map[string]bool{"setup": true, "run": true, "shell": true, "claude": true, "stop": true, "list": true, "doctor": true, "info": true, "name": true}
 	if !allowed[args[0]] {

@@ -183,7 +183,7 @@ func nativeComponentTarget(source, system string) string {
 		"cli_channel.py":                  "/usr/local/libexec/cage-cli/cli_channel.py",
 		"cli_channel.resume.md":           "/usr/local/libexec/cage-cli/cli_channel.resume.md",
 		"claude_account_resume.md":        "/usr/local/libexec/cage-cli/cli_channel.account-resume.md",
-		"claude-account.py":               "/usr/local/libexec/cage-cli/bin/cage-claude-account",
+		"claude-account.py":               "/usr/local/libexec/cage-cli/bin/ws-cli-account",
 	}
 	return targets[source]
 }

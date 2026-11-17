@@ -4,12 +4,12 @@
 sudo env APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" sh -se <<'CAGE_DEBIAN_MIRRORS'
 set -eu
 preference=auto
-if [ -f /etc/claude-cage/debian-mirror ]; then
-  preference=$(cat /etc/claude-cage/debian-mirror)
+if [ -f /etc/workbench/debian-mirror ]; then
+  preference=$(cat /etc/workbench/debian-mirror)
 fi
 case "$preference" in
   auto|official) ;;
-  *) echo 'Invalid /etc/claude-cage/debian-mirror: use auto or official.' >&2; exit 1;;
+  *) echo 'Invalid /etc/workbench/debian-mirror: use auto or official.' >&2; exit 1;;
 esac
 for repository in debian debian-security; do
   list="/etc/apt/mirrors/$repository.list"

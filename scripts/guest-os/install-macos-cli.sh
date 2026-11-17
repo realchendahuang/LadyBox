@@ -140,7 +140,7 @@ if [[ -d $target ]]; then
         if ! cmp -s "$name" "$target/$name"; then intact=no; fi
     done
     if ! cmp -s claude_account_resume.md "$target/cli_channel.account-resume.md" ||
-        ! cmp -s <(sed "1s@.*@#!$runtime/bin/python3 -I@" claude-account.py) "$target/bin/cage-claude-account"; then intact=no; fi
+        ! cmp -s <(sed "1s@.*@#!$runtime/bin/python3 -I@" claude-account.py) "$target/bin/ws-cli-account"; then intact=no; fi
     for name in python3 git; do
         if [[ ! -L $target/bin/$name || $(readlink "$target/bin/$name") != "$runtime/bin/$name" ]]; then intact=no; fi
     done
@@ -159,9 +159,9 @@ if [[ ! -d $target ]]; then
     if [[ -x $github/bin/gh ]]; then ln -s "$github/bin/gh" helpers/bin/gh; fi
     install -m 644 macos-cli.py cli_channel.py cli_channel.resume.md client_runtime.py helpers/
     install -m 644 claude_account_resume.md helpers/cli_channel.account-resume.md
-    sed "1s@.*@#!$runtime/bin/python3 -I@" claude-account.py > helpers/bin/cage-claude-account
-    chmod 755 helpers/bin/cage-claude-account
-    ln -s cage-claude-account helpers/bin/cage-open
+    sed "1s@.*@#!$runtime/bin/python3 -I@" claude-account.py > helpers/bin/ws-cli-account
+    chmod 755 helpers/bin/ws-cli-account
+    ln -s ws-cli-account helpers/bin/ws-open
     publish_dir helpers "$target"
 fi
 if [[ -e $current || -L $current ]]; then
@@ -169,9 +169,9 @@ if [[ -e $current || -L $current ]]; then
 fi
 ln -s "$target" "$work/current"
 mv -fh "$work/current" "$current"
-account=/usr/local/bin/cage-claude-account
-if [[ ! -e $account && ! -L $account ]]; then ln -s "$current/bin/cage-claude-account" "$account"; fi
-[[ -L $account && $(readlink "$account") == "$current/bin/cage-claude-account" ]] || exit 1
+account=/usr/local/bin/ws-cli-account
+if [[ ! -e $account && ! -L $account ]]; then ln -s "$current/bin/ws-cli-account" "$account"; fi
+[[ -L $account && $(readlink "$account") == "$current/bin/ws-cli-account" ]] || exit 1
 for name in claude git gh; do
     [[ -x $current/bin/$name ]] || continue
     if [[ ! -e /usr/local/bin/$name && ! -L /usr/local/bin/$name ]]; then ln -s "$current/bin/$name" "/usr/local/bin/$name"; fi

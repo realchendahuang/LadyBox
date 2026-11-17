@@ -43,7 +43,7 @@ class NativeChannelTests(unittest.TestCase):
             folder = state_root / connection
             folder.mkdir(parents=True)
             env = {**os.environ, 'USERPROFILE':str(home), 'CAGE_CLI_STATE_ROOT':str(state_root),
-                   'CAGE_CLI_ACCOUNT_ROOT':str(home/'accounts'), 'CAGE_CLI_SHARED_ROOT':str(home/'shared')}
+                   'WS_CLI_ACCOUNT_ROOT':str(home/'accounts'), 'WS_CLI_SHARED_ROOT':str(home/'shared')}
             (folder/'state.json').write_text(json.dumps({'cli_id':connection,'config':str(home/'.claude'),
                 'workspace':str(home/'project'),'pid':os.getpid(),'busy':False,'closed':False}),encoding='utf-8')
             child = subprocess.Popen([sys.executable,'-X','utf8','-I',str(source),'serve',connection],
@@ -102,7 +102,7 @@ class NativeChannelTests(unittest.TestCase):
         self.assertTrue(platform.process_live(os.getpid()))
         self.assertTrue(platform.process_fingerprint(os.getpid()))
         from unittest.mock import patch
-        with patch.dict(os.environ,{'CAGE_CLI_BINARY':str(Path(sys.executable).with_name('claude.exe'))}):
+        with patch.dict(os.environ,{'WS_CLI_BINARY':str(Path(sys.executable).with_name('claude.exe'))}):
             with self.assertRaises(ValueError):platform.terminate_cli(os.getpid())
         self.assertTrue(platform.process_live(os.getpid()))
 
