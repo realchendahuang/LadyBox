@@ -1200,24 +1200,23 @@ static void menu_action(GSimpleAction *simple, GVariant *parameter, gpointer dat
             "comments", "本机隔离编码工作区", "license-type", GTK_LICENSE_MIT_X11, NULL);
     } else action(name);
 }
-static void add_menu_action(GMenu *menu, const char *name, const char *label, const char *accelerator) {
+static void register_app_action(const char *name, const char *accelerator) {
     GSimpleAction *simple = g_simple_action_new(name, NULL);
     g_signal_connect(simple, "activate", G_CALLBACK(menu_action), NULL);
     g_action_map_add_action(G_ACTION_MAP(app.application), G_ACTION(simple));
     g_object_unref(simple);
-    char *full = g_strconcat("app.", name, NULL);
-    g_menu_append(menu, label, full);
     if (accelerator) {
+        char *full = g_strconcat("app.", name, NULL);
         const char *accelerators[] = {accelerator, NULL};
         gtk_application_set_accels_for_action(app.application, full, accelerators);
+        g_free(full);
     }
-    g_free(full);
 }
 static void create_window(void) {
     app.window = gtk_application_window_new(app.application);
     gtk_window_set_title(GTK_WINDOW(app.window), "Lady Box");
-    gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 850);
-    gtk_widget_set_size_request(app.window, 820, 580);
+    gtk_window_set_default_size(GTK_WINDOW(app.window), 1200, 780);
+    gtk_widget_set_size_request(app.window, 900, 560);
     gtk_window_set_icon_name(GTK_WINDOW(app.window), "io.github.lee_xeo.Cage");
     g_signal_connect(app.window, "delete-event", G_CALLBACK(close_window), NULL);
     g_signal_connect(app.window, "window-state-event", G_CALLBACK(visibility_changed), NULL);
@@ -1226,22 +1225,16 @@ static void create_window(void) {
     g_object_get(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", &app.initial_dark, NULL);
     GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(app.window), layout);
-    GMenu *menu = g_menu_new(), *file = g_menu_new(), *settings = g_menu_new(), *help = g_menu_new();
     /* Workbench shortcuts stay in JavaScript so terminal/browser focus rules apply. */
-    add_menu_action(file, "openProject", "打开项目…", NULL);
-    add_menu_action(file, "newTab", "新建网页", NULL);
-    add_menu_action(file, "newTerminal", "新建终端", NULL);
-    add_menu_action(file, "closeTab", "关闭当前标签", NULL);
-    add_menu_action(file, "closeWindow", "关闭窗口（保留环境）", NULL);
-    add_menu_action(file, "quit", "退出 Lady Box…", "<Primary>q");
-    add_menu_action(settings, "settings", "打开设置", NULL);
-    add_menu_action(settings, "updates", "应用更新…", NULL);
-    add_menu_action(help, "about", "关于 Lady Box", NULL);
-    g_menu_append_submenu(menu, "文件", G_MENU_MODEL(file));
-    g_menu_append_submenu(menu, "设置", G_MENU_MODEL(settings));
-    g_menu_append_submenu(menu, "帮助", G_MENU_MODEL(help));
-    gtk_box_pack_start(GTK_BOX(layout), gtk_menu_bar_new_from_model(G_MENU_MODEL(menu)), FALSE, FALSE, 0);
-    g_object_unref(menu); g_object_unref(file); g_object_unref(settings); g_object_unref(help);
+    register_app_action("openProject", NULL);
+    register_app_action("newTab", NULL);
+    register_app_action("newTerminal", NULL);
+    register_app_action("closeTab", NULL);
+    register_app_action("closeWindow", NULL);
+    register_app_action("quit", "<Primary>q");
+    register_app_action("settings", NULL);
+    register_app_action("updates", NULL);
+    register_app_action("about", NULL);
     app.stack = gtk_stack_new();
     gtk_box_pack_start(GTK_BOX(layout), app.stack, TRUE, TRUE, 0);
     GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
@@ -1344,7 +1337,7 @@ static int self_test(void) {
 }
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--self-test")) return self_test();
-    if (argc == 2 && !strcmp(argv[1], "--version")) { g_print("Cage %s\n", CAGE_VERSION); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--version")) { g_print("Lady Box %s\n", CAGE_VERSION); return 0; }
     if (argc == 3 && !strcmp(argv[1], "--smoke-test") && g_path_is_absolute(argv[2]) && g_getenv("LADYBOX_CONFIG")) {
         app.smoke_output = g_strdup(argv[2]); app.result = 1;
         app.storage_phase = g_getenv("CAGE_SMOKE_STORAGE_PHASE");

@@ -1,6 +1,7 @@
 export const systemUIFont =
-  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
-export const systemCodeFont = '"SF Mono", Menlo, Consolas, monospace';
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", sans-serif';
+export const systemCodeFont =
+  '"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, ui-monospace, monospace';
 import { presets } from "./appearance-presets.mjs";
 export {
   presets,
@@ -25,8 +26,8 @@ export const defaultAppearance = {
     opaqueWindows: false,
     fonts: { ui: "", code: "" },
   },
-  uiFontSize: 14,
-  codeFontSize: 13,
+  uiFontSize: 13,
+  codeFontSize: 12,
   pointerCursors: false,
   fontSmoothing: true,
   reducedMotion: "system",
@@ -83,29 +84,37 @@ function luminance(hex) {
 }
 export function themeVariables(theme, variant) {
   const { surface, ink, accent, contrast } = theme;
-  const chrome = mix(surface, ink, 0.025 + contrast * 0.00055);
-  const line = mix(surface, ink, 0.09 + contrast * 0.0013);
+  const chrome = mix(
+    surface,
+    ink,
+    variant === "dark" ? 0.03 + contrast * 0.0004 : 0.02 + contrast * 0.0005,
+  );
+  const line =
+    variant === "dark"
+      ? mix(surface, ink, 0.06 + contrast * 0.0008)
+      : mix(surface, ink, 0.08 + contrast * 0.001);
   const variables = {
     "--paper": surface,
     "--chrome": chrome,
-    "--chrome-dark": mix(surface, ink, 0.1),
+    "--chrome-dark": mix(surface, ink, 0.075),
     "--ink": ink,
-    "--strong": mix(ink, variant === "light" ? "#000000" : "#ffffff", 0.15),
-    "--muted": mix(ink, surface, 0.15),
+    "--strong": mix(ink, variant === "light" ? "#000000" : "#ffffff", 0.16),
+    "--muted": mix(ink, surface, 0.46),
+    "--subtle": mix(ink, surface, 0.65),
     "--accent": accent,
     "--focus": accent,
     "--input": surface,
     "--line": line,
-    "--hover": mix(surface, ink, 0.09),
-    "--selected": mix(surface, ink, 0.13),
-    "--selection": mix(surface, accent, 0.32),
+    "--hover": mix(surface, ink, 0.055),
+    "--selected": mix(surface, ink, 0.095),
+    "--selection": mix(surface, accent, 0.3),
     "--button": ink,
     "--button-ink": surface,
     "--link": accent,
-    "--success": variant === "dark" ? "#70bf56" : "#357c3c",
-    "--danger": variant === "dark" ? "#f26d78" : "#bb3535",
-    "--warning": variant === "dark" ? "#e6b450" : "#af7a22",
-    "--inactive": "#a3a3a3",
+    "--success": variant === "dark" ? "#5cc46a" : "#287d4e",
+    "--danger": variant === "dark" ? "#f26d78" : "#c43636",
+    "--warning": variant === "dark" ? "#e3b341" : "#b07818",
+    "--inactive": mix(ink, surface, 0.58),
     "--ui-font-family": theme.fonts.ui || systemUIFont,
     "--code-font-family": theme.fonts.code || systemCodeFont,
     "--accent-ink": luminance(accent) > 0.4 ? "#111111" : "#ffffff",
@@ -117,7 +126,6 @@ export function themeVariables(theme, variant) {
   variables["--sidebar-ink"] = theme.colors?.sidebarInk || ink;
   variables["--toolbar"] = theme.colors?.toolbar || surface;
   variables["--toolbar-ink"] = theme.colors?.toolbarInk || ink;
-  // Shared components also use these aliases.
   variables["--border"] = variables["--line"];
   variables["--surface"] = variables["--paper"];
   return variables;
@@ -150,7 +158,6 @@ export function terminalTheme(theme, variant) {
   };
 }
 
-// Optional overrides keep unedited colors linked to the three base colors.
 export const colorGroups = [
   {
     label: "界面与层级",

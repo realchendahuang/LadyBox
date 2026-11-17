@@ -63,11 +63,15 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let mode = appearance["mode"] as? String ?? "system"
         NSApp.appearance = mode == "system" ? nil : NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         makeMenus()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 850), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let isDark = mode == "dark" || (mode == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = CageProfile.macGuestTrial ? "Lady Box macOS" : "Lady Box"
-        window.titlebarAppearsTransparent = false
-        window.backgroundColor = NSColor(srgbRed: 247.0/255, green: 247.0/255, blue: 247.0/255, alpha: 1)
-        window.minSize = NSSize(width: 820, height: 580)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = isDark
+            ? NSColor(srgbRed: 22.0/255, green: 23.0/255, blue: 26.0/255, alpha: 1)
+            : NSColor(srgbRed: 246.0/255, green: 247.0/255, blue: 249.0/255, alpha: 1)
+        window.minSize = NSSize(width: 900, height: 560)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.setFrameAutosaveName("CageMainWindow")
@@ -75,7 +79,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "cage")
-        config.userContentController.addUserScript(WKUserScript(source: "window.cageNativeIMEAvailable = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: "window.cageNativeIMEAvailable = true; if (document.documentElement) document.documentElement.dataset.macosTitlebar = 'inline'; else document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.macosTitlebar = 'inline'; }, { once: true });", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -96,8 +100,8 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         content.addSubview(nativeInput)
         NSLayoutConstraint.activate([webView.leadingAnchor.constraint(equalTo: content.leadingAnchor), webView.trailingAnchor.constraint(equalTo: content.trailingAnchor), webView.topAnchor.constraint(equalTo: content.topAnchor), webView.bottomAnchor.constraint(equalTo: content.bottomAnchor)])
         loading = NSTextField(labelWithString: "正在启动 Lady Box 工作台…")
-        loading.font = NSFont.systemFont(ofSize: 16, weight: .medium)
-        loading.textColor = NSColor(srgbRed: 54.0/255, green: 54.0/255, blue: 54.0/255, alpha: 1)
+        loading.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        loading.textColor = .secondaryLabelColor
         loading.alignment = .center
         loading.maximumNumberOfLines = 4
         loading.translatesAutoresizingMaskIntoConstraints = false
@@ -361,8 +365,9 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let translucent = value["translucent"] as? Bool ?? false
         backdrop.isHidden = !translucent
         window.isOpaque = !translucent
-        let background = value["background"] as? String ?? "#f7f7f7"
-        let hex = UInt32(background.dropFirst(), radix: 16) ?? 0xf7f7f7
+        let defaultBg = (NSApp.appearance ?? NSApp.effectiveAppearance).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "#16171a" : "#f6f7f9"
+        let background = value["background"] as? String ?? defaultBg
+        let hex = UInt32(background.dropFirst(), radix: 16) ?? 0xf6f7f9
         window.backgroundColor = NSColor(srgbRed: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255, alpha: 1)
         loading.textColor = .labelColor
     }

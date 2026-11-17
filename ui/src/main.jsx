@@ -1,14 +1,17 @@
 import { shortcut, primaryModifier } from "./platform.mjs";
-import logo from "./logo.png";
+import brandLogo from "./brand-logo.svg";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Clock3,
+  ExternalLink,
   FileCode2,
+  Folder,
   FolderOpen,
   Globe2,
   LoaderCircle,
   MapPin,
   MoreHorizontal,
+  Plus,
   Power,
   RefreshCw,
   Shield,
@@ -1407,7 +1410,7 @@ function App() {
     return (
       <>
         <div className="boot-screen">
-          <Shield size={36} />
+          <Shield size={24} className="boot-icon" />
           <h1>连接 Lady Box 工作台</h1>
           <p>{fatal}</p>
           <p className="muted">
@@ -1429,10 +1432,10 @@ function App() {
     return (
       <>
         <div className="boot-screen">
-          <div className="brand-mark">L</div>
+          <img className="boot-brand-logo" src={brandLogo} alt="" />
           <h1>Lady Box</h1>
           <p>
-            <LoaderCircle size={16} className="spin" />
+            <LoaderCircle size={14} className="spin" />
             正在连接工作区…
           </p>
         </div>
@@ -1657,178 +1660,429 @@ function App() {
             {showHome && (
               <div className="welcome">
                 <div className="welcome-content">
-                  <img className="welcome-logo" src={logo} alt="Lady Box" />
-                  {storageRecovery ? <>
-                    <h1>环境存储需要恢复</h1>
-                    <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>
-                    <p className="field-help">在设置中恢复环境存储后，再启动浏览器和终端。诊断包可以从同一页面导出。</p>
-                    <button className="primary" onClick={() => openSettings("project")}>恢复环境存储</button>
-                  </> : setupProgress ? <>
-                    <h1>{status.job.error ? "环境安装未完成" : "正在安装 Lady Box 环境"}</h1>
-                    <SetupProgress job={status.job} onDetails={() => setDetails(true)}
-                      onStop={stop} onRetry={() => startEnvironment(status.job.kind === "guest-install" ? { guest_system: status.job.setup_progress.system } : {})} disconnected={Boolean(connectionError)} />
-                  </> : <>
-                  <h1>
-                    {busy
-                      ? status.job.kind === "stop"
-                        ? "正在停止 Lady Box 环境"
-                        : status.job.kind === "storage"
-                          ? "正在调整环境存储"
-                        : status.job.kind === "project"
-                          ? "正在打开项目"
-                          : "正在准备 Lady Box 环境"
-                      : running
-                        ? !status.ready
-                          ? "Lady Box 环境正在连接"
-                          : "Lady Box 环境已就绪"
-                        : setupProxy
-                          ? "为 Claude 准备独立工作区"
-                          : "先启动 Lady Box 环境"}
-                  </h1>
-                  <p className="welcome-subtitle">
-                    <SafetyMessage message={busy
-                      ? status.job.message
-                      : running
-                        ? !status.ready
-                          ? status.environment_update_error || "浏览器连接尚未就绪，可以恢复连接或继续使用终端。"
-                          : network.mode === "open"
-                            ? status.guest_system === "windows-remote" ? "环境已连接，网络检查通过。可以浏览网页或使用隔离 PowerShell。" : "环境已连接，网络检查通过。可以浏览网页或打开本地项目。"
-                            : `${network.label}。终端与${status.guest_system === "windows-remote" ? "隔离工作目录" : "本地文件"}仍可使用。`
-                        : setupProxy
-                          ? "先连接你的代理，再启动浏览器、终端和编辑器。无需安装额外的代理软件。"
-                          : "准备独立的浏览器和终端，完成网络检查后开始工作。"} />
-                  </p>
-                  {!running && !nativeGuestLabel && (
-                    <ol className="onboarding-steps" aria-label="开始使用 Lady Box">
-                      {["配置代理", "启动环境", "开始工作"].map(
-                        (label, index) => (
-                          <li
-                            key={label}
-                            aria-current={
-                              index === (setupProxy ? 0 : 1)
-                                ? "step"
-                                : undefined
-                            }
-                          >
-                            <span>{index + 1}</span>
-                            {label}
-                          </li>
-                        ),
-                      )}
-                    </ol>
-                  )}
-                  <div className="start-project-box">
-                    <div className="environment-summary">
-                      <EnvironmentShield
-                        healthy={status.ready && network.mode === "open"}
-                        size={24}
+                  {storageRecovery ? (
+                    <div className="welcome-recovery-card">
+                      <div className="welcome-header">
+                        <img className="welcome-logo" src={brandLogo} alt="Lady Box" />
+                        <div>
+                          <h1>环境存储需要恢复</h1>
+                          <p className="welcome-subtitle">
+                            <SafetyMessage message={status.storage_recovery.error} />
+                          </p>
+                        </div>
+                      </div>
+                      <p className="field-help">
+                        在设置中恢复环境存储后，再启动浏览器和终端。诊断包可以从同一页面导出。
+                      </p>
+                      <button className="primary" onClick={() => openSettings("project")}>
+                        恢复环境存储
+                      </button>
+                    </div>
+                  ) : setupProgress ? (
+                    <div className="welcome-setup-card">
+                      <div className="welcome-header">
+                        <img className="welcome-logo" src={brandLogo} alt="Lady Box" />
+                        <h1>{status.job.error ? "环境安装未完成" : "正在安装 Lady Box 环境"}</h1>
+                      </div>
+                      <SetupProgress
+                        job={status.job}
+                        onDetails={() => setDetails(true)}
+                        onStop={stop}
+                        onRetry={() =>
+                          startEnvironment(
+                            status.job.kind === "guest-install"
+                              ? { guest_system: status.job.setup_progress.system }
+                              : {},
+                          )
+                        }
+                        disconnected={Boolean(connectionError)}
                       />
-                      <span>
-                        <strong>Lady Box 隔离环境</strong>
-                        <small>
-                          {running
-                            ? runtimeLabel
-                            : setupProxy
-                              ? "自备代理订阅、YAML 配置或节点"
-                              : nativeGuestLabel ? `${nativeGuestLabel} 客机已安装` : "代理已配置，首次启动会下载开发环境"}
-                        </small>
-                      </span>
                     </div>
-                    {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} />}
-                    {!running && !nativeGuestLabel && status.local_vm_storage && !isRemoteClient() && <button className="storage-entry text-button" disabled={busy} onClick={() => openSettings("project")}>选择环境存储位置</button>}
-                    <div className="start-project-footer">
-                      <span>
-                        <i className={`status-dot ${network.mode}`} />
-                        {busy
-                          ? runtimeLabel
-                          : running
-                            ? network.label
-                            : setupProxy
-                              ? "等待配置代理"
-                              : "环境已停止"}
-                      </span>
-                      <button
-                        className="primary"
-                        data-terminal-location="start"
-                        disabled={busy || Boolean(connectionError) || (!running && !setupProxy &&
-                          ((!account?.guest_system && status.local_vm_storage && !isRemoteClient() && guestSystem === undefined) || !validGuestChoice(guestSystem)))}
-                        onClick={(event) => {
-                          if (!running && guestSystem?.activate) {
-                            api("/environment/guest-systems/activate", {}).then(() => native("reconnect")).catch((e) => setToast(e.message));
-                          } else if (!running && setupProxy) openSettings("network");
-                          else if (!running || !status.ready)
-                            startEnvironment(!running && guestSystem?.guest_system === "debian-13" && !guestSystem.clone ? { guest_system: "debian-13" } : !running && guestSystem ? {
-                              guest_system: guestSystem.guest_system, media: guestSystem.media, sha256: guestSystem.sha256,
-                              clone_key: guestSystem.clone_key,
-                              editor_terms: guestSystem.editor_terms,
-                            } : {});
-                          else if (!workspace && projectsAvailable)
-                            setProjectDialog({ path: "" });
-                          else newTerminal(workspace, event.currentTarget);
-                        }}
-                      >
-                        {busy ? (
-                          <LoaderCircle size={16} className="spin" />
-                        ) : !running && setupProxy ? (
-                          <Globe2 size={16} />
-                        ) : !running ? (
-                          <Power size={16} />
-                        ) : !status.ready ? (
-                          <RefreshCw size={16} />
-                        ) : !workspace && projectsAvailable ? (
-                          <FolderOpen size={16} />
-                        ) : (
-                          <TerminalSquare size={16} />
-                        )}
-                        {busy
-                          ? "正在处理…"
-                          : !running
-                            ? setupProxy
-                              ? "配置网络与代理"
-                              : guestSystem?.activate ? "打开工作台" : guestSystem?.pending ? "继续安装" :
-                                guestSystem && guestSystem.guest_system !== "debian-13" ? "安装客户机" : "启动 Lady Box 环境"
-                            : !status.ready
-                              ? "恢复浏览器"
-                              : !workspace && projectsAvailable
-                                ? "打开项目"
-                                : "新建终端"}
-                      </button>
-                    </div>
-                    {terminalMenuAt("start")}
-                  </div>
-                  {running && (
-                    <div className="welcome-shortcuts">
-                      {macGuest && <MacOSLogin disabled={!status.ready || busy} />}
-                      <button onClick={newTerminalHere} data-terminal-location="shortcuts" aria-haspopup="menu" disabled={busy}>
-                        <TerminalSquare size={16} />
-                        新建终端
-                      </button>
-                      <button
-                        onClick={() => openEditor(contentWorkspace)}
-                        disabled={!status.ready || busy || !editorAvailable}
-                        title={editorAvailable ? undefined : "当前环境尚未接通文件编辑器，可使用 PowerShell 管理隔离工作目录中的文件"}
-                      >
-                        <FileCode2 size={16} />
-                        浏览文件
-                      </button>
-                    </div>
+                  ) : (
+                    <>
+                      <header className="welcome-header">
+                        <img className="welcome-logo" src={brandLogo} alt="Lady Box" />
+                        <div className="welcome-title-group">
+                          <h1>
+                            {busy
+                              ? status.job.kind === "stop"
+                                ? "正在停止 Lady Box 环境"
+                                : status.job.kind === "storage"
+                                  ? "正在调整环境存储"
+                                  : status.job.kind === "project"
+                                    ? "正在打开项目"
+                                    : "正在准备 Lady Box 环境"
+                              : running
+                                ? !status.ready
+                                  ? "Lady Box 环境正在连接"
+                                  : "Lady Box 环境已就绪"
+                                : setupProxy
+                                  ? "为 Claude 准备独立工作区"
+                                  : "先启动 Lady Box 环境"}
+                          </h1>
+                          <p className="welcome-subtitle">
+                            <SafetyMessage
+                              message={
+                                busy
+                                  ? status.job.message
+                                  : running
+                                    ? !status.ready
+                                      ? status.environment_update_error ||
+                                        "浏览器连接尚未就绪，可恢复连接或继续使用终端。"
+                                      : network.mode === "open"
+                                        ? status.guest_system === "windows-remote"
+                                          ? "网络与隔离检查已通过，可使用浏览器或隔离 PowerShell。"
+                                          : "网络与隔离检查已通过，可直接选择项目进入终端或打开浏览器。"
+                                        : `${network.label}。终端与${status.guest_system === "windows-remote" ? "隔离工作目录" : "本地文件"}仍可使用。`
+                                    : setupProxy
+                                      ? "先连接你的代理节点，再启动隔离浏览器、终端与编辑器。"
+                                      : "一键启动隔离环境，自动核验网络出口后开始工作。"
+                              }
+                            />
+                          </p>
+                        </div>
+                      </header>
+
+                      {!running && !nativeGuestLabel && (
+                        <ol className="onboarding-steps" aria-label="开始使用 Lady Box">
+                          {["配置代理", "启动环境", "开始工作"].map((label, index) => (
+                            <li
+                              key={label}
+                              aria-current={
+                                index === (setupProxy ? 0 : 1) ? "step" : undefined
+                              }
+                            >
+                              <span>{index + 1}</span>
+                              {label}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+
+                      <div className="start-project-box">
+                        <div className="environment-summary">
+                          <EnvironmentShield
+                            healthy={status.ready && network.mode === "open"}
+                            size={18}
+                          />
+                          <span className="environment-summary-text">
+                            <strong>Lady Box 隔离环境</strong>
+                            <small>
+                              {running
+                                ? [
+                                    runtimeLabel,
+                                    (status.safety?.exit_ip || status.location?.ip) &&
+                                      `${status.safety?.exit_ip || status.location?.ip}${status.location?.country ? ` (${status.location.country})` : ""}`,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")
+                                : setupProxy
+                                  ? "支持订阅链接、YAML 配置或手动节点"
+                                  : nativeGuestLabel
+                                    ? `${nativeGuestLabel} 客机已就绪`
+                                    : "代理已配置，首次启动将自动准备客机"}
+                            </small>
+                          </span>
+                          <span className="environment-status-pill">
+                            <i className={`status-dot ${network.mode}`} />
+                            {busy
+                              ? runtimeLabel
+                              : running
+                                ? network.label
+                                : setupProxy
+                                  ? "待配代理"
+                                  : "已停止"}
+                          </span>
+                          <button
+                            className="primary"
+                            data-terminal-location="start"
+                            disabled={
+                              busy ||
+                              Boolean(connectionError) ||
+                              (!running &&
+                                !setupProxy &&
+                                ((!account?.guest_system &&
+                                  status.local_vm_storage &&
+                                  !isRemoteClient() &&
+                                  guestSystem === undefined) ||
+                                  !validGuestChoice(guestSystem)))
+                            }
+                            onClick={(event) => {
+                              if (!running && guestSystem?.activate) {
+                                api("/environment/guest-systems/activate", {})
+                                  .then(() => native("reconnect"))
+                                  .catch((e) => setToast(e.message));
+                              } else if (!running && setupProxy) openSettings("network");
+                              else if (!running || !status.ready)
+                                startEnvironment(
+                                  !running &&
+                                    guestSystem?.guest_system === "debian-13" &&
+                                    !guestSystem.clone
+                                    ? { guest_system: "debian-13" }
+                                    : !running && guestSystem
+                                      ? {
+                                          guest_system: guestSystem.guest_system,
+                                          media: guestSystem.media,
+                                          sha256: guestSystem.sha256,
+                                          clone_key: guestSystem.clone_key,
+                                          editor_terms: guestSystem.editor_terms,
+                                        }
+                                      : {},
+                                );
+                              else if (!workspace && projectsAvailable)
+                                setProjectDialog({ path: "" });
+                              else newTerminal(workspace, event.currentTarget);
+                            }}
+                          >
+                            {busy ? (
+                              <LoaderCircle size={14} className="spin" />
+                            ) : !running && setupProxy ? (
+                              <Globe2 size={14} />
+                            ) : !running ? (
+                              <Power size={14} />
+                            ) : !status.ready ? (
+                              <RefreshCw size={14} />
+                            ) : !workspace && projectsAvailable ? (
+                              <FolderOpen size={14} />
+                            ) : (
+                              <TerminalSquare size={14} />
+                            )}
+                            {busy
+                              ? "正在处理…"
+                              : !running
+                                ? setupProxy
+                                  ? "配置网络与代理"
+                                  : guestSystem?.activate
+                                    ? "打开工作台"
+                                    : guestSystem?.pending
+                                      ? "继续安装"
+                                      : guestSystem &&
+                                          guestSystem.guest_system !== "debian-13"
+                                        ? "安装客户机"
+                                        : "启动 Lady Box 环境"
+                                : !status.ready
+                                  ? "恢复浏览器"
+                                  : !workspace && projectsAvailable
+                                    ? "打开项目"
+                                    : "新建终端"}
+                          </button>
+                        </div>
+                        {!busy &&
+                          !running &&
+                          !account?.guest_system &&
+                          status.local_vm_storage &&
+                          !isRemoteClient() && (
+                            <GuestSystemPicker
+                              system={guestSystem}
+                              onChange={setGuestSystem}
+                            />
+                          )}
+                        {!running &&
+                          !nativeGuestLabel &&
+                          status.local_vm_storage &&
+                          !isRemoteClient() && (
+                            <div className="start-project-subbar">
+                              <button
+                                className="storage-entry text-button"
+                                disabled={busy}
+                                onClick={() => openSettings("project")}
+                              >
+                                选择环境存储位置
+                              </button>
+                            </div>
+                          )}
+                        {terminalMenuAt("start")}
+                      </div>
+
+                      {running && (
+                        <>
+                          <div className="welcome-shortcuts">
+                            {macGuest && (
+                              <MacOSLogin disabled={!status.ready || busy} />
+                            )}
+                            <button
+                              onClick={newTerminalHere}
+                              data-terminal-location="shortcuts"
+                              aria-haspopup="menu"
+                              disabled={busy}
+                            >
+                              <TerminalSquare size={14} />
+                              新建终端
+                            </button>
+                            <button
+                              onClick={() => openEditor(contentWorkspace)}
+                              disabled={!status.ready || busy || !editorAvailable}
+                              title={
+                                editorAvailable
+                                  ? undefined
+                                  : "当前环境尚未接通文件编辑器，可使用 PowerShell 管理隔离工作目录中的文件"
+                              }
+                            >
+                              <FileCode2 size={14} />
+                              浏览文件
+                            </button>
+                            {browserAvailable && (
+                              <button
+                                onClick={openBrowser}
+                                disabled={!status.ready || busy}
+                              >
+                                <Globe2 size={14} />
+                                打开浏览器
+                              </button>
+                            )}
+                          </div>
+                          {terminalMenuAt("shortcuts")}
+
+                          <div className="workbench-overview-grid">
+                            <section className="overview-card">
+                              <div className="overview-card-head">
+                                <strong>已连接项目</strong>
+                                {projectsAvailable && (
+                                  <button
+                                    className="text-button"
+                                    disabled={busy}
+                                    onClick={() => setProjectDialog({ path: "" })}
+                                  >
+                                    <Plus size={12} />
+                                    添加
+                                  </button>
+                                )}
+                              </div>
+                              {projects.length ? (
+                                <ul className="overview-list">
+                                  {projects.slice(0, 5).map((path) => {
+                                    const name = projectName(path, groups);
+                                    const count = displayTabs.filter(
+                                      (t) =>
+                                        t.kind === "terminal" &&
+                                        t.workspace === path,
+                                    ).length;
+                                    return (
+                                      <li key={path} className="overview-row">
+                                        <button
+                                          className="overview-row-main"
+                                          title={path}
+                                          disabled={busy}
+                                          onClick={(event) => {
+                                            setSelectedProject(path);
+                                            newTerminal(path, event.currentTarget);
+                                          }}
+                                        >
+                                          <Folder size={13} />
+                                          <span>{name}</span>
+                                          {count > 0 && (
+                                            <small className="overview-badge">
+                                              {count} 终端
+                                            </small>
+                                          )}
+                                        </button>
+                                        {editorAvailable && (
+                                          <button
+                                            className="icon-button"
+                                            title={`打开 ${name} 编辑器`}
+                                            disabled={!status.ready || busy}
+                                            onClick={() => openEditor(path)}
+                                          >
+                                            <ExternalLink size={12} />
+                                          </button>
+                                        )}
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              ) : (
+                                <p className="overview-empty">
+                                  {projectsAvailable
+                                    ? "尚未挂载本地目录，点击右上角添加项目。"
+                                    : "隔离目录已就绪，可直接新建终端。"}
+                                </p>
+                              )}
+                            </section>
+
+                            <section className="overview-card">
+                              <div className="overview-card-head">
+                                <strong>活跃终端与会话</strong>
+                                {browserTabs.length > 0 && (
+                                  <button
+                                    className="text-button"
+                                    onClick={openBrowser}
+                                  >
+                                    {browserTabs.length} 个网页
+                                  </button>
+                                )}
+                              </div>
+                              {displayTabs.some((t) => t.kind === "terminal") ||
+                              cliSessions.sessions.length ? (
+                                <ul className="overview-list">
+                                  {displayTabs
+                                    .filter((t) => t.kind === "terminal")
+                                    .slice(0, 4)
+                                    .map((tab) => (
+                                      <li key={tab.id} className="overview-row">
+                                        <button
+                                          className="overview-row-main"
+                                          onClick={() => select(tab.id)}
+                                        >
+                                          <TerminalSquare size={13} />
+                                          <span>
+                                            {tabName(
+                                              tab,
+                                              metadata,
+                                              projectName(tab.workspace, groups),
+                                            )}
+                                          </span>
+                                          <small className="overview-meta">
+                                            {projectName(tab.workspace, groups)}
+                                          </small>
+                                        </button>
+                                      </li>
+                                    ))}
+                                  {cliSessions.sessions
+                                    .filter(
+                                      (s) =>
+                                        !s.running &&
+                                        !displayTabs.some(
+                                          (t) => t.cli_session_id === s.id,
+                                        ),
+                                    )
+                                    .slice(0, 3)
+                                    .map((session) => (
+                                      <li
+                                        key={session.id}
+                                        className="overview-row"
+                                      >
+                                        <button
+                                          className="overview-row-main"
+                                          disabled={
+                                            busy || openingSession === session.id
+                                          }
+                                          onClick={() =>
+                                            openSessionTerminal(session)
+                                          }
+                                        >
+                                          <TerminalSquare size={13} />
+                                          <span>
+                                            {session.title || "Claude 会话"}
+                                          </span>
+                                          <small className="overview-meta">
+                                            恢复
+                                          </small>
+                                        </button>
+                                      </li>
+                                    ))}
+                                </ul>
+                              ) : (
+                                <p className="overview-empty">
+                                  暂无打开的终端，在项目右侧点击终端图标即可启动。
+                                </p>
+                              )}
+                            </section>
+                          </div>
+                        </>
+                      )}
+                    </>
                   )}
-                  {terminalMenuAt("shortcuts")}
-                  {!running && !nativeGuestLabel && (
-                    <p className="welcome-hint">
-                      {setupProxy
-                        ? "Lady Box 不提供代理或 Claude 账户。连接后，在 Lady Box 内完成 Claude 登录。"
-                        : "首次安装时可在操作详情中查看下载和配置进度；中断后可以继续安装。"}
-                    </p>
-                  )}
-                  {running && status.ready && (
-                    <p className="welcome-hint">
-                      {status.guest_system === "windows-remote" ? "PowerShell 和浏览器无需 Claude 登录。只有使用 Claude 时才需要登录账户。" : <>打开项目后，在终端输入 <code>claude</code>，按提示登录你的账户。</>}
-                      <br />
-                      {status.guest_system === "windows-remote" ? "文件保存在云端隔离工作目录中，不会挂载你的本地文件夹。" : isRemoteClient() ? "打开的项目位于云端，编辑和删除会直接影响云端文件。" : "打开的项目与本机共享，编辑和删除文件会同步。"}
-                    </p>
-                  )}
-                  </>}
+
                   {status.project_error && (
                     <div className="start-error" role="alert">
                       <strong>部分项目文件夹尚未连接</strong>
@@ -1840,18 +2094,26 @@ function App() {
                               <strong>{projectName(path, groups)}</strong>
                               <span className="project-error-path">{path}</span>
                               <p>{message}</p>
-                              <ProjectRecovery recovery={recovery} disabled={!status.ready || busy}
-                                onRetry={() => setProjectDialog({ path })} onSettings={() => openSettings("project")} />
+                              <ProjectRecovery
+                                recovery={recovery}
+                                disabled={!status.ready || busy}
+                                onRetry={() => setProjectDialog({ path })}
+                                onSettings={() => openSettings("project")}
+                              />
                             </li>
                           ))}
                         </ul>
-                      ) : <p>{status.project_error}</p>}
+                      ) : (
+                        <p>{status.project_error}</p>
+                      )}
                     </div>
                   )}
                   {!storageRecovery && !setupProgress && status.job?.error && (
                     <div className="start-error" role="alert">
                       <strong>{status.job.message || "本次操作未完成"}</strong>
-                      <p><SafetyMessage message={status.job.error} /></p>
+                      <p>
+                        <SafetyMessage message={status.job.error} />
+                      </p>
                       {status.can_restore && (
                         <button
                           className="text-button"
@@ -1878,14 +2140,14 @@ function App() {
             {sidebarCollapsed && <AppUpdateButton updates={appUpdates} />}
             <button onClick={() => setSafetyOpen(true)} title="网络与隔离检查">
               <EnvironmentShield
-                size={14}
+                size={12}
                 healthy={status.ready && network.mode === "open"}
               />
               <span>{running ? network.label : "网络检查"}</span>
             </button>
             <span className="status-divider" />
             <button onClick={() => openSettings("network")}>
-              <MapPin size={12} />
+              <MapPin size={11} />
               <span>
                 {status.network_error
                   ? "出口待确认"
@@ -1894,13 +2156,15 @@ function App() {
                         status.safety?.exit_ip || status.location?.ip,
                         status.location?.country,
                         status.location?.city,
-                      ].filter(Boolean).join(" · ")
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
                     : "指定代理出口"}
               </span>
             </button>
             <span className="status-divider" />
             <button onClick={() => openSettings("region")}>
-              <Clock3 size={12} />
+              <Clock3 size={11} />
               {settings.timezone}
               {settings.auto_timezone ? " · 自动" : ""}
             </button>
@@ -1912,31 +2176,38 @@ function App() {
               selected={proxy?.selected}
             />
             <span className="status-spacer" />
-            <AudioControls audio={audio} />
-            <EnvironmentClock timezone={settings.timezone} clock12Hour={settings.clock_12_hour} />
             <span className="status-feedback" role="status">
-              <SafetyMessage message={toast ||
-                (busy
-                  ? status.job.message
-                  : running
-                    ? status.ready
-                      ? isRemoteClient() ? "文件保存在云端" : "文件与本机同步"
-                      : "环境运行中 · 浏览器待恢复"
-                    : "")} />
+              <SafetyMessage
+                message={
+                  toast ||
+                  (busy
+                    ? status.job.message
+                    : running && !status.ready
+                      ? "环境运行中 · 浏览器待恢复"
+                      : "")
+                }
+              />
             </span>
+            <AudioControls audio={audio} />
+            <EnvironmentClock
+              timezone={settings.timezone}
+              clock12Hour={settings.clock_12_hour}
+            />
             {status.job?.log && (
               <button title="操作详情" onClick={() => setDetails(true)}>
-                <MoreHorizontal size={15} />
+                <MoreHorizontal size={13} />
               </button>
             )}
             <button
               onClick={stop}
               disabled={
-                Boolean(startRequest) || (!running && !busy) || (status?.job?.kind === "stop" && busy)
+                Boolean(startRequest) ||
+                (!running && !busy) ||
+                (status?.job?.kind === "stop" && busy)
               }
               title="停止当前环境"
             >
-              <Power size={12} />
+              <Power size={11} />
               <span>停止环境</span>
             </button>
           </footer>

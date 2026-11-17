@@ -139,15 +139,15 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
   return <section className="archived-sessions" aria-label="已归档会话">
     <h2 className="archive-page-title">已归档会话</h2>
     <div className="archive-toolbar">
-      <div className="archive-search"><Search size={18} aria-hidden="true" />
+      <div className="archive-search"><Search size={14} aria-hidden="true" />
         <input type="search" aria-label="搜索已归档的会话" placeholder="搜索已归档的会话" value={query} disabled={busy} onChange={event => resetSelection(setQuery, event.target.value)} />
       </div>
       <InlineSelect aria-label="会话筛选" value={filter} disabled={busy} onValueChange={value => resetSelection(setFilter, value)}
-        displayLabel={<span className="archive-filter-label"><ListFilter size={17}/><span>{archiveFilters[filter]}</span></span>}>
+        displayLabel={<span className="archive-filter-label"><ListFilter size={14}/><span>{archiveFilters[filter]}</span></span>}>
         {Object.entries(archiveFilters).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </InlineSelect>
       <InlineSelect aria-label="项目筛选" value={selectedProject} disabled={busy} onValueChange={value => resetSelection(setProject, value)}
-        displayLabel={<span className="archive-filter-label"><Folder size={17}/><span>{selectedProject ? projectLabel(selectedProject) : "所有项目"}</span></span>}>
+        displayLabel={<span className="archive-filter-label"><Folder size={14}/><span>{selectedProject ? projectLabel(selectedProject) : "所有项目"}</span></span>}>
         <option value="">所有项目</option>
         {projects.map(path => <option key={path} value={path}>{projects.some(other => other !== path && projectLabel(other) === projectLabel(path)) ? path : projectLabel(path)}</option>)}
       </InlineSelect>
@@ -178,7 +178,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
     {[...groups].map(([path,items]) => <section className="archive-project" key={path} aria-label={projectLabel(path) + "的已归档会话"}>
       <header className="archive-project-heading">
         <ArchiveSelection items={items} selected={selected} onToggle={toggleSelection} disabled={busy} label={`全选项目 ${path} 的当前筛选结果`} />
-        <Folder size={18}/><h3 title={path}>{projectLabel(path)}</h3><span>{items.length} 个会话</span></header>
+        <Folder size={14}/><h3 title={path}>{projectLabel(path)}</h3><span>{items.length} 个会话</span></header>
       <div className="archive-project-list">{items.map(session => {
         const date = new Date(session.updated_at);
         return <article className="archived-session" key={session.id}>
@@ -190,7 +190,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
             <div className="archived-session-actions">
               <button className="archive-icon-button" aria-label={session.deleting ? "重试删除" : "删除会话"} title={session.deleting ? "重试删除" : "删除会话"}
                 disabled={busy || !ready} onClick={() => { setBulkConfirm(null); session.deleting ? change([session], "purge") : setConfirming(session.id); }}>
-                {session.deleting ? <RefreshCw size={16}/> : <Trash2 size={16}/>}</button>
+                {session.deleting ? <RefreshCw size={14}/> : <Trash2 size={14}/>}</button>
               <button className="archive-restore" disabled={busy || session.deleting} onClick={() => change([session], "restore")}>取消归档</button>
             </div>
           </div>

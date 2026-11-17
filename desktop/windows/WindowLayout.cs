@@ -7,8 +7,8 @@ internal sealed record WindowPlacement(int X, int Y, int Width, int Height, int 
 internal static class WindowLayout
 {
     public static Size Minimum(Rectangle work, int dpi) => new(
-        Math.Min(work.Width, (int)Math.Round(820 * dpi / 96.0)),
-        Math.Min(work.Height, (int)Math.Round(580 * dpi / 96.0)));
+        Math.Min(work.Width, (int)Math.Round(900 * dpi / 96.0)),
+        Math.Min(work.Height, (int)Math.Round(560 * dpi / 96.0)));
 
     public static Rectangle Bounds(Rectangle work, int dpi, WindowPlacement? saved)
     {
@@ -22,8 +22,9 @@ internal static class WindowLayout
         }
         else
         {
-            var scale = Math.Min(work.Width * .85 / 1280, work.Height * .85 / 850);
-            width = (int)Math.Round(1280 * scale); height = (int)Math.Round(850 * scale);
+            var dpiScale = dpi / 96.0;
+            width = Math.Min((int)Math.Round(1200 * dpiScale), (int)Math.Round(work.Width * 0.90));
+            height = Math.Min((int)Math.Round(780 * dpiScale), (int)Math.Round(work.Height * 0.90));
             x = work.Left + (work.Width - width) / 2;
             y = work.Top + (work.Height - height) / 2;
         }

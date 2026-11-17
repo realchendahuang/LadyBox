@@ -23,7 +23,7 @@ import { useWindowVisibility } from "./window-visibility";
 import { displayGeometry, displaySizeSync, watchPixelRatio } from "./remote-display.mjs";
 import { installLocalCursorFallback } from "./remote-cursor.mjs";
 import { guestKeys } from "./guest-keys.mjs";
-import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { SessionAccount } from "./session-account";
 import "@xterm/xterm/css/xterm.css";
 
@@ -284,7 +284,7 @@ export const RemoteView = forwardRef(function RemoteView(
       )}
       {connection !== "connected" && (
         <div className="view-overlay">
-          <RefreshCw className={connection === "connecting" ? "spin" : ""} />
+          <RefreshCw size={16} className={connection === "connecting" ? "spin" : ""} />
           <h3>
             {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
           </h3>
@@ -341,7 +341,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       } },
       fontFamily: theme.fonts.code || systemCodeFont,
       fontSize: appearance.codeFontSize,
-      lineHeight: 1.3,
+      lineHeight: 1.25,
       cursorBlink: true,
       macOptionClickForcesSelection: true,
       minimumContrastRatio: 4.5,

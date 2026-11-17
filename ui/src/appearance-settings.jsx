@@ -14,7 +14,7 @@ import {
   TriangleAlert,
   CircleX,
 } from "lucide-react";
-import { api, native, nativeAvailable } from "./api";
+import { native, nativeAvailable } from "./api";
 import { useAppearance } from "./appearance";
 import { isLinux } from "./platform.mjs";
 import {
@@ -39,22 +39,27 @@ import {
   themeVariables,
 } from "./appearance-state.mjs";
 
-const codeFontSuggestions = ["SF Mono", "Menlo", "Monaco", "JetBrains Mono"];
+const codeFontSuggestions = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco"];
 const linuxCodeFontSuggestions = [
-  "Sarasa Mono SC", "Noto Sans Mono CJK SC", "Noto Sans Mono",
-  "JetBrains Mono", "Ubuntu Mono", "DejaVu Sans Mono",
+  "Sarasa Mono SC",
+  "Noto Sans Mono CJK SC",
+  "Noto Sans Mono",
+  "JetBrains Mono",
+  "Ubuntu Mono",
+  "DejaVu Sans Mono",
 ];
 
 async function installedLinuxCodeFonts() {
-  // A local-only source fails for a missing face, even when CSS can render a fallback.
-  const results = await Promise.all(linuxCodeFontSuggestions.map(async (name) => {
-    try {
-      await new FontFace(name, `local("${name}")`).load();
-      return name;
-    } catch {
-      return null;
-    }
-  }));
+  const results = await Promise.all(
+    linuxCodeFontSuggestions.map(async (name) => {
+      try {
+        await new FontFace(name, `local("${name}")`).load();
+        return name;
+      } catch {
+        return null;
+      }
+    }),
+  );
   return results.filter(Boolean);
 }
 
@@ -69,7 +74,8 @@ function SettingRow({ label, description, children }) {
     </div>
   );
 }
-function FontSizeInput({ label, value, min, onChange }) {
+
+function FontSizeInput({ label, value, min, max = 20, onChange }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   return (
@@ -78,12 +84,12 @@ function FontSizeInput({ label, value, min, onChange }) {
         aria-label={label}
         type="number"
         min={min}
-        max="24"
+        max={max}
         value={text}
         onChange={(event) => {
           setText(event.target.value);
           const number = Number(event.target.value);
-          if (Number.isInteger(number) && number >= min && number <= 24)
+          if (Number.isInteger(number) && number >= min && number <= max)
             onChange(number);
         }}
         onBlur={() => setText(String(value))}
@@ -92,6 +98,7 @@ function FontSizeInput({ label, value, min, onChange }) {
     </div>
   );
 }
+
 function ColorField({ label, value, onChange, onReset }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
@@ -136,7 +143,7 @@ function ColorField({ label, value, onChange, onReset }) {
             title="恢复自动颜色"
             onClick={onReset}
           >
-            <RotateCcw size={13} />
+            <RotateCcw size={12} />
           </button>
         )}
       </div>
@@ -146,33 +153,40 @@ function ColorField({ label, value, onChange, onReset }) {
     </div>
   );
 }
-function ThemeCard({ variant, value, active, onChange, codeFonts }) {
-  const [advanced, setAdvanced] = useState(false);
+
+function ThemePresetStrip({
+  variant,
+  value,
+  active,
+  selected,
+  onSelect,
+  onChange,
+}) {
   const label = variant === "light" ? "浅色主题" : "深色主题";
+  const Icon = variant === "light" ? Sun : Moon;
   const options = presets[variant];
-  const patch = (delta) => onChange({ ...value, preset: "custom", ...delta });
   const vars = themeVariables(value, variant);
-  const terminal = terminalTheme(value, variant);
-  const setColor = (field, key, color) => {
-    const next = { ...value[field] };
-    if (color === undefined) delete next[key];
-    else next[key] = color;
-    patch({ [field]: next });
-  };
   return (
-    <section
-      className={`appearance-theme-card ${active ? "current" : ""}`}
-      aria-label={label}
-    >
-      <div className="theme-card-heading">
-        <strong>{label}</strong>
-        {active && <small>当前使用</small>}
+    <div className={`theme-preset-row ${selected ? "selected" : ""}`}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        className="theme-variant-tab"
+        onClick={onSelect}
+      >
+        <Icon size={13} />
+        <span>{label}</span>
+        {active && <small className="theme-active-badge">生效</small>}
+      </button>
+      <div className="theme-preset-picker">
         <InlineSelect
           aria-label={label + "预设"}
           value={value.preset}
-          onValueChange={(next) =>
-            onChange(applyThemePreset(value, variant, next))
-          }
+          onValueChange={(next) => {
+            onSelect();
+            onChange(applyThemePreset(value, variant, next));
+          }}
         >
           {presetGroups.map((group) => (
             <optgroup key={group} label={group}>
@@ -193,50 +207,101 @@ function ThemeCard({ variant, value, active, onChange, codeFonts }) {
         </InlineSelect>
       </div>
       <div
-        className="theme-miniature"
-        aria-hidden="true"
-        style={{ ...vars, background: value.surface, color: value.ink }}
+        className="theme-status-preview"
+        aria-label={label + "状态配色预览"}
+        style={{ background: value.surface }}
       >
-        <div className="mini-sidebar" style={{ background: vars["--sidebar"] }}>
-          <i />
-          <i />
-          <i />
-        </div>
-        <div className="mini-content">
-          <span style={{ background: vars["--strong"] }} />
-          <span />
-          <div
-            style={{ borderColor: vars["--line"], background: vars["--input"] }}
-          >
+        <span style={{ color: vars["--success"] }}>
+          <CircleCheck size={11} />
+          成功
+        </span>
+        <span style={{ color: vars["--warning"] }}>
+          <TriangleAlert size={11} />
+          警告
+        </span>
+        <span style={{ color: vars["--danger"] }}>
+          <CircleX size={11} />
+          错误
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function ThemeCard({
+  appearance,
+  activeVariant,
+  selectedVariant,
+  onSelectVariant,
+  onPatchVariant,
+  codeFonts,
+}) {
+  const [advanced, setAdvanced] = useState(false);
+  const variant = selectedVariant;
+  const value = appearance[variant + "Theme"];
+  const label = variant === "light" ? "浅色主题" : "深色主题";
+  const onChange = (next) => onPatchVariant(variant, next);
+  const patch = (delta) => onChange({ ...value, preset: "custom", ...delta });
+  const vars = themeVariables(value, variant);
+  const terminal = terminalTheme(value, variant);
+  const setColor = (field, key, color) => {
+    const next = { ...value[field] };
+    if (color === undefined) delete next[key];
+    else next[key] = color;
+    patch({ [field]: next });
+  };
+  return (
+    <section
+      className={`appearance-theme-card ${activeVariant === variant ? "current" : ""}`}
+      aria-label="配色方案编辑器"
+    >
+      <div className="theme-card-top" role="tablist" aria-label="编辑配色模式">
+        {["light", "dark"].map((key) => (
+          <ThemePresetStrip
+            key={key}
+            variant={key}
+            value={appearance[key + "Theme"]}
+            active={activeVariant === key}
+            selected={selectedVariant === key}
+            onSelect={() => onSelectVariant(key)}
+            onChange={(next) => onPatchVariant(key, next)}
+          />
+        ))}
+      </div>
+
+      <div className="theme-overview-row">
+        <div
+          className="theme-miniature"
+          aria-hidden="true"
+          style={{ ...vars, background: value.surface, color: value.ink }}
+        >
+          <div className="mini-sidebar" style={{ background: vars["--sidebar"] }}>
             <i />
-            <b style={{ background: value.accent }} />
+            <i />
+            <i />
+          </div>
+          <div className="mini-content">
+            <span style={{ background: vars["--strong"] }} />
+            <span />
+            <div
+              style={{ borderColor: vars["--line"], background: vars["--input"] }}
+            >
+              <i />
+              <b style={{ background: value.accent }} />
+            </div>
           </div>
         </div>
-      </div>
-      <div className="theme-preset-summary">
-        <p>
-          {presetInfo[value.preset]?.description ||
-            "自定义配色，可另存为主题以便下次使用。"}
-        </p>
-        <div
-          className="theme-status-preview"
-          aria-label={label + "状态配色预览"}
-          style={{ background: value.surface }}
-        >
-          <span style={{ color: vars["--success"] }}>
-            <CircleCheck size={13} />
-            成功
-          </span>
-          <span style={{ color: vars["--warning"] }}>
-            <TriangleAlert size={13} />
-            警告
-          </span>
-          <span style={{ color: vars["--danger"] }}>
-            <CircleX size={13} />
-            错误
-          </span>
+        <div className="theme-preset-summary">
+          <div className="theme-editing-caption">
+            <strong>正在调整：{label}</strong>
+          </div>
+          <p>
+            {presetInfo[value.preset]?.description ||
+              "自定义配色，可另存为主题以便下次复用。"}
+          </p>
         </div>
       </div>
+
       <div className="theme-base-colors">
         {[
           ["accent", "强调色"],
@@ -251,18 +316,20 @@ function ThemeCard({ variant, value, active, onChange, codeFonts }) {
           />
         ))}
       </div>
+
       <button
+        type="button"
         className="theme-customize"
         onClick={() => setAdvanced(!advanced)}
         aria-expanded={advanced}
       >
-        自定义
-        <ChevronDown size={14} className={advanced ? "rotated" : ""} />
+        <span>自定义高级颜色与字体（{label}）</span>
+        <ChevronDown size={13} className={advanced ? "rotated" : ""} />
       </button>
       {advanced && (
         <div className="theme-options">
           <p className="theme-options-hint">
-            未单独设置的颜色随基础配色自动调整。
+            未单独指定的元素颜色随基础三色自动派生。
           </p>
           {colorGroups.map((group) => (
             <details className="theme-color-group" key={group.label}>
@@ -308,11 +375,12 @@ function ThemeCard({ variant, value, active, onChange, codeFonts }) {
             }}
             aria-label={label + "终端预览"}
           >
-            <span style={{ color: terminal.green }}>~/cage</span> ${" "}
-            <span style={{ color: terminal.blue }}>echo</span> hello
+            <span style={{ color: terminal.green }}>~/ladybox</span> ${" "}
+            <span style={{ color: terminal.blue }}>claude</span> --resume
             <i style={{ background: terminal.cursor }} />
           </div>
           <button
+            type="button"
             className="theme-reset-colors"
             disabled={
               !Object.keys(value.colors || {}).length &&
@@ -320,49 +388,55 @@ function ThemeCard({ variant, value, active, onChange, codeFonts }) {
             }
             onClick={() => patch({ colors: {}, terminal: {} })}
           >
-            <RotateCcw size={13} />
+            <RotateCcw size={12} />
             恢复全部自动颜色
           </button>
-          <label>
-            对比度 <output>{value.contrast}</output>
-            <input
-              aria-label={label + "对比度"}
-              type="range"
-              min="0"
-              max="100"
-              value={value.contrast}
-              onChange={(e) => patch({ contrast: Number(e.target.value) })}
-            />
-          </label>
-          <label>
-            界面字体
-            <InlineSelect editable
-              aria-label={label + "界面字体"}
-              value={value.fonts.ui}
-              placeholder="系统默认"
-              onValueChange={(next) =>
-                patch({ fonts: { ...value.fonts, ui: next } })
-              }
-            >
-              <option value="system-ui" />
-              <option value="PingFang SC" />
-              <option value="Helvetica Neue" />
-              <option value="Arial" />
-            </InlineSelect>
-          </label>
-          <label>
-            代码字体
-            <InlineSelect editable
-              aria-label={label + "代码字体"}
-              value={value.fonts.code}
-              placeholder="系统等宽字体"
-              onValueChange={(next) =>
-                patch({ fonts: { ...value.fonts, code: next } })
-              }
-            >
-              {codeFonts.map((name) => <option key={name} value={name} />)}
-            </InlineSelect>
-          </label>
+          <div className="theme-advanced-grid">
+            <label>
+              <span>对比度 <output>{value.contrast}</output></span>
+              <input
+                aria-label={label + "对比度"}
+                type="range"
+                min="0"
+                max="100"
+                value={value.contrast}
+                onChange={(e) => patch({ contrast: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              界面字体
+              <InlineSelect
+                editable
+                aria-label={label + "界面字体"}
+                value={value.fonts.ui}
+                placeholder="系统默认"
+                onValueChange={(next) =>
+                  patch({ fonts: { ...value.fonts, ui: next } })
+                }
+              >
+                <option value="system-ui" />
+                <option value="PingFang SC" />
+                <option value="Helvetica Neue" />
+                <option value="Arial" />
+              </InlineSelect>
+            </label>
+            <label>
+              代码字体
+              <InlineSelect
+                editable
+                aria-label={label + "代码字体"}
+                value={value.fonts.code}
+                placeholder="系统等宽字体"
+                onValueChange={(next) =>
+                  patch({ fonts: { ...value.fonts, code: next } })
+                }
+              >
+                {codeFonts.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </InlineSelect>
+            </label>
+          </div>
           <label className="appearance-switch">
             <span>半透明侧栏</span>
             <input
@@ -378,6 +452,7 @@ function ThemeCard({ variant, value, active, onChange, codeFonts }) {
     </section>
   );
 }
+
 function ThemeLibrary({ appearance, update, saving, onError }) {
   const themes = appearance.customThemes;
   const matching = themes.find((item) => sameTheme(item, appearance));
@@ -504,15 +579,15 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
       <div className="theme-library-heading">
         <div>
           <h4>我的主题</h4>
-          <p>保存浅色、深色两套配色与字体，随时切换或分享。</p>
+          <p>保存当前浅/深色组合，或导入导出 JSON 主题包。</p>
         </div>
         <div className="theme-file-actions">
-          <button disabled={busy || saving} onClick={importFile}>
-            <Upload size={14} />
+          <button type="button" disabled={busy || saving} onClick={importFile}>
+            <Upload size={13} />
             导入主题
           </button>
-          <button disabled={busy} onClick={exportFile}>
-            <Download size={14} />
+          <button type="button" disabled={busy} onClick={exportFile}>
+            <Download size={13} />
             导出主题
           </button>
         </div>
@@ -562,6 +637,7 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
           onChange={(e) => setName(e.target.value)}
         />
         <button
+          type="button"
           disabled={busy || saving || !name.trim()}
           onClick={() => save(false)}
         >
@@ -571,20 +647,22 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
       {current && (
         <div className="theme-library-manage">
           <span>
-            {dirty ? "当前配色有未存入主题的修改" : "当前配色与已保存主题一致"}
+            {dirty ? "当前配色有未保存修改" : "与已保存主题一致"}
           </span>
           {dirty && (
-            <button disabled={busy || saving} onClick={() => apply(current)}>
+            <button type="button" disabled={busy || saving} onClick={() => apply(current)}>
               恢复已保存配色
             </button>
           )}
           <button
+            type="button"
             disabled={busy || saving || !name.trim()}
             onClick={() => save(true)}
           >
             更新此主题
           </button>
           <button
+            type="button"
             disabled={busy || saving}
             onClick={() =>
               run(async () => {
@@ -617,47 +695,30 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
     </section>
   );
 }
+
 export function AppearanceSettings() {
   const { appearance, theme, variant, loading, saving, error, update, retry } =
     useAppearance();
   const [codeFonts, setCodeFonts] = useState(isLinux ? [] : codeFontSuggestions);
+  const [editingVariant, setEditingVariant] = useState(variant);
+  const [themeError, setThemeError] = useState("");
+  useEffect(() => {
+    setEditingVariant(variant);
+  }, [variant]);
   useEffect(() => {
     if (isLinux) void installedLinuxCodeFonts().then(setCodeFonts);
   }, []);
-  const [syncing, setSyncing] = useState(false),
-    [syncError, setSyncError] = useState(""),
-    [synced, setSynced] = useState(false),
-    [themeError, setThemeError] = useState("");
   const patch = (delta) => update((previous) => ({ ...previous, ...delta }));
-  const sync = async () => {
-    setSyncing(true);
-    setSyncError("");
-    setSynced(false);
-    try {
-      const value = await api("/appearance/codex");
-      if (
-        await update((previous) => ({
-          ...value,
-          customThemes: previous.customThemes,
-        }))
-      )
-        setSynced(true);
-    } catch (e) {
-      setSyncError(e.message);
-    } finally {
-      setSyncing(false);
-    }
-  };
   return (
     <div className="appearance-settings">
       <div className="section-title">
         <h3>外观</h3>
-        <p>更改自动保存并即时生效，无需重启项目。</p>
+        <p>更改自动保存并即时生效。</p>
       </div>
-      <fieldset disabled={loading || syncing} className="appearance-fields">
+      <fieldset disabled={loading} className="appearance-fields">
         <SettingRow
-          label="主题"
-          description="跟随系统，或固定使用浅色、深色外观。"
+          label="外观模式"
+          description="跟随系统，或固定使用浅色、深色主题。"
         >
           <div className="appearance-mode" role="group" aria-label="主题模式">
             {[
@@ -667,15 +728,28 @@ export function AppearanceSettings() {
             ].map(([mode, label, Icon]) => (
               <button
                 key={mode}
+                type="button"
                 aria-pressed={appearance.mode === mode}
                 onClick={() => patch({ mode })}
               >
-                <Icon size={15} />
+                <Icon size={13} />
                 {label}
               </button>
             ))}
           </div>
         </SettingRow>
+
+        <div className="theme-card-single">
+          <ThemeCard
+            appearance={appearance}
+            activeVariant={variant}
+            selectedVariant={editingVariant}
+            onSelectVariant={setEditingVariant}
+            onPatchVariant={(key, value) => patch({ [key + "Theme"]: value })}
+            codeFonts={codeFonts}
+          />
+        </div>
+
         <ThemeLibrary
           key={String(loading)}
           appearance={appearance}
@@ -688,38 +762,29 @@ export function AppearanceSettings() {
             {themeError}
           </div>
         )}
-        <div className="theme-card-grid">
-          {["light", "dark"].map((key) => (
-            <ThemeCard
-              key={key}
-              variant={key}
-              codeFonts={codeFonts}
-              value={appearance[key + "Theme"]}
-              active={variant === key}
-              onChange={(value) => patch({ [key + "Theme"]: value })}
-            />
-          ))}
-        </div>
-        <h4>字体</h4>
+
+        <h4>字体与尺度</h4>
         <SettingRow
           label="界面字号"
-          description="调整导航、标签和设置中的文字大小。"
+          description="导航、标签与设置界面的基准字号（推荐 13px）。"
         >
           <FontSizeInput
             label="界面字号"
             value={appearance.uiFontSize}
             min={12}
+            max={18}
             onChange={(value) => patch({ uiFontSize: value })}
           />
         </SettingRow>
         <SettingRow
           label="代码字号"
-          description="调整内置终端与代码预览的文字大小。"
+          description="内置终端与代码视图的等宽字号（推荐 12px）。"
         >
           <FontSizeInput
             label="代码字号"
             value={appearance.codeFontSize}
             min={10}
+            max={22}
             onChange={(value) => patch({ codeFontSize: value })}
           />
         </SettingRow>
@@ -727,7 +792,7 @@ export function AppearanceSettings() {
           className="appearance-sample"
           style={{ fontFamily: theme.fonts.ui || systemUIFont }}
         >
-          <span>在熟悉的工作区，专注下一步。</span>
+          <span>紧凑清爽的工作台，专注核心开发任务。</span>
           <code
             style={{
               fontFamily: theme.fonts.code || systemCodeFont,
@@ -737,10 +802,11 @@ export function AppearanceSettings() {
             const workspace = "Lady Box";
           </code>
         </div>
+
         <h4>显示与交互</h4>
         <SettingRow
           label="使用指针光标"
-          description="悬停在按钮等可交互元素上时显示手形。"
+          description="悬停在按钮等可交互控件上时显示手形。"
         >
           <label className="appearance-switch">
             <input
@@ -774,25 +840,12 @@ export function AppearanceSettings() {
             <option value="off">关闭</option>
           </InlineSelect>
         </SettingRow>
-        <div className="appearance-import">
-          <div>
-            <strong>沿用 Codex 的外观</strong>
-            <p>导入本机 Codex 当前的主题、配色与字体偏好。</p>
-          </div>
-          <button onClick={sync}>
-            {syncing ? (
-              <LoaderCircle size={15} className="spin" />
-            ) : (
-              <Download size={15} />
-            )}
-            从本机 Codex 同步
-          </button>
-        </div>
       </fieldset>
+
       <div className="appearance-save-state" role="status">
         {saving ? (
           <>
-            <LoaderCircle size={13} className="spin" />
+            <LoaderCircle size={12} className="spin" />
             正在保存…
           </>
         ) : error ? (
@@ -804,14 +857,14 @@ export function AppearanceSettings() {
           </>
         ) : (
           <>
-            <Check size={14} />
-            {synced ? "已同步 Codex 外观" : "更改自动保存，即时生效"}
+            <Check size={13} />
+            更改自动保存，即时生效
           </>
         )}
       </div>
-      {(error || syncError) && (
+      {error && (
         <div className="error-message" role="alert">
-          {syncError || error}
+          {error}
         </div>
       )}
     </div>

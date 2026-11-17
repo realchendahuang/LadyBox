@@ -1,5 +1,5 @@
 import { shortcut } from "./platform.mjs";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   FileCode2,
@@ -18,30 +18,47 @@ import {
 import { tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
 
-export function TabIcon({ kind, favicon, agent, accountNumber, size = 16 }) {
+export function TabIcon({ kind, favicon, agent, accountNumber, size = 14 }) {
   const [failed, setFailed] = useState("");
-  if (kind === "terminal" && agent) return <AgentIcon accountNumber={accountNumber} size={Math.max(20, size)} />;
-  if (kind === "terminal") return <TerminalSquare size={Math.max(20, size)} />;
+  if (kind === "terminal" && agent)
+    return <AgentIcon accountNumber={accountNumber} size={size} />;
+  if (kind === "terminal") return <TerminalSquare size={size} />;
   if (kind === "editor") return <FileCode2 size={size} />;
   if (kind === "browser-settings") return <Settings size={size} />;
-  if (typeof favicon === "string" && favicon.length <= 8192 &&
-      /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(favicon) && failed !== favicon)
-    return <img src={favicon} className="tab-favicon" alt="" width={size} height={size}
-      draggable={false} onError={() => setFailed(favicon)} />;
+  if (
+    typeof favicon === "string" &&
+    favicon.length <= 8192 &&
+    /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(favicon) &&
+    failed !== favicon
+  )
+    return (
+      <img
+        src={favicon}
+        className="tab-favicon"
+        alt=""
+        width={size}
+        height={size}
+        draggable={false}
+        onError={() => setFailed(favicon)}
+      />
+    );
   return <Globe2 size={size} />;
 }
 
 function TerminalAction({ label, icon: Icon, disabled, onClick }) {
   return (
-    <button className="icon-button" aria-label={label} disabled={disabled} onClick={onClick}>
-      <span className="terminal-action-label" aria-hidden="true">{label}</span>
-      <Icon size={14} />
+    <button
+      className="icon-button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon size={13} />
     </button>
   );
 }
 
-// Active content carries the strongest emphasis; titles and actions use the
-// existing paper/selected/muted tokens, 14px type and 8px spacing in both layouts.
 export function WorkspaceTabs({
   tabs,
   saved,
@@ -63,11 +80,13 @@ export function WorkspaceTabs({
   const [menu, setMenu] = useState(null);
   const [drag, setDrag] = useState(null);
   const [allOpen, setAllOpen] = useState(false);
+  const [allPos, setAllPos] = useState({ top: 40, left: 8 });
   const [query, setQuery] = useState("");
   const [width, setWidth] = useState(0);
   const pointer = useRef(null);
   const suppressClick = useRef(false);
   const trigger = useRef();
+  const allMenuRef = useRef();
   const list = useRef();
   useEffect(() => {
     if (!horizontal || !list.current) return;
@@ -77,27 +96,32 @@ export function WorkspaceTabs({
     observer.observe(list.current);
     return () => observer.disconnect();
   }, [horizontal]);
-  const gap = tabs.length > 20 ? 1 : 4;
+  const maxTabWidth = 196;
+  const gap = tabs.length > 20 ? 1 : 3;
   const available = Math.max(0, width - gap * Math.max(0, tabs.length - 1));
-  const regularWidth = Math.min(220, available / Math.max(1, tabs.length));
+  const regularWidth = Math.min(maxTabWidth, available / Math.max(1, tabs.length));
   const activeWidth =
     tabs.length > 1 && tabs.some((tab) => tab.id === active)
-      ? Math.min(220, Math.max(regularWidth, Math.min(160, available * 0.4)))
+      ? Math.min(maxTabWidth, Math.max(regularWidth, Math.min(150, available * 0.4)))
       : regularWidth;
   const otherWidth = Math.max(
     0,
     (available - activeWidth) / Math.max(1, tabs.length - 1),
   );
   const tabWidth = (id) =>
-    id === active ? activeWidth : Math.min(220, otherWidth);
+    id === active ? activeWidth : Math.min(maxTabWidth, otherWidth);
   const matchingTabs = tabs.filter((tab) =>
     `${tabName(tab, saved)} ${tab.url || ""}`
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
-  const firstFocusable = tabs.findIndex(tab => tab.historySession
-    ? !busy && openingSession !== tab.cli_session_id && !tab.sessionRunningElsewhere
-    : ready || tab.kind === "terminal");
+  const firstFocusable = tabs.findIndex((tab) =>
+    tab.historySession
+      ? !busy &&
+        openingSession !== tab.cli_session_id &&
+        !tab.sessionRunningElsewhere
+      : ready || tab.kind === "terminal",
+  );
   const finishDrag = (commit, event) => {
     const current = pointer.current;
     pointer.current = null;
@@ -107,7 +131,11 @@ export function WorkspaceTabs({
     suppressClick.current = true;
     if (!commit) return;
     const { clientX, clientY } = event;
-    if (!tabs.find(tab => tab.id === current.id)?.historySession && splitDrag.drop(current.id, clientX, clientY)) return;
+    if (
+      !tabs.find((tab) => tab.id === current.id)?.historySession &&
+      splitDrag.drop(current.id, clientX, clientY)
+    )
+      return;
     const over = document.elementFromPoint(clientX, clientY);
     if (!list.current?.contains(over)) return;
     if (horizontal) onReorder(current.id, null, current.order);
@@ -130,35 +158,57 @@ export function WorkspaceTabs({
   useEffect(() => () => splitDrag.clear(), []);
   const startDrag = (event, tab) => {
     suppressClick.current = false;
-    if (busy || (!ready && tab.kind !== "terminal") || event.button !== 0 ||
-        !event.isPrimary || event.target.closest(".tab-close, .terminal-row-actions, .session-owner")) return;
-    const items = [...list.current.querySelectorAll(":scope > [data-tab-id]")].map((node) => ({
-      id: node.dataset.tabId,
-      left: node.offsetLeft,
-      width: node.getBoundingClientRect().width,
-    }));
-    const group = horizontal || vertical ? items.filter(item =>
-      Boolean(saved[item.id]?.pinned) === Boolean(saved[tab.id]?.pinned)) : items;
+    if (
+      busy ||
+      (!ready && tab.kind !== "terminal") ||
+      event.button !== 0 ||
+      !event.isPrimary ||
+      event.target.closest(".tab-close, .terminal-row-actions, .session-owner")
+    )
+      return;
+    const items = [...list.current.querySelectorAll(":scope > [data-tab-id]")].map(
+      (node) => ({
+        id: node.dataset.tabId,
+        left: node.offsetLeft,
+        width: node.getBoundingClientRect().width,
+      }),
+    );
+    const group =
+      horizontal || vertical
+        ? items.filter(
+            (item) =>
+              Boolean(saved[item.id]?.pinned) === Boolean(saved[tab.id]?.pinned),
+          )
+        : items;
     pointer.current = {
-      id: tab.id, startX: event.clientX, startY: event.clientY,
-      items, group, order: items.map(item => item.id), moved: false,
+      id: tab.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      items,
+      group,
+      order: items.map((item) => item.id),
+      moved: false,
     };
-    (event.target.closest("button") || event.currentTarget).setPointerCapture(event.pointerId);
+    (event.target.closest("button") || event.currentTarget).setPointerCapture(
+      event.pointerId,
+    );
   };
   const moveDrag = (event) => {
     const current = pointer.current;
     if (!current) return;
     if (!event.buttons) return finishDrag(false);
     let dx = event.clientX - current.startX;
-    if (!current.moved && Math.hypot(dx, event.clientY - current.startY) < 5) return;
+    if (!current.moved && Math.hypot(dx, event.clientY - current.startY) < 5)
+      return;
     current.moved = true;
-    const dropSide = tabs.find(tab => tab.id === current.id)?.historySession ? null : splitDrag.hover(current.id, event.clientX, event.clientY);
+    const dropSide = tabs.find((tab) => tab.id === current.id)?.historySession
+      ? null
+      : splitDrag.hover(current.id, event.clientX, event.clientY);
     if (!horizontal || dropSide) {
       setDrag({ id: current.id, offsets: {}, widths: {} });
       return;
     }
-    const item = current.items.find(item => item.id === current.id);
-    // Clamp the tab's drawing to its group, but let the pointer cross the last tab's center.
+    const item = current.items.find((item) => item.id === current.id);
     const center = item.left + item.width / 2 + dx;
     dx = Math.max(
       current.group[0].left - item.left,
@@ -199,15 +249,17 @@ export function WorkspaceTabs({
     event.preventDefault();
     if (!horizontal && !vertical) {
       event.currentTarget.focus();
-      event.currentTarget.parentElement.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
+      event.currentTarget.parentElement
+        .querySelector(".terminal-row-actions button:not(:disabled)")
+        ?.focus();
       return;
     }
     trigger.current = event.currentTarget;
     const rect = event.currentTarget.getBoundingClientRect();
     setMenu({
       tab,
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - 224)),
-      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 152)),
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 136)),
     });
   };
   useEffect(() => {
@@ -216,6 +268,25 @@ export function WorkspaceTabs({
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, horizontal, tabs.length]);
+
+  useLayoutEffect(() => {
+    if (!allOpen || !trigger.current) return;
+    const updatePosition = () => {
+      if (!trigger.current?.isConnected) return;
+      const rect = trigger.current.getBoundingClientRect();
+      const menuWidth = Math.min(300, window.innerWidth - 16);
+      const left = Math.max(
+        8,
+        Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8),
+      );
+      const top = Math.min(rect.bottom + 4, window.innerHeight - 80);
+      setAllPos({ top, left });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [allOpen]);
+
   useEffect(() => {
     if (!menu && !allOpen) return;
     const dismiss = (event) => {
@@ -227,7 +298,11 @@ export function WorkspaceTabs({
       }
     };
     const outside = (event) => {
-      if (event.target.closest(".all-tabs-menu") || trigger.current?.contains(event.target)) return;
+      if (
+        allMenuRef.current?.contains(event.target) ||
+        trigger.current?.contains(event.target)
+      )
+        return;
       setAllOpen(false);
     };
     document.addEventListener("keydown", dismiss);
@@ -238,38 +313,42 @@ export function WorkspaceTabs({
     };
   }, [menu, allOpen]);
   const actions = menu && (
-    <div className="menu workspace-tab-menu"
+    <div
+      className="menu workspace-tab-menu"
       style={{ top: menu.top, left: menu.left }}
-      role="menu" aria-label="标签操作">
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setMenu(null);
-                  onRename(menu.tab);
-                }}
-              >
-                重命名标签
-              </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setMenu(null);
-                  onPin(menu.tab.id);
-                }}
-              >
-                <Pin size={14} />
-                {saved[menu.tab.id]?.pinned ? "取消置顶" : "置顶标签"}
-              </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setMenu(null);
-                  onClose(menu.tab);
-                }}
-              >
-                <X size={15} />
-                关闭标签<kbd>{shortcut("⌘W")}</kbd>
-              </button>
+      role="menu"
+      aria-label="标签操作"
+    >
+      <button
+        role="menuitem"
+        onClick={() => {
+          setMenu(null);
+          onRename(menu.tab);
+        }}
+      >
+        <Pencil size={13} />
+        重命名标签
+      </button>
+      <button
+        role="menuitem"
+        onClick={() => {
+          setMenu(null);
+          onPin(menu.tab.id);
+        }}
+      >
+        <Pin size={13} />
+        {saved[menu.tab.id]?.pinned ? "取消置顶" : "置顶标签"}
+      </button>
+      <button
+        role="menuitem"
+        onClick={() => {
+          setMenu(null);
+          onClose(menu.tab);
+        }}
+      >
+        <X size={14} />
+        关闭标签<kbd>{shortcut("⌘W")}</kbd>
+      </button>
     </div>
   );
   return (
@@ -288,7 +367,8 @@ export function WorkspaceTabs({
           horizontal
             ? {
                 gap,
-                width: tabs.length * 220 + gap * Math.max(0, tabs.length - 1),
+                width:
+                  tabs.length * maxTabWidth + gap * Math.max(0, tabs.length - 1),
                 flex: "0 1 auto",
               }
             : undefined
@@ -296,125 +376,224 @@ export function WorkspaceTabs({
       >
         {tabs.map((tab, index) => {
           const title = tabName(tab, saved);
-          const opening = Boolean(openingSession) && openingSession === tab.cli_session_id;
+          const opening =
+            Boolean(openingSession) && openingSession === tab.cli_session_id;
           const runningElsewhere = tab.sessionRunningElsewhere;
           const runningNotice = tab.sessionClaudeDesktop
             ? "Claude Desktop 占用中，请先在 Claude Desktop 中退出此会话再接续"
             : "其他窗口占用中，退出原会话后可接续";
           const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
-          const openError = tab.historySession && sessionOpenError?.id === tab.cli_session_id ? sessionOpenError.message : "";
+          const openError =
+            tab.historySession && sessionOpenError?.id === tab.cli_session_id
+              ? sessionOpenError.message
+              : "";
           const errorID = `session-open-error-${tab.cli_session_id}`;
           return (
             <React.Fragment key={tab.id}>
-            <div
-              data-tab-id={tab.id}
-              className={`${horizontal || vertical ? "browser-tab" : "sidebar-tab"} ${runningElsewhere ? "session-occupied" : ""} ${tab.id === active ? "active" : ""} ${tab.closed ? "ended" : ""} ${drag?.id === tab.id ? "dragging" : ""} ${horizontal && tabWidth(tab.id) < 96 ? "compact" : ""} ${horizontal && tabWidth(tab.id) < 40 ? "tiny" : ""} ${horizontal && tabWidth(tab.id) < 24 ? "sliver" : ""}`}
-              style={
-                horizontal
-                  ? {
-                      width: drag?.widths[tab.id] ?? tabWidth(tab.id),
-                      transform: drag
-                        ? `translateX(${drag.offsets[tab.id] || 0}px)`
-                        : undefined,
-                    }
-                  : undefined
-              }
-              onPointerDown={(event) => startDrag(event, tab)}
-              onPointerMove={moveDrag}
-              onPointerUp={(event) => finishDrag(true, event)}
-              onPointerCancel={() => finishDrag(false)}
-              onLostPointerCapture={() => {
-                if (pointer.current) finishDrag(false);
-              }}
-              onClickCapture={(event) => {
-                if (suppressClick.current) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  suppressClick.current = false;
+              <div
+                data-tab-id={tab.id}
+                className={`${horizontal || vertical ? "browser-tab" : "sidebar-tab"} ${runningElsewhere ? "session-occupied" : ""} ${tab.id === active ? "active" : ""} ${tab.closed ? "ended" : ""} ${drag?.id === tab.id ? "dragging" : ""} ${horizontal && tabWidth(tab.id) < 92 ? "compact" : ""} ${horizontal && tabWidth(tab.id) < 40 ? "tiny" : ""} ${horizontal && tabWidth(tab.id) < 24 ? "sliver" : ""}`}
+                style={
+                  horizontal
+                    ? {
+                        width: drag?.widths[tab.id] ?? tabWidth(tab.id),
+                        transform: drag
+                          ? `translateX(${drag.offsets[tab.id] || 0}px)`
+                          : undefined,
+                      }
+                    : undefined
                 }
-              }}
-            >
-              <button
-                role={tab.historySession ? undefined : "tab"}
-                className={tab.historySession ? "sidebar-session" : undefined}
-                aria-busy={opening || undefined}
-                aria-describedby={openError ? errorID : undefined}
-                aria-description={runningElsewhere ? runningNotice : undefined}
-                aria-label={tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title}
-                aria-selected={tab.historySession ? undefined : tab.id === active}
-                tabIndex={
-                  tab.id === active ||
-                  (!tabs.some((t) => t.id === active) && index === firstFocusable)
-                    ? 0
-                    : -1
-                }
-                disabled={tab.historySession ? busy || opening || runningElsewhere : !ready && tab.kind !== "terminal"}
-                title={runningElsewhere ? `${title}\n${runningNotice}` : tab.url ? `${title}\n${tab.url}` : [title, tab.claudeAccountNumber && `账号 ${tab.claudeAccountNumber}`, tab.claudeLabel].filter(Boolean).join(" · ")}
-                onClick={() => onSelect(tab.id)}
-                onContextMenu={(event) => showMenu(tab, event)}
-                onKeyDown={(event) => {
-                  if (!horizontal && !vertical && event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+                onPointerDown={(event) => startDrag(event, tab)}
+                onPointerMove={moveDrag}
+                onPointerUp={(event) => finishDrag(true, event)}
+                onPointerCancel={() => finishDrag(false)}
+                onLostPointerCapture={() => {
+                  if (pointer.current) finishDrag(false);
+                }}
+                onClickCapture={(event) => {
+                  if (suppressClick.current) {
                     event.preventDefault();
-                    const target = tabs[index + (event.key === "ArrowUp" ? -1 : 1)];
-                    if (target) onReorder(tab.id, target.id);
-                    return;
+                    event.stopPropagation();
+                    suppressClick.current = false;
                   }
-                  if (event.key === "F10" && event.shiftKey) {
-                    showMenu(tab, event);
-                    return;
-                  }
-                  const prev = horizontal ? "ArrowLeft" : "ArrowUp";
-                  const next = horizontal ? "ArrowRight" : "ArrowDown";
-                  if (![prev, next, "Home", "End"].includes(event.key)) return;
-                  event.preventDefault();
-                  const buttons = [...list.current.querySelectorAll('[role="tab"], .sidebar-session')];
-                  const enabled = buttons.map((button, at) => ({button, at})).filter(item => !item.button.disabled);
-                  const from = enabled.findIndex(item => item.at === index);
-                  const target = enabled[
-                    event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? enabled.length - 1
-                        : (from +
-                            (event.key === prev ? -1 : 1) +
-                            enabled.length) %
-                          enabled.length];
-                  target?.button.focus();
-                  if (target && !tabs[target.at].historySession) onSelect(tabs[target.at].id, false);
                 }}
               >
-                <TabIcon kind={tab.kind} favicon={tab.favicon} size={15}
-                  agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
-                  accountNumber={tab.claudeAccountNumber} />
-                <span>{title}</span>
-                {tab.claudeLabel && <small className="claude-tab-profile">{tab.claudeLabel}</small>}
-                {saved[tab.id]?.pinned && <Pin size={11} className="tab-pin" />}
-                {!horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
-                  <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? "正在打开会话" : "会话正在运行"} />}
-              </button>
-              {!horizontal && !vertical && runningElsewhere &&
-                <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>
-                  <OwnerIcon size={15} aria-hidden="true" />
-                </span>}
-              {horizontal || vertical ? (
                 <button
-                  className="tab-close icon-button"
-                  aria-label={`关闭 ${title}`}
-                  disabled={busy}
-                  onClick={() => onClose(tab)}
+                  role={tab.historySession ? undefined : "tab"}
+                  className={tab.historySession ? "sidebar-session" : undefined}
+                  aria-busy={opening || undefined}
+                  aria-describedby={openError ? errorID : undefined}
+                  aria-description={runningElsewhere ? runningNotice : undefined}
+                  aria-label={
+                    tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title
+                  }
+                  aria-selected={
+                    tab.historySession ? undefined : tab.id === active
+                  }
+                  tabIndex={
+                    tab.id === active ||
+                    (!tabs.some((t) => t.id === active) &&
+                      index === firstFocusable)
+                      ? 0
+                      : -1
+                  }
+                  disabled={
+                    tab.historySession
+                      ? busy || opening || runningElsewhere
+                      : !ready && tab.kind !== "terminal"
+                  }
+                  title={
+                    runningElsewhere
+                      ? `${title}\n${runningNotice}`
+                      : tab.url
+                        ? `${title}\n${tab.url}`
+                        : [
+                            title,
+                            tab.claudeAccountNumber &&
+                              `账号 ${tab.claudeAccountNumber}`,
+                            tab.claudeLabel,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                  }
+                  onClick={() => onSelect(tab.id)}
+                  onContextMenu={(event) => showMenu(tab, event)}
+                  onKeyDown={(event) => {
+                    if (
+                      !horizontal &&
+                      !vertical &&
+                      event.altKey &&
+                      ["ArrowUp", "ArrowDown"].includes(event.key)
+                    ) {
+                      event.preventDefault();
+                      const target =
+                        tabs[index + (event.key === "ArrowUp" ? -1 : 1)];
+                      if (target) onReorder(tab.id, target.id);
+                      return;
+                    }
+                    if (event.key === "F10" && event.shiftKey) {
+                      showMenu(tab, event);
+                      return;
+                    }
+                    const prev = horizontal ? "ArrowLeft" : "ArrowUp";
+                    const next = horizontal ? "ArrowRight" : "ArrowDown";
+                    if (![prev, next, "Home", "End"].includes(event.key))
+                      return;
+                    event.preventDefault();
+                    const buttons = [
+                      ...list.current.querySelectorAll(
+                        '[role="tab"], .sidebar-session',
+                      ),
+                    ];
+                    const enabled = buttons
+                      .map((button, at) => ({ button, at }))
+                      .filter((item) => !item.button.disabled);
+                    const from = enabled.findIndex((item) => item.at === index);
+                    const target =
+                      enabled[
+                        event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? enabled.length - 1
+                            : (from +
+                                (event.key === prev ? -1 : 1) +
+                                enabled.length) %
+                              enabled.length
+                      ];
+                    target?.button.focus();
+                    if (target && !tabs[target.at].historySession)
+                      onSelect(tabs[target.at].id, false);
+                  }}
                 >
-                  <X size={14} />
+                  <TabIcon
+                    kind={tab.kind}
+                    favicon={tab.favicon}
+                    size={14}
+                    agent={
+                      tab.terminalKind === "claude" ||
+                      tab.terminalKind === "claude-login" ||
+                      Boolean(tab.cli_session_id) ||
+                      Boolean(tab.claude_account_id)
+                    }
+                    accountNumber={tab.claudeAccountNumber}
+                  />
+                  <span>{title}</span>
+                  {tab.claudeLabel && (
+                    <small className="claude-tab-profile">
+                      {tab.claudeLabel}
+                    </small>
+                  )}
+                  {saved[tab.id]?.pinned && (
+                    <Pin size={10} className="tab-pin" />
+                  )}
+                  {!horizontal &&
+                    !vertical &&
+                    (opening || (tab.sessionActive && !runningElsewhere)) && (
+                      <LoaderCircle
+                        size={12}
+                        className="spin session-activity"
+                        role="img"
+                        aria-label={
+                          opening ? "正在打开会话" : "会话正在运行"
+                        }
+                      />
+                    )}
                 </button>
-              ) : (
-                <div className="terminal-row-actions" role="group" aria-label={`${title} 的操作`}>
-                  <TerminalAction label={saved[tab.id]?.pinned ? "取消置顶" : "置顶"}
-                    icon={saved[tab.id]?.pinned ? PinOff : Pin} disabled={busy} onClick={() => onPin(tab.id)} />
-                  <TerminalAction label="重命名" icon={Pencil} disabled={busy} onClick={() => onRename(tab)} />
-                  <TerminalAction label={tab.cli_session_id ? "归档" : "关闭终端"} icon={tab.cli_session_id ? Archive : X} disabled={busy} onClick={event => onClose(tab, event.currentTarget)} />
-                </div>
+                {!horizontal && !vertical && runningElsewhere && (
+                  <span
+                    className="session-owner"
+                    role="img"
+                    aria-label={runningNotice}
+                    tabIndex={0}
+                  >
+                    <OwnerIcon size={13} aria-hidden="true" />
+                  </span>
+                )}
+                {horizontal || vertical ? (
+                  <button
+                    className="tab-close icon-button"
+                    aria-label={`关闭 ${title}`}
+                    disabled={busy}
+                    onClick={() => onClose(tab)}
+                  >
+                    <X size={12} />
+                  </button>
+                ) : (
+                  <div
+                    className="terminal-row-actions"
+                    role="group"
+                    aria-label={`${title} 的操作`}
+                  >
+                    <TerminalAction
+                      label={saved[tab.id]?.pinned ? "取消置顶" : "置顶"}
+                      icon={saved[tab.id]?.pinned ? PinOff : Pin}
+                      disabled={busy}
+                      onClick={() => onPin(tab.id)}
+                    />
+                    <TerminalAction
+                      label="重命名"
+                      icon={Pencil}
+                      disabled={busy}
+                      onClick={() => onRename(tab)}
+                    />
+                    <TerminalAction
+                      label={tab.cli_session_id ? "归档" : "关闭终端"}
+                      icon={tab.cli_session_id ? Archive : X}
+                      disabled={busy}
+                      onClick={(event) => onClose(tab, event.currentTarget)}
+                    />
+                  </div>
+                )}
+              </div>
+              {openError && (
+                <p
+                  id={errorID}
+                  className="sidebar-session-open-error"
+                  role="alert"
+                >
+                  {openError}
+                </p>
               )}
-            </div>
-            {openError && <p id={errorID} className="sidebar-session-open-error" role="alert">{openError}</p>}
             </React.Fragment>
           );
         })}
@@ -432,20 +611,21 @@ export function WorkspaceTabs({
               setQuery("");
             }}
           >
-            <ChevronDown size={16} />
+            <ChevronDown size={14} />
           </button>
-          {allOpen && (
-            <>
-
+          {allOpen &&
+            createPortal(
               <div
+                ref={allMenuRef}
                 className="menu all-tabs-menu"
+                style={{ top: allPos.top, left: allPos.left }}
                 role="dialog"
                 aria-label="搜索标签页"
               >
                 <input
                   autoFocus
                   aria-label="搜索已打开的标签页"
-                  placeholder="搜索标签页"
+                  placeholder="搜索标签页…"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
@@ -462,9 +642,18 @@ export function WorkspaceTabs({
                         onSelect(tab.id);
                       }}
                     >
-                      <TabIcon kind={tab.kind} favicon={tab.favicon}
-                        agent={tab.terminalKind === "claude" || tab.terminalKind === "claude-login" || Boolean(tab.cli_session_id) || Boolean(tab.claude_account_id)}
-                        accountNumber={tab.claudeAccountNumber} />
+                      <TabIcon
+                        kind={tab.kind}
+                        favicon={tab.favicon}
+                        size={14}
+                        agent={
+                          tab.terminalKind === "claude" ||
+                          tab.terminalKind === "claude-login" ||
+                          Boolean(tab.cli_session_id) ||
+                          Boolean(tab.claude_account_id)
+                        }
+                        accountNumber={tab.claudeAccountNumber}
+                      />
                       <span>{tabName(tab, saved)}</span>
                       {tab.id === active && (
                         <span className="current-tab-marker">当前</span>
@@ -472,9 +661,9 @@ export function WorkspaceTabs({
                     </button>
                   ))}
                 </div>
-              </div>
-            </>
-          )}
+              </div>,
+              document.body,
+            )}
         </div>
       )}
       {menu &&

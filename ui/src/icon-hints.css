@@ -1,17 +1,19 @@
 .icon-hint {
   position: fixed;
   z-index: 2147483647;
-  max-width: min(320px, calc(100vw - 16px));
-  padding: 6px 9px;
-  border: 1px solid var(--line, #777);
-  border-radius: 6px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border: 1px solid var(--line, #555);
+  border-radius: var(--radius-xs, 4px);
   background: var(--paper, #fff);
   color: var(--ink, #222);
-  box-shadow: 0 3px 12px #0003;
-  font-size: 12px;
-  line-height: 1.4;
+  box-shadow: var(--shadow-popover, 0 4px 14px rgba(0, 0, 0, 0.16));
+  font-size: var(--text-xs, 11px);
+  line-height: 1.35;
   white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
-.icon-hint[hidden] { display: none; }
+.icon-hint[hidden] {
+  display: none;
+}

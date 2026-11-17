@@ -1,0 +1,135 @@
+:root {
+  /* Typography Scale (Linear / Cursor / Raycast desktop density) */
+  --ui-font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Inter",
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    "PingFang SC",
+    sans-serif;
+  --code-font-family:
+    "JetBrains Mono",
+    "SF Mono",
+    Menlo,
+    Monaco,
+    Consolas,
+    ui-monospace,
+    monospace;
+  --ui-font-size: 13px;
+  --code-font-size: 12px;
+
+  --text-2xs: calc(var(--ui-font-size, 13px) - 3px);
+  --text-xs: calc(var(--ui-font-size, 13px) - 2px);
+  --text-sm: calc(var(--ui-font-size, 13px) - 1px);
+  --text-base: var(--ui-font-size, 13px);
+  --text-md: calc(var(--ui-font-size, 13px) + 1px);
+  --text-lg: calc(var(--ui-font-size, 13px) + 3px);
+
+  /* 4px / 8px Spacing Grid */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Compact Desktop Control Heights */
+  --control-xs: 22px;
+  --control-sm: 26px;
+  --control-md: 28px;
+  --control-lg: 32px;
+
+  /* Workbench Chrome Geometry */
+  --workbench-header-height: 34px;
+  --browser-nav-height: 32px;
+  --sidebar-width: 224px;
+  --sidebar-row-height: 28px;
+  --statusbar-height: 22px;
+
+  /* Restrained Desktop Radii */
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Subtle Layered Elevation */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.07);
+  --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--line);
+  --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--line);
+
+  /* Initial Palette (aligned with default Lady Box / Codex theme to avoid FOUC) */
+  --paper: #ffffff;
+  --surface: #ffffff;
+  --chrome: #f6f7f9;
+  --chrome-dark: #eceef2;
+  --sidebar: #f6f7f9;
+  --sidebar-ink: #1a1c1f;
+  --toolbar: #ffffff;
+  --toolbar-ink: #1a1c1f;
+  --ink: #1a1c1f;
+  --strong: #111315;
+  --muted: #6e7177;
+  --subtle: #989ba1;
+  --line: #e4e6ea;
+  --border: #e4e6ea;
+  --accent: #339cff;
+  --accent-ink: #ffffff;
+  --focus: #339cff;
+  --input: #ffffff;
+  --hover: #eff1f4;
+  --selected: #e6e9ee;
+  --selection: #cde4ff;
+  --button: #1a1c1f;
+  --button-ink: #ffffff;
+  --link: #2563eb;
+  --success: #287d4e;
+  --warning: #b07818;
+  --danger: #c43636;
+  --inactive: #989ba1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #16171a;
+    --surface: #16171a;
+    --chrome: #1c1e22;
+    --chrome-dark: #25282e;
+    --sidebar: #131417;
+    --sidebar-ink: #ededf0;
+    --toolbar: #16171a;
+    --toolbar-ink: #ededf0;
+    --ink: #ededf0;
+    --strong: #ffffff;
+    --muted: #8b8e96;
+    --subtle: #636770;
+    --line: #282b31;
+    --border: #282b31;
+    --accent: #339cff;
+    --accent-ink: #ffffff;
+    --focus: #339cff;
+    --input: #1c1e22;
+    --hover: #22252b;
+    --selected: #2a2d35;
+    --selection: #1f446e;
+    --button: #ededf0;
+    --button-ink: #16171a;
+    --link: #58a6ff;
+    --success: #5cc46a;
+    --warning: #e3b341;
+    --danger: #f26d78;
+    --inactive: #6c7079;
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--line);
+    --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--line);
+  }
+}
+
+:root[data-theme="dark"] {
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--line);
+  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--line);
+}

@@ -55,8 +55,8 @@ export function IconHints() {
       hint.hidden = false;
       const box = element.getBoundingClientRect();
       const tip = hint.getBoundingClientRect();
-      const left = Math.max(8, Math.min(window.innerWidth - tip.width - 8, box.left + (box.width - tip.width) / 2));
-      const top = box.bottom + 8 + tip.height <= window.innerHeight ? box.bottom + 8 : Math.max(8, box.top - tip.height - 8);
+      const left = Math.max(6, Math.min(window.innerWidth - tip.width - 6, box.left + (box.width - tip.width) / 2));
+      const top = box.bottom + 6 + tip.height <= window.innerHeight ? box.bottom + 6 : Math.max(6, box.top - tip.height - 6);
       hint.style.left = `${left}px`;
       hint.style.top = `${top}px`;
     }

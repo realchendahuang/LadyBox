@@ -14,20 +14,30 @@ import {
   RefreshCw,
   Settings,
   Server,
+  Sparkles,
   SquareTerminal,
   UsersRound,
 } from "lucide-react";
 import { EnvironmentShield } from "./environment-shield";
-import logo from "./logo.png";
-import claudeLogo from "./claude-logo.svg";
-import { projectName } from "./workspace-state.mjs";
+import brandLogo from "./brand-logo.svg";
+import { projectName, readLocal } from "./workspace-state.mjs";
+import { clientStorageKey } from "./client-context.mjs";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { projectSessionRows, sessionKey } from "./session-order.mjs";
 import { AccountMenu } from "./account";
 import { useSSHNavigation } from "./remote-hosts";
 import { GuestSystemIcon } from "./guest-system-icon";
 
-const SESSION_PREVIEW_LIMIT = 5;
+const SESSION_PREVIEW_LIMIT = 8;
+const DEFAULT_SIDEBAR_WIDTH = 224;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 300;
+
+function clampSidebarWidth(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_SIDEBAR_WIDTH;
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(num)));
+}
 
 export function WorkspaceSidebar({
   workspace,
@@ -88,22 +98,49 @@ export function WorkspaceSidebar({
   const ssh = useSSHNavigation();
   const [collapsed, setCollapsed] = useState({});
   const [allSessionsShown, setAllSessionsShown] = useState({});
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    clampSidebarWidth(
+      readLocal(clientStorageKey("cage-sidebar-width"), DEFAULT_SIDEBAR_WIDTH),
+    ),
+  );
+  const [resizing, setResizing] = useState(false);
+  const dragStart = useRef(null);
   const sessionBaseline = useRef(new Map());
   const activeFolder = tabs.find((tab) => tab.id === active)?.workspace;
-  const activeWorkspace = projectGroups.find(group => group.folders.includes(activeFolder))?.workspace || activeFolder;
+  const activeWorkspace =
+    projectGroups.find((group) => group.folders.includes(activeFolder))
+      ?.workspace || activeFolder;
   useEffect(() => {
     if (activeWorkspace)
       setCollapsed((previous) => ({ ...previous, [activeWorkspace]: false }));
   }, [active, activeWorkspace]);
+
+  const persistWidth = (next) => {
+    const width = clampSidebarWidth(next);
+    setSidebarWidth(width);
+    try {
+      localStorage.setItem(
+        clientStorageKey("cage-sidebar-width"),
+        JSON.stringify(width),
+      );
+    } catch {
+      /* Width remains active for the current session. */
+    }
+  };
+
   if (ssh?.expanded) return null;
   const healthy = ready && network.mode === "open";
   return (
-    <aside className="workspace-sidebar" aria-label="项目与终端">
+    <aside
+      className={`workspace-sidebar ${resizing ? "is-resizing" : ""}`}
+      aria-label="项目与终端"
+      style={{ "--sidebar-width-custom": `${sidebarWidth}px` }}
+    >
       <div className="sidebar-top">
         <span className="sidebar-brand">
-          <img className="brand-logo" src={logo} alt="" />
-          Lady Box
-                <GuestSystemIcon system={guestSystem} />
+          <img className="brand-logo" src={brandLogo} alt="" />
+          <span className="sidebar-brand-title">Lady Box</span>
+          <GuestSystemIcon system={guestSystem} />
         </span>
         <button
           className="icon-button"
@@ -111,7 +148,7 @@ export function WorkspaceSidebar({
           aria-label="收起侧栏"
           title="收起侧栏"
         >
-          <PanelLeftClose size={17} />
+          <PanelLeftClose size={15} />
         </button>
       </div>
       <nav className="sidebar-navigation" aria-label="主导航">
@@ -119,10 +156,12 @@ export function WorkspaceSidebar({
           className={`sidebar-link ${home ? "selected" : ""}`}
           onClick={onHome}
         >
-          <Home size={17} />
-          工作台
+          <Home size={14} />
+          <span>工作台</span>
         </button>
-        <div className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}>
+        <div
+          className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}
+        >
           <button
             className="sidebar-link"
             onClick={onBrowser}
@@ -130,8 +169,8 @@ export function WorkspaceSidebar({
             aria-label="打开浏览器"
             title="打开浏览器"
           >
-            <Globe2 size={17} />
-            浏览器
+            <Globe2 size={14} />
+            <span>浏览器</span>
           </button>
           <button
             className="icon-button sidebar-claude-shortcut"
@@ -140,15 +179,25 @@ export function WorkspaceSidebar({
             aria-label="claude.ai"
             title="打开 claude.ai"
           >
-            <img src={claudeLogo} width="18" height="18" alt="" />
+            <Sparkles size={13} />
           </button>
         </div>
-        <button className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`} aria-current={tailscaleOpen ? "page" : undefined} onClick={onTailscale} aria-label="打开 Tailscale"><Network size={17} />Tailscale</button>
-        {ssh && <button className="sidebar-link ssh-navigation" onClick={ssh.open} aria-label="SSH 主机"><Server size={17} />SSH</button>}
-        <button className={`sidebar-link ${desktopOpen ? "selected" : ""}`} onClick={onClaudeDesktop} disabled={!running || busy} title="安装或打开 Claude Desktop"><Monitor size={17} />Claude Desktop</button>
-        <button className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`} onClick={onClaudeAccounts}
-          aria-current={claudeAccountsOpen ? "page" : undefined}>
-          <UsersRound size={17} />Claude 账号管理
+        <button
+          className={`sidebar-link ${desktopOpen ? "selected" : ""}`}
+          onClick={onClaudeDesktop}
+          disabled={!running || busy}
+          title="安装或打开 Claude Desktop"
+        >
+          <Monitor size={14} />
+          <span>Claude Desktop</span>
+        </button>
+        <button
+          className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`}
+          onClick={onClaudeAccounts}
+          aria-current={claudeAccountsOpen ? "page" : undefined}
+        >
+          <UsersRound size={14} />
+          <span>Claude 账号管理</span>
         </button>
       </nav>
       <div className="sidebar-scroll">
@@ -163,17 +212,24 @@ export function WorkspaceSidebar({
                 title="刷新项目文件：让环境立即看到在本机上所做的改动"
                 disabled={busy || !running || projectRefreshing}
               >
-                <RefreshCw size={14} className={projectRefreshing ? "spin" : undefined} />
+                <RefreshCw
+                  size={13}
+                  className={projectRefreshing ? "spin" : undefined}
+                />
               </button>
             )}
             <button
               className="icon-button"
               onClick={() => onOpenProject()}
               aria-label="添加项目"
-              title={projectsAvailable ? "添加项目" : "当前环境尚未支持外部项目，文件保存在隔离工作目录中"}
+              title={
+                projectsAvailable
+                  ? "添加项目"
+                  : "当前环境尚未支持外部项目，文件保存在隔离工作目录中"
+              }
               disabled={busy || !projectsAvailable}
             >
-              <Plus size={15} />
+              <Plus size={14} />
             </button>
           </span>
         </div>
@@ -181,7 +237,7 @@ export function WorkspaceSidebar({
           <div className="sidebar-session-error">
             <div role="alert">
               <div className="sidebar-session-error-heading">
-                <CircleAlert size={16} aria-hidden="true" />
+                <CircleAlert size={14} aria-hidden="true" />
                 <strong>会话列表暂未更新</strong>
               </div>
               <p>{sessionError}</p>
@@ -191,22 +247,35 @@ export function WorkspaceSidebar({
               disabled={sessionRefreshing || busy || !running}
               aria-busy={sessionRefreshing || undefined}
             >
-              <RefreshCw size={14} aria-hidden="true" />
+              <RefreshCw size={13} aria-hidden="true" />
               {sessionRefreshing ? "正在读取…" : "重新读取会话"}
             </button>
           </div>
         )}
         {projects.map((path) => {
-          const group = projectGroups.find(group => group.workspace === path);
+          const group = projectGroups.find((group) => group.workspace === path);
           const folders = group?.folders || [path];
           const project = projectName(path, projectGroups);
-          const rows = projectSessionRows(tabs.filter(tab => tab.kind === "terminal" && folders.includes(tab.workspace)),
-            sessions.filter(session => folders.includes(session.workspace)), saved, saved.sessionOrder?.[path], sessionBaseline.current);
+          const rows = projectSessionRows(
+            tabs.filter(
+              (tab) => tab.kind === "terminal" && folders.includes(tab.workspace),
+            ),
+            sessions.filter((session) => folders.includes(session.workspace)),
+            saved,
+            saved.sessionOrder?.[path],
+            sessionBaseline.current,
+          );
           const rowMetadata = { ...saved };
-          for (const row of rows) rowMetadata[row.id] = { ...saved[row.id], pinned: row.sessionPinned };
+          for (const row of rows)
+            rowMetadata[row.id] = {
+              ...saved[row.id],
+              pinned: row.sessionPinned,
+            };
           const expanded = !collapsed[path];
           const showAllSessions = Boolean(allSessionsShown[path]);
-          const visibleRows = showAllSessions ? rows : rows.slice(0, SESSION_PREVIEW_LIMIT);
+          const visibleRows = showAllSessions
+            ? rows
+            : rows.slice(0, SESSION_PREVIEW_LIMIT);
           return (
             <section
               className="sidebar-project"
@@ -225,11 +294,14 @@ export function WorkspaceSidebar({
                       ...previous,
                       [path]: expanded,
                     }));
-                    setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
+                    setAllSessionsShown((previous) => ({
+                      ...previous,
+                      [path]: false,
+                    }));
                     onProjectSelect(path);
                   }}
                 >
-                  {expanded ? <FolderOpen size={16} /> : <Folder size={16} />}
+                  {expanded ? <FolderOpen size={14} /> : <Folder size={14} />}
                   <span>{project}</span>
                 </button>
                 <button
@@ -239,7 +311,7 @@ export function WorkspaceSidebar({
                   disabled={!ready || busy || !editorAvailable}
                   onClick={() => onEditor(path)}
                 >
-                  <ExternalLink size={15} />
+                  <ExternalLink size={13} />
                 </button>
                 <button
                   className="icon-button"
@@ -256,13 +328,30 @@ export function WorkspaceSidebar({
                     onNewTerminal(path, event.currentTarget);
                   }}
                 >
-                  <SquareTerminal size={15} />
+                  <SquareTerminal size={13} />
                 </button>
               </div>
               {terminalMenuAt(path)}
-              {expanded && folders.length > 1 && <div className="sidebar-project-folders" aria-label={`${project} 的文件夹`}>
-                {folders.map((folder, index) => <button key={folder} title={folder} disabled={!ready || busy || !editorAvailable} onClick={() => onEditor(folder)} aria-label={`打开文件夹 ${projectName(folder)} 的编辑器`}><Folder size={13} /><span>{projectName(folder)}</span>{index === 0 && <small>默认</small>}</button>)}
-              </div>}
+              {expanded && folders.length > 1 && (
+                <div
+                  className="sidebar-project-folders"
+                  aria-label={`${project} 的文件夹`}
+                >
+                  {folders.map((folder, index) => (
+                    <button
+                      key={folder}
+                      title={folder}
+                      disabled={!ready || busy || !editorAvailable}
+                      onClick={() => onEditor(folder)}
+                      aria-label={`打开文件夹 ${projectName(folder)} 的编辑器`}
+                    >
+                      <Folder size={12} />
+                      <span>{projectName(folder)}</span>
+                      {index === 0 && <small>默认</small>}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div
                 className={`project-children ${expanded ? "expanded" : ""}`}
                 inert={!expanded}
@@ -279,22 +368,41 @@ export function WorkspaceSidebar({
                       busy={busy}
                       ready={ready}
                       onSelect={(id, ...args) => {
-                        const row = rows.find(row => row.id === id);
-                        if (row?.historySession) onSessionOpen(row.historySession);
+                        const row = rows.find((row) => row.id === id);
+                        if (row?.historySession)
+                          onSessionOpen(row.historySession);
                         else onSelect(id, ...args);
                       }}
-                      onClose={(row, anchor) => row.historySession ? onSessionArchive(row.historySession, anchor) : onClose(row, anchor)}
-                      onRename={row => row.historySession ? onSessionRename(row.historySession) : onRename(row)}
-                      onPin={id => {
-                        const row = rows.find(row => row.id === id);
-                        if (row?.historySession) onSessionPin(row.historySession);
+                      onClose={(row, anchor) =>
+                        row.historySession
+                          ? onSessionArchive(row.historySession, anchor)
+                          : onClose(row, anchor)
+                      }
+                      onRename={(row) =>
+                        row.historySession
+                          ? onSessionRename(row.historySession)
+                          : onRename(row)
+                      }
+                      onPin={(id) => {
+                        const row = rows.find((row) => row.id === id);
+                        if (row?.historySession)
+                          onSessionPin(row.historySession);
                         else onPin(id);
                       }}
                       onReorder={(from, to) => {
-                        const targetIndex = rows.findIndex(row => row.id === to);
-                        const order = rows.map(row => row.id).filter(id => id !== from);
+                        const targetIndex = rows.findIndex(
+                          (row) => row.id === to,
+                        );
+                        const order = rows
+                          .map((row) => row.id)
+                          .filter((id) => id !== from);
                         order.splice(targetIndex, 0, from);
-                        onSessionReorder(path, order.map(id => sessionKey(rows.find(row => row.id === id))));
+                        onSessionReorder(
+                          path,
+                          order.map((id) =>
+                            sessionKey(rows.find((row) => row.id === id)),
+                          ),
+                        );
                       }}
                       splitDrag={splitDrag}
                     />
@@ -303,12 +411,16 @@ export function WorkspaceSidebar({
                     <button
                       className="project-session-toggle"
                       aria-expanded={showAllSessions}
-                      onClick={() => setAllSessionsShown((previous) => ({
-                        ...previous,
-                        [path]: !showAllSessions,
-                      }))}
+                      onClick={() =>
+                        setAllSessionsShown((previous) => ({
+                          ...previous,
+                          [path]: !showAllSessions,
+                        }))
+                      }
                     >
-                      {showAllSessions ? "收起显示" : "展开显示"}
+                      {showAllSessions
+                        ? "收起显示"
+                        : `展开全部 (${rows.length})`}
                     </button>
                   )}
                   {!rows.length && !running && (
@@ -320,21 +432,96 @@ export function WorkspaceSidebar({
           );
         })}
         {!projects.length && (
-          <p className="sidebar-empty">{projectsAvailable ? "打开本地文件夹开始工作" : "使用 PowerShell 管理隔离工作目录中的文件"}</p>
+          <p className="sidebar-empty">
+            {projectsAvailable
+              ? "打开本地文件夹开始工作"
+              : "使用 PowerShell 管理隔离工作目录中的文件"}
+          </p>
         )}
       </div>
       <div className="sidebar-bottom">
-        <button className="sidebar-status" onClick={onSafety}>
-          <i className={`status-dot ${network.mode}`} />
-          <span>{healthy ? "环境运行正常" : runtimeLabel}</span>
-          <EnvironmentShield size={17} healthy={healthy} />
-        </button>
+        <div className="sidebar-utility-row">
+          <button
+            className="sidebar-status"
+            onClick={onSafety}
+            title="查看网络与隔离检查"
+          >
+            <i className={`status-dot ${network.mode}`} />
+            <span>{healthy ? "环境运行正常" : runtimeLabel}</span>
+            <EnvironmentShield size={14} healthy={healthy} />
+          </button>
+          <button
+            className={`icon-button sidebar-utility-btn ${tailscaleOpen ? "selected" : ""}`}
+            aria-current={tailscaleOpen ? "page" : undefined}
+            onClick={onTailscale}
+            aria-label="打开 Tailscale"
+            title="Tailscale 组网"
+          >
+            <Network size={14} />
+          </button>
+          {ssh && (
+            <button
+              className="icon-button sidebar-utility-btn ssh-navigation"
+              onClick={ssh.open}
+              aria-label="SSH 主机"
+              title="SSH 远程主机"
+            >
+              <Server size={14} />
+            </button>
+          )}
+        </div>
         <div className="sidebar-footer-actions">
-          <AccountMenu onSettings={onSettings} onConfirm={onAccountConfirm} onStatus={onAccountStatus} busy={busy} />
-          <button className="icon-button" aria-label="设置" title={shortcut("设置 ⌘,")} onClick={() => onSettings("keyboard")}><Settings size={17} /></button>
+          <AccountMenu
+            onSettings={onSettings}
+            onConfirm={onAccountConfirm}
+            onStatus={onAccountStatus}
+            busy={busy}
+          />
+          <button
+            className="icon-button"
+            aria-label="设置"
+            title={shortcut("设置 ⌘,")}
+            onClick={() => onSettings("keyboard")}
+          >
+            <Settings size={15} />
+          </button>
           {updateAction}
         </div>
       </div>
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧栏宽度"
+        onDoubleClick={() => persistWidth(DEFAULT_SIDEBAR_WIDTH)}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          dragStart.current = { x: event.clientX, width: sidebarWidth };
+          setResizing(true);
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (!dragStart.current) return;
+          const next = clampSidebarWidth(
+            dragStart.current.width + (event.clientX - dragStart.current.x),
+          );
+          setSidebarWidth(next);
+        }}
+        onPointerUp={(event) => {
+          if (!dragStart.current) return;
+          const next = clampSidebarWidth(
+            dragStart.current.width + (event.clientX - dragStart.current.x),
+          );
+          dragStart.current = null;
+          setResizing(false);
+          persistWidth(next);
+        }}
+        onPointerCancel={() => {
+          dragStart.current = null;
+          setResizing(false);
+        }}
+      />
     </aside>
   );
 }

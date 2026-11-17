@@ -17,37 +17,41 @@
   color: var(--toolbar-ink);
   border: 1px solid var(--line);
   border-top: 0;
-  border-radius: 0 0 7px 7px;
-  opacity: 0.65;
+  border-radius: 0 0 var(--radius-sm, 5px) var(--radius-sm, 5px);
+  opacity: 0.7;
 }
 .desktop-toolbar-reveal:hover,
 .desktop-toolbar-reveal:focus-within {
   opacity: 1;
 }
 .desktop-toolbar-reveal .icon-button {
-  min-width: 28px;
-  min-height: 22px;
-  padding: 3px 6px;
+  min-width: 24px;
+  min-height: 20px;
+  height: 20px;
+  padding: 2px 5px;
 }
 .claude-desktop-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 4px 12px;
+  gap: 4px 6px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--line);
   background: var(--toolbar);
   color: var(--toolbar-ink);
-  min-height: var(--workbench-header-height);
+  min-height: var(--workbench-header-height, 34px);
+}
+.desktop-toolbar-icon {
+  color: var(--muted);
 }
 .claude-desktop-toolbar > strong {
-  font-size: 0.9286rem;
-  font-weight: 500;
+  font-size: var(--text-sm, 12px);
+  font-weight: 600;
 }
 .desktop-version,
 .desktop-note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs, 11px);
 }
 .desktop-toolbar-spacer {
   flex: 1;
@@ -55,87 +59,103 @@
 .desktop-display-size {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs, 11px);
 }
 .desktop-display-size .inline-select {
   position: relative;
-  width: 11.5em;
+  width: 10.5em;
 }
 .desktop-display-size .inline-select-list {
   position: absolute;
   top: 100%;
   inset-inline: 0;
-  z-index: 1;
+  z-index: 10;
 }
 .desktop-display-size .inline-select-trigger {
   width: auto;
-  padding: 5px 7px;
+  min-height: var(--control-xs, 22px);
+  height: 24px;
+  padding: 2px 6px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-xs, 4px);
   background: var(--paper);
   color: var(--ink);
   font: inherit;
+  font-size: var(--text-xs, 11px);
 }
 @media (max-width: 900px) {
-  .desktop-display-size { font-size: 0; }
-  .desktop-display-size .inline-select { font-size: 12px; }
+  .desktop-display-size {
+    font-size: 0;
+  }
+  .desktop-display-size .inline-select {
+    font-size: var(--text-xs, 11px);
+  }
 }
 .desktop-screen {
   position: relative;
   flex: 1;
   min-height: 0;
+  display: grid;
 }
 .desktop-empty {
+  place-self: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  max-width: 560px;
+  max-width: 420px;
   margin: 0 auto;
-  padding: 64px 28px;
-  gap: 14px;
+  padding: 28px 20px;
+  gap: 8px;
 }
-.desktop-empty h2,
+.desktop-empty-icon {
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.desktop-empty h2 {
+  margin: 0;
+  font-size: var(--text-lg, 16px);
+  font-weight: 600;
+  color: var(--strong);
+}
 .desktop-empty p {
   margin: 0;
-}
-.desktop-empty p {
-  line-height: 1.7;
+  font-size: var(--text-sm, 12px);
+  color: var(--muted);
+  line-height: 1.5;
 }
 .desktop-actions {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 8px 0;
+  gap: 8px;
+  padding-top: 6px;
 }
 .desktop-progress {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 18px;
-  background: var(--selected);
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: var(--text-xs, 11px);
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
 }
 .claude-shortcuts {
-  padding: 2px 0 6px;
+  padding: 2px 0 4px;
 }
 .terminal-choice-buttons {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 20px;
+  gap: 8px;
+  margin-top: 12px;
 }
 .terminal-choice-buttons button {
   justify-content: flex-start;
-  padding: 14px;
+  padding: 8px 12px;
 }
-@media (max-height: 650px) {
-  .desktop-empty {
-    padding-top: 24px;
-    gap: 10px;
-  }
+@media (max-height: 600px) {
   .desktop-screen {
     overflow: auto;
   }

@@ -299,11 +299,11 @@ export function MacOSAppWindow({ browser = false, onOpenPage, visible, keyboard 
       {state?.installed && !state.screen && <button onClick={() => action("request-screen")}>授权窗口画面</button>}
       {state?.installed && !state.input && <button onClick={() => action("request-input")}>授权键鼠</button>}
     </DesktopToolbar>
-    {error && <p role="alert">{error}</p>}
-    {fileError && <p role="alert">{fileError}</p>}
-    {state && !state.installed && <p>此虚拟 Mac 尚未安装 {appName}。</p>}
-    {state?.running && !state.screen && <p>{messages.screen_recording_permission}</p>}
-    {state?.running && state.screen && !state.input && <p>{messages.accessibility_permission}</p>}
+    {error && <p className="mac-claude-banner" role="alert">{error}</p>}
+    {fileError && <p className="mac-claude-banner" role="alert">{fileError}</p>}
+    {state && !state.installed && <p className="mac-claude-banner">此虚拟 Mac 尚未安装 {appName}。</p>}
+    {state?.running && !state.screen && <p className="mac-claude-banner">{messages.screen_recording_permission}</p>}
+    {state?.running && state.screen && !state.input && <p className="mac-claude-banner">{messages.accessibility_permission}</p>}
     <div ref={pane} className="mac-claude-frame" style={{ "--desktop-zoom": zoom }}>
       {image && <img ref={surface} key={image.geometry || `${image.pid}-${image.window}`} alt={appName + " 客机窗口"} src={image.src} draggable={false}
         onLoad={e => {

@@ -253,3 +253,20 @@ test("accessible presets keep text, state colors, focus, borders and all ANSI te
       check(terminal.cursorAccent, terminal.cursor, threshold, "cursor text");
     }
 });
+
+test("default desktop appearance uses compact 13/12 typography and clear muted/border hierarchy", () => {
+  assert.equal(defaultAppearance.uiFontSize, 13);
+  assert.equal(defaultAppearance.codeFontSize, 12);
+  for (const variant of ["light", "dark"]) {
+    const vars = themeVariables(defaultAppearance[variant + "Theme"], variant);
+    assert.match(vars["--subtle"], /^#[0-9a-f]{6}$/);
+    assert.ok(
+      contrastRatio(vars["--ink"], vars["--muted"]) >= 2.2,
+      `${variant} muted text should visually recede from primary ink`,
+    );
+    assert.ok(
+      contrastRatio(vars["--muted"], vars["--paper"]) >= 3.6,
+      `${variant} muted text should remain legible against paper`,
+    );
+  }
+});

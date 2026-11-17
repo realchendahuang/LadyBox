@@ -1,27 +1,48 @@
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
 
 export function TerminalMenu({ choice, busy, onClose, onSelect }) {
   const menu = useRef(null);
   const close = useRef(onClose);
+  const [coords, setCoords] = useState({ top: -9999, left: -9999 });
   close.current = onClose;
+
   useLayoutEffect(() => {
     const node = menu.current;
-    const anchor = choice.anchor;
-    if (!anchor?.isConnected) {
+    const anchor = choice?.anchor;
+    if (!node || !anchor?.isConnected) {
       close.current();
       return;
     }
+    const position = () => {
+      if (!anchor.isConnected || !menu.current) return;
+      const rect = anchor.getBoundingClientRect();
+      const box = menu.current.getBoundingClientRect();
+      const width = box.width || 168;
+      const height = box.height || 72;
+      const left = Math.max(
+        8,
+        Math.min(rect.right - width, window.innerWidth - width - 8),
+      );
+      const top =
+        rect.bottom + 4 + height <= window.innerHeight - 8
+          ? rect.bottom + 4
+          : Math.max(8, rect.top - height - 4);
+      setCoords({ top, left });
+    };
+    position();
     anchor.setAttribute("aria-expanded", "true");
     anchor.setAttribute("aria-controls", "terminal-create-menu");
     node.querySelector("button:not(:disabled)")?.focus();
     const dismiss = (restoreFocus = false) => {
-      if (restoreFocus) anchor.focus();
+      if (restoreFocus && anchor.isConnected) anchor.focus();
       close.current();
     };
     const outside = (event) => {
-      if (!node.contains(event.target) && !anchor.contains(event.target)) dismiss();
+      if (!node.contains(event.target) && !anchor.contains(event.target))
+        dismiss();
     };
     const keydown = (event) => {
       if (event.key === "Escape" || event.key === "Tab") {
@@ -32,32 +53,51 @@ export function TerminalMenu({ choice, busy, onClose, onSelect }) {
         event.preventDefault();
         const items = [...node.querySelectorAll("button:not(:disabled)")];
         const index = items.indexOf(document.activeElement);
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? items.length - 1
+              : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
+                items.length;
         items[next]?.focus();
       }
     };
     const closeCommand = () => dismiss(true);
+    window.addEventListener("resize", position);
+    document.addEventListener("scroll", position, true);
     document.addEventListener("click", outside, true);
     document.addEventListener("keydown", keydown, true);
     document.addEventListener("cage-close-modal", closeCommand);
     return () => {
       anchor.setAttribute("aria-expanded", "false");
       anchor.removeAttribute("aria-controls");
+      window.removeEventListener("resize", position);
+      document.removeEventListener("scroll", position, true);
       document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", keydown, true);
       document.removeEventListener("cage-close-modal", closeCommand);
     };
   }, [choice]);
 
-  return (
-    <div ref={menu} id="terminal-create-menu" className="menu terminal-create-menu" role="menu" aria-label="新建终端">
+  return createPortal(
+    <div
+      ref={menu}
+      id="terminal-create-menu"
+      className="menu terminal-create-menu"
+      style={{ top: coords.top, left: coords.left }}
+      role="menu"
+      aria-label="新建终端"
+    >
       <button role="menuitem" disabled={busy} onClick={() => onSelect("shell")}>
-        <TerminalSquare size={16} />普通终端
+        <TerminalSquare size={14} />
+        普通终端
       </button>
       <button role="menuitem" disabled={busy} onClick={() => onSelect("claude")}>
-        <AgentIcon />Claude 终端
+        <AgentIcon size={14} />
+        Claude 终端
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }
