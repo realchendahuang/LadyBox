@@ -42,6 +42,97 @@ test("Cage editor changes only its fixed low-priority trust default in the offic
   assert.throws(() => applyWindowsEditorHTMLDefault("missing official metadata", false), { code: "editor_unavailable" });
 });
 
+test("Windows controller uses --headless=new, de-fingerprints launch args, and isolates caret/IME CDP worlds", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "windows-browser-unit-"));
+  try {
+    let launchOptions;
+    const evaluatedWithoutContextId = [];
+    const isolatedWorlds = [];
+    const fakeFrame = {
+      isDetached: () => false,
+      url: () => "https://claude.ai/",
+    };
+    const fakePage = {
+      url: () => "https://claude.ai/",
+      title: async () => "Claude",
+      isClosed: () => false,
+      mainFrame: () => fakeFrame,
+      frames: () => [fakeFrame],
+      viewportSize: () => ({ width: 1280, height: 800 }),
+      setViewportSize: async () => {},
+      bringToFront: async () => {},
+      on: () => {},
+      context: () => fakeContext,
+    };
+    const makeCDPSession = sid => ({
+      on: () => {},
+      detach: async () => {},
+      send: async (method, params = {}) => {
+        if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "t-" + sid, browserContextId: "ctx-1", type: "page", url: "https://claude.ai/" } };
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" }, childFrames: [] } };
+        if (method === "Page.createIsolatedWorld") {
+          isolatedWorlds.push(params.worldName);
+          return { executionContextId: 77 };
+        }
+        if (method === "Runtime.evaluate") {
+          if (params.contextId === undefined) evaluatedWithoutContextId.push(params.expression);
+          if (String(params.expression).includes("document.hasFocus()")) return { result: { objectId: "obj-1" } };
+          return { result: { value: "text" } };
+        }
+        if (method === "DOM.describeNode") return { node: { backendNodeId: 42 } };
+        if (method === "Runtime.callFunctionOn") return { result: { value: { rect: [10, 20, 0, 18] } } };
+        return {};
+      },
+    });
+    const fakeContext = {
+      setDefaultTimeout: () => {},
+      addInitScript: async () => {},
+      pages: () => [fakePage],
+      on: () => {},
+      close: async () => {},
+      newCDPSession: async () => makeCDPSession("frame"),
+      browser: () => ({
+        contexts: () => [fakeContext],
+        newBrowserCDPSession: async () => makeCDPSession("browser"),
+      }),
+    };
+    const service = createWindowsBrowserService({
+      testing: true,
+      headless: true,
+      executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      directory: path.join(root, "ctrl"),
+      downloadDirectory: path.join(root, "dl"),
+      chromium: {
+        launchPersistentContext: async (_dir, opts) => {
+          launchOptions = opts;
+          return fakeContext;
+        },
+      },
+      modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies, BrowserVault },
+    });
+    await service.request({ operation: "configure", input: { proxy: "http://127.0.0.1:18501" } });
+    const tabs = await service.request({ method: "GET", path: "/tabs", input: {} });
+    assert.equal(launchOptions.headless, false, "regular Chrome must not use legacy Playwright headless:true");
+    assert.ok(launchOptions.args.includes("--headless=new"), "must pass --headless=new");
+    assert.ok(launchOptions.args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+    assert.ok(!launchOptions.args.some(a => a.includes("cage-editor")), "must not leak cage-editor in Chrome argv");
+    assert.ok(!String(launchOptions.proxy?.bypass || "").includes("cage-editor"), "must not leak cage-editor in proxy bypass");
+
+    const tabId = tabs.active;
+    const proof = await service.request({ method: "GET", path: "/frame-proof", input: {} });
+    await service.request({ method: "POST", path: "/input", input: { target: proof.target, kind: "pointer", mask: 0, x: 100, y: 100 } });
+    const imeStatus = await service.request({ method: "POST", path: "/ime", input: { id: tabId, target: "browser", mode: "status" } });
+    assert.equal(imeStatus.available, true);
+    assert.equal(imeStatus.cursor, "text");
+    assert.equal(evaluatedWithoutContextId.length, 0, `Main World Runtime.evaluate detected: ${evaluatedWithoutContextId.join(", ")}`);
+    assert.ok(isolatedWorlds.includes("ui-caret") && isolatedWorlds.includes("ui-cursor"));
+    await service.close();
+  } finally {
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 const playwrightPath = process.env.CAGE_BROWSER_TEST_PLAYWRIGHT;
 const executablePath = process.env.CAGE_BROWSER_TEST_CHROMIUM;
 const integration = playwrightPath && executablePath ? test : test.skip;

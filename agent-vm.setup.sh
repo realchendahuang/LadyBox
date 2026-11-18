@@ -746,4 +746,21 @@ if [[ "$INSTALL_MCP_PLAYWRIGHT" == "1" ]] && any_agent_installed; then
   fi
 fi
 
+# Do not bake a shared machine-id or pre-generated ~/.claude.json telemetry ID
+# into the base image; cloned instances must materialize unique identities on boot.
+if [[ -f "$HOME/.claude.json" ]]; then
+  if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+    rm -f "$HOME/.claude.json" "$HOME/.claude/.claude.json"
+  elif jq -e 'has("mcpServers") and (.mcpServers | length > 0)' "$HOME/.claude.json" >/dev/null 2>&1; then
+    jq '{mcpServers: .mcpServers}' "$HOME/.claude.json" > "$HOME/.claude.json.tmp" && mv "$HOME/.claude.json.tmp" "$HOME/.claude.json"
+  else
+    rm -f "$HOME/.claude.json"
+  fi
+fi
+sudo sh -c ': > /etc/machine-id'
+if [[ -e /var/lib/dbus/machine-id && ! -L /var/lib/dbus/machine-id ]]; then
+  sudo rm -f /var/lib/dbus/machine-id
+  sudo ln -sf /etc/machine-id /var/lib/dbus/machine-id
+fi
+
 echo "VM setup complete."

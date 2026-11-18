@@ -45,8 +45,8 @@ function jpegFrameSize(value) {
 }
 // Playwright appends <-loopback> unless already present. Put it first so the
 // following exact loopback rules can reach authorized local project services.
-const proxyBypass = "<-loopback>,127.0.0.1,localhost,*.cage-editor.localhost";
-const editorHost = value => value === "127.0.0.1" || /^(?:[a-f0-9]{16}|[a-f0-9]{24})\.cage-editor\.localhost$/.test(value);
+const proxyBypass = "<-loopback>,127.0.0.1,localhost,*.localhost";
+const editorHost = value => value === "127.0.0.1" || /^(?:[a-f0-9]{16}|[a-f0-9]{24})\.(?:cage-)?editor\.localhost$/.test(value);
 const keys = new Set(["Tab", "Enter", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Space", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"]);
 const specialKeys = new Map([
   [0xff08, ["Backspace", "Backspace", 8]], [0xff09, ["Tab", "Tab", 9]], [0xff0d, ["Enter", "Enter", 13]], [0xff1b, ["Escape", "Escape", 27]],
@@ -731,16 +731,19 @@ export function createNativeBrowserService(options = {}) {
       await rm(uploadDirectory, { recursive: true, force: true });
       const splitDirectory = options.splitDirectory ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "split-extension");
       const extensionTools = !options.remoteHeadless && typeof modules.BrowserExtensions === "function" && existsSync(path.join(splitDirectory, "manifest.json"));
+      const resolvedExecutable = options.executablePath ?? browserExecutable();
+      const wantHeadless = mac || options.remoteHeadless === true || (options.testing === true && options.headless !== false);
+      const isHeadlessShell = String(resolvedExecutable).includes("chrome-headless-shell");
       try {
         context = await chromium.launchPersistentContext(options.profileDirectory ?? path.join(directory, "Profile"), {
-          executablePath: options.executablePath ?? browserExecutable(), headless: mac || options.remoteHeadless === true || (options.testing === true && options.headless !== false),
+          executablePath: resolvedExecutable, headless: wantHeadless && isHeadlessShell,
           chromiumSandbox: true, viewport, deviceScaleFactor: displayScale, acceptDownloads: true,
           ...(timezone ? { timezoneId: timezone } : {}), ...(language ? { locale: language } : {}),
           ...contextProxy(),
           // CDP transports the user's input. Preserve the native browser identity
           // in every context, including private pages that cannot load extensions.
-          args: [...(creationProfile ? browserProfileFlags(creationProfile, mac ? "darwin" : options.testing ? process.platform : "win32") : []),"--disable-blink-features=AutomationControlled", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--enforce-webrtc-ip-permission-check", "--no-first-run", "--no-default-browser-check", "--restore-last-session", "--disable-session-crashed-bubble", ...(!options.remoteHeadless ? ["--host-resolver-rules=MAP *.cage-editor.localhost 127.0.0.1"] : []), ...(networkMode === "packet" ? ["--no-proxy-server"] : []), ...(extensionTools ? ["--enable-unsafe-extension-debugging", `--load-extension=${splitDirectory}`] : [])],
-          ignoreDefaultArgs: ["--enable-automation", ...(extensionTools ? ["--disable-extensions"] : []), ...(mac ? ["--mute-audio"] : [])], timeout: 20000,
+          args: [...(creationProfile ? browserProfileFlags(creationProfile, mac ? "darwin" : options.testing ? process.platform : "win32") : []), ...(wantHeadless && !isHeadlessShell ? ["--headless=new"] : []), "--disable-blink-features=AutomationControlled", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--enforce-webrtc-ip-permission-check", "--no-first-run", "--no-default-browser-check", "--restore-last-session", "--disable-session-crashed-bubble", ...(networkMode === "packet" ? ["--no-proxy-server"] : []), ...(extensionTools ? ["--enable-unsafe-extension-debugging", `--load-extension=${splitDirectory}`] : [])],
+          ignoreDefaultArgs: ["--enable-automation", ...(wantHeadless && !isHeadlessShell ? ["--headless"] : []), ...(extensionTools ? ["--disable-extensions"] : []), ...(mac ? ["--mute-audio"] : [])], timeout: 20000,
         });
       } catch (error) { if (error.code) throw error; throw failure("browser_unavailable", "Windows 客机图形浏览器未能启动，请检查 GUI 会话和安装组件"); }
       context.setDefaultTimeout(7000); owner = context.browser();
@@ -771,7 +774,7 @@ export function createNativeBrowserService(options = {}) {
         const controlURL = extensionTools ? `chrome-extension://${nativeExtensionIDForPath(splitDirectory)}/control.html` : "";
         if (controlURL && page.url() === controlURL) { internalPages.add(page); continue; }
         let editorProject;
-        try { editorProject = /^([a-f0-9]{16}(?:[a-f0-9]{8})?)\.cage-editor\.localhost$/.exec(new URL(page.url()).hostname)?.[1]; } catch {}
+        try { editorProject = /^([a-f0-9]{16}(?:[a-f0-9]{8})?)\.(?:cage-)?editor\.localhost$/.exec(new URL(page.url()).hostname)?.[1]; } catch {}
         if (editorProject) { await addPage(page, { kind: "editor", workspace: editorProject, blocked: true }); continue; }
         const match = Array.isArray(saved?.tabs) ? saved.tabs.find(t => tokenPattern.test(t.id || "") && !restoredIDs.has(t.id) && t.url === page.url()) : undefined;
         const tab = await addPage(page, match ? { id: match.id, kind: match.kind === "browser-settings" ? "browser-settings" : "web" } : {});
@@ -956,14 +959,14 @@ export function createNativeBrowserService(options = {}) {
       if (visited.has(frameId)) throw failure("target_changed", "Input target changed");
       visited.add(frameId);
       session = roots.get(frameId) || session;
-      const isolated = await cdp("Page.createIsolatedWorld", { frameId, worldName: "cage-native-paste-proof" }, session);
+      const isolated = await cdp("Page.createIsolatedWorld", { frameId, worldName: "ui-paste-proof" }, session);
       try {
-        const result = await cdp("Runtime.evaluate", { expression: `(() => { let e=Object.getOwnPropertyDescriptor(Document.prototype,'activeElement').get.call(document); while(e){const root=Object.getOwnPropertyDescriptor(Element.prototype,'shadowRoot').get.call(e); if(!root)break; const next=Object.getOwnPropertyDescriptor(ShadowRoot.prototype,'activeElement').get.call(root);if(!next)break;e=next;}return e; })()`, contextId: isolated.executionContextId, objectGroup: "cage-paste-proof" }, session);
+        const result = await cdp("Runtime.evaluate", { expression: `(() => { let e=Object.getOwnPropertyDescriptor(Document.prototype,'activeElement').get.call(document); while(e){const root=Object.getOwnPropertyDescriptor(Element.prototype,'shadowRoot').get.call(e); if(!root)break; const next=Object.getOwnPropertyDescriptor(ShadowRoot.prototype,'activeElement').get.call(root);if(!next)break;e=next;}return e; })()`, contextId: isolated.executionContextId, objectGroup: "ui-paste-proof" }, session);
         if (!result.result?.objectId) throw failure("target_changed", "Input target changed");
         const { node } = await cdp("DOM.describeNode", { objectId: result.result.objectId }, session);
         nodes.push(`${frameId}:${isolated.executionContextId}:${node.backendNodeId}`);
         frameId = node.frameId;
-      } finally { await cdp("Runtime.releaseObjectGroup", { objectGroup: "cage-paste-proof" }, session); }
+      } finally { await cdp("Runtime.releaseObjectGroup", { objectGroup: "ui-paste-proof" }, session); }
     }
     return { focus: `${tab.document}:${nodes.join("/")}` };
   }
@@ -976,7 +979,11 @@ export function createNativeBrowserService(options = {}) {
       if (frame.isDetached()) continue;
       await attachFrame(tab, frame);
       const sid = frameSessions.get(frame); if (!sid) continue;
-      const result = await cdp("Runtime.evaluate", { expression: "document.hasFocus() && document.activeElement", objectGroup: "cage-caret" }, sid);
+      const tree = await cdp("Page.getFrameTree", {}, sid).catch(() => null);
+      const frameId = tree?.frameTree?.frame?.id; if (!frameId) continue;
+      const isolated = await cdp("Page.createIsolatedWorld", { frameId, worldName: "ui-caret" }, sid).catch(() => null);
+      if (!isolated?.executionContextId) continue;
+      const result = await cdp("Runtime.evaluate", { expression: "document.hasFocus() && document.activeElement", contextId: isolated.executionContextId, objectGroup: "ui-caret" }, sid);
       if (!result.result?.objectId) continue;
       try {
         const details = await cdp("DOM.describeNode", { objectId: result.result.objectId }, sid);
@@ -992,7 +999,7 @@ export function createNativeBrowserService(options = {}) {
         const node = details.node.backendNodeId;
         if (!tab.caret || tab.caret.node !== node || tab.caret.session !== sid) tab.caret = { node, session: sid, context: token() };
         return { available: true, context: tab.caret.context, rect: value.result.value.rect.map(v => v * displayScale) };
-      } finally { await cdp("Runtime.releaseObjectGroup", { objectGroup: "cage-caret" }, sid).catch(() => {}); }
+      } finally { await cdp("Runtime.releaseObjectGroup", { objectGroup: "ui-caret" }, sid).catch(() => {}); }
     }
     tab.caret = undefined; return { available: false };
   }
@@ -1003,25 +1010,31 @@ export function createNativeBrowserService(options = {}) {
       const state = await caret(tab);
       if (rfbPointer?.tab === tab && rfbPointer.document === tab.document) {
         const { x, y } = rfbPointer;
-        const result = await cdp("Runtime.evaluate", {
-          expression: `(() => {
-            let element = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
-            while (element?.shadowRoot) {
-              const child = element.shadowRoot.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
-              if (!child || child === element) break;
-              element = child;
-            }
-            if (!element) return 'default';
-            const cursor = getComputedStyle(element).cursor;
-            if (cursor !== 'auto') return cursor;
-            const editable = element.isContentEditable || element.tagName === 'TEXTAREA' ||
-              (element.tagName === 'INPUT' && ['text','search','url','tel','email','password','number'].includes(element.type));
-            return editable ? 'text' : 'default';
-          })()`,
-          returnByValue: true,
-        }, tab.session);
-        const cursor = result.result?.value;
-        state.cursor = ["text", "pointer", "default"].includes(cursor) ? cursor : "default";
+        const tree = await cdp("Page.getFrameTree", {}, tab.session).catch(() => null);
+        const frameId = tree?.frameTree?.frame?.id;
+        const isolated = frameId ? await cdp("Page.createIsolatedWorld", { frameId, worldName: "ui-cursor" }, tab.session).catch(() => null) : null;
+        if (isolated?.executionContextId) {
+          const result = await cdp("Runtime.evaluate", {
+            expression: `(() => {
+              let element = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
+              while (element?.shadowRoot) {
+                const child = element.shadowRoot.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
+                if (!child || child === element) break;
+                element = child;
+              }
+              if (!element) return 'default';
+              const cursor = getComputedStyle(element).cursor;
+              if (cursor !== 'auto') return cursor;
+              const editable = element.isContentEditable || element.tagName === 'TEXTAREA' ||
+                (element.tagName === 'INPUT' && ['text','search','url','tel','email','password','number'].includes(element.type));
+              return editable ? 'text' : 'default';
+            })()`,
+            contextId: isolated.executionContextId,
+            returnByValue: true,
+          }, tab.session);
+          const cursor = result.result?.value;
+          state.cursor = ["text", "pointer", "default"].includes(cursor) ? cursor : "default";
+        }
       }
       return state;
     }
@@ -1325,7 +1338,7 @@ export function createNativeBrowserService(options = {}) {
       await initialize();
       if (!/^[a-f0-9]{16}$/.test(input.workspace || "") || !tokenPattern.test(input.connection || "") || typeof input.folder !== "string" || input.folder.length > 8192) throw failure("project_grant_unavailable", "项目授权无效");
       const url = new URL(input.url);
-      if (url.protocol !== "http:" || !editorHost(url.hostname) || !url.port || url.username || url.password || url.href.length > 8192 || url.hostname !== "127.0.0.1" && url.hostname !== input.workspace + ".cage-editor.localhost") throw failure("editor_unavailable", "编辑器本地会话无效");
+      if (url.protocol !== "http:" || !editorHost(url.hostname) || !url.port || url.username || url.password || url.href.length > 8192 || url.hostname !== "127.0.0.1" && url.hostname !== input.workspace + ".editor.localhost" && url.hostname !== input.workspace + ".cage-editor.localhost") throw failure("editor_unavailable", "编辑器本地会话无效");
       if (input.trust_default !== undefined && input.trust_default !== null && typeof input.trust_default !== "boolean") throw failure("editor_unavailable", "编辑器默认策略无效");
       editorConnections.set(input.workspace, { id: input.connection, url: url.href, folder: input.folder, trustDefault: input.trust_default ?? undefined }); return { ok: true };
     }
