@@ -42,7 +42,7 @@ try {
       assert.ok(row.iconX !== undefined, `missing session icon: ${row.title}`);
       assert.ok(Math.abs(row.iconX - layout[0].iconX) < 1, `session icons misaligned: ${JSON.stringify(layout)}`);
       assert.ok(Math.abs(row.textX - layout[0].textX) < 1, `session titles misaligned: ${JSON.stringify(layout)}`);
-      assert.ok(row.height >= 40, `session row too short: ${row.title}`);
+      assert.ok(row.height >= 26 && row.height <= 34, `session row height out of compact bounds: ${row.title} (${row.height})`);
       assert.ok(row.titleRight <= row.right, `title overflow: ${row.title}`);
     }
     assert.ok(layout.find(row => row.title.startsWith("这是一段")).clipped, "long session title was not truncated");

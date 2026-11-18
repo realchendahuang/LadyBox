@@ -1446,7 +1446,7 @@ function App() {
     <SafetyChecklistContext.Provider value={() => setSafetyOpen(true)}>
     <div className={`app ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <div
-        className="workbench-shell"
+        className={`workbench-shell ${settingsOpen ? "settings-open" : ""}`}
         inert={settingsOpen || undefined}
       >
         {!sidebarCollapsed && (
@@ -1921,15 +1921,6 @@ function App() {
                               <FileCode2 size={14} />
                               浏览文件
                             </button>
-                            {browserAvailable && (
-                              <button
-                                onClick={openBrowser}
-                                disabled={!status.ready || busy}
-                              >
-                                <Globe2 size={14} />
-                                打开浏览器
-                              </button>
-                            )}
                           </div>
                           {terminalMenuAt("shortcuts")}
 

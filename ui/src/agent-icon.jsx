@@ -1,7 +1,7 @@
 import React from "react";
 
 // Compact agent glyph with legible account badge in 28px sidebar rows.
-export function AgentIcon({ accountNumber, size = 15 }) {
+export function AgentIcon({ accountNumber, size = 15, label }) {
   const number =
     Number.isInteger(accountNumber) && accountNumber > 0
       ? String(accountNumber)
@@ -17,8 +17,9 @@ export function AgentIcon({ accountNumber, size = 15 }) {
       strokeWidth="1.65"
       strokeLinecap="round"
       strokeLinejoin="round"
-      role="img"
-      aria-label={number ? `Agent · 账号 ${number}` : "Agent"}
+      {...(label
+        ? { role: "img", "aria-label": label }
+        : { "aria-hidden": "true" })}
     >
       <path d="M12 2.5v2.5M2.5 11v4m19-4v4" />
       <rect x="4.5" y="5.5" width="15" height="15" rx="3.5" />

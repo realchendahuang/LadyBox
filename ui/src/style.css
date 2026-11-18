@@ -591,7 +591,7 @@ button.large {
   background: transparent;
   border: 0;
   min-width: 0;
-  padding: 3px 7px;
+  padding: 3px 8px;
   font-size: var(--text-sm);
   gap: 6px;
   color: inherit;
@@ -2130,10 +2130,17 @@ button.large {
   background: var(--hover);
   color: var(--strong);
 }
+.workbench-shell.settings-open .workspace-sidebar,
+.workbench-shell.settings-open .status-bar,
+.workbench-shell.settings-open .workbench-main > .chrome {
+  visibility: hidden;
+  pointer-events: none;
+}
 .workbench-overview-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  min-width: 0;
 }
 .overview-card {
   border: 1px solid var(--line);
@@ -2144,6 +2151,7 @@ button.large {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 .overview-card-head {
   display: flex;
@@ -2160,21 +2168,29 @@ button.large {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 .overview-row {
   display: flex;
   align-items: center;
   gap: 2px;
   border-radius: var(--radius-sm);
+  min-width: 0;
+  overflow: hidden;
 }
 .overview-row:hover {
   background: var(--hover);
 }
+.overview-row > .icon-button {
+  flex-shrink: 0;
+}
 .overview-row-main {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   min-height: 26px;
   height: 26px;
   padding: 0 6px;
@@ -2189,15 +2205,20 @@ button.large {
   background: transparent;
 }
 .overview-row-main > svg {
+  flex-shrink: 0;
   color: var(--muted);
 }
 .overview-row-main > span {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 .overview-badge,
 .overview-meta {
+  flex-shrink: 0;
   margin-left: auto;
   font-size: var(--text-2xs);
   color: var(--muted);

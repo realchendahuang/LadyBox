@@ -183,6 +183,15 @@ export function WorkspaceSidebar({
           </button>
         </div>
         <button
+          className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`}
+          aria-current={tailscaleOpen ? "page" : undefined}
+          onClick={onTailscale}
+          aria-label="打开 Tailscale"
+        >
+          <Network size={14} />
+          <span>Tailscale</span>
+        </button>
+        <button
           className={`sidebar-link ${desktopOpen ? "selected" : ""}`}
           onClick={onClaudeDesktop}
           disabled={!running || busy}
@@ -449,15 +458,6 @@ export function WorkspaceSidebar({
             <i className={`status-dot ${network.mode}`} />
             <span>{healthy ? "环境运行正常" : runtimeLabel}</span>
             <EnvironmentShield size={14} healthy={healthy} />
-          </button>
-          <button
-            className={`icon-button sidebar-utility-btn ${tailscaleOpen ? "selected" : ""}`}
-            aria-current={tailscaleOpen ? "page" : undefined}
-            onClick={onTailscale}
-            aria-label="打开 Tailscale"
-            title="Tailscale 组网"
-          >
-            <Network size={14} />
           </button>
           {ssh && (
             <button

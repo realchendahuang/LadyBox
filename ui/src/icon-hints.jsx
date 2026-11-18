@@ -16,10 +16,12 @@ export function IconHints() {
     let focused = null;
     let touchTimer;
     let longPressed = null;
+    let keyboardTabFocus = false;
 
     function candidate(node) {
       const element = node instanceof Element ? node.closest('button, a[href], [role="button"], [role="img"][aria-label], svg[aria-label]') : null;
       if (!element || element.closest(".icon-hint")) return null;
+      if (element.getAttribute("aria-expanded") === "true") return null;
       const isImage = element.matches('[role="img"], svg');
       if (isImage && element.closest('button, a[href], [role="button"]')) return null;
       if (!isImage) {
@@ -70,10 +72,22 @@ export function IconHints() {
       hovering = null;
       if (focused) show(focused); else hide();
     }
-    function focus(event) { focused = candidate(event.target); if (focused) show(focused); }
+    function focus(event) {
+      const element = candidate(event.target);
+      if (!element) return;
+      if (element.classList.contains("modal-close") && !keyboardTabFocus) return;
+      focused = element;
+      show(focused);
+    }
     function blur(event) { if (focused === event.target) { focused = null; if (hovering) show(hovering); else hide(); } }
     function down(event) {
-      if (event.pointerType !== "touch") return;
+      keyboardTabFocus = false;
+      if (event.pointerType !== "touch") {
+        hovering = null;
+        focused = null;
+        hide();
+        return;
+      }
       clearTimeout(touchTimer);
       longPressed = null;
       hide();
@@ -83,11 +97,30 @@ export function IconHints() {
     function up() { clearTimeout(touchTimer); }
     function move(event) { if (event.pointerType === "touch") clearTimeout(touchTimer); }
     function click(event) {
-      if (longPressed?.contains(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+      if (longPressed?.contains(event.target)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        longPressed = null;
+        return;
+      }
       longPressed = null;
+      hovering = null;
+      focused = null;
+      hide();
     }
     function contextMenu(event) { if (longPressed?.contains(event.target)) event.preventDefault(); }
-    function key(event) { if (event.key === "Escape") { hovering = null; focused = null; hide(); } }
+    function key(event) {
+      if (event.key === "Escape") {
+        keyboardTabFocus = false;
+        hovering = null;
+        focused = null;
+        hide();
+      } else if (event.key === "Tab" || event.key.startsWith("Arrow")) {
+        keyboardTabFocus = true;
+      } else {
+        keyboardTabFocus = false;
+      }
+    }
     function dismiss() { clearTimeout(touchTimer); hide(); }
     document.addEventListener("pointerover", over, true);
     document.addEventListener("pointerout", out, true);
