@@ -69,10 +69,10 @@ index eb77f67..34e291e 100644
  		Subnet: networks.SlirpNetwork,
  	})
 diff --git a/pkg/driver/qemu/qemu.go b/pkg/driver/qemu/qemu.go
-index 7c09a48..4f2fa75 100644
+index ba51caa..c609064 100644
 --- a/pkg/driver/qemu/qemu.go
 +++ b/pkg/driver/qemu/qemu.go
-@@ -843,7 +843,7 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
+@@ -853,7 +853,7 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
  		// https://github.com/lima-vm/lima/pull/3319/files#r1986388345
  		virtioNet = "virtio-net-ccw"
  	}
@@ -81,7 +81,7 @@ index 7c09a48..4f2fa75 100644
  
  	for i, nw := range y.Networks {
  		if nw.Lima != "" {
-@@ -1079,6 +1079,21 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
+@@ -1089,6 +1089,21 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
  		args = append(args, "-device", "virtserialport,chardev=qga0,name="+filenames.VirtioPort)
  	}
  
@@ -104,10 +104,10 @@ index 7c09a48..4f2fa75 100644
  	args = append(args, "-name", "lima-"+cfg.Name)
  	args = append(args, "-pidfile", filepath.Join(cfg.InstanceDir, filenames.PIDFile(*y.VMType)))
 diff --git a/pkg/driver/qemu/qemu_driver.go b/pkg/driver/qemu/qemu_driver.go
-index b2806de..9b24758 100644
+index 4bb3f07..d246756 100644
 --- a/pkg/driver/qemu/qemu_driver.go
 +++ b/pkg/driver/qemu/qemu_driver.go
-@@ -116,10 +116,13 @@ func startUsernet(ctx context.Context, inst *limatype.Instance, s *usernetSocket
+@@ -117,10 +117,13 @@ func startUsernet(ctx context.Context, inst *limatype.Instance, s *usernetSocket
  		Endpoint: s.endpoint,
  		Async:    true,
  		DefaultLeases: map[string]string{
@@ -1825,10 +1825,10 @@ index 0000000..6eb206f
 +}
 diff --git a/pkg/guestidentity/hostname.go b/pkg/guestidentity/hostname.go
 new file mode 100644
-index 0000000..fd4c207
+index 0000000..6cd9d62
 --- /dev/null
 +++ b/pkg/guestidentity/hostname.go
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,236 @@
 +// SPDX-License-Identifier: Apache-2.0
 +
 +package guestidentity
@@ -1988,6 +1988,82 @@ index 0000000..fd4c207
 +		return "", fmt.Errorf("generated hostname exceeds portable naming rules")
 +	}
 +	return hostname, nil
++}
++
++var darwinHostnameStems = []string{
++	"MacBook-Pro", "MacBook-Air", "Alexs-MBP", "Liams-MBP", "Emmas-Air",
++	"Noahs-MBP", "Ethans-Air", "Claires-MBP", "Ryans-Mac", "Studio-Mac",
++	"Olivias-Air", "Lucas-MBP", "Daniels-Mac", "Mayas-Air", "Owens-MBP",
++}
++
++var linuxHostnameStems = []string{
++	"ubuntu", "debian", "thinkpad", "xps", "latitude", "precision",
++	"framework", "zenbook", "elitebook", "workstation", "devbox",
++}
++
++// GenerateHostnameForOS generates an OS-coherent RFC-1123 hostname (<= 15 chars).
++func GenerateHostnameForOS(osName string) (string, error) {
++	return generateHostnameForOS(rand.Reader, osName)
++}
++
++func generateHostnameForOS(random io.Reader, osName string) (string, error) {
++	switch strings.ToLower(strings.TrimSpace(osName)) {
++	case "darwin", "macos":
++		idx, err := randomIndex(random, len(darwinHostnameStems))
++		if err != nil {
++			return "", err
++		}
++		stem := darwinHostnameStems[idx]
++		maxSuffix := min(4, 14-len(stem))
++		suffix, err := randomHostnameSuffix(random, max(3, maxSuffix))
++		if err != nil {
++			return "", err
++		}
++		hostname := stem + "-" + suffix
++		if !hostnamePattern.MatchString(hostname) {
++			return "", fmt.Errorf("generated hostname exceeds portable naming rules")
++		}
++		return hostname, nil
++	case "linux":
++		catalog, err := loadHardwareCatalog()
++		if err != nil {
++			return "", err
++		}
++		mode, err := randomIndex(random, 2)
++		if err != nil {
++			return "", err
++		}
++		var hostname string
++		if mode == 0 {
++			idx, err := randomIndex(random, len(linuxHostnameStems))
++			if err != nil {
++				return "", err
++			}
++			stem := linuxHostnameStems[idx]
++			maxSuffix := min(5, 14-len(stem))
++			suffix, err := randomHostnameSuffix(random, max(3, maxSuffix))
++			if err != nil {
++				return "", err
++			}
++			hostname = stem + "-" + strings.ToLower(suffix)
++		} else {
++			idx, err := randomIndex(random, len(catalog.computers))
++			if err != nil {
++				return "", err
++			}
++			suffix, err := randomHostnameSuffix(random, 6)
++			if err != nil {
++				return "", err
++			}
++			hostname = strings.ToLower(catalog.computers[idx].prefix + "-" + suffix)
++		}
++		if !hostnamePattern.MatchString(hostname) {
++			return "", fmt.Errorf("generated hostname exceeds portable naming rules")
++		}
++		return hostname, nil
++	default:
++		return generateHostname(random)
++	}
 +}
 diff --git a/pkg/guestidentity/hostname_test.go b/pkg/guestidentity/hostname_test.go
 new file mode 100644
@@ -2151,7 +2227,7 @@ index 0000000..f35bc28
 +}
 diff --git a/pkg/guestidentity/identity.go b/pkg/guestidentity/identity.go
 new file mode 100644
-index 0000000..fe4bdb3
+index 0000000..c121956
 --- /dev/null
 +++ b/pkg/guestidentity/identity.go
 @@ -0,0 +1,122 @@
@@ -2179,34 +2255,42 @@ index 0000000..fe4bdb3
 +	GatewayMACAddress string `json:"gatewayMacAddress" yaml:"gatewayMacAddress"`
 +}
 +
++// Public IEEE-assigned hardware NIC OUIs (all globally administered unicast:
++// byte[0] & 0x03 == 0, never QEMU/Lima/Hyper-V/VirtualBox/VMware virtual OUIs).
 +var pcGuestOUIs = [][3]byte{
-+	{0xa4, 0xbb, 0x6d},
-+	{0x8c, 0x8c, 0xaa},
-+	{0x3c, 0x7c, 0x3f},
-+	{0x00, 0xe0, 0x4c},
-+	{0xb0, 0x6e, 0xbf},
-+	{0xf8, 0xbc, 0x12},
-+	{0x00, 0x0e, 0xc6},
-+	{0xdc, 0xa6, 0x32},
++	{0xa4, 0xbb, 0x6d}, // Intel
++	{0x8c, 0x8c, 0xaa}, // Intel
++	{0x3c, 0x7c, 0x3f}, // ASUSTek / Intel
++	{0x00, 0xe0, 0x4c}, // Realtek
++	{0xb0, 0x6e, 0xbf}, // ASUSTek
++	{0xf8, 0xbc, 0x12}, // Dell
++	{0x00, 0x0e, 0xc6}, // ASIX USB Ethernet
++	{0xdc, 0xa6, 0x32}, // Broadcom / Workstation
 +}
 +
 +var appleGuestOUIs = [][3]byte{
-+	{0xf0, 0x18, 0x98},
-+	{0x3c, 0x22, 0xfb},
-+	{0xa4, 0x83, 0xe7},
-+	{0xbc, 0xd0, 0x74},
-+	{0xe0, 0xb5, 0x5f},
++	{0xf0, 0x18, 0x98}, // Apple, Inc.
++	{0x3c, 0x22, 0xfb}, // Apple, Inc.
++	{0xa4, 0x83, 0xe7}, // Apple, Inc.
++	{0xbc, 0xd0, 0x74}, // Apple, Inc.
++	{0xe0, 0xb5, 0x5f}, // Apple, Inc.
 +}
 +
 +var gatewayOUIs = [][3]byte{
-+	{0x00, 0x1e, 0xbd},
-+	{0xc0, 0x25, 0xe9},
-+	{0xb0, 0xbe, 0x76},
-+	{0x04, 0xd9, 0xf5},
++	{0x00, 0x1e, 0xbd}, // Cisco
++	{0xc0, 0x25, 0xe9}, // TP-Link
++	{0xb0, 0xbe, 0x76}, // TP-Link
++	{0x04, 0xd9, 0xf5}, // ASUSTek Router
 +}
 +
++// New uses independent random bytes for the hostname, UUID and both MACs.
++// Persist its result at creation; reconnecting must reuse the saved identity.
 +func New() (*Identity, error) { return generateForOS(rand.Reader, "") }
++
++// NewForOS generates an OS-matched hostname and vendor-OUI MAC pair ("darwin",
++// "linux", or "windows") without setting the virtual-NIC locally-administered bit.
 +func NewForOS(osName string) (*Identity, error) { return generateForOS(rand.Reader, osName) }
++
 +func generate(random io.Reader) (*Identity, error) { return generateForOS(random, "") }
 +
 +func generateForOS(random io.Reader, osName string) (*Identity, error) {
@@ -2220,6 +2304,7 @@ index 0000000..fe4bdb3
 +	}
 +	b[6] = b[6]&0x0f | 0x40
 +	b[8] = b[8]&0x3f | 0x80
++
 +	ouis := pcGuestOUIs[:]
 +	if strings.EqualFold(osName, "darwin") || strings.EqualFold(osName, "macos") {
 +		ouis = appleGuestOUIs[:]
@@ -2270,7 +2355,7 @@ index 0000000..fe4bdb3
 +func (i *Identity) MachineID() string { return strings.ReplaceAll(i.UUID, "-", "") }
 diff --git a/pkg/guestidentity/identity_test.go b/pkg/guestidentity/identity_test.go
 new file mode 100644
-index 0000000..11a219b
+index 0000000..5ae5094
 --- /dev/null
 +++ b/pkg/guestidentity/identity_test.go
 @@ -0,0 +1,95 @@
@@ -2308,7 +2393,7 @@ index 0000000..11a219b
 +		for _, value := range []string{identity.MACAddress, identity.GatewayMACAddress} {
 +			address, err := net.ParseMAC(value)
 +			if err != nil || len(address) != 6 || address[0]&3 != 0 || macs[value] {
-+				t.Fatal("duplicate or non-OUI MAC")
++				t.Fatalf("duplicate or non-OUI MAC: %s", value)
 +			}
 +			macs[value] = true
 +		}
@@ -2461,7 +2546,7 @@ index 50ec485..a78fffa 100644
  		if err = os.RemoveAll(oldInst.Dir); err != nil {
  			return nil, err
 diff --git a/pkg/limatype/lima_yaml.go b/pkg/limatype/lima_yaml.go
-index a155e40..c473139 100644
+index e2011d7..008d7b2 100644
 --- a/pkg/limatype/lima_yaml.go
 +++ b/pkg/limatype/lima_yaml.go
 @@ -7,6 +7,8 @@ import (
@@ -2557,7 +2642,7 @@ index 0000000..23e8936
 +	}
 +}
 diff --git a/pkg/limayaml/validate.go b/pkg/limayaml/validate.go
-index e03a841..88f1507 100644
+index 3bec2b3..18296e5 100644
 --- a/pkg/limayaml/validate.go
 +++ b/pkg/limayaml/validate.go
 @@ -32,6 +32,9 @@ import (

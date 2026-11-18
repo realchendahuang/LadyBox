@@ -462,7 +462,7 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 		if err != nil {
 			return err
 		}
-		expr := `(.provision //= []) | .provision = ([.provision[] | select((.script // "") | contains("# LIMA_GUEST_MACHINE_ID") | not)] + [{"mode": "boot", "script": ` + strconv.Quote(linuxMachineIDBootScript(identity.MachineID())) + `}])`
+		expr := `.provision = ([(.provision // [])[] | select((.script // "") | contains("# LIMA_GUEST_MACHINE_ID") | not)] + [{"mode": "boot", "script": ` + strconv.Quote(linuxMachineIDBootScript(identity.MachineID())) + `}])`
 		updated, err := yqutil.EvaluateExpression(ctx, expr, raw)
 		if err != nil {
 			return err
