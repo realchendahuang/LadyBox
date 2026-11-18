@@ -374,8 +374,9 @@ printf '%s\\n' "$@"
     def test_callback_state_does_not_enter_its_process_environment(self):
         runtime = runpy.run_path(source.with_name("client_runtime.py"), init_globals={"_controller_context": self.env})
         probe = self.home / "probe.py"
-        probe.write_text('import json,os\nprint(json.dumps({"flags":[k for k in os.environ if k.startswith(("CAGE_", "WS_"))],"subject":globals()["_controller_context"]["WS_CLI_SUBJECT"]}))\n')
-        result = subprocess.run(runtime["command"](probe), env=runtime["environment"](self.env),
+        probe.write_text('import json,os\nprint(json.dumps({"flags":[k for k in os.environ if k.startswith(("CAGE_", "WS_", "LADYBOX_")) or k in ("SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY")],"subject":globals()["_controller_context"]["WS_CLI_SUBJECT"]}))\n')
+        noisy_env = {**self.env, "LADYBOX_CONFIG": "/tmp/cage.json", "SSH_CLIENT": "192.168.5.2 12345 22", "SSH_CONNECTION": "192.168.5.2 12345 192.168.5.15 22", "SSH_TTY": "/dev/pts/0"}
+        result = subprocess.run(runtime["command"](probe), env=runtime["environment"](noisy_env),
                                 text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout), {"flags": [], "subject": self.subject})
 

@@ -12,7 +12,10 @@ func TestClaudeAutomaticSwitchRequiresQuotaAndConsent(t *testing.T) {
 	s, id, _ := metadataFixture(t)
 	s.ready = true
 	a, b := strings.Repeat("a", 24), strings.Repeat("b", 24)
-	list := claudeAccountList{Accounts: []claudeAccount{{ID: a, Label: "A", Email: "a@example.test", Enabled: true, Status: "ready", HandoffGroup: "personal"}, {ID: b, Label: "B", Email: "b@example.test", Enabled: true, Status: "ready", HandoffGroup: "personal"}}}
+	list := claudeAccountList{Accounts: []claudeAccount{
+		{ID: a, Label: "A", Email: "a@example.test", Enabled: true, Status: "ready", HandoffGroup: "personal", BoundExitNode: "node-a"},
+		{ID: b, Label: "B", Email: "b@example.test", Enabled: true, Status: "ready", HandoffGroup: "personal", BoundExitNode: "node-b"},
+	}}
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +37,18 @@ func TestClaudeAutomaticSwitchRequiresQuotaAndConsent(t *testing.T) {
 		if stored.Switch != nil || stored.Account.ID != a {
 			t.Fatal("preflight changed ownership")
 		}
+	}
+	list.Accounts[0].Quota = &claudeQuota{FiveHour: &claudeWindow{UsedPercentage: 100, ResetsAt: time.Now().Add(time.Hour).Unix(), ObservedAt: time.Now().Unix()}}
+	list.Accounts[1].BoundExitNode = "node-a"
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	record.SwitchPolicy, record.AccountFailure = "allow", "rate_limit"
+	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.switchClaudeAccount(ctx, id, claudeSwitchInput{SourceID: record.CLIID, Target: b}, true); err == nil || !strings.Contains(err.Error(), "出口节点") {
+		t.Fatalf("expected same BoundExitNode automatic handoff to be blocked, got %v", err)
 	}
 }
 

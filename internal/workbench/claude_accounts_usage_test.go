@@ -373,10 +373,10 @@ func TestClaudeAntiBurstUsageIntervalAndPollJitter(t *testing.T) {
 	if calls.Load() != maxPanelAutoUsageTargets {
 		t.Fatalf("expected panel open to cap automatic burst at %d accounts, got %d", maxPanelAutoUsageTargets, calls.Load())
 	}
-	// Verify per-account interval is >= 15m and includes deterministic jitter across accounts.
+	// Verify per-account interval is >= 30m and includes deterministic jitter across accounts.
 	d0 := claudeUsageIntervalFor(list.Accounts[0].ID)
 	d1 := claudeUsageIntervalFor(list.Accounts[1].ID)
-	if d0 < 15*time.Minute || d0 > 20*time.Minute || d1 < 15*time.Minute || d1 > 20*time.Minute || d0 == d1 {
+	if d0 < 30*time.Minute || d0 > 40*time.Minute || d1 < 30*time.Minute || d1 > 40*time.Minute || d0 == d1 {
 		t.Fatalf("unexpected usage intervals with jitter: d0=%v d1=%v", d0, d1)
 	}
 	// Checked 2 minutes ago must NOT be due again (old 1-minute burst regression check).

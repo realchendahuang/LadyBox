@@ -11,8 +11,8 @@ import (
 
 const (
 	claudePanelLease           = 30 * time.Second
-	claudeUsageInterval        = 15 * time.Minute
-	claudeUsageMaxJitter       = 5 * time.Minute
+	claudeUsageInterval        = 30 * time.Minute
+	claudeUsageMaxJitter       = 10 * time.Minute
 	claudeUsageMaxInterval     = claudeUsageInterval + claudeUsageMaxJitter
 	maxPanelAutoUsageTargets   = 2
 )
@@ -103,7 +103,7 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		defer func() { m.mu.Lock(); m.panelRunning = false; m.mu.Unlock() }()
 		for i := 0; i < len(targets); {
 			if i > 0 && !hasTestProbe {
-				jitterWait := 400*time.Millisecond + time.Duration(rand.IntN(800))*time.Millisecond
+				jitterWait := 3*time.Second + time.Duration(rand.IntN(4000))*time.Millisecond
 				select {
 				case <-ctx.Done():
 					return

@@ -20,7 +20,7 @@ type claudeSwitchInput struct {
 	Continue  bool   `json:"continue"`
 }
 
-const defaultClaudeSwitchCooldown = 15 * time.Second
+const defaultClaudeSwitchCooldown = 120 * time.Second
 
 type claudeSwitchOption struct {
 	ID           string `json:"id"`
@@ -246,6 +246,11 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		}
 		a := list.find(input.Target)
 		sourceAccount := list.find(record.Account.ID)
+		if automatic {
+			if warning := sameExitWarning(sourceAccount, a); warning != "" {
+				return errors.New("自动账号接续已阻止：" + warning)
+			}
+		}
 		selection := claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
 		// Check the official CLI identity before stopping any existing work.
 		status, probeErr := s.probeClaude(ctx, selection.GuestID)

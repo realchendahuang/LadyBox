@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package guestidentity
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestSMBIOSProfileDeterministicAndVaried(t *testing.T) {
+	seen := make(map[string]struct{})
+	for i := range 24 {
+		uuid := fmt.Sprintf("12345678-1234-4123-8123-0000000000%02x", i)
+		p1 := SMBIOSProfile(uuid)
+		p2 := SMBIOSProfile(uuid)
+		if p1 != p2 {
+			t.Fatalf("SMBIOSProfile not deterministic for %s: %+v != %+v", uuid, p1, p2)
+		}
+		for _, field := range []string{
+			p1.SystemManufacturer,
+			p1.SystemProduct,
+			p1.SystemSerial,
+			p1.BaseboardManufacturer,
+			p1.BaseboardProduct,
+			p1.BaseboardSerial,
+			p1.ChassisManufacturer,
+			p1.ChassisSerial,
+		} {
+			if field == "" {
+				t.Fatalf("empty SMBIOS field in %+v", p1)
+			}
+			if strings.Contains(field, ",") {
+				t.Fatalf("SMBIOS field contains comma separator: %q", field)
+			}
+		}
+		if strings.Contains(p1.SystemVersion, ",") {
+			t.Fatalf("SystemVersion contains comma: %q", p1.SystemVersion)
+		}
+		seen[p1.SystemManufacturer+"|"+p1.SystemProduct+"|"+p1.SystemSerial] = struct{}{}
+	}
+	if len(seen) < 20 {
+		t.Fatalf("expected high SMBIOS entropy across UUIDs, got %d unique profiles", len(seen))
+	}
+}

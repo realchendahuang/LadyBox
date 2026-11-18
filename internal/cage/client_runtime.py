@@ -117,7 +117,8 @@ def _is_leaked_proxy_env(key, value):
 def environment(values):
     clean = {
         key: value for key, value in values.items()
-        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL"))
+        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL", "LADYBOX_"))
+        and key.upper() not in ("SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY")
         and not _is_leaked_proxy_env(key, value)
     }
     if "PATH" in clean:

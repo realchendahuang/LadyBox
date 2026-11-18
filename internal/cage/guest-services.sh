@@ -25,7 +25,7 @@ sudo install -d -m 0755 /etc/workbench /usr/local/lib
 cage_browser_policy_dir=/etc/chromium/policies/managed
 if cage_is_ubuntu; then cage_browser_policy_dir=/etc/chromium-browser/policies/managed; fi
 sudo install -d -m 0755 "$cage_browser_policy_dir"
-cage_browser_policy_json='{"PasswordManagerEnabled":false,"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false}'
+cage_browser_policy_json='{"PasswordManagerEnabled":false,"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}'
 printf '%s\n' "$cage_browser_policy_json" | sudo tee "$cage_browser_policy_dir/password-vault.json" >/dev/null
 sudo chmod 0644 "$cage_browser_policy_dir/password-vault.json"
 if [ -d /var/snap/chromium/current ]; then

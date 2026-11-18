@@ -45,6 +45,14 @@ type errSplitRouting struct {
 
 func (e errSplitRouting) Error() string { return e.msg }
 
+type errTraceBlocked struct {
+	status int
+}
+
+func (e errTraceBlocked) Error() string {
+	return fmt.Sprintf("目标边缘一致性探针返回 HTTP %d（可能触发 WAF/风控拦截），拒绝回退；外网保持关闭", e.status)
+}
+
 // ProbeExitIP sends a fixed request through the configured proxy. It does not
 // include user headers, credentials, a report or arbitrary guest data.
 func ProbeExitIP(ctx context.Context, cfg Config) (string, error) {
@@ -117,6 +125,10 @@ func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string,
 			return nil
 		}
 		diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s duration_ms=%d error=%v cause=%v", service.id, time.Since(started).Milliseconds(), err, errors.Unwrap(err)))
+		var blocked errTraceBlocked
+		if errors.As(err, &blocked) {
+			return err
+		}
 		failures = append(failures, service.name+"："+err.Error())
 		var networkError net.Error
 		if !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &networkError) && networkError.Timeout()) {
@@ -147,6 +159,10 @@ func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusUnavailableForLegalReasons:
+			return netip.Addr{}, "", errTraceBlocked{status: resp.StatusCode}
+		}
 		return netip.Addr{}, "", fmt.Errorf("边缘一致性探针返回 HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
@@ -185,7 +201,13 @@ func compareExitTrace(primaryIP string, traceAddr netip.Addr, traceLoc string, p
 		}
 		return nil
 	}
-	if policy.CountryCode != "" && traceLoc != "" && traceLoc != "XX" && traceLoc != "T1" && !strings.EqualFold(policy.CountryCode, traceLoc) {
+	if policy.Mode == "static" || policy.Scope == "region" || policy.Scope == "city" || policy.ASN != "" {
+		return errSplitRouting{msg: "检测到代理节点通过 IPv6 出口访问目标服务，无法确认与静态/同区/同市/同 ASN IPv4 出口一致；为防风控封号，外网保持关闭"}
+	}
+	if traceLoc == "" || traceLoc == "XX" || traceLoc == "T1" {
+		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点通过 IPv6 出口访问目标服务且边缘地区无效（%q）；为防风控封号，外网保持关闭", traceLoc)}
+	}
+	if policy.CountryCode != "" && !strings.EqualFold(policy.CountryCode, traceLoc) {
 		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点访问目标服务的 IPv6 出口地区（%s）与绑定地区（%s）不一致；外网保持关闭", traceLoc, policy.CountryCode)}
 	}
 	return nil

@@ -6,7 +6,7 @@ import { createTailnetClient } from "./tailnet-client.mjs";
 // pipes; neither the controller nor DevTools opens a guest network listener.
 import { randomBytes, randomUUID } from "node:crypto";
 import { constants, createReadStream, existsSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -729,7 +729,23 @@ export function createNativeBrowserService(options = {}) {
       // Remove only this controller's scratch uploads. Profiles, downloads and
       // editor buffers are persistent and are never initialized away.
       await rm(uploadDirectory, { recursive: true, force: true });
-      const splitDirectory = options.splitDirectory ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "split-extension");
+      const sourceSplitDirectory = options.splitDirectory ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "split-extension");
+      let splitDirectory = sourceSplitDirectory;
+      if (!options.splitDirectory && existsSync(path.join(sourceSplitDirectory, "manifest.json"))) {
+        const suffixFile = path.join(directory, ".pane-extension-suffix");
+        let suffix = "";
+        try { suffix = (await readFile(suffixFile, "utf8")).trim(); }
+        catch (error) { if (error.code !== "ENOENT") throw error; }
+        if (!/^[a-f0-9]{12}$/.test(suffix)) {
+          suffix = randomBytes(6).toString("hex");
+          await mkdir(directory, { recursive: true, mode: 0o700 });
+          await writeFile(suffixFile, suffix + "\n", { mode: 0o600 });
+        }
+        splitDirectory = path.join(directory, "extensions", `browser-panes-${suffix}`);
+        await rm(splitDirectory, { recursive: true, force: true });
+        await mkdir(path.dirname(splitDirectory), { recursive: true, mode: 0o700 });
+        await cp(sourceSplitDirectory, splitDirectory, { recursive: true });
+      }
       const extensionTools = !options.remoteHeadless && typeof modules.BrowserExtensions === "function" && existsSync(path.join(splitDirectory, "manifest.json"));
       const resolvedExecutable = options.executablePath ?? browserExecutable();
       const wantHeadless = mac || options.remoteHeadless === true || (options.testing === true && options.headless !== false);

@@ -29,6 +29,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/lima-vm/lima/v2/pkg/fileutils"
+	"github.com/lima-vm/lima/v2/pkg/guestidentity"
 	"github.com/lima-vm/lima/v2/pkg/iso9660util"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
@@ -1085,15 +1086,19 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	if y.GuestIdentity != nil {
 		args = append(args, "-uuid", y.GuestIdentity.UUID)
 		if y.OS == nil || *y.OS != limatype.DARWIN {
-			oemModels := [][2]string{
-				{"Dell Inc.", "Latitude 7440"},
-				{"LENOVO", "21HMCTO1WW"},
-				{"HP", "HP EliteBook 840 14 inch G10"},
-				{"Dell Inc.", "XPS 15 9530"},
+			smbios := guestidentity.SMBIOSProfile(y.GuestIdentity.UUID)
+			type1 := fmt.Sprintf("type=1,manufacturer=%s,product=%s,serial=%s,uuid=%s",
+				smbios.SystemManufacturer, smbios.SystemProduct, smbios.SystemSerial, y.GuestIdentity.UUID)
+			if smbios.SystemVersion != "" {
+				type1 += ",version=" + smbios.SystemVersion
 			}
-			pick := int(y.GuestIdentity.UUID[0]) % len(oemModels)
-			oem := oemModels[pick]
-			args = append(args, "-smbios", fmt.Sprintf("type=1,manufacturer=%s,product=%s,uuid=%s", oem[0], oem[1], y.GuestIdentity.UUID))
+			args = append(args,
+				"-smbios", type1,
+				"-smbios", fmt.Sprintf("type=2,manufacturer=%s,product=%s,serial=%s",
+					smbios.BaseboardManufacturer, smbios.BaseboardProduct, smbios.BaseboardSerial),
+				"-smbios", fmt.Sprintf("type=3,manufacturer=%s,serial=%s",
+					smbios.ChassisManufacturer, smbios.ChassisSerial),
+			)
 		}
 	}
 
