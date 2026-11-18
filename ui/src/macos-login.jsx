@@ -6,58 +6,12 @@ import "./macos-login.css";
 
 // DOM physical codes and the matching ANSI key codes expected by the Apple VM keyboard.
 const keys = {
-  KeyA: 0,
-  KeyS: 1,
-  KeyD: 2,
-  KeyF: 3,
-  KeyH: 4,
-  KeyG: 5,
-  KeyZ: 6,
-  KeyX: 7,
-  KeyC: 8,
-  KeyV: 9,
-  KeyB: 11,
-  KeyQ: 12,
-  KeyW: 13,
-  KeyE: 14,
-  KeyR: 15,
-  KeyY: 16,
-  KeyT: 17,
-  Digit1: 18,
-  Digit2: 19,
-  Digit3: 20,
-  Digit4: 21,
-  Digit6: 22,
-  Digit5: 23,
-  Equal: 24,
-  Digit9: 25,
-  Digit7: 26,
-  Minus: 27,
-  Digit8: 28,
-  Digit0: 29,
-  BracketRight: 30,
-  KeyO: 31,
-  KeyU: 32,
-  BracketLeft: 33,
-  KeyI: 34,
-  KeyP: 35,
-  Enter: 36,
-  KeyL: 37,
-  KeyJ: 38,
-  Quote: 39,
-  KeyK: 40,
-  Semicolon: 41,
-  Backslash: 42,
-  Comma: 43,
-  Slash: 44,
-  KeyN: 45,
-  KeyM: 46,
-  Period: 47,
-  Tab: 48,
-  Space: 49,
-  Backquote: 50,
-  Backspace: 51,
-  Escape: 53,
+  KeyA: 0, KeyS: 1, KeyD: 2, KeyF: 3, KeyH: 4, KeyG: 5, KeyZ: 6, KeyX: 7, KeyC: 8, KeyV: 9,
+  KeyB: 11, KeyQ: 12, KeyW: 13, KeyE: 14, KeyR: 15, KeyY: 16, KeyT: 17,
+  Digit1: 18, Digit2: 19, Digit3: 20, Digit4: 21, Digit6: 22, Digit5: 23, Equal: 24, Digit9: 25,
+  Digit7: 26, Minus: 27, Digit8: 28, Digit0: 29, BracketRight: 30, KeyO: 31, KeyU: 32, BracketLeft: 33,
+  KeyI: 34, KeyP: 35, Enter: 36, KeyL: 37, KeyJ: 38, Quote: 39, KeyK: 40, Semicolon: 41, Backslash: 42,
+  Comma: 43, Slash: 44, KeyN: 45, KeyM: 46, Period: 47, Tab: 48, Space: 49, Backquote: 50, Backspace: 51, Escape: 53,
 };
 const charKeys = {};
 for (const [name, code] of Object.entries(keys)) {
@@ -70,7 +24,7 @@ for (const [name, code] of Object.entries(keys)) {
 for (const [code, pair] of Object.entries({ Digit1:"1!", Digit2:"2@", Digit3:"3#", Digit4:"4$", Digit5:"5%", Digit6:"6^", Digit7:"7&", Digit8:"8*", Digit9:"9(", Digit0:"0)", Minus:"-_", Equal:"=+", BracketLeft:"[{", BracketRight:"]}", Backslash:"\\|", Semicolon:";:", Quote:"'\"", Comma:",<", Period:".>", Slash:"/?", Backquote:"`~", Space:" " })) {
   [...pair].forEach((ch, i) => { charKeys[ch] = [keys[code], i === 1]; });
 }
-const setupKeys = {ArrowLeft:123, ArrowRight:124, ArrowDown:125, ArrowUp:126, PageUp:116, PageDown:121};
+const setupKeys = { ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126, PageUp: 116, PageDown: 121 };
 // Apple receives logical view coordinates; Retina PNGs may have more pixels.
 const guestWidth = 1024;
 const guestHeight = 640;
@@ -167,7 +121,7 @@ export function MacOSLogin({ disabled, initialSetup = false, installRecovery = f
 
   useEffect(() => {
     if (!authorizationPassword) return;
-    const timer = setTimeout(() => setAuthorizationPassword(""),30000);
+    const timer = setTimeout(() => setAuthorizationPassword(""), 30000);
     return () => clearTimeout(timer);
   }, [authorizationPassword]);
 
@@ -303,113 +257,194 @@ export function MacOSLogin({ disabled, initialSetup = false, installRecovery = f
     keyboard.current?.focus({ preventScroll: true });
   }
 
-  return <>
-    <button type="button" ref={opener} disabled={disabled || opened || opening} onClick={open}
-      title={!initialSetup && !maintenance ? "仅用于客机登录或解锁，已登录后请直接使用工作台应用。" : undefined}>{opening ? "正在连接客机画面…" : label || (initialSetup ? installRecovery ? "打开恢复画面" : "打开客机系统设置" : maintenance ? "打开客机授权设置" : "查看客机登录界面")}</button>
-    {!opened && message && <span role="status">{message}</span>}
-    {!opened && ["environment-update", "environment-restart"].includes(recovery) && onSettings &&
-      <button type="button" onClick={onSettings}>{installRecovery ? "查看日志与诊断" : recovery === "environment-update" ? "查看环境组件" : "打开环境设置"}</button>}
-    {opened && createPortal(
-      <div className="mac-login-fullscreen" data-mode={initialSetup ? "setup" : maintenance ? "maintenance" : "login"} role="dialog" aria-modal="true" aria-label={initialSetup ? installRecovery ? "恢复安装虚拟 Mac" : "首次设置虚拟 Mac" : maintenance ? "恢复客机系统权限" : "登录虚拟 Mac"}
-        onKeyDownCapture={(e) => {
-          if (e.key === "F6") {
-            e.preventDefault();
-            (document.activeElement === keyboard.current ? back.current : keyboard.current)?.focus({ preventScroll: true });
-          } else if (e.key === "Tab" && e.shiftKey && e.target === back.current) {
-            e.preventDefault();
-            keyboard.current?.focus({ preventScroll: true });
-          } else if (e.key === "Escape" && (e.shiftKey || e.target !== keyboard.current)) {
-            e.preventDefault();
-            end();
-          }
-        }}>
-        <div className="mac-login-panel">
-        <header className="mac-login-heading">
-          <h2>{initialSetup ? installRecovery ? "恢复安装画面" : "虚拟 Mac 的系统设置" : maintenance ? "恢复客机系统权限" : "登录 macOS 客机"}</h2>
-          <p>{initialSetup ? installRecovery ? "先登录安装时创建的客机普通账户，再按下方提示完成安装器授权，Lady Box 会自动检查。可以随时返回恢复指引。" : "按下方提示完成当前授权，Lady Box 会自动检查。可以随时返回设置指引继续处理。" : maintenance ? "在当前系统设置窗口中完成授权。切换到其他客机应用或锁定后，画面会结束。" : "输入客机账户密码，按回车登录。"}</p>
-        </header>
-        <div className="mac-login-tools" role="toolbar" aria-label="画面工具">
-          <button ref={back} onClick={() => end()}><ArrowLeft size={16} aria-hidden="true" />{initialSetup ? installRecovery ? "返回恢复指引" : "返回设置指引" : "返回工作台"}</button>
-          <button aria-pressed={!zoomed} onClick={() => changeZoom(false)}><Maximize size={16} aria-hidden="true" />{initialSetup || maintenance ? "适配" : "完整画面"}</button>
-          <button aria-pressed={zoomed} onClick={() => changeZoom(true)}><ZoomIn size={16} aria-hidden="true" />{initialSetup || maintenance ? "放大" : "登录区域"}</button>
-          {initialSetup && setupActions}
-          {initialSetup && managedCredential && <button disabled={!session} onClick={() => enqueue("fill-password",{})}>填写授权密码</button>}
-          {!maintenance && (!initialSetup || managedCredential) && <button onClick={async () => {
-            const owner = lease.current;
-            try {
-              const result = await api(endpoint,{action:"show-password"});
-              if (lease.current !== owner) return;
-              setAuthorizationPassword(result.password); setMessage("");
+  const headingTitle = initialSetup
+    ? (installRecovery ? "恢复安装画面" : "虚拟 Mac 的系统设置")
+    : maintenance
+      ? "恢复客机系统权限"
+      : "登录 macOS 客机";
+
+  return (
+    <>
+      <button
+        type="button"
+        ref={opener}
+        disabled={disabled || opened || opening}
+        onClick={open}
+        title={!initialSetup && !maintenance ? "仅用于客机登录或解锁，已登录后请直接使用工作台应用。" : undefined}
+      >
+        {opening ? "正在连接客机画面…" : label || (initialSetup ? (installRecovery ? "打开恢复画面" : "打开客机系统设置") : maintenance ? "打开客机授权设置" : "登录客机账户")}
+      </button>
+      {!opened && message && <span role="status">{message}</span>}
+      {!opened && ["environment-update", "environment-restart"].includes(recovery) && onSettings && (
+        <button type="button" onClick={onSettings}>
+          {installRecovery ? "查看日志与诊断" : recovery === "environment-update" ? "查看环境组件" : "打开环境设置"}
+        </button>
+      )}
+      {opened && createPortal(
+        <div
+          className="mac-login-fullscreen"
+          data-mode={initialSetup ? "setup" : maintenance ? "maintenance" : "login"}
+          role="dialog"
+          aria-modal="true"
+          aria-label={initialSetup ? (installRecovery ? "恢复安装虚拟 Mac" : "首次设置虚拟 Mac") : maintenance ? "恢复客机系统权限" : "登录虚拟 Mac"}
+          onKeyDownCapture={(e) => {
+            if (e.key === "F6") {
+              e.preventDefault();
+              (document.activeElement === keyboard.current ? back.current : keyboard.current)?.focus({ preventScroll: true });
+            } else if (e.key === "Tab" && e.shiftKey && e.target === back.current) {
+              e.preventDefault();
+              keyboard.current?.focus({ preventScroll: true });
+            } else if (e.key === "Escape" && (e.shiftKey || e.target !== keyboard.current)) {
+              e.preventDefault();
+              end();
             }
-            catch (e) { if (lease.current === owner) setMessage(e.message); }
-          }}>{initialSetup ? "查看授权密码" : "查看客机密码"}</button>}
-          {authorizationPassword && <span className="mac-login-password">{authorizationPassword}<button onClick={() => setAuthorizationPassword("")}>隐藏</button></span>}
-        </div>
-        {maintenance && <div className="mac-setup-hint">
-          {maintenance === "projects" && <p>Lady Box 会直接打开「文件系统扩展」面板。打开 macFUSE 和 macFUSE (local) 两个开关，Lady Box 会自动检查并重新连接项目。</p>}
-          {maintenance === "sharing" && <p>Lady Box 会打开「系统设置 → 通用 → 共享」。请打开「屏幕共享」，并允许当前普通客机用户访问。仅在客机外网关闭时可以打开此设置。macOS 26 仅命令行启用后，仍需在此再手动打开一次，否则连接可能提示「屏幕共享在 localhost 上不被允许」。</p>}
-          {administrator && <p>系统要求管理员时，用户名填写 {administrator}。选中系统授权窗口的密码框后，点击「填写管理员密码」，再由你确认授权。</p>}
-          {administrator && <button type="button" onClick={() => enqueue("fill-password", {})}>填写管理员密码</button>}
-        </div>}
-        {initialSetup && setupHint && <div className="mac-setup-hint">
-          <p>{setupHint}</p>
-          <p role={setupError ? "alert" : "status"}>{setupStatus} {installRecovery ? "点击「返回恢复指引」可回到继续安装的指引。" : "查看完整步骤或进入工作台时，点击「返回设置指引」。"}</p>
-        </div>}
-        <input ref={keyboard} className="mac-login-keyboard" type="text" autoComplete="off" autoCapitalize="none"
-          autoCorrect="off" spellCheck={false}
-          aria-label="客机登录键盘。按 F6 切换工具栏，按 Shift 加 Escape 返回工作台。"
-          onKeyDown={guestKey}
-          onBeforeInput={(e) => e.preventDefault()}
-          onInput={(e) => { e.currentTarget.value = ""; }}
-          onPaste={(e) => {
-            e.preventDefault();
-            const text = e.clipboardData.getData("text/plain");
-            if (text.length > 256 || [...text].some((c) => !charKeys[c])) {
-              setMessage("请用键盘输入该密码。");
-              return;
-            }
-            for (const c of text) {
-              const [code, shift] = charKeys[c];
-              enqueue("key", { code, shift });
-            }
-          }} />
-        <div ref={stage} className="mac-login-stage" data-zoom={zoomed ? "account" : "fit"}
-          onPointerDown={(e) => {
-            keyboard.current?.focus({ preventScroll: true });
-            dragged.current = false;
-            if (!zoomed || e.button !== 0 || !e.isPrimary) return;
-            const el = e.currentTarget;
-            drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
           }}
-          onPointerMove={(e) => {
-            const start = drag.current;
-            if (!start || start.id !== e.pointerId || !(e.buttons & 1)) return;
-            const dx = e.clientX - start.x, dy = e.clientY - start.y;
-            if (!dragged.current && Math.hypot(dx, dy) < 5) return;
-            dragged.current = true;
-            const el = e.currentTarget;
-            if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
-            el.scrollLeft = start.left - dx;
-            el.scrollTop = start.top - dy;
-          }}
-          onPointerUp={() => { drag.current = null; }}
-          onPointerCancel={() => { drag.current = null; dragged.current = true; }}>
-          {frame && <div className="mac-login-canvas" style={{
-            width: Math.max(size.width, imageWidth), height: Math.max(size.height, imageHeight),
-          }}>
-            <img ref={imageRef} key={maintenance ? frameTarget?.geometry : undefined} alt={initialSetup ? installRecovery ? "Apple 客机恢复安装画面" : "Apple 客机首次系统设置" : maintenance ? "客机系统设置或授权窗口" : "Apple 客机登录屏幕"} draggable={false} src={frame}
-              style={{ width: imageWidth, height: imageHeight }}
-              onLoad={(e) => {
-                if (e.currentTarget.naturalHeight) setAspect(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight);
-                if (maintenance && frameTarget) shown.current = frameTarget;
-              }} onClick={sendClick} />
-          </div>}
-        </div>
-        {(visibleMessage || !frame) && <p className="mac-login-status" role={visibleMessage ? "alert" : "status"}>
-          {visibleMessage || (initialSetup ? installRecovery ? "正在读取恢复安装画面…" : "正在读取客机首次设置画面…" : maintenance ? "正在确认系统授权窗口…" : "正在确认客机登录画面…")}
-        </p>}
-        {!initialSetup && !maintenance && <p className="mac-login-help">拖动画面可查看其他账户或提示</p>}
-        </div>
-      </div>, document.body)}
-  </>;
+        >
+          <div className="mac-login-panel">
+            <header className="mac-login-topbar">
+              <div className="mac-login-heading">
+                <h2>{headingTitle}</h2>
+                {!initialSetup && !maintenance && <p>输入客机密码并按回车登录</p>}
+              </div>
+              <div className="mac-login-tools" role="toolbar" aria-label="画面工具">
+                <button ref={back} onClick={() => end()}>
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  {initialSetup ? (installRecovery ? "返回恢复指引" : "返回设置指引") : "返回工作台"}
+                </button>
+                <button aria-pressed={!zoomed} onClick={() => changeZoom(false)}>
+                  <Maximize size={14} aria-hidden="true" />
+                  {initialSetup || maintenance ? "适配" : "完整画面"}
+                </button>
+                <button aria-pressed={zoomed} onClick={() => changeZoom(true)}>
+                  <ZoomIn size={14} aria-hidden="true" />
+                  {initialSetup || maintenance ? "放大" : "登录区域"}
+                </button>
+                {initialSetup && setupActions}
+                {initialSetup && managedCredential && (
+                  <button disabled={!session} onClick={() => enqueue("fill-password", {})}>填写授权密码</button>
+                )}
+                {!maintenance && (!initialSetup || managedCredential) && (
+                  <button
+                    onClick={async () => {
+                      const owner = lease.current;
+                      try {
+                        const result = await api(endpoint, { action: "show-password" });
+                        if (lease.current !== owner) return;
+                        setAuthorizationPassword(result.password); setMessage("");
+                      } catch (e) { if (lease.current === owner) setMessage(e.message); }
+                    }}
+                  >
+                    {initialSetup ? "查看授权密码" : "查看客机密码"}
+                  </button>
+                )}
+                {authorizationPassword && (
+                  <span className="mac-login-password">
+                    {authorizationPassword}
+                    <button onClick={() => setAuthorizationPassword("")}>隐藏</button>
+                  </span>
+                )}
+                <span className="mac-login-shortcut" aria-hidden="true">Shift+Esc 返回</span>
+              </div>
+            </header>
+            {maintenance && (
+              <div className="mac-setup-hint">
+                {maintenance === "projects" && <p>打开 macFUSE 和 macFUSE (local) 两个开关，完成后自动重连项目。</p>}
+                {maintenance === "sharing" && <p>打开「屏幕共享」并允许当前普通客机用户访问（仅外网关闭时可操作）。</p>}
+                {administrator && (
+                  <p>
+                    管理员填 <strong>{administrator}</strong>，选中密码框后可点：
+                    <button type="button" onClick={() => enqueue("fill-password", {})}>填写管理员密码</button>
+                  </p>
+                )}
+              </div>
+            )}
+            {initialSetup && setupHint && (
+              <div className="mac-setup-hint">
+                <p>{setupHint}</p>
+                {setupStatus && <p role={setupError ? "alert" : "status"}>{setupStatus}</p>}
+              </div>
+            )}
+            <input
+              ref={keyboard}
+              className="mac-login-keyboard"
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-label="客机登录键盘。按 F6 切换工具栏，按 Shift 加 Escape 返回工作台。"
+              onKeyDown={guestKey}
+              onBeforeInput={(e) => e.preventDefault()}
+              onInput={(e) => { e.currentTarget.value = ""; }}
+              onPaste={(e) => {
+                e.preventDefault();
+                const text = e.clipboardData.getData("text/plain");
+                if (text.length > 256 || [...text].some((c) => !charKeys[c])) {
+                  setMessage("请用键盘输入该密码。");
+                  return;
+                }
+                for (const c of text) {
+                  const [code, shift] = charKeys[c];
+                  enqueue("key", { code, shift });
+                }
+              }}
+            />
+            <div
+              ref={stage}
+              className="mac-login-stage"
+              data-zoom={zoomed ? "account" : "fit"}
+              onPointerDown={(e) => {
+                keyboard.current?.focus({ preventScroll: true });
+                dragged.current = false;
+                if (!zoomed || e.button !== 0 || !e.isPrimary) return;
+                const el = e.currentTarget;
+                drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+              }}
+              onPointerMove={(e) => {
+                const start = drag.current;
+                if (!start || start.id !== e.pointerId || !(e.buttons & 1)) return;
+                const dx = e.clientX - start.x, dy = e.clientY - start.y;
+                if (!dragged.current && Math.hypot(dx, dy) < 5) return;
+                dragged.current = true;
+                const el = e.currentTarget;
+                if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
+                el.scrollLeft = start.left - dx;
+                el.scrollTop = start.top - dy;
+              }}
+              onPointerUp={() => { drag.current = null; }}
+              onPointerCancel={() => { drag.current = null; dragged.current = true; }}
+            >
+              {frame && (
+                <div
+                  className="mac-login-canvas"
+                  style={{ width: Math.max(size.width, imageWidth), height: Math.max(size.height, imageHeight) }}
+                >
+                  <img
+                    ref={imageRef}
+                    key={maintenance ? frameTarget?.geometry : undefined}
+                    alt={initialSetup ? (installRecovery ? "Apple 客机恢复安装画面" : "Apple 客机首次系统设置") : maintenance ? "客机系统设置或授权窗口" : "Apple 客机登录屏幕"}
+                    draggable={false}
+                    src={frame}
+                    style={{ width: imageWidth, height: imageHeight }}
+                    onLoad={(e) => {
+                      if (e.currentTarget.naturalHeight) setAspect(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight);
+                      if (maintenance && frameTarget) shown.current = frameTarget;
+                    }}
+                    onClick={sendClick}
+                  />
+                </div>
+              )}
+            </div>
+            {(visibleMessage || !frame) && (
+              <p className="mac-login-status" role={visibleMessage ? "alert" : "status"}>
+                {visibleMessage || (initialSetup ? (installRecovery ? "正在读取恢复安装画面…" : "正在读取客机首次设置画面…") : maintenance ? "正在确认系统授权窗口…" : "正在确认客机登录画面…")}
+              </p>
+            )}
+            {!initialSetup && !maintenance && <p className="mac-login-help">拖动画面可查看其他账户或提示</p>}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
 }

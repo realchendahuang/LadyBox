@@ -739,33 +739,33 @@ export function AccountSettings({ busy: environmentBusy, onDirty }) {
     <div className="account-settings">
       <div className="section-title">
         <h3>账户</h3>
-        <p>给工作空间一点你的样子。</p>
+        <p>管理本地解锁账密、恢复密钥与快捷登录。</p>
       </div>
-      <form onSubmit={(event) => save(event)}>
+      <form className="account-card" onSubmit={(event) => save(event)}>
         <fieldset disabled={busy || environmentBusy}>
           <div className="account-profile-heading">
             <AccountAvatar account={{ username: name, avatar }} large />
             <div>
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => file.current.click()}
-              >
-                <Camera size={16} />
-                更换头像
-              </button>
-              {avatar && (
+              <div className="account-avatar-actions">
                 <button
                   type="button"
-                  className="text-button"
-                  onClick={() => setAvatar("")}
+                  className="quiet-button"
+                  onClick={() => file.current.click()}
                 >
-                  恢复默认
+                  <Camera size={14} />
+                  更换头像
                 </button>
-              )}
-              <p className="field-help">
-                PNG 或 JPEG，最多 2 MB，自动居中裁切。
-              </p>
+                {avatar && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setAvatar("")}
+                  >
+                    恢复默认
+                  </button>
+                )}
+              </div>
+              <p className="field-help">PNG 或 JPEG，不超过 2 MB。</p>
             </div>
           </div>
           <input
@@ -792,14 +792,13 @@ export function AccountSettings({ busy: environmentBusy, onDirty }) {
             className="primary"
             disabled={!changed || !name.trim() || busy}
           >
-            <Check size={16} />
+            <Check size={14} />
             保存资料
           </button>
         </fieldset>
       </form>
       {feedbackTarget === "profile" && feedback}
-      <div className="account-section-divider" />
-      <form onSubmit={(event) => save(event, true)}>
+      <form className="account-card" onSubmit={(event) => save(event, true)}>
         <fieldset disabled={busy || environmentBusy}>
           <h4>账户密码</h4>
           <p className="field-help">
@@ -810,18 +809,20 @@ export function AccountSettings({ busy: environmentBusy, onDirty }) {
             value={oldPassword}
             onChange={setOldPassword}
           />}
-          <PasswordField
-            label="新密码"
-            value={password}
-            onChange={setPassword}
-            autoComplete="new-password"
-          />
-          <PasswordField
-            label="确认新密码"
-            value={confirmation}
-            onChange={setConfirmation}
-            autoComplete="new-password"
-          />
+          <div className="account-password-pair">
+            <PasswordField
+              label="新密码"
+              value={password}
+              onChange={setPassword}
+              autoComplete="new-password"
+            />
+            <PasswordField
+              label="确认新密码"
+              value={confirmation}
+              onChange={setConfirmation}
+              autoComplete="new-password"
+            />
+          </div>
           <button
             className="quiet-button"
             disabled={busy || (!account.trusted_local && !oldPassword) || !password || !confirmation}
@@ -836,8 +837,8 @@ export function AccountSettings({ busy: environmentBusy, onDirty }) {
       {localDesktop() && !account.trusted_local && <TrustedDeviceSettings />}
       {!account.trusted_local && <AccountDeviceSettings />}
       <p className="account-settings-note">
-        <LockKeyhole size={15} />
-        {isRemoteClient() ? "账户、应用资料与登录凭据保存在当前云端主机。" : "一个本地账户，一个持久工作环境。资料与凭据不上传到 Lady Box 服务器。"}
+        <LockKeyhole size={13} />
+        {isRemoteClient() ? "账户、应用资料与登录凭据保存在当前云端主机。" : "资料与凭据仅保存在本机，不上传到外部服务器。"}
       </p>
     </div>
   );
@@ -859,7 +860,7 @@ function TrustedDeviceSettings() {
     } catch (error) { setMessage(error.message); }
     finally { setBusy(false); }
   };
-  return <form onSubmit={update}>
+  return <form className="account-card" onSubmit={update}>
     <fieldset disabled={busy}>
       <h4>记住我</h4>
       <p className="field-help">{enabled ? "已信任此电脑，下次用当前系统用户打开时自动进入。手动锁定仍需验证，退出账户会撤销信任。" : "验证一次账户密码，信任此电脑，下次用当前系统用户打开时自动进入。"}</p>

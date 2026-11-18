@@ -89,7 +89,7 @@ export function BrowserUploads({ requests = [], onStatus }) {
     >
       <div className="modal-body browser-upload-body">
         <p>
-          选择要上传的图片、视频或文档。仅传递所选文件，目标网页或应用负责处理附件。
+          选择要上传的文件（单文件上限 2 GB），仅传递所选内容给当前网页或应用。
         </p>
         {nativeAvailable() ? <button className="primary" disabled={Boolean(progress)} onClick={() => void choose()}>选择本机文件</button> : <label className="field">
           选择本机文件

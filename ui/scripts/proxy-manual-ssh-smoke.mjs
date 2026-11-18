@@ -52,12 +52,12 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const waitDone = () => page.locator(".proxy-import").waitFor({ state: "hidden" });
     await open();
 
-    // Both pointer and keyboard open an in-flow list and restore the layout.
+    // Both pointer and keyboard open a floating portal list without shifting layout.
     const before = await top(server);
     await protocol.click();
     await page.getByRole("listbox", { name: "协议选项", exact: true }).waitFor();
-    assert.ok(await top(server) > before, "opening the protocol list must push later fields down");
-    assert.equal(await page.getByRole("listbox").evaluate(el => getComputedStyle(el).position), "static");
+    assert.equal(await top(server), before, "opening the floating protocol list must not shift later fields");
+    assert.equal(await page.getByRole("listbox").evaluate(el => getComputedStyle(el).position), "fixed");
     await protocol.press("Escape");
     assert.equal(await top(server), before);
     assert.equal(await protocol.evaluate(el => el === document.activeElement), true);
@@ -78,7 +78,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const userTop = await top(username());
     await auth.click();
     await page.getByRole("listbox", { name: "认证方式选项" }).waitFor();
-    assert.ok(await top(username()) > userTop);
+    assert.equal(await top(username()), userTop);
     await auth.press("Escape");
     assert.equal(await top(username()), userTop);
     await hostKey().fill("ssh-ed25519 fixture-first\n\nssh-rsa fixture-second\n");

@@ -1,8 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, FileText, LoaderCircle, Upload } from "lucide-react";
 
-// The file is the main input; editable content is secondary. Import remains
-// the form's primary action. Reuse the proxy form's spacing and theme tokens.
 export function ProxyYAMLInput({
   content,
   disabled,
@@ -24,7 +22,6 @@ export function ProxyYAMLInput({
     Array.from(event.dataTransfer?.types || []).includes("Files");
 
   useEffect(() => {
-    // A missed drop must not navigate the WebView away from the settings form.
     const preventFileNavigation = (event) => {
       if (hasFiles(event)) event.preventDefault();
     };
@@ -86,6 +83,7 @@ export function ProxyYAMLInput({
       }
     }
   };
+
   const fileSize =
     selected &&
     (selected.size < 1024
@@ -144,35 +142,18 @@ export function ProxyYAMLInput({
         onClick={() => input.current?.click()}
       >
         <span className="proxy-yaml-icon" aria-hidden="true">
-          {reading ? (
-            <LoaderCircle size={22} className="spin" />
-          ) : selected ? (
-            <FileText size={22} />
-          ) : (
-            <Upload size={22} />
-          )}
+          {reading ? <LoaderCircle size={16} className="spin" /> : selected ? <FileText size={16} /> : <Upload size={16} />}
         </span>
         <span className="proxy-yaml-file">
           <strong>
-            {dragging
-              ? "松开以读取配置文件"
-              : reading
-                ? "正在读取配置…"
-                : selected
-                  ? selected.name
-                  : "将配置文件拖到这里"}
+            {dragging ? "松开以读取配置文件" : reading ? "正在读取配置…" : selected ? selected.name : "拖入配置文件或点击选择"}
           </strong>
-          <span>
-            {selected ? "点击或拖入其他文件替换" : "也可以点击选择文件"}
-          </span>
+          <span id={helpID}>支持 YAML / YML / JSON（≤ 8 MiB）</span>
         </span>
         <span className="proxy-yaml-choose" aria-hidden="true">
           {selected ? "更换文件" : "选择文件"}
         </span>
       </button>
-      <p id={helpID} className="proxy-yaml-help">
-        支持 YAML / YML / JSON，单个文件不超过 8 MiB
-      </p>
       <p className="proxy-yaml-status" role="status">
         {reading
           ? "正在读取文件，请稍候。"
@@ -182,7 +163,7 @@ export function ProxyYAMLInput({
       </p>
       {error && (
         <p id={errorID} className="proxy-yaml-error" role="alert">
-          <AlertCircle size={15} aria-hidden="true" />
+          <AlertCircle size={14} aria-hidden="true" />
           {error}
         </p>
       )}
@@ -190,7 +171,7 @@ export function ProxyYAMLInput({
         {selected ? "配置内容" : "或直接粘贴配置"}
         <textarea
           aria-label="节点 YAML"
-          rows={7}
+          rows={5}
           value={content}
           disabled={disabled || reading}
           onChange={(event) => {
@@ -202,9 +183,6 @@ export function ProxyYAMLInput({
           placeholder="proxies: …"
         />
       </label>
-      <p className="field-help">
-        只导入节点和明确的代理链，Lady Box 自行管理 DNS、监听端口及出站规则。
-      </p>
     </div>
   );
 }

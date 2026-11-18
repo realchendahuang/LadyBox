@@ -1,8 +1,102 @@
-.session-account { min-width: 0; font-size: .85rem; }
-.session-account-options { display: grid; gap: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
-.session-account-options p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
-.session-account-options > label:not(.check-line) { display: grid; gap: 5px; }
-.session-account-options .check-line { display: flex; align-items: start; gap: 7px; }
-.session-account-options input[type=checkbox] { flex: none; }
-.session-account--compact { padding: 6px 12px; flex: none; max-height: 65%; overflow-y: auto; }
-.session-account > button { display: inline-flex; align-items: center; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: inherit; font: inherit; cursor: pointer; }
+.session-account {
+  min-width: 0;
+  font-size: var(--text-sm, 12px);
+}
+.session-account > button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 5px);
+  background: var(--paper);
+  color: inherit;
+  font-size: var(--text-xs, 11.5px);
+  cursor: pointer;
+}
+.session-account > button:hover {
+  background: var(--hover, var(--chrome));
+}
+.session-account-options {
+  display: grid;
+  gap: 7px;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 6px);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.06));
+}
+.session-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-xs, 11.5px);
+  color: var(--muted);
+}
+.session-account-head strong {
+  color: var(--strong);
+  font-weight: 600;
+}
+.session-account-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--chrome);
+  color: var(--ink);
+  font-size: var(--text-2xs, 10.5px);
+}
+.session-account-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 480px) {
+  .session-account-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.session-account-options p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs, 11px);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.session-account-alert {
+  color: var(--strong) !important;
+  font-weight: 500;
+}
+.session-account-grid > label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-xs, 11px);
+  color: var(--muted);
+}
+.session-account-options .check-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--text-xs, 11.5px);
+  color: var(--ink);
+}
+.session-account-options input[type="checkbox"] {
+  flex: none;
+  margin-top: 2px;
+}
+.session-account-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.session-account-actions button {
+  min-height: 26px;
+  padding: 3px 10px;
+  font-size: var(--text-xs, 11.5px);
+}
+.session-account--compact {
+  padding: 4px 10px;
+  flex: none;
+  max-height: 65%;
+  overflow-y: auto;
+}

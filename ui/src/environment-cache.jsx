@@ -49,7 +49,6 @@ export function EnvironmentCache({ status, onConfirm }) {
         ? { plan_id: inventory.plan_id, items: selected }
         : { batch });
       setResult({ ...outcome, action, titles: Object.fromEntries(inventory.items.map(item => [item.id, item.title])) });
-      // Refresh only as part of the explicit user operation, never on mount or a timer.
       await inspect();
     } catch (failure) {
       setInventory(null);
@@ -60,12 +59,12 @@ export function EnvironmentCache({ status, onConfirm }) {
 
   return <section className="environment-cache" aria-label="环境清理" aria-busy={working}>
     <h4>环境清理</h4>
-    <p className="field-help">手动盘点当前环境的缓存和受保护资料。清理仅移动允许清单中的缓存，保留登录、会话、项目、设置和持久磁盘。</p>
+    <p className="field-help">手动盘点并清理允许清单中的缓存，保留登录、会话、项目与持久磁盘。</p>
     <div className="environment-version-actions">
       <button disabled={disabled} onClick={refresh}>{working ? "正在处理…" : inventory ? "重新盘点" : "只读盘点"}</button>
       {inventory && <button disabled={disabled || !selected.length} onClick={() => mutate("clean")}>清理所选缓存{selected.length ? `（${selected.length}）` : ""}</button>}
     </div>
-    {!status.ready && <p className="field-help">请先启动当前环境。此操作不会扫描本机其他应用的数据。</p>}
+    {!status.ready && <p className="field-help">请先启动当前环境。</p>}
     {error && <p role="alert" className="error-message">{error}</p>}
     {result && <div role="status" className="cache-result">
       <strong>{result.status === "partial" ? "部分项目未完成，请查看原因" : result.action === "clean" ? "缓存清理完成，恢复副本已保留" : "缓存恢复完成"}</strong>
@@ -81,16 +80,14 @@ export function EnvironmentCache({ status, onConfirm }) {
           <span className="cache-size">{size(item.bytes)}<small>{item.files} 个文件</small></span>
         </label>)}
       </div>
-      {!inventory.items.some(item => item.state !== "absent") && <p>未发现允许清单中的缓存。</p>}
-      <p className="field-help">运行中的客户端、无法确认归属或含链接的目录会保留。清理前会再次核对，预览有效期为 10 分钟。</p>
+      {!inventory.items.some(item => item.state !== "absent") && <p className="field-help">未发现允许清单中的缓存。</p>}
+      <p className="field-help">运行中的客户端或含链接目录将跳过，预览有效期 10 分钟。</p>
       <div className="cache-protected" aria-label="受保护资料">
-        <strong>以下资料保留</strong>
+        <strong>受保护资料（自动保留）</strong>
         {inventory.protected.map(item => <p key={item.title}>{item.title}：发现 {item.present} 处{item.unknown ? `，${item.unknown} 处无法确认` : ""}</p>)}
-        <p>系统凭据库、项目内容和持久磁盘不参与扫描或清理。存在状态不能判断是否已登录，以账户页和客户端实际显示为准。</p>
       </div>
       <div className="cache-recovery" aria-label="缓存恢复批次">
         <h4>缓存恢复批次</h4>
-        <p className="field-help">副本仍占用磁盘空间，不会自动删除。恢复不覆盖新生成的数据。</p>
         {!inventory.batches.length && <p className="field-help">暂无可恢复批次。</p>}
         {inventory.batches.map(batch => <div className="setting-summary-row" key={batch.id}>
           <span>{new Date(batch.created_at * 1000).toLocaleString()} · {batch.count} 项缓存</span>
@@ -98,6 +95,5 @@ export function EnvironmentCache({ status, onConfirm }) {
         </div>)}
       </div>
     </>}
-    <p className="field-help">盘点、保护资料与可恢复清理的流程参考了 claude-post-ban-cleanup 和 Claude-Guardian，由 Lady Box 独立实现。</p>
   </section>;
 }

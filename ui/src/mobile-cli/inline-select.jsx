@@ -87,9 +87,11 @@ export function InlineSelect({ label, value, options, onChange, onLongPress, foo
       <div className="inline-select-options" role="listbox" id={id} aria-label={label + "选项"}>
         {options.map((item, index) => <div key={item.value} role="option" id={id + "-" + index}
           aria-selected={item.value === value} data-active={item.value === cursor || undefined}
-          {...pointerHandlers(item)} onMouseDown={event => event.preventDefault()}
+          {...pointerHandlers(item)}
+          onPointerEnter={() => { if (cursor !== item.value) setCursor(item.value); }}
+          onMouseDown={event => event.preventDefault()}
           onClick={() => {if (held.current) {held.current = false; return;} choose(item);}}>
-          <span>{item.optionLabel || item.label}</span>{item.value === value && <Check size={15} aria-hidden="true" />}
+          <span>{item.optionLabel || item.label}</span>{item.value === value && <Check size={14} aria-hidden="true" />}
         </div>)}
       </div>
       {footer && <p className="inline-select-hint" id={id + "-hint"}>{footer}</p>}

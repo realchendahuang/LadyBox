@@ -26,7 +26,7 @@ function RepositoryLink({ kind, onError, children }) {
     event.preventDefault();
     try { await native("appReference", { kind }); }
     catch (error) { onError(error.message); }
-  }}>{children}<ExternalLink size={13} aria-hidden="true" /></a>;
+  }}>{children}<ExternalLink size={12} aria-hidden="true" /></a>;
 }
 
 function CheckResult({ label, item, source, onError }) {
@@ -90,13 +90,13 @@ export function AboutSettings() {
     {build?.modified && <p className="footnote">此构建包含未提交的修改，提交核对仅反映已记录的提交。</p>}
     <div className="about-check-actions">
       <button className="secondary-button" onClick={check} disabled={busy || coolingDown}>
-        {busy ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+        {busy ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
         {busy ? "正在检查…" : coolingDown ? "等待重试" : "检测更新"}
       </button>
       {result?.checkedAt && <span className="footnote">检查时间：{new Date(result.checkedAt).toLocaleString()}</span>}
     </div>
-    <p className="footnote">优先通过主机网络与系统代理检查主分支提交和最新发行版，包含预发行版；主机连接失败时尝试 Lady Box 所选代理。检查后可前往发布页下载。</p>
-    {busy && <p role="status">正在核对源码提交与发行版…</p>}
+    <p className="footnote">优先通过主机网络与系统代理检查主分支提交和最新发行版，包含预发行版；主机连接失败时尝试 Lady Box 所选代理。</p>
+    {busy && <p role="status" className="field-help">正在核对源码提交与发行版…</p>}
     {error && <p className="error-message" role="alert">{error}</p>}
     <div className="about-results" aria-live="polite" aria-busy={busy}>
       <CheckResult label="源码更新" item={result?.source} source onError={setError} />

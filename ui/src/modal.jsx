@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
+import { X } from "lucide-react";
 
-export function Modal({ title, children, onClose, wide = false, footer, anchor }) {
+export function Modal({ title, children, onClose, wide = false, compact = false, footer, anchor }) {
   const panel = useRef(),
     closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -94,7 +95,7 @@ export function Modal({ title, children, onClose, wide = false, footer, anchor }
     >
       <section
         ref={panel}
-        className={`modal ${wide ? "wide" : ""}`}
+        className={["modal", wide && "wide", compact && "compact"].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -103,11 +104,12 @@ export function Modal({ title, children, onClose, wide = false, footer, anchor }
           <h2>{title}</h2>
           {onClose && (
             <button
+              type="button"
               className="icon-button close-modal"
               aria-label="关闭面板"
               onClick={onClose}
             >
-              ×
+              <X size={15} aria-hidden="true" />
             </button>
           )}
         </header>
