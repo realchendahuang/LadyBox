@@ -100,3 +100,30 @@ func intelMacMachineID(profile string, identity IntelMacOSIdentity) (string, err
 	hash := sha256.Sum256(append([]byte("cage-intel-macos-1\x00"), data...))
 	return hex.EncodeToString(hash[:]), nil
 }
+
+// ApplePlatformSerials derives a structurally valid 12-character Apple system
+// serial number and 17-character MLB (board serial) from machineUUID without
+// using synthetic "CG" / "CAGE" prefixes.
+func ApplePlatformSerials(machineUUID string) (serial, mlb string) {
+	const base34 = "0123456789CDFGHJKLMNPQRTVWXY"
+	models := []string{"MD6M", "MD6N", "N7G9", "MD6P", "ML7H", "Q05D"}
+	boards := []string{"1H8G", "1F28", "08J1", "1M4K", "09N2", "1K9L"}
+	sum := sha256.Sum256([]byte("apple-smbios-v1\x00" + machineUUID))
+	yearCode := base34[10+int(sum[0])%16] // letter year/half code
+	weekCode := base34[1+int(sum[1])%27]  // week code 1..Y
+	unique := []byte{
+		base34[int(sum[2])%len(base34)],
+		base34[int(sum[3])%len(base34)],
+		base34[int(sum[4])%len(base34)],
+	}
+	model := models[int(sum[5])%len(models)]
+	serial = "C02" + string([]byte{yearCode, weekCode}) + string(unique) + model
+
+	mlbDigits := make([]byte, 9)
+	for i := range mlbDigits {
+		mlbDigits[i] = byte('0' + int(sum[6+i])%10)
+	}
+	board := boards[int(sum[15])%len(boards)]
+	mlb = "C020" + string(mlbDigits) + board
+	return serial, mlb
+}

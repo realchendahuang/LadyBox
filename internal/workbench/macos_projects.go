@@ -22,6 +22,11 @@ import (
 
 func macOSProjectPath(user, hostDirectory string) string {
 	digest := sha256.Sum256([]byte(hostDirectory))
+	return path.Join("/Users", user, "Projects", fmt.Sprintf("%x", digest[:12]))
+}
+
+func macOSLegacyProjectPath(user, hostDirectory string) string {
+	digest := sha256.Sum256([]byte(hostDirectory))
 	return path.Join("/Users", user, "Cage", "Projects", fmt.Sprintf("%x", digest[:12]))
 }
 
@@ -109,7 +114,7 @@ func (s *Server) startMacOSProjectShare(ctx context.Context, hostDir, guestDir s
 
 	prepare := `set -e; ` + macProjectLoginCheck + ` || exit 73
 		test -x /usr/local/libexec/cage-sshfs && test -x ` + macProjectAgent + ` || exit 74
-		p=` + folder + `; if /sbin/mount | /usr/bin/grep -Fq " on $p ("; then exit 76; fi; for d in "$HOME/Cage" "$HOME/Cage/Projects" "$p"; do
+		p=` + folder + `; if /sbin/mount | /usr/bin/grep -Fq " on $p ("; then exit 76; fi; for d in "$HOME/Projects" "$p"; do
 		test ! -L "$d" || exit 77; if test ! -e "$d"; then /bin/mkdir -m 700 "$d" || exit 78; fi; test -d "$d" && test -O "$d" || exit 77
 	done; entries=$(/bin/ls -A "$p") || exit 78; test -z "$entries" || exit 77
 	/usr/bin/open -gj -a /Applications/CageProjectAccess.app || exit 79
@@ -120,7 +125,7 @@ func (s *Server) startMacOSProjectShare(ctx context.Context, hostDir, guestDir s
 	if err != nil {
 		return nil, macOSProjectPrepareError(err)
 	}
-	command := "exec /usr/local/libexec/cage-sshfs " + shellescape.Quote(":"+filepath.ToSlash(hostDir)) + " " + folder +
+	command := "exec /usr/local/libexec/cage-sshfs :/ " + folder +
 		" -f -o slave,backend=fskit,nodev,nosuid,dir_cache=no"
 	if strings.Contains("\n"+string(capabilities)+"\n", "\nCAGE_SSHFS_OPENWITH\n") {
 		metadata := path.Join("/Users", s.macosGuest.User, "Library/Caches/dev.cage.GuestClaudeWindow/openwith.data")

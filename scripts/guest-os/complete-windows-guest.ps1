@@ -320,6 +320,31 @@ try {
     if ($componentManifest) {
         $null=Invoke-Command -Session $session -FilePath (Join-Path $PSScriptRoot 'publish-windows-component-manifest.ps1') -ArgumentList $VMId,$target.SID,($componentManifest|ConvertTo-Json -Depth 8 -Compress)
     }
+    # Lock down Hyper-V KVP guest registry parameters so standard guest users
+    # and workloads cannot read PhysicalHostName / HostName / VirtualMachineName.
+    $null=Invoke-Command -Session $session -ScriptBlock {
+        $kvpPath = 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters'
+        if (Test-Path -LiteralPath $kvpPath) {
+            $vmIdVal = (Get-ItemProperty -LiteralPath $kvpPath -Name 'VirtualMachineId' -ErrorAction SilentlyContinue).VirtualMachineId
+            if ($vmIdVal) {
+                New-Item -Path 'HKLM:\SOFTWARE\Workbench\Guest' -Force | Out-Null
+                Set-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Workbench\Guest' -Name 'VirtualMachineId' -Value $vmIdVal -Type String
+            }
+            foreach ($prop in @('PhysicalHostName', 'PhysicalHostNameFullyQualified', 'HostName', 'VirtualMachineName', 'HostDomain')) {
+                Remove-ItemProperty -LiteralPath $kvpPath -Name $prop -ErrorAction SilentlyContinue
+            }
+            $acl = New-Object System.Security.AccessControl.RegistrySecurity
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+                $id = New-Object System.Security.Principal.SecurityIdentifier($sid)
+                $rule = New-Object System.Security.AccessControl.RegistryAccessRule($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+                $acl.AddAccessRule($rule)
+            }
+            Set-Acl -LiteralPath $kvpPath -AclObject $acl
+        }
+        Stop-Service -Name 'vmickvpexchange' -Force -ErrorAction SilentlyContinue
+        Set-Service -Name 'vmickvpexchange' -StartupType Disabled -ErrorAction SilentlyContinue
+    }
 
     [IO.File]::WriteAllText($completionMarker,$target.SID)
     Write-Output 'CAGE_GUEST_STAGE windows-11 services'

@@ -15,9 +15,12 @@ test("local observation degrades explicitly when graphics and device labels are 
 });
 
 test("Canvas privacy failures are reported separately from successful rendering", async () => {
-  const context = vm.createContext({ navigator: { userAgent: "test-browser", platform: "test-platform" }, screen: { width: 800, height: 600, colorDepth: 24 }, devicePixelRatio: 1, innerWidth: 800, innerHeight: 600,
+  const context = vm.createContext({ navigator: { userAgent: "test-browser", platform: "test-platform", language: "en-US", languages: ["en-US", "en"], webdriver: false }, screen: { width: 800, height: 600, colorDepth: 24 }, devicePixelRatio: 1, innerWidth: 800, innerHeight: 600,
     document: { createElement: () => ({ getContext: kind => kind === "2d" ? { fillRect() {}, getImageData() { throw Error("readback blocked"); } } : null }) }, setTimeout });
   const result = await vm.runInContext(`(${collectDeviceObservation.toString()})()`, context);
   assert.equal(result.canvas.state, "blocked");
   assert.equal(result.webgl.state, "unavailable");
+  assert.equal(result.webdriver, false);
+  assert.deepEqual(result.languages, ["en-US", "en"]);
+  assert.equal(result.worker.state, "unavailable");
 });

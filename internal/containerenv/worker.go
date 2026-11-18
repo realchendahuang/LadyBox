@@ -457,14 +457,14 @@ func (r *Runtime) shareEnvironment(ctx context.Context, client *ssh.Client, work
 		return nil, nil, err
 	}
 	session.Stderr = os.Stderr
-	if err = session.Start("exec sshfs " + shellescape.Quote(":"+workspace) + " " + quoted + " -o slave,allow_other,cache=no,nodev,nosuid"); err != nil {
+	if err = session.Start("exec sshfs :/ " + quoted + " -o slave,allow_other,cache=no,nodev,nosuid"); err != nil {
 		session.Close()
 		return nil, nil, err
 	}
 	stop := func() { _ = writer.Close(); _ = session.Close() }
 	done := make(chan error, 1)
 	go func() {
-		err := reversesshfs.ServeConfined(&shareTransport{Reader: reader, Writer: writer, close: stop}, workspace, false, nil)
+		err := reversesshfs.ServeConfinedVirtual(&shareTransport{Reader: reader, Writer: writer, close: stop}, workspace, false, nil)
 		stop()
 		_ = session.Wait()
 		done <- err

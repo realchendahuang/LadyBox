@@ -43,9 +43,11 @@ static void reply(int fd, const char *message) { writeAll(fd, message, strlen(me
 static NSString *mountID(NSString *project) {
     if (![project isKindOfClass:NSString.class] || ![project.stringByStandardizingPath isEqual:project])
         return nil;
-    NSString *base = [NSHomeDirectory() stringByAppendingPathComponent:@"Cage/Projects"];
+    NSString *base = [NSHomeDirectory() stringByAppendingPathComponent:@"Projects"];
+    NSString *legacyBase = [NSHomeDirectory() stringByAppendingPathComponent:@"Cage/Projects"];
+    NSString *parent = project.stringByDeletingLastPathComponent;
     NSString *leaf = project.lastPathComponent;
-    if (![project.stringByDeletingLastPathComponent isEqual:base] || leaf.length != 24 ||
+    if ((![parent isEqual:base] && ![parent isEqual:legacyBase]) || leaf.length != 24 ||
         [leaf rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"]
                                           .invertedSet]
                 .location != NSNotFound)

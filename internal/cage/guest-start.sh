@@ -8,29 +8,46 @@ fi
 for app in code-server Xtigervnc openbox websockify; do
   command -v "$app" >/dev/null || { echo "Missing $app; run cage setup first." >&2; exit 1; }
 done
-# English text keeps its requested fonts. For missing Han glyphs, prefer the
-# Simplified Chinese face of the installed Noto collection.
-sudo tee /etc/fonts/conf.d/71-english-cjk-fallback.conf >/dev/null <<'FONTCONFIG'
+# Only apply Simplified Chinese fallback for Chinese locales/languages.
+# Non-Chinese exit regions must not expose CJK SC glyph metrics on English text.
+case "${CAGE_LANGUAGE:-}:${CAGE_LOCALE:-}" in
+  zh*|*:zh*)
+    cjk_face="Noto Sans CJK SC"
+    cjk_serif="Noto Serif CJK SC"
+    cjk_mono="Noto Sans Mono CJK SC"
+    case "${CAGE_LANGUAGE:-}:${CAGE_LOCALE:-}" in
+      zh-TW*|zh-HK*|*:zh_TW*|*:zh_HK*)
+        cjk_face="Noto Sans CJK TC"
+        cjk_serif="Noto Serif CJK TC"
+        cjk_mono="Noto Sans Mono CJK TC"
+        ;;
+    esac
+    sudo tee /etc/fonts/conf.d/71-english-cjk-fallback.conf >/dev/null <<FONTCONFIG
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
   <match target="pattern">
     <test name="lang" qual="first" compare="contains"><string>en</string></test>
     <test name="family"><string>sans-serif</string></test>
-    <edit name="family" mode="append_last" binding="weak"><string>Noto Sans CJK SC</string></edit>
+    <edit name="family" mode="append_last" binding="weak"><string>${cjk_face}</string></edit>
   </match>
   <match target="pattern">
     <test name="lang" qual="first" compare="contains"><string>en</string></test>
     <test name="family"><string>serif</string></test>
-    <edit name="family" mode="append_last" binding="weak"><string>Noto Serif CJK SC</string></edit>
+    <edit name="family" mode="append_last" binding="weak"><string>${cjk_serif}</string></edit>
   </match>
   <match target="pattern">
     <test name="lang" qual="first" compare="contains"><string>en</string></test>
     <test name="family"><string>monospace</string></test>
-    <edit name="family" mode="append_last" binding="weak"><string>Noto Sans Mono CJK SC</string></edit>
+    <edit name="family" mode="append_last" binding="weak"><string>${cjk_mono}</string></edit>
   </match>
 </fontconfig>
 FONTCONFIG
+    ;;
+  *)
+    sudo rm -f /etc/fonts/conf.d/71-english-cjk-fallback.conf
+    ;;
+esac
 mkdir -p "$HOME/.config/workbench"
 chmod 700 "$HOME/.config/workbench"
 if [ ! -s "$HOME/.config/workbench/code-server.yaml" ]; then
@@ -78,8 +95,24 @@ from pathlib import Path
 p = Path.home() / "profile/Default/Preferences"
 p.parent.mkdir(parents=True, exist_ok=True)
 d = json.loads(p.read_text()) if p.exists() else {}
-d.setdefault("intl", {})["accept_languages"] = os.environ["CAGE_LANGUAGE"]
-d["intl"]["selected_languages"] = os.environ["CAGE_LANGUAGE"]
+raw = os.environ["CAGE_LANGUAGE"].strip()
+tags = [t.split(";", 1)[0].strip() for t in raw.split(",") if t.strip()] or ["en-US"]
+primary = tags[0]
+base = primary.split("-", 1)[0].lower()
+chain = []
+def push(item):
+    if item and not any(x.lower() == item.lower() for x in chain):
+        chain.append(item)
+for t in tags:
+    push(t)
+if "-" in primary:
+    push(base)
+if base != "en":
+    push("en-US")
+    push("en")
+expanded = ",".join(chain)
+d.setdefault("intl", {})["accept_languages"] = expanded
+d["intl"]["selected_languages"] = expanded
 d.setdefault("translate", {})["enabled"] = False
 d["credentials_enable_service"] = False
 d.setdefault("profile", {})["password_manager_enabled"] = False

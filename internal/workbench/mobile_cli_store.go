@@ -115,6 +115,7 @@ type claudeAccountSwitch struct {
 	TargetLabel string          `json:"target_label"`
 	Connection  string          `json:"connection"`
 	Error       string          `json:"error,omitempty"`
+	Warning     string          `json:"warning,omitempty"`
 	Continue    bool            `json:"continue"`
 }
 
@@ -123,6 +124,7 @@ type claudeSwitchView struct {
 	Phase       string `json:"phase"`
 	TargetLabel string `json:"target_label"`
 	Error       string `json:"error,omitempty"`
+	Warning     string `json:"warning,omitempty"`
 }
 type mobileRun struct {
 	record       *mobileRecord
@@ -171,7 +173,7 @@ func (record *mobileRecord) snapshot() mobileSession {
 	view := record.mobileSession
 	view.AccountID = record.Account.ID
 	if sw := record.Switch; sw != nil {
-		view.AccountSwitch = &claudeSwitchView{ID: sw.ID, Phase: sw.Phase, TargetLabel: sw.TargetLabel, Error: sw.Error}
+		view.AccountSwitch = &claudeSwitchView{ID: sw.ID, Phase: sw.Phase, TargetLabel: sw.TargetLabel, Error: sw.Error, Warning: sw.Warning}
 	}
 	if !record.Terminal {
 		view.Active = record.turnActive()

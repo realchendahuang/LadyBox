@@ -30,6 +30,7 @@ type claudePanel struct {
 	DetectionStatus        string           `json:"detection_status"`
 	DetectionError         string           `json:"detection_error,omitempty"`
 	LoginNotice            string           `json:"login_notice,omitempty"`
+	SharedExitWarning      string           `json:"shared_exit_warning,omitempty"`
 }
 
 func (s *Server) probeClaude(ctx context.Context, guestID string) (claudeGuestSnapshot, error) {
@@ -231,6 +232,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 		a := &view.Accounts[i]
 		a.UsageChecking = m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil
 	}
+	view.SharedExitWarning = evaluateSharedExitWarning(view.Accounts)
 	if d := view.Detected; d != nil {
 		if stored := m.detectedUsage[d.Identity]; stored != nil {
 			d.Quota, d.UsageCheckedAt, d.UsageStatus = stored.Quota, stored.UsageCheckedAt, stored.UsageStatus
@@ -238,4 +240,33 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 		d.UsageChecking = m.usageActive[d.Identity] != nil
 	}
 	return view, list, nil
+}
+
+func evaluateSharedExitWarning(accounts []claudeAccount) string {
+	readyCount := 0
+	unboundCount := 0
+	seenExit := map[string]int{}
+	for _, a := range accounts {
+		if !a.Enabled || a.Status != "ready" {
+			continue
+		}
+		readyCount++
+		if a.BoundExitNode == "" {
+			unboundCount++
+		} else {
+			seenExit[a.BoundExitNode]++
+		}
+	}
+	if readyCount < 2 {
+		return ""
+	}
+	if unboundCount > 0 {
+		return "当前有多个启用的 Claude 账号未绑定独立出口节点，共用同一客机出口 IP 与设备环境存在连坐风控风险。"
+	}
+	for node, count := range seenExit {
+		if count > 1 {
+			return "多个启用的 Claude 账号绑定了同一出口节点（" + node + "），共用出口 IP 存在跨账号关联风险。"
+		}
+	}
+	return ""
 }

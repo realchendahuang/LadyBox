@@ -20,9 +20,25 @@ type claudeSwitchInput struct {
 	Continue  bool   `json:"continue"`
 }
 
+const defaultClaudeSwitchCooldown = 15 * time.Second
+
 type claudeSwitchOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	SameExitRisk bool   `json:"same_exit_risk,omitempty"`
+}
+
+func sameExitWarning(source, target *claudeAccount) string {
+	if source == nil || target == nil {
+		return ""
+	}
+	if source.BoundExitNode == "" || target.BoundExitNode == "" {
+		return "源账号与目标账号未绑定独立出口节点，在同一出口 IP 下接续存在跨账号风控关联风险"
+	}
+	if source.BoundExitNode == target.BoundExitNode {
+		return "源账号与目标账号绑定了同一出口节点（" + target.BoundExitNode + "），共用出口 IP 接续存在关联风险"
+	}
+	return ""
 }
 
 func validSwitchPolicy(policy string) bool {
@@ -40,7 +56,12 @@ func switchCandidates(list claudeAccountList, record *mobileRecord) []claudeSwit
 	for _, a := range list.Accounts {
 		_, available := a.headroom(time.Now())
 		if a.ID != source.ID && a.Enabled && a.Status == "ready" && a.HandoffGroup == source.HandoffGroup && available {
-			options = append(options, claudeSwitchOption{a.ID, a.Label})
+			candidate := a
+			options = append(options, claudeSwitchOption{
+				ID:           a.ID,
+				Label:        a.Label,
+				SameExitRisk: sameExitWarning(source, &candidate) != "",
+			})
 		}
 	}
 	return options
@@ -137,8 +158,13 @@ func (s *Server) mobileSessionAccount(w http.ResponseWriter, r *http.Request) {
 	sourceID := record.CLIID
 	options := switchCandidates(list, record)
 	supported := record.Terminal && record.Launcher == "claude" && record.Account.ID != ""
+	exitWarning := evaluateSharedExitWarning(list.Accounts)
 	s.mobileCLI.mu.Unlock()
-	jsonReply(w, map[string]any{"session": snapshot, "source_id": sourceID, "switch_policy": policy, "candidates": options, "supported": supported})
+	reply := map[string]any{"session": snapshot, "source_id": sourceID, "switch_policy": policy, "candidates": options, "supported": supported}
+	if exitWarning != "" {
+		reply["exit_warning"] = exitWarning
+	}
+	jsonReply(w, reply)
 }
 
 func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claudeSwitchInput, automatic bool) error {
@@ -186,6 +212,16 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		return errors.New("会话账号已变化，请刷新后确认")
 	}
 	if record.Switch == nil || record.Switch.ID != input.RequestID {
+		s.claudeAccounts.mu.Lock()
+		cooldown := s.claudeAccounts.switchCooldown
+		if cooldown == 0 {
+			cooldown = defaultClaudeSwitchCooldown
+		}
+		coolingDown := cooldown > 0 && !s.claudeAccounts.lastSwitchAt.IsZero() && time.Since(s.claudeAccounts.lastSwitchAt) < cooldown
+		s.claudeAccounts.mu.Unlock()
+		if coolingDown {
+			return errors.New("账号接续处于防风控冷却保护期，请稍等片刻后再切换")
+		}
 		if automatic {
 			policy := record.SwitchPolicy
 			if policy == "" {
@@ -209,6 +245,7 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 			return errors.New("目标账号不可用，请将允许接续的账号设置为同一分组并检查额度")
 		}
 		a := list.find(input.Target)
+		sourceAccount := list.find(record.Account.ID)
 		selection := claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
 		// Check the official CLI identity before stopping any existing work.
 		status, probeErr := s.probeClaude(ctx, selection.GuestID)
@@ -219,7 +256,17 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		if sourceErr != nil || sourceStatus.subject() != record.Account.Subject {
 			return errors.New("原账号身份已改变，请先检查原会话登录")
 		}
-		record.Switch = &claudeAccountSwitch{ID: input.RequestID, Phase: "preparing", Source: claudeExecution{record.CLIID, record.Account, record.GuestConfig}, Target: selection, TargetLabel: a.Label, TargetID: uuid.NewString(), Connection: record.Connection, Continue: input.Continue}
+		record.Switch = &claudeAccountSwitch{
+			ID:          input.RequestID,
+			Phase:       "preparing",
+			Source:      claudeExecution{record.CLIID, record.Account, record.GuestConfig},
+			Target:      selection,
+			TargetLabel: a.Label,
+			TargetID:    uuid.NewString(),
+			Connection:  record.Connection,
+			Warning:     sameExitWarning(sourceAccount, a),
+			Continue:    input.Continue,
+		}
 		if err := s.saveClaudeSwitch(record); err != nil {
 			return err
 		}
@@ -259,11 +306,16 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		if result.Error != "" {
 			return fail(errors.New(result.Error))
 		}
-		if !strings.HasPrefix(result.Transcript, "/") && !(s.windowsGuest != nil && windowsCLIAbsolutePath(result.Transcript)) {
-			return fail(errors.New("原会话历史未确认，未启动目标账号"))
+		validSummary := (strings.HasPrefix(result.Transcript, "/") || (s.windowsGuest != nil && windowsCLIAbsolutePath(result.Transcript))) &&
+			(strings.HasSuffix(result.Transcript, "/context-summary.md") || strings.HasSuffix(result.Transcript, `\context-summary.md`))
+		if !validSummary {
+			return fail(errors.New("原会话历史摘要未确认，未启动目标账号"))
 		}
 		if old := s.terminals.get(record.TerminalID); old != nil {
 			s.terminals.remove(old.id)
+		}
+		if len(record.Turns) > 0 {
+			record.LegacyTurns = append([]mobileTurn(nil), record.Turns...)
 		}
 		record.Executions = append(record.Executions, sw.Source)
 		record.CLIID, record.Account, record.AccountLabel = sw.TargetID, sw.Target, sw.TargetLabel
@@ -272,6 +324,9 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		record.ResumeTranscript = result.Transcript
 		record.AccountFailure = ""
 		sw.Phase, sw.Error = "prepared", ""
+		s.claudeAccounts.mu.Lock()
+		s.claudeAccounts.lastSwitchAt = time.Now()
+		s.claudeAccounts.mu.Unlock()
 		if err := s.saveClaudeSwitch(record); err != nil {
 			return err
 		}

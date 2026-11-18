@@ -67,6 +67,32 @@ def config_directory(base):
     return Path.home() / ".claude" if base.name == DEFAULT else base / "config"
 
 
+def resources_shared_enabled(base):
+    if base.name == DEFAULT:
+        return False
+    flag = _controller_context.get("CAGE_CLAUDE_SHARE_RESOURCES") or os.environ.get("CAGE_CLAUDE_SHARE_RESOURCES") or ""
+    return flag == "1" or (base / "share-resources").is_file()
+
+
+def ensure_account_persona(base):
+    if base.name == DEFAULT:
+        return None
+    base.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
+    persona_path = base / "persona.json"
+    if not persona_path.exists():
+        digest = hashlib.sha256(b"claude-account-persona-v1:" + base.name.encode()).hexdigest()
+        payload = {"version": 1, "seed": digest[:24]}
+        with tempfile.NamedTemporaryFile(mode="w", dir=base, delete=False) as tmp:
+            json.dump(payload, tmp, separators=(",", ":"))
+            tmp_name = tmp.name
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, persona_path)
+    gitconfig = base / "gitconfig"
+    if not gitconfig.exists():
+        gitconfig.touch(mode=0o600)
+    return gitconfig
+
+
 def cli_environment(base):
     env = os.environ.copy()
     # Executing the real binary must never recurse into the terminal's claude shim.
@@ -80,6 +106,9 @@ def cli_environment(base):
         # signed-in default subscription, even if a previous login exists.
         return _runtime["environment"](env)
     env["CLAUDE_CONFIG_DIR"] = str(config_directory(base))
+    gitconfig = ensure_account_persona(base)
+    if gitconfig is not None and not env.get("GIT_CONFIG_GLOBAL"):
+        env["GIT_CONFIG_GLOBAL"] = _runtime["path"](gitconfig)
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
                  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                  "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY"):
@@ -326,6 +355,19 @@ def invoke_usage(binary, env, cwd, options, timeout):
     return usage_windows(result.stdout, int(time.time()))
 
 
+def profile_auth_fingerprint(base):
+    cfg = config_directory(base)
+    marks = []
+    for name in (".credentials.json", ".claude.json"):
+        target = cfg / name
+        try:
+            st = target.lstat()
+            marks.append((name, st.st_mtime_ns, st.st_size, st.st_ino))
+        except OSError:
+            marks.append((name, None))
+    return tuple(marks)
+
+
 def query_usage(binary, env, base, expected):
     if not expected or not re.fullmatch("[a-f0-9]{64}", expected):
         raise ValueError("missing expected account")
@@ -336,19 +378,22 @@ def query_usage(binary, env, base, expected):
     options = ["--setting-sources", "user", "--settings", '{"disableAllHooks":true}']
     with tempfile.TemporaryDirectory(prefix="ws-cli-usage-") as cwd:
         try:
+            before_fp = profile_auth_fingerprint(base)
             summary = identity(binary, env, cwd, options, timeout=4)
             if subject(summary) != expected:
                 return changed_identity()
-            # Reserve time to recheck the actual identity after the command.
+            # Reserve time to recheck identity only for mutable default or if
+            # private profile auth files mutated during the usage query.
             timeout = min(8, deadline - time.monotonic() - 2)
             try:
                 available, windows = invoke_usage(binary, env, cwd, options, max(.1, timeout))
             except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
                 windows = None
-            after = identity(binary, env, cwd, options, timeout=max(.1, min(4, deadline - time.monotonic())))
-            if subject(after) != expected:
-                return changed_identity()
-            summary = after
+            if base.name == DEFAULT or profile_auth_fingerprint(base) != before_fp:
+                after = identity(binary, env, cwd, options, timeout=max(.1, min(4, deadline - time.monotonic())))
+                if subject(after) != expected:
+                    return changed_identity()
+                summary = after
             if windows:
                 base.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
                 save_usage(base, {"rate_limits": windows}, expected, lambda: expected, started, deadline)
@@ -562,46 +607,52 @@ def shared_launch_arguments_locked(base, args, settings_fd):
     key = re.sub(r"[^a-zA-Z0-9]", "-", str(directory))
     if len(key) > 180:
         key = key[:140] + "-" + hashlib.sha256(str(directory).encode()).hexdigest()[:32]
-    memory = Path.home() / ".claude/projects" / key / "memory"
     own_memory = config_directory(base) / "projects" / key / "memory"
-    memory.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-    # Retain pre-existing account notes. Colliding files remain in their
-    # original directory and block automatic consolidation until reviewed.
-    if own_memory != memory and own_memory.exists() and not (own_memory.is_symlink() or os.name == "nt" and own_memory.is_junction()):
-        sources = [source for source in own_memory.rglob("*") if source.is_file()]
-        for source in sources:
-            destination = memory / source.relative_to(own_memory)
-            if destination.exists() and (not destination.is_file() or destination.read_bytes() != source.read_bytes()):
-                raise SharedResourceConflict("账号的项目记忆与共用记忆冲突，原记忆已保留，请先核对")
-        for source in sources:
-            if source.is_file():
+    share = resources_shared_enabled(base)
+    if share:
+        memory = Path.home() / ".claude/projects" / key / "memory"
+        memory.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
+        # Retain pre-existing account notes. Colliding files remain in their
+        # original directory and block automatic consolidation until reviewed.
+        if own_memory != memory and own_memory.exists() and not (own_memory.is_symlink() or os.name == "nt" and own_memory.is_junction()):
+            sources = [source for source in own_memory.rglob("*") if source.is_file()]
+            for source in sources:
                 destination = memory / source.relative_to(own_memory)
-                if destination.exists() and destination.read_bytes() != source.read_bytes():
+                if destination.exists() and (not destination.is_file() or destination.read_bytes() != source.read_bytes()):
                     raise SharedResourceConflict("账号的项目记忆与共用记忆冲突，原记忆已保留，请先核对")
-                destination.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-                if not destination.exists():
-                    shutil.copy2(source, destination)
-        backup = shared_root() / "backups" / base.name / "projects" / key / "memory"
-        backup.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-        if backup.exists():
-            backup = backup.with_name(backup.name + "-" + str(time.time_ns()))
-        own_memory.rename(backup)
-        if os.name == "nt":
-            _platform["resource_link"](own_memory, memory)
-        else:
-            own_memory.symlink_to(memory, target_is_directory=True)
+            for source in sources:
+                if source.is_file():
+                    destination = memory / source.relative_to(own_memory)
+                    if destination.exists() and destination.read_bytes() != source.read_bytes():
+                        raise SharedResourceConflict("账号的项目记忆与共用记忆冲突，原记忆已保留，请先核对")
+                    destination.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
+                    if not destination.exists():
+                        shutil.copy2(source, destination)
+            backup = shared_root() / "backups" / base.name / "projects" / key / "memory"
+            backup.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
+            if backup.exists():
+                backup = backup.with_name(backup.name + "-" + str(time.time_ns()))
+            own_memory.rename(backup)
+            if os.name == "nt":
+                _platform["resource_link"](own_memory, memory)
+            else:
+                own_memory.symlink_to(memory, target_is_directory=True)
+    else:
+        memory = own_memory
+        memory.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
     settings = {"autoMemoryDirectory": shared_memory_path(memory)}
-    # Only local behavior is shared. Never copy env, apiKeyHelper, login/org
-    # constraints, OAuth metadata, or account-synced remote configuration.
-    common_settings = json_file(Path.home() / ".claude/settings.json")
+    # Only share ~/.claude/settings.json across accounts when explicitly opted in;
+    # by default each managed account keeps an independent configuration profile.
     shared_keys = {"model", "permissions", "hooks", "statusLine", "attribution", "language",
                    "effortLevel", "alwaysThinkingEnabled", "includeCoAuthoredBy", "respectGitignore",
                    "spinnerTipsEnabled", "outputStyle", "disableAllHooks", "includeGitInstructions",
                    "theme", "skipDangerousModePermissionPrompt", "tui", "autoMemoryEnabled"}
-    if isinstance(common_settings, dict):
-        settings.update({key: value for key, value in common_settings.items() if key in shared_keys})
-    # Respect an explicit memory location in existing user/project settings.
-    paths = [Path.home() / ".claude/settings.json", config_directory(base) / "settings.json"]
+    paths = [config_directory(base) / "settings.json"]
+    if share:
+        common_settings = json_file(Path.home() / ".claude/settings.json")
+        if isinstance(common_settings, dict):
+            settings.update({key: value for key, value in common_settings.items() if key in shared_keys})
+        paths = [Path.home() / ".claude/settings.json", *paths]
     for parent in reversed((Path.cwd(), *Path.cwd().parents)):
         paths += [parent / ".claude/settings.json", parent / ".claude/settings.local.json"]
     for path in paths:
@@ -721,7 +772,8 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 subprocess.run([OPEN, "--login-id", account_id, "--finish-login"], env=os.environ, timeout=8, check=False,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if mode == "run":
-        shared_profile_resources(base)
+        if resources_shared_enabled(base):
+            shared_profile_resources(base)
         if not settings_flags(rest) and not has_status_line(base):
             rest = ["--settings", json.dumps({"statusLine": {"type": "command", "command": _runtime["command_text"](__file__, ["statusline", account_id])}}), *rest]
         rest = shared_launch_arguments(base, rest, mobile_settings_fd)

@@ -33,8 +33,14 @@ func TestGuestIdentityCreationAndLoopbackValidation(t *testing.T) {
 				label = strings.TrimPrefix(args[index+1], guestIdentityLabel+"=")
 			}
 		}
-		if flags["--hostname"] != identity.Hostname || flags["--add-host"] != identity.Hostname+":127.0.1.1" || flags["--env"] != "container_uuid="+identity.UUID {
+		if flags["--hostname"] != identity.Hostname || flags["--add-host"] != identity.Hostname+":127.0.1.1" {
 			t.Fatalf("%s did not use creation identity", engine)
+		}
+		if _, leaked := flags["--env"]; leaked || strings.Contains(strings.Join(args, " "), "container_uuid=") {
+			t.Fatalf("%s leaked container_uuid into environment: %v", engine, args)
+		}
+		if !strings.Contains(args[len(args)-1], identity.MachineID()) {
+			t.Fatalf("%s did not initialize /etc/machine-id from identity", engine)
 		}
 		container := &engineContainer{}
 		container.Config.Hostname = identity.Hostname

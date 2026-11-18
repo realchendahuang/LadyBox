@@ -1084,6 +1084,17 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 
 	if y.GuestIdentity != nil {
 		args = append(args, "-uuid", y.GuestIdentity.UUID)
+		if y.OS == nil || *y.OS != limatype.DARWIN {
+			oemModels := [][2]string{
+				{"Dell Inc.", "Latitude 7440"},
+				{"LENOVO", "21HMCTO1WW"},
+				{"HP", "HP EliteBook 840 14 inch G10"},
+				{"Dell Inc.", "XPS 15 9530"},
+			}
+			pick := int(y.GuestIdentity.UUID[0]) % len(oemModels)
+			oem := oemModels[pick]
+			args = append(args, "-smbios", fmt.Sprintf("type=1,manufacturer=%s,product=%s,uuid=%s", oem[0], oem[1], y.GuestIdentity.UUID))
+		}
 	}
 
 	// QEMU process

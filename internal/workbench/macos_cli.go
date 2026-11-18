@@ -1,10 +1,18 @@
 package workbench
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
 const macCLIInstall = "/usr/local/libexec/cage-cli"
@@ -25,11 +33,71 @@ func (s *Server) macOSLegacyWorkspace(record *mobileRecord) string {
 	return root
 }
 
+var hostUserHomePathRe = regexp.MustCompile(`^/(?:Users|home|[a-z]/Users)/([^/]+)(/.*)?$`)
+
+func (s *Server) linuxWorkHome() string {
+	if s != nil && s.profile != "" {
+		if p, err := guestprofile.Load(s.profile); err == nil && p != nil {
+			return p.WorkHomePath()
+		}
+	}
+	return "/home/cage"
+}
+
+func isHostTempPath(hostPath string) bool {
+	tmp := os.TempDir()
+	if tmp == "" {
+		return false
+	}
+	for _, candidate := range []string{tmp, filepath.ToSlash(tmp)} {
+		if realTmp, err := filepath.EvalSymlinks(candidate); err == nil && realTmp != "" {
+			if _, ok := paths.In(paths.Host(hostPath), paths.Host(realTmp)); ok {
+				return true
+			}
+		}
+		if _, ok := paths.In(paths.Host(hostPath), paths.Host(candidate)); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func linuxProjectPath(workHome, hostDirectory string) string {
+	raw := guestPath(hostDirectory)
+	if !hostUserHomePathRe.MatchString(raw) || isHostTempPath(hostDirectory) {
+		return raw
+	}
+	base := path.Base(strings.TrimRight(raw, "/"))
+	var slug strings.Builder
+	for _, r := range base {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
+			slug.WriteRune(r)
+		} else {
+			slug.WriteByte('-')
+		}
+	}
+	cleanSlug := strings.Trim(slug.String(), "-.")
+	if cleanSlug == "" {
+		cleanSlug = "project"
+	}
+	if len(cleanSlug) > 40 {
+		cleanSlug = cleanSlug[:40]
+	}
+	digest := sha256.Sum256([]byte(raw))
+	if workHome == "" {
+		workHome = "/home/cage"
+	}
+	return path.Join(workHome, "Projects", fmt.Sprintf("%s-%x", cleanSlug, digest[:6]))
+}
+
 func (s *Server) cliWorkspace(workspace string) string {
-	if s.macosGuest == nil {
+	if s.macosGuest != nil {
+		return macOSProjectPath(s.macosGuest.User, workspace)
+	}
+	if workspace == "" || workspace == s.environmentDir() || isClientMountPath(workspace) || s.windowsGuest != nil {
 		return guestPath(workspace)
 	}
-	return macOSProjectPath(s.macosGuest.User, workspace)
+	return linuxProjectPath(s.linuxWorkHome(), workspace)
 }
 
 func (s *Server) cliHelperCommand(mode, argument string) string {

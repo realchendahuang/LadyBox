@@ -88,7 +88,7 @@ if ($fromHost) {
     $answer = New-CageCloneAnswer $GuestAdministrator $ImageLanguage $ComputerName
 } else {
     if (!$GuestAdministrator) {
-        $GuestAdministrator = Get-Credential -UserName 'CageAdmin' -Message '设置虚拟 Windows 的初始本地管理员和密码。安装后用此账户登录客机，并在 Cage 继续安装时再次输入。'
+        $GuestAdministrator = Get-Credential -UserName 'SetupAdmin' -Message '设置虚拟 Windows 的初始本地管理员和密码。安装后用此账户登录客机，并在工作台继续安装时再次输入。'
     }
     $answer = New-CageISOAnswer $GuestAdministrator $ComputerName
 }

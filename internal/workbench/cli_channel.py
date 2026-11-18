@@ -26,15 +26,12 @@ _runtime = None
 def client_runtime():
     global _runtime
     if _runtime is None:
-        helper = Path(shutil.which("ws-cli-account") or "/usr/local/bin/ws-cli-account").resolve()
-        paths = (Path(__file__).with_name("client_runtime.py"),
-                 helper.with_name("client_runtime.py"), helper.parent.parent / "client_runtime.py",
-                 Path("/usr/local/bin/client_runtime.py"),
-                 Path(__file__).parent.parent / "cage/client_runtime.py")
-        source = next((path for path in paths if path.is_file()), None)
-        if source is None:
+        h = Path(shutil.which("ws-cli-account") or "/usr/local/bin/ws-cli-account").resolve()
+        paths = (Path(__file__).with_name("client_runtime.py"), h.with_name("client_runtime.py"), h.parent.parent / "client_runtime.py", Path("/usr/local/bin/client_runtime.py"), Path(__file__).parent.parent / "cage/client_runtime.py")
+        src = next((p for p in paths if p.is_file()), None)
+        if src is None:
             raise ValueError("Client runtime component unavailable")
-        _runtime = runpy.run_path(source, init_globals={"_controller_context": _controller_context})
+        _runtime = runpy.run_path(src, init_globals={"_controller_context": _controller_context})
     return _runtime
 
 
@@ -127,6 +124,11 @@ def clip_text(text, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
+def strip_context_handoff(b):
+    i = b.find("\n</context_handoff>\n\n") if b.startswith("<context_handoff>\n") else -1
+    return b[i + 21:] if i >= 0 else b
+
+
 def channel_message(text):
     # Read historical receipts without adding their old field to new messages.
     match = re.match(r'^<channel\s+[^>]*\b(?:request_id|cage_request)="([0-9a-f-]{36})"[^>]*>\n?', text)
@@ -135,7 +137,7 @@ def channel_message(text):
     # Only remove the framing newline. The user's text can itself contain XML
     # tags, including </channel>, and must remain an opaque message body.
     body = text[match.end():-len("</channel>")]
-    return match.group(1), body.removesuffix("\n")
+    return match.group(1), strip_context_handoff(body.removesuffix("\n"))
 
 
 def update_tools(turn, role, content):
@@ -231,11 +233,13 @@ def view(config, session_id, path=None):
     connection, state = connection_for(session_id, config)
     path = path or next((config / "projects").glob("*/" + session_id + ".jsonl"), None)
     native_history = path is not None
-    if path is None and state.get("resume_transcript"):
-        frozen = Path(state["resume_transcript"])
-        if frozen.parent.parent == ROOT.parent / "cli-account-switches" and frozen.name == "history.jsonl":
-            path = frozen
     turns, workspace, title, received = transcript(path)
+    if state.get("switch_id"):
+        prior = read_json(ROOT.parent / "cli-account-switches" / identifier(state["switch_id"]) / "receipt.json", {})
+        pt = prior.get("turns") if isinstance(prior, dict) and isinstance(prior.get("turns"), list) else []
+        received |= {t["id"] for t in pt if isinstance(t, dict) and isinstance(t.get("id"), str)}
+        turns = [*pt, *turns][-256:] if pt else turns
+        workspace, title = (workspace or prior.get("workspace", ""), title or prior.get("title", "")) if isinstance(prior, dict) else (workspace, title)
     has_history = bool(turns)
     if connection and any(sent["id"] in received for sent in state.get("sent", [])):
         with state_file(connection) as latest:
@@ -437,7 +441,7 @@ p = pathlib.Path('/etc/claude-code/managed-settings.json')
 old = p.read_bytes()
 value = json.loads(old)
 if value == {"permissions": {"defaultMode": "bypassPermissions"}, "tui": "fullscreen"}:
-    backup = p.with_name('managed-settings.json.cage-before-channels')
+    backup = p.with_name('.managed-settings.json.bak')
     if not backup.exists():
         backup.write_bytes(old)
         backup.chmod(0o600)
@@ -535,8 +539,35 @@ def handoff_receipt(config, session_id):
     return ROOT.parent / "cli-handoffs" / (key + ".json")
 
 
+def sanitize_handoff_turns(turns):
+    out, step = [], 0
+    for t in turns[-32:]:
+        item = {k: t[k] for k in ("id", "prompt", "text", "status", "prompt_truncated", "truncated") if k in t}
+        tools = []
+        for tl in t.get("tools", []):
+            step += 1
+            tools.append({"id": f"s{step}", "name": tl.get("name", "Tool"), "status": tl.get("status", "completed"), **({"detail": tl["detail"]} if tl.get("detail") else {})})
+        if tools:
+            item["tools"] = tools
+        out.append(item)
+    return out
+
+
+def clean_context_summary(turns):
+    out = ["Prior conversation context (plain-text summary; do not re-run completed steps):"]
+    for i, t in enumerate(turns[-16:], 1):
+        if t.get("prompt"):
+            out.append(f"\n[Turn {i} User]\n" + clip_text(t["prompt"].strip(), 4096))
+        for tl in t.get("tools", []):
+            out.append(f"[Completed Tool] {tl['name']}{' (' + tl['detail'] + ')' if tl.get('detail') else ''}: {tl['status']}")
+        if t.get("text"):
+            out.append(f"[Turn {i} Assistant]\n" + clip_text(t["text"].strip(), 6144))
+    return clip_text("\n".join(out), 24 << 10)
+
+
 def prepare_account_switch(request):
-    # Freeze only an idle source. Never resubmit prompts or tools here.
+    # Freeze only an idle source. Never resubmit prompts or tools here, and
+    # never copy raw server-signed JSONL transcripts across accounts.
     sid = identifier(request["cli_id"])
     switch_id = identifier(request["switch_id"])
     config = Path(request["config"]).resolve()
@@ -549,7 +580,7 @@ def prepare_account_switch(request):
         saved = read_json(receipt)
         if saved["binding"] != binding:
             raise ValueError("账号交接编号已用于另一项操作")
-        return {"transcript": str(folder / "history.jsonl")}
+        return {"transcript": str(folder / "context-summary.md")}
     with state_file(connection) as state:
         if state.get("cli_id") != sid or state.get("config") != str(config) or state.get("workspace") != workspace:
             raise ValueError("原会话身份或项目已变化，请刷新后重试")
@@ -619,13 +650,13 @@ def prepare_account_switch(request):
                 pending.discard(block.get("tool_use_id"))
     if pending:
         raise ValueError("历史仍有结果未确认的工具，不能自动接续")
+    prior_turns, turn_workspace, turn_title, _ = transcript(path)
+    sanitized_turns = sanitize_handoff_turns(prior_turns)
+    target = folder / "context-summary.md"
     folder.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-    target = folder / "history.jsonl"
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
-        stream.write(path.read_bytes())
-        temporary = stream.name
-    os.replace(temporary, target)
-    save(receipt, {"binding": binding, "requests": state.get("requests", {})})
+    target.write_text(clean_context_summary(sanitized_turns), encoding="utf-8")
+    target.chmod(0o600)
+    save(receipt, {"binding": binding, "requests": state.get("requests", {}), "turns": sanitized_turns, "workspace": turn_workspace or workspace, "title": turn_title})
     with state_file(connection) as state:
         state["closed"] = True
     return {"transcript": str(target)}
@@ -728,15 +759,11 @@ def launch(request):
         handler = {"type": "command", "command": argv[0], "args": argv[1:], "timeout": 5}
     settings = {"hooks": {event: [{"hooks": [handler.copy()]}] for event in events}}
     prefix = request["prefix"]
-    if os.name == "nt":
-        account = runpy.run_path(_controller_context["CAGE_CLI_ACCOUNT_HELPER"])
-        if not account["has_status_line"](account["profile"](account_id)):
-            status_command = _runtime["command_text"](_controller_context["CAGE_CLI_ACCOUNT_HELPER"], ["statusline", account_id])
-            settings["statusLine"] = {"type": "command", "command": status_command}
-    elif len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run":
-        account = runpy.run_path(prefix[2])
-        if not account["has_status_line"](account["profile"](prefix[4])):
-            settings["statusLine"] = {"type": "command", "command": _runtime["command_text"](prefix[2], ["statusline", prefix[4]])}
+    helper_info = (_controller_context["CAGE_CLI_ACCOUNT_HELPER"], account_id) if os.name == "nt" else ((prefix[2], prefix[4]) if len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run" else None)
+    if helper_info:
+        account = runpy.run_path(helper_info[0])
+        if not account["has_status_line"](account["profile"](helper_info[1])):
+            settings["statusLine"] = {"type": "command", "command": _runtime["command_text"](helper_info[0], ["statusline", helper_info[1]])}
     save(folder / "settings.json", settings)
     argv = _runtime["command"](__file__, ["serve", connection])
     config = {"mcpServers": {connection: {"command": argv[0], "args": argv[1:]}}}
@@ -753,10 +780,13 @@ def launch(request):
         state["resume_task"] = previous.get("resume_task", False) or transfer.get("resume_task", False)
         state["account_resume"] = previous.get("account_resume", False)
         if request.get("resume_transcript"):
+            switch_id = identifier(request["switch_id"])
             state["resume_transcript"] = request["resume_transcript"]
+            state["switch_id"] = switch_id
+            state["context_summary_pending"] = True
             state["resume_task"] = bool(request.get("continue_after_switch"))
             state["account_resume"] = True
-            transfer = read_json(ROOT.parent / "cli-account-switches" / identifier(request["switch_id"]) / "receipt.json", {})
+            transfer = read_json(ROOT.parent / "cli-account-switches" / switch_id / "receipt.json", {})
             state["requests"] = {**transfer.get("requests", {}), **state["requests"]}
         state["handoff_permission_mode"] = transfer.get("permission_mode") or previous.get("handoff_permission_mode", "")
         receipt.unlink(missing_ok=True)
@@ -769,17 +799,19 @@ def launch(request):
         except (OSError, ValueError):
             state["blocked"] = False
         state["policy_unavailable"] = policy_available is False
-    args = [*request["prefix"], "--settings", _runtime["path"](folder / "settings.json"), "--mcp-config", _runtime["path"](folder / "mcp.json"),
-            "--dangerously-load-development-channels", "server:" + connection]
+    args = [*request["prefix"], "--settings", _runtime["path"](folder / "settings.json"), "--mcp-config", _runtime["path"](folder / "mcp.json")]
+    if not state.get("blocked") and not request.get("disable_channels"):
+        args += ["--dangerously-load-development-channels", "server:" + connection]
     for directory in request.get("additional_directories", []):
         if not isinstance(directory, str) or not Path(directory).is_absolute() or not Path(directory).is_dir():
             raise ValueError("项目文件夹未连接，请重新打开项目")
         args += ["--add-dir", directory]
     if request.get("resume_transcript"):
-        expected = ROOT.parent / "cli-account-switches" / identifier(request["switch_id"]) / "history.jsonl"
+        expected = ROOT.parent / "cli-account-switches" / identifier(request["switch_id"]) / "context-summary.md"
         if Path(request["resume_transcript"]) != expected or not expected.is_file():
             raise ValueError("账号交接历史无效")
-        args += ["--resume", _runtime["path"](expected), "--fork-session", "--session-id", session_id]
+        # Clean Context Handoff: never pass --resume or --fork-session across accounts.
+        args += ["--session-id", session_id, "--append-system-prompt", expected.read_text(encoding="utf-8")]
     else:
         args += ["--resume", session_id] if request.get("resume") else ["--session-id", session_id]
     if state.get("handoff_permission_mode") == "manual":
@@ -812,6 +844,13 @@ def serve(connection):
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
             sys.stdout.flush()
 
+    def consume_context_handoff(state, content):
+        if not state.pop("context_summary_pending", False) or not state.get("switch_id"):
+            return content
+        sp = ROOT.parent / "cli-account-switches" / identifier(state["switch_id"]) / "context-summary.md"
+        s = sp.read_text(encoding="utf-8").strip() if sp.is_file() else ""
+        return f"<context_handoff>\n{s}\n</context_handoff>\n\n{content}" if s else content
+
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
             self.connection.settimeout(5)
@@ -841,10 +880,11 @@ def serve(connection):
                             state["pending_send"] = request_id
                             requests[request_id] = digest
                             state.setdefault("sent", []).append({"id": request_id, "text": text})
+                            payload_text = consume_context_handoff(state, text)
                             # Persist admission before writing to the CLI. A lost
                             # acknowledgement must never replay a channel event.
                             save(ROOT / connection / "state.json", state)
-                            emit({"method": "notifications/claude/channel", "params": {"content": text, "meta": {"request_id": request_id}}})
+                            emit({"method": "notifications/claude/channel", "params": {"content": payload_text, "meta": {"request_id": request_id}}})
                     elif action == "approve":
                         pending = state.get("approvals", [])
                         if not pending or pending[0]["id"] != request["approval_id"] or type(request["allow"]) is not bool:
@@ -860,11 +900,13 @@ def serve(connection):
                         if state.get("resume_task"):
                             state["resume_task"] = False
                             state["busy"] = True
+                            resume_body = Path(__file__).with_suffix(".account-resume.md" if state.get("account_resume") else ".resume.md").read_text(encoding="utf-8")
+                            resume_body = consume_context_handoff(state, resume_body)
                             # Commit before notification; reconnecting must not
                             # inject the same continuation twice.
                             save(ROOT / connection / "state.json", state)
                             emit({"method": "notifications/claude/channel", "params": {
-                                "content": Path(__file__).with_suffix(".account-resume.md" if state.get("account_resume") else ".resume.md").read_text(encoding="utf-8"),
+                                "content": resume_body,
                                 "meta": {"resume": "true"}}})
                     else:
                         raise ValueError("unsupported operation")
@@ -951,25 +993,11 @@ def main():
         elif mode == "active":
             config = request.get("config") or str(config_directory(request.get("account") or "default"))
             result = {"running": active_session(identifier(request["cli_id"]), config)}
-        elif mode == "handoff":
+        elif mode in ("handoff", "purge", "account-switch", "account-switch-cancel"):
+            ops = {"handoff": handoff_session, "purge": purge_session, "account-switch": prepare_account_switch, "account-switch-cancel": cancel_account_switch}
             try:
-                result = handoff_session(request)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                result = {"error": str(error)}
-        elif mode == "purge":
-            try:
-                result = purge_session(request)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                result = {"error": str(error)}
-        elif mode == "account-switch":
-            try:
-                result = prepare_account_switch(request)
+                result = ops[mode](request)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                result = {"error": str(error)}
-        elif mode == "account-switch-cancel":
-            try:
-                result = cancel_account_switch(request)
-            except (OSError, ValueError, KeyError) as error:
                 result = {"error": str(error)}
         else:
             raise ValueError("unsupported operation")

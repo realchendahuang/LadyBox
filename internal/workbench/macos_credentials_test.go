@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sylvinus/agent-vm/internal/guestos"
 )
 
 func TestMacSharedAccountHTTPRegistration(t *testing.T) {
@@ -25,7 +26,7 @@ func TestMacSharedAccountHTTPRegistration(t *testing.T) {
 	}
 	defer a.lock()
 	s.account = a
-	w := request(s, "POST", "/api/account/create", s.origin, `{"username":"unsupported name","password":"fixture-password","confirm_password":"fixture-password"}`, true)
+	w := request(s, "POST", "/api/account/create", s.origin, `{"username":"unsupported\nname","password":"fixture-password","confirm_password":"fixture-password"}`, true)
 	if w.Code != http.StatusBadRequest || a.view().Exists {
 		t.Fatalf("invalid registration: %d", w.Code)
 	}
@@ -35,8 +36,8 @@ func TestMacSharedAccountHTTPRegistration(t *testing.T) {
 		t.Fatalf("registration did not prepare shared credentials: %d %s", w.Code, w.Body.String())
 	}
 	guest, err := a.macGuestCredentials(context.Background(), uuid.New())
-	if err != nil || guest.Username != view.Username || guest.Password != "fixture-password" {
-		t.Fatal("installer did not receive registered account", err)
+	if err != nil || !guestos.ValidMacOSAccountName(guest.Username) || guest.Username == view.Username || view.MacOSGuestUser != guest.Username || guest.Password != "fixture-password" {
+		t.Fatalf("installer did not receive decoupled registered account: guest=%+v view=%+v err=%v", guest, view, err)
 	}
 }
 
@@ -58,12 +59,12 @@ func TestMacGuestCredentialEncryptionResumeAndIsolation(t *testing.T) {
 	ctx := context.Background()
 	id := uuid.New()
 	guest, err := a.macGuestCredentials(ctx, id)
-	if err != nil || guest.Username != "shihao" || guest.Password != "initial-test-password" {
-		t.Fatalf("shared account: %#v %v", guest, err)
+	if err != nil || !guestos.ValidMacOSAccountName(guest.Username) || guest.Username == "shihao" || guest.Password != "initial-test-password" {
+		t.Fatalf("shared account failed to decouple guest username from LadyBox account: %#v %v", guest, err)
 	}
 	raw, _ := os.ReadFile(a.path)
-	if bytes.Contains(raw, []byte(guest.Password)) {
-		t.Fatal("plaintext password persisted")
+	if bytes.Contains(raw, []byte(guest.Password)) || bytes.Contains(raw, []byte(guest.Username)) {
+		t.Fatal("plaintext guest username or password persisted")
 	}
 	a.lock()
 	if err = a.unlock(guest.Password); err != nil {
@@ -83,8 +84,12 @@ func TestMacGuestCredentialEncryptionResumeAndIsolation(t *testing.T) {
 	if bytes.Contains(w.Body.Bytes(), []byte(guest.Password)) || bytes.Contains(w.Body.Bytes(), []byte("MacLogin")) {
 		t.Fatal("website vault exposed shared credentials")
 	}
-	if err := a.updateProfile("another", ""); err == nil {
-		t.Fatal("bound username was renamed")
+	if err := a.updateProfile("Alice Chen", ""); err != nil {
+		t.Fatalf("decoupled LadyBox display name could not be updated: %v", err)
+	}
+	stillDecoupled, err := a.macGuestCredentials(ctx, id)
+	if err != nil || stillDecoupled != guest {
+		t.Fatal("updating LadyBox profile altered bound macOS guest username")
 	}
 	a.lock()
 	if _, err = a.savedMacGuestPassword(ctx, id); err == nil {
@@ -96,7 +101,7 @@ func TestMacGuestPasswordChangeOfflineAndInterruptedSync(t *testing.T) {
 	a := newSharedMacAccount(t)
 	ctx := context.Background()
 	id := uuid.New()
-	_, err := a.macGuestCredentials(ctx, id)
+	guestInfo, err := a.macGuestCredentials(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +134,7 @@ func TestMacGuestPasswordChangeOfflineAndInterruptedSync(t *testing.T) {
 		t.Fatal("identity mismatch accepted")
 	}
 	// Simulate loss of the reply after the guest password changes.
-	err = a.syncMacPassword(ctx, id, "shihao", func(_ context.Context, old, target string) error {
+	err = a.syncMacPassword(ctx, id, guestInfo.Username, func(_ context.Context, old, target string) error {
 		if old != applied {
 			t.Fatal("missing original credential")
 		}
@@ -139,7 +144,7 @@ func TestMacGuestPasswordChangeOfflineAndInterruptedSync(t *testing.T) {
 	if err == nil || !a.view().MacOSPasswordPending {
 		t.Fatal("partial update was reported complete")
 	}
-	err = a.syncMacPassword(ctx, id, "shihao", func(_ context.Context, old, target string) error {
+	err = a.syncMacPassword(ctx, id, guestInfo.Username, func(_ context.Context, old, target string) error {
 		if old != "initial-test-password" || target != applied {
 			t.Fatal("retry lost original or target credential")
 		}
@@ -161,7 +166,8 @@ func TestMacGuestPasswordFailedSaveAndAcknowledgement(t *testing.T) {
 	a := newSharedMacAccount(t)
 	ctx := context.Background()
 	id := uuid.New()
-	if _, err := a.macGuestCredentials(ctx, id); err != nil {
+	guestInfo, err := a.macGuestCredentials(ctx, id)
+	if err != nil {
 		t.Fatal(err)
 	}
 	path := a.path
@@ -176,12 +182,12 @@ func TestMacGuestPasswordFailedSaveAndAcknowledgement(t *testing.T) {
 	if err := a.changePassword("initial-test-password", "replacement-test-password"); err != nil {
 		t.Fatal(err)
 	}
-	err := a.syncMacPassword(ctx, id, "shihao", func(context.Context, string, string) error { a.path = t.TempDir(); return nil })
+	err = a.syncMacPassword(ctx, id, guestInfo.Username, func(context.Context, string, string) error { a.path = t.TempDir(); return nil })
 	a.path = path
 	if err == nil || !a.view().MacOSPasswordPending {
 		t.Fatal("failed acknowledgement lost retry")
 	}
-	if err = a.syncMacPassword(ctx, id, "shihao", func(context.Context, string, string) error { return nil }); err != nil {
+	if err = a.syncMacPassword(ctx, id, guestInfo.Username, func(context.Context, string, string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

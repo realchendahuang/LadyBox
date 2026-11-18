@@ -81,12 +81,23 @@ index 7c09a48..4f2fa75 100644
  
  	for i, nw := range y.Networks {
  		if nw.Lima != "" {
-@@ -1079,6 +1079,10 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
+@@ -1079,6 +1079,21 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
  		args = append(args, "-device", "virtserialport,chardev=qga0,name="+filenames.VirtioPort)
  	}
  
 +	if y.GuestIdentity != nil {
 +		args = append(args, "-uuid", y.GuestIdentity.UUID)
++		if y.OS == nil || *y.OS != limatype.DARWIN {
++			oemModels := [][2]string{
++				{"Dell Inc.", "Latitude 7440"},
++				{"LENOVO", "21HMCTO1WW"},
++				{"HP", "HP EliteBook 840 14 inch G10"},
++				{"Dell Inc.", "XPS 15 9530"},
++			}
++			pick := int(y.GuestIdentity.UUID[0]) % len(oemModels)
++			oem := oemModels[pick]
++			args = append(args, "-smbios", fmt.Sprintf("type=1,manufacturer=%s,product=%s,uuid=%s", oem[0], oem[1], y.GuestIdentity.UUID))
++		}
 +	}
 +
  	// QEMU process
@@ -2143,7 +2154,7 @@ new file mode 100644
 index 0000000..fe4bdb3
 --- /dev/null
 +++ b/pkg/guestidentity/identity.go
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,122 @@
 +// SPDX-License-Identifier: Apache-2.0
 +
 +// Package guestidentity creates public, per-environment machine identifiers.
@@ -2151,6 +2162,7 @@ index 0000000..fe4bdb3
 +package guestidentity
 +
 +import (
++	"bytes"
 +	"crypto/rand"
 +	"errors"
 +	"fmt"
@@ -2167,12 +2179,38 @@ index 0000000..fe4bdb3
 +	GatewayMACAddress string `json:"gatewayMacAddress" yaml:"gatewayMacAddress"`
 +}
 +
-+// New uses independent random bytes for the hostname, UUID and both MACs.
-+// Persist its result at creation; reconnecting must reuse the saved identity.
-+func New() (*Identity, error) { return generate(rand.Reader) }
++var pcGuestOUIs = [][3]byte{
++	{0xa4, 0xbb, 0x6d},
++	{0x8c, 0x8c, 0xaa},
++	{0x3c, 0x7c, 0x3f},
++	{0x00, 0xe0, 0x4c},
++	{0xb0, 0x6e, 0xbf},
++	{0xf8, 0xbc, 0x12},
++	{0x00, 0x0e, 0xc6},
++	{0xdc, 0xa6, 0x32},
++}
 +
-+func generate(random io.Reader) (*Identity, error) {
-+	hostname, err := generateHostname(random)
++var appleGuestOUIs = [][3]byte{
++	{0xf0, 0x18, 0x98},
++	{0x3c, 0x22, 0xfb},
++	{0xa4, 0x83, 0xe7},
++	{0xbc, 0xd0, 0x74},
++	{0xe0, 0xb5, 0x5f},
++}
++
++var gatewayOUIs = [][3]byte{
++	{0x00, 0x1e, 0xbd},
++	{0xc0, 0x25, 0xe9},
++	{0xb0, 0xbe, 0x76},
++	{0x04, 0xd9, 0xf5},
++}
++
++func New() (*Identity, error) { return generateForOS(rand.Reader, "") }
++func NewForOS(osName string) (*Identity, error) { return generateForOS(rand.Reader, osName) }
++func generate(random io.Reader) (*Identity, error) { return generateForOS(random, "") }
++
++func generateForOS(random io.Reader, osName string) (*Identity, error) {
++	hostname, err := generateHostnameForOS(random, osName)
 +	if err != nil {
 +		return nil, fmt.Errorf("generate guest hostname: %w", err)
 +	}
@@ -2182,14 +2220,25 @@ index 0000000..fe4bdb3
 +	}
 +	b[6] = b[6]&0x0f | 0x40
 +	b[8] = b[8]&0x3f | 0x80
-+	mac := func(raw []byte) string {
-+		raw[0] = raw[0]&0xfc | 0x02 // locally administered, unicast
-+		return net.HardwareAddr(raw).String()
++	ouis := pcGuestOUIs[:]
++	if strings.EqualFold(osName, "darwin") || strings.EqualFold(osName, "macos") {
++		ouis = appleGuestOUIs[:]
 +	}
-+	guest, gateway := mac(b[16:22]), mac(b[22:28])
++	guestOUI := ouis[int(b[16])%len(ouis)]
++	gwOUI := gatewayOUIs[int(b[22])%len(gatewayOUIs)]
++	guestBytes := []byte{guestOUI[0], guestOUI[1], guestOUI[2], b[19], b[20], b[21]}
++	gatewayBytes := []byte{gwOUI[0], gwOUI[1], gwOUI[2], b[25], b[26], b[27]}
++	if bytes.Equal(guestBytes[3:], []byte{0, 0, 0}) {
++		guestBytes[5] = 1
++	}
++	if bytes.Equal(gatewayBytes[3:], []byte{0, 0, 0}) {
++		gatewayBytes[5] = 2
++	}
++	guest := net.HardwareAddr(guestBytes).String()
++	gateway := net.HardwareAddr(gatewayBytes).String()
 +	if guest == gateway {
-+		b[27] ^= 1
-+		gateway = mac(b[22:28])
++		gatewayBytes[5] ^= 1
++		gateway = net.HardwareAddr(gatewayBytes).String()
 +	}
 +	return &Identity{
 +		Hostname:   hostname,
@@ -2207,8 +2256,8 @@ index 0000000..fe4bdb3
 +	}
 +	for _, text := range []string{i.MACAddress, i.GatewayMACAddress} {
 +		mac, err := net.ParseMAC(text)
-+		if err != nil || len(mac) != 6 || mac.String() != text || mac[0]&3 != 2 {
-+			return errors.New("guest MAC must be a canonical locally administered unicast address")
++		if err != nil || len(mac) != 6 || mac.String() != text || mac[0]&1 != 0 || bytes.Equal(mac, make([]byte, 6)) {
++			return errors.New("guest MAC must be a canonical unicast non-zero address")
 +		}
 +	}
 +	if i.MACAddress == i.GatewayMACAddress {
@@ -2258,8 +2307,8 @@ index 0000000..11a219b
 +		names[identity.Hostname], ids[identity.UUID] = true, true
 +		for _, value := range []string{identity.MACAddress, identity.GatewayMACAddress} {
 +			address, err := net.ParseMAC(value)
-+			if err != nil || len(address) != 6 || address[0]&3 != 2 || macs[value] {
-+				t.Fatal("duplicate or invalid MAC")
++			if err != nil || len(address) != 6 || address[0]&3 != 0 || macs[value] {
++				t.Fatal("duplicate or non-OUI MAC")
 +			}
 +			macs[value] = true
 +		}

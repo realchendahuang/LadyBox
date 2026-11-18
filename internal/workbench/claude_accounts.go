@@ -31,6 +31,7 @@ type claudeAccount struct {
 	Organization   string       `json:"organization,omitempty"`
 	Plan           string       `json:"plan,omitempty"`
 	HandoffGroup   string       `json:"handoff_group,omitempty"`
+	BoundExitNode  string       `json:"bound_exit_node,omitempty"`
 	Quota          *claudeQuota `json:"quota,omitempty"`
 	CheckedAt      int64        `json:"checked_at,omitempty"`
 	UsageStatus    string       `json:"usage_status,omitempty"`
@@ -100,6 +101,8 @@ type claudeAccountManager struct {
 	recoverLogin   func(context.Context, string, string, string) (claudeGuestSnapshot, error)
 	mu             sync.Mutex
 	lastPick       string
+	lastSwitchAt   time.Time
+	switchCooldown time.Duration
 	recent         map[string]claudeProjectPick
 	refreshing     map[string]*claudeRefresh
 	attempted      map[string]time.Time
@@ -137,7 +140,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.Source == "" {
 			a.Source = "managed"
 		}
-		if !validClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !validClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 {
+		if !validClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !validClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 || len(a.BoundExitNode) > 128 || strings.IndexFunc(a.BoundExitNode, unicode.IsControl) >= 0 {
 			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
 		}
 		ids[a.ID] = true
@@ -208,6 +211,13 @@ func (list *claudeAccountList) change(input claudeAccountInput) error {
 			return errors.New("接续分组最多 64 字节，不能含控制字符")
 		}
 		a.HandoffGroup = group
+	}
+	if input.BoundExitNode != nil {
+		exitNode := strings.TrimSpace(*input.BoundExitNode)
+		if len(exitNode) > 128 || strings.IndexFunc(exitNode, unicode.IsControl) >= 0 {
+			return errors.New("绑定出口节点最多 128 字节，不能含控制字符")
+		}
+		a.BoundExitNode = exitNode
 	}
 	return nil
 }

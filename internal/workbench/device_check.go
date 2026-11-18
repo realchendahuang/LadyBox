@@ -5,17 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/gitguard"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 )
 
 type deviceObservation struct {
-	UserAgent   string `json:"user_agent"`
-	Platform    string `json:"platform"`
-	ClientHints *struct {
+	UserAgent       string   `json:"user_agent"`
+	Platform        string   `json:"platform"`
+	Language        string   `json:"language,omitempty"`
+	Languages       []string `json:"languages,omitempty"`
+	Timezone        string   `json:"timezone,omitempty"`
+	Webdriver       bool     `json:"webdriver,omitempty"`
+	WebdriverNative *bool    `json:"webdriver_native,omitempty"`
+	ClientHints     *struct {
 		Brands []struct {
 			Brand   string `json:"brand"`
 			Version string `json:"version"`
@@ -24,15 +32,27 @@ type deviceObservation struct {
 		Mobile   bool   `json:"mobile"`
 	} `json:"client_hints"`
 	Screen struct {
-		Width      int     `json:"width"`
-		Height     int     `json:"height"`
-		ColorDepth int     `json:"color_depth"`
-		PixelRatio float64 `json:"pixel_ratio"`
+		Width       int     `json:"width"`
+		Height      int     `json:"height"`
+		AvailWidth  int     `json:"avail_width,omitempty"`
+		AvailHeight int     `json:"avail_height,omitempty"`
+		ColorDepth  int     `json:"color_depth"`
+		PixelRatio  float64 `json:"pixel_ratio"`
 	} `json:"screen"`
 	Viewport struct {
-		Width  int `json:"width"`
-		Height int `json:"height"`
+		Width       int `json:"width"`
+		Height      int `json:"height"`
+		OuterWidth  int `json:"outer_width,omitempty"`
+		OuterHeight int `json:"outer_height,omitempty"`
 	} `json:"viewport"`
+	Worker *struct {
+		State     string   `json:"state"`
+		Timezone  string   `json:"timezone,omitempty"`
+		Language  string   `json:"language,omitempty"`
+		Languages []string `json:"languages,omitempty"`
+		Platform  string   `json:"platform,omitempty"`
+		UserAgent string   `json:"user_agent,omitempty"`
+	} `json:"worker,omitempty"`
 	Canvas struct {
 		State    string `json:"state"`
 		Checksum string `json:"checksum,omitempty"`
@@ -52,11 +72,12 @@ type deviceObservation struct {
 }
 
 type deviceSystemObservation struct {
-	Hostname         string `json:"hostname"`
-	Username         string `json:"username"`
-	Home             string `json:"home"`
-	AudioName        string `json:"audio_name"`
-	AudioDescription string `json:"audio_description"`
+	Hostname         string   `json:"hostname"`
+	Username         string   `json:"username"`
+	Home             string   `json:"home"`
+	AudioName        string   `json:"audio_name"`
+	AudioDescription string   `json:"audio_description"`
+	SandboxLeaks     []string `json:"sandbox_leaks,omitempty"`
 }
 
 type deviceCheckItem struct {
@@ -109,6 +130,19 @@ func (v *deviceObservation) valid() bool {
 			}
 		}
 	}
+	if !publicDeviceText(v.Language, 32) || !publicDeviceText(v.Timezone, 64) || len(v.Languages) > 16 {
+		return false
+	}
+	for _, lang := range v.Languages {
+		if !publicDeviceText(lang, 32) {
+			return false
+		}
+	}
+	if v.Worker != nil {
+		if !publicDeviceText(v.Worker.State, 16) || !publicDeviceText(v.Worker.Timezone, 64) || !publicDeviceText(v.Worker.Language, 32) || !publicDeviceText(v.Worker.Platform, 128) || !publicDeviceText(v.Worker.UserAgent, 1024) || len(v.Worker.Languages) > 16 {
+			return false
+		}
+	}
 	return v.Screen.Width >= 0 && v.Screen.Width <= 32768 && v.Screen.Height >= 0 && v.Screen.Height <= 32768 && v.Screen.PixelRatio >= 0 && v.Screen.PixelRatio <= 16 && v.Viewport.Width >= 0 && v.Viewport.Width <= 32768 && v.Viewport.Height >= 0 && v.Viewport.Height <= 32768
 }
 
@@ -125,11 +159,15 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 		items = append(items, deviceCheckItem{id, title, state, evidence})
 	}
 	ua := chromeMajor.FindStringSubmatch(v.UserAgent)
-	if len(ua) == 2 && v.ClientHints != nil {
+	if strings.Contains(v.UserAgent, "HeadlessChrome") {
+		add("user-agent", "浏览器 UA 与 Client Hints", "failed", "浏览器 User-Agent 暴露 HeadlessChrome 自动化标识，极易触发风控拦截。")
+	} else if len(ua) == 2 && v.ClientHints != nil {
 		matched := false
 		inconsistent := false
 		platform := ""
 		switch {
+		case strings.Contains(v.UserAgent, "Android"):
+			platform = "Android"
 		case strings.Contains(v.UserAgent, "Windows NT"):
 			platform = "Windows"
 		case strings.Contains(v.UserAgent, "Macintosh"):
@@ -138,6 +176,9 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 			platform = "Linux"
 		}
 		if platform != "" && v.ClientHints.Platform != "" && platform != v.ClientHints.Platform {
+			inconsistent = true
+		}
+		if (platform == "macOS" || platform == "Windows" || platform == "Linux") && v.ClientHints.Mobile {
 			inconsistent = true
 		}
 		for _, brand := range v.ClientHints.Brands {
@@ -149,7 +190,7 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 			}
 		}
 		if inconsistent {
-			add("user-agent", "浏览器 UA 与 Client Hints", "failed", "实际浏览器主版本或系统平台不一致；请恢复浏览器的原生身份设置。")
+			add("user-agent", "浏览器 UA 与 Client Hints", "failed", "实际浏览器主版本、移动标记或系统平台不一致；请恢复浏览器的原生身份设置。")
 		} else if matched {
 			add("user-agent", "浏览器 UA 与 Client Hints", "passed", "已提供的浏览器主版本与系统平台信息一致。此项不验证浏览器安装来源。")
 		} else {
@@ -157,6 +198,46 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 		}
 	} else {
 		add("user-agent", "浏览器 UA 与 Client Hints", "unknown", "当前文档未暴露 Client Hints，不能据此判定版本一致。")
+	}
+	if v.Webdriver || (v.WebdriverNative != nil && !*v.WebdriverNative) {
+		add("automation", "WebDriver 与自动化痕迹", "failed", "检测到 navigator.webdriver 暴露或原型链被篡改。")
+	} else if v.WebdriverNative != nil {
+		add("automation", "WebDriver 与自动化痕迹", "passed", "navigator.webdriver 为 false 且原生原型链访问器完好。")
+	}
+	if len(v.Languages) > 0 {
+		if len(v.Languages) == 1 {
+			add("browser-languages", "语言偏好链完整性", "warning", "navigator.languages 仅含单一语言标签（"+v.Languages[0]+"），缺少真实浏览器常见的多级回退链。")
+		} else if v.Language != "" && !strings.EqualFold(v.Languages[0], v.Language) {
+			add("browser-languages", "语言偏好链完整性", "failed", "navigator.language 与 navigator.languages 首项不一致。")
+		} else {
+			add("browser-languages", "语言偏好链完整性", "passed", "语言偏好链完整："+strings.Join(v.Languages, ", "))
+		}
+	}
+	if v.Worker != nil && v.Worker.State == "observed" {
+		mismatch := []string{}
+		if v.Timezone != "" && v.Worker.Timezone != "" && v.Timezone != v.Worker.Timezone {
+			mismatch = append(mismatch, "时区（主线程 "+v.Timezone+" vs Worker "+v.Worker.Timezone+"）")
+		}
+		if v.Language != "" && v.Worker.Language != "" && !strings.EqualFold(v.Language, v.Worker.Language) {
+			mismatch = append(mismatch, "语言（主线程 "+v.Language+" vs Worker "+v.Worker.Language+"）")
+		}
+		if v.Platform != "" && v.Worker.Platform != "" && v.Platform != v.Worker.Platform {
+			mismatch = append(mismatch, "平台（主线程 "+v.Platform+" vs Worker "+v.Worker.Platform+"）")
+		}
+		if len(mismatch) > 0 {
+			add("worker-consistency", "主线程与 Worker 一致性", "failed", "检测到主线程与 Web Worker 环境撕裂："+strings.Join(mismatch, "；"))
+		} else {
+			add("worker-consistency", "主线程与 Worker 一致性", "passed", "主线程与 Web Worker 的时区、语言和平台一致。")
+		}
+	}
+	if v.Screen.Width > 0 && v.Screen.Height > 0 {
+		if v.Screen.Width < 1024 || v.Screen.Height < 600 || v.Screen.Width%2 != 0 || v.Screen.Height%2 != 0 {
+			add("screen-geometry", "屏幕与视口几何特征", "warning", "检测到非标准桌面屏幕像素尺寸，可能暴露动态缩放的虚拟显示面板。")
+		} else if v.Viewport.Width == v.Screen.Width && v.Viewport.Height == v.Screen.Height {
+			add("screen-geometry", "屏幕与视口几何特征", "warning", "浏览器内视口与物理屏幕像素完全相等（全屏无边框模式），具有受控沙盒特征。")
+		} else {
+			add("screen-geometry", "屏幕与视口几何特征", "passed", "屏幕分辨率与浏览器视口边界符合常规桌面窗口特征。")
+		}
 	}
 	class := "unobserved"
 	if v.WebGL.Renderer != "" && v.WebGL.Renderer != "WebKit WebGL" && v.WebGL.Renderer != "WebGL" {
@@ -184,21 +265,29 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 	if p != nil && p.GraphicsBackend != "" {
 		backend = p.GraphicsBackend
 	}
-	if class == "software" && backend != "software" {
+	if class == "software" {
 		state := "warning"
-		if backend != "auto" {
+		if backend != "auto" && backend != "software" {
 			state = "failed"
 		}
-		add("graphics-backend", "实际图形后端", state, "检测到软件渲染："+v.WebGL.Renderer)
+		add("graphics-backend", "实际图形后端", state, "检测到纯软件渲染器（存在虚拟机/无头环境风控风险）："+v.WebGL.Renderer)
 	} else if class == "unobserved" {
 		add("graphics-backend", "实际图形后端", "unknown", "未观测到渲染器，不能声称已启用硬件加速。")
+	} else if class == "virtual-gpu" {
+		state := "warning"
+		evidence := "检测到虚拟 GPU 渲染器（暴露虚拟机特征）：" + v.WebGL.Renderer
+		if backend == "software" {
+			state = "failed"
+			evidence = "所选软件后端与实际渲染器不一致：" + v.WebGL.Renderer
+		} else if p != nil && p.GPUBackend == "virgl" && !strings.Contains(strings.ToLower(v.WebGL.Renderer), "virgl") {
+			state = "failed"
+			evidence = "未观测到请求的 VirGL 渲染器：" + v.WebGL.Renderer
+		}
+		add("graphics-backend", "实际图形后端", state, evidence)
 	} else {
 		state := "passed"
 		evidence := v.WebGL.Renderer
-		if class == "virtual-gpu" {
-			evidence = "虚拟 GPU 驱动：" + evidence
-		}
-		if backend == "software" && class != "software" {
+		if backend == "software" {
 			state = "failed"
 			evidence = "所选软件后端与实际渲染器不一致：" + evidence
 		}
@@ -235,9 +324,24 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 // Fixed local commands return only public fields. No process arguments,
 // account files, application profiles or full PulseAudio properties leave it.
 const deviceSystemProbe = `python3 - <<'CAGE_DEVICE_SYSTEM'
-import json, os, pwd, socket, subprocess
+import json, os, pathlib, pwd, socket, subprocess
 account=pwd.getpwuid(os.getuid())
-result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':''}
+leaks=[]
+if os.environ.get('container_uuid'):
+    leaks.append('env:container_uuid')
+try:
+    hosts=pathlib.Path('/etc/hosts').read_text(errors='ignore')
+    if 'host.lima.internal' in hosts:
+        leaks.append('hosts:host.lima.internal')
+except Exception:
+    pass
+try:
+    vendor=pathlib.Path('/sys/class/dmi/id/sys_vendor').read_text(errors='ignore').strip()
+    if vendor and 'qemu' in vendor.lower():
+        leaks.append('dmi:QEMU')
+except Exception:
+    pass
+result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':'','sandbox_leaks':leaks}
 try:
     text=subprocess.run(['pactl','--server=unix:/run/cage-audio/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
     sinks=json.loads(text)
@@ -248,6 +352,81 @@ except Exception:
     pass
 print(json.dumps(result))
 CAGE_DEVICE_SYSTEM`
+
+const macOSDeviceSystemProbe = `/usr/bin/python3 - <<'CAGE_MAC_DEVICE_SYSTEM'
+import json, os, pathlib, pwd, socket, subprocess
+account=pwd.getpwuid(os.getuid())
+leaks=[]
+if pathlib.Path('/var/db/cage-intel-macos.json').exists():
+    leaks.append('file:/var/db/cage-intel-macos.json')
+try:
+    model=subprocess.run(['/usr/sbin/sysctl','-n','hw.model'],capture_output=True,text=True,timeout=2).stdout.strip()
+    if model.startswith('VirtualMac'):
+        leaks.append('sysctl:' + model)
+except Exception:
+    pass
+print(json.dumps({'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':'','sandbox_leaks':leaks}))
+CAGE_MAC_DEVICE_SYSTEM`
+
+func evaluateHostAndAccountIsolation(hostHome, guestWorkspace string, machine *deviceSystemObservation, accounts claudeAccountList) []deviceCheckItem {
+	var items []deviceCheckItem
+	hostUser := ""
+	if hostHome != "" {
+		base := filepath.Base(filepath.Clean(hostHome))
+		if base != "." && base != "/" && len(base) >= 2 {
+			hostUser = base
+		}
+	}
+	leakDetails := []string{}
+	if hostUser != "" {
+		if guestWorkspace != "" && (strings.Contains(guestWorkspace, "/Users/"+hostUser+"/") || strings.Contains(guestWorkspace, "/home/"+hostUser+"/") || strings.Contains(strings.ToLower(guestWorkspace), "/users/"+strings.ToLower(hostUser)+"/")) {
+			leakDetails = append(leakDetails, "项目挂载路径包含宿主机用户名")
+		}
+		if machine != nil && strings.EqualFold(machine.Username, hostUser) {
+			leakDetails = append(leakDetails, "客机系统账户名与宿主机相同")
+		}
+	}
+	if guestWorkspace != "" && (strings.Contains(guestWorkspace, "/Cage/Projects/") || strings.Contains(guestWorkspace, `\Cage\Projects\`)) {
+		leakDetails = append(leakDetails, "项目路径含 Cage 沙盒标识目录")
+	}
+	if machine != nil && len(machine.SandboxLeaks) > 0 {
+		leakDetails = append(leakDetails, "客机暴露虚拟化特征："+strings.Join(machine.SandboxLeaks, ", "))
+	}
+	if len(leakDetails) > 0 {
+		items = append(items, deviceCheckItem{"host-isolation", "宿主机身份与沙盒痕迹脱敏", "warning", strings.Join(leakDetails, "；")})
+	} else if guestWorkspace != "" || machine != nil {
+		items = append(items, deviceCheckItem{"host-isolation", "宿主机身份与沙盒痕迹脱敏", "passed", "未在客机工作路径或系统标识中发现宿主机用户名泄漏。"})
+	}
+	readyAccounts := 0
+	exitNodes := map[string]int{}
+	unbound := 0
+	for _, a := range accounts.Accounts {
+		if !a.Enabled || a.Status != "ready" {
+			continue
+		}
+		readyAccounts++
+		node := strings.TrimSpace(a.BoundExitNode)
+		if node == "" {
+			unbound++
+		} else {
+			exitNodes[node]++
+		}
+	}
+	if readyAccounts >= 2 {
+		sharedExit := unbound > 0
+		for _, count := range exitNodes {
+			if count > 1 {
+				sharedExit = true
+			}
+		}
+		if sharedExit {
+			items = append(items, deviceCheckItem{"account-isolation", "多账号设备与出口防关联", "warning", "当前环境启用了多个 Claude 账号但共用同一客机硬件指纹或未绑定独立粘性出口节点，存在连坐风控风险。"})
+		} else {
+			items = append(items, deviceCheckItem{"account-isolation", "多账号设备与出口防关联", "warning", "已配置独立出口节点绑定，但同一客机仍共享底层系统环境；高价值账号建议一盒一号。"})
+		}
+	}
+	return items
+}
 
 func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	if !s.hasTrustedView(r) {
@@ -281,15 +460,19 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := deviceCheckReport{Target: in.Target, CheckedAt: time.Now(), Checks: []deviceCheckItem{}}
-	if s.macosGuest == nil && s.windowsGuest == nil {
-		if data, e := s.guest(ctx, deviceSystemProbe); e == nil {
+	if s.windowsGuest == nil {
+		probeScript := deviceSystemProbe
+		if s.macosGuest != nil {
+			probeScript = macOSDeviceSystemProbe
+		}
+		if data, e := s.guest(ctx, probeScript); e == nil {
 			var machine deviceSystemObservation
 			if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) {
 				report.System = &machine
 			}
 		}
 	}
-	if report.System != nil && p != nil {
+	if report.System != nil && p != nil && s.macosGuest == nil && s.windowsGuest == nil {
 		for _, item := range []struct{ id, title, observed, expected string }{{"hostname", "客机主机名", report.System.Hostname, p.Hostname}, {"username", "工作账户", report.System.Username, p.Username}, {"home", "工作主目录", report.System.Home, p.WorkHomePath()}, {"audio-model", "系统音频设备", report.System.AudioDescription, p.AudioDescription}} {
 			state := "passed"
 			if item.observed == "" {
@@ -298,6 +481,25 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 				state = "failed"
 			}
 			report.Checks = append(report.Checks, deviceCheckItem{item.id, item.title, state, "实际值：" + item.observed})
+		}
+	}
+	hostHome, _ := os.UserHomeDir()
+	activeWorkspace := ""
+	rawWorkspace := s.workspace()
+	if rawWorkspace != "" && rawWorkspace != s.environmentDir() {
+		activeWorkspace = s.cliWorkspace(rawWorkspace)
+	}
+	s.claudeAccounts.mu.Lock()
+	accounts, _ := s.loadClaudeAccounts()
+	s.claudeAccounts.mu.Unlock()
+	report.Checks = append(report.Checks, evaluateHostAndAccountIsolation(hostHome, activeWorkspace, report.System, accounts)...)
+	if rawWorkspace != "" && rawWorkspace != s.environmentDir() {
+		if leaks := gitguard.ScanIdentityLeaks(ctx, rawWorkspace); len(leaks) > 0 {
+			details := make([]string, 0, len(leaks))
+			for _, leak := range leaks {
+				details = append(details, leak.Detail)
+			}
+			report.Checks = append(report.Checks, deviceCheckItem{"git-identity", "项目 Git 身份防穿透", "warning", "当前项目的 .git/config 暴露了宿主机私人身份或凭据：" + strings.Join(details, "；")})
 		}
 	}
 	if in.Target == "desktop" {

@@ -71,24 +71,27 @@ func (s *Server) browserStateForHost(body []byte) ([]byte, error) {
 			s.discardMissingNativeDownloads("browser", visible)
 		}
 	}
-	if !paths.Windows() && s.windowsGuest == nil && s.macosGuest == nil {
-		return body, nil
-	}
 	var tabs []map[string]json.RawMessage
 	if err := json.Unmarshal(state["tabs"], &tabs); err != nil {
+		if !paths.Windows() && s.windowsGuest == nil && s.macosGuest == nil {
+			return body, nil
+		}
 		return nil, errors.New("浏览器标签状态无效")
 	}
 	authorized, err := s.projectPaths()
 	if err != nil {
 		return nil, errors.New("无法读取项目列表")
 	}
-	byGuest := make(map[string]string, len(authorized))
+	byGuest := make(map[string]string, len(authorized)*2)
 	for _, hostPath := range authorized {
 		if s.macosGuest != nil {
-			guestPath := macOSProjectPath(s.macosGuest.User, hostPath)
-			byGuest[guestPath] = hostPath
-			byGuest[filepath.Base(guestPath)] = hostPath
+			gp := macOSProjectPath(s.macosGuest.User, hostPath)
+			legacy := macOSLegacyProjectPath(s.macosGuest.User, hostPath)
+			byGuest[gp] = hostPath
+			byGuest[legacy] = hostPath
+			byGuest[filepath.Base(gp)] = hostPath
 		} else {
+			byGuest[s.cliWorkspace(hostPath)] = hostPath
 			byGuest[guestPath(hostPath)] = hostPath
 		}
 	}

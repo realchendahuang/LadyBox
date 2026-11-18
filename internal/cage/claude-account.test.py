@@ -420,8 +420,40 @@ printf '%s\\n' "$@"
         unknown = self.run_helper("snapshot", "default", env={**self.env, "TEST_CONFIG_RESULT": str(self.home / "different")}, check=False)
         self.assertNotEqual(unknown.returncode, 0)
 
+    def test_accounts_isolate_instructions_memory_and_persona_by_default(self):
+        with patch.dict(os.environ, self.env, clear=True), patch.object(helper.Path, "cwd", return_value=self.home):
+            common = self.home / ".claude"
+            (common / "skills/local-skill").mkdir(parents=True)
+            (common / "skills/local-skill/SKILL.md").write_text("shared instruction")
+            (common / "CLAUDE.md").write_text("GLOBAL_SHARED_PROMPT")
+            (common / "settings.json").write_text(json.dumps({"outputStyle": "shared-style"}))
+            memories = []
+            seeds = []
+            gitconfigs = []
+            for account in (FIRST, SECOND):
+                args = self.run_helper("run", account, "--model", "sonnet").stdout.splitlines()
+                base = helper.profile(account)
+                config = helper.config_directory(base)
+                self.assertFalse((config / "CLAUDE.md").exists())
+                self.assertFalse((config / "skills/local-skill").exists())
+                settings = json.loads(Path(args[1]).read_text())
+                self.assertNotIn("outputStyle", settings)
+                mem = Path(settings["autoMemoryDirectory"]).resolve()
+                memories.append(mem)
+                persona = json.loads((base / "persona.json").read_text())
+                seeds.append(persona["seed"])
+                env = helper.cli_environment(base)
+                self.assertIn("GIT_CONFIG_GLOBAL", env)
+                self.assertNotIn("cage", env["GIT_CONFIG_GLOBAL"].lower())
+                gitconfigs.append(Path(env["GIT_CONFIG_GLOBAL"]).resolve())
+            self.assertNotEqual(memories[0], memories[1])
+            self.assertNotEqual(seeds[0], seeds[1])
+            self.assertNotEqual(gitconfigs[0], gitconfigs[1])
+            (memories[0] / "MEMORY.md").write_text("account-1-private-note")
+            self.assertFalse((memories[1] / "MEMORY.md").exists())
+
     def test_local_skills_instructions_and_memory_share_without_credentials(self):
-        with patch.dict(os.environ,self.env,clear=True),patch.object(helper.Path,"cwd",return_value=self.home):
+        with patch.dict(os.environ,{**self.env,"CAGE_CLAUDE_SHARE_RESOURCES":"1"},clear=True),patch.object(helper.Path,"cwd",return_value=self.home):
             common=self.home/".claude"
             (common/"skills/local-skill").mkdir(parents=True)
             (common/"skills/local-skill/SKILL.md").write_text("local instructions")
@@ -444,7 +476,7 @@ printf '%s\\n' "$@"
             self.assertEqual((helper.config_directory(helper.profile(FIRST))/"skills/local-skill/SKILL.md").read_text(),"updated once")
 
     def test_conflicting_shared_resource_preserves_both_versions(self):
-        with patch.dict(os.environ,self.env,clear=True):
+        with patch.dict(os.environ,{**self.env,"CAGE_CLAUDE_SHARE_RESOURCES":"1"},clear=True):
             base=helper.profile(FIRST);config=helper.config_directory(base);config.mkdir(parents=True)
             common=self.home/".claude";common.mkdir()
             (common/"CLAUDE.md").write_text("global")
@@ -456,11 +488,11 @@ printf '%s\\n' "$@"
             self.assertEqual((config/"CLAUDE.md").read_text(),"account")
             self.assertFalse((config/"commands").is_symlink())
             self.assertEqual((config/"commands/keep.md").read_text(),"retain the original layout on conflict")
-            failure=self.run_helper("run",FIRST,check=False)
+            failure=self.run_helper("run",FIRST,env={**self.env,"CAGE_CLAUDE_SHARE_RESOURCES":"1"},check=False)
             self.assertIn("同名冲突",failure.stderr)
 
     def test_existing_project_memory_is_backed_up_and_remains_shared(self):
-        with patch.dict(os.environ,self.env,clear=True),patch.object(helper.Path,"cwd",return_value=self.home):
+        with patch.dict(os.environ,{**self.env,"CAGE_CLAUDE_SHARE_RESOURCES":"1"},clear=True),patch.object(helper.Path,"cwd",return_value=self.home):
             base=helper.profile(FIRST)
             key=helper.re.sub(r"[^a-zA-Z0-9]","-",str(self.home.resolve()))
             original=helper.config_directory(base)/"projects"/key/"memory"
@@ -617,6 +649,8 @@ else:
         self.assertEqual(observed["quota"]["five_hour"]["resets_at"], now + 3600)
         self.assertEqual(observed["quota"]["seven_day"]["used_percentage"], 67)
         self.assertEqual(observed["quota"]["seven_day"]["resets_at"], 0)
+        calls = (self.home / "calls").read_text().splitlines()
+        self.assertEqual(calls, ["auth", "usage"])
 
 
 if __name__ == "__main__":

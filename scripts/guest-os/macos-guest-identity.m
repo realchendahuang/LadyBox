@@ -171,7 +171,7 @@ int main(int argc, const char **argv) {
         if ([[NSFileManager defaultManager] fileExistsAtPath:cageIdentityPath]) return [cageIntelIdentity() isEqual:receipt] ? 0 : 72;
         NSData *data = [NSJSONSerialization dataWithJSONObject:receipt options:NSJSONWritingSortedKeys error:NULL];
         NSString *temporary = [cageIdentityPath stringByAppendingFormat:@".%@",NSUUID.UUID.UUIDString];
-        int fd = open(temporary.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);
+        int fd = open(temporary.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         if (fd < 0) return 72;
         BOOL written = write(fd,data.bytes,data.length) == (ssize_t)data.length && fsync(fd) == 0;
         close(fd);

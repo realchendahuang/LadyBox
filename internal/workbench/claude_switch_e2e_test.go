@@ -120,7 +120,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NO_PROXY=localhost,127.0.0.1", "NODE_EXTRA_CA_CERTS=" + ca, "SSL_CERT_FILE=" + ca, "DISABLE_AUTOUPDATER=1", "TERM=xterm-256color"}
+	env := []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "CAGE_CLAUDE_SHARE_RESOURCES=1", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NO_PROXY=localhost,127.0.0.1", "NODE_EXTRA_CA_CERTS=" + ca, "SSL_CERT_FILE=" + ca, "DISABLE_AUTOUPDATER=1", "TERM=xterm-256color"}
 	mobileTestSSHRewrite(t, s, home, env, func(command string) string {
 		return strings.ReplaceAll(command, "/usr/local/bin/ws-cli-account", helper)
 	})

@@ -345,7 +345,7 @@ func TestClaudeUsageFailedBatchOnlyRetriesOnOpeningAfterDebounce(t *testing.T) {
 		t.Fatal("recent failure started an empty batch")
 	}
 	list, _ = s.loadClaudeAccounts()
-	list.Accounts[0].UsageCheckedAt = time.Now().Add(-61 * time.Second).Unix()
+	list.Accounts[0].UsageCheckedAt = time.Now().Add(-(claudeUsageMaxInterval + time.Second)).Unix()
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
@@ -355,5 +355,33 @@ func TestClaudeUsageFailedBatchOnlyRetriesOnOpeningAfterDebounce(t *testing.T) {
 	open()
 	if calls.Load() != 2 || get().UsagePanelRunning {
 		t.Fatal("did not retry on the next real panel open")
+	}
+}
+
+func TestClaudeAntiBurstUsageIntervalAndPollJitter(t *testing.T) {
+	s, list := usageServer(t, 6)
+	var calls atomic.Int32
+	s.claudeAccounts.usageProbe = func(_ context.Context, id, _ string) (claudeGuestSnapshot, error) {
+		calls.Add(1)
+		return claudeGuestSnapshot{LoggedIn: true, Email: id + "@example.org", UsageStatus: "unavailable"}, nil
+	}
+	w := request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"usage_panel"}`, true)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	s.activities.Wait()
+	if calls.Load() != maxPanelAutoUsageTargets {
+		t.Fatalf("expected panel open to cap automatic burst at %d accounts, got %d", maxPanelAutoUsageTargets, calls.Load())
+	}
+	// Verify per-account interval is >= 15m and includes deterministic jitter across accounts.
+	d0 := claudeUsageIntervalFor(list.Accounts[0].ID)
+	d1 := claudeUsageIntervalFor(list.Accounts[1].ID)
+	if d0 < 15*time.Minute || d0 > 20*time.Minute || d1 < 15*time.Minute || d1 > 20*time.Minute || d0 == d1 {
+		t.Fatalf("unexpected usage intervals with jitter: d0=%v d1=%v", d0, d1)
+	}
+	// Checked 2 minutes ago must NOT be due again (old 1-minute burst regression check).
+	recent := time.Now().Add(-2 * time.Minute).Unix()
+	if claudeUsageDueFor(list.Accounts[0].ID, recent) {
+		t.Fatal("2-minute-old reading was treated as stale")
 	}
 }

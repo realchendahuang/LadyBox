@@ -2,19 +2,42 @@ package workbench
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"math/rand/v2"
 	"time"
 )
 
 const (
-	claudePanelLease    = 30 * time.Second
-	claudeUsageInterval = time.Minute
+	claudePanelLease           = 30 * time.Second
+	claudeUsageInterval        = 15 * time.Minute
+	claudeUsageMaxJitter       = 5 * time.Minute
+	claudeUsageMaxInterval     = claudeUsageInterval + claudeUsageMaxJitter
+	maxPanelAutoUsageTargets   = 2
 )
 
 var errClaudeUsageBusy = errors.New("正在检查其他账号的额度，请稍后重试")
 
+func claudeUsageJitter(key string) time.Duration {
+	if key == "" {
+		return 0
+	}
+	sum := sha256.Sum256([]byte("claude-usage-jitter-v1:" + key))
+	n := binary.LittleEndian.Uint64(sum[:8])
+	return time.Duration(n % uint64(claudeUsageMaxJitter))
+}
+
+func claudeUsageIntervalFor(key string) time.Duration {
+	return claudeUsageInterval + claudeUsageJitter(key)
+}
+
 func claudeUsageDue(checked int64) bool {
-	return checked == 0 || time.Since(time.Unix(checked, 0)) >= claudeUsageInterval
+	return claudeUsageDueFor("", checked)
+}
+
+func claudeUsageDueFor(key string, checked int64) bool {
+	return checked == 0 || time.Since(time.Unix(checked, 0)) >= claudeUsageIntervalFor(key)
 }
 
 type claudeUsageCall struct {
@@ -45,11 +68,14 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		return
 	}
 	var targets []claudeUsageTarget
-	if detected != nil && claudeUsageDue(detected.UsageCheckedAt) {
+	if detected != nil && claudeUsageDueFor(detected.Identity, detected.UsageCheckedAt) {
 		targets = append(targets, claudeUsageTarget{guest: "default", subject: detected.Identity})
 	}
 	for _, a := range list.Accounts {
-		if a.Status != "ready" || a.Email == "" || !claudeUsageDue(a.UsageCheckedAt) {
+		if len(targets) >= maxPanelAutoUsageTargets {
+			break
+		}
+		if a.Status != "ready" || a.Email == "" || !claudeUsageDueFor(a.ID, a.UsageCheckedAt) {
 			continue
 		}
 		subject := claudeIdentityHash(a.Email, a.Organization)
@@ -62,6 +88,7 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		m.mu.Unlock()
 		return
 	}
+	hasTestProbe := m.usageProbe != nil
 	m.panelRunning = true
 	m.mu.Unlock()
 	ctx, finish, err := s.beginActivity(epoch)
@@ -75,6 +102,14 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		defer finish()
 		defer func() { m.mu.Lock(); m.panelRunning = false; m.mu.Unlock() }()
 		for i := 0; i < len(targets); {
+			if i > 0 && !hasTestProbe {
+				jitterWait := 400*time.Millisecond + time.Duration(rand.IntN(800))*time.Millisecond
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(jitterWait):
+				}
+			}
 			m.mu.Lock()
 			visible := time.Now().Before(m.panelUntil)
 			m.mu.Unlock()
@@ -193,7 +228,11 @@ func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarg
 		m.mu.Unlock()
 		return errors.New("账号来源或身份已变化，请刷新面板")
 	}
-	if automatic && !claudeUsageDue(owner.UsageCheckedAt) {
+	dueKey := target.id
+	if dueKey == "" {
+		dueKey = target.subject
+	}
+	if automatic && !claudeUsageDueFor(dueKey, owner.UsageCheckedAt) {
 		m.mu.Unlock()
 		return nil
 	}

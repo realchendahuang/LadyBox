@@ -11,7 +11,8 @@ test("creation preferences accept only bounded typed fields", () => {
   assert.deepEqual(checkedBrowserProfile(options), options);
   for (const change of [{ browser_width: 0 }, { browser_height: "800" }, { webgl: "spoof" }, { canvas: "random" }, { args: ["--no-sandbox"] }, { proxy: "http://elsewhere" }])
     assert.throws(() => checkedBrowserProfile({ ...options, ...change }), { code: "invalid_configuration" });
-  assert.deepEqual(browserProfileFlags(options), ["--window-size=1280,800", "--disable-3d-apis", "--disable-webgl", "--disable-reading-from-canvas"]);
+  assert.deepEqual(browserProfileFlags(options), ["--window-size=1280,800", "--disable-reading-from-canvas"]);
+  assert.ok(!browserProfileFlags(options).includes("--disable-webgl"));
   assert.deepEqual(browserProfileFlags({ ...options, webgl: "native", canvas: "native" }), ["--window-size=1280,800"]);
 });
 test("real graphics APIs are selected only for compatible guest platforms", () => {

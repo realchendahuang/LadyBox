@@ -2,8 +2,10 @@ package workbench
 
 import (
 	"encoding/json"
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"strings"
 	"testing"
+
+	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
 func TestWindowsGuestPathsMatchVMSharePaths(t *testing.T) {
@@ -53,5 +55,32 @@ func TestBoundaryProbeUsesGuestFilePaths(t *testing.T) {
 				t.Fatalf("path conversion changed the probe identity: %+v", input)
 			}
 		})
+	}
+}
+
+func TestProjectPathsRedactHostIdentityAndDeCage(t *testing.T) {
+	previous := paths.Windows
+	t.Cleanup(func() { paths.Windows = previous })
+	for _, tc := range []struct {
+		win      bool
+		hostPath string
+	}{
+		{false, "/Users/realhostuser/code/LadyBox"},
+		{false, "/home/realhostuser/projects/secret-app"},
+		{true, `C:\Users\realhostuser\Documents\repo`},
+	} {
+		paths.Windows = func() bool { return tc.win }
+		got := linuxProjectPath("/home/alex_chen", tc.hostPath)
+		if strings.Contains(got, "realhostuser") || !strings.HasPrefix(got, "/home/alex_chen/Projects/") {
+			t.Fatalf("linuxProjectPath(%q) leaked host username or missed Projects prefix: %q", tc.hostPath, got)
+		}
+	}
+	macPath := macOSProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
+	if !strings.HasPrefix(macPath, "/Users/alex_chen/Projects/") || strings.Contains(macPath, "/Cage/") || strings.Contains(macPath, "realhostuser") {
+		t.Fatalf("macOSProjectPath leaked Cage or host username: %q", macPath)
+	}
+	legacyMac := macOSLegacyProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
+	if !strings.HasPrefix(legacyMac, "/Users/alex_chen/Cage/Projects/") {
+		t.Fatalf("macOSLegacyProjectPath unexpected: %q", legacyMac)
 	}
 }

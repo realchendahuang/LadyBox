@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -176,7 +177,7 @@ func startProjectTransport(cmd *exec.Cmd, path string) (*projectShare, error) {
 	}
 	go func() {
 		defer close(share.done)
-		_ = reversesshfs.ServeConfined(share.transport, path, false, nil)
+		_ = reversesshfs.ServeConfinedVirtual(share.transport, path, false, nil)
 		share.stop()
 		_ = cmd.Wait()
 	}()
@@ -227,7 +228,8 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	}
 	ctx, cancel := context.WithTimeout(s.operationContext(), 15*time.Second)
 	defer cancel()
-	quoted := shellescape.Quote(guestPath(path))
+	guestDir := s.cliWorkspace(path)
+	quoted := shellescape.Quote(guestDir)
 	// Stale FUSE mounts can remain after a control-service restart. Only reconnect
 	// this explicitly authorized path, without changing other projects' mounts.
 	if _, err = s.guest(ctx, "if mountpoint -q "+quoted+"; then fusermount3 -uz "+quoted+"; fi; sudo mkdir -p "+quoted+" && sudo chown \"$(id -u):$(id -g)\" "+quoted); err != nil {
@@ -251,14 +253,15 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	s.mu.Lock()
 	cache := s.preferences.ProjectFileCache
 	s.mu.Unlock()
-	script := "exec sshfs " + shellescape.Quote(":"+filepath.ToSlash(path)) + " " + quoted + " -o " + projectShareOptions(cache)
+	script := "exec sshfs :/ " + quoted + " -o " + projectShareOptions(cache)
 	cmd := s.sshCommand(s.lifetimeContext(), "-T", s.sshTarget(), "--", script)
 	share, err := startProjectTransport(cmd, path)
 	if err != nil {
 		return err
 	}
+	probeGuest := strings.TrimRight(guestDir, "/") + "/" + filepath.Base(probe.Name())
 	for {
-		if _, err = s.guest(ctx, "mountpoint -q "+quoted+" && test \"$(cat "+shellescape.Quote(guestPath(probe.Name()))+")\" = "+shellescape.Quote(challenge)); err == nil {
+		if _, err = s.guest(ctx, "mountpoint -q "+quoted+" && test \"$(cat "+shellescape.Quote(probeGuest)+")\" = "+shellescape.Quote(challenge)); err == nil {
 			break
 		}
 		select {

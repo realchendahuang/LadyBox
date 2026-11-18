@@ -55,9 +55,16 @@ func TestGraphicsEvidenceDistinguishesFallback(t *testing.T) {
 	}
 	v.WebGL.Renderer = "Apple Paravirtual device"
 	items, class = evaluateDevice(p, v)
-	if class != "virtual-gpu" || checkState(items, "webgl-render") != "passed" {
-		t.Fatal("virtual device was not classified truthfully")
+	if class != "virtual-gpu" || checkState(items, "webgl-render") != "passed" || checkState(items, "graphics-backend") != "warning" {
+		t.Fatal("virtual device was not flagged with a warning")
 	}
+	p.GraphicsBackend = "software"
+	v.WebGL.Renderer = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader driver)"
+	items, class = evaluateDevice(p, v)
+	if class != "software" || checkState(items, "graphics-backend") != "warning" {
+		t.Fatal("SwiftShader software renderer silently passed")
+	}
+	p.GraphicsBackend = "auto"
 	v.WebGL.State = "failed"
 	items, _ = evaluateDevice(p, v)
 	if checkState(items, "webgl-render") != "failed" {
@@ -120,5 +127,40 @@ func TestDeviceChecksSavedOptionsAndIdentityConsistency(t *testing.T) {
 	items, _ = evaluateDevice(p, v)
 	if checkState(items, "user-agent") != "failed" {
 		t.Fatal("inconsistent browser version passed")
+	}
+}
+
+func TestRedTeamBrowserAndMultiAccountCorrelationChecks(t *testing.T) {
+	v := sampleDevice()
+	v.UserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 HeadlessChrome/142.0.0.0 Safari/537.36"
+	v.Webdriver = true
+	v.Language = "en-US"
+	v.Languages = []string{"en-US"}
+	v.Timezone = "America/New_York"
+	v.Screen.Width, v.Screen.Height = 1137, 783
+	v.Viewport.Width, v.Viewport.Height = 1137, 783
+	if err := json.Unmarshal([]byte(`{"state":"observed","timezone":"Asia/Shanghai","language":"zh-CN","platform":"Linux x86_64"}`), &v.Worker); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := evaluateDevice(nil, v)
+	if checkState(items, "user-agent") != "failed" ||
+		checkState(items, "automation") != "failed" ||
+		checkState(items, "browser-languages") != "warning" ||
+		checkState(items, "worker-consistency") != "failed" ||
+		checkState(items, "screen-geometry") != "warning" {
+		t.Fatalf("red-team anomalies were not caught: %+v", items)
+	}
+	accounts := claudeAccountList{
+		Accounts: []claudeAccount{
+			{ID: strings.Repeat("1", 24), Enabled: true, Status: "ready"},
+			{ID: strings.Repeat("2", 24), Enabled: true, Status: "ready"},
+		},
+	}
+	isolation := evaluateHostAndAccountIsolation("/Users/realhostuser", "/Users/realhostuser/code/app", &deviceSystemObservation{
+		Username:     "realhostuser",
+		SandboxLeaks: []string{"hosts:host.lima.internal"},
+	}, accounts)
+	if checkState(isolation, "host-isolation") != "warning" || checkState(isolation, "account-isolation") != "warning" {
+		t.Fatalf("host username leak and shared multi-account correlation missed: %+v", isolation)
 	}
 }

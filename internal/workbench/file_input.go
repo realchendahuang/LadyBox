@@ -288,7 +288,7 @@ func (s *Server) fileInputAction(w http.ResponseWriter, r *http.Request) {
 			requestError(w, err)
 			return
 		}
-		body, _ = json.Marshal(map[string]string{"id": input.ID, "path": guestPath(workspace)})
+		body, _ = json.Marshal(map[string]string{"id": input.ID, "path": s.cliWorkspace(workspace)})
 		if s.macosGuest != nil {
 			body, _ = json.Marshal(map[string]string{"id": input.ID, "path": macOSProjectPath(s.macosGuest.User, workspace)})
 		} else if s.windowsGuest != nil {

@@ -355,8 +355,12 @@ func (l *Lima) CreateIntelMacOS(ctx context.Context, name string, media IntelMac
 			return err
 		}
 	}
+	inst, err := l.inspect(ctx, name)
+	if err != nil {
+		return err
+	}
 	boot := filepath.Join(dir, filenames.MacOSBootDisk)
-	if err := makeIntelMacOSBootDisk(ctx, media.EFI, boot, media.UUID, limayaml.MACAddress(dir)); err != nil {
+	if err := makeIntelMacOSBootDisk(ctx, media.EFI, boot, media.UUID, limayaml.GuestMACAddress(inst.Config, dir)); err != nil {
 		return err
 	}
 	{
@@ -427,7 +431,8 @@ func makeIntelMacOSBootDisk(ctx context.Context, source, target, machineID, mac 
 	if err != nil {
 		return err
 	}
-	for _, edit := range []struct{ key, kind, value string }{{"PlatformInfo.Generic.SystemUUID", "-string", strings.ToUpper(machineID)}, {"PlatformInfo.Generic.ROM", "-data", base64.StdEncoding.EncodeToString(address)}, {"PlatformInfo.Generic.SystemSerialNumber", "-string", "CG" + strings.ToUpper(strings.ReplaceAll(machineID, "-", "")[:10])}, {"PlatformInfo.Generic.MLB", "-string", "CAGE" + strings.ToUpper(strings.ReplaceAll(machineID, "-", "")[:13])}} {
+	serial, mlb := guestos.ApplePlatformSerials(machineID)
+	for _, edit := range []struct{ key, kind, value string }{{"PlatformInfo.Generic.SystemUUID", "-string", strings.ToUpper(machineID)}, {"PlatformInfo.Generic.ROM", "-data", base64.StdEncoding.EncodeToString(address)}, {"PlatformInfo.Generic.SystemSerialNumber", "-string", serial}, {"PlatformInfo.Generic.MLB", "-string", mlb}} {
 		if err := exec.CommandContext(ctx, "/usr/bin/plutil", "-replace", edit.key, edit.kind, edit.value, config).Run(); err != nil {
 			return err
 		}
@@ -437,11 +442,11 @@ func makeIntelMacOSBootDisk(ctx context.Context, source, target, machineID, mac 
 		return err
 	}
 	defer disk.Close()
-	table := &gpt.Table{LogicalSectorSize: 512, PhysicalSectorSize: 512, ProtectiveMBR: true, Partitions: []*gpt.Partition{{Index: 1, Start: 2048, End: (128<<20)/512 - 34, Type: gpt.EFISystemPartition, Name: "Cage EFI"}}}
+	table := &gpt.Table{LogicalSectorSize: 512, PhysicalSectorSize: 512, ProtectiveMBR: true, Partitions: []*gpt.Partition{{Index: 1, Start: 2048, End: (128<<20)/512 - 34, Type: gpt.EFISystemPartition, Name: "EFI System Partition"}}}
 	if err := disk.Partition(table); err != nil {
 		return err
 	}
-	fat, err := disk.CreateFilesystem(diskpkg.FilesystemSpec{Partition: 1, FSType: filesystem.TypeFat32, VolumeLabel: "CAGEBOOT"})
+	fat, err := disk.CreateFilesystem(diskpkg.FilesystemSpec{Partition: 1, FSType: filesystem.TypeFat32, VolumeLabel: "EFI"})
 	if err != nil {
 		return err
 	}

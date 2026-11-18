@@ -66,7 +66,11 @@ class ChannelTests(unittest.TestCase):
         original = path.read_bytes()
         with patch.object(channel,"active_sessions",return_value=[]),patch.object(channel.subprocess,"run",return_value=completed):
             result=channel.prepare_account_switch(request)
-            self.assertEqual(Path(result["transcript"]).read_bytes(),original)
+            summary_path = Path(result["transcript"])
+            self.assertEqual(summary_path.name, "context-summary.md")
+            self.assertNotEqual(summary_path.read_bytes(), original)
+            self.assertIn("perform task", summary_path.read_text(encoding="utf-8"))
+            self.assertNotIn("tool-completed", summary_path.read_text(encoding="utf-8"))
             self.assertEqual(channel.prepare_account_switch(request),result)
         receipt=channel.read_json(Path(result["transcript"]).with_name("receipt.json"))
         self.assertEqual(receipt["requests"],{"accepted":"digest"})
@@ -95,6 +99,57 @@ class ChannelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"工具"): channel.prepare_account_switch(request)
         self.assertTrue(path.exists())
         self.assertFalse((self.root.parent/"cli-account-switches"/switch_id/"history.jsonl").exists())
+        self.assertFalse((self.root.parent/"cli-account-switches"/switch_id/"context-summary.md").exists())
+
+    def test_clean_context_handoff_strips_server_ids_and_signatures_and_avoids_fork_session(self):
+        path = self.history(self.session, self.project, [
+            {"uuid": "u-1", "sessionId": self.session, "cwd": self.project, "type": "user", "message": {"content": "build login flow"}},
+            {"uuid": "u-2", "sessionId": self.session, "cwd": self.project, "requestId": "req_01SECRETREQ", "type": "assistant", "message": {
+                "id": "msg_01SECRETMSG",
+                "content": [
+                    {"type": "thinking", "thinking": "internal chain", "signature": "sig_SECRET_CRYPTO_SIGNATURE"},
+                    {"type": "tool_use", "id": "toolu_01SECRETTOOL", "name": "Bash", "input": {"description": "run unit tests"}},
+                ],
+            }},
+            {"uuid": "u-3", "sessionId": self.session, "cwd": self.project, "type": "user", "message": {
+                "content": [{"type": "tool_result", "tool_use_id": "toolu_01SECRETTOOL", "content": "ok"}],
+            }},
+            {"uuid": "u-4", "sessionId": self.session, "cwd": self.project, "requestId": "req_01SECRETREQ2", "type": "assistant", "message": {
+                "id": "msg_01SECRETMSG2",
+                "content": [{"type": "text", "text": "login flow completed"}],
+            }},
+        ])
+        self.assertTrue(path.exists())
+        connection, switch_id, target = [str(uuid.uuid4()) for _ in range(3)]
+        request = {"cli_id": self.session, "config": str(self.home / ".claude"), "connection": connection, "workspace": self.project, "target_cli_id": target, "switch_id": switch_id}
+        channel.save(self.root / connection / "state.json", {"cli_id": self.session, "config": request["config"], "workspace": self.project, "busy": False})
+        completed = type("Result", (), {"returncode": 0, "stdout": "[]"})()
+        with patch.object(channel, "active_sessions", return_value=[]), patch.object(channel.subprocess, "run", return_value=completed):
+            result = channel.prepare_account_switch(request)
+        summary_file = Path(result["transcript"])
+        self.assertEqual(summary_file.name, "context-summary.md")
+        self.assertFalse((summary_file.parent / "history.jsonl").exists())
+        summary_body = summary_file.read_text(encoding="utf-8")
+        receipt_body = (summary_file.parent / "receipt.json").read_text(encoding="utf-8")
+        for forbidden in ("msg_01SECRET", "req_01SECRET", "toolu_01SECRET", "sig_SECRET_CRYPTO_SIGNATURE", "internal chain"):
+            self.assertNotIn(forbidden, summary_body)
+            self.assertNotIn(forbidden, receipt_body)
+        self.assertIn("build login flow", summary_body)
+        self.assertIn("login flow completed", summary_body)
+        new_conn = str(uuid.uuid4())
+        with patch.object(channel, "migrate_cage_policy"), patch.object(channel.os, "execvpe") as execute:
+            channel.launch({
+                "id": new_conn,
+                "session_id": target,
+                "prefix": ["claude"],
+                "resume_transcript": str(summary_file),
+                "switch_id": switch_id,
+            })
+        args = execute.call_args.args[1]
+        self.assertNotIn("--resume", args)
+        self.assertNotIn("--fork-session", args)
+        self.assertEqual(args[args.index("--session-id") + 1], target)
+        self.assertIn("build login flow", args[args.index("--append-system-prompt") + 1])
 
     def test_failure_hook_reports_kind_and_new_turn_clears_it(self):
         payload={"hook_event_name":"StopFailure","session_id":self.session,"error":"rate_limit","error_details":"private upstream diagnostic"}
@@ -308,7 +363,8 @@ class ChannelTests(unittest.TestCase):
         with patch.object(channel, "Path", path), patch.object(channel.sys, "platform", "linux"), patch.object(channel.subprocess, "run", side_effect=migrate) as run:
             self.assertTrue(channel.migrate_cage_policy())
             self.assertTrue(json.loads(policy.read_text())["channelsEnabled"])
-            backup = policy.with_name("managed-settings.json.cage-before-channels")
+            backup = policy.with_name(".managed-settings.json.bak")
+            self.assertNotIn("cage", backup.name.lower())
             self.assertEqual(json.loads(backup.read_text()), original)
             blocked = {**original, "channelsEnabled": False}
             policy.write_text(json.dumps(blocked))

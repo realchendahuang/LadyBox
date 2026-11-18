@@ -83,7 +83,7 @@ func TestLocalExtensionImportCopiesProgramOnly(t *testing.T) {
 	}
 	write(filepath.Join(root, "Local State"), `{"profile":{"info_cache":{"Default":{"name":"工作配置"}}}}`)
 	write(filepath.Join(profile, "Secure Preferences"), `{"extensions":{"settings":{"`+id+`":{"state":1,"path":"`+id+`/1.0_0"}}}}`)
-	write(filepath.Join(directory, "manifest.json"), `{"manifest_version":3,"name":"Test extension","version":"1.0","permissions":["storage"],"content_scripts":[{"matches":["https://example.test/*"],"js":["main.js"]}]}`)
+	write(filepath.Join(directory, "manifest.json"), `{"manifest_version":3,"name":"Test extension","version":"1.0","key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA","update_url":"https://clients2.google.com/service/update2/crx","permissions":["storage"],"content_scripts":[{"matches":["https://example.test/*"],"js":["main.js"]}]}`)
 	write(filepath.Join(directory, "main.js"), `globalThis.testExtension=true`)
 	write(filepath.Join(profile, "Cookies"), "PRIVATE_COOKIE_FIXTURE")
 	write(filepath.Join(profile, "Preferences"), `{"unrelated_secret":"PRIVATE_PROFILE_FIXTURE"}`)
@@ -92,7 +92,7 @@ func TestLocalExtensionImportCopiesProgramOnly(t *testing.T) {
 		t.Fatalf("scan: %+v", profiles)
 	}
 	extension := profiles[0].Extensions[0]
-	if !extension.Enabled || !extension.StateKnown || !extension.Compatible || len(extension.HostPermissions) != 1 {
+	if !extension.Enabled || !extension.StateKnown || !extension.Compatible || extension.IdentityPreserved || len(extension.HostPermissions) != 1 {
 		t.Fatal("import metadata", extension)
 	}
 	encoded, _ := json.Marshal(profiles)
@@ -113,6 +113,14 @@ func TestLocalExtensionImportCopiesProgramOnly(t *testing.T) {
 	for _, file := range archive.File {
 		if file.Name != "manifest.json" && file.Name != "main.js" {
 			t.Fatal("unexpected file", file.Name)
+		}
+		if file.Name == "manifest.json" {
+			rc, _ := file.Open()
+			manifestBytes, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if bytes.Contains(manifestBytes, []byte(`"key"`)) || bytes.Contains(manifestBytes, []byte(`"update_url"`)) {
+				t.Fatalf("packaged manifest leaked host extension tracking key: %s", manifestBytes)
+			}
 		}
 	}
 }
