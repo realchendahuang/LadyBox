@@ -27,7 +27,7 @@ internal sealed class MainWindow : Form
         nativeInput = new NativeInput(value => Script("window.dispatchEvent(new CustomEvent('cage-native-input',{detail:" + JsonSerializer.Serialize(value) + "}));"));
         Deactivate += (_, _) => Script("window.dispatchEvent(new Event('cage-window-deactivated'));");
         AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96);
-        Text = "Lady Box";
+        Text = "LadyBox";
         StartPosition = FormStartPosition.CenterScreen; BackColor = Color.FromArgb(246, 247, 249);
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application;
         status.Controls.AddRange([message, retry, existing, complete]);
@@ -47,7 +47,7 @@ internal sealed class MainWindow : Form
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("退出 Lady Box…", null, (_, _) => RequestQuit());
         trayMenu.Opening += (_, _) => (chrome ?? new WindowChrome(BackColor, ForeColor, false)).ApplyMenu(trayMenu);
-        tray = new NotifyIcon { Icon = Icon, Text = "Lady Box", Visible = true, ContextMenuStrip = trayMenu };
+        tray = new NotifyIcon { Icon = Icon, Text = "LadyBox", Visible = true, ContextMenuStrip = trayMenu };
         tray.DoubleClick += (_, _) => RestoreWindow();
         updater = new AppUpdater(PublishUpdate, () => { allowQuit = true; Close(); }, () => _ = Bootstrap());
         Shown += async (_, _) => {
@@ -308,7 +308,7 @@ internal sealed class MainWindow : Form
             }
             var entry = UpdatePolicy.Entry(data.Text("url")); expectedPort = entry.Port;
             smokePhase = "loading_workbench";
-            Text = controllerNeedsUpdate ? "Lady Box（更新待完成）" : "Lady Box";
+            Text = controllerNeedsUpdate ? "LadyBox（更新待完成）" : "LadyBox";
             web.CoreWebView2.Navigate(entry.AbsoluteUri);
         }
         catch (OperationCanceledException) { if (!lifetime.IsCancellationRequested) Error("启动工作台失败：等待本机后台响应超时。请点击“重试连接”；仍失败时请保留此提示并反馈给维护者。"); }

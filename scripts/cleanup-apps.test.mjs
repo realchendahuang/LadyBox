@@ -69,10 +69,10 @@ test(
     t.after(() => rm(directory, { recursive: true, force: true }));
     const root = path.join(directory, "output"),
       outside = path.join(directory, "outside");
-    const latest = await app(path.join(root, "Lady Box.app"));
-    const old = await app(path.join(root, "qa backup", "previous-Lady Box.app"));
+    const latest = await app(path.join(root, "LadyBox.app"));
+    const old = await app(path.join(root, "qa backup", "previous-LadyBox.app"));
     const foreign = await app(path.join(root, "Other.app"), "example.other");
-    const external = await app(path.join(outside, "Lady Box.app"));
+    const external = await app(path.join(outside, "LadyBox.app"));
     await symlink(outside, path.join(root, "linked-backup"));
     assert.deepEqual(
       await cleanupApps({

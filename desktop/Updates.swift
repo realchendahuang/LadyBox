@@ -188,7 +188,7 @@ enum CageUpdateFiles {
     static func verifyApp(_ url: URL, version: String, team: String, gatekeeper: Bool = true, validation: CageUpdateValidation? = nil) throws {
         try validation?.checkCancellation()
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard values.isDirectory == true, values.isSymbolicLink != true, url.pathExtension == "app" else { throw CageUpdateError("更新包中缺少有效的 Lady Box.app") }
+        guard values.isDirectory == true, values.isSymbolicLink != true, url.pathExtension == "app" else { throw CageUpdateError("更新包中缺少有效的 LadyBox.app") }
         let plist = url.appendingPathComponent("Contents/Info.plist")
         guard let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any],
               info["CFBundleIdentifier"] as? String == cageUpdateBundleID,
@@ -238,10 +238,10 @@ enum CageUpdateFiles {
     static func extract(archive: URL, hash: String, version: String, team: String, directory: URL, validation: CageUpdateValidation? = nil) throws -> URL {
         guard try digest(archive, validation: validation) == hash else { throw CageUpdateError("安装包下载后发生变化，请重新下载") }
         return try withMountedImage(archive: archive, directory: directory, validation: validation) { mount in
-            let source = mount.appendingPathComponent("Lady Box.app", isDirectory: true)
+            let source = mount.appendingPathComponent("LadyBox.app", isDirectory: true)
             try validateTree(source, validation: validation)
             try verifyApp(source, version: version, team: team, validation: validation)
-            let target = directory.appendingPathComponent("Lady Box.app", isDirectory: true)
+            let target = directory.appendingPathComponent("LadyBox.app", isDirectory: true)
             _ = try run("/usr/bin/ditto", [source.path, target.path], validation: validation)
             try validateTree(target, validation: validation)
             try verifyApp(target, version: version, team: team, validation: validation)

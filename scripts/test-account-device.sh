@@ -9,7 +9,7 @@ case "${1:-}" in
   --biometric)
     : "${CAGE_SIGNING_IDENTITY:?Biometric tests require a Developer ID identity}"
     : "${CAGE_PROVISIONING_PROFILE:?Biometric tests require a provisioning profile}"
-    bundle="$temporary/Lady Box.app"
+    bundle="$temporary/LadyBox.app"
     mkdir -p "$bundle/Contents/MacOS"
     cp "$CAGE_PROVISIONING_PROFILE" "$bundle/Contents/embedded.provisionprofile"
     cat > "$bundle/Contents/Info.plist" <<'PLIST'

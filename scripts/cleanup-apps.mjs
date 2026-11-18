@@ -42,7 +42,7 @@ function intact(bundle) {
 
 export async function cleanupApps({ keep, roots, onInUse = () => {}, onModified = () => {} }) {
   if (!keep.length)
-    throw new Error("At least one verified Lady Box.app must be kept.");
+    throw new Error("At least one verified LadyBox.app must be kept.");
   const retained = new Set();
   for (const bundle of keep) {
     if (!isCage(bundle) || !intact(bundle)) throw new Error(`Invalid replacement App: ${bundle}`);

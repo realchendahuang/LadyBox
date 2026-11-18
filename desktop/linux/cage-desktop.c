@@ -1115,7 +1115,7 @@ static void bootstrapped(JsonObject *object, const GError *error, gpointer data)
     g_uri_unref(uri);
     app.ready = FALSE;
     install_bridge();
-    gtk_window_set_title(GTK_WINDOW(app.window), app.needs_update ? "Lady Box（更新待完成）" : "Lady Box");
+    gtk_window_set_title(GTK_WINDOW(app.window), app.needs_update ? "LadyBox（更新待完成）" : "LadyBox");
     webkit_web_view_load_uri(app.web, url);
 }
 static void bootstrap(const char *option) {
@@ -1196,7 +1196,7 @@ static void menu_action(GSimpleAction *simple, GVariant *parameter, gpointer dat
             "Linux 版本通过安装包更新。请保存文件、停止环境并退出 Lady Box，再安装已核对摘要的官方新版本。");
         gtk_dialog_run(GTK_DIALOG(dialog)); gtk_widget_destroy(dialog);
     } else if (!strcmp(name, "about")) {
-        gtk_show_about_dialog(GTK_WINDOW(app.window), "program-name", "Lady Box", "version", CAGE_VERSION,
+        gtk_show_about_dialog(GTK_WINDOW(app.window), "program-name", "LadyBox", "version", CAGE_VERSION,
             "comments", "本机隔离编码工作区", "license-type", GTK_LICENSE_MIT_X11, NULL);
     } else action(name);
 }
@@ -1214,7 +1214,7 @@ static void register_app_action(const char *name, const char *accelerator) {
 }
 static void create_window(void) {
     app.window = gtk_application_window_new(app.application);
-    gtk_window_set_title(GTK_WINDOW(app.window), "Lady Box");
+    gtk_window_set_title(GTK_WINDOW(app.window), "LadyBox");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1200, 780);
     gtk_widget_set_size_request(app.window, 900, 560);
     gtk_window_set_icon_name(GTK_WINDOW(app.window), "io.github.lee_xeo.Cage");

@@ -139,7 +139,7 @@ export function WorkspaceSidebar({
       <div className="sidebar-top">
         <span className="sidebar-brand">
           <img className="brand-logo" src={brandLogo} alt="" />
-          <span className="sidebar-brand-title">Lady Box</span>
+          <span className="sidebar-brand-title">LadyBox</span>
           <GuestSystemIcon system={guestSystem} />
         </span>
         <button

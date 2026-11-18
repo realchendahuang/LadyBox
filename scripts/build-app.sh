@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "$(uname -s)" != Darwin ]]; then echo 'Lady Box.app must be built on macOS.' >&2; exit 1; fi
+if [[ "$(uname -s)" != Darwin ]]; then echo 'LadyBox.app must be built on macOS.' >&2; exit 1; fi
 case "${1:-}" in ''|--install|--macos-trial|--install-macos-trial|--intel-macos-test) ;; *) echo 'Usage: scripts/build-app.sh [--install|--macos-trial|--install-macos-trial|--intel-macos-test]' >&2; exit 2 ;; esac
 bundle_id=io.github.realchendahuang.ladybox
-app_name='Lady Box'
+app_name='LadyBox'
 if [[ "${1:-}" == *macos-trial ]]; then
   bundle_id+=.macos-trial
-  app_name='Lady Box macOS'
+  app_name='LadyBox macOS'
 fi
 if [[ "${1:-}" == --intel-macos-test ]]; then
   [[ $(uname -m) == x86_64 ]] || { echo 'Intel test packages require an Intel Mac.' >&2; exit 2; }
   bundle_id+=.intel-macos-test
-  app_name='Lady Box Intel'
+  app_name='LadyBox Intel'
 fi
 installed_app="$HOME/Applications/$app_name.app"
 app_destination="${CAGE_BUILD_OUTPUT:-$PWD/_output/$app_name.app}"
@@ -57,7 +57,7 @@ _output/bin/cage verify-web-assets
 build_stage="$(mktemp -d "$PWD/_output/app-build.XXXXXX")"
 install_stage=''
 trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
-bundle="$build_stage/Lady Box.app"
+bundle="$build_stage/LadyBox.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift desktop/AccountDevice.swift desktop/MacGuestLogin.swift -o "$bundle/Contents/MacOS/Cage"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
@@ -137,11 +137,11 @@ printf 'Built: %s\n' "$bundle"
 if [[ "${1:-}" == --install* ]]; then
   mkdir -p "$HOME/Applications"
   install_stage="$(mktemp -d "$HOME/Applications/.Cage-install.XXXXXX")"
-  ditto "$bundle" "$install_stage/Lady Box.app"
-  codesign --verify --deep --strict --verbose=2 "$install_stage/Lady Box.app"
+  ditto "$bundle" "$install_stage/LadyBox.app"
+  codesign --verify --deep --strict --verbose=2 "$install_stage/LadyBox.app"
   check_destination "$installed_app"
   if [[ -e "$installed_app" ]]; then mv "$installed_app" "$install_stage/previous.app"; fi
-  if ! mv "$install_stage/Lady Box.app" "$installed_app"; then
+  if ! mv "$install_stage/LadyBox.app" "$installed_app"; then
     if [[ -d "$install_stage/previous.app" ]]; then mv "$install_stage/previous.app" "$installed_app"; fi
     exit 1
   fi

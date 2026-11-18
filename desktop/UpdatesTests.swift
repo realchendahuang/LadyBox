@@ -77,7 +77,7 @@ enum UpdatesTests {
         try FileManager.default.createSymbolicLink(at: escaped.appendingPathComponent("outside"), withDestinationURL: hashFile)
         try rejects("app symlink escape") { try CageUpdateFiles.validateTree(escaped) }
 
-        let old = root.appendingPathComponent("Lady Box.app"), next = root.appendingPathComponent("next.app"), backup = root.appendingPathComponent("backup.app")
+        let old = root.appendingPathComponent("LadyBox.app"), next = root.appendingPathComponent("next.app"), backup = root.appendingPathComponent("backup.app")
         for location in [old, next, backup] { try CageUpdateFiles.privateDirectory(location) }
         try Data("old".utf8).write(to: old.appendingPathComponent("marker"))
         try Data("old".utf8).write(to: backup.appendingPathComponent("marker"))
