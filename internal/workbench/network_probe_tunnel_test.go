@@ -79,18 +79,21 @@ func TestExitProbeTimeoutKeepsLiveTunnelUntilManualPause(t *testing.T) {
 	}
 	echo("before timeout")
 	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "", context.DeadlineExceeded })
-	if after := gate.Status(); after.Mode != cage.GateOpen || !after.Until.Equal(before.Until) || after.Epoch != before.Epoch {
-		t.Fatalf("sampling timeout changed permission: before=%+v after=%+v", before, after)
+	after := gate.Status()
+	if after.Mode != cage.GateClosed || after.Epoch <= before.Epoch {
+		t.Fatalf("sampling timeout did not close gate immediately: before=%+v after=%+v", before, after)
 	}
-	echo("after timeout")
-	if !strings.Contains(s.currentNetworkErrorLocked(), "超时") {
-		t.Fatal("sampling timeout was not visible")
+	if _, err := io.WriteString(conn, "after timeout"); err == nil {
+		t.Fatal("probe timeout kept the established tunnel alive")
+	}
+	if !strings.Contains(s.currentNetworkErrorLocked(), "超时") || s.recovery.RunID == "" {
+		t.Fatalf("sampling timeout notice or recovery missing: err=%q recovery=%+v", s.currentNetworkErrorLocked(), s.recovery)
 	}
 	if err := s.pauseNetworkNow("手动暂停"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.WriteString(conn, "after pause"); err == nil {
-		t.Fatal("manual pause kept the established tunnel alive")
+	if s.recovery.RunID != "" {
+		t.Fatal("manual pause did not cancel automatic recovery")
 	}
 	if next, err := gate.DialContext(t.Context(), "tcp", "8.8.8.8:443"); err == nil {
 		next.Close()

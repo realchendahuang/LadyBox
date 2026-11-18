@@ -170,7 +170,7 @@ func (s *Server) browserAction(ctx context.Context, action string, input *browse
 			if err != nil {
 				return nil, browserInputError{err}
 			}
-			input.Workspace = guestPath(workspace)
+			input.Workspace = s.cliWorkspace(workspace)
 			if s.macosGuest != nil {
 				if isClientMountPath(workspace) {
 					return nil, browserInputError{errors.New("请先打开并授权本机项目")}

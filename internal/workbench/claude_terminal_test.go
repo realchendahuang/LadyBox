@@ -163,3 +163,24 @@ func TestDefaultClaudeProbeUsesRegularLoginEnvironment(t *testing.T) {
 		t.Fatalf("login env or guest JSON stream changed: %q, %v", b, err)
 	}
 }
+
+func TestManagedShellTerminalScriptPreservesActiveAccountConfigDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guest Bash integration runs on Unix")
+	}
+	home := t.TempDir()
+	work := t.TempDir()
+	const managed = "222222222222222222222222"
+	subject := strings.Repeat("f", 64)
+	cmd := exec.Command("bash", "-c", managedShellTerminalScript(work, managed, subject))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	cmd.Stdin = strings.NewReader(`printf '%s' "$CLAUDE_CONFIG_DIR|$WS_CLI_ACCOUNT_ID|$WS_CLI_SUBJECT" > shell-env && exit` + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("managed shell launch failed: %v (%s)", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(work, "shell-env"))
+	want := home + "/.local/share/cage/claude-accounts/" + managed + "/config|" + managed + "|" + subject
+	if err != nil || string(got) != want {
+		t.Fatalf("managed shell env mismatch: got %q want %q (err=%v)", got, want, err)
+	}
+}

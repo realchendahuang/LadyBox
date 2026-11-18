@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"golang.org/x/crypto/argon2"
 )
@@ -171,6 +172,7 @@ func (a *localAccount) viewFor(desktop bool) accountView {
 			if login, err := a.openMacAccount(); err == nil {
 				v.MacOSCredentialsReady = true
 				v.MacOSUsernameBound = len(login.Guests) != 0
+				v.MacOSGuestUser = login.guestUsername(a.record)
 				for _, guest := range login.Guests {
 					v.MacOSPasswordPending = v.MacOSPasswordPending || guest.Password != login.Password || guest.PendingPassword != ""
 				}
@@ -235,8 +237,14 @@ func (a *localAccount) create(name, password, avatar string) error {
 
 func (a *localAccount) createAccount(name, password, avatar string, mac bool) (string, error) {
 	name = strings.TrimSpace(name)
+	var macGuestUser string
 	if mac {
-		if err := validMacAccount(name, password); err != nil {
+		if !guestos.ValidMacOSInstallPassword(password) {
+			return "", errors.New("macOS 共用密码需使用 8–256 个英文键盘可输入的字母、数字、空格或符号")
+		}
+		var err error
+		macGuestUser, err = generateDecoupledMacGuestUsername(name)
+		if err != nil {
 			return "", err
 		}
 	}
@@ -265,7 +273,7 @@ func (a *localAccount) createAccount(name, password, avatar string, mac bool) (s
 		return "", err
 	}
 	if mac {
-		if err = sealMacAccount(record, key, macAccountData{Password: password}); err != nil {
+		if err = sealMacAccount(record, key, macAccountData{GuestUsername: macGuestUser, Password: password}); err != nil {
 			return "", err
 		}
 	}
@@ -318,19 +326,21 @@ func (a *localAccount) updateProfile(name, avatar string) error {
 	if len(a.key) != 32 {
 		return errors.New("请先解锁 Cage")
 	}
-	if a.record.MacLogin != nil && name != a.record.Username {
+	record := *a.record
+	if record.MacLogin != nil && name != record.Username {
 		login, err := a.openMacAccount()
 		if err != nil {
 			return err
 		}
-		if len(login.Guests) != 0 {
-			return errors.New("用户名已用于 macOS 客机，保留该名称以继续使用原账户和文件")
-		}
-		if err := validMacAccount(name, login.Password); err != nil {
-			return err
+		// Preserve legacy guest username inside MacLogin so renaming the local
+		// LadyBox display account never changes or leaks into the macOS guest user.
+		if login.GuestUsername == "" {
+			login.GuestUsername = record.Username
+			if err := sealMacAccount(&record, a.key, login); err != nil {
+				return err
+			}
 		}
 	}
-	record := *a.record
 	record.Username = name
 	record.Avatar = normalized
 	if err = writePrivate(a.path, record); err != nil {
@@ -381,7 +391,7 @@ func (a *localAccount) passwordRecord(key []byte, newPassword string, recovering
 		if err != nil {
 			return nil, err
 		}
-		if err = validMacAccount(record.Username, newPassword); err != nil {
+		if err = validMacAccount(login.guestUsername(&record), newPassword); err != nil {
 			return nil, err
 		}
 		for id, guest := range login.Guests {

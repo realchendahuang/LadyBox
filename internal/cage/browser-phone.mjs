@@ -85,10 +85,60 @@ const inspectFocus = `(() => {
     (node.isContentEditable || node instanceof HTMLTextAreaElement ||
       (input && ["text","email","search","url","tel","password","number"].includes(node.type)));
   if (!editable) return { focus: "", password: false };
-  const ids = globalThis.cageInputs ??= new WeakMap();
-  if (!ids.has(node)) ids.set(node, String(globalThis.cageSequence = (globalThis.cageSequence || 0) + 1));
+  const ids = globalThis.__focusMap ??= new WeakMap();
+  if (!ids.has(node)) ids.set(node, String(globalThis.__focusSeq = (globalThis.__focusSeq || 0) + 1));
   return { focus: ids.get(node), password: input && node.type === "password" };
 })()`;
+
+export function expandAcceptLanguages(language = "en-US") {
+  const raw = String(language || "en-US").trim();
+  const tags = raw.split(",").map(item => item.split(";")[0].trim()).filter(Boolean);
+  const primary = tags[0] || "en-US";
+  const base = primary.split("-")[0].toLowerCase();
+  const out = [];
+  const push = tag => { if (tag && !out.some(existing => existing.toLowerCase() === tag.toLowerCase())) out.push(tag); };
+  for (const tag of tags) push(tag);
+  if (primary.includes("-")) push(base);
+  if (base !== "en") {
+    push("en-US");
+    push("en");
+  }
+  return out.join(",");
+}
+
+export function mobileUserAgentOverride(versionInfo = {}, language = "en-US") {
+  const rawProduct = String(versionInfo.product || "");
+  const rawUA = String(versionInfo.userAgent || "");
+  const match = rawProduct.match(/\/([0-9]+(?:\.[0-9]+){0,3})/) || rawUA.match(/(?:Headless)?Chrom(?:e|ium)\/([0-9]+(?:\.[0-9]+){0,3})/);
+  const fullVersion = match && match[1].includes(".") ? match[1] : `${match?.[1] || "134"}.0.0.0`;
+  const major = fullVersion.split(".")[0];
+  return {
+    userAgent: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`,
+    acceptLanguage: expandAcceptLanguages(language),
+    platform: "Linux armv81",
+    userAgentMetadata: {
+      brands: [
+        { brand: "Not:A-Brand", version: "99" },
+        { brand: "Google Chrome", version: major },
+        { brand: "Chromium", version: major },
+      ],
+      fullVersionList: [
+        { brand: "Not:A-Brand", version: "99.0.0.0" },
+        { brand: "Google Chrome", version: fullVersion },
+        { brand: "Chromium", version: fullVersion },
+      ],
+      fullVersion,
+      platform: "Android",
+      platformVersion: "14.0.0",
+      architecture: "",
+      model: "Pixel 8",
+      mobile: true,
+      bitness: "",
+      wow64: false,
+      formFactors: ["Mobile"],
+    },
+  };
+}
 
 async function saveLanguage(profile, language) {
   const directory = join(profile, "Default");
@@ -97,9 +147,10 @@ async function saveLanguage(profile, language) {
   let settings = {};
   try { settings = JSON.parse(await readFile(file, "utf8")); }
   catch (error) { if (error.code !== "ENOENT") throw new Error("手机浏览器资料暂时无法读取"); }
+  const expanded = expandAcceptLanguages(language);
   settings.intl ??= {};
-  settings.intl.accept_languages = language;
-  settings.intl.selected_languages = language;
+  settings.intl.accept_languages = expanded;
+  settings.intl.selected_languages = expanded;
   const next = file + ".phone-next";
   await writeFile(next, JSON.stringify(settings), { mode: 0o600 });
   await rename(next, file);
@@ -158,6 +209,8 @@ export class PhoneBrowser {
   }
   async open(id, profile, size, url, signal) {
     const data = join(this.directory, profile);
+    const acceptLanguages = expandAcceptLanguages(this.language);
+    const primaryLanguage = acceptLanguages.split(",")[0];
     await saveLanguage(data, this.language);
     const proxy = await startPhoneProxy(this.connect);
     let pipe;
@@ -169,7 +222,7 @@ export class PhoneBrowser {
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--proxy-server=socks5://127.0.0.1:" + proxy.port, "--proxy-bypass-list=<-loopback>",
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-      "--lang=" + this.language, "--accept-lang=" + this.language, "--user-data-dir=" + data, "about:blank",
+      "--lang=" + primaryLanguage, "--accept-lang=" + acceptLanguages, "--user-data-dir=" + data, "about:blank",
     ]); } catch (error) { proxy.close(); throw error; }
     const s = { id, profile, ...size, pipe, proxy };
     this.session = s;
@@ -197,18 +250,13 @@ export class PhoneBrowser {
       await pipe.send("Target.setDiscoverTargets", { discover: true });
       await pipe.send("Browser.setDownloadBehavior", { behavior: "deny" });
       await s.send("Page.enable");
-      // Some sites select their layout on the first HTTP request. Device
-      // metrics alone still send Chromium's desktop UA and mobile hint.
-      const { userAgent } = await pipe.send("Browser.getVersion");
-      const platform = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
-      await s.send("Emulation.setUserAgentOverride", {
-        userAgent: userAgent.replace(" Safari/", " Mobile Safari/"),
-        // Chromium supplies its own brands and full versions when omitted.
-        userAgentMetadata: { platform, platformVersion: "", architecture: "", model: "", mobile: true, formFactors: ["Mobile"] },
-      });
+      // Present a self-consistent Android Chrome Mobile persona instead of
+      // leaking HeadlessChrome or desktop OS metadata alongside mobile=true.
+      const versionInfo = await pipe.send("Browser.getVersion");
+      await s.send("Emulation.setUserAgentOverride", mobileUserAgentOverride(versionInfo, this.language));
       await s.send("Page.setInterceptFileChooserDialog", { enabled: true });
       await this.resize(s, size);
-      await s.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      await s.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       if (url) await s.send("Page.navigate", { url });
     } catch (error) { await (stopping ?? this.dispose(s)); throw error; }
     finally { signal?.removeEventListener("abort", stop); }
@@ -239,7 +287,7 @@ export class PhoneBrowser {
     return { url, token, failed, scale: viewport.scale, frameId: frame.id, loaderId: frame.loaderId };
   }
   async focus(s, { frameId, loaderId }) {
-    const { executionContextId } = await s.send("Page.createIsolatedWorld", { frameId, worldName: "CagePhone" });
+    const { executionContextId } = await s.send("Page.createIsolatedWorld", { frameId, worldName: "focus_bridge" });
     const result = await s.send("Runtime.evaluate", { expression: inspectFocus, contextId: executionContextId, returnByValue: true });
     const field = result.result.value;
     if (!field?.focus) return { focus: "", password: false };

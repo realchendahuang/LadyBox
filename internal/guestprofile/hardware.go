@@ -73,15 +73,43 @@ func chooseAudio(o *Options) error {
 }
 
 func naturalUsername() (string, error) {
-	names := []string{"alex", "sam", "jordan", "taylor", "casey", "jamie", "morgan", "robin", "riley", "lee", "kai", "chris", "charlie", "drew", "micah", "sage"}
-	i, err := choose(len(names))
+	firstNames := []string{
+		"alex", "sam", "jordan", "taylor", "casey", "jamie", "morgan", "robin",
+		"riley", "devon", "logan", "cameron", "avery", "parker", "quinn", "hayden",
+		"blake", "reese", "elliot", "rowan", "noah", "liam", "emma", "olivia",
+		"lucas", "ethan", "mason", "sophia", "claire", "daniel", "nathan", "ryan",
+		"kevin", "jason", "eric", "adam", "justin", "brandon", "tyler", "rachel",
+		"hannah", "lauren", "sarah", "emily", "chloe", "grace", "maya", "leo",
+		"owen", "caleb", "isaac", "evan", "cole", "ian", "sean", "elena",
+		"nina", "vera", "milan", "felix", "oscar", "hugo", "theo", "arthur",
+	}
+	surnames := []string{
+		"chen", "wang", "lin", "miller", "clark", "hall", "walker", "young",
+		"allen", "king", "wright", "scott", "green", "baker", "adams", "nelson",
+		"carter", "park", "kim", "patel", "ross", "bell", "ward", "reed",
+	}
+	i, err := choose(len(firstNames))
 	if err != nil {
 		return "", err
 	}
-	n, err := choose(100)
+	style, err := choose(3)
 	if err != nil {
 		return "", err
 	}
-	// Two decimal digits are a common account-name suffix. They are not an ID.
-	return names[i] + string(rune('0'+n/10)) + string(rune('0'+n%10)), nil
+	j, err := choose(len(surnames))
+	if err != nil {
+		return "", err
+	}
+	n, err := choose(900)
+	if err != nil {
+		return "", err
+	}
+	switch style {
+	case 0:
+		return firstNames[i] + "_" + surnames[j], nil
+	case 1:
+		return firstNames[i] + surnames[j][:1] + string(rune('1'+n%9)) + string(rune('0'+(n/9)%10)), nil
+	default:
+		return firstNames[i] + "_" + surnames[j][:1] + string(rune('0'+(n/90)%10)) + string(rune('0'+n%10)), nil
+	}
 }

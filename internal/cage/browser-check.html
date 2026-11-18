@@ -17,7 +17,7 @@
   };
   /*DEVICE_OBSERVATION*/
   if (args.get("network") === "1") {
-    if (location.origin !== "http://198.18.0.254") return;
+    if (location.origin !== "http://192.0.2.254" && location.origin !== "http://198.18.0.254") return;
     try {
       const response = await fetch("/egress", {credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(14000)});
       const {ip} = await response.json();

@@ -38,14 +38,14 @@ export function BrowserSettingsPage({ tab, tabs, currentHome, layout, onLayoutCh
   const cookieTab = cookieSession === 'private' && privateTab ? privateTab : tab;
   const visible = query.trim() ? sections.filter(item => `${item.title} ${item.search}`.toLowerCase().includes(query.trim().toLowerCase())) : sections.filter(item => item.id === section);
   return <section className="browser-settings-page" aria-label="浏览器设置">
-    <header className="browser-settings-top"><h1>设置</h1><label className="browser-settings-search"><Search size={16} /><input aria-label="搜索浏览器设置" placeholder="搜索设置" value={query} onChange={event => setQuery(event.target.value)} /></label></header>
+    <header className="browser-settings-top"><h1>浏览器设置</h1><label className="browser-settings-search"><Search size={14} /><input aria-label="搜索浏览器设置" placeholder="搜索设置" value={query} onChange={event => setQuery(event.target.value)} /></label></header>
     <div className="browser-settings-layout">
-      <nav className="browser-settings-nav" aria-label="浏览器设置分类">{sections.map(({ id, title, icon: Icon }) => <button key={id} aria-label={title} aria-description={id === 'general' && home !== savedHome ? '有未保存的更改' : undefined} aria-current={!query && section === id ? 'page' : undefined} onClick={() => changeSection(id)}><Icon size={17} /><span>{title}</span>{id === 'general' && home !== savedHome && <span className="settings-unsaved-dot" title="有未保存的更改" />}</button>)}</nav>
+      <nav className="browser-settings-nav" aria-label="浏览器设置分类">{sections.map(({ id, title, icon: Icon }) => <button key={id} aria-label={title} aria-description={id === 'general' && home !== savedHome ? '有未保存的更改' : undefined} aria-current={!query && section === id ? 'page' : undefined} onClick={() => changeSection(id)}><Icon size={15} /><span>{title}</span>{id === 'general' && home !== savedHome && <span className="settings-unsaved-dot" title="有未保存的更改" />}</button>)}</nav>
       <div className="browser-settings-compact-nav"><InlineSelect aria-label="浏览器设置分类" value={section} onValueChange={changeSection}>
         {sections.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
       </InlineSelect></div>
       <div className="browser-settings-content">
-        {visible.length === 0 && <div className="browser-settings-no-results"><Search size={24} /><h2>没有找到相关设置</h2><p>试试“标签页”“Cookie”或“扩展”。</p></div>}
+        {visible.length === 0 && <div className="browser-settings-no-results"><Search size={18} /><h2>没有找到相关设置</h2><p>试试“标签页”“Cookie”或“扩展”。</p></div>}
         {visible.map(item => <section key={item.id} className="browser-settings-section" aria-label={item.title}>
           <h2>{item.title}</h2>
           {item.id === 'general' && <><p>设置打开新网页时访问的网站。</p><form className="browser-setting-form" onSubmit={save}>

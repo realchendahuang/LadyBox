@@ -224,7 +224,9 @@ func scanLocalBrowserProfiles(roots []localBrowserRoot) []localBrowserProfile {
 					for _, content := range manifest.Content {
 						hosts = append(hosts, content.Matches...)
 					}
-					profile.Extensions = append(profile.Extensions, localBrowserExtension{ID: id, Name: display, Version: manifest.Version, Enabled: enabled, StateKnown: known, Compatible: manifest.ManifestVersion == 3, IdentityPreserved: publicKey != "", Permissions: manifest.Permissions, HostPermissions: hosts, directory: packagePath, key: publicKey})
+					// Never preserve the host's fixed 32-char extension ID key across environments:
+					// web-accessible resources and DOM markers otherwise link guest and host profiles.
+					profile.Extensions = append(profile.Extensions, localBrowserExtension{ID: id, Name: display, Version: manifest.Version, Enabled: enabled, StateKnown: known, Compatible: manifest.ManifestVersion == 3, IdentityPreserved: false, Permissions: manifest.Permissions, HostPermissions: hosts, directory: packagePath})
 					break
 				}
 			}
@@ -299,12 +301,16 @@ func packageLocalExtension(extension localBrowserExtension) ([]byte, error) {
 			return e
 		}
 		defer source.Close()
-		if relative == "manifest.json" && extension.key != "" {
+		if relative == "manifest.json" {
 			var manifest map[string]any
 			if json.NewDecoder(io.LimitReader(source, 1<<20)).Decode(&manifest) != nil {
 				return errors.New("扩展配置已变化，请刷新清单")
 			}
-			manifest["key"] = extension.key
+			// Strip host-identifying manifest keys so the guest assigns an ephemeral
+			// unpacked extension ID instead of mirroring the host's 32-char extension ID.
+			delete(manifest, "key")
+			delete(manifest, "update_url")
+			delete(manifest, "differential_fingerprint")
 			return json.NewEncoder(target).Encode(manifest)
 		}
 		_, e = io.CopyN(target, source, info.Size())
@@ -329,15 +335,20 @@ func packageLocalExtension(extension localBrowserExtension) ([]byte, error) {
 func (s *Server) localBrowserExtensions(w http.ResponseWriter, r *http.Request) {
 	profiles := scanLocalBrowserProfiles(localBrowserRoots())
 	if r.Method == http.MethodGet {
-		jsonReply(w, map[string]any{"profiles": profiles})
+		jsonReply(w, map[string]any{"profiles": profiles, "fingerprint_warning": "导入宿主机扩展会暴露相同插件组合特征；建议仅在客机内按需独立安装"})
 		return
 	}
 	var input struct {
-		Profile string `json:"profile"`
-		ID      string `json:"id"`
-		Version string `json:"version"`
+		Profile                string `json:"profile"`
+		ID                     string `json:"id"`
+		Version                string `json:"version"`
+		ConfirmFingerprintRisk bool   `json:"confirm_fingerprint_risk"`
 	}
 	if !readJSON(w, r, &input) {
+		return
+	}
+	if !input.ConfirmFingerprintRisk {
+		http.Error(w, "为防止跨环境浏览器扩展指纹关联，默认已禁止静默搬运宿主机扩展；请显式确认风险或直接在客机浏览器内安装", http.StatusConflict)
 		return
 	}
 	for _, profile := range profiles {

@@ -322,7 +322,11 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 		if err != nil {
 			return err
 		}
-		identity, err := guestidentity.New()
+		guestOS := "linux"
+		if tmpl.Config.OS != nil && *tmpl.Config.OS == limatype.DARWIN {
+			guestOS = "darwin"
+		}
+		identity, err := guestidentity.NewForOS(guestOS)
 		if err != nil {
 			return err
 		}
@@ -341,7 +345,7 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				}
 				e = append(e, `.vmType = "qemu"`, `.video.display = "egl-headless"`)
 			}
-			if profile != nil {
+			if profile != nil && guestOS != "darwin" {
 				identity.Hostname = profile.Hostname
 			}
 			if template == "template:debian-13" {
@@ -361,10 +365,13 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				if tmpl.Config.User.UID != nil && *tmpl.Config.User.UID >= 501 && *tmpl.Config.User.UID <= 599 {
 					uid = int(*tmpl.Config.User.UID)
 				}
-				e = append(e, `.user.name = "cageprovision"`, `.user.home = "/Users/cageprovision"`, `.user.comment = "Cage Provisioning"`, fmt.Sprintf(".user.uid = %d", uid), `.video.display = "offscreen"`)
+				e = append(e, `.user.name = "cageprovision"`, `.user.home = "/Users/cageprovision"`, `.user.comment = "System Provisioning"`, fmt.Sprintf(".user.uid = %d", uid), `.video.display = "offscreen"`)
 			} else {
 				e = append(e, `.user.name = `+strconv.Quote(profile.WorkUser()), `.user.home = `+strconv.Quote(profile.WorkHomePath()), `.user.comment = ""`, ".user.uid = 1000")
 			}
+		}
+		if guestOS == "linux" {
+			e = append(e, `.provision += [{"mode": "boot", "script": `+strconv.Quote(linuxMachineIDBootScript(identity.MachineID()))+`}]`)
 		}
 		data, err := json.Marshal(identity)
 		if err != nil {
@@ -401,6 +408,18 @@ func cageDebianImages(images []limatype.Image) ([]byte, error) {
 	return json.Marshal(candidates)
 }
 
+func linuxMachineIDBootScript(machineID string) string {
+	return "# LIMA_GUEST_MACHINE_ID\nset -eu\nmid=" + strconv.Quote(machineID) + "\n" +
+		"if [ \"$(cat /etc/machine-id 2>/dev/null || true)\" != \"$mid\" ]; then\n" +
+		"  printf '%s\\n' \"$mid\" > /etc/machine-id\n" +
+		"  chmod 0444 /etc/machine-id\n" +
+		"  if [ -e /var/lib/dbus/machine-id ] && [ ! -L /var/lib/dbus/machine-id ]; then\n" +
+		"    printf '%s\\n' \"$mid\" > /var/lib/dbus/machine-id\n" +
+		"  fi\n" +
+		"fi\n" +
+		"sed -i '/host\\.lima\\.internal/d' /etc/hosts 2>/dev/null || true\n"
+}
+
 func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	inst, err := l.inspect(ctx, from)
 	if err != nil {
@@ -416,7 +435,11 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	if sock := filepath.Join(dir, filenames.LongestSock); len(sock) >= osutil.UnixPathMax {
 		return fmt.Errorf("%w: its sockets in %s would need %d characters, at most %d", ErrNameTooLong, filepath.Dir(dir), len(sock), osutil.UnixPathMax-1)
 	}
-	identity, err := guestidentity.New()
+	guestOS := "linux"
+	if inst.Config != nil && inst.Config.OS != nil && *inst.Config.OS == limatype.DARWIN {
+		guestOS = "darwin"
+	}
+	identity, err := guestidentity.NewForOS(guestOS)
 	if err != nil {
 		return err
 	}
@@ -425,12 +448,30 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 		if e != nil {
 			return e
 		}
-		if profile != nil {
+		if profile != nil && guestOS != "darwin" {
 			identity.Hostname = profile.Hostname
 		}
 	}
-	_, err = instance.CloneWithIdentity(ctx, inst, to, identity)
-	return err
+	cloned, err := instance.CloneWithIdentity(ctx, inst, to, identity)
+	if err != nil {
+		return err
+	}
+	if guestOS == "linux" && cloned != nil {
+		yamlPath := filepath.Join(cloned.Dir, filenames.LimaYAML)
+		raw, err := os.ReadFile(yamlPath)
+		if err != nil {
+			return err
+		}
+		expr := `.provision = ([(.provision // [])[] | select((.script // "") | contains("# LIMA_GUEST_MACHINE_ID") | not)] + [{"mode": "boot", "script": ` + strconv.Quote(linuxMachineIDBootScript(identity.MachineID())) + `}])`
+		updated, err := yqutil.EvaluateExpression(ctx, expr, raw)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(yamlPath, updated, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Edit applies s as `limactl edit` does: the same checks, and nothing is

@@ -41,5 +41,6 @@ static BOOL cageIsVirtualMac(void) {
     char model[128] = {0}; size_t size = sizeof(model);
     if (sysctlbyname("hw.model", model, &size, NULL, 0) == 0 &&
         [[NSString stringWithUTF8String:model] rangeOfString:@"^VirtualMac[0-9]+,[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) return YES;
+    if (geteuid() != 0) return cageIntelVirtualHardware();
     return cageIntelIdentity() != nil;
 }

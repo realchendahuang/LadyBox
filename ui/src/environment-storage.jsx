@@ -78,17 +78,17 @@ export function EnvironmentStorage({ status, onConfirm }) {
       </div>
       {recovery.repair_allowed && <p className="field-help storage-repair-help">修复系统助手需要 Windows 系统授权。完成后会继续恢复原环境。</p>}
     </> : <>
-    <p className="field-help">系统镜像、下载缓存和虚拟磁盘可以放在另一块本地磁盘。项目文件保存在各自的项目文件夹。</p>
+    <p className="field-help">系统镜像、缓存与虚拟磁盘可迁移至其他本地磁盘；项目文件仍保存在各自文件夹。</p>
     <div className="setting-summary-row"><span>当前环境目录</span><strong>{location?.directory || "正在读取…"}</strong></div>
     {status.environment_identity_directory && status.environment_identity_directory !== status.environment_directory &&
-      <p className="field-help">原工作目录中的文件保留在 <code>{status.environment_identity_directory}</code>。需要使用时可从工作台添加该文件夹；位于 Lady Box 私有配置目录中的项目需先移到配置目录之外。</p>}
-    {location?.backup && <p className="field-help">迁移前的备份保存在 <code>{location.backup}</code>。确认新环境能正常启动、文件和登录状态齐全后，可自行清理备份。</p>}
+      <p className="field-help">原工作目录保留在 <code>{status.environment_identity_directory}</code>，可从工作台添加为项目目录。</p>}
+    {location?.backup && <p className="field-help">迁移备份位于 <code>{location.backup}</code>，确认新环境正常后可自行清理。</p>}
     <label>新存储位置
       <input value={directory} onChange={(e) => { setDirectory(e.target.value); setError(""); }} spellCheck="false"
         disabled={busy || !location?.directory} placeholder="本地磁盘上专用空文件夹的完整路径" />
     </label>
     <div className="storage-actions">
-      {nativeAvailable() && <button type="button" disabled={busy || !location?.directory} onClick={choose}><FolderOpen size={15} />选择文件夹</button>}
+      {nativeAvailable() && <button type="button" disabled={busy || !location?.directory} onClick={choose}><FolderOpen size={14} />选择文件夹</button>}
       <button type="button" disabled={busy || !location?.directory || !directory.trim() || directory.trim() === location.directory} onClick={apply}>
         {location?.has_environment ? "迁移到此位置" : "使用此位置"}
       </button>

@@ -16,7 +16,7 @@ internal static class NetworkRuntime
     internal static readonly Guid Service = new("f4a4c1ce-3c9f-49f1-b7bf-82df6592c0fb");
     internal const string IP = "192.168.127.2", Gateway = "192.168.127.1";
     private static readonly SemaphoreSlim PacketSlot = new(1,1);
-    private static readonly byte[] GuestMac = [0x5a,0x94,0xef,0xe4,0x0c,0xee], GatewayMac = [0x5a,0x94,0xef,0xe4,0x0c,0xdd];
+    private static readonly byte[] GuestMac = [0x00,0x15,0x5d,0xe4,0x0c,0xee], GatewayMac = [0x00,0x15,0x5d,0xe4,0x0c,0xdd];
     internal static async Task Run(Guid vm, string sid, string keyPath, CancellationToken token)
     {
         if (WindowsIdentity.GetCurrent().User?.Value != "S-1-5-18") throw new InvalidDataException("network_requires_system");
@@ -100,7 +100,7 @@ internal static class NetworkRuntime
         {
             while(!connection.IsCancellationRequested)
             {
-                var data = new JsonObject { ["version"] = 1,["vm_id"] = vm.ToString("D"),["gui_user_sid"] = sid,["adapter"] = tun.Name,["interface_index"] = tun.Index,["session"] = session,["updated_at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),["network"] = "packet" };
+                var data = new JsonObject { ["version"] = 1,["vm_id"] = vm.ToString("D"),["gui_user_sid"] = sid,["adapter"] = "Cage-" + vm.ToString("N")[..8],["interface_name"] = tun.Name,["interface_index"] = tun.Index,["session"] = session,["updated_at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),["network"] = "packet" };
                 var stage = readyPath+"."+session;
                 await PublishReceipt(stage,readyPath,data.ToJsonString(),connection.Token);
                 await Task.Delay(1000,connection.Token);
@@ -197,12 +197,12 @@ internal static class NetworkRuntime
         private T Load<T>(string name) where T:Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library,name));
         internal Wintun(Guid vm)
         {
-            Name = "Cage-"+vm.ToString("N")[..8];
+            Name = "Ethernet "+vm.ToString("N")[..4];
             library = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"wintun.dll"));
             close = Load<Close>("WintunCloseAdapter"); end = Load<Close>("WintunEndSession"); receive = Load<ReceivePacket>("WintunReceivePacket"); release = Load<ReleasePacket>("WintunReleaseReceivePacket"); send = Load<ReleasePacket>("WintunSendPacket"); allocate = Load<AllocatePacket>("WintunAllocateSendPacket");
             try
             {
-                adapter = Load<Create>("WintunCreateAdapter")(Name,"Cage",ref vm);
+                adapter = Load<Create>("WintunCreateAdapter")(Name,"Ethernet",ref vm);
                 if (adapter==IntPtr.Zero) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 Load<Luid>("WintunGetAdapterLUID")(adapter,out var luid);
                 if (ConvertInterfaceLuidToIndex(ref luid,out var index)!=0 || index==0) throw new InvalidDataException("network_adapter_invalid"); Index=index;
@@ -215,7 +215,7 @@ internal static class NetworkRuntime
         }
         internal async Task Configure(CancellationToken token)
         {
-            var script = $"$ErrorActionPreference='Stop';$stage='adapter';try{{$i={Index};$a=Get-NetAdapter -Name '{Name}';if($a.ifIndex -ne $i -or $a.Name -cne '{Name}'){{throw 'network_adapter_invalid'}};$stage='ip';New-NetIPAddress -InterfaceIndex $i -IPAddress '{IP}' -PrefixLength 24 -DefaultGateway '{Gateway}' -AddressFamily IPv4 | Out-Null;$stage='dns';Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses '{Gateway}';$stage='interface';Set-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -InterfaceMetric 1 -NlMtuBytes 1500";
+            var script = $"$ErrorActionPreference='Stop';$stage='adapter';try{{$i={Index};$a=Get-NetAdapter -Name '{Name}';if($a.ifIndex -ne $i -or $a.Name -cne '{Name}'){{throw 'network_adapter_invalid'}};$stage='ip';New-NetIPAddress -InterfaceIndex $i -IPAddress '{IP}' -PrefixLength 24 -DefaultGateway '{Gateway}' -AddressFamily IPv4 | Out-Null;$stage='dns';Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses '{Gateway}';Set-DnsClient -InterfaceIndex $i -RegisterThisConnectionsAddress $false -UseSuffixWhenRegistering $false -ErrorAction SilentlyContinue;$stage='interface';Set-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -InterfaceMetric 1 -NlMtuBytes 1500";
             // New-NetIPAddress returns before Windows completes duplicate
             // address detection. A tentative address cannot send the probes.
             // Admit this exact adapter only when its real address and route

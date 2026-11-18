@@ -31,9 +31,12 @@ function Assert-TargetGuest([Guid]$expected) {
     if ($system.Manufacturer -ne 'Microsoft Corporation' -or $system.Model -ne 'Virtual Machine') {
         throw 'This operation requires a Hyper-V guest.'
     }
-    $kvp = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters' -Name VirtualMachineId
+    $kvp = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters' -Name VirtualMachineId -ErrorAction SilentlyContinue
+    if (!$kvp) {
+        $kvp = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Workbench\Guest' -Name VirtualMachineId -ErrorAction SilentlyContinue
+    }
     $actual = [Guid]::Empty
-    if (![Guid]::TryParse($kvp.VirtualMachineId, [ref]$actual) -or $expected -ne $actual) {
+    if (!$kvp -or ![Guid]::TryParse($kvp.VirtualMachineId, [ref]$actual) -or $expected -ne $actual) {
         throw 'The Hyper-V guest VM Id does not match the host-provided target.'
     }
 }

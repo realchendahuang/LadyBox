@@ -260,3 +260,76 @@ func TestClaudeDraftCancellationRespectsAdmissionsAndBoundIdentities(t *testing.
 		t.Fatal("cancellation removed a previously bound identity")
 	}
 }
+
+func TestClaudeBoundExitNodeSharedExitWarningAndSwitchCooldown(t *testing.T) {
+	s := testServer(t)
+	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	list := claudeAccountList{
+		Accounts: []claudeAccount{
+			{ID: aID, Label: "A", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, HandoffGroup: "team"},
+			{ID: bID, Label: "B", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, HandoffGroup: "team"},
+		},
+	}
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	panel, _, err := s.claudePanelView(t.Context())
+	if err != nil || panel.SharedExitWarning == "" {
+		t.Fatalf("expected shared exit warning when two ready accounts lack BoundExitNode: %+v %v", panel, err)
+	}
+	// Reject control characters in bound_exit_node.
+	w := request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"update","id":"`+aID+`","bound_exit_node":"bad\u0007node"}`, true)
+	if w.Code != 409 {
+		t.Fatalf("expected 409 on control char in bound_exit_node, got %d", w.Code)
+	}
+	// Bind distinct exit nodes -> SharedExitWarning clears!
+	for id, node := range map[string]string{aID: "us-west-residential-1", bID: "us-east-residential-2"} {
+		w = request(s, "POST", "/api/claude-accounts", s.origin, `{"action":"update","id":"`+id+`","bound_exit_node":"`+node+`"}`, true)
+		if w.Code != 200 {
+			t.Fatalf("update bound_exit_node failed: %d %s", w.Code, w.Body)
+		}
+	}
+	panel, savedList, err := s.claudePanelView(t.Context())
+	if err != nil || panel.SharedExitWarning != "" {
+		t.Fatalf("expected no shared exit warning with distinct exit nodes, got %q (%v)", panel.SharedExitWarning, err)
+	}
+	if sameExitWarning(savedList.find(aID), savedList.find(bID)) != "" {
+		t.Fatal("distinct exit nodes reported sameExitWarning")
+	}
+	// Verify switch cooldown blocks rapid consecutive switches.
+	s.ready = true
+	s.claudeAccounts.mu.Lock()
+	s.claudeAccounts.lastSwitchAt = time.Now()
+	s.claudeAccounts.switchCooldown = 30 * time.Second
+	s.claudeAccounts.mu.Unlock()
+	recordID := "11111111-1111-4111-8111-111111111111"
+	if _, err := s.mobileCLI.create(s.profile, s.profile, recordID); err != nil {
+		t.Fatal(err)
+	}
+	s.mobileCLI.mu.Lock()
+	rec, err := s.mobileCLI.record(s.profile, recordID)
+	if err != nil {
+		s.mobileCLI.mu.Unlock()
+		t.Fatal(err)
+	}
+	rec.Terminal = true
+	rec.Launcher = "claude"
+	rec.Account = claudeSelection{ID: aID, GuestID: aID, Subject: claudeIdentityHash("a@example.org", "")}
+	err = writePrivate(mobileRecordPath(s.profile, recordID), rec)
+	s.mobileCLI.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch, _ := s.account.access()
+	authCtx := context.WithValue(t.Context(), accountEpochKey{}, epoch)
+	err = s.switchClaudeAccount(authCtx, recordID, claudeSwitchInput{
+		Action:    "switch",
+		RequestID: "33333333-3333-4333-8333-333333333333",
+		SourceID:  rec.CLIID,
+		Target:    bID,
+		Confirm:   true,
+	}, false)
+	if err == nil || !strings.Contains(err.Error(), "冷却保护期") {
+		t.Fatalf("expected switch cooldown error, got %v", err)
+	}
+}

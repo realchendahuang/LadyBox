@@ -8,10 +8,48 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { PhoneBrowser } from "./browser-phone.mjs";
+import { PhoneBrowser, expandAcceptLanguages, mobileUserAgentOverride } from "./browser-phone.mjs";
 import { webAddress } from "./browser-phone-network.mjs";
 import { pathToFileURL } from "node:url";
 import { playwrightPhonePipe } from "../../scripts/guest-os/windows-phone-browser.mjs";
+
+test("phone persona builds a coherent Android Chrome Mobile UA and Client Hints without HeadlessChrome", () => {
+  const override = mobileUserAgentOverride({
+    product: "HeadlessChrome/135.0.7049.41",
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/135.0.7049.41 Safari/537.36",
+  }, "ja-JP");
+  assert.doesNotMatch(override.userAgent, /HeadlessChrome|Macintosh|Windows NT|X11/);
+  assert.match(override.userAgent, /Android 14; Pixel 8.*Chrome\/135\.0\.0\.0 Mobile Safari\/537\.36/);
+  assert.equal(override.platform, "Linux armv81");
+  assert.equal(override.acceptLanguage, "ja-JP,ja,en-US,en");
+  assert.equal(override.userAgentMetadata.platform, "Android");
+  assert.equal(override.userAgentMetadata.platformVersion, "14.0.0");
+  assert.equal(override.userAgentMetadata.model, "Pixel 8");
+  assert.equal(override.userAgentMetadata.mobile, true);
+  assert.equal(expandAcceptLanguages("en-US"), "en-US,en");
+});
+
+test("windows playwrightPhonePipe forces --headless=new and strips legacy headless flag", async () => {
+  let captured;
+  const fakeChromium = {
+    async launchPersistentContext(dir, opts) {
+      captured = { dir, opts };
+      return {
+        browser: () => ({ newBrowserCDPSession: async () => ({ on() {}, send: async () => ({}) }) }),
+        once() {},
+        pages: () => [],
+        close: async () => {},
+      };
+    },
+  };
+  const pipe = await playwrightPhonePipe(fakeChromium, "/usr/bin/chromium", [
+    "--headless=new", "--remote-debugging-pipe", "--lang=en-US", "--user-data-dir=/tmp/phone-test", "about:blank",
+  ]);
+  await pipe.close();
+  assert.ok(captured.opts.args.includes("--headless=new"));
+  assert.ok(captured.opts.ignoreDefaultArgs.includes("--headless"));
+  assert.ok(captured.opts.ignoreDefaultArgs.includes("--enable-automation"));
+});
 
 test("phone navigation accepts public web URLs", () => {
   for (const url of ["file:///tmp/file", "chrome://settings", "http://2130706433", "http://10.0.0.1",

@@ -105,7 +105,7 @@ func publicIP(ip netip.Addr) bool {
 // BootstrapDNSURLs is shared by host downloads and the core's node resolver.
 // Numeric HTTPS endpoints need neither the host resolver nor a working proxy.
 func BootstrapDNSURLs() []string {
-	return []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}
+	return []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
 }
 
 func resolveInfrastructureWith(ctx context.Context, host string, client *http.Client, servers []string) (netip.Addr, error) {
@@ -180,7 +180,7 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string) ([]byte, str
 	if err != nil {
 		return nil, "", errors.New("订阅网址无效")
 	}
-	req.Header.Set("User-Agent", "clash.meta/Cage")
+	req.Header.Set("User-Agent", "clash.meta/v1.18.9")
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, "", errors.New("订阅下载失败，请检查下载路径和服务地址")

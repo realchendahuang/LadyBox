@@ -245,7 +245,8 @@ func TestRecoveryMacInterruptedSyncRetainsBothPasswordSteps(t *testing.T) {
 		t.Run(map[bool]string{false: "synced", true: "interrupted"}[pending], func(t *testing.T) {
 			a := newSharedMacAccount(t)
 			id := uuid.New()
-			if _, err := a.macGuestCredentials(context.Background(), id); err != nil {
+			guest, err := a.macGuestCredentials(context.Background(), id)
+			if err != nil {
 				t.Fatal(err)
 			}
 			code, err := a.generateRecovery("initial-test-password")
@@ -287,7 +288,7 @@ func TestRecoveryMacInterruptedSyncRetainsBothPasswordSteps(t *testing.T) {
 				}
 				return nil
 			}
-			if err = a.syncMacPassword(context.Background(), id, "shihao", apply); err == nil {
+			if err = a.syncMacPassword(context.Background(), id, guest.Username, apply); err == nil {
 				t.Fatal("lost reply reported success")
 			}
 			profile := filepath.Dir(a.path)
@@ -301,7 +302,7 @@ func TestRecoveryMacInterruptedSyncRetainsBothPasswordSteps(t *testing.T) {
 				t.Fatal(err)
 			}
 			lostReply = false
-			if err = a.syncMacPassword(context.Background(), id, "shihao", func(ctx context.Context, old, target string) error {
+			if err = a.syncMacPassword(context.Background(), id, guest.Username, func(ctx context.Context, old, target string) error {
 				if target != "final-test-password" {
 					return apply(ctx, old, target)
 				}

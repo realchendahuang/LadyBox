@@ -222,9 +222,10 @@ internal sealed class RemoteSandbox : IDisposable
         var token = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(proxyCredential))?["token"]?.GetValue<string>();
         if (token is null || token.Length != 64 || token.Any(c => !char.IsAsciiHexDigitLower(c)))
             throw new InvalidDataException("sandbox_proxy_credential_invalid");
-        var proxy = $"http://proxy:{token}@127.0.0.1:{RemoteNetworkPolicy.BrokerPort}";
+        // Omit proxy credentials and Node wrapper flags from workload process
+        // environments; remote-egress verifies the AppContainer peer directly.
+        var proxy = $"http://127.0.0.1:{RemoteNetworkPolicy.BrokerPort}";
         environment["HTTP_PROXY"] = proxy; environment["HTTPS_PROXY"] = proxy;
-        environment["NODE_USE_ENV_PROXY"] = "1";
         return environment;
     }
 

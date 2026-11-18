@@ -224,18 +224,18 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                     setEditor({ kind: "folder", title: "" });
                   }}
                 >
-                  <FolderPlus size={17} />
+                  <FolderPlus size={15} />
                 </button>
                 <button
                   className="icon-button"
                   aria-label="关闭收藏夹"
                   onClick={() => setOpen(false)}
                 >
-                  <X size={17} />
+                  <X size={15} />
                 </button>
               </header>
               <label className="favorites-search">
-                <Search size={15} />
+                <Search size={14} />
                 <input
                   ref={search}
                   aria-label="搜索收藏"

@@ -62,9 +62,6 @@ func resolveProjectFilePath(guest string, projects []string) (string, error) {
 }
 
 func (s *Server) resolveDesktopProjectFile(guest string, projects []string) (string, error) {
-	if s.macosGuest == nil && s.windowsGuest == nil {
-		return resolveProjectFilePath(guest, projects)
-	}
 	if s.windowsGuest != nil {
 		guest = strings.ReplaceAll(guest, "\\", "/")
 		if !windowsCLIAbsolutePath(guest) || strings.Contains(guest[2:], ":") {
@@ -78,22 +75,29 @@ func (s *Server) resolveDesktopProjectFile(guest string, projects []string) (str
 		if isClientMountPath(project) {
 			continue
 		}
-		var root string
+		var roots []string
 		if s.macosGuest != nil {
-			root = macOSProjectPath(s.macosGuest.User, project)
-		} else {
+			roots = []string{macOSProjectPath(s.macosGuest.User, project), macOSLegacyProjectPath(s.macosGuest.User, project)}
+		} else if s.windowsGuest != nil {
 			binding, err := s.windowsProjectForHost(project)
 			if err != nil {
 				continue
 			}
-			root = strings.ReplaceAll(binding.Path, "\\", "/")
+			roots = []string{strings.ReplaceAll(binding.Path, "\\", "/")}
+		} else {
+			roots = []string{s.cliWorkspace(project), guestPath(project)}
 		}
-		root = strings.TrimRight(root, "/")
-		if !cliWorkspaceWithin(guest, root, s.windowsGuest != nil) {
-			continue
+		for _, root := range roots {
+			root = strings.TrimRight(root, "/")
+			if !cliWorkspaceWithin(guest, root, s.windowsGuest != nil) {
+				continue
+			}
+			mapped := strings.TrimRight(guestPath(project), "/") + guest[len(root):]
+			return resolveProjectFilePath(mapped, []string{project})
 		}
-		mapped := strings.TrimRight(guestPath(project), "/") + guest[len(root):]
-		return resolveProjectFilePath(mapped, []string{project})
+	}
+	if s.macosGuest == nil && s.windowsGuest == nil {
+		return resolveProjectFilePath(guest, projects)
 	}
 	return "", errors.New("只能打开已授权 Cage 项目中的文件和文件夹")
 }

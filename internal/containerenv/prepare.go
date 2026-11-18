@@ -19,19 +19,24 @@ import (
 // Docker supplies a read-only cgroup mount. In the container's private cgroup
 // and user namespaces, mount cgroup2 afresh so systemd sees only its delegated
 // subtree. No host filesystem is bound into the container.
-const dockerInit = `set -eu
-umount /sys/fs/cgroup
-mount -t cgroup2 none /sys/fs/cgroup
-exec /sbin/init
-`
+func dockerInitScript(machineID string) string {
+	return "set -eu\n" +
+		"printf '%s\\n' '" + machineID + "' > /etc/machine-id\n" +
+		"chmod 0444 /etc/machine-id\n" +
+		"umount /sys/fs/cgroup\n" +
+		"mount -t cgroup2 none /sys/fs/cgroup\n" +
+		"exec /sbin/init\n"
+}
 
 func (r *Runtime) createArguments(identity *guestidentity.Identity) []string {
 	data, _ := json.Marshal(identity)
-	args := []string{"create", "--name", r.Name(), "--label", profileLabel + "=" + r.identity, "--network", "none", "--cgroupns", "private", "--cgroup-parent", r.resourceSlice(), "--ipc", "private", "--label", guestIdentityLabel + "=" + string(data), "--hostname", identity.Hostname, "--add-host", identity.Hostname + ":127.0.1.1", "--env", "container_uuid=" + identity.UUID, "--cpus", strconv.Itoa(r.config.CPUs), "--memory", strconv.FormatInt(r.config.MemoryBytes, 10), "--pids-limit", strconv.Itoa(PIDLimit), "--device", "/dev/fuse", "--device", "/dev/net/tun", "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--tmpfs", "/run", "--tmpfs", "/tmp", "--stop-signal", "SIGRTMIN+3", "--stop-timeout", "30"}
+	// Never pass --env container_uuid=... into PID 1: workload processes inherit
+	// container env vars and immediately expose that they run inside a container.
+	args := []string{"create", "--name", r.Name(), "--label", profileLabel + "=" + r.identity, "--network", "none", "--cgroupns", "private", "--cgroup-parent", r.resourceSlice(), "--ipc", "private", "--label", guestIdentityLabel + "=" + string(data), "--hostname", identity.Hostname, "--add-host", identity.Hostname + ":127.0.1.1", "--cpus", strconv.Itoa(r.config.CPUs), "--memory", strconv.FormatInt(r.config.MemoryBytes, 10), "--pids-limit", strconv.Itoa(PIDLimit), "--device", "/dev/fuse", "--device", "/dev/net/tun", "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--tmpfs", "/run", "--tmpfs", "/tmp", "--stop-signal", "SIGRTMIN+3", "--stop-timeout", "30"}
 	if r.config.Engine == "podman" {
-		return append(args, "--http-proxy=false", "--systemd", "always", "--pull", "never", "--entrypoint", "/sbin/init", r.config.Image)
+		return append(args, "--http-proxy=false", "--systemd", "always", "--pull", "never", "--entrypoint", "/bin/sh", r.config.Image, "-c", "printf '%s\\n' '"+identity.MachineID()+"' > /etc/machine-id && chmod 0444 /etc/machine-id && exec /sbin/init")
 	}
-	return append(args, "--pull", "never", "--entrypoint", "/bin/sh", r.config.Image, "-c", dockerInit)
+	return append(args, "--pull", "never", "--entrypoint", "/bin/sh", r.config.Image, "-c", dockerInitScript(identity.MachineID()))
 }
 
 // Prepare creates one stopped, persistent container from a locally available
@@ -83,7 +88,7 @@ func (r *Runtime) Prepare(ctx context.Context, log io.Writer) error {
 	if !imageIDPattern.MatchString(strings.TrimSpace(string(image))) {
 		return errors.New("容器基础镜像没有有效 SHA-256 标识")
 	}
-	identity, err := guestidentity.New()
+	identity, err := guestidentity.NewForOS("linux")
 	if err != nil {
 		return err
 	}

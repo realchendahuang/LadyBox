@@ -1,13 +1,21 @@
 .macos-approval-frame {
   display: block;
   max-width: 100%;
-  max-height: 60vh;
+  max-height: 54vh;
   width: auto;
   height: auto;
-  margin: 0 auto;
+  margin: 8px auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 6px);
   cursor: pointer;
 }
 .macos-approval-path {
+  margin: 4px 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs, 4px);
+  background: var(--chrome);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-xs, 11.5px);
   overflow-wrap: anywhere;
   color: var(--muted);
 }

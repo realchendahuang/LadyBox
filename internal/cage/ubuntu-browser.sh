@@ -52,6 +52,11 @@ cage_install_ubuntu_browser() (
   # by executable name, so the workbench entry must also be named chromium.
   sudo install -d -m 0755 /usr/local/lib/workbench-browser
   sudo ln -sfnT /snap/bin/chromium /usr/local/lib/workbench-browser/chromium
+  if [ -d /var/snap/chromium/current ]; then
+    sudo install -d -m 0755 /var/snap/chromium/current/policies/managed
+    printf '%s\n' '{"PasswordManagerEnabled":false,"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false}' | sudo tee /var/snap/chromium/current/policies/managed/password-vault.json >/dev/null
+    sudo chmod 0644 /var/snap/chromium/current/policies/managed/password-vault.json
+  fi
 )
 
 cage_install_chromium() {

@@ -283,7 +283,7 @@ func TestRefreshIdentityAndInvalidUpdatePreserveNodes(t *testing.T) {
 }
 func TestSubscriptionFetchAndMetadata(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.UserAgent() != "clash.meta/Cage" {
+		if r.UserAgent() != "clash.meta/v1.18.9" {
 			t.Error("incorrect subscription user agent")
 		}
 		w.Header().Set("Subscription-Userinfo", "upload=2; download=3; total=100; expire=123; secret=credential")

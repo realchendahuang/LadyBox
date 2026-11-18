@@ -24,6 +24,12 @@ func TestAutomaticRegionSettingsPreserveManualOverrides(t *testing.T) {
 	if unknown != cfg {
 		t.Fatal("unknown region invented a language setting")
 	}
+	if got := AcceptLanguageHeader("en-US"); got != "en-US,en;q=0.9" {
+		t.Fatalf("AcceptLanguageHeader(en-US) = %q", got)
+	}
+	if got := AcceptLanguageHeader("ja-JP"); got != "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7" {
+		t.Fatalf("AcceptLanguageHeader(ja-JP) = %q", got)
+	}
 }
 
 func TestMissingExitPolicyDoesNotRelaxSavedStaticRule(t *testing.T) {

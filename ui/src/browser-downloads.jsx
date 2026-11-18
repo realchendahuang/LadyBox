@@ -343,13 +343,13 @@ export function BrowserDownloads({
                   (anchorRef?.current || trigger.current)?.focus();
                 }}
               >
-                <X size={17} />
+                <X size={15} />
               </button>
             </header>
             <div className="browser-download-list">
               {!items.length && (
                 <div className="browser-download-empty">
-                  <ArrowDownToLine size={28} />
+                  <ArrowDownToLine size={20} />
                   <strong>暂无下载</strong>
                   <p>下载的文件会显示在这里。</p>
                 </div>
@@ -357,7 +357,7 @@ export function BrowserDownloads({
               {items.map((item) => (
                 <article key={item.id} className="browser-download-item">
                   <File
-                    size={22}
+                    size={16}
                     className="browser-download-file-icon"
                     aria-hidden="true"
                   />

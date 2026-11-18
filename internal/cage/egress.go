@@ -165,15 +165,20 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 // It never calls the host resolver, even when the upstream fails.
 func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	for _, question := range q.Question {
-		// The initial exit policy monitors IPv4. Do not offer an unmeasured
-		// guest IPv6 route; literal IPv6 destinations are denied by Allows too.
-		if question.Qtype == dns.TypeAAAA {
+		// The exit policy monitors IPv4 TCP only. Suppress AAAA as well as
+		// SVCB/HTTPS parameter records so ipv6hint and alpn="h3" QUIC hints
+		// never leak to guest resolvers or browsers.
+		if question.Qtype == dns.TypeAAAA || question.Qtype == dns.TypeHTTPS || question.Qtype == dns.TypeSVCB {
 			r := new(dns.Msg)
 			r.SetReply(q)
 			return r, nil
 		}
 		n := strings.ToLower(strings.TrimSuffix(question.Name, "."))
-		if n == "localhost" || strings.HasSuffix(n, ".localhost") || strings.HasSuffix(n, ".internal") || strings.HasSuffix(n, ".local") {
+		if n == "localhost" || strings.HasSuffix(n, ".localhost") ||
+			strings.HasSuffix(n, ".internal") || strings.HasSuffix(n, ".local") ||
+			n == "in-addr.arpa" || strings.HasSuffix(n, ".in-addr.arpa") ||
+			n == "ip6.arpa" || strings.HasSuffix(n, ".ip6.arpa") ||
+			n == "home.arpa" || strings.HasSuffix(n, ".home.arpa") {
 			r := new(dns.Msg)
 			r.SetRcode(q, dns.RcodeNameError)
 			return r, nil

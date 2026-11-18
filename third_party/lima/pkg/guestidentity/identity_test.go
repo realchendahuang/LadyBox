@@ -31,8 +31,8 @@ func TestNewIndependentIdentities(t *testing.T) {
 		names[identity.Hostname], ids[identity.UUID] = true, true
 		for _, value := range []string{identity.MACAddress, identity.GatewayMACAddress} {
 			address, err := net.ParseMAC(value)
-			if err != nil || len(address) != 6 || address[0]&3 != 2 || macs[value] {
-				t.Fatal("duplicate or invalid MAC")
+			if err != nil || len(address) != 6 || address[0]&3 != 0 || macs[value] {
+				t.Fatalf("duplicate or non-OUI MAC: %s", value)
 			}
 			macs[value] = true
 		}

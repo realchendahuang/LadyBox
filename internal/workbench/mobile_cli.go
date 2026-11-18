@@ -68,9 +68,10 @@ func (s *Server) mobileRunner(prefix []string) cliconversation.Runner {
 		}
 		// The login shell supplies the guest's PATH and Claude provider configuration.
 		// Shell startup output goes to stderr so stdout contains only CLI JSON.
+		guestWS := s.cliWorkspace(workspace)
 		login := `exec 3>&1 1>&2; exec /bin/bash -lc ` + shellescape.Quote(`exec 1>&3 3>&-; cd -- "$1" && shift && exec "$@"`) + ` "$0" "$@"`
-		argv := []string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, guestPath(workspace), "/bin/bash", "-c",
-			login, "cage-mobile-cli", guestPath(workspace)}
+		argv := []string{"/usr/bin/python3", "-I", "-c", mobileSupervisor, guestWS, "/bin/bash", "-c",
+			login, "mobile-cli", guestWS}
 		argv = append(argv, mobileIdentityCommand(prefix, args)...)
 		command := "exec " + shellescape.QuoteCommand(argv)
 		return s.sshCommand(ctx, "-T", s.sshTarget(), "--", command), nil

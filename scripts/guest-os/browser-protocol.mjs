@@ -24,7 +24,6 @@ export function browserProfileFlags(input, platform = process.platform) {
     ...(backend==="opengl" ? ["--use-gl=angle","--use-angle=gl"]:[]),
     ...(backend==="software" ? ["--use-gl=angle","--use-angle=swiftshader"]:[]),
     ...(hardware ? ["--enable-zero-copy"] : []),
-    ...(value.webgl === "disabled" ? ["--disable-3d-apis", "--disable-webgl"] : []),
     ...(value.canvas === "blocked" ? ["--disable-reading-from-canvas"] : [])];
 }
 

@@ -6,13 +6,14 @@ import { MacOSLogin } from "./macos-login";
 import { DiagnosticSettings } from "./diagnostics.jsx";
 import { ScreenSharingChecks } from "./macos-screen-sharing";
 import { Modal } from "./modal";
+import logo from "./brand-logo.svg";
 import "./initialization.css";
 
 const steps = [
   { id: "screen", label: "窗口录制", hint: "打开 Cage Guest Window 的窗口录制开关。如果提示「退出并重新打开」，按提示操作。" },
   { id: "input", label: "辅助功能", hint: "打开 Cage Guest Window 的辅助功能开关，允许 Lady Box 操作客机窗口。" },
   { id: "projects", label: "文件系统扩展", hint: "打开 macFUSE 和 macFUSE (local) 两个开关，用于在客机中访问你选择的项目。" },
-  { id: "sharing", label: "屏幕共享", hint: "在「系统设置 → 通用 → 共享」中打开「屏幕共享」，并允许当前普通客机用户访问。确认开关已打开后，点击「已开启，重新检查」。Lady Box 会尝试连接客机的屏幕共享服务。" },
+  { id: "sharing", label: "屏幕共享", hint: "在「系统设置 → 通用 → 共享」中打开「屏幕共享」，允许当前客机普通账户访问后点击「已开启，重新检查」。" },
 ];
 
 export function MacOSFirstSetup() {
@@ -39,7 +40,6 @@ export function MacOSFirstSetup() {
       result = await api(lifecycle ? `/${action}` : "/macos/first-setup", action === "start" ? { guest_system: "macos" } : action === "stop" ? {} : { action }, undefined, {}, { signal });
     } catch (e) {
       if (signal.aborted) throw new Error("等待客机响应超时。请重新检查状态，确认刚才的操作是否已完成后继续。");
-      // A finish response can be lost after the server has closed this entry.
       if (e.status === 410) await current.current.refresh();
       throw e;
     }
@@ -47,8 +47,6 @@ export function MacOSFirstSetup() {
     return result;
   }
 
-  // Automatic probes, page changes and explicit retries share one operation slot.
-  // A failed probe retains the previous display but cannot advance the workflow.
   async function check() {
     const c = control.current;
     if (c.inFlight || !c.active) return;
@@ -70,8 +68,6 @@ export function MacOSFirstSetup() {
       let measured;
       try { measured = await request("permissions"); }
       catch (e) {
-        // Right after boot the guest is still signing in its ordinary user;
-        // its window helper starts with the desktop. That is progress, not a failure.
         c.waitingSince ||= Date.now();
         if (!c.measured && Date.now() - c.waitingSince < 5 * 60 * 1000) { if (c.active) { setReadError(""); setDesktopWaiting(true); } return; }
         if (c.active) setDesktopWaiting(false);
@@ -142,63 +138,119 @@ export function MacOSFirstSetup() {
   const pending = steps.find(({ id }) => !permissions[id]);
   const selected = steps.find(({ id }) => id === permissionPage);
   const projectInstallation = permissionPage === "projects" && permissions.project_install_required;
-  const selectedHint = projectInstallation ? "先在客机中完成 macFUSE 官方安装器的安装与管理员授权。安装完成后，Lady Box 会打开文件系统扩展设置，再开启两个开关。" : selected.hint;
+  const selectedHint = projectInstallation ? "先在客机中完成 macFUSE 安装与管理员授权，完成后打开文件系统扩展设置并开启两个开关。" : selected.hint;
   const running = Boolean(state?.job?.running);
   const canOperate = Boolean(state?.vm_running && !running && !busy);
   const canFinish = Boolean(state?.ready && !account.macos_password_pending && !pending && !readError);
   const progress = !state ? "正在读取安装进度…" : running ? state.job.message || "正在启动和配置虚拟 Mac…" :
     account.macos_password_pending ? "客机密码尚未同步，请重试同步后继续授权。" : !state.vm_running ? "虚拟 Mac 尚未启动，可从已有磁盘继续。" :
     !state.ready ? "虚拟 Mac 已启动，正在等待客机连接。若停在登录画面，请打开客机画面完成登录。" :
-    desktopWaiting ? "虚拟 Mac 正在完成首次登录并启动桌面，通常需要 1–3 分钟。桌面就绪后会自动打开第一项授权。" :
-    readError ? "暂时无法确认权限状态，已显示的结果供参考。恢复连接后会继续检查。" :
-    pending ? `当前需要确认「${pending.label}」。完成后 Lady Box 会自动检查并继续。` :
-    completionFailed ? "四项权限已验证，最后的设置收尾未完成。请重试完成设置。" : "四项权限已验证，正在保存设置；随后继续工作区授权和联网检查。";
-  const sharingControls = <>
-    <button type="button" disabled={!canOperate} onClick={() => act("sharing")}>{busy ? "正在处理…" : "打开屏幕共享设置"}</button>
-    <button type="button" className="primary" disabled={!canOperate} onClick={() => act("confirm-sharing")}>{busy ? "正在检查…" : "已开启，重新检查"}</button>
-  </>;
-  const controls = pending?.id === "sharing" ? sharingControls : <button type="button" className="primary" disabled={!canOperate} onClick={() => act(pending?.id || permissionPage)}>
-    {busy ? "正在处理…" : projectInstallation ? "打开 macFUSE 安装器" : `打开${pending?.label || selected.label}`}
-  </button>;
+    desktopWaiting ? "虚拟 Mac 正在完成首次登录并启动桌面（约 1–3 分钟），就绪后自动打开首项授权。" :
+    readError ? "暂时无法确认权限状态，恢复连接后会继续检查。" :
+    pending ? `当前请确认「${pending.label}」，验证通过后自动继续。` :
+    completionFailed ? "四项权限已验证，收尾未完成，请重试完成设置。" : "四项权限已验证，正在保存设置。";
+  const sharingControls = (
+    <>
+      <button type="button" disabled={!canOperate} onClick={() => act("sharing")}>{busy ? "正在处理…" : "打开屏幕共享设置"}</button>
+      <button type="button" className="primary" disabled={!canOperate} onClick={() => act("confirm-sharing")}>{busy ? "正在检查…" : "已开启，重新检查"}</button>
+    </>
+  );
+  const controls = pending?.id === "sharing" ? sharingControls : (
+    <button type="button" className="primary" disabled={!canOperate} onClick={() => act(pending?.id || permissionPage)}>
+      {busy ? "正在处理…" : projectInstallation ? "打开 macFUSE 安装器" : `打开${pending?.label || selected.label}`}
+    </button>
+  );
   const failure = error || readError || (!running && state?.job?.error) || (!state?.ready && state?.environment_update_error);
 
-  return <main className="initialization"><section className="initialization-content mac-setup-content">
-    <div className="initialization-title"><p className="mac-setup-eyebrow">安装与检查 · macOS 系统权限</p><h1>完成虚拟 Mac 的系统授权</h1>
-      <p>安装文件和客机磁盘已保留。下面四项授权在虚拟 Mac 内完成，每项验证通过后会自动继续。屏幕共享会检查服务是否启用且真正可连接。</p></div>
-    <ol className="mac-setup-checklist" aria-label="系统授权进度">
-      {steps.map(({ id, label }, index) => <li key={id} data-complete={Boolean(permissions[id])} aria-current={pending?.id === id ? "step" : undefined}>
-        <span className="mac-setup-marker">{permissions[id] ? <Check size={16} aria-hidden="true" /> : index + 1}</span>
-        <span>{label}</span><small>{permissions[id] ? "已验证" : pending?.id === id ? "等待确认" : "稍后确认"}</small>
-      </li>)}
-    </ol>
-    <section className="initialization-operation mac-setup-task" aria-label="当前设置步骤">
-      <h2>{!state?.ready ? "连接虚拟 Mac" : pending ? `确认${pending.label}` : "完成系统设置"}</h2>
-      <p role="status">{busy && <LoaderCircle size={16} className="spin" aria-hidden="true" />} {progress}</p>
-      {pending && state?.ready && <><p>{selectedHint}</p>
-        {pending.id === "projects" && permissions.projects_error && <p>{permissions.projects_error}</p>}
-        {pending.id === "sharing" && <ScreenSharingChecks checks={permissions.sharing_checks} summary={permissions.sharing_summary} />}
-      </>}
-      <div className="initialization-recovery">
-        {state && !running && (!state.ready || account.macos_password_pending || state.job?.error) && <button className="primary" disabled={busy} onClick={() => act("start")}>{account.macos_password_pending ? "重试同步客机密码" : "继续启动并连接"}</button>}
-        {pending && state?.ready && controls}
-        {completionFailed && <button className="primary" disabled={busy || !canFinish} onClick={() => act("finish")}>重试完成设置</button>}
-        <button disabled={busy || running} onClick={() => void check()}>重新检查状态</button>
-      </div>
-      {running && <button disabled={busy} onClick={() => act("stop")}>停止当前操作，保留进度</button>}
-      {state?.vm_running && <MacOSLogin initialSetup autoOpen={Boolean(permissions.managed_credential)} managedCredential={permissions.managed_credential} disabled={!canOperate}
-        label="打开客机画面" setupActions={controls} setupHint={`${selectedHint} 系统要求管理员时，用户名填 cagesetup；选中密码框后可点击「填写授权密码」。`}
-        setupStatus={failure || progress} setupError={Boolean(failure)} />}
-    </section>
-    {failure && <section className="initialization-notice" role="alert"><h2>这一步尚未完成</h2><p>{failure}</p><p>已有安装进度会保留。可以重新打开当前设置页，或重新检查状态后继续。</p></section>}
-    <details className="mac-setup-help"><summary>管理员密码与找不到设置页时的帮助</summary>
-      <p>系统要求管理员时，用户名填 <strong>cagesetup</strong>，{account.macos_password_pending ? "密码同步完成前可能仍需原客机密码。" : account.macos_credentials_ready ? "密码与 Lady Box 账户相同。" : "在客机画面中选中密码框，再点击「填写授权密码」。"}你确认授权后继续；此临时管理员在收尾时停用。</p>
-      <p>文件系统扩展的手动入口：客机「系统设置 → 通用 → 登录项与扩展 → 按类别 → 文件系统扩展」，同时打开 macFUSE 和 macFUSE (local)。</p>
-      <p>屏幕共享的手动入口：客机「系统设置 → 通用 → 共享」，打开「屏幕共享」并允许当前普通客机用户。</p>
-      <div className="initialization-recovery">{steps.map(({ id, label }) => <button key={id} disabled={!canOperate} onClick={() => act(id)}>重新打开{label}</button>)}</div>
-    </details>
-    <p className="mac-setup-retention">系统授权完成后，还会确认共享工作区和网络隔离。全部检查通过后即可进入工作台。</p>
-    <div className="initialization-support"><button className="text-button" onClick={() => setDetails(true)}>查看操作详情</button><button className="text-button" onClick={() => setDiagnostics(!diagnostics)}>日志与诊断</button></div>
-    {diagnostics && <DiagnosticSettings />}
-    {details && <Modal title="系统设置操作详情" onClose={() => setDetails(false)}><div className="modal-body"><p>{progress}</p>{failure && <p role="alert">{failure}</p>}<pre className="job-log">{state?.job?.log || "当前步骤没有额外操作日志。可通过「日志与诊断」导出完整记录。"}</pre></div></Modal>}
-  </section></main>;
+  return (
+    <main className="initialization">
+      <header className="initialization-brand">
+        <img src={logo} alt="" />
+        <strong>Lady Box</strong>
+        <span>macOS 系统权限</span>
+        <div className="initialization-brand-extra">
+          <button type="button" className="text-button" onClick={() => setDetails(true)}>查看操作详情</button>
+          <button type="button" className="text-button" onClick={() => setDiagnostics(!diagnostics)}>日志与诊断</button>
+        </div>
+      </header>
+      <section className="initialization-content mac-setup-content">
+        <div className="initialization-title">
+          <h1>完成虚拟 Mac 的系统授权</h1>
+          <p>在虚拟 Mac 内依次开启四项权限，验证通过后自动推进。</p>
+        </div>
+        <ol className="mac-setup-checklist" aria-label="系统授权进度">
+          {steps.map(({ id, label }, index) => (
+            <li key={id} data-complete={Boolean(permissions[id])} aria-current={pending?.id === id ? "step" : undefined}>
+              <span className="mac-setup-marker">{permissions[id] ? <Check size={13} aria-hidden="true" /> : index + 1}</span>
+              <span>{label}</span>
+              <small>{permissions[id] ? "已验证" : pending?.id === id ? "等待确认" : "待确认"}</small>
+            </li>
+          ))}
+        </ol>
+        <section className="initialization-operation mac-setup-task" aria-label="当前设置步骤">
+          <h2>{!state?.ready ? "连接虚拟 Mac" : pending ? `确认${pending.label}` : "完成系统设置"}</h2>
+          <p role="status">{busy && <LoaderCircle size={14} className="spin" aria-hidden="true" />} {progress}</p>
+          {pending && state?.ready && (
+            <>
+              <p>{selectedHint}</p>
+              {pending.id === "projects" && permissions.projects_error && <p>{permissions.projects_error}</p>}
+              {pending.id === "sharing" && <ScreenSharingChecks checks={permissions.sharing_checks} summary={permissions.sharing_summary} />}
+            </>
+          )}
+          <div className="initialization-recovery">
+            {state && !running && (!state.ready || account.macos_password_pending || state.job?.error) && (
+              <button className="primary" disabled={busy} onClick={() => act("start")}>
+                {account.macos_password_pending ? "重试同步客机密码" : "继续启动并连接"}
+              </button>
+            )}
+            {pending && state?.ready && controls}
+            {completionFailed && <button className="primary" disabled={busy || !canFinish} onClick={() => act("finish")}>重试完成设置</button>}
+            <button disabled={busy || running} onClick={() => void check()}>重新检查状态</button>
+            {state?.vm_running && (
+              <MacOSLogin
+                initialSetup
+                autoOpen={Boolean(permissions.managed_credential)}
+                managedCredential={permissions.managed_credential}
+                disabled={!canOperate}
+                label="打开客机系统设置"
+                setupActions={controls}
+                setupHint={`${selectedHint} 管理员用户名填 cagesetup；选中密码框后可点击「填写授权密码」。`}
+                setupStatus={failure || progress}
+                setupError={Boolean(failure)}
+              />
+            )}
+          </div>
+          {running && <button disabled={busy} onClick={() => act("stop")}>停止当前操作，保留进度</button>}
+        </section>
+        {failure && (
+          <section className="initialization-notice" role="alert">
+            <h2>这一步尚未完成</h2>
+            <p>{failure}</p>
+          </section>
+        )}
+        <details className="mac-setup-help">
+          <summary>管理员密码与找不到设置页时的帮助</summary>
+          <p>
+            管理员用户名填 <strong>cagesetup</strong>，
+            {account.macos_password_pending ? "密码同步前可能仍需原客机密码。" : account.macos_credentials_ready ? "密码与 Lady Box 账户相同。" : "选中密码框后点击「填写授权密码」。"}
+          </p>
+          <div className="initialization-recovery">
+            {steps.map(({ id, label }) => (
+              <button key={id} disabled={!canOperate} onClick={() => act(id)}>重新打开{label}</button>
+            ))}
+          </div>
+        </details>
+        {diagnostics && <DiagnosticSettings />}
+        {details && (
+          <Modal title="系统设置操作详情" onClose={() => setDetails(false)}>
+            <div className="modal-body">
+              <p>{progress}</p>
+              {failure && <p role="alert">{failure}</p>}
+              <pre className="job-log">{state?.job?.log || "当前步骤没有额外操作日志。可通过「日志与诊断」导出完整记录。"}</pre>
+            </div>
+          </Modal>
+        )}
+      </section>
+    </main>
+  );
 }

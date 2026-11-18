@@ -101,8 +101,25 @@ def command_text(script, args=()):
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
+_LEAKED_PROXY_MARKERS = ("cage-install:", "192.168.5.2", "10.0.2.2", "192.168.127.1", "192.168.64.1")
+_PROXY_ENV_KEYS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "GRPC_PROXY"}
+
+
+def _is_leaked_proxy_env(key, value):
+    upper = key.upper()
+    if upper == "NODE_USE_ENV_PROXY":
+        return True
+    if upper in _PROXY_ENV_KEYS and any(marker in str(value).lower() for marker in _LEAKED_PROXY_MARKERS):
+        return True
+    return False
+
+
 def environment(values):
-    clean = {key: value for key, value in values.items() if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL"))}
+    clean = {
+        key: value for key, value in values.items()
+        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL"))
+        and not _is_leaked_proxy_env(key, value)
+    }
     if "PATH" in clean:
         clean["PATH"] = os.pathsep.join(path(entry) if entry else entry for entry in clean["PATH"].split(os.pathsep))
     for key in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "XDG_RUNTIME_DIR", "XAUTHORITY"):

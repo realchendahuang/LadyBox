@@ -27,7 +27,16 @@ case "${1:-}" in
     if [ -n "$login" ]; then
       set -- /login-open "$1" "$login"
     else
-      set -- /new "$1"
+      case "$1" in
+        https://claude.ai/oauth/*|https://claude.com/oauth/*|https://console.anthropic.com/oauth/*|https://platform.claude.com/oauth/*|https://platform.anthropic.com/oauth/*|https://claude.ai/login*)
+          # Route Claude Desktop OAuth through an isolated ephemeral login
+          # BrowserContext instead of polluting the main persistent browser profile.
+          set -- /login-open "$1" "${WS_DESKTOP_LOGIN_ID:-d35c70900000000000000001}"
+          ;;
+        *)
+          set -- /new "$1"
+          ;;
+      esac
     fi
     ;;
   *)

@@ -4,7 +4,7 @@ import { Archive, ArrowLeft, ArrowUp, LoaderCircle, Monitor, RefreshCw, Settings
 import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, workspaceTools } from "./workspace-drawer";
 import { deviceCommand } from "./device-navigation.mjs";
-import cageLogo from "../logo.png";
+import cageLogo from "../brand-logo.svg";
 import { accessDenied, request, sessionPath } from "./transport.mjs";
 import { recoverPendingMessage, retryableSessionError, sessionFailureMessage, sessionRetryDelay, sessionRetryLimit } from "./session-recovery.mjs";
 import { SessionActionDialog, sortSessions } from "./session-row";
@@ -270,10 +270,23 @@ function App() {
       ? <section className="page-scroll">{error ? <Notice onRetry={refreshAll}>{error}</Notice> : <Empty icon={LoaderCircle} title="正在读取项目…" />}</section>
       : current.tool === "settings" || current.tool === "archived"
         ? <section className="page-scroll mobile-session-settings" aria-label="会话设置">
-          <button className="action" onClick={leaveSettings}><ArrowLeft size={17} />{current.tool === "archived" ? "返回设置" : "返回会话"}</button>
+          <div className="mobile-settings-bar">
+            <button className="action" onClick={leaveSettings}><ArrowLeft size={16} />{current.tool === "archived" ? "返回设置" : "返回会话"}</button>
+            {current.tool === "settings" && <h1>设置</h1>}
+          </div>
           {current.tool === "archived" ? <ArchivedSessions request={request} ready={catalog.ready}
             onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
-            : <><h1>设置</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />已归档会话</button></>}
+            : <div className="mobile-settings-cards">
+              <div className="mobile-settings-summary">
+                <div className="mobile-settings-row"><span>连接主机</span><strong>{catalog.host || "已连接电脑"}</strong></div>
+                <div className="mobile-settings-row"><span>环境状态</span><strong>{catalog.ready ? "运行中" : "未启动"}</strong></div>
+                <div className="mobile-settings-row"><span>已授权项目</span><strong>{projects.length} 个</strong></div>
+              </div>
+              <button className="action secondary mobile-settings-entry" aria-label="已归档会话" onClick={() => settingsPage("archived")}>
+                <Archive size={16} aria-hidden="true" />
+                <span>已归档会话</span>
+              </button>
+            </div>}
         </section>
       : current.displayID
         ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
@@ -552,8 +565,8 @@ function Chat({ id, drafts, ready, visible, refresh, onOpenWeb, onDenied, onMiss
           }} onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); }
           }} />
-        {running ? <button type="button" className="composer-action" aria-label={last.status === "stopping" ? "正在停止" : "停止运行"} title={last.status === "stopping" ? "正在停止" : "停止运行"} disabled={busy || last.status !== "running"} onClick={stop}><Square size={17} /></button>
-          : <button type="submit" className="composer-action" aria-label={uncertain ? "再次尝试发送" : "发送"} title={uncertain ? "再次尝试发送" : "发送"} disabled={busy || confirming || !!readProgress || !!readError || !ready || !session || session.single_turn || session.can_send === false || !draft.trim()}><ArrowUp size={21} /></button>}
+        {running ? <button type="button" className="composer-action" aria-label={last.status === "stopping" ? "正在停止" : "停止运行"} title={last.status === "stopping" ? "正在停止" : "停止运行"} disabled={busy || last.status !== "running"} onClick={stop}><Square size={15} /></button>
+          : <button type="submit" className="composer-action" aria-label={uncertain ? "再次尝试发送" : "发送"} title={uncertain ? "再次尝试发送" : "发送"} disabled={busy || confirming || !!readProgress || !!readError || !ready || !session || session.single_turn || session.can_send === false || !draft.trim()}><ArrowUp size={18} /></button>}
       </div>
     </form>
   </>;

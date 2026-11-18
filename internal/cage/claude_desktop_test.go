@@ -24,6 +24,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 			{"callback", "claude://login?code=private-test-value", "/desktop-focus", "", false, false},
 			{"failed-callback", "claude://login?code=private-test-value", "", "", true, false},
 			{"web-link", "https://example.com/login", "/new", "", false, false},
+			{"desktop-oauth-isolated", "https://claude.ai/oauth/authorize?client_id=desktop", "/login-open", "", false, false},
 			{"cli-login", "https://claude.ai/oauth/authorize?state=private-test-value", "/login-open", "1234567890abcdef", false, false},
 			{"finish-cli-login", "--finish-login", "/login-finish", "1234567890abcdef", false, false},
 			{"cli-login-argument", "https://claude.ai/oauth/authorize?state=private-test-value", "/login-open", strings.Repeat("a", 24), false, true},
@@ -93,7 +94,11 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 					if tc.path == "/new" || tc.path == "/login-open" {
 						wantURL = tc.url
 					}
-					if r.Path != tc.path || r.Auth != "Bearer test-only" || r.URL != wantURL || r.Login != tc.login {
+					wantLogin := tc.login
+					if tc.name == "desktop-oauth-isolated" {
+						wantLogin = "d35c70900000000000000001"
+					}
+					if r.Path != tc.path || r.Auth != "Bearer test-only" || r.URL != wantURL || r.Login != wantLogin {
 						t.Fatalf("unexpected request: %+v", r)
 					}
 				default:

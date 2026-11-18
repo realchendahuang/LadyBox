@@ -42,10 +42,10 @@ export function BrowserCookies({ tab, onClose }) {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
     <div className="cookie-heading">
-      <button className="icon-button" aria-label="关闭 Cookie 管理" onClick={onClose}><ArrowLeft size={15} /></button>
+      <button className="icon-button" aria-label="关闭 Cookie 管理" onClick={onClose}><ArrowLeft size={14} /></button>
       <strong>Cookie 管理</strong><span>{tab.incognito ? "无痕会话" : "普通会话"}</span>
       <button className="icon-button" aria-label="刷新 Cookie" disabled={busy || loading}
-        onClick={() => setRevision(revision + 1)}><RefreshCw size={15} /></button>
+        onClick={() => setRevision(revision + 1)}><RefreshCw size={14} /></button>
     </div>
     <div className="cookie-toolbar">
       <InlineSelect aria-label="Cookie 网站范围" value={scope} disabled={busy} onValueChange={next => { setScope(next); setPage(0); }}>

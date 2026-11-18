@@ -36,7 +36,7 @@ internal static class NativeSafetyRpc
         progress.Stage="environment";TimeZoneInfo.ClearCachedData();
         var timezone=ObservedTimezone(TimeZoneInfo.Local.Id,input["timezone"]?.GetValue<string>());
         var system=new char[85];var count=GetSystemDefaultLocaleName(system,system.Length);
-        var result=new JsonObject{["tz"]=timezone,["system_timezone"]=timezone,["process_locale"]=CultureInfo.CurrentCulture.Name,["system_locale"]=count>0 ? new string(system,0,count-1) : "",["locale_valid"]=count>0};
+        var result=new JsonObject{["tz"]=timezone,["system_timezone"]=timezone,["process_locale"]=CultureInfo.CurrentCulture.Name,["system_locale"]=count>0 ? new string(system,0,count-1) : "",["locale_valid"]=count>0,["unix_time_ms"]=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()};
         if(stage=="network")
         {
             progress.Stage="network";
@@ -93,7 +93,7 @@ internal static class NativeSafetyRpc
         using var handler=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false};using var client=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(15)};
         try
         {
-            using var response=await client.GetAsync("http://198.18.0.254/"+path,HttpCompletionOption.ResponseHeadersRead,token);
+            using var response=await client.GetAsync("http://192.0.2.254/"+path,HttpCompletionOption.ResponseHeadersRead,token);
             using var body=await response.Content.ReadAsStreamAsync(token);using var buffer=new MemoryStream();var chunk=new byte[1024];int n;
             while((n=await body.ReadAsync(chunk,token))!=0){if(buffer.Length+n>4096)throw new InvalidDataException("safety_response_limit");buffer.Write(chunk,0,n);}
             var data=JsonNode.Parse(buffer.ToArray()) as JsonObject;

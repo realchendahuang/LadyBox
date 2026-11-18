@@ -19,6 +19,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 )
 
 // Only distribution/tool origins are reachable through this temporary channel.
@@ -217,6 +218,15 @@ func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Confi
 	profile := filepath.Dir(configPath)
 	if err := cfg.RequireManagedProxy(profile); err != nil {
 		return err
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
+	exitIP, probeErr := cage.ProbeExitIP(probeCtx, cfg)
+	cancelProbe()
+	if probeErr != nil {
+		return fmt.Errorf("软件维护通道开启前出口校验失败: %w", probeErr)
+	}
+	if state, msg := exitpolicy.CheckExitCountry(exitIP, nil); state == exitpolicy.Failed {
+		return fmt.Errorf("软件维护通道拒绝在不合规出口 (%s) 运行: %s", exitIP, msg)
 	}
 	egress, err := cage.NewEgress(cfg)
 	if err != nil {

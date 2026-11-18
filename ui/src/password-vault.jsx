@@ -124,13 +124,12 @@ export function PasswordVaultSettings({ onConfirm, onDirty }) {
   const askReveal = (entry, mode) => { setRevealed(null); setAccountPassword(""); setVerify({ entry, mode }); setError(""); };
   const entries = store.entries.filter(entry => `${entry.origin} ${entry.username}`.toLowerCase().includes(search.toLowerCase()));
   return <section className="vault-settings">
-    <div className="section-title"><h3>密码保险箱</h3><p>账号密码加密保存在这台设备，随 Lady Box 一起解锁和锁定。</p></div>
-    <div className="vault-note"><ShieldCheck size={17} /><span>查看或复制密码需要再次验证 Lady Box 账户密码。填充后由你提交登录。</span></div>
+    <div className="section-title"><h3>密码保险箱</h3><p>网站密码加密保存在本机，查看或复制前需再次验证账户密码。</p></div>
     {error && <p className="account-error" role="alert">{error}</p>}
-    {message && <p role="status">{message}</p>}
-    <div className="vault-toolbar"><label className="vault-search"><span><Search size={14} />搜索网站或账号</span>
-      <input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <button disabled={busy || Boolean(draft) || loading || Boolean(error && !store.entries.length)} onClick={() => { setDraft(newEntry()); setVerify(null); setRevealed(null); }}><Plus size={15} />添加密码</button></div>
+    {message && <p role="status" className="field-help">{message}</p>}
+    <div className="vault-toolbar"><label className="vault-search"><Search size={14} aria-hidden="true" />
+      <input type="search" aria-label="搜索网站或账号" placeholder="搜索网站或账号" value={search} onChange={event => setSearch(event.target.value)} /></label>
+      <button className="primary" disabled={busy || Boolean(draft) || loading || Boolean(error && !store.entries.length)} onClick={() => { setDraft(newEntry()); setVerify(null); setRevealed(null); }}><Plus size={14} />添加密码</button></div>
     {draft && <form className="vault-editor" onSubmit={event => { event.preventDefault(); void run({ action: "save", entry: draft }, "密码记录已保存"); }}>
       <h4>{draft.id ? "编辑密码" : "添加密码"}</h4>
       <fieldset disabled={busy}>
@@ -141,23 +140,25 @@ export function PasswordVaultSettings({ onConfirm, onDirty }) {
       </fieldset>
     </form>}
     {verify && <form className="vault-editor" onSubmit={event => { event.preventDefault(); void run({ action: "reveal", id: verify.entry.id, account_password: accountPassword }); }}>
-      <h4>{verify.mode === "copy" ? "验证后复制密码" : "验证后查看密码"}</h4><p>{verify.entry.origin} · {verify.entry.username}</p>
+      <h4>{verify.mode === "copy" ? "验证后复制密码" : "验证后查看密码"}</h4><p className="field-help">{verify.entry.origin} · {verify.entry.username}</p>
       <label>Lady Box 账户密码<input type="password" autoComplete="off" autoFocus required maxLength={1024} value={accountPassword} onChange={event => setAccountPassword(event.target.value)} /></label>
       <div className="vault-actions"><button className="primary" disabled={busy} type="submit">验证并{verify.mode === "copy" ? "复制" : "查看"}</button>
         <button type="button" disabled={busy} onClick={() => { setVerify(null); setAccountPassword(""); }}>取消验证</button></div>
     </form>}
-    {loading ? <p>正在读取密码保险箱…</p> : !entries.length ? <div className="vault-empty"><KeyRound size={24} /><p>{search ? "没有找到匹配的账号" : "还没有保存密码"}</p><small>网页登录后可以确认保存，也可以手动添加。</small></div> :
+    {loading ? <p className="field-help">正在读取密码保险箱…</p> : !entries.length ? <div className="vault-empty"><KeyRound size={20} /><p>{search ? "没有找到匹配的账号" : "还没有保存密码"}</p><small>网页登录后可确认保存，也可手动添加。</small></div> :
       <div className="vault-list">{entries.map(entry => <article className="vault-entry" key={entry.id}>
-        <div><strong>{entry.origin}</strong><span>{entry.username || "未填写用户名"}</span></div>
-        {revealed?.id === entry.id && <div className="vault-revealed"><output aria-label="已保存的网站密码">{revealed.password}</output><button onClick={() => setRevealed(null)}>隐藏密码</button></div>}
-        <div className="vault-actions">
-          <button disabled={busy || Boolean(draft)} onClick={() => askReveal(entry, "view")}>查看密码</button>
-          <button disabled={busy || Boolean(draft)} onClick={() => askReveal(entry, "copy")}>复制密码</button>
-          <button disabled={busy || Boolean(draft)} onClick={() => { setDraft({ ...entry, password: "" }); setVerify(null); setRevealed(null); }}>编辑</button>
-          <button disabled={busy || Boolean(draft)} onClick={async () => { if (await onConfirm({ title: "删除此密码？", body: `${entry.origin} · ${entry.username || "未填写用户名"}。删除后无法恢复。`, confirm: "删除密码" })) await run({ action: "delete", id: entry.id }, "密码记录已删除"); }}>删除</button>
+        <div className="vault-entry-head">
+          <div className="vault-entry-meta"><strong>{entry.origin}</strong><span>{entry.username || "未填写用户名"}</span></div>
+          <div className="vault-actions">
+            <button disabled={busy || Boolean(draft)} onClick={() => askReveal(entry, "view")}>查看密码</button>
+            <button disabled={busy || Boolean(draft)} onClick={() => askReveal(entry, "copy")}>复制密码</button>
+            <button disabled={busy || Boolean(draft)} onClick={() => { setDraft({ ...entry, password: "" }); setVerify(null); setRevealed(null); }}>编辑</button>
+            <button disabled={busy || Boolean(draft)} onClick={async () => { if (await onConfirm({ title: "删除此密码？", body: `${entry.origin} · ${entry.username || "未填写用户名"}。删除后无法恢复。`, confirm: "删除密码" })) await run({ action: "delete", id: entry.id }, "密码记录已删除"); }}>删除</button>
+          </div>
         </div>
+        {revealed?.id === entry.id && <div className="vault-revealed"><output aria-label="已保存的网站密码">{revealed.password}</output><button onClick={() => setRevealed(null)}>隐藏密码</button></div>}
       </article>)}</div>}
     {store.blocked.length > 0 && <section className="vault-blocked"><h4>不再提示保存的网站</h4>{store.blocked.map(origin => <div key={origin}><span>{origin}</span><button disabled={busy} onClick={() => run({ action: "unblock", origin }, "已恢复此网站的保存提示")}>恢复提示</button></div>)}</section>}
-    <p className="footnote">目前支持 HTTPS 顶层网页的常见登录表单。密码不会同步到其他设备；备份时需同时保留本地账户文件与密码库。</p>
+    <p className="footnote"><ShieldCheck size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />支持 HTTPS 顶层网页登录表单填充（填充后由你手动提交）；密码仅留在本机，备份时需同时保留本地账户文件。</p>
   </section>;
 }

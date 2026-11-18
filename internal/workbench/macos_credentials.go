@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"os"
 )
 
 // This credential is encrypted with the account key, with a separate domain.
@@ -20,8 +22,35 @@ import (
 type macAccountEnvelope struct{ Nonce, Data []byte }
 type macGuestCredential struct{ Username, Password, PendingPassword string }
 type macAccountData struct {
-	Password string
-	Guests   map[string]macGuestCredential
+	GuestUsername string `json:"guest_username,omitempty"`
+	Password      string
+	Guests        map[string]macGuestCredential
+}
+
+func (m macAccountData) guestUsername(record *accountRecord) string {
+	if m.GuestUsername != "" {
+		return m.GuestUsername
+	}
+	if record != nil {
+		return record.Username
+	}
+	return ""
+}
+
+func generateDecoupledMacGuestUsername(avoid string) (string, error) {
+	hostUser := strings.ToLower(strings.TrimSpace(os.Getenv("USER")))
+	avoidLower := strings.ToLower(strings.TrimSpace(avoid))
+	for range 32 {
+		p, err := guestprofile.New(guestprofile.Options{})
+		if err != nil {
+			return "", err
+		}
+		candidate := p.Username
+		if guestos.ValidMacOSAccountName(candidate) && !strings.EqualFold(candidate, avoidLower) && !strings.EqualFold(candidate, hostUser) {
+			return candidate, nil
+		}
+	}
+	return "dev_user", nil
 }
 
 const macAccountDomain = "Cage shared macOS account v1"
@@ -82,7 +111,7 @@ func openMacAccountKey(record *accountRecord, key []byte) (macAccountData, error
 		return login, errors.New("客机共用凭据无法解密，请恢复账户备份")
 	}
 	defer clear(plain)
-	if json.Unmarshal(plain, &login) != nil || validMacAccount(record.Username, login.Password) != nil {
+	if json.Unmarshal(plain, &login) != nil || validMacAccount(login.guestUsername(record), login.Password) != nil {
 		return login, errors.New("客机共用凭据无效，请恢复账户备份")
 	}
 	return login, nil
@@ -92,7 +121,27 @@ func openMacAccountKey(record *accountRecord, key []byte) (macAccountData, error
 // set their first password without replacing the account key or personal data.
 func (a *localAccount) prepareMacAccount(name, password string, guests map[string]macGuestCredential) error {
 	name = strings.TrimSpace(name)
-	if err := validMacAccount(name, password); err != nil {
+	if err := validAccountName(name); err != nil {
+		return err
+	}
+	if !guestos.ValidMacOSInstallPassword(password) {
+		return errors.New("macOS 共用密码需使用 8–256 个英文键盘可输入的字母、数字、空格或符号")
+	}
+	guestUser := ""
+	for _, g := range guests {
+		if guestos.ValidMacOSAccountName(g.Username) {
+			guestUser = g.Username
+			break
+		}
+	}
+	if guestUser == "" {
+		var err error
+		guestUser, err = generateDecoupledMacGuestUsername(name)
+		if err != nil {
+			return err
+		}
+	}
+	if err := validMacAccount(guestUser, password); err != nil {
 		return err
 	}
 	a.mu.Lock()
@@ -120,7 +169,7 @@ func (a *localAccount) prepareMacAccount(name, password string, guests map[strin
 	if err := sealAccountKey(&record, password, a.key); err != nil {
 		return err
 	}
-	if err := sealMacAccount(&record, a.key, macAccountData{Password: password, Guests: guests}); err != nil {
+	if err := sealMacAccount(&record, a.key, macAccountData{GuestUsername: guestUser, Password: password, Guests: guests}); err != nil {
 		return err
 	}
 	if err := writePrivate(a.path, &record); err != nil {
@@ -170,7 +219,7 @@ func (a *localAccount) macGuestCredentials(ctx context.Context, id uuid.UUID) (m
 	if guest, ok := login.Guests[id.String()]; ok {
 		return guest, nil
 	}
-	guest := macGuestCredential{Username: a.record.Username, Password: login.Password}
+	guest := macGuestCredential{Username: login.guestUsername(a.record), Password: login.Password}
 	if login.Guests == nil {
 		login.Guests = map[string]macGuestCredential{}
 	}

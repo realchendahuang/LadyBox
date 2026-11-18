@@ -158,3 +158,79 @@ func generateHostname(random io.Reader) (string, error) {
 	}
 	return hostname, nil
 }
+
+var darwinHostnameStems = []string{
+	"MacBook-Pro", "MacBook-Air", "Alexs-MBP", "Liams-MBP", "Emmas-Air",
+	"Noahs-MBP", "Ethans-Air", "Claires-MBP", "Ryans-Mac", "Studio-Mac",
+	"Olivias-Air", "Lucas-MBP", "Daniels-Mac", "Mayas-Air", "Owens-MBP",
+}
+
+var linuxHostnameStems = []string{
+	"ubuntu", "debian", "thinkpad", "xps", "latitude", "precision",
+	"framework", "zenbook", "elitebook", "workstation", "devbox",
+}
+
+// GenerateHostnameForOS generates an OS-coherent RFC-1123 hostname (<= 15 chars).
+func GenerateHostnameForOS(osName string) (string, error) {
+	return generateHostnameForOS(rand.Reader, osName)
+}
+
+func generateHostnameForOS(random io.Reader, osName string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(osName)) {
+	case "darwin", "macos":
+		idx, err := randomIndex(random, len(darwinHostnameStems))
+		if err != nil {
+			return "", err
+		}
+		stem := darwinHostnameStems[idx]
+		maxSuffix := min(4, 14-len(stem))
+		suffix, err := randomHostnameSuffix(random, max(3, maxSuffix))
+		if err != nil {
+			return "", err
+		}
+		hostname := stem + "-" + suffix
+		if !hostnamePattern.MatchString(hostname) {
+			return "", fmt.Errorf("generated hostname exceeds portable naming rules")
+		}
+		return hostname, nil
+	case "linux":
+		catalog, err := loadHardwareCatalog()
+		if err != nil {
+			return "", err
+		}
+		mode, err := randomIndex(random, 2)
+		if err != nil {
+			return "", err
+		}
+		var hostname string
+		if mode == 0 {
+			idx, err := randomIndex(random, len(linuxHostnameStems))
+			if err != nil {
+				return "", err
+			}
+			stem := linuxHostnameStems[idx]
+			maxSuffix := min(5, 14-len(stem))
+			suffix, err := randomHostnameSuffix(random, max(3, maxSuffix))
+			if err != nil {
+				return "", err
+			}
+			hostname = stem + "-" + strings.ToLower(suffix)
+		} else {
+			idx, err := randomIndex(random, len(catalog.computers))
+			if err != nil {
+				return "", err
+			}
+			suffix, err := randomHostnameSuffix(random, 6)
+			if err != nil {
+				return "", err
+			}
+			hostname = strings.ToLower(catalog.computers[idx].prefix + "-" + suffix)
+		}
+		if !hostnamePattern.MatchString(hostname) {
+			return "", fmt.Errorf("generated hostname exceeds portable naming rules")
+		}
+		return hostname, nil
+	default:
+		return generateHostname(random)
+	}
+}

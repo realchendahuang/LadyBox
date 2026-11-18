@@ -69,6 +69,7 @@ type guestObservation struct {
 	SystemTimezone      string             `json:"system_timezone"`
 	LocaleValid         bool               `json:"locale_valid"`
 	LocaltimeTarget     string             `json:"localtime_target,omitempty"`
+	UnixTimeMs          *int64             `json:"unix_time_ms,omitempty"`
 	UTCOffsetExpected   *int               `json:"utc_offset_expected,omitempty"`
 	UTCOffsetActual     *int               `json:"utc_offset_actual,omitempty"`
 	UTCOffsetSystem     *int               `json:"utc_offset_system,omitempty"`
@@ -374,6 +375,19 @@ func (s *Server) browserExitObservation(ctx context.Context, cfg cage.Config) (b
 	}
 }
 
+const maxGuestClockSkew = 30 * time.Second
+
+func guestClockSkewIssue(v guestObservation, hostNow time.Time) string {
+	if v.UnixTimeMs == nil {
+		return ""
+	}
+	delta := time.Duration(*v.UnixTimeMs-hostNow.UnixMilli()) * time.Millisecond
+	if delta > maxGuestClockSkew || delta < -maxGuestClockSkew {
+		return fmt.Sprintf("客机系统时钟与标准时间偏差过大（偏差 %.1f 秒，允许上限 30 秒）", delta.Seconds())
+	}
+	return ""
+}
+
 func guestSettingsMatch(v guestObservation, cfg cage.Config) bool {
 	return linuxGuestSettingsMismatch(v, cfg) == ""
 }
@@ -401,6 +415,9 @@ func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
 	}
 	if issue := effectiveTimezoneIssue(v, cfg); issue != "" {
 		mismatches = append(mismatches, issue)
+	}
+	if skew := guestClockSkewIssue(v, time.Now()); skew != "" {
+		mismatches = append(mismatches, skew)
 	}
 	return strings.Join(mismatches, "；")
 }
@@ -788,6 +805,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 		if boundaryErr != nil {
 			return boundaryErr
 		}
+		if skew := guestClockSkewIssue(boundary, time.Now()); skew != "" {
+			set("guest_settings", cage.CheckFailed, skew, "同步云端主机系统时钟后重新检测")
+		}
 	} else {
 		shares, networkLayout := s.inspectVMLayout()
 		private, err := os.CreateTemp(s.profile, ".cage-private-probe-*")
@@ -873,14 +893,25 @@ func (s *Server) runSafetyCheck() (returned error) {
 			}
 		}
 		boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
+		if boundaryErr == nil && linuxProbe && guestClockSkewIssue(boundary, time.Now()) != "" {
+			if _, syncErr := s.guestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+				if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
+					boundary.UnixTimeMs = refreshed.UnixTimeMs
+					boundary.UTCOffsetActual = refreshed.UTCOffsetActual
+					boundary.UTCOffsetSystem = refreshed.UTCOffsetSystem
+					boundary.UTCOffsetExpected = refreshed.UTCOffsetExpected
+				}
+			}
+		}
 		after, err = client.Status(ctx)
 		_ = diagnostics.New(s.profile).Record("info", "safety-probe", fmt.Sprintf("stage=boundary error=%v status_error=%v observation=%+v counters_before=%+v counters_after=%+v shares=%t network_layout=%t", boundaryErr, err, boundary, state.Counters, after.Counters, shares, networkLayout))
 		if err != nil {
 			return err
 		}
 		if boundaryErr == nil {
-			if s.guestSettingsOK(boundary, cfg) {
-				evidence := "客机进程与系统的时区和语言读回结果符合已应用配置"
+			skewIssue := guestClockSkewIssue(boundary, time.Now())
+			if s.guestSettingsOK(boundary, cfg) && skewIssue == "" {
+				evidence := "客机进程与系统的时区、语言及绝对时钟读回结果符合已应用配置"
 				if linuxProbe {
 					evidence += "；进程与系统时区文件的实际 UTC 偏移均符合已应用时区"
 				}
@@ -891,8 +922,10 @@ func (s *Server) runSafetyCheck() (returned error) {
 					if detail := linuxGuestSettingsMismatch(boundary, cfg); detail != "" {
 						evidence += "：" + detail
 					}
+				} else if skewIssue != "" {
+					evidence += "：" + skewIssue
 				}
-				set("guest_settings", cage.CheckFailed, evidence, "重新应用时区与语言后重启环境")
+				set("guest_settings", cage.CheckFailed, evidence, "同步系统时钟并重新应用时区与语言后重启环境")
 			}
 			_, _ = shared.Seek(0, io.SeekStart)
 			sharedData, _ := io.ReadAll(io.LimitReader(shared, 256))
@@ -1186,11 +1219,11 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		ip, err = probe(ctx, cfg)
 		timing.stage("exit_ip")
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && s.deferTimedOutExitProbe(ctx, client, state) {
-				timing.result = "exit_timeout_retry"
-				return
+			if errors.Is(err, context.DeadlineExceeded) {
+				issue = "宿主出口采样超时，外网已暂停并等待后台自动重检"
+			} else {
+				issue = "宿主出口采样失败，外网已暂停：" + diagnostics.Redact(usererror.Display("读取宿主出口", err, "请重新检测。").Error())
 			}
-			issue = "宿主出口采样失败，外网已暂停：" + diagnostics.Redact(usererror.Display("读取宿主出口", err, "请重新检测。").Error())
 			recoverable = true
 		} else {
 			result, message := s.checkExitPolicy(ctx, cfg, ip)
@@ -1204,9 +1237,22 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	if issue == "" {
 		guest, e := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone})
 		timing.stage("guest_settings")
-		if e != nil || !s.guestSettingsOK(guest, cfg) {
+		if e == nil && s.windowsGuest == nil && s.macosGuest == nil && guestClockSkewIssue(guest, time.Now()) != "" {
+			if _, syncErr := s.guestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+				if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil {
+					guest = refreshed
+				}
+			}
+		}
+		if e != nil {
 			issue = "系统时区或语言的运行状态无法确认，请重新检测"
-			recoverable = e != nil
+			recoverable = true
+		} else if skew := guestClockSkewIssue(guest, time.Now()); skew != "" {
+			issue = skew
+			recoverable = false
+		} else if !s.guestSettingsOK(guest, cfg) {
+			issue = "系统时区或语言的运行状态无法确认，请重新检测"
+			recoverable = false
 		}
 	}
 	if issue == "" && s.macosGuest != nil {
@@ -1230,34 +1276,6 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	}
 	s.finishSafetyObservation(ctx, client, state, ip, issue, recoverable)
 	timing.stage("finish_observation")
-}
-
-// Keep the already granted lease unchanged while retrying a timed-out exit
-// query. The gate's own timer still closes all connections at its deadline.
-func (s *Server) deferTimedOutExitProbe(ctx context.Context, client *cage.GateClient, observed cage.GateStatus) bool {
-	s.safetyOp.Lock()
-	defer s.safetyOp.Unlock()
-	s.mu.Lock()
-	blocked := s.networkMonitorBlockedLocked()
-	s.mu.Unlock()
-	if blocked || ctx.Err() != nil {
-		return true
-	}
-	cfg, err := loadConfig(s.configPath)
-	if err != nil || cfg.Fingerprint() != observed.Configuration {
-		return false
-	}
-	current, err := client.Status(ctx)
-	if err != nil {
-		return true // The existing gate expires independently if it is unreachable.
-	}
-	if current.RunID != observed.RunID || current.Epoch != observed.Epoch || current.Mode != cage.GateOpen {
-		return true // A newer transition owns this gate.
-	}
-	s.mu.Lock()
-	s.safety.monitorError = "出口检测暂时超时，正在重试；现有联网许可未延长"
-	s.mu.Unlock()
-	return true
 }
 
 // Recheck the user operation and configuration at the actual lease write.

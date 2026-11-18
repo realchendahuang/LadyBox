@@ -14,9 +14,44 @@ import { checkedBrowserProfile } from "./browser-protocol.mjs";
 const data = path.join(homedir(), "Library", "Application Support", "Cage");
 const editors = new Map();
 
+async function resolveEditorFolder(id) {
+  const natural = path.join(homedir(), "Projects", id);
+  const legacy = path.join(homedir(), "Cage", "Projects", id);
+  try {
+    await lstat(natural);
+    return natural;
+  } catch {}
+  try {
+    await lstat(legacy);
+    return legacy;
+  } catch {}
+  return natural;
+}
+
+async function openIsolatedEditorWindow(url, id, fallbackLaunch) {
+  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  const profileDir = path.join(data, "EditorProfiles", id);
+  await mkdir(profileDir, { mode: 0o700, recursive: true });
+  try {
+    await lstat(chrome);
+    const child = spawn(chrome, [
+      "--user-data-dir=" + profileDir,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-sync",
+      "--disable-background-networking",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--app=" + url,
+    ], { detached: true, stdio: "ignore" });
+    child.unref();
+  } catch {
+    await fallbackLaunch(url);
+  }
+}
+
 async function openEditor(id, restart, launch) {
   if (!/^[a-f0-9]{24}$/.test(id)) throw new Error("项目标识无效");
-  const folder = path.join(homedir(), "Cage", "Projects", id);
+  const folder = await resolveEditorFolder(id);
   let editor = editors.get(id);
   if (restart && editor) {
     editors.delete(id);
@@ -71,7 +106,7 @@ async function openEditor(id, restart, launch) {
   const callback = await browserCallback(hostname, (_, response) => {
     response.writeHead(303, { "Set-Cookie": cookies, Location: address.href }).end();
   });
-  try { await launch(callback.url); await callback.result; }
+  try { await openIsolatedEditorWindow(callback.url, id, launch); await callback.result; }
   finally { callback.close(); }
 }
 

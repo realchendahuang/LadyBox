@@ -11,10 +11,11 @@ export async function playwrightPhonePipe(chromium, binary, args) {
   const prefix = "--user-data-dir=";
   const directory = args.find(arg => arg.startsWith(prefix))?.slice(prefix.length);
   if (!directory || !path.isAbsolute(directory)) throw new Error("手机资料目录无效");
-  const filtered = args.filter(arg => !arg.startsWith(prefix) && !["--remote-debugging-pipe", "--headless=new", "about:blank"].includes(arg));
+  const filtered = args.filter(arg => !arg.startsWith(prefix) && !["--remote-debugging-pipe", "about:blank"].includes(arg));
+  if (!filtered.includes("--headless=new")) filtered.unshift("--headless=new");
   const context = await chromium.launchPersistentContext(directory, {
     executablePath: binary, headless: true, chromiumSandbox: true,
-    args: filtered, ignoreDefaultArgs: ["--enable-automation"],
+    args: filtered, ignoreDefaultArgs: ["--enable-automation", "--headless", "--headless=old"],
   });
   let connection;
   try { connection = await context.browser().newBrowserCDPSession(); }

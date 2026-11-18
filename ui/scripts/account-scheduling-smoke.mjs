@@ -37,7 +37,7 @@ try{
   const policy=page.getByRole("combobox",{name:"新会话切换授权",exact:true});
   const before=(await policy.boundingBox()).y;
   await select.click();
-  assert.ok((await policy.boundingBox()).y>before+20,"options must occupy layout space");
+  assert.ok(Math.abs((await policy.boundingBox()).y-before)<1,"floating options must not shift layout");
   await select.press("End");await select.press("Enter");
   await page.getByRole("region",{name:"账号优先顺序"}).count();
   assert.equal(scheduling.mode,"sequential");

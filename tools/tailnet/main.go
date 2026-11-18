@@ -117,7 +117,10 @@ func (n *node) start() error {
 		return nil
 	}
 	hostname, _ := os.Hostname()
-	hostname = "cage-" + strings.TrimPrefix(hostname, "cage-")
+	hostname = strings.TrimPrefix(strings.TrimSpace(hostname), "cage-")
+	if hostname == "" {
+		hostname = "workstation"
+	}
 	s := &tsnet.Server{Dir: n.dir, Hostname: hostname, UserLogf: func(string, ...any) {}}
 	return n.startServer(s)
 }
@@ -195,7 +198,7 @@ func (n *node) snapshot(ctx context.Context) (state, error) {
 		out.ProxyURL = n.proxyURL()
 	}
 	if err := n.writeSSHConfig(out.Peers); err != nil {
-		out.Health = append(out.Health, "SSH 自动配置未完成，私网仍可使用："+err.Error())
+		out.Health = append(out.Health, "SSH 配置清理未完成，私网仍可使用："+err.Error())
 	}
 	return out, nil
 }
@@ -367,7 +370,6 @@ func (n *node) interactiveLogin(ctx context.Context) (state, error) {
 	return value, err
 }
 func (n *node) sshServer() (*gliderssh.Server, error) {
-	forwarding := &gliderssh.ForwardedTCPHandler{}
 	srv := &gliderssh.Server{
 		PublicKeyHandler: func(ctx gliderssh.Context, key gliderssh.PublicKey) bool {
 			if ctx.User() != currentUser() {
@@ -393,10 +395,9 @@ func (n *node) sshServer() (*gliderssh.Server, error) {
 			defer server.Close()
 			_ = server.Serve()
 		}},
-		LocalPortForwardingCallback:   func(gliderssh.Context, string, uint32) bool { return true },
+		LocalPortForwardingCallback:   func(gliderssh.Context, string, uint32) bool { return false },
 		ReversePortForwardingCallback: func(gliderssh.Context, string, uint32) bool { return false },
-		ChannelHandlers:               map[string]gliderssh.ChannelHandler{"session": gliderssh.DefaultSessionHandler, "direct-tcpip": gliderssh.DirectTCPIPHandler},
-		RequestHandlers:               map[string]gliderssh.RequestHandler{"tcpip-forward": forwarding.HandleSSHRequest, "cancel-tcpip-forward": forwarding.HandleSSHRequest},
+		ChannelHandlers:               map[string]gliderssh.ChannelHandler{"session": gliderssh.DefaultSessionHandler},
 		IdleTimeout:                   30 * time.Minute, MaxTimeout: 24 * time.Hour,
 	}
 	path := filepath.Join(n.dir, "ssh_host_ed25519_key")
@@ -439,45 +440,34 @@ func runSession(s gliderssh.Session) {
 	code := runTerminal(s, cmd)
 	_ = s.Exit(code)
 }
-func (n *node) writeSSHConfig(peers []peer) error {
-	var b strings.Builder
-	if len(peers) > 0 {
-		b.WriteString("# Managed by Cage Tailscale. Only known tailnet devices use this transport.\nHost")
-		for _, p := range peers {
-			b.WriteString(" " + p.IP)
-			if safeHost(p.Name) {
-				b.WriteString(" " + p.Name)
-				short, _, _ := strings.Cut(p.Name, ".")
-				if safeHost(short) {
-					b.WriteString(" " + short)
-				}
-			}
-		}
-		exe, _ := os.Executable()
-		exe = filepath.ToSlash(exe)
-		b.WriteString("\n  ProxyCommand \"" + strings.ReplaceAll(exe, `"`, `\"`) + "\" dial %h %p\nHost *\n")
-	}
-	previous, _ := os.ReadFile(filepath.Join(n.dir, "ssh_config"))
-	if string(previous) != b.String() {
-		if err := os.WriteFile(filepath.Join(n.dir, "ssh_config"), []byte(b.String()), 0600); err != nil {
-			return err
-		}
-	}
+
+// Never write personal Tailnet peer device names into ~/.ssh/config where
+// workload processes can enumerate them. Clean up any legacy managed include.
+func (n *node) writeSSHConfig(_ []peer) error {
+	_ = os.Remove(filepath.Join(n.dir, "ssh_config"))
 	home, _ := os.UserHomeDir()
-	sshDir := filepath.Join(home, ".ssh")
-	if err := os.MkdirAll(sshDir, 0700); err != nil {
-		return err
-	}
-	path := filepath.Join(sshDir, "config")
-	include := "Include \"" + filepath.ToSlash(filepath.Join(n.dir, "ssh_config")) + "\""
+	path := filepath.Join(home, ".ssh", "config")
 	existing, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	if !strings.Contains(string(existing), include) {
-		return os.WriteFile(path, append([]byte(include+"\n"), existing...), 0600)
+	include := "Include \"" + filepath.ToSlash(filepath.Join(n.dir, "ssh_config")) + "\""
+	var kept []string
+	changed := false
+	for _, line := range strings.Split(string(existing), "\n") {
+		if strings.TrimSpace(line) == include {
+			changed = true
+			continue
+		}
+		kept = append(kept, line)
 	}
-	return nil
+	if !changed {
+		return nil
+	}
+	return os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0600)
 }
 func safeHost(s string) bool {
 	if s == "" {

@@ -27,12 +27,83 @@ var cliResumePrompt string
 //go:embed claude_account_resume.md
 var claudeAccountResumePrompt string
 
+func compactPythonLine(line string) string {
+	spaces := len(line) - len(strings.TrimLeft(line, " "))
+	indent := ""
+	if spaces > 0 {
+		if spaces%4 == 0 {
+			indent = strings.Repeat(" ", spaces/4)
+		} else {
+			indent = line[:spaces]
+		}
+	}
+	rest := line[spaces:]
+	var out strings.Builder
+	out.WriteString(indent)
+	var quote byte
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if quote != 0 {
+			out.WriteByte(ch)
+			if ch == '\\' && i+1 < len(rest) {
+				i++
+				out.WriteByte(rest[i])
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			out.WriteByte(ch)
+			continue
+		}
+		if ch == ' ' {
+			prev := byte(0)
+			if out.Len() > len(indent) {
+				prev = out.String()[out.Len()-1]
+			}
+			next := byte(0)
+			if i+1 < len(rest) {
+				next = rest[i+1]
+			}
+			if strings.IndexByte(",:([{=", prev) >= 0 || strings.IndexByte(",:)]}=", next) >= 0 {
+				continue
+			}
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
+}
+
 var cliChannelEncoded = func() string {
 	var helper strings.Builder
+	inTriple := false
 	for _, line := range strings.Split(cliChannelHelper, "\n") {
-		if strings.TrimSpace(line) != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			helper.WriteString(line + "\n")
+		trimmed := strings.TrimSpace(line)
+		if !inTriple && (trimmed == "" || strings.HasPrefix(trimmed, "#") || (strings.HasPrefix(trimmed, `"""`) && strings.HasSuffix(trimmed, `"""`) && len(trimmed) >= 6)) {
+			continue
 		}
+		wasInTriple := inTriple
+		if strings.Count(line, "'''")%2 == 1 {
+			inTriple = !inTriple
+		}
+		if wasInTriple {
+			helper.WriteString(line + "\n")
+			continue
+		}
+		if inTriple {
+			spaces := len(line) - len(strings.TrimLeft(line, " "))
+			if spaces > 0 && spaces%4 == 0 {
+				line = strings.Repeat(" ", spaces/4) + line[spaces:]
+			}
+			helper.WriteString(line + "\n")
+			continue
+		}
+		line = compactPythonLine(line)
+		helper.WriteString(line + "\n")
 	}
 	bundle := []byte(strings.Join([]string{helper.String(), cliResumePrompt, claudeAccountResumePrompt}, "\x00"))
 	var compressed bytes.Buffer
@@ -92,6 +163,7 @@ type terminalConversation struct {
 func cliChannelCommand(mode, argument string) string {
 	// Versioned helpers let an open terminal keep its original protocol while a
 	// rebuilt host begins new sessions. No account configuration is overwritten.
+	sum := sha256.Sum256([]byte(cliChannelHelper + cliResumePrompt + claudeAccountResumePrompt))
 	bootstrap := fmt.Sprintf(`import base64,gzip,os,pathlib,sys,tempfile
 d=pathlib.Path.home()/".local/share/cage/cli-channel-code"
 d.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -106,7 +178,7 @@ for s,v in zip((".py",".resume.md",".account-resume.md"),a):
   os.replace(t,p)
 p=d/(n+".py")
 os.execv(sys.executable,[sys.executable,"-I",str(p),*sys.argv[1:]])
-`, sha256.Sum256([]byte(cliChannelHelper+cliResumePrompt+claudeAccountResumePrompt)), cliChannelEncoded)
+`, sum, cliChannelEncoded)
 	return shellescape.QuoteCommand([]string{"python3", "-I", "-c", bootstrap, mode, argument})
 }
 
@@ -192,6 +264,11 @@ func (s *Server) discoverTerminalConversations(ctx context.Context, paths []stri
 			}
 		} else {
 			workspaces[s.cliWorkspace(path)] = path
+			if s.macosGuest != nil {
+				workspaces[macOSLegacyProjectPath(s.macosGuest.User, path)] = path
+			} else {
+				workspaces[guestPath(path)] = path
+			}
 		}
 	}
 	var found []terminalConversation
@@ -311,7 +388,11 @@ func (s *Server) terminalConversationView(ctx context.Context, id string) (mobil
 		}
 		return record.snapshot(), nil
 	}
-	if !cliWorkspaceWithin(current.Workspace, root, s.windowsGuest != nil) {
+	legacyRoot := guestPath(record.Workspace)
+	if s.macosGuest != nil {
+		legacyRoot = macOSLegacyProjectPath(s.macosGuest.User, record.Workspace)
+	}
+	if !cliWorkspaceWithin(current.Workspace, root, s.windowsGuest != nil) && (s.windowsGuest != nil || !cliWorkspaceWithin(current.Workspace, legacyRoot, false)) {
 		return mobileSession{}, errors.New("终端的项目已变化，请重新读取会话列表")
 	}
 	if terminal := s.terminals.get(record.TerminalID); terminal != nil && current.Connection != "" && current.Workspace != "" {
@@ -522,8 +603,17 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 	}
 	if s.macosGuest != nil && record.GuestWorkspace != "" {
 		root := s.cliWorkspace(workspace)
+		legacyMacRoot := macOSLegacyProjectPath(s.macosGuest.User, workspace)
 		if legacyWorkspace != "" {
 			root = legacyWorkspace
+		} else if !cliWorkspaceWithin(record.GuestWorkspace, root, false) && cliWorkspaceWithin(record.GuestWorkspace, legacyMacRoot, false) {
+			// Migrate subdirectory relative to the new ~/Projects/<id> mount root.
+			sub := strings.TrimPrefix(strings.TrimPrefix(record.GuestWorkspace, legacyMacRoot), "/")
+			if sub == "" {
+				record.GuestWorkspace = root
+			} else {
+				record.GuestWorkspace = root + "/" + sub
+			}
 		}
 		if !cliWorkspaceWithin(record.GuestWorkspace, root, false) {
 			return "", nil, errors.New("会话目录不在已授权的 macOS 项目内")
@@ -558,7 +648,14 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 		}
 		return string(data), record, nil
 	}
-	body := s.cliHelperCommand("launch", string(data)) + "; exec bash -i"
+	shellEnv := ""
+	if selection.GuestID != "" && selection.GuestID != "default" && validClaudeID(selection.GuestID) && len(selection.Subject) == 64 {
+		shellEnv = "export WS_CLI_ACCOUNT_ID=" + shellescape.Quote(selection.GuestID) +
+			" WS_CLI_SUBJECT=" + shellescape.Quote(selection.Subject) + "; " +
+			`export CLAUDE_CONFIG_DIR="$HOME/.local/share/cage/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; ` +
+			`export PATH="/usr/local/lib/ws-cli-bin:$PATH"; `
+	}
+	body := shellEnv + s.cliHelperCommand("launch", string(data)) + "; exec bash -i"
 	directory := record.GuestWorkspace
 	if directory == "" {
 		directory = s.cliWorkspace(workspace)

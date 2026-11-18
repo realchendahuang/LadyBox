@@ -255,9 +255,13 @@ func (s *Server) purgeSession(ctx context.Context, id string) error {
 	executions := append([]claudeExecution{}, record.Executions...)
 	executions = append(executions, claudeExecution{record.CLIID, record.Account, record.GuestConfig})
 	for _, execution := range executions {
+		targetWS := s.cliWorkspace(record.Workspace)
+		if record.GuestWorkspace != "" {
+			targetWS = record.GuestWorkspace
+		}
 		input := map[string]any{
 			"cli_id": execution.CLIID, "config": execution.Config,
-			"account": execution.Account.GuestID, "workspace": guestPath(record.Workspace),
+			"account": execution.Account.GuestID, "workspace": targetWS,
 			"expect_history": execution.CLIID != record.CLIID || record.Resume,
 		}
 		if err := s.windowsConversationInput(record, input); err != nil {

@@ -11,7 +11,7 @@ const descriptions = {
   Starting: "正在连接 Tailscale，设备清单会在连接成功后自动更新。",
 };
 const deviceName = peer => peer.hostname || peer.name?.split(".")[0] || peer.ip;
-function DeviceIcon({ os }) { return ["android", "iOS"].includes(os) ? <Smartphone size={20} /> : <Monitor size={20} />; }
+function DeviceIcon({ os }) { return ["android", "iOS"].includes(os) ? <Smartphone size={16} /> : <Monitor size={16} />; }
 
 export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, onConfirm }) {
   const [state, setState] = useState(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);

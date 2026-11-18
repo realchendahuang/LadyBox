@@ -1,21 +1,85 @@
 // Self-contained: run only in an isolated local diagnostic document. No page
 // URLs, account data, device IDs, serials, cookies or permissions are collected.
 export async function collectDeviceObservation() {
+  let webdriverNative = true;
+  try {
+    if (typeof Navigator === "function" && Navigator.prototype) {
+      const desc = Object.getOwnPropertyDescriptor(Navigator.prototype, "webdriver");
+      const own = Object.getOwnPropertyDescriptor(navigator, "webdriver");
+      webdriverNative = Boolean(!own && desc?.get && Function.prototype.toString.call(desc.get).includes("[native code]"));
+    }
+  } catch { webdriverNative = false; }
+  let timezone = "";
+  try { timezone = String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").slice(0, 64); } catch {}
+  const languages = Array.isArray(navigator.languages) ? navigator.languages.slice(0, 16).map(item => String(item).slice(0, 32)) : [];
   const result = {
     user_agent: navigator.userAgent,
     platform: navigator.platform,
+    language: String(navigator.language || "").slice(0, 32),
+    languages,
+    timezone,
+    webdriver: Boolean(navigator.webdriver),
+    webdriver_native: webdriverNative,
     client_hints: navigator.userAgentData ? {
       brands: navigator.userAgentData.brands.map(item => ({ brand: item.brand, version: item.version })),
       platform: navigator.userAgentData.platform,
       mobile: navigator.userAgentData.mobile,
     } : null,
-    screen: { width: screen.width, height: screen.height, color_depth: screen.colorDepth, pixel_ratio: devicePixelRatio },
-    viewport: { width: innerWidth, height: innerHeight },
+    screen: {
+      width: screen.width,
+      height: screen.height,
+      avail_width: Number.isFinite(screen.availWidth) ? screen.availWidth : screen.width,
+      avail_height: Number.isFinite(screen.availHeight) ? screen.availHeight : screen.height,
+      color_depth: screen.colorDepth,
+      pixel_ratio: devicePixelRatio,
+    },
+    viewport: {
+      width: innerWidth,
+      height: innerHeight,
+      outer_width: typeof outerWidth === "number" ? outerWidth : innerWidth,
+      outer_height: typeof outerHeight === "number" ? outerHeight : innerHeight,
+    },
+    worker: { state: "unavailable", timezone: "", language: "", languages: [], platform: "", user_agent: "" },
     canvas: { state: "unavailable" },
     webgl: { state: "unavailable", vendor: "", renderer: "", version: "" },
     audio: { state: "unavailable", labels: [] },
     webgpu: Boolean(navigator.gpu),
   };
+  try {
+    if (typeof Worker === "function" && typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
+      const blob = new Blob([
+        "self.onmessage=()=>{let tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{};" +
+        "self.postMessage({timezone:tz,language:self.navigator.language||'',languages:Array.from(self.navigator.languages||[]).slice(0,16)," +
+        "platform:self.navigator.platform||'',user_agent:self.navigator.userAgent||''});};",
+      ], { type: "text/javascript" });
+      const blobURL = URL.createObjectURL(blob);
+      let worker;
+      try {
+        worker = new Worker(blobURL);
+        const observed = await Promise.race([
+          new Promise(resolve => {
+            worker.onmessage = event => resolve(event.data);
+            worker.onerror = () => resolve(null);
+            worker.postMessage(1);
+          }),
+          new Promise(resolve => setTimeout(() => resolve(null), 800)),
+        ]);
+        if (observed && typeof observed === "object") {
+          result.worker = {
+            state: "observed",
+            timezone: String(observed.timezone || "").slice(0, 64),
+            language: String(observed.language || "").slice(0, 32),
+            languages: Array.isArray(observed.languages) ? observed.languages.slice(0, 16).map(x => String(x).slice(0, 32)) : [],
+            platform: String(observed.platform || "").slice(0, 128),
+            user_agent: String(observed.user_agent || "").slice(0, 1024),
+          };
+        }
+      } finally {
+        try { worker?.terminate(); } catch {}
+        try { URL.revokeObjectURL(blobURL); } catch {}
+      }
+    }
+  } catch { result.worker.state = "unavailable"; }
   try {
     const canvas = document.createElement("canvas"); canvas.width = 96; canvas.height = 32;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });

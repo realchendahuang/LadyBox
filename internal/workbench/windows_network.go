@@ -125,8 +125,8 @@ func ServeWindowsPacketNetwork(configPath string) error {
 		}
 	}()
 	network, err := virtualnetwork.New(&types.Configuration{
-		Subnet: "192.168.127.0/24", GatewayIP: "192.168.127.1", GatewayMacAddress: "5a:94:ef:e4:0c:dd", MTU: 1500,
-		DHCPStaticLeases: map[string]string{"192.168.127.2": "5a:94:ef:e4:0c:ee"},
+		Subnet: "192.168.127.0/24", GatewayIP: "192.168.127.1", GatewayMacAddress: "00:15:5d:e4:0c:dd", MTU: 1500,
+		DHCPStaticLeases: map[string]string{"192.168.127.2": "00:15:5d:e4:0c:ee"},
 		NAT:              map[string]string{}, Forwards: map[string]string{}, Outbound: gate.Allows, DialContext: gate.DialContext, DNSExchange: gate.ExchangeDNS,
 	})
 	if err != nil {

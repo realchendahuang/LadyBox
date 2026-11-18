@@ -208,7 +208,7 @@ func (g *macWorkspaceGuest) execute(channel ssh.Channel, command string) uint32 
 		if files == nil || args[2] != g.guestPath {
 			return 1
 		}
-		file, err := files.Open(filepath.Join(g.hostPath, args[3]))
+		file, err := files.Open("/" + args[3])
 		if err != nil {
 			return 1
 		}
@@ -241,7 +241,7 @@ func (g *macWorkspaceGuest) execute(channel ssh.Channel, command string) uint32 
 				g.mu.Lock()
 				files := g.files
 				g.mu.Unlock()
-				file, err := files.OpenFile(filepath.Join(g.hostPath, ".cage-share-probe-boundary"), os.O_WRONLY|os.O_TRUNC)
+				file, err := files.OpenFile("/.cage-share-probe-boundary", os.O_WRONLY|os.O_TRUNC)
 				if err != nil {
 					return 1
 				}

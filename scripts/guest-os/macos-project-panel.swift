@@ -52,10 +52,11 @@ private func matchesInstalledProjectApp(pid: pid_t) -> Bool {
 
 func pendingProjectPanel(_ path: String) throws -> ProjectPanel {
     let missing = Failure(7, "no_project_panel")
-    let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Cage/Projects", isDirectory: true)
+    let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Projects", isDirectory: true)
+    let legacyDirectory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Cage/Projects", isDirectory: true)
     let leaf = (path as NSString).lastPathComponent
     guard leaf.range(of: "^[a-f0-9]{24}$", options: .regularExpression) != nil,
-          path == directory.appendingPathComponent(leaf).path else { throw missing }
+          (path == directory.appendingPathComponent(leaf).path || path == legacyDirectory.appendingPathComponent(leaf).path) else { throw missing }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let socketPath = NSHomeDirectory() + "/Library/Application Support/Cage/project-terminal.sock"

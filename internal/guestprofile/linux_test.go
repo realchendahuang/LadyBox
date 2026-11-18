@@ -33,9 +33,14 @@ const flags = ["--no-first-run", "--window-size=1440,900"];
 const directory = "/usr/local/lib/cage-split";
 {"name": "Cage browser panes"}
 `)
-	for _, want := range []string{"sink_name=speakers", "speakers.monitor", "--disable-webgl", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tabs"`} {
+	for _, want := range []string{"sink_name=speakers", "speakers.monitor", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tabs"`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"--disable-webgl", "--disable-3d-apis"} {
+		if strings.Contains(s, forbidden) {
+			t.Fatalf("rendered self-incriminating flag %q", forbidden)
 		}
 	}
 	if p.Linux(s) != s {

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 )
@@ -87,5 +88,22 @@ func TestSafetyProbeEnvironmentStageReportsEffectiveTimezone(t *testing.T) {
 	}
 	if err = json.Unmarshal(output, &v); err != nil || v.UTCOffsetActual == nil || *v.UTCOffsetActual != 0 || v.UTCOffsetExpected == nil || *v.UTCOffsetExpected != 28800 {
 		t.Fatalf("offset mismatch not observable: %s %v", output, err)
+	}
+	if v.UnixTimeMs == nil || guestClockSkewIssue(v, time.Now()) != "" {
+		t.Fatalf("valid guest unix_time_ms missing or falsely flagged: %+v", v.UnixTimeMs)
+	}
+}
+
+func TestGuestClockSkewGateRejectsDriftedClock(t *testing.T) {
+	now := time.Unix(1_760_000_000, 0)
+	near := now.Add(15 * time.Second).UnixMilli()
+	if issue := guestClockSkewIssue(guestObservation{UnixTimeMs: &near}, now); issue != "" {
+		t.Fatalf("15s skew falsely rejected: %s", issue)
+	}
+	for _, delta := range []time.Duration{45 * time.Second, -45 * time.Second} {
+		drifted := now.Add(delta).UnixMilli()
+		if issue := guestClockSkewIssue(guestObservation{UnixTimeMs: &drifted}, now); !strings.Contains(issue, "偏差过大") {
+			t.Fatalf("skew %v was not rejected: %q", delta, issue)
+		}
 	}
 }

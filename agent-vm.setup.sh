@@ -135,11 +135,21 @@ export PATH="$HOME/.local/bin:$PATH"
 # apt-get` below went out without the proxy and failed (#25). Keeping them
 # through sudo covers this script and every VM cloned from this base. Checked
 # with visudo before it is installed: a broken sudoers file breaks sudo.
-printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
-  > /tmp/agent-vm-proxy.sudoers
-sudo visudo -cqf /tmp/agent-vm-proxy.sudoers
-sudo install -m 0440 -o root -g root /tmp/agent-vm-proxy.sudoers /etc/sudoers.d/10-agent-vm-proxy
-rm -f /tmp/agent-vm-proxy.sudoers
+if [[ "${CLAUDE_CAGE:-}" != 1 ]]; then
+  printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
+    > /tmp/agent-vm-proxy.sudoers
+  sudo visudo -cqf /tmp/agent-vm-proxy.sudoers
+  sudo install -m 0440 -o root -g root /tmp/agent-vm-proxy.sudoers /etc/sudoers.d/10-agent-vm-proxy
+  rm -f /tmp/agent-vm-proxy.sudoers
+else
+  # Cage routes packets transparently at the virtual gateway and must never
+  # leave proxy sudoers or proxy environment variables inside the guest image.
+  sudo rm -f /etc/sudoers.d/10-agent-vm-proxy
+  if [[ -f /etc/environment ]]; then
+    sudo sed -i -E '/^(http|https|ftp|all|no|HTTP|HTTPS|FTP|ALL|NO)_proxy=/Id' /etc/environment
+  fi
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY NO_PROXY http_proxy https_proxy all_proxy ftp_proxy no_proxy
+fi
 
 # Disable needrestart's interactive prompts
 sudo mkdir -p /etc/needrestart/conf.d
@@ -734,6 +744,23 @@ if [[ "$INSTALL_MCP_PLAYWRIGHT" == "1" ]] && any_agent_installed; then
   else
     echo "Skipping Playwright MCP config: requires Node.js and Chromium." >&2
   fi
+fi
+
+# Do not bake a shared machine-id or pre-generated ~/.claude.json telemetry ID
+# into the base image; cloned instances must materialize unique identities on boot.
+if [[ -f "$HOME/.claude.json" ]]; then
+  if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+    rm -f "$HOME/.claude.json" "$HOME/.claude/.claude.json"
+  elif jq -e 'has("mcpServers") and (.mcpServers | length > 0)' "$HOME/.claude.json" >/dev/null 2>&1; then
+    jq '{mcpServers: .mcpServers}' "$HOME/.claude.json" > "$HOME/.claude.json.tmp" && mv "$HOME/.claude.json.tmp" "$HOME/.claude.json"
+  else
+    rm -f "$HOME/.claude.json"
+  fi
+fi
+sudo sh -c ': > /etc/machine-id'
+if [[ -e /var/lib/dbus/machine-id && ! -L /var/lib/dbus/machine-id ]]; then
+  sudo rm -f /var/lib/dbus/machine-id
+  sudo ln -sf /etc/machine-id /var/lib/dbus/machine-id
 fi
 
 echo "VM setup complete."

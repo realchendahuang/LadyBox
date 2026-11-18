@@ -111,7 +111,8 @@ func TestClaudeCrossAccountTranscriptResume(t *testing.T) {
 		t.Fatal("completed tool result absent")
 	}
 	target.Store(1)
-	out := run(1, append(append([]string{}, flags...), "--resume", paths[0], "--fork-session", "--session-id", targetID, "follow-up")...)
+	cleanSummary := "Prior conversation context (plain-text summary; completed steps must not be re-executed):\n[Turn 1 User]\ninitial mobile prompt\n[Completed Tool] Bash: completed\n[Turn 1 Assistant]\nisolated tool completed"
+	out := run(1, append(append([]string{}, flags...), "--session-id", targetID, "--append-system-prompt", cleanSummary, "<context_handoff>\n"+cleanSummary+"\n</context_handoff>\n\nfollow-up")...)
 	after, _ := os.ReadFile(marker)
 	sourceAfter, _ := os.ReadFile(paths[0])
 	if string(before) != string(after) {

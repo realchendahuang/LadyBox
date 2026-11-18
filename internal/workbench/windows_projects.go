@@ -94,7 +94,10 @@ func startWindowsProjectTransport(cmd *exec.Cmd, hostPath string, binding window
 	return share, nil
 }
 func validWindowsProjectPath(path, id string) bool {
-	return len(path) < 4096 && len(path) > 3 && path[1] == ':' && path[2] == '\\' && !strings.ContainsAny(path, "\x00\r\n") && strings.HasSuffix(path, "\\Cage\\Projects\\"+id) && !strings.Contains(path, "\\..\\")
+	if len(path) >= 4096 || len(path) <= 3 || path[1] != ':' || path[2] != '\\' || strings.ContainsAny(path, "\x00\r\n") || strings.Contains(path, "\\..\\") {
+		return false
+	}
+	return strings.HasSuffix(path, "\\Projects\\"+id) || strings.HasSuffix(path, "\\Cage\\Projects\\"+id)
 }
 func (s *Server) windowsProjectRequest(ctx context.Context, action string, binding windowsProjectBinding, probe string) (map[string]any, error) {
 	cmd, err := guestos.WindowsRelayCommand(ctx, s.profile, "project-mount")

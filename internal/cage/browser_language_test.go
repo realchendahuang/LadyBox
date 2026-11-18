@@ -120,7 +120,11 @@ func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
 	if err := os.WriteFile(prefs, []byte(`{"intl":{"accept_languages":"en-US","selected_languages":"en-US"},"unrelated":{"keep":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, language := range []string{"zh-TW", "fr-FR", "en-US"} {
+	for language, want := range map[string]string{
+		"zh-TW": "zh-TW,zh,en-US,en",
+		"fr-FR": "fr-FR,fr,en-US,en",
+		"en-US": "en-US,en",
+	} {
 		cmd := exec.Command("python3", "-c", script)
 		cmd.Env = append(os.Environ(), "FIXTURE="+dir, "CAGE_LANGUAGE="+language)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -137,8 +141,45 @@ func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
 		if err := json.Unmarshal(data, &settings); err != nil {
 			t.Fatal(err)
 		}
-		if settings.Intl["accept_languages"] != language || settings.Intl["selected_languages"] != language || !settings.Unrelated["keep"] {
-			t.Fatalf("preference update lost language or unrelated settings: %s", data)
+		if settings.Intl["accept_languages"] != want || settings.Intl["selected_languages"] != want || !settings.Unrelated["keep"] {
+			t.Fatalf("preference update lost language chain or unrelated settings: %s (want %s)", data, want)
 		}
+	}
+}
+
+func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
+	start := strings.Index(guestStart, `case "${CAGE_LANGUAGE:-}:${CAGE_LOCALE:-}" in`)
+	if start < 0 {
+		t.Fatal("locale-gated CJK fontconfig block missing")
+	}
+	end := strings.Index(guestStart[start:], "\nesac\n")
+	if end < 0 {
+		t.Fatal("unterminated fontconfig case block")
+	}
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "71-english-cjk-fallback.conf")
+	snippet := strings.ReplaceAll(guestStart[start:start+end+5], "/etc/fonts/conf.d/71-english-cjk-fallback.conf", conf)
+	snippet = "set -euo pipefail\nsudo() { \"$@\"; }\n" + snippet
+
+	run := func(lang, locale string) {
+		cmd := exec.Command("bash", "-c", snippet)
+		cmd.Env = append(os.Environ(), "CAGE_LANGUAGE="+lang, "CAGE_LOCALE="+locale)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s/%s failed: %v %s", lang, locale, err, out)
+		}
+	}
+	run("zh-CN", "zh_CN.UTF-8")
+	data, err := os.ReadFile(conf)
+	if err != nil || !strings.Contains(string(data), "Noto Sans CJK SC") {
+		t.Fatalf("expected SC fallback in zh-CN: %v %s", err, data)
+	}
+	run("zh-TW", "zh_TW.UTF-8")
+	data, err = os.ReadFile(conf)
+	if err != nil || !strings.Contains(string(data), "Noto Sans CJK TC") {
+		t.Fatalf("expected TC fallback in zh-TW: %v %s", err, data)
+	}
+	run("en-US", "en_US.UTF-8")
+	if _, err := os.Stat(conf); !os.IsNotExist(err) {
+		t.Fatal("non-Chinese locale retained CJK fallback fontconfig")
 	}
 }

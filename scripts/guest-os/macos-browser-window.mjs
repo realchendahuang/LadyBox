@@ -106,7 +106,7 @@ export async function auditBrowser(input, launch) {
         res.setHeader("Content-Type", "text/html; charset=utf-8"); res.end(html);
       });
     }
-    const url = new URL(localPage?.url ?? "http://198.18.0.254/browser-check");
+    const url = new URL(localPage?.url ?? "http://192.0.2.254/browser-check");
     url.hash = new URLSearchParams({ report: callback.url, zone, network: input.network ? "1" : "0" });
     await launch(url.href);
     return await callback.result;
@@ -180,14 +180,25 @@ export function nativeBrowserDispatch({ window, editor, tailnet, settingsInputs,
     const launch = url => window("launch", url ? { url } : {}, signal);
     if (path === "/audit") {
       if (info.login) throw failure("login_active", "请完成当前账号授权后重新检测");
-      if (input.device === true) return auditBrowser(input, launch);
+      const runIsolatedAudit = async () => {
+        const auditID = Math.random().toString(16).slice(2).padEnd(16, "0") + Date.now().toString(16).padStart(16, "0");
+        const isolatedLaunch = url => window("launch", { url, mode: "audit", id: auditID }, signal);
+        try {
+          return await auditBrowser(input, isolatedLaunch);
+        } finally {
+          await window("finish-login", { login: "audit:" + auditID }, signal).catch(() => {});
+        }
+      };
+      if (input.device === true) return runIsolatedAudit();
       observed = undefined;
       let before;
       if (info.profile_pid) {
         try { before = await settingsInputs(info); }
         catch (error) { if (error.code !== "ENOENT") throw error; }
+      } else {
+        await launch();
       }
-      const value = await auditBrowser(input, launch);
+      const value = await runIsolatedAudit();
       // A newly created Chrome profile can finish writing Local State and
       // Preferences a few seconds after the first page finishes rendering.
       let key;

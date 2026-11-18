@@ -21,36 +21,24 @@ func TestExitProbeTimeoutKeepsExistingLeaseWithoutRenewing(t *testing.T) {
 	s.safety.VerifiedAt = time.Now().Add(-time.Minute)
 	before := gate.Status()
 	verified := s.safety.VerifiedAt
-	for i := 0; i < 2; i++ {
-		s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
-			return "", context.DeadlineExceeded
-		})
-		after := gate.Status()
-		if after.Mode != cage.GateOpen || after.Until != before.Until || !s.safety.VerifiedAt.Equal(verified) {
-			t.Fatalf("timeout changed the existing lease: before=%+v after=%+v", before, after)
-		}
-	}
-	client, err := s.gateClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Windows can grant and renew within the same wall-clock tick.
-	// Advance past the grant tick before requiring a later deadline.
-	for !time.Now().Add(cage.GateLease).After(before.Until) {
-		time.Sleep(time.Millisecond)
-	}
-	s.finishSafetyMonitor(context.Background(), client, gate.Status(), "8.8.8.8", "")
-	if !gate.Status().Until.After(before.Until) || s.safety.monitorError != "" {
-		t.Fatalf("successful observation did not renew and clear the retry notice: before=%+v after=%+v monitorError=%q", before, gate.Status(), s.safety.monitorError)
-	}
-	s.safety.VerifiedAt = time.Now().Add(-time.Minute)
-	gate.Close("检查或监测授权已到期")
 	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
-		t.Fatal("expired gate must not probe or reopen")
+		return "", context.DeadlineExceeded
+	})
+	after := gate.Status()
+	if after.Mode != cage.GateClosed || s.recovery.RunID == "" || !s.safety.VerifiedAt.Equal(verified) {
+		t.Fatalf("timeout did not immediately close gate and schedule recovery: before=%+v after=%+v recovery=%+v", before, after, s.recovery)
+	}
+	if s.recovery.RunID != after.RunID || s.recovery.Epoch != after.Epoch || s.recovery.Configuration != after.Configuration {
+		t.Fatalf("recovery not bound to closed gate: recovery=%+v after=%+v", s.recovery, after)
+	}
+	// Repeat monitor tick while already closed must not probe or reopen without full check.
+	s.safety.VerifiedAt = time.Now().Add(-time.Minute)
+	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
+		t.Fatal("closed gate must not probe or reopen")
 		return "", nil
 	})
 	if gate.Status().Mode != cage.GateClosed || s.recovery.RunID == "" {
-		t.Fatal("expired lease did not remain closed and schedule recovery")
+		t.Fatal("timed-out gate did not remain closed with scheduled recovery")
 	}
 }
 

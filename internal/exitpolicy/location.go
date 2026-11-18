@@ -21,7 +21,7 @@ func Lookup(ctx context.Context, client *http.Client, address net.IP) (Location,
 		url            string
 		requireSuccess bool
 	}{
-		{"ipwho.is", "https://ipwho.is/" + address.String() + "?fields=success,ip,country,country_code,region,region_code,city,timezone.id", true},
+		{"ipwho.is", "https://ipwho.is/" + address.String() + "?fields=success,ip,country,country_code,region,region_code,city,timezone.id,connection.asn", true},
 		{"IP.SB", "https://api.ip.sb/geoip/" + address.String(), false},
 		{"ipwhois.app", "https://ipwhois.app/json/" + address.String(), true},
 		{"GeoJS", "https://get.geojs.io/v1/ip/geo/" + address.String() + ".json", false},
@@ -72,6 +72,10 @@ func queryLocation(ctx context.Context, client *http.Client, endpoint string, re
 		RegionCode  string          `json:"region_code"`
 		City        string          `json:"city"`
 		Timezone    json.RawMessage `json:"timezone"`
+		ASN         json.RawMessage `json:"asn"`
+		Connection  struct {
+			ASN json.RawMessage `json:"asn"`
+		} `json:"connection"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&v) != nil ||
 		(v.Error != nil && *v.Error) ||
@@ -104,5 +108,29 @@ func queryLocation(ctx context.Context, client *http.Client, endpoint string, re
 	if countryName == "" {
 		countryName = v.Country
 	}
-	return Location{IP: address.String(), Country: countryName, CountryCode: country, Region: v.Region, RegionCode: v.RegionCode, City: v.City, Timezone: timezone, CheckedAt: time.Now()}, nil
+	asn := parseJSONASN(v.ASN)
+	if asn == "" {
+		asn = parseJSONASN(v.Connection.ASN)
+	}
+	return Location{IP: address.String(), Country: countryName, CountryCode: country, Region: v.Region, RegionCode: v.RegionCode, City: v.City, Timezone: timezone, ASN: asn, CheckedAt: time.Now()}, nil
+}
+
+func parseJSONASN(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		// Handle values like "AS15169" or "AS15169 Google LLC".
+		fields := strings.Fields(s)
+		if len(fields) > 0 {
+			return normalizeASN(fields[0])
+		}
+		return ""
+	}
+	var n uint64
+	if json.Unmarshal(raw, &n) == nil && n > 0 {
+		return fmt.Sprintf("AS%d", n)
+	}
+	return ""
 }
