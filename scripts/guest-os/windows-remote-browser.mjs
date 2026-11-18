@@ -17,8 +17,9 @@ if (typeof region.timezone !== "string" || !region.timezone || region.timezone.l
   throw new Error("remote_browser_region_invalid");
 const executable = path.join(root, "chrome-headless-shell-win64", "chrome-headless-shell.exe");
 const proxy = new URL(process.env.HTTPS_PROXY);
+const hasProxyCredentials = proxy.username !== "" || proxy.password !== "";
 if (proxy.protocol !== "http:" || proxy.hostname !== "127.0.0.1" || proxy.port !== "17897" ||
-    !["proxy", "cage"].includes(proxy.username) || !/^[a-f0-9]{64}$/.test(proxy.password)) throw new Error("remote_proxy_invalid");
+    (hasProxyCredentials && (!["proxy", "cage"].includes(proxy.username) || !/^[a-f0-9]{64}$/.test(proxy.password)))) throw new Error("remote_proxy_invalid");
 const service = createWindowsBrowserService({
   remoteHeadless: true,
   executablePath: executable,
@@ -26,7 +27,7 @@ const service = createWindowsBrowserService({
   directory: path.join(homedir(), "Browser"),
   downloadDirectory: path.join(homedir(), "Downloads"),
   homepage: "about:blank",
-  proxyCredentials: { username: proxy.username, password: proxy.password },
+  ...(hasProxyCredentials ? { proxyCredentials: { username: proxy.username, password: proxy.password } } : {}),
 });
 await service.request({ operation: "configure", input: {
   // Match the Windows browser density advertised by the controller. Using 1

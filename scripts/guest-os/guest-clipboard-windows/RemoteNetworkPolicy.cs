@@ -69,7 +69,7 @@ internal static unsafe partial class RemoteNetworkPolicy
                         if (action == "install")
                         {
                             var layer = new Sublayer { Key = sublayerKey, Flags = Persistent, Weight = 0x8000,
-                                Display = new Display { Name = $"Cage remote account {profile.VM:D}" } };
+                                Display = new Display { Name = $"Host network account {profile.VM:D}" } };
                             var result = FwpmSubLayerAdd0(engine, ref layer, IntPtr.Zero);
                             if (result != 0x80320009) Check(result); // FWP_E_ALREADY_EXISTS
                         }
@@ -93,7 +93,7 @@ internal static unsafe partial class RemoteNetworkPolicy
                                 if (action == "install")
                                 {
                                     var filter = new Filter { Key = key, Flags = Persistent, Layer = entry.Layer, Sublayer = sublayerKey,
-                                        Display = new Display { Name = $"Cage remote {profile.VM:D} {entry.Name}" },
+                                        Display = new Display { Name = $"Host network {profile.VM:D} {entry.Name}" },
                                         Count = 1, Conditions = (IntPtr)(&condition), Action = new Action { Type = Block } };
                                     Check(FwpmFilterAdd0(engine, ref filter, IntPtr.Zero, out _));
                                 }

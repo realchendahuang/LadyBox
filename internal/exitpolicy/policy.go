@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
 // Policy is user configuration. Its anchor survives checks and restarts;
@@ -17,11 +18,14 @@ type Policy struct {
 	CountryCode string `json:"country_code,omitempty"`
 	Region      string `json:"region,omitempty"`
 	City        string `json:"city,omitempty"`
+	Timezone    string `json:"timezone,omitempty"`
+	ASN         string `json:"asn,omitempty"`
 }
 
 type Location struct {
 	IP, CountryCode, Region, City string
 	Country, RegionCode, Timezone string
+	ASN                           string
 	CheckedAt                     time.Time
 }
 
@@ -32,6 +36,37 @@ const (
 	Failed  State = "failed"
 	Unknown State = "unknown"
 )
+
+func normalizeASN(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if s == "" || s == "0" || s == "AS0" {
+		return ""
+	}
+	if !strings.HasPrefix(s, "AS") {
+		for i := 0; i < len(s); i++ {
+			if s[i] < '0' || s[i] > '9' {
+				return s
+			}
+		}
+		return "AS" + s
+	}
+	return s
+}
+
+func canonicalPlace(raw string) string {
+	s := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+	for _, suffix := range []string{" state", " province", " prefecture", " city"} {
+		if len(s) > len(suffix) && strings.HasSuffix(s, suffix) {
+			s = strings.TrimSpace(strings.TrimSuffix(s, suffix))
+			break
+		}
+	}
+	return s
+}
+
+func samePlace(a, b string) bool {
+	return canonicalPlace(a) != "" && canonicalPlace(a) == canonicalPlace(b)
+}
 
 func (p Policy) Normalized() Policy {
 	if p.Mode == "" {
@@ -44,6 +79,8 @@ func (p Policy) Normalized() Policy {
 	p.CountryCode = strings.ToUpper(strings.TrimSpace(p.CountryCode))
 	p.Region = strings.Join(strings.Fields(p.Region), " ")
 	p.City = strings.Join(strings.Fields(p.City), " ")
+	p.Timezone = strings.TrimSpace(p.Timezone)
+	p.ASN = normalizeASN(p.ASN)
 	return p
 }
 
@@ -66,6 +103,17 @@ func (p Policy) Validate() error {
 	}
 	if len(p.Region) > 120 || len(p.City) > 120 {
 		return errors.New("地区名称过长")
+	}
+	if p.Timezone != "" {
+		if p.Timezone == "Local" {
+			return errors.New("出口时区应使用标准 IANA 时区名称")
+		}
+		if _, err := time.LoadLocation(p.Timezone); err != nil {
+			return errors.New("出口时区名称无效")
+		}
+	}
+	if p.ASN != "" && !regexp.MustCompile(`^AS[1-9][0-9]{0,9}$`).MatchString(p.ASN) {
+		return errors.New("出口 ASN 格式无效，例如 AS15169")
 	}
 	return nil
 }
@@ -118,6 +166,22 @@ func (p Policy) Evaluate(ip string, location *Location) (State, string) {
 		}
 		return Unknown, "尚未绑定出口规则，请在设置中确认检测到的 IP 或地区"
 	}
+	if p.Timezone != "" {
+		if location.Timezone == "" {
+			return Unknown, "当前位置缺少时区，不能确认绑定时区"
+		}
+		if p.Timezone != location.Timezone {
+			return Failed, "检测出口时区已偏离绑定时区"
+		}
+	}
+	if p.ASN != "" {
+		if location.ASN == "" {
+			return Unknown, "当前位置缺少网络运营商（ASN），不能确认绑定网络"
+		}
+		if !strings.EqualFold(p.ASN, normalizeASN(location.ASN)) {
+			return Failed, "检测出口网络运营商（ASN）已变化"
+		}
+	}
 	if p.Mode == "static" {
 		if p.IP != ip {
 			return Failed, "检测出口已偏离绑定的静态 IP"
@@ -136,7 +200,7 @@ func (p Policy) Evaluate(ip string, location *Location) (State, string) {
 	if location.Region == "" {
 		return Unknown, "当前位置缺少州或省，不能确认允许范围"
 	}
-	if !strings.EqualFold(p.Region, strings.Join(strings.Fields(location.Region), " ")) {
+	if !samePlace(p.Region, location.Region) {
 		return Failed, "检测出口超出允许的州或省范围"
 	}
 	if p.Scope == "region" {
@@ -145,7 +209,7 @@ func (p Policy) Evaluate(ip string, location *Location) (State, string) {
 	if location.City == "" {
 		return Unknown, "当前位置缺少州、省或城市，不能确认城市范围"
 	}
-	if !strings.EqualFold(p.City, strings.Join(strings.Fields(location.City), " ")) {
+	if !samePlace(p.City, location.City) {
 		return Failed, "检测出口超出允许的城市范围"
 	}
 	return Passed, "检测出口位于允许的城市及其所属州、省"

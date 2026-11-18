@@ -73,7 +73,7 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 					if gate, e := client.Status(ctx); e == nil {
 						if gate.Mode == cage.GateChecking {
 							state, label = "checking", "正在检查"
-						} else if gate.Mode == cage.GateOpen && gate.Report != nil && gate.Report.Authorizes(gate.RunID, cfg.Fingerprint(), time.Now()) == nil && time.Now().Before(gate.Until) {
+						} else if gate.Mode == cage.GateOpen && gate.Report != nil && gate.Report.Authorizes(gate.RunID, cfg.Fingerprint(), time.Now().Round(0)) == nil && time.Now().Round(0).Before(gate.Until) {
 							state, label = "ready", "已联网"
 						}
 					}
@@ -500,7 +500,8 @@ func (s *Server) refreshProxySubscriptions() {
 }
 
 func (s *Server) checkProxyHealth() {
-	if s.busy() {
+	job := s.jobs.snapshot()
+	if s.closing || (job.Running && job.Kind == "proxy") {
 		return
 	}
 	cfg, err := loadConfig(s.configPath)

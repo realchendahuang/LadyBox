@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 	"github.com/sylvinus/agent-vm/internal/guard"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/netguard"
@@ -101,8 +103,17 @@ func Run(args []string) bool {
 		dns.Names, dns.Answered = nil, nil
 		name := args[len(args)-1]
 		if name == vmname.Template+"-building" {
-			// The base builder installs trusted tooling before any project is
-			// mounted. Project VMs always start with the external gate closed.
+			// Verify proxy egress and non-Mainland exit before opening the base
+			// builder's network path. Project VMs always start with GateClosed.
+			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 20*time.Second)
+			exitIP, probeErr := cage.ProbeExitIP(probeCtx, cfg)
+			cancelProbe()
+			if probeErr != nil {
+				logrus.Fatalf("构建基础镜像前出口检测失败: %v", probeErr)
+			}
+			if exitState, msg := exitpolicy.CheckExitCountry(exitIP, nil); exitState == exitpolicy.Failed {
+				logrus.Fatalf("构建基础镜像前出口被拒绝 (%s): %s", exitIP, msg)
+			}
 			egress, err := cage.NewEgress(cfg)
 			if err != nil {
 				logrus.Fatal(err)
@@ -133,18 +144,17 @@ func Run(args []string) bool {
 			logrus.Fatal(err)
 		}
 	}
-	// The user is asked before the VM changes a file their machine runs on
-	// its own (guard): the shares' SFTP server runs here.
-	if os.Getenv(cage.ConfigEnv) == "" {
-		g, err := guard.Load(string(st), args[len(args)-1])
-		if err != nil {
-			logrus.Fatal(err)
-		}
-		reversesshfs.Guard = g.Allow
-	} else {
-		// Cage grants normal file access inside explicitly shared directories.
-		reversesshfs.Guard = nil
+	// Protect host-executed files (.claude/settings.json, .mcp.json, .git/hooks,
+	// .vscode/tasks.json, .envrc, etc.) inside shared directories so a guest
+	// cannot plant hooks that execute on the host outside the proxy boundary.
+	g, err := guard.Load(string(st), args[len(args)-1])
+	if err != nil {
+		logrus.Fatal(err)
 	}
+	if os.Getenv(cage.ConfigEnv) != "" && os.Getenv("CAGE_INTERACTIVE_GUARD") != "1" {
+		g.Ask = func(context.Context, string, string) (bool, bool) { return false, true }
+	}
+	reversesshfs.Guard = g.Allow
 	root := &cobra.Command{
 		Use:           "agent-vm",
 		SilenceUsage:  true,

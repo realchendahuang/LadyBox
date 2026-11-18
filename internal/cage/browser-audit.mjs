@@ -65,7 +65,7 @@ export async function auditBrowser(
     if (network) {
       const navigation = await cdp(
         "Page.navigate",
-        { url: "http://198.18.0.254/" },
+        { url: "http://192.0.2.254/" },
         sessionId,
         15000,
       );
@@ -78,7 +78,7 @@ export async function auditBrowser(
             "Runtime.evaluate",
             {
               expression:
-                "location.hostname === '198.18.0.254' && document.readyState === 'complete'",
+                "location.hostname === '192.0.2.254' && document.readyState === 'complete'",
               returnByValue: true,
             },
             sessionId,
@@ -98,7 +98,7 @@ export async function auditBrowser(
     const expression = `(async () => {
       const result = {};
       if (${network ? "true" : "false"}) {
-        if (location.hostname !== '198.18.0.254') throw new Error('diagnostic navigation incomplete');
+        if (location.hostname !== '192.0.2.254') throw new Error('diagnostic navigation incomplete');
         try {
           const response = await fetch('/egress', {cache:'no-store', credentials:'omit', signal:AbortSignal.timeout(14000)});
           result.network = {status:response.status, ...await response.json()};

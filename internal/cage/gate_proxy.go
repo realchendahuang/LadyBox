@@ -20,6 +20,13 @@ import (
 // It never uses host DNS or a direct transport, and exposes no gate controls.
 // token is a dedicated workload credential, not the upstream proxy credential.
 func GateProxy(gate *EgressGate, token string) (http.Handler, error) {
+	return GateProxyWithPeerCheck(gate, token, nil)
+}
+
+// GateProxyWithPeerCheck also admits kernel-verified local sandbox connections
+// when peerCheck returns true and no Proxy-Authorization header was supplied,
+// avoiding proxy credential fingerprints in workload environment variables.
+func GateProxyWithPeerCheck(gate *EgressGate, token string, peerCheck func(remoteAddr string) bool) (http.Handler, error) {
 	if len(token) != 64 || strings.Trim(token, "0123456789abcdef") != "" {
 		return nil, errors.New("invalid workload proxy credential")
 	}
@@ -46,22 +53,36 @@ func GateProxy(gate *EgressGate, token string) (http.Handler, error) {
 		if err != nil || reply == nil || reply.Rcode != dns.RcodeSuccess {
 			return nil, ErrGateClosed
 		}
+		hasPublic := false
 		for _, rr := range reply.Answer {
-			if record, ok := rr.(*dns.A); ok {
-				connection, err := gate.DialContext(ctx, "tcp", net.JoinHostPort(record.A.String(), port))
-				if err == nil {
-					return connection, nil
+			switch record := rr.(type) {
+			case *dns.A:
+				ip, ok := netip.AddrFromSlice(record.A.To4())
+				if !ok || !gate.Allows("tcp", netip.AddrPortFrom(ip, uint16(p))) {
+					return nil, ErrGateClosed
 				}
+				hasPublic = true
+			case *dns.AAAA:
+				return nil, ErrGateClosed
 			}
 		}
-		return nil, ErrGateClosed
+		if !hasPublic {
+			return nil, ErrGateClosed
+		}
+		return gate.dialDNS(ctx, "tcp", net.JoinHostPort(strings.TrimSuffix(host, "."), port))
 	}
 	transport := &http.Transport{Proxy: nil, DialContext: dial, DisableKeepAlives: true,
 		ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
 	slots := make(chan struct{}, 64)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provided := []byte(r.Header.Get("Proxy-Authorization"))
-		if subtle.ConstantTimeCompare(provided, authorization)|subtle.ConstantTimeCompare(provided, legacyAuthorization) != 1 {
+		authenticated := false
+		if len(provided) > 0 {
+			authenticated = subtle.ConstantTimeCompare(provided, authorization)|subtle.ConstantTimeCompare(provided, legacyAuthorization) == 1
+		} else if peerCheck != nil {
+			authenticated = peerCheck(r.RemoteAddr)
+		}
+		if !authenticated {
 			w.Header().Set("Proxy-Authenticate", `Basic realm="proxy"`)
 			http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
 			return

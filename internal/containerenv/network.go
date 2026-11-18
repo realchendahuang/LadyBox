@@ -19,11 +19,11 @@ import (
 )
 
 const (
-	GuestIP    = "192.168.64.2"
-	GatewayIP  = "192.168.64.1"
-	GuestMAC   = "5a:94:ef:e4:0c:02"
-	GatewayMAC = "5a:94:ef:e4:0c:01"
-	TapName    = "cagetap0"
+	GuestIP    = "192.168.1.2"
+	GatewayIP  = "192.168.1.1"
+	GuestMAC   = "02:42:ac:11:00:02"
+	GatewayMAC = "02:42:ac:11:00:01"
+	TapName    = "eth0"
 	NetworkMTU = 1500
 )
 
@@ -43,7 +43,7 @@ func networkConfiguration(gate *cage.EgressGate, identity *guestidentity.Identit
 	}
 	return types.Configuration{
 		MTU:    NetworkMTU,
-		Subnet: "192.168.64.0/24", GatewayIP: GatewayIP,
+		Subnet: "192.168.1.0/24", GatewayIP: GatewayIP,
 		GatewayMacAddress: gatewayMAC,
 		DHCPStaticLeases:  map[string]string{GuestIP: guestMAC},
 		// No NAT-to-host entries and no automatically published ports.

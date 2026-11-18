@@ -24,6 +24,27 @@ import (
 //go:embed browser-check.html
 var browserCheckPage []byte
 
+type exitProbeService struct {
+	id, name, endpoint string
+}
+
+var (
+	defaultExitProbeServices = []exitProbeService{
+		{"icanhazip", "主检测服务", "https://ipv4.icanhazip.com/"},
+		{"ipify", "备用检测服务", "https://api.ipify.org/"},
+	}
+	defaultExitTraceServices = []exitProbeService{
+		{"claude-trace", "目标边缘一致性探针", "https://claude.ai/cdn-cgi/trace"},
+		{"cloudflare-trace", "边缘回退一致性探针", "https://www.cloudflare.com/cdn-cgi/trace"},
+	}
+)
+
+type errSplitRouting struct {
+	msg string
+}
+
+func (e errSplitRouting) Error() string { return e.msg }
+
 // ProbeExitIP sends a fixed request through the configured proxy. It does not
 // include user headers, credentials, a report or arbitrary guest data.
 func ProbeExitIP(ctx context.Context, cfg Config) (string, error) {
@@ -31,10 +52,14 @@ func ProbeExitIP(ctx context.Context, cfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return probeExitIP(ctx, e)
+	return probeExitIPWithServices(ctx, e, cfg.ExitPolicy, defaultExitProbeServices, defaultExitTraceServices)
 }
 
 func probeExitIP(ctx context.Context, e *Egress) (string, error) {
+	return probeExitIPWithServices(ctx, e, ExitPolicy{}, defaultExitProbeServices, defaultExitTraceServices)
+}
+
+func probeExitIPWithServices(ctx context.Context, e *Egress, policy ExitPolicy, services, traceServices []exitProbeService) (string, error) {
 	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("probe redirect refused") }}
@@ -42,14 +67,13 @@ func probeExitIP(ctx context.Context, e *Egress) (string, error) {
 	// same address family as the guest policy even when the proxy is dual-stack.
 	allTimedOut := true
 	var failures []string
-	for _, service := range []struct{ id, name, endpoint string }{
-		{"icanhazip", "主检测服务", "https://ipv4.icanhazip.com/"},
-		{"ipify", "备用检测服务", "https://api.ipify.org/"},
-	} {
+	var primaryIP string
+	for _, service := range services {
 		started := time.Now()
 		ip, err := queryExitIP(ctx, client, service.endpoint)
 		if err == nil {
-			return ip, nil
+			primaryIP = ip
+			break
 		}
 		// Fixed service IDs survive URL redaction in exported diagnostics.
 		diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s duration_ms=%d error=%v cause=%v", service.id, time.Since(started).Milliseconds(), err, errors.Unwrap(err)))
@@ -62,13 +86,109 @@ func probeExitIP(ctx context.Context, e *Egress) (string, error) {
 			break
 		}
 	}
+	if primaryIP == "" {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
+		}
+		if allTimedOut {
+			return "", usererror.New("通过所选代理查询出口 IP", strings.Join(failures, "；"), "出口检测超时，请稍后重试。", context.DeadlineExceeded)
+		}
+		return "", errors.New("通过所选代理查询出口 IP 失败：" + strings.Join(failures, "；") + "。未能确认出口时，外网保持关闭。")
+	}
+	if len(traceServices) > 0 {
+		if err := verifyExitTrace(ctx, client, primaryIP, policy.Normalized(), traceServices); err != nil {
+			return "", err
+		}
+	}
+	return primaryIP, nil
+}
+
+func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string, policy ExitPolicy, services []exitProbeService) error {
+	allTimedOut := true
+	var failures []string
+	for _, service := range services {
+		started := time.Now()
+		traceIP, traceLoc, err := queryExitTrace(ctx, client, service.endpoint)
+		if err == nil {
+			if checkErr := compareExitTrace(primaryIP, traceIP, traceLoc, policy); checkErr != nil {
+				diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s split_routing primary=%s trace_ip=%s trace_loc=%s", service.id, primaryIP, traceIP, traceLoc))
+				return checkErr
+			}
+			return nil
+		}
+		diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s duration_ms=%d error=%v cause=%v", service.id, time.Since(started).Milliseconds(), err, errors.Unwrap(err)))
+		failures = append(failures, service.name+"："+err.Error())
+		var networkError net.Error
+		if !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &networkError) && networkError.Timeout()) {
+			allTimedOut = false
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
-		return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
+		return usererror.Wrap("校验目标服务边缘出口一致性", ctx.Err(), "外网保持关闭。")
 	}
 	if allTimedOut {
-		return "", usererror.New("通过所选代理查询出口 IP", strings.Join(failures, "；"), "出口检测超时，请稍后重试。", context.DeadlineExceeded)
+		return usererror.New("校验目标服务边缘出口一致性", strings.Join(failures, "；"), "目标边缘探针超时，请稍后重试。", context.DeadlineExceeded)
 	}
-	return "", errors.New("通过所选代理查询出口 IP 失败：" + strings.Join(failures, "；") + "。未能确认出口时，外网保持关闭。")
+	return errors.New("校验目标服务边缘出口一致性失败：" + strings.Join(failures, "；") + "。未能排除代理二次分流时，外网保持关闭。")
+}
+
+func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (netip.Addr, string, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		var requestError *url.Error
+		if errors.As(err, &requestError) {
+			err = requestError.Err
+		}
+		return netip.Addr{}, "", usererror.Display("请求目标边缘一致性探针", err, "请检查网络与代理，再重新检测。")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return netip.Addr{}, "", fmt.Errorf("边缘一致性探针返回 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	if err != nil {
+		return netip.Addr{}, "", usererror.Wrap("读取边缘一致性探针响应", err, "请稍后重新检测。")
+	}
+	if len(body) > 4096 {
+		return netip.Addr{}, "", errors.New("边缘一致性探针响应过长")
+	}
+	var rawIP, loc string
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if k, v, ok := strings.Cut(line, "="); ok {
+			switch k {
+			case "ip":
+				rawIP = strings.TrimSpace(v)
+			case "loc":
+				loc = strings.ToUpper(strings.TrimSpace(v))
+			}
+		}
+	}
+	addr, err := netip.ParseAddr(rawIP)
+	if err != nil || !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.Is4In6() {
+		return netip.Addr{}, "", errors.New("边缘一致性探针未返回有效公网 IP")
+	}
+	return addr, loc, nil
+}
+
+func compareExitTrace(primaryIP string, traceAddr netip.Addr, traceLoc string, policy ExitPolicy) error {
+	if traceLoc == "CN" {
+		return errSplitRouting{msg: "检测到代理节点访问目标服务的边缘出口位于中国大陆；为防封号，外网保持关闭"}
+	}
+	if traceAddr.Is4() {
+		if traceAddr.String() != primaryIP {
+			return errSplitRouting{msg: fmt.Sprintf("检测到代理节点对目标服务存在二次分流（常规出口 %s 与目标边缘出口 %s 不一致）；为防风控封号，外网保持关闭", primaryIP, traceAddr.String())}
+		}
+		return nil
+	}
+	if policy.CountryCode != "" && traceLoc != "" && traceLoc != "XX" && traceLoc != "T1" && !strings.EqualFold(policy.CountryCode, traceLoc) {
+		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点访问目标服务的 IPv6 出口地区（%s）与绑定地区（%s）不一致；外网保持关闭", traceLoc, policy.CountryCode)}
+	}
+	return nil
 }
 
 func queryExitIP(ctx context.Context, client *http.Client, endpoint string) (string, error) {
@@ -158,7 +278,7 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 	}
 	defer req.Body.Close()
 	host := strings.TrimSuffix(strings.ToLower(req.Host), ":80")
-	if req.Method != "GET" || host != DiagnosticHost || req.URL.IsAbs() || req.URL.RawQuery != "" || req.ContentLength > 0 || len(req.TransferEncoding) != 0 ||
+	if req.Method != "GET" || !isDiagnosticHost(host) || req.URL.IsAbs() || req.URL.RawQuery != "" || req.ContentLength > 0 || len(req.TransferEncoding) != 0 ||
 		(req.URL.Path != "/" && req.URL.Path != "/egress" && req.URL.Path != "/dns" && req.URL.Path != "/browser-check") {
 		writeDiagnostic(conn, 400, map[string]string{"error": "fixed_probe_only"})
 		return
@@ -178,6 +298,7 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 		return
 	}
 	g.probeRequests++
+	policy := g.config.ExitPolicy
 	g.mu.Unlock()
 	e := g.diagnostic
 	if fault {
@@ -198,7 +319,7 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 		writeDiagnostic(conn, 200, map[string]bool{"ok": true})
 		return
 	}
-	ip, err := probeExitIP(ctx, e)
+	ip, err := probeExitIPWithServices(ctx, e, policy, defaultExitProbeServices, defaultExitTraceServices)
 	g.mu.Lock()
 	g.state.Counters.ProbeTCP++
 	if fault && err != nil {

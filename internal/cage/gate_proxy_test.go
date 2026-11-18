@@ -29,7 +29,7 @@ func TestGateProxyAuthenticatesAndPreservesClosedGate(t *testing.T) {
 		{"existing session", "cage:" + token, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://198.18.0.254/", nil)
+			req := httptest.NewRequest(http.MethodGet, "http://"+DiagnosticHost+"/", nil)
 			if tc.credentials != "" {
 				req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(tc.credentials)))
 			}

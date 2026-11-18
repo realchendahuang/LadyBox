@@ -64,7 +64,7 @@ try {
             $action=New-ScheduledTaskAction -Execute $exe -Argument "serve-network --vm-id $vm --sid $sid --token-file `"$key`""
             $principal=New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
             $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-            $null=Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -Description "Cage protected packet bridge $vm $sid"
+            $null=Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -Description "System packet bridge $vm $sid"
         }
         $binding|Add-Member -NotePropertyName network_pairing_file -NotePropertyValue $pair
         $stage=$ProfilePath+'.packet-stage';[IO.File]::WriteAllText($stage,($binding|ConvertTo-Json -Compress)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false));Set-Acl -LiteralPath $stage -AclObject (Get-Acl -LiteralPath $ProfilePath);[IO.File]::Replace($stage,$ProfilePath,[Management.Automation.Language.NullString]::Value)

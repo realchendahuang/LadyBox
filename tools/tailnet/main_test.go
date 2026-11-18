@@ -162,16 +162,10 @@ func TestBidirectionalSSHAndPersistentIdentity(t *testing.T) {
 			_, _ = io.Copy(c, c)
 		}
 	}()
-	forwarded, err := client.Dial("tcp", echo.Addr().String())
-	if err != nil {
-		t.Fatal(err)
+	if forwarded, err := client.Dial("tcp", echo.Addr().String()); err == nil {
+		_ = forwarded.Close()
+		t.Fatal("inbound local port forwarding must be disabled by default")
 	}
-	_, _ = forwarded.Write([]byte("tcp-forward"))
-	probe := make([]byte, 11)
-	if _, err = io.ReadFull(forwarded, probe); err != nil || string(probe) != "tcp-forward" {
-		t.Fatalf("forwarding: %q %v", probe, err)
-	}
-	_ = forwarded.Close()
 	client.Close()
 	hostListener, err := remote.Listen("tcp", ":22")
 	if err != nil {
@@ -241,13 +235,11 @@ func TestBidirectionalSSHAndPersistentIdentity(t *testing.T) {
 	if _, err = n.run(ctx, request{Action: "add-key", Key: key}); err != nil {
 		t.Fatal(err)
 	}
-	config, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".ssh", "config"))
-	if !strings.HasPrefix(string(config), "Include ") {
-		t.Fatal("guest ssh config not installed")
+	if _, err = os.Stat(filepath.Join(os.Getenv("HOME"), ".ssh", "config")); !os.IsNotExist(err) {
+		t.Fatal("tailnet must not auto-write peer device names into ~/.ssh/config")
 	}
-	managed, _ := os.ReadFile(filepath.Join(n.dir, "ssh_config"))
-	if !strings.Contains(string(managed), "Host *\n") {
-		t.Fatal("Include did not reset host scope")
+	if _, err = os.Stat(filepath.Join(n.dir, "ssh_config")); !os.IsNotExist(err) {
+		t.Fatal("tailnet must not write managed ssh_config exposing peer names")
 	}
 	idBefore := cageStatus.Self.ID
 	if _, err = n.run(ctx, request{Action: "disconnect"}); err != nil {
@@ -330,16 +322,17 @@ func TestInteractiveAuthorizationFlow(t *testing.T) {
 	if err != nil || value.Backend != "Running" {
 		t.Fatalf("login not running: %+v %v", value, err)
 	}
-	// A broken optional SSH configuration must not hide a healthy private network.
-	sshConfig := filepath.Join(os.Getenv("HOME"), ".ssh", "config")
-	if err := os.Remove(sshConfig); err != nil {
+	// A broken optional SSH configuration cleanup must not hide a healthy private network.
+	sshDir := filepath.Join(os.Getenv("HOME"), ".ssh")
+	if err := os.MkdirAll(sshDir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	sshConfig := filepath.Join(sshDir, "config")
 	if err := os.Mkdir(sshConfig, 0700); err != nil {
 		t.Fatal(err)
 	}
 	value, err = n.run(ctx, request{Action: "status"})
-	if err != nil || value.Backend != "Running" || !strings.Contains(strings.Join(value.Health, "\n"), "SSH 自动配置未完成") {
+	if err != nil || value.Backend != "Running" || !strings.Contains(strings.Join(value.Health, "\n"), "SSH 配置清理未完成") {
 		t.Fatalf("SSH configuration failure hid network status: %+v %v", value, err)
 	}
 }

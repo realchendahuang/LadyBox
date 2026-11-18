@@ -85,7 +85,9 @@ func run() error {
 		return err
 	}
 	defer gate.Close("remote broker stopped")
-	handler, err := cage.GateProxy(gate, credential.Token)
+	handler, err := cage.GateProxyWithPeerCheck(gate, credential.Token, func(remoteAddr string) bool {
+		return verifySandboxLoopbackPeer(remoteAddr, binding.GUIUserSID)
+	})
 	if err != nil {
 		return err
 	}

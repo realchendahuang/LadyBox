@@ -30,15 +30,21 @@ function Socket-Probe([string]$address,[int]$port,[bool]$udp=$false) {
 }
 function Fixed-Probe([string]$name) {
     $proxy=[uri]$env:HTTP_PROXY
-    $parts=$proxy.UserInfo.Split(':',2)
     $handler=[Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect=$false
-    $handler.Proxy=[Net.WebProxy]::new($proxy.GetLeftPart([UriPartial]::Authority).Replace($proxy.UserInfo+'@',''))
-    $handler.Proxy.Credentials=[Net.NetworkCredential]::new($parts[0],$parts[1])
+    $authority=$proxy.GetLeftPart([UriPartial]::Authority)
+    if($proxy.UserInfo) {
+        $authority=$authority.Replace($proxy.UserInfo+'@','')
+        $parts=$proxy.UserInfo.Split(':',2)
+        $handler.Proxy=[Net.WebProxy]::new($authority)
+        $handler.Proxy.Credentials=[Net.NetworkCredential]::new($parts[0],$parts[1])
+    } else {
+        $handler.Proxy=[Net.WebProxy]::new($authority)
+    }
     $client=[Net.Http.HttpClient]::new($handler)
     $client.Timeout=[TimeSpan]::FromSeconds(15)
     try {
-        $response=$client.GetAsync('http://198.18.0.254/'+$name).GetAwaiter().GetResult()
+        $response=$client.GetAsync('http://192.0.2.254/'+$name).GetAwaiter().GetResult()
         try {
             $body=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
             $ip=''
@@ -72,7 +78,7 @@ public static class CageActiveLocale {
     $systemLocale=if($localeLength -gt 0){$localeBuffer.ToString()}else{''}
     $evidence=@{}
     $evidence.system_code_page=[CageActiveLocale]::GetACP()
-    $result=@{tz=$zone;system_timezone=$zone;process_locale=[Globalization.CultureInfo]::CurrentCulture.Name;system_locale=$systemLocale;locale_valid=($systemLocale.Length -gt 0);remote=$evidence}
+    $result=@{tz=$zone;system_timezone=$zone;process_locale=[Globalization.CultureInfo]::CurrentCulture.Name;system_locale=$systemLocale;locale_valid=($systemLocale.Length -gt 0);unix_time_ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();remote=$evidence}
     if($request.stage -eq 'network') {
         $result.egress=Fixed-Probe 'egress'
         $result.dns=Fixed-Probe 'dns'

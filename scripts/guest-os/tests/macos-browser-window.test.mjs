@@ -14,9 +14,11 @@ function fixture() {
     window: async (action, args) => {
       calls.push({ action, ...args });
       if (action === "status") return { installed: true, surface, login, profile_pid: 123 };
-      if (action === "finish-login") login = false;
+      if (action === "finish-login" && !String(args.login || "").startsWith("audit:")) login = false;
       if (action === "launch" && args.login) login = true;
-      if (action === "launch" && args.url?.startsWith("http://198.18.0.254/browser-check#")) {
+      if (action === "launch" && args.url?.startsWith("http://192.0.2.254/browser-check#")) {
+        assert.equal(args.mode, "audit");
+        assert.match(args.id || "", /^[a-f0-9]{32}$/);
         const options = new URLSearchParams(new URL(args.url).hash.slice(1));
         const report = new URL(options.get("report"));
         report.searchParams.set("result", JSON.stringify({ language: "fr", timezone: "UTC", expected_timezone: options.get("zone"), platform: "MacIntel", network: { status: 200, ip: "192.0.2.1" } }));
@@ -65,7 +67,10 @@ test("background recheck requires the last page sample and detects changed input
   await assert.rejects(f.dispatch(post("/audit-recheck", { timezone: "UTC", language: "en-US" })));
   f.setKey("different process");
   await assert.rejects(f.dispatch(recheck));
-  assert.equal(f.calls.filter(c => c.action === "launch").length, 1);
+  const launches = f.calls.filter(c => c.action === "launch");
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0].mode, "audit");
+  assert.ok(f.calls.some(c => c.action === "finish-login" && c.login === "audit:" + launches[0].id));
 });
 
 test("loopback callback accepts only the issued authority and path once", async () => {

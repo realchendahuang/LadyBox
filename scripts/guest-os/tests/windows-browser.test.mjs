@@ -51,7 +51,7 @@ async function fixture(t, configured = {}, overrides = {}) {
   for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
   const diagnosticCookies = [];
   const server = http.createServer((req, res) => {
-    if (req.url === "http://198.18.0.254/egress") { diagnosticCookies.push(req.headers.cookie || ""); res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ip: "198.51.100.44" })); return; }
+    if (req.url === "http://192.0.2.254/egress") { diagnosticCookies.push(req.headers.cookie || ""); res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ip: "198.51.100.44" })); return; }
     if (req.url === "/download") { res.setHeader("Content-Disposition", 'attachment; filename="reference.bin"'); res.end(payload); return; }
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     const editorMetadata = req.url.startsWith("/?editor=") ? `<meta id="vscode-workbench-web-configuration" data-settings="${JSON.stringify({ remoteAuthority: req.headers.host, configurationDefaults: { "editor.fontSize": 19 } }).replace(/"/g, "&quot;")}">` : "";
@@ -635,7 +635,7 @@ integration("HiDPI screenshot frames preserve pixels, click coordinates and resi
 
 integration("audit reads configured browser state separately from expected values and preserves actual HTTP failures", async t => {
   const f = await fixture(t, { timezone: "Pacific/Honolulu", language: "ja-JP", diagnostic: true }), one = await f.open();
-  await f.context().addCookies([{ name: "private_fixture", value: "test-only", domain: "198.18.0.254", path: "/" }]);
+  await f.context().addCookies([{ name: "private_fixture", value: "test-only", domain: "192.0.2.254", path: "/" }]);
   const before = await f.call("tabs", {}, "GET");
   const result = await f.call("audit", { timezone: "Asia/Tokyo", network: true });
   assert.equal(result.timezone, "Pacific/Honolulu"); assert.equal(result.expected_timezone, "Asia/Tokyo"); assert.equal(result.language, "ja-JP");

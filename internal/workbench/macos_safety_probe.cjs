@@ -48,7 +48,7 @@ function udp() {
 function probe(path) {
   return new Promise((resolve) => {
     const req = http.get(
-      { host: "198.18.0.254", port: 80, path, agent: false },
+      { host: "192.0.2.254", port: 80, path, agent: false },
       (res) => {
         let data = "";
         res.on("data", (chunk) => {
@@ -73,6 +73,7 @@ function probe(path) {
 (async () => {
   const result = {};
   if (input.stage === "boundary" || input.stage === "environment") {
+    result.unix_time_ms = Date.now();
     result.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     result.process_locale = Intl.DateTimeFormat().resolvedOptions().locale;
     result.system_locale = read("/usr/bin/defaults", [
@@ -162,7 +163,7 @@ function probe(path) {
       "-n",
       "get",
       "-inet",
-      "198.18.0.254",
+      "192.0.2.254",
     ]).match(
       /interface:\s*((?:en|vmen|vmenet|vmnet|bridge|tap|lima)[0-9]+)\s*$/m,
     )?.[1];

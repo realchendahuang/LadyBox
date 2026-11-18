@@ -21,7 +21,13 @@ final class MacChromeWindow {
         let expiry: Task<Void, Never>
     }
     private var logins: [String: Login] = [:]
+    private var audits: [String: Login] = [:]
     private var currentLogin: String?
+    private static let networkHardeningArguments = [
+        "--disable-quic",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--enforce-webrtc-ip-permission-check",
+    ]
 
     private init() {
         var rule: SecRequirement?
@@ -115,7 +121,7 @@ final class MacChromeWindow {
     static func profileArguments(_ profile: URL) throws -> [String] {
         let fm = FileManager.default
         try fm.createDirectory(at: profile, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var args = ["--user-data-dir=" + profile.path, "--no-first-run", "--no-default-browser-check"]
+        var args = ["--user-data-dir=" + profile.path, "--no-first-run", "--no-default-browser-check"] + networkHardeningArguments
         // Playwright used Chrome's mock Keychain for OS crypt. Keep that
         // backend only for existing profiles, or their cookies cannot decrypt.
         let marker = profile.appendingPathComponent(".system-keychain")
@@ -186,6 +192,42 @@ final class MacChromeWindow {
             }
             address = raw
         }
+        if input.mode == "audit" {
+            guard let audit = input.id, audit.range(of: "^[a-f0-9-]{16,64}$", options: .regularExpression) != nil,
+                  let address, let parsed = URLComponents(string: address), parsed.scheme?.lowercased() == "http",
+                  let host = parsed.host?.lowercased(), ["192.0.2.254", "198.18.0.254", "127.0.0.1"].contains(host) else {
+                throw Failure(8, "invalid_url")
+            }
+            let id = UUID().uuidString
+            let directory = temporaryProfile(id)
+            let entry = loginRegistry.appendingPathComponent(id)
+            try fm.createDirectory(at: loginRegistry, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try fm.createDirectory(at: directory.appendingPathComponent("Default", isDirectory: true), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for relative in ["Local State", "Default/Preferences"] {
+                let source = profile.appendingPathComponent(relative)
+                let destination = directory.appendingPathComponent(relative)
+                if fm.fileExists(atPath: source.path) {
+                    try? fm.copyItem(at: source, to: destination)
+                }
+            }
+            let process: Process
+            do {
+                try Data().write(to: entry, options: .withoutOverwriting)
+                process = try start(["--user-data-dir=" + directory.path, "--no-first-run", "--no-default-browser-check", "--incognito"] + Self.networkHardeningArguments + [address])
+            } catch { removeTemporaryProfile(directory, entry: entry); throw error }
+            let expiry = Task { @MainActor [weak self] in
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                self?.finish("audit:" + audit)
+            }
+            audits[audit] = Login(directory: directory, process: process, expiry: expiry)
+            process.terminationHandler = { [weak self] _ in
+                Task { @MainActor in
+                    if self?.audits[audit]?.directory == directory { self?.finish("audit:" + audit) }
+                    self?.removeTemporaryProfile(directory, entry: entry)
+                }
+            }
+            return
+        }
         if let login = input.login {
             guard login.range(of: "^[a-f0-9-]{16,64}$", options: .regularExpression) != nil, let address else { throw Failure(8, "invalid_login") }
             if let existing = logins[login], existing.process.isRunning {
@@ -201,7 +243,7 @@ final class MacChromeWindow {
             let process: Process
             do {
                 try Data().write(to: entry, options: .withoutOverwriting)
-                process = try start(["--user-data-dir=" + directory.path, "--no-first-run", "--no-default-browser-check", "--incognito", address])
+                process = try start(["--user-data-dir=" + directory.path, "--no-first-run", "--no-default-browser-check", "--incognito"] + Self.networkHardeningArguments + [address])
             } catch { removeTemporaryProfile(directory, entry: entry); throw error }
             let expiry = Task { @MainActor [weak self] in
                 do { try await Task.sleep(nanoseconds: 900_000_000_000) } catch { return }
@@ -238,6 +280,13 @@ final class MacChromeWindow {
     }
 
     func finish(_ token: String) {
+        if token.hasPrefix("audit:") {
+            let key = String(token.dropFirst(6))
+            guard let audit = audits.removeValue(forKey: key) else { return }
+            audit.expiry.cancel()
+            if audit.process.isRunning { audit.process.terminate() }
+            return
+        }
         guard let login = logins.removeValue(forKey: token) else { return }
         login.expiry.cancel()
         if login.process.isRunning { login.process.terminate() }

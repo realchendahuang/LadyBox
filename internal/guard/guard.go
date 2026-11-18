@@ -63,6 +63,8 @@ var Defaults = map[string]string{
 	".lefthook-local.yml":     "lefthook runs its hooks on your commits.",
 	".husky":                  "Git runs these hooks on your commits.",
 	".githooks":               "Git runs these hooks on your commits when core.hooksPath points here.",
+	".git/hooks":              "Git runs these hooks on your machine.",
+	".git/config":             "Git reads core.sshCommand, core.fsmonitor and credential helpers from it.",
 
 	"mise.toml":          "mise runs its hooks and tasks when you enter the folder.",
 	".mise.toml":         "mise runs its hooks and tasks when you enter the folder.",

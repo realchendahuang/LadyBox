@@ -67,7 +67,7 @@ def resolver_observation(management_host):
                 servers.add(fields[1].split("%")[0])
     if not readable:
         return {"count": -1, "confined": False}
-    allowed = [ipaddress.ip_network("198.18.0.0/15")]
+    allowed = []
     try:
         allowed.append(ipaddress.ip_network(management_host + "/24", strict=False))
     except ValueError:
@@ -87,7 +87,7 @@ def resolver_observation(management_host):
 def probe(path):
     # Environment variables must not redirect the probe around the VM network.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    request = urllib.request.Request("http://198.18.0.254" + path)
+    request = urllib.request.Request("http://192.0.2.254" + path)
     try:
         with opener.open(request, timeout=16) as response:
             return {"status": response.status, **json.loads(response.read(4096))}
@@ -124,7 +124,12 @@ def timezone_observation(expected):
 
 
 if args["stage"] in ("boundary", "environment"):
-    result.update(tz=os.environ.get("TZ", ""), lang=os.environ.get("LANG", ""), lc_all=os.environ.get("LC_ALL", ""))
+    result.update(
+        tz=os.environ.get("TZ", ""),
+        lang=os.environ.get("LANG", ""),
+        lc_all=os.environ.get("LC_ALL", ""),
+        unix_time_ms=int(time.time() * 1000),
+    )
     try:
         result["system_timezone"] = Path("/etc/timezone").read_text().strip()
         locale.setlocale(locale.LC_ALL, "")

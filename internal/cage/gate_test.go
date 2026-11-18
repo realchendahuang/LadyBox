@@ -238,8 +238,8 @@ func TestDiagnosticServiceCannotForwardArbitraryInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, request := range []string{
-		"CONNECT attacker.example:443 HTTP/1.1\r\nHost: 198.18.0.254\r\n\r\n",
-		"GET /egress?secret=value HTTP/1.1\r\nHost: 198.18.0.254\r\n\r\n",
+		"CONNECT attacker.example:443 HTTP/1.1\r\nHost: " + DiagnosticHost + "\r\n\r\n",
+		"GET /egress?secret=value HTTP/1.1\r\nHost: " + DiagnosticHost + "\r\n\r\n",
 		"GET /egress HTTP/1.1\r\nHost: attacker.example\r\n\r\n",
 	} {
 		conn, err := g.DialContext(context.Background(), "tcp", DiagnosticAddress)
@@ -266,7 +266,7 @@ func TestDiagnosticServiceCannotForwardArbitraryInput(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = conn.SetDeadline(time.Now().Add(time.Second))
-		_, _ = io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: 198.18.0.254\r\n\r\n")
+		_, _ = io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: "+DiagnosticHost+"\r\n\r\n")
 		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		conn.Close()
 		if err != nil || resp.StatusCode != 503 {

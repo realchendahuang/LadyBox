@@ -98,7 +98,7 @@ func TestExitProbeChild(t *testing.T) {
 	}
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
-	_, err = io.WriteString(connection, "GET /egress HTTP/1.1\r\nHost: 198.18.0.254\r\nCookie: private-value\r\nAuthorization: private-value\r\n\r\n")
+	_, err = io.WriteString(connection, "GET /egress HTTP/1.1\r\nHost: "+DiagnosticHost+"\r\nCookie: private-value\r\nAuthorization: private-value\r\n\r\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"ipv4.icanhazip.com", "api.ipify.org"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"ipv4.icanhazip.com", "api.ipify.org", "claude.ai", "www.cloudflare.com"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	certificate, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +161,14 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 				var requests atomic.Int32
 				upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 					requests.Add(1)
+					if request.Host == "claude.ai" {
+						if request.URL.RequestURI() != "/cdn-cgi/trace" || request.Method != "GET" || request.Header.Get("User-Agent") != "Go-http-client/1.1" || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
+							t.Error("trace probe request changed destination or forwarded guest/proxy data")
+						}
+						w.Header().Set("Content-Type", "text/plain")
+						_, _ = io.WriteString(w, "h=claude.ai\nip="+strings.TrimSpace(tc.body)+"\nloc=US\n")
+						return
+					}
 					if (request.Host != "ipv4.icanhazip.com" && request.Host != "api.ipify.org") || request.URL.RequestURI() != "/" || request.Method != "GET" || request.Header.Get("User-Agent") != "Go-http-client/1.1" || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
 						t.Error("probe request changed destination or forwarded guest/proxy data")
 					}
@@ -195,9 +203,9 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 				if output, err := command.CombinedOutput(); err != nil {
 					t.Fatalf("real probe entry failed: %v\n%s", err, output)
 				}
-				wantRequests := int32(2)
-				if tc.want == "" || strings.HasPrefix(tc.name, "fallback-") {
-					wantRequests = 4
+				wantRequests := int32(4)
+				if tc.want != "" && strings.HasPrefix(tc.name, "fallback-") {
+					wantRequests = 6
 				}
 				if connects.Load() != wantRequests || requests.Load() != wantRequests {
 					t.Fatalf("host and guest probes must use only the configured proxy: connects=%d requests=%d", connects.Load(), requests.Load())
@@ -328,7 +336,7 @@ func exitProbeProxy(t *testing.T, scheme, upstream string) (string, *atomic.Int3
 					target = net.JoinHostPort(string(host), fmt.Sprint(binary.BigEndian.Uint16(header[:2])))
 					_, _ = connection.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 80})
 				}
-				if target != "ipv4.icanhazip.com:443" && target != "api.ipify.org:443" {
+				if target != "ipv4.icanhazip.com:443" && target != "api.ipify.org:443" && target != "claude.ai:443" && target != "www.cloudflare.com:443" {
 					t.Error("probe followed a redirect or changed destination")
 					return
 				}
