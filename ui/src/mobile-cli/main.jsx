@@ -4,7 +4,7 @@ import { Archive, ArrowLeft, ArrowUp, LoaderCircle, Monitor, RefreshCw, Settings
 import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, workspaceTools } from "./workspace-drawer";
 import { deviceCommand } from "./device-navigation.mjs";
-import cageLogo from "../logo.png";
+import cageLogo from "../brand-logo.svg";
 import { accessDenied, request, sessionPath } from "./transport.mjs";
 import { recoverPendingMessage, retryableSessionError, sessionFailureMessage, sessionRetryDelay, sessionRetryLimit } from "./session-recovery.mjs";
 import { SessionActionDialog, sortSessions } from "./session-row";

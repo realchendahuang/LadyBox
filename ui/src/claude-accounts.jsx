@@ -163,7 +163,7 @@ function QuotaWindow({ label, snapshot, state }) {
         {remaining > 0 && <Timer size={11} aria-hidden="true" />}{countdown}
       </span>
     </div>
-    {hasReading && (expired || stale || state === "partial") && <small className="claude-quota-history">
+    {hasReading && (expired || ((stale || state === "partial") && lastSeen > 0)) && <small className="claude-quota-history">
       {expired && `上次 ${snapshot.used_percentage}% · `}
       {lastSeen > 0 ? <>{!expired && "读取于 "}<time dateTime={new Date(lastSeen * 1000).toISOString()}>{timeLabel(lastSeen)}</time></> : "读数时间未知"}
     </small>}
@@ -279,7 +279,7 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
       }}>
         <span className="claude-handoff-tag" aria-hidden="true">分组</span>
         <input aria-label={`${displayName} 的接续分组`} value={group} maxLength={32} placeholder="未分组" onChange={event => setGroup(event.target.value)} />
-        <button disabled={busy || !groupDirty}>保存分组</button>
+        {groupDirty && <button disabled={busy}>保存分组</button>}
       </form>
       <UsageNote profile={profile} state={usage.state} />
     </div>

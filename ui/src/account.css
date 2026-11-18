@@ -20,6 +20,9 @@
 .account-brand img {
   width: 20px;
   height: 20px;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
 }
 .account-entry {
   width: min(100%, 348px);

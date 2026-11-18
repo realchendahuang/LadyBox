@@ -6,7 +6,7 @@ import { MacOSLogin } from "./macos-login";
 import { DiagnosticSettings } from "./diagnostics.jsx";
 import { ScreenSharingChecks } from "./macos-screen-sharing";
 import { Modal } from "./modal";
-import logo from "./logo.png";
+import logo from "./brand-logo.svg";
 import "./initialization.css";
 
 const steps = [

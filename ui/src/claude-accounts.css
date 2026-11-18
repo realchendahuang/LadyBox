@@ -196,8 +196,8 @@
 }
 .claude-profile-list:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .claude-profile {
-  padding: 9px 12px 7px;
-  margin-bottom: 6px;
+  padding: 7px 11px 5px;
+  margin-bottom: 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg, 8px);
   background: var(--paper);
@@ -211,12 +211,12 @@
 .claude-profile-avatar {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-md, 6px);
   background: color-mix(in srgb, var(--crab-coral) 13%, var(--paper));
 }
-.claude-profile-avatar img { width: 22px; height: auto; }
+.claude-profile-avatar img { width: 20px; height: auto; }
 .claude-profile[data-enabled="false"] .claude-profile-avatar { background: var(--chrome); }
 .claude-profile[data-enabled="false"] .claude-profile-avatar img { filter: saturate(0.45); }
 .claude-detected { border-style: dashed; }
@@ -289,8 +289,8 @@
   display: grid;
   grid-template-columns: auto minmax(2rem, 1fr) auto;
   align-items: center;
-  gap: 3px 10px;
-  margin: 7px 0 6px;
+  gap: 2px 10px;
+  margin: 5px 0 4px;
   font-size: var(--text-xs, 11.5px);
   font-variant-numeric: tabular-nums;
 }
@@ -324,9 +324,9 @@
 /* Compact single-row card footer with inline handoff group pill */
 .claude-profile-actions {
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 3px 10px;
   border-top: 1px solid var(--line);
-  padding-top: 5px;
+  padding-top: 4px;
 }
 .claude-profile-actions .quiet-button,
 .claude-profile-actions .text-button {
@@ -334,7 +334,7 @@
   border: 0;
   border-radius: var(--radius-xs, 4px);
   padding: 1px 0;
-  min-height: 22px;
+  min-height: 20px;
   font-size: var(--text-xs, 11.5px);
   color: var(--ink);
 }
@@ -349,8 +349,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 2px 0 6px;
+  height: 20px;
+  padding: 0 3px 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs, 4px);
   background: var(--chrome);
@@ -363,12 +363,12 @@
   white-space: nowrap;
 }
 .claude-profiles .claude-handoff-group input {
-  width: 7.5em;
-  min-width: 4em;
-  height: 20px;
-  min-height: 20px;
+  width: 5.5em;
+  min-width: 3.5em;
+  height: 18px;
+  min-height: 18px;
   border: 0;
-  padding: 0 4px;
+  padding: 0 3px;
   background: transparent;
   font-size: var(--text-xs, 11px);
   color: var(--strong);
@@ -381,24 +381,15 @@
   background: var(--paper);
 }
 .claude-handoff-group button {
-  min-height: 18px;
-  height: 18px;
+  min-height: 16px;
+  height: 16px;
   padding: 0 5px;
   border: 0;
   border-radius: 3px;
-  background: var(--paper);
-  font-size: var(--text-2xs, 10.5px);
-  color: var(--strong);
-  flex: none;
-}
-.claude-handoff-group button:disabled {
-  opacity: 0.45;
-  background: transparent;
-  color: var(--muted);
-}
-.claude-handoff-group[data-dirty] button:enabled {
   background: var(--accent);
+  font-size: var(--text-2xs, 10.5px);
   color: #fff;
+  flex: none;
 }
 
 .claude-quota-age {
