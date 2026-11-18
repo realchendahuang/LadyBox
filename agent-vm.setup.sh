@@ -135,7 +135,13 @@ export PATH="$HOME/.local/bin:$PATH"
 # apt-get` below went out without the proxy and failed (#25). Keeping them
 # through sudo covers this script and every VM cloned from this base. Checked
 # with visudo before it is installed: a broken sudoers file breaks sudo.
-if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
+if [[ "${CLAUDE_CAGE:-}" != 1 ]]; then
+  printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
+    > /tmp/agent-vm-proxy.sudoers
+  sudo visudo -cqf /tmp/agent-vm-proxy.sudoers
+  sudo install -m 0440 -o root -g root /tmp/agent-vm-proxy.sudoers /etc/sudoers.d/10-agent-vm-proxy
+  rm -f /tmp/agent-vm-proxy.sudoers
+else
   # Cage routes packets transparently at the virtual gateway and must never
   # leave proxy sudoers or proxy environment variables inside the guest image.
   sudo rm -f /etc/sudoers.d/10-agent-vm-proxy
@@ -143,12 +149,6 @@ if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
     sudo sed -i -E '/^(http|https|ftp|all|no|HTTP|HTTPS|FTP|ALL|NO)_proxy=/Id' /etc/environment
   fi
   unset HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY NO_PROXY http_proxy https_proxy all_proxy ftp_proxy no_proxy
-else
-  printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
-    > /tmp/agent-vm-proxy.sudoers
-  sudo visudo -cqf /tmp/agent-vm-proxy.sudoers
-  sudo install -m 0440 -o root -g root /tmp/agent-vm-proxy.sudoers /etc/sudoers.d/10-agent-vm-proxy
-  rm -f /tmp/agent-vm-proxy.sudoers
 fi
 
 # Disable needrestart's interactive prompts
