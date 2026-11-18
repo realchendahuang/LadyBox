@@ -4,6 +4,7 @@ import { installDiagnostics } from "./diagnostics.mjs";
 import { DiagnosticBoundary } from "./diagnostics.jsx";
 import { ClientRoot } from "./remote-hosts";
 import { native } from "./api";
+import { MotionRoot } from "./motion";
 import "./style.css";
 import { IconHints } from "./icon-hints.jsx";
 
@@ -17,18 +18,20 @@ window.cageNativeAction = (command) => {
 };
 createRoot(document.getElementById("root")).render(
   <DiagnosticBoundary>
-    <IconHints />
-    <ClientRoot>
-      <Suspense
-        fallback={
-          <div className="client-loading" role="status">
-            正在打开工作台…
-          </div>
-        }
-      >
-        <Workbench />
-      </Suspense>
-    </ClientRoot>
+    <MotionRoot>
+      <IconHints />
+      <ClientRoot>
+        <Suspense
+          fallback={
+            <div className="client-loading" role="status">
+              正在打开工作台…
+            </div>
+          }
+        >
+          <Workbench />
+        </Suspense>
+      </ClientRoot>
+    </MotionRoot>
   </DiagnosticBoundary>,
 );
 

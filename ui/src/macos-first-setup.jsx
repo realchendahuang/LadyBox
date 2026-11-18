@@ -6,7 +6,7 @@ import { MacOSLogin } from "./macos-login";
 import { DiagnosticSettings } from "./diagnostics.jsx";
 import { ScreenSharingChecks } from "./macos-screen-sharing";
 import { Modal } from "./modal";
-import logo from "./brand-logo.svg";
+import logo from "./logo.png";
 import "./initialization.css";
 
 const steps = [
@@ -166,7 +166,7 @@ export function MacOSFirstSetup() {
     <main className="initialization">
       <header className="initialization-brand">
         <img src={logo} alt="" />
-        <strong>Lady Box</strong>
+        <strong>LadyBox</strong>
         <span>macOS 系统权限</span>
         <div className="initialization-brand-extra">
           <button type="button" className="text-button" onClick={() => setDetails(true)}>查看操作详情</button>

@@ -1,8 +1,8 @@
 .about-build {
-  margin: 12px 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  background: var(--chrome);
+  margin: 14px 0;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-card, var(--chrome));
   overflow: hidden;
 }
 .about-build > div {
@@ -10,8 +10,8 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
   font-size: var(--text-sm, 12px);
 }
 .about-build > div:last-child {
@@ -30,8 +30,8 @@
 .about-settings code {
   user-select: text;
   font-size: var(--text-xs, 11px);
-  padding: 1px 5px;
-  border-radius: var(--radius-xs, 4px);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs, 6px);
   background: var(--paper);
 }
 .about-check-actions {
@@ -44,8 +44,8 @@
 .about-results {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 14px;
+  gap: 12px;
+  margin-top: 16px;
 }
 @media (max-width: 600px) {
   .about-results {
@@ -53,10 +53,10 @@
   }
 }
 .about-result {
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  background: var(--paper);
+  padding: 14px 16px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-card, var(--chrome));
   min-width: 0;
 }
 .about-result h4 {

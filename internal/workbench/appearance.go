@@ -47,7 +47,7 @@ type Appearance struct {
 }
 
 func defaultAppearance() Appearance {
-	return Appearance{Mode: "system", Light: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#ffffff", Ink: "#1a1c1f", Contrast: 45}, Dark: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#181818", Ink: "#ffffff", Contrast: 60}, UIFontSize: 14, CodeFontSize: 13, FontSmoothing: true, ReducedMotion: "system"}
+	return Appearance{Mode: "system", Light: AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#ffffff", Ink: "#0f1115", Contrast: 45}, Dark: AppearanceTheme{Preset: "codex", Accent: "#5686fe", Surface: "#151517", Ink: "#f9fafb", Contrast: 60}, UIFontSize: 13, CodeFontSize: 12, FontSmoothing: true, ReducedMotion: "system"}
 }
 
 func (a Appearance) validate() error {

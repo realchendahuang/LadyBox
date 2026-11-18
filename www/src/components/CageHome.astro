@@ -16,12 +16,12 @@ const published: { version: string; releaseURL: string; platforms: Partial<Recor
 const downloads = published.platforms;
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/realchendahuang/LadyBox';
-const guideLabels: Record<CageLocale, string> = {
+const guideLabels: Record<string, string> = {
   zh: '使用文档', 'zh-TW': '使用文件 · 中文', ru: 'Документация · 中文', ar: 'الدليل · 中文', fa: 'راهنما · 中文',
   ko: '사용 문서 · 中文', es: 'Documentación · 中文', my: 'လမ်းညွှန် · 中文', be: 'Дакументацыя · 中文',
   ps: 'لارښود · 中文', prs: 'راهنما · 中文', am: 'መመሪያ · 中文', so: 'Hagaha · 中文', ti: 'መምርሒ · 中文', fr: 'Documentation · 中文',
 };
-const guideLabel = guideLabels[locale];
+const guideLabel = guideLabels[locale] || '使用文档';
 const docHref = (href: string) => href.replace('https://realchendahuang.github.io/docs/', `${base}docs/`);
 const platforms = [
   { name: 'macOS', icon: 'apple', requirements: 'Apple Silicon · macOS 14+', format: '.dmg',
@@ -49,7 +49,9 @@ const canonical = new URL(pathFor(locale), Astro.site);
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <GoogleAnalytics />
   <meta name="description" content={c.description} />
-  <meta name="theme-color" content="#faf8f4" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)" />
   <title>{c.title}</title>
   <link rel="canonical" href={canonical} />
   {languages.map(l => <link rel="alternate" hreflang={l.lang} href={new URL(pathFor(l.code), Astro.site)} />)}
@@ -64,24 +66,26 @@ const canonical = new URL(pathFor(locale), Astro.site);
     <a class="brand" href={pathFor(locale)} aria-label={c.home}><img src={`${base}cage-icon.png`} width="28" height="28" alt="" /><span>Lady Box</span></a>
     <nav><a class="nav-guide" href={`${base}docs/`}>{guideLabel}</a><a href="#how">{c.start}</a><a href={repo}>GitHub ↗</a><a class="nav-download" href="#download" data-download-open aria-haspopup="dialog">{c.downloadLabel} ↓</a></nav>
   </header>
-  <div class="language-switch wrap">
-    <span id="language-label">{c.languageLabel}</span>
-    <details id="site-language" class="language-picker">
-      <summary aria-labelledby="language-label current-language">
-        <bdi id="current-language">{languages.find(l => l.code === locale)?.name}</bdi>
-        <span class="language-chevron" aria-hidden="true">⌄</span>
-      </summary>
-      <nav class="language-options" aria-labelledby="language-label">
-        {languages.map(l => <a href={pathFor(l.code)} lang={l.lang} dir={l.dir} aria-current={l.code === locale ? 'page' : undefined}>{l.name}</a>)}
-      </nav>
-    </details>
-  </div>
+  {languages.length > 1 && (
+    <div class="language-switch wrap">
+      <span id="language-label">{c.languageLabel}</span>
+      <details id="site-language" class="language-picker">
+        <summary aria-labelledby="language-label current-language">
+          <bdi id="current-language">{languages.find(l => l.code === locale)?.name}</bdi>
+          <span class="language-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <nav class="language-options" aria-labelledby="language-label">
+          {languages.map(l => <a href={pathFor(l.code)} lang={l.lang} dir={l.dir} aria-current={l.code === locale ? 'page' : undefined}>{l.name}</a>)}
+        </nav>
+      </details>
+    </div>
+  )}
   <main id="main">
     <section class="story-hero wrap">
       <div class="story-copy"><span class="eyebrow"><span class="seed"></span>LADY BOX · v{published.version}</span><h1>{c.hero}{c.heroAccent && <><br /><em>{c.heroAccent}</em></>}</h1><p class="tagline">{c.tagline}</p><p class="hero-intro">{c.intro}</p><a class="button" href="#download" data-download-open aria-haspopup="dialog">{c.downloadLabel} ↓</a><span class="requirements" dir="ltr">{c.requirements}</span></div>
       <figure class="character"><img src={art.src} width={art.width} height={art.height} alt={c.artAlt} fetchpriority="high" /></figure>
     </section>
-    <section class="manifesto wrap"><h2>{c.why}</h2><p>{c.whyText}</p><ul class="key-features">{c.keyFeatures.map(text => <li>{text}</li>)}</ul><p class="small-note">{c.whyNote}</p></section>
+    <section class="manifesto wrap"><h2>{c.why}</h2><p>{c.whyText}</p>{c.keyFeatures.length > 0 && <ul class="key-features">{c.keyFeatures.map(text => <li>{text}</li>)}</ul>}<p class="small-note">{c.whyNote}</p></section>
     <section class="tools wrap" aria-labelledby="tools-title"><div class="section-intro"><h2 id="tools-title">{c.featureTitle}</h2></div><div class="tool-list">{c.features.map(([title,text],i) => <article><span class="tool-icon" aria-hidden="true">{['>_','↔','◎','↗','@','▣','☁'][i] || '↗'}</span><div><h3>{title}</h3><p>{text}</p></div></article>)}</div><a class="text-link feature-guide" href={`${base}docs/`}>{guideLabel} →</a></section>
     <div class="wrap"><figure class="product"><div class="window-bar" dir="ltr"><span class="window-dots" aria-hidden="true">● ● ●</span><span>Lady Box</span><span class="window-label">macOS</span></div><img src={`${base}workbench-2026-11.jpg`} width="1440" height="900" alt={c.workbench} loading="lazy" /><figcaption>{c.workbench}</figcaption></figure></div>
     <section class="evidence wrap"><h2>{c.evidenceTitle}</h2><div class="evidence-grid"><figure><a href={checks.src}><img src={checks.src} width={checks.width} height={checks.height} alt={c.checksLabel} loading="lazy" /></a><figcaption>{c.checksLabel}</figcaption></figure><figure><a href={communityCheck.src}><img src={communityCheckPreview.src} width={communityCheckPreview.width} height={communityCheckPreview.height} alt={c.communityCheckLabel} loading="lazy" /></a><figcaption>{c.communityCheckLabel}</figcaption></figure></div><p class="small-note"><a class="text-link" href="https://fuck-claude.vercel.app/">FuckClaude ↗</a> · <a class="text-link" href="https://github.com/LinXiaoTao/FuckClaude">LinXiaoTao / GitHub ↗</a></p><p class="small-note">{c.evidenceNote}</p></section>
@@ -104,6 +108,9 @@ const canonical = new URL(pathFor(locale), Astro.site);
     </article>)}</div>
   </dialog>
   <script>
+    import { animateDownloadDialog, initSiteMotion } from '../scripts/cage-motion';
+
+    initSiteMotion();
     const language = document.querySelector<HTMLDetailsElement>('#site-language');
     language?.addEventListener('keydown', event => {
       if (event.key === 'Escape' && language.open) {
@@ -116,11 +123,16 @@ const canonical = new URL(pathFor(locale), Astro.site);
       if (language && event.target instanceof Node && !language.contains(event.target)) language.open = false;
     });
     const downloads = document.querySelector<HTMLDialogElement>('.download-dialog');
+    const openDownloads = () => {
+      if (!downloads || downloads.open) return;
+      downloads.showModal();
+      animateDownloadDialog(downloads);
+    };
     document.querySelectorAll<HTMLAnchorElement>('[data-download-open]').forEach(link => {
       link.addEventListener('click', event => {
         if (!downloads) return;
         event.preventDefault();
-        downloads.showModal();
+        openDownloads();
       });
     });
     downloads?.addEventListener('click', event => {
@@ -129,7 +141,7 @@ const canonical = new URL(pathFor(locale), Astro.site);
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) downloads.close();
     });
     const openDownloadHash = () => {
-      if (window.location.hash === '#download' && downloads && !downloads.open) downloads.showModal();
+      if (window.location.hash === '#download') openDownloads();
     };
     window.addEventListener('hashchange', openDownloadHash);
     openDownloadHash();

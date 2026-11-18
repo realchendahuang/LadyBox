@@ -10,10 +10,10 @@
   display: flex;
   align-items: center;
   gap: var(--space-2, 8px);
-  min-height: 44px;
+  min-height: 46px;
   padding: 0 var(--space-5, 20px);
-  border-bottom: 1px solid var(--line);
-  background: var(--chrome, var(--paper));
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
+  background: var(--sidebar, var(--chrome));
 }
 .initialization-brand img {
   width: 20px;
@@ -55,17 +55,28 @@
   align-items: center;
   gap: var(--space-4, 16px);
   list-style: none;
-  padding: 0;
+  padding: 8px 14px;
   margin: 0 0 18px;
+  background: var(--ds-card, var(--chrome));
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
   color: var(--muted);
   font-size: var(--text-sm, 12px);
 }
 .initialization-steps li {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: var(--radius-pill, 9999px);
 }
-.initialization-steps li > span {
+.init-step-pill {
+  background: var(--paper);
+  box-shadow: var(--shadow-xs);
+}
+.initialization-steps li > span:not(.motion-pill) {
   display: grid;
   place-items: center;
   width: 20px;
@@ -80,10 +91,10 @@
   color: var(--strong);
   font-weight: 600;
 }
-.initialization-steps [aria-current] > span {
-  background: var(--strong);
-  color: var(--paper);
-  border-color: var(--strong);
+.initialization-steps [aria-current] > span:not(.motion-pill) {
+  background: var(--focus);
+  color: var(--accent-ink, #ffffff);
+  border-color: var(--focus);
 }
 .initialization-title {
   margin-bottom: 16px;
@@ -109,15 +120,16 @@
   font-size: var(--text-sm, 12px);
 }
 .initialization-stage {
-  animation: initialization-enter 130ms ease-out;
+  min-width: 0;
 }
 .initialization-card {
   display: grid;
-  gap: 14px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
   background: var(--paper);
+  box-shadow: var(--shadow-xs);
 }
 .initialization .guest-system-picker {
   padding: 0;
@@ -163,11 +175,11 @@
 .initialization-directory-control input {
   flex: 1;
   min-width: 0;
-  height: var(--control-md, 28px);
+  height: var(--control-md, 30px);
   box-sizing: border-box;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
-  padding: 0 9px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
+  padding: 0 10px;
   background: var(--input, var(--paper));
   color: var(--ink);
   font: inherit;
@@ -233,15 +245,16 @@
 }
 .initialization .settings-group {
   margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
+  padding: 16px 18px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-card, var(--chrome));
 }
 .initialization-notice {
-  padding: 12px 14px;
+  padding: 14px 16px;
   margin: 10px 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
   background: var(--paper);
   overflow-wrap: anywhere;
   font-size: var(--text-base, 13px);
@@ -266,10 +279,10 @@
   font-size: var(--text-xs, 11.5px);
 }
 .initialization-operation {
-  padding: 14px 16px;
-  background: var(--chrome);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
+  padding: 16px 18px;
+  background: var(--ds-card, var(--chrome));
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
 }
 .initialization-operation-row {
   display: flex;
@@ -288,10 +301,10 @@
   margin-top: 10px;
 }
 .initialization-ready {
-  padding: 22px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
-  background: var(--chrome);
+  padding: 24px 20px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-card, var(--chrome));
   text-align: center;
 }
 .initialization-ready svg {
@@ -363,16 +376,16 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
   color: var(--muted);
   font-size: var(--text-sm, 12px);
   transition: background 140ms, color 140ms;
 }
 .mac-setup-checklist li[aria-current] {
   color: var(--strong);
-  background: var(--chrome);
-  border-color: var(--accent);
+  background: var(--ds-brand-soft, var(--chrome));
+  border-color: var(--focus);
 }
 .mac-setup-marker {
   display: grid;
@@ -486,10 +499,10 @@
   color: var(--strong);
 }
 .guest-profile-options input {
-  height: var(--control-md, 28px);
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  height: var(--control-md, 30px);
+  padding: 0 10px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
   background: var(--input, var(--paper));
   color: var(--ink);
   font-size: var(--text-sm, 12px);
@@ -497,10 +510,10 @@
 .guest-profile-options output {
   display: flex;
   align-items: center;
-  min-height: var(--control-md, 28px);
-  padding: 0 8px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-sm, 5px);
+  min-height: var(--control-md, 30px);
+  padding: 0 10px;
+  border: 1px dashed var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
   color: var(--muted);
   font-size: var(--text-xs, 11.5px);
 }

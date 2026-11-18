@@ -18,7 +18,8 @@
   gap: 6px;
   min-width: 0;
 }
-.guest-install-fields small {
+.guest-install-fields small,
+small.guest-install-fields {
   color: var(--muted);
   font-size: var(--text-xs, 11.5px);
   line-height: 1.45;
@@ -50,10 +51,10 @@
   justify-content: space-between;
 }
 .host-clone-summary {
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  background: var(--chrome, var(--paper));
+  padding: 12px 14px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
+  background: var(--ds-card, var(--chrome));
 }
 .host-clone-header {
   display: flex;
@@ -69,12 +70,12 @@
 .host-clone-badges {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 .host-clone-badges > span {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs, 4px);
+  padding: 2px 8px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
   background: var(--paper);
   color: var(--muted);
   font-size: var(--text-xs, 11px);

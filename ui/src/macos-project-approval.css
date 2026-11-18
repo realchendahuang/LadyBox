@@ -5,16 +5,17 @@
   width: auto;
   height: auto;
   margin: 8px auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
   cursor: pointer;
 }
 .macos-approval-path {
-  margin: 4px 0;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs, 4px);
-  background: var(--chrome);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-xs, 6px);
+  background: var(--ds-card, var(--chrome));
+  font-family: var(--code-font-family, ui-monospace, monospace);
   font-size: var(--text-xs, 11.5px);
   overflow-wrap: anywhere;
   color: var(--muted);

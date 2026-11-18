@@ -17,6 +17,7 @@ import {
 import { native, nativeAvailable } from "./api";
 import { useAppearance } from "./appearance";
 import { isLinux } from "./platform.mjs";
+import { AnimatedDisclosure, AnimatedPill, LayoutGroup } from "./motion";
 import {
   colorGroups,
   colorTokens,
@@ -312,7 +313,18 @@ function ThemeCard({
             key={key}
             label={label + name}
             value={value[key]}
-            onChange={(color) => patch({ [key]: color })}
+            onChange={(color) => {
+              const presetColors = presets[variant]?.[value.preset]?.colors;
+              if (key === "accent" && presetColors && value.colors) {
+                const nextColors = { ...value.colors };
+                for (const derived of ["focus", "link", "selection"]) {
+                  if (nextColors[derived] === presetColors[derived]) delete nextColors[derived];
+                }
+                patch({ [key]: color, colors: nextColors });
+              } else {
+                patch({ [key]: color });
+              }
+            }}
           />
         ))}
       </div>
@@ -326,7 +338,7 @@ function ThemeCard({
         <span>自定义高级颜色与字体（{label}）</span>
         <ChevronDown size={13} className={advanced ? "rotated" : ""} />
       </button>
-      {advanced && (
+      <AnimatedDisclosure open={advanced}>
         <div className="theme-options">
           <p className="theme-options-hint">
             未单独指定的元素颜色随基础三色自动派生。
@@ -448,7 +460,7 @@ function ThemeCard({
             />
           </label>
         </div>
-      )}
+      </AnimatedDisclosure>
     </section>
   );
 }
@@ -720,23 +732,31 @@ export function AppearanceSettings() {
           label="外观模式"
           description="跟随系统，或固定使用浅色、深色主题。"
         >
-          <div className="appearance-mode" role="group" aria-label="主题模式">
-            {[
-              ["light", "浅色", Sun],
-              ["dark", "深色", Moon],
-              ["system", "跟随系统", Monitor],
-            ].map(([mode, label, Icon]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={appearance.mode === mode}
-                onClick={() => patch({ mode })}
-              >
-                <Icon size={13} />
-                {label}
-              </button>
-            ))}
-          </div>
+          <LayoutGroup id="appearance-mode-group">
+            <div className="appearance-mode" role="group" aria-label="主题模式">
+              {[
+                ["light", "浅色", Sun],
+                ["dark", "深色", Moon],
+                ["system", "跟随系统", Monitor],
+              ].map(([mode, label, Icon]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={appearance.mode === mode}
+                  onClick={() => patch({ mode })}
+                >
+                  {appearance.mode === mode && (
+                    <AnimatedPill
+                      layoutId="appearance-mode-pill"
+                      className="motion-pill motion-pill--surface"
+                    />
+                  )}
+                  <Icon size={13} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </LayoutGroup>
         </SettingRow>
 
         <div className="theme-card-single">

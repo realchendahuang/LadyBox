@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { Folder, FolderOpen, Globe2, LoaderCircle, LogOut, Monitor, Plus, Settings, Sparkles } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { SessionRow, sortSessions } from "./session-row";
+import { AnimatedDisclosure, AnimatedPill, LayoutGroup } from "../motion";
 
 export const workspaceTools = [
   {id:"browser", name:"浏览器", icon:Globe2},
@@ -51,10 +52,12 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
               <Plus size={16} />
             </button>
           </div>
-          {open && <ul className="tree-sessions" aria-label={name + "的会话"}>
-            {sessions.length ? sessions.map(s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
-              onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>) : <li className="tree-empty">暂无会话</li>}
-          </ul>}
+          <AnimatedDisclosure open={open}>
+            <ul className="tree-sessions" aria-label={name + "的会话"}>
+              {sessions.length ? sessions.map(s => <SessionRow key={s.id} session={s} current={s.id === sessionID} disabled={creating}
+                onSelect={() => onSession(s.workspace, s.id)} onAction={onAction}/>) : <li className="tree-empty">暂无会话</li>}
+            </ul>
+          </AnimatedDisclosure>
         </div>;
       })}
   </section>;
@@ -85,10 +88,13 @@ export function WorkspaceDrawer({open, active, name, onClose, onTool, onExit, on
     }}>
     <header className="drawer-heading"><Monitor size={18} /><h2>{name || "远程工作台"}</h2></header>
     <div className="drawer-content">
-      <nav className="workspace-tools" aria-label="远程工具">{workspaceTools.map(({id, name:toolName, icon:Icon}) =>
-        <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>
-          <Icon size={19} /><span>{toolName}</span>
-        </button>)}</nav>
+      <LayoutGroup id="mobile-drawer-tools">
+        <nav className="workspace-tools" aria-label="远程工具">{workspaceTools.map(({id, name:toolName, icon:Icon}) =>
+          <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>
+            {id === active && <AnimatedPill layoutId="mobile-tool-pill" className="motion-pill" />}
+            <Icon size={19} /><span>{toolName}</span>
+          </button>)}</nav>
+      </LayoutGroup>
       {children}
     </div>
     <footer className="drawer-footer"><button className="drawer-exit" type="button" onClick={onSettings}><Settings size={18}/>设置</button>

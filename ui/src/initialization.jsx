@@ -19,7 +19,8 @@ import { bindDetectedMacOSExit } from "./safety";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { networkState } from "./safety-state.mjs";
 import { useSSHNavigation } from "./remote-hosts";
-import logo from "./brand-logo.svg";
+import logo from "./logo.png";
+import { AnimatedDisclosure, AnimatedPill, AnimatedView, LayoutGroup } from "./motion";
 import "./initialization.css";
 
 const steps = [["system", "系统与存储"], ["proxy", "网络代理"], ["install", "安装与检查"]];
@@ -29,7 +30,7 @@ export function InitializationFrame({ children, stepLabel = "首次设置", extr
     <main className="initialization">
       <header className="initialization-brand">
         <img src={logo} alt="" />
-        <strong>Lady Box</strong>
+        <strong>LadyBox</strong>
         <span>{stepLabel}</span>
         {extra && <div className="initialization-brand-extra">{extra}</div>}
       </header>
@@ -284,6 +285,13 @@ function Initialization({ initial, onComplete }) {
         ? "系统、组件和网络隔离检查均已通过。"
         : "安装、必要授权与隔离检查在此完成，中断后可随时续接。";
   const index = steps.findIndex(([key]) => key === step);
+  const stepTracker = useRef({ index, direction: 1 });
+  if (stepTracker.current.index !== index) {
+    stepTracker.current = {
+      index,
+      direction: index > stepTracker.current.index ? 1 : -1,
+    };
+  }
   const hasMacRecoveryPanel = pending?.system === "macos" && (macRecovery || recoveryError);
   const showGenericOperation = !progress && !hasMacRecoveryPanel && (busy || (!networkPending && !(status?.guest_system === "macos" && status.vm_running && !status.ready)));
 
@@ -297,14 +305,19 @@ function Initialization({ initial, onComplete }) {
       }
     >
       <section className="initialization-content">
-        <ol className="initialization-steps" aria-label="初始化步骤">
-          {steps.map(([key, label], position) => (
-            <li key={key} aria-current={step === key ? "step" : undefined}>
-              <span>{position < index ? <Check size={12} /> : position + 1}</span>
-              {label}
-            </li>
-          ))}
-        </ol>
+        <LayoutGroup id="initialization-steps">
+          <ol className="initialization-steps" aria-label="初始化步骤">
+            {steps.map(([key, label], position) => (
+              <li key={key} aria-current={step === key ? "step" : undefined}>
+                {step === key && (
+                  <AnimatedPill layoutId="init-step-pill" className="motion-pill init-step-pill" />
+                )}
+                <span>{position < index ? <Check size={12} /> : position + 1}</span>
+                {label}
+              </li>
+            ))}
+          </ol>
+        </LayoutGroup>
         <div className="initialization-title">
           <h1>{title}</h1>
           <p>{subtitle}</p>
@@ -319,7 +332,12 @@ function Initialization({ initial, onComplete }) {
           <p className="initialization-loading" role="status"><LoaderCircle size={15} className="spin" />正在读取安装状态…</p>
         ) : (
           <>
-            <div className="initialization-stage" key={step}>
+            <AnimatedView
+              viewKey={step}
+              direction={stepTracker.current.direction}
+              variant="slide"
+              className="initialization-stage"
+            >
               {step === "system" && (
                 <div className="initialization-card">
                   <GuestSystemPicker system={choice} onChange={setChoice} preserveOnUnmount deferMatch />
@@ -482,7 +500,7 @@ function Initialization({ initial, onComplete }) {
                   </>
                 )
               )}
-            </div>
+            </AnimatedView>
             {error && <p className="initialization-notice" role="alert"><SafetyMessage message={error} /></p>}
             <footer className="initialization-actions">
               {step === "system" ? <span /> : <button className="text-button" disabled={busy} onClick={back}><ChevronLeft size={14} />上一步</button>}
@@ -510,7 +528,7 @@ function Initialization({ initial, onComplete }) {
             </footer>
           </>
         )}
-        {help && <DiagnosticSettings />}
+        <AnimatedDisclosure open={help}><DiagnosticSettings /></AnimatedDisclosure>
       </section>
       {approvalWorkspace && (
         <InitializationProjectApproval

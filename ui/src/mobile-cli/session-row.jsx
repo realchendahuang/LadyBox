@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Archive, LoaderCircle, MoreHorizontal, Pencil, Pin, PinOff, Terminal } from "lucide-react";
+import { animatePopover } from "../motion";
 
 export const sortSessions = (a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
   String(b.updated_at).localeCompare(String(a.updated_at));
@@ -79,7 +80,10 @@ export function SessionActionDialog({ action, busy, error, onCancel, onSubmit })
   const panel = useRef(null);
   const [title, setTitle] = useState(action.session.title || "");
   const rename = action.kind === "rename";
-  React.useEffect(() => { panel.current.showModal(); }, []);
+  React.useEffect(() => {
+    panel.current.showModal();
+    animatePopover(panel.current, { y: 10, scale: 0.96, duration: 0.18 });
+  }, []);
   return <dialog className="session-dialog" ref={panel} aria-label={rename ? "重命名会话" : "归档会话"}
     onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
     <form onSubmit={event => { event.preventDefault(); onSubmit(rename ? {title:title.trim()} : {}); }}>
@@ -88,7 +92,7 @@ export function SessionActionDialog({ action, busy, error, onCancel, onSubmit })
         : <p>归档“{action.session.title || "新会话"}”会关闭关联终端并保留历史。可以在设置中的“已归档会话”撤销归档。</p>}
       {error && <p role="alert" className="session-action-error">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={onCancel}>取消</button>
-        <button type="submit" disabled={busy || rename && !title.trim()} className="action">{busy ? "正在保存…" : rename ? "保存名称" : "归档会话"}</button></footer>
+        <button type="submit" disabled={busy || rename && !title.trim()} className="action primary">{busy ? "正在保存…" : rename ? "保存名称" : "归档会话"}</button></footer>
     </form>
   </dialog>;
 }

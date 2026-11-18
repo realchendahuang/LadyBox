@@ -1,5 +1,5 @@
 export const systemUIFont =
-  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", sans-serif';
+  '"Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif';
 export const systemCodeFont =
   '"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, ui-monospace, monospace';
 import { presets } from "./appearance-presets.mjs";
@@ -34,6 +34,8 @@ export const defaultAppearance = {
 };
 export function normalizeAppearance(value = {}) {
   value = value && typeof value === "object" ? value : {};
+  const lightPreset = value.lightTheme?.preset || defaultAppearance.lightTheme.preset;
+  const darkPreset = value.darkTheme?.preset || defaultAppearance.darkTheme.preset;
   return {
     ...defaultAppearance,
     ...value,
@@ -41,7 +43,12 @@ export function normalizeAppearance(value = {}) {
     lightTheme: {
       ...defaultAppearance.lightTheme,
       ...value.lightTheme,
-      colors: { ...value.lightTheme?.colors },
+      colors:
+        value.lightTheme?.colors !== undefined
+          ? { ...value.lightTheme.colors }
+          : lightPreset === "codex"
+            ? { ...defaultAppearance.lightTheme.colors }
+            : {},
       terminal: { ...value.lightTheme?.terminal },
       fonts: {
         ...defaultAppearance.lightTheme.fonts,
@@ -51,7 +58,12 @@ export function normalizeAppearance(value = {}) {
     darkTheme: {
       ...defaultAppearance.darkTheme,
       ...value.darkTheme,
-      colors: { ...value.darkTheme?.colors },
+      colors:
+        value.darkTheme?.colors !== undefined
+          ? { ...value.darkTheme.colors }
+          : darkPreset === "codex"
+            ? { ...defaultAppearance.darkTheme.colors }
+            : {},
       terminal: { ...value.darkTheme?.terminal },
       fonts: {
         ...defaultAppearance.darkTheme.fonts,

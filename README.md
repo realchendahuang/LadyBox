@@ -11,30 +11,6 @@
 **[项目主页](https://realchendahuang.github.io/) · [下载应用](https://realchendahuang.github.io/#download) · [使用文档](docs/README.md) · [常见问题](docs/troubleshooting.md)**
 
 </div>
-
-## 受够了 Anthropic
-
-作为一个只是想和 Claude 对话与合作的正常用户，受够了折腾各种 VPS，指纹浏览器，环境检测，面对封号的担惊受怕和财产损失。我们提出 **Lady Box** 项目：**一个开箱即用的桌面程序，配置好自己的网络代理，集中管理隔离环境、时区语言和环境检查。**
-
-Lady Box 让你在熟悉的系统里与 Claude 一起工作：Mac 上用 macOS 虚拟机，Windows 上用 Windows 虚拟机，也可以选择轻量的 Linux 环境。终端、浏览器、编辑器和官方 Claude Desktop 汇集在同一个工作台，项目按需共享，网络独立管理；还可以连接自己的服务器，或用手机接续电脑上的任务。支持以下几个重点功能：
-
-- 和主机隔离的网络设置，Lady Box 自己接管和代理内部的所有网络流量
-- 和主机隔离的指纹设置，包括时区、语言等，支持自动与代理 IP 同步
-- 针对 Claude 使用过程中的全链路适配（浏览器登录，授权，claude code 进程）
-- 内置网络与隔离检查，关键检查失败或证据不完整时暂停外网；社区和第三方检测提供补充参考
-
-**使用 Lady Box 的环境检测结果：**
-
-| 网络与隔离检查 | 浏览器环境检测（社区参考） |
-| :---: | :---: |
-| <a href="assets/network-checks.png"><img src="assets/network-checks.png" alt="网络与隔离检查" width="400" /></a> | <a href="assets/community-browser-check.png"><img src="assets/community-browser-check-cropped.png" alt="浏览器环境检测（社区参考）" width="400" /></a> |
-
-[FuckClaude](https://fuck-claude.vercel.app/) · [LinXiaoTao / GitHub](https://github.com/LinXiaoTao/FuckClaude)
-
-**Lady Box 运行主界面：**
-
-![Lady Box](www/public/workbench-2026-11.jpg)
-
 ## 你可以用它做什么
 
 - **在一个窗口里完成工作。** 用终端运行 Claude Code，用编辑器查看改动，用 Lady Box 浏览器预览服务和完成登录。

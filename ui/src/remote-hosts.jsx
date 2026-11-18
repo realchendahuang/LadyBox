@@ -19,7 +19,8 @@ import { api, native, nativeAvailable } from "./api";
 import { setClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
 import { HostForm } from "./remote-host-form";
-import logo from "./brand-logo.svg";
+import logo from "./logo.png";
+import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motion";
 import "./remote-hosts.css";
 
 const Navigation = createContext(null);
@@ -488,7 +489,7 @@ function Environment({ context, refresh, children }) {
         ) : (
           <img className="brand-logo" src={logo} alt="" />
         )}
-        <strong>{ready ? hostName : "Lady Box"}</strong>
+        <strong>{ready ? hostName : "LadyBox"}</strong>
         {ready && (
           <span className="client-toolbar-hint">
             {remote ? "SSH · 云端运行" : "当前工作环境"}
@@ -539,9 +540,12 @@ function Environment({ context, refresh, children }) {
         data-environment-dialog={modalOpen || undefined}
       >
         {showHosts && (
-          <aside
+          <m.aside
             className="workspace-sidebar ssh-sidebar"
             aria-label="SSH 主机"
+            initial={{ opacity: 0, x: -16 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.18, ease: MOTION_EASE }}
           >
             <div className="sidebar-top">
               <span className="sidebar-brand">
@@ -572,26 +576,31 @@ function Environment({ context, refresh, children }) {
                   <Plus size={16} />
                 </button>
               </div>
-              {hosts.map((item) => (
-                <button
-                  className={`ssh-host-row ${selected === item.id ? "selected" : ""}`}
-                  key={item.id}
-                  aria-pressed={selected === item.id}
-                  disabled={Boolean(busy) || verifying}
-                  onClick={() => choose(item)}
-                >
-                  <Server size={15} />
-                  <span>
-                    <strong>{item.name}</strong>
-                    <small>
-                      {item.user}@{item.host}:{item.port}
-                    </small>
-                  </span>
-                  {context.host_id === item.id && active && (
-                    <Check size={15} aria-label="已连接" />
-                  )}
-                </button>
-              ))}
+              <LayoutGroup id="ssh-host-list">
+                {hosts.map((item) => (
+                  <button
+                    className={`ssh-host-row ${selected === item.id ? "selected" : ""}`}
+                    key={item.id}
+                    aria-pressed={selected === item.id}
+                    disabled={Boolean(busy) || verifying}
+                    onClick={() => choose(item)}
+                  >
+                    {selected === item.id && (
+                      <AnimatedPill layoutId="ssh-host-pill" className="motion-pill" />
+                    )}
+                    <Server size={15} />
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>
+                        {item.user}@{item.host}:{item.port}
+                      </small>
+                    </span>
+                    {context.host_id === item.id && active && (
+                      <Check size={15} aria-label="已连接" />
+                    )}
+                  </button>
+                ))}
+              </LayoutGroup>
               {!hosts.length && (
                 <div className="ssh-empty">
                   <p>还没有远程主机</p>
@@ -602,6 +611,7 @@ function Environment({ context, refresh, children }) {
                 </div>
               )}
               {host && (
+                <AnimatedView viewKey={host.id} variant="rise">
                 <section className="ssh-host-actions" aria-label="所选主机操作">
                   {host.auth.kind === "key_file" && !hostConnected && (
                     <label>
@@ -668,6 +678,7 @@ function Environment({ context, refresh, children }) {
                     </button>
                   </div>
                 </section>
+                </AnimatedView>
               )}
               {!context.client_only && (!local || localLost) && (
                 <div className="ssh-local-action">
@@ -731,7 +742,7 @@ function Environment({ context, refresh, children }) {
                 </>
               )}
             </div>
-          </aside>
+          </m.aside>
         )}
         {ready ? (
           <div className="client-workbench">{children}</div>

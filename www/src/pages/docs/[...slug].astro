@@ -24,7 +24,9 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <GoogleAnalytics />
   <meta name="description" content={page.description} />
-  <meta name="theme-color" content="#faf8f4" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)" />
   <title>{page.title} · Lady Box 使用文档</title>
   <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />
@@ -64,6 +66,9 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
   <footer class="wrap guide-footer"><a href={base}>Lady Box</a><small>独立社区项目，与 Anthropic 无隶属关系。</small><a href={`${base}privacy/`}>统计与隐私</a><a href="#article">回到正文 ↑</a></footer>
   <script id="guide-search-data" type="application/json" set:html={JSON.stringify(search).replaceAll('<', '\\u003c')} />
   <script>
+    import { animateSearchResults, initSiteMotion } from '../../scripts/cage-motion';
+
+    initSiteMotion();
     type SearchPage = { title: string; description: string; url: string; text: string };
     const searchData: SearchPage[] = JSON.parse(document.querySelector('#guide-search-data')!.textContent!);
     const input = document.querySelector<HTMLInputElement>('#guide-search')!;
@@ -90,6 +95,7 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
         const summary = document.createElement('p'); summary.textContent = page.description;
         item.append(link, summary); list.append(item);
       }
+      animateSearchResults(list);
     }
     function reset() { input.value = ''; search(); input.focus(); }
     document.querySelector<HTMLElement>('.guide-search')!.hidden = false;

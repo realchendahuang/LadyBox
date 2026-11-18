@@ -26,7 +26,7 @@ import { BrowserDownloads } from "./browser-downloads";
 import { BrowserCookies } from "./browser-cookies";
 import { tabName } from "./workspace-state.mjs";
 import { shortcut } from "./platform.mjs";
-import brandLogo from "./brand-logo.svg";
+import brandLogo from "./logo.png";
 
 export const ExpandSidebar = ({ onClick }) => (
   <button

@@ -6,9 +6,9 @@
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  padding: 2px 10px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
   background: var(--paper);
   color: inherit;
   font-size: var(--text-xs, 11.5px);
@@ -19,13 +19,13 @@
 }
 .session-account-options {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   margin-top: 6px;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
+  padding: 12px 14px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
   background: var(--paper);
-  box-shadow: var(--shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.06));
+  box-shadow: var(--shadow-popover, 0 12px 32px rgba(0, 0, 0, 0.08));
 }
 .session-account-head {
   display: flex;

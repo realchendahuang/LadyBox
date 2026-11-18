@@ -16,9 +16,9 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 9px 18px;
-  min-height: 44px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 20px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
 }
 .browser-settings-top h1 {
   font-size: var(--text-md, 14px);
@@ -28,14 +28,14 @@
 .browser-settings-search {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: min(250px, 100%);
-  height: var(--control-md, 28px);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
-  padding: 0 8px;
+  gap: 8px;
+  width: min(260px, 100%);
+  height: var(--control-md, 30px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
+  padding: 0 12px;
   color: var(--muted);
-  background: var(--chrome, var(--paper));
+  background: var(--ds-control-bg, var(--chrome));
 }
 .browser-settings-search input {
   width: 100%;
@@ -53,26 +53,28 @@
 }
 .browser-settings-layout { display: flex; align-items: flex-start; min-height: 0; flex: 1; }
 .browser-settings-nav {
-  width: 168px;
+  width: 184px;
   flex: none;
   display: grid;
   gap: 2px;
-  padding: 10px 8px;
+  padding: 12px 10px;
   position: sticky;
   top: 0;
 }
 .browser-settings-nav button {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  min-height: 28px;
-  padding: 5px 10px;
+  min-height: 30px;
+  padding: 6px 10px;
   border: 0;
   background: transparent;
   text-align: left;
   color: var(--muted);
-  border-radius: var(--radius-sm, 5px);
+  border-radius: 10px;
   font-size: var(--text-sm, 12.5px);
   white-space: normal;
   transition: background 120ms, color 120ms;
@@ -83,7 +85,10 @@
   color: var(--strong);
   font-weight: 550;
 }
-.browser-settings-nav button:hover { background: var(--hover); color: var(--strong); }
+.browser-settings-nav button[aria-current="page"]:has(.motion-pill) {
+  background: transparent;
+}
+.browser-settings-nav button:hover:not([aria-current="page"]) { background: var(--hover); color: var(--strong); }
 .settings-unsaved-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--focus); margin-left: auto; }
 .browser-settings-content {
   min-width: 0;
@@ -93,7 +98,6 @@
 .browser-settings-section {
   min-width: 0;
   margin-bottom: 22px;
-  animation: browser-settings-enter 140ms ease-out;
 }
 .browser-settings-section h2 {
   font-size: var(--text-lg, 15px);
@@ -116,13 +120,13 @@
 .browser-setting-field { display: grid; gap: 5px; min-width: 0; font-size: var(--text-sm, 12px); font-weight: 550; }
 .browser-setting-field input, .browser-setting-field .inline-select { width: 100%; min-width: 0; font-weight: 400; }
 .browser-setting-field input {
-  height: var(--control-lg, 30px);
+  height: var(--control-lg, 34px);
   padding: 4px 10px;
   font-size: var(--text-base, 13px);
   background: var(--paper);
   color: var(--strong);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
 }
 .browser-setting-actions, .browser-settings-links, .extension-import-actions {
   display: flex;
@@ -137,10 +141,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 10px;
-  min-height: var(--control-md, 28px);
+  padding: 5px 14px;
+  min-height: var(--control-md, 30px);
   font-size: var(--text-sm, 12px);
-  border-radius: var(--radius-sm, 5px);
+  border-radius: var(--radius-pill, 9999px);
 }
 .browser-setting-actions [role="status"] { color: var(--muted); font-size: var(--text-xs, 11.5px); }
 .browser-setting-row {
@@ -149,15 +153,15 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
   margin-bottom: 10px;
 }
 .browser-setting-row > div { flex: 1 1 170px; }
 .browser-setting-row > .inline-select { flex: 0 1 160px; min-width: 132px; }
 .browser-setting-row p { margin-bottom: 0; }
-.browser-settings-error { color: var(--danger, #b42318) !important; }
-.browser-settings-links { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px; }
+.browser-settings-error { color: var(--danger, #dc2626) !important; }
+.browser-settings-links { border-top: 1px solid var(--ds-hairline, var(--line)); padding-top: 12px; margin-top: 14px; }
 .browser-settings-links button { color: var(--strong); }
 .browser-settings-no-results { padding: 20px 0; }
 .browser-setting-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 8px; }
@@ -166,10 +170,11 @@
 .browser-settings-section .cookie-list { max-height: 280px; }
 .browser-settings-section .cookie-toolbar { gap: 6px; }
 .extension-item, .extension-install-preview, .extension-import {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  padding: 10px 12px;
-  margin-top: 8px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-card, var(--chrome));
+  padding: 14px 16px;
+  margin-top: 10px;
   min-width: 0;
 }
 .extension-item .browser-setting-heading { margin-top: 0; flex-wrap: wrap; }
@@ -185,9 +190,9 @@
   display: grid;
   justify-items: start;
   gap: 6px;
-  padding: 14px 12px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-md, 6px);
+  padding: 16px 14px;
+  border: 1px dashed var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
   color: var(--muted);
 }
 .extension-empty strong { color: var(--strong); font-size: var(--text-base, 13px); }

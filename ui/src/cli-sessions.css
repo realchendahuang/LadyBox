@@ -54,12 +54,12 @@
 .archive-search {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
-  padding: 0 8px;
-  background: var(--input, var(--paper));
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
+  padding: 0 12px;
+  background: var(--ds-control-bg, var(--input, var(--paper)));
   color: var(--muted);
 }
 .archive-search > svg {
@@ -100,10 +100,10 @@
   display: flex;
   align-items: center;
   width: 100%;
-  height: var(--control-md, 28px);
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  height: var(--control-md, 30px);
+  padding: 0 10px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
   color: var(--ink);
   background: var(--input, var(--paper));
   font: inherit;
@@ -128,7 +128,7 @@
 }
 .archive-toolbar .inline-select-list {
   font-size: var(--text-sm, 12px);
-  border-radius: var(--radius-md, 6px);
+  border-radius: var(--radius-md, 12px);
 }
 .archive-toolbar .inline-select-list [role="option"] {
   padding: 6px 8px;
@@ -163,10 +163,10 @@
   white-space: nowrap;
 }
 .archive-project-list {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
-  padding: 0 12px;
-  background: var(--paper);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  padding: 0 16px;
+  background: var(--ds-card, var(--chrome));
 }
 .archive-bulk-toolbar {
   display: flex;
@@ -264,11 +264,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--control-sm, 26px);
-  min-height: var(--control-sm, 26px);
+  width: var(--control-sm, 28px);
+  min-height: var(--control-sm, 28px);
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-sm, 8px);
   background: transparent;
   color: var(--muted);
 }
@@ -277,10 +277,10 @@
   color: var(--danger, var(--error));
 }
 .archive-restore {
-  min-height: var(--control-sm, 26px);
-  padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  min-height: var(--control-sm, 28px);
+  padding: 3px 12px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
   background: var(--paper);
   color: var(--ink);
   font: inherit;
@@ -296,12 +296,12 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: var(--control-sm, 26px);
-  padding: 3px 8px;
-  background: transparent;
+  min-height: var(--control-sm, 28px);
+  padding: 3px 12px;
+  background: var(--paper);
   color: inherit;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
   font: inherit;
   font-size: var(--text-xs, 11px);
 }
@@ -311,16 +311,16 @@
 .archive-confirm {
   display: grid;
   gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  background: var(--chrome);
+  padding: 12px 14px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
+  background: var(--paper);
   font-size: var(--text-sm, 12px);
   line-height: 1.45;
 }
 .archive-delete,
 .archive-error {
-  color: var(--danger, var(--error, #b54137));
+  color: var(--danger, var(--error, #dc2626));
 }
 .phone-workspace .archive-button {
   min-height: 40px;

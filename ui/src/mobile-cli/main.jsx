@@ -4,7 +4,7 @@ import { Archive, ArrowLeft, ArrowUp, LoaderCircle, Monitor, RefreshCw, Settings
 import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, workspaceTools } from "./workspace-drawer";
 import { deviceCommand } from "./device-navigation.mjs";
-import cageLogo from "../brand-logo.svg";
+import cageLogo from "../logo.png";
 import { accessDenied, request, sessionPath } from "./transport.mjs";
 import { recoverPendingMessage, retryableSessionError, sessionFailureMessage, sessionRetryDelay, sessionRetryLimit } from "./session-recovery.mjs";
 import { SessionActionDialog, sortSessions } from "./session-row";
@@ -13,6 +13,14 @@ import { SessionAccount } from "../session-account";
 import "./mobile.css";
 import { IconHints } from "../icon-hints.jsx";
 import { MessageBody, ToolActivity, TranscriptContext } from "./transcript";
+import {
+  AnimatePresence,
+  MOTION_EASE,
+  MotionRoot,
+  SPRING_MODAL,
+  SPRING_PRESS,
+  m,
+} from "../motion";
 
 const labels = {
 	queued: "消息已送达",
@@ -255,6 +263,33 @@ function App() {
     window.addEventListener("cage-open-archives", openArchives);
     return () => window.removeEventListener("cage-open-archives", openArchives);
   }, [current.project]);
+  const viewDepth = gate || !catalog
+    ? 0
+    : current.tool === "archived"
+      ? 2
+      : current.tool === "settings" || current.displayID || session
+        ? 1
+        : 0;
+  const routeDepthRef = useRef(viewDepth);
+  const viewDirection = viewDepth >= routeDepthRef.current ? 1 : -1;
+  routeDepthRef.current = viewDepth;
+
+  const viewKey = gate
+    ? "gate"
+    : !catalog
+      ? error
+        ? "load-error"
+        : "loading"
+      : current.tool === "settings" || current.tool === "archived"
+        ? current.tool
+        : current.displayID
+          ? `display:${current.displayID}`
+          : session
+            ? `chat:${session}`
+            : phoneWorkspace
+              ? "placeholder"
+              : "code";
+
   return <main className={["mobile-app", phoneWorkspace && "phone-workspace", nativePhone && "native-phone"].filter(Boolean).join(" ")}>
     <header className="topbar workspace-topbar">
       {phoneWorkspace
@@ -263,41 +298,65 @@ function App() {
         : <a className="icon-button" href="/" aria-label="返回工作台"><img className="brand-mark" src={cageLogo} alt="Lady Box" /></a>}
       {phoneWorkspace && (current.tool === "browser" || current.tool === "claude") && <div className="workspace-address-slot" ref={setAddressSlot} />}
       <div className="top-actions">{phoneWorkspace
-        ? <span className="workspace-tool-icon" role="img" aria-label={activeTool?.name || "Claude Code"}><ActiveToolIcon size={19} aria-hidden="true" /></span>
+        ? <AnimatePresence mode="wait" initial={false}>
+            <m.span
+              key={current.tool || "code"}
+              className="workspace-tool-icon"
+              role="img"
+              aria-label={activeTool?.name || "Claude Code"}
+              initial={{ opacity: 0, scale: 0.88 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.88 }}
+              transition={{ duration: 0.14, ease: MOTION_EASE }}
+            >
+              <ActiveToolIcon size={19} aria-hidden="true" />
+            </m.span>
+          </AnimatePresence>
         : <div className="connection-host"><Monitor size={16} /><span>{catalog?.host || "连接电脑"}</span></div>}</div>
     </header>
-    {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : !catalog
-      ? <section className="page-scroll">{error ? <Notice onRetry={refreshAll}>{error}</Notice> : <Empty icon={LoaderCircle} title="正在读取项目…" />}</section>
-      : current.tool === "settings" || current.tool === "archived"
-        ? <section className="page-scroll mobile-session-settings" aria-label="会话设置">
-          <div className="mobile-settings-bar">
-            <button className="action" onClick={leaveSettings}><ArrowLeft size={16} />{current.tool === "archived" ? "返回设置" : "返回会话"}</button>
-            {current.tool === "settings" && <h1>设置</h1>}
-          </div>
-          {current.tool === "archived" ? <ArchivedSessions request={request} ready={catalog.ready}
-            onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
-            : <div className="mobile-settings-cards">
-              <div className="mobile-settings-summary">
-                <div className="mobile-settings-row"><span>连接主机</span><strong>{catalog.host || "已连接电脑"}</strong></div>
-                <div className="mobile-settings-row"><span>环境状态</span><strong>{catalog.ready ? "运行中" : "未启动"}</strong></div>
-                <div className="mobile-settings-row"><span>已授权项目</span><strong>{projects.length} 个</strong></div>
+    <AnimatePresence mode="wait" initial={false} custom={viewDirection}>
+      <m.div
+        key={viewKey}
+        custom={viewDirection}
+        className="mobile-view-stage"
+        initial={{ opacity: 0, x: viewDirection * 14 }}
+        animate={{ opacity: 1, x: 0, transition: { duration: 0.19, ease: MOTION_EASE } }}
+        exit={{ opacity: 0, x: viewDirection * -10, transition: { duration: 0.12, ease: MOTION_EASE } }}
+      >
+        {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : !catalog
+          ? <section className="page-scroll">{error ? <Notice onRetry={refreshAll}>{error}</Notice> : <Empty icon={LoaderCircle} title="正在读取项目…" />}</section>
+          : current.tool === "settings" || current.tool === "archived"
+            ? <section className="page-scroll mobile-session-settings" aria-label="会话设置">
+              <div className="mobile-settings-bar">
+                <button className="action" onClick={leaveSettings}><ArrowLeft size={16} />{current.tool === "archived" ? "返回设置" : "返回会话"}</button>
+                {current.tool === "settings" && <h1>设置</h1>}
               </div>
-              <button className="action secondary mobile-settings-entry" aria-label="已归档会话" onClick={() => settingsPage("archived")}>
-                <Archive size={16} aria-hidden="true" />
-                <span>已归档会话</span>
-              </button>
-            </div>}
-        </section>
-      : current.displayID
-        ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
-          start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
-          onBack={leaveDisplay} onReopen={() => selectTool(current.tool, false, openBrowserRequest.current?.url)} />
-      : session
-        ? <Chat key={session} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
-          onOpenWeb={url => selectTool("browser", true, url)} onDenied={restricted} onMissing={missingSession} onSnapshot={updateSession} onBack={phoneWorkspace ? undefined : () => open(current.project)} />
-      : phoneWorkspace
-        ? <div className="workspace-placeholder"><Terminal size={28} /><p>{project ? "在侧栏选择或新建会话" : "请选择远程工具"}</p></div>
-        : <section className="page-scroll">{error && <Notice onRetry={refreshAll}>{error}</Notice>}{codeNavigation}</section>}
+              {current.tool === "archived" ? <ArchivedSessions request={request} ready={catalog.ready}
+                onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
+                : <div className="mobile-settings-cards">
+                  <div className="mobile-settings-summary">
+                    <div className="mobile-settings-row"><span>连接主机</span><strong>{catalog.host || "已连接电脑"}</strong></div>
+                    <div className="mobile-settings-row"><span>环境状态</span><strong>{catalog.ready ? "运行中" : "未启动"}</strong></div>
+                    <div className="mobile-settings-row"><span>已授权项目</span><strong>{projects.length} 个</strong></div>
+                  </div>
+                  <button className="action secondary mobile-settings-entry" aria-label="已归档会话" onClick={() => settingsPage("archived")}>
+                    <Archive size={16} aria-hidden="true" />
+                    <span>已归档会话</span>
+                  </button>
+                </div>}
+            </section>
+          : current.displayID
+            ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
+              start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
+              onBack={leaveDisplay} onReopen={() => selectTool(current.tool, false, openBrowserRequest.current?.url)} />
+          : session
+            ? <Chat key={session} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
+              onOpenWeb={url => selectTool("browser", true, url)} onDenied={restricted} onMissing={missingSession} onSnapshot={updateSession} onBack={phoneWorkspace ? undefined : () => open(current.project)} />
+          : phoneWorkspace
+            ? <div className="workspace-placeholder"><Terminal size={28} /><p>{project ? "在侧栏选择或新建会话" : "请选择远程工具"}</p></div>
+            : <section className="page-scroll">{error && <Notice onRetry={refreshAll}>{error}</Notice>}{codeNavigation}</section>}
+      </m.div>
+    </AnimatePresence>
     {phoneWorkspace && <WorkspaceDrawer open={drawer} active={current.tool} name={catalog?.host || devices.devices.find(d => d.id === devices.current)?.name}
       onClose={() => setDrawer(false)} onTool={selectTool} onSettings={() => settingsPage("settings")} nativePhone={nativePhone} onExit={exitWorkspace}>
       {error && <Notice onRetry={refreshAll}>{error}</Notice>}
@@ -536,21 +595,23 @@ function Chat({ id, drafts, ready, visible, refresh, onOpenWeb, onDenied, onMiss
     }}>
       {!session && !readError && <Empty icon={LoaderCircle} title="正在读取会话…" />}
       {session && !session.turns?.length && <Empty icon={Terminal} title="发送第一条消息">Claude Code 会在所选项目中处理你的请求。</Empty>}
-      <TranscriptContext.Provider value={transcriptContext}>{session?.turns?.map((turn) => <React.Fragment key={turn.id}>
+      <TranscriptContext.Provider value={transcriptContext}><AnimatePresence initial={false}>{session?.turns?.map((turn) => <m.div key={turn.id} className="turn-group" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: MOTION_EASE }}>
         <article className="message user" aria-label="你的消息"><MessageBody text={turn.prompt} /></article>
         <article className="message" aria-label="回复">
           <ToolActivity tools={turn.tools} />
           {turn.text && <MessageBody text={turn.text} />}
           {turn.truncated && <p className="note">本轮输出超过记录上限，仅显示已保存的部分。</p>}
           {!turn.text && !turn.approval && active(turn.status) && <p className="note">等待输出…</p>}
-          {turn.id === last.id && turn.status === "running" && turn.approval?.id && <Approval
-            key={turn.approval.id} approval={turn.approval} busy={busy} feedback={approvalFeedback?.id === turn.approval.id ? approvalFeedback : null}
-            onDecide={(allow) => decide(turn.id, turn.approval.id, allow)} />}
+          <AnimatePresence>
+            {turn.id === last.id && turn.status === "running" && turn.approval?.id && <Approval
+              key={turn.approval.id} approval={turn.approval} busy={busy} feedback={approvalFeedback?.id === turn.approval.id ? approvalFeedback : null}
+              onDecide={(allow) => decide(turn.id, turn.approval.id, allow)} />}
+          </AnimatePresence>
           {turn.error && <div className="turn-error">{turn.error}</div>}
           {turn.denied_tools?.length > 0 && <div className="turn-tools">以下工具需要授权，本次调用已拒绝。<span>{turn.denied_tools.join("、")}</span></div>}
           {["failed", "interrupted", "stopped"].includes(turn.status) && <p className="note">{labels[turn.status]}</p>}
         </article>
-      </React.Fragment>)}</TranscriptContext.Provider>
+      </m.div>)}</AnimatePresence></TranscriptContext.Provider>
     </section>
     <form className="compose" onSubmit={send}>
       {actionError && <Notice onRetry={uncertain ? retry : undefined} label="再次连接">{actionError}</Notice>}
@@ -565,8 +626,8 @@ function Chat({ id, drafts, ready, visible, refresh, onOpenWeb, onDenied, onMiss
           }} onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); }
           }} />
-        {running ? <button type="button" className="composer-action" aria-label={last.status === "stopping" ? "正在停止" : "停止运行"} title={last.status === "stopping" ? "正在停止" : "停止运行"} disabled={busy || last.status !== "running"} onClick={stop}><Square size={15} /></button>
-          : <button type="submit" className="composer-action" aria-label={uncertain ? "再次尝试发送" : "发送"} title={uncertain ? "再次尝试发送" : "发送"} disabled={busy || confirming || !!readProgress || !!readError || !ready || !session || session.single_turn || session.can_send === false || !draft.trim()}><ArrowUp size={18} /></button>}
+        {running ? <m.button data-press-handled="true" whileTap={!(busy || last.status !== "running") ? { scale: 0.88 } : undefined} transition={SPRING_PRESS} type="button" className="composer-action" aria-label={last.status === "stopping" ? "正在停止" : "停止运行"} title={last.status === "stopping" ? "正在停止" : "停止运行"} disabled={busy || last.status !== "running"} onClick={stop}><Square size={15} /></m.button>
+          : <m.button data-press-handled="true" whileTap={!(busy || confirming || !!readProgress || !!readError || !ready || !session || session.single_turn || session.can_send === false || !draft.trim()) ? { scale: 0.88 } : undefined} transition={SPRING_PRESS} type="submit" className="composer-action" aria-label={uncertain ? "再次尝试发送" : "发送"} title={uncertain ? "再次尝试发送" : "发送"} disabled={busy || confirming || !!readProgress || !!readError || !ready || !session || session.single_turn || session.can_send === false || !draft.trim()}><ArrowUp size={18} /></m.button>}
       </div>
     </form>
   </>;
@@ -580,7 +641,14 @@ function Approval({ approval, busy, feedback, onDecide }) {
       input = JSON.stringify(approval.input, null, 2).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
     } catch { /* An unreadable argument object cannot be approved. */ }
   }
-  return <section className="approval" aria-label="工具审批">
+  return <m.section
+    className="approval"
+    aria-label="工具审批"
+    initial={{ opacity: 0, y: 8, scale: 0.97 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+    transition={SPRING_MODAL}
+  >
     <h2>允许使用 {approval.tool}？</h2>
     {input === null ? <p className="note">无法显示完整参数，请拒绝或重新读取。</p>
       : <pre tabIndex={0} aria-label={approval.preview ? "工具参数预览" : "完整工具参数"}>{input}</pre>}
@@ -590,7 +658,7 @@ function Approval({ approval, busy, feedback, onDecide }) {
       <button type="button" className="action secondary" disabled={busy || feedback?.checking} onClick={() => onDecide(false)}>拒绝</button>
       <button type="button" className="action primary" disabled={busy || feedback?.checking || input === null} onClick={() => onDecide(true)}>允许一次</button>
     </div>
-  </section>;
+  </m.section>;
 }
 
-createRoot(document.getElementById("root")).render(<><IconHints /><App /></>);
+createRoot(document.getElementById("root")).render(<MotionRoot reducedMotion="user"><IconHints /><App /></MotionRoot>);

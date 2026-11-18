@@ -1,5 +1,5 @@
 import { shortcut, primaryModifier } from "./platform.mjs";
-import brandLogo from "./brand-logo.svg";
+import brandLogo from "./logo.png";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Clock3,
@@ -26,7 +26,16 @@ import { usePasswordVault } from "./password-vault";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
-import { AppearanceProvider } from "./appearance";
+import { AppearanceProvider, useAppearance } from "./appearance";
+import { MotionConfig } from "motion/react";
+import {
+  AnimatePresence,
+  AnimatedView,
+  MOTION_EASE,
+  SPRING_SNAPPY,
+  m,
+  reducedMotionMode,
+} from "./motion";
 import { EnvironmentShield } from "./environment-shield";
 import { TailscalePanel } from "./tailscale";
 import { WorkspaceSidebar } from "./workspace-sidebar";
@@ -1431,14 +1440,19 @@ function App() {
   if (!status || !settings)
     return (
       <>
-        <div className="boot-screen">
+        <m.div
+          className="boot-screen"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: MOTION_EASE }}
+        >
           <img className="boot-brand-logo" src={brandLogo} alt="" />
           <h1>Lady Box</h1>
           <p>
             <LoaderCircle size={14} className="spin" />
             正在连接工作区…
           </p>
-        </div>
+        </m.div>
         {dialogs}
       </>
     );
@@ -1540,33 +1554,57 @@ function App() {
               </button>
             </div>
           )}
-          {managementPage && (
-            <main className="management-page" aria-labelledby={managementPage + "-title"}>
-              <header className="chrome management-header">
-                {sidebarButton()}
-                <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : "Claude 账号管理"}</h1>
-              </header>
-              <div className="management-content">
-                {managementPage === "tailscale" ? <TailscalePanel status={status}
-                  onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
-                  onOpenLogin={async (value) => {
-                    const tab = await openBrowserPage(value.auth_url, false);
-                    if (tab?.id) setTailnetLogin({ tabId: tab.id, returnID: value.return_id });
-                    return Boolean(tab?.id);
-                  }}
-                  onConfirm={confirm} onInstall={async () => {
-                    const nativeGuest = ["macos", "windows-11"].includes(status.guest_system);
-                    if (nativeGuest && !await confirm({ title: "更新环境组件？", body: "更新会重新连接浏览器和显示组件，请先保存工作。设备身份、公钥和个人数据保留。", confirm: "更新组件" })) return;
-                    await action(nativeGuest ? "/environment/update" : "/tailscale/install", {});
-                  }} /> : <ClaudeAccountsPanel store={claudeProfiles} tabs={tabs} onConfirm={confirm}
-                  running={status.vm_running} environmentBusy={busy || storageRecovery}
-                  login={(id) => createTerminal(workspace, "claude-login", id)} />}
-              </div>
-            </main>
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {managementPage && (
+              <m.main
+                key={managementPage}
+                className="management-page"
+                aria-labelledby={managementPage + "-title"}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -5 }}
+                transition={{ duration: 0.18, ease: MOTION_EASE }}
+              >
+                <header className="chrome management-header">
+                  {sidebarButton()}
+                  <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : "Claude 账号管理"}</h1>
+                </header>
+                <div className="management-content">
+                  {managementPage === "tailscale" ? <TailscalePanel status={status}
+                    onOpenBrowser={async url => Boolean(await openBrowserPage(url, false))}
+                    onOpenLogin={async (value) => {
+                      const tab = await openBrowserPage(value.auth_url, false);
+                      if (tab?.id) setTailnetLogin({ tabId: tab.id, returnID: value.return_id });
+                      return Boolean(tab?.id);
+                    }}
+                    onConfirm={confirm} onInstall={async () => {
+                      const nativeGuest = ["macos", "windows-11"].includes(status.guest_system);
+                      if (nativeGuest && !await confirm({ title: "更新环境组件？", body: "更新会重新连接浏览器和显示组件，请先保存工作。设备身份、公钥和个人数据保留。", confirm: "更新组件" })) return;
+                      await action(nativeGuest ? "/environment/update" : "/tailscale/install", {});
+                    }} /> : <ClaudeAccountsPanel store={claudeProfiles} tabs={tabs} onConfirm={confirm}
+                    running={status.vm_running} environmentBusy={busy || storageRecovery}
+                    login={(id) => createTerminal(workspace, "claude-login", id)} />}
+                </div>
+              </m.main>
+            )}
+          </AnimatePresence>
           <main className={`workspace ${split ? "workspace-split" : ""}`} ref={workspaceBox} hidden={Boolean(managementPage)}
             style={{ "--split-left": `${100 * (dualBrowser && nativeSplit?.fraction || 0.5)}%` }}>
-            {dropSide && <div aria-hidden="true" className={`split-drop split-${dropSide}`}>{dropSide === "left" ? "放到左侧" : "放到右侧"}</div>}
+            <AnimatePresence>
+              {dropSide && (
+                <m.div
+                  key="split-drop"
+                  aria-hidden="true"
+                  className={`split-drop split-${dropSide}`}
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={SPRING_SNAPPY}
+                >
+                  {dropSide === "left" ? "放到左侧" : "放到右侧"}
+                </m.div>
+              )}
+            </AnimatePresence>
             {!storageRecovery && desktopOpen && macGuest && <MacOSAppWindow key="claude-desktop" uploads={desktopFiles.uploads} keyboard={status.keyboard} remoteRef={remote}
               onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })} visible={!settingsOpen && !managementPage} onConfirm={confirm}
               sidebarCollapsed={sidebarCollapsed} onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />}
@@ -1658,8 +1696,25 @@ function App() {
               </>
             )}
             {showHome && (
-              <div className="welcome">
-                <div className="welcome-content">
+              <m.div
+                className="welcome"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.18, ease: MOTION_EASE }}
+              >
+                <AnimatedView
+                  viewKey={
+                    storageRecovery
+                      ? "recovery"
+                      : setupProgress
+                        ? "setup"
+                        : running
+                          ? "ready"
+                          : "idle"
+                  }
+                  variant="rise"
+                  className="welcome-content"
+                >
                   {storageRecovery ? (
                     <div className="welcome-recovery-card">
                       <div className="welcome-header">
@@ -2123,8 +2178,8 @@ function App() {
                       查看操作详情
                     </button>
                   )}
-                </div>
-              </div>
+                </AnimatedView>
+              </m.div>
             )}
           </main>
           <footer className="status-bar">
@@ -2168,16 +2223,41 @@ function App() {
             />
             <span className="status-spacer" />
             <span className="status-feedback" role="status">
-              <SafetyMessage
-                message={
-                  toast ||
+              <AnimatePresence mode="wait" initial={false}>
+                {(toast ||
                   (busy
                     ? status.job.message
                     : running && !status.ready
                       ? "环境运行中 · 浏览器待恢复"
-                      : "")
-                }
-              />
+                      : "")) && (
+                  <m.span
+                    key={
+                      toast ||
+                      (busy
+                        ? status.job.message
+                        : running && !status.ready
+                          ? "环境运行中 · 浏览器待恢复"
+                          : "")
+                    }
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.14, ease: MOTION_EASE }}
+                    style={{ display: "inline-block" }}
+                  >
+                    <SafetyMessage
+                      message={
+                        toast ||
+                        (busy
+                          ? status.job.message
+                          : running && !status.ready
+                            ? "环境运行中 · 浏览器待恢复"
+                            : "")
+                      }
+                    />
+                  </m.span>
+                )}
+              </AnimatePresence>
             </span>
             <AudioControls audio={audio} />
             <EnvironmentClock
@@ -2362,6 +2442,30 @@ function App() {
     </SafetyChecklistContext.Provider>
   );
 }
+function AppearanceMotionBridge({ children }) {
+  const { appearance } = useAppearance();
+  return (
+    <MotionConfig
+      reducedMotion={reducedMotionMode(appearance)}
+      transition={{ duration: 0.2, ease: MOTION_EASE }}
+    >
+      {children}
+    </MotionConfig>
+  );
+}
+
 export default function Workbench() {
-  return <AccountProvider><AppearanceProvider><AccountGate><InitializationGate><App /></InitializationGate></AccountGate></AppearanceProvider></AccountProvider>;
+  return (
+    <AccountProvider>
+      <AppearanceProvider>
+        <AppearanceMotionBridge>
+          <AccountGate>
+            <InitializationGate>
+              <App />
+            </InitializationGate>
+          </AccountGate>
+        </AppearanceMotionBridge>
+      </AppearanceProvider>
+    </AccountProvider>
+  );
 }

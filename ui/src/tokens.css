@@ -1,13 +1,14 @@
 :root {
-  /* Typography Scale (Linear / Cursor / Raycast desktop density) */
+  /* Typography Scale (DeepSeek clean developer UI density) */
   --ui-font-family:
+    "Inter",
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Text",
-    "Inter",
-    "Segoe UI Variable Text",
     "Segoe UI",
+    Roboto,
     "PingFang SC",
+    "Microsoft YaHei",
     sans-serif;
   --code-font-family:
     "JetBrains Mono",
@@ -38,98 +39,120 @@
   --space-5: 20px;
   --space-6: 24px;
 
-  /* Compact Desktop Control Heights */
-  --control-xs: 22px;
-  --control-sm: 26px;
-  --control-md: 28px;
-  --control-lg: 32px;
+  /* Compact Control Heights (aligned with DeepSeek density) */
+  --control-xs: 24px;
+  --control-sm: 28px;
+  --control-md: 30px;
+  --control-lg: 34px;
 
   /* Workbench Chrome Geometry */
-  --workbench-header-height: 34px;
-  --browser-nav-height: 32px;
-  --sidebar-width: 224px;
-  --sidebar-row-height: 28px;
-  --statusbar-height: 22px;
+  --workbench-header-height: 36px;
+  --browser-nav-height: 34px;
+  --sidebar-width: 232px;
+  --sidebar-row-height: 30px;
+  --statusbar-height: 24px;
 
-  /* Restrained Desktop Radii */
-  --radius-xs: 4px;
-  --radius-sm: 5px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* DeepSeek Soft Modern Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
 
-  /* Subtle Layered Elevation */
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.07);
-  --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--line);
-  --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--line);
+  /* Subtle Layered Elevation (aligned with DeepSeek --dsw-shadow-lv3) */
+  --shadow-xs: 0 1px 2px rgba(15, 17, 21, 0.04);
+  --shadow-sm: 0 2px 8px rgba(15, 17, 21, 0.05);
+  --shadow-popover:
+    0 0 1px 0 rgba(0, 0, 0, 0.18),
+    0 0 4px 0 rgba(0, 0, 0, 0.03),
+    0 12px 32px 0 rgba(0, 0, 0, 0.08);
+  --shadow-modal:
+    0 0 1px 0 rgba(0, 0, 0, 0.2),
+    0 0 4px 0 rgba(0, 0, 0, 0.03),
+    0 16px 40px 0 rgba(0, 0, 0, 0.12);
 
-  /* Initial Palette (aligned with default Lady Box / Codex theme to avoid FOUC) */
+  /* Initial Palette (aligned with DeepSeek neutral-bluish system) */
   --paper: #ffffff;
   --surface: #ffffff;
-  --chrome: #f6f7f9;
-  --chrome-dark: #eceef2;
-  --sidebar: #f6f7f9;
-  --sidebar-ink: #1a1c1f;
+  --chrome: #f5f6f7;
+  --chrome-dark: #ebeef2;
+  --sidebar: #f9fafb;
+  --sidebar-ink: #0f1115;
   --toolbar: #ffffff;
-  --toolbar-ink: #1a1c1f;
-  --ink: #1a1c1f;
-  --strong: #111315;
-  --muted: #6e7177;
-  --subtle: #989ba1;
-  --line: #e4e6ea;
-  --border: #e4e6ea;
+  --toolbar-ink: #0f1115;
+  --ink: #0f1115;
+  --strong: #0f1115;
+  --muted: #61666b;
+  --subtle: #81858c;
+  --line: #e1e5ee;
+  --border: #e1e5ee;
   --accent: #339cff;
   --accent-ink: #ffffff;
-  --focus: #339cff;
+  --focus: #3964fe;
   --input: #ffffff;
-  --hover: #eff1f4;
-  --selected: #e6e9ee;
-  --selection: #cde4ff;
-  --button: #1a1c1f;
+  --hover: #f1f3f5;
+  --selected: #ebeef2;
+  --selection: #d3e2ff;
+  --button: #3964fe;
   --button-ink: #ffffff;
-  --link: #2563eb;
-  --success: #287d4e;
-  --warning: #b07818;
-  --danger: #c43636;
-  --inactive: #989ba1;
+  --link: #3964fe;
+  --success: #168a44;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --inactive: #81858c;
+
+  /* Derived DeepSeek Surface & Hairline Helpers */
+  --ds-card: var(--chrome);
+  --ds-card-border: color-mix(in srgb, var(--line) 85%, transparent);
+  --ds-hairline: color-mix(in srgb, var(--line) 85%, transparent);
+  --ds-control-bg: color-mix(in srgb, var(--chrome) 75%, var(--hover));
+  --ds-brand-soft: color-mix(in srgb, var(--focus) 10%, var(--paper));
+  --scrim: rgba(15, 17, 21, 0.34);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #16171a;
-    --surface: #16171a;
-    --chrome: #1c1e22;
-    --chrome-dark: #25282e;
-    --sidebar: #131417;
-    --sidebar-ink: #ededf0;
-    --toolbar: #16171a;
-    --toolbar-ink: #ededf0;
-    --ink: #ededf0;
+    --paper: #151517;
+    --surface: #151517;
+    --chrome: #232427;
+    --chrome-dark: #2c2c2e;
+    --sidebar: #1b1b1c;
+    --sidebar-ink: #f9fafb;
+    --toolbar: #151517;
+    --toolbar-ink: #f9fafb;
+    --ink: #f9fafb;
     --strong: #ffffff;
-    --muted: #8b8e96;
-    --subtle: #636770;
-    --line: #282b31;
-    --border: #282b31;
-    --accent: #339cff;
+    --muted: #92979f;
+    --subtle: #81858c;
+    --line: #2e3035;
+    --border: #2e3035;
+    --accent: #5686fe;
     --accent-ink: #ffffff;
-    --focus: #339cff;
-    --input: #1c1e22;
-    --hover: #22252b;
-    --selected: #2a2d35;
-    --selection: #1f446e;
-    --button: #ededf0;
-    --button-ink: #16171a;
-    --link: #58a6ff;
-    --success: #5cc46a;
-    --warning: #e3b341;
-    --danger: #f26d78;
-    --inactive: #6c7079;
-    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--line);
-    --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--line);
+    --focus: #5686fe;
+    --input: #1b1b1c;
+    --hover: #2c2c2e;
+    --selected: #353638;
+    --selection: #283142;
+    --button: #4d6bfe;
+    --button-ink: #ffffff;
+    --link: #679efe;
+    --success: #4ed17e;
+    --warning: #f7ad31;
+    --danger: #f25a5a;
+    --inactive: #81858c;
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.48);
+    --shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 20px 56px rgba(0, 0, 0, 0.58);
+    --scrim: rgba(0, 0, 0, 0.56);
   }
 }
 
 :root[data-theme="dark"] {
-  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--line);
-  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--line);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 20px 56px rgba(0, 0, 0, 0.58);
+  --scrim: rgba(0, 0, 0, 0.56);
 }

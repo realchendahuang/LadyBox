@@ -5,8 +5,8 @@
   align-items: center;
   gap: 8px;
   padding: 4px 14px;
-  background: var(--chrome);
-  border-bottom: 1px solid var(--line);
+  background: var(--sidebar, var(--chrome));
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
   font-size: var(--text-sm, 12px);
 }
 .client-toolbar { min-height: 30px; }
@@ -28,8 +28,9 @@
 .ssh-sidebar-body { overflow: auto; min-height: 0; padding-bottom: 12px; font-size: var(--text-sm, 12.5px); }
 .ssh-list-heading { margin: 8px 0 4px; padding-left: 6px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: var(--text-xs, 11px); }
 .ssh-list-heading button { flex: none; }
-.ssh-host-row { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; border: 0; border-radius: var(--radius-sm, 5px); background: transparent; color: var(--ink); }
+.ssh-host-row { position: relative; isolation: isolate; display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; padding: 6px 10px; border: 0; border-radius: var(--radius-sm, 8px); background: transparent; color: var(--ink); }
 .ssh-host-row.selected { background: var(--selected); }
+.ssh-host-row.selected:has(.motion-pill) { background: transparent; }
 .ssh-host-row > span { flex: 1; min-width: 0; }
 .ssh-host-row strong, .ssh-host-row small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ssh-host-row strong { font-weight: 550; font-size: var(--text-sm, 12.5px); }
@@ -37,7 +38,7 @@
 .ssh-host-actions, .ssh-connection, .ssh-empty { display: grid; gap: 8px; margin: 10px 2px; }
 .ssh-empty p, .ssh-help, .ssh-connection p { margin: 0; color: var(--muted); line-height: 1.5; font-size: var(--text-xs, 11.5px); }
 .ssh-connection code { font-size: var(--text-2xs, 10.5px); word-break: break-all; user-select: text; }
-.ssh-local-action, .ssh-help { border-top: 1px solid var(--line); padding-top: 10px; margin: 12px 0 8px; }
+.ssh-local-action, .ssh-help { border-top: 1px solid var(--ds-hairline, var(--line)); padding-top: 10px; margin: 12px 0 8px; }
 .ssh-sidebar-body button, .environment-picker button, .ssh-fallback { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .ssh-sidebar-body .ssh-host-row { justify-content: flex-start; }
 
@@ -52,23 +53,23 @@
   background: var(--paper);
 }
 .environment-picker > div {
-  width: min(100%, 440px);
-  padding: 20px 22px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
+  width: min(100%, 460px);
+  padding: 26px 28px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-xl, 24px);
   background: var(--paper);
-  box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.05));
+  box-shadow: var(--shadow-modal, 0 16px 40px rgba(0, 0, 0, 0.1));
 }
-.environment-logo { width: 28px; height: 28px; object-fit: contain; margin-bottom: 10px; }
+.environment-logo { width: 32px; height: 32px; object-fit: contain; margin-bottom: 12px; }
 .environment-picker h1 { font-size: var(--text-lg, 17px); font-weight: 600; margin: 0 0 6px; color: var(--strong); }
 .environment-picker p { font-size: var(--text-sm, 12.5px); line-height: 1.5; margin: 0 0 14px; color: var(--muted); }
 .environment-actions, .remote-button-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.environment-recent { margin-top: 16px; border-top: 1px solid var(--line); }
+.environment-recent { margin-top: 16px; border-top: 1px solid var(--ds-hairline, var(--line)); }
 .environment-recent h2 { margin: 12px 0 6px; color: var(--muted); font-size: var(--text-xs, 11.5px); font-weight: 500; }
-.environment-recent button { width: 100%; justify-content: flex-start; gap: 8px; border: none; background: var(--chrome); margin-bottom: 4px; min-height: 30px; font-size: var(--text-sm, 12.5px); }
+.environment-recent button { width: 100%; justify-content: flex-start; gap: 8px; border: none; border-radius: var(--radius-sm, 8px); background: var(--ds-card, var(--chrome)); margin-bottom: 4px; min-height: 32px; font-size: var(--text-sm, 12.5px); }
 .environment-recent small { margin-left: auto; color: var(--muted); font-size: var(--text-xs, 11px); }
 
-.ssh-dialog-body, .remote-host-form { padding: 12px 16px 14px; overflow-y: auto; overscroll-behavior: contain; }
+.ssh-dialog-body, .remote-host-form { padding: 14px 18px 16px; overflow-y: auto; overscroll-behavior: contain; }
 .ssh-dialog-body p { margin: 0 0 8px; color: var(--ink); font-size: var(--text-sm, 12.5px); line-height: 1.55; }
 .ssh-dialog-body svg { vertical-align: middle; }
 .remote-host-form > fieldset { border: 0; padding: 0; min-width: 0; margin: 0; display: grid; gap: 10px; }
@@ -76,22 +77,22 @@
 .remote-host-form input, .ssh-host-actions input {
   width: 100%;
   min-width: 0;
-  height: var(--control-lg, 30px);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
+  height: var(--control-lg, 34px);
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
   background: var(--input, var(--paper));
   color: var(--ink);
-  padding: 4px 8px;
+  padding: 5px 10px;
   font-size: var(--text-base, 13px);
   font-weight: 400;
 }
 .remote-host-form .inline-select-trigger {
   justify-content: space-between;
-  height: var(--control-lg, 30px);
-  min-height: var(--control-lg, 30px);
-  border-radius: var(--radius-sm, 5px);
+  height: var(--control-lg, 34px);
+  min-height: var(--control-lg, 34px);
+  border-radius: var(--radius-sm, 8px);
   background: var(--input, var(--paper));
-  padding: 4px 8px;
+  padding: 5px 10px;
   font-size: var(--text-base, 13px);
 }
 .remote-host-form small, .remote-host-form summary { color: var(--muted); font-weight: 400; font-size: var(--text-xs, 11px); }
@@ -100,7 +101,7 @@
 .remote-form-row > label { flex: 1; min-width: 0; }
 .remote-form-row > .remote-port { flex: 0 0 84px; }
 .remote-advanced { display: grid; gap: 10px; margin-top: 8px; }
-.remote-directory-picker { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md, 6px); }
+.remote-directory-picker { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--ds-card-border, var(--line)); border-radius: var(--radius-md, 12px); background: var(--ds-card, var(--chrome)); }
 .remote-directory-heading { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-sm, 12px); }
 .remote-directory-heading strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .remote-directory-list { display: grid; gap: 4px; max-height: 200px; overflow: auto; }

@@ -1,13 +1,13 @@
 .device-checks {
   margin-block: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  background: var(--paper);
+  padding: 14px 16px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-card, var(--chrome));
   font-size: var(--text-sm, 12px);
 }
 .device-checks--compact {
-  background: var(--chrome);
+  background: var(--ds-card, var(--chrome));
 }
 .device-check-header {
   display: flex;
@@ -83,9 +83,9 @@
   gap: 6px;
 }
 .device-check-results li {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 5px);
-  padding: 6px 9px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
+  padding: 8px 12px;
   background: var(--paper);
 }
 .device-check-title {
@@ -94,12 +94,16 @@
   justify-content: space-between;
   gap: 8px;
 }
+.device-check-title strong {
+  color: var(--strong);
+  font-weight: 550;
+}
 .device-check-title span {
   font-size: var(--text-xs, 11px);
   color: var(--muted);
 }
 .device-check-results li[data-state="failed"] .device-check-title span {
-  color: var(--danger, #b23434);
+  color: var(--danger, #dc2626);
   font-weight: 600;
 }
 .device-check-results li p {

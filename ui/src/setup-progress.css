@@ -1,16 +1,16 @@
 .setup-progress {
   margin: 12px auto 0;
-  padding: 14px 16px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 8px);
+  padding: 16px 20px;
+  background: var(--ds-card, var(--chrome));
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-lg, 16px);
   text-align: left;
   min-width: 0;
 }
 .setup-stages {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -25,7 +25,7 @@
 .setup-stages li[aria-current="step"] {
   color: var(--strong);
   font-weight: 600;
-  border-color: var(--accent);
+  border-color: var(--focus);
 }
 .setup-transfer {
   margin: 16px 0 14px;
@@ -36,14 +36,14 @@
   gap: 10px;
 }
 .setup-transfer-icon {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
   flex: none;
-  border-radius: var(--radius-md, 6px);
-  color: var(--accent);
-  background: var(--chrome);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--focus);
+  background: var(--ds-brand-soft, var(--paper));
 }
 .setup-transfer-description {
   flex: 1;
@@ -73,17 +73,17 @@
   padding-left: 1px;
 }
 .setup-meter {
-  height: 4px;
+  height: 6px;
   overflow: hidden;
   margin-top: 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill, 9999px);
   background: var(--chrome-dark);
 }
 .setup-meter span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--accent);
+  background: var(--focus);
   transition: width 0.2s ease-out;
 }
 .setup-meter-active span {
@@ -103,8 +103,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-hairline, var(--line));
 }
 .setup-transfer-actions button {
   font-size: var(--text-sm, 12px);

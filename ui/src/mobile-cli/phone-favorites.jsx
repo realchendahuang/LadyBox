@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from "react";
 import {ArrowLeft, Bookmark, BookmarkMinus, BookmarkPlus, Check, ChevronDown, ChevronRight, Folder, RefreshCw} from "lucide-react";
 import {InlineSelect} from "./inline-select";
 import {browserRequest} from "./transport.mjs";
+import {AnimatedDisclosure, MOTION_EASE, m} from "../motion";
 
 function webURL(value) {
   try {
@@ -76,7 +77,14 @@ export function PhoneFavorites({frame, navigate, onClose}) {
     </li>
   )}</ul>;
 
-  return <section className="phone-favorites" aria-label="电脑收藏夹">
+  return <m.section
+    className="phone-favorites"
+    aria-label="电脑收藏夹"
+    initial={{ opacity: 0, y: 16 }}
+    animate={{ opacity: 1, y: 0 }}
+    exit={{ opacity: 0, y: 12 }}
+    transition={{ duration: 0.18, ease: MOTION_EASE }}
+  >
     <div className="bookmark-heading"><button className="icon-button" type="button" ref={back} aria-label="返回网页" onClick={onClose}><ArrowLeft size={18}/></button><h2>收藏夹</h2>
       <button className="icon-button" type="button" disabled={busy} aria-label="刷新收藏夹" onClick={() => sync()}><RefreshCw size={18}/></button>
     </div>
@@ -108,11 +116,11 @@ export function PhoneFavorites({frame, navigate, onClose}) {
             if (next.has(folder.id)) next.delete(folder.id); else next.add(folder.id);
             return next;
           })}>{shown ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}<Folder size={17}/><span>{folder.title}</span></button>
-          {shown && (items.length ? entries(items) : <p className="tree-empty">这个文件夹还没有收藏</p>)}
+          <AnimatedDisclosure open={shown}>{items.length ? entries(items) : <p className="tree-empty">这个文件夹还没有收藏</p>}</AnimatedDisclosure>
         </div>;
       })}
       {entries(data.items.filter(item => !item.folder_id || !data.folders.some(folder => folder.id === item.folder_id)))}
       {!data.folders.length && !data.items.length && <p className="nav-note">还没有收藏。</p>}
     </>}
-  </section>;
+  </m.section>;
 }

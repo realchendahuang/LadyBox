@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Globe2, Info, LayoutPanelLeft, Puzzle, Search, ShieldCheck, ExternalLink } from 'lucide-react';
 import { api } from './api';
 import { InlineSelect } from './inline-select';
 import { BrowserCookies } from './browser-cookies';
 import { BrowserExtensions } from './browser-extensions';
+import { AnimatedPill, LayoutGroup, animatePopover } from './motion';
 import './browser-settings.css';
 
 const sections = [
@@ -37,14 +38,22 @@ export function BrowserSettingsPage({ tab, tabs, currentHome, layout, onLayoutCh
   const privateTab = tabs.find(item => item.incognito && !item.login);
   const cookieTab = cookieSession === 'private' && privateTab ? privateTab : tab;
   const visible = query.trim() ? sections.filter(item => `${item.title} ${item.search}`.toLowerCase().includes(query.trim().toLowerCase())) : sections.filter(item => item.id === section);
+  const contentRef = useRef(null);
+  const viewKey = query.trim() ? `__search__:${query.trim().toLowerCase()}` : section;
+  useLayoutEffect(() => {
+    const node = contentRef.current?.querySelector('.browser-settings-section, .browser-settings-no-results');
+    if (node) animatePopover(node, { y: 4, scale: 1, duration: 0.16 });
+  }, [viewKey]);
   return <section className="browser-settings-page" aria-label="浏览器设置">
     <header className="browser-settings-top"><h1>浏览器设置</h1><label className="browser-settings-search"><Search size={14} /><input aria-label="搜索浏览器设置" placeholder="搜索设置" value={query} onChange={event => setQuery(event.target.value)} /></label></header>
     <div className="browser-settings-layout">
-      <nav className="browser-settings-nav" aria-label="浏览器设置分类">{sections.map(({ id, title, icon: Icon }) => <button key={id} aria-label={title} aria-description={id === 'general' && home !== savedHome ? '有未保存的更改' : undefined} aria-current={!query && section === id ? 'page' : undefined} onClick={() => changeSection(id)}><Icon size={15} /><span>{title}</span>{id === 'general' && home !== savedHome && <span className="settings-unsaved-dot" title="有未保存的更改" />}</button>)}</nav>
+      <LayoutGroup id="browser-settings-nav">
+        <nav className="browser-settings-nav" aria-label="浏览器设置分类">{sections.map(({ id, title, icon: Icon }) => <button key={id} aria-label={title} aria-description={id === 'general' && home !== savedHome ? '有未保存的更改' : undefined} aria-current={!query && section === id ? 'page' : undefined} onClick={() => changeSection(id)}>{!query && section === id && <AnimatedPill layoutId="browser-settings-pill" className="motion-pill browser-settings-pill" />}<Icon size={15} /><span>{title}</span>{id === 'general' && home !== savedHome && <span className="settings-unsaved-dot" title="有未保存的更改" />}</button>)}</nav>
+      </LayoutGroup>
       <div className="browser-settings-compact-nav"><InlineSelect aria-label="浏览器设置分类" value={section} onValueChange={changeSection}>
         {sections.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
       </InlineSelect></div>
-      <div className="browser-settings-content">
+      <div className="browser-settings-content" ref={contentRef}>
         {visible.length === 0 && <div className="browser-settings-no-results"><Search size={18} /><h2>没有找到相关设置</h2><p>试试“标签页”“Cookie”或“扩展”。</p></div>}
         {visible.map(item => <section key={item.id} className="browser-settings-section" aria-label={item.title}>
           <h2>{item.title}</h2>

@@ -26,16 +26,19 @@ function readCopy(language: typeof languages[number]) {
   if (!source) throw new Error(`Missing website language source: ${file}`);
   const allHeadings = [...source.matchAll(/^## (.+)$/gm)];
   const headings = allHeadings.filter(heading => !/^Star (?:History|增长曲线|成長曲線)$/.test(heading[1]));
-  if (headings.length !== 9) throw new Error(`${file}: expected the nine shared README sections; update the website mapping when the document structure changes`);
+  if (headings.length !== 8 && headings.length !== 9) throw new Error(`${file}: expected the eight or nine shared README sections; update the website mapping when the document structure changes`);
   const sections = headings.map(heading => ({
     title: heading[1], body: source.slice(heading.index! + heading[0].length, allHeadings[allHeadings.indexOf(heading) + 1]?.index ?? source.length),
   }));
-  const [reason, uses, quick, installation, steps, boundaries, contribution, license] = sections;
+  const hasReason = headings.length === 9;
+  const [reason, uses, quick, installation, steps, boundaries, contribution, license] = hasReason
+    ? sections
+    : [{ title: '为什么需要 Lady Box', body: '' }, ...sections];
   const reasonParagraphs = paragraphs(reason.body);
   const installParagraphs = paragraphs(installation.body);
   const captions = [...reason.body.matchAll(/^\*\*(.+?)\*\*\s*$/gm)].map(match => plain(match[1]));
   const stepHeadings = [...steps.body.matchAll(/^### \d+\. (.+)$/gm)];
-  if (stepHeadings.length !== 3 || bullets(reason.body).length !== 4 || bullets(boundaries.body).length !== 4) {
+  if (stepHeadings.length !== 3 || (hasReason && bullets(reason.body).length !== 4) || bullets(boundaries.body).length !== 4) {
     throw new Error(`${file}: README feature, setup or boundary structure has changed`);
   }
   const setup = stepHeadings.map((heading, i): [string,string] => [heading[1], plain(steps.body.slice(heading.index! + heading[0].length, stepHeadings[i+1]?.index ?? steps.body.length))]);
@@ -45,15 +48,16 @@ function readCopy(language: typeof languages[number]) {
   const slogan = source.slice(0, headings[0].index).match(/^\*\*(.+?)\*\*$/m)?.[1] || 'Lady Box';
   const isChinese = language.code === 'zh' || language.code === 'zh-TW';
   const limit = plain(bullets(boundaries.body).at(-1)!);
+  const summaryIntro = reasonParagraphs[1] || reasonParagraphs[0] || installParagraphs[0] || plain(slogan);
   return {
-    ...language, title: `Lady Box — ${plain(slogan)}`, description: reasonParagraphs[1],
+    ...language, title: `Lady Box — ${plain(slogan)}`, description: summaryIntro,
     home: 'Lady Box', start: quick.title, boundary: boundaries.title,
     hero: isChinese ? '把 Claude 大小姐' : 'Lady Box',
     heroAccent: language.code === 'zh' ? '装进盒子。' : '',
     tagline: isChinese ? plain(slogan).split(/[，,]/).slice(1).join('，') : plain(slogan),
-    intro: reasonParagraphs[1], requirements: 'macOS · Windows · Linux · Android · iOS', artAlt: 'Lady Box',
-    why: reason.title, whyText: reasonParagraphs[0], whyNote: limit,
-    keyFeatures: bullets(reason.body).map(plain),
+    intro: summaryIntro, requirements: 'macOS · Windows · Linux · Android · iOS', artAlt: 'Lady Box',
+    why: reason.title, whyText: reasonParagraphs[0] || installParagraphs[2] || plain(slogan), whyNote: limit,
+    keyFeatures: hasReason ? bullets(reason.body).map(plain) : [],
     featureTitle: uses.title, features: bullets(uses.body).map(pair),
     workbench: captions[1] || 'Lady Box',
     evidenceTitle: captions[0] || language.checksLabel, evidenceNote: limit,

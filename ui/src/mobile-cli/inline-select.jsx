@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { useSelectPopup } from "../select-popup";
+import { animatePopover } from "../motion";
 
 // The floating options keep the combobox focused without shifting the page.
 export function InlineSelect({ label, value, options, onChange, onLongPress, footer, disabled, icon }) {
@@ -17,6 +18,10 @@ export function InlineSelect({ label, value, options, onChange, onLongPress, foo
   const selected = options.find(item => item.value === value);
   const visible = open && !disabled;
   const position = useSelectPopup(visible, trigger, list, options.length);
+  useLayoutEffect(() => {
+    if (!visible || position.visibility === "hidden" || !list.current) return;
+    animatePopover(list.current, { y: -4, scale: 0.98, duration: 0.15 });
+  }, [visible, position.visibility === "hidden"]);
   const cancelHold = () => { clearTimeout(hold.current); hold.current = null; };
   useEffect(() => {
     if (!visible) return;

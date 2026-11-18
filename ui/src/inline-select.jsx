@@ -1,7 +1,8 @@
-import React, { Children, useEffect, useId, useRef, useState } from "react";
+import React, { Children, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSelectPopup } from "./select-popup";
 import { Check, ChevronDown } from "lucide-react";
+import { animatePopover } from "./motion";
 import "./inline-select.css";
 
 // Always float the listbox in a portal so opening a select never shifts form layout.
@@ -52,6 +53,10 @@ export function InlineSelect({
     list,
     filtered.length,
   );
+  useLayoutEffect(() => {
+    if (!visible || position.visibility === "hidden" || !list.current) return;
+    animatePopover(list.current, { y: -4, scale: 0.98, duration: 0.14 });
+  }, [visible, position.visibility === "hidden"]);
   useEffect(() => {
     if (visible && active >= 0 && list.current) {
       const row = list.current.querySelector(`[data-index="${active}"]`);

@@ -13,27 +13,27 @@
   --s-md: var(--text-base, 13px);
   --s-lg: var(--text-md, 14px);
   --s-xl: var(--text-lg, 16px);
-  --s-radius: var(--radius-md, 6px);
-  --s-control: var(--control-md, 30px);
-  --s-content: 680px;
-  --s-gutter: max(28px, calc((100% - var(--s-content)) / 2));
-  line-height: 1.48;
+  --s-radius: var(--radius-lg, 16px);
+  --s-control: var(--control-md, 32px);
+  --s-content: 700px;
+  --s-gutter: max(32px, calc((100% - var(--s-content)) / 2));
+  line-height: 1.5;
   font-size: var(--s-md);
 }
 
 /* ── Sidebar ─────────────────────────────────────────────── */
 .settings-page .settings-sidebar {
-  width: 192px;
-  flex: 0 0 192px;
-  padding: 12px 10px;
+  width: 204px;
+  flex: 0 0 204px;
+  padding: 14px 10px;
   overflow-y: auto;
 }
 .settings-page .back-to-workspace {
   align-self: flex-start;
-  min-height: 26px;
-  padding: 3px 8px;
-  gap: 5px;
-  border-radius: var(--radius-sm, 5px);
+  min-height: 28px;
+  padding: 4px 10px;
+  gap: 6px;
+  border-radius: 10px;
   font-size: var(--s-sm);
   color: var(--muted);
 }
@@ -42,33 +42,35 @@
   color: var(--strong);
 }
 .settings-page .settings-sidebar h2 {
-  margin: 10px 8px 6px;
-  font-size: 13px;
+  margin: 12px 10px 8px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--strong);
 }
 .settings-page .settings-sidebar nav {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .settings-page .settings-nav-section {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .settings-page .settings-nav-group {
-  padding: 4px 8px 2px;
+  padding: 4px 10px 2px;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted);
 }
 .settings-page .settings-sidebar nav button {
-  min-height: 28px;
-  padding: 4px 8px;
+  position: relative;
+  isolation: isolate;
+  min-height: 30px;
+  padding: 5px 10px;
   gap: 8px;
-  border-radius: var(--radius-sm, 5px);
+  border-radius: 10px;
   font-size: var(--s-md);
   color: var(--ink);
 }
@@ -80,9 +82,12 @@
   background: var(--hover);
 }
 .settings-page .settings-sidebar nav button.selected {
-  font-weight: 600;
+  font-weight: 550;
   color: var(--strong);
   background: var(--selected);
+}
+.settings-page .settings-sidebar nav button.selected:has(.motion-pill) {
+  background: transparent;
 }
 .settings-page .settings-sidebar nav button.selected svg {
   color: var(--strong);
@@ -90,18 +95,18 @@
 
 /* ── Content column ──────────────────────────────────────── */
 .settings-page .settings-content {
-  padding: 22px var(--s-gutter) 44px;
+  padding: 24px var(--s-gutter) 48px;
   font-size: var(--s-md);
 }
 .settings-page .settings-content.settings-content--remote {
-  padding: 22px clamp(16px, 3vw, 40px) 44px;
+  padding: 24px clamp(16px, 3vw, 40px) 48px;
 }
 
 /* Section title */
 .settings-page .settings-content .section-title {
-  margin: 0 0 16px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
 }
 .settings-page .settings-content .section-title--with-bar {
   display: flex;
@@ -111,9 +116,10 @@
   gap: 10px;
 }
 .settings-page .settings-content .section-title h3 {
-  margin: 0 0 3px;
+  margin: 0 0 4px;
   font-size: var(--s-xl);
   font-weight: 600;
+  letter-spacing: -0.015em;
   line-height: 1.3;
   color: var(--strong);
 }
@@ -127,16 +133,18 @@
 .settings-page .env-filter-pills {
   display: inline-flex;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 6px);
-  background: var(--chrome);
+  padding: 3px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--ds-control-bg, var(--chrome));
 }
 .settings-page .settings-content .env-filter-pills button {
+  position: relative;
+  isolation: isolate;
   min-height: 24px;
-  padding: 2px 9px;
+  padding: 2px 11px;
   border: 0;
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-pill, 9999px);
   background: transparent;
   color: var(--muted);
   font-size: var(--s-xs);
@@ -145,7 +153,11 @@
   background: var(--paper);
   color: var(--strong);
   font-weight: 600;
-  box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.05));
+  box-shadow: var(--shadow-xs);
+}
+.settings-page .settings-content .env-filter-pills button[aria-pressed="true"]:has(.motion-pill) {
+  background: transparent;
+  box-shadow: none;
 }
 
 .settings-page .env-workspace-strip {
@@ -154,11 +166,11 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border: 1px solid var(--line);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
-  background: var(--chrome);
+  background: var(--ds-card, var(--chrome));
   font-size: var(--s-sm);
 }
 .settings-page .env-workspace-strip strong {
@@ -169,10 +181,10 @@
 
 .settings-page .network-dns-block {
   margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
+  padding: 16px 18px;
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
-  background: var(--paper);
+  background: var(--ds-card, var(--chrome));
 }
 .settings-page .network-dns-block > label {
   display: block;
@@ -196,10 +208,10 @@
 
 .settings-page .settings-content .network-exit-policy {
   margin-top: 14px;
-  padding: 14px;
-  border: 1px solid var(--line);
+  padding: 16px 18px;
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
-  background: var(--paper);
+  background: var(--ds-card, var(--chrome));
 }
 .settings-page .settings-content .network-exit-policy .section-title {
   margin-bottom: 12px;
@@ -230,10 +242,10 @@
 .settings-page .environment-cache,
 .settings-page .settings-group {
   margin-top: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
+  padding: 16px 18px;
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
-  background: var(--paper);
+  background: var(--ds-card, var(--chrome));
 }
 .settings-page .env-card > h4,
 .settings-page .environment-versions > h4,
@@ -269,21 +281,22 @@
   font-weight: 600;
   color: var(--strong);
 }
-.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
-.settings-page .settings-content .inline-select-trigger {
+.settings-page .settings-content :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"])),
+.settings-page .settings-content :where(.inline-select-trigger) {
   height: var(--s-control);
   min-height: var(--s-control);
-  padding: 0 9px;
-  border-radius: var(--radius-sm, 5px);
+  padding: 0 11px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
   font-size: var(--s-md);
   font-weight: 400;
   color: var(--strong);
-  transition: border-color 0.12s, box-shadow 0.12s;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.settings-page .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):focus-visible {
+.settings-page .settings-content :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"])):focus-visible {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 16%, transparent);
 }
 .settings-page .settings-content input::placeholder {
   color: color-mix(in srgb, var(--muted) 75%, transparent);
@@ -309,9 +322,9 @@
 
 /* ── Buttons ─────────────────────────────────────────────── */
 .settings-page .settings-content button:not(.text-button):not(.icon-button) {
-  min-height: var(--control-md, 28px);
-  padding: 4px 10px;
-  border-radius: var(--radius-sm, 5px);
+  min-height: var(--control-md, 30px);
+  padding: 5px 14px;
+  border-radius: var(--radius-pill, 9999px);
   font-size: var(--s-sm);
 }
 .settings-page .settings-content .text-button {
@@ -379,16 +392,19 @@
 }
 .settings-page .settings-content .choice {
   gap: 10px;
-  padding: 10px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
-  transition: border-color 0.12s, background 0.12s;
+  background: var(--paper);
+  transition: border-color 120ms ease, background 120ms ease;
 }
 .settings-page .settings-content .choice:hover:not(.checked) {
   background: var(--hover);
 }
 .settings-page .settings-content .choice.checked {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--focus);
+  background: var(--ds-brand-soft, var(--chrome));
+  box-shadow: inset 0 0 0 1px var(--focus);
 }
 .settings-page .settings-content .choice input {
   width: 14px;
@@ -408,14 +424,16 @@
 
 /* ── Shortcut list ───────────────────────────────────────── */
 .settings-page .settings-content .shortcut-list {
-  border: 1px solid var(--line);
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
+  background: var(--ds-card, var(--chrome));
   overflow: hidden;
 }
 .settings-page .settings-content .shortcut-list > div {
   align-items: center;
-  min-height: 30px;
-  padding: 4px 12px;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
   font-size: var(--s-sm);
   color: var(--ink);
 }
@@ -423,10 +441,10 @@
   border-bottom: 0;
 }
 .settings-page .settings-content .shortcut-list kbd {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs, 4px);
-  background: var(--chrome);
+  padding: 2px 8px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-xs, 6px);
+  background: var(--paper);
   font-size: var(--s-xs);
   font-variant-numeric: tabular-nums;
   color: var(--strong);
@@ -668,7 +686,7 @@
 
 /* ── About ───────────────────────────────────────────────── */
 .settings-page .about-build > div {
-  padding: 8px 0;
+  padding: 10px 16px;
   font-size: var(--s-md);
 }
 .settings-page .about-result h4 {
@@ -685,13 +703,13 @@
 }
 .settings-page .remote-pair-card,
 .settings-page .remote-relay-settings {
-  padding: 12px 14px;
-  border: 1px solid var(--line);
+  padding: 16px 18px;
+  border: 1px solid var(--ds-card-border, var(--line));
   border-radius: var(--s-radius);
-  background: var(--paper);
+  background: var(--ds-card, var(--chrome));
 }
 .settings-page .remote-relay-settings {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 .settings-page .remote-pair-main {
   display: flex;
@@ -710,9 +728,9 @@
   display: grid;
   place-items: center;
   border: 1px dashed var(--line);
-  border-radius: var(--s-radius);
+  border-radius: var(--radius-md, 12px);
   color: var(--muted);
-  background: var(--chrome);
+  background: var(--paper);
 }
 .settings-page .remote-pair-code {
   flex: 0 0 auto;
@@ -722,7 +740,7 @@
   width: 176px;
   height: 176px;
   display: block;
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-md, 12px);
 }
 .settings-page .remote-pair-body {
   flex: 1;
@@ -739,9 +757,10 @@
   flex-direction: column;
   gap: 2px;
   margin: 6px 0;
-  padding: 6px 10px;
-  border-radius: var(--radius-xs, 4px);
-  background: var(--chrome);
+  padding: 8px 12px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--paper);
   font-size: var(--s-sm);
 }
 .settings-page .remote-pair-device strong {
@@ -774,24 +793,24 @@
 }
 .settings-page .remote-relay-options {
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--s-radius);
-  background: var(--chrome);
+  padding: 3px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--paper);
 }
 .settings-page .settings-content .remote-relay-options button {
   min-height: 24px;
-  padding: 2px 10px;
+  padding: 2px 12px;
   border: 0;
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-pill, 9999px);
   background: transparent;
   font-size: var(--s-xs);
 }
 .settings-page .settings-content .remote-relay-options button[aria-pressed="true"] {
-  background: var(--paper);
+  background: var(--selected);
   color: var(--strong);
   font-weight: 550;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--shadow-xs);
 }
 .settings-page .remote-relay-fields {
   display: grid;
@@ -810,8 +829,8 @@
   justify-content: space-between;
   gap: 10px;
   margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-hairline, var(--line));
 }
 .settings-page .remote-relay-save small {
   font-size: var(--s-xs);
@@ -820,7 +839,7 @@
 
 /* ── Footer ──────────────────────────────────────────────── */
 .settings-page .settings-footer {
-  padding: 8px var(--s-gutter);
+  padding: 10px var(--s-gutter);
   gap: 8px;
   background: color-mix(in srgb, var(--paper) 94%, transparent);
   backdrop-filter: blur(8px);
@@ -830,9 +849,9 @@
   font-size: var(--s-sm);
 }
 .settings-page .settings-footer button {
-  min-height: 28px;
-  padding: 4px 12px;
-  border-radius: var(--radius-sm, 5px);
+  min-height: 30px;
+  padding: 5px 14px;
+  border-radius: var(--radius-pill, 9999px);
   font-size: var(--s-sm);
 }
 .settings-page .settings-footer button.primary {

@@ -58,8 +58,10 @@ export function InitializationProjectApproval({ workspace, jobRunning, onClose, 
     <button disabled={requesting} onClick={onClose}>取消</button>
     {error && <button onClick={() => setError("")}>重新请求授权</button>}
   </>}>
-    <p className="macos-approval-path">{workspace}</p>
-    {error ? <p role="alert">{error}</p> : <p role="status">{jobRunning ? "当前客机操作结束后，会显示项目授权窗口。" : "正在连接客机的项目授权窗口…"}</p>}
+    <div className="modal-body">
+      <p className="macos-approval-path">{workspace}</p>
+      {error ? <p className="error-message" role="alert">{error}</p> : <p role="status">{jobRunning ? "当前客机操作结束后，会显示项目授权窗口。" : "正在连接客机的项目授权窗口…"}</p>}
+    </div>
   </Modal>;
 }
 
@@ -188,26 +190,28 @@ export function MacOSProjectApproval({ pending, onCheck, onClose, onSettings }) 
           <button disabled={busy} onClick={cancel}>
             取消
           </button>
-          <button disabled={busy} onClick={() => act(onCheck)}>
+          <button className="primary" disabled={busy} onClick={() => act(onCheck)}>
             {ended ? "重新请求授权" : "验证授权"}
           </button>
         </>
       }
     >
-      <p>在下方的 macOS 授权窗口中确认所选项目。</p>
-      <p className="macos-approval-path">{pending.workspace}</p>
-      {frame && (
-        <img
-          src={"data:image/png;base64," + frame.image}
-          alt="虚拟 Mac 的当前项目授权窗口"
-          onClick={click}
-          className="macos-approval-frame"
-          draggable={false}
-        />
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {maintenance && !ended && <MacOSLogin maintenance={maintenance} onSettings={onSettings} onSessionClosed={() => void act(onCheck)} />}
-      {actionError && <p role="alert">{actionError}</p>}
+      <div className="modal-body">
+        <p>在下方的 macOS 授权窗口中确认所选项目。</p>
+        <p className="macos-approval-path">{pending.workspace}</p>
+        {frame && (
+          <img
+            src={"data:image/png;base64," + frame.image}
+            alt="虚拟 Mac 的当前项目授权窗口"
+            onClick={click}
+            className="macos-approval-frame"
+            draggable={false}
+          />
+        )}
+        {notice && <p role="status">{notice}</p>}
+        {maintenance && !ended && <MacOSLogin maintenance={maintenance} onSettings={onSettings} onSessionClosed={() => void act(onCheck)} />}
+        {actionError && <p className="error-message" role="alert">{actionError}</p>}
+      </div>
     </Modal>
   );
 }

@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { ArrowDownLeft, ArrowLeft, ArrowRight, BookOpen, Check, CornerDownLeft, Delete, Globe2, Keyboard, LoaderCircle, Maximize, Monitor, RotateCw, ZoomIn, X } from "lucide-react";
 import { PhoneFavorites } from "./phone-favorites";
 import { connectDisplay, framePoint } from "./browser-session.mjs";
+import { AnimatePresence, MOTION_EASE, m } from "../motion";
 import "./remote-browser.css";
 
 function Tool({icon: Icon, label, ...props}) {
@@ -240,8 +241,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
     {frame && showAddress && addressNotice && <p className="remote-note" role="alert">{addressNotice}</p>}
     <div ref={stage} className="remote-stage" onPointerDown={down} onPointerMove={move} onPointerUp={up}
       onPointerCancel={() => {gesture.current = null; controls.current?.cancelScroll();}} onWheel={wheel} onContextMenu={e => {if (!favorites) e.preventDefault();}}>
-      {frame && favorites ? <PhoneFavorites frame={frame} navigate={url => controls.current.navigate(url)} onClose={() => setFavorites(false)}/> :
-       frame ? <div className={reading ? "display-surface reading" : "display-surface"} ref={surface}>
+      {frame ? <div className={reading ? "display-surface reading" : "display-surface"} ref={surface} hidden={favorites}>
         <img className="remote-screen" alt={desktop ? "远程 Desktop 画面" : "远程浏览器画面"} src={frame.image} draggable={false} />
       </div> :
         <div className="remote-empty" role={state.error ? "alert" : "status"}>
@@ -255,11 +255,33 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
               }}>{state.reopen ? "重新打开" : "重新读取画面"}</button></> :
               <><LoaderCircle className="spin" aria-hidden="true" /><p>{state.waiting ? `正在启动远程${desktop ? " Claude Desktop" : "浏览器"}…` : "正在读取远程画面…"}</p></>}
         </div>}
+      <AnimatePresence>
+        {frame && favorites && <PhoneFavorites key="phone-favorites" frame={frame} navigate={url => controls.current.navigate(url)} onClose={() => setFavorites(false)}/>}
+      </AnimatePresence>
     </div>
-    {typing ? (login
-      ? <LoginKeyboard key={focus} frame={frame} busy={state.busy} session={controls.current} onClose={() => setKeyboard("")} />
-      : <RemoteKeyboard key={focus} frame={frame} busy={state.busy} send={send} onClose={() => setKeyboard("")} />) :
-    <nav className="remote-tools" aria-label={desktop ? "远程桌面操作" : "远程网页操作"}>
+    <AnimatePresence mode="wait" initial={false}>
+      {typing ? (
+        <m.div
+          key={login ? "login-kb" : "remote-kb"}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 6 }}
+          transition={{ duration: 0.14, ease: MOTION_EASE }}
+        >
+          {login
+            ? <LoginKeyboard key={focus} frame={frame} busy={state.busy} session={controls.current} onClose={() => setKeyboard("")} />
+            : <RemoteKeyboard key={focus} frame={frame} busy={state.busy} send={send} onClose={() => setKeyboard("")} />}
+        </m.div>
+      ) : (
+        <m.nav
+          key="remote-tools"
+          className="remote-tools"
+          aria-label={desktop ? "远程桌面操作" : "远程网页操作"}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 6 }}
+          transition={{ duration: 0.14, ease: MOTION_EASE }}
+        >
       {desktop ? <>
         <Tool label="断开远程桌面" icon={X} onClick={onBack} />
         <button type="button" className="action" disabled={!frame} aria-pressed={reading} onClick={() => setReading(!reading)}>
@@ -280,7 +302,9 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
       </>}
       <Tool label="输入文字" icon={Keyboard} disabled={!focus || state.busy || favorites}
         onClick={() => flushSync(() => setKeyboard(focus))} />
-    </nav>}
+        </m.nav>
+      )}
+    </AnimatePresence>
     {desktop && frame?.login_supported === false && <p className="remote-home-note" role="status">需要登录时，请在电脑的 Lady Box 中完成 Claude Desktop 登录，手机会继续使用同一登录状态。</p>}
   </section>;
 }

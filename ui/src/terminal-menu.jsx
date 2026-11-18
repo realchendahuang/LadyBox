@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TerminalSquare } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
+import { animatePopover } from "./motion";
 
 export function TerminalMenu({ choice, busy, onClose, onSelect }) {
   const menu = useRef(null);
@@ -33,6 +34,7 @@ export function TerminalMenu({ choice, busy, onClose, onSelect }) {
       setCoords({ top, left });
     };
     position();
+    animatePopover(node, { y: -4, scale: 0.97, duration: 0.14 });
     anchor.setAttribute("aria-expanded", "true");
     anchor.setAttribute("aria-controls", "terminal-create-menu");
     node.querySelector("button:not(:disabled)")?.focus();

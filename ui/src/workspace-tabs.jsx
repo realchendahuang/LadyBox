@@ -1,5 +1,5 @@
 import { shortcut } from "./platform.mjs";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   FileCode2,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { tabName } from "./workspace-state.mjs";
 import { AgentIcon } from "./agent-icon";
+import { AnimatedPill, LayoutGroup, TRANSITION_POPOVER, animatePopover, m } from "./motion";
 
 export function TabIcon({ kind, favicon, agent, accountNumber, size = 14 }) {
   const [failed, setFailed] = useState("");
@@ -77,6 +78,7 @@ export function WorkspaceTabs({
   openingSession,
   sessionOpenError,
 }) {
+  const tabGroupId = useId();
   const [menu, setMenu] = useState(null);
   const [drag, setDrag] = useState(null);
   const [allOpen, setAllOpen] = useState(false);
@@ -283,6 +285,7 @@ export function WorkspaceTabs({
       setAllPos({ top, left });
     };
     updatePosition();
+    if (allMenuRef.current) animatePopover(allMenuRef.current, { y: -4, scale: 0.98, duration: 0.14 });
     window.addEventListener("resize", updatePosition);
     return () => window.removeEventListener("resize", updatePosition);
   }, [allOpen]);
@@ -313,11 +316,14 @@ export function WorkspaceTabs({
     };
   }, [menu, allOpen]);
   const actions = menu && (
-    <div
+    <m.div
       className="menu workspace-tab-menu"
       style={{ top: menu.top, left: menu.left }}
       role="menu"
       aria-label="标签操作"
+      initial={{ opacity: 0, y: -4, scale: 0.975 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={TRANSITION_POPOVER}
     >
       <button
         role="menuitem"
@@ -349,31 +355,32 @@ export function WorkspaceTabs({
         <X size={14} />
         关闭标签<kbd>{shortcut("⌘W")}</kbd>
       </button>
-    </div>
+    </m.div>
   );
   return (
     <>
-      <div
-        ref={list}
-        role="tablist"
-        aria-label={label}
-        aria-orientation={horizontal ? "horizontal" : "vertical"}
-        className={
-          horizontal || vertical
-            ? `browser-tabs ${vertical ? "browser-tabs-vertical" : ""} ${drag ? "is-dragging" : ""}`
-            : "sidebar-tabs"
-        }
-        style={
-          horizontal
-            ? {
-                gap,
-                width:
-                  tabs.length * maxTabWidth + gap * Math.max(0, tabs.length - 1),
-                flex: "0 1 auto",
-              }
-            : undefined
-        }
-      >
+      <LayoutGroup id={`workspace-tabs-${tabGroupId}`}>
+        <div
+          ref={list}
+          role="tablist"
+          aria-label={label}
+          aria-orientation={horizontal ? "horizontal" : "vertical"}
+          className={
+            horizontal || vertical
+              ? `browser-tabs ${vertical ? "browser-tabs-vertical" : ""} ${drag ? "is-dragging" : ""}`
+              : "sidebar-tabs"
+          }
+          style={
+            horizontal
+              ? {
+                  gap,
+                  width:
+                    tabs.length * maxTabWidth + gap * Math.max(0, tabs.length - 1),
+                  flex: "0 1 auto",
+                }
+              : undefined
+          }
+        >
         {tabs.map((tab, index) => {
           const title = tabName(tab, saved);
           const opening =
@@ -418,6 +425,12 @@ export function WorkspaceTabs({
                   }
                 }}
               >
+                {(horizontal || vertical) && !drag && tab.id === active && (
+                  <AnimatedPill
+                    layoutId={`active-tab-pill-${tabGroupId}`}
+                    className="motion-pill motion-pill--tab"
+                  />
+                )}
                 <button
                   role={tab.historySession ? undefined : "tab"}
                   className={tab.historySession ? "sidebar-session" : undefined}
@@ -597,7 +610,8 @@ export function WorkspaceTabs({
             </React.Fragment>
           );
         })}
-      </div>
+        </div>
+      </LayoutGroup>
       {horizontal && (
         <div className="browser-all-tabs">
           <button

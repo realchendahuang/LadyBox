@@ -45,8 +45,10 @@
   accent-color: var(--green);
 }
 .markdown blockquote {
-  border-inline-start: 3px solid var(--line);
-  padding-inline-start: 0.85em;
+  border-inline-start: 3px solid var(--focus);
+  padding: 4px 0 4px 0.9em;
+  border-radius: 0 var(--radius-xs, 6px) var(--radius-xs, 6px) 0;
+  background: color-mix(in srgb, var(--brand-soft) 55%, var(--paper));
   color: var(--muted);
 }
 .markdown a {
@@ -56,22 +58,20 @@
 }
 .markdown hr {
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--ds-hairline, var(--line));
 }
 .markdown :not(pre) > code {
-  border: 1px solid var(--line);
+  border: 1px solid var(--ds-card-border, var(--line));
   background: var(--soft);
-  border-radius: 4px;
-  padding: 0.05em 0.28em;
-  font:
-    0.86em/1.45 ui-monospace,
-    monospace;
+  border-radius: var(--radius-xs, 6px);
+  padding: 0.08em 0.35em;
+  font: 0.86em/1.45 var(--code-font-family, ui-monospace, monospace);
 }
 .markdown .code-block,
 .markdown .md-table {
   max-width: 100%;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 12px);
+  border: 1px solid var(--ds-card-border, var(--line));
   overflow: hidden;
 }
 .markdown .code-block {
@@ -79,18 +79,18 @@
 }
 .code-block > small {
   display: block;
-  padding: 4px 12px;
+  padding: 6px 12px;
   font-size: 12px;
-  border-bottom: 1px solid var(--line);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  background: color-mix(in srgb, var(--chrome-dark) 45%, var(--soft));
+  border-bottom: 1px solid var(--ds-hairline, var(--line));
   color: var(--muted);
 }
 .code-block pre {
   margin: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   overflow-x: auto;
-  font:
-    13px/1.55 ui-monospace,
-    monospace;
+  font: 13px/1.55 var(--code-font-family, ui-monospace, monospace);
 }
 .markdown .md-table {
   overflow: auto;
@@ -103,23 +103,25 @@
 .md-table th,
 .md-table td {
   min-width: 5em;
-  border: 1px solid var(--line);
-  padding: 0.35em 0.6em;
+  border: 1px solid var(--ds-hairline, var(--line));
+  padding: 0.4em 0.65em;
   text-align: start;
 }
 .md-table th {
   background: var(--soft);
+  font-weight: 600;
+  color: var(--strong);
 }
 .literal-markup {
   white-space: pre-wrap;
 }
 .claude-record {
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
   font-size: 14px;
   color: var(--ink);
-  background: var(--paper);
+  background: var(--soft);
 }
 .claude-record summary {
   display: flex;
@@ -140,6 +142,7 @@
 }
 .claude-record summary > svg:last-child {
   margin-inline-start: auto;
+  transition: transform 150ms ease;
 }
 .claude-record[open] summary > svg:last-child {
   transform: rotate(90deg);
@@ -165,13 +168,11 @@
 .tool-history ul {
   margin: 0;
   padding: 9px 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--ds-hairline, var(--line));
 }
 .claude-record dd {
   margin: 2px 0 8px;
-  font:
-    13px/1.5 ui-monospace,
-    monospace;
+  font: 13px/1.5 var(--code-font-family, ui-monospace, monospace);
   white-space: pre-wrap;
 }
 .claude-record pre {
@@ -202,8 +203,8 @@
   margin-block: 6px;
   max-width: 100%;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-sm, 8px);
 }
 .media-trigger {
   width: 100%;

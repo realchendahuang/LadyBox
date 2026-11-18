@@ -3,6 +3,7 @@ import { Check, Pencil, Plus, RefreshCw, TerminalSquare, Timer } from "lucide-re
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import crabIcon from "./claude-account-crab.svg";
+import { AnimatePresence, MOTION_EASE, m } from "./motion";
 import "./claude-accounts.css";
 
 // Ordinary reads never start an upstream usage query.
@@ -189,7 +190,13 @@ function UsageNote({ profile, state }) {
 
 function DetectedProfile({ profile, usageEnvironment, busy, join, perform, change }) {
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
-  return <article className="claude-profile claude-detected" aria-label={profile.email}>
+  return <m.article
+    className="claude-profile claude-detected"
+    aria-label={profile.email}
+    initial={{ opacity: 0, y: 6 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.18, ease: MOTION_EASE }}
+  >
     <div className="claude-profile-heading">
       <span className="claude-profile-avatar" aria-hidden="true"><img src={crabIcon} alt="" /></span>
       <div className="claude-profile-identity">
@@ -210,7 +217,7 @@ function DetectedProfile({ profile, usageEnvironment, busy, join, perform, chang
         <RefreshCw size={13} />检查状态</button>
       <UsageNote profile={profile} state={usage.state} />
     </div>
-  </article>;
+  </m.article>;
 }
 
 function ProfileCard({ profile, environment, usageEnvironment, busy, active, defaultActive, perform, change, login, cancelDraft }) {
@@ -222,23 +229,32 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
   const savedLabel = label.trim() || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const groupDirty = group !== (profile.handoff_group || "");
-  return <article className="claude-profile" aria-label={displayName} data-enabled={profile.enabled}>
+  return <m.article
+    className="claude-profile"
+    aria-label={displayName}
+    data-enabled={profile.enabled}
+    initial={{ opacity: 0, y: 6 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.18, ease: MOTION_EASE }}
+  >
     <div className="claude-profile-heading">
       <span className="claude-profile-avatar" aria-hidden="true"><img src={crabIcon} alt="" /></span>
       <div className="claude-profile-identity">
-        {renaming ? <form className="claude-profile-rename" onSubmit={(e) => {
+        <AnimatePresence mode="wait" initial={false}>
+        {renaming ? <m.form key="rename" initial={{ opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 3 }} transition={{ duration: 0.14, ease: MOTION_EASE }} className="claude-profile-rename" onSubmit={(e) => {
           e.preventDefault();
           perform(async () => { await change({ action: "update", id: profile.id, label: savedLabel }); setRenaming(false); });
         }}>
           <input autoFocus aria-label="账号备注" maxLength={64} placeholder={profile.email || "账号名称"} value={label} onChange={(e) => setLabel(e.target.value)} />
           <button disabled={busy || !savedLabel} aria-label="保存备注"><Check size={14} /></button>
           <button type="button" disabled={busy} onClick={() => setRenaming(false)}>取消</button>
-        </form> : <div className="claude-profile-name">
+        </m.form> : <m.div key="name" initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -3 }} transition={{ duration: 0.14, ease: MOTION_EASE }} className="claude-profile-name">
           <h4 title={displayName}>{displayName}</h4>
           {profile.plan && <span className="claude-profile-plan">{profile.plan}</span>}
           <button type="button" className="icon-button" disabled={busy} aria-label={`修改 ${displayName} 的备注`}
             onClick={() => { setLabel(profile.label === profile.email ? "" : profile.label || ""); setRenaming(true); }}><Pencil size={13} /></button>
-        </div>}
+        </m.div>}
+        </AnimatePresence>
         <div className="claude-profile-meta">
           <span className="claude-profile-status" data-ready={profile.status === "ready"}>{statusLabels[profile.status] || "状态未知"}</span>
           {profile.email && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
@@ -283,7 +299,7 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
       </form>
       <UsageNote profile={profile} state={usage.state} />
     </div>
-  </article>;
+  </m.article>;
 }
 
 export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, login, onConfirm }) {

@@ -34,12 +34,12 @@ export function DiagnosticSettings() {
     } catch (error) { setError(error.message); }
     finally { setBusy(false); }
   };
-  return <section className="settings-group" aria-label="日志与诊断">
+  return <section className="settings-group diagnostics-group" aria-label="日志与诊断">
     <h3>日志与诊断</h3>
     <p className="footnote">自动记录脱敏故障日志并保留 14 天（含{remote ? "本机界面与当前云端主机" : "界面与环境"}运行状态，环境离线时仍可导出本机记录）。</p>
     {Number.isFinite(info?.bytes) && Number.isFinite(info?.files) && <div className="setting-summary-row"><span>{remote ? "服务器" : "本机"}日志占用</span><strong>{(info.bytes / 1024 / 1024).toFixed(1)} MiB · {info.files} 个文件</strong></div>}
     <div className="storage-actions">
-      <button className="secondary-button" disabled={busy} onClick={save}>
+      <button disabled={busy} onClick={save}>
         {busy ? <LoaderCircle size={14} className="spin" /> : <ArrowDownToLine size={14} />}
         {busy ? "正在导出…" : remote ? "导出服务器诊断包" : "导出诊断包"}
       </button>
@@ -55,11 +55,11 @@ export class DiagnosticBoundary extends React.Component {
   componentDidCatch(error, info) { reportDiagnostic("react", new Error(`${error.message}\n${error.stack || ""}\n${info.componentStack || ""}`)); }
   render() {
     if (!this.state.failed) return this.props.children;
-    return <main style={{ padding: 24, maxWidth: 560, margin: "40px auto" }}>
+    return <main className="diagnostic-fallback">
       <h2>工作台显示遇到异常</h2>
       <p>后台任务仍可继续运行。可以导出诊断包，再重新加载界面。</p>
       <DiagnosticSettings />
-      <button className="primary-button" onClick={() => location.reload()}>重新加载界面</button>
+      <button className="primary" onClick={() => location.reload()}>重新加载界面</button>
     </main>;
   }
 }

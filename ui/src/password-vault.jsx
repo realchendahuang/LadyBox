@@ -159,6 +159,6 @@ export function PasswordVaultSettings({ onConfirm, onDirty }) {
         {revealed?.id === entry.id && <div className="vault-revealed"><output aria-label="已保存的网站密码">{revealed.password}</output><button onClick={() => setRevealed(null)}>隐藏密码</button></div>}
       </article>)}</div>}
     {store.blocked.length > 0 && <section className="vault-blocked"><h4>不再提示保存的网站</h4>{store.blocked.map(origin => <div key={origin}><span>{origin}</span><button disabled={busy} onClick={() => run({ action: "unblock", origin }, "已恢复此网站的保存提示")}>恢复提示</button></div>)}</section>}
-    <p className="footnote"><ShieldCheck size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />支持 HTTPS 顶层网页登录表单填充（填充后由你手动提交）；密码仅留在本机，备份时需同时保留本地账户文件。</p>
+    <p className="footnote"><ShieldCheck size={12} className="vault-footnote-icon" />支持 HTTPS 顶层网页登录表单填充（填充后由你手动提交）；密码仅留在本机，备份时需同时保留本地账户文件。</p>
   </section>;
 }

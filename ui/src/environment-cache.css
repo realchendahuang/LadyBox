@@ -1,21 +1,21 @@
 .environment-cache {
-  border-top: 1px solid var(--line, var(--border));
-  padding-top: 12px;
-  margin-top: 12px;
+  border-top: 1px solid var(--ds-hairline, var(--line));
+  padding-top: 14px;
+  margin-top: 14px;
 }
 .cache-items {
   display: grid;
-  gap: 6px;
-  margin: 10px 0;
+  gap: 8px;
+  margin: 12px 0;
 }
 .environment-cache .cache-item {
   display: flex;
   flex-direction: row;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line, var(--border));
-  border-radius: var(--radius-md, 6px);
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
   background: var(--paper);
 }
 .cache-item > input {
@@ -48,11 +48,11 @@
 }
 .cache-protected,
 .cache-result {
-  padding: 8px 10px;
-  border: 1px solid var(--line, var(--border));
-  border-radius: var(--radius-md, 6px);
+  padding: 10px 12px;
+  border: 1px solid var(--ds-card-border, var(--line));
+  border-radius: var(--radius-md, 12px);
   margin-top: 8px;
-  background: var(--chrome);
+  background: var(--paper);
   font-size: var(--text-sm, 12px);
 }
 .cache-protected p,

@@ -19,7 +19,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { EnvironmentShield } from "./environment-shield";
-import brandLogo from "./brand-logo.svg";
+import brandLogo from "./logo.png";
 import { projectName, readLocal } from "./workspace-state.mjs";
 import { clientStorageKey } from "./client-context.mjs";
 import { WorkspaceTabs } from "./workspace-tabs";
@@ -27,6 +27,7 @@ import { projectSessionRows, sessionKey } from "./session-order.mjs";
 import { AccountMenu } from "./account";
 import { useSSHNavigation } from "./remote-hosts";
 import { GuestSystemIcon } from "./guest-system-icon";
+import { AnimatedDisclosure, AnimatedPill, LayoutGroup, MOTION_EASE, m } from "./motion";
 
 const SESSION_PREVIEW_LIMIT = 8;
 const DEFAULT_SIDEBAR_WIDTH = 224;
@@ -128,13 +129,22 @@ export function WorkspaceSidebar({
     }
   };
 
+  const browserSelected =
+    !desktopOpen &&
+    !home &&
+    !tailscaleOpen &&
+    !claudeAccountsOpen &&
+    tabs.some((tab) => tab.id === active && tab.kind !== "terminal");
   if (ssh?.expanded) return null;
   const healthy = ready && network.mode === "open";
   return (
-    <aside
+    <m.aside
       className={`workspace-sidebar ${resizing ? "is-resizing" : ""}`}
       aria-label="项目与终端"
       style={{ "--sidebar-width-custom": `${sidebarWidth}px` }}
+      initial={{ opacity: 0, x: -14 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.18, ease: MOTION_EASE }}
     >
       <div className="sidebar-top">
         <span className="sidebar-brand">
@@ -151,64 +161,81 @@ export function WorkspaceSidebar({
           <PanelLeftClose size={15} />
         </button>
       </div>
-      <nav className="sidebar-navigation" aria-label="主导航">
-        <button
-          className={`sidebar-link ${home ? "selected" : ""}`}
-          onClick={onHome}
-        >
-          <Home size={14} />
-          <span>工作台</span>
-        </button>
-        <div
-          className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}
-        >
+      <LayoutGroup id="sidebar-main-nav">
+        <nav className="sidebar-navigation" aria-label="主导航">
           <button
-            className="sidebar-link"
-            onClick={onBrowser}
-            disabled={!ready || busy || !browserAvailable}
-            aria-label="打开浏览器"
-            title="打开浏览器"
+            className={`sidebar-link ${home ? "selected" : ""}`}
+            onClick={onHome}
           >
-            <Globe2 size={14} />
-            <span>浏览器</span>
+            {home && (
+              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
+            )}
+            <Home size={14} />
+            <span>工作台</span>
+          </button>
+          <div
+            className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}
+          >
+            {browserSelected && (
+              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
+            )}
+            <button
+              className="sidebar-link"
+              onClick={onBrowser}
+              disabled={!ready || busy || !browserAvailable}
+              aria-label="打开浏览器"
+              title="打开浏览器"
+            >
+              <Globe2 size={14} />
+              <span>浏览器</span>
+            </button>
+            <button
+              className="icon-button sidebar-claude-shortcut"
+              onClick={onClaudeWeb}
+              disabled={!ready || busy || !browserAvailable}
+              aria-label="claude.ai"
+              title="打开 claude.ai"
+            >
+              <Sparkles size={13} />
+            </button>
+          </div>
+          <button
+            className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`}
+            aria-current={tailscaleOpen ? "page" : undefined}
+            onClick={onTailscale}
+            aria-label="打开 Tailscale"
+          >
+            {tailscaleOpen && (
+              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
+            )}
+            <Network size={14} />
+            <span>Tailscale</span>
           </button>
           <button
-            className="icon-button sidebar-claude-shortcut"
-            onClick={onClaudeWeb}
-            disabled={!ready || busy || !browserAvailable}
-            aria-label="claude.ai"
-            title="打开 claude.ai"
+            className={`sidebar-link ${desktopOpen ? "selected" : ""}`}
+            onClick={onClaudeDesktop}
+            disabled={!running || busy}
+            title="安装或打开 Claude Desktop"
           >
-            <Sparkles size={13} />
+            {desktopOpen && (
+              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
+            )}
+            <Monitor size={14} />
+            <span>Claude Desktop</span>
           </button>
-        </div>
-        <button
-          className={`sidebar-link ${tailscaleOpen ? "selected" : ""}`}
-          aria-current={tailscaleOpen ? "page" : undefined}
-          onClick={onTailscale}
-          aria-label="打开 Tailscale"
-        >
-          <Network size={14} />
-          <span>Tailscale</span>
-        </button>
-        <button
-          className={`sidebar-link ${desktopOpen ? "selected" : ""}`}
-          onClick={onClaudeDesktop}
-          disabled={!running || busy}
-          title="安装或打开 Claude Desktop"
-        >
-          <Monitor size={14} />
-          <span>Claude Desktop</span>
-        </button>
-        <button
-          className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`}
-          onClick={onClaudeAccounts}
-          aria-current={claudeAccountsOpen ? "page" : undefined}
-        >
-          <UsersRound size={14} />
-          <span>Claude 账号管理</span>
-        </button>
-      </nav>
+          <button
+            className={`sidebar-link ${claudeAccountsOpen ? "selected" : ""}`}
+            onClick={onClaudeAccounts}
+            aria-current={claudeAccountsOpen ? "page" : undefined}
+          >
+            {claudeAccountsOpen && (
+              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
+            )}
+            <UsersRound size={14} />
+            <span>Claude 账号管理</span>
+          </button>
+        </nav>
+      </LayoutGroup>
       <div className="sidebar-scroll">
         <div className="sidebar-section-heading">
           <span>项目</span>
@@ -341,7 +368,7 @@ export function WorkspaceSidebar({
                 </button>
               </div>
               {terminalMenuAt(path)}
-              {expanded && folders.length > 1 && (
+              <AnimatedDisclosure open={expanded && folders.length > 1}>
                 <div
                   className="sidebar-project-folders"
                   aria-label={`${project} 的文件夹`}
@@ -360,7 +387,7 @@ export function WorkspaceSidebar({
                     </button>
                   ))}
                 </div>
-              )}
+              </AnimatedDisclosure>
               <div
                 className={`project-children ${expanded ? "expanded" : ""}`}
                 inert={!expanded}
@@ -522,6 +549,6 @@ export function WorkspaceSidebar({
           setResizing(false);
         }}
       />
-    </aside>
+    </m.aside>
   );
 }

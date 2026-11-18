@@ -36,6 +36,7 @@ import { MacOSLogin } from "./macos-login";
 import { ScreenSharingChecks } from "./macos-screen-sharing";
 import { AccountSettings } from "./account";
 import { AboutSettings } from "./about-settings";
+import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motion";
 
 const sectionGroups = [
   [
@@ -262,7 +263,13 @@ export function SettingsPanel({
   const showEnvPart = (part) => envFilter === "all" || envFilter === part;
 
   return (
-    <section className="settings-page" aria-label="设置">
+    <m.section
+      className="settings-page"
+      aria-label="设置"
+      initial={{ opacity: 0, y: 10, scale: 0.992 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.2, ease: MOTION_EASE }}
+    >
       <aside className="settings-sidebar">
         <button
           id="settings-back"
@@ -273,28 +280,33 @@ export function SettingsPanel({
           返回工作台
         </button>
         <h2>设置</h2>
-        <nav aria-label="设置分组">
-          {sectionGroups.map(([groupTitle, items]) => (
-            <div className="settings-nav-section" key={groupTitle}>
-              <span className="settings-nav-group" aria-hidden="true">{groupTitle}</span>
-              {items.map(([id, label, Icon]) => (
-                <button
-                  key={id}
-                  className={section === id ? "selected" : ""}
-                  aria-current={section === id ? "page" : undefined}
-                  onClick={async () => {
-                    if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
-                    if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
-                    setSection(id);
-                  }}
-                >
-                  <Icon size={14} />
-                  {label}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
+        <LayoutGroup id="settings-sidebar-nav">
+          <nav aria-label="设置分组">
+            {sectionGroups.map(([groupTitle, items]) => (
+              <div className="settings-nav-section" key={groupTitle}>
+                <span className="settings-nav-group" aria-hidden="true">{groupTitle}</span>
+                {items.map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    className={section === id ? "selected" : ""}
+                    aria-current={section === id ? "page" : undefined}
+                    onClick={async () => {
+                      if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
+                      if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
+                      setSection(id);
+                    }}
+                  >
+                    {section === id && (
+                      <AnimatedPill layoutId="settings-nav-pill" className="motion-pill settings-nav-pill" />
+                    )}
+                    <Icon size={14} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </LayoutGroup>
       </aside>
       <div className="settings-main">
         <div
@@ -307,6 +319,7 @@ export function SettingsPanel({
           }
           ref={contentRef}
         >
+          <AnimatedView viewKey={section} variant="rise" className="settings-section-stage">
           {section === "appearance" && <AppearanceSettings />}
           {section === "about" && <AboutSettings />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
@@ -649,18 +662,26 @@ export function SettingsPanel({
                     <h3>环境与恢复</h3>
                     <p>{isRemoteClient() ? "管理云端环境资源、组件版本与诊断日志。" : "管理虚拟磁盘位置、计算资源、组件版本与诊断日志。"}</p>
                   </div>
-                  <div className="env-filter-pills" role="group" aria-label="环境设置筛选">
-                    {envSubTabs.map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={envFilter === id}
-                        onClick={() => setEnvFilter(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  <LayoutGroup id="env-filter-pills">
+                    <div className="env-filter-pills" role="group" aria-label="环境设置筛选">
+                      {envSubTabs.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={envFilter === id}
+                          onClick={() => setEnvFilter(id)}
+                        >
+                          {envFilter === id && (
+                            <AnimatedPill
+                              layoutId="env-filter-pill"
+                              className="motion-pill motion-pill--surface"
+                            />
+                          )}
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </LayoutGroup>
                 </div>
                 <div className="env-workspace-strip">
                   <span>当前项目：<strong>{current.workspace || "尚未选择项目"}</strong></span>
@@ -691,6 +712,7 @@ export function SettingsPanel({
                     </button>
                   )}
                 </div>
+                <AnimatedView viewKey={envFilter} variant="rise" className="env-filter-stage">
                 {showEnvPart("resources") && (
                   <>
                     {!status.storage_recovery?.required && (
@@ -726,6 +748,7 @@ export function SettingsPanel({
                     <DiagnosticSettings />
                   </>
                 )}
+                </AnimatedView>
               </>
             )}
           </fieldset>
@@ -752,6 +775,7 @@ export function SettingsPanel({
               )}
             </div>
           )}
+          </AnimatedView>
         </div>
         {(!["appearance", "browser", "account", "vault", "mobile", "archived-sessions", "project", "about"].includes(section) || (changed && section !== "mobile")) && (
           <footer className="settings-footer">
@@ -787,7 +811,7 @@ export function SettingsPanel({
           </footer>
         )}
       </div>
-    </section>
+    </m.section>
   );
 }
 

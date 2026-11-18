@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { MOTION_EASE, SPRING_MODAL, animatePopover, m } from "./motion";
 
 export function Modal({ title, children, onClose, wide = false, compact = false, footer, anchor }) {
   const panel = useRef(),
@@ -24,6 +25,7 @@ export function Modal({ title, children, onClose, wide = false, compact = false,
       node.style.top = `${top}px`;
     };
     position();
+    animatePopover(node, { y: -4, scale: 0.97, duration: 0.16 });
     const observer = new ResizeObserver(position);
     observer.observe(node);
     window.addEventListener("resize", position);
@@ -87,18 +89,24 @@ export function Modal({ title, children, onClose, wide = false, compact = false,
     };
   }, []);
   return (
-    <div
+    <m.div
       className={`modal-scrim${anchor ? " anchored-modal-scrim" : ""}`}
+      initial={anchor ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16, ease: MOTION_EASE }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <section
+      <m.section
         ref={panel}
         className={["modal", wide && "wide", compact && "compact"].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        initial={anchor ? false : { opacity: 0, scale: 0.965, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={SPRING_MODAL}
       >
         <header className="modal-head">
           <h2>{title}</h2>
@@ -115,7 +123,7 @@ export function Modal({ title, children, onClose, wide = false, compact = false,
         </header>
         {children}
         {footer && <footer className="modal-footer">{footer}</footer>}
-      </section>
-    </div>
+      </m.section>
+    </m.div>
   );
 }
