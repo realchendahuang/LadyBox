@@ -97,7 +97,7 @@ func validWindowsProjectPath(path, id string) bool {
 	if len(path) >= 4096 || len(path) <= 3 || path[1] != ':' || path[2] != '\\' || strings.ContainsAny(path, "\x00\r\n") || strings.Contains(path, "\\..\\") {
 		return false
 	}
-	return strings.HasSuffix(path, "\\Projects\\"+id) || strings.HasSuffix(path, "\\Cage\\Projects\\"+id)
+	return strings.HasSuffix(path, "\\Projects\\"+id)
 }
 func (s *Server) windowsProjectRequest(ctx context.Context, action string, binding windowsProjectBinding, probe string) (map[string]any, error) {
 	cmd, err := guestos.WindowsRelayCommand(ctx, s.profile, "project-mount")
@@ -134,7 +134,7 @@ func (s *Server) ensureWindowsProjectShare(hostPath string) error {
 			return nil
 		}
 	}
-	probe, err := os.CreateTemp(hostPath, ".cage-mount-probe-*")
+	probe, err := os.CreateTemp(hostPath, ".ws-mount-probe-*")
 	if err != nil {
 		return errors.New("无法验证项目目录读写权限")
 	}

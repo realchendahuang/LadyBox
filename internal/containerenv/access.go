@@ -81,20 +81,20 @@ func (r *Runtime) InstallAccess(ctx context.Context) error {
 		// existing legacy environment or provide compatibility account aliases.
 		script := `set -eu
 if ! id "$1" >/dev/null 2>&1; then
-  test "$(id -u cage)" = 1000
-  usermod -l "$1" -d "$3" -m cage
+  test "$(id -u devuser)" = 1000
+  usermod -l "$1" -d "$3" -m devuser
 fi
 test "$(id -u "$1")" = 1000
-if getent group cage >/dev/null; then groupmod -n "$1" cage; fi
+if getent group devuser >/dev/null; then groupmod -n "$1" devuser; fi
 test "$(id -gn "$1")" = "$1"
-if id cage-browser >/dev/null 2>&1; then
-  usermod -l "$2" -d "$4" -m cage-browser
+if id webuser >/dev/null 2>&1; then
+  usermod -l "$2" -d "$4" -m webuser
 fi
-if getent group cage-browser >/dev/null; then groupmod -n "$2" cage-browser; fi
-printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$1" > /etc/sudoers.d/cage
-chmod 0440 /etc/sudoers.d/cage
-sed -i "s/^AllowUsers cage$/AllowUsers $1/" /etc/ssh/sshd_config.d/10-cage.conf
-visudo -cf /etc/sudoers.d/cage >/dev/null
+if getent group webuser >/dev/null; then groupmod -n "$2" webuser; fi
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$1" > /etc/sudoers.d/devuser
+chmod 0440 /etc/sudoers.d/devuser
+sed -i "s/^AllowUsers devuser$/AllowUsers $1/" /etc/ssh/sshd_config.d/10-workbench.conf
+visudo -cf /etc/sudoers.d/devuser >/dev/null
 sshd -t
 systemctl reload ssh
 `
@@ -107,10 +107,10 @@ systemctl reload ssh
 		return err
 	}
 	accessScript := profile.Linux(`set -eu
-test -d /home/cage
+test -d /home/devuser
 umask 077
-cat > /etc/ssh/cage_authorized_keys
-chmod 0644 /etc/ssh/cage_authorized_keys
+cat > /etc/ssh/ws_authorized_keys
+chmod 0644 /etc/ssh/ws_authorized_keys
 ssh-keygen -A
 cat /etc/ssh/ssh_host_ed25519_key.pub
 `)

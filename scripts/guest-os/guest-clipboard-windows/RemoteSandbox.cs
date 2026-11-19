@@ -29,8 +29,8 @@ internal sealed class RemoteSandbox : IDisposable
             throw new InvalidDataException("sandbox_requires_bound_standard_user");
         InstancePackage = instancePackage;
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        ToolsDirectory = Path.Combine(profile, instancePackage ? @"AppData\Local\Programs\Tools" : @"Cage\CLI\tools");
-        var name = instancePackage ? instance.ToString("D") : "Cage.Remote." + instance.ToString("N");
+        ToolsDirectory = Path.Combine(profile, instancePackage ? @"AppData\Local\Programs\Tools" : @"Workbench\CLI\tools");
+        var name = instancePackage ? instance.ToString("D") : "Ws.App." + instance.ToString("N");
         var result = CreateAppContainerProfile(name, name, "Command environment", 0, 0, out sid);
         if (result == unchecked((int)0x800700B7))
             result = DeriveAppContainerSidFromAppContainerName(name, out sid);

@@ -391,7 +391,7 @@ func writeScreenSharingSSHConfig(t *testing.T, s *Server, port int) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := "Host lima-mac\n User cageprovision\n Port " + strconv.Itoa(port) + "\n"
+	cfg := "Host lima-mac\n User wsprovision\n Port " + strconv.Itoa(port) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "ssh.config"), []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}

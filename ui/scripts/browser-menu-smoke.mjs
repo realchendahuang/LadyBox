@@ -7,9 +7,6 @@ const { browser, page, state, errors } = await createWorkbench();
 page.setDefaultTimeout(10000);
 const output = process.env.CAGE_MENU_CAPTURE || `/tmp/cage-browser-menu-${browser.browserType().name()}`;
 await fs.mkdir(output, { recursive: true });
-await page.route("**/api/vault/browser", route => route.fulfill({ json: {
-  available: true, entries: [], candidates: [], origin: "https://example.test",
-} }));
 try {
   state.status.ready = state.status.vm_running = true;
   state.tabs = [{ id: "menu-web", kind: "web", title: "测试网页", url: "https://example.test" }];

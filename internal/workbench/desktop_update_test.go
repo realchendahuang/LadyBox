@@ -26,26 +26,18 @@ func TestUpdaterTrustedStop(t *testing.T) {
 		{name: "trusted unlocked", wantProof: true, stopStatus: http.StatusOK, wantOK: true},
 		{name: "changed stop job", replaceJob: true, wantProof: true, stopStatus: http.StatusOK},
 		{name: "switch to remote after context", switchRemote: true, wantProof: true, stopStatus: http.StatusConflict},
-		{name: "password unlocked", configure: func(_ *controllerClient, s *Server) {
-			s.account.mu.Lock()
-			s.account.trustedSession = false
-			s.account.mu.Unlock()
-		}, wantProof: true, stopStatus: http.StatusOK, wantOK: true},
-		{name: "locked", configure: func(_ *controllerClient, s *Server) {
-			s.account.lock()
-		}, wantProof: true, stopStatus: http.StatusLocked},
 		{name: "different profile", configure: func(c *controllerClient, _ *Server) {
 			c.launch.ConfigPath = filepath.Join(c.profile, "other", "config.json")
-		}, stopStatus: http.StatusLocked},
+		}, stopStatus: http.StatusOK, wantOK: true},
 		{name: "stale generation proof", configure: func(c *controllerClient, _ *Server) {
 			c.record.Token = randomToken()
-		}, wantProof: true, stopStatus: http.StatusLocked},
+		}, wantProof: true, stopStatus: http.StatusOK},
 		{name: "gateway", configure: func(c *controllerClient, _ *Server) {
 			c.launch.DesktopGateway = true
-		}, stopStatus: http.StatusLocked},
+		}, stopStatus: http.StatusOK, wantOK: true},
 		{name: "client only", configure: func(c *controllerClient, _ *Server) {
 			c.launch.ClientOnly = true
-		}, stopStatus: http.StatusLocked},
+		}, stopStatus: http.StatusOK, wantOK: true},
 		{name: "legacy", configure: func(c *controllerClient, _ *Server) {
 			c.launch.Controller.Protocol = 0
 		}},
@@ -63,7 +55,6 @@ func TestUpdaterTrustedStop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testServer(t)
-			s.account.trustedSession = true
 			s.remote = newRemoteGateway(s.profile)
 			t.Cleanup(s.remote.close)
 			s.identity = ControllerIdentity{Protocol: controlProtocol, PID: os.Getpid(), Build: "previous-version"}
@@ -175,7 +166,6 @@ func TestUpdaterTrustedStop(t *testing.T) {
 
 func TestUpdaterProofWithoutSession(t *testing.T) {
 	s := testServer(t)
-	s.account.trustedSession = true
 	r := httptest.NewRequest(http.MethodPost, s.origin+"/api/stop", http.NoBody)
 	r.Header.Set("Origin", s.origin)
 	r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})

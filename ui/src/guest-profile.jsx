@@ -64,9 +64,8 @@ export function GuestProfileOptions({ value, onChange, disabled, system }) {
   return (
     <details className="guest-profile-options">
       <summary>高级：客机名称与初始设备配置</summary>
-      <p>留空时随机生成自然的初始身份，后续重启保持固定。</p>
       {error && <p role="alert"><SafetyMessage message={error} /></p>}
-      {loaded && !editable && <p>{saved ? "此环境的创建配置已保存，继续安装将复用以下设置。" : "已有环境沿用原配置。"}</p>}
+      {loaded && !editable && <p>已锁定为已有配置</p>}
       {loaded && (editable || saved) && (
         <fieldset disabled={locked}>
           {textFields.filter(([key]) => !native || key === "hostname").map(([key, label, placeholder, maxLength]) => (
@@ -139,6 +138,11 @@ export function GuestProfileOptions({ value, onChange, disabled, system }) {
               <option value="blocked">阻止网页读取 Canvas 图像</option>
             </InlineSelect>
           </label>
+          {(options.graphics_backend === "software" || options.webgl === "disabled" || options.canvas === "blocked") && (
+            <p className="field-help" role="alert">
+              高风控提示：当前选择了软件渲染（SwiftShader）、关闭 WebGL 或阻止 Canvas 读取，极易触发 Cloudflare / Stripe 等站点异常指纹拦截，建议保持客机原生默认设置。
+            </p>
+          )}
           <button type="button" onClick={randomize}>{generating ? "正在生成…" : "重新随机生成名称和尺寸"}</button>
         </fieldset>
       )}

@@ -58,7 +58,7 @@ func TestRejectContainerEscapeConfiguration(t *testing.T) {
 	if err := checkContainerConfiguration(valid); err != nil {
 		t.Fatal(err)
 	}
-	valid.HostConfig.ExtraHosts = []string{"cage:127.0.1.1"}
+	valid.HostConfig.ExtraHosts = []string{"devuser:127.0.1.1"}
 	if err := checkContainerConfiguration(valid); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +70,8 @@ func TestRejectContainerEscapeConfiguration(t *testing.T) {
 		func(c *engineContainer) { c.HostConfig.PidMode = "container:other" },
 		func(c *engineContainer) { c.HostConfig.CgroupnsMode = "host" },
 		func(c *engineContainer) { c.HostConfig.Binds = []string{"/:/host"} },
-		func(c *engineContainer) { c.HostConfig.ExtraHosts = []string{"cage:host-gateway"} },
-		func(c *engineContainer) { c.HostConfig.ExtraHosts = []string{"cage:192.168.64.1"} },
+		func(c *engineContainer) { c.HostConfig.ExtraHosts = []string{"devuser:host-gateway"} },
+		func(c *engineContainer) { c.HostConfig.ExtraHosts = []string{"devuser:192.168.64.1"} },
 		func(c *engineContainer) { c.HostConfig.CapAdd = []string{"ALL"} },
 		func(c *engineContainer) {
 			c.Mounts = append(c.Mounts, struct{ Type, Source, Destination string }{"bind", "/var/run/docker.sock", "/run/docker.sock"})

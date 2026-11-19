@@ -10,7 +10,13 @@ function Invoke-WorkbenchDownload([string]$Address, [string]$Target, [string]$Na
         & $downloader @arguments '*/*' @verification | ForEach-Object { [Console]::WriteLine($_) }
         if ($LASTEXITCODE -ne 0) { throw ('Package download failed: '+$Name) }
     } else {
-        Invoke-WebRequest -UseBasicParsing -Uri $Address -OutFile $Target
+        $proxyUrl = $env:CAGE_MANAGED_DOWNLOAD_PROXY
+        if (-not $proxyUrl) { $proxyUrl = $env:HTTPS_PROXY }
+        if ($proxyUrl -and $proxyUrl -match '^https?://') {
+            Invoke-WebRequest -UseBasicParsing -Uri $Address -OutFile $Target -Proxy $proxyUrl
+        } else {
+            Invoke-WebRequest -UseBasicParsing -Uri $Address -OutFile $Target
+        }
     }
 }
 

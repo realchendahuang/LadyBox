@@ -22,7 +22,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 1920, height: 108
         ctx.fillText("Enter Password", 960, 1091);
         return Object.fromEntries(["image/jpeg", "image/png"].map((m) => [m, canvas.toDataURL(m).split(",")[1]]));
       });
-      await page.route("**/api/account", (r) => r.fulfill({json:{exists:true, unlocked:true, trusted_local:true, guest_system:"macos"}}));
+      state.status.guest_system = "macos";
       await page.route("**/api/terminals", (r) => r.fulfill({json:[]}));
       await page.route("**/api/macos/login", (r) => {
         const q = r.request().postDataJSON();
@@ -129,9 +129,9 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 1920, height: 108
   let operationError = "请先点选系统授权窗口的密码框，再点击填写授权密码";
   let frameError = "", frames = 0, latestFrame = "";
   const fixture = await createWorkbench({
+    initialization: { required: true, initial_mac_setup: true, guest_system: "macos" },
     async beforeNavigate(page, state) {
-      Object.assign(state.account, {initial_mac_setup:true, guest_system:"macos", macos_guest_user:"cage"});
-      Object.assign(state.status, {ready:true, vm_running:true});
+      Object.assign(state.status, {guest_system:"macos", macos_guest_user:"devuser", ready:true, vm_running:true});
       const images = await page.evaluate(() => {
         const canvas = document.createElement("canvas");
         canvas.width = 160; canvas.height = 100;

@@ -64,13 +64,6 @@ async function start() {
     body: JSON.stringify({ token: new URL(url).hash.slice(1) }),
   });
   cookie = session.headers.get("set-cookie").split(";")[0];
-  const headers = { Origin: origin, Cookie: cookie, "Content-Type": "application/json" };
-  const account = await (await fetch(origin + "/api/account", { headers })).json();
-  const password = "favorites-fixture-only";
-  const unlocked = await fetch(origin + "/api/account/" + (account.exists ? "unlock" : "create"), {
-    method: "POST", headers, body: JSON.stringify({ username: "收藏测试", password, confirm_password: password }),
-  });
-  assert.ok(unlocked.ok, "the isolated favorites fixture requires an unlocked local account");
 }
 try {
   await start();

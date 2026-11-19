@@ -35,10 +35,10 @@ func macOSSetupRoute(path string) bool {
 		return true
 	}
 	switch path {
-	case "/api/account", "/api/appearance", "/api/session", "/api/launch", "/api/handoff", "/api/remote/manifest", "/api/status", "/api/start", "/api/stop", "/api/macos/first-setup", "/api/environment/initialization":
+	case "/api/appearance", "/api/session", "/api/launch", "/api/handoff", "/api/remote/manifest", "/api/status", "/api/start", "/api/stop", "/api/macos/first-setup", "/api/environment/initialization":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/account/") || strings.HasPrefix(path, "/api/diagnostics")
+	return strings.HasPrefix(path, "/api/diagnostics")
 }
 
 type macSetupPermissions struct {
@@ -57,7 +57,6 @@ type macSetupPermissions struct {
 type macLoginLease struct {
 	request     guestos.MacLoginRequest
 	socket      string
-	stopAccount func() bool
 	stopService func() bool
 }
 
@@ -65,8 +64,9 @@ func (l *macLoginLease) stop() {
 	if l == nil {
 		return
 	}
-	l.stopAccount()
-	l.stopService()
+	if l.stopService != nil {
+		l.stopService()
+	}
 }
 
 func (s *Server) revokeMacLogin(session string) {
@@ -88,14 +88,13 @@ func (s *Server) revokeMacLogin(session string) {
 	_ = json.NewEncoder(connection).Encode(lease.request)
 }
 
-func (s *Server) trackMacLogin(epoch context.Context, input guestos.MacLoginRequest, result guestos.MacLoginReply) {
+func (s *Server) trackMacLogin(input guestos.MacLoginRequest, result guestos.MacLoginReply) {
 	if input.Action == "open" && result.Session != "" {
 		lifetime := s.lifetimeContext()
 		lease := &macLoginLease{request: guestos.MacLoginRequest{Action: "close", Session: result.Session, Setup: input.Setup, Maintenance: input.Maintenance}, socket: filepath.Join(s.instanceDir(), "cage-login.sock")}
 		s.mu.Lock()
 		previous := s.macLoginLease
 		s.macLoginLease = lease
-		lease.stopAccount = context.AfterFunc(epoch, func() { s.revokeMacLogin(result.Session) })
 		lease.stopService = context.AfterFunc(lifetime, func() { s.revokeMacLogin(result.Session) })
 		s.mu.Unlock()
 		previous.stop()
@@ -151,7 +150,7 @@ func (s *Server) macSetupPermissions(ctx context.Context, refreshSharing bool) (
 		status.SharingChecks = sharing.Checks
 	}
 	if install, err := guestos.LoadInstallation(s.profile); err == nil && install != nil {
-		password, err := s.account.savedMacGuestPassword(ctx, install.ID)
+		password, err := s.localSecrets.savedMacGuestPassword(s.profile, install.ID)
 		status.ManagedCredential = err == nil && password != ""
 	}
 	return status, nil
@@ -202,9 +201,9 @@ func (s *Server) macOSLoginWindow(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "客机身份已改变", 409)
 			return
 		}
-		password, err := s.account.savedMacGuestPassword(r.Context(), install.ID)
+		password, err := s.localSecrets.savedMacGuestPassword(s.profile, install.ID)
 		if err != nil || password == "" {
-			http.Error(w, "客机凭据不可用，请核对安装记录与保险箱", 409)
+			http.Error(w, "客机凭据不可用，请核对安装记录", 409)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -237,9 +236,9 @@ func (s *Server) macOSLoginWindow(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "首次设置身份已改变", 409)
 				return
 			}
-			password, err := s.account.savedMacGuestPassword(r.Context(), install.ID)
+			password, err := s.localSecrets.savedMacGuestPassword(s.profile, install.ID)
 			if err != nil || password == "" {
-				http.Error(w, "客机凭据不可用，请核对安装记录与保险箱", 409)
+				http.Error(w, "客机凭据不可用，请核对安装记录", 409)
 				return
 			}
 			input.Password = password
@@ -306,7 +305,6 @@ func (s *Server) macOSLoginWindow(w http.ResponseWriter, r *http.Request) {
 	if input.Maintenance != "" {
 		timeout = 15 * time.Second
 	}
-	epoch, _ := s.account.access()
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	var dial net.Dialer
@@ -327,7 +325,7 @@ func (s *Server) macOSLoginWindow(w http.ResponseWriter, r *http.Request) {
 	if input.Maintenance != "" && result.MaintenanceVersion != 1 {
 		result = guestos.MacLoginReply{Closed: true, Recovery: "environment-restart", Error: "虚拟 Mac 运行器需要重新加载。请保存工作，在环境设置中停止并重新启动虚拟 Mac，再打开授权设置。"}
 	}
-	s.trackMacLogin(epoch, input, result)
+	s.trackMacLogin(input, result)
 	if input.Action == "open" && ctx.Err() != nil {
 		s.revokeMacLogin(result.Session)
 		return
@@ -351,7 +349,7 @@ func (s *Server) macOSSetupAdminCommand(ctx context.Context) *exec.Cmd {
 	if err != nil {
 		return &exec.Cmd{Err: err}
 	}
-	cmd := exec.CommandContext(ctx, sshExecutable(), append(args, "-T", "cage-macos", "--", "exec /usr/bin/sudo -S -p '' /usr/local/libexec/cage-finish-initial-setup < /Users/"+user+"/password")...)
+	cmd := exec.CommandContext(ctx, sshExecutable(), append(args, "-T", "cage-macos", "--", "exec /usr/bin/sudo -S -p '' /usr/local/libexec/ws-finish-initial-setup < /Users/"+user+"/password")...)
 	cmd.Env = sshEnvironment()
 	host.HideCommandWindow(cmd)
 	return cmd

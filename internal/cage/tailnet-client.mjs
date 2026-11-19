@@ -1,4 +1,4 @@
-// Private stdio control of the Cage-owned guest node. No browser page can
+// Private stdio control of the guest node. No browser page can
 // select an executable, destination command, data directory or auth key.
 import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
@@ -6,13 +6,13 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 export function createTailnetClient({ executable, launch, start = spawn } = {}) {
-  executable ||= process.platform === "linux" ? "/usr/local/bin/cage-tailnet"
-    : fileURLToPath(new URL(process.platform === "win32" ? "./cage-tailnet.exe" : "./cage-tailnet", import.meta.url));
+  executable ||= process.platform === "linux" ? "/usr/local/bin/ws-tailnet"
+    : fileURLToPath(new URL(process.platform === "win32" ? "./ws-tailnet.exe" : "./ws-tailnet", import.meta.url));
   let child, lines, pending, queue = Promise.resolve();
   async function open() {
     if (child) return true;
     try { await access(executable); } catch { return false; }
-    const command = launch || (process.platform === "linux" ? { file: "/usr/bin/sudo", args: ["-n", "-H", "-u", "cage", executable] } : { file: executable, args: [] });
+    const command = launch || (process.platform === "linux" ? { file: "/usr/bin/sudo", args: ["-n", "-H", "-u", "devuser", executable] } : { file: executable, args: [] });
     const current = start(command.file, command.args, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     child = current;
     const reset = () => {

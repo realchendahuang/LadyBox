@@ -266,11 +266,6 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		http.Error(w, "请通过电脑 Cage 的二维码或配对码连接这台主机，再打开"+surface.label()+"。", 403)
 		return
 	}
-	epoch, _ := r.Context().Value(accountEpochKey{}).(context.Context)
-	if epoch == nil || epoch.Err() != nil {
-		http.Error(w, "请先解锁 Cage", 423)
-		return
-	}
 	op := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
 	var input phoneSurfaceInput
 	if r.Method == http.MethodPost && !readJSON(w, r, &input, 48<<10) {
@@ -310,10 +305,11 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		}
 	}
 	// Serialize frames, geometry and user actions on one phone, without
-	// blocking account locking, link revocation or desktop window operations.
+	// blocking link revocation or desktop window operations.
 	state.op.Lock()
 	defer state.op.Unlock()
-	if r.Context().Err() != nil || room.Err() != nil || epoch.Err() != nil {
+	lifetime := s.lifetimeContext()
+	if r.Context().Err() != nil || room.Err() != nil || lifetime.Err() != nil {
 		http.Error(w, surface.label()+"授权已结束", 403)
 		return
 	}
@@ -348,7 +344,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		if surface == phoneDesktop && (s.macosGuest != nil || s.windowsGuest != nil) {
 			token = randomToken()
 		}
-		b = &phoneSurfaceSession{id: input.ID, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(epoch, cancel)}
+		b = &phoneSurfaceSession{id: input.ID, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(lifetime, cancel)}
 		if surface == phoneBrowser && s.windowsGuest != nil {
 			state.nativeBrowser = newWindowsBrowserClient(s.lifetimeContext(), s.profile)
 		}
@@ -404,7 +400,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		input.URL = ""
 		out, status, err = s.phoneSurfaceGuest(ctx, surface, b.token, op, input)
 	}
-	if b.ctx.Err() != nil || epoch.Err() != nil || room.Err() != nil {
+	if b.ctx.Err() != nil || lifetime.Err() != nil || room.Err() != nil {
 		s.retirePhoneSurface(surface, b)
 		http.Error(w, surface.label()+"授权已结束", 410)
 		return
@@ -503,7 +499,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		}
 		return
 	}
-	if ctx.Err() != nil || epoch.Err() != nil || room.Err() != nil {
+	if ctx.Err() != nil || lifetime.Err() != nil || room.Err() != nil {
 		http.Error(w, surface.label()+"授权已结束", 410)
 		return
 	}

@@ -14,11 +14,11 @@ case "${1:-}" in
     set -- /login-finish "" "$login"
     ;;
   tailscale:*)
-    if [ "$(id -un)" = cage ]; then exec /usr/local/bin/cage-tailnet --browser-return; fi
-    exec sudo -n -H -u cage /usr/local/bin/cage-tailnet --browser-return
+    if [ "$(id -un)" = devuser ]; then exec /usr/local/bin/ws-tailnet --browser-return; fi
+    exec sudo -n -H -u devuser /usr/local/bin/ws-tailnet --browser-return
     ;;
   claude://*)
-    sudo -u cage /usr/local/bin/ws-cli-open "$1"
+    sudo -u devuser /usr/local/bin/ws-cli-open "$1"
     # Publish focus only after the running application accepted the handoff.
     # The browser service never receives the login URL or its credentials.
     set -- /desktop-focus
@@ -41,18 +41,18 @@ case "${1:-}" in
     ;;
   *)
     # File operations belong to the desktop session, never the browser control
-    # token. The host resolves them only within Cage project directories.
-    exec /usr/local/bin/cage-desktop-files --open "${1:-}"
+    # token. The host resolves them only within Workbench project directories.
+    exec /usr/local/bin/ws-desktop-files --open "${1:-}"
     ;;
 esac
 # sudo records its arguments in the system journal. Send the URL on stdin.
 browser_request() {
-  # Chromium already runs as cage-browser, whose sudo rules intentionally do
+  # Chromium already runs as webuser, whose sudo rules intentionally do
   # not allow running arbitrary commands (even as itself).
-  if [ "$(id -un)" = cage-browser ]; then
+  if [ "$(id -un)" = webuser ]; then
     /usr/bin/node "$@"
   else
-    sudo -u cage-browser /usr/bin/node "$@"
+    sudo -u webuser /usr/bin/node "$@"
   fi
 }
 printf '%s' "${2:-}" | browser_request --input-type=module -e '

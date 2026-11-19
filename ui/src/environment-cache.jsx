@@ -59,12 +59,10 @@ export function EnvironmentCache({ status, onConfirm }) {
 
   return <section className="environment-cache" aria-label="环境清理" aria-busy={working}>
     <h4>环境清理</h4>
-    <p className="field-help">手动盘点并清理允许清单中的缓存，保留登录、会话、项目与持久磁盘。</p>
     <div className="environment-version-actions">
       <button disabled={disabled} onClick={refresh}>{working ? "正在处理…" : inventory ? "重新盘点" : "只读盘点"}</button>
       {inventory && <button disabled={disabled || !selected.length} onClick={() => mutate("clean")}>清理所选缓存{selected.length ? `（${selected.length}）` : ""}</button>}
     </div>
-    {!status.ready && <p className="field-help">请先启动当前环境。</p>}
     {error && <p role="alert" className="error-message">{error}</p>}
     {result && <div role="status" className="cache-result">
       <strong>{result.status === "partial" ? "部分项目未完成，请查看原因" : result.action === "clean" ? "缓存清理完成，恢复副本已保留" : "缓存恢复完成"}</strong>
@@ -81,7 +79,6 @@ export function EnvironmentCache({ status, onConfirm }) {
         </label>)}
       </div>
       {!inventory.items.some(item => item.state !== "absent") && <p className="field-help">未发现允许清单中的缓存。</p>}
-      <p className="field-help">运行中的客户端或含链接目录将跳过，预览有效期 10 分钟。</p>
       <div className="cache-protected" aria-label="受保护资料">
         <strong>受保护资料（自动保留）</strong>
         {inventory.protected.map(item => <p key={item.title}>{item.title}：发现 {item.present} 处{item.unknown ? `，${item.unknown} 处无法确认` : ""}</p>)}

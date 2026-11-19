@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,7 +70,11 @@ func MaintainMacOSComponents(ctx context.Context, profile, kit, manifestPath str
 			return err
 		}
 		command := exec.CommandContext(ctx, "/bin/bash", filepath.Join(kit, "prepare-macos-media.sh"), cache)
-		command.Env = append(append(os.Environ(), hostproxy.DownloadEnvironment()...), "CAGE_REFRESH_TOOLS=1", "CAGE_HOST_DOWNLOADER="+exe)
+		env := append(append(os.Environ(), hostproxy.DownloadEnvironment()...), "CAGE_REFRESH_TOOLS=1", "CAGE_HOST_DOWNLOADER="+exe)
+		if proxyEnv := managedDownloadProxyEnv(profile); proxyEnv != "" {
+			env = append(env, proxyEnv)
+		}
+		command.Env = env
 		command.Stdout, command.Stderr = stdout, stderr
 		if err = command.Run(); err != nil {
 			return fmt.Errorf("准备原生工具包失败：%w", err)
@@ -82,9 +88,9 @@ func MaintainMacOSComponents(ctx context.Context, profile, kit, manifestPath str
 	if err = os.WriteFile(filepath.Join(local, "native-components.json"), data, 0600); err != nil {
 		return err
 	}
-	output, err := guest(ctx, `umask 077; test "$(id -un)" = `+shellescape.Quote(provision)+`; mktemp -d /private/var/tmp/cage-components.XXXXXXXX`).Output()
+	output, err := guest(ctx, `umask 077; test "$(id -un)" = `+shellescape.Quote(provision)+`; mktemp -d /private/var/tmp/ws-components.XXXXXXXX`).Output()
 	remote := strings.TrimSpace(string(output))
-	if err != nil || !regexp.MustCompile(`^/private/var/tmp/cage-components\.[A-Za-z0-9]{8}$`).MatchString(remote) {
+	if err != nil || !regexp.MustCompile(`^/private/var/tmp/ws-components\.[A-Za-z0-9]{8}$`).MatchString(remote) {
 		return errors.New("无法在已绑定客机中准备组件维护目录")
 	}
 	passwordInput := ` < /Users/` + provision + `/password`
@@ -151,4 +157,32 @@ func WriteNativeComponentManifest(filename string, manifest NativeComponentManif
 		return err
 	}
 	return os.Rename(file.Name(), filename)
+}
+
+func managedDownloadProxyEnv(profile string) string {
+	data, err := os.ReadFile(filepath.Join(profile, "config.json"))
+	if err != nil {
+		return ""
+	}
+	var raw struct {
+		ProxyURL string `json:"proxy_url"`
+	}
+	if json.Unmarshal(data, &raw) != nil || strings.TrimSpace(raw.ProxyURL) == "" {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(raw.ProxyURL))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	if !((ip != nil && ip.IsLoopback()) || strings.EqualFold(host, "localhost")) {
+		return ""
+	}
+	conn, err := net.DialTimeout("tcp", u.Host, time.Second)
+	if err != nil {
+		return ""
+	}
+	_ = conn.Close()
+	return "CAGE_MANAGED_DOWNLOAD_PROXY=" + u.String()
 }

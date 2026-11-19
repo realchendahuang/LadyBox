@@ -203,6 +203,5 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, onRes
         </article>;
       })}</div>
     </section>)}
-    {!ready && <p className="archive-note">启动主机环境后可以永久删除 Claude Code 原始记录。</p>}
   </section>;
 }

@@ -43,7 +43,7 @@ if ($VMId -eq [guid]::Empty -or $vm.State -ne 'Running' -or $instance -isnot [IO
 $profile=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HostProfileDirectory)
 foreach($path in @($profile,$instance.FullName,$payload.FullName)){Assert-LocalAncestors $path}
 if (!(Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($profile))) -or (Test-Path -LiteralPath $profile)) { throw 'Supply a new host profile directory under an existing local parent.' }
-foreach($file in @('Cage.GuestClipboard.exe','cage-guest-files.exe')) {
+foreach($file in @('WsGuestBridge.exe','ws-guest-files.exe')) {
     $entry=Get-Item -LiteralPath (Join-Path $payload.FullName $file)
     if($entry -isnot [IO.FileInfo] -or $entry.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'The fixed GUI agent and file helper payloads are required.'}
 }
@@ -57,10 +57,10 @@ try {
         if([guid]$kvp.VirtualMachineId -ne $expected){throw 'guest_identity_mismatch'}
         $users=@(Get-LocalUser | Where-Object {$_.SID.Value -eq $sid -and $_.Enabled})
         if($users.Count -ne 1){throw 'The independently selected GUI SID is not an enabled existing local user.'}
-        $name="Cage-GUI-Bridge-$expected-$sid"
+        $name="WsGuiBridge-$expected-$sid"
         if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){throw 'A bridge task already exists; preserve the running user session and use its existing binding.'}
-        $program=Join-Path $env:ProgramFiles ("Cage Guest Bridge\"+$expected)
-        $data=Join-Path $env:ProgramData ("Cage\GuestBridge\"+$expected)
+        $program=Join-Path $env:ProgramFiles ("Workbench Guest Bridge\"+$expected)
+        $data=Join-Path $env:ProgramData ("Workbench\GuestBridge\"+$expected)
         foreach($directory in @($program,$data)){$current=$directory;while($current){if(Test-Path -LiteralPath $current){if((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Guest deployment paths must not traverse links.'}};$current=[IO.Path]::GetDirectoryName($current)}}
         if((Test-Path -LiteralPath $program) -or (Test-Path -LiteralPath $data)){throw 'A guest bridge deployment already exists; preserve it.'}
         foreach($directory in @($program,$data)){
@@ -94,28 +94,28 @@ try {
         $null=New-Item -ItemType Directory -Path $profile;Set-Acl -LiteralPath $profile -AclObject $acl
         foreach($entry in (Get-ChildItem -LiteralPath $payload.FullName -File)){Copy-Item -LiteralPath $entry.FullName -Destination (Join-Path $profile $entry.Name)}
         Add-Type -AssemblyName System.Security
-        $entropy=[Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes("Cage.HyperV.v1:$($VMId.ToString('D')):$GUIUserSID"))
+        $entropy=[Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes("Ws.HyperV.v1:$($VMId.ToString('D')):$GUIUserSID"))
         $pairing=Join-Path $profile 'pairing.dpapi'
         # The relay verifies protected file ACLs independently before decrypting.
         $fileACL=[Security.AccessControl.FileSecurity]::new();$fileACL.SetAccessRuleProtection($true,$false);$fileACL.SetOwner($hostOwner)
         foreach($sid in @($hostSID,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'),[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){$fileACL.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))}
         if(!$HostEnrollment){[IO.File]::WriteAllBytes($pairing,[Security.Cryptography.ProtectedData]::Protect($secret,$entropy,'CurrentUser'));Set-Acl -LiteralPath $pairing -AclObject $fileACL}
         $key="HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\$service"
-        if(Test-Path -LiteralPath $key){if((Get-ItemProperty -LiteralPath $key).ElementName -cne 'Cage GUI Guest Bridge v1'){throw 'The fixed service GUID is owned by another application.'}}
-        else{$null=New-Item -Path $key;New-ItemProperty -LiteralPath $key -Name ElementName -Value 'Cage GUI Guest Bridge v1' -PropertyType String|Out-Null}
+        if(Test-Path -LiteralPath $key){if((Get-ItemProperty -LiteralPath $key).ElementName -cne 'Workbench GUI Bridge v1'){throw 'The fixed service GUID is owned by another application.'}}
+        else{$null=New-Item -Path $key;New-ItemProperty -LiteralPath $key -Name ElementName -Value 'Workbench GUI Bridge v1' -PropertyType String|Out-Null}
         $task=Invoke-Command -Session $session -ArgumentList $checked.Program,$checked.Data,$checked.Task,$GUIUserSID,$VMId -ScriptBlock {
             param($program,$data,$name,$sid,$vm)
-            $executable=Join-Path $program 'Cage.GuestClipboard.exe';$token=Join-Path $data 'pairing.bin'
+            $executable=Join-Path $program 'WsGuestBridge.exe';$token=Join-Path $data 'pairing.bin'
             $action=New-ScheduledTaskAction -Execute $executable -Argument "serve --vm-id $vm --sid $sid --token-file `"$token`""
             $trigger=New-ScheduledTaskTrigger -AtLogOn -User $sid
             $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
             $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-            $null=Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Cage protected GUI bridge $vm $sid"
+            $null=Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Workbench GUI bridge $vm $sid"
             $gui=@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'"|Where-Object {$_.SessionId -gt 0}|ForEach-Object {Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid}|Where-Object {$_.Sid -eq $sid}).Count -gt 0
             if($gui){Start-ScheduledTask -TaskName $name}
             [pscustomobject]@{Registered=$true;GUIAlreadyLoggedIn=$gui}
         }
-        $binding=[ordered]@{version=1;vm_id=$VMId.ToString('D');gui_user_sid=$GUIUserSID;gui_user=$checked.User;instance_directory=$instance.FullName;relay_executable=(Join-Path $profile 'Cage.GuestClipboard.exe');pairing_file=$pairing}
+        $binding=[ordered]@{version=1;vm_id=$VMId.ToString('D');gui_user_sid=$GUIUserSID;gui_user=$checked.User;instance_directory=$instance.FullName;relay_executable=(Join-Path $profile 'WsGuestBridge.exe');pairing_file=$pairing}
         $path=Join-Path $profile 'windows-guest.json';[IO.File]::WriteAllText($path,($binding|ConvertTo-Json -Compress)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false));Set-Acl -LiteralPath $path -AclObject $fileACL
         if($HostEnrollment){. (Join-Path $PSScriptRoot '../windows-host-enrollment.ps1');Send-CageHostEnrollmentKey $HostEnrollment 'gui' $GUIUserSID $secret}
         if(@(Get-VMNetworkAdapter -VM (Get-VM -Id $VMId)).Count -ne 0){throw 'VM networking changed during deployment.'}

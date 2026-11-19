@@ -4,7 +4,7 @@ set -euo pipefail
 # systemd process tracking and the IBus portal. The input controller retains
 # its private socket so existing terminal and desktop consumers still work.
 snap_browser=false
-if [[ $HOME == /home/cage-browser && -x /snap/bin/chromium ]]; then
+if [[ $HOME == /home/webuser && -x /snap/bin/chromium ]]; then
   snap_browser=true
   XDG_RUNTIME_DIR="/run/user/$(id -u)"
   export XDG_RUNTIME_DIR
@@ -17,8 +17,8 @@ if ! command -v ibus-daemon >/dev/null || ! /usr/bin/python3 -c 'import gi; gi.r
   exec "$@"
 fi
 umask 077
-input_root="$HOME/.cache/cage-input"
-if [ "${CAGE_PHONE_DESKTOP_INPUT:-}" = 1 ]; then input_root=/run/cage-phone-desktop/input; fi
+input_root="$HOME/.cache/ws-input"
+if [ "${WS_PHONE_DESKTOP_INPUT:-}" = 1 ]; then input_root=/run/ws-phone-desktop/input; fi
 mkdir -p "$input_root"
 chmod 700 "$input_root"
 bus_socket="$input_root/bus"
@@ -76,7 +76,7 @@ for i in $(seq 1 100); do
   if [ -S "$bus_socket" ]; then break; fi
   sleep .05
 done
-/usr/local/bin/cage-native-input &
+/usr/local/bin/ws-native-input &
 bridge_pid=$!
 for i in $(seq 1 100); do
   kill -0 "$bridge_pid"

@@ -25,16 +25,16 @@ REPO = SOURCE.parents[1]
 
 class NativeMaintenance(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix='cage-native-maintenance-')
+        self.directory = tempfile.TemporaryDirectory(prefix='ws-native-maintenance-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
         self.kit = self.root / 'kit'
         self.kit.mkdir()
-        for name in ('Applications', 'usr/local/libexec', 'private/var/tmp', 'var/db', 'var/run', 'Users/cage'):
+        for name in ('Applications', 'usr/local/libexec', 'private/var/tmp', 'var/db', 'var/run', 'Users/devuser'):
             (self.root / name).mkdir(parents=True, exist_ok=True)
-        self.write('var/db/cage-guest-os', 'macos')
-        self.write('Users/cage/account.json', 'account-and-login-marker')
-        self.write('Users/cage/project.txt', 'project-marker')
+        self.write('var/db/ws-guest-os', 'macos')
+        self.write('Users/devuser/account.json', 'account-and-login-marker')
+        self.write('Users/devuser/project.txt', 'project-marker')
 
     def write(self, name, data, mode=0o644):
         filename = self.root / name
@@ -52,35 +52,35 @@ class NativeMaintenance(unittest.TestCase):
     def prepare_installer(self):
         if not Path('/usr/bin/lockf').is_file():
             self.skipTest('The production lockf check requires a Mac host')
-        runtime = 'usr/local/libexec/cage-cli-runtime-2.1.311-py3.13.18-git2.56.0/bin'
+        runtime = 'usr/local/libexec/ws-cli-runtime-2.1.311-py3.13.18-git2.56.0/bin'
         for name in ('python3', 'claude', 'git'):
             version = '2.1.311 (Claude Code)' if name == 'claude' else 'fixture version'
             self.write(f'{runtime}/{name}', f'#!/bin/sh\nprintf "{version}\\n"\n', 0o755)
-        self.write('usr/local/libexec/cage-cli-2.previous/marker', 'previous-helpers')
-        os.symlink(self.root / 'usr/local/libexec/cage-cli-2.previous', self.root / 'usr/local/libexec/cage-cli')
-        self.write('usr/local/libexec/cage-sshfs', 'previous-project-helper')
-        self.write('Applications/Cage Guest Window.app/Contents/MacOS/CageGuestWindow', 'previous-window')
+        self.write('usr/local/libexec/ws-cli-2.previous/marker', 'previous-helpers')
+        os.symlink(self.root / 'usr/local/libexec/ws-cli-2.previous', self.root / 'usr/local/libexec/ws-cli')
+        self.write('usr/local/libexec/ws-sshfs', 'previous-project-helper')
+        self.write('Applications/Workspace Window.app/Contents/MacOS/WsGuestWindow', 'previous-window')
         helper_sources = ('macos-cli.py', 'cli_channel.py', 'cli_channel.resume.md', 'claude_account_resume.md', 'claude-account.py', 'client_runtime.py')
         files = []
         for name in helper_sources:
             self.write('kit/' + name, '#!fixture\ncurrent-' + name)
-            target = 'usr/local/libexec/cage-cli/' + name
+            target = 'usr/local/libexec/ws-cli/' + name
             if name == 'claude_account_resume.md':
-                target = 'usr/local/libexec/cage-cli/cli_channel.account-resume.md'
+                target = 'usr/local/libexec/ws-cli/cli_channel.account-resume.md'
             if name == 'claude-account.py':
-                target = 'usr/local/libexec/cage-cli/bin/ws-cli-account'
+                target = 'usr/local/libexec/ws-cli/bin/ws-cli-account'
             files.append((name, target))
-        for app, executable in (('Window', 'CageGuestWindow'), ('Clipboard', 'CageGuestClipboard')):
-            name = f'Cage Guest {app}.app/Contents/MacOS/{executable}'
+        for app, executable in (('Window', 'WsGuestWindow'), ('Clipboard', 'WsGuestClipboard')):
+            name = f'Workspace {app}.app/Contents/MacOS/{executable}'
             self.write('kit/' + name, 'current-' + app, 0o755)
             files.append((name, 'Applications/' + name))
         for source, target in (
-                ('project/cage-sshfs', 'usr/local/libexec/cage-sshfs'),
-                ('native-browser/macos-phone-browser.mjs', 'usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0/controller/macos-phone-browser.mjs')):
+                ('project/ws-sshfs', 'usr/local/libexec/ws-sshfs'),
+                ('native-browser/macos-phone-browser.mjs', 'usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0/controller/macos-phone-browser.mjs')):
             self.write('kit/' + source, 'current-' + source)
             files.append((source, target))
         self.write('kit/enable-macos-screensharing.sh', '#!/bin/sh\nexit 73\n')
-        files.append(('enable-macos-screensharing.sh', 'usr/local/libexec/cage-enable-screensharing'))
+        files.append(('enable-macos-screensharing.sh', 'usr/local/libexec/ws-enable-screensharing'))
         for label, source in (('claude-window', 'register-macos-claude-window.sh'), ('clipboard', 'register-macos-clipboard.sh'),
                               ('browser', 'register-macos-browser.sh')):
             # Source deliberately has mode 0644, as the clipboard source does.
@@ -91,7 +91,7 @@ if [ -n "${CAGE_TEST_HOLD:-}" ]; then
 fi
 exit "${CAGE_TEST_FAIL_REGISTER:-0}"
 ''')
-            files.append((source, 'usr/local/libexec/cage-register-' + label))
+            files.append((source, 'usr/local/libexec/ws-register-' + label))
         perl = self.translate((SOURCE / 'native-component-manifest.pl').read_text())
         perl = perl.replace('^/(?:Applications/', '^' + re.escape(str(self.root)) + '/(?:Applications/')
         perl = perl.replace('$> == 0', '$> == ' + str(os.getuid()))
@@ -103,7 +103,7 @@ exit "${CAGE_TEST_FAIL_REGISTER:-0}"
         script = script.replace('/bin/launchctl', str(self.root / 'launchctl'))
         self.write('kit/maintain-macos-workbench.sh', script)
         self.write('kit/claude-desktop-macos.sh', self.translate((SOURCE / 'claude-desktop-macos.sh').read_text()))
-        self.write('plist-buddy', '#!/bin/sh\necho dev.cage.fixture\n', 0o755)
+        self.write('plist-buddy', '#!/bin/sh\necho local.ws.fixture\n', 0o755)
         self.write('launchctl', '''#!/bin/sh
 if [ -n "${CAGE_TEST_LOGIN_WINDOW:-}" ]; then exit 1; fi
 if [ "$1" = bootstrap ] && [ -n "${CAGE_TEST_FAIL_ACTIVATION:-}" ] && [ ! -f "$CAGE_TEST_FAIL_ACTIVATION" ]; then
@@ -119,7 +119,7 @@ id() { if [[ $1 == -u ]]; then echo 501; else echo staff; fi; }
 dscl() { printf 'NFSHomeDirectory: %s\\n' "$3"; }
 stat() {
     if [[ $* == *'/dev/console'* ]]; then if [[ -n ${CAGE_TEST_LOGIN_WINDOW:-} ]]; then echo 0; else echo 501; fi
-    elif [[ $* == *'/Users/cage/Library/LaunchAgents/'* ]]; then echo 501
+    elif [[ $* == *'/Users/devuser/Library/LaunchAgents/'* ]]; then echo 501
     elif [[ $2 == *Lp || $2 == *Op ]]; then echo 755
     else echo 0; fi
 }
@@ -145,7 +145,7 @@ ps() { :; }
         plist = '/System/Library/LaunchDaemons/com.apple.screensharing.plist'
         script = script.replace(plist, str(self.write('screensharing.plist', 'fixture')))
         helper = self.write('enable.sh', script)
-        self.write('usr/local/libexec/cage-guest-check', '#!/bin/sh\n[ "$VERIFIED_INTEL" = yes ]\n', 0o755)
+        self.write('usr/local/libexec/ws-guest-check', '#!/bin/sh\n[ "$VERIFIED_INTEL" = yes ]\n', 0o755)
         env_file = self.write('screen-environment.sh', """
 uname() { echo Darwin; }
 sysctl() { echo "$MODEL"; }
@@ -172,7 +172,7 @@ nc() { test "$1/$2/$3" = "-z/127.0.0.1/5900" && test -f "$QA_ROOT/loaded"; }
 
         self.assertNotEqual(enable('blue').returncode, 0)
         env['VERIFIED_INTEL'] = 'yes'
-        for user in ('root', 'cagesetup', 'cageprovision'):
+        for user in ('root', 'wssetup', 'wsprovision'):
             self.assertNotEqual(enable(user).returncode, 0, user)
         env['GROUPS_FIXTURE'] = 'staff admin'
         self.assertNotEqual(enable('blue').returncode, 0)
@@ -186,7 +186,7 @@ nc() { test "$1/$2/$3" = "-z/127.0.0.1/5900" && test -f "$QA_ROOT/loaded"; }
 
     def run_install(self, fail=False):
         env = {**os.environ, 'BASH_ENV': str(self.root / 'environment.sh'), 'CAGE_TEST_FAIL_REGISTER': '1' if fail else '0'}
-        return subprocess.run(['/bin/bash', str(self.kit / 'maintain-macos-workbench.sh'), str(self.kit), 'cage', 'components'],
+        return subprocess.run(['/bin/bash', str(self.kit / 'maintain-macos-workbench.sh'), str(self.kit), 'devuser', 'components'],
                               capture_output=True, text=True, env=env, timeout=15)
 
     def test_cli_tool_update_adds_github_and_preserves_login(self):
@@ -210,39 +210,39 @@ nc() { test "$1/$2/$3" = "-z/127.0.0.1/5900" && test -f "$QA_ROOT/loaded"; }
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
         script = re.sub(r'check "\$CAGE_MACOS_GH_SHA256" gh.zip\n', f'check {checksum} gh.zip\n', script)
         self.write('kit/install-macos-cli.sh', script)
-        auth = self.write('Users/cage/.config/gh/hosts.yml', 'login-marker', 0o600)
+        auth = self.write('Users/devuser/.config/gh/hosts.yml', 'login-marker', 0o600)
         env = {**os.environ, 'BASH_ENV': str(self.root / 'environment.sh')}
         for _ in range(2):
             result = subprocess.run(['/bin/bash', str(self.kit / 'install-macos-cli.sh'), str(self.kit)],
                                     capture_output=True, text=True, env=env, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            gh = self.root / 'usr/local/libexec/cage-cli/bin/gh'
+            gh = self.root / 'usr/local/libexec/ws-cli/bin/gh'
             self.assertIn('gh version 2.103.3', subprocess.check_output([gh], text=True))
             self.assertEqual(auth.read_text(), 'login-marker')
-            self.assertEqual((self.root / 'usr/local/libexec/cage-gh-2.103.3/LICENSE').read_text(), 'license-fixture')
-            self.assertIn('2.1.322', subprocess.check_output([self.root / 'usr/local/libexec/cage-cli/bin/claude', '--version'], text=True))
+            self.assertEqual((self.root / 'usr/local/libexec/ws-gh-2.103.3/LICENSE').read_text(), 'license-fixture')
+            self.assertIn('2.1.322', subprocess.check_output([self.root / 'usr/local/libexec/ws-cli/bin/claude', '--version'], text=True))
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.root / 'usr/local/libexec/cage-cli/bin/gh').is_file())
+        self.assertTrue((self.root / 'usr/local/libexec/ws-cli/bin/gh').is_file())
         self.assertEqual(auth.read_text(), 'login-marker')
-        current = os.readlink(self.root / 'usr/local/libexec/cage-cli')
+        current = os.readlink(self.root / 'usr/local/libexec/ws-cli')
         older = self.write('kit/claude', '#!/bin/sh\nprintf "2.1.311 (Claude Code)\\n"\n')
         metadata = {'version': '2.1.311', 'platforms': {'darwin-arm64': {'binary': 'claude', 'checksum': hashlib.sha256(older.read_bytes()).hexdigest()}}}
         self.write('kit/claude-manifest.json', json.dumps(metadata))
         result = subprocess.run(['/bin/bash', str(self.kit / 'install-macos-cli.sh'), str(self.kit)],
                                 capture_output=True, text=True, env=env, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn('2.1.322', subprocess.check_output([self.root / 'usr/local/libexec/cage-cli/bin/claude', '--version'], text=True))
-        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/cage-cli'), current)
+        self.assertIn('2.1.322', subprocess.check_output([self.root / 'usr/local/libexec/ws-cli/bin/claude', '--version'], text=True))
+        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/ws-cli'), current)
         metadata['platforms']['darwin-arm64']['checksum'] = '0' * 64
         self.write('kit/claude-manifest.json', json.dumps(metadata))
         result = subprocess.run(['/bin/bash', str(self.kit / 'install-macos-cli.sh'), str(self.kit)],
                                 capture_output=True, text=True, env=env, timeout=15)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/cage-cli'), current)
+        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/ws-cli'), current)
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/cage-cli'), current)
+        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/ws-cli'), current)
         self.assertEqual(auth.read_text(), 'login-marker')
 
     def test_desktop_install_keeps_a_newer_signed_application(self):
@@ -276,56 +276,56 @@ hdiutil() {
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual((application / 'Contents/Info.plist').read_bytes(), original)
         self.assertEqual((application / 'account-marker').read_text(), 'keep existing application')
-        self.assertEqual((self.root / 'Users/cage/account.json').read_text(), 'account-and-login-marker')
+        self.assertEqual((self.root / 'Users/devuser/account.json').read_text(), 'account-and-login-marker')
 
     def test_existing_guest_failure_rollback_retry_and_new_helpers(self):
         manifest = self.prepare_installer()
-        previous = os.readlink(self.root / 'usr/local/libexec/cage-cli')
+        previous = os.readlink(self.root / 'usr/local/libexec/ws-cli')
         failed = self.run_install(fail=True)
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertEqual((self.root / 'usr/local/libexec/cage-sshfs').read_text(), 'previous-project-helper')
-        self.assertEqual((self.root / 'Applications/Cage Guest Window.app/Contents/MacOS/CageGuestWindow').read_text(), 'previous-window')
-        self.assertFalse((self.root / 'Applications/Cage Guest Clipboard.app').exists())
-        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/cage-cli'), previous)
-        self.assertFalse((self.root / 'var/db/cage-components.json').exists())
-        sharing = self.root / 'usr/local/libexec/cage-enable-screensharing'
+        self.assertEqual((self.root / 'usr/local/libexec/ws-sshfs').read_text(), 'previous-project-helper')
+        self.assertEqual((self.root / 'Applications/Workspace Window.app/Contents/MacOS/WsGuestWindow').read_text(), 'previous-window')
+        self.assertFalse((self.root / 'Applications/Workspace Clipboard.app').exists())
+        self.assertEqual(os.readlink(self.root / 'usr/local/libexec/ws-cli'), previous)
+        self.assertFalse((self.root / 'var/db/ws-components.json').exists())
+        sharing = self.root / 'usr/local/libexec/ws-enable-screensharing'
         self.assertFalse(sharing.exists())
         for attempt in range(2):
             result = self.run_install()
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            installed = json.loads((self.root / 'var/db/cage-components.json').read_text())
+            installed = json.loads((self.root / 'var/db/ws-components.json').read_text())
             self.assertEqual(installed, manifest)
-            self.assertEqual((self.root / 'Users/cage/account.json').read_text(), 'account-and-login-marker')
-            self.assertEqual((self.root / 'Users/cage/project.txt').read_text(), 'project-marker')
-            self.assertTrue(os.access(self.root / 'usr/local/libexec/cage-register-clipboard', os.X_OK))
+            self.assertEqual((self.root / 'Users/devuser/account.json').read_text(), 'account-and-login-marker')
+            self.assertEqual((self.root / 'Users/devuser/project.txt').read_text(), 'project-marker')
+            self.assertTrue(os.access(self.root / 'usr/local/libexec/ws-register-clipboard', os.X_OK))
             self.assertTrue(os.access(sharing, os.X_OK))
-        old_receipt = (self.root / 'var/db/cage-components.json').read_bytes()
-        original_source = (self.kit / 'project/cage-sshfs').read_bytes()
-        self.write('kit/project/cage-sshfs', 'next-project-helper')
+        old_receipt = (self.root / 'var/db/ws-components.json').read_bytes()
+        original_source = (self.kit / 'project/ws-sshfs').read_bytes()
+        self.write('kit/project/ws-sshfs', 'next-project-helper')
         changed_manifest = json.loads((self.kit / 'native-components.json').read_text())
         changed_manifest['revision'] = 'b' * 64
         for entry in changed_manifest['files']:
-            if entry['source'] == 'project/cage-sshfs':
+            if entry['source'] == 'project/ws-sshfs':
                 entry['sha256'] = entry['installed_sha256'] = hashlib.sha256(b'next-project-helper').hexdigest()
         self.write('kit/native-components.json', json.dumps(changed_manifest))
         failed = self.run_install(fail=True)
         self.assertNotEqual(failed.returncode, 0)
-        self.assertEqual((self.root / 'var/db/cage-components.json').read_bytes(), old_receipt)
-        self.assertEqual((self.root / 'usr/local/libexec/cage-sshfs').read_bytes(), original_source)
-        (self.kit / 'project/cage-sshfs').write_bytes(original_source)
+        self.assertEqual((self.root / 'var/db/ws-components.json').read_bytes(), old_receipt)
+        self.assertEqual((self.root / 'usr/local/libexec/ws-sshfs').read_bytes(), original_source)
+        (self.kit / 'project/ws-sshfs').write_bytes(original_source)
         self.write('kit/native-components.json', json.dumps(manifest))
         # A damaged immutable helper directory must be repairable at the same revision.
-        (self.root / 'usr/local/libexec/cage-cli/macos-cli.py').write_text('damaged')
+        (self.root / 'usr/local/libexec/ws-cli/macos-cli.py').write_text('damaged')
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn('current-macos-cli.py', (self.root / 'usr/local/libexec/cage-cli/macos-cli.py').read_text())
+        self.assertIn('current-macos-cli.py', (self.root / 'usr/local/libexec/ws-cli/macos-cli.py').read_text())
 
     def test_canceled_update_restores_files_and_can_retry(self):
         self.prepare_installer()
         hold = self.root / 'hold'
         hold.mkdir()
         env = {**os.environ, 'BASH_ENV': str(self.root / 'environment.sh'), 'CAGE_TEST_HOLD': str(hold)}
-        process = subprocess.Popen(['/bin/bash', str(self.kit / 'maintain-macos-workbench.sh'), str(self.kit), 'cage', 'components'],
+        process = subprocess.Popen(['/bin/bash', str(self.kit / 'maintain-macos-workbench.sh'), str(self.kit), 'devuser', 'components'],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
         try:
             deadline = time.monotonic() + 5
@@ -339,8 +339,8 @@ hdiutil() {
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
         self.assertNotEqual(process.returncode, 0)
-        self.assertEqual((self.root / 'usr/local/libexec/cage-sshfs').read_text(), 'previous-project-helper')
-        self.assertFalse((self.root / 'var/db/cage-components.json').exists())
+        self.assertEqual((self.root / 'usr/local/libexec/ws-sshfs').read_text(), 'previous-project-helper')
+        self.assertFalse((self.root / 'var/db/ws-components.json').exists())
         retry = self.run_install()
         self.assertEqual(retry.returncode, 0, retry.stderr)
 
@@ -349,23 +349,23 @@ hdiutil() {
         with patch.dict(os.environ, {'CAGE_TEST_LOGIN_WINDOW': '1'}):
             result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads((self.root / 'var/db/cage-components.json').read_text()), manifest)
+        self.assertEqual(json.loads((self.root / 'var/db/ws-components.json').read_text()), manifest)
 
     def test_source_mismatch_is_rejected_before_modification(self):
         self.prepare_installer()
-        self.write('kit/project/cage-sshfs', 'unexpected-source')
+        self.write('kit/project/ws-sshfs', 'unexpected-source')
         result = self.run_install()
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((self.root / 'usr/local/libexec/cage-sshfs').read_text(), 'previous-project-helper')
-        self.assertFalse((self.root / 'Applications/Cage Guest Clipboard.app').exists())
+        self.assertEqual((self.root / 'usr/local/libexec/ws-sshfs').read_text(), 'previous-project-helper')
+        self.assertFalse((self.root / 'Applications/Workspace Clipboard.app').exists())
 
     def test_activation_failure_restores_files_before_receipt(self):
         manifest = self.prepare_installer()
-        agents = self.root / 'Users/cage/Library/LaunchAgents'
+        agents = self.root / 'Users/devuser/Library/LaunchAgents'
         agents.mkdir(parents=True)
-        original = agents / 'dev.cage.GuestClaudeWindow.plist'
+        original = agents / 'local.ws.GuestClaudeWindow.plist'
         original.write_text('original-socket-lifecycle')
-        clipboard = agents / 'dev.cage.GuestClipboard.plist'
+        clipboard = agents / 'local.ws.GuestClipboard.plist'
         for source, target in (('register-macos-claude-window.sh', original),
                                ('register-macos-clipboard.sh', clipboard)):
             content = '#!/bin/sh\nprintf "migrated-lifecycle\\n" > ' + shlex.quote(str(target)) + '\n'
@@ -374,12 +374,12 @@ hdiutil() {
             entry['sha256'] = entry['installed_sha256'] = hashlib.sha256(content.encode()).hexdigest()
         self.write('kit/native-components.json', json.dumps(manifest))
         env = {**os.environ, 'BASH_ENV': str(self.root / 'environment.sh'), 'CAGE_TEST_FAIL_ACTIVATION': str(self.root / 'activation-failed')}
-        result = subprocess.run(['/bin/bash', str(self.kit / 'maintain-macos-workbench.sh'), str(self.kit), 'cage', 'components'],
+        result = subprocess.run(['/bin/bash', str(self.kit / 'maintain-macos-workbench.sh'), str(self.kit), 'devuser', 'components'],
                                 capture_output=True, text=True, env=env, timeout=15)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue((self.root / 'activation-failed').exists())
-        self.assertEqual((self.root / 'Applications/Cage Guest Window.app/Contents/MacOS/CageGuestWindow').read_text(), 'previous-window')
-        self.assertFalse((self.root / 'var/db/cage-components.json').exists())
+        self.assertEqual((self.root / 'Applications/Workspace Window.app/Contents/MacOS/WsGuestWindow').read_text(), 'previous-window')
+        self.assertFalse((self.root / 'var/db/ws-components.json').exists())
         self.assertEqual(original.read_text(), 'original-socket-lifecycle')
         self.assertFalse(clipboard.exists())
         retry = self.run_install()
@@ -401,11 +401,11 @@ hdiutil() {
             self.assertTrue(current['installed'], current)
             self.assertEqual(current['manifest']['revision'], manifest['revision'])
             self.assertEqual(current['tools']['claude'], 'actual-tool-version')
-            self.write('usr/local/libexec/cage-sshfs', 'damaged')
+            self.write('usr/local/libexec/ws-sshfs', 'damaged')
             current = namespace['snapshot']()
             self.assertFalse(current['installed'])
             self.assertEqual(current['manifest']['revision'], '')
-            (self.root / 'var/db/cage-components.json').unlink()
+            (self.root / 'var/db/ws-components.json').unlink()
             self.assertFalse(namespace['snapshot']()['installed'])
 
 

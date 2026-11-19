@@ -182,7 +182,7 @@ try {
     Copy-Item -LiteralPath $PowerShellZip -Destination $onDisc
     $generic = '<unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="specialize"/></unattend>'
     function Get-DiskImage { param($ImagePath) [pscustomobject]@{Attached=$false} }
-    function Get-Volume { process { [pscustomobject]@{DriveLetter='CAGEMEDIA'; FileSystemLabel='CAGE_ANSWER'} } }
+    function Get-Volume { process { [pscustomobject]@{DriveLetter='CAGEMEDIA'; FileSystemLabel='OEMDRV'} } }
     function Mount-DiskImage { param($ImagePath,$Access,$StorageType) Assert-Check ($Access -eq 'ReadOnly') 'Writable optical source'; $script:mounts++ }
     function Dismount-DiskImage { param($ImagePath) $script:mounts-- }
     function Invoke-WebRequest { throw 'Downloaded an existing offline package' }

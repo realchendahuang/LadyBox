@@ -97,8 +97,6 @@ jobs:
         run: bash scripts/test-app-updates.sh
       - name: External Agent CLI with an isolated profile
         run: node scripts/agent-cli-smoke.mjs "$PWD/_output/Lady Box.app/Contents/Resources/cage"
-      - name: Native account credential status
-        run: bash scripts/test-account-device.sh
       - name: Patched networking and shared files
         run: go test github.com/containers/gvisor-tap-vsock/pkg/services/dns github.com/lima-vm/lima/v2/pkg/hostagent/dns github.com/lima-vm/lima/v2/pkg/networks/usernet github.com/lima-vm/sshocker/pkg/reversesshfs
       - name: Dependency licenses

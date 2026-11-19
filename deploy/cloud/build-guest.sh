@@ -87,7 +87,7 @@ cp deploy/cloud/Dockerfile.guest deploy/cloud/restore-apt-sources.sh internal/ca
 DOCKER_BUILDKIT=0 engine build --cgroup-parent "$cage_slice" --network "$cage_network" \
   "${cage_base_args[@]}" --file "$cage_stage/context/Dockerfile.guest" --tag "$cage_base" "$cage_stage/context" > "$cage_stage/base-build.log" 2>&1
 cage_container_id=$(engine create --name "$cage_builder" --label "cn.cage.image-build=$cage_build_id" \
-  --hostname cage --add-host cage:127.0.1.1 \
+  --hostname workbench --add-host workbench:127.0.1.1 \
   --network "$cage_network" --cgroupns private --cgroup-parent "$cage_slice" --ipc private \
   --cpus 2 --memory 4g --memory-swap 4g --pids-limit 512 \
   --cap-add SYS_ADMIN --cap-add NET_ADMIN --device /dev/fuse --device /dev/net/tun \
@@ -107,32 +107,32 @@ if [[ -n "${CAGE_DEBIAN_MIRROR:-}" ]]; then
 fi
 LADYBOX_CONFIG="$cage_stage/profile/config.json" "$cage_binary" container-install-script tools > "$cage_stage/install-tools.sh"
 LADYBOX_CONFIG="$cage_stage/profile/config.json" "$cage_binary" container-install-script services > "$cage_stage/install-services.sh"
-engine exec --interactive --user cage --workdir /home/cage "$cage_container_id" bash -l \
+engine exec --interactive --user devuser --workdir /home/devuser "$cage_container_id" bash -l \
   < "$cage_stage/install-tools.sh" > "$cage_stage/tools.log" 2>&1
-engine exec --interactive --user cage --workdir /home/cage "$cage_container_id" zsh -l \
+engine exec --interactive --user devuser --workdir /home/devuser "$cage_container_id" zsh -l \
   < "$cage_stage/install-services.sh" > "$cage_stage/services.log" 2>&1
-engine cp "$cage_binary" "$cage_container_id:/usr/local/lib/cage-runtime"
+engine cp "$cage_binary" "$cage_container_id:/usr/local/lib/ws-runtime"
 
 # No StartScript or account login is run while constructing this image.
 engine exec --interactive "$cage_container_id" sh -s > "$cage_stage/identity-cleanup.log" 2>&1 <<'GUEST'
 set -eu
 test ! -e /etc/workbench/browser-control.json
-test ! -e /home/cage/.config/workbench/browser-password
-test ! -e /home/cage/.claude/.credentials.json
-test ! -e /home/cage/.claude.json
-test ! -e /home/cage/.claude-cage/account.json
-sh /usr/local/lib/cage-image-restore-sources
-systemctl stop ssh cage-audio
-systemctl stop systemd-journald@cage.service systemd-journald@cage.socket systemd-journald-dev-log@cage.socket 2>/dev/null || true
+test ! -e /home/devuser/.config/workbench/browser-password
+test ! -e /home/devuser/.claude/.credentials.json
+test ! -e /home/devuser/.claude.json
+test ! -e /home/devuser/.local/share/workbench/claude-accounts/account.json
+sh /usr/local/lib/ws-image-restore-sources
+systemctl stop ssh ws-audio
+systemctl stop systemd-journald@workbench.service systemd-journald@workbench.socket systemd-journald-dev-log@workbench.socket 2>/dev/null || true
 systemctl stop systemd-journald.service systemd-journald.socket systemd-journald-dev-log.socket systemd-journald-audit.socket 2>/dev/null || true
-if systemctl is-active --quiet ssh cage-audio systemd-journald@cage.service; then exit 1; fi
-rm -f /etc/ssh/ssh_host_* /etc/ssh/cage_authorized_keys
-rm -rf /home/cage/.cache/cage/downloads /home/cage/.cache/mise /home/cage/.npm /home/cage/.config/code-server /home/cage/.config/pulse
+if systemctl is-active --quiet ssh ws-audio systemd-journald@workbench.service; then exit 1; fi
+rm -f /etc/ssh/ssh_host_* /etc/ssh/ws_authorized_keys
+rm -rf /home/devuser/.cache/workbench/downloads /home/devuser/.cache/mise /home/devuser/.npm /home/devuser/.config/code-server /home/devuser/.config/pulse
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /var/log/journal/* /run/log/journal/*
 find /var/log -type f -exec truncate -s 0 {} +
 rm -f /var/lib/dbus/machine-id
 : > /etc/machine-id
-chmod 0755 /usr/local/lib/cage-runtime
+chmod 0755 /usr/local/lib/ws-runtime
 GUEST
 engine stop "$cage_container_id" >/dev/null
 engine commit --change 'ENTRYPOINT []' --change 'CMD ["/sbin/init"]' --change 'STOPSIGNAL SIGRTMIN+3' \
@@ -141,7 +141,7 @@ cage_image_id=$(cat "$cage_stage/image-id")
 [[ "$cage_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Invalid committed image identity.' >&2; exit 1; }
 engine run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --cgroup-parent "$cage_slice" --cpus 1 --memory 256m --pids-limit 64 --entrypoint /bin/sh "$cage_image_id" -ec \
-  'test ! -s /etc/machine-id; test ! -e /var/lib/dbus/machine-id; test ! -L /var/lib/dbus/machine-id; test -z "$(find /etc/ssh -maxdepth 1 -name "ssh_host_*" -print -quit)"; test ! -e /etc/ssh/cage_authorized_keys; test ! -e /etc/workbench/browser-control.json; test ! -e /home/cage/.config/workbench/browser-password; test ! -e /home/cage/.claude/.credentials.json; test ! -e /home/cage/.claude-cage; test ! -e /home/cage/.config/code-server/config.yaml; test ! -e /home/cage/.config/pulse/cookie; test ! -e /etc/systemd/system/cage-memory.service; test -x /usr/local/lib/cage-runtime; test -s /usr/local/lib/cage-browser-agent.mjs; grep -qx "URIs: http://deb.debian.org/debian" /etc/apt/sources.list.d/debian.sources; grep -qx "URIs: http://deb.debian.org/debian-security" /etc/apt/sources.list.d/debian.sources; test "$(grep -c "^URIs:" /etc/apt/sources.list.d/debian.sources)" = 2; printf "image identity and software source checks passed\n"' \
+  'test ! -s /etc/machine-id; test ! -e /var/lib/dbus/machine-id; test ! -L /var/lib/dbus/machine-id; test -z "$(find /etc/ssh -maxdepth 1 -name "ssh_host_*" -print -quit)"; test ! -e /etc/ssh/ws_authorized_keys; test ! -e /etc/workbench/browser-control.json; test ! -e /home/devuser/.config/workbench/browser-password; test ! -e /home/devuser/.claude/.credentials.json; test ! -e /home/devuser/.local/share/workbench/claude-accounts; test ! -e /home/devuser/.config/code-server/config.yaml; test ! -e /home/devuser/.config/pulse/cookie; test ! -e /etc/systemd/system/ws-memory.service; test -x /usr/local/lib/ws-runtime; test -s /usr/local/lib/ws-browser-agent.mjs; grep -qx "URIs: http://deb.debian.org/debian" /etc/apt/sources.list.d/debian.sources; grep -qx "URIs: http://deb.debian.org/debian-security" /etc/apt/sources.list.d/debian.sources; test "$(grep -c "^URIs:" /etc/apt/sources.list.d/debian.sources)" = 2; printf "image identity and software source checks passed\n"' \
   > "$cage_stage/image-check.log"
 if [[ -n "${CAGE_IMAGE_ID_OUTPUT:-}" ]]; then
   cp "$cage_stage/image-id" "$CAGE_IMAGE_ID_OUTPUT"

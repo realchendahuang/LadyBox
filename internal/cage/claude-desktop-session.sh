@@ -6,8 +6,8 @@ if [ "${CAGE_DESKTOP_SESSION:-}" != 1 ]; then
   unset NOTIFY_SOCKET
   exec dbus-run-session -- "$0"
 fi
-export DISPLAY=:78 XAUTHORITY=/run/cage-desktop/Xauthority
-export XDG_RUNTIME_DIR=/run/cage-desktop XDG_CURRENT_DESKTOP=Openbox
+export DISPLAY=:78 XAUTHORITY=/run/ws-desktop/Xauthority
+export XDG_RUNTIME_DIR=/run/ws-desktop XDG_CURRENT_DESKTOP=Openbox
 export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/ws-open
 dbus-update-activation-environment DISPLAY XAUTHORITY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP
 umask 077
@@ -31,8 +31,8 @@ done
 xdpyinfo -display "$DISPLAY" >/dev/null
 openbox --config-file /etc/workbench/desktop-openbox.xml &
 # Lower the refresh rate of unattended animation. Optional on older guests.
-if [ -x /usr/local/bin/cage-display-governor ]; then
-  /usr/local/bin/cage-display-governor &
+if [ -x /usr/local/bin/ws-display-governor ]; then
+  /usr/local/bin/ws-display-governor &
 fi
 mkfifo -m 0600 "$XDG_RUNTIME_DIR/unlock"
 gnome-keyring-daemon --unlock --components=secrets < "$XDG_RUNTIME_DIR/unlock" >/dev/null
@@ -84,7 +84,7 @@ connection.close()
 CAGE_DESKTOP_DPI_READY
   scale_args=()
 fi
-/usr/local/bin/cage-desktop-files &
+/usr/local/bin/ws-desktop-files &
 files_pid=$!
 for i in $(seq 1 100); do
   kill -0 "$files_pid"
@@ -95,7 +95,7 @@ test -S "$XDG_RUNTIME_DIR/files.sock"
 export GTK_USE_PORTAL=1
 # Openbox is not auto-detected as a libsecret desktop by Electron. Select the
 # unlocked keyring explicitly so OAuth tokens survive application restarts.
-/usr/local/bin/cage-input-session /usr/bin/python3 -I /usr/local/bin/client_runtime.py claude-desktop "${scale_args[@]}" --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp --enforce-webrtc-ip-permission-check --password-store=gnome-libsecret --xdg-portal-required-version=3 &
+/usr/local/bin/ws-input-session /usr/bin/python3 -I /usr/local/bin/client_runtime.py claude-desktop "${scale_args[@]}" --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp --enforce-webrtc-ip-permission-check --password-store=gnome-libsecret --xdg-portal-required-version=3 &
 app_pid=$!
 # The service becomes ready only after the application has opened a window.
 for i in $(seq 1 200); do

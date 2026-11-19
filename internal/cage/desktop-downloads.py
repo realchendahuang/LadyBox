@@ -1,4 +1,4 @@
-"""SaveFile destinations and completed Desktop exports (runs as cage, never root)."""
+"""SaveFile destinations and completed Desktop exports (runs as devuser, never root)."""
 import ctypes as C
 from datetime import datetime, timezone
 from importlib.machinery import SourceFileLoader
@@ -179,7 +179,7 @@ class Downloads:
 
 
 def create_downloads():
-    helper = SourceFileLoader('cage_download_copy', '/usr/local/bin/cage-save-download').load_module()
+    helper = SourceFileLoader('ws_download_copy', '/usr/local/bin/ws-save-download').load_module()
     with open('/etc/workbench/desktop-downloads.json') as config:
         workspace = json.load(config)['workspace']
-    return Downloads(Path.home() / '.local/share/cage/desktop-downloads', workspace, helper.copy_to_workspace)
+    return Downloads(Path.home() / '.local/share/workbench/desktop-downloads', workspace, helper.copy_to_workspace)

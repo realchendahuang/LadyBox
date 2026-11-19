@@ -166,9 +166,9 @@ images:
     arch: aarch64
     digest: %s
 user:
-  name: cageprovision
-  comment: Cage Provisioning
-  home: /Users/cageprovision
+  name: wsprovision
+  comment: System Provisioning
+  home: /Users/wsprovision
   uid: 501
 osOpts:
   Darwin:

@@ -41,11 +41,11 @@ def path(value):
     target = Path(value)
     if _remote_windows:
         return str(target)
-    if "cage" not in str(target).lower():
+    if not any(tag in str(target).lower() for tag in ("cage", "ladybox", "agent-vm", "lima")):
         return str(target)
     if not target.exists():
         return str(Path(path(target.parent)) / target.name) if target.parent != target else str(target)
-    if os.name == "nt" and target.is_file() and "cage" not in target.name.lower():
+    if os.name == "nt" and target.is_file() and not any(tag in target.name.lower() for tag in ("cage", "ladybox", "agent-vm", "lima")):
         return str(Path(path(target.parent)) / target.name)
     directory = root() / "paths"
     directory.mkdir(mode=PRIVATE_MODE, exist_ok=True)
@@ -117,8 +117,8 @@ def _is_leaked_proxy_env(key, value):
 def environment(values):
     clean = {
         key: value for key, value in values.items()
-        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL", "LADYBOX_"))
-        and key.upper() not in ("SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY")
+        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL", "LADYBOX_", "LIMA_", "AGENT_VM_"))
+        and key.upper() not in ("SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "CONTAINER", "CONTAINER_UUID")
         and not _is_leaked_proxy_env(key, value)
     }
     if "PATH" in clean:
@@ -127,7 +127,7 @@ def environment(values):
         if clean.get(key):
             clean[key] = path(clean[key])
     browser = clean.get("BROWSER", "")
-    if ("cage" in browser.lower() or Path(browser).name == "ws-open") and Path(browser).is_file():
+    if (any(tag in browser.lower() for tag in ("cage", "ladybox", "agent-vm", "lima")) or Path(browser).name == "ws-open") and Path(browser).is_file():
         clean["BROWSER"] = launcher(browser, executable=True)
     for key, prefix in (("PULSE_SERVER", "unix:"), ("IBUS_ADDRESS", "unix:path=")):
         value = clean.get(key, "")

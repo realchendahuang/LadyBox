@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 )
 
 // The guest default directory is one mutable login slot. Every identity joined
@@ -21,16 +23,23 @@ type claudeDetected struct {
 	UsageChecking  bool         `json:"usage_checking,omitempty"`
 }
 
+type claudeExitNodeOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type claudePanel struct {
-	Scheduling             claudeScheduling `json:"scheduling"`
-	UsagePanelRunning      bool             `json:"usage_panel_running"`
-	UsageUnavailableReason string           `json:"usage_unavailable_reason,omitempty"`
-	Accounts               []claudeAccount  `json:"accounts"`
-	Detected               *claudeDetected  `json:"detected,omitempty"`
-	DetectionStatus        string           `json:"detection_status"`
-	DetectionError         string           `json:"detection_error,omitempty"`
-	LoginNotice            string           `json:"login_notice,omitempty"`
-	SharedExitWarning      string           `json:"shared_exit_warning,omitempty"`
+	Scheduling             claudeScheduling       `json:"scheduling"`
+	UsagePanelRunning      bool                   `json:"usage_panel_running"`
+	UsageUnavailableReason string                 `json:"usage_unavailable_reason,omitempty"`
+	Accounts               []claudeAccount        `json:"accounts"`
+	Detected               *claudeDetected        `json:"detected,omitempty"`
+	DetectionStatus        string                 `json:"detection_status"`
+	DetectionError         string                 `json:"detection_error,omitempty"`
+	LoginNotice            string                 `json:"login_notice,omitempty"`
+	SharedExitWarning      string                 `json:"shared_exit_warning,omitempty"`
+	ExitNodes              []claudeExitNodeOption `json:"exit_nodes,omitempty"`
+	ActiveExitNode         string                 `json:"active_exit_node,omitempty"`
 }
 
 func (s *Server) probeClaude(ctx context.Context, guestID string) (claudeGuestSnapshot, error) {
@@ -57,10 +66,7 @@ func (list claudeAccountList) bySubject(subject string) *claudeAccount {
 // identity again. The timeout covers both waiting for a probe and running it.
 func (s *Server) inspectClaudeDefault(parent context.Context, force bool) (claudeGuestSnapshot, time.Time, error) {
 	var empty claudeGuestSnapshot
-	epoch, unlocked := s.account.access()
-	if !unlocked {
-		return empty, time.Time{}, errors.New("Cage 已锁定，请先解锁")
-	}
+	epoch := s.lifetimeContext()
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	stop := context.AfterFunc(epoch, cancel)
 	defer func() { stop(); cancel() }()
@@ -78,7 +84,14 @@ func (s *Server) inspectClaudeDefault(parent context.Context, force bool) (claud
 		return empty, time.Time{}, errors.New("默认登录检查未完成，请重试")
 	}
 	m.mu.Lock()
-	if !force && time.Since(m.defaultChecked) < 20*time.Second {
+	listCheck, loadCheckErr := s.loadClaudeAccounts()
+	if loadCheckErr == nil {
+		if bindErr := s.defaultAccountBindingError(listCheck); bindErr != nil {
+			m.mu.Unlock()
+			return empty, time.Time{}, bindErr
+		}
+	}
+	if !force && time.Since(m.defaultChecked) < 60*time.Second {
 		reading, checked, err := m.defaultReading, m.defaultChecked, m.defaultError
 		m.mu.Unlock()
 		return reading, checked, err
@@ -233,6 +246,16 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 		a.UsageChecking = m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil
 	}
 	view.SharedExitWarning = evaluateSharedExitWarning(view.Accounts)
+	if s.profile != "" {
+		if proxyStore, proxyErr := managedproxy.Load(s.profile); proxyErr == nil {
+			view.ActiveExitNode = proxyStore.Selected
+			for _, src := range proxyStore.Sources {
+				for _, node := range src.Nodes {
+					view.ExitNodes = append(view.ExitNodes, claudeExitNodeOption{ID: node.ID, Name: node.Name})
+				}
+			}
+		}
+	}
 	if d := view.Detected; d != nil {
 		if stored := m.detectedUsage[d.Identity]; stored != nil {
 			d.Quota, d.UsageCheckedAt, d.UsageStatus = stored.Quota, stored.UsageCheckedAt, stored.UsageStatus

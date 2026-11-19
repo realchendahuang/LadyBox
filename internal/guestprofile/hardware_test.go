@@ -34,7 +34,7 @@ func TestCustomHomesAndPlatformGraphics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := p.Linux("User=cage\nUser=cage-browser\ncat /home/cage/file /home/cage-browser/file\nsudo useradd --create-home --shell /bin/bash cage-browser\n")
+	script := p.Linux("User=devuser\nUser=webuser\ncat /home/devuser/file /home/webuser/file\nsudo useradd --create-home --shell /bin/bash webuser\n")
 	for _, expected := range []string{"/home/projects/file", "/home/browsing/file", "--home-dir /home/browsing"} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("missing custom home %s", expected)
@@ -82,7 +82,7 @@ func TestLegacyProfileWithoutNewFields(t *testing.T) {
 }
 
 func TestReservedImageHomesAreRejected(t *testing.T) {
-	for _, home := range []string{"/home/cage", "/home/cage-browser"} {
+	for _, home := range []string{"/home/cage", "/home/cage-browser", "/home/devuser", "/home/webuser"} {
 		if _, err := New(Options{WorkHome: home}); err == nil {
 			t.Fatal("accepted a home path reserved for base-image provisioning")
 		}

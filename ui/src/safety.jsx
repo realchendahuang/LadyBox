@@ -92,9 +92,7 @@ export function SafetyPanel({
       onClose={onClose}
       footer={
         <>
-          <span className="save-note">
-            {busy ? status.job.message : "外网关闭时，离线终端和文件仍可使用"}
-          </span>
+          {busy && <span className="save-note">{status.job.message}</span>}
           {(online || network.mode === "checking") && (
             <button onClick={pause}>
               {network.mode === "checking" ? "取消检测并关闭外网" : "暂停外网"}
@@ -205,11 +203,7 @@ export function SafetyPanel({
               })}
             </div>
           </>
-        ) : (
-          <p className="safety-empty">
-            核验出站规则、代理故障关闭、加密 DNS、共享目录边界及浏览器语言/时区一致性。
-          </p>
-        )}
+        ) : null}
         {report?.checks?.some((check) => !check.critical) && (
           <div className="safety-advisories">
             {report.checks
@@ -227,8 +221,7 @@ export function SafetyPanel({
         )}
         <DeviceChecks disabled={busy || !status.vm_running} compact />
         <details className="safety-scope">
-          <summary>外部站点自检与检测说明</summary>
-          <p>点击后在内置浏览器打开第三方站点，仅作参考，不参与准入判定：</p>
+          <summary>外部站点自检</summary>
           <div className="safety-sources">
             {externalTools.map((site) => (
               <button key={site.url} type="button" disabled={!online || busy} onClick={() => open(site.url)}>
@@ -237,7 +230,6 @@ export function SafetyPanel({
               </button>
             ))}
           </div>
-          <p>后台每 30 秒巡检 IPv4 出口，客机公网 IPv6 与 UDP 持续阻断；全面检查有效期 24 小时。</p>
         </details>
       </div>
     </Modal>

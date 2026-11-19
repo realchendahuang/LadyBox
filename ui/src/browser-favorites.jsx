@@ -297,12 +297,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                 {data && visible.length === 0 && (
                   <div className="favorites-empty">
                     <Star size={24} />
-                    <p>{query ? "没有匹配的收藏" : "这里还没有收藏"}</p>
-                    <span>
-                      {query
-                        ? "试试其他名称或网址。"
-                        : "点击地址栏旁的星标，保存常用网页。"}
-                    </span>
+                    <p>{query ? "没有匹配的收藏" : "暂无收藏"}</p>
                   </div>
                 )}
                 {visible.map((item) => (

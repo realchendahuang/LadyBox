@@ -405,23 +405,23 @@ def production(request):
     if system == "linux":
         if os.geteuid() != 0:
             raise Refused("requires_local_service")
-        home = Path("/home/cage")
-        browser = Path("/home/cage-browser/profile/Default")
+        home = Path("/home/devuser")
+        browser = Path("/home/webuser/profile/Default")
         desktop = home / ".config/Claude"
-        accounts = home / ".local/share/cage/claude-accounts"
+        accounts = home / ".local/share/workbench/claude-accounts"
     else:
         home = Path.home()
         if system == "macos":
-            browser = home / "Library/Application Support/Cage/Browser/Default"
+            browser = home / "Library/Application Support/Workbench/Browser/Default"
             desktop = home / "Library/Application Support/Claude"
-            accounts = home / ".local/share/cage/claude-accounts"
+            accounts = home / ".local/share/workbench/claude-accounts"
         else:
             profile = request.get("profile", "")
             if not re.fullmatch(r"[0-9a-f]{16}", profile):
                 raise Refused("invalid_profile")
-            browser = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData/Local"))) / "Cage/Browser/Profile/Default"
+            browser = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData/Local"))) / "Workbench/Browser/Profile/Default"
             desktop = Path(os.environ.get("APPDATA", str(home / "AppData/Roaming"))) / "Claude"
-            accounts = home / "Cage/CLI" / profile / "accounts"
+            accounts = home / "Workbench/CLI" / profile / "accounts"
     return Maintenance(home, system, browser, desktop, accounts)
 
 

@@ -304,7 +304,6 @@ export function MacOSLogin({ disabled, initialSetup = false, installRecovery = f
             <header className="mac-login-topbar">
               <div className="mac-login-heading">
                 <h2>{headingTitle}</h2>
-                {!initialSetup && !maintenance && <p>输入客机密码并按回车登录</p>}
               </div>
               <div className="mac-login-tools" role="toolbar" aria-label="画面工具">
                 <button ref={back} onClick={() => end()}>
@@ -440,7 +439,6 @@ export function MacOSLogin({ disabled, initialSetup = false, installRecovery = f
                 {visibleMessage || (initialSetup ? (installRecovery ? "正在读取恢复安装画面…" : "正在读取客机首次设置画面…") : maintenance ? "正在确认系统授权窗口…" : "正在确认客机登录画面…")}
               </p>
             )}
-            {!initialSetup && !maintenance && <p className="mac-login-help">拖动画面可查看其他账户或提示</p>}
           </div>
         </div>,
         document.body,

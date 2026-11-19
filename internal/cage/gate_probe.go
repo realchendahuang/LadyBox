@@ -18,6 +18,7 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 	"github.com/sylvinus/agent-vm/internal/usererror"
 )
 
@@ -56,11 +57,30 @@ func (e errTraceBlocked) Error() string {
 // ProbeExitIP sends a fixed request through the configured proxy. It does not
 // include user headers, credentials, a report or arbitrary guest data.
 func ProbeExitIP(ctx context.Context, cfg Config) (string, error) {
+	ip, _, err := ProbeExitIPWithLoc(ctx, cfg)
+	return ip, err
+}
+
+// ProbeExitIPWithLoc behaves like ProbeExitIP and also returns the verified
+// 2-letter edge country code observed on the trace endpoint when available.
+func ProbeExitIPWithLoc(ctx context.Context, cfg Config) (string, string, error) {
+	e, err := NewEgress(cfg)
+	if err != nil {
+		return "", "", err
+	}
+	return probeExitWithTrace(ctx, e, cfg.ExitPolicy, defaultExitProbeServices, defaultExitTraceServices)
+}
+
+// ProbeExitIPWithoutTrace queries only neutral IPv4 echo services without
+// hitting claude.ai/cdn-cgi/trace on every 30-second lease renewal tick.
+// Callers must run full ProbeExitIP on initial grant, configuration change,
+// IP change, or periodic edge re-verification.
+func ProbeExitIPWithoutTrace(ctx context.Context, cfg Config) (string, error) {
 	e, err := NewEgress(cfg)
 	if err != nil {
 		return "", err
 	}
-	return probeExitIPWithServices(ctx, e, cfg.ExitPolicy, defaultExitProbeServices, defaultExitTraceServices)
+	return probeExitIPWithServices(ctx, e, cfg.ExitPolicy, defaultExitProbeServices, nil)
 }
 
 func probeExitIP(ctx context.Context, e *Egress) (string, error) {
@@ -68,6 +88,11 @@ func probeExitIP(ctx context.Context, e *Egress) (string, error) {
 }
 
 func probeExitIPWithServices(ctx context.Context, e *Egress, policy ExitPolicy, services, traceServices []exitProbeService) (string, error) {
+	ip, _, err := probeExitWithTrace(ctx, e, policy, services, traceServices)
+	return ip, err
+}
+
+func probeExitWithTrace(ctx context.Context, e *Egress, policy ExitPolicy, services, traceServices []exitProbeService) (string, string, error) {
 	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("probe redirect refused") }}
@@ -76,11 +101,13 @@ func probeExitIPWithServices(ctx context.Context, e *Egress, policy ExitPolicy, 
 	allTimedOut := true
 	var failures []string
 	var primaryIP string
+	var primaryService exitProbeService
 	for _, service := range services {
 		started := time.Now()
 		ip, err := queryExitIP(ctx, client, service.endpoint)
 		if err == nil {
 			primaryIP = ip
+			primaryService = service
 			break
 		}
 		// Fixed service IDs survive URL redaction in exported diagnostics.
@@ -96,22 +123,31 @@ func probeExitIPWithServices(ctx context.Context, e *Egress, policy ExitPolicy, 
 	}
 	if primaryIP == "" {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
+			return "", "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
 		}
 		if allTimedOut {
-			return "", usererror.New("通过所选代理查询出口 IP", strings.Join(failures, "；"), "出口检测超时，请稍后重试。", context.DeadlineExceeded)
+			return "", "", usererror.New("通过所选代理查询出口 IP", strings.Join(failures, "；"), "出口检测超时，请稍后重试。", context.DeadlineExceeded)
 		}
-		return "", errors.New("通过所选代理查询出口 IP 失败：" + strings.Join(failures, "；") + "。未能确认出口时，外网保持关闭。")
+		return "", "", errors.New("通过所选代理查询出口 IP 失败：" + strings.Join(failures, "；") + "。未能确认出口时，外网保持关闭。")
 	}
+	var traceLoc string
 	if len(traceServices) > 0 {
-		if err := verifyExitTrace(ctx, client, primaryIP, policy.Normalized(), traceServices); err != nil {
-			return "", err
+		// Perform a second independent-connection probe against the same IPv4 echo
+		// service to catch per-connection rotating residential proxy pools.
+		if secondIP, secondErr := queryExitIP(ctx, client, primaryService.endpoint); secondErr == nil && secondIP != primaryIP {
+			diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s rotating_pool first=%s second=%s", primaryService.id, primaryIP, secondIP))
+			return "", "", errSplitRouting{msg: fmt.Sprintf("连续两次独立连接采样到不同公网出口 IP（%s 与 %s），疑似按连接轮换的动态代理池；为防同会话跳 IP 封号，外网保持关闭", primaryIP, secondIP)}
+		}
+		var err error
+		traceLoc, err = verifyExitTrace(ctx, client, primaryIP, policy.Normalized(), traceServices)
+		if err != nil {
+			return "", "", err
 		}
 	}
-	return primaryIP, nil
+	return primaryIP, traceLoc, nil
 }
 
-func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string, policy ExitPolicy, services []exitProbeService) error {
+func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string, policy ExitPolicy, services []exitProbeService) (string, error) {
 	allTimedOut := true
 	var failures []string
 	for _, service := range services {
@@ -120,14 +156,14 @@ func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string,
 		if err == nil {
 			if checkErr := compareExitTrace(primaryIP, traceIP, traceLoc, policy); checkErr != nil {
 				diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s split_routing primary=%s trace_ip=%s trace_loc=%s", service.id, primaryIP, traceIP, traceLoc))
-				return checkErr
+				return "", checkErr
 			}
-			return nil
+			return traceLoc, nil
 		}
 		diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s duration_ms=%d error=%v cause=%v", service.id, time.Since(started).Milliseconds(), err, errors.Unwrap(err)))
 		var blocked errTraceBlocked
 		if errors.As(err, &blocked) {
-			return err
+			return "", err
 		}
 		failures = append(failures, service.name+"："+err.Error())
 		var networkError net.Error
@@ -139,12 +175,12 @@ func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string,
 		}
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
-		return usererror.Wrap("校验目标服务边缘出口一致性", ctx.Err(), "外网保持关闭。")
+		return "", usererror.Wrap("校验目标服务边缘出口一致性", ctx.Err(), "外网保持关闭。")
 	}
 	if allTimedOut {
-		return usererror.New("校验目标服务边缘出口一致性", strings.Join(failures, "；"), "目标边缘探针超时，请稍后重试。", context.DeadlineExceeded)
+		return "", usererror.New("校验目标服务边缘出口一致性", strings.Join(failures, "；"), "目标边缘探针超时，请稍后重试。", context.DeadlineExceeded)
 	}
-	return errors.New("校验目标服务边缘出口一致性失败：" + strings.Join(failures, "；") + "。未能排除代理二次分流时，外网保持关闭。")
+	return "", errors.New("校验目标服务边缘出口一致性失败：" + strings.Join(failures, "；") + "。未能排除代理二次分流时，外网保持关闭。")
 }
 
 func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (netip.Addr, string, error) {
@@ -192,23 +228,20 @@ func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (
 }
 
 func compareExitTrace(primaryIP string, traceAddr netip.Addr, traceLoc string, policy ExitPolicy) error {
-	if traceLoc == "CN" {
-		return errSplitRouting{msg: "检测到代理节点访问目标服务的边缘出口位于中国大陆；为防封号，外网保持关闭"}
-	}
-	if traceAddr.Is4() {
-		if traceAddr.String() != primaryIP {
-			return errSplitRouting{msg: fmt.Sprintf("检测到代理节点对目标服务存在二次分流（常规出口 %s 与目标边缘出口 %s 不一致）；为防风控封号，外网保持关闭", primaryIP, traceAddr.String())}
+	if name, unsupported := exitpolicy.UnsupportedCountryReason(traceLoc); unsupported {
+		if strings.EqualFold(strings.TrimSpace(traceLoc), "CN") {
+			return errSplitRouting{msg: "检测到代理节点访问目标服务的边缘出口位于中国大陆；为防封号，外网保持关闭"}
 		}
-		return nil
+		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点访问目标服务的边缘出口位于 Anthropic 不支持地区（%s / %s）；为防封号，外网保持关闭", name, strings.ToUpper(strings.TrimSpace(traceLoc)))}
 	}
-	if policy.Mode == "static" || policy.Scope == "region" || policy.Scope == "city" || policy.ASN != "" {
-		return errSplitRouting{msg: "检测到代理节点通过 IPv6 出口访问目标服务，无法确认与静态/同区/同市/同 ASN IPv4 出口一致；为防风控封号，外网保持关闭"}
+	if !traceAddr.Is4() {
+		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点通过 IPv6 出口（%s / %s）访问目标服务，无法与 IPv4 出口策略及风控校验保持一致；为防风控封号，外网保持关闭", traceAddr.String(), traceLoc)}
 	}
-	if traceLoc == "" || traceLoc == "XX" || traceLoc == "T1" {
-		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点通过 IPv6 出口访问目标服务且边缘地区无效（%q）；为防风控封号，外网保持关闭", traceLoc)}
+	if traceAddr.String() != primaryIP {
+		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点对目标服务存在二次分流（常规出口 %s 与目标边缘出口 %s 不一致）；为防风控封号，外网保持关闭", primaryIP, traceAddr.String())}
 	}
-	if policy.CountryCode != "" && !strings.EqualFold(policy.CountryCode, traceLoc) {
-		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点访问目标服务的 IPv6 出口地区（%s）与绑定地区（%s）不一致；外网保持关闭", traceLoc, policy.CountryCode)}
+	if traceLoc != "" && traceLoc != "XX" && traceLoc != "T1" && policy.CountryCode != "" && !strings.EqualFold(policy.CountryCode, traceLoc) {
+		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点访问目标服务的出口地区（%s）与绑定地区（%s）不一致；外网保持关闭", traceLoc, policy.CountryCode)}
 	}
 	return nil
 }

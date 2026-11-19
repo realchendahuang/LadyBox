@@ -17,31 +17,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/remotelink"
 )
 
-// Reload the password account from disk so access comes from Remember me alone.
-func resumeRememberedPhoneHost(t *testing.T, s *Server) {
-	t.Helper()
-	devices := t.TempDir()
-	account, err := loadLocalAccount(s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := account.create("phone-test", "test-password", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := account.trustedLogin("enable", "test-password", devices); err != nil {
-		t.Fatal(err)
-	}
-	account.lock()
-	s.account, err = loadLocalAccount(s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.account.trustedLogin("resume", "", devices); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.account.lock)
-}
-
 // Drive the same management routes as the desktop settings page. Separate
 // workbench instances must recover the same on-disk pairing after a restart.
 func TestDesktopPhonePairingLifecycle(t *testing.T) {
@@ -152,7 +127,6 @@ func TestDesktopPhonePairingLifecycle(t *testing.T) {
 	}
 	testSharedPhoneFavorites(t, ctx, s, client)
 	testPairedBrowser(t, ctx, s, client, networkGate)
-	read(client, 423)
 	client.Close()
 	s.phones.mu.Lock()
 	powerCtx, powerDone := s.phones.powerCtx, s.phones.powerDone
@@ -184,7 +158,6 @@ func TestDesktopPhonePairingLifecycle(t *testing.T) {
 	if err := writePrivate(newHost.phoneFile(), legacy); err != nil {
 		t.Fatal(err)
 	}
-	resumeRememberedPhoneHost(t, newHost)
 	serve(newHost)
 	if err := newHost.restorePhone(); err != nil {
 		t.Fatal(err)
@@ -197,13 +170,15 @@ func TestDesktopPhonePairingLifecycle(t *testing.T) {
 	newHost.phones.mu.Lock()
 	proof := newHost.phones.roomProof
 	newHost.phones.mu.Unlock()
+	if got := request(newHost, "GET", "/api/mobile/cli/projects", "", "", false); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated access to mobile projects: HTTP %d", got.Code)
+	}
 	for _, denied := range []struct{ path, proof string }{
-		{"/api/mobile/cli/projects", ""},
 		{"/api/mobile/cli/projects", "old-room"},
 		{"/api/settings", proof},
 		{"/api/mobile-pair", proof},
 	} {
-		if got := windowsPhoneRequest(t, newHost, "GET", denied.path, "", denied.proof); got.Code != http.StatusLocked {
+		if got := windowsPhoneRequest(t, newHost, "GET", denied.path, "", denied.proof); got.Code != http.StatusForbidden {
 			t.Fatalf("untrusted access to %s: HTTP %d", denied.path, got.Code)
 		}
 	}

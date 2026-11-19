@@ -83,7 +83,7 @@ func TestGuestSharedPreservesPathWithProfileTemplateText(t *testing.T) {
 	if err != nil || !sent {
 		t.Fatalf("opening control connection: sent=%v, err=%v", sent, err)
 	}
-	const path = "/home/cage/projects/cage_output"
+	const path = "/home/devuser/projects/ws_output"
 	reply, sent, err := s.guestShared(ctx, "printf %s '"+path+"'")
 	if err != nil || !sent || reply.code != 0 || string(reply.stdout) != path {
 		t.Fatalf("path returned by guest: %q, sent=%v, err=%v", reply.stdout, sent, err)

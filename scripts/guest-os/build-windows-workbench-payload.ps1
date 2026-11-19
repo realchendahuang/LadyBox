@@ -13,16 +13,16 @@ $oldOS=$env:GOOS; $oldArch=$env:GOARCH; $oldCGO=$env:CGO_ENABLED
 try {
     dotnet publish scripts/guest-os/guest-clipboard-windows/Cage.GuestClipboard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $build
     if ($LASTEXITCODE) {throw 'Could not publish the native Windows guest bridge.'}
-    Copy-Item -LiteralPath (Join-Path $build 'Cage.GuestClipboard.exe') -Destination $dest
+    Copy-Item -LiteralPath (Join-Path $build 'WsGuestBridge.exe') -Destination $dest
     $env:GOOS='windows'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
-    go build -trimpath -o (Join-Path $dest 'cage-guest-files.exe') ./cmd/cage-guest-files
+    go build -trimpath -o (Join-Path $dest 'ws-guest-files.exe') ./cmd/cage-guest-files
     if ($LASTEXITCODE) {throw 'Could not build the Windows guest file helper.'}
-    go build -trimpath -o (Join-Path $dest 'cage-guest-boot.exe') ./cmd/cage-guest-boot
+    go build -trimpath -o (Join-Path $dest 'ws-guest-boot.exe') ./cmd/cage-guest-boot
     if ($LASTEXITCODE) {throw 'Could not build the Windows guest boot service.'}
     go build -trimpath -o (Join-Path $dest 'Cage.HyperVManager.exe') ./cmd/cage-hyperv-manager
     if ($LASTEXITCODE) {throw 'Could not build the scoped Windows host manager.'}
     Push-Location (Join-Path $root 'tools/tailnet')
-    try { go build -trimpath -ldflags '-s -w' -o (Join-Path $dest 'cage-tailnet.exe') .; if ($LASTEXITCODE) { throw 'Could not build Cage Tailscale.' } } finally { Pop-Location }
+    try { go build -trimpath -ldflags '-s -w' -o (Join-Path $dest 'ws-tailnet.exe') .; if ($LASTEXITCODE) { throw 'Could not build Workbench Tailscale.' } } finally { Pop-Location }
     Copy-Item -LiteralPath (Join-Path $root 'internal/cage/tailnet-client.mjs') -Destination $dest
     Copy-Item -LiteralPath (Join-Path $root 'internal/cage/device-observation.mjs') -Destination $dest
     foreach ($file in @('windows-browser.mjs','browser-protocol.mjs','windows-browser-extensions.mjs','windows-phone-browser.mjs','windows-workbench-packages.json','install-windows-workbench-user-tools.ps1','claude-desktop-windows.ps1')) {
@@ -33,7 +33,7 @@ try {
     }
     $moduleDir=Join-Path $dest 'modules'
     $null=New-Item -ItemType Directory -Force $moduleDir
-    foreach ($name in @('clipboard','uploads','downloads','cookies','extensions','vault','phone','phone-network')) {
+    foreach ($name in @('clipboard','uploads','downloads','cookies','extensions','phone','phone-network')) {
         Copy-Item -LiteralPath (Join-Path $root "internal/cage/browser-$name.mjs") -Destination $moduleDir
     }
     Copy-Item -LiteralPath (Join-Path $root 'internal/cage/split-extension') -Destination $dest -Recurse -Force

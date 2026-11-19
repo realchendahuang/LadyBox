@@ -21,13 +21,10 @@ var mobileSupervisor string
 
 var mobileCCSProfile = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
-var errMobileLocked = errors.New("Cage 已锁定，请重新解锁后操作")
+var errMobileLocked = errors.New("连接已失效或服务正在退出")
 
-// Caller holds the account mutex. An operation begun under an old unlock
-// must not gain authority from a later unlock of the same account.
 func (s *Server) mobileAuthorized(ctx context.Context) bool {
-	epoch, _ := ctx.Value(accountEpochKey{}).(context.Context)
-	return len(s.account.key) == 32 && epoch != nil && epoch == s.account.epoch && epoch.Err() == nil && ctx.Err() == nil
+	return s.lifetimeContext().Err() == nil && (ctx == nil || ctx.Err() == nil)
 }
 
 func mobileLaunchArgs(launcher string, account claudeSelection) ([]string, error) {
@@ -106,10 +103,8 @@ func (s *Server) prepareMobileLaunch(record *mobileRecord) (claudeSelection, str
 		// An existing default subscription can use the same guest-side subject
 		// check as a registered account, without enrolling it in scheduling.
 		if launcher == "claude" && selection.ID == "" && !update {
-			if epoch, ok := s.account.access(); ok {
-				if status, _, err := s.inspectClaudeDefault(epoch, true); err == nil && status.subject() != "" {
-					selection = claudeSelection{GuestID: "default", Subject: status.subject()}
-				}
+			if status, _, err := s.inspectClaudeDefault(s.lifetimeContext(), true); err == nil && status.subject() != "" {
+				selection = claudeSelection{GuestID: "default", Subject: status.subject()}
 			}
 		}
 	} else if launcher != configured {
@@ -128,6 +123,9 @@ func (s *Server) prepareMobileLaunch(record *mobileRecord) (claudeSelection, str
 		account := list.find(selection.ID)
 		if account == nil || !account.Enabled || account.Status != "ready" || account.guestID() != selection.GuestID || claudeIdentityHash(account.Email, account.Organization) != selection.Subject {
 			return selection, "", empty, errors.New("原会话的 Claude 账号已停用或发生变化")
+		}
+		if bindErr := s.claudeExitBindingError(account); bindErr != nil {
+			return selection, "", empty, bindErr
 		}
 		if _, err = s.terminals.existingClaudeLogin(selection.ID, false); err != nil {
 			return selection, "", empty, err
@@ -215,9 +213,7 @@ func (s *Server) admitMobileTurn(request context.Context, record *mobileRecord, 
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &s.mobileCLI
-	s.account.mu.Lock()
 	if !s.mobileAuthorized(request) {
-		s.account.mu.Unlock()
 		cancel()
 		finish()
 		return empty, errMobileLocked
@@ -236,7 +232,6 @@ func (s *Server) admitMobileTurn(request context.Context, record *mobileRecord, 
 	record.changed()
 	if err = writePrivate(mobileRecordPath(s.profile, record.ID), record); err != nil {
 		m.mu.Unlock()
-		s.account.mu.Unlock()
 		cancel()
 		finish()
 		return empty, errors.New("无法保存消息，未启动执行")
@@ -248,7 +243,6 @@ func (s *Server) admitMobileTurn(request context.Context, record *mobileRecord, 
 	m.active[record.ID] = run
 	view := record.snapshot()
 	m.mu.Unlock()
-	s.account.mu.Unlock()
 	if selection.ID != "" {
 		s.noteClaudeSelection(selection.ID, record.Workspace)
 	}

@@ -8,7 +8,7 @@ const instance = "a".repeat(64);
 const nativeCalls = [];
 const { browser, page, state, errors } = await createWorkbench({
   clientContext: { mode: "remote", client_only: true, connection_id: connection, instance_id: instance, host_id: "test-host", name: "云端测试环境", client_platform: "darwin", server_platform: "linux", connection: { state: "connected", connection_id: connection, instance_id: instance } },
-  nativeRequest: async (body) => { nativeCalls.push(body); return body.action === "accountDevice" ? { supported: false } : true; },
+  nativeRequest: async (body) => { nativeCalls.push(body); return true; },
 });
 const requests = [];
 page.on("request", (request) => { if (request.url().includes("/api/")) requests.push(request); });
@@ -69,13 +69,10 @@ try {
   assert.equal(await resources.getByText("8.0 GiB", { exact: true }).count(), 0, "failed verification must not retain a previously verified value");
   assert.equal(await resources.getByText("未核验", { exact: true }).count(), 3);
   await page.locator("#settings-back").click();
-  assert.ok(nativeCalls.some((item) => item.action === "accountDevice"), "remote account must query native device capability");
-  assert.ok(nativeCalls.filter((item) => item.action === "accountDevice").every((item) => item.connection_id === connection), "device operations must bind to the remote generation");
   assert.ok(requests.some((request) => request.url().includes("/api/browser/events?connection=" + connection)), "SSE must bind to the remote generation");
   for (const request of requests.filter((request) => new URL(request.url()).pathname === "/api/projects/open")) assert.equal(request.headers()["x-cage-connection"], connection);
   await page.evaluate(() => window.cageNativeAction("quit"));
   assert.ok(nativeCalls.some((item) => item.action === "quitNow" && item.connection_id === connection));
-  assert.equal(state.requests.some((item) => item.path === "/account/suspend"), false);
   assert.equal(state.requests.some((item) => item.path === "/stop"), false);
   const downloadID = "de30b5c6-5460-4ebe-bdc6-343cd850ce47";
   let saved = [];
@@ -92,10 +89,6 @@ try {
   await downloads.getByText("已保存到本机", { exact: true }).waitFor();
   await downloads.getByRole("button", { name: "打开文件", exact: true }).click();
   assert.ok(nativeCalls.some((item) => item.action === "browserDownloadAction" && item.connection_id === connection));
-  state.account.unlocked = false;
-  await page.reload();
-  await page.getByText("账户资料保存在当前云端主机", { exact: true }).waitFor();
-  assert.ok(nativeCalls.filter((item) => item.action === "accountDevice").every((item) => item.connection_id === connection));
   assert.deepEqual(errors, []);
-  console.log("PASS: remote directories, client-scoped keyboard, container resource limits, HTTP/SSE/native-account generation binding, local/cloud download distinction, password fallback and quit preserving cloud tasks");
+  console.log("PASS: remote directories, client-scoped keyboard, container resource limits, HTTP/SSE generation binding, local/cloud download distinction and quit preserving cloud tasks");
 } finally { await browser.close(); }

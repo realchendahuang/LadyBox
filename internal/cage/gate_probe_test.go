@@ -204,8 +204,11 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 					t.Fatalf("real probe entry failed: %v\n%s", err, output)
 				}
 				wantRequests := int32(4)
-				if tc.want != "" && strings.HasPrefix(tc.name, "fallback-") {
+				if tc.want != "" {
 					wantRequests = 6
+					if strings.HasPrefix(tc.name, "fallback-") {
+						wantRequests = 8
+					}
 				}
 				if connects.Load() != wantRequests || requests.Load() != wantRequests {
 					t.Fatalf("host and guest probes must use only the configured proxy: connects=%d requests=%d", connects.Load(), requests.Load())

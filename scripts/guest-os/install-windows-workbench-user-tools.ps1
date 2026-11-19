@@ -1,4 +1,4 @@
-# Runs once as the new, non-elevated Cage workbench user. The administrator
+# Runs once as the new, non-elevated Workbench user. The administrator
 # already provisioned the verified MSIX machine-wide; finishing registration
 # here makes Windows consider it usable in this particular user session.
 [CmdletBinding()]

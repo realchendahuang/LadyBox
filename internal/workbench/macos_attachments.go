@@ -11,7 +11,7 @@ func (s *Server) validMacOSAttachmentPath(value, name string) bool {
 	if s.macosGuest == nil || strings.ContainsAny(value, "\\\x00\r\n") || path.Clean(value) != value {
 		return false
 	}
-	root := path.Join("/Users", s.macosGuest.User, ".local/share/cage/attachments/files") + "/"
+	root := path.Join("/Users", s.macosGuest.User, ".local/share/workbench/attachments/files") + "/"
 	relative, ok := strings.CutPrefix(value, root)
 	if !ok {
 		return false

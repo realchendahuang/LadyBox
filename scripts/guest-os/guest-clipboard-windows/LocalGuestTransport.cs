@@ -17,7 +17,7 @@ internal static class LocalGuestTransport
             throw new InvalidOperationException("remote_machine_identity_mismatch");
     }
 
-    static string Name(Guid instance, string sid, bool headless) => "Cage.Remote." + instance.ToString("N") + "." + sid + (headless ? ".Headless" : "");
+    static string Name(Guid instance, string sid, bool headless) => "Ws.App." + instance.ToString("N") + "." + sid + (headless ? ".Headless" : "");
 
     internal static NamedPipeServerStream Listen(Guid instance, string sid, bool headless = false)
     {

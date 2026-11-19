@@ -14,10 +14,7 @@ const showAppearance = async () => {
   await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
 };
 const saved = () =>
-  page
-    .getByRole("status")
-    .filter({ hasText: /更改自动保存|已同步 Codex 外观/ })
-    .waitFor();
+  page.waitForFunction(() => !document.querySelector(".appearance-save-state"));
 const shot = async (name) => {
   await page.locator(".settings-content").evaluate((el) => el.scrollTo(0, 0));
   await page.screenshot({

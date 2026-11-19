@@ -10,10 +10,10 @@ final class MacChromeWindow {
     private let app = URL(fileURLWithPath: "/Applications/Google Chrome.app")
     private let bundleID = "com.google.Chrome"
     private let profile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Cage/Browser", isDirectory: true)
+        .appendingPathComponent("Library/Application Support/Workbench/Browser", isDirectory: true)
     private let fm = FileManager.default
     private let loginRegistry = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Caches/dev.cage.GuestClaudeWindow/LoginSessions", isDirectory: true)
+        .appendingPathComponent("Library/Caches/local.ws.GuestClaudeWindow/LoginSessions", isDirectory: true)
     private let requirement: SecRequirement?
     private struct Login {
         let directory: URL
@@ -152,7 +152,7 @@ final class MacChromeWindow {
     // Read only this guest user's public, persisted creation preferences.
     // These switches also apply to temporary authorization profiles.
     static func creationArguments() throws -> [String] {
-        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Cage/guest-profile.json")
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Workbench/guest-profile.json")
         if !FileManager.default.fileExists(atPath: file.path) { return [] }
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
@@ -176,7 +176,6 @@ final class MacChromeWindow {
                 flags.append("--enable-zero-copy")
             }
         }
-        if value.webgl == "disabled" { flags += ["--disable-3d-apis", "--disable-webgl"] }
         if value.canvas == "blocked" { flags.append("--disable-reading-from-canvas") }
         return flags
     }

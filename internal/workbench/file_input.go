@@ -23,7 +23,7 @@ import (
 
 // The broker belongs to Claude Desktop, not to the VM. An unopened desktop
 // is an ordinary empty poll; a failed service must still surface as an error.
-const desktopFilesPoll = `state=$(systemctl is-active cage-claude-desktop.service 2>/dev/null) || true
+const desktopFilesPoll = `state=$(systemctl is-active ws-claude-desktop.service 2>/dev/null) || true
 case "$state" in
   inactive|activating|deactivating|unknown)
     printf '%s\n' '{"available":false,"uploads":[],"downloads":[],"opens":[]}'
@@ -122,13 +122,13 @@ func (s *Server) guestFiles(ctx context.Context, target, method, path string, bo
 		err = request(ctx, action, input, &result)
 		return result, windowsDesktopFileFailure(err)
 	}
-	asWorkUser, err := s.linuxTemplate("sudo -H -u cage ")
+	asWorkUser, err := s.linuxTemplate("sudo -H -u devuser ")
 	if err != nil {
 		return nil, err
 	}
-	script := asWorkUser + "curl --silent --show-error --max-time 1800 --write-out '\\nCAGE_FILE_HTTP:%{http_code}' --unix-socket /run/cage-desktop/files.sock -X " + method
+	script := asWorkUser + "curl --silent --show-error --max-time 1800 --write-out '\\nCAGE_FILE_HTTP:%{http_code}' --unix-socket /run/ws-desktop/files.sock -X " + method
 	if target == "terminal" {
-		script = asWorkUser + "/usr/local/bin/cage-desktop-files --save-file " + shellescape.Quote(name)
+		script = asWorkUser + "/usr/local/bin/ws-desktop-files --save-file " + shellescape.Quote(name)
 		if s.macosGuest != nil {
 			script = "exec " + shellescape.QuoteCommand([]string{macCLIInstall + "/bin/python3", "-I", "-c", cage.DesktopFileReceiver(), "--save-file", name})
 		}
@@ -449,14 +449,19 @@ func (s *Server) fileInputUpload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 	defer cancel()
 	r.Body = http.MaxBytesReader(w, r.Body, browserFileLimit)
-	result, err := s.guestFiles(ctx, target, "POST", "/upload?"+url.Values{"id": {id}, "name": {name}}.Encode(), r.Body, name)
+	uploadBody, _, err := maybeSanitizeUpload(name, r.Body, r.ContentLength)
+	if err != nil {
+		http.Error(w, "读取上传文件失败", 400)
+		return
+	}
+	result, err := s.guestFiles(ctx, target, "POST", "/upload?"+url.Values{"id": {id}, "name": {name}}.Encode(), uploadBody, name)
 	if err != nil {
 		requestError(w, err)
 		return
 	}
 	if target == "terminal" {
 		path, _ := result["path"].(string)
-		valid := s.linuxPathHasPrefix(path, "/home/cage/.local/share/cage/attachments/files/") && !strings.ContainsAny(path, "\x00\r\n")
+		valid := s.linuxPathHasPrefix(path, "/home/devuser/.local/share/workbench/attachments/files/") && !strings.ContainsAny(path, "\x00\r\n")
 		if s.windowsGuest != nil {
 			valid = validWindowsAttachmentPath(path, name)
 		}
@@ -469,4 +474,23 @@ func (s *Server) fileInputUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonReply(w, result)
+}
+
+func maybeSanitizeUpload(name string, body io.Reader, contentLength int64) (io.Reader, int64, error) {
+	if body == nil || !strings.EqualFold(filepath.Ext(name), ".png") || contentLength > 20<<20 {
+		return body, contentLength, nil
+	}
+	const limit = 20 << 20
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if int64(len(raw)) > limit || len(raw) < len(pngMagic) || !bytes.Equal(raw[:len(pngMagic)], pngMagic[:]) {
+		return io.MultiReader(bytes.NewReader(raw), body), contentLength, nil
+	}
+	cleaned, err := stripPNGMetadata(raw)
+	if err != nil {
+		return bytes.NewReader(raw), int64(len(raw)), nil
+	}
+	return bytes.NewReader(cleaned), int64(len(cleaned)), nil
 }

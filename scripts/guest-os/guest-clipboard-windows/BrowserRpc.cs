@@ -27,7 +27,7 @@ internal static class BrowserRpc
     private static readonly ConcurrentDictionary<string, WindowsEditorServer.Connection> EditorTabs = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, WindowsEditorServer.Connection> EditorConnections = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, uint> CopyRevisions = new(StringComparer.Ordinal);
-    private static readonly HashSet<string> Routes = ["health", "tabs", "events", "frame", "new", "activate", "close", "navigate", "back", "forward", "reload", "homepage", "resize", "insert-text", "copy-context", "ime", "copy", "cut", "paste", "select-all", "key", "pointer", "click", "wheel", "input", "editor", "editor-restart", "upload-start", "upload-finish", "upload-cancel", "download-retry", "info", "cookies", "settings", "internal-page", "extensions", "split", "audit", "vault", "login-open", "login-finish", "file-open", "file-chunk", "file-finish", "file-read", "file-close", "image-start", "image-chunk", "image-finish", "image-cancel"];
+    private static readonly HashSet<string> Routes = ["health", "tabs", "events", "frame", "new", "activate", "close", "navigate", "back", "forward", "reload", "homepage", "resize", "insert-text", "copy-context", "ime", "copy", "cut", "paste", "select-all", "key", "pointer", "click", "wheel", "input", "editor", "editor-restart", "upload-start", "upload-finish", "upload-cancel", "download-retry", "info", "cookies", "settings", "internal-page", "extensions", "split", "audit", "login-open", "login-finish", "file-open", "file-chunk", "file-finish", "file-read", "file-close", "image-start", "image-chunk", "image-finish", "image-cancel"];
 
     [ModuleInitializer]
     internal static void Register()
@@ -55,7 +55,7 @@ internal static class BrowserRpc
         {
             var vm = GuestContext.VM;
             if (vm == Guid.Empty || GuestContext.SID.Length == 0) return false;
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage Guest Network", vm.ToString("D"));
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Workbench Network", vm.ToString("D"));
             var file = new FileInfo(Path.Combine(root, "network-ready.json"));
             if (!file.Exists || file.Length is < 1 or > 16384 || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
             var acl = file.GetAccessControl();
@@ -75,7 +75,7 @@ internal static class BrowserRpc
             var age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - updated;
             return receipt?["version"]?.GetValue<int>() == 1 && Guid.TryParse(receipt["vm_id"]?.GetValue<string>(), out var receivedVM) && receivedVM == vm &&
                 receipt["gui_user_sid"]?.GetValue<string>() == GuestContext.SID && receipt["network"]?.GetValue<string>() == "packet" &&
-                receipt["adapter"]?.GetValue<string>() == "Cage-" + vm.ToString("N")[..8] && receipt["interface_index"]?.GetValue<int>() > 0 &&
+                receipt["adapter"]?.GetValue<string>() == "Ethernet-" + vm.ToString("N")[..8] && receipt["interface_index"]?.GetValue<int>() > 0 &&
                 receipt["session"]?.GetValue<string>() is { Length: > 0 and <= 128 } && age is >= -1000 and <= 5000;
         }
         catch { return false; }
@@ -431,7 +431,7 @@ internal static class BrowserRpc
             StandardInputEncoding = Protocol.Utf8, StandardOutputEncoding = Protocol.Utf8, StandardErrorEncoding = Protocol.Utf8,
         };
         start.ArgumentList.Add(script);
-        var tailnet = Path.Combine(AppContext.BaseDirectory, "cage-tailnet.exe");
+        var tailnet = Path.Combine(AppContext.BaseDirectory, "ws-tailnet.exe");
         if (File.Exists(tailnet))
         {
             using var protocol = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\tailscale");
@@ -493,7 +493,7 @@ internal static class BrowserRpc
     internal static JsonObject Status()
     {
         var root = AppContext.BaseDirectory;
-        var installed = new[] { "node.exe", "windows-browser.mjs", "browser-protocol.mjs", "device-observation.mjs", "windows-browser-extensions.mjs", "playwright/index.mjs", "modules/browser-clipboard.mjs", "modules/browser-uploads.mjs", "modules/browser-downloads.mjs", "modules/browser-cookies.mjs", "modules/browser-extensions.mjs", "modules/browser-vault.mjs", "split-extension/manifest.json", "split-extension/control.html", "split-extension/control.js" }.All(file => File.Exists(Path.Combine(root, file)));
+        var installed = new[] { "node.exe", "windows-browser.mjs", "browser-protocol.mjs", "device-observation.mjs", "windows-browser-extensions.mjs", "playwright/index.mjs", "modules/browser-clipboard.mjs", "modules/browser-uploads.mjs", "modules/browser-downloads.mjs", "modules/browser-cookies.mjs", "modules/browser-extensions.mjs", "split-extension/manifest.json", "split-extension/control.html", "split-extension/control.js" }.All(file => File.Exists(Path.Combine(root, file)));
         installed &= BrowserExecutableInstalled();
         var network = false;var phoneNetwork = false;
         try

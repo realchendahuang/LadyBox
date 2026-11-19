@@ -434,6 +434,4 @@ func TestMobileCLIThroughRelayAndSSH(t *testing.T) {
 	if !resumed.Load() || s.workspace() != desktopProject {
 		t.Fatal("history or desktop project was not preserved")
 	}
-	s.account.lock()
-	api("GET", path, nil, 423)
 }

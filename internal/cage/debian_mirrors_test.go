@@ -24,7 +24,7 @@ func TestDebianMirrorFailureFallbackAndPreference(t *testing.T) {
 				content = old
 			}
 			if mode == "reboot" {
-				content = "# Cage managed Debian mirrors\nhttps://deb.debian.org/debian\tpriority:1\n"
+				content = "# Managed Debian mirrors\nhttps://deb.debian.org/debian\tpriority:1\n"
 			}
 			os.WriteFile(list, []byte(content), 0644)
 			os.WriteFile(filepath.Join(mirrors, "debian-security.list"), []byte("https://deb.debian.org/debian-security\n"), 0644)

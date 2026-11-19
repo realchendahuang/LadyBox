@@ -10,7 +10,7 @@ export async function runMacOSPhoneBrowser(input = process.stdin, output = proce
   if (process.platform !== "darwin" && options.testing !== true) throw new Error("此浏览器需要 macOS 客机");
   const phone = new PhoneBrowser({
     binary: options.binary || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    directory: options.directory || path.join(homedir(), "Library", "Application Support", "Cage", "PhoneBrowser"),
+    directory: options.directory || path.join(homedir(), "Library", "Application Support", "Workbench", "PhoneBrowser"),
     language: options.language || Intl.DateTimeFormat().resolvedOptions().locale,
     connect: options.connect,
   });

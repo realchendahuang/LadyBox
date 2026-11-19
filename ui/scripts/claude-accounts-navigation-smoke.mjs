@@ -11,7 +11,7 @@ for (const [platform, system] of [["darwin", "macos"], ["win32", "windows-11"], 
     beforeNavigate: async (page, state) => {
       await page.addInitScript(value => Object.defineProperty(navigator, "platform", { get: () => value }),
         platform === "darwin" ? "MacIntel" : platform === "win32" ? "Win32" : "Linux x86_64");
-      state.account.guest_system = state.status.guest_system = system;
+      state.status.guest_system = system;
       state.status.ready = state.status.vm_running = true;
       state.tabs = [{ id: "existing-web", kind: "web", title: "原有网页", url: "https://example.test/" }];
       state.active = "existing-web";

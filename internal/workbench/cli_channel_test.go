@@ -65,7 +65,7 @@ func TestSharedSendReceiptSurvivesReadFailure(t *testing.T) {
 	}
 	// Keep the real host SSH/bootstrap/RPC path; replace only the guest
 	// operation boundary to lose the read immediately after an admitted send.
-	helper := filepath.Join(home, ".local/share/cage/cli-channel-code", fmt.Sprintf("%x.py", sha256.Sum256([]byte(cliChannelHelper+cliResumePrompt+claudeAccountResumePrompt))))
+	helper := filepath.Join(home, ".local/share/workbench/cli-channel-code", fmt.Sprintf("%x.py", sha256.Sum256([]byte(cliChannelHelper+cliResumePrompt+claudeAccountResumePrompt))))
 	if err = os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +73,7 @@ func TestSharedSendReceiptSurvivesReadFailure(t *testing.T) {
 	if err = os.WriteFile(helper, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}
-	epoch, ok := s.account.access()
-	if !ok {
-		t.Fatal("missing unlock epoch")
-	}
-	ctx := context.WithValue(context.Background(), accountEpochKey{}, epoch)
+	ctx := context.Background()
 	requestID := uuid.NewString()
 	view, err := s.terminalConversationAction(ctx, id, map[string]any{"action": "send", "request_id": requestID, "text": "accepted message"})
 	if err != nil || view.AcknowledgedRequestID != requestID {
@@ -212,7 +208,7 @@ func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T
 	}
 	// Keep the host bootstrap and SSH path; substitute the guest's observation.
 	observation := filepath.Join(home, "observation.json")
-	helper := filepath.Join(home, ".local/share/cage/cli-channel-code", fmt.Sprintf("%x.py", sha256.Sum256([]byte(cliChannelHelper+cliResumePrompt+claudeAccountResumePrompt))))
+	helper := filepath.Join(home, ".local/share/workbench/cli-channel-code", fmt.Sprintf("%x.py", sha256.Sum256([]byte(cliChannelHelper+cliResumePrompt+claudeAccountResumePrompt))))
 	if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -507,10 +503,6 @@ func testSharedTerminalConversation(t *testing.T) {
 	}
 	if response := request(s, "POST", "/api/cli/sessions/"+id+"/restore", s.origin, `{}`, true); response.Code != 404 {
 		t.Fatal("purged history was restored", response.Code)
-	}
-	s.account.lock()
-	if response := request(s, "GET", "/api/mobile/cli/sessions/"+id, s.origin, "", true); response.Code != 423 {
-		t.Fatal("lock did not revoke mobile access", response.Code)
 	}
 }
 

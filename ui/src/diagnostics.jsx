@@ -36,7 +36,6 @@ export function DiagnosticSettings() {
   };
   return <section className="settings-group diagnostics-group" aria-label="日志与诊断">
     <h3>日志与诊断</h3>
-    <p className="footnote">自动记录脱敏故障日志并保留 14 天（含{remote ? "本机界面与当前云端主机" : "界面与环境"}运行状态，环境离线时仍可导出本机记录）。</p>
     {Number.isFinite(info?.bytes) && Number.isFinite(info?.files) && <div className="setting-summary-row"><span>{remote ? "服务器" : "本机"}日志占用</span><strong>{(info.bytes / 1024 / 1024).toFixed(1)} MiB · {info.files} 个文件</strong></div>}
     <div className="storage-actions">
       <button disabled={busy} onClick={save}>

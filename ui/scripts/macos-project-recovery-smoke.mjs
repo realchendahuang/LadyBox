@@ -9,7 +9,7 @@ const { page, browser, state, errors } = await createWorkbench({
   viewport: { width: 1280, height: 900 },
   async beforeNavigate(page, state) {
     state.status.vm_running = state.status.ready = true;
-    state.account.guest_system = state.status.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.status.projects = [project];
     state.status.workspace = state.settings.workspace = project;
     state.status.project_error = "部分项目文件夹尚未连接，环境和浏览器可继续使用。";
@@ -50,7 +50,7 @@ const { page, browser, state, errors } = await createWorkbench({
       assert(["projects", "screen", "input"].includes(request.maintenance));
       assert.equal(request.initial_setup, undefined);
       assert.equal(request.password, undefined);
-      if (request.action === "open") return route.fulfill({ json: { session: "maintenance-fixture", maintenance_version: 1, administrator: "cageprovision" } });
+      if (request.action === "open") return route.fulfill({ json: { session: "maintenance-fixture", maintenance_version: 1, administrator: "wsprovision" } });
       if (request.action === "close") return route.fulfill({ json: { closed: true, maintenance_version: 1 } });
       if (request.action === "frame") return route.fulfill({ json: maintenanceClosed
         ? { closed: true, maintenance_version: 1, error: "客机前台应用已变化" }

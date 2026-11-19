@@ -25,7 +25,6 @@ async function requestAPI(path, { body, signal, keepalive } = {}) {
   if (!response.ok) {
     let message;
     if (response.status === 401) message = "连接授权已失效，请从 Lady Box 重新打开此页面。";
-    else if (response.status === 423) message = "Lady Box 已锁定。请在电脑上解锁，再重新读取。";
     else if ((response.headers.get("Content-Type") || "").startsWith("text/plain")) {
       message = (await response.text()).trim().slice(0, 1200);
     }
@@ -44,4 +43,4 @@ export const browserRequest = (path, options) => requestAPI("/api/mobile/browser
 export const desktopRequest = (path, options) => requestAPI("/api/mobile/desktop" + path, options);
 
 export const sessionPath = (id) => "/sessions/" + encodeURIComponent(id);
-export const accessDenied = (error) => error.status === 401 || error.status === 423;
+export const accessDenied = (error) => error.status === 401;

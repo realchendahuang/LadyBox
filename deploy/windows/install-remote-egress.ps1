@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Bundle
 )
 $ErrorActionPreference='Stop'
@@ -15,7 +15,7 @@ if (-not $Bundle) { $Bundle=Join-Path $installRoot 'boundary-r11' }
 if ($binding.mode -ne 'remote') { throw 'Remote binding required.' }
 $executable=Join-Path $Bundle 'remote-egress.exe'
 $credentialPath=Join-Path $Bundle 'remote-egress.json'
-$taskName='Cage Remote Egress ' + $binding.vm_id
+$taskName='Workbench Remote Egress ' + $binding.vm_id
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Existing broker task must be preserved.' }
 if (-not (Test-Path -LiteralPath $credentialPath) -or (Get-Item -LiteralPath $credentialPath).Length -eq 0) {
     # Protect the empty file before writing the scoped credential.
@@ -40,7 +40,7 @@ if (-not (Test-Path -LiteralPath $credentialPath) -or (Get-Item -LiteralPath $cr
         $file.Write($bytes,0,$bytes.Length)
     } finally { $file.Dispose() }
 }
-& (Join-Path $Bundle 'Cage.GuestClipboard.exe') remote-network-policy broker-install --profile $profile
+& (Join-Path $Bundle 'WsGuestBridge.exe') remote-network-policy broker-install --profile $profile
 if ($LASTEXITCODE) { throw 'Broker WFP policy failed.' }
 $principal=New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
 $arguments='serve "' + (Join-Path $Root 'config.json') + '" "' + $credentialPath + '"'

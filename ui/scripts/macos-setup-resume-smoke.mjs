@@ -6,9 +6,8 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
 for (const scenario of ["permission-read", "start-failure", "open-failure"]) {
   const permissions = { screen: true, input: false, projects: false, sharing: false, managed_credential: false };
   let failRead = true, failAction = true, starts = 0, finishes = 0, permissionReads = 0;
-  const f = await createWorkbench({ waitForReady: false, beforeNavigate: async (page, state) => {
-    Object.assign(state.account, { initial_mac_setup: true, guest_system: "macos", macos_credentials_ready: true });
-    Object.assign(state.status, { ready: scenario !== "start-failure", vm_running: scenario !== "start-failure" });
+  const f = await createWorkbench({ waitForReady: false, initialization: { required: true, initial_mac_setup: true, guest_system: "macos" }, beforeNavigate: async (page, state) => {
+    Object.assign(state.status, { guest_system: "macos", ready: scenario !== "start-failure", vm_running: scenario !== "start-failure" });
     await page.route("**/api/start", route => {
       starts++;
       if (failAction) return route.fulfill({ status: 409, contentType: "text/plain", body: "启动失败，已有磁盘已保留" });
@@ -23,7 +22,7 @@ for (const scenario of ["permission-read", "start-failure", "open-failure"]) {
         return route.fulfill({ json: permissions });
       }
       if (action === "confirm-sharing") permissions.sharing = true;
-      if (action === "finish") { finishes++; state.account.initial_mac_setup = false; }
+      if (action === "finish") { finishes++; state.initialization.initial_mac_setup = false; state.initialization.required = false; }
       if (action === "input" && scenario === "open-failure" && failAction) return route.fulfill({ status: 409, contentType: "text/plain", body: "授权页面暂时无法打开，请重试" });
       return route.fulfill({ json: {} });
     });

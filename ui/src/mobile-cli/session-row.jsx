@@ -89,7 +89,7 @@ export function SessionActionDialog({ action, busy, error, onCancel, onSubmit })
     <form onSubmit={event => { event.preventDefault(); onSubmit(rename ? {title:title.trim()} : {}); }}>
       <h2>{rename ? "重命名会话" : "归档会话？"}</h2>
       {rename ? <label>会话名称<input autoFocus value={title} maxLength={100} disabled={busy} onChange={event => setTitle(event.target.value)}/></label>
-        : <p>归档“{action.session.title || "新会话"}”会关闭关联终端并保留历史。可以在设置中的“已归档会话”撤销归档。</p>}
+        : <p>归档“{action.session.title || "新会话"}”会关闭关联终端并保留历史。</p>}
       {error && <p role="alert" className="session-action-error">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={onCancel}>取消</button>
         <button type="submit" disabled={busy || rename && !title.trim()} className="action primary">{busy ? "正在保存…" : rename ? "保存名称" : "归档会话"}</button></footer>

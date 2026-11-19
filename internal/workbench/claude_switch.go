@@ -11,13 +11,14 @@ import (
 )
 
 type claudeSwitchInput struct {
-	Action    string `json:"action"`
-	Policy    string `json:"policy"`
-	Target    string `json:"target"`
-	RequestID string `json:"request_id"`
-	SourceID  string `json:"source_id"`
-	Confirm   bool   `json:"confirm"`
-	Continue  bool   `json:"continue"`
+	Action              string `json:"action"`
+	Policy              string `json:"policy"`
+	Target              string `json:"target"`
+	RequestID           string `json:"request_id"`
+	SourceID            string `json:"source_id"`
+	Confirm             bool   `json:"confirm"`
+	Continue            bool   `json:"continue"`
+	AcknowledgeSameExit bool   `json:"acknowledge_same_exit,omitempty"`
 }
 
 const defaultClaudeSwitchCooldown = 120 * time.Second
@@ -100,10 +101,8 @@ func (s *Server) mobileSessionAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.op.Unlock()
-		s.account.mu.Lock()
 		if !s.mobileAuthorized(r.Context()) {
-			s.account.mu.Unlock()
-			http.Error(w, errMobileLocked.Error(), 423)
+			http.Error(w, errMobileLocked.Error(), 403)
 			return
 		}
 		s.mobileCLI.mu.Lock()
@@ -118,7 +117,6 @@ func (s *Server) mobileSessionAccount(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mobileCLI.mu.Unlock()
-		s.account.mu.Unlock()
 		if err != nil {
 			requestError(w, err)
 			return
@@ -174,10 +172,7 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 	defer s.op.Unlock()
 	s.conversationMu.Lock()
 	defer s.conversationMu.Unlock()
-	s.account.mu.Lock()
-	allowed := s.mobileAuthorized(ctx)
-	s.account.mu.Unlock()
-	if !allowed {
+	if !s.mobileAuthorized(ctx) {
 		return errMobileLocked
 	}
 	s.mu.Lock()
@@ -246,10 +241,28 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		}
 		a := list.find(input.Target)
 		sourceAccount := list.find(record.Account.ID)
+		if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+			return bindErr
+		}
+		liveIP := s.currentExitIP()
+		s.claudeAccounts.mu.Lock()
+		sourceExitIP := s.claudeAccounts.accountExitIP[record.Account.ID]
+		s.claudeAccounts.mu.Unlock()
+		sameLiveIP := liveIP != "" && (sourceExitIP == "" || sourceExitIP == liveIP)
 		if automatic {
 			if warning := sameExitWarning(sourceAccount, a); warning != "" {
 				return errors.New("自动账号接续已阻止：" + warning)
 			}
+			if sameLiveIP {
+				return errors.New("自动账号接续已阻止：当前公网出口 IP 未变更，禁止在同一出口 IP 下自动换号接力")
+			}
+		}
+		switchWarning := sameExitWarning(sourceAccount, a)
+		if switchWarning == "" && sameLiveIP {
+			switchWarning = "当前公网出口 IP 与原账号会话一致，同一出口 IP 下换号存在跨账号风控关联风险"
+		}
+		if !automatic && switchWarning != "" && !input.AcknowledgeSameExit {
+			return errors.New("手动账号接续已阻止：" + switchWarning + "；如确认承担连坐风险，请先勾选风险确认后再继续")
 		}
 		selection := claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
 		// Check the official CLI identity before stopping any existing work.
@@ -257,9 +270,11 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		if probeErr != nil || status.subject() != selection.Subject {
 			return errors.New("无法确认目标账号登录，请先检查账号状态")
 		}
-		sourceStatus, sourceErr := s.probeClaude(ctx, record.Account.GuestID)
-		if sourceErr != nil || sourceStatus.subject() != record.Account.Subject {
-			return errors.New("原账号身份已改变，请先检查原会话登录")
+		if s.claudeExitBindingError(sourceAccount) == nil {
+			sourceStatus, sourceErr := s.probeClaude(ctx, record.Account.GuestID)
+			if sourceErr != nil || sourceStatus.subject() != record.Account.Subject {
+				return errors.New("原账号身份已改变，请先检查原会话登录")
+			}
 		}
 		record.Switch = &claudeAccountSwitch{
 			ID:          input.RequestID,
@@ -269,7 +284,7 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 			TargetLabel: a.Label,
 			TargetID:    uuid.NewString(),
 			Connection:  record.Connection,
-			Warning:     sameExitWarning(sourceAccount, a),
+			Warning:     switchWarning,
 			Continue:    input.Continue,
 		}
 		if err := s.saveClaudeSwitch(record); err != nil {
@@ -386,10 +401,7 @@ func (s *Server) cancelClaudeSwitch(ctx context.Context, id, requestID string) e
 	defer s.op.Unlock()
 	s.conversationMu.Lock()
 	defer s.conversationMu.Unlock()
-	s.account.mu.Lock()
-	allowed := s.mobileAuthorized(ctx)
-	s.account.mu.Unlock()
-	if !allowed {
+	if !s.mobileAuthorized(ctx) {
 		return errMobileLocked
 	}
 	s.mobileCLI.mu.Lock()
@@ -446,6 +458,7 @@ func (s *Server) monitorClaudeAccount(terminal *terminalSession, id string) {
 		defer s.activities.Done()
 		defer cancel()
 		var lastUsageCheck time.Time
+		var rateLimitObservedAt time.Time
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -456,16 +469,27 @@ func (s *Server) monitorClaudeAccount(terminal *terminalSession, id string) {
 				return
 			case <-ticker.C:
 			}
-			epoch, ok := s.account.access()
-			if !ok {
+			attempt, finish := context.WithCancel(ctx)
+			view, viewErr := s.terminalConversationView(attempt, id)
+			if viewErr != nil || view.AccountFailure != "rate_limit" {
+				rateLimitObservedAt = time.Time{}
+				finish()
 				continue
 			}
-			// Locking pauses observation; unlocking resumes it for the same
-			// terminal. Cancel an in-flight attempt if its access epoch ends.
-			attempt, finish := context.WithCancel(context.WithValue(ctx, accountEpochKey{}, epoch))
-			stop := context.AfterFunc(epoch, finish)
+			if rateLimitObservedAt.IsZero() {
+				rateLimitObservedAt = time.Now()
+			}
+			s.claudeAccounts.mu.Lock()
+			cooldown := s.claudeAccounts.switchCooldown
+			if cooldown == 0 {
+				cooldown = defaultClaudeSwitchCooldown
+			}
+			s.claudeAccounts.mu.Unlock()
+			if cooldown > 0 && time.Since(rateLimitObservedAt) < cooldown {
+				finish()
+				continue
+			}
 			s.maybeSwitchClaudeAccount(attempt, id, &lastUsageCheck)
-			stop()
 			finish()
 		}
 	}()

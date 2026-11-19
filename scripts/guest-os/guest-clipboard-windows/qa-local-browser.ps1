@@ -11,8 +11,8 @@ $utf8=[Text.UTF8Encoding]::new($false);[Console]::OutputEncoding=$utf8
 $binding=Get-Content -LiteralPath $ProfilePath -Raw -Encoding UTF8|ConvertFrom-Json;$vm=Get-VM -Id ([guid]$binding.vm_id)
 if($vm.State -ne 'Running' -or @(Get-VMNetworkAdapter -VM $vm).Count -ne 0){throw 'The bound local-only guest must have zero normal NICs.'}
 $credential=Import-Clixml -LiteralPath $CredentialFile
-if(($credential.UserName -split '\\')[-1] -cne 'CageLabSetup'){throw 'The retained QA administrator identity does not match.'}
-$credential=[pscredential]::new('CageLabSetup',$credential.Password)
+if(($credential.UserName -split '\\')[-1] -cne 'WsLabSetup'){throw 'The retained QA administrator identity does not match.'}
+$credential=[pscredential]::new('WsLabSetup',$credential.Password)
 $session=New-PSSession -VMId $vm.Id -Credential $credential
 $owned=[Collections.Generic.List[Diagnostics.Process]]::new();$changed=$false;$restored=$false
 function Bridge([string]$Operation){$s=[Diagnostics.ProcessStartInfo]::new();$s.FileName=$binding.relay_executable;$s.Arguments='--relay-profile "'+$ProfilePath+'" '+$Operation;$s.UseShellExecute=$false;$s.CreateNoWindow=$true;$s.RedirectStandardInput=$true;$s.RedirectStandardOutput=$true;$s.RedirectStandardError=$true;$s.StandardOutputEncoding=$utf8;$p=[Diagnostics.Process]::Start($s);$owned.Add($p);$null=$p.StandardError.ReadToEndAsync();return $p}
@@ -25,8 +25,8 @@ try {
         param($expected,$sid)
         if([guid](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $expected){throw 'guest_identity_mismatch'}
         $guiProfile=(Get-ItemProperty ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$sid)).ProfileImagePath
-        $directory=Join-Path $guiProfile ('AppData\Local\Temp\CageLocalBrowserQA-'+[guid]::NewGuid().ToString('N'));$null=New-Item -ItemType Directory -Path $directory
-        $program=Join-Path $env:ProgramFiles ('Cage Guest Bridge\'+$expected);$config=Join-Path $program 'guest-config.json';$backup=Join-Path $program ('guest-config.browser-qa-'+[guid]::NewGuid().ToString('N')+'.backup')
+        $directory=Join-Path $guiProfile ('AppData\Local\Temp\WsLocalBrowserQA-'+[guid]::NewGuid().ToString('N'));$null=New-Item -ItemType Directory -Path $directory
+        $program=Join-Path $env:ProgramFiles ('Workbench Guest Bridge\'+$expected);$config=Join-Path $program 'guest-config.json';$backup=Join-Path $program ('guest-config.browser-qa-'+[guid]::NewGuid().ToString('N')+'.backup')
         if((Get-Item $config).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'config_link_rejected'}
         Copy-Item -LiteralPath $config -Destination $backup
         [pscustomobject]@{Directory=$directory;Program=$program;Config=$config;Backup=$backup;Hash=(Get-FileHash $config -Algorithm SHA256).Hash}
@@ -72,8 +72,8 @@ try {
             if((Get-FileHash $file -Algorithm SHA256).Hash -cne $hash){throw 'The original guest configuration was not restored.'}
             Remove-Item -LiteralPath $backup
             if($changed){
-                $name='Cage-GUI-Bridge-'+$vm+'-'+$sid;$task=Get-ScheduledTask -TaskName $name
-                if($task.Description -cne ('Cage protected GUI bridge '+$vm+' '+$sid)){throw 'Owned GUI task mismatch'}
+                $name='WsGuiBridge-'+$vm+'-'+$sid;$task=Get-ScheduledTask -TaskName $name
+                if($task.Description -cne ('Workbench GUI bridge '+$vm+' '+$sid)){throw 'Owned GUI task mismatch'}
                 Stop-ScheduledTask -InputObject $task
                 $until=[DateTime]::UtcNow.AddSeconds(10)
                 while((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}

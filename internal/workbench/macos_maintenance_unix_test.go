@@ -110,49 +110,53 @@ func TestMacOSMaintenanceHTTPBoundaryAndRunnerUpgrade(t *testing.T) {
 		t.Fatal("could not open the current maintenance runner")
 	}
 	<-requests
-	s.account.lock()
+	// First verify a disconnected HTTP reply revokes its newly opened view while running.
+	if close := func() guestos.MacLoginRequest {
+		request := httptest.NewRequest(http.MethodPost, s.origin+"/api/macos/maintenance", strings.NewReader(`{"action":"open","maintenance":"projects"}`))
+		request.Header.Set("Origin", s.origin)
+		request.Header.Set("Content-Type", "application/json")
+		request.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		request.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+		s.handler().ServeHTTP(disconnectedMacLoginResponse{httptest.NewRecorder()}, request)
+		if open := <-requests; open.Action != "open" {
+			t.Fatal("disconnected response fixture did not open the maintenance view")
+		}
+		select {
+		case c := <-requests:
+			return c
+		case <-time.After(3 * time.Second):
+			t.Fatal("an undelivered HTTP response retained its maintenance view")
+			return guestos.MacLoginRequest{}
+		}
+	}(); close.Action != "close" || close.Session != "fixture-session" {
+		t.Fatal("a failed HTTP reply did not close its newly opened view")
+	}
+
+	if response := post("/api/macos/maintenance", `{"action":"open","maintenance":"projects"}`, true); response.Code != http.StatusOK {
+		t.Fatal("could not reopen the maintenance runner")
+	}
+	<-requests
+	s.beginClose()
 	select {
 	case close := <-requests:
 		if close.Action != "close" || close.Session != "fixture-session" || close.Maintenance != "projects" {
-			t.Fatal("Cage lock did not revoke its maintenance session")
+			t.Fatal("workbench close did not revoke its maintenance session")
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("Cage lock retained the maintenance view")
+		t.Fatal("workbench close retained the maintenance view")
 	}
 
-	// An open request can finish after the user locks and unlocks the workbench.
-	// Its lease must belong to the account epoch that admitted that request.
-	previousEpoch, _ := s.account.access()
-	s.account.mu.Lock()
-	s.account.setKey(make([]byte, 32))
-	s.account.mu.Unlock()
-	s.trackMacLogin(previousEpoch,
+	// An open request can finish after the lifetime context is canceled.
+	// Its lease must close immediately rather than outlive shutdown.
+	s.trackMacLogin(
 		guestos.MacLoginRequest{Action: "open", Maintenance: "projects"},
 		guestos.MacLoginReply{Session: "late-session"})
 	select {
 	case close := <-requests:
 		if close.Action != "close" || close.Session != "late-session" {
-			t.Fatal("a late open response attached to the new account epoch")
+			t.Fatal("a late open response retained a session after shutdown")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("a late open response retained its cancelled maintenance view")
-	}
-
-	request := httptest.NewRequest(http.MethodPost, s.origin+"/api/macos/maintenance", strings.NewReader(`{"action":"open","maintenance":"projects"}`))
-	request.Header.Set("Origin", s.origin)
-	request.Header.Set("Content-Type", "application/json")
-	request.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
-	request.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
-	s.handler().ServeHTTP(disconnectedMacLoginResponse{httptest.NewRecorder()}, request)
-	if open := <-requests; open.Action != "open" {
-		t.Fatal("disconnected response fixture did not open the maintenance view")
-	}
-	select {
-	case close := <-requests:
-		if close.Action != "close" || close.Session != "fixture-session" {
-			t.Fatal("a failed HTTP reply did not close its newly opened view")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("an undelivered HTTP response retained its maintenance view")
 	}
 }

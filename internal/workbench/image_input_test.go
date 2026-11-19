@@ -80,9 +80,4 @@ func TestImageInputAuthenticationAndDestination(t *testing.T) {
 	if w := request(s, "POST", path, s.origin, body, true); w.Code != 409 || calls != 1 {
 		t.Fatal("offline input accepted")
 	}
-	s.ready = true
-	s.account.lock()
-	if w := request(s, "POST", path, s.origin, body, true); w.Code != 423 || calls != 1 {
-		t.Fatal("locked account accepted an image")
-	}
 }

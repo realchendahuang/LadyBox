@@ -389,7 +389,7 @@ func (l *LimaQemuDriver) BootScripts(_ context.Context) (map[string][]byte, erro
 	}
 	if opts.MacOS != nil && opts.MacOS.Installer {
 		files := map[string][]byte{}
-		for _, name := range []string{"cage-intel-install.sh", "cage-intel-install.json", "cage-bootstrap.pkg", "cage-installer-app.tar.gz", "cage-guest-check"} {
+		for _, name := range []string{"ws-intel-install.sh", "ws-intel-install.json", "ws-bootstrap.pkg", "ws-installer-app.tar.gz", "ws-guest-check"} {
 			path := filepath.Join(l.Instance.Dir, name)
 			info, err := os.Lstat(path)
 			if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<20 {
@@ -399,7 +399,7 @@ func (l *LimaQemuDriver) BootScripts(_ context.Context) (map[string][]byte, erro
 			if err != nil {
 				return nil, err
 			}
-			files["boot.Cage/"+name] = data
+			files["boot.Workbench/"+name] = data
 		}
 		return files, nil
 	}

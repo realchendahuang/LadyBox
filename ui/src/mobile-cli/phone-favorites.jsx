@@ -116,11 +116,11 @@ export function PhoneFavorites({frame, navigate, onClose}) {
             if (next.has(folder.id)) next.delete(folder.id); else next.add(folder.id);
             return next;
           })}>{shown ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}<Folder size={17}/><span>{folder.title}</span></button>
-          <AnimatedDisclosure open={shown}>{items.length ? entries(items) : <p className="tree-empty">这个文件夹还没有收藏</p>}</AnimatedDisclosure>
+          <AnimatedDisclosure open={shown}>{items.length ? entries(items) : <p className="tree-empty">暂无收藏</p>}</AnimatedDisclosure>
         </div>;
       })}
       {entries(data.items.filter(item => !item.folder_id || !data.folders.some(folder => folder.id === item.folder_id)))}
-      {!data.folders.length && !data.items.length && <p className="nav-note">还没有收藏。</p>}
+      {!data.folders.length && !data.items.length && <p className="nav-note">暂无收藏</p>}
     </>}
   </m.section>;
 }

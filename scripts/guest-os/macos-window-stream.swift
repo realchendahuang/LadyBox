@@ -105,7 +105,7 @@ final class MacWindowStream: NSObject, SCStreamOutput, SCStreamDelegate {
             configuration.queueDepth = 3
             configuration.pixelFormat = kCVPixelFormatType_32BGRA
             let next = SCStream(filter: filter, configuration: configuration, delegate: self)
-            try next.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "cage.window.frames"))
+            try next.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "ws.window.frames"))
             stream = next
             do { try await next.startCapture() }
             catch { await stop(); throw error }

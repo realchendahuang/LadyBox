@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func parityJSON(t *testing.T, value any) []byte {
@@ -62,85 +61,6 @@ func parityDecode[T any](t *testing.T, body []byte) T {
 		t.Fatalf("decode: %v: %s", err, body)
 	}
 	return value
-}
-
-func parityAccount(t *testing.T, s *Server) {
-	t.Helper()
-	s.account.lock()
-	a, err := loadLocalAccount(s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.create("Parity account", "parity-old-password", ""); err != nil {
-		t.Fatal(err)
-	}
-	s.account = a
-	t.Cleanup(a.lock)
-}
-
-func TestAgentParityAccountProfilePasswordAndLock(t *testing.T) {
-	s := agentTestController(t)
-	parityAccount(t, s)
-	parityUI(t, s, "POST", "/api/account/profile", map[string]any{"username": "From UI", "avatar": ""}, 200)
-	view := parityDecode[accountView](t, parityAgent(t, s, "GET", "/api/account", nil, 200))
-	if view.Username != "From UI" {
-		t.Fatal("Agent did not read UI profile", view.Username)
-	}
-	data, err := AgentCall(context.Background(), s.configPath, "account.profile", parityJSON(t, map[string]any{"username": "From Agent", "avatar": ""}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parityDecode[accountView](t, data).Username != "From Agent" {
-		t.Fatal("Agent profile not confirmed")
-	}
-	view = parityDecode[accountView](t, parityUI(t, s, "GET", "/api/account", nil, 200))
-	if view.Username != "From Agent" {
-		t.Fatal("UI did not read Agent profile")
-	}
-	stored, err := loadLocalAccount(s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stored.view().Username != "From Agent" {
-		t.Fatal("profile success preceded persistence")
-	}
-	before, err := os.ReadFile(s.account.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrong := map[string]any{"old_password": "wrong", "password": "parity-new-password", "confirm_password": "parity-new-password"}
-	parityAgent(t, s, "POST", "/api/account/password", wrong, 400)
-	s.account.mu.Lock()
-	s.account.nextAttempt = time.Time{}
-	s.account.mu.Unlock()
-	parityUI(t, s, "POST", "/api/account/password", wrong, 400)
-	s.account.mu.Lock()
-	s.account.nextAttempt = time.Time{}
-	s.account.mu.Unlock()
-	after, _ := os.ReadFile(s.account.path)
-	if string(before) != string(after) {
-		t.Fatal("rejected password change modified account")
-	}
-	parityAgent(t, s, "POST", "/api/account/password", map[string]any{"old_password": "parity-old-password", "password": "parity-new-password", "confirm_password": "parity-new-password"}, 200)
-	parityUI(t, s, "POST", "/api/account/lock", map[string]any{}, 200)
-	parityAgent(t, s, "GET", "/api/settings", nil, 423)
-	parityUI(t, s, "GET", "/api/settings", nil, 423)
-	parityUI(t, s, "POST", "/api/account/unlock", map[string]any{"password": "parity-old-password"}, 400)
-	s.account.mu.Lock()
-	s.account.nextAttempt = time.Time{}
-	s.account.mu.Unlock()
-	parityAgent(t, s, "POST", "/api/account/unlock", map[string]any{"password": "parity-new-password"}, 200)
-	parityAgent(t, s, "POST", "/api/account/lock", map[string]any{}, 200)
-	parityUI(t, s, "GET", "/api/settings", nil, 423)
-	parityUI(t, s, "POST", "/api/account/unlock", map[string]any{"password": "parity-new-password"}, 200)
-	stored, err = loadLocalAccount(s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stored.lock()
-	if err := stored.unlock("parity-new-password"); err != nil {
-		t.Fatal("password update did not survive reload", err)
-	}
 }
 
 func TestAgentParityAppearanceNestedValuesAndFavorites(t *testing.T) {
@@ -200,67 +120,6 @@ func TestAgentParityAppearanceNestedValuesAndFavorites(t *testing.T) {
 	if !reflect.DeepEqual(favorites, parityDecode[Favorites](t, file)) {
 		t.Fatal("favorites not durable")
 	}
-	parityAgent(t, s, "POST", "/api/account/lock", map[string]any{}, 200)
-	parityAgent(t, s, "POST", "/api/appearance", appearance, 423)
-	parityUI(t, s, "POST", "/api/appearance", appearance, 423)
-	parityAgent(t, s, "GET", "/api/favorites", nil, 423)
-	parityUI(t, s, "GET", "/api/favorites", nil, 423)
-}
-
-func TestAgentParityVaultMetadataAndReauthentication(t *testing.T) {
-	s := agentTestController(t)
-	parityAccount(t, s)
-	const secret = "parity-website-secret-should-not-be-redacted"
-	entry := map[string]any{"origin": "https://vault.example.test/login", "username": "owner@example.test", "password": secret}
-	parityUI(t, s, "POST", "/api/vault", map[string]any{"action": "save", "entry": entry}, 200)
-	listBody := parityAgent(t, s, "GET", "/api/vault", nil, 200)
-	if strings.Contains(string(listBody), secret) {
-		t.Fatal("ordinary Agent list leaked password")
-	}
-	list := parityDecode[vaultData](t, listBody)
-	if len(list.Entries) != 1 || list.Entries[0].Origin != "https://vault.example.test" || list.Entries[0].Username != "owner@example.test" {
-		t.Fatal("Agent cannot discover UI record", string(listBody))
-	}
-	id := list.Entries[0].ID
-	reveal := map[string]any{"action": "reveal", "id": id, "account_password": "parity-old-password"}
-	result, err := AgentCall(context.Background(), s.configPath, "vault.change", parityJSON(t, reveal))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parityDecode[struct {
-		Password string `json:"password"`
-	}](t, result).Password != secret {
-		t.Fatal("explicit authenticated reveal was redacted")
-	}
-	wrong := map[string]any{"action": "reveal", "id": id, "account_password": "wrong"}
-	parityAgent(t, s, "POST", "/api/vault", wrong, 400)
-	s.account.mu.Lock()
-	s.account.nextAttempt = time.Time{}
-	s.account.mu.Unlock()
-	parityUI(t, s, "POST", "/api/vault", wrong, 400)
-	s.account.mu.Lock()
-	s.account.nextAttempt = time.Time{}
-	s.account.mu.Unlock()
-	parityAgent(t, s, "POST", "/api/vault", map[string]any{"action": "save", "entry": map[string]any{"id": id, "origin": "https://vault.example.test", "username": "changed-by-agent", "password": ""}}, 200)
-	if parityDecode[struct {
-		Password string `json:"password"`
-	}](t, parityUI(t, s, "POST", "/api/vault", reveal, 200)).Password != secret {
-		t.Fatal("Agent metadata edit erased password")
-	}
-	list = parityDecode[vaultData](t, parityUI(t, s, "GET", "/api/vault", nil, 200))
-	if list.Entries[0].Username != "changed-by-agent" {
-		t.Fatal("UI missed Agent edit")
-	}
-	file, err := os.ReadFile(filepath.Join(s.profile, "password-vault.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(file), secret) || strings.Contains(string(file), "changed-by-agent") {
-		t.Fatal("vault persisted plaintext")
-	}
-	parityAgent(t, s, "POST", "/api/account/lock", map[string]any{}, 200)
-	parityAgent(t, s, "POST", "/api/vault", reveal, 423)
-	parityUI(t, s, "POST", "/api/vault", reveal, 423)
 }
 
 func TestAgentParityBrowserHomeFailureAndLength(t *testing.T) {

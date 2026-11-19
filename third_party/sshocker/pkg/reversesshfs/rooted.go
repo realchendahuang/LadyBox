@@ -400,7 +400,18 @@ func (h *rootedHandlers) Readlink(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return h.root.Readlink(rel)
+	target, err := h.root.Readlink(rel)
+	if err != nil {
+		return "", err
+	}
+	if filepath.IsAbs(target) || strings.HasPrefix(target, "/") || strings.HasPrefix(target, "\\") {
+		return "", errDenied
+	}
+	resolved := path.Clean(path.Join(path.Dir(filepath.ToSlash(rel)), filepath.ToSlash(target)))
+	if resolved == ".." || strings.HasPrefix(resolved, "../") {
+		return "", errDenied
+	}
+	return target, nil
 }
 
 // RealPath implements sftp.RealPathFileLister.

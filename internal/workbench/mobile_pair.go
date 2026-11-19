@@ -197,10 +197,8 @@ func (s *Server) reportPhoneDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "手机型号无效", http.StatusBadRequest)
 		return
 	}
-	s.account.mu.Lock()
-	defer s.account.mu.Unlock()
 	if !s.mobileAuthorized(r.Context()) {
-		http.Error(w, "请先解锁 Cage", http.StatusLocked)
+		http.Error(w, errMobileLocked.Error(), http.StatusForbidden)
 		return
 	}
 	p := &s.phones
@@ -253,9 +251,9 @@ func (s *Server) pairPhone(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input, 8192) {
 		return
 	}
-	epoch, ok := s.account.access()
-	if !ok {
-		http.Error(w, "请先解锁 Cage", 423)
+	lifetime := s.lifetimeContext()
+	if lifetime.Err() != nil {
+		http.Error(w, "服务正在退出", http.StatusServiceUnavailable)
 		return
 	}
 	s.mu.Lock()
@@ -278,7 +276,7 @@ func (s *Server) pairPhone(w http.ResponseWriter, r *http.Request) {
 	if p.pending != nil {
 		p.pending()
 	}
-	ctx, cancel := context.WithTimeout(epoch, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(lifetime, 2*time.Minute)
 	p.pending = cancel
 	p.status = "等待扫码"
 	p.mu.Unlock()
@@ -317,10 +315,6 @@ func (s *Server) pairPhone(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer cancel()
 		err := mobilelink.AcceptPair(ctx, code, room.HostToken, host, func(pin string) (mobilelink.PairedHost, error) {
-			// Commit trust in the same unlocked account epoch that issued the
-			// code. A lock or logout must not race the on-disk enrollment.
-			s.account.mu.Lock()
-			defer s.account.mu.Unlock()
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			var result mobilelink.PairedHost

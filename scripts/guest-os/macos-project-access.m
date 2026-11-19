@@ -18,7 +18,7 @@
 extern char **environ;
 static NSString *socketPath(void) {
     return [NSHomeDirectory()
-        stringByAppendingPathComponent:@"Library/Application Support/Cage/project-terminal.sock"];
+        stringByAppendingPathComponent:@"Library/Application Support/Workbench/project-terminal.sock"];
 }
 static BOOL addressForSocket(struct sockaddr_un *address) {
     const char *p = socketPath().fileSystemRepresentation;
@@ -44,10 +44,9 @@ static NSString *mountID(NSString *project) {
     if (![project isKindOfClass:NSString.class] || ![project.stringByStandardizingPath isEqual:project])
         return nil;
     NSString *base = [NSHomeDirectory() stringByAppendingPathComponent:@"Projects"];
-    NSString *legacyBase = [NSHomeDirectory() stringByAppendingPathComponent:@"Cage/Projects"];
     NSString *parent = project.stringByDeletingLastPathComponent;
     NSString *leaf = project.lastPathComponent;
-    if ((![parent isEqual:base] && ![parent isEqual:legacyBase]) || leaf.length != 24 ||
+    if (![parent isEqual:base] || leaf.length != 24 ||
         [leaf rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"]
                                           .invertedSet]
                 .location != NSNotFound)
@@ -118,7 +117,7 @@ static NSString *mountID(NSString *project) {
     panel.canChooseFiles = NO;
     panel.allowsMultipleSelection = NO;
     panel.directoryURL = [NSURL fileURLWithPath:project isDirectory:YES];
-    panel.message = @"Allow Cage to open this mounted project in the guest terminal and editor.";
+    panel.message = @"Allow the guest terminal and editor to open this mounted project.";
     panel.prompt = @"Use Project";
     _nonce = NSUUID.UUID.UUIDString;
     _panel = panel;
@@ -152,7 +151,7 @@ static NSString *mountID(NSString *project) {
 - (NSString *)probe:(NSDictionary *)req {
     NSString *project = req[@"path"], *file = req[@"file"], *expected = req[@"expected"],
              *identity = mountID(project);
-    if (!identity || ![file isKindOfClass:NSString.class] || ![file hasPrefix:@".cage-mount-probe-"] ||
+    if (!identity || ![file isKindOfClass:NSString.class] || ![file hasPrefix:@".ws-mount-probe-"] ||
         ![file.lastPathComponent isEqual:file] || ![expected isKindOfClass:NSString.class] ||
         expected.length < 1 || expected.length > 256)
         return @"ERR";
@@ -480,14 +479,14 @@ int main(int argc, char **argv) {
             setenv("PWD", argv[2], 1);
             setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
             if (argc == 5) {
-                execl("/usr/local/libexec/cage-cli/bin/python3", "python3", "-I",
-                      "/usr/local/libexec/cage-cli/macos-cli.py", "macos-launch", argv[4], (char *)NULL);
+                execl("/usr/local/libexec/ws-cli/bin/python3", "python3", "-I",
+                      "/usr/local/libexec/ws-cli/macos-cli.py", "macos-launch", argv[4], (char *)NULL);
                 return 1;
             }
             if (!strcmp(argv[3], "terminal"))
                 execl("/bin/zsh", "-zsh", (char *)NULL);
             if (!strcmp(argv[3], "editor"))
-                execl("/usr/local/libexec/cage-macos-editor", "cage-macos-editor", (char *)NULL);
+                execl("/usr/local/libexec/ws-macos-editor", "ws-macos-editor", (char *)NULL);
             return 1;
         }
         if (argc != 1)

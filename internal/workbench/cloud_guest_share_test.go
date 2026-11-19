@@ -67,7 +67,7 @@ func TestGuestClientMountActivationAndRevocation(t *testing.T) {
 	}
 }
 
-func TestGuestClientShareRequiresWorkbenchSessionOriginAndUnlock(t *testing.T) {
+func TestGuestClientShareRequiresWorkbenchSessionAndOrigin(t *testing.T) {
 	s := testServer(t)
 	url := "/api/projects/client-share?id=" + strings.Repeat("c", 32)
 	if got := request(s, "POST", url, s.origin, "", false); got.Code != http.StatusUnauthorized {
@@ -75,9 +75,5 @@ func TestGuestClientShareRequiresWorkbenchSessionOriginAndUnlock(t *testing.T) {
 	}
 	if got := request(s, "POST", url, "https://untrusted.example", "", true); got.Code != http.StatusForbidden {
 		t.Fatalf("foreign origin: HTTP %d", got.Code)
-	}
-	s.account.lock()
-	if got := request(s, "POST", url, s.origin, "", true); got.Code != http.StatusLocked {
-		t.Fatalf("locked account: HTTP %d", got.Code)
 	}
 }

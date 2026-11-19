@@ -8,17 +8,16 @@ const vite = await createServer({ root, configFile: `${root}/vite.config.js`, se
 await vite.listen();
 const url = `http://127.0.0.1:${vite.httpServer.address().port}`;
 try {
-  for (const [host, accountSystem, statusSystem, label] of [
-    ["windows", "macos", undefined, "macOS"],
-    ["darwin", "windows-11", "windows-11", "Windows"],
-    ["darwin", undefined, undefined, "Linux"],
+  for (const [host, statusSystem, label] of [
+    ["windows", "macos", "macOS"],
+    ["darwin", "windows-11", "Windows"],
+    ["darwin", undefined, "Linux"],
   ]) {
     const { browser, page, state, errors } = await createWorkbench({
       url,
       clientContext: { mode: "local", connection_id: "local", client_platform: host, server_platform: host },
     });
     try {
-      state.account.guest_system = accountSystem;
       state.status.guest_system = statusSystem;
       await page.reload();
       const sidebar = page.getByRole("complementary", { name: "项目与终端" });

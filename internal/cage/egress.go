@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -22,14 +23,23 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+type dnsHostEntry struct {
+	host      string
+	ambiguous bool
+	expires   time.Time
+}
+
 // Egress has one upstream and no direct fallback. It lives in the hostagent,
 // outside the VM. The guest never receives the upstream credentials.
 type Egress struct {
-	upstream *url.URL
-	dnsURL   string
-	client   *http.Client
-	public   netguard.Policy
-	connect  proxy.ContextDialer
+	upstream  *url.URL
+	dnsURL    string
+	dnsHostIP netip.Addr
+	client    *http.Client
+	public    netguard.Policy
+	connect   proxy.ContextDialer
+	dnsMu     sync.Mutex
+	dnsHosts  map[netip.Addr]dnsHostEntry
 }
 
 // The SOCKS handshake runs on our socket so TCP half-close remains available
@@ -43,9 +53,110 @@ func NewEgress(c Config) (*Egress, error) {
 		return nil, err
 	}
 	u, _ := url.Parse(c.ProxyURL)
-	e := &Egress{upstream: u, dnsURL: c.DNSURL, connect: &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}}
+	var dnsHostIP netip.Addr
+	if du, err := url.Parse(c.DNSURL); err == nil {
+		dnsHostIP, _ = netip.ParseAddr(du.Hostname())
+	}
+	e := &Egress{
+		upstream:  u,
+		dnsURL:    c.DNSURL,
+		dnsHostIP: dnsHostIP,
+		connect:   &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second},
+		dnsHosts:  make(map[netip.Addr]dnsHostEntry),
+	}
 	e.client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: e.DialContext, ForceAttemptHTTP2: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") }}
 	return e, nil
+}
+
+func validProxyDomain(name string) bool {
+	if len(name) == 0 || len(name) > 253 || !strings.Contains(name, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (e *Egress) recordDNSHost(qname string, answers []dns.RR) {
+	if !validProxyDomain(qname) || len(answers) == 0 {
+		return
+	}
+	now := time.Now()
+	e.dnsMu.Lock()
+	defer e.dnsMu.Unlock()
+	if e.dnsHosts == nil {
+		e.dnsHosts = make(map[netip.Addr]dnsHostEntry)
+	}
+	for _, rr := range answers {
+		a, ok := rr.(*dns.A)
+		if !ok {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(a.A.To4())
+		if !ok || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip == e.dnsHostIP {
+			continue
+		}
+		ttl := max(60*time.Second, min(10*time.Minute, time.Duration(a.Hdr.Ttl)*time.Second))
+		expires := now.Add(ttl)
+		if existing, found := e.dnsHosts[ip]; found && now.Before(existing.expires) {
+			if existing.ambiguous || existing.host != qname {
+				if existing.expires.After(expires) {
+					expires = existing.expires
+				}
+				e.dnsHosts[ip] = dnsHostEntry{ambiguous: true, expires: expires}
+				continue
+			}
+		}
+		if len(e.dnsHosts) >= 2048 {
+			for k, v := range e.dnsHosts {
+				if !now.Before(v.expires) {
+					delete(e.dnsHosts, k)
+				}
+			}
+			if len(e.dnsHosts) >= 2048 {
+				for k := range e.dnsHosts {
+					delete(e.dnsHosts, k)
+					break
+				}
+			}
+		}
+		e.dnsHosts[ip] = dnsHostEntry{host: qname, expires: expires}
+	}
+}
+
+func (e *Egress) restoreDestinationHost(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Is4() || ip == e.dnsHostIP {
+		return addr
+	}
+	now := time.Now()
+	e.dnsMu.Lock()
+	entry, ok := e.dnsHosts[ip]
+	if ok && !now.Before(entry.expires) {
+		delete(e.dnsHosts, ip)
+		ok = false
+	}
+	e.dnsMu.Unlock()
+	if !ok || entry.ambiguous || entry.host == "" {
+		return addr
+	}
+	return net.JoinHostPort(entry.host, port)
 }
 
 func (e *Egress) Allows(network string, dst netip.AddrPort) bool {
@@ -89,6 +200,7 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, errors.New("cage permits TCP only")
 	}
+	addr = e.restoreDestinationHost(addr)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if strings.HasPrefix(e.upstream.Scheme, "socks5") {
@@ -174,7 +286,8 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 			return r, nil
 		}
 		n := strings.ToLower(strings.TrimSuffix(question.Name, "."))
-		if n == "localhost" || strings.HasSuffix(n, ".localhost") ||
+		if n == "" || !strings.Contains(n, ".") ||
+			n == "localhost" || strings.HasSuffix(n, ".localhost") ||
 			strings.HasSuffix(n, ".internal") || strings.HasSuffix(n, ".local") ||
 			n == "in-addr.arpa" || strings.HasSuffix(n, ".in-addr.arpa") ||
 			n == "ip6.arpa" || strings.HasSuffix(n, ".ip6.arpa") ||
@@ -203,6 +316,9 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 		answer, retry, err = e.exchangeDNSOnce(attemptCtx, q, wire)
 		done()
 		if err == nil || !retry {
+			if err == nil && answer != nil && answer.Rcode == dns.RcodeSuccess && len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
+				e.recordDNSHost(strings.ToLower(strings.TrimSuffix(q.Question[0].Name, ".")), answer.Answer)
+			}
 			return answer, err
 		}
 		if attempt < 2 {

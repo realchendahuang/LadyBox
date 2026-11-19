@@ -15,7 +15,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
-const macCLIInstall = "/usr/local/libexec/cage-cli"
+const macCLIInstall = "/usr/local/libexec/ws-cli"
 
 const macOSLegacyWorkspaceNotice = "此历史会话仍使用原来的客机目录，文件保留在虚拟 Mac 内。要使用共享项目，请添加项目文件夹后新建会话。"
 
@@ -26,7 +26,7 @@ func (s *Server) macOSLegacyWorkspace(record *mobileRecord) string {
 		record.Workspace != s.environmentDir() && record.Workspace != cage.EnvironmentIdentityDir(s.profile) {
 		return ""
 	}
-	root := path.Join("/Users", s.macosGuest.User, ".local/share/cage/workspace")
+	root := path.Join("/Users", s.macosGuest.User, ".local/share/workbench/workspace")
 	if record.GuestWorkspace != path.Clean(record.GuestWorkspace) || !cliWorkspaceWithin(record.GuestWorkspace, root, false) {
 		return ""
 	}
@@ -41,7 +41,7 @@ func (s *Server) linuxWorkHome() string {
 			return p.WorkHomePath()
 		}
 	}
-	return "/home/cage"
+	return "/home/devuser"
 }
 
 func isHostTempPath(hostPath string) bool {
@@ -77,7 +77,8 @@ func linuxProjectPath(workHome, hostDirectory string) string {
 		}
 	}
 	cleanSlug := strings.Trim(slug.String(), "-.")
-	if cleanSlug == "" {
+	lowerSlug := strings.ToLower(cleanSlug)
+	if cleanSlug == "" || strings.Contains(lowerSlug, "ladybox") || strings.Contains(lowerSlug, "cage") {
 		cleanSlug = "project"
 	}
 	if len(cleanSlug) > 40 {
@@ -85,7 +86,7 @@ func linuxProjectPath(workHome, hostDirectory string) string {
 	}
 	digest := sha256.Sum256([]byte(raw))
 	if workHome == "" {
-		workHome = "/home/cage"
+		workHome = "/home/devuser"
 	}
 	return path.Join(workHome, "Projects", fmt.Sprintf("%s-%x", cleanSlug, digest[:6]))
 }
@@ -94,8 +95,15 @@ func (s *Server) cliWorkspace(workspace string) string {
 	if s.macosGuest != nil {
 		return macOSProjectPath(s.macosGuest.User, workspace)
 	}
-	if workspace == "" || workspace == s.environmentDir() || isClientMountPath(workspace) || s.windowsGuest != nil {
+	if workspace == "" || isClientMountPath(workspace) || s.windowsGuest != nil {
 		return guestPath(workspace)
+	}
+	if workspace == s.environmentDir() {
+		raw := guestPath(workspace)
+		if hostUserHomePathRe.MatchString(raw) && !isHostTempPath(workspace) {
+			return path.Join(s.linuxWorkHome(), "Workspace")
+		}
+		return raw
 	}
 	return linuxProjectPath(s.linuxWorkHome(), workspace)
 }
@@ -110,5 +118,5 @@ func (s *Server) cliHelperCommand(mode, argument string) string {
 func (s *Server) macOSClaudeLaunch(workspace, payload string) string {
 	// The signed project helper rechecks the exact mount and its GUI user's
 	// approval before granting the CLI a controlling terminal and that cwd.
-	return "exec " + shellescape.QuoteCommand([]string{"/usr/local/libexec/cage-macos-terminal", "--claude", s.cliWorkspace(workspace), payload})
+	return "exec " + shellescape.QuoteCommand([]string{"/usr/local/libexec/ws-macos-terminal", "--claude", s.cliWorkspace(workspace), payload})
 }

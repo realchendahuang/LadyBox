@@ -16,7 +16,7 @@ type PermissionRequest struct {
 }
 
 const maxApprovalBytes = 8 << 10
-const initRequestID = "cage-cli-initialize"
+const initRequestID = "cli-session-init"
 
 // Claude Code uses the same bidirectional JSONL control protocol as its Agent
 // SDK. In supervised mode a second framing layer keeps the guest process lease
@@ -155,7 +155,7 @@ func (p *approvalStream) control(kind string, line []byte) error {
 }
 
 func (p *approvalStream) answerLocked(id string, allowed bool, input json.RawMessage) error {
-	answer := map[string]any{"behavior": "deny", "message": "Cage did not approve this tool call."}
+	answer := map[string]any{"behavior": "deny", "message": "Tool call was not approved by the user."}
 	if allowed {
 		answer = map[string]any{"behavior": "allow", "updatedInput": input}
 	}

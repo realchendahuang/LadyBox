@@ -137,6 +137,13 @@ func TestImportCompilesOnlyOwnedNetworkBoundary(t *testing.T) {
 	if config["unified-delay"] != true {
 		t.Fatal("node latency includes connection setup instead of an established-connection request")
 	}
+	if config["secret"] != s.Auth {
+		t.Fatalf("controller socket missing bearer secret: %v", config["secret"])
+	}
+	sniffer, ok := config["sniffer"].(map[string]any)
+	if !ok || sniffer["enable"] != true || sniffer["override-destination"] != true || sniffer["parse-pure-ip"] != true {
+		t.Fatalf("runtime missing TLS/HTTP destination sniffer: %v", config["sniffer"])
+	}
 	if s.Sources[0].Nodes[1].Config["dialer-proxy"] != s.Sources[0].Nodes[0].ID {
 		t.Fatal("chain not namespaced")
 	}
@@ -248,6 +255,9 @@ func checkMieruRuntime(t *testing.T, profile string, s Store) {
 		t.Fatal("runtime lost imported nodes")
 	}
 	for _, node := range config.Proxies {
+		if node["udp"] != false || node["ip-version"] != "ipv4" {
+			t.Fatalf("runtime node did not enforce ipv4 / udp=false: %v", node)
+		}
 		if node["type"] == "mieru" && (node["transport"] == nil || node["udp"] != false) {
 			t.Fatal("runtime lost Mieru transport or enabled guest UDP")
 		}

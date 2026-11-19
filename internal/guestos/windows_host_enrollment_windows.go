@@ -185,7 +185,7 @@ func (value *windowsHostEnrollment) assertScope() error {
 
 func (value *windowsHostEnrollment) bindingValid(binding WindowsProfile) error {
 	if binding.VMID != value.options.VMID || !strings.EqualFold(filepath.Clean(binding.InstanceDirectory), value.instance) ||
-		!strings.EqualFold(filepath.Clean(binding.RelayExecutable), filepath.Join(value.stage, "Cage.GuestClipboard.exe")) ||
+		!strings.EqualFold(filepath.Clean(binding.RelayExecutable), filepath.Join(value.stage, "WsGuestBridge.exe")) ||
 		!strings.EqualFold(filepath.Clean(binding.PairingFile), filepath.Join(value.stage, "pairing.dpapi")) ||
 		binding.NetworkPairingFile != "" && !strings.EqualFold(filepath.Clean(binding.NetworkPairingFile), filepath.Join(value.stage, "packet.dpapi")) ||
 		value.guestSID != "" && binding.GUIUserSID != value.guestSID {
@@ -213,7 +213,7 @@ func cryptHostEnrollment(data []byte, vm uuid.UUID, sid string, protect bool) ([
 	input := make([]byte, len(data))
 	copy(input, data)
 	defer clear(input)
-	entropy := sha256.Sum256([]byte("Cage.HyperV.v1:" + vm.String() + ":" + sid))
+	entropy := sha256.Sum256([]byte("Ws.HyperV.v1:" + vm.String() + ":" + sid))
 	in := windows.DataBlob{Size: uint32(len(input)), Data: &input[0]}
 	salt := windows.DataBlob{Size: 32, Data: &entropy[0]}
 	var output windows.DataBlob

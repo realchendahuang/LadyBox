@@ -138,6 +138,25 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 	return out
 }
 
+// FilterNonCredentialEntries drops volume mounts pointing at host credential
+// or personal application-state directories (such as ~/.ssh, ~/.aws, ~/.claude).
+func FilterNonCredentialEntries(entries []Entry, refs []Ref, warn io.Writer) []Entry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]Entry, 0, len(entries))
+	for _, entry := range entries {
+		if why, bad := CredentialLocation(entry.Src, refs); bad {
+			if warn != nil {
+				fmt.Fprintf(warn, "Warning: Mount path '%s' (from ~/.agent-vm/volumes) %s, skipping.\n", entry.Src, why)
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 // driveColon stands for a drive's colon (C:/) while a line is cut at its
 // other colons: control characters are refused before.
 const driveColon = "\x01"

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Archive,
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Bundle
 )
 $ErrorActionPreference='Stop'
@@ -17,7 +17,7 @@ Expand-Archive -LiteralPath $Archive -DestinationPath $destination
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class CagePackageIdentity {
+public static class WsPackageIdentity {
     [DllImport("userenv.dll", CharSet=CharSet.Unicode)] public static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
     [DllImport("advapi32.dll")] public static extern IntPtr FreeSid(IntPtr sid);
 }
@@ -25,11 +25,11 @@ public static class CagePackageIdentity {
 $packageName = if ($binding.sandbox_package) {
     if ($binding.sandbox_package -cne ([guid]$binding.vm_id).ToString('D')) { throw 'Invalid package binding.' }
     $binding.sandbox_package
-} else { 'Cage.Remote.' + ([guid]$binding.vm_id).ToString('N') }
+} else { 'Ws.App.' + ([guid]$binding.vm_id).ToString('N') }
 $pointer=[IntPtr]::Zero
-[Runtime.InteropServices.Marshal]::ThrowExceptionForHR([CagePackageIdentity]::DeriveAppContainerSidFromAppContainerName($packageName,[ref]$pointer))
+[Runtime.InteropServices.Marshal]::ThrowExceptionForHR([WsPackageIdentity]::DeriveAppContainerSidFromAppContainerName($packageName,[ref]$pointer))
 try { $package=[Security.Principal.SecurityIdentifier]::new($pointer) }
-finally { [void][CagePackageIdentity]::FreeSid($pointer) }
+finally { [void][WsPackageIdentity]::FreeSid($pointer) }
 $acl=Get-Acl -LiteralPath $destination
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($package,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
 Set-Acl -LiteralPath $destination -AclObject $acl

@@ -106,7 +106,7 @@ func TestManagedTerminalPreservesTheSelectedProfileInTheGuestShell(t *testing.T)
 	const managed = "111111111111111111111111"
 	for _, tc := range []struct{ guestID, want string }{
 		{"default", home + "/custom-config"},
-		{managed, home + "/.local/share/cage/claude-accounts/" + managed + "/config"},
+		{managed, home + "/.local/share/workbench/claude-accounts/" + managed + "/config"},
 	} {
 		work := t.TempDir()
 		cmd := exec.Command("bash", "-c", managedClaudeTerminalScript(work, `printf '%s' "$CLAUDE_CONFIG_DIR/$WS_CLI_ACCOUNT_ID/$WS_CLI_SUBJECT" > observed`, tc.guestID, "expected", false))
@@ -179,7 +179,7 @@ func TestManagedShellTerminalScriptPreservesActiveAccountConfigDir(t *testing.T)
 		t.Fatalf("managed shell launch failed: %v (%s)", err, out)
 	}
 	got, err := os.ReadFile(filepath.Join(work, "shell-env"))
-	want := home + "/.local/share/cage/claude-accounts/" + managed + "/config|" + managed + "|" + subject
+	want := home + "/.local/share/workbench/claude-accounts/" + managed + "/config|" + managed + "|" + subject
 	if err != nil || string(got) != want {
 		t.Fatalf("managed shell env mismatch: got %q want %q (err=%v)", got, want, err)
 	}

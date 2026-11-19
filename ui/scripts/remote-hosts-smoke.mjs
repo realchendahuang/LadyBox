@@ -35,7 +35,7 @@ try {
   await page.goto(entry.url);
   await page.getByRole("complementary", { name: "SSH 主机", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "使用本机" }).count(), 0, "thin client must not offer local workloads");
-  assert.equal(await page.getByRole("button", { name: "创建本地账户" }).count(), 0, "local account must not block remote setup");
+  assert.equal(await page.getByRole("heading", { name: "为 Lady Box 准备独立环境" }).count(), 0, "local initialization must not block remote setup");
   await page.getByRole("button", { name: "添加远程主机" }).click();
   await page.getByLabel("主机名称", { exact: true }).fill("隔离 UI 测试主机");
   await page.getByLabel("服务器地址", { exact: true }).fill("127.0.0.1");
@@ -78,7 +78,7 @@ try {
   await page.getByRole("button", { name: "连接此主机" }).click();
   await page.getByText("SSH 密钥不存在或文件权限不安全", { exact: true }).waitFor();
   assert.equal(await page.getByRole("complementary", { name: "SSH 主机", exact: true }).count(), 1, "failed remote connection must retain host management");
-  assert.equal(await page.getByRole("button", { name: "创建本地账户" }).count(), 0, "failure must not fall back to a local account");
+  assert.equal(await page.getByRole("heading", { name: "为 Lady Box 准备独立环境" }).count(), 0, "failure must not fall back to local initialization");
   await page.screenshot({ path: join(artifacts, "remote-host-error.png"), fullPage: true });
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.getByLabel("主机名称", { exact: true }).fill("修改后的测试主机");

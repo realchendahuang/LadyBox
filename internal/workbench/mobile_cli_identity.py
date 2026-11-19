@@ -368,7 +368,7 @@ def official_turn(helper_path, account, args, snapshot, sid, resume, verify_only
 
 
 def bind(session_id, resume, material):
-    directory = Path(os.environ["CAGE_CLI_STATE_ROOT"]).parent / "mobile-cli-identities" if os.name == "nt" else Path.home() / ".local/share/cage/mobile-cli-identities"
+    directory = Path(os.environ["CAGE_CLI_STATE_ROOT"]).parent / "mobile-cli-identities" if os.name == "nt" else Path.home() / ".local/share/workbench/mobile-cli-identities"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / session_id
     serialized = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()

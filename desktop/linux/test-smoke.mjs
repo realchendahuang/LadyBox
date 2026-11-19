@@ -107,9 +107,6 @@ try {
   }
   current = await api('client/commit', { connection_id: original, candidate_id: pending.id, local_action: 'auto' });
   if (current.mode !== 'local' || current.connection_id === original) throw new Error('Local workbench generation was not selected.');
-  const password = randomBytes(24).toString('base64url');
-  const account = await api('account/create', { username: 'Linux Smoke', password, confirm_password: password }, current.connection_id);
-  if (!account.unlocked) throw new Error('Could not prepare the isolated unlocked test account.');
   env.CAGE_SMOKE_STORAGE_MARKER = randomBytes(24).toString('hex');
   for (const phase of ['seed', 'verify']) {
     env.CAGE_SMOKE_STORAGE_PHASE = phase;
@@ -120,7 +117,7 @@ try {
     if (pass.success !== true || pass.storageMarkerMatched !== true) throw new Error(`Native storage ${phase} evidence is incomplete.`);
   }
   const evidence = JSON.parse(await readFile(output, 'utf8'));
-  for (const key of ['success', 'nativeBridgeReady', 'authenticated', 'accountUnlocked', 'workbenchRendered', 'workbenchReadyAcknowledged', 'statusReceived', 'settingsReceived', 'unauthenticatedBridgeDenied', 'localStoragePersisted']) {
+  for (const key of ['success', 'nativeBridgeReady', 'authenticated', 'workbenchRendered', 'workbenchReadyAcknowledged', 'statusReceived', 'settingsReceived', 'unauthenticatedBridgeDenied', 'localStoragePersisted']) {
     if (evidence[key] !== true) throw new Error(`Native smoke report lacks ${key}.`);
   }
   if ((await stat(output + '.png')).size < 1024) throw new Error('Native screenshot is missing or empty.');

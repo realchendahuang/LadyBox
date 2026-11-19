@@ -186,9 +186,6 @@ func TestIsolatedWorkbench(t *testing.T) {
 	}
 	mobileOrigin := mobileEntry.Scheme + "://" + mobileEntry.Host
 	call(mobileOrigin, "POST", "/link-session", map[string]string{"token": mobileEntry.Fragment}, 204)
-	call(mobileOrigin, "GET", "/api/mobile/cli/projects", nil, 423)
-	pass := hex.EncodeToString(adminBytes[:16])
-	call(desktopOrigin, "POST", "/api/account/create", map[string]string{"username": "isolated-mobile", "password": pass, "confirm_password": pass}, 200)
 	var projects struct{ Projects []struct{ Path string } }
 	if json.Unmarshal(call(mobileOrigin, "GET", "/api/mobile/cli/projects", nil, 200), &projects) != nil || len(projects.Projects) == 0 {
 		t.Fatal("no projects from isolated workbench")
@@ -208,10 +205,6 @@ func TestIsolatedWorkbench(t *testing.T) {
 	if after := awaitFile(filepath.Join(profile, "workbench.json")); !bytes.Equal(before, after) {
 		t.Fatal("mobile session changed desktop preferences")
 	}
-	call(mobileOrigin, "POST", "/api/account/lock", map[string]string{}, 404)
-	call(desktopOrigin, "POST", "/api/account/lock", map[string]string{}, 200)
-	call(mobileOrigin, "GET", "/api/mobile/cli/sessions/"+id, nil, 423)
-	call(desktopOrigin, "POST", "/api/account/unlock", map[string]string{"password": pass}, 200)
 	savedFile := filepath.Join(dir, "saved-connection.json")
 	stopHost := start("host", "--state", stateHost, "--relay", rs.URL, "--admin-token-file", tokenFile, "--connection-out", savedFile, "--cage-bin", cage, "--config", config)
 	awaitFile(savedFile)

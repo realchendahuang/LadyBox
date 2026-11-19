@@ -14,7 +14,7 @@ func writeMacOSSSHConfig(t *testing.T, profile string, port int) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := "Host lima-mac\n User cageprovision\n Port " + strconv.Itoa(port) + "\n"
+	cfg := "Host lima-mac\n User wsprovision\n Port " + strconv.Itoa(port) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "ssh.config"), []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +40,8 @@ func TestMacOSScreenSharingSSHArgs(t *testing.T) {
 	if slices.Contains(got, "ClearAllForwardings=yes") {
 		t.Fatal("screen sharing SSH must not clear local forwards")
 	}
-	if slices.Contains(got, "cageprovision") {
-		t.Fatal("forward must use the ordinary guest account, not cageprovision")
+	if slices.Contains(got, "wsprovision") {
+		t.Fatal("forward must use the ordinary guest account, not wsprovision")
 	}
 
 	// The Lima SSH port is reread each call because it changes between boots.

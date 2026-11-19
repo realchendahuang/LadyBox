@@ -154,7 +154,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
   useEffect(() => {
     if (preview) return;
     const session = connectDisplay(stage.current, next => {
-      if (!next.frame) {gesture.current = null; setKeyboard(""); setFavorites(false);}
+      if (!next.frame) {gesture.current = null; setKeyboard(""); setFavorites(false); if (!desktop) setReading(false);}
       setState(next);
     }, id, start, tool, initialURL);
     controls.current = session;
@@ -298,6 +298,14 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
         {tool === "claude" && <Tool label="网页地址" aria-pressed={showAddress} icon={Globe2} disabled={!frame} onClick={() => {setAddressNotice(""); setShowAddress(!showAddress);}} />}
         {tool === "browser" && <Tool label="收藏夹" icon={BookOpen} disabled={!frame} aria-expanded={favorites}
           onClick={() => {gesture.current = null; controls.current.cancelScroll(); setFavorites(!favorites);}} />}
+        <button type="button" className="action" disabled={!frame} aria-pressed={reading}
+          onClick={() => {
+            const next = !reading;
+            setReading(next);
+            controls.current?.setWide(next);
+          }}>
+          {reading ? <Maximize size={17} /> : <Monitor size={17} />}{reading ? "适应手机" : "宽屏桌面"}
+        </button>
         <Tool label="重新加载网页" icon={RotateCw} disabled={!frame || state.busy || favorites} onClick={() => send({type:"reload"}, frame)} />
       </>}
       <Tool label="输入文字" icon={Keyboard} disabled={!focus || state.busy || favorites}
@@ -305,6 +313,6 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
         </m.nav>
       )}
     </AnimatePresence>
-    {desktop && frame?.login_supported === false && <p className="remote-home-note" role="status">需要登录时，请在电脑的 Lady Box 中完成 Claude Desktop 登录，手机会继续使用同一登录状态。</p>}
+    {desktop && frame?.login_supported === false && <p className="remote-home-note" role="status">请在电脑端完成登录</p>}
   </section>;
 }

@@ -3,8 +3,10 @@ package workbench
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -12,12 +14,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/containers/gvisor-tap-vsock/pkg/virtualnetwork"
+	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
@@ -28,7 +32,19 @@ type windowsHostNetwork struct {
 	done   chan struct{}
 }
 
+// windowsPacketMACs deterministically derives unique Hyper-V OUI (00:15:5d)
+// gateway and guest MAC addresses per VM UUID, matching NetworkRuntime.cs.
 const windowsPacketDisconnectedReason = "Windows 客机网络通道已断开，等待重新检查"
+
+func windowsPacketMACs(vmID uuid.UUID) (gatewayMAC, guestMAC string) {
+	digest := sha256.Sum256([]byte("windows-packet-mac-v1:" + strings.ToLower(vmID.String())))
+	gw := [6]byte{0x00, 0x15, 0x5d, digest[0] & 0x7f, digest[1], (digest[2] & 0xfc) | 0x02}
+	guest := [6]byte{0x00, 0x15, 0x5d, digest[3] & 0x7f, digest[4], (digest[5] & 0xfc) | 0x03}
+	format := func(b [6]byte) string {
+		return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3], b[4], b[5])
+	}
+	return format(gw), format(guest)
+}
 
 func (s *Server) startWindowsNetwork() error {
 	s.mu.Lock()
@@ -124,9 +140,10 @@ func ServeWindowsPacketNetwork(configPath string) error {
 			stop()
 		}
 	}()
+	gatewayMAC, guestMAC := windowsPacketMACs(binding.VMID)
 	network, err := virtualnetwork.New(&types.Configuration{
-		Subnet: "192.168.127.0/24", GatewayIP: "192.168.127.1", GatewayMacAddress: "00:15:5d:e4:0c:dd", MTU: 1500,
-		DHCPStaticLeases: map[string]string{"192.168.127.2": "00:15:5d:e4:0c:ee"},
+		Subnet: "192.168.127.0/24", GatewayIP: "192.168.127.1", GatewayMacAddress: gatewayMAC, MTU: 1500,
+		DHCPStaticLeases: map[string]string{"192.168.127.2": guestMAC},
 		NAT:              map[string]string{}, Forwards: map[string]string{}, Outbound: gate.Allows, DialContext: gate.DialContext, DNSExchange: gate.ExchangeDNS,
 	})
 	if err != nil {

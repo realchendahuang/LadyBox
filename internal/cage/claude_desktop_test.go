@@ -16,7 +16,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 	if err != nil {
 		t.Skip("node unavailable")
 	}
-	for _, identity := range []string{"cage", "cage-browser"} {
+	for _, identity := range []string{"devuser", "webuser"} {
 		for _, tc := range []struct {
 			name, url, path, login string
 			fail, parameter        bool
@@ -50,7 +50,7 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 				}
 				// Preserve the production shell flow; sudo only substitutes the two
 				// guest identities and the app. Node performs the real HTTP request.
-				sudo := "#!/bin/sh\nshift\nuser=$1\nshift\nif [ \"$user\" = cage ]; then exit \"$CALLBACK_EXIT\"; fi\nif [ \"$TEST_IDENTITY\" = cage-browser ]; then echo 'sudo denied' >&2; exit 1; fi\nshift\nexec \"$TEST_NODE\" \"$@\"\n"
+				sudo := "#!/bin/sh\nshift\nuser=$1\nshift\nif [ \"$user\" = devuser ]; then exit \"$CALLBACK_EXIT\"; fi\nif [ \"$TEST_IDENTITY\" = webuser ]; then echo 'sudo denied' >&2; exit 1; fi\nshift\nexec \"$TEST_NODE\" \"$@\"\n"
 				if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(sudo), 0755); err != nil {
 					t.Fatal(err)
 				}
@@ -121,8 +121,8 @@ func TestTailnetBrowserOpenPassesOnlyReturnSignal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "id"), []byte("#!/bin/sh\nprintf '%s' \"$TEST_IDENTITY\""), 0755); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(guestOpen, "/usr/local/bin/cage-tailnet", helper)
-	for _, identity := range []string{"cage", "cage-browser"} {
+	script := strings.ReplaceAll(guestOpen, "/usr/local/bin/ws-tailnet", helper)
+	for _, identity := range []string{"devuser", "webuser"} {
 		cmd := exec.Command("sh", "-c", script, "open", "tailscale://return?code=private-fixture")
 		cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "TEST_IDENTITY="+identity)
 		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "--browser-return\n" {

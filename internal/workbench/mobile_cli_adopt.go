@@ -63,8 +63,6 @@ func (s *Server) promoteMobileConversation(ctx context.Context, id string) error
 		}
 		config = result.Config
 	}
-	s.account.mu.Lock()
-	defer s.account.mu.Unlock()
 	if !s.mobileAuthorized(ctx) {
 		return errMobileLocked
 	}

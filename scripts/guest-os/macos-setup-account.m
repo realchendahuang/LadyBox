@@ -9,8 +9,8 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-static NSString *const directory = @"/var/db/cage-initial-setup";
-static NSString *const setup = @"cagesetup";
+static NSString *const directory = @"/var/db/ws-initial-setup";
+static NSString *const setup = @"wssetup";
 
 static void require(BOOL ok, const char *reason) {
     if (!ok) { fprintf(stderr, "%s\n", reason); exit(1); }
@@ -159,10 +159,10 @@ int main(int argc, const char **argv) {
         BOOL password = argc == 4 && strcmp(argv[1], "password") == 0;
         require(prepare || password || argc == 1, "Invalid first setup operation.");
         struct stat st;
-        require(getuid() == 0 && cageIsVirtualMac() && lstat("/var/db/cage-guest-os", &st) == 0 &&
+        require(getuid() == 0 && cageIsVirtualMac() && lstat("/var/db/ws-guest-os", &st) == 0 &&
             S_ISREG(st.st_mode) && st.st_uid == 0 && !(st.st_mode & 022) &&
-            [[NSString stringWithContentsOfFile:@"/var/db/cage-guest-os" encoding:NSUTF8StringEncoding error:NULL] isEqual:@"macos\n"],
-            "Run as root in the selected Cage virtual Mac.");
+            [[NSString stringWithContentsOfFile:@"/var/db/ws-guest-os" encoding:NSUTF8StringEncoding error:NULL] isEqual:@"macos\n"],
+            "Run as root in the selected virtual Mac.");
         umask(077);
         if (prepare && mkdir(directory.fileSystemRepresentation, 0700) != 0) require(errno == EEXIST, "Cannot create private receipt directory.");
         require(lstat(directory.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == 0 && !(st.st_mode & 077),
@@ -190,19 +190,19 @@ int main(int argc, const char **argv) {
                 [[NSUUID alloc] initWithUUIDString:receipt[@"installation"]] && (!install || [receipt[@"installation"] isEqual:install]),
                 "The setup account belongs to a different installation.");
         } else {
-            require(!record && !getpwnam("cagesetup"), "A user already has the setup name; no account was modified.");
+            require(!record && !getpwnam("wssetup"), "A user already has the setup name; no account was modified.");
             int uid = 502;
             while (uid < 1000 && getpwuid(uid)) uid++;
             require(uid < 1000, "No free local setup UID.");
             receipt = [@{@"installation":install, @"guid":NSUUID.UUID.UUIDString, @"uid":@(uid), @"state":@"creating"} mutableCopy];
         }
-        NSString *ordinaryName = argc == 4 ? @(argv[3]) : receipt[@"user"] ?: @"cage";
+        NSString *ordinaryName = argc == 4 ? @(argv[3]) : receipt[@"user"] ?: @"devuser";
         NSRegularExpression *userPattern = [NSRegularExpression regularExpressionWithPattern:@"^[a-z][a-z0-9_]{0,30}$" options:0 error:NULL];
         require([userPattern numberOfMatchesInString:ordinaryName options:0 range:NSMakeRange(0,ordinaryName.length)] == 1 &&
-            ![@[@"root",@"cagesetup",@"cageprovision"] containsObject:ordinaryName], "Invalid ordinary guest username.");
-        require(!data || [ordinaryName isEqual:receipt[@"user"] ?: @"cage"], "The receipt belongs to another ordinary account.");
+            ![@[@"root",@"wssetup",@"wsprovision"] containsObject:ordinaryName], "Invalid ordinary guest username.");
+        require(!data || [ordinaryName isEqual:receipt[@"user"] ?: @"devuser"], "The receipt belongs to another ordinary account.");
         ODRecord *ordinary = users(node, ordinaryName).firstObject;
-        require(node && admin && ordinary && !member(admin, ordinary), "The regular Cage user must not be a guest administrator.");
+        require(node && admin && ordinary && !member(admin, ordinary), "The regular guest user must not be a guest administrator.");
         NSString *ordinaryGUID = [ordinary valuesForAttribute:kODAttributeTypeGUID error:NULL].firstObject;
         require(ordinaryGUID && (!receipt[@"ordinary_guid"] || [receipt[@"ordinary_guid"] isEqual:ordinaryGUID]), "The ordinary guest account has changed.");
         receipt[@"user"] = ordinaryName; receipt[@"ordinary_guid"] = ordinaryGUID;
@@ -228,7 +228,7 @@ int main(int argc, const char **argv) {
                 require([phase isEqual:@"creating"] && !getpwuid([receipt[@"uid"] intValue]), "Setup account disappeared or its UID is in use.");
                 record = [node createRecordWithRecordType:kODRecordTypeUsers name:setup attributes:@{
                     kODAttributeTypeGUID:@[receipt[@"guid"]], kODAttributeTypeUniqueID:@[uid],
-                    kODAttributeTypePrimaryGroupID:@[@"20"], kODAttributeTypeFullName:@[@"Cage Setup"],
+                    kODAttributeTypePrimaryGroupID:@[@"20"], kODAttributeTypeFullName:@[@"System Setup"],
                     kODAttributeTypeNFSHomeDirectory:@[@"/var/empty"], kODAttributeTypeUserShell:@[@"/bin/sh"],
                     @"dsAttrTypeNative:IsHidden":@[@"1"]
                 } error:NULL];
@@ -252,7 +252,7 @@ int main(int argc, const char **argv) {
             // Keep the disabled directory record. Its home is the shared system
             // directory /var/empty and must never be processed as a deletable home.
             if (record) retire(node, admin, record);
-            require(!member(admin,ordinary), "The regular Cage user is a guest administrator.");
+            require(!member(admin,ordinary), "The regular guest user is a guest administrator.");
             receipt[@"state"] = @"retired";
         }
         save(receipt,file);

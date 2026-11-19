@@ -754,18 +754,16 @@ static gboolean start_smoke(gpointer data) {
         "if(phase==='verify'&&storageMarkerMatched)localStorage.removeItem(storageKey);"
         "stage='bridge';const bridge=window.cageNativeBridge;"
         "let unauthenticatedBridgeDenied=false;try{await window.webkit.messageHandlers.cageTransport.postMessage({token:'invalid',request:{action:'clipboardRead'}});}catch{unauthenticatedBridgeDenied=true;}"
-        "stage='account-device';const native=await bridge.postMessage({action:'accountDevice',operation:'status'});"
         "stage='app-update';const update=await bridge.postMessage({action:'appUpdate',operation:'status'});"
         "stage='context';const context=await (await fetch('/api/client/context')).json();"
         "if(context.desktop_gateway&&context.mode!=='local')throw new Error('local workbench not selected');"
         "const scoped={headers:{'X-Cage-Connection':context.connection_id}};"
-        "stage='account';const accountResponse=await fetch('/api/account',scoped);const account=await accountResponse.json();"
         "stage='status';const stateResponse=await fetch('/api/status',scoped);const state=await stateResponse.json();"
         "stage='settings';const settingsResponse=await fetch('/api/settings',scoped);await settingsResponse.json();"
         "const root=document.getElementById('root');"
         "const rendered=!!root&&root.innerText.trim().length>40&&root.querySelectorAll('button').length>3;"
-        "const success=rendered&&accountResponse.ok&&account.unlocked===true&&stateResponse.ok&&settingsResponse.ok&&native.supported===false&&update.phase==='manual'&&unauthenticatedBridgeDenied&&storageMarkerMatched;"
-        "return {success,nativeBridgeReady:true,authenticated:accountResponse.ok,accountUnlocked:account.unlocked===true,"
+        "const success=rendered&&stateResponse.ok&&settingsResponse.ok&&update.phase==='manual'&&unauthenticatedBridgeDenied&&storageMarkerMatched;"
+        "return {success,nativeBridgeReady:true,authenticated:stateResponse.ok,"
         "workbenchRendered:rendered,workbenchReadyAcknowledged:true,statusReceived:stateResponse.ok,settingsReceived:settingsResponse.ok,unauthenticatedBridgeDenied,"
         "storageMarkerMatched,localStoragePersisted:phase==='verify'&&storageMarkerMatched};"
         "}catch(error){return {success:false,stage,errorName:error.name};}", phase, marker);
@@ -820,9 +818,6 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
                 g_idle_add(start_smoke, NULL);
             }
         }
-    } else if (!strcmp(name, "accountDevice")) {
-        if (!strcmp(text_member(request, "operation"), "status")) reply_json(reply, context, "{\"supported\":false}");
-        else reply_error(reply, "Linux 版本使用 Lady Box 账户密码解锁。");
     } else if (!strcmp(name, "appReference")) {
         const char *kind = text_member(request, "kind");
         const char *uri = !strcmp(kind, "source") ? "https://github.com/realchendahuang/LadyBox/commits/main"
@@ -1011,18 +1006,6 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
                 g_clear_object(&stream); g_clear_object(&info); g_object_unref(file); g_free(contents);
             }
             g_free(path);
-        }
-    } else if (!strcmp(name, "saveRecoveryKey")) {
-        const char *key = text_member(request, "key");
-        if (strlen(key) != 71 || !g_regex_match_simple("^[A-F0-9]{8}(-[A-F0-9]{8}){7}$", key, 0, 0)) reply_error(reply, "恢复密钥格式无效。");
-        else if (app.picker_open) reply_error(reply, "请先完成当前文件选择。");
-        else {
-            char *path = choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "保存账户恢复密钥", "账户恢复密钥.txt");
-            char *contents = g_strconcat(key, "\n", NULL);
-            if (!path) reply_json(reply, context, "false");
-            else if (g_file_set_contents_full(path, contents, -1, G_FILE_SET_CONTENTS_CONSISTENT | G_FILE_SET_CONTENTS_DURABLE, 0600, NULL)) reply_json(reply, context, "true");
-            else reply_error(reply, "恢复密钥未能保存，请检查保存位置的权限。");
-            g_free(contents); g_free(path);
         }
     } else if (!strcmp(name, "exportTheme")) {
         const char *contents = text_member(request, "text");
@@ -1312,11 +1295,10 @@ static gboolean smoke_diagnostics(gpointer data) {
     (void)data;
     if (app.ready || !app.web) return G_SOURCE_REMOVE;
     const char *body =
-        "const account=await fetch('/api/account');const state=await fetch('/api/status');const settings=await fetch('/api/settings');"
-        "let unlocked=false;try{unlocked=(await account.json()).unlocked===true;}catch{}"
+        "const state=await fetch('/api/status');const settings=await fetch('/api/settings');"
         "const descriptor=Object.getOwnPropertyDescriptor(window,'webkit');"
         "return {bridgeAvailable:!!window.cageNativeBridge,bridgeInit:window.cageLinuxBridgeInit||'not-injected',webkitConfigurable:descriptor?.configurable,transportPresent:!!window.webkit?.messageHandlers?.cageTransport,readyState:document.readyState,"
-        "renderedButtons:document.querySelectorAll('button').length,accountStatus:account.status,accountUnlocked:unlocked,statusStatus:state.status,settingsStatus:settings.status};";
+        "renderedButtons:document.querySelectorAll('button').length,statusStatus:state.status,settingsStatus:settings.status};";
     webkit_web_view_call_async_javascript_function(app.web, body, -1, NULL, NULL, "cage-smoke-diagnostics", NULL, smoke_diagnostics_ready, NULL);
     return G_SOURCE_REMOVE;
 }
@@ -1345,7 +1327,7 @@ int main(int argc, char **argv) {
         if (app.storage_phase && (g_strcmp0(app.storage_phase, "seed") && g_strcmp0(app.storage_phase, "verify"))) return 2;
         if (app.storage_phase && (!app.storage_marker || !*app.storage_marker || strlen(app.storage_marker) > 128)) return 2;
     } else if (argc != 1) {
-        g_printerr("Usage: cage-desktop [--version | --self-test | --smoke-test /absolute/report.json]\nSmoke tests require an isolated LADYBOX_CONFIG with an unlocked test account.\n");
+        g_printerr("Usage: cage-desktop [--version | --self-test | --smoke-test /absolute/report.json]\nSmoke tests require an isolated LADYBOX_CONFIG.\n");
         return 2;
     }
     if (geteuid() == 0) { g_printerr("Lady Box 桌面需要以普通用户运行，请勿使用 sudo 启动。\n"); return 1; }

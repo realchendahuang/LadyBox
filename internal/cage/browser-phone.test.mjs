@@ -8,24 +8,39 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { PhoneBrowser, expandAcceptLanguages, mobileUserAgentOverride } from "./browser-phone.mjs";
+import { PhoneBrowser, expandAcceptLanguages, nativeDesktopUserAgentOverride } from "./browser-phone.mjs";
 import { webAddress } from "./browser-phone-network.mjs";
 import { pathToFileURL } from "node:url";
 import { playwrightPhonePipe } from "../../scripts/guest-os/windows-phone-browser.mjs";
 
-test("phone persona builds a coherent Android Chrome Mobile UA and Client Hints without HeadlessChrome", () => {
-  const override = mobileUserAgentOverride({
-    product: "HeadlessChrome/135.0.7049.41",
+test("phone browser preserves authentic native desktop UA and Client Hints without mobile spoofing", () => {
+  const macOverride = nativeDesktopUserAgentOverride({
+    product: "Chrome/135.0.7049.41",
     userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/135.0.7049.41 Safari/537.36",
-  }, "ja-JP");
-  assert.doesNotMatch(override.userAgent, /HeadlessChrome|Macintosh|Windows NT|X11/);
-  assert.match(override.userAgent, /Android 14; Pixel 8.*Chrome\/135\.0\.0\.0 Mobile Safari\/537\.36/);
-  assert.equal(override.platform, "Linux armv81");
-  assert.equal(override.acceptLanguage, "ja-JP,ja,en-US,en");
-  assert.equal(override.userAgentMetadata.platform, "Android");
-  assert.equal(override.userAgentMetadata.platformVersion, "14.0.0");
-  assert.equal(override.userAgentMetadata.model, "Pixel 8");
-  assert.equal(override.userAgentMetadata.mobile, true);
+  }, "ja-JP", "darwin", "arm64");
+  assert.doesNotMatch(macOverride.userAgent, /HeadlessChrome|Android|Pixel|Mobile/);
+  assert.match(macOverride.userAgent, /Macintosh; Intel Mac OS X.*Chrome\/135\.0\.7049\.41/);
+  assert.equal(macOverride.platform, "MacIntel");
+  assert.equal(macOverride.acceptLanguage, "ja-JP,ja,en-US,en");
+  assert.equal(macOverride.userAgentMetadata.platform, "macOS");
+  assert.equal(macOverride.userAgentMetadata.architecture, "arm");
+  assert.equal(macOverride.userAgentMetadata.bitness, "64");
+  assert.equal(macOverride.userAgentMetadata.model, "");
+  assert.equal(macOverride.userAgentMetadata.mobile, false);
+  assert.deepEqual(macOverride.userAgentMetadata.formFactors, ["Desktop"]);
+
+  const linuxOverride = nativeDesktopUserAgentOverride({ product: "Chrome/135.0.0.0" }, "en-US", "linux", "x64");
+  assert.match(linuxOverride.userAgent, /X11; Linux x86_64/);
+  assert.equal(linuxOverride.platform, "Linux x86_64");
+  assert.equal(linuxOverride.userAgentMetadata.platform, "Linux");
+  assert.equal(linuxOverride.userAgentMetadata.architecture, "x86");
+  assert.equal(linuxOverride.userAgentMetadata.mobile, false);
+
+  const winOverride = nativeDesktopUserAgentOverride({ product: "Chrome/135.0.0.0" }, "en-US", "win32", "x64");
+  assert.match(winOverride.userAgent, /Windows NT 10\.0; Win64; x64/);
+  assert.equal(winOverride.platform, "Win32");
+  assert.equal(winOverride.userAgentMetadata.platform, "Windows");
+  assert.equal(winOverride.userAgentMetadata.mobile, false);
   assert.equal(expandAcceptLanguages("en-US"), "en-US,en");
 });
 
@@ -95,15 +110,15 @@ test("real phone Chromium routes, resizes, types, and keeps paired profiles sepa
       }
       if (req.url === "/remember") res.setHeader("Set-Cookie", "state=known; Path=/; Max-Age=3600");
       res.setHeader("Content-Type", "text/html; charset=utf-8");
-      if (req.url === "/wide") return res.end(`<style>body{margin:0}input{position:absolute;left:450px;top:40px;width:200px;height:48px}</style>
-        <input><script>onload = () => document.title = JSON.stringify([innerWidth,visualViewport.scale]);</script>`);
+      if (req.url === "/wide") return res.end(`<style>body{margin:0;min-width:650px}input{position:absolute;left:450px;top:40px;width:200px;height:48px}</style>
+        <input><script>const report = () => document.title = JSON.stringify([innerWidth, visualViewport.scale, document.documentElement.scrollWidth]); onload = onresize = report;</script>`);
       res.end(`<meta name="viewport" content="width=device-width,initial-scale=1">
         <style>body{margin:0;height:320vh}input{display:block;width:200px;height:50px}</style>
         <input aria-label="draft"><input type=password aria-label="password">
         <script>
         const show = () => document.title = JSON.stringify([innerWidth, innerHeight,
           document.querySelector("input").value, document.cookie, scrollY, navigator.maxTouchPoints, navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone, devicePixelRatio,
-          navigator.webdriver, Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver').get.toString()]);
+          navigator.webdriver, Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver').get.toString(), screen.width]);
         oninput = onresize = onscroll = show; show();
         </script>`);
     });
@@ -151,10 +166,12 @@ test("real phone Chromium routes, resizes, types, and keeps paired profiles sepa
       throw new Error("static page never produced an unchanged frame");
     }
     assert.deepEqual(await open("a".repeat(64), "/remember"), { id });
-    let page = await read(([w, h, , cookie, , touch]) => w === 390 && h === 750 && cookie === "state=known" && touch >= 1);
-    assert.equal(JSON.parse(page.title)[6], "ja-JP");
-    assert.equal(JSON.parse(page.title)[8], 2);
-    assert.deepEqual(JSON.parse(page.title).slice(9), [false, "function get webdriver() { [native code] }"]);
+    let page = await read(([w, h, , cookie, , touch]) => w === 390 && h === 750 && cookie === "state=known" && touch === 0);
+    const parsed = JSON.parse(page.title);
+    assert.equal(parsed[6], "ja-JP");
+    assert.equal(parsed[8], process.platform === "darwin" ? 2 : 1);
+    assert.deepEqual(parsed.slice(9, 11), [false, "function get webdriver() { [native code] }"]);
+    assert.ok(parsed[11] >= 1440, `expected desktop screen.width >= 1440, got ${parsed[11]}`);
     assert.match(acceptLanguage, /^ja-JP/i);
     if (process.env.TZ) assert.equal(JSON.parse(page.title)[7], Intl.DateTimeFormat().resolvedOptions().timeZone);
     assert.ok(Buffer.from(page.image, "base64").subarray(0, 2).equals(Buffer.from([255, 216])));
@@ -195,9 +212,10 @@ test("real phone Chromium routes, resizes, types, and keeps paired profiles sepa
     await assert.rejects(action("text", { document: page.document, focus: old.focus, text: "stale" }), /输入框已改变/);
     await action("resize", { width: 390, height: 750 });
     await action("navigate", { url: url + "/wide" });
-    page = await read(([w, scale]) => w >= 980 && scale < 1);
-    const scale = JSON.parse(page.title)[1];
-    await action("tap", { x: 550 * scale, y: 65 * scale, document: page.document });
+    page = await read(([w, scale, scrollWidth]) => w === 390 && scale === 1 && scrollWidth >= 650);
+    await action("resize", { width: 1280, height: 800 });
+    await read(([w, scale]) => w === 1280 && scale === 1);
+    await action("tap", { x: 550, y: 65, document: (await read(([w]) => w === 1280)).document });
     await read((_, frame) => Boolean(frame.focus));
     await action("navigate", { url: url + "/private" }).catch(() => {});
     await delay(250);
@@ -226,10 +244,11 @@ test("real phone Chromium routes, resizes, types, and keeps paired profiles sepa
       if (event.method !== "Fetch.requestPaused") return;
       const { request, requestId } = event.params;
       const headers = Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k.toLowerCase(), v]));
-      const mobile = headers["sec-ch-ua-mobile"] === "?1" && headers["user-agent"].includes(" Mobile ") &&
+      const desktop = headers["sec-ch-ua-mobile"] === "?0" && !headers["user-agent"].includes(" Mobile ") &&
+        !headers["user-agent"].includes("Android") && !headers["user-agent"].includes("Pixel") &&
         headers["sec-ch-ua"]?.includes(`"Chromium";v="${major}"`);
       const html = `<meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>body{margin:0} form{width:${mobile ? "95%" : "768px"}}</style>
+        <style>body{margin:0} form{width:${desktop ? "min(95%, 100vw)" : "768px"}}</style>
         <form><input></form><script>document.title=JSON.stringify([innerWidth, document.forms[0].offsetWidth,
           navigator.userAgentData.mobile,navigator.language]);</script>`;
       void s.send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/html" }],
@@ -237,7 +256,7 @@ test("real phone Chromium routes, resizes, types, and keeps paired profiles sepa
     };
     await s.send("Fetch.enable", { patterns: [{ urlPattern: "https://phone.example/*" }] });
     await action("navigate", { url: "https://phone.example/search" });
-    page = await read(([w, form, mobile]) => w === 390 && form <= w && mobile === true);
+    page = await read(([w, form, mobile]) => w === 390 && form <= w && mobile === false);
     assert.equal(JSON.parse(page.title)[3], "fr-FR");
     page = await settled(page);
     // A change to the title alone must invalidate the conditional frame.

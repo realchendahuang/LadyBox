@@ -106,16 +106,28 @@ export function expandAcceptLanguages(language = "en-US") {
   return out.join(",");
 }
 
-export function mobileUserAgentOverride(versionInfo = {}, language = "en-US") {
+export function nativeDesktopUserAgentOverride(versionInfo = {}, language = "en-US", platform = process.platform, arch = process.arch) {
   const rawProduct = String(versionInfo.product || "");
   const rawUA = String(versionInfo.userAgent || "");
   const match = rawProduct.match(/\/([0-9]+(?:\.[0-9]+){0,3})/) || rawUA.match(/(?:Headless)?Chrom(?:e|ium)\/([0-9]+(?:\.[0-9]+){0,3})/);
-  const fullVersion = match && match[1].includes(".") ? match[1] : `${match?.[1] || "134"}.0.0.0`;
+  const fullVersion = match && match[1].includes(".") ? match[1] : `${match?.[1] || "135"}.0.0.0`;
   const major = fullVersion.split(".")[0];
+  const osToken = platform === "darwin"
+    ? "Macintosh; Intel Mac OS X 10_15_7"
+    : platform === "win32"
+      ? "Windows NT 10.0; Win64; x64"
+      : (arch === "arm64" ? "X11; Linux aarch64" : "X11; Linux x86_64");
+  const userAgent = rawUA
+    ? rawUA.replace(/HeadlessChrome\//g, "Chrome/")
+    : `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+  const uaPlatform = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Linux";
+  const platformVersion = platform === "darwin" ? "15.0.0" : platform === "win32" ? "15.0.0" : "6.8.0";
+  const navigatorPlatform = platform === "darwin" ? "MacIntel" : platform === "win32" ? "Win32" : (arch === "arm64" ? "Linux aarch64" : "Linux x86_64");
+  const architecture = arch === "arm64" ? "arm" : "x86";
   return {
-    userAgent: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`,
+    userAgent,
     acceptLanguage: expandAcceptLanguages(language),
-    platform: "Linux armv81",
+    platform: navigatorPlatform,
     userAgentMetadata: {
       brands: [
         { brand: "Not:A-Brand", version: "99" },
@@ -128,14 +140,14 @@ export function mobileUserAgentOverride(versionInfo = {}, language = "en-US") {
         { brand: "Chromium", version: fullVersion },
       ],
       fullVersion,
-      platform: "Android",
-      platformVersion: "14.0.0",
-      architecture: "",
-      model: "Pixel 8",
-      mobile: true,
-      bitness: "",
+      platform: uaPlatform,
+      platformVersion,
+      architecture,
+      model: "",
+      mobile: false,
+      bitness: "64",
       wow64: false,
-      formFactors: ["Mobile"],
+      formFactors: ["Desktop"],
     },
   };
 }
@@ -157,11 +169,13 @@ async function saveLanguage(profile, language) {
 }
 
 export class PhoneBrowser {
-  constructor({ binary = "/usr/bin/chromium", directory = "/home/cage-browser/phone-profiles",
-                language = process.env.CAGE_LANGUAGE || "en-US", connect, pipeFactory } = {}) {
+  constructor({ binary = "/usr/bin/chromium", directory = "/home/webuser/phone-profiles",
+                language = process.env.WS_LANGUAGE || "en-US", screenSize = { width: 1440, height: 900 },
+                connect, pipeFactory } = {}) {
     this.binary = binary;
     this.directory = directory;
     this.language = language;
+    this.screenSize = screenSize;
     this.connect = connect;
     this.pipeFactory = pipeFactory ?? ((binary, args) => new BrowserPipe(binary, args));
     this.queue = Promise.resolve();
@@ -220,6 +234,7 @@ export class PhoneBrowser {
       "--disable-sync", "--disable-dev-shm-usage", "--remote-debugging-pipe",
       "--disable-blink-features=AutomationControlled",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--enforce-webrtc-ip-permission-check",
       "--proxy-server=socks5://127.0.0.1:" + proxy.port, "--proxy-bypass-list=<-loopback>",
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
       "--lang=" + primaryLanguage, "--accept-lang=" + acceptLanguages, "--user-data-dir=" + data, "about:blank",
@@ -250,13 +265,12 @@ export class PhoneBrowser {
       await pipe.send("Target.setDiscoverTargets", { discover: true });
       await pipe.send("Browser.setDownloadBehavior", { behavior: "deny" });
       await s.send("Page.enable");
-      // Present a self-consistent Android Chrome Mobile persona instead of
-      // leaking HeadlessChrome or desktop OS metadata alongside mobile=true.
+      // Present the guest's authentic desktop browser persona without
+      // HeadlessChrome markers or forged mobile device spoofing.
       const versionInfo = await pipe.send("Browser.getVersion");
-      await s.send("Emulation.setUserAgentOverride", mobileUserAgentOverride(versionInfo, this.language));
+      await s.send("Emulation.setUserAgentOverride", nativeDesktopUserAgentOverride(versionInfo, this.language));
       await s.send("Page.setInterceptFileChooserDialog", { enabled: true });
       await this.resize(s, size);
-      await s.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       if (url) await s.send("Page.navigate", { url });
     } catch (error) { await (stopping ?? this.dispose(s)); throw error; }
     finally { signal?.removeEventListener("abort", stop); }
@@ -269,11 +283,16 @@ export class PhoneBrowser {
     if (this.session === s) this.session = null;
   }
   async resize(s, size) {
-    // Keep the page in phone CSS pixels, with enough image pixels for legible
-    // text. Cap the raster size so a tablet frame still fits the paired link.
-    const density = Math.max(1, Math.min(2, Math.sqrt(2_000_000 / (size.width * size.height))));
-    await s.send("Emulation.setDeviceMetricsOverride", { ...size, screenWidth: size.width, screenHeight: size.height,
-      deviceScaleFactor: density, mobile: true });
+    // Keep desktop CSS scale & integer DPR while resizing only the responsive
+    // viewport dimensions so websites see a consistent native desktop screen.
+    const density = process.platform === "darwin" ? 2 : 1;
+    await s.send("Emulation.setDeviceMetricsOverride", {
+      ...size,
+      screenWidth: Math.max(this.screenSize.width, size.width),
+      screenHeight: Math.max(this.screenSize.height, size.height),
+      deviceScaleFactor: density,
+      mobile: false,
+    });
     Object.assign(s, size);
   }
   async document(s) {
@@ -348,8 +367,9 @@ export class PhoneBrowser {
     // render a 980px layout scaled down into a 390px phone image.
     const x = input.x / doc.scale, y = input.y / doc.scale;
     if (type === "tap") {
-      await s.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-      await s.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await s.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, buttons: 0 });
+      await s.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+      await s.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
     } else if (type === "scroll") {
       if (![input.dx, input.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 3200)) throw new Error("滚动距离无效");
       await s.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: input.dx / doc.scale, deltaY: input.dy / doc.scale });

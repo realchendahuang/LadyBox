@@ -51,6 +51,8 @@ func TestExchangeDNSSuppressesIPv6AndSVCBAndBlocksReversePTR(t *testing.T) {
 		"router.home.arpa.",
 		"gateway.local.",
 		"host.internal.",
+		"wpad.",
+		"workstation.",
 	} {
 		q := new(dns.Msg).SetQuestion(name, dns.TypePTR)
 		reply, err := e.ExchangeDNS(context.Background(), q)

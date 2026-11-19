@@ -45,14 +45,14 @@ try {
   const surface = await page.locator(".remote-view").elementHandle();
   await openSettings();
   const picker = page.getByRole("combobox", { name: "标签栏布局", exact: true });
-  const help = settings.getByText("浏览器设置页跟随 Lady Box 当前的字体与配色。", { exact: true });
+  const following = settings.locator(".browser-settings-section").nth(2);
   await settings.locator('.browser-settings-section').evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-  const before = await help.boundingBox();
+  const before = await following.boundingBox();
   await picker.click();
-  const expanded = await help.boundingBox();
+  const expanded = await following.boundingBox();
   assert.ok(Math.abs(expanded.y - before.y) < 1, "floating options must not move the following content");
   await page.keyboard.press("Escape");
-  assert.ok(Math.abs((await help.boundingBox()).y - before.y) < 1, "closing options restores the layout");
+  assert.ok(Math.abs((await following.boundingBox()).y - before.y) < 1, "closing options restores the layout");
   await picker.click();
   await page.getByRole("option", { name: "竖排（左侧）", exact: true }).click();
   await shot("browser-settings");

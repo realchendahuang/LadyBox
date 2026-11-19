@@ -8,7 +8,6 @@ for (const mode of ["project-approval", "legacy", "guest-login", "filesystem-per
   let connected = false, checks = 0, starts = 0, stopped = false, stopFinished = false;
   const workspace = "/preview/shared-workspace";
   const fixture = await createWorkbench({ initialization: { required: true, tracked: true, started: true, prepared: true }, beforeNavigate: async (page, state) => {
-    Object.assign(state.account, { guest_system: "macos" });
     state.settings.workspace = workspace;
     Object.assign(state.status, { guest_system: "macos", ready: true, vm_running: true, workspace, environment_directory: "/preview/other-directory", safety: { gate: { mode: "closed" }, error: "工作区访问尚未允许", report: { checks: [{ id: "filesystem_boundary", title: "共享文件与宿主私有目录", state: "unknown", evidence: "客机文件夹授权未完成", remedy: "允许访问工作区后继续" }] } }, network_error: "内置代理未就绪；外网保持关闭", job: { id: "failed-check", kind: "safety", running: false, message: "检查联网条件失败", error: "请在 Lady Box 显示的客机授权窗口中允许此项目，然后验证授权。", ...(mode === "legacy" ? {} : { recovery: mode === "restart" ? "environment-restart" : mode, workspace }) }, project_errors: [] });
     if (mode === "project-approval") state.status.project_errors = [{ path: workspace, recovery: "project-approval", message: "请允许工作区访问" }];

@@ -9,9 +9,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.cage.GuestClipboard</string>
-<key>CFBundleName</key><string>Cage Guest Clipboard</string>
-<key>CFBundleExecutable</key><string>CageGuestClipboard</string>
+<key>CFBundleIdentifier</key><string>local.ws.GuestClipboard</string>
+<key>CFBundleName</key><string>Workspace Clipboard</string>
+<key>CFBundleExecutable</key><string>WsGuestClipboard</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>1</string>
@@ -21,9 +21,9 @@ PLIST
 objects=$(mktemp -d)
 trap 'rm -rf "$objects"' EXIT
 xcrun clang -target "$CAGE_MACOS_NATIVE_ARCH-apple-macos14.0" -O2 -fobjc-arc -DCAGE_GUEST_IDENTITY_LIBRARY -c "$src/macos-guest-identity.m" -o "$objects/guest-identity.o"
-xcrun swiftc -parse-as-library -O -target "$CAGE_MACOS_NATIVE_ARCH-apple-macos14.0" "$src/guest-clipboard-macos.swift" "$src/macos-diagnostics.swift" "$objects/guest-identity.o" -framework IOKit -o "$app/Contents/MacOS/CageGuestClipboard"
-(cd "$src/../.." && CGO_ENABLED=0 GOOS=darwin GOARCH="$CAGE_MACOS_GO_ARCH" go build -trimpath -ldflags '-s -w' -o "$app/Contents/Resources/cage-guest-files" ./cmd/cage-guest-files)
+xcrun swiftc -parse-as-library -O -target "$CAGE_MACOS_NATIVE_ARCH-apple-macos14.0" "$src/guest-clipboard-macos.swift" "$src/macos-diagnostics.swift" "$objects/guest-identity.o" -framework IOKit -o "$app/Contents/MacOS/WsGuestClipboard"
+(cd "$src/../.." && CGO_ENABLED=0 GOOS=darwin GOARCH="$CAGE_MACOS_GO_ARCH" go build -trimpath -ldflags '-s -w' -o "$app/Contents/Resources/ws-guest-files" ./cmd/cage-guest-files)
 identity=${CAGE_GUEST_SIGN_IDENTITY:-${CAGE_SIGNING_IDENTITY:--}}
-codesign --force --sign "$identity" "$app/Contents/Resources/cage-guest-files"
-codesign --force --sign "$identity" --identifier dev.cage.GuestClipboard "$app"
+codesign --force --sign "$identity" "$app/Contents/Resources/ws-guest-files"
+codesign --force --sign "$identity" --identifier local.ws.GuestClipboard "$app"
 codesign --verify --deep --strict "$app"

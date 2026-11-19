@@ -48,12 +48,6 @@ button.primary:hover:not(:disabled) {
   font-weight: 500;
   color: var(--strong);
 }
-.appearance-row p {
-  margin: 3px 0 0;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
 .appearance-control {
   flex: none;
 }
@@ -231,12 +225,6 @@ button.primary:hover:not(:disabled) {
   width: 10px;
   height: 10px;
   border-radius: 3px;
-}
-.theme-preset-summary p {
-  margin: 0 0 var(--space-2);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.45;
 }
 .theme-status-preview {
   display: inline-flex;
@@ -418,16 +406,6 @@ button.primary:hover:not(:disabled) {
 .theme-library-heading h4 {
   margin: 0 !important;
   font-size: var(--text-base);
-}
-.theme-library-heading p,
-.theme-options-hint {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  margin: 2px 0 0;
-}
-.theme-options-hint {
-  margin-bottom: var(--space-2);
 }
 .theme-file-actions {
   display: flex;

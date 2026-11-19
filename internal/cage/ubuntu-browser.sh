@@ -38,10 +38,10 @@ cage_install_ubuntu_browser() (
 
   # Chrome for Testing wrote this directory in place. Do not give a browser
   # older than that profile an opportunity to downgrade its database schemas.
-  local profile_version=/home/cage-browser/profile/'Last Version'
+  local profile_version=/home/webuser/profile/'Last Version'
   if sudo test -s "$profile_version"; then
     local last current
-    last=$(sudo -u cage-browser cat "$profile_version")
+    last=$(sudo -u webuser cat "$profile_version")
     current=$(LC_ALL=C snap list chromium | awk '$1 == "chromium" {print $2}')
     if ! dpkg --compare-versions "$current" ge "$last"; then
       echo "Chromium stable $current is older than the existing profile ($last); retry after the stable channel updates." >&2
@@ -53,9 +53,10 @@ cage_install_ubuntu_browser() (
   sudo install -d -m 0755 /usr/local/lib/workbench-browser
   sudo ln -sfnT /snap/bin/chromium /usr/local/lib/workbench-browser/chromium
   if [ -d /var/snap/chromium/current ]; then
-    sudo install -d -m 0755 /var/snap/chromium/current/policies/managed
-    printf '%s\n' '{"PasswordManagerEnabled":false,"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}' | sudo tee /var/snap/chromium/current/policies/managed/password-vault.json >/dev/null
-    sudo chmod 0644 /var/snap/chromium/current/policies/managed/password-vault.json
+    sudo rm -f /var/snap/chromium/current/policies/managed/password-vault.json
+    sudo install -d -m 0755 /var/snap/chromium/current/policies/recommended
+    printf '%s\n' '{"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}' | sudo tee /var/snap/chromium/current/policies/recommended/browser-defaults.json >/dev/null
+    sudo chmod 0644 /var/snap/chromium/current/policies/recommended/browser-defaults.json
   fi
 )
 
@@ -72,9 +73,9 @@ cage_install_chromium() {
 # Keep the system package untouched; websockify serves the Cage-owned copy.
 cage_install_ubuntu_novnc() (
   set -euo pipefail
-  local cache="$HOME/.cache/cage/downloads/$CAGE_UBUNTU_NOVNC_SHA256" stage
-  if [ -f /usr/local/share/cage-novnc/VERSION ] && [ "$(cat /usr/local/share/cage-novnc/VERSION)" = "$CAGE_UBUNTU_NOVNC_VERSION" ]; then
-    sudo chmod 0755 /usr/local/share/cage-novnc
+  local cache="$HOME/.cache/workbench/downloads/$CAGE_UBUNTU_NOVNC_SHA256" stage
+  if [ -f /usr/local/share/ws-novnc/VERSION ] && [ "$(cat /usr/local/share/ws-novnc/VERSION)" = "$CAGE_UBUNTU_NOVNC_VERSION" ]; then
+    sudo chmod 0755 /usr/local/share/ws-novnc
     return
   fi
   mkdir -p "$cache"
@@ -82,12 +83,12 @@ cage_install_ubuntu_novnc() (
   flock -w 60 8
   cage_download_tool "https://github.com/novnc/noVNC/archive/refs/tags/v$CAGE_UBUNTU_NOVNC_VERSION.tar.gz" "$CAGE_UBUNTU_NOVNC_SHA256" "$cache/novnc.tar.gz"
   sudo install -d -m 0755 /usr/local/share
-  stage=$(sudo mktemp -d /usr/local/share/.cage-novnc-XXXXXX)
+  stage=$(sudo mktemp -d /usr/local/share/.ws-novnc-XXXXXX)
   trap 'sudo rm -rf "$stage"' EXIT
   sudo tar -xzf "$cache/novnc.tar.gz" --strip-components=1 -C "$stage"
   sudo chmod 0755 "$stage"
   printf '%s\n' "$CAGE_UBUNTU_NOVNC_VERSION" | sudo tee "$stage/VERSION" >/dev/null
-  # Called only after cage-webvnc has stopped.
-  sudo rm -rf /usr/local/share/cage-novnc
-  sudo mv "$stage" /usr/local/share/cage-novnc
+  # Called only after ws-webvnc has stopped.
+  sudo rm -rf /usr/local/share/ws-novnc
+  sudo mv "$stage" /usr/local/share/ws-novnc
 )

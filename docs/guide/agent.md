@@ -6,7 +6,7 @@ order: 5
 keywords: Agent CLI JSON 自动化 配置 接口 安装 诊断 修复 capabilities doctor llms
 ---
 
-你可以把下面这段话交给自己的 Agent，让它根据你的目标准备 Lady Box。你只需提供自己的代理来源、选择工作环境，并在操作系统要求时完成授权。Lady Box 账户密码、Claude 登录、许可证确认和项目共享范围由你决定。
+你可以把下面这段话交给自己的 Agent，让它根据你的目标准备 Lady Box。你只需提供自己的代理来源、选择工作环境，并在操作系统要求时完成授权。Claude 登录、许可证确认和项目共享范围由你决定。
 
 > 请阅读 https://realchendahuang.github.io/agent.md ，协助我安装、配置并验证 Lady Box。先检查本机安装和接口能力，再按实际状态操作；完成后告诉我环境是否就绪、网络是否通过检查，以及还需要我完成什么。保留所有现有账户、项目和虚拟机数据。
 
@@ -52,7 +52,7 @@ Windows 可用 PowerShell 下载脚本后执行 `node .\agent-bootstrap.mjs plan
 | Windows | 检查下载包的签名状态；在用户授权的安装上下文运行安装器。`/S` 支持静默安装；已有自定义安装目录以安装记录为准。系统安全提示、Hyper-V 启用与重启可能需要用户操作。 |
 | Linux | 在用户授权的权限上下文执行 `sudo apt-get install -- /absolute/path/LadyBox-版本-linux-amd64.deb`，由包管理器检查依赖。公共命令名是 `ladybox`。 |
 
-安装、更新与卸载只处理应用文件。保留 `.ladybox`、用户指定的数据目录、共享项目与持久虚拟机磁盘。已有账户重新出现创建界面时，首先核对 `config_path` 与原数据位置；不要创建替代账户或初始化旧数据目录。下载成功与应用已安装是两个状态；安装后验证真实 CLI 文件和 `agent capabilities`，再开始配置。
+安装、更新与卸载只处理应用文件。保留 `.ladybox`、用户指定的数据目录、共享项目与持久虚拟机磁盘。已有配置重新出现首次初始化界面时，首先核对 `config_path` 与原数据位置；不要初始化旧数据目录。下载成功与应用已安装是两个状态；安装后验证真实 CLI 文件和 `agent capabilities`，再开始配置。
 
 ## 第一次配置的完整顺序
 
@@ -63,24 +63,12 @@ cage agent capabilities
 cage agent doctor
 cage agent init
 cage agent service.start
-cage agent call account.status
 cage agent host.inspect
 ```
 
 `init` 仅创建缺失的默认配置；已有有效配置会保留，损坏配置会报错。`service.start` 只启动缺失的本机后台，复用同一构建的现有后台，拒绝替换不匹配的构建。它不启动虚拟机。`doctor` 只读取当前状态，不启动服务、不更改网络或应用修复。
 
-账户存在且已解锁时继续下一步。否则让用户在 Lady Box 中创建或解锁；用户选择通过 Agent 提供密码时，可用下面的私有输入格式调用 `account.create` 或 `account.unlock`。命令行参数不接受密码。账户创建只适用于真正空白的 profile。
-
-```json
-{"username":"用户选择的名称","password":"用户提供的密码","confirm_password":"同一个密码"}
-```
-
-```sh
-cage agent call account.create --input /private/path/account.json
-cage agent call account.unlock --input -
-```
-
-`--input -` 读取一个完整 JSON 对象后等待 EOF。Agent 应通过子进程的标准输入传递凭据，或使用访问受限的临时文件并及时清理。不要把含密码的示例值、订阅链接或节点密钥写进共享日志、提交记录、聊天回显和 shell 历史。这个接口面向用户授权、在主机同一操作系统账户下运行的 Agent，权限与本机工作台一致；它不是给不受信任插件使用的受限远程接口。
+`--input -` 读取一个完整 JSON 对象后等待 EOF。Agent 应通过子进程的标准输入传递敏感信息，或使用访问受限的临时文件并及时清理。不要把订阅链接或节点密钥写进共享日志、提交记录、聊天回显和 shell 历史。这个接口面向用户授权、在主机同一操作系统账户下运行的 Agent，权限与本机工作台一致；它不是给不受信任插件使用的受限远程接口。
 
 ### 导入代理并确认出口
 
@@ -189,7 +177,7 @@ Linux 环境默认缓存项目文件的名称与属性，主机上的改动最�
 | `status: accepted`，退出 0 | 作业被接受，仍在运行；保存 `data.id` 并查询。 |
 | `status: error`，退出 1 | 操作失败，查看稳定的 `error.code`、`message`、`next_action` 和 `retryable`。 |
 | 退出 2 | 命令或输入错误，修正后再提交。 |
-| 退出 3 | 需要用户解锁或完成授权。 |
+| 退出 3 | 需要用户完成授权。 |
 | 退出 4，`wait_timeout` | 本次等待结束，后台任务可能继续；查询原任务，避免重复提交。 |
 
 ```sh
@@ -203,7 +191,7 @@ cage agent job 012345abcdef --wait 30m
 
 ## 定位问题与恢复
 
-先运行 `doctor`，核对配置路径、账户和后台，再用 `status`、`proxy.status`、`environment.versions` 找到失败阶段。修复后重复对应查询，只有真实状态达到目标才报告恢复成功。
+先运行 `doctor`，核对配置路径和后台，再用 `status`、`proxy.status`、`environment.versions` 找到失败阶段。修复后重复对应查询，只有真实状态达到目标才报告恢复成功。
 
 | 稳定错误码或可见状态 | Agent 的下一步 |
 | --- | --- |
@@ -212,7 +200,6 @@ cage agent job 012345abcdef --wait 30m
 | `service_unavailable` | 核对实际 CLI 与路径，执行 `service.start`；失败时导出离线诊断。 |
 | `controller_mismatch` | 使用与运行后台同一应用内的 CLI；更新需要保存并停止已有任务，Agent 不会自动接管。 |
 | `config_path_mismatch` | 同一目录的后台使用了另一个配置文件名；改用原后台的绝对配置路径，保留所有现有文件。 |
-| `account_locked` | 用户在 Lady Box 解锁，或通过私有输入调用 `account.unlock`。 |
 | `request_rejected`、`invalid_input` | 读取本构建能力与错误说明，修正字段或节点/来源 ID；不要重复原请求。 |
 | `state_conflict`、`service_busy` | 读取当前任务和系统状态；有在途任务时等待原任务完成。 |
 | `unsupported_operation` | 检查当前平台和客机的能力，使用对应版本指南。 |
@@ -225,11 +212,11 @@ cage agent job 012345abcdef --wait 30m
 cage agent diagnostics --output /absolute/path/new-cage-diagnostics.zip
 ```
 
-诊断导出在后台不可用时也能收集主机日志；可连接时尝试补充客机信息。使用新的输出文件名，已有文件会保留。诊断包经过现有脱敏流程，分享前仍由用户决定。不要把原始配置、订阅地址、密钥、账户文件或虚拟机磁盘作为诊断附件自动上传。
+诊断导出在后台不可用时也能收集主机日志；可连接时尝试补充客机信息。使用新的输出文件名，已有文件会保留。诊断包经过现有脱敏流程，分享前仍由用户决定。不要把原始配置、订阅地址、密钥、本机凭据或虚拟机磁盘作为诊断附件自动上传。
 
 更新组件用 `environment.update`，更新工具用 `environment.tools`，均可通过作业接口跟踪。`environment.stop` 会终止环境内活动任务，保留磁盘和登录资料。应用升级、跨版本回滚及卸载仍遵循[维护与数据指南](maintenance.md)，以安装器和系统包管理器为入口。
 
-`status.can_restore:true` 时可用 `settings.restore` 恢复已保存的上一份设置并重启环境；这会中断现有任务，先保存工作。配置文件本身已经损坏、路径选错或账户无法读取时，保留原文件并先核对备份，不能用恢复命令代替数据定位。
+`status.can_restore:true` 时可用 `settings.restore` 恢复已保存的上一份设置并重启环境；这会中断现有任务，先保存工作。配置文件本身已经损坏或路径选错时，保留原文件并先核对备份，不能用恢复命令代替数据定位。
 
 ## 交付给用户的结果
 
@@ -237,14 +224,14 @@ cage agent diagnostics --output /absolute/path/new-cage-diagnostics.zip
 
 ## 用户与 Agent 的操作空间
 
-命名操作是常用配置的快捷方式。通用 `request` 访问与界面相同的 HTTP API，`socket` 连接同一 WebSocket，原生操作交给实际桌面窗口的现有桥接执行。两种入口使用同一账户权限、密码重认证、项目授权、网络门槛和平台能力。用户授权 Agent 完成配置后，Lady Box 不因为调用者是 Agent 增加一轮产品确认。系统自身要求的 Touch ID、管理员认证等仍然有效。
+命名操作是常用配置的快捷方式。通用 `request` 访问与界面相同的 HTTP API，`socket` 连接同一 WebSocket，原生操作交给实际桌面窗口的现有桥接执行。两种入口使用同一本机会话保护、项目授权、网络门槛和平台能力。用户授权 Agent 完成配置后，Lady Box 不因为调用者是 Agent 增加一轮产品确认。系统自身要求的管理员认证等仍然有效。
 
 ### 先选择目标
 
 | 范围 | 目标 |
 | --- | --- |
 | `local`，完整应用默认 | 明确 config_path 对应的本机工作负载，固定本机，不跟随 SSH 切换。 |
-| `desktop` | 完整应用的桌面连接配置、SSH 主机、本机信任和原生窗口队列。需要桌面连接服务运行。 |
+| `desktop` | 完整应用的桌面连接配置、SSH 主机和原生窗口队列。需要桌面连接服务运行。 |
 | `selected` | 完整应用桌面当前选择的环境，必须带 `--connection`，值取 client.context.connection_id。切换后旧代次被拒绝。 |
 | `client`，轻量客户端默认 | 轻量客户端的连接服务；业务请求必须带当前 `--connection`，连接管理请求可不带。 |
 
@@ -262,14 +249,10 @@ cage agent call settings.get --scope selected --connection 当前连接代次
 
 | 用户可操作内容 | Agent 的相同入口 |
 | --- | --- |
-| 名称、头像、密码、锁定、退出 | account.profile：username/avatar；account.password：old_password/password/confirm_password；account.lock/logout/suspend。 |
-| 本机信任、记住登录、设置密码保护 | desktop 范围 client.trusted-login：action 为 create/resume/enable/disable/protect，按同一规则提供 password、connection_id。 |
-| Touch ID 与快捷登录 | native.submit 提交 accountDevice，operation 为 status/enable/disable/unlock，kind 为 automatic/biometric；设备密钥由原生安全存储管理。Windows/Linux 不支持的操作与用户界面返回相同限制。 |
 | 外观、字体、配色、自定义主题 | appearance.get/set 读写完整对象，appearance.codex 读取本机 Codex 外观导入；读取后保留未修改字段。 |
 | 出口位置检测、测速、连接和日志 | settings.probe 输入完整设置草稿；proxy.delay 输入 node_id；proxy.connections/logs。dry_run 仅静态校验。 |
 | 尚未开始安装时重选系统 | guest.reselect 输入 guest.options.pending.id，仍由原安装状态约束。 |
 | Claude 账号、额度、分组、启停、调度与排序 | claude-accounts.get/change，动作与字段类型由 capabilities 给出；业务 action 与界面相同。 |
-| 密码保险箱 | vault.get 列元数据；vault.change 的 action 为 save/delete/unblock/reveal；reveal 仍需 account_password，再次验证后返回真实密码；vault.browser 提供页面填充和保存。 |
 | 手机配对 | mobile.get/pair/remove；自建中继输入 admin/relay，配对结果是私密邀请码。 |
 | Tailscale 与 SSH 公钥 | tailscale.get，以及 install/connect/login/disconnect/logout/add-key/remove-key；公钥字段为 key。 |
 | 浏览器首页 | browser.preferences.get/set；set 立即更新浏览器，失败保留旧值，长度限制与界面一致。settings.patch 单独修改首页时复用同一保存流程。 |
@@ -293,7 +276,7 @@ JSON 请求通过私有文件或 `--input -` 传递；二进制请求使用文�
 
 request 返回的是实际业务响应；Agent 仍需检查错误字段、任务状态和可见副作用。接口清单中的集合路径可带相同查询参数。新功能没有命名快捷方式时，直接用 request；这种差异不限制用户或 Agent 的操作权限。
 
-WebSocket 用 `ladybox agent socket /api/terminals/终端ID/stream`。输入输出为 NDJSON，输入每行是 `{"type":"text","data":"原协议JSON字符串"}` 或 `{"type":"binary","data":"base64"}`。输出先发送 `{"protocol":1,"status":"connected"}`，随后为相同的帧对象，结束时输出标准命令结果。握手使用同一账户、Origin 和连接代次，可承载终端输入、尺寸调整和画面等已有消息。Ctrl+C 结束本地查看，断开不停止原终端；会话凭据由 CLI 持有。
+WebSocket 用 `ladybox agent socket /api/terminals/终端ID/stream`。输入输出为 NDJSON，输入每行是 `{"type":"text","data":"原协议JSON字符串"}` 或 `{"type":"binary","data":"base64"}`。输出先发送 `{"protocol":1,"status":"connected"}`，随后为相同的帧对象，结束时输出标准命令结果。握手使用同一本地鉴权、Origin 和连接代次，可承载终端输入、尺寸调整和画面等已有消息。Ctrl+C 结束本地查看，断开不停止原终端；会话凭据由 CLI 持有。
 
 ### 原生窗口与客户端偏好
 

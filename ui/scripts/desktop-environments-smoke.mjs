@@ -42,8 +42,7 @@ const local = {
   controller_id: "",
 };
 let failSSH = true,
-  holdSSH = true,
-  staleStop = false;
+  holdSSH = true;
 const actions = [];
 function switchTo(mode, hostID) {
   const target = hostID === second.id ? second : host;
@@ -106,8 +105,6 @@ const { browser, page, state, errors } = await createWorkbench({
       assert.equal(view.candidate.connection.state, "connected");
       if (body.local_action === "stop") {
         assert.equal(body.local_controller_id, local.controller_id);
-        if (staleStop)
-          return route.fulfill({ status: 423, body: "请切回本机解锁" });
         stopLocal();
       }
       switchTo(view.candidate.mode, view.candidate.connection.host_id);
@@ -115,8 +112,6 @@ const { browser, page, state, errors } = await createWorkbench({
     }
     if (path === "/client/local-stop") {
       assert.equal(body.local_controller_id, local.controller_id);
-      if (staleStop)
-        return route.fulfill({ status: 423, body: "请切回本机解锁" });
       stopLocal();
       return reply(view);
     }
@@ -169,48 +164,22 @@ try {
   await visible("SSH · 云端运行");
   assert.equal(view.mode, "remote");
   assert.equal(local.running, true);
-  await click("停止本机环境");
-  staleStop = true;
-  await click("确认停止本机");
-  await visible("本机环境已锁定。请先返回本机解锁，再停止本机环境。");
-  assert.equal(view.mode, "remote");
-  assert.equal(state.account.unlocked, true);
-  await click("返回本机解锁");
-  await page.locator(".client-toolbar").waitFor({state: "hidden"});
-  await page.getByRole("navigation", {name: "主导航"}).waitFor();
-  assert.equal(view.mode, "local");
-  staleStop = false;
-  await click("SSH 主机");
-  await click("连接此主机");
-  await decision.waitFor();
-  await click("保留本机运行");
-  await visible("SSH · 云端运行");
   await click("SSH 主机");
   await page.screenshot({ path: join(reports, "ssh-sidebar-background.png") });
   await page.getByRole("button", { name: /第二台开发机/ }).click();
   await click("连接此主机");
   await decision.waitFor();
   assert.equal(view.host_id, host.id, "A remains selected before B's commit");
-  staleStop = true;
-  await click("停止本机并连接");
-  await decision.getByRole("button", { name: "返回本机解锁" }).waitFor();
-  assert.equal(view.host_id, host.id);
   const cancelled = view.candidate.id;
-  await click("返回本机解锁");
-  await page.locator(".client-toolbar").waitFor({state: "hidden"});
-  await page.getByRole("navigation", {name: "主导航"}).waitFor();
+  await decision.getByRole("button", { name: "取消", exact: true }).click();
+  await decision.waitFor({ state: "hidden" });
+  assert.equal(view.host_id, host.id);
   assert.ok(
     actions.some(
       ([path, body]) =>
         path === "/client/cancel" && body.candidate_id === cancelled,
     ),
   );
-  staleStop = false;
-  await click("SSH 主机");
-  await click("连接此主机");
-  await decision.waitFor();
-  await click("保留本机运行");
-  await visible("SSH · 云端运行");
   await click("SSH 主机");
   await page.getByRole("button", { name: /第二台开发机/ }).click();
   await click("连接此主机");
@@ -243,7 +212,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: on-demand workbench, SSH sidebar round trip, candidate failure, cancel/keep/stop, locked local stop, confirmed background stop and disconnect.",
+    "PASS: on-demand workbench, SSH sidebar round trip, candidate failure, cancel/keep/stop, confirmed background stop and disconnect.",
     reports,
   );
 } catch (error) {

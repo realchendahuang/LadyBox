@@ -181,8 +181,8 @@ func (s *Server) pollClaudeAccounts(list claudeAccountList) {
 	s.mu.Lock()
 	ready := s.ready && !s.closing
 	s.mu.Unlock()
-	epoch, unlocked := s.account.access()
-	if !unlocked || !ready || (len(list.Accounts) == 0 && list.PendingLogin == "") {
+	epoch := s.lifetimeContext()
+	if epoch.Err() != nil || !ready || (len(list.Accounts) == 0 && list.PendingLogin == "") {
 		return
 	}
 	now := time.Now()
@@ -196,7 +196,8 @@ func (s *Server) pollClaudeAccounts(list claudeAccountList) {
 	var oldest time.Time
 	for _, a := range list.Accounts {
 		attempt := m.attempted[a.ID]
-		if m.usageActive[claudeIdentityHash(a.Email, a.Organization)] == nil && a.Source != "default" && a.Enabled && now.Sub(attempt) >= claudeUsageIntervalFor(a.ID) && (id == "" || attempt.Before(oldest)) {
+		candidate := a
+		if m.usageActive[claudeIdentityHash(a.Email, a.Organization)] == nil && a.Source != "default" && a.Enabled && s.claudeExitBindingError(&candidate) == nil && now.Sub(attempt) >= claudeUsageIntervalFor(a.ID) && (id == "" || attempt.Before(oldest)) {
 			id, oldest = a.ID, attempt
 		}
 	}
@@ -312,6 +313,10 @@ func (s *Server) refreshClaude(ctx context.Context, id string, finished bool) er
 	}
 	guestID := id
 	if a := list.find(id); a != nil {
+		if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+			m.mu.Unlock()
+			return bindErr
+		}
 		guestID = a.guestID()
 	}
 	call := m.claim(id)
@@ -325,8 +330,8 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 	var err error
 	var notice string
 	defer func() { m.finish(id, call, err) }()
-	epoch, unlocked := s.account.access()
-	if !unlocked {
+	epoch := s.lifetimeContext()
+	if epoch.Err() != nil {
 		err = errClaudeAccessLost
 		return
 	}

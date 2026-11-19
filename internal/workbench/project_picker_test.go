@@ -126,8 +126,4 @@ func TestProjectPickerRejectsLifecycleRacesAndUntrustedRequests(t *testing.T) {
 	if w := request(s, "POST", "/api/projects/open", s.origin, string(body), true); w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	s.account.lock()
-	if w := request(s, "POST", "/api/projects/open", s.origin, string(body), true); w.Code != 423 {
-		t.Fatal("locked account could authorize project", w.Code)
-	}
 }

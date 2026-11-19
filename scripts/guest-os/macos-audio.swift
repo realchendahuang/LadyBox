@@ -152,7 +152,7 @@ enum MacAudioCapture {
             let samples = AudioSamples()
             let capture = SCStream(filter: filter, configuration: configuration, delegate: samples)
             stream = capture
-            try capture.addStreamOutput(samples, type: .audio, sampleHandlerQueue: DispatchQueue(label: "dev.cage.GuestAudio.samples"))
+            try capture.addStreamOutput(samples, type: .audio, sampleHandlerQueue: DispatchQueue(label: "local.ws.GuestAudio.samples"))
             try await capture.startCapture()
             guard audioGUIAvailable() else { throw Failure(4, "requires_gui_login") }
             let header: [String: Any] = ["ready": true, "format": "s16le", "sample_rate": audioSampleRate, "channels": audioChannels]

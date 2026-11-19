@@ -17,7 +17,7 @@ die "Invalid component manifest\n" unless $manifest->{protocol} == 1 && $manifes
 for my $entry (@{$manifest->{files}}) {
     my ($source, $target) = ($entry->{source}, $entry->{target} // '');
     die "Invalid component source\n" unless defined($source) && $source !~ m{(?:^/|(?:^|/)\.\.?(?:/|$)|[\x00\r\n])};
-    die "Invalid component target\n" if $target ne '' && ($target !~ m{^/(?:Applications/Cage[^/]*\.app/|usr/local/libexec/cage-)} || $target =~ m{(?:^|/)\.\.?(?:/|$)|[\x00\r\n]});
+    die "Invalid component target\n" if $target ne '' && ($target !~ m{^/(?:Applications/(?:Workspace |Ws)[^/]*\.app/|usr/local/libexec/ws-)} || $target =~ m{(?:^|/)\.\.?(?:/|$)|[\x00\r\n]});
     die "Invalid component digest\n" unless $entry->{sha256} =~ /^[a-f0-9]{64}$/ && $entry->{installed_sha256} =~ /^[a-f0-9]{64}$/;
     if ($mode eq 'targets') { print "$source\0$target\0" if $target ne ''; next; }
     next if $mode ne 'source' && $target eq '';
@@ -31,7 +31,7 @@ for my $entry (@{$manifest->{files}}) {
 }
 if ($mode eq 'publish') {
     die "Component publication requires administrator\n" unless $> == 0;
-    my $target = '/var/db/cage-components.json';
+    my $target = '/var/db/ws-components.json';
     die "Invalid existing component receipt\n" if -l $target || (-e $target && !-f $target);
     my $temporary = "$target.$$";
     sysopen(my $output, $temporary, O_WRONLY | O_CREAT | O_EXCL, 0644) or die "Cannot stage component receipt\n";

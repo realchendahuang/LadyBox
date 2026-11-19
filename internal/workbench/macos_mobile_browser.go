@@ -10,7 +10,7 @@ import (
 func (s *Server) macOSPhoneBrowserClient(parent context.Context) *windowsBrowserClient {
 	ctx, cancel := context.WithCancel(parent)
 	return &windowsBrowserClient{ctx: ctx, cancel: cancel, start: func(ctx context.Context) (*exec.Cmd, error) {
-		const base = "/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0/"
+		const base = "/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0/"
 		configuration, err := loadConfig(s.configPath)
 		if err != nil {
 			return nil, err

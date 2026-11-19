@@ -168,10 +168,6 @@ func TestRemoteWindowsViewRespectsAccountAndProjectBoundaries(t *testing.T) {
 	if code := get("/api/projects/directories", proof); code != http.StatusNotImplemented {
 		t.Fatalf("remote access to host project directory browser: %d", code)
 	}
-	s.account.trustedSession = true
-	if code := get("/api/status", proof); code != http.StatusLocked {
-		t.Fatalf("SSH proof used the desktop-only unlock: %d", code)
-	}
 	s.windowsGuest.Mode = "hyperv"
 	if code := get("/api/status", proof); code != http.StatusForbidden {
 		t.Fatalf("remote proof accepted for Hyper-V: %d", code)

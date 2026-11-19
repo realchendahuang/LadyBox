@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const macOSWindowSocketCommand = `exec /usr/bin/nc -U "$HOME/Library/Caches/dev.cage.GuestClaudeWindow/window.sock"`
+const macOSWindowSocketCommand = `exec /usr/bin/nc -U "$HOME/Library/Caches/local.ws.GuestClaudeWindow/window.sock"`
 
 // The native trial has a dedicated standard-user SSH identity. The guest GUI
 // agent accepts only Claude operations on its protected per-user Unix socket.
@@ -146,7 +146,7 @@ func (s *Server) macOSWindowCall(parent context.Context, input macOSWindowReques
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	command := `exec /usr/bin/nc -w ` + socketWait + ` -U "$HOME/Library/Caches/dev.cage.GuestClaudeWindow/window.sock"`
+	command := `exec /usr/bin/nc -w ` + socketWait + ` -U "$HOME/Library/Caches/local.ws.GuestClaudeWindow/window.sock"`
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(append(body, '\n'))
 	reader, err := cmd.StdoutPipe()

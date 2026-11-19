@@ -235,7 +235,7 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	if _, err = s.guest(ctx, "if mountpoint -q "+quoted+"; then fusermount3 -uz "+quoted+"; fi; sudo mkdir -p "+quoted+" && sudo chown \"$(id -u):$(id -g)\" "+quoted); err != nil {
 		return errors.New("无法在 Cage 中准备项目目录")
 	}
-	probe, err := os.CreateTemp(path, ".cage-mount-probe-*")
+	probe, err := os.CreateTemp(path, ".ws-mount-probe-*")
 	if err != nil {
 		return fmt.Errorf("无法验证项目目录的读写权限：%w", err)
 	}

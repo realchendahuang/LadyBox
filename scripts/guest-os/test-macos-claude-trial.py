@@ -62,9 +62,9 @@ def main():
     if context.get("mode") != "local" or not context.get("desktop_gateway"):
         raise RuntimeError("The installed desktop app has not selected this local workload")
     connection = context["connection_id"]
-    account, state = call("account"), call("status")
-    if account.get("guest_system") != "macos" or not account.get("unlocked") or not state.get("ready"):
-        raise RuntimeError("The target is not the unlocked, ready macOS guest workbench")
+    state = call("status")
+    if state.get("guest_system") != "macos" or not state.get("ready"):
+        raise RuntimeError("The target is not the ready macOS guest workbench")
     safety = state.get("safety") or {}
     checks = [c for c in (safety.get("report") or {}).get("checks", []) if c.get("critical")]
     if (safety.get("gate") or {}).get("mode") != "open" or len(checks) != 11 or any(c["state"] != "passed" for c in checks):

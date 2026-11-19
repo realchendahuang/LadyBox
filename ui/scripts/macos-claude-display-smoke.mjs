@@ -6,7 +6,7 @@ let fixed = false;
 const { page, browser, errors } = await createWorkbench({
   viewport: {width:1280, height:882}, deviceScaleFactor:2,
   async beforeNavigate(page, state) {
-    state.account.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.status.vm_running = state.status.ready = true;
     await page.route("**/api/macos/claude/window", async route => {
       const input = route.request().postDataJSON();

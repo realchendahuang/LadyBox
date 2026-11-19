@@ -76,7 +76,7 @@ export async function runWindowsPhoneBrowser(input = process.stdin, output = pro
         const request = JSON.parse(text);
         if (request.operation === "configure") {
           if (phone || request.input?.networkMode !== "packet") throw new Error("手机浏览器需要受控客机网络");
-          phone = new PhoneBrowser({ binary, directory: options.directory ?? path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "Cage", "PhoneBrowser"),
+          phone = new PhoneBrowser({ binary, directory: options.directory ?? path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "Workbench", "PhoneBrowser"),
             language: request.input.language || "en-US", connect: options.connect,
             pipeFactory: (binary, args) => playwrightPhonePipe(chromium, binary, args) });
           result = { ok: true };

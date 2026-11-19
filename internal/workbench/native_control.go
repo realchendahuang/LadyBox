@@ -162,7 +162,7 @@ func (s *Server) macOSWindowQuick(parent context.Context, input macOSWindowReque
 		ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 		open := func() (*nativeWindowConnection, error) {
 			ctx, cancel := context.WithCancel(s.lifetimeContext())
-			return startWindowConnection(s.sshCommand(ctx, "-T", s.sshTarget(), "--", `exec /usr/bin/nc -U "$HOME/Library/Caches/dev.cage.GuestClaudeWindow/window.sock"`), cancel)
+			return startWindowConnection(s.sshCommand(ctx, "-T", s.sshTarget(), "--", `exec /usr/bin/nc -U "$HOME/Library/Caches/local.ws.GuestClaudeWindow/window.sock"`), cancel)
 		}
 		reply, ok := s.nativeControl.exchange(ctx, open, append(line, '\n'))
 		cancel()

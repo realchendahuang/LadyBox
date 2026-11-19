@@ -6,7 +6,7 @@ import sys
 root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('/usr/share/novnc')
 path = root / 'core/rfb.js'
 source = path.read_text()
-original = path.with_name('rfb.cage-original.js')
+original = path.with_name('rfb.ws-original.js')
 if 'cagePasteText(text)' in source:
     if not original.exists():
         raise SystemExit('Restore the package rfb.js before applying a new clipboard patch')
@@ -15,11 +15,11 @@ else:
     original.write_text(source)
 ui = root / 'app/ui.js'
 u = ui.read_text() if ui.exists() else ''
-u = u.replace('cage=2', 'cage=3')
-u = u.replace('"../core/rfb.js"', '"../core/rfb.js?cage=3"')
+u = u.replace('cage=2', 'ws=3').replace('ws=2', 'ws=3')
+u = u.replace('"../core/rfb.js"', '"../core/rfb.js?ws=3"')
 page = root / 'vnc.html'
-h = (page.read_text() if page.exists() else '').replace('cage=2', 'cage=3').replace('"./app/ui.js"', '"./app/ui.js?cage=3"')
-h = h.replace('src="cage-clipboard.js"', 'src="cage-clipboard.js?cage=3"')
+h = (page.read_text() if page.exists() else '').replace('cage=2', 'ws=3').replace('ws=2', 'ws=3').replace('"./app/ui.js"', '"./app/ui.js?ws=3"')
+h = h.replace('src="cage-clipboard.js"', 'src="ws-clipboard.js?ws=3"').replace('src="ws-clipboard.js"', 'src="ws-clipboard.js?ws=3"')
 
 def replace_once(old, new):
     global source

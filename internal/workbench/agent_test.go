@@ -46,18 +46,12 @@ func agentTestController(t *testing.T) *Server {
 	return s
 }
 
-func TestAgentAuthenticationAndLockedAccount(t *testing.T) {
+func TestAgentAuthentication(t *testing.T) {
 	s := agentTestController(t)
 	if _, err := AgentCall(context.Background(), s.configPath, "settings.get", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.account.lock()
-	_, err := AgentCall(context.Background(), s.configPath, "settings.get", nil)
-	var ae *AgentError
-	if !errors.As(err, &ae) || ae.Code != "account_locked" {
-		t.Fatalf("locked: %v", err)
-	}
-	if _, err := AgentCall(context.Background(), s.configPath, "account.status", nil); err != nil {
+	if _, err := AgentCall(context.Background(), s.configPath, "status", nil); err != nil {
 		t.Fatal(err)
 	}
 	if w := request(s, "POST", "/api/agent/settings", s.origin, `{"patch":{"keyboard":"native"}}`, false); w.Code != 401 {
@@ -201,13 +195,13 @@ func TestAgentCannotFollowSelectedRemote(t *testing.T) {
 
 func TestAgentRejectsOtherConfigFileInSameProfile(t *testing.T) {
 	s := agentTestController(t)
-	_, err := AgentCall(context.Background(), filepath.Join(s.profile, "other.json"), "account.status", nil)
+	_, err := AgentCall(context.Background(), filepath.Join(s.profile, "other.json"), "status", nil)
 	var ae *AgentError
 	if !errors.As(err, &ae) || ae.Code != "config_path_mismatch" {
 		t.Fatalf("wrong config accepted: %v", err)
 	}
 	s.clientOnly = true
-	_, err = AgentCall(context.Background(), s.configPath, "account.status", nil)
+	_, err = AgentCall(context.Background(), s.configPath, "status", nil)
 	if !errors.As(err, &ae) || ae.Code != "controller_mismatch" {
 		t.Fatalf("remote-only client accepted: %v", err)
 	}
@@ -223,7 +217,6 @@ func TestAgentNativeDiagnosticExport(t *testing.T) {
 			if system == "windows" {
 				s.windowsGuest = &guestos.WindowsProfile{}
 			}
-			s.account.lock()
 			path := filepath.Join(t.TempDir(), "diagnostics.zip")
 			if err := ExportAgentDiagnostics(s.configPath, path); err != nil {
 				t.Fatal(err)

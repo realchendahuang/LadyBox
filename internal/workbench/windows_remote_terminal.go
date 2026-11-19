@@ -46,13 +46,8 @@ func (s *Server) createRemoteWindowsTerminal(input terminalRequest) (*terminalSe
 	if err != nil {
 		return nil, err
 	}
-	// Keep the existing account epoch check for mobile callers as well.
-	if input.requestContext != nil {
-		s.account.mu.Lock()
-		defer s.account.mu.Unlock()
-		if !s.mobileAuthorized(input.requestContext) {
-			return nil, errMobileLocked
-		}
+	if input.requestContext != nil && !s.mobileAuthorized(input.requestContext) {
+		return nil, errMobileLocked
 	}
 	return s.terminals.startSessionWithPTY(cmd, state.Home, "shell", claudeSelection{}, nil,
 		func() (terminalPTY, error) { return startWindowsGuestTerminal(cmd, 100, 30) })

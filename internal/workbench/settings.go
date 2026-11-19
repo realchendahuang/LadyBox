@@ -32,6 +32,7 @@ type Preferences struct {
 	Clock12Hour           bool   `json:"clock_12_hour"`
 	AutoTimezone          bool   `json:"auto_timezone"`
 	AutoLanguage          bool   `json:"auto_language"`
+	BlockHostingASN       bool   `json:"block_hosting_asn"`
 }
 
 const defaultBrowserHomeURL = "https://www.bing.com/"
@@ -131,6 +132,7 @@ type Location struct {
 	SuggestedBrowserLanguage string    `json:"suggested_browser_language,omitempty"`
 	City                     string    `json:"city"`
 	Timezone                 string    `json:"timezone"`
+	ASN                      string    `json:"asn,omitempty"`
 	CheckedAt                time.Time `json:"checked_at"`
 }
 type savedProfile struct {
@@ -282,7 +284,7 @@ func probeEnvironmentLocation(ctx context.Context, c cage.Config, _ Preferences)
 }
 
 func (l Location) exitLocation() cage.ExitLocation {
-	return cage.ExitLocation{IP: l.IP, CountryCode: l.CountryCode, Region: l.Region, City: l.City}
+	return cage.ExitLocation{IP: l.IP, CountryCode: l.CountryCode, Region: l.Region, City: l.City, Timezone: l.Timezone, ASN: l.ASN}
 }
 
 func probeLocationForIP(ctx context.Context, c cage.Config, ip string) (Location, error) {

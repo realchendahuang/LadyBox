@@ -31,7 +31,7 @@ function bridge() {
 
 test('native file replies remain pending beyond four minutes and through the backend deadline', async () => {
   for (const action of ['uploadHostFiles', 'chooseUploadFiles', 'clipboardSyncRead', 'clipboardSyncWrite',
-    'saveBrowserDownload', 'browserDownloadAction', 'desktopFileAction', 'exportDiagnostics', 'importTheme', 'exportTheme', 'saveRecoveryKey',
+    'saveBrowserDownload', 'browserDownloadAction', 'desktopFileAction', 'exportDiagnostics', 'importTheme', 'exportTheme',
     'shareLocalProject', 'chooseFolder', 'chooseGuestMedia']) {
     const fixture = bridge();
     const pending = fixture.call({ action });
@@ -56,7 +56,7 @@ test('file failure reaches the caller and the following request can succeed', as
 
 test('ordinary native commands retain their bounded timeout', async () => {
   const fixture = bridge();
-  const pending = fixture.call({ action: 'accountDevice' });
+  const pending = fixture.call({ action: 'appUpdate' });
   const timer = [...fixture.timers.values()][0];
   assert.equal(timer.delay, 240_000);
   timer.callback();

@@ -361,7 +361,7 @@ export function ClaudeDesktop({
         desktop.managed === false &&
         !desktop.native_user_session && (
           <div className="connection-banner" role="status">
-            当前应用尚未接入 Lady Box 账户解锁。请先保存并关闭应用，再重新打开。
+            当前应用尚未接入环境密钥环。请先保存并关闭应用，再重新打开。
           </div>
         )}
       {busy && ownJob && (
@@ -378,10 +378,6 @@ export function ClaudeDesktop({
           <div className="desktop-empty">
             <Monitor size={24} className="desktop-empty-icon" />
             <h2>Windows 云端暂不支持 Claude Desktop</h2>
-            <p>
-              当前可使用隔离 PowerShell
-              {guestCapability(status, "browser") && " 和浏览器"}。
-            </p>
           </div>
         ) : desktop?.running && status.vm_running ? (
           <RemoteView
@@ -406,11 +402,6 @@ export function ClaudeDesktop({
                 ? "Claude Desktop"
                 : "在隔离环境运行 Claude Desktop"}
             </h2>
-            <p>
-              {desktop?.installed
-                ? "在隔离客机中启动官方桌面应用，登录凭据与已共享项目目录保持同步。"
-                : "首次启动将从 Anthropic 官方源按需下载安装，登录状态保存在当前隔离环境中。"}
-            </p>
             <div className="desktop-actions">
               {desktop && (
                 <button

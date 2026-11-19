@@ -37,7 +37,7 @@ for (const [platform, system] of [["darwin", "macos"], ["windows", "windows-11"]
     await picker.press("Enter");
     await picker.click();
     await option.click();
-    await page.getByText("从 Ubuntu 官方源下载 Ubuntu 22.04 LTS 镜像", { exact: false }).waitFor();
+    await page.getByText("Ubuntu 22.04 LTS（需 ≥ 17 GiB 空间）", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("ISO 的 SHA-256").count(), 0);
     assert.equal(await page.getByRole("button", { name: "选择本机 ISO" }).count(), 0);
     const install = page.getByRole("button", { name: "安装客户机", exact: true });

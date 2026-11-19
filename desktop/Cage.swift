@@ -18,7 +18,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var window: NSWindow!
     private var webView: WKWebView!
     private var nativeInput: CageNativeInput!
-    private var accountDeviceBusy = false
     private var expectedPort = 0
     private var allowQuit = false
     private var nativeFilePanelOpen = false
@@ -397,26 +396,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         switch action {
         case "remoteInput":
             replyHandler(nativeInput.handle(body), nil)
-        case "accountDevice":
-            guard !controllerNeedsUpdate, !accountDeviceBusy,
-                  let operation = body["operation"] as? String, ["status", "enable", "disable", "unlock"].contains(operation) else { replyHandler(nil,"账户操作正在进行或后台需要更新，请稍后重试"); return }
-            accountDeviceBusy = true
-            let kind = body["kind"] as? String
-            let connection = body["connection_id"] as? String ?? "local"
-            requestEntry { result in
-                guard case .success(let entry) = result, let url = entry.url else {
-                    self.accountDeviceBusy = false; replyHandler(nil,"无法连接本地账户，请重新打开 Lady Box"); return
-                }
-                Task.detached {
-                    do {
-                        let client = try CageAccountDevice(entry: url, connection: connection)
-                        let value = try await client.handle(operation: operation, kind: kind)
-                        await MainActor.run { self.accountDeviceBusy = false; replyHandler(value,nil) }
-                    } catch {
-                        await MainActor.run { self.accountDeviceBusy = false; replyHandler(nil,error.localizedDescription) }
-                    }
-                }
-            }
         case "exportDiagnostics":
             guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             let panel = NSSavePanel(); panel.title = "导出诊断包"; panel.nameFieldStringValue = "cage-diagnostics.zip"
@@ -589,23 +568,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                     guard data.count <= 256 * 1024, let text = String(data: data, encoding: .utf8) else { replyHandler(nil, "请选择不超过 256 KB 的 UTF-8 JSON 主题文件"); return }
                     replyHandler(text, nil)
                 } catch { replyHandler(nil, "无法读取主题文件，请检查文件权限") }
-            }
-        case "saveRecoveryKey":
-            guard !nativeFilePanelOpen else { replyHandler(nil, "请先完成当前文件窗口"); return }
-            guard let key = body["key"] as? String, key.utf8.count == 71,
-                  key.range(of: "^[A-F0-9]{8}(-[A-F0-9]{8}){7}$", options: .regularExpression) != nil,
-                  let data = (key + "\n").data(using: .utf8) else { replyHandler(nil, "恢复密钥格式无效"); return }
-            let panel = NSSavePanel(); panel.allowedContentTypes = [.plainText]; panel.canCreateDirectories = true
-            panel.nameFieldStringValue = "账户恢复密钥.txt"; panel.prompt = "保存"; panel.title = "保存账户恢复密钥"
-            nativeFilePanelOpen = true
-            panel.beginSheetModal(for: window) { response in
-                self.nativeFilePanelOpen = false
-                guard response == .OK, let url = panel.url else { replyHandler(false, nil); return }
-                do {
-                    try data.write(to: url, options: .atomic)
-                    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-                    replyHandler(true, nil)
-                } catch { replyHandler(nil, "恢复密钥未能保存，请检查保存位置的权限") }
             }
         case "exportTheme":
             guard let text = body["text"] as? String, let data = text.data(using: .utf8), data.count <= 256 * 1024,

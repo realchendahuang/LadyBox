@@ -29,7 +29,7 @@ static int sendProbe(const char *name, const char *run, const char *check) {
         setsockopt(fd,IPPROTO_IPV6,IPV6_MULTICAST_HOPS,&hops,sizeof(hops))!=0) return 1;
     struct sockaddr_in6 dst={.sin6_family=AF_INET6,.sin6_len=sizeof(dst),.sin6_scope_id=index,.sin6_port=htons(49417)};
     if(inet_pton(AF_INET6,"ff02::2",&dst.sin6_addr)!=1) return 1;
-    char payload[120];int len=snprintf(payload,sizeof(payload),"Cage IPv6 link probe v1 %s %s",run,check);
+    char payload[120];int len=snprintf(payload,sizeof(payload),"Workbench IPv6 link probe v1 %s %s",run,check);
     ssize_t sent=sendto(fd,payload,(size_t)len,0,(struct sockaddr *)&dst,sizeof(dst));
     close(fd); if(sent!=len) return 1; puts("sent");return 0;
 }

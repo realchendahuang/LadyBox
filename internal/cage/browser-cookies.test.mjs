@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserCookies } from './browser-cookies.mjs';
-import { BrowserVault } from './browser-vault.mjs';
 
 const tab = { targetId: 'tab', url: 'https://sub.example.test/page', browserContextId: 'private-context', incognito: true };
 const cookie = (domain, extra = {}) => ({ name: 'session', value: 'fixture-secret', domain, path: '/', expires: -1, session: true, ...extra });
@@ -34,12 +33,25 @@ test('stale page or authorization tabs cannot reach cookie storage', async () =>
   await assert.rejects(browserCookies(cdp, null, { ...tab, login: true }, { mode: 'list', scope: 'all' }), /不可管理/);
 });
 
-test('vault never attaches credential observers to private or authorization tabs', async () => {
-  for (const mode of ['incognito', 'login']) {
-    const vault = new BrowserVault({ cdp: () => { throw new Error('must not install credential observer'); }, active: () => 'tab', tab: () => ({ [mode]: true }) });
-    await vault.attach('tab', 'sid');
-    assert.equal(vault.sessions.size, 0);
-    await vault.request({ action: 'status', lease: 'f'.repeat(64), tab: 'tab' });
-    await assert.rejects(vault.request({ action: 'fill', lease: 'f'.repeat(64), tab: 'tab' }), /网页已切换/);
-  }
+test('clear mode also clears origin storage (localStorage/IndexedDB/Cache) for site and all scopes', async () => {
+  const siteCalls = [];
+  const siteCDP = async (method, params) => {
+    siteCalls.push({ method, params });
+    if (method === 'Storage.getCookies') return { cookies: [cookie('sub.example.test')] };
+    return {};
+  };
+  await browserCookies(siteCDP, async () => 'sid', tab, { mode: 'clear', scope: 'site' });
+  assert.ok(siteCalls.some(c => c.method === 'Network.deleteCookies' && c.params.domain === 'sub.example.test'));
+  assert.ok(siteCalls.some(c => c.method === 'Storage.clearDataForOrigin' && c.params.origin === 'https://sub.example.test' && c.params.storageTypes === 'all'));
+
+  const allCalls = [];
+  const allCDP = async (method, params) => {
+    allCalls.push({ method, params });
+    if (method === 'Storage.getCookies') return { cookies: [cookie('.other.example', { secure: true })] };
+    return {};
+  };
+  await browserCookies(allCDP, async () => 'sid', tab, { mode: 'clear', scope: 'all' });
+  assert.ok(allCalls.some(c => c.method === 'Storage.clearCookies'));
+  assert.ok(allCalls.some(c => c.method === 'Storage.clearDataForOrigin' && c.params.origin === 'https://sub.example.test'));
+  assert.ok(allCalls.some(c => c.method === 'Storage.clearDataForOrigin' && c.params.origin === 'https://other.example'));
 });

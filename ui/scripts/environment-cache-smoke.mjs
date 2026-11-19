@@ -7,7 +7,7 @@ for (const system of ["macos", "windows-11", "debian"]) {
   let moved = false;
   let failInventory = false;
   const fixture = await createWorkbench({ beforeNavigate: async (page, state) => {
-    state.account.guest_system = state.status.guest_system = system;
+    state.status.guest_system = system;
     state.status.ready = state.status.vm_running = true;
     await page.route("**/api/environment/cache/**", async route => {
       const action = new URL(route.request().url()).pathname.split("/").at(-1);

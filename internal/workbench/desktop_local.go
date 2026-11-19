@@ -45,7 +45,7 @@ func (c *controllerClient) localControl(ctx context.Context, action string, inpu
 		}
 		return reply, nil
 	case http.StatusLocked:
-		return reply, errDesktopLocalLocked
+		return reply, errors.New("旧版后台账户尚未解锁，请先在原窗口解锁后再切换")
 	case http.StatusNotFound:
 		return reply, errors.New("当前本机后台版本不支持环境切换，请先在原工作台保存任务并完成后台更新")
 	case http.StatusConflict:

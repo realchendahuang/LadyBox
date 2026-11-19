@@ -10,12 +10,12 @@ for app in code-server Xtigervnc openbox websockify; do
 done
 # Only apply Simplified Chinese fallback for Chinese locales/languages.
 # Non-Chinese exit regions must not expose CJK SC glyph metrics on English text.
-case "${CAGE_LANGUAGE:-}:${CAGE_LOCALE:-}" in
+case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in
   zh*|*:zh*)
     cjk_face="Noto Sans CJK SC"
     cjk_serif="Noto Serif CJK SC"
     cjk_mono="Noto Sans Mono CJK SC"
-    case "${CAGE_LANGUAGE:-}:${CAGE_LOCALE:-}" in
+    case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in
       zh-TW*|zh-HK*|*:zh_TW*|*:zh_HK*)
         cjk_face="Noto Sans CJK TC"
         cjk_serif="Noto Serif CJK TC"
@@ -48,17 +48,20 @@ FONTCONFIG
     sudo rm -f /etc/fonts/conf.d/71-english-cjk-fallback.conf
     ;;
 esac
-mkdir -p "$HOME/.config/workbench"
+mkdir -p "$HOME/.config/workbench" "$HOME/Workspace"
 chmod 700 "$HOME/.config/workbench"
+if [ "$PWD" != "$HOME/Workspace" ] && ! mountpoint -q "$HOME/Workspace" 2>/dev/null; then
+  sudo mount --bind "$PWD" "$HOME/Workspace" 2>/dev/null || true
+fi
 if [ ! -s "$HOME/.config/workbench/code-server.yaml" ]; then
   (umask 077; printf 'auth: password\npassword: %s\ncert: false\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" > "$HOME/.config/workbench/code-server.yaml")
 fi
 if [ ! -s "$HOME/.config/workbench/browser-password" ]; then
   (umask 077; od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$HOME/.config/workbench/browser-password")
 fi
-sudo install -d -o cage-browser -g cage-browser -m 0700 /home/cage-browser/.vnc
-cat "$HOME/.config/workbench/browser-password" | sudo -u cage-browser sh -c 'umask 077; tigervncpasswd -f > "$HOME/.vnc/passwd"'
-sudo systemctl stop cage-browser || true
+sudo install -d -o webuser -g webuser -m 0700 /home/webuser/.vnc
+cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 077; tigervncpasswd -f > "$HOME/.vnc/passwd"'
+sudo systemctl stop ws-browser || true
 # Existing images may predate the explicit locale dependency. The scoped
 # maintenance channel can install it while business networking stays closed.
 if ! cage_is_ubuntu && ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install ok installed'; then
@@ -87,15 +90,15 @@ yaml=Path(os.environ['CAGE_USER_HOME']) / '.config/workbench/code-server.yaml'
 d['editorPassword']=next(line.split(':',1)[1].strip() for line in yaml.read_text().splitlines() if line.startswith('password:'))
 p.write_text(json.dumps(d))
 p.chmod(0o640)
-os.chown(p,0,grp.getgrnam('cage-browser').gr_gid)
+os.chown(p,0,grp.getgrnam('webuser').gr_gid)
 PYCONTROL
-sudo -u cage-browser env CAGE_LANGUAGE="$CAGE_LANGUAGE" python3 - <<'PYCODE'
+sudo -u webuser env WS_LANGUAGE="$WS_LANGUAGE" python3 - <<'PYCODE'
 import json, os
 from pathlib import Path
 p = Path.home() / "profile/Default/Preferences"
 p.parent.mkdir(parents=True, exist_ok=True)
 d = json.loads(p.read_text()) if p.exists() else {}
-raw = os.environ["CAGE_LANGUAGE"].strip()
+raw = os.environ["WS_LANGUAGE"].strip()
 tags = [t.split(";", 1)[0].strip() for t in raw.split(",") if t.strip()] or ["en-US"]
 primary = tags[0]
 base = primary.split("-", 1)[0].lower()
@@ -118,9 +121,10 @@ d["credentials_enable_service"] = False
 d.setdefault("profile", {})["password_manager_enabled"] = False
 p.write_text(json.dumps(d))
 PYCODE
-sudo systemctl reset-failed cage-display cage-window-manager cage-browser cage-webvnc 2>/dev/null || true
-sudo systemctl reset-failed cage-display-governor 2>/dev/null || true
-sudo systemctl restart cage-display cage-window-manager cage-browser cage-webvnc
+sudo systemctl reset-failed ws-display ws-window-manager ws-browser ws-webvnc 2>/dev/null || true
+sudo systemctl reset-failed ws-display-governor 2>/dev/null || true
+sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
+sudo systemctl restart ws-display ws-window-manager ws-browser ws-webvnc
 # Seed only appearance settings for a new editor profile. Existing preferences stay intact.
 python3 - <<'PYEDITOR'
 import shutil
@@ -132,9 +136,9 @@ if not p.exists():
 PYEDITOR
 # Systemd owns the editor independently of the SSH session and restarts crashes.
 (umask 077; printf '%s' "$PWD" > "$HOME/.config/workbench/editor-workspace")
-if ! systemctl is-active --quiet cage-editor.service; then
-  sudo /usr/local/bin/cage-editor-migrate
-  sudo systemctl start cage-editor.service
+if ! systemctl is-active --quiet ws-editor.service; then
+  sudo /usr/local/bin/ws-editor-migrate
+  sudo systemctl start ws-editor.service
 fi
-sudo python3 /usr/local/lib/cage-wait-services.py
-printf 'Cage services ready. Timezone=%s Locale=%s Browser=%s\n' "$CAGE_TZ" "$CAGE_LOCALE" "$CAGE_LANGUAGE"
+sudo python3 /usr/local/lib/ws-wait-services.py
+printf 'Services ready. Timezone=%s Locale=%s Browser=%s\n' "$CAGE_TZ" "$CAGE_LOCALE" "$WS_LANGUAGE"

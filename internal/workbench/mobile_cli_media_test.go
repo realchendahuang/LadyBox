@@ -76,6 +76,4 @@ func TestMobileCLIMediaReadsOnlyCurrentProjectMedia(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(project, "outside.png")); err == nil {
 		check("outside.png", 0, "", 404)
 	}
-	s.account.lock()
-	check("frame%20one.png", 0, "", 423)
 }

@@ -29,7 +29,7 @@ enum MacProjectSetup {
 
     static func openInstallerIfNeeded() async throws -> Bool {
         guard needsInstaller else { return false }
-        let package = URL(fileURLWithPath: "/usr/local/share/cage/setup/macfuse.pkg")
+        let package = URL(fileURLWithPath: "/usr/local/share/workbench/setup/macfuse.pkg")
         let attributes = try FileManager.default.attributesOfItem(atPath: package.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               (attributes[.ownerAccountID] as? NSNumber)?.intValue == 0,

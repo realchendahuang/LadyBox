@@ -433,8 +433,7 @@
   color: var(--muted);
   font-weight: 500;
 }
-.mac-setup-help p,
-.mac-setup-retention {
+.mac-setup-help p {
   margin: 6px 0 0;
   font-size: var(--text-xs, 11.5px);
   color: var(--muted);

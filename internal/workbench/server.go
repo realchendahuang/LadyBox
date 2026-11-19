@@ -3,17 +3,21 @@ package workbench
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/guard"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostimage"
+	"github.com/sylvinus/agent-vm/internal/mobilelink"
 	"io"
 	"io/fs"
 	"log"
@@ -71,7 +75,7 @@ type Server struct {
 	appUpdateConfigPath                              string
 	windowOwners                                     map[int]bool
 	remote                                           *remoteGateway
-	account                                          *localAccount
+	localSecrets                                     localCredentials
 	identity                                         ControllerIdentity
 	guestManifest                                    *cage.GuestManifest
 	guestUpdateRequired                              bool
@@ -169,6 +173,11 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	if err := host.EnsurePrivateDir(profile); err != nil {
 		return err
 	}
+	if reversesshfs.Guard == nil {
+		if g, err := guard.Load(filepath.Join(profile, "state"), filepath.Base(profile)); err == nil {
+			reversesshfs.Guard = g.Allow
+		}
+	}
 	lock, err := openControllerLock(profile, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return err
@@ -241,11 +250,6 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		if err != nil {
 			return err
 		}
-		s.account, err = loadLocalAccount(profile)
-		if err != nil {
-			return err
-		}
-		defer s.account.lock()
 		defer func() { returned = errors.Join(returned, s.closeService()) }()
 		if b, e := os.ReadFile(filepath.Join(profile, "workbench.json")); e == nil {
 			// Existing profiles without this field used manual language settings.
@@ -359,7 +363,6 @@ func (s *Server) handler() http.Handler {
 		mux.HandleFunc("POST /api/handoff", s.handoffEntry)
 	} else {
 		mux.HandleFunc("POST /api/handoff", s.handoff)
-		mux.HandleFunc("POST /api/desktop-local/trusted-login", s.localTrustedLogin)
 		mux.HandleFunc("POST /api/desktop-local/{action}", s.desktopLocalControl)
 	}
 	if s.desktopEntry {
@@ -390,11 +393,6 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.diagnosticExport)
 	mux.HandleFunc("GET /api/claude-accounts", s.listClaudeAccounts)
 	mux.HandleFunc("POST /api/claude-accounts", s.mutateClaudeAccounts)
-	mux.HandleFunc("GET /api/vault", s.vaultList)
-	mux.HandleFunc("POST /api/vault", s.vaultMutation)
-	mux.HandleFunc("POST /api/vault/browser", s.vaultBrowser)
-	mux.HandleFunc("GET /api/account", s.accountStatus)
-	mux.HandleFunc("POST /api/account/{action}", s.accountAction)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("GET /api/client/about", s.appAbout)
 	mux.HandleFunc("POST /api/client/about", s.appAbout)
@@ -599,28 +597,21 @@ func (s *Server) handler() http.Handler {
 		}
 		defer finish()
 		r = r.WithContext(ctx)
-		accountRoute := r.URL.Path == "/api/account" || strings.HasPrefix(r.URL.Path, "/api/account/")
 		bootstrapRoute := r.URL.Path == "/api/session" || r.URL.Path == "/api/launch" || r.URL.Path == "/api/handoff" || r.URL.Path == "/api/remote/manifest"
 		trustedDesktop := s.hasTrustedView(r)
 		phoneRoom := s.pairedPhoneRoom(r)
+		if strings.HasPrefix(r.URL.Path, "/api/") && !bootstrapRoute && r.Header.Get(mobilelink.PhoneRoomHeader) != "" && phoneRoom == nil {
+			http.Error(w, "请通过当前配对手机或本机 Cage 窗口访问", http.StatusForbidden)
+			return
+		}
 		if (s.windowsGuest != nil || s.macosGuest != nil) && strings.HasPrefix(r.URL.Path, "/api/") && !bootstrapRoute && !trustedDesktop && phoneRoom == nil && !s.hasRemoteWindowsView(r) {
 			http.Error(w, "请通过本机 Cage 窗口或当前配对手机打开客机", http.StatusForbidden)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && !accountRoute && !bootstrapRoute && !strings.HasPrefix(r.URL.Path, "/api/diagnostics") && !(r.Method == "GET" && r.URL.Path == "/api/appearance") {
-			epoch, unlocked := s.account.accessFor(trustedDesktop, phoneRoom != nil)
-			if !unlocked {
-				http.Error(w, "Cage 已锁定，请先登录", http.StatusLocked)
-				return
-			}
+		if strings.HasPrefix(r.URL.Path, "/api/") && phoneRoom != nil {
 			ctx, cancel := context.WithCancel(r.Context())
-			ctx = context.WithValue(ctx, accountEpochKey{}, epoch)
-			stop := context.AfterFunc(epoch, cancel)
-			defer func() { stop(); cancel() }()
-			if phoneRoom != nil {
-				stopPhone := context.AfterFunc(phoneRoom, cancel)
-				defer stopPhone()
-			}
+			stopPhone := context.AfterFunc(phoneRoom, cancel)
+			defer func() { stopPhone(); cancel() }()
 			r = r.WithContext(ctx)
 		}
 		defer interruptHTTPOnCancel(w, r)()
@@ -727,6 +718,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if s.macosGuest != nil {
 		view["guest_system"] = guestos.MacOS
+		view["initial_mac_setup"] = s.macSetupPending()
+		view["macos_guest_user"] = s.macosGuest.User
 	} else if system, err := s.installedLinuxSystem(); err != nil {
 		view["guest_system_error"] = err.Error()
 	} else if system != guestos.Debian13 {
@@ -985,4 +978,16 @@ func (s *Server) consumeTicket(token string) bool {
 	expires, ok := s.tickets[token]
 	delete(s.tickets, token)
 	return ok && time.Now().Before(expires)
+}
+
+// Only the local launcher possesses the controller token. Its independent
+// cookie jar carries this proof; the browser and SSH tickets never receive it.
+func trustedViewProof(token string) string {
+	digest := sha256.Sum256([]byte("trusted desktop view\x00" + token))
+	return hex.EncodeToString(digest[:])
+}
+
+func (s *Server) hasTrustedView(r *http.Request) bool {
+	c, err := r.Cookie(s.cookieName() + "-desktop")
+	return err == nil && equalSecret(c.Value, trustedViewProof(s.token))
 }

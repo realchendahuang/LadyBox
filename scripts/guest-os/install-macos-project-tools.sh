@@ -10,11 +10,11 @@ gui_authorize=no
 [[ ${2:-} == "" || ${2:-} == --gui-authorize ]] || fail 'Unknown installer mode.'
 [[ ${2:-} == --gui-authorize ]] && gui_authorize=yes
 [[ $kit_arg == /* ]] || fail 'Usage: install-macos-project-tools.sh /path/to/root-owned-guest-project-kit'
-[[ $(uname -s) == Darwin && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) && $(id -u) == 0 ]] ||
-    fail 'Run this installer in the target Cage guest as administrator.'
-marker=/var/db/cage-guest-os
+[[ $(uname -s) == Darwin && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) && $(id -u) == 0 ]] ||
+    fail 'Run this installer in the target virtual Mac as administrator.'
+marker=/var/db/ws-guest-os
 [[ -f $marker && ! -L $marker && $(stat -f %u "$marker") == 0 && $(cat "$marker") == macos ]] ||
-    fail 'Missing the root-owned Cage guest marker.'
+    fail 'Missing the root-owned guest marker.'
 mode=$(stat -f %OLp "$marker")
 (( (8#$mode & 022) == 0 )) || fail 'The guest marker is writable by another account.'
 
@@ -31,13 +31,13 @@ while [[ $parent != / ]]; do
         fail 'The kit can be replaced through an untrusted parent directory.'
     parent=$(dirname "$parent")
 done
-for file in macfuse.pkg cage-sshfs cage-macos-terminal; do [[ -f $kit/$file ]] || fail "Missing $file"; done
-[[ -d $kit/CageProjectAccess.app ]] || fail 'Missing CageProjectAccess.app.'
+for file in macfuse.pkg ws-sshfs ws-macos-terminal; do [[ -f $kit/$file ]] || fail "Missing $file"; done
+[[ -d $kit/WsProjectAccess.app ]] || fail 'Missing WsProjectAccess.app.'
 umask 077
-work=$(mktemp -d /private/var/tmp/cage-project-kit.XXXXXXXX)
+work=$(mktemp -d /private/var/tmp/ws-project-kit.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
-for file in macfuse.pkg cage-sshfs cage-macos-terminal; do cp "$kit/$file" "$work/$file"; done
-ditto "$kit/CageProjectAccess.app" "$work/CageProjectAccess.app"
+for file in macfuse.pkg ws-sshfs ws-macos-terminal; do cp "$kit/$file" "$work/$file"; done
+ditto "$kit/WsProjectAccess.app" "$work/WsProjectAccess.app"
 pkg="$work/macfuse.pkg"
 [[ $(shasum -a 256 "$pkg" | cut -d' ' -f1) == 5acf9e30bab227707de8d15eb28472a0cc9ed45709846b3e067d283294dc7f9e ]] ||
     fail 'The macFUSE installer SHA-256 does not match the pinned release.'
@@ -45,11 +45,11 @@ pkgutil --check-signature "$pkg" | grep -F 'Developer ID Installer: Benjamin Fle
     fail 'Unexpected macFUSE installer signer.'
 CAGE_MACOS_GUEST_ARCH=$(uname -m)
 . "$(dirname "$0")/macos-guest-arch.sh"
-for file in cage-sshfs cage-macos-terminal; do
+for file in ws-sshfs ws-macos-terminal; do
     codesign --verify --strict --architecture "$CAGE_MACOS_NATIVE_ARCH" "$work/$file"
 done
-access_id=dev.cage.guest.project-access
-codesign --verify --strict -R "=identifier \"$access_id\"" "$work/CageProjectAccess.app"
+access_id=local.ws.guest.project-access
+codesign --verify --strict -R "=identifier \"$access_id\"" "$work/WsProjectAccess.app"
 macfuse_requirement='anchor apple generic and identifier "io.macfuse.app" and certificate leaf[subject.OU] = "3T5GSNBU6W"'
 driver=/Library/Filesystems/macfuse.fs
 vendor_app="$driver/Contents/Resources/macfuse.app"
@@ -135,8 +135,8 @@ action=$macfuse_action
 deferred=no
 if [[ $action != none ]]; then
     if [[ $action == install && $CAGE_MACOS_NATIVE_ARCH == x86_64 && $gui_authorize != yes ]]; then
-    destination=/usr/local/share/cage/setup
-    for folder in /usr/local/share /usr/local/share/cage "$destination"; do
+    destination=/usr/local/share/workbench/setup
+    for folder in /usr/local/share /usr/local/share/workbench "$destination"; do
         [[ ! -L $folder ]] || fail 'Linked macFUSE setup directory.'
         if [[ -e $folder ]]; then
             mode=$(stat -f %OLp "$folder")
@@ -157,7 +157,7 @@ if [[ $action != none ]]; then
         gui_uid=$(stat -f '%u' /dev/console)
         (( gui_uid >= 500 )) || fail 'Log in to the intended guest account before authorizing macFUSE.'
         launchctl print "gui/$gui_uid" >/dev/null 2>&1 || fail 'The intended guest GUI session is unavailable.'
-        [[ $(stat -f '%Su' /dev/console) == "${CAGE_MACOS_GUI_USER:-}" ]] ||
+        [[ $(stat -f '%Su' /dev/console) == "${WS_MACOS_GUI_USER:-}" ]] ||
             fail 'The guest GUI account does not match the pending installation.'
         chmod 755 "$work"
         chmod 644 "$pkg"
@@ -192,7 +192,7 @@ fi
 # leaves the previous copy in the move-aside directory.
 swap_dir() { # staged_dir target
     local new=$1 target=$2 old
-    old=$(mktemp -d "$(dirname "$target")/.cage-project-old.XXXXXXXX")
+    old=$(mktemp -d "$(dirname "$target")/.ws-project-old.XXXXXXXX")
     if mv "$target" "$old/app"; then
         if mv "$new" "$target"; then
             rm -rf "$old"
@@ -213,7 +213,7 @@ install_app() {
         # A resumed pending installation may carry a differently signed build
         # of the same verified identifier. Replace it with this kit's verified
         # copy so the published component manifest matches.
-        stage=$(mktemp -d /Applications/.cage-project-install.XXXXXXXX)
+        stage=$(mktemp -d /Applications/.ws-project-install.XXXXXXXX)
         if ditto "$source" "$stage/app" && chmod -R a+rX,go-w "$stage/app" &&
             codesign --verify --strict -R "=$requirement" "$stage/app" &&
             swap_dir "$stage/app" "$target"; then
@@ -223,7 +223,7 @@ install_app() {
         rm -rf "$stage"
         fail "Could not refresh $target with this kit's verified build"
     fi
-    stage=$(mktemp -d /Applications/.cage-project-install.XXXXXXXX)
+    stage=$(mktemp -d /Applications/.ws-project-install.XXXXXXXX)
     if ditto "$source" "$stage/app" && chmod -R a+rX,go-w "$stage/app" &&
         codesign --verify --strict -R "=$requirement" "$stage/app" && mv "$stage/app" "$target"; then
         rmdir "$stage"
@@ -233,19 +233,19 @@ install_app() {
     fi
 }
 if [[ $deferred == no ]]; then install_app "$vendor_app" /Applications/macFUSE.app "$macfuse_requirement"; fi
-install_app "$work/CageProjectAccess.app" /Applications/CageProjectAccess.app "identifier \"$access_id\""
+install_app "$work/WsProjectAccess.app" /Applications/WsProjectAccess.app "identifier \"$access_id\""
 # Staging and move-aside directories left by an interrupted earlier run are
 # removed only now that both applications are verified in place.
-rm -rf /Applications/.cage-project-install.* /Applications/.cage-project-old.*
+rm -rf /Applications/.ws-project-install.* /Applications/.ws-project-old.*
 libexec=/usr/local/libexec
 mkdir -p "$libexec"
-for file in cage-sshfs cage-macos-terminal; do
+for file in ws-sshfs ws-macos-terminal; do
     [[ ! -L $libexec/$file ]] || fail "Refusing to replace a linked executable: $file"
     if [[ -f $libexec/$file ]] && cmp -s "$work/$file" "$libexec/$file"; then continue; fi
-    stage=$(mktemp "$libexec/.cage-tool.XXXXXXXX")
+    stage=$(mktemp "$libexec/.ws-tool.XXXXXXXX")
     if install -o root -g wheel -m 755 "$work/$file" "$stage" && mv -f "$stage" "$libexec/$file"; then :; else
         rm -f "$stage"
         fail "Could not install $file"
     fi
 done
-printf '%s\n' 'Project tools are staged. Complete macFUSE installation and enable macFUSE and macFUSE (local) through Cage first setup.'
+printf '%s\n' 'Project tools are staged. Complete macFUSE installation and enable macFUSE and macFUSE (local) through first setup.'

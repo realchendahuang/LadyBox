@@ -52,11 +52,11 @@ func (n *node) serveDial(listener net.Listener) error {
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The existing SSH transport uses Bearer authentication. Standard proxy
 		// clients use Proxy-Authorization so credentials never reach the peer.
-		proxyAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("cage:"+record.Token))
+		proxyAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("ws:"+record.Token))
 		standardProxy := subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(proxyAuth)) == 1
 		controlClient := r.Method == "CONNECT" && r.Header.Get("Origin") == "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+record.Token)) == 1
 		if !standardProxy && !controlClient {
-			w.Header().Set("Proxy-Authenticate", `Basic realm="Cage Tailscale"`)
+			w.Header().Set("Proxy-Authenticate", `Basic realm="Tailscale"`)
 			http.Error(w, "Proxy authentication required", http.StatusProxyAuthRequired)
 			return
 		}

@@ -157,12 +157,12 @@ func (l *Lima) InstallIntelMacOS(ctx context.Context, profile, name string, log 
 		if err := guestos.PinMacOSInstallHostKey(profile); err != nil {
 			return err
 		}
-		args, err := guestos.MacOSSSHArgs(profile, "cageprovision")
+		args, err := guestos.MacOSSSHArgs(profile, "wsprovision")
 		if err != nil {
 			return err
 		}
 		check, stop := context.WithTimeout(ctx, 8*time.Second)
-		cmd := exec.CommandContext(check, "/usr/bin/ssh", append(args, "-T", "cage-macos", "--", "/usr/local/libexec/cage-guest-check --expect "+options.MacOS.UUID+" && test -s /var/run/lima-boot-done")...)
+		cmd := exec.CommandContext(check, "/usr/bin/ssh", append(args, "-T", "cage-macos", "--", "/usr/local/libexec/ws-guest-check --expect "+options.MacOS.UUID+" && test -s /var/run/lima-boot-done")...)
 		err = cmd.Run()
 		stop()
 		if err == nil {
@@ -208,10 +208,10 @@ func (l *Lima) StopIntelMacOS(ctx context.Context, profile, name string) error {
 	}
 	if inst.HostAgentPID > 0 {
 		identity, identityErr := guestos.ReadIntelMacOSIdentity(inst.Dir)
-		args, argsErr := guestos.MacOSSSHArgs(profile, "cageprovision")
+		args, argsErr := guestos.MacOSSSHArgs(profile, "wsprovision")
 		if identityErr == nil && identity != nil && argsErr == nil {
 			request, cancel := context.WithTimeout(ctx, 8*time.Second)
-			command := "/usr/local/libexec/cage-guest-check --expect " + identity.UUID + " && sudo -S -p '' /sbin/shutdown -h now < /Users/cageprovision/password"
+			command := "/usr/local/libexec/ws-guest-check --expect " + identity.UUID + " && sudo -S -p '' /sbin/shutdown -h now < /Users/wsprovision/password"
 			err := exec.CommandContext(request, "/usr/bin/ssh", append(args, "-T", "cage-macos", "--", command)...).Run()
 			cancel()
 			var exit *exec.ExitError
@@ -507,9 +507,9 @@ vmOpts:
       uuid: %s
       installer: %t
 user:
-  name: cageprovision
-  home: /Users/cageprovision
-  comment: Cage Provisioning
+  name: wsprovision
+  home: /Users/wsprovision
+  comment: System Provisioning
   uid: %d
 osOpts:
   Darwin:

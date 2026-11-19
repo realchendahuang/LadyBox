@@ -70,7 +70,7 @@ def target(image, directory):
 
 
 def main():
-    if not Path("/var/db/cage-guest-os").is_file():
+    if not Path("/var/db/ws-guest-os").is_file():
         raise RuntimeError("Use a disposable macOS guest")
     events = queue.Queue()
 
@@ -97,7 +97,7 @@ def main():
         transform:scale(1.2);transform-origin:top left" src="{frame_origin}"></iframe>""") as page, \
             socket.socket(socket.AF_UNIX) as sock, tempfile.TemporaryDirectory() as directory:
         sock.settimeout(15)
-        sock.connect(str(Path.home() / "Library/Caches/dev.cage.GuestClaudeWindow/window.sock"))
+        sock.connect(str(Path.home() / "Library/Caches/local.ws.GuestClaudeWindow/window.sock"))
         wire = sock.makefile("rwb")
 
         def request(action, **fields):

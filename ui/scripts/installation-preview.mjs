@@ -36,7 +36,6 @@ http.createServer(async (req, res) => {
   if (url.pathname.startsWith("/api/")) {
     let value = {};
     if (url.pathname === "/api/client/context") value = { mode: "local", connection_id: "local", client_platform: host.platform, server_platform: host.platform, connection: { state: "disconnected" } };
-    else if (url.pathname === "/api/account") value = { exists: true, unlocked: true, username: "安装界面预览" };
     else if (url.pathname === "/api/status") value = status;
     else if (url.pathname === "/api/environment/initialization") {
       if (req.method === "POST") {

@@ -294,6 +294,9 @@ func (s *Server) startWindowsGuest() error {
 	if err != nil {
 		return err
 	}
+	if err = s.applyWindowsGuestSettings(s.operationContext(), cfg); err != nil {
+		return err
+	}
 	proxy, err := managedproxy.Load(s.profile)
 	if err != nil {
 		return err

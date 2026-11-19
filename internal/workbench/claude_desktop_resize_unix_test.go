@@ -24,7 +24,7 @@ func TestDesktopResizeScriptAppliesTheViewersDensity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp(filepath.Dir(executable), "cage-resize-")
+	root, err := os.MkdirTemp(filepath.Dir(executable), "ws-resize-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestDesktopResizeScriptAppliesTheViewersDensity(t *testing.T) {
 	write(filepath.Join(bin, "xsettingsd"), "#!/bin/sh\ntrap 'echo reload >> \"$CAGE_RESIZE_FIXTURE/reloads\"' HUP\nwhile :; do sleep 1 & wait $!; done\n", 0o700)
 	resize := func(scale string) string {
 		t.Helper()
-		script := strings.NewReplacer("/run/cage-desktop", desktop, "/run/cage-phone-desktop", phone).Replace(desktopResizeScript(1000, 800, scale))
+		script := strings.NewReplacer("/run/ws-desktop", desktop, "/run/ws-phone-desktop", phone).Replace(desktopResizeScript(1000, 800, scale))
 		cmd := exec.Command(bash, "--noprofile", "--norc", "-c", script)
 		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 		output, err := cmd.CombinedOutput()
@@ -77,7 +77,7 @@ func TestDesktopResizeScriptAppliesTheViewersDensity(t *testing.T) {
 	if output := resize("1.25"); output != "" || read(filepath.Join(desktop, "desktop-size")) != "1000 800 \n" || read(filepath.Join(desktop, "xsettings.conf")) != "" {
 		t.Fatalf("fixed density changed: %q", output)
 	}
-	if !strings.Contains(read(filepath.Join(root, "modes")), "--output VNC-0 --mode cage-1000x800") {
+	if !strings.Contains(read(filepath.Join(root, "modes")), "--output VNC-0 --mode ws-1000x800") {
 		t.Fatal("size not applied")
 	}
 

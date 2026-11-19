@@ -11,7 +11,7 @@ import (
 
 func TestMacOSClaudeRouteCannotRequestProjectPanel(t *testing.T) {
 	s := testServer(t)
-	body := `{"action":"project-frame","project":"/Users/guest/Cage/Projects/aaaaaaaaaaaaaaaaaaaaaaaa"}`
+	body := `{"action":"project-frame","project":"/Users/guest/Projects/aaaaaaaaaaaaaaaaaaaaaaaa"}`
 	// A project grant must be checked by the separate approval route.
 	for _, test := range []struct {
 		profile *guestos.MacOSProfile

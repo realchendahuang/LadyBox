@@ -28,7 +28,7 @@ WIRE_LIMIT = 30 * 1024 * 1024
 
 class CacheRegistry:
     def __init__(self, directory=None):
-        self.directory = Path(directory or Path(tempfile.gettempdir()) / ('cage-clipboard-ownership-' + str(os.getuid())))
+        self.directory = Path(directory or Path(tempfile.gettempdir()) / ('ws-clipboard-ownership-' + str(os.getuid())))
 
     def ensure_directory(self):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -100,7 +100,7 @@ class CacheRegistry:
     def register(self, paths, session, pending=False):
         root = Path(paths[0]).parent
         identity = uuid.uuid4().hex
-        fd, marker = tempfile.mkstemp(dir=root, prefix='.cage-clipboard-owner-')
+        fd, marker = tempfile.mkstemp(dir=root, prefix='.ws-clipboard-owner-')
         with os.fdopen(fd, 'w') as output:
             output.write(identity)
         self.ensure_directory()
@@ -220,7 +220,7 @@ def import_files(source, session=''):
     registry = CacheRegistry()
     if session:
         registry.require_session(session)
-    root = Path(tempfile.mkdtemp(prefix='cage-clipboard-'))
+    root = Path(tempfile.mkdtemp(prefix='ws-clipboard-'))
     record = None
     try:
         record = registry.register([str(root / '.pending')], session, pending=True)
@@ -307,7 +307,7 @@ def clipboard_worker(name, connection):
     os.environ['NO_AT_BRIDGE'] = '1'
     os.environ['DISPLAY'] = name
     if name == ':78':
-        os.environ['XAUTHORITY'] = '/run/cage-desktop/Xauthority'
+        os.environ['XAUTHORITY'] = '/run/ws-desktop/Xauthority'
     else:
         os.environ.pop('XAUTHORITY', None)
     import gi
@@ -391,7 +391,7 @@ def clipboard_worker(name, connection):
                 write(clipboard, payload)
         message = dict(payload)
         if 'files' in payload:
-            message['source'] = 'cage-browser' if source == ':77' else 'cage'
+            message['source'] = 'webuser' if source == ':77' else 'devuser'
         connection.send(message)
 
     def changed(clipboard, _event, name):
@@ -551,7 +551,7 @@ def bridge():
                     except ValueError:
                         running = False
                         break
-            for name, user in ((':77', 'cage-browser'), (':78', 'cage')):
+            for name, user in ((':77', 'webuser'), (':78', 'devuser')):
                 previous = workers.get(name)
                 if previous and not previous[0].is_alive():
                     previous[0].join(); previous[1].close(); del workers[name]
@@ -622,8 +622,8 @@ def bridge():
                     if 'files' in payload:
                         try:
                             with registry.reading(payload['files']):
-                                payload = {'files': materialize_guest_files(payload['files'], 'cage-browser' if name == ':77' else 'cage', session)}
-                            message = {**payload, 'source': 'cage'}
+                                payload = {'files': materialize_guest_files(payload['files'], 'webuser' if name == ':77' else 'devuser', session)}
+                            message = {**payload, 'source': 'devuser'}
                         except (ValueError, OSError, tarfile.TarError):
                             print('{"error":"剪贴板文件无法共享，请检查文件是否仍存在及读取权限。"}', flush=True)
                             continue
@@ -665,7 +665,7 @@ def bridge():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--import'] or len(sys.argv) == 4 and sys.argv[1:3] == ['--import', '--session']:
         print(json.dumps({'paths': import_files(sys.stdin.buffer, sys.argv[3] if len(sys.argv) == 4 else '')}))
-    elif len(sys.argv) == 4 and sys.argv[1] == '--export-user' and sys.argv[2] in ('cage', 'cage-browser') and sys.argv[3] == '--paths-stdin':
+    elif len(sys.argv) == 4 and sys.argv[1] == '--export-user' and sys.argv[2] in ('devuser', 'webuser') and sys.argv[3] == '--paths-stdin':
         import pwd
         selection = sys.stdin.buffer.read((1 << 20) + 1)
         if len(selection) > 1 << 20:

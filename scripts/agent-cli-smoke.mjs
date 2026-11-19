@@ -55,8 +55,6 @@ try {
   controllerPID = JSON.parse(await readFile(join(profile, 'profile', 'control.json'), 'utf8')).pid;
   call(['service.start']);
   assert.equal(JSON.parse(await readFile(join(profile, 'profile', 'control.json'), 'utf8')).pid, controllerPID);
-  assert.equal(call(['call', 'settings.get'], undefined, 3).error.code, 'account_locked');
-  call(['call', 'account.create', '--input', '-'], { username: 'agent_acceptance', password: 'Ephemeral-Test-Password-123!', confirm_password: 'Ephemeral-Test-Password-123!' });
   const before = call(['call', 'settings.get']).data;
   const patch = { balanced_display: !before.balanced_display };
   call(['call', 'settings.patch', '--input', '-'], { patch, dry_run: true });
@@ -76,7 +74,7 @@ try {
   call(['diagnostics', '--output', bundle]);
   assert.ok((await stat(bundle)).size > 0);
   assert.equal(call(['diagnostics', '--output', bundle], undefined, 2).error.code, 'invalid_input');
-  console.log('PASS: real CLI discovery, offline doctor, no implicit writes, idempotent init/start, account locking, private input, dry run, settings patch, tracked completion, proxy status and diagnostic export.');
+  console.log('PASS: real CLI discovery, offline doctor, no implicit writes, idempotent init/start, private input, dry run, settings patch, tracked completion, proxy status and diagnostic export.');
 } finally {
   if (controllerPID) {
     try { process.kill(controllerPID, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }

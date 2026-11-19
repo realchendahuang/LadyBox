@@ -126,7 +126,7 @@ func StartGVisorNetstack(ctx context.Context, gVisorOpts *GVisorNetstackOpts) er
 	gatewayMAC := gatewayMacAddr
 	if opts.GatewayMACAddress != "" {
 		mac, err := net.ParseMAC(opts.GatewayMACAddress)
-		if err != nil || len(mac) != 6 || mac[0]&3 != 2 {
+		if err != nil || len(mac) != 6 || mac[0]&1 != 0 {
 			return fmt.Errorf("invalid gateway MAC address")
 		}
 		gatewayMAC = mac.String()

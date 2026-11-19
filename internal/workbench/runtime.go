@@ -650,6 +650,14 @@ func (s *Server) apply(v savedProfile, validate bool) error {
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
 		}
 	}
+	if !changed && ready && oldPrefs.BlockHostingASN != v.Preferences.BlockHostingASN {
+		s.mu.Lock()
+		paused := s.networkPaused
+		s.mu.Unlock()
+		if !paused {
+			return s.runSafetyCheck()
+		}
+	}
 	if changed && wasReady {
 		s.setMessage("正在重新连接客机…")
 		if err = s.startEnvironment(false); err != nil {

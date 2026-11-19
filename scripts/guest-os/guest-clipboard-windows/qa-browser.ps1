@@ -15,8 +15,8 @@ $binding=Get-Content -LiteralPath $ProfilePath -Raw -Encoding UTF8|ConvertFrom-J
 $vm=Get-VM -Id ([guid]$binding.vm_id)
 if($binding.version -ne 1 -or $vm.State -ne 'Running' -or @(Get-VMNetworkAdapter -VM $vm).Count -ne 0){throw 'The independently bound offline guest is not ready.'}
 $credential=Import-Clixml -LiteralPath $CredentialFile
-if(($credential.UserName -split '\\')[-1] -cne 'CageLabSetup'){throw 'The retained QA administrator identity does not match.'}
-$credential=[pscredential]::new('CageLabSetup',$credential.Password)
+if(($credential.UserName -split '\\')[-1] -cne 'WsLabSetup'){throw 'The retained QA administrator identity does not match.'}
+$credential=[pscredential]::new('WsLabSetup',$credential.Password)
 $session=New-PSSession -VMId $vm.Id -Credential $credential
 $owned=[Collections.Generic.List[Diagnostics.Process]]::new();$tabs=[Collections.Generic.List[string]]::new()
 $results=[ordered]@{};$script:phase='starting'
@@ -89,7 +89,7 @@ try {
         param($expected,$sid)
         if([guid](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $expected){throw 'guest_identity_mismatch'}
         $guiHome=(Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$sid)).ProfileImagePath
-        $directory=Join-Path $guiHome ('AppData\Local\Temp\CageBrowserAcceptance-'+[guid]::NewGuid().ToString('N'));$null=[IO.Directory]::CreateDirectory($directory);return $directory
+        $directory=Join-Path $guiHome ('AppData\Local\Temp\WsBrowserAcceptance-'+[guid]::NewGuid().ToString('N'));$null=[IO.Directory]::CreateDirectory($directory);return $directory
     }
     $copiedFixtureText+=' '+[IO.Path]::GetFileName($guestDirectory)
     $copiedFixtureBytes=[Convert]::ToBase64String($utf8.GetBytes($copiedFixtureText))
@@ -97,7 +97,7 @@ try {
     $script:phase='gui_status';$statusProcess=Bridge 'status';$status=Read $statusProcess
     if(!$status.available -or !$status.browser.installed -or !$status.browser.network_configured){throw 'The actual GUI browser dependencies or trusted network receipt are unavailable.'}
     $script:phase='fixture_terminal';$terminal=Bridge 'terminal';Send $terminal @{action='open';workspace='home';shell='powershell';cols=160;rows=30};if(!(Read $terminal).ready){throw 'The GUI fixture terminal is unavailable.'}
-    $guestNode='C:\Program Files\Cage Guest Bridge\'+$vm.Id.ToString('D')+'\node.exe'
+    $guestNode='C:\Program Files\Workbench Guest Bridge\'+$vm.Id.ToString('D')+'\node.exe'
     $launch='& '''+$guestNode+''' '''+(Join-Path $guestDirectory 'fixture.mjs')+''' '''+$guestDirectory+''''
     $command='powershell.exe -NoProfile -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($launch))+"`r"
     Send $terminal @{action='input';data=[Convert]::ToBase64String($utf8.GetBytes($command))}
@@ -106,7 +106,7 @@ try {
     $browser=Bridge 'browser';$clipboard=Bridge 'stream';$null=Read $clipboard
     # The production clipboard stream starts guest observation after the first
     # host write ACK. Exercise that lifecycle instead of waiting on an unseeded reader.
-    Send $clipboard @{serial=1;text=('Cage fixture baseline '+[IO.Path]::GetFileName($guestDirectory))};ReadAck 1
+    Send $clipboard @{serial=1;text=('Workbench fixture baseline '+[IO.Path]::GetFileName($guestDirectory))};ReadAck 1
     if($PerfOnly){
         $script:phase='native_capture_performance';$tab=Call '/new' @{url=('http://127.0.0.1:'+$port+'/perf')};$tabs.Add($tab.id);Start-Sleep -Milliseconds 300
         $frame=Frame 'perf-01-page';Key $frame 65307 $true;Key $frame 65307 $false;$frame=Frame 'perf-02-native-ready'
@@ -127,7 +127,7 @@ try {
     $script:phase='native_text';Click $frame 100 130;Text $frame 'native-text';Start-Sleep -Milliseconds 200
     if(!(@(State)|Where-Object {$_.type -eq 'text' -and $_.value -eq 'native-text'})){throw 'Native key input did not reach the fixture textarea.'};$results.native_text=$true
     $frame=Frame '02-text';$script:phase='native_find';Key $frame 65507 $true;Key $frame 102 $true;Key $frame 102 $false;Key $frame 65507 $false;Start-Sleep -Milliseconds 200
-    $find=Frame '03-native-find';if(@($find.overlays).Count -eq 0){throw 'The native Find UI was not captured.'};Text $find 'cage-native-find-needle';Start-Sleep -Milliseconds 100
+    $find=Frame '03-native-find';if(@($find.overlays).Count -eq 0){throw 'The native Find UI was not captured.'};Text $find 'ws-native-find-needle';Start-Sleep -Milliseconds 100
     if(@(State|Where-Object {$_.type -eq 'text'})[-1].value -ne 'native-text'){throw 'Find input reached the webpage instead of native Chrome UI.'};$results.native_find=$true
     $find=Frame '04-find-query';Key $find 65307 $true;Key $find 65307 $false
     $frame=Frame '05-find-closed';$script:phase='native_context';Click $frame 100 130 4;Start-Sleep -Milliseconds 150

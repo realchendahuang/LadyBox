@@ -5,13 +5,13 @@ $ErrorActionPreference='Stop'
 $machine=Get-CimInstance Win32_ComputerSystem
 if ($VMId -eq [guid]::Empty -or $machine.Manufacturer -ne 'Microsoft Corporation' -or $machine.Model -ne 'Virtual Machine' -or
     [guid](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $VMId) { throw 'This operation requires the exact fresh Cage guest.' }
-$userName='Cage-'+$VMId.ToString('N').Substring(0,10)
-$description='Cage '+$VMId.ToString('D')
-$key='HKLM:\SOFTWARE\Cage\WorkbenchBoot\'+$VMId.ToString('D')
+$key='HKLM:\SOFTWARE\Workbench\Boot\'+$VMId.ToString('D')
 $logon='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 $win=Get-Item -LiteralPath $logon
-$user=Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
 $record=if(Test-Path -LiteralPath $key){Get-ItemProperty -LiteralPath $key}
+$userName='user-'+$VMId.ToString('N').Substring(0,8)
+$description='Workstation '+$VMId.ToString('D')
+$user=Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
 if ($record -and ($record.VM -ne $VMId.ToString('D') -or $record.User -ne $userName)) { throw 'An existing boot-account registration was preserved.' }
 if ($user -and (!$record -or $user.Description -cne $description -or ($record.SID -and $record.SID -ne $user.SID.Value))) { throw 'An existing Windows account cannot be used for automatic logon.' }
 if ($win.GetValueNames() -contains 'DefaultPassword' -or $win.GetValue('ForceAutoLogon','0') -ne '0' -or
@@ -22,13 +22,13 @@ if (!$record -or $record.Stage -ne 'ready') {
     if (!$user -and $record -and $record.SID) { throw 'The dedicated account was removed. No replacement was created.' }
     # Microsoft's Winlogon LSA API. Only the fixed DefaultPassword object may
     # be tested for existence or created. Its contents cannot be read here.
-    if (!('CageWorkbenchBootSecret' -as [type])) {
+    if (!('WsWorkbenchBootSecret' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.ComponentModel;
-public static class CageWorkbenchBootSecret {
+public static class WsWorkbenchBootSecret {
     [StructLayout(LayoutKind.Sequential)]
     struct Attributes { public uint length; public IntPtr root, name; public uint flags; public IntPtr descriptor, quality; }
     [StructLayout(LayoutKind.Sequential)]
@@ -74,7 +74,7 @@ public static class CageWorkbenchBootSecret {
 }
 '@
     }
-    $hasSecret=[CageWorkbenchBootSecret]::Exists()
+    $hasSecret=[WsWorkbenchBootSecret]::Exists()
     if ($hasSecret -and (!$record -or $record.Stage -ne 'storing' -or !$user -or $record.SID -ne $user.SID.Value -or $user.LastLogon)) {
         throw 'An existing Winlogon secret was preserved.'
     }
@@ -103,7 +103,7 @@ public static class CageWorkbenchBootSecret {
             }
             $null=New-ItemProperty -LiteralPath $key -Name SID -Value $user.SID.Value -PropertyType String -Force
             $null=New-ItemProperty -LiteralPath $key -Name Stage -Value 'storing' -PropertyType String -Force
-            [CageWorkbenchBootSecret]::StoreNew($password)
+            [WsWorkbenchBootSecret]::StoreNew($password)
         } finally { $password.Dispose();$random.Dispose();[Array]::Clear($bytes,0,$bytes.Length) }
     }
     if (!$user.Enabled) { Enable-LocalUser -InputObject $user }
@@ -123,4 +123,4 @@ $null=New-ItemProperty -LiteralPath $key -Name SID -Value $sid -PropertyType Str
 
 # First boot is armed by the separate boot service only during a real shutdown.
 # Windows logon UI is never sent a broad keyboard event or a cleartext value.
-[pscustomobject]@{ SID=$sid; Name=$userName; BootID=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o'); Program=(Join-Path $env:ProgramFiles ("Cage Guest Bridge\"+$VMId)); AlreadySignedIn=($machine.UserName -eq ($env:COMPUTERNAME+'\'+$userName)) }
+[pscustomobject]@{ SID=$sid; Name=$userName; BootID=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o'); Program=(Join-Path $env:ProgramFiles ("Workbench Guest Bridge\"+$VMId)); AlreadySignedIn=($machine.UserName -eq ($env:COMPUTERNAME+'\'+$userName)) }

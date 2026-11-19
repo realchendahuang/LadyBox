@@ -1,3 +1,1 @@
-Continue the unfinished part of the user's latest task from the plain-text summary.
-Preserve completed work and inspect existing files before acting; never repeat finished steps.
-Pending tool approvals do not transfer; request any needed approval normally. If complete, report the result.
+Please review the current files in the workspace and continue the remaining part of the task from the notes above without repeating steps that are already finished.

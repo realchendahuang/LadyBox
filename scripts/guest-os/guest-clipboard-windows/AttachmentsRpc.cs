@@ -29,9 +29,9 @@ internal static class AttachmentsRpc
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         using var identity = WindowsIdentity.GetCurrent();
-        var parent = Path.Combine(home, "Cage", "Attachments");
+        var parent = Path.Combine(home, "Workbench", "Attachments");
         var directory = Path.Combine(parent, Guid.NewGuid().ToString("N"));
-        foreach (var path in new[] { Path.Combine(home, "Cage"), parent, directory })
+        foreach (var path in new[] { Path.Combine(home, "Workbench"), parent, directory })
         {
             Directory.CreateDirectory(path);
             var info = new DirectoryInfo(path);

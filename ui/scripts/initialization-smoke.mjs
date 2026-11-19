@@ -13,7 +13,6 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
   const f = await createWorkbench({
     initialization: { required: true, tracked: true, started: true },
     beforeNavigate: async (page, state) => {
-      state.account.guest_system = "macos";
       Object.assign(state.status, { guest_system: "macos", ready: true, vm_running: true, safety: { gate: { mode: "closed" } } });
       await page.route("**/api/status", route => disconnected
         ? route.fulfill({ status: 503, contentType: "text/plain; charset=utf-8", body: "测试：停止后连接中断" })
@@ -174,7 +173,6 @@ for (const [platform, system] of [["darwin", "macos"], ["windows", "windows-11"]
     const storage = page.getByRole("region", { name: "环境存储目录" });
     await storage.getByLabel("存储目录", { exact: true }).waitFor();
     assert.equal(await storage.getByLabel("存储目录", { exact: true }).inputValue(), initialDirectory);
-    await storage.getByText("这是 Lady Box 的环境数据目录。更新、重装或卸载应用会保留这里的数据；请勿手动删除。").waitFor();
     assert.equal(await storage.getByText("当前环境目录", { exact: true }).count(), 0);
     assert.equal(await storage.getByText("新存储位置", { exact: true }).count(), 0);
     await page.locator(".initialization-content").evaluate(async element => {
@@ -193,13 +191,10 @@ for (const [platform, system] of [["darwin", "macos"], ["windows", "windows-11"]
     assert.ok(menu.x >= 0 && menu.y >= 0 && menu.x + menu.width <= 1280 && menu.y + menu.height <= 850, "floating menu must stay inside the viewport");
     if (evidence) await page.screenshot({ path: `${evidence}/${platform}-systems-floating.png`, fullPage: true });
     await picker.press("Home"); await picker.press("Enter");
-    await page.getByText("Lady Box 会检测本机系统版本，在下一步显示匹配的官方镜像、下载量与空间要求。").waitFor();
-    await page.getByText(/系统镜像通过主机网络下载.*系统代理或 TUN/).waitFor();
     if (system === "windows-11") await page.getByRole("checkbox").check();
     if (evidence) await page.screenshot({ path: `${evidence}/${platform}-system.png`, fullPage: true });
     await page.getByRole("button", { name: "下一步：配置代理" }).click();
     await page.getByRole("heading", { name: "连接你的网络代理" }).waitFor();
-    await page.getByText("根据本机系统版本匹配官方镜像，安装到独立客机中。").waitFor();
     await page.getByRole("button", { name: "上一步", exact: true }).click();
     await page.getByRole("combobox", { name: "客户机系统" }).getByText("自动匹配本机系统版本").waitFor();
     await page.getByRole("button", { name: "下一步：配置代理" }).click();

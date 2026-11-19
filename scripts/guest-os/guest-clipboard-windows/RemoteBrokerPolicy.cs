@@ -49,7 +49,7 @@ internal static unsafe partial class RemoteNetworkPolicy
                     conditions[4] = new() { Field = Protocol, Value = new() { Type = 1, Data = 6 } };
                     ulong weight = ulong.MaxValue;
                     var expected = new Filter { Key = key, Flags = Persistent, Layer = Layers[0].Layer, Sublayer = sublayer,
-                        Display = new() { Name = $"Cage remote {profile.VM:D} sandbox broker" },
+                        Display = new() { Name = $"Workbench remote {profile.VM:D} sandbox broker" },
                         Weight = new() { Type = 4, Data = (ulong)&weight }, Count = 5, Conditions = (IntPtr)conditions,
                         Action = new() { Type = 0x1002 } }; // Soft permit; other providers may still deny.
                     Check(FwpmTransactionBegin0(engine, 0));
@@ -92,7 +92,7 @@ internal static unsafe partial class RemoteNetworkPolicy
         {
             var key = Key(profile, "sandbox-" + entry.Name);
             var filter = new Filter { Key = key, Layer = entry.Layer, Sublayer = Key(profile, "sublayer"), Flags = Persistent,
-                Display = new() { Name = $"Cage remote {profile.VM:D} sandbox {entry.Name}" },
+                Display = new() { Name = $"Workbench remote {profile.VM:D} sandbox {entry.Name}" },
                 Count = 1, Conditions = (IntPtr)(&condition), Action = new() { Type = Block },
                 Weight = new() { Type = 4, Data = (ulong)&weight } };
             var result = FwpmFilterGetByKey0(engine, ref key, out var pointer);
@@ -169,7 +169,7 @@ internal static unsafe partial class RemoteNetworkPolicy
         {
             var key = Key(profile, name);
             var filter = new Filter { Key = key, Layer = layer, Sublayer = Key(profile, "sublayer"), Flags = Persistent,
-                Display = new() { Name = $"Cage remote {profile.VM:D} sandbox {name}" },
+                Display = new() { Name = $"Workbench remote {profile.VM:D} sandbox {name}" },
                 Count = 2, Conditions = (IntPtr)conditions, Action = new() { Type = Block },
                 Weight = new() { Type = 4, Data = (ulong)&weight } };
             var found = FwpmFilterGetByKey0(engine, ref key, out var pointer);

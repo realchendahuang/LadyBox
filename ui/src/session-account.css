@@ -68,6 +68,16 @@
   color: var(--strong) !important;
   font-weight: 500;
 }
+.session-account-warning {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs, 6px);
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 35%, var(--line));
+  background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--paper));
+  color: var(--strong);
+  font-size: var(--text-xs, 11.5px);
+  line-height: 1.45;
+}
 .session-account-grid > label {
   display: grid;
   gap: 4px;

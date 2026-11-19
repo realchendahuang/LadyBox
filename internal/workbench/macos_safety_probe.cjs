@@ -109,7 +109,7 @@ function probe(path) {
     result.ipv6_default_routes = /Internet6:/.test(routes)
       ? (routes.match(/^default\s+/gm) || []).length
       : -1;
-    const helper = "/usr/local/libexec/cage-macos-ipv6-check";
+    const helper = "/usr/local/libexec/ws-macos-ipv6-check";
     const lookup = spawnSync(
       "/sbin/route",
       ["-n", "get", "-inet6", "2606:4700:4700::1111"],

@@ -100,7 +100,7 @@ func newFixture(t *testing.T) *fixture {
 			w.WriteHeader(201)
 			_, _ = w.Write(data)
 		case r.URL.Path == "/api/mobile/cli/sessions":
-			http.Redirect(w, r, "/api/account", 307)
+			http.Redirect(w, r, "/api/status", 307)
 		default:
 			t.Errorf("unexpected local upstream operation: %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -189,7 +189,7 @@ func TestNativeRequestsAcrossRealRelay(t *testing.T) {
 		t.Fatalf("approval reply failed: %v", err)
 	}
 	before := f.upstream.Load()
-	for _, path := range []string{"/api/account", "/api/launch", "/api/mobile/cli/sessions/../projects", session + "/%73top", session + "?after=1&after=2", session + "?after=-1", "http://localhost/api/mobile/cli/projects", "//localhost/api/mobile/cli/projects"} {
+	for _, path := range []string{"/api/status", "/api/launch", "/api/mobile/cli/sessions/../projects", session + "/%73top", session + "?after=1&after=2", session + "?after=-1", "http://localhost/api/mobile/cli/projects", "//localhost/api/mobile/cli/projects"} {
 		if _, err := c.Request("GET", path, nil); err == nil {
 			t.Errorf("unsafe operation accepted: %s", path)
 		}
@@ -373,7 +373,7 @@ func TestLocalBrowserSessionAndHostHeaders(t *testing.T) {
 	if res := call("POST", session+"/messages", "https://untrusted.invalid", cookies[0], []byte("{}")); res.StatusCode != 403 {
 		t.Fatal("foreign origin used authenticated bridge")
 	}
-	if res := call("POST", "/api/account/unlock", origin, cookies[0], []byte("{}")); res.StatusCode != 404 {
+	if res := call("POST", "/api/start", origin, cookies[0], []byte("{}")); res.StatusCode != 404 {
 		t.Fatal("non-mobile route exposed to browser")
 	}
 }

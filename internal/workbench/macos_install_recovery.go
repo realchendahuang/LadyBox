@@ -25,7 +25,7 @@ func macOSInstallRecoveryRoute(method, path string) bool {
 	}
 	if method == http.MethodGet {
 		switch path {
-		case "/api/account", "/api/status", "/api/proxy", "/api/proxy/connections", "/api/proxy/logs",
+		case "/api/status", "/api/proxy", "/api/proxy/connections", "/api/proxy/logs",
 			"/api/environment/initialization", "/api/environment/guest-systems", "/api/host/git",
 			"/api/macos/install-recovery", "/api/remote/manifest":
 			return true
@@ -34,7 +34,7 @@ func macOSInstallRecoveryRoute(method, path string) bool {
 	}
 	if method == http.MethodPost {
 		switch path {
-		case "/api/account/unlock", "/api/account/lock", "/api/account/recovery-generate", "/api/account/recovery-reset", "/api/environment/initialization",
+		case "/api/environment/initialization",
 			"/api/environment/guest-systems/activate", "/api/host/git", "/api/stop", "/api/start",
 			"/api/macos/install-recovery", "/api/session", "/api/launch", "/api/handoff":
 			return true
@@ -106,15 +106,15 @@ func (s *Server) macOSInstallRecovery(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "没有可恢复的 macOS 安装记录，请回到初始化页重新确认", http.StatusConflict)
 			return
 		}
-		credential, loadErr := s.account.macGuestCredentials(r.Context(), install.ID)
+		credential, loadErr := s.localSecrets.savedMacGuestCredential(s.profile, install.ID)
 		if loadErr != nil {
 			s.recordInstallRecovery("读取原客机凭据失败：" + loadErr.Error())
-			http.Error(w, "暂时无法读取原客机凭据，请确认 Cage 账密后重试；原账户和磁盘已保留", http.StatusConflict)
+			http.Error(w, "暂时无法读取原客机凭据，请稍后重试；现有磁盘已保留", http.StatusConflict)
 			return
 		}
 		if !guestos.ValidMacOSAccountName(credential.Username) || credential.Password == "" {
 			s.recordInstallRecovery("准备恢复入口被拒绝：原客机凭据不完整")
-			http.Error(w, "原客机凭据不完整，请在设置中确认 Cage 账密后重试；原账户和磁盘已保留", http.StatusConflict)
+			http.Error(w, "暂时无法读取原客机凭据；现有磁盘和安装记录已保留", http.StatusConflict)
 			return
 		}
 		canRecover, loadErr := guestos.CanRecoverMacOSInstall(s.profile, install.ID)
@@ -145,13 +145,20 @@ func (s *Server) macOSInstallRecovery(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "无法核对恢复客机身份", http.StatusConflict)
 			return
 		}
-		jsonReply(w, map[string]any{"available": true, "phase": recovery.Phase, "running": macOSInstanceRunning(filepath.Join(s.profile, "state", "lima", "mac"), identity.Backend)})
+		password, pwErr := s.localSecrets.savedMacGuestPassword(s.profile, recovery.InstallationID)
+		jsonReply(w, map[string]any{
+			"available":          true,
+			"phase":              recovery.Phase,
+			"running":            macOSInstanceRunning(filepath.Join(s.profile, "state", "lima", "mac"), identity.Backend),
+			"managed_credential": pwErr == nil && password != "",
+		})
 		return
 	}
 	var input guestos.MacLoginRequest
 	if !readJSON(w, r, &input) {
 		return
 	}
+	input.Password = ""
 	switch input.Action {
 	case "start":
 		s.launch(w, "macos-install-recovery", func() error {
@@ -164,6 +171,22 @@ func (s *Server) macOSInstallRecovery(w http.ResponseWriter, r *http.Request) {
 	case "resume":
 		s.beginGuestInstallMode(w, r, guestInstallRequest{System: guestos.MacOS}, true, recovery.User)
 		return
+	case "show-password":
+		password, err := s.localSecrets.savedMacGuestPassword(s.profile, recovery.InstallationID)
+		if err != nil || password == "" {
+			http.Error(w, "客机凭据不可用，请核对安装记录", http.StatusConflict)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonReply(w, map[string]string{"password": password})
+		return
+	case "fill-password":
+		password, err := s.localSecrets.savedMacGuestPassword(s.profile, recovery.InstallationID)
+		if err != nil || password == "" {
+			http.Error(w, "客机凭据不可用，请核对安装记录", http.StatusConflict)
+			return
+		}
+		input.Password = password
 	case "open", "close", "frame", "click", "key", "scroll":
 	default:
 		http.Error(w, "恢复画面操作无效", http.StatusBadRequest)
@@ -171,7 +194,6 @@ func (s *Server) macOSInstallRecovery(w http.ResponseWriter, r *http.Request) {
 	}
 	input.Setup = true
 	input.Maintenance = ""
-	input.Password = ""
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	var dial net.Dialer
@@ -203,7 +225,6 @@ func (s *Server) macOSInstallRecovery(w http.ResponseWriter, r *http.Request) {
 			s.jobs.cancelRunning()
 		}
 	}
-	epoch, _ := s.account.access()
 	// lifetimeContext takes s.mu; resolve it before the lease critical section
 	// below takes the same lock.
 	lifetime := s.lifetimeContext()
@@ -212,12 +233,11 @@ func (s *Server) macOSInstallRecovery(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		previous := s.macLoginLease
 		s.macLoginLease = lease
-		lease.stopAccount = context.AfterFunc(epoch, func() { s.revokeMacLogin(result.Session) })
 		lease.stopService = context.AfterFunc(lifetime, func() { s.revokeMacLogin(result.Session) })
 		s.mu.Unlock()
 		previous.stop()
 	} else if input.Action == "close" || result.Closed {
-		s.trackMacLogin(epoch, input, result)
+		s.trackMacLogin(input, result)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	jsonReply(w, result)

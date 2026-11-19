@@ -23,7 +23,7 @@ internal static class GuestDiagnostics
 
     private static string DirectoryPath()
     {
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cage", "Diagnostics");
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Workbench", "Diagnostics");
         foreach (var current in new[] { Path.GetDirectoryName(directory)!, directory })
         {
             Directory.CreateDirectory(current);

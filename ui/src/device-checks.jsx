@@ -22,7 +22,6 @@ export function DeviceChecks({ target, disabled = false, compact = false }) {
       <div className="device-check-header">
         <div>
           <h4>设备配置与渲染检测</h4>
-          <p>核对浏览器身份、分辨率与 WebGL 图形渲染一致性。</p>
         </div>
         <div className="device-check-actions">
           {(!target || target === "browser") && (

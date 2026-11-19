@@ -25,7 +25,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-const guestHelper = "/usr/local/lib/cage-runtime"
+const guestHelper = "/usr/local/lib/ws-runtime"
 
 type networkRecord struct {
 	ContainerID     string `json:"container_id"`
@@ -426,7 +426,7 @@ func (r *Runtime) shareEnvironment(ctx context.Context, client *ssh.Client, work
 	if err != nil {
 		return nil, nil, errors.New("无法准备容器项目共享目录")
 	}
-	probe, err := os.CreateTemp(workspace, ".cage-mount-probe-*")
+	probe, err := os.CreateTemp(workspace, ".ws-mount-probe-*")
 	if err != nil {
 		return nil, nil, err
 	}

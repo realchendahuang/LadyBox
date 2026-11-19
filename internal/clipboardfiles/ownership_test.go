@@ -33,7 +33,7 @@ func cacheFixture(t *testing.T) (CacheStore, CachedSelection) {
 
 func TestCacheReleaseUsesItsCreationRecord(t *testing.T) {
 	store, selection := cacheFixture(t)
-	unrelated := filepath.Join(t.TempDir(), "cage-clipboard-unrelated")
+	unrelated := filepath.Join(t.TempDir(), "ws-clipboard-unrelated")
 	if err := os.Mkdir(unrelated, 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ func TestAgentRoutesComeFromTheActualListener(t *testing.T) {
 	}
 	var routes []string
 	_ = json.Unmarshal(response.Data, &routes)
-	for _, pattern := range []string{"POST /api/agent/native", "POST /api/browser/extensions/upload", "POST /api/account/{action}", "GET /api/proxy"} {
+	for _, pattern := range []string{"POST /api/agent/native", "POST /api/browser/extensions/upload", "GET /api/status", "GET /api/proxy"} {
 		found := false
 		for _, route := range routes {
 			found = found || route == pattern
@@ -72,11 +72,10 @@ func TestAgentRawInputAndBinaryOutputUseProductionHandler(t *testing.T) {
 
 func TestAgentNativeQueueClaimsOnceAndKeepsReceipts(t *testing.T) {
 	s := agentTestController(t)
-	s.account.lock() // Native account unlock must be reachable from the lock screen.
-	if w := request(s, "POST", "/api/agent/native", s.origin, `{"connection_id":"local","request":{"action":"accountDevice"}}`, true); w.Code != 403 {
+	if w := request(s, "POST", "/api/agent/native", s.origin, `{"connection_id":"local","request":{"action":"checkUpdates"}}`, true); w.Code != 403 {
 		t.Fatal("submission lacked launcher proof", w.Code)
 	}
-	data, err := AgentCall(context.Background(), s.configPath, "native.submit", json.RawMessage(`{"connection_id":"local","request":{"action":"accountDevice","operation":"status"}}`))
+	data, err := AgentCall(context.Background(), s.configPath, "native.submit", json.RawMessage(`{"connection_id":"local","request":{"action":"checkUpdates"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,14 +257,14 @@ func TestAgentSocketUsesTheSameTerminalAndAccountLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	s.account.lock()
+	s.beginClose()
 	if err := AgentSocket(context.Background(), s.configPath, AgentTarget{}, "/api/terminals/"+session.id+"/stream", io.NopCloser(strings.NewReader("")), io.Discard); err == nil {
-		t.Fatal("locked account retained terminal access")
+		t.Fatal("closed workbench retained terminal access")
 	}
 }
 
 func TestAgentDoesNotExportNativeDeviceWrappingCredentials(t *testing.T) {
-	for _, path := range []string{"/api/agent/native/window", "/api/account/device-enroll", "/api/account/device-unlock", "/api/account/device-revoke", "/api/launch", "/api/session", "/api/desktop-local/trusted-login"} {
+	for _, path := range []string{"/api/agent/native/window", "/api/launch", "/api/session"} {
 		_, err := AgentRequest(context.Background(), filepath.Join(t.TempDir(), "config.json"), AgentTarget{}, "POST", path, strings.NewReader(`{}`), "application/json", "")
 		var ae *AgentError
 		if !errors.As(err, &ae) || ae.Code != "native_transport_required" {

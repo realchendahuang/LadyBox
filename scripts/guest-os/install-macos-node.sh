@@ -2,14 +2,14 @@
 # The runtime used by ordinary terminal and debugger sessions in the macOS guest.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-[[ $# == 1 && $EUID == 0 && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
-[[ -f /var/db/cage-guest-os && ! -L /var/db/cage-guest-os && $(stat -f %u /var/db/cage-guest-os) == 0 && $(cat /var/db/cage-guest-os) == macos ]] || exit 1
+[[ $# == 1 && $EUID == 0 && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
+[[ -f /var/db/ws-guest-os && ! -L /var/db/ws-guest-os && $(stat -f %u /var/db/ws-guest-os) == 0 && $(cat /var/db/ws-guest-os) == macos ]] || exit 1
 CAGE_MACOS_GUEST_ARCH=$(uname -m)
 . "$(dirname "$0")/macos-guest-arch.sh"
 base=/usr/local/libexec
-target="$base/cage-node-v24.22.2"
+target="$base/ws-node-v24.22.2"
 mkdir -p "$base" /usr/local/bin
-stage=$(mktemp -d "$base/.cage-node.XXXXXXXX")
+stage=$(mktemp -d "$base/.ws-node.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 if [[ ! -e $target ]]; then
   cp "$1" "$stage/node.tgz"

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/mail"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 )
 
 // A profile ID selects a guest CLI configuration directory. Only public status
@@ -103,6 +106,7 @@ type claudeAccountManager struct {
 	lastPick       string
 	lastSwitchAt   time.Time
 	switchCooldown time.Duration
+	accountExitIP  map[string]string
 	recent         map[string]claudeProjectPick
 	refreshing     map[string]*claudeRefresh
 	attempted      map[string]time.Time
@@ -349,12 +353,10 @@ func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace s
 	list, err := s.loadClaudeAccounts()
 	if err == nil && list.PendingLogin != "" && requestedID == "" && !s.claudeLoginActive(list.PendingLogin) {
 		m.mu.Unlock()
-		// Restore a successful login from before a controller restart or lock
+		// Restore a successful login from before a controller restart
 		// before a new login could write into the same guest directory.
-		if epoch, ok := s.account.access(); ok {
-			if probeErr := s.recoverClaudePending(epoch, list.PendingLogin, login); login && probeErr != nil {
-				return empty, probeErr
-			}
+		if probeErr := s.recoverClaudePending(s.lifetimeContext(), list.PendingLogin, login); login && probeErr != nil {
+			return empty, probeErr
 		}
 		m.mu.Lock()
 		list, err = s.loadClaudeAccounts()
@@ -378,6 +380,9 @@ func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace s
 	if login {
 		guestID := requestedID
 		if a := list.find(requestedID); a != nil {
+			if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+				return empty, bindErr
+			}
 			guestID = a.guestID()
 		}
 		return claudeSelection{ID: requestedID, GuestID: guestID}, nil
@@ -386,6 +391,52 @@ func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace s
 		return empty, nil
 	}
 	return s.allocateClaudeAccount(list, workspace, s.readClaudeGuestQuotas)
+}
+
+func (s *Server) claudeExitBindingError(a *claudeAccount) error {
+	if s == nil || a == nil {
+		return nil
+	}
+	bound := strings.TrimSpace(a.BoundExitNode)
+	if bound == "" {
+		return nil
+	}
+	label := a.Label
+	if label == "" {
+		label = a.Email
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但代理配置无法读取，拒绝在未知出口上操作", label, bound)
+	}
+	if p.Selected == "" {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前未选择活动出口节点，请先在网络设置中选择对应节点", label, bound)
+	}
+	selected, ok := p.Find(p.Selected)
+	if !ok {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点状态无效，请重新应用代理节点", label, bound)
+	}
+	target, known := p.FindByIDOrName(bound)
+	if !known {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前订阅中已找不到该节点，请重新绑定后再操作", label, bound)
+	}
+	if target.ID != selected.ID {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点为 %q；请先切换到对应节点后再操作，避免同 IP 跨账号连坐", label, target.Name, selected.Name)
+	}
+	return nil
+}
+
+func (s *Server) claudeExitBindingErrorByID(id string) error {
+	if s == nil || id == "" {
+		return nil
+	}
+	s.claudeAccounts.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.claudeAccounts.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.claudeExitBindingError(list.find(id))
 }
 
 type claudeGuestQuota struct {
@@ -425,9 +476,9 @@ func (s *Server) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[s
 // does not start the CLI, read tokens, or contact Anthropic for this read.
 func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace string, read func(context.Context, []string) (map[string]claudeGuestQuota, error)) (claudeSelection, error) {
 	var empty claudeSelection
-	epoch, unlocked := s.account.access()
-	if !unlocked {
-		return empty, errors.New("Cage 已锁定，请先解锁")
+	epoch := s.lifetimeContext()
+	if epoch.Err() != nil {
+		return empty, errors.New("服务已关闭")
 	}
 	var ids []string
 	checkDefault := false
@@ -494,18 +545,38 @@ func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace str
 	if now.Sub(recent.at) < claudeProjectAffinity {
 		preferred = recent.id
 	}
-	// Only a positively verified matching default profile can be admitted.
+	// Only a positively verified matching default profile can be admitted, and
+	// accounts bound to another imported proxy node must never launch on this IP.
+	var exitBlocked error
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
 		if a.Source == "default" && (defaultSubject == "" || defaultSubject != claudeIdentityHash(a.Email, a.Organization)) {
 			a.Enabled = false // local selection view, not the persisted preference
+			continue
+		}
+		if a.Enabled && a.Status == "ready" {
+			if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+				if exitBlocked == nil {
+					exitBlocked = bindErr
+				}
+				a.Enabled = false
+			}
 		}
 	}
 	selected := pickClaudeAccount(list, active, logins, m.lastPick, preferred, now)
 	if selected == "" {
+		if exitBlocked != nil {
+			return empty, exitBlocked
+		}
 		return empty, errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
 	}
 	a := list.find(selected)
+	if liveIP := s.currentExitIP(); liveIP != "" {
+		if m.accountExitIP == nil {
+			m.accountExitIP = make(map[string]string)
+		}
+		m.accountExitIP[selected] = liveIP
+	}
 	return claudeSelection{ID: selected, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}, nil
 }
 
@@ -553,10 +624,17 @@ type claudeProjectPick struct {
 const claudeProjectAffinity = 5 * time.Minute
 
 func (s *Server) noteClaudeSelection(id, workspace string) {
+	liveIP := s.currentExitIP()
 	m := &s.claudeAccounts
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lastPick = id
+	if liveIP != "" && id != "" {
+		if m.accountExitIP == nil {
+			m.accountExitIP = make(map[string]string)
+		}
+		m.accountExitIP[id] = liveIP
+	}
 	if workspace == "" {
 		return
 	}

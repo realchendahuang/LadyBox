@@ -9,7 +9,7 @@ keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 收藏 新�
 
 点击侧栏“浏览器”，用地址栏访问网站，顶部加号新建页面。`claude.ai` 入口直接打开 Claude 官网。`localhost` 属于当前 Lady Box 客机，预览服务需从 Lady Box 终端启动。
 
-**macOS 客机**会在工作台内显示 Google Chrome 的完整窗口。用 Chrome 自带的地址栏、标签页和菜单浏览、收藏或登录网站。更新环境组件后，Chrome 继续使用客机内原有的浏览器资料。以前保存在 Lady Box 的网页可从窗口上方的“收藏夹”打开。要使用 Lady Box 保险箱里已有的密码，在设置里打开密码保险箱，验证后复制到 Chrome。通过 Claude Code 发起账号授权时，会另外打开临时窗口，授权完成或取消后关闭。Claude Desktop 如果调用系统打开外部登录链接，使用的是虚拟 Mac 设置的默认浏览器。
+**macOS 客机**会在工作台内显示 Google Chrome 的完整窗口。用 Chrome 自带的地址栏、标签页和菜单浏览、收藏或登录网站。更新环境组件后，Chrome 继续使用客机内原有的浏览器资料。以前保存在 Lady Box 的网页可从窗口上方的“收藏夹”打开。通过 Claude Code 发起账号授权时，会另外打开临时窗口，授权完成或取消后关闭。Claude Desktop 如果调用系统打开外部登录链接，使用的是虚拟 Mac 设置的默认浏览器。
 
 macOS 客机进行完整联网检测时，Chrome 会临时打开检测页，实际读取页面的语言、时区和网络出口。日常使用可以关闭检测页。后台核对浏览器进程和资料设置。如果 Chrome 重启或设置变化，请按提示重新检测。
 
@@ -49,7 +49,7 @@ macOS 和 Windows 客机的浏览器按滚轮或触控板的实际距离滚动�
 
 在菜单选“新建无痕标签”，或按 Mac 的 `⌘⇧N`、Windows/Linux 的 `Ctrl+Shift+N`。无痕标签和地址栏会明确标记。无痕页面的加号继续新建无痕标签，需要普通页时从菜单选择。
 
-普通和无痕会话的 Cookie、登录与网站存储分开；同一批无痕标签共用临时会话。关闭最后一个无痕页会清理会话，重启不会恢复这些标签。无痕不会提示保存密码；主动保存的收藏和下载仍保留。
+普通和无痕会话的 Cookie、登录与网站存储分开；同一批无痕标签共用临时会话。关闭最后一个无痕页会清理会话，重启不会恢复这些标签。主动保存的收藏和下载仍保留。
 
 无痕会话继续使用相同代理出口，网站和代理服务仍能观察请求。隐藏窗口不会结束后台无痕进程。
 
@@ -68,14 +68,3 @@ macOS 和 Windows 客机的浏览器按滚轮或触控板的实际距离滚动�
 桌面版可从本机 Edge、Chrome、Brave 或 Chromium 复制扩展及启停状态。导入不会复制浏览器账户、Cookie 或扩展自身的登录数据，部分标识变化的扩展需要重新配置。扩展在 Lady Box 浏览器中运行，本机浏览器的操作环境与网络不会因此迁移。
 
 旧环境缺少入口或安装组件报错时，先更新应用与环境组件，再重新打开浏览器。
-
-<figure class="guide-shot">
-  <a href="../../www/public/docs/screenshots/password-vault.jpg" target="_blank" rel="noopener" aria-label="查看原图：密码保险箱的管理入口"><img src="../../www/public/docs/screenshots/password-vault.jpg" alt="密码保险箱的管理入口" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>密码保险箱的管理入口。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/password-vault.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
-</figure>
-
-## 保存网站密码
-
-网页登录完成后，在工具区选择“保存密码”或“更新密码”。再次访问时展开“密码”，选账号填入，最后由你提交登录。
-
-“设置 → 密码保险箱”支持搜索、手动添加、修改、删除和恢复网站提示。查看或复制密码需再次输入 Lady Box 密码。支持范围与备份要求见[设置参考](settings.md#密码保险箱)。

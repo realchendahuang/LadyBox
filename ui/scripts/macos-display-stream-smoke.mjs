@@ -6,7 +6,7 @@ const actions = [];
 const status = { installed: true, running: true, screen: true, input: true, persistent: true };
 const { page, browser, errors } = await createWorkbench({
   async beforeNavigate(page, state) {
-    state.account.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.status.vm_running = state.status.ready = true;
     const image = await page.evaluate(() => {
       const canvas = document.createElement("canvas");

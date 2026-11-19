@@ -80,9 +80,9 @@ test("a late native result is rejected and a request for an old generation never
   const dependencies = { storage: storage(), getContext: () => current, native: () => { calls++; return new Promise(resolve => { release = resolve; }); } };
   await assert.rejects(executeAgentNative({ connection_id: "old", request: { action: "chooseFolder" } }, dependencies), { code: "connection_changed" });
   assert.equal(calls, 0);
-  const pending = executeAgentNative({ connection_id: context.connection_id, request: { action: "accountDevice", operation: "unlock", kind: "biometric", connection_id: "malicious-override" } }, dependencies);
+  const pending = executeAgentNative({ connection_id: context.connection_id, request: { action: "chooseFolder", connection_id: "malicious-override" } }, dependencies);
   current = { ...context, connection_id: "generation-b" };
-  release({ unlocked: true });
+  release({ path: "/project" });
   await assert.rejects(pending, { code: "connection_changed" });
   assert.equal(calls, 1);
 });
@@ -93,8 +93,8 @@ test("native operations retain their production checks and never return the refr
   const result = await executeAgentNative({ connection_id: context.connection_id, request: { action: "refreshSession", connection_id: "override" } }, deps);
   assert.deepEqual(result, { refreshed: true });
   assert.deepEqual(received, { action: "refreshSession", input: {} });
-  deps.native = async () => { throw new Error("macOS 要求 Touch ID"); };
-  await assert.rejects(executeAgentNative({ connection_id: context.connection_id, request: { action: "accountDevice", operation: "unlock" } }, deps), /Touch ID/);
+  deps.native = async () => { throw new Error("macOS 拒绝了系统权限"); };
+  await assert.rejects(executeAgentNative({ connection_id: context.connection_id, request: { action: "chooseFolder" } }, deps), /系统权限/);
 });
 
 test("lost completion response retries the receipt without repeating a native action", async () => {

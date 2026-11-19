@@ -33,7 +33,7 @@ function Add-GuestPowerShellToAnswer([string]$Source, [xml]$Answer, [string]$Pow
     $scriptHash = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash
     # Windows Setup limits Path to 259 characters. Select the single labeled
     # DVD even when the installation DVD takes a different drive letter.
-    $command = 'powershell -NoProfile -c "$d=@(Get-Volume -FileSystemLabel CAGE_ANSWER);if($d.Count -eq 1){$p=$d[0].DriveLetter+'':\install.cmd'';if((Get-FileHash $p).Hash -eq ''HASH''){&$p;exit $LASTEXITCODE}};exit 1"'.Replace('HASH', $scriptHash)
+    $command = 'powershell -NoProfile -c "$d=@(Get-Volume -FileSystemLabel OEMDRV);if($d.Count -eq 1){$p=$d[0].DriveLetter+'':\install.cmd'';if((Get-FileHash $p).Hash -eq ''HASH''){&$p;exit $LASTEXITCODE}};exit 1"'.Replace('HASH', $scriptHash)
     if ($command.Length -gt 259) { throw 'Windows Setup command exceeds its maximum length.' }
 
     $settings = $root.SelectSingleNode('u:settings[@pass="specialize"]', $ns)
@@ -66,13 +66,13 @@ function Add-GuestPowerShellToAnswer([string]$Source, [xml]$Answer, [string]$Pow
 }
 
 function Write-AnswerISO([string]$Source, [string]$Output) {
-    if (!('CageEvaluationIsoStream' -as [type])) {
+    if (!('WsEvaluationIsoStream' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
-public static class CageEvaluationIsoStream {
+public static class WsEvaluationIsoStream {
     public static void Save(object nativeStream, string destination) {
         var source = (IStream)nativeStream;
         var buffer = new byte[32768];
@@ -96,12 +96,12 @@ public static class CageEvaluationIsoStream {
     try {
         $filesystem.ChooseImageDefaultsForMediaType(6) # DVD+R
         $filesystem.FileSystemsToCreate = 4 # UDF
-        $filesystem.VolumeName = 'CAGE_ANSWER'
+        $filesystem.VolumeName = 'OEMDRV'
         $root = $filesystem.Root
         $root.AddTree($Source, $false)
         $result = $filesystem.CreateResultImage()
         $stream = $result.ImageStream
-        [CageEvaluationIsoStream]::Save($stream, $Output)
+        [WsEvaluationIsoStream]::Save($stream, $Output)
     } finally {
         # IMAPI can retain handles to the source ZIP until its image is released.
         foreach ($object in @($stream, $result, $root, $filesystem)) {
@@ -139,8 +139,8 @@ function New-WindowsGuestAnswerISO([string]$Output, [xml]$Answer, [string]$Power
                     if ($volumes.Count -eq 1 -and $volumes[0].DriveLetter) { break }
                     Start-Sleep -Milliseconds 250
                 } while ($timer.Elapsed.TotalSeconds -lt 15)
-                if ($volumes.Count -ne 1 -or !$volumes[0].DriveLetter -or $volumes[0].FileSystemLabel -ne 'CAGE_ANSWER') {
-                    throw 'Cannot read the original Cage guest tools DVD.'
+                if ($volumes.Count -ne 1 -or !$volumes[0].DriveLetter -or $volumes[0].FileSystemLabel -ne 'OEMDRV') {
+                    throw 'Cannot read the original Workbench guest tools DVD.'
                 }
                 $PowerShellZip = '{0}:\PowerShell.zip' -f $volumes[0].DriveLetter
             }

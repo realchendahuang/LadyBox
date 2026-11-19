@@ -113,7 +113,7 @@ func (s *Server) checkMacOSGuest(ctx context.Context) error {
 	probe := `test "$(uname -s)" = Darwin && [[ $(sysctl -n hw.model) == VirtualMac* ]] && test "$(id -un)" = ` +
 		shellescape.Quote(s.macosGuest.User) + ` && [[ " $(id -Gn) " != *" admin "* ]]`
 	if s.macosGuest.Backend == guestos.MacOSQEMU {
-		probe = `/usr/local/libexec/cage-guest-check --expect ` + shellescape.Quote(s.macosGuest.UUID) + ` && test "$(id -un)" = ` + shellescape.Quote(s.macosGuest.User) + ` && [[ " $(id -Gn) " != *" admin "* ]]`
+		probe = `/usr/local/libexec/ws-guest-check --expect ` + shellescape.Quote(s.macosGuest.UUID) + ` && test "$(id -un)" = ` + shellescape.Quote(s.macosGuest.User) + ` && [[ " $(id -Gn) " != *" admin "* ]]`
 	}
 	if _, err := s.guest(ctx, probe); err != nil {
 		return errors.New("无法以已绑定的普通用户连接到这台虚拟 Mac，请检查客机身份和 SSH 登录")
@@ -123,9 +123,9 @@ func (s *Server) checkMacOSGuest(ctx context.Context) error {
 
 // macOSComponentReceiptProbe reads only the identity of the installed
 // component receipt. Its file digests are checked by the explicit version view.
-const macOSComponentReceiptProbe = `receipt=/var/db/cage-components.json
+const macOSComponentReceiptProbe = `receipt=/var/db/ws-components.json
 if ! test -e "$receipt"; then printf 'null'; exit 0; fi
-exec /usr/local/libexec/cage-cli/bin/python3 -I -c '
+exec /usr/local/libexec/ws-cli/bin/python3 -I -c '
 import json, sys
 try:
     with open(sys.argv[1]) as stream:
@@ -230,9 +230,6 @@ func (s *Server) startMacOSGuest() error {
 			return err
 		}
 	}
-	if err := s.syncMacGuestPassword(s.operationContext()); err != nil {
-		return err
-	}
 	if err := s.attachMacOSGuest(); err != nil {
 		return err
 	}
@@ -247,7 +244,7 @@ func (s *Server) syncMacOSRegion(ctx context.Context, cfg cage.Config) error {
 	defer cancel()
 	s.setMessage("正在应用 macOS 客机账户的地区与语言…")
 	locale := strings.TrimSuffix(cfg.Locale, ".UTF-8")
-	cmd := shellescape.QuoteCommand([]string{"/bin/bash", "-c", macOSLocaleScript, "cage-locale", "NSGlobalDomain", locale})
+	cmd := shellescape.QuoteCommand([]string{"/bin/bash", "-c", macOSLocaleScript, "ws-locale", "NSGlobalDomain", locale})
 	if _, err := s.guest(ctx, "exec "+cmd); err != nil {
 		return fmt.Errorf("macOS 客机已启动，未能写入客机账户的地区与语言：%w", err)
 	}

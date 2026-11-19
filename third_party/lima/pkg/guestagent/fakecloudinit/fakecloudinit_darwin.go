@@ -75,10 +75,12 @@ func processMetaData(ctx context.Context, mnt string) error {
 }
 
 func setLocalHostname(ctx context.Context, hostname string) error {
-	cmd := exec.CommandContext(ctx, "scutil", "--set", "LocalHostName", hostname)
-	logrus.Infof("Executing command: %v", cmd.Args)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to execute command %v: %w (output=%#q)", cmd.Args, err, output)
+	for _, key := range []string{"LocalHostName", "HostName", "ComputerName"} {
+		cmd := exec.CommandContext(ctx, "scutil", "--set", key, hostname)
+		logrus.Infof("Executing command: %v", cmd.Args)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("failed to execute command %v: %w (output=%#q)", cmd.Args, err, output)
+		}
 	}
 	return nil
 }

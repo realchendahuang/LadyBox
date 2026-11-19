@@ -21,7 +21,7 @@ try {
         } while ($timer.Elapsed.TotalSeconds -lt 15)
         if ($volume.Count -ne 1 -or !$volume[0].DriveLetter) { throw 'Cage guest tools DVD did not acquire a drive letter.' }
         $disc = [IO.DriveInfo]::new(('{0}:\' -f $volume[0].DriveLetter))
-        if ($disc.DriveFormat -ne 'UDF' -or $disc.VolumeLabel -ne 'CAGE_ANSWER') { throw 'Expected the Cage UDF answer DVD.' }
+        if ($disc.DriveFormat -ne 'UDF' -or $disc.VolumeLabel -ne 'OEMDRV') { throw 'Expected the UDF answer DVD.' }
         $root = $disc.RootDirectory.FullName
         $answer = [xml][IO.File]::ReadAllText((Join-Path $root 'Autounattend.xml'))
         $ns = [Xml.XmlNamespaceManager]::new($answer.NameTable)

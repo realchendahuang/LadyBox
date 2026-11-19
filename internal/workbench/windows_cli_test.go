@@ -108,7 +108,7 @@ func TestWindowsCLINativeReportAndArrayTransport(t *testing.T) {
 }
 func TestWindowsCLIRejectsRevokedAndSiblingWorkspace(t *testing.T) {
 	s := windowsCLIRelayFixture(t)
-	path := `C:\Users\Guest\Cage\Projects\` + strings.Repeat("a", 16)
+	path := `C:\Users\Guest\Projects\` + strings.Repeat("a", 16)
 	share := &projectShare{windowsProject: &windowsProjectBinding{ID: strings.Repeat("a", 16), Grant: strings.Repeat("b", 64), Path: path}, done: make(chan struct{})}
 	s.projectShares = map[string]*projectShare{"authorized": share}
 	for _, bad := range []string{path + `-other`, path + `\..\private`} {

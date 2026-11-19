@@ -45,7 +45,7 @@ class CacheOwnershipTests(unittest.TestCase):
         self.assertFalse(self.file.exists())
 
     def test_only_created_cache_is_collected(self):
-        unrelated = self.root / 'cage-clipboard-qa-test-unrelated'
+        unrelated = self.root / 'ws-clipboard-qa-test-unrelated'
         unrelated.mkdir()
         (unrelated / 'keep.txt').write_text('user content')
         self.registry.collect([], 'new-session')

@@ -297,3 +297,97 @@ func TestProxyHostnameCannotUseHostResolver(t *testing.T) {
 		t.Fatal("proxy hostname must not trigger bootstrap DNS")
 	}
 }
+
+func TestEgressRestoresDomainFromDoHForGuestRawIPFlows(t *testing.T) {
+	doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(b) != nil || len(q.Question) != 1 {
+			w.WriteHeader(400)
+			return
+		}
+		ans := new(dns.Msg)
+		ans.SetReply(q)
+		ip := "160.79.104.10"
+		if q.Question[0].Name != "claude.ai." {
+			ip = "104.18.1.2"
+		}
+		ans.Answer = []dns.RR{&dns.A{
+			Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120},
+			A:   net.ParseIP(ip),
+		}}
+		wire, _ := ans.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(wire)
+	}))
+	defer doh.Close()
+
+	var observedHosts []string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(405)
+			return
+		}
+		if r.Host == strings.TrimPrefix(doh.URL, "https://") {
+			target, err := net.DialTimeout("tcp", r.Host, time.Second)
+			if err != nil {
+				w.WriteHeader(502)
+				return
+			}
+			client, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				target.Close()
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+			_ = rw.Flush()
+			go func() { defer client.Close(); defer target.Close(); _, _ = io.Copy(target, rw) }()
+			go func() { defer client.Close(); defer target.Close(); _, _ = io.Copy(client, target) }()
+			return
+		}
+		observedHosts = append(observedHosts, r.Host)
+		client, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		_ = rw.Flush()
+		_ = client.Close()
+	}))
+	defer proxySrv.Close()
+
+	c := DefaultConfig()
+	c.ProxyURL = proxySrv.URL
+	c.DNSURL = doh.URL
+	e, err := NewEgress(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: doh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+
+	// 1. Unambiguous DoH lookup restores domain for raw-IP guest TCP flow.
+	if _, err := e.ExchangeDNS(context.Background(), new(dns.Msg).SetQuestion("claude.ai.", dns.TypeA)); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := e.DialContext(context.Background(), "tcp", "160.79.104.10:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+
+	// 2. Shared Anycast IP across two distinct domains avoids wrong-host rewrite.
+	for _, domain := range []string{"alpha.example.com.", "beta.example.org."} {
+		if _, err := e.ExchangeDNS(context.Background(), new(dns.Msg).SetQuestion(domain, dns.TypeA)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn, err = e.DialContext(context.Background(), "tcp", "104.18.1.2:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+
+	if len(observedHosts) != 2 || observedHosts[0] != "claude.ai:443" || observedHosts[1] != "104.18.1.2:443" {
+		t.Fatalf("unexpected upstream CONNECT targets: %v", observedHosts)
+	}
+}

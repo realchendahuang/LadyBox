@@ -174,11 +174,11 @@ export function ProjectDialog({
       onClose={busy ? undefined : onClose}
       footer={
         <>
-          <span className="save-note">
-            {busy
-              ? submitting ? removeTarget ? "正在移除项目…" : "正在连接项目…" : status.job?.message
-              : adding ? editing ? "会话历史保留" : "首个文件夹为默认目录" : "使用已授权的 Lady Box 项目"}
-          </span>
+          {busy && (
+            <span className="save-note">
+              {submitting ? removeTarget ? "正在移除项目…" : "正在连接项目…" : status.job?.message}
+            </span>
+          )}
           <button disabled={busy} onClick={onClose}>
             取消
           </button>
@@ -203,14 +203,12 @@ export function ProjectDialog({
         className="modal-body project-form"
         onSubmit={open}
       >
-        <p>{adding ? "为项目命名，并添加需要一起使用的文件夹。" : activate ? "选择要打开的项目，或添加新项目。" : "从 Lady Box 项目列表选择工作目录。新项目由 Lady Box 授权并共享。"}</p>
         {canShare && <>
           <button type="button" className="quiet-button project-picker-add" onClick={() => { setSharing(!sharing); setWriteAccess(false); }} disabled={busy} aria-expanded={sharing}>
             <FolderOpen size={16} />共享本机项目…
           </button>
           <AnimatedDisclosure open={sharing}><fieldset className="project-picker-list project-permissions" disabled={busy}>
             <legend>共享给{context.name || "当前云端 Lady Box"}</legend>
-            <p className="field-help">云端按需读取项目。凭据、Git 元数据和链接受限。断开连接后共享结束。</p>
             <label><input type="checkbox" checked={writeAccess} onChange={(e) => setWriteAccess(e.target.checked)} />允许云端修改和删除本机项目文件</label>
             <button type="button" onClick={share}>选择本机文件夹…</button>
           </fieldset></AnimatedDisclosure>
@@ -238,8 +236,7 @@ export function ProjectDialog({
               </fieldset>
               {selectedShare && <button type="button" disabled={submitting} onClick={() => revoke(selectedShare)}>停止共享本机项目（{selectedShare.readonly ? "只读" : "读写"}）</button>}
               <AnimatedDisclosure open={Boolean(removeTarget)}><section className="project-picker-list" aria-label="确认移除项目">
-                <p>移除“{displayName(removeTarget)}”将解除所有绑定文件夹的共享。原文件和会话历史保留，重新添加相同目录后可继续使用历史。</p>
-                <p className="field-help">请先保存文件，并关闭此项目的终端、运行中会话和编辑器。移除当前项目后选中剩余项目；移除最后一个项目后，可重新添加文件夹。</p>
+                <p>移除“{displayName(removeTarget)}”将解除文件夹共享，原文件与会话历史保留。</p>
                 <button type="button" disabled={busy} onClick={() => { setRemoveTarget(""); setError(""); }}>取消移除</button>
                 <button type="button" disabled={busy} onClick={remove}>确认移除项目</button>
               </section></AnimatedDisclosure>
@@ -289,12 +286,7 @@ export function ProjectDialog({
             </>}
           </AnimatedView>
         )}
-        {adding && <p className="field-help">Claude 默认从首个文件夹启动，并可读写其余绑定目录。{editing && "默认文件夹用于关联会话历史，需保留。"}</p>}
-        <p className="field-help project-picker-note">
-          <span>{remote ? "云端项目保存在服务器上。" : "绑定目录改动直接写入本机；"}</span>
-          <span>切换项目不会中断已有终端与网页。</span>
-        </p>
-        {!status.ready && <p className="field-help">环境就绪后可添加或打开项目。已有项目仍可从列表移除。</p>}
+        {!status.ready && <p className="field-help">环境就绪后可添加或打开项目</p>}
         {error && (
           <div className="error-message" role="alert">
             <SafetyMessage message={error} />

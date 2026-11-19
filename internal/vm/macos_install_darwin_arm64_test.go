@@ -81,7 +81,7 @@ func TestMacOSInstallTemplateIsolation(t *testing.T) {
 	if len(cfg.Images) != 1 || cfg.Images[0].Digest.String() != expectedDigest {
 		t.Fatal("selected restore image digest was lost")
 	}
-	if cfg.User.Comment == nil || *cfg.User.Comment != "Cage Provisioning" || *cfg.User.Name != "cageprovision" || *cfg.User.Home != "/Users/cageprovision" {
+	if cfg.User.Comment == nil || *cfg.User.Comment != "System Provisioning" || *cfg.User.Name != "wsprovision" || *cfg.User.Home != "/Users/wsprovision" {
 		t.Fatal("macOS template must not inherit the host account's full name")
 	}
 	var options limatype.DarwinOpts

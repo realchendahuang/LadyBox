@@ -146,13 +146,12 @@ func TestClaudeOneStepLoginSurvivesLockAndRestart(t *testing.T) {
 	if legacy, err := s.selectClaudeAccount("", false, ""); err != nil || legacy.ID != "" {
 		t.Fatal("pending login blocked existing workflow", legacy, err)
 	}
-	s.account.lock()
+	s.beginClose()
 	current = claudeGuestSnapshot{LoggedIn: true, Email: "real@example.org", Organization: "work", Plan: "pro"}
 	if err = s.confirmClaudeLogin(context.Background(), login.ID); err == nil {
-		t.Fatal("registered while locked")
+		t.Fatal("registered while closed")
 	}
-	s.account.setKey(make([]byte, 32))
-	restarted := &Server{profile: s.profile, account: s.account, ready: true}
+	restarted := &Server{profile: s.profile, ready: true}
 	restarted.claudeAccounts.probe = func(_ context.Context, id string) (claudeGuestSnapshot, error) {
 		if id == "default" {
 			return claudeGuestSnapshot{}, nil
@@ -256,7 +255,7 @@ func TestClaudeDuplicateLoginRecoversOriginalManagedProfile(t *testing.T) {
 			}
 			// A controller restart and a future allocation must still use the
 			// original profile, so existing conversation bindings remain valid.
-			restarted := &Server{profile: s.profile, account: s.account}
+			restarted := &Server{profile: s.profile}
 			restarted.claudeAccounts.probe = s.claudeAccounts.probe
 			if err := restarted.refreshClaudeAccount(ctx, id); err != nil {
 				t.Fatal(err)
@@ -275,7 +274,7 @@ func TestClaudeDuplicateLoginRecoversOriginalManagedProfile(t *testing.T) {
 }
 
 func TestClaudeDuplicateLoginRecoveryFailureKeepsOriginalBinding(t *testing.T) {
-	for _, scenario := range []string{"unsupported", "windows", "wrong_identity", "locked", "cancelled"} {
+	for _, scenario := range []string{"unsupported", "windows", "wrong_identity", "closed", "cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := testServer(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -295,8 +294,8 @@ func TestClaudeDuplicateLoginRecoveryFailureKeepsOriginalBinding(t *testing.T) {
 				switch scenario {
 				case "wrong_identity":
 					return claudeGuestSnapshot{LoggedIn: true, Email: "other@example.org", Organization: "work"}, nil
-				case "locked":
-					s.account.lock()
+				case "closed":
+					s.beginClose()
 					return reading, nil
 				case "cancelled":
 					cancel()
@@ -310,16 +309,16 @@ func TestClaudeDuplicateLoginRecoveryFailureKeepsOriginalBinding(t *testing.T) {
 				s.claudeAccounts.recoverLogin = nil
 			}
 			err = s.confirmClaudeLogin(ctx, login.ID)
-			if (err != nil) != (scenario == "locked" || scenario == "cancelled") {
+			if (err != nil) != (scenario == "closed" || scenario == "cancelled") {
 				t.Fatal(err)
 			}
 			got, err := s.loadClaudeAccounts()
 			if err != nil || len(got.Accounts) != 1 || got.Accounts[0].Status != "signed_out" || got.Accounts[0].guestID() != id {
 				t.Fatal(got, err)
 			}
-			if scenario == "locked" || scenario == "cancelled" {
+			if scenario == "closed" || scenario == "cancelled" {
 				if got.PendingLogin != login.ID {
-					t.Fatal("locked login was enrolled")
+					t.Fatal("closed login was enrolled")
 				}
 			} else if !strings.Contains(s.claudeAccounts.loginNotice, "重新登录") {
 				t.Fatal("failed recovery gave no actionable login instruction")

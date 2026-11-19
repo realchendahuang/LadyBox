@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Stop only the legacy Cage editor before systemd takes ownership."""
+"""Stop only the legacy workspace editor before systemd takes ownership."""
 import os
 from pathlib import Path
 import pwd
@@ -10,11 +10,11 @@ import sys
 NODE = '/usr/lib/code-server/lib/node'
 ROOT = '/usr/lib/code-server'
 ENTRY = '/usr/lib/code-server/out/node/entry.js'
-CONFIG = '/home/cage/.config/workbench/code-server.yaml'
+CONFIG = '/home/devuser/.config/workbench/code-server.yaml'
 
 
-def is_legacy_editor(argv, executable, uid, cage_uid):
-    if uid != cage_uid or executable != str(Path(NODE).resolve()):
+def is_legacy_editor(argv, executable, uid, devuser_uid):
+    if uid != devuser_uid or executable != str(Path(NODE).resolve()):
         return False
     if len(argv) < 2 or argv[1] not in (ROOT, ENTRY):
         return False
@@ -27,7 +27,7 @@ def is_legacy_editor(argv, executable, uid, cage_uid):
 
 
 def main():
-    cage_uid = pwd.getpwnam('cage').pw_uid
+    devuser_uid = pwd.getpwnam('devuser').pw_uid
     for binary in (NODE, ENTRY):
         st = os.stat(binary)
         if st.st_uid != 0 or st.st_mode & 0o022:
@@ -40,10 +40,10 @@ def main():
         handle = None
         try:
             handle = os.pidfd_open(int(proc.name))
-            if 'cage-editor.service' in (proc / 'cgroup').read_text():
+            if 'ws-editor.service' in (proc / 'cgroup').read_text():
                 continue
             argv = (proc / 'cmdline').read_bytes().decode(errors='replace').rstrip('\0').split('\0')
-            if not is_legacy_editor(argv, os.readlink(proc / 'exe'), proc.stat().st_uid, cage_uid):
+            if not is_legacy_editor(argv, os.readlink(proc / 'exe'), proc.stat().st_uid, devuser_uid):
                 continue
             signal.pidfd_send_signal(handle, signal.SIGTERM)
             exited = select.poll()

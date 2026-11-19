@@ -37,6 +37,12 @@ func TestSMBIOSProfileDeterministicAndVaried(t *testing.T) {
 		if strings.Contains(p1.SystemVersion, ",") {
 			t.Fatalf("SystemVersion contains comma: %q", p1.SystemVersion)
 		}
+		if strings.HasSuffix(p1.BaseboardProduct, "-MB") {
+			t.Fatalf("BaseboardProduct used synthetic -MB suffix: %q", p1.BaseboardProduct)
+		}
+		if p1.ChassisSerial == p1.SystemSerial {
+			t.Fatalf("ChassisSerial duplicated SystemSerial: %q", p1.ChassisSerial)
+		}
 		seen[p1.SystemManufacturer+"|"+p1.SystemProduct+"|"+p1.SystemSerial] = struct{}{}
 	}
 	if len(seen) < 20 {

@@ -14,7 +14,7 @@ const resource = { runtime: "vz-macos", memory_policy: "fixed", automatic_reclai
   recommended_cpus: 5, configured_memory_bytes: 4 * 2 ** 30, configured_cpus: 2, restart_required: false,
   observation: { cpus: 2, cpu_percent: null, guest: { total_bytes: 4 * 2 ** 30, available_bytes: 2 * 2 ** 30 } } };
 const fixture = await createWorkbench({ beforeNavigate: async (page, state) => {
-  state.account.guest_system = state.status.guest_system = "macos";
+  state.status.guest_system = "macos";
   state.status.vm_running = state.status.ready = true;
   await page.route("**/api/environment/resources", route => {
     if (route.request().method() === "POST") {
@@ -33,12 +33,11 @@ try {
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
   const panel = page.getByRole("region", { name: "计算资源", exact: true });
-  await panel.getByText(/macOS 客机使用固定的启动内存容量/).waitFor();
+  await panel.getByRole("heading", { name: "计算资源", exact: true }).waitFor();
   const cpu = panel.locator(".setting-summary-row").filter({ hasText: "CPU 使用率" }).locator("strong");
   assert.equal(await cpu.innerText(), "等待采样");
   assert.equal(await panel.getByLabel("内存上限（GiB）", { exact: true }).getAttribute("min"), "4");
   assert.equal(await panel.getByLabel("CPU 逻辑核心数", { exact: true }).getAttribute("min"), "2");
-  await panel.getByText(/当前最低值沿用已有启动配置/).waitFor();
   await panel.getByLabel("内存上限（GiB）", { exact: true }).fill("3");
   await panel.getByRole("button", { name: "保存资源配置", exact: true }).click();
   assert.equal(requests.length, 0);
@@ -64,8 +63,7 @@ try {
   assert.deepEqual(requests.at(-1), {});
   await panel.getByRole("heading", { name: "计算资源", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(output, "macos-resources.png"), animations: "disabled" });
-  await panel.getByText("资源统计说明", { exact: true }).click();
-  await panel.getByText(/内存估算使用客机物理容量/).scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "释放主机内存…", exact: true }).waitFor();
   await page.screenshot({ path: join(output, "macos-resource-observation.png"), animations: "disabled" });
   assert.deepEqual(errors, []);
   const result = { passed: true, browser: browser.browserType().name(), requests, reads,

@@ -12,7 +12,7 @@ source = Path(__file__).resolve().with_name("cli_channel.py")
 spec = importlib.util.spec_from_file_location("cli_channel", source)
 cli_channel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli_channel)
-os.environ["PATH"] = "/usr/local/libexec/cage-cli/bin:/usr/local/bin:" + os.environ.get("PATH", os.defpath)
+os.environ["PATH"] = "/usr/local/libexec/ws-cli/bin:/usr/local/bin:" + os.environ.get("PATH", os.defpath)
 
 
 def macos_launch(request):
@@ -61,7 +61,7 @@ if __name__ == "__main__":
             account_id = prefix[4]
             child_env["WS_CLI_ACCOUNT_ID"] = account_id
             child_env["WS_CLI_SUBJECT"] = prefix[1].split("=", 1)[1]
-            child_env["CLAUDE_CONFIG_DIR"] = str(Path.home() / ".local/share/cage/claude-accounts" / account_id / "config")
+            child_env["CLAUDE_CONFIG_DIR"] = str(Path.home() / ".local/share/workbench/claude-accounts" / account_id / "config")
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".cli-launch-", delete=False) as stream:
             stream.write(raw_payload)
             payload_file = stream.name

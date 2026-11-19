@@ -51,10 +51,6 @@ func TestClaudeAccountPanelConcurrentWindowsAndLock(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"enabled":true`) {
 		t.Fatal(w.Code, w.Body)
 	}
-	s.account.lock()
-	if w = request(s, "GET", "/api/claude-accounts", "", "", true); w.Code != http.StatusLocked {
-		t.Fatal("locked Cage exposed account data", w.Code)
-	}
 }
 
 func TestClaudeAccountOnlyEmptyRegistryFallsBack(t *testing.T) {
@@ -320,8 +316,7 @@ func TestClaudeBoundExitNodeSharedExitWarningAndSwitchCooldown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	epoch, _ := s.account.access()
-	authCtx := context.WithValue(t.Context(), accountEpochKey{}, epoch)
+	authCtx := t.Context()
 	err = s.switchClaudeAccount(authCtx, recordID, claudeSwitchInput{
 		Action:    "switch",
 		RequestID: "33333333-3333-4333-8333-333333333333",

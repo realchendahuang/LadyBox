@@ -50,9 +50,6 @@ export function EnvironmentVersions({ status, onConfirm }) {
         {data?.components?.update_required && <button className="primary" disabled={busy || !status.vm_running} onClick={() => update(false)}>更新环境组件</button>}
         <button disabled={busy || !data?.tools_update_allowed} onClick={() => update(true)}>更新环境工具</button>
       </div>
-      <p className="field-help">{data?.maintenance?.native
-        ? "原生组件更新保留磁盘、项目与登录资料，更新前请结束运行中的终端轮次。"
-        : "更新保留虚拟磁盘与工作台终端；工具包通过已选代理下载，已暂停的外网保持暂停。"}</p>
     </section>
   );
 }

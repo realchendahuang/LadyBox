@@ -130,7 +130,7 @@ func (s *Server) projectConnectionError(w http.ResponseWriter, err error, folder
 		s.mu.Unlock()
 		if grant != "" {
 			ctx, cancel := context.WithTimeout(s.operationContext(), 5*time.Second)
-			_, openErr := s.guestControl(ctx, "/usr/bin/open -a /Applications/CageProjectAccess.app", "macos-project-approval")
+			_, openErr := s.guestControl(ctx, "/usr/bin/open -a /Applications/WsProjectAccess.app", "macos-project-approval")
 			cancel()
 			if openErr == nil {
 				jsonReply(w, map[string]string{"workspace": folder, "approval": grant})

@@ -52,7 +52,7 @@ function Read-CageBinding([string]$Path) {
     if ($item -isnot [IO.FileInfo] -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $item.Length -gt 16384) { throw 'Invalid existing Windows guest binding.' }
     $data=Get-Content -LiteralPath $item.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($data.version -ne 1 -or [guid]$data.vm_id -ne $VMId -or $data.instance_directory -ne $instance -or
-        $data.relay_executable -ne (Join-Path $pairDirectory 'Cage.GuestClipboard.exe') -or
+        $data.relay_executable -ne (Join-Path $pairDirectory 'WsGuestBridge.exe') -or
         $data.pairing_file -ne (Join-Path $pairDirectory 'pairing.dpapi') -or
         ($data.network_pairing_file -and $data.network_pairing_file -ne (Join-Path $pairDirectory 'packet.dpapi'))) {
         throw 'A different guest is already bound. Its disk and pairing were preserved.'
@@ -80,9 +80,9 @@ function Restore-MissingHostEnrollmentKeys($Binding) {
         $key=Invoke-Command -Session $session -ArgumentList $VMId,$Binding.gui_user_sid,$kind -ScriptBlock {
             param($expected,$sid,$kind)
             if([guid](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $expected){throw 'guest_identity_mismatch'}
-            $name=if($kind -ceq 'gui'){'GuestBridge'}else{'GuestNetwork'}
+            $name=if($kind -ceq 'gui'){'GuestBridge'}else{'PacketBridge'}
             $file=if($kind -ceq 'gui'){'pairing.bin'}else{'packet.bin'}
-            $path=Join-Path (Join-Path (Join-Path $env:ProgramData 'Cage') $name) ($expected.ToString('D')+'\'+$file)
+            $path=Join-Path (Join-Path (Join-Path $env:ProgramData 'Workbench') $name) ($expected.ToString('D')+'\'+$file)
             $item=Get-Item -LiteralPath $path -Force
             if($item -isnot [IO.FileInfo] -or $item.Length -ne 32 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'fresh_pairing_invalid'}
             [IO.File]::ReadAllBytes($path)
@@ -110,7 +110,7 @@ function Publish-ReadyBinding {
         Complete-CageHostEnrollment $HostEnrollment $binding.gui_user_sid
         return
     }
-    $relay=Join-Path $payload 'Cage.GuestClipboard.exe'
+    $relay=Join-Path $payload 'WsGuestBridge.exe'
     $deadline=[DateTime]::UtcNow.AddSeconds(30)
     $ready=$false
     do {
@@ -234,7 +234,7 @@ try {
     $null=New-Item -ItemType Directory $scratch
     $core=Join-Path $scratch 'core'
     $null=New-Item -ItemType Directory $core
-    foreach ($name in @('Cage.GuestClipboard.exe','cage-guest-files.exe','cage-guest-boot.exe')) { Copy-Item -LiteralPath (Join-Path $payload $name) -Destination $core }
+    foreach ($name in @('WsGuestBridge.exe','ws-guest-files.exe','ws-guest-boot.exe')) { Copy-Item -LiteralPath (Join-Path $payload $name) -Destination $core }
     if (!(Test-Path -LiteralPath $stageBinding)) {
         $null=& (Join-Path $bridgeScripts 'install.ps1') -VMId $VMId -InstanceDirectory $instance -GUIUserSID $target.SID -GuestAdministrator $GuestAdministrator -PayloadDirectory $core -HostProfileDirectory $pairDirectory -HostUserSID $HostUserSID -HostEnrollment $HostEnrollment -Confirm:$false
     }
@@ -245,21 +245,21 @@ try {
     if (!$staged.network_pairing_file) {
         $driver=Join-Path $scratch 'driver'
         [IO.Compression.ZipFile]::ExtractToDirectory($files.wintun,$driver)
-        $null=& (Join-Path $bridgeScripts 'install-network.ps1') -ProfilePath $stageBinding -GuestAdministrator $GuestAdministrator -AgentPath (Join-Path $core 'Cage.GuestClipboard.exe') -WintunPath (Join-Path $driver 'wintun/bin/amd64/wintun.dll') -WintunLicense (Join-Path $driver 'wintun/LICENSE.txt') -HostEnrollment $HostEnrollment -Confirm:$false
+        $null=& (Join-Path $bridgeScripts 'install-network.ps1') -ProfilePath $stageBinding -GuestAdministrator $GuestAdministrator -AgentPath (Join-Path $core 'WsGuestBridge.exe') -WintunPath (Join-Path $driver 'wintun/bin/amd64/wintun.dll') -WintunLicense (Join-Path $driver 'wintun/LICENSE.txt') -HostEnrollment $HostEnrollment -Confirm:$false
     }
     $staged=Read-CageBinding $stageBinding
     Restore-MissingHostEnrollmentKeys $staged
 
     $extras=Join-Path $scratch 'extras'
     $null=New-Item -ItemType Directory $extras
-    foreach ($name in @('modules','split-extension','cage-tailnet.exe','tailnet-client.mjs','windows-browser.mjs','browser-protocol.mjs','device-observation.mjs','windows-browser-extensions.mjs','windows-phone-browser.mjs','install-windows-workbench-user-tools.ps1','install-cli.ps1','cli-dependencies.json','claude-desktop-windows.ps1')) {
+    foreach ($name in @('modules','split-extension','ws-tailnet.exe','tailnet-client.mjs','windows-browser.mjs','browser-protocol.mjs','device-observation.mjs','windows-browser-extensions.mjs','windows-phone-browser.mjs','install-windows-workbench-user-tools.ps1','install-cli.ps1','cli-dependencies.json','claude-desktop-windows.ps1')) {
         Copy-Item -LiteralPath (Join-Path $payload $name) -Destination $extras -Recurse
     }
     if ($componentManifest) {
         foreach ($entry in $componentManifest.files) {
             if (!$entry.target -or !$entry.target.StartsWith('bridge/')) { continue }
             $relative=$entry.target.Substring(7)
-            if ($relative -in @('Cage.GuestClipboard.exe','cage-guest-files.exe','cage-guest-boot.exe')) { continue }
+            if ($relative -in @('WsGuestBridge.exe','ws-guest-files.exe','ws-guest-boot.exe')) { continue }
             if ($entry.source -cne ('payload/'+$relative) -or $relative -match '(^|/)\.\.?(/|$)|[:\\]') { throw '组件安装位置无效。' }
             $targetFile=Join-Path $extras $relative
             $null=New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($targetFile)) -Force

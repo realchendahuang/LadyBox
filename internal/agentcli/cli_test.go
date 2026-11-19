@@ -54,15 +54,15 @@ func TestAgentCLIProtocolAndInit(t *testing.T) {
 }
 
 func TestAgentCLIRejectsSecretArgumentsAndMalformedJSON(t *testing.T) {
-	for _, input := range []string{`null`, `[]`, `{} {}`, `{"password":"secret"} trailing`} {
+	for _, input := range []string{`null`, `[]`, `{} {}`, `{"api_key":"secret"} trailing`} {
 		var output bytes.Buffer
-		code := Main([]string{"call", "account.unlock", "--input", "-", "--config", filepath.Join(t.TempDir(), "config.json")}, strings.NewReader(input), &output)
+		code := Main([]string{"call", "settings.set", "--input", "-", "--config", filepath.Join(t.TempDir(), "config.json")}, strings.NewReader(input), &output)
 		if code != 2 || strings.Contains(output.String(), "secret") {
 			t.Fatal(code, output.String())
 		}
 	}
 	var output bytes.Buffer
-	code := Main([]string{"call", "account.unlock", "--password", "do-not-echo"}, strings.NewReader(""), &output)
+	code := Main([]string{"call", "settings.set", "--api-key", "do-not-echo"}, strings.NewReader(""), &output)
 	if code != 2 || strings.Contains(output.String(), "do-not-echo") {
 		t.Fatal(output.String())
 	}

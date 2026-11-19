@@ -27,14 +27,14 @@ func findProjectPanelElement<Element>(_ root: Element, children: (Element) -> [E
 }
 
 private func matchesInstalledProjectApp(pid: pid_t) -> Bool {
-    let path = "/Applications/CageProjectAccess.app"
+    let path = "/Applications/WsProjectAccess.app"
     guard NSRunningApplication(processIdentifier: pid)?.bundleURL?.path == path else { return false }
     let url = URL(fileURLWithPath: path)
     var dynamic: SecCode?, installed: SecStaticCode?, running: SecStaticCode?, requirement: SecRequirement?
     let attributes = [kSecGuestAttributePid: pid] as CFDictionary
     var st = stat()
     guard lstat(path, &st) == 0, st.st_uid == 0, st.st_mode & 0o022 == 0,
-          SecRequirementCreateWithString(#"identifier "dev.cage.guest.project-access""# as CFString, [], &requirement) == errSecSuccess,
+          SecRequirementCreateWithString(#"identifier "local.ws.guest.project-access""# as CFString, [], &requirement) == errSecSuccess,
           let requirement,
           SecCodeCopyGuestWithAttributes(nil, attributes, [], &dynamic) == errSecSuccess, let dynamic,
           SecCodeCheckValidity(dynamic, [], requirement) == errSecSuccess,
@@ -53,13 +53,12 @@ private func matchesInstalledProjectApp(pid: pid_t) -> Bool {
 func pendingProjectPanel(_ path: String) throws -> ProjectPanel {
     let missing = Failure(7, "no_project_panel")
     let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Projects", isDirectory: true)
-    let legacyDirectory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Cage/Projects", isDirectory: true)
     let leaf = (path as NSString).lastPathComponent
     guard leaf.range(of: "^[a-f0-9]{24}$", options: .regularExpression) != nil,
-          (path == directory.appendingPathComponent(leaf).path || path == legacyDirectory.appendingPathComponent(leaf).path) else { throw missing }
+          path == directory.appendingPathComponent(leaf).path else { throw missing }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
-    let socketPath = NSHomeDirectory() + "/Library/Application Support/Cage/project-terminal.sock"
+    let socketPath = NSHomeDirectory() + "/Library/Application Support/Workbench/project-terminal.sock"
     let maxPath = MemoryLayout.size(ofValue: addr.sun_path)
     guard socketPath.utf8.count < maxPath else { throw missing }
     withUnsafeMutableBytes(of: &addr.sun_path) { dst in socketPath.utf8CString.withUnsafeBytes { dst.copyBytes(from: $0) } }
@@ -90,7 +89,7 @@ func visibleProjectPanel(_ panel: ProjectPanel) async throws -> SCWindow {
     let candidates = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     guard let window = candidates.windows.first(where: { $0.windowID == panel.windowNumber && $0.isOnScreen }),
           let owner = window.owningApplication,
-          owner.processID == panel.pid, owner.bundleIdentifier == "dev.cage.guest.project-access" else {
+          owner.processID == panel.pid, owner.bundleIdentifier == "local.ws.guest.project-access" else {
         throw Failure(7, "no_project_panel")
     }
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == panel.pid else {

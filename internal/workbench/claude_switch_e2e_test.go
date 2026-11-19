@@ -22,6 +22,7 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/google/uuid"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 )
 
 func TestClaudeAccountSwitchThroughSharedSession(t *testing.T) {
@@ -106,7 +107,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	for _, id := range []string{strings.Repeat("a", 24), strings.Repeat("b", 24)} {
 		email := id[:1] + "@example.invalid"
 		list.Accounts = append(list.Accounts, claudeAccount{ID: id, Label: id[:1], Email: email, Enabled: true, Status: "ready", HandoffGroup: "test", BoundExitNode: "exit-" + id[:1]})
-		config := filepath.Join(home, ".local/share/cage/claude-accounts", id, "config")
+		config := filepath.Join(home, ".local/share/workbench/claude-accounts", id, "config")
 		if err := writePrivate(filepath.Join(config, ".claude.json"), map[string]any{"hasCompletedOnboarding": true, "cachedGrowthBookFeatures": features, "cachedGrowthBookFeaturesAt": time.Now().UnixMilli(), "oauthAccount": map[string]string{"accountUuid": uuid.NewString(), "emailAddress": email}, "projects": map[string]any{project: map[string]bool{"hasTrustDialogAccepted": true}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -120,6 +121,19 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
+	proxyStore, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proxyStore.Import("test-exits", "", []byte("proxies:\n  - {name: exit-a, type: socks5, server: 127.0.0.1, port: 1081}\n  - {name: exit-b, type: socks5, server: 127.0.0.1, port: 1082}\n"), "test-exits", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	exitNodeA := proxyStore.Sources[len(proxyStore.Sources)-1].Nodes[0]
+	exitNodeB := proxyStore.Sources[len(proxyStore.Sources)-1].Nodes[1]
+	proxyStore.Selected = exitNodeA.ID
+	if err := proxyStore.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
 	env := []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "CAGE_CLAUDE_SHARE_RESOURCES=1", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NO_PROXY=localhost,127.0.0.1", "NODE_EXTRA_CA_CERTS=" + ca, "SSL_CERT_FILE=" + ca, "DISABLE_AUTOUPDATER=1", "TERM=xterm-256color"}
 	mobileTestSSHRewrite(t, s, home, env, func(command string) string {
 		return strings.ReplaceAll(command, "/usr/local/bin/ws-cli-account", helper)
@@ -130,7 +144,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
-			states, _ := filepath.Glob(filepath.Join(home, ".local/share/cage/cli-channels/*/state.json"))
+			states, _ := filepath.Glob(filepath.Join(home, ".local/share/workbench/cli-channels/*/state.json"))
 			for _, path := range states {
 				b, _ := os.ReadFile(path)
 				t.Log(string(b))
@@ -211,8 +225,12 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	record, _ := m.record(s.profile, id)
 	sourceID := record.CLIID
 	m.mu.Unlock()
+	proxyStore.Selected = exitNodeB.ID
+	if err := proxyStore.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
 	switchID := uuid.NewString()
-	input := claudeSwitchInput{Action: "switch", RequestID: switchID, SourceID: sourceID, Target: list.Accounts[1].ID, Confirm: true}
+	input := claudeSwitchInput{Action: "switch", RequestID: switchID, SourceID: sourceID, Target: list.Accounts[1].ID, Confirm: true, AcknowledgeSameExit: true}
 	raw, _ := json.Marshal(input)
 	if automatic {
 		// The real channel's StopFailure observation and a known exhausted
@@ -221,7 +239,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 		if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
 			t.Fatal(err)
 		}
-		statePath := filepath.Join(home, ".local/share/cage/cli-channels", record.Connection, "state.json")
+		statePath := filepath.Join(home, ".local/share/workbench/cli-channels", record.Connection, "state.json")
 		data, err := os.ReadFile(statePath)
 		if err != nil {
 			t.Fatal(err)
@@ -238,8 +256,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 		if err := s.saveClaudeAccounts(list); err != nil {
 			t.Fatal(err)
 		}
-		epoch, _ := s.account.access()
-		ctx := context.WithValue(context.Background(), accountEpochKey{}, epoch)
+		ctx := context.Background()
 		lastUsage := time.Now()
 		s.maybeSwitchClaudeAccount(ctx, id, &lastUsage)
 		m.mu.Lock()

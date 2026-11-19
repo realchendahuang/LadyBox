@@ -19,7 +19,6 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { BrowserVaultBar } from "./password-vault";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { BrowserFavorites } from "./browser-favorites";
 import { BrowserDownloads } from "./browser-downloads";
@@ -171,8 +170,6 @@ export function BrowserTabRail({
 }
 
 export function BrowserHeader({
-  vault,
-  onManageVault,
   tab,
   tabs,
   metadata,
@@ -412,7 +409,7 @@ export function BrowserHeader({
           {tab.incognito ? (
             <span
               className="browser-private-badge"
-              title="关闭全部无痕标签后清理此会话；下载和收藏会保留"
+              title="无痕会话"
             >
               <ScanEye size={12} />
               无痕
@@ -490,7 +487,7 @@ export function BrowserHeader({
           onKeyDown={menuKey}
           onClick={(event) => {
             const item = event.target.closest('[role="menuitem"]');
-            if (item && !item.closest(".vault-browser")) {
+            if (item) {
               setToolsOpen(false);
               toolsTrigger.current?.focus();
             }
@@ -561,15 +558,6 @@ export function BrowserHeader({
               </button>
             )}
           </div>
-          {vault && !tab.incognito && tab.kind === "web" && (
-            <BrowserVaultBar
-              menu
-              tab={tab}
-              vault={vault}
-              ready={ready}
-              onManage={onManageVault}
-            />
-          )}
           <div className="browser-settings-menu-row">
             <button
               className="browser-menu-item"

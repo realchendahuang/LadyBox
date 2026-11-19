@@ -71,17 +71,17 @@ def check_login(browser, env):
 
 def main():
     model = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"], text=True).strip()
-    if os.geteuid() == 0 or not model.startswith("VirtualMac") or Path("/var/db/cage-guest-os").read_text().strip() != "macos":
+    if os.geteuid() == 0 or not model.startswith("VirtualMac") or Path("/var/db/ws-guest-os").read_text().strip() != "macos":
         raise RuntimeError("Run in a prepared test VirtualMac as its ordinary account")
-    base = Path("/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0")
+    base = Path("/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0")
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="cgc.") as home:
         env = dict(os.environ, HOME=home, TERM="xterm-256color",
-                   PATH="/usr/local/libexec/cage-cli/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+                   PATH="/usr/local/libexec/ws-cli/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
         # The LaunchAgent belongs to the real GUI user. Link only its private
         # CLI socket into the disposable home, while the test account data stays there.
-        temp_login = Path(home) / "Library/Application Support/Cage/Login"
+        temp_login = Path(home) / "Library/Application Support/Workbench/Login"
         temp_login.parent.mkdir(parents=True, mode=0o700)
-        temp_login.symlink_to(Path.home() / "Library/Application Support/Cage/Login", target_is_directory=True)
+        temp_login.symlink_to(Path.home() / "Library/Application Support/Workbench/Login", target_is_directory=True)
         with subprocess.Popen([base / "editor/lib/node", base / "controller/macos-native-browser.mjs"],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as browser:

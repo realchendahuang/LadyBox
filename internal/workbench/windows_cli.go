@@ -234,6 +234,20 @@ func (s *Server) createWindowsCLITerminal(input terminalRequest) (*terminalSessi
 		login := kind == "claude-login"
 		if record != nil && record.Terminal {
 			selection = record.Account
+			if selection.ID != "" {
+				if bindErr := s.claudeExitBindingErrorByID(selection.ID); bindErr != nil {
+					return nil, bindErr
+				}
+			} else if selection.GuestID == "default" {
+				s.claudeAccounts.mu.Lock()
+				list, listErr := s.loadClaudeAccounts()
+				s.claudeAccounts.mu.Unlock()
+				if listErr == nil {
+					if bindErr := s.defaultAccountBindingError(list); bindErr != nil {
+						return nil, bindErr
+					}
+				}
+			}
 		} else {
 			selection, err = s.selectTerminalClaudeAccount(command, input.ClaudeAccountID, login, workspace)
 		}
@@ -314,17 +328,10 @@ func (s *Server) createWindowsCLITerminal(input terminalRequest) (*terminalSessi
 	if err != nil {
 		return nil, err
 	}
-	if input.requestContext != nil {
-		s.account.mu.Lock()
-		if !s.mobileAuthorized(input.requestContext) {
-			s.account.mu.Unlock()
-			return nil, errMobileLocked
-		}
+	if input.requestContext != nil && !s.mobileAuthorized(input.requestContext) {
+		return nil, errMobileLocked
 	}
 	session, err := s.terminals.startSessionWithPTY(cmd, workspace, input.Kind, selection, finished, func() (terminalPTY, error) { return startWindowsGuestTerminalRequest(cmd, request) })
-	if input.requestContext != nil {
-		s.account.mu.Unlock()
-	}
 	if err == nil && conversation != nil {
 		session.mu.Lock()
 		session.sharedID, session.connectionID = conversation.ID, conversation.Connection

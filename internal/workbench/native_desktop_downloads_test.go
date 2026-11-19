@@ -184,7 +184,7 @@ func nativeDesktopDownloadFixture(t *testing.T, system string) (*Server, browser
 	var s *Server
 	if system == "macos" {
 		guest := newMacWorkspaceGuest(t, func(channel ssh.Channel, command string) (uint32, bool) {
-			if !strings.Contains(command, "dev.cage.GuestClaudeWindow/window.sock") {
+			if !strings.Contains(command, "local.ws.GuestClaudeWindow/window.sock") {
 				return 1, false
 			}
 			serveDesktopDownloadFixture(channel, channel, directory)

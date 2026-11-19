@@ -115,7 +115,7 @@ func TestMacOSGuest(t *testing.T) {
 		}
 		return strings.TrimSpace(out.String())
 	}
-	t.Log(run("test \"$(uname -s)\" = Darwin && /usr/bin/sw_vers && test \"$HOME\" = /Users/cageprovision", nil))
+	t.Log(run("test \"$(uname -s)\" = Darwin && /usr/bin/sw_vers && test \"$HOME\" = /Users/wsprovision", nil))
 	run("cd \"$HOME\" && /usr/bin/osacompile -l JavaScript -o cage-qa.scpt -e '6*7' && test \"$(/usr/bin/osascript cage-qa.scpt)\" = 42", nil)
 	serialKey, err := guestos.MacOSInstallHostKey(profile)
 	if err != nil {
@@ -146,11 +146,11 @@ func TestMacOSGuest(t *testing.T) {
 			return run("sudo -S -p '' /bin/bash -ec "+shellescape.Quote(script)+` < "$HOME/password"`, nil)
 		}
 		installation := uuid.NewString()
-		admin(`echo macos > /var/db/cage-guest-os; chmod 600 /var/db/cage-guest-os; chown -R root:wheel /Users/cageprovision/automation-kit;
-printf '%s\n' "$(cat /Users/cageprovision/automation-input)" | sysadminctl -addUser cage -fullName cage -password - -home /Users/cage;
-createhomedir -c -u cage >/dev/null;
-/Users/cageprovision/automation-kit/cage-finish-initial-setup prepare ` + installation + ` < /Users/cageprovision/automation-input;
-/bin/bash /Users/cageprovision/automation-kit/configure-macos-session.sh cage ` + installation + ` < /Users/cageprovision/automation-input`)
+		admin(`echo macos > /var/db/ws-guest-os; chmod 600 /var/db/ws-guest-os; chown -R root:wheel /Users/wsprovision/automation-kit;
+printf '%s\n' "$(cat /Users/wsprovision/automation-input)" | sysadminctl -addUser devuser -fullName devuser -password - -home /Users/devuser;
+createhomedir -c -u devuser >/dev/null;
+/Users/wsprovision/automation-kit/ws-finish-initial-setup prepare ` + installation + ` < /Users/wsprovision/automation-input;
+/bin/bash /Users/wsprovision/automation-kit/configure-macos-session.sh devuser ` + installation + ` < /Users/wsprovision/automation-input`)
 		run(`test "$(sudo -S -p '' defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser < "$HOME/password")" = cage`, nil)
 		if err := l.Stop(ctx, name); err != nil {
 			t.Fatal(err)
@@ -169,9 +169,9 @@ createhomedir -c -u cage >/dev/null;
 		if !loggedIn {
 			t.Fatal("guest did not automatically log in")
 		}
-		admin(`! pgrep -x 'Setup Assistant' >/dev/null; uid=$(id -u cage); launchctl print gui/$uid >/dev/null;
-/Users/cageprovision/automation-kit/cage-finish-initial-setup;
-! id -Gn cage | grep -qw admin; ! id -Gn cagesetup | grep -qw admin;
+		admin(`! pgrep -x 'Setup Assistant' >/dev/null; uid=$(id -u devuser); launchctl print gui/$uid >/dev/null;
+/Users/wsprovision/automation-kit/ws-finish-initial-setup;
+! id -Gn devuser | grep -qw admin; ! id -Gn wssetup | grep -qw admin;
 test "$(stat -f %OLp /etc/kcpassword)" = 600`)
 		t.Log("Fresh guest: automatic graphical login, skipped optional Setup Assistant, standard account and retired temporary administrator verified")
 		return
@@ -196,11 +196,11 @@ test "$(stat -f %OLp /etc/kcpassword)" = 600`)
 		admin := func(script string) string {
 			return run("sudo -S -p '' /bin/bash -ec "+shellescape.Quote(script)+` < "$HOME/password"`, nil)
 		}
-		stage := admin(`mktemp -d /private/var/tmp/cage-install.XXXXXXXX`)
-		admin(`mv /Users/cageprovision/kit ` + stage + `/kit; chown -R root:wheel ` + stage + `; cd /; /bin/bash ` + stage + `/kit/provision-macos-workbench.sh ` + stage + `/kit ` + uuid.NewString() + ` cageprovision < /Users/cageprovision/login-input`)
-		run(`/usr/bin/dscl /Local/Default -authonly cage >/dev/null`, strings.NewReader(password+"\n"))
-		admin(`test "$(dscl . -read /Users/cage NFSHomeDirectory)" = 'NFSHomeDirectory: /Users/cage'; if id -Gn cage | grep -qw admin; then exit 1; fi; dscl . -read /Users/cageprovision IsHidden | grep -q ": 1$"; /usr/local/libexec/cage-finish-initial-setup`)
-		admin(`if id -Gn cagesetup | grep -qw admin; then exit 1; fi; dscl . -read /Users/cagesetup UserShell | grep -q /usr/bin/false`)
+		stage := admin(`mktemp -d /private/var/tmp/ws-install.XXXXXXXX`)
+		admin(`mv /Users/wsprovision/kit ` + stage + `/kit; chown -R root:wheel ` + stage + `; cd /; /bin/bash ` + stage + `/kit/provision-macos-workbench.sh ` + stage + `/kit ` + uuid.NewString() + ` wsprovision < /Users/wsprovision/login-input`)
+		run(`/usr/bin/dscl /Local/Default -authonly devuser >/dev/null`, strings.NewReader(password+"\n"))
+		admin(`test "$(dscl . -read /Users/devuser NFSHomeDirectory)" = 'NFSHomeDirectory: /Users/devuser'; if id -Gn devuser | grep -qw admin; then exit 1; fi; dscl . -read /Users/wsprovision IsHidden | grep -q ": 1$"; /usr/local/libexec/ws-finish-initial-setup`)
+		admin(`if id -Gn wssetup | grep -qw admin; then exit 1; fi; dscl . -read /Users/wssetup UserShell | grep -q /usr/bin/false`)
 		t.Log("Fresh cage account, user-selected password, ordinary privileges and temporary administrator retirement verified")
 	}
 	verifyMacOSGuestNetwork(t, ctx, filepath.Join(state, "lima", name), run)

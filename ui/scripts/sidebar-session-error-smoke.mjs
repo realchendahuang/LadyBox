@@ -14,7 +14,7 @@ for (const [platform, guestSystem] of [["windows", "windows-11"], ["darwin", "ma
     url: process.env.CAGE_UI_URL || "http://127.0.0.1:5217",
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
     beforeNavigate: async (_page, state) => {
-      state.account.guest_system = state.status.guest_system = guestSystem;
+      state.status.guest_system = guestSystem;
       state.status.ready = state.status.vm_running = true;
     },
     cliRequest: async route => {

@@ -33,13 +33,11 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const about = page.getByRole("region", { name: "关于 Lady Box", exact: true });
     await about.getByText("0.1.7", { exact: true }).waitFor();
     await about.getByText("aaaaaaaaaaaa", { exact: true }).waitFor();
-    await about.getByText(/优先通过主机网络与系统代理/).waitFor();
     assert.equal(checks, 0, "opening About must not trigger an online check");
-    assert.ok(await about.getByText(/包含未提交的修改/).isVisible());
     assert.equal(await page.getByRole("button", { name: "保存设置", exact: true }).count(), 0);
     pending = new Promise(resolve => { finish = resolve; });
     await about.getByRole("button", { name: "检测更新", exact: true }).click();
-    await about.getByRole("status").filter({ hasText: "正在核对" }).waitFor();
+    await about.getByRole("button", { name: "正在检查…", exact: true }).waitFor();
     assert.ok(await about.getByRole("button", { name: "正在检查…", exact: true }).isDisabled());
     finish(); pending = null;
     await about.getByText("主分支新增 5 个提交", { exact: true }).waitFor();

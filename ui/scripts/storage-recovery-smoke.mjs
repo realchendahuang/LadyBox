@@ -13,9 +13,6 @@ const { browser, page, state, errors } = await createWorkbench({
 try {
   const attempts = [];
   let location = null;
-  state.account.guest_system = "windows-11";
-  state.account.unlocked = false;
-  state.account.require_authentication = true;
   Object.assign(state.status, {
     local_vm_storage: true, guest_system: "windows-11", ready: false, vm_running: false,
     storage_recovery: { required: true, error: "系统管理服务尚未完成旧磁盘恢复", repair_allowed: true },
@@ -34,9 +31,6 @@ try {
   });
   await page.route("**/api/diagnostics", route => route.fulfill({ json: { bytes: 2048, files: 2 } }));
   await page.reload();
-  await page.getByRole("region", { name: "解锁 Lady Box", exact: true }).waitFor();
-  await page.getByLabel("账户密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: "解锁 Lady Box", exact: true }).click();
   await page.getByRole("heading", { name: "环境存储需要恢复", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "启动 Lady Box 环境", exact: true }).count(), 0);
   await page.getByRole("button", { name: "恢复环境存储", exact: true }).click();

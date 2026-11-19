@@ -762,5 +762,11 @@ if [[ -e /var/lib/dbus/machine-id && ! -L /var/lib/dbus/machine-id ]]; then
   sudo rm -f /var/lib/dbus/machine-id
   sudo ln -sf /etc/machine-id /var/lib/dbus/machine-id
 fi
+if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+  sudo install -d -m 0755 /etc/systemd/system/ssh.service.d
+  printf '[Service]\nExecStartPre=\nExecStartPre=/usr/bin/ssh-keygen -A\nExecStartPre=/usr/sbin/sshd -t\n' \
+    | sudo tee /etc/systemd/system/ssh.service.d/10-hostkeys.conf >/dev/null
+  sudo rm -f /etc/ssh/ssh_host_*
+fi
 
 echo "VM setup complete."

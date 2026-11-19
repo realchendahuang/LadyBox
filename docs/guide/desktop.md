@@ -71,7 +71,7 @@ sudo apt install --only-upgrade claude-desktop
 
 安装完成后从侧栏重新打开 Desktop。使用相同软件源重复更新会保留当前已安装版本。Linux 更新方式见 [Anthropic 安装说明](https://support.claude.com/en/articles/10065433-install-claude-desktop)。
 
-Lady Box 为内部系统密钥环创建和解锁所需凭据，不必再设一份密钥环密码。修改 Lady Box 密码会保留 Desktop 登录数据。
+Lady Box 为内部系统密钥环自动创建和解锁所需凭据，不必再设一份密钥环密码。
 
 Desktop 的 Code 授权通过内部系统密钥环加密保存，关闭并重新打开应用后继续使用。若旧授权已经失效，仍需在 Desktop 中重新登录一次；官方要求重新授权时，应用也会显示登录提示。
 

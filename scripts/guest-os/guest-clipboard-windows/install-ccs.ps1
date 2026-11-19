@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$NodeArchive,
     [Parameter(Mandatory)][string]$BridgeDirectory,
     [string]$ExistingNode = '',
-    [string]$ReceiptDirectory = (Join-Path $env:USERPROFILE 'Cage\CLI\install-receipts')
+    [string]$ReceiptDirectory = (Join-Path $env:USERPROFILE 'Workbench\CLI\install-receipts')
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -14,7 +14,7 @@ if (-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.Int
 $user=[Security.Principal.WindowsIdentity]::GetCurrent()
 if ((New-Object Security.Principal.WindowsPrincipal($user)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use the paired ordinary GUI user.' }
 $bridge=[IO.Path]::GetFullPath($BridgeDirectory)
-if (-not (Test-Path (Join-Path $bridge 'Cage.GuestClipboard.exe') -PathType Leaf)) { throw 'Install the paired bridge first.' }
+if (-not (Test-Path (Join-Path $bridge 'WsGuestBridge.exe') -PathType Leaf)) { throw 'Install the paired bridge first.' }
 function Assert-NoReparse([string]$Path) {
     $item=Get-Item -LiteralPath $Path -Force
     while ($null -ne $item) { if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'A native CCS path is a reparse point.' }; if ($item -is [IO.FileInfo]) { $item=$item.Directory } else { $item=$item.Parent } }
@@ -29,7 +29,7 @@ function Protect-Path([string]$Path,[bool]$Directory) {
         $existing = [Security.AccessControl.FileSecurity]::new($Path, $ownerSection)
         $acl = New-Object Security.AccessControl.FileSecurity
     }
-    if ($existing.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user.User) { throw 'The Cage tool path must already belong to the current GUI user.' }
+    if ($existing.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user.User) { throw 'The Workbench tool path must already belong to the current GUI user.' }
     $acl.SetAccessRuleProtection($true,$false)
     foreach ($sid in @($user.User,[Security.Principal.SecurityIdentifier]'S-1-5-18',[Security.Principal.SecurityIdentifier]'S-1-5-32-544')) {
         if ($Directory) { $rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow') }
@@ -53,7 +53,7 @@ function PrivateDirectory([string]$Path) {
 Assert-NoReparse $RuntimeArchive;Assert-NoReparse $NodeArchive;Assert-NoReparse $bridge
 if ((Get-FileHash $RuntimeArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'a0ab3bbac6b2c14ba53020474a4d6a6b307b9faf6f10998568b3200535c6b3e7') { throw 'CCS runtime archive checksum failed.' }
 if ((Get-FileHash $NodeArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2') { throw 'Official Node archive checksum failed.' }
-$tools=Join-Path $env:USERPROFILE 'Cage\CLI\tools';PrivateDirectory $tools
+$tools=Join-Path $env:USERPROFILE 'Workbench\CLI\tools';PrivateDirectory $tools
 $runtime=Join-Path $tools 'ccs\8.11.0'
 if (-not (Test-Path -LiteralPath $runtime)) {
     $parent=Split-Path $runtime -Parent;PrivateDirectory $parent
@@ -87,8 +87,8 @@ $signature=Get-AuthenticodeSignature -FilePath $node
 if($signature.Status -ne 'Valid'){throw 'Native Node signature is invalid.'}
 $main=Join-Path $runtime 'node_modules\@kaitranntt\ccs\dist\ccs.js'
 $receiptDir=[IO.Path]::GetFullPath($ReceiptDirectory)
-$allowed=[IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Cage\CLI'))
-if(-not $receiptDir.StartsWith($allowed+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Receipt staging must stay in the current user Cage CLI directory.'}
+$allowed=[IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Workbench\CLI'))
+if(-not $receiptDir.StartsWith($allowed+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Receipt staging must stay in the current user Workbench CLI directory.'}
 PrivateDirectory $receiptDir
 $receipt=[ordered]@{version=1;node=$node;node_version='24.22.2';node_sha256=$nodeSha;main=$main;main_sha256=(Get-FileHash $main -Algorithm SHA256).Hash.ToLowerInvariant();manifest=$manifest;manifest_sha256=(Get-FileHash $manifest -Algorithm SHA256).Hash.ToLowerInvariant();ccs_version='8.11.0'}
 $temporary=Join-Path $receiptDir ('ccs-tools.'+[Guid]::NewGuid().ToString('N')+'.json')

@@ -53,9 +53,6 @@ export async function createWorkbench({
     requests: [],
     terminalConnections: 0,
     initialization: structuredClone(initialization),
-    account: { exists: true, unlocked: true, username: "林间工作室", avatar: "" },
-    accountPassword: "fixture-password",
-    failAccountSave: false,
     settings: {
       workspace: "/Users/shihao/.ladybox-workspace",
       browser_home_url: "https://www.bing.com/",
@@ -113,7 +110,7 @@ export async function createWorkbench({
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api", "");
     const body = request.headers()["content-type"]?.includes("application/json") ? request.postDataJSON() : undefined;
-    state.requests.push({ path, method: request.method(), body: path.startsWith("/account") ? undefined : body });
+    state.requests.push({ path, method: request.method(), body });
     if (clientRequest && path.startsWith("/client/")) return clientRequest(route, path, body);
     if (path === "/client/context") return route.fulfill({ json: clientContext });
     if (path === "/environment/initialization") {
@@ -121,40 +118,6 @@ export async function createWorkbench({
       if (body?.action === "complete") state.initialization.required = false;
       return route.fulfill({ json: state.initialization });
     }
-    const accountView = () => ({ ...state.account, background_running: state.status.vm_running });
-    if (path === "/account") return route.fulfill({ json: accountView() });
-    if (path.startsWith("/account/")) {
-      const action = path.split("/").at(-1);
-      if (!["create", "unlock"].includes(action) && !state.account.unlocked) return route.fulfill({ status: 423, body: "请先解锁 Lady Box" });
-      if (action === "create") {
-        if (state.account.exists || !body.username?.trim() || body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "账户信息无效" });
-        Object.assign(state.account, { exists: true, unlocked: true, username: body.username.trim(), avatar: body.avatar || "" });
-        state.accountPassword = body.password;
-      } else if (action === "unlock") {
-        if (body.password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
-        state.account.unlocked = true;
-        state.account.require_authentication = false;
-      } else if (action === "profile") {
-        if (state.failAccountSave) return route.fulfill({ status: 400, body: "资料未能保存，请重试" });
-        Object.assign(state.account, { username: body.username.trim(), avatar: body.avatar });
-      } else if (action === "password") {
-        if (body.old_password !== state.accountPassword) return route.fulfill({ status: 400, body: "密码不正确" });
-        if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "新密码无效" });
-        state.accountPassword = body.password;
-      } else if (action === "lock") { state.account.unlocked = false; state.account.require_authentication = true; }
-      else if (action === "suspend") state.account.unlocked = false;
-      else if (action === "logout") {
-        Object.assign(state.status, { ready: false, vm_running: false });
-        state.account.unlocked = false;
-        state.account.devices = {};
-        state.account.require_authentication = true;
-        state.terminals = [];
-        state.status.job = { id: "account-logout", kind: "stop", running: false };
-        return route.fulfill({ json: state.status.job });
-      }
-      return route.fulfill({ json: accountView() });
-    }
-    if (!state.account.unlocked && !["/session", "/launch", "/appearance"].includes(path)) return route.fulfill({ status: 423, body: "Lady Box 已锁定，请先登录" });
     if (browserRequest && path.startsWith("/browser/") && path !== "/browser/events") return browserRequest(route, path, body);
     if (path.startsWith("/cli/")) {
       if (cliRequest) return cliRequest(route, path, body);

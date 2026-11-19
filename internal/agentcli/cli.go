@@ -380,79 +380,62 @@ func agentDoctor(ctx context.Context, path string) map[string]any {
 	} else {
 		add("config_valid", "ok", "")
 	}
-	for _, name := range []string{"account.json", "proxy/sources.json"} {
+	for _, name := range []string{"desktop-keyring.json", "mac-guest-credentials.json", "proxy/sources.json"} {
 		if err := host.CheckPrivateFile(filepath.Join(filepath.Dir(path), filepath.FromSlash(name))); err != nil && !os.IsNotExist(err) {
 			add("private_file_permissions", "blocked", "repair_profile_permissions")
 		}
 	}
-	data, err := workbench.AgentCall(ctx, path, "account.status", nil)
-	if err != nil {
+	if proxy, e := workbench.AgentCall(ctx, path, "proxy.status", nil); e != nil {
 		var ae *workbench.AgentError
-		if errors.As(err, &ae) {
+		if errors.As(e, &ae) {
 			add(ae.Code, "blocked", ae.NextAction)
 		} else {
 			add("service_unavailable", "blocked", "service.start")
 		}
 	} else {
-		var account struct {
-			Exists   bool `json:"exists"`
-			Unlocked bool `json:"unlocked"`
+		result["proxy"] = proxy
+		var view struct {
+			Active  bool  `json:"active"`
+			Running bool  `json:"running"`
+			Sources []any `json:"sources"`
 		}
-		_ = json.Unmarshal(data, &account)
-		if !account.Exists {
-			add("account_missing", "blocked", "account.create")
-		} else if !account.Unlocked {
-			add("account_locked", "blocked", "account.unlock")
+		_ = json.Unmarshal(proxy, &view)
+		switch {
+		case len(view.Sources) == 0:
+			add("proxy_missing", "blocked", "proxy.import")
+		case !view.Active:
+			add("proxy_unapplied", "blocked", "proxy.select")
+		case !view.Running:
+			add("proxy_stopped", "blocked", "proxy.restart")
+		default:
+			add("proxy_running", "ok", "")
+		}
+		if state, e := workbench.AgentCall(ctx, path, "status", nil); e == nil {
+			result["environment"] = state
+			var view struct {
+				Ready        bool          `json:"ready"`
+				Running      bool          `json:"vm_running"`
+				Update       bool          `json:"environment_update_required"`
+				Job          workbench.Job `json:"job"`
+				NetworkError string        `json:"network_error"`
+			}
+			_ = json.Unmarshal(state, &view)
+			switch {
+			case view.Job.Running:
+				add("job_running", "waiting", "job "+view.Job.ID)
+			case view.Job.Error != "":
+				add("job_failed", "blocked", "diagnostics")
+			case view.Update:
+				add("environment_update_required", "blocked", "environment.update")
+			case !view.Running || !view.Ready:
+				add("environment_not_ready", "blocked", "environment.start")
+			case view.NetworkError != "":
+				add("network_not_ready", "blocked", "inspect_network_policy")
+			default:
+				add("environment_ready", "ok", "")
+			}
 		} else {
-			add("account_unlocked", "ok", "")
-			if proxy, e := workbench.AgentCall(ctx, path, "proxy.status", nil); e == nil {
-				result["proxy"] = proxy
-				var view struct {
-					Active  bool  `json:"active"`
-					Running bool  `json:"running"`
-					Sources []any `json:"sources"`
-				}
-				_ = json.Unmarshal(proxy, &view)
-				switch {
-				case len(view.Sources) == 0:
-					add("proxy_missing", "blocked", "proxy.import")
-				case !view.Active:
-					add("proxy_unapplied", "blocked", "proxy.select")
-				case !view.Running:
-					add("proxy_stopped", "blocked", "proxy.restart")
-				default:
-					add("proxy_running", "ok", "")
-				}
-			} else {
-				add("proxy_status_unavailable", "blocked", "diagnostics")
-			}
-			if state, e := workbench.AgentCall(ctx, path, "status", nil); e == nil {
-				result["environment"] = state
-				var view struct {
-					Ready        bool          `json:"ready"`
-					Running      bool          `json:"vm_running"`
-					Update       bool          `json:"environment_update_required"`
-					Job          workbench.Job `json:"job"`
-					NetworkError string        `json:"network_error"`
-				}
-				_ = json.Unmarshal(state, &view)
-				switch {
-				case view.Job.Running:
-					add("job_running", "waiting", "job "+view.Job.ID)
-				case view.Job.Error != "":
-					add("job_failed", "blocked", "diagnostics")
-				case view.Update:
-					add("environment_update_required", "blocked", "environment.update")
-				case !view.Running || !view.Ready:
-					add("environment_not_ready", "blocked", "environment.start")
-				case view.NetworkError != "":
-					add("network_not_ready", "blocked", "inspect_network_policy")
-				default:
-					add("environment_ready", "ok", "")
-				}
-			} else {
-				add("environment_status_unavailable", "blocked", "diagnostics")
-			}
+			add("environment_status_unavailable", "blocked", "diagnostics")
 		}
 	}
 	result["checks"] = checks

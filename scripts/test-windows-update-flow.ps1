@@ -143,7 +143,7 @@ try {
             Check ((Read-InstallerDiagnostic $initialDiagnostic).status -eq 'success') 'The initial installer did not record success.'
             $originalHash = (Get-FileHash -LiteralPath (Join-Path $target 'Cage.exe')).Hash
             $personal = @{
-                'account.json' = 'existing-account'; 'favorites.json' = 'existing-favorites';
+                'desktop-keyring.json' = 'existing-keyring'; 'favorites.json' = 'existing-favorites';
                 'credentials/private.txt' = 'existing-login'; 'config.json' = 'existing-config'
             }
             foreach ($entry in $personal.GetEnumerator()) { Write-Text (Join-Path $profile $entry.Key) $entry.Value }

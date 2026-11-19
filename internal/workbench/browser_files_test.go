@@ -154,10 +154,6 @@ func TestCompletedDownloadsRemainAvailableAfterVMStops(t *testing.T) {
 	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	s.account.lock()
-	if w = request(s, "GET", route, "", "", true); w.Code != 423 {
-		t.Fatal("locked file read accepted")
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	reader := cancelableDownload{ReadSeeker: bytes.NewReader(data), ctx: ctx}
@@ -210,13 +206,5 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 	record, err := readSavedDownload(s.profile, testBrowserFileID)
 	if err != nil || record.Path != destination {
 		t.Fatal("chosen path not persisted", err)
-	}
-	s.account.lock()
-	refused := filepath.Join(directory, "locked.mp4")
-	if _, err = BrowserFile(s.configPath, "save", testBrowserFileID, refused); err == nil {
-		t.Fatal("locked native export accepted")
-	}
-	if _, err = os.Stat(refused); !os.IsNotExist(err) {
-		t.Fatal("locked export wrote a file")
 	}
 }

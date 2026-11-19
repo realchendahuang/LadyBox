@@ -15,7 +15,7 @@ internal static class ProjectRpc
     internal static event Action<string, string>? Revoked;
     private static readonly Regex ID = new("^[a-f0-9]{16}$", RegexOptions.CultureInvariant);
     private static readonly Regex Grant = new("^[a-f0-9]{64}$", RegexOptions.CultureInvariant);
-    private static readonly Regex Probe = new("^\\.cage-mount-probe-[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
+    private static readonly Regex Probe = new("^\\.ws-mount-probe-[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
     [ModuleInitializer]
     internal static void Register() { if (ToolsPresent()) GuestOperations.Register("project-mount", Run); }
     internal static bool ToolsPresent()
@@ -88,8 +88,8 @@ internal static class ProjectRpc
         }
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         using var identity = WindowsIdentity.GetCurrent();
-        var parent = Path.Combine(home, "Cage", "Projects");
-        foreach (var directory in new[] { Path.Combine(home, "Cage"), parent })
+        var parent = Path.Combine(home, "Projects");
+        foreach (var directory in new[] { parent })
         {
             Directory.CreateDirectory(directory);
             var info = new DirectoryInfo(directory);

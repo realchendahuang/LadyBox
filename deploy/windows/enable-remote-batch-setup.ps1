@@ -2,7 +2,7 @@
 # installation through Task Scheduler. It does not grant administrator access,
 # change credentials, or create/unlock an interactive desktop.
 [CmdletBinding()]
-param([string]$Profile = 'C:\ProgramData\Cage Remote\windows-guest.json')
+param([string]$Profile = 'C:\ProgramData\Workbench Remote\windows-guest.json')
 $ErrorActionPreference = 'Stop'
 $binding = Get-Content -LiteralPath $Profile -Raw -Encoding UTF8 | ConvertFrom-Json
 $machine = [guid](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid)
@@ -15,7 +15,7 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-public static class CageBatchLogon {
+public static class WsBatchLogon {
     [StructLayout(LayoutKind.Sequential)] struct ObjectAttributes { public uint Length; public IntPtr Root,Name; public uint Flags; public IntPtr Security,Quality; }
     [StructLayout(LayoutKind.Sequential)] struct UnicodeString { public ushort Length,Maximum; public IntPtr Buffer; }
     [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system,ref ObjectAttributes attributes,uint access,out IntPtr policy);
@@ -33,5 +33,5 @@ public static class CageBatchLogon {
     }
 }
 '@
-[CageBatchLogon]::Enable($account.SID.Value)
+[WsBatchLogon]::Enable($account.SID.Value)
 [pscustomobject]@{user=$account.Name;right='SeBatchLogonRight';purpose='offline_component_setup';interactive_session_started=$false} | ConvertTo-Json -Compress

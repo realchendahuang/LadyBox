@@ -14,15 +14,15 @@ case "${1:-}" in
 esac
 
 if [[ $1 != verify-media ]]; then
-  [[ $(uname -s) == Darwin ]] || fail "This helper requires a Cage macOS guest."
+  [[ $(uname -s) == Darwin ]] || fail "This helper requires a virtual Mac guest."
   model=$(sysctl -n hw.model)
-  { [[ $model =~ ^VirtualMac[0-9]+,[0-9]+$ ]] || /usr/local/libexec/cage-guest-check --check; } || fail "This Mac is not a virtual Mac. Run this helper inside the Cage guest."
-  marker=/var/db/cage-guest-os
+  { [[ $model =~ ^VirtualMac[0-9]+,[0-9]+$ ]] || /usr/local/libexec/ws-guest-check --check; } || fail "This Mac is not a virtual Mac. Run this helper inside the guest."
+  marker=/var/db/ws-guest-os
   [[ -f $marker && ! -L $marker && $(stat -f '%u' "$marker") == 0 ]] ||
-    fail "Missing root-owned Cage guest marker."
+    fail "Missing root-owned guest marker."
   mode=$(stat -f '%OLp' "$marker")
   (( (8#$mode & 022) == 0 )) && [[ $(cat "$marker") == macos ]] ||
-    fail "Invalid Cage guest marker."
+    fail "Invalid guest marker."
 fi
 
 app=/Applications/Claude.app
@@ -165,9 +165,9 @@ case "$1" in
     [[ $EUID == 0 ]] || fail "Run install as root inside the guest."
     dmg=$2
     [[ $dmg == /* && -f $dmg ]] || fail "Supply the absolute path of the downloaded Claude DMG."
-    exec 9>/var/run/cage-claude-install.lock
+    exec 9>/var/run/ws-claude-install.lock
     lockf -s -t 0 9 || fail "A Claude installation is in progress."
-    stage=$(mktemp -d /Applications/.cage-claude.XXXXXXXX)
+    stage=$(mktemp -d /Applications/.ws-claude.XXXXXXXX)
     mountdir="$stage/media"
     mkdir "$mountdir"
     cleanup() {

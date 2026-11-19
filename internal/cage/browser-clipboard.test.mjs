@@ -132,3 +132,43 @@ test("unavailable native notifications leave ordinary input usable", async () =>
   assert.equal(observer.available, false);
   assert.equal(observer.copyContexts.get("tab"), "context");
 });
+
+test("cross-origin challenge iframes and OOPIF targets are skipped to prevent isolated world injection", async () => {
+  const calls = [];
+  const observer = new BrowserClipboard(async (method, params, session) => {
+    calls.push({ method, params, session });
+    if (method === "Page.getFrameTree") {
+      return {
+        frameTree: {
+          frame: { id: "top", url: "https://claude.ai/login" },
+          childFrames: [
+            { frame: { id: "same-origin", parentId: "top", url: "https://claude.ai/oauth" } },
+            { frame: { id: "cf-turnstile", parentId: "top", url: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform" } },
+          ],
+        },
+      };
+    }
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 11 };
+    return { result: { value: true } };
+  }, () => {}, { source: async () => "source" });
+
+  await observer.attach("tab-session", "tab");
+  assert.ok(!calls.some(call => call.method === "Target.setAutoAttach"));
+  const initialFrames = calls.filter(call => call.method === "Page.createIsolatedWorld").map(c => c.params.frameId);
+  assert.deepEqual(initialFrames, ["top", "same-origin"]);
+
+  observer.event({
+    sessionId: "tab-session",
+    method: "Page.frameNavigated",
+    params: { frame: { id: "stripe-frame", parentId: "top", url: "https://js.stripe.com/v3/controller.html" } },
+  });
+  observer.event({
+    sessionId: "tab-session",
+    method: "Target.attachedToTarget",
+    params: { sessionId: "oopif-session", targetInfo: { type: "iframe" } },
+  });
+  await settle();
+  const afterFrames = calls.filter(call => call.method === "Page.createIsolatedWorld").map(c => c.params.frameId);
+  assert.deepEqual(afterFrames, ["top", "same-origin"]);
+  assert.equal(observer.sessions.has("oopif-session"), false);
+});

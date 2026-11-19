@@ -6,7 +6,6 @@ let baseline;
 for (const system of ["debian-13", "windows-11", "macos"]) {
   const fixture = await createWorkbench({
     beforeNavigate: async (page, state) => {
-      state.account.guest_system = system;
       state.status.guest_system = system;
       state.status.vm_running = state.status.ready = true;
       const status = { installed: true, running: true, native_user_session: true, version: "4.0", screen: false, input: false };

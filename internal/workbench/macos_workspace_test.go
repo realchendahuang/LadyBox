@@ -49,7 +49,7 @@ func newMacWorkspaceGuest(t *testing.T, commands ...func(ssh.Channel, string) (u
 		t.Skip("OpenSSH is unavailable")
 	}
 	s := testServer(t)
-	s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "cage"}
+	s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "devuser"}
 	hostPath, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func newMacWorkspaceGuest(t *testing.T, commands ...func(ssh.Channel, string) (u
 		t.Fatal(err)
 	}
 	s.preferences.Workspace, s.ready = hostPath, true
-	guest := &macWorkspaceGuest{s: s, hostPath: hostPath, guestPath: macOSProjectPath("cage", hostPath)}
+	guest := &macWorkspaceGuest{s: s, hostPath: hostPath, guestPath: macOSProjectPath("devuser", hostPath)}
 	if len(commands) > 0 {
 		guest.command = commands[0]
 	}
@@ -90,7 +90,7 @@ func newMacWorkspaceGuest(t *testing.T, commands ...func(ssh.Channel, string) (u
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"state/lima/mac/ssh.config": fmt.Sprintf("Port %d\nUser cage\n", listener.Addr().(*net.TCPAddr).Port),
+		"state/lima/mac/ssh.config": fmt.Sprintf("Port %d\nUser devuser\n", listener.Addr().(*net.TCPAddr).Port),
 		"macos-known-hosts":         "cage-macos " + string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 	} {
 		if err = os.WriteFile(filepath.Join(s.profile, name), []byte(value), 0600); err != nil {
@@ -175,7 +175,7 @@ func (g *macWorkspaceGuest) execute(channel ssh.Channel, command string) uint32 
 		}
 	}
 	switch {
-	case strings.HasPrefix(command, "exec /usr/local/libexec/cage-cli/bin/python3 -I -c "):
+	case strings.HasPrefix(command, "exec /usr/local/libexec/ws-cli/bin/python3 -I -c "):
 		if g.resourceFailure.Load() {
 			fmt.Fprintln(channel, `{}`)
 			return 0
@@ -184,11 +184,11 @@ func (g *macWorkspaceGuest) execute(channel ssh.Channel, command string) uint32 
 		json.NewEncoder(channel).Encode(macOSResourceSample{Version: 1, Total: 4 << 30, Available: 2 << 30,
 			Free: 1 << 30, Inactive: 1 << 30, CPUs: 2, Boot: 10, CPUTicks: [4]uint32{ticks, 10, 80 + ticks, 0}})
 		return 0
-	case command == "/usr/bin/open -a /Applications/CageProjectAccess.app":
+	case command == "/usr/bin/open -a /Applications/WsProjectAccess.app":
 		return 0
 	case strings.HasPrefix(command, "set -e;"):
 		return 0
-	case strings.HasPrefix(command, "exec /usr/local/libexec/cage-sshfs "):
+	case strings.HasPrefix(command, "exec /usr/local/libexec/ws-sshfs "):
 		files, err := sftp.NewClientPipe(channel, channel)
 		if err != nil {
 			return 1
@@ -220,11 +220,11 @@ func (g *macWorkspaceGuest) execute(channel ssh.Channel, command string) uint32 
 		fmt.Fprint(channel, "OK")
 		return 0
 	case strings.HasPrefix(command, "/sbin/mount |"):
-		fmt.Fprintf(channel, "macfuse://3c7e13b5-dc9f-4d09-b7c3-707987db4e34 on %s (fskit, nodev, nosuid, mounted by cage)\n", g.guestPath)
+		fmt.Fprintf(channel, "macfuse://3c7e13b5-dc9f-4d09-b7c3-707987db4e34 on %s (fskit, nodev, nosuid, mounted by devuser)\n", g.guestPath)
 		return 0
 	case strings.HasPrefix(command, "if test "):
 		return 0
-	case strings.HasPrefix(command, "exec /usr/local/libexec/cage-macos-terminal "):
+	case strings.HasPrefix(command, "exec /usr/local/libexec/ws-macos-terminal "):
 		if len(args) != 3 || args[2] != g.guestPath || !g.approved.Load() {
 			return 1
 		}
@@ -241,7 +241,7 @@ func (g *macWorkspaceGuest) execute(channel ssh.Channel, command string) uint32 
 				g.mu.Lock()
 				files := g.files
 				g.mu.Unlock()
-				file, err := files.OpenFile("/.cage-share-probe-boundary", os.O_WRONLY|os.O_TRUNC)
+				file, err := files.OpenFile("/.ws-share-probe-boundary", os.O_WRONLY|os.O_TRUNC)
 				if err != nil {
 					return 1
 				}
@@ -289,7 +289,7 @@ func TestMacOSProjectOpenWithRequiresSSHFSCapability(t *testing.T) {
 					fmt.Fprint(channel, capability.output)
 					return 0, true
 				}
-				if strings.HasPrefix(command, "exec /usr/local/libexec/cage-sshfs ") {
+				if strings.HasPrefix(command, "exec /usr/local/libexec/ws-sshfs ") {
 					mounts <- command
 				}
 				return 0, false
@@ -305,9 +305,9 @@ func TestMacOSProjectOpenWithRequiresSSHFSCapability(t *testing.T) {
 			}
 			found := false
 			for _, arg := range args {
-				if strings.HasPrefix(arg, "cage_openwith=") {
+				if strings.HasPrefix(arg, "ws_openwith=") {
 					found = true
-					if arg != "cage_openwith=/Users/cage/Library/Caches/dev.cage.GuestClaudeWindow/openwith.data" {
+					if arg != "ws_openwith=/Users/devuser/Library/Caches/local.ws.GuestClaudeWindow/openwith.data" {
 						t.Fatalf("unexpected guest metadata path %q", arg)
 					}
 				}
@@ -333,7 +333,7 @@ func TestMacOSLegacyFSKitCleanupPinsRegistryIdentity(t *testing.T) {
 		}
 		switch {
 		case strings.HasPrefix(command, "/sbin/mount |"):
-			fmt.Fprintf(channel, "/dev/disk8s1 on %s (macfuse, local, nodev, nosuid, noowners, fskit, mounted by cage)\n", guest.guestPath)
+			fmt.Fprintf(channel, "/dev/disk8s1 on %s (macfuse, local, nodev, nosuid, noowners, fskit, mounted by devuser)\n", guest.guestPath)
 			return 0, true
 		case strings.HasPrefix(command, "/usr/sbin/ioreg -r -c IOMedia "):
 			fmt.Fprintln(channel, id)
@@ -435,7 +435,7 @@ func TestMacOSDefaultWorkspaceUsesApprovedSharedProject(t *testing.T) {
 	sub := terminal.subscribe()
 	defer sub.Close()
 	readTerminalUntil(t, sub, "shared-workspace-ready")
-	probe := filepath.Join(guest.hostPath, ".cage-share-probe-boundary")
+	probe := filepath.Join(guest.hostPath, ".ws-share-probe-boundary")
 	if err = os.WriteFile(probe, []byte("fixture-boundary"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestMacOSDefaultWorkspaceRestoresWithVisibleFailureAndRetry(t *testing.T) {
 
 func TestMacOSDefaultWorkspaceNewAndLegacyConversations(t *testing.T) {
 	s := testServer(t)
-	s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "cage"}
+	s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "devuser"}
 	host, _ := filepath.EvalSymlinks(t.TempDir())
 	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": host}); err != nil {
 		t.Fatal(err)
@@ -476,10 +476,10 @@ func TestMacOSDefaultWorkspaceNewAndLegacyConversations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.GuestWorkspace != macOSProjectPath("cage", host) || !strings.Contains(script, "cage-macos-terminal --claude") || fresh.ConnectionNotice != "" {
+	if fresh.GuestWorkspace != macOSProjectPath("devuser", host) || !strings.Contains(script, "ws-macos-terminal --claude") || fresh.ConnectionNotice != "" {
 		t.Fatal("new default conversation did not use shared project")
 	}
-	legacyRoot := "/Users/cage/.local/share/cage/workspace"
+	legacyRoot := "/Users/devuser/.local/share/workbench/workspace"
 	for _, directory := range []string{legacyRoot, legacyRoot + "/nested"} {
 		id := uuid.NewString()
 		if _, err = s.mobileCLI.create(s.profile, host, id); err != nil {
@@ -497,7 +497,7 @@ func TestMacOSDefaultWorkspaceNewAndLegacyConversations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resumed.GuestWorkspace != directory || resumed.ConnectionNotice != macOSLegacyWorkspaceNotice || strings.Contains(script, "cage-macos-terminal") || !strings.Contains(script, "cd -- "+legacyRoot) {
+		if resumed.GuestWorkspace != directory || resumed.ConnectionNotice != macOSLegacyWorkspaceNotice || strings.Contains(script, "ws-macos-terminal") || !strings.Contains(script, "cd -- "+legacyRoot) {
 			t.Fatal("legacy conversation lost original directory or notice")
 		}
 		s.terminals.sessions = map[string]*terminalSession{"legacy": {id: "legacy", sharedID: id, workspace: host}}
@@ -524,7 +524,7 @@ func TestMacOSProjectOpenRestoresPendingApprovalWindow(t *testing.T) {
 	var activations atomic.Int32
 	var activationFails atomic.Bool
 	guest := newMacWorkspaceGuest(t, func(channel ssh.Channel, command string) (uint32, bool) {
-		if strings.Contains(command, "/usr/bin/open -a /Applications/CageProjectAccess.app") {
+		if strings.Contains(command, "/usr/bin/open -a /Applications/WsProjectAccess.app") {
 			activations.Add(1)
 			if activationFails.Load() {
 				return 1, true

@@ -25,12 +25,12 @@ func TestMacOSDesktopAttachmentsUsePrivateNativeOperations(t *testing.T) {
 	var rejectAdd, discarded bool
 	guest := newMacWorkspaceGuest(t, func(channel ssh.Channel, command string) (uint32, bool) {
 		reader := bufio.NewReader(channel)
-		if command == "exec '/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard' --client request" {
+		if command == "exec '/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard' --client request" {
 			var request struct {
 				Operation string
 				Files     []string
 			}
-			if json.NewDecoder(reader).Decode(&request) != nil || request.Operation != "discard" || len(request.Files) != 1 || request.Files[0] != "/tmp/cage-clipboard-12345/资料.bin" {
+			if json.NewDecoder(reader).Decode(&request) != nil || request.Operation != "discard" || len(request.Files) != 1 || request.Files[0] != "/tmp/ws-clipboard-12345/资料.bin" {
 				return 1, true
 			}
 			mu.Lock()
@@ -39,7 +39,7 @@ func TestMacOSDesktopAttachmentsUsePrivateNativeOperations(t *testing.T) {
 			json.NewEncoder(channel).Encode(map[string]any{"ok": true})
 			return 0, true
 		}
-		if command == "exec '/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard' --client upload" {
+		if command == "exec '/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard' --client upload" {
 			line, err := reader.ReadBytes('\n')
 			var request struct{ Name string }
 			if err != nil || json.Unmarshal(line, &request) != nil || (request.Name != "资料.bin" && request.Name != "image.png") {
@@ -69,10 +69,10 @@ func TestMacOSDesktopAttachmentsUsePrivateNativeOperations(t *testing.T) {
 				uploaded = append([]byte(nil), data.Bytes()...)
 			}
 			mu.Unlock()
-			json.NewEncoder(channel).Encode(map[string]any{"paths": []string{"/tmp/cage-clipboard-12345/" + request.Name}})
+			json.NewEncoder(channel).Encode(map[string]any{"paths": []string{"/tmp/ws-clipboard-12345/" + request.Name}})
 			return 0, true
 		}
-		if !strings.Contains(command, `dev.cage.GuestClaudeWindow/window.sock`) {
+		if !strings.Contains(command, `local.ws.GuestClaudeWindow/window.sock`) {
 			return 1, false
 		}
 		line, err := reader.ReadBytes('\n')
@@ -100,7 +100,7 @@ func TestMacOSDesktopAttachmentsUsePrivateNativeOperations(t *testing.T) {
 			}
 			json.NewEncoder(channel).Encode(map[string]any{"ok": true})
 		case "files-add":
-			if request.ID != id || len(request.Files) != 1 || (request.Files[0] != "/tmp/cage-clipboard-12345/资料.bin" && request.Files[0] != "/tmp/cage-clipboard-12345/image.png") {
+			if request.ID != id || len(request.Files) != 1 || (request.Files[0] != "/tmp/ws-clipboard-12345/资料.bin" && request.Files[0] != "/tmp/ws-clipboard-12345/image.png") {
 				return 1, true
 			}
 			mu.Lock()
@@ -187,10 +187,10 @@ func TestMacOSDesktopAttachmentsUsePrivateNativeOperations(t *testing.T) {
 }
 
 func TestMacOSDesktopAttachmentPathsRejectEscapes(t *testing.T) {
-	if !validMacOSClipboardAttachment("/var/folders/ab/xyz/T/cage-clipboard-123/资料.bin", "资料.bin") {
+	if !validMacOSClipboardAttachment("/var/folders/ab/xyz/T/ws-clipboard-123/资料.bin", "资料.bin") {
 		t.Fatal("private guest cache refused")
 	}
-	for _, value := range []string{"/Users/cage/secret.txt", "/tmp/cage-clipboard-123/../secret.txt", "/tmp/cage-clipboard-123/file:stream", "/tmp/other-123/资料.bin", "/tmp/cage-clipboard-abc/资料.bin"} {
+	for _, value := range []string{"/Users/devuser/secret.txt", "/tmp/ws-clipboard-123/../secret.txt", "/tmp/ws-clipboard-123/file:stream", "/tmp/other-123/资料.bin", "/tmp/ws-clipboard-abc/资料.bin"} {
 		if validMacOSClipboardAttachment(value, "资料.bin") {
 			t.Fatal("unregistered path form accepted")
 		}

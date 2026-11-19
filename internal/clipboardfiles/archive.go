@@ -20,7 +20,7 @@ func LinkCachedFiles(paths []string) (result []string, err error) {
 	return linkCachedFiles(paths, temporaryDirectory)
 }
 
-func temporaryDirectory() (string, error) { return os.MkdirTemp("", "cage-clipboard-") }
+func temporaryDirectory() (string, error) { return os.MkdirTemp("", "ws-clipboard-") }
 
 func linkCachedFiles(paths []string, directory func() (string, error)) (result []string, err error) {
 	if len(paths) == 0 || len(paths) > SelectionLimit {
@@ -38,7 +38,7 @@ func linkCachedFiles(paths []string, directory func() (string, error)) (result [
 	for _, source := range paths {
 		name := filepath.Base(source)
 		info, err := os.Lstat(source)
-		if err != nil || !filepath.IsAbs(source) || !strings.HasPrefix(filepath.Base(filepath.Dir(source)), "cage-clipboard-") || !validName(name) || !info.Mode().IsRegular() || info.Size() > FileLimit {
+		if err != nil || !filepath.IsAbs(source) || !strings.HasPrefix(filepath.Base(filepath.Dir(source)), "ws-clipboard-") || !validName(name) || !info.Mode().IsRegular() || info.Size() > FileLimit {
 			return nil, errors.New("附件缓存文件无效")
 		}
 		target := filepath.Join(root, name)
@@ -96,6 +96,16 @@ func validName(name string) bool {
 		!strings.ContainsFunc(name, func(r rune) bool { return r < 32 || r == 127 })
 }
 
+func skippedArchiveFile(name string) bool {
+	lower := strings.ToLower(name)
+	if lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini" ||
+		lower == ".env" || strings.HasPrefix(lower, ".env.") ||
+		lower == "id_rsa" || lower == "id_ed25519" {
+		return true
+	}
+	return strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".key")
+}
+
 func Write(output io.Writer, paths []string) error {
 	if len(paths) == 0 || len(paths) > SelectionLimit {
 		return errors.New("请选择 1 至 100 个文件或文件夹")
@@ -115,6 +125,16 @@ func Write(output io.Writer, paths []string) error {
 			if !(info.Mode().IsRegular() || info.IsDir()) || info.Size() > FileLimit {
 				return errors.New("剪贴板支持普通文件和文件夹，每个文件最多 2 GB")
 			}
+			if path != selected {
+				base := filepath.Base(path)
+				if info.IsDir() {
+					if strings.EqualFold(base, ".git") {
+						return filepath.SkipDir
+					}
+				} else if info.Mode().IsRegular() && skippedArchiveFile(base) {
+					return nil
+				}
+			}
 			relative, err := filepath.Rel(filepath.Dir(selected), path)
 			if err != nil {
 				return err
@@ -124,6 +144,10 @@ func Write(output io.Writer, paths []string) error {
 				return err
 			}
 			header.Name = filepath.ToSlash(relative)
+			header.Uid = 0
+			header.Gid = 0
+			header.Uname = ""
+			header.Gname = ""
 			if err := writer.WriteHeader(header); err != nil {
 				return err
 			}

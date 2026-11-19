@@ -22,7 +22,6 @@ export function operationName(path = "", method = "GET") {
   if (path.startsWith("/diagnostics/export")) return "导出诊断日志";
   if (path.startsWith("/diagnostics")) return "读取诊断日志";
   if (path.startsWith("/projects")) return "连接项目目录";
-  if (path.startsWith("/account")) return "处理账户操作";
   if (path.startsWith("/claude-desktop")) return "操作 Claude Desktop";
   if (path.startsWith("/terminals")) return "连接终端";
   if (path === "/start") return "启动环境";
@@ -46,7 +45,6 @@ export function httpErrorMessage(path, status, text = "", contentType = "", meth
     404: "当前后台没有提供所需功能。请确认应用与后台已完成更新。",
     409: "环境状态已变化或另一个操作尚未结束。请刷新状态并等待当前操作完成。",
     413: "文件或请求内容超过允许大小。请缩小文件或分批处理。",
-    423: "Lady Box 已锁定。请先解锁账户，再发起这次操作。",
     429: "请求过于频繁。请等待片刻，避免连续点击。",
     500: "后台处理请求时出错。请在设置中导出诊断包，并附上刚才执行的操作。",
     502: "后台未能连接环境内的服务。请确认环境已启动，再检查环境组件状态。",

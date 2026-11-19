@@ -85,7 +85,6 @@ try {
   await writeFile(join(profile, 'profile', 'initialization.json'), JSON.stringify({ version: 1, completed: true }), { mode: 0o600 });
   await cli(['service.start']);
   pid = JSON.parse(await readFile(join(profile, 'profile', 'control.json'), 'utf8')).pid;
-  await cli(['call', 'account.create', '--input', '-'], { username: 'Agent browser acceptance', password: 'Ephemeral-Browser-Password-123!', confirm_password: 'Ephemeral-Browser-Password-123!' });
   browser = await chromium.launch({ headless: true, executablePath: process.env.CAGE_TEST_BROWSER_PATH });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
@@ -101,9 +100,8 @@ try {
   });
   await page.exposeFunction('__cageNativeTest', async request => {
     operations.push({ action: request.action, operation: request.operation, connection_id: request.connection_id });
-    if (request.action === 'accountDevice') {
-      if (request.operation === 'status') return { supported: true, biometric_available: true, device_status: { automatic: 'disabled', biometric: 'disabled' } };
-      throw new Error('请完成 Touch ID 用户验证（操作系统桥验收替身）。');
+    if (request.action === 'chooseFolder') {
+      throw new Error('请授予系统权限（操作系统桥验收替身）。');
     }
     if (request.action === 'refreshSession') {
       const url = await entry();
@@ -144,10 +142,10 @@ try {
   assert.equal(read.result.values['cage-sidebar-collapsed'], 'true');
   assert.equal(read.result.values['cage-browser-tab-layout'], '"vertical"');
 
-  const biometric = await completed(await submit({ action: 'accountDevice', operation: 'enable', kind: 'biometric' }));
-  assert.equal(biometric.status, 'failed');
-  assert.match(biometric.error, /请完成 Touch ID 用户验证/);
-  assert.equal(operations.filter(item => item.action === 'accountDevice' && item.operation === 'enable').length, 1, 'The failed biometric action was repeated.');
+  const denied = await completed(await submit({ action: 'chooseFolder' }));
+  assert.equal(denied.status, 'failed');
+  assert.match(denied.error, /请授予系统权限/);
+  assert.equal(operations.filter(item => item.action === 'chooseFolder').length, 1, 'The failed native action was repeated.');
 
   const refreshed = await completed(await submit({ action: 'refreshSession' }));
   assert.equal(refreshed.status, 'completed');

@@ -15,7 +15,7 @@ function frame(sequence, revision, geometry = "geometry-1") {
 }
 const { page, browser, errors } = await createWorkbench({
   async beforeNavigate(page, state) {
-    state.account.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.status.vm_running = state.status.ready = true;
     image = Buffer.from(await page.evaluate(() => {
       const canvas = document.createElement("canvas");

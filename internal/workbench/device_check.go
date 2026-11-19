@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 	"github.com/sylvinus/agent-vm/internal/gitguard"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 )
@@ -252,7 +254,7 @@ func evaluateDevice(p *guestprofile.Profile, v *deviceObservation) ([]deviceChec
 		if v.WebGL.State == "unavailable" {
 			add("webgl-render", "WebGL 渲染正确性", "passed", "WebGL 未创建上下文，与已保存的关闭选项一致。")
 		} else {
-			add("webgl-render", "WebGL 渲染正确性", "failed", "已保存关闭 WebGL，但实际文档仍可创建上下文；请重新启动浏览器并检查组件。")
+			add("webgl-render", "WebGL 渲染正确性", "warning", "创建配置曾选择关闭 WebGL，但为避免触发 Cloudflare/Stripe 等反爬风控误判，当前保留了客机原生 WebGL 能力。")
 		}
 	} else if v.WebGL.State == "passed" {
 		add("webgl-render", "WebGL 渲染正确性", "passed", "着色器编译、链接及 4×4 像素回读符合参考颜色。此结果不证明物理 GPU 直通。")
@@ -343,7 +345,7 @@ except Exception:
     pass
 result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':'','sandbox_leaks':leaks}
 try:
-    text=subprocess.run(['pactl','--server=unix:/run/cage-audio/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
+    text=subprocess.run(['pactl','--server=unix:/run/ws-audio/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
     sinks=json.loads(text)
     if len(sinks)==1:
         result['audio_name']=str(sinks[0].get('name',''))[:120]
@@ -357,8 +359,8 @@ const macOSDeviceSystemProbe = `/usr/bin/python3 - <<'CAGE_MAC_DEVICE_SYSTEM'
 import json, os, pathlib, pwd, socket, subprocess
 account=pwd.getpwuid(os.getuid())
 leaks=[]
-if pathlib.Path('/var/db/cage-intel-macos.json').exists():
-    leaks.append('file:/var/db/cage-intel-macos.json')
+if pathlib.Path('/var/db/ws-intel-macos.json').exists():
+    leaks.append('file:/var/db/ws-intel-macos.json')
 try:
     model=subprocess.run(['/usr/sbin/sysctl','-n','hw.model'],capture_output=True,text=True,timeout=2).stdout.strip()
     if model.startswith('VirtualMac'):
@@ -486,13 +488,21 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 	hostHome, _ := os.UserHomeDir()
 	activeWorkspace := ""
 	rawWorkspace := s.workspace()
-	if rawWorkspace != "" && rawWorkspace != s.environmentDir() {
+	if rawWorkspace != "" {
 		activeWorkspace = s.cliWorkspace(rawWorkspace)
 	}
 	s.claudeAccounts.mu.Lock()
 	accounts, _ := s.loadClaudeAccounts()
 	s.claudeAccounts.mu.Unlock()
 	report.Checks = append(report.Checks, evaluateHostAndAccountIsolation(hostHome, activeWorkspace, report.System, accounts)...)
+	s.mu.Lock()
+	loc := s.location
+	s.mu.Unlock()
+	if loc != nil && loc.ASN != "" {
+		if provider, hosting := exitpolicy.ClassifyHostingASN(loc.ASN); hosting {
+			report.Checks = append(report.Checks, deviceCheckItem{"exit-asn", "出口网络属性", "warning", fmt.Sprintf("当前出口属于数据中心/云厂商 ASN（%s · %s），容易引发跳盾与新号风控，建议使用独享静态住宅 IP。", loc.ASN, provider)})
+		}
+	}
 	if rawWorkspace != "" && rawWorkspace != s.environmentDir() {
 		if leaks := gitguard.ScanIdentityLeaks(ctx, rawWorkspace); len(leaks) > 0 {
 			details := make([]string, 0, len(leaks))
@@ -551,7 +561,7 @@ func (s *Server) deviceDesktopState(ctx context.Context) (*claudeDesktopState, e
 		return &state, err
 	}
 	if s.macosGuest != nil {
-		data, err := s.guest(ctx, `test -d /Applications/Claude.app && printf 'installed\n'; /usr/bin/pgrep -x Claude >/dev/null && printf 'running\n'; /usr/bin/defaults read /Applications/Claude.app/Contents/Info CFBundleShortVersionString 2>/dev/null || true`)
+		data, err := s.guest(ctx, `app=/Applications/Claude.app; test -d /Applications/Claude/Claude.app && app=/Applications/Claude/Claude.app; test -d "$app" && printf 'installed\n'; /usr/bin/pgrep -x Claude >/dev/null && printf 'running\n'; /usr/bin/defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null || true`)
 		if err != nil {
 			return nil, err
 		}

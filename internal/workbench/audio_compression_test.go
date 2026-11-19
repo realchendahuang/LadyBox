@@ -347,37 +347,19 @@ func TestAudioCompressionRejectsMalformedClientFrames(t *testing.T) {
 	}
 }
 
-func TestAudioCompressionPreservesAccountBoundary(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		auth   bool
-		locked bool
-		status int
-	}{
-		{"no session", false, false, http.StatusUnauthorized},
-		{"locked account", true, true, http.StatusLocked},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			s := testServer(t)
-			if test.locked {
-				s.account.lock()
-			}
-			r := httptest.NewRequest(http.MethodGet, s.origin+"/api/audio", nil)
-			r.Header.Set("Origin", s.origin)
-			r.Header.Set("Upgrade", "websocket")
-			r.Header.Set("Connection", "Upgrade")
-			r.Header.Set("Sec-WebSocket-Version", "13")
-			r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-			r.Header.Set("Sec-WebSocket-Extensions", "permessage-deflate; server_no_context_takeover; client_no_context_takeover")
-			if test.auth {
-				r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
-			}
-			w := httptest.NewRecorder()
-			s.handler().ServeHTTP(w, r)
-			if w.Code != test.status || w.Header().Get("Sec-WebSocket-Extensions") != "" {
-				t.Fatalf("audio compression bypassed account boundary: status=%d extensions=%q", w.Code, w.Header().Get("Sec-WebSocket-Extensions"))
-			}
-		})
+func TestAudioCompressionPreservesSessionBoundary(t *testing.T) {
+	s := testServer(t)
+	r := httptest.NewRequest(http.MethodGet, s.origin+"/api/audio", nil)
+	r.Header.Set("Origin", s.origin)
+	r.Header.Set("Upgrade", "websocket")
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Sec-WebSocket-Version", "13")
+	r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	r.Header.Set("Sec-WebSocket-Extensions", "permessage-deflate; server_no_context_takeover; client_no_context_takeover")
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized || w.Header().Get("Sec-WebSocket-Extensions") != "" {
+		t.Fatalf("audio compression bypassed session boundary: status=%d extensions=%q", w.Code, w.Header().Get("Sec-WebSocket-Extensions"))
 	}
 }
 

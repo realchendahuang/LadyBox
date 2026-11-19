@@ -30,6 +30,26 @@ func parseMainlandPrefixes(data string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
+var unsupportedExitCountries = map[string]string{
+	"CN": "中国大陆",
+	"HK": "中国香港",
+	"MO": "中国澳门",
+	"RU": "俄罗斯",
+	"BY": "白俄罗斯",
+	"KP": "朝鲜",
+	"IR": "伊朗",
+	"SY": "叙利亚",
+	"CU": "古巴",
+}
+
+// UnsupportedCountryReason returns the localized region name and true when
+// countryCode is outside Anthropic's supported consumer regions.
+func UnsupportedCountryReason(countryCode string) (string, bool) {
+	code := strings.ToUpper(strings.TrimSpace(countryCode))
+	name, unsupported := unsupportedExitCountries[code]
+	return name, unsupported
+}
+
 // CheckExitCountry is mandatory independently of the user-selected IP rule.
 // A mainland list match is enough to deny; absence from the list cannot prove
 // a non-mainland exit and still requires matching country evidence.
@@ -53,8 +73,11 @@ func CheckExitCountry(ip string, location *Location) (State, string) {
 	if len(country) != 2 || country[0] < 'A' || country[0] > 'Z' || country[1] < 'A' || country[1] > 'Z' || country == "ZZ" || country == "XX" {
 		return Unknown, "无法确认出口国家或地区，外网保持关闭"
 	}
-	if country == "CN" {
-		return Failed, "检测出口位于中国大陆，Cage 禁止使用大陆出口，外网保持关闭"
+	if name, unsupported := UnsupportedCountryReason(country); unsupported {
+		if country == "CN" {
+			return Failed, "检测出口位于中国大陆，Cage 禁止使用大陆出口，外网保持关闭"
+		}
+		return Failed, fmt.Sprintf("检测出口位于 Anthropic 不支持地区（%s / %s），外网保持关闭", name, country)
 	}
-	return Passed, "检测出口未命中大陆网段，国家或地区信息符合非大陆出口要求"
+	return Passed, "检测出口未命中受限网段，国家或地区信息符合 Anthropic 支持地区要求"
 }

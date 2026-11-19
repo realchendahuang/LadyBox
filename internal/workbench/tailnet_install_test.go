@@ -26,7 +26,7 @@ func TestTailnetInstallAtomicallyReplacesRunningPayloadAndPreservesIdentity(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	executable := filepath.Join(bin, "cage-tailnet")
+	executable := filepath.Join(bin, "ws-tailnet")
 	if err = os.WriteFile(executable, old, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestTailnetInstallAtomicallyReplacesRunningPayloadAndPreservesIdentity(t *t
 	if data, err := os.ReadFile(identity); err != nil || string(data) != "saved-node-and-keys" {
 		t.Fatal("installation touched identity", err)
 	}
-	if entries, err := filepath.Glob(filepath.Join(bin, ".cage-tailnet.*")); err != nil || len(entries) != 0 {
+	if entries, err := filepath.Glob(filepath.Join(bin, ".ws-tailnet.*")); err != nil || len(entries) != 0 {
 		t.Fatal("staged payload left behind", entries, err)
 	}
 	// A failed staged copy must leave the working binary and identity in place.
@@ -78,7 +78,7 @@ func TestTailnetInstallAtomicallyReplacesRunningPayloadAndPreservesIdentity(t *t
 	if actual, err := os.ReadFile(identity); err != nil || string(actual) != "saved-node-and-keys" {
 		t.Fatal("failed installation touched identity", err)
 	}
-	if entries, err := filepath.Glob(filepath.Join(bin, ".cage-tailnet.*")); err != nil || len(entries) != 0 {
+	if entries, err := filepath.Glob(filepath.Join(bin, ".ws-tailnet.*")); err != nil || len(entries) != 0 {
 		t.Fatal("failed installation leaked its stage", entries, err)
 	}
 }

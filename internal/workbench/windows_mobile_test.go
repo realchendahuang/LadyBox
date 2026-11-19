@@ -41,7 +41,7 @@ func windowsMobileFixture(t *testing.T) (*Server, *mobileRecord, func()) {
 	record.Terminal = true
 	record.Connection = uuid.NewString()
 	record.GuestConfig = `C:\Users\Guest\.claude`
-	record.GuestWorkspace = `C:\Users\Guest\Cage\Projects\` + strings.Repeat("a", 16)
+	record.GuestWorkspace = `C:\Users\Guest\Projects\` + strings.Repeat("a", 16)
 	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func windowsPhoneRequest(t *testing.T, s *Server, method, path, body, proof stri
 	return w
 }
 
-func TestWindowsMobileHandlerRequiresCurrentRoomAndUnlockedAccount(t *testing.T) {
+func TestWindowsMobileHandlerRequiresCurrentRoom(t *testing.T) {
 	s, record, cancel := windowsMobileFixture(t)
 	path := "/api/mobile/cli/sessions/" + record.ID
 	for _, proof := range []string{"", "old-private-room"} {
@@ -84,12 +84,6 @@ func TestWindowsMobileHandlerRequiresCurrentRoomAndUnlockedAccount(t *testing.T)
 	}
 	if w := windowsPhoneRequest(t, s, "GET", path, "", s.phones.roomProof); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"can_send":true`) {
 		t.Fatalf("actual native dispatch failed: %d %s", w.Code, w.Body.String())
-	}
-	if err := s.account.lockAccess(false); err != nil {
-		t.Fatal(err)
-	}
-	if w := windowsPhoneRequest(t, s, "GET", path, "", s.phones.roomProof); w.Code != http.StatusLocked {
-		t.Fatalf("locked account allowed a mobile session read: %d", w.Code)
 	}
 	cancel()
 	if w := windowsPhoneRequest(t, s, "GET", path, "", s.phones.roomProof); w.Code != http.StatusForbidden {

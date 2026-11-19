@@ -258,13 +258,13 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 	}
 	gate.Close("network revoked")
 	screen("GET", id+"/frame", "", 409)
-	s.account.lock()
+	s.beginClose()
 	select {
 	case code := <-pending:
 		if code == 200 {
-			t.Fatal("frame disclosed after account lock")
+			t.Fatal("frame disclosed after workbench close")
 		}
 	case <-ctx.Done():
-		t.Fatal("capture survived account lock")
+		t.Fatal("capture survived workbench close")
 	}
 }

@@ -16,12 +16,12 @@ import (
 )
 
 func TestMacOSAttachmentPathRejectsOtherUsersAndEscapes(t *testing.T) {
-	s := &Server{macosGuest: &guestos.MacOSProfile{User: "cage"}}
-	root := "/Users/cage/.local/share/cage/attachments/files/" + uuid.NewString() + "/" + uuid.NewString() + "/"
+	s := &Server{macosGuest: &guestos.MacOSProfile{User: "devuser"}}
+	root := "/Users/devuser/.local/share/workbench/attachments/files/" + uuid.NewString() + "/" + uuid.NewString() + "/"
 	if !s.validMacOSAttachmentPath(root+"附件.txt", "附件.txt") {
 		t.Fatal("bound native attachment rejected")
 	}
-	for _, value := range []string{strings.Replace(root, "/cage/", "/another/", 1) + "附件.txt", root + "../附件.txt", root + "other.txt", "/Users/cage/.ssh/id_ed25519"} {
+	for _, value := range []string{strings.Replace(root, "/devuser/", "/another/", 1) + "附件.txt", root + "../附件.txt", root + "other.txt", "/Users/devuser/.ssh/id_ed25519"} {
 		if s.validMacOSAttachmentPath(value, "附件.txt") {
 			t.Fatalf("unbound attachment accepted: %q", value)
 		}
@@ -50,7 +50,7 @@ func TestMacOSTerminalUsesSharedAttachmentReceiver(t *testing.T) {
 			OK   bool   `json:"ok"`
 			Path string `json:"path"`
 		}
-		if json.Unmarshal(output, &saved) != nil || !saved.OK || !strings.HasPrefix(saved.Path, filepath.Join(home, ".local", "share", "cage", "attachments", "files")+string(os.PathSeparator)) {
+		if json.Unmarshal(output, &saved) != nil || !saved.OK || !strings.HasPrefix(saved.Path, filepath.Join(home, ".local", "share", "workbench", "attachments", "files")+string(os.PathSeparator)) {
 			t.Fatalf("receiver returned invalid attachment: %s", output)
 		}
 		actual, err := os.ReadFile(saved.Path)

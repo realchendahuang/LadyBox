@@ -30,7 +30,7 @@ func TestMacOSLocaleKeepsSecondaryLanguages(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	apply := func(locale string) { run("/bin/bash", "-c", macOSLocaleScript, "cage-locale", domain, locale) }
+	apply := func(locale string) { run("/bin/bash", "-c", macOSLocaleScript, "ws-locale", domain, locale) }
 	apply("ja_JP")
 	if got := run("/usr/bin/defaults", "read", domain, "AppleLocale"); got != "ja_JP" {
 		t.Fatalf("new preferences: %q", got)
@@ -47,7 +47,7 @@ func TestMacOSRegionWaitsForPreferenceAndRuntime(t *testing.T) {
 	var applied atomic.Bool
 	var samples atomic.Int32
 	g := newMacWorkspaceGuest(t, func(ch ssh.Channel, command string) (uint32, bool) {
-		if strings.Contains(command, "cage-locale") && strings.Contains(command, "NSGlobalDomain") && strings.Contains(command, "en_US") {
+		if strings.Contains(command, "ws-locale") && strings.Contains(command, "NSGlobalDomain") && strings.Contains(command, "en_US") {
 			applied.Store(true)
 			return 0, true
 		}

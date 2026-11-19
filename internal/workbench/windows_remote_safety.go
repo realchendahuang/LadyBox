@@ -106,7 +106,7 @@ func (s *Server) remoteWindowsBoundary(ctx context.Context, cfg cage.Config, cli
 	set func(string, cage.CheckState, string, string)) (guestObservation, cage.GateStatus, error) {
 	var state cage.GateStatus
 	var observation guestObservation
-	private, err := os.CreateTemp(s.profile, ".cage-private-probe-*")
+	private, err := os.CreateTemp(s.profile, ".ws-private-probe-*")
 	if err != nil {
 		return observation, state, err
 	}

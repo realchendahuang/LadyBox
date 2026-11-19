@@ -19,7 +19,7 @@ if($binding.version -ne 1 -or $vm.State -ne 'Running' -or @(Get-VMNetworkAdapter
 $payload=Get-Item -LiteralPath $PayloadDirectory
 if($payload -isnot [IO.DirectoryInfo] -or $payload.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Select a local payload directory.'}
 foreach($entry in (Get-ChildItem -LiteralPath $payload.FullName -Recurse -Force)){if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Payload links are not allowed.'}}
-foreach($name in @('Cage.GuestClipboard.exe','cage-guest-files.exe')){if(!(Test-Path -LiteralPath (Join-Path $payload.FullName $name))){throw 'The fixed bridge payloads are required.'}}
+foreach($name in @('WsGuestBridge.exe','ws-guest-files.exe')){if(!(Test-Path -LiteralPath (Join-Path $payload.FullName $name))){throw 'The fixed bridge payloads are required.'}}
 if(!$GuestOnly){
     # A running packet or clipboard relay maps this host executable. Detect
     # that conflict before stopping the independent guest GUI agent.
@@ -37,12 +37,12 @@ try {
         param($expected,$sid,$restart)
         $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
         if([guid](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $expected){throw 'guest_identity_mismatch'}
-        $name="Cage-GUI-Bridge-$expected-$sid";$task=Get-ScheduledTask -TaskName $name
-        $program=Join-Path $env:ProgramFiles ("Cage Guest Bridge\"+$expected)
+        $name="WsGuiBridge-$expected-$sid";$task=Get-ScheduledTask -TaskName $name
+        $program=Join-Path $env:ProgramFiles ("Workbench Guest Bridge\"+$expected)
         $actualSID=([Security.Principal.NTAccount]::new($task.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value
-        if($task.Description -cne "Cage protected GUI bridge $expected $sid" -or $actualSID -ne $sid -or
+        if($task.Description -cne "Workbench GUI bridge $expected $sid" -or $actualSID -ne $sid -or
             $task.Principal.RunLevel -ne 'Limited' -or $task.Principal.LogonType -ne 'Interactive' -or
-            $task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ine (Join-Path $program 'Cage.GuestClipboard.exe')){throw 'The GUI task does not match the owned deployment.'}
+            $task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ine (Join-Path $program 'WsGuestBridge.exe')){throw 'The GUI task does not match the owned deployment.'}
         $active=$task.State -eq 'Running'
         if($active -and !$restart){throw 'The bridge is active. Close its workbench before updating, or explicitly request RestartActiveBridge.'}
         if($active){
@@ -74,7 +74,7 @@ try {
             Invoke-Command -Session $session -ArgumentList $deployment.Task,$deployment.Program -ScriptBlock {
                 param($name,$program)
                 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
-                $exe=Join-Path $program 'Cage.GuestClipboard.exe'
+                $exe=Join-Path $program 'WsGuestBridge.exe'
                 if((Get-Item -LiteralPath $exe).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Bridge executable changed to a link.'}
                 # Do not launch a truncated executable after a failed copy.
                 & $exe self-test | Out-Null

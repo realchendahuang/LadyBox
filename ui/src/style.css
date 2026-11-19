@@ -141,7 +141,6 @@ button.large {
 :root[data-macos-titlebar="inline"] .browser-tab-bar,
 :root[data-macos-titlebar="inline"] .claude-desktop-toolbar,
 :root[data-macos-titlebar="inline"] .management-header,
-:root[data-macos-titlebar="inline"] .account-brand,
 :root[data-macos-titlebar="inline"] .initialization-brand,
 :root[data-macos-titlebar="inline"] .client-toolbar {
   -webkit-app-region: drag;
@@ -157,14 +156,6 @@ button.large {
 :root[data-macos-titlebar="inline"] .sidebar-top {
   padding-left: 80px;
   min-height: 36px;
-}
-:root[data-macos-titlebar="inline"] .account-gate {
-  padding-top: 40px;
-}
-:root[data-macos-titlebar="inline"] .account-brand {
-  width: 100%;
-  min-height: 38px;
-  padding: 20px 14px 0 80px;
 }
 :root[data-macos-titlebar="inline"] .initialization-brand,
 :root[data-macos-titlebar="inline"] .client-toolbar {
@@ -417,10 +408,10 @@ button.large {
   padding: 8px 0;
   border-bottom: 1px solid var(--ds-hairline, var(--line));
 }
-.workspace-sidebar:has(.account-menu) .sidebar-navigation {
+.workspace-sidebar .sidebar-navigation {
   overflow-y: auto;
 }
-.workspace-sidebar:has(.account-menu) .sidebar-scroll {
+.workspace-sidebar .sidebar-scroll {
   min-height: 3.5rem;
 }
 .sidebar-link {
@@ -1556,23 +1547,6 @@ button.large {
 .browser-more-trigger[aria-expanded="true"] {
   background: var(--selected);
 }
-.browser-more-menu .vault-browser {
-  border-top: 1px solid var(--line);
-  padding: 2px 0 0;
-  margin-top: 2px;
-}
-.browser-more-menu .vault-browser-heading {
-  display: grid;
-  gap: 3px;
-}
-.browser-more-menu .vault-picker,
-.browser-more-menu .vault-save,
-.browser-more-menu .vault-browser-heading > span {
-  padding: 6px 8px;
-}
-.browser-more-menu .vault-account-choice {
-  flex-wrap: wrap;
-}
 .browser-cookies {
   margin: 0;
   padding: 10px 12px;
@@ -2082,42 +2056,6 @@ button.large {
   line-height: 1.5;
   margin: 3px 0 0;
   color: var(--muted);
-}
-.onboarding-steps {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 16px;
-  margin: 0;
-  list-style: none;
-  border: 1px solid var(--ds-card-border, var(--line));
-  border-radius: var(--radius-lg);
-  background: var(--ds-card, var(--chrome));
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.onboarding-steps li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.onboarding-steps li > span {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  font-size: var(--text-2xs);
-  border: 1px solid var(--line);
-  border-radius: 50%;
-}
-.onboarding-steps [aria-current="step"] {
-  color: var(--strong);
-  font-weight: 550;
-}
-.onboarding-steps [aria-current="step"] > span {
-  background: var(--focus);
-  color: var(--accent-ink, #ffffff);
-  border-color: var(--focus);
 }
 .start-project-box {
   text-align: left;
@@ -2740,13 +2678,7 @@ button.large {
   font-size: var(--text-lg);
   font-weight: 600;
   color: var(--strong);
-  margin: 0 0 4px;
-}
-.section-title p {
-  font-size: var(--text-sm);
-  line-height: 1.45;
   margin: 0;
-  color: var(--muted);
 }
 .settings-content h4 {
   font-size: var(--text-base);
@@ -3143,14 +3075,6 @@ button.large {
   margin-top: 4px;
   color: var(--strong);
 }
-.safety-empty {
-  padding: 10px 12px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  color: var(--muted);
-  line-height: 1.5;
-}
 .diagnostic-sites {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3189,10 +3113,6 @@ button.large {
 .safety-scope summary {
   cursor: var(--control-cursor, default);
   color: var(--strong);
-}
-.safety-scope p {
-  line-height: 1.5;
-  color: var(--muted);
 }
 .safety-sources {
   display: flex;
@@ -3365,17 +3285,11 @@ button.large {
   color: var(--muted);
   background: var(--chrome);
 }
-.environment-storage .storage-repair-help {
-  margin: 6px 0 0;
-}
 .environment-storage > [role="status"] {
   margin: 8px 0 14px;
   overflow-wrap: anywhere;
 }
 
-.resource-settings .resource-intro {
-  margin: 0 0 12px;
-}
 .resource-allocation {
   margin: 0;
 }
@@ -3451,8 +3365,7 @@ button.large {
   border-color: color-mix(in srgb, var(--button) 22%, var(--line));
   color: color-mix(in srgb, var(--ink) 70%, var(--paper));
 }
-.resource-settings .resource-save-note,
-.resource-settings .resource-minimum-note {
+.resource-settings .resource-save-note {
   margin: 6px 0 0;
 }
 .resource-runtime {
@@ -3480,18 +3393,6 @@ button.large {
 }
 .resource-runtime .field-help {
   margin: 8px 0 0;
-}
-.resource-observation-note {
-  margin-top: 10px;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.resource-observation-note summary {
-  cursor: pointer;
-  width: fit-content;
-}
-.resource-observation-note .field-help {
-  margin: 6px 0 0;
 }
 
 .settings-content.settings-content--remote {

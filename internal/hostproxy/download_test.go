@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,5 +160,33 @@ func TestInterruptedHostDownloadKeepsPartialForNextAttempt(t *testing.T) {
 	err := downloadAttempts(t.Context(), server.Client(), server.URL, partial, "editor.tgz", "", digest, io.Discard)
 	if err != nil || requests.Load() != 2 {
 		t.Fatalf("interrupted download: %v (%d requests)", err, requests.Load())
+	}
+}
+
+func TestHostDownloadUsesManagedDownloadProxyAndWarnsOnDirectAnthropic(t *testing.T) {
+	var proxyHit atomic.Bool
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHit.Store(true)
+		http.Error(w, "test proxy sentinel", http.StatusBadGateway)
+	}))
+	defer proxyServer.Close()
+
+	t.Setenv("CAGE_MANAGED_DOWNLOAD_PROXY", proxyServer.URL)
+	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_ = Download(ctx, "https://downloads.claude.ai/example", filepath.Join(t.TempDir(), "out"), "claude-cli", "", "", "", &out)
+	if !proxyHit.Load() || !strings.Contains(out.String(), "已配置出口代理") {
+		t.Fatalf("expected CAGE_MANAGED_DOWNLOAD_PROXY routing, hit=%t out=%q", proxyHit.Load(), out.String())
+	}
+
+	var warnOut bytes.Buffer
+	resolver := downloadProxyResolver("claude-cli", nil, func(*http.Request) (*url.URL, error) { return nil, nil }, &warnOut)
+	req, _ := http.NewRequest("GET", "https://downloads.claude.ai/claude.dmg", nil)
+	if proxy, err := resolver(req); err != nil || proxy != nil {
+		t.Fatalf("unexpected resolver output: proxy=%v err=%v", proxy, err)
+	}
+	if !strings.Contains(warnOut.String(), "警告：当前通过主机直连访问 downloads.claude.ai") {
+		t.Fatalf("missing direct Anthropic warning: %q", warnOut.String())
 	}
 }

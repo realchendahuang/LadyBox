@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/vm"
 )
 
@@ -34,7 +36,7 @@ func installMacWorkbench(ctx context.Context, profile, state string, l *vm.Lima)
 	defer clear(pw)
 	ordinaryUser := os.Getenv("CAGE_MACOS_ACCOUNT")
 	if !guestos.ValidMacOSAccountName(ordinaryUser) {
-		return errors.New("请从 Cage 注册共用账密后继续安装 macOS 客机")
+		return errors.New("缺少有效的 macOS 客机系统账户参数")
 	}
 	recovery, err := guestos.LoadMacOSInstallRecovery(profile)
 	if err != nil {
@@ -69,7 +71,11 @@ func installMacWorkbench(ctx context.Context, profile, state string, l *vm.Lima)
 	}
 	local := func(name string, args ...string) error {
 		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Env = append(append(os.Environ(), hostproxy.DownloadEnvironment()...), "CAGE_HOST_DOWNLOADER="+exe)
+		env := append(append(os.Environ(), hostproxy.DownloadEnvironment()...), "CAGE_HOST_DOWNLOADER="+exe)
+		if proxyEnv := managedDownloadProxyEnv(ctx, profile); proxyEnv != "" {
+			env = append(env, proxyEnv)
+		}
+		cmd.Env = env
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		return cmd.Run()
 	}
@@ -130,7 +136,7 @@ func installMacWorkbench(ctx context.Context, profile, state string, l *vm.Lima)
 	if err != nil {
 		return err
 	}
-	if provision != "cageprovision" {
+	if provision != "wsprovision" {
 		return errors.New("此开发客机的置备身份不匹配")
 	}
 	adminPassword := " < /Users/" + provision + "/password"
@@ -144,9 +150,9 @@ func installMacWorkbench(ctx context.Context, profile, state string, l *vm.Lima)
 		cmd.Stderr = os.Stderr
 		return cmd
 	}
-	out, err := guestCommand(ctx, `umask 077; test "$(uname -s)" = Darwin; test "$(id -un)" = `+provision+`; mktemp -d /private/var/tmp/cage-install.XXXXXXXX`).Output()
+	out, err := guestCommand(ctx, `umask 077; test "$(uname -s)" = Darwin; test "$(id -un)" = `+provision+`; mktemp -d /private/var/tmp/ws-install.XXXXXXXX`).Output()
 	remote := strings.TrimSpace(string(out))
-	if err != nil || !regexp.MustCompile(`^/private/var/tmp/cage-install\.[A-Za-z0-9]{8}$`).MatchString(remote) {
+	if err != nil || !regexp.MustCompile(`^/private/var/tmp/ws-install\.[A-Za-z0-9]{8}$`).MatchString(remote) {
 		return errors.New("无法在已验证的虚拟 Mac 中准备安装目录")
 	}
 	defer func() {
@@ -183,9 +189,9 @@ func installMacWorkbench(ctx context.Context, profile, state string, l *vm.Lima)
 	}
 	guiMode := ""
 	if guiAuthorize {
-		guiMode = "CAGE_MACOS_GUI_AUTHORIZE=1 CAGE_MACOS_GUI_USER=" + ordinaryUser + " "
+		guiMode = "WS_MACOS_GUI_AUTHORIZE=1 WS_MACOS_GUI_USER=" + ordinaryUser + " "
 	}
-	cmd := guestCommand(ctx, `sudo -S -p '' /bin/sh -ec `+shellescape.Quote(`cd `+remote+`; /usr/bin/install -d -m 755 /usr/local/libexec; /usr/bin/install -m 755 cage-guest-check /usr/local/libexec/cage-guest-check; exec 4<login-input; rm login-input; /usr/bin/perl ./native-component-manifest.pl source ./native-components.json .; `+guiMode+`/bin/bash ./provision-macos-workbench.sh `+remote+` `+i.ID.String()+` `+provision+` `+ordinaryUser+` <&4; /usr/bin/perl ./native-component-manifest.pl publish ./native-components.json .`)+adminPassword)
+	cmd := guestCommand(ctx, `sudo -S -p '' /bin/sh -ec `+shellescape.Quote(`cd `+remote+`; /usr/bin/install -d -m 755 /usr/local/libexec; /usr/bin/install -m 755 ws-guest-check /usr/local/libexec/ws-guest-check; exec 4<login-input; rm login-input; /usr/bin/perl ./native-component-manifest.pl source ./native-components.json .; `+guiMode+`/bin/bash ./provision-macos-workbench.sh `+remote+` `+i.ID.String()+` `+provision+` `+ordinaryUser+` <&4; /usr/bin/perl ./native-component-manifest.pl publish ./native-components.json .`)+adminPassword)
 	cmd.Stdout = os.Stdout
 	if err := cmd.Run(); err != nil {
 		failure := fmt.Errorf("安装虚拟 Mac 应用未完成，请在恢复界面继续安装：%w", err)
@@ -235,4 +241,16 @@ func installMacWorkbench(ctx context.Context, profile, state string, l *vm.Lima)
 	}
 	fmt.Fprintln(os.Stdout, "macOS 客机应用已安装，自动登录已准备。Cage 将继续完成首次授权。")
 	return nil
+}
+
+func managedDownloadProxyEnv(ctx context.Context, profile string) string {
+	cfg, err := cage.Load(filepath.Join(profile, "config.json"))
+	if err != nil || cfg.ProxyURL == "" {
+		return ""
+	}
+	store, err := managedproxy.Load(profile)
+	if err != nil || !managedproxy.Running(ctx, profile, store) {
+		return ""
+	}
+	return "CAGE_MANAGED_DOWNLOAD_PROXY=" + cfg.ProxyURL
 }

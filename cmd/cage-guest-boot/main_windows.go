@@ -19,7 +19,7 @@ import (
 )
 
 const winlogon = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`
-const bootBase = `SOFTWARE\Cage\WorkbenchBoot\`
+const bootBase = `SOFTWARE\Workbench\Boot\`
 
 var (
 	regCreate   = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegCreateKeyExW")
@@ -28,8 +28,8 @@ var (
 )
 
 type bootService struct {
-	vm   uuid.UUID
-	user string
+	vm           uuid.UUID
+	allowedUsers []string
 }
 
 func read(key registry.Key, name string) string {
@@ -37,36 +37,46 @@ func read(key registry.Key, name string) string {
 	return value
 }
 
-func (b bootService) boundSID() (string, error) {
+func (b bootService) isAllowedUser(name string) bool {
+	for _, allowed := range b.allowedUsers {
+		if name == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+func (b bootService) boundIdentity() (string, string, error) {
 	vm, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters`, registry.QUERY_VALUE)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer vm.Close()
 	id, err := uuid.Parse(read(vm, "VirtualMachineId"))
 	if err != nil || id != b.vm {
-		return "", errors.New("wrong guest")
+		return "", "", errors.New("wrong guest")
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, bootBase+b.vm.String(), registry.QUERY_VALUE)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer key.Close()
 	sid := read(key, "SID")
-	if read(key, "VM") != b.vm.String() || read(key, "User") != b.user || !strings.HasPrefix(sid, "S-1-5-21-") {
-		return "", errors.New("unbound guest user")
+	user := read(key, "User")
+	if read(key, "VM") != b.vm.String() || !b.isAllowedUser(user) || !strings.HasPrefix(sid, "S-1-5-21-") {
+		return "", "", errors.New("unbound guest user")
 	}
-	return sid, nil
+	return sid, user, nil
 }
 
 // Require precisely the built-in Users group, including indirect memberships.
 // Never arm an account which was renamed, replaced or made an administrator.
-func (b bootService) standardUser(expected, host string) bool {
-	sid, _, kind, err := windows.LookupSID("", host+`\`+b.user)
+func (b bootService) standardUser(expected, host, username string) bool {
+	sid, _, kind, err := windows.LookupSID("", host+`\`+username)
 	if err != nil || kind != windows.SidTypeUser || sid.String() != expected {
 		return false
 	}
-	user, err := windows.UTF16PtrFromString(b.user)
+	user, err := windows.UTF16PtrFromString(username)
 	if err != nil {
 		return false
 	}
@@ -85,7 +95,7 @@ func (b bootService) standardUser(expected, host string) bool {
 }
 
 func (b bootService) configure(enable bool) error {
-	expected, err := b.boundSID()
+	expected, username, err := b.boundIdentity()
 	if err != nil {
 		return err
 	}
@@ -98,7 +108,7 @@ func (b bootService) configure(enable bool) error {
 	if err != nil {
 		return err
 	}
-	if read(key, "AutoAdminLogon") == "1" && (!strings.EqualFold(read(key, "DefaultUserName"), b.user) || !strings.EqualFold(read(key, "DefaultDomainName"), host)) {
+	if read(key, "AutoAdminLogon") == "1" && (!strings.EqualFold(read(key, "DefaultUserName"), username) || !strings.EqualFold(read(key, "DefaultDomainName"), host)) {
 		return errors.New("another logon policy exists")
 	}
 	if !enable {
@@ -110,13 +120,13 @@ func (b bootService) configure(enable bool) error {
 	if force := read(key, "ForceAutoLogon"); force != "" && force != "0" {
 		return errors.New("existing forced logon policy")
 	}
-	if !b.standardUser(expected, host) {
-		if strings.EqualFold(read(key, "DefaultUserName"), b.user) {
+	if !b.standardUser(expected, host, username) {
+		if strings.EqualFold(read(key, "DefaultUserName"), username) {
 			_ = key.SetStringValue("AutoAdminLogon", "0")
 		}
 		return errors.New("ordinary account required")
 	}
-	if err = key.SetStringValue("DefaultUserName", b.user); err != nil {
+	if err = key.SetStringValue("DefaultUserName", username); err != nil {
 		return err
 	}
 	if err = key.SetStringValue("DefaultDomainName", host); err != nil {
@@ -215,8 +225,12 @@ func main() {
 	if err != nil || id == uuid.Nil {
 		os.Exit(2)
 	}
-	b := bootService{vm: id, user: "Cage-" + strings.ReplaceAll(id.String(), "-", "")[:10]}
-	if err := svc.Run("Cage-Workbench-Boot-"+id.String(), b); err != nil {
+	hexID := strings.ReplaceAll(id.String(), "-", "")
+	b := bootService{
+		vm:           id,
+		allowedUsers: []string{"user-" + hexID[:8]},
+	}
+	if err := svc.Run("WsBootSvc-"+id.String(), b); err != nil {
 		os.Exit(1)
 	}
 }

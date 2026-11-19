@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Payload,
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Install = 'C:\Program Files\Workspace Runtime',
     [string]$User = 'WorkspaceUser'
 )
@@ -28,7 +28,7 @@ foreach ($path in @($Root, $Install)) {
     if (Test-Path -LiteralPath $path) { throw "Destination already exists; preserve it and use the existing deployment: $path" }
 }
 if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) { throw 'The GUI account already exists; it must not be replaced.' }
-foreach ($name in @('cage.exe', 'bridge\Cage.GuestClipboard.exe', 'bridge\cage-guest-files.exe')) {
+foreach ($name in @('cage.exe', 'bridge\WsGuestBridge.exe', 'bridge\ws-guest-files.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "Payload missing: $name" }
 }
 $machine = [guid](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid)
@@ -42,7 +42,7 @@ Copy-Item -LiteralPath (Join-Path $Payload 'bridge') -Destination $Install -Recu
 $random = [byte[]]::new(32)
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 try { $rng.GetBytes($random) } finally { $rng.Dispose() }
-$password = ConvertTo-SecureString ('Cage!' + [Convert]::ToBase64String($random) + 'a9') -AsPlainText -Force
+$password = ConvertTo-SecureString ('Ws!' + [Convert]::ToBase64String($random) + 'a9') -AsPlainText -Force
 [Array]::Clear($random, 0, $random.Length)
 $account = New-LocalUser -Name $User -Password $password -Description 'Dedicated workbench user'
 foreach ($group in @('S-1-5-32-545', 'S-1-5-32-555')) {
@@ -55,7 +55,7 @@ $credentialPath = Join-Path $Root 'gui-credential.clixml'
 [Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$User", $password) | Export-Clixml -LiteralPath $credentialPath
 Set-PrivateAcl $credentialPath
 $instance = [guid]::NewGuid().ToString('D')
-$guestData = Join-Path $env:ProgramData "Cage Remote Guest\$instance"
+$guestData = Join-Path $env:ProgramData "Workbench Remote Guest\$instance"
 New-Item -ItemType Directory -Path $guestData | Out-Null
 Set-PrivateAcl $guestData
 $secret = [byte[]]::new(32)
@@ -65,7 +65,7 @@ $guestToken = Join-Path $guestData 'pairing.key'
 [IO.File]::WriteAllBytes($guestToken, $secret)
 [Array]::Clear($secret, 0, $secret.Length)
 Set-PrivateAcl $guestToken
-$relay = Join-Path $Install 'bridge\Cage.GuestClipboard.exe'
+$relay = Join-Path $Install 'bridge\WsGuestBridge.exe'
 $pairing = Join-Path $Root 'pairing.dpapi'
 & $relay pair --vm-id $instance --sid $sid --token-file $guestToken --output $pairing
 if ($LASTEXITCODE) { throw 'Could not protect the controller pairing.' }
@@ -98,7 +98,7 @@ $guiAction = New-ScheduledTaskAction -Execute $relay -Argument $guiArgs
 $guiPrincipal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
 $guiTrigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName "Cage Remote GUI $instance" -Action $guiAction -Principal $guiPrincipal -Trigger $guiTrigger -Settings $settings | Out-Null
+Register-ScheduledTask -TaskName "Workbench Remote GUI $instance" -Action $guiAction -Principal $guiPrincipal -Trigger $guiTrigger -Settings $settings | Out-Null
 # The private controller runs as the deploying account, matching existing
 # controller-file ownership and user-scoped DPAPI. It never runs AI workloads.
 $config = Join-Path $Root 'config.json'
@@ -107,7 +107,7 @@ $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
 $principal = New-ScheduledTaskPrincipal -UserId $controllerSID -LogonType Interactive -RunLevel Highest
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $controllerSID
-$controllerTask = "Cage Remote Controller $instance"
+$controllerTask = "Workbench Remote Controller $instance"
 Register-ScheduledTask -TaskName $controllerTask -Action $action -Principal $principal -Trigger $trigger -Settings $settings | Out-Null
 Start-ScheduledTask -TaskName $controllerTask
 [pscustomobject]@{profile=$profilePath; config=$config; gui_user=$User; gui_sid=$sid; instance=$instance; credential_file=$credentialPath; controller_task=$controllerTask; phase='entry_only_workload_not_ready'} | ConvertTo-Json

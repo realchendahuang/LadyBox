@@ -165,7 +165,7 @@ func cliChannelCommand(mode, argument string) string {
 	// rebuilt host begins new sessions. No account configuration is overwritten.
 	sum := sha256.Sum256([]byte(cliChannelHelper + cliResumePrompt + claudeAccountResumePrompt))
 	bootstrap := fmt.Sprintf(`import base64,gzip,os,pathlib,sys,tempfile
-d=pathlib.Path.home()/".local/share/cage/cli-channel-code"
+d=pathlib.Path.home()/".local/share/workbench/cli-channel-code"
 d.mkdir(parents=True,exist_ok=True,mode=0o700)
 n="%x"
 a=gzip.decompress(base64.b85decode("%s")).decode().split("\0")
@@ -184,12 +184,12 @@ os.execv(sys.executable,[sys.executable,"-I",str(p),*sys.argv[1:]])
 
 func (s *Server) runCLIChannel(ctx context.Context, mode string, input any, output any) error {
 	started := time.Now()
-	epoch, ok := s.account.access()
-	if !ok {
+	lifetime := s.lifetimeContext()
+	if lifetime.Err() != nil {
 		return errMobileLocked
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	stop := context.AfterFunc(epoch, cancel)
+	stop := context.AfterFunc(lifetime, cancel)
 	defer func() { stop(); cancel() }()
 	if s.windowsGuest != nil {
 		return s.windowsCLIRequest(ctx, map[string]any{"action": "channel", "mode": mode, "input": input}, output)
@@ -463,10 +463,7 @@ func (s *Server) terminalConversationAction(ctx context.Context, id string, inpu
 		return mobileSession{}, errTerminalBusy
 	}
 	defer s.op.Unlock()
-	s.account.mu.Lock()
-	authorized := s.mobileAuthorized(ctx)
-	s.account.mu.Unlock()
-	if !authorized {
+	if !s.mobileAuthorized(ctx) {
 		return mobileSession{}, errMobileLocked
 	}
 	m := &s.mobileCLI
@@ -514,8 +511,6 @@ func (s *Server) terminalConversationAction(ctx context.Context, id string, inpu
 	if input["action"] == "send" {
 		// The guest already committed this message. Return its receipt now;
 		// fetching the transcript is a separate read, not part of admission.
-		s.account.mu.Lock()
-		defer s.account.mu.Unlock()
 		if !s.mobileAuthorized(ctx) {
 			return mobileSession{}, errMobileLocked
 		}
@@ -652,7 +647,7 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 	if selection.GuestID != "" && selection.GuestID != "default" && validClaudeID(selection.GuestID) && len(selection.Subject) == 64 {
 		shellEnv = "export WS_CLI_ACCOUNT_ID=" + shellescape.Quote(selection.GuestID) +
 			" WS_CLI_SUBJECT=" + shellescape.Quote(selection.Subject) + "; " +
-			`export CLAUDE_CONFIG_DIR="$HOME/.local/share/cage/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; ` +
+			`export CLAUDE_CONFIG_DIR="$HOME/.local/share/workbench/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; ` +
 			`export PATH="/usr/local/lib/ws-cli-bin:$PATH"; `
 	}
 	body := shellEnv + s.cliHelperCommand("launch", string(data)) + "; exec bash -i"
@@ -695,13 +690,10 @@ func (s *Server) stopTerminalConversation(ctx context.Context, view mobileSessio
 	if terminal == nil {
 		return view, errors.New("请在电脑终端停止这次运行")
 	}
-	s.account.mu.Lock()
 	if !s.mobileAuthorized(ctx) {
-		s.account.mu.Unlock()
 		return view, errMobileLocked
 	}
 	err = terminal.enqueueInput(ctx, "\x1b")
-	s.account.mu.Unlock()
 	if err != nil {
 		return view, err
 	}

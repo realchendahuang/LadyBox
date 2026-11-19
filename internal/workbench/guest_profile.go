@@ -137,6 +137,6 @@ func (s *Server) prepareGuestProfile(options *guestprofile.Options, system strin
 			}
 		}
 	}
-	_, err = guestprofile.Create(s.profile, o)
+	_, err = guestprofile.CreateForPlatform(s.profile, o, platform)
 	return err
 }

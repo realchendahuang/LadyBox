@@ -34,9 +34,9 @@ def run(*args):
     return subprocess.run(args, capture_output=True, text=True).stdout.strip()
 package=run('dpkg-query','-W','-f=${Status}\n${Version}','claude-desktop').splitlines()
 installed=bool(package and package[0]=='install ok installed')
-state=run('systemctl','is-active','cage-claude-desktop.service')
-result=run('systemctl','show','--property=Result','--value','cage-claude-desktop.service') if state=='failed' else ''
-print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','failed':state=='failed','managed':Path('/run/cage-desktop/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))
+state=run('systemctl','is-active','ws-claude-desktop.service')
+result=run('systemctl','show','--property=Result','--value','ws-claude-desktop.service') if state=='failed' else ''
+print(json.dumps({'installed':installed,'version':package[1] if installed else '', 'running':state=='active','failed':state=='failed','managed':Path('/run/ws-desktop/keyring-ready').exists(),'failure_reason':'oom-kill' if result=='oom-kill' else ''}))
 CAGE_DESKTOP_STATE`
 
 func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
@@ -138,14 +138,14 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			s.setMessage("正在下载并安装 Claude Desktop，可在操作详情查看进度…")
 			script := cage.ClaudeDesktopInstallScript()
 			if action == "update" {
-				script = "set -e\nsudo systemctl stop cage-claude-desktop.service\n" + script
+				script = "set -e\nsudo systemctl stop ws-claude-desktop.service\n" + script
 			}
 			return RunMaintenanceScript(s.operationContext(), s.configPath, script, s.jobs.execution(), s.jobs.execution())
 		case "start":
 			return s.startClaudeDesktop()
 		default:
 			s.setMessage("正在关闭 Claude Desktop…")
-			return s.runDesktopScript("sudo systemctl stop cage-claude-desktop.service", 30*time.Second)
+			return s.runDesktopScript("sudo systemctl stop ws-claude-desktop.service", 30*time.Second)
 		}
 	})
 }
@@ -155,7 +155,7 @@ func (s *Server) startClaudeDesktop() error {
 	s.desktopStatus.invalidate()
 	defer s.desktopStatus.invalidate()
 	s.setMessage("正在打开 Claude Desktop…")
-	key, err := s.account.desktopKey()
+	key, err := s.localSecrets.desktopKey(s.profile)
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (s *Server) startClaudeDesktop() error {
 	}
 	ctx, cancel := context.WithTimeout(s.operationContext(), 55*time.Second)
 	defer cancel()
-	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "/usr/local/bin/cage-claude-start")
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "/usr/local/bin/ws-claude-start")
 	cmd.Stdin = bytes.NewReader(key)
 	cmd.Stdout, cmd.Stderr = s.jobs.execution(), s.jobs.execution()
 	if err = cmd.Run(); err != nil {
@@ -181,7 +181,7 @@ func (s *Server) runDesktopScript(script string, timeout time.Duration) error {
 	defer cancel()
 	// A guest cgroup owns apt and all descendants, including across SSH loss.
 	// The application's persistent service is separate from this operation.
-	command := fmt.Sprintf("sudo systemd-run --quiet --pipe --wait --collect --unit=cage-desktop-operation --property=User=cage --property=RuntimeMaxSec=%d --property=KillMode=control-group --setenv=HOME=/home/cage --working-directory=/home/cage /bin/bash -se", int(timeout.Seconds()))
+	command := fmt.Sprintf("sudo systemd-run --quiet --pipe --wait --collect --unit=ws-desktop-op --property=User=devuser --property=RuntimeMaxSec=%d --property=KillMode=control-group --setenv=HOME=/home/devuser --working-directory=/home/devuser /bin/bash -se", int(timeout.Seconds()))
 	var renderErr error
 	command, renderErr = s.linuxTemplate(command)
 	if renderErr != nil {
@@ -198,7 +198,7 @@ func (s *Server) runDesktopScript(script string, timeout time.Duration) error {
 		if ctx.Err() != nil {
 			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
 			defer finish()
-			_, _ = s.guest(cleanup, "sudo systemctl stop cage-desktop-operation.service")
+			_, _ = s.guest(cleanup, "sudo systemctl stop ws-desktop-op.service")
 			return ctx.Err()
 		}
 		return executionFailure("准备或关闭 Claude Desktop", err, s.jobs.snapshot().Log)
@@ -214,13 +214,13 @@ func (s *Server) claudeDesktopCredentials(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	b, err := s.guestQuick(ctx, `set -eu
-systemctl is-active --quiet cage-claude-desktop.service
+systemctl is-active --quiet ws-claude-desktop.service
 password=$(cat "$HOME/.config/workbench/desktop-password")
 printf '%s\n' "$password"
-if test -f /run/cage-desktop/base-display-scale; then cat /run/cage-desktop/base-display-scale
-elif test -f /run/cage-desktop/display-scale; then cat /run/cage-desktop/display-scale
+if test -f /run/ws-desktop/base-display-scale; then cat /run/ws-desktop/base-display-scale
+elif test -f /run/ws-desktop/display-scale; then cat /run/ws-desktop/display-scale
 else echo; fi
-if test -f /run/cage-desktop/xsettings.pid; then echo dynamic; fi`)
+if test -f /run/ws-desktop/xsettings.pid; then echo dynamic; fi`)
 	password, scale, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
 	if err != nil || len(password) != 8 {
 		http.Error(w, "Claude Desktop 尚未启动", 409)
@@ -289,41 +289,41 @@ func (s *Server) claudeDesktopResize(w http.ResponseWriter, r *http.Request) {
 // scale is empty for a viewer that leaves the display's density alone.
 func desktopResizeScript(wid, hei int, scale string) string {
 	return fmt.Sprintf(`set -eu
-export DISPLAY=:78 XAUTHORITY=/run/cage-desktop/Xauthority
-exec 9>/run/cage-desktop/resize.lock
+export DISPLAY=:78 XAUTHORITY=/run/ws-desktop/Xauthority
+exec 9>/run/ws-desktop/resize.lock
 flock 9
 requested=%s
 manager=
-if test -r /run/cage-desktop/xsettings.pid; then
-  manager=$(cat /run/cage-desktop/xsettings.pid)
+if test -r /run/ws-desktop/xsettings.pid; then
+  manager=$(cat /run/ws-desktop/xsettings.pid)
   if test "$(cat "/proc/$manager/comm" 2>/dev/null)" != xsettingsd; then manager=; fi
 fi
 # A fixed-density session ignores the request, and its viewer sizes for that
 # density. A viewer that names none sized its display for the configured one.
 scale=
 if test -n "$manager"; then
-  scale=${requested:-$(cat /run/cage-desktop/base-display-scale 2>/dev/null || echo 2)}
+  scale=${requested:-$(cat /run/ws-desktop/base-display-scale 2>/dev/null || echo 2)}
   if test -n "$requested"; then echo "scale $scale"; fi
 fi
-printf '%%s %%s %%s\n' %d %d "$scale" > /run/cage-desktop/desktop-size
+printf '%%s %%s %%s\n' %d %d "$scale" > /run/ws-desktop/desktop-size
 # A phone holds the display. Its release applies this size and density.
-if test -f /run/cage-phone-desktop/layout.json; then exit 0; fi
-if test -n "$manager" && test "$(cat /run/cage-desktop/display-scale 2>/dev/null)" != "$scale"; then
+if test -f /run/ws-phone-desktop/layout.json; then exit 0; fi
+if test -n "$manager" && test "$(cat /run/ws-desktop/display-scale 2>/dev/null)" != "$scale"; then
   dpi=$(awk -v scale="$scale" 'BEGIN {printf "%%.0f", scale * 96 * 1024}')
   # A session started by an earlier version has no list of its other settings.
   { printf 'Xft/DPI %%s\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI %%s\n' "$dpi" "$dpi"
-    cat /run/cage-desktop/xsettings.fixed 2>/dev/null || printf 'Gtk/DecorationLayout ":"\n'; } > /run/cage-desktop/xsettings.conf.new
-  mv /run/cage-desktop/xsettings.conf.new /run/cage-desktop/xsettings.conf
+    cat /run/ws-desktop/xsettings.fixed 2>/dev/null || printf 'Gtk/DecorationLayout ":"\n'; } > /run/ws-desktop/xsettings.conf.new
+  mv /run/ws-desktop/xsettings.conf.new /run/ws-desktop/xsettings.conf
   kill -HUP "$manager"
-  printf '%%s\n' "$scale" > /run/cage-desktop/display-scale
+  printf '%%s\n' "$scale" > /run/ws-desktop/display-scale
 fi
-name=cage-%dx%d
+name=ws-%dx%d
 if ! xrandr --query | grep -q " $name "; then
   xrandr --newmode "$name" %.3f %d %d %d %d %d %d %d %d +HSync -VSync
   xrandr --addmode VNC-0 "$name"
 fi
 xrandr --output VNC-0 --mode "$name"
-for old in $(xrandr --query | awk '/^ +cage-/ {print $1}'); do
+for old in $(xrandr --query | awk '/^ +ws-/ {print $1}'); do
   if [ "$old" != "$name" ]; then xrandr --delmode VNC-0 "$old"; xrandr --rmmode "$old"; fi
 done`, scale, wid, hei, wid, hei, float64((wid+32)*(hei+8)*60)/1000000, wid, wid+8, wid+16, wid+32, hei, hei+1, hei+2, hei+8)
 }
@@ -347,7 +347,7 @@ func (s *Server) claudeDesktopVNC(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// No extra localhost port or public VNC listener on the host. SSH is bound
 	// to this profile's single guest and carries the authenticated RFB session.
-	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "exec socat STDIO UNIX-CONNECT:/run/cage-desktop/vnc.sock")
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "exec socat STDIO UNIX-CONNECT:/run/ws-desktop/vnc.sock")
 	reader, err := cmd.StdoutPipe()
 	if err != nil {
 		http.Error(w, "无法连接应用画面", 502)

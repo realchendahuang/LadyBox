@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Pace a Cage virtual display by what its viewer is doing.
+"""Pace a virtual display by what its viewer is doing.
 
 Chromium and Electron render in software here, and take their frame interval
 from the display's RandR refresh rate. Rendering, capture, encoding, transport
@@ -19,7 +19,7 @@ PASSIVE_RATE = 30
 IDLE_RATE = 20
 ACTIVE_HOLD = 3.0
 IDLE_AFTER = 180.0
-# Size owners name their modes cage-<w>x<h> and cage-phone-<w>x<h>, and remove
+# Size owners name their modes ws-<w>x<h> and ws-phone-<w>x<h>, and remove
 # only those. This prefix keeps the two sets of modes apart.
 PREFIX = 'fps'
 PROBE_KEYSYM = 0xffd5  # F24, injected by the input bridge to refresh a caret.
@@ -329,7 +329,7 @@ def main():
         connection.close()
         return 0
     governor = Governor(connection, os.environ.get('CAGE_DISPLAY_OUTPUT', 'VNC-0'),
-                        Activity(os.environ.get('CAGE_DISPLAY_ACTIVITY')))
+                        Activity(os.environ.get('WS_DISPLAY_ACTIVITY')))
     # Never raise out of a python-xlib request: it can leave a reply lock held
     # and deadlock the full-rate restore below. Mark shutdown and wake select
     # instead, including when the idle display has no next timer deadline.

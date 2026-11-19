@@ -41,10 +41,30 @@ export async function browserCookies(cdp, session, tab, input) {
     await remove(cookie);
     cookies = await read();
   } else if (mode === "clear") {
+    const origins = new Set();
+    const pushOrigin = value => {
+      try {
+        const parsed = new URL(value);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") origins.add(parsed.origin);
+      } catch {}
+    };
+    if (scope === "site") pushOrigin(tab.url);
+    else {
+      pushOrigin(tab.url);
+      for (const item of cookies) {
+        const host = String(item.domain || "").replace(/^\./, "");
+        if (!host) continue;
+        pushOrigin(`https://${host}`);
+        if (!item.secure) pushOrigin(`http://${host}`);
+      }
+    }
     if (scope === "all") await cdp("Storage.clearCookies", context);
     else {
       if (cookies.some(cookie => cookie.partitionKeyOpaque)) throw new Error("此网站含不可单独定位的分区 Cookie，请使用清空所有网站 Cookie");
       for (const cookie of cookies) await remove(cookie);
+    }
+    for (const origin of origins) {
+      await cdp("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {});
     }
     cookies = await read();
   }

@@ -71,7 +71,7 @@ func TestWindowsProjectRelayHelper(t *testing.T) {
 	if json.Unmarshal(line, &request) != nil || request.Action != "mount" || request.ID != strings.Repeat("a", 16) || request.Grant != strings.Repeat("b", 64) {
 		os.Exit(2)
 	}
-	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{"started": true, "id": request.ID, "path": `C:\Users\Guest\Cage\Projects\` + request.ID}); err != nil {
+	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{"started": true, "id": request.ID, "path": `C:\Users\Guest\Projects\` + request.ID}); err != nil {
 		os.Exit(2)
 	}
 	client, err := sftp.NewClientPipe(reader, os.Stdout)
@@ -128,7 +128,7 @@ func TestWindowsDefaultEnvironmentRequiresLiveShare(t *testing.T) {
 	if err := s.ensureProjectShare(s.environmentDir()); err == nil {
 		t.Fatal("default host environment became guest home without sharing")
 	}
-	binding := &windowsProjectBinding{ID: strings.Repeat("a", 16), Grant: strings.Repeat("b", 64), Path: `C:\Users\Guest\Cage\Projects\` + strings.Repeat("a", 16)}
+	binding := &windowsProjectBinding{ID: strings.Repeat("a", 16), Grant: strings.Repeat("b", 64), Path: `C:\Users\Guest\Projects\` + strings.Repeat("a", 16)}
 	closed := make(chan struct{})
 	share := &projectShare{done: closed, windowsProject: binding}
 	s.projectShares = map[string]*projectShare{s.environmentDir(): share}

@@ -50,7 +50,7 @@ final class MacNativeOpen: NSObject {
               let scheme = URLComponents(string: address)?.scheme?.lowercased(),
               ["tailscale", "io.tailscale.ipn.macsys"].contains(scheme) else { return }
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0/controller/cage-tailnet")
+        task.executableURL = URL(fileURLWithPath: "/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0/controller/ws-tailnet")
         task.arguments = ["--browser-return"]
         try? task.run()
     }
@@ -163,9 +163,9 @@ final class MacNativeOpen: NSObject {
 
     func prepareMetadata() async throws {
         let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
-        guard bundle.path == "/Applications/Cage Guest Window.app", Bundle.main.bundleIdentifier == "dev.cage.GuestClaudeWindow",
+        guard bundle.path == "/Applications/Workspace Window.app", Bundle.main.bundleIdentifier == "local.ws.GuestClaudeWindow",
               LSRegisterURL(bundle as CFURL, true) == noErr else { throw Failure(8, "file_open_registration_failed") }
-        let cache = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/dev.cage.GuestClaudeWindow", isDirectory: true)
+        let cache = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/local.ws.GuestClaudeWindow", isDirectory: true)
         var attributes = stat()
         guard lstat(cache.path, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFDIR,
               attributes.st_uid == geteuid(), attributes.st_mode & 0o077 == 0 else { throw Failure(8, "file_open_cache_invalid") }

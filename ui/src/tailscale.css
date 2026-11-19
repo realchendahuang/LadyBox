@@ -181,7 +181,6 @@
 .tailscale-command code { flex: 1; min-width: 0; font-size: var(--text-xs, 11.5px); overflow-wrap: anywhere; }
 .tailscale-keys { display: flex; flex-direction: column; gap: 6px; }
 .tailscale-key code { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs, 11.5px); }
-.tailscale-panel > .tailscale-footer { margin: 0; font-size: var(--text-xs, 11px); line-height: 1.5; }
 .tailscale-notice { display: flex; gap: 5px; align-items: center; font-size: var(--text-xs, 11.5px); margin: 0; color: var(--focus); }
 .tailscale-health { border-left: 2px solid var(--focus); padding: 2px 10px; font-size: var(--text-xs, 11.5px); }
 .tailscale-health p { margin: 4px 0 0; overflow-wrap: anywhere; }

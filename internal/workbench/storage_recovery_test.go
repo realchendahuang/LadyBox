@@ -74,7 +74,7 @@ func TestStorageRecoveryKeepsHostAccessAndBlocksEnvironmentMutations(t *testing.
 	s.windowsState.Running = true
 	s.networkIntentError = "synthetic independent network failure"
 	s.failStorageRecovery(errors.New("synthetic system manager unavailable"))
-	for _, endpoint := range []string{"/api/account", "/api/status", "/api/settings", "/api/environment/storage", "/api/environment/initialization", "/api/diagnostics", "/api/diagnostics/export"} {
+	for _, endpoint := range []string{"/api/status", "/api/settings", "/api/environment/storage", "/api/environment/initialization", "/api/diagnostics", "/api/diagnostics/export"} {
 		response := windowsBrowserRequestForTest(s, http.MethodGet, endpoint, nil)
 		if response.Code != http.StatusOK {
 			t.Fatalf("host access %s returned %d %s", endpoint, response.Code, response.Body.String())
@@ -101,7 +101,7 @@ func TestStorageRecoveryKeepsHostAccessAndBlocksEnvironmentMutations(t *testing.
 	for _, endpoint := range []string{
 		"/api/start", "/api/stop", "/api/settings", "/api/projects/open", "/api/environment/resources",
 		"/api/environment/storage", "/api/environment/update", "/api/environment/initialization",
-		"/api/browser/open", "/api/input", "/api/input/paste/start", "/api/clipboard/copy", "/api/account/logout",
+		"/api/browser/open", "/api/input", "/api/input/paste/start", "/api/clipboard/copy",
 	} {
 		response := windowsBrowserRequestForTest(s, http.MethodPost, endpoint, []byte(`{}`))
 		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "synthetic system manager unavailable") {
@@ -220,11 +220,6 @@ func TestStorageRecoveryRejectsChangedBindingAndKeepsAuthentication(t *testing.T
 	if response := request(s, http.MethodPost, "/api/environment/storage/recover", s.origin, `{}`, true); response.Code != http.StatusForbidden {
 		t.Fatal("untrusted native recovery was admitted", response.Code)
 	}
-	s.account.lock()
-	if response := windowsBrowserRequestForTest(s, http.MethodPost, "/api/environment/storage/recover", []byte(`{}`)); response.Code != http.StatusLocked {
-		t.Fatal("locked account could recover storage", response.Code)
-	}
-	s.account.setKey(make([]byte, 32))
 	changed := *s.windowsGuest
 	changed.VMID = uuid.New()
 	if err := writePrivate(guestos.WindowsProfilePath(s.profile), changed); err != nil {
@@ -293,14 +288,6 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 	if err := writePrivate(filepath.Join(s.profile, "initialization.json"), initializationRecord{Version: 1, Started: true}); err != nil {
 		t.Fatal(err)
 	}
-	account, err := loadLocalAccount(s.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := account.create("Storage QA", "synthetic-recovery-password", ""); err != nil {
-		t.Fatal(err)
-	}
-	account.lock()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStorageRecoveryProductionStartupKeepsLoginAndDiagnostics$", "-test.timeout=20s")
@@ -373,9 +360,6 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 		t.Fatal("launcher did not issue a workbench ticket", err)
 	}
 	call(http.MethodPost, "/api/session", fmt.Sprintf(`{"token":%q}`, entry.Fragment), http.StatusOK)
-	call(http.MethodGet, "/api/account", "", http.StatusOK)
-	call(http.MethodGet, "/api/status", "", http.StatusLocked)
-	call(http.MethodPost, "/api/account/unlock", `{"password":"synthetic-recovery-password"}`, http.StatusOK)
 	var status struct {
 		Ready    bool                `json:"ready"`
 		Recovery storageRecoveryView `json:"storage_recovery"`

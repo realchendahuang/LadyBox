@@ -95,7 +95,6 @@ export function MobilePairSettings({
     <section className="remote-link-settings" aria-label="远程连接">
       <div className="section-title">
         <h3>远程连接</h3>
-        <p>配对手机后可远程访问工作台浏览器、桌面与 Claude Code 会话。</p>
       </div>
       <section className="remote-pair-card" aria-label="手机配对">
         <div className="remote-pair-main">
@@ -129,16 +128,9 @@ export function MobilePairSettings({
                 )}
               </p>
             )}
-            {paired ? (
-              <p role="status" className="field-help">在手机上点「重新连接」即可打开工作台。</p>
-            ) : (
+            {!paired && (
               <p className="remote-pair-instruction">
-                在手机 Lady Box 选择「连接电脑」，扫码或粘贴一次性配对码（仅交给本人设备）。
-              </p>
-            )}
-            {paired && power?.active && (
-              <p className="note">
-                远程待机已请求主机保持运行，屏幕可正常熄灭。移除配对或结束后台服务后恢复原系统休眠策略。
+                在手机 Lady Box 选择「连接电脑」，扫码或粘贴配对码
               </p>
             )}
             {paired && power?.error && (
@@ -184,7 +176,6 @@ export function MobilePairSettings({
         <div className="remote-relay-row">
           <div>
             <h4>中继服务</h4>
-            <p className="field-help">选择官方中继或自建中继服务连接手机与电脑。</p>
           </div>
           <div
             className="remote-relay-options"
@@ -239,7 +230,6 @@ export function MobilePairSettings({
         )}
         {relayDirty && (
           <div className="remote-relay-save">
-            <small>保存设置后，可使用新中继生成配对码。</small>
             {onSaveRelay && (
               <button
                 type="button"

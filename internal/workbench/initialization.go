@@ -19,16 +19,32 @@ type initializationRecord struct {
 }
 
 type initializationView struct {
-	Required bool `json:"required"`
-	Started  bool `json:"started"`
-	Tracked  bool `json:"tracked"`
-	Prepared bool `json:"prepared"`
+	Required        bool   `json:"required"`
+	Started         bool   `json:"started"`
+	Tracked         bool   `json:"tracked"`
+	Prepared        bool   `json:"prepared"`
+	InitialMacSetup bool   `json:"initial_mac_setup,omitempty"`
+	GuestSystem     string `json:"guest_system,omitempty"`
+}
+
+func (s *Server) initializationNativeSystem() string {
+	switch {
+	case s.macosGuest != nil:
+		return guestos.MacOS
+	case s.windowsGuest != nil && s.windowsGuest.Remote():
+		return "windows-remote"
+	case s.windowsGuest != nil:
+		return guestos.Windows11
+	default:
+		return ""
+	}
 }
 
 func (s *Server) initializationState() (initializationView, error) {
 	if !s.localVMStorage() || s.storageRecoveryStatus().Required {
 		return initializationView{}, nil
 	}
+	guestSystem := s.initializationNativeSystem()
 	data, err := os.ReadFile(filepath.Join(s.profile, "initialization.json"))
 	if err == nil {
 		var record initializationRecord
@@ -40,7 +56,7 @@ func (s *Server) initializationState() (initializationView, error) {
 			return initializationView{}, err
 		}
 		unboundMac := pending != nil && pending.System == guestos.MacOS && s.macosGuest == nil
-		return initializationView{Required: !record.Completed || s.macSetupPending() || unboundMac, Started: record.Started || unboundMac, Tracked: true, Prepared: s.environmentPrepared()}, nil
+		return initializationView{Required: !record.Completed || s.macSetupPending() || unboundMac, Started: record.Started || unboundMac, Tracked: true, Prepared: s.environmentPrepared(), InitialMacSetup: s.macSetupPending(), GuestSystem: guestSystem}, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return initializationView{}, err
@@ -52,7 +68,7 @@ func (s *Server) initializationState() (initializationView, error) {
 		return initializationView{}, err
 	}
 	if s.macosGuest != nil || s.windowsGuest != nil {
-		return initializationView{Required: s.macSetupPending()}, nil
+		return initializationView{Required: s.macSetupPending(), InitialMacSetup: s.macSetupPending(), GuestSystem: guestSystem}, nil
 	}
 	return initializationView{Required: pending != nil || !s.environmentPrepared(), Started: pending != nil}, nil
 }

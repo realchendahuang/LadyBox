@@ -56,7 +56,34 @@ func TestProbeExitIPDetectsSplitRoutingFraud(t *testing.T) {
 			claudeCode:  200,
 			claudeBody:  "h=claude.ai\nip=2606:4700::1\nloc=HK\n",
 			policy:      ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "US"},
-			wantErr:     "不一致",
+			wantErr:     "不支持地区",
+			wantCFCalls: 0,
+		},
+		{
+			name:        "ipv4-unsupported-region-hk-mo-ru-rejected",
+			primaryBody: "8.8.8.8\n",
+			claudeCode:  200,
+			claudeBody:  "h=claude.ai\nip=8.8.8.8\nloc=HK\n",
+			policy:      ExitPolicy{Mode: "dynamic", Scope: "any"},
+			wantErr:     "不支持地区",
+			wantCFCalls: 0,
+		},
+		{
+			name:        "ipv4-unsupported-region-ru-rejected",
+			primaryBody: "8.8.8.8\n",
+			claudeCode:  200,
+			claudeBody:  "h=claude.ai\nip=8.8.8.8\nloc=RU\n",
+			policy:      ExitPolicy{Mode: "dynamic", Scope: "any"},
+			wantErr:     "不支持地区",
+			wantCFCalls: 0,
+		},
+		{
+			name:        "dynamic-any-rejects-ipv6-exit",
+			primaryBody: "8.8.8.8\n",
+			claudeCode:  200,
+			claudeBody:  "h=claude.ai\nip=2606:4700::1\nloc=US\n",
+			policy:      ExitPolicy{Mode: "dynamic", Scope: "any"},
+			wantErr:     "IPv6",
 			wantCFCalls: 0,
 		},
 		{
@@ -122,7 +149,7 @@ func TestProbeExitIPDetectsSplitRoutingFraud(t *testing.T) {
 			claudeCode:  200,
 			claudeBody:  "h=claude.ai\nip=2606:4700::1\nloc=XX\n",
 			policy:      ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "US"},
-			wantErr:     "边缘地区无效",
+			wantErr:     "IPv6",
 			wantCFCalls: 0,
 		},
 	} {
@@ -222,5 +249,58 @@ func TestProbeExitIPDetectsSplitRoutingFraud(t *testing.T) {
 				t.Fatalf("fallback trace calls = %d, want %d", cfCalls.Load(), tc.wantCFCalls)
 			}
 		})
+	}
+}
+
+func TestProbeExitIPDetectsRotatingProxyPoolOnConsecutiveQueries(t *testing.T) {
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary":
+			if hits.Add(1) == 1 {
+				_, _ = io.WriteString(w, "8.8.8.8\n")
+			} else {
+				_, _ = io.WriteString(w, "1.1.1.1\n")
+			}
+		case "/claude-trace":
+			_, _ = io.WriteString(w, "h=claude.ai\nip=8.8.8.8\nloc=US\n")
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer upstream.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remote, err := net.Dial("tcp", upstream.Listener.Addr().String())
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer remote.Close()
+		client, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer client.Close()
+		_, _ = buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		_ = buf.Flush()
+		go func() { _, _ = io.Copy(remote, buf); _ = remote.Close() }()
+		_, _ = io.Copy(client, remote)
+	}))
+	defer proxy.Close()
+	cfg := DefaultConfig()
+	cfg.ProxyURL = proxy.URL
+	e, err := NewEgress(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip, err := probeExitIPWithServices(
+		context.Background(),
+		e,
+		ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "US"},
+		[]exitProbeService{{"primary", "主检测服务", upstream.URL + "/primary"}},
+		[]exitProbeService{{"claude-trace", "目标边缘一致性探针", upstream.URL + "/claude-trace"}},
+	)
+	if err == nil || ip != "" || !strings.Contains(err.Error(), "轮换") {
+		t.Fatalf("expected rotating pool detection error, got (%q, %v)", ip, err)
 	}
 }

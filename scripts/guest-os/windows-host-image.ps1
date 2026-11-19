@@ -20,7 +20,7 @@ function New-CageISOAnswer([pscredential]$Administrator, [string]$ComputerName =
     if (!$Administrator -or $Administrator.UserName.Length -gt 20 -or
         $Administrator.UserName -match '["/\\\[\]:;|=,+*?<>@\x00-\x1f]' -or
         $Administrator.UserName.Trim() -cne $Administrator.UserName -or $Administrator.UserName.EndsWith('.') -or
-        $Administrator.UserName -in @('Administrator', 'Guest', 'DefaultAccount', 'WDAGUtilityAccount', 'cagesetup') -or
+        $Administrator.UserName -in @('Administrator', 'Guest', 'DefaultAccount', 'WDAGUtilityAccount', 'wssetup') -or
         $Administrator.Password.Length -eq 0) {
         throw '请输入新的客机本地管理员名称和非空密码。用户名最多 20 个字符，请使用普通本地名称。'
     }
@@ -35,7 +35,7 @@ function New-CageISOAnswer([pscredential]$Administrator, [string]$ComputerName =
   <settings pass="oobeSystem">
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <OOBE><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE></OOBE>
-      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name/><Description>Cage ISO initial administrator</Description><Group>Administrators</Group><Password><Value/><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name/><Description>Initial workstation administrator</Description><Group>Administrators</Group><Password><Value/><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
     </component>
   </settings>
 </unattend>
@@ -62,7 +62,7 @@ function Remove-CageISOAnswer($VM, $Session, [string]$InstanceDirectory) {
             catch { continue } # Preserve an unrecognized answer without logging its contents.
             $ns = [Xml.XmlNamespaceManager]::new($answer.NameTable)
             $ns.AddNamespace('u', 'urn:schemas-microsoft-com:unattend')
-            if ($answer.SelectSingleNode('//u:LocalAccount[u:Description="Cage ISO initial administrator"]', $ns)) {
+            if ($answer.SelectSingleNode('//u:LocalAccount[u:Description="Initial workstation administrator"]', $ns)) {
                 Remove-Item -LiteralPath $path -Force
             }
         }
@@ -74,7 +74,7 @@ function Remove-CageISOAnswer($VM, $Session, [string]$InstanceDirectory) {
 
 function New-CageCloneAnswer([pscredential]$Administrator, [string]$Language, [string]$ComputerName = "*") {
     Assert-CageComputerName $ComputerName
-    if (!$Administrator -or $Administrator.UserName -cne 'cagesetup' -or $Language -notmatch '^[a-zA-Z]{2,3}-[a-zA-Z0-9-]{2,12}$') {
+    if (!$Administrator -or $Administrator.UserName -cne 'wssetup' -or $Language -notmatch '^[a-zA-Z]{2,3}-[a-zA-Z0-9-]{2,12}$') {
         throw 'The new guest setup identity or language is invalid.'
     }
     $answer = [xml]@'
@@ -90,7 +90,7 @@ function New-CageCloneAnswer([pscredential]$Administrator, [string]$Language, [s
     </component>
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>
-      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>cagesetup</Name><Group>Administrators</Group><Password><Value/><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>wssetup</Name><Group>Administrators</Group><Password><Value/><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
     </component>
   </settings>
 </unattend>
@@ -124,10 +124,10 @@ function Install-CageWindowsImage([string]$Image, [string]$Disk, [string]$Editio
         }
         $target | Initialize-Disk -PartitionStyle GPT
         $efi = $target | New-Partition -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -AssignDriveLetter
-        $efi | Format-Volume -FileSystem FAT32 -NewFileSystemLabel CAGE_BOOT -Confirm:$false | Out-Null
+        $efi | Format-Volume -FileSystem FAT32 -NewFileSystemLabel SYSTEM -Confirm:$false | Out-Null
         $target | New-Partition -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null
         $windows = $target | New-Partition -UseMaximumSize -AssignDriveLetter
-        $windows | Format-Volume -FileSystem NTFS -NewFileSystemLabel CAGE_WINDOWS -Confirm:$false | Out-Null
+        $windows | Format-Volume -FileSystem NTFS -NewFileSystemLabel Windows -Confirm:$false | Out-Null
         $destination = $windows.DriveLetter + ':\'
         Write-Output '正在将匹配本机版本的干净 Windows 写入独立虚拟磁盘…'
         Expand-WindowsImage -ImagePath $Image -Index $candidates[0].ImageIndex -ApplyPath $destination -Compact -CheckIntegrity | Out-Null
@@ -173,7 +173,7 @@ function Get-CageSetupCredential([string]$Profile, [guid]$InstallationID) {
             $file.Write($bytes,0,$bytes.Length)
         } finally { $file.Dispose() }
     }
-    return [pscredential]::new('cagesetup', $password)
+    return [pscredential]::new('wssetup', $password)
 }
 
 function Wait-CageWindowsSetup([guid]$VMId, [pscredential]$Credential) {
@@ -199,7 +199,7 @@ function Wait-CageWindowsSetup([guid]$VMId, [pscredential]$Credential) {
 
 function Test-CageSetupAccountDisabled([guid]$VMId, [string]$Binding) {
     if (!(Test-Path -LiteralPath $binding -PathType Leaf)) { return $false }
-    $relay = Join-Path $PSScriptRoot 'payload/Cage.GuestClipboard.exe'
+    $relay = Join-Path $PSScriptRoot 'payload/WsGuestBridge.exe'
     $savedPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
@@ -229,7 +229,7 @@ function Remove-CageSetupCredential([guid]$VMId, [pscredential]$Credential, [str
             foreach ($path in @('C:\Windows\Panther\Unattend.xml', 'C:\Windows\Panther\Unattend\Unattend.xml')) {
                 if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
             }
-            Disable-LocalUser -Name cagesetup
+            Disable-LocalUser -Name wssetup
         }
     } finally { Remove-PSSession $session }
     [IO.File]::Delete($path)

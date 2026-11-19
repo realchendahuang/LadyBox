@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Install
 )
 $ErrorActionPreference = 'Stop'

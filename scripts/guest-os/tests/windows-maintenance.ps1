@@ -8,18 +8,18 @@ $previousProgramFiles=$env:ProgramFiles
 $env:ProgramFiles=$root
 $vm=[guid]::NewGuid()
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$bridge=Join-Path $root ('Cage Guest Bridge\'+$vm)
-$network=Join-Path $root ('Cage Guest Network\'+$vm)
+$bridge=Join-Path $root ('Workbench Guest Bridge\'+$vm)
+$network=Join-Path $root ('Workbench Guest Network\'+$vm)
 $null=New-Item -ItemType Directory -Path $bridge,$network
 $old=Join-Path $bridge 'helper.txt'
 [IO.File]::WriteAllText($old,'old helper')
 $account=Join-Path $root 'account-marker'
 [IO.File]::WriteAllText($account,'account and project data')
-$gui="Cage-GUI-Bridge-$vm-$sid"
-$packet="Cage-Packet-Bridge-$vm"
+$gui="WsGuiBridge-$vm-$sid"
+$packet="WsNetBridge-$vm"
 $global:CageTestTasks=@{}
-$global:CageTestTasks[$gui]=[pscustomobject]@{Description="Cage protected GUI bridge $vm $sid";State='Running';Actions=@([pscustomobject]@{Execute=(Join-Path $bridge 'Cage.GuestClipboard.exe')})}
-$global:CageTestTasks[$packet]=[pscustomobject]@{Description="Cage protected packet bridge $vm $sid";State='Running';Actions=@([pscustomobject]@{Execute=(Join-Path $network 'Cage.GuestNetwork.exe')})}
+$global:CageTestTasks[$gui]=[pscustomobject]@{Description="Workbench GUI bridge $vm $sid";State='Running';Actions=@([pscustomobject]@{Execute=(Join-Path $bridge 'WsGuestBridge.exe')})}
+$global:CageTestTasks[$packet]=[pscustomobject]@{Description="Workbench packet bridge $vm $sid";State='Running';Actions=@([pscustomobject]@{Execute=(Join-Path $network 'WsGuestNetwork.exe')})}
 function Get-ItemProperty { param($Path) [pscustomobject]@{VirtualMachineId=$vm} }
 function Get-ScheduledTask { param($TaskName) $global:CageTestTasks[$TaskName] }
 function Stop-ScheduledTask { param($TaskName) $global:CageTestTasks[$TaskName].State='Ready' }
@@ -27,14 +27,14 @@ function Start-ScheduledTask { param($TaskName) $global:CageTestTasks[$TaskName]
 function Get-CimInstance { param($ClassName,$Filter) $null }
 function Assert-Value($Condition,[string]$Message) { if (!$Condition) { throw $Message } }
 function New-TestPackage([switch]$WithTools) {
-    $stage=Join-Path $root ('Cage Component Update\'+[guid]::NewGuid().ToString('N'))
+    $stage=Join-Path $root ('Workbench Component Update\'+[guid]::NewGuid().ToString('N'))
     $source=Join-Path $root ([guid]::NewGuid().ToString('N'))
     $null=New-Item -ItemType Directory -Path $stage,(Join-Path $source 'files/bridge'),(Join-Path $source 'files/network')
     [IO.File]::WriteAllText((Join-Path $source 'files/bridge/helper.txt'),'new helper')
-    Copy-Item -LiteralPath $ProbeExecutable -Destination (Join-Path $source 'files/bridge/Cage.GuestClipboard.exe')
-    Copy-Item -LiteralPath $ProbeExecutable -Destination (Join-Path $source 'files/network/Cage.GuestNetwork.exe')
+    Copy-Item -LiteralPath $ProbeExecutable -Destination (Join-Path $source 'files/bridge/WsGuestBridge.exe')
+    Copy-Item -LiteralPath $ProbeExecutable -Destination (Join-Path $source 'files/network/WsGuestNetwork.exe')
     $entries=@()
-    foreach ($name in @('bridge/helper.txt','bridge/Cage.GuestClipboard.exe','network/Cage.GuestNetwork.exe')) {
+    foreach ($name in @('bridge/helper.txt','bridge/WsGuestBridge.exe','network/WsGuestNetwork.exe')) {
         $digest=(Get-FileHash -LiteralPath (Join-Path $source ('files/'+$name))).Hash.ToLowerInvariant()
         $entries+=@{source=('payload/'+[IO.Path]::GetFileName($name));target=$name;sha256=$digest;installed_sha256=$digest}
     }
@@ -70,7 +70,7 @@ try {
     Assert-Value $failed 'failed update unexpectedly succeeded'
     Assert-Value ([IO.File]::ReadAllText($old) -ceq 'old helper') 'rollback lost old component'
     Assert-Value (!(Test-Path -LiteralPath (Join-Path $bridge 'native-components.json'))) 'failed update published receipt'
-    Assert-Value (!(Test-Path -LiteralPath (Join-Path $network 'Cage.GuestNetwork.exe'))) 'rollback left new network agent'
+    Assert-Value (!(Test-Path -LiteralPath (Join-Path $network 'WsGuestNetwork.exe'))) 'rollback left new network agent'
     Assert-Value ($global:CageTestTasks[$gui].State -eq 'Running') 'rollback did not restore task state'
     Remove-Item Env:CAGE_TEST_FAIL_SELF
     for ($attempt=0;$attempt -lt 2;$attempt++) {

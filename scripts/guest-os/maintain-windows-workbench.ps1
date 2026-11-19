@@ -84,7 +84,7 @@ if ($binding.version -ne 1 -or $vm.Id -eq [guid]::Empty -or
     $binding.gui_user_sid -notmatch '^S-1-5-21-' -or @(Hyper-V\Get-VMNetworkAdapter -VM $vm).Count -ne 0 -or
     $disks.Count -ne 1 -or $disks[0].Path -ine (Join-Path $binding.instance_directory 'system.vhdx') -or
     ($pairDirectory -ine $stagedPairDirectory -and $pairDirectory -ine $item.Directory.FullName) -or
-    $binding.relay_executable -ine (Join-Path $pairDirectory 'Cage.GuestClipboard.exe') -or
+    $binding.relay_executable -ine (Join-Path $pairDirectory 'WsGuestBridge.exe') -or
     $binding.pairing_file -ine (Join-Path $pairDirectory 'pairing.dpapi')) {
     throw '当前运行的 Windows 客机与保留的绑定不一致。'
 }
@@ -178,7 +178,7 @@ try {
     $remote=Invoke-Command -Session $session -ArgumentList $vm.Id -ScriptBlock {
         param($expected)
         if ([guid](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $expected) { throw 'guest_identity_mismatch' }
-        $path=Join-Path $env:ProgramFiles ('Cage Component Update\'+[guid]::NewGuid().ToString('N'))
+        $path=Join-Path $env:ProgramFiles ('Workbench Component Update\'+[guid]::NewGuid().ToString('N'))
         $null=New-Item -ItemType Directory -Path $path -Force
         $acl=[Security.AccessControl.DirectorySecurity]::new();$acl.SetAccessRuleProtection($true,$false);$acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
         foreach ($sid in @('S-1-5-18','S-1-5-32-544')) { $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow')) }
@@ -201,7 +201,7 @@ try {
     $maintenanceExitCode=45
     $relayStage=$binding.relay_executable+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     try {
-        Copy-Item -LiteralPath (Join-Path $files 'bridge/Cage.GuestClipboard.exe') -Destination $relayStage
+        Copy-Item -LiteralPath (Join-Path $files 'bridge/WsGuestBridge.exe') -Destination $relayStage
         Set-Acl -LiteralPath $relayStage -AclObject (Get-Acl -LiteralPath $binding.relay_executable)
         [IO.File]::Replace($relayStage,$binding.relay_executable,[Management.Automation.Language.NullString]::Value)
     } finally { if (Test-Path -LiteralPath $relayStage) { Remove-Item -LiteralPath $relayStage } }

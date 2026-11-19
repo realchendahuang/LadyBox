@@ -3,7 +3,7 @@ set -euo pipefail
 mkdir -p "$HOME/.config/workbench"
 exec 9>"$HOME/.config/workbench/desktop-install.lock"
 flock -n 9 || { echo 'Claude Desktop installation is already running.' >&2; exit 1; }
-if systemctl is-active --quiet cage-claude-desktop.service; then
+if systemctl is-active --quiet ws-claude-desktop.service; then
   echo '请先保存工作并关闭 Claude Desktop，再更新或修复安装。' >&2
   exit 1
 fi

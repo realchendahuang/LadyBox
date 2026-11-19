@@ -37,8 +37,8 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 	if err != nil || binding == nil || binding.NetworkPairingFile == "" {
 		t.Fatal("fresh, paired Windows guest required")
 	}
-	expected := "Cage-" + strings.ReplaceAll(binding.VMID.String(), "-", "")[:10]
-	if binding.GUIUser != expected {
+	hexID := strings.ReplaceAll(binding.VMID.String(), "-", "")
+	if binding.GUIUser != "user-"+hexID[:8] {
 		t.Fatal("use the independently provisioned standard workbench account")
 	}
 	s := testServer(t)

@@ -114,7 +114,7 @@ internal static class GuestVersions
             throw new InvalidDataException("component_target_invalid");
         var root = parts[0] switch {
             "bridge" => AppContext.BaseDirectory,
-            "network" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Cage Guest Network", GuestContext.VM.ToString("D")),
+            "network" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Workbench Network", GuestContext.VM.ToString("D")),
             _ => throw new InvalidDataException("component_target_invalid")
         };
         return Path.Combine([root, .. parts.Skip(1)]);

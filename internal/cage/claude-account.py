@@ -35,13 +35,13 @@ else:
     import fcntl
 
 SHIM = "/usr/local/lib/ws-cli-bin"
-OPEN = "/usr/local/libexec/cage-cli/bin/ws-open" if sys.platform == "darwin" else "/usr/local/bin/ws-open"
+OPEN = "/usr/local/libexec/ws-cli/bin/ws-open" if sys.platform == "darwin" else "/usr/local/bin/ws-open"
 HELPER = "/usr/local/bin/ws-cli-account"
 DEFAULT = "default"
 
 
 def shared_root():
-    return Path(_controller_context["WS_CLI_SHARED_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-shared"
+    return Path(_controller_context["WS_CLI_SHARED_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-shared"
 
 
 class SharedResourceConflict(ValueError):
@@ -59,7 +59,7 @@ class SubscriptionStatusTimeout(SubscriptionStatusError):
 def profile(account_id):
     if account_id != DEFAULT and not re.fullmatch("[0-9a-f]{24}", account_id):
         raise ValueError("invalid account ID")
-    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-accounts"
+    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-accounts"
     return root / account_id
 
 
@@ -98,8 +98,8 @@ def cli_environment(base):
     # Executing the real binary must never recurse into the terminal's claude shim.
     path = [p for p in env.get("PATH", os.defpath).split(os.pathsep) if p and p != SHIM]
     env["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), *path])
-    if sys.platform == "darwin" and Path("/usr/local/libexec/cage-cli/bin/claude").is_file():
-        env["PATH"] = "/usr/local/libexec/cage-cli/bin:/usr/local/bin:" + env["PATH"]
+    if sys.platform == "darwin" and Path("/usr/local/libexec/ws-cli/bin/claude").is_file():
+        env["PATH"] = "/usr/local/libexec/ws-cli/bin:/usr/local/bin:" + env["PATH"]
     if base.name == DEFAULT:
         # Let Claude resolve its normal ~/.claude.json and ~/.claude itself.
         # Preserve provider variables: an API-authenticated shell is not a
@@ -795,7 +795,8 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         os.umask(original_umask)
         if os.name == "nt":
             return subprocess.call([_runtime["path"](binary), *rest], env=env)
-        os.execve(binary, [binary, *rest], env)
+        aliased = _runtime["path"](binary)
+        os.execve(binary, [aliased, *rest], env)
     raise ValueError("unknown operation")
 
 
@@ -814,7 +815,7 @@ def macos_open(args):
                 "claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com", "platform.anthropic.com"):
             return 2
         data["url"] = args[0]
-    address = Path.home() / "Library/Application Support/Cage/Login/open.sock"
+    address = Path.home() / "Library/Application Support/Workbench/Login/open.sock"
     owner = address.lstat()
     if not stat.S_ISSOCK(owner.st_mode) or owner.st_uid != os.getuid() or owner.st_mode & 0o077:
         return 1

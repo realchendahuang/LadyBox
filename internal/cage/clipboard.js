@@ -1,5 +1,5 @@
 // Read/write the host system clipboard only after an explicit user action.
-import UI from './app/ui.js?cage=3';
+import UI from './app/ui.js?ws=3';
 import { getKeycode, getKeysym } from './core/input/util.js';
 
 const bar = document.createElement('div');

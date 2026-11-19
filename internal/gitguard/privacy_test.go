@@ -3,6 +3,7 @@ package gitguard
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -18,8 +19,8 @@ func TestScanIdentityLeaksDetectsLocalEmailAndRemoteToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	leaks := ScanIdentityLeaks(context.Background(), dir)
-	if len(leaks) != 3 {
-		t.Fatalf("expected 3 identity leaks, got %+v", leaks)
+	if len(leaks) != 4 {
+		t.Fatalf("expected 4 identity leaks (name, email, signingkey, remote token), got %+v", leaks)
 	}
 
 	safeDir := t.TempDir()
@@ -32,5 +33,45 @@ func TestScanIdentityLeaksDetectsLocalEmailAndRemoteToken(t *testing.T) {
 	}
 	if got := ScanIdentityLeaks(context.Background(), safeDir); len(got) != 0 {
 		t.Fatalf("unexpected leaks on anonymized git config: %+v", got)
+	}
+}
+
+func TestScanIdentityLeaksSupportsWorktreeExtraHeaderAndCommitHistory(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+t.TempDir())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit(repo, "init")
+	runGit(repo, "config", "user.name", "Anon")
+	runGit(repo, "config", "user.email", "banned-old-account@personal-domain.org")
+	runGit(repo, "config", "http.https://github.com/.extraheader", "Authorization: Bearer ghp_secret")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "add", "README.md")
+	runGit(repo, "commit", "-m", "initial")
+
+	// Clear local user.email/user.name so commit history alone is also verified,
+	// while adding a linked git worktree (.git regular file).
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(repo, "worktree", "add", wt, "-b", "feature")
+	runGit(repo, "config", "--unset", "user.email")
+	runGit(repo, "config", "--unset", "user.name")
+
+	leaks := ScanIdentityLeaks(context.Background(), wt)
+	kinds := map[string]bool{}
+	for _, leak := range leaks {
+		kinds[leak.Kind] = true
+	}
+	if !kinds["http_extraheader"] || !kinds["history_email"] {
+		t.Fatalf("expected worktree scan to detect extraheader and commit history email, got %+v", leaks)
 	}
 }

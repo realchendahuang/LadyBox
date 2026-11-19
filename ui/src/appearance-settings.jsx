@@ -1,7 +1,6 @@
 import { InlineSelect } from "./inline-select";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Check,
   ChevronDown,
   Download,
   LoaderCircle,
@@ -31,7 +30,6 @@ import {
   sameTheme,
   presets,
   presetNames,
-  presetInfo,
   presetGroups,
   themeCatalog,
   applyThemePreset,
@@ -64,12 +62,11 @@ async function installedLinuxCodeFonts() {
   return results.filter(Boolean);
 }
 
-function SettingRow({ label, description, children }) {
+function SettingRow({ label, children }) {
   return (
     <div className="appearance-row">
       <div>
         <span>{label}</span>
-        {description && <p>{description}</p>}
       </div>
       <div className="appearance-control">{children}</div>
     </div>
@@ -296,10 +293,6 @@ function ThemeCard({
           <div className="theme-editing-caption">
             <strong>正在调整：{label}</strong>
           </div>
-          <p>
-            {presetInfo[value.preset]?.description ||
-              "自定义配色，可另存为主题以便下次复用。"}
-          </p>
         </div>
       </div>
 
@@ -340,9 +333,7 @@ function ThemeCard({
       </button>
       <AnimatedDisclosure open={advanced}>
         <div className="theme-options">
-          <p className="theme-options-hint">
-            未单独指定的元素颜色随基础三色自动派生。
-          </p>
+
           {colorGroups.map((group) => (
             <details className="theme-color-group" key={group.label}>
               <summary>{group.label}</summary>
@@ -591,7 +582,6 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
       <div className="theme-library-heading">
         <div>
           <h4>我的主题</h4>
-          <p>保存当前浅/深色组合，或导入导出 JSON 主题包。</p>
         </div>
         <div className="theme-file-actions">
           <button type="button" disabled={busy || saving} onClick={importFile}>
@@ -658,9 +648,7 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
       </div>
       {current && (
         <div className="theme-library-manage">
-          <span>
-            {dirty ? "当前配色有未保存修改" : "与已保存主题一致"}
-          </span>
+          {dirty && <span>当前配色有未保存修改</span>}
           {dirty && (
             <button type="button" disabled={busy || saving} onClick={() => apply(current)}>
               恢复已保存配色
@@ -725,13 +713,9 @@ export function AppearanceSettings() {
     <div className="appearance-settings">
       <div className="section-title">
         <h3>外观</h3>
-        <p>更改自动保存并即时生效。</p>
       </div>
       <fieldset disabled={loading} className="appearance-fields">
-        <SettingRow
-          label="外观模式"
-          description="跟随系统，或固定使用浅色、深色主题。"
-        >
+        <SettingRow label="外观模式">
           <LayoutGroup id="appearance-mode-group">
             <div className="appearance-mode" role="group" aria-label="主题模式">
               {[
@@ -784,10 +768,7 @@ export function AppearanceSettings() {
         )}
 
         <h4>字体与尺度</h4>
-        <SettingRow
-          label="界面字号"
-          description="导航、标签与设置界面的基准字号（推荐 13px）。"
-        >
+        <SettingRow label="界面字号">
           <FontSizeInput
             label="界面字号"
             value={appearance.uiFontSize}
@@ -796,10 +777,7 @@ export function AppearanceSettings() {
             onChange={(value) => patch({ uiFontSize: value })}
           />
         </SettingRow>
-        <SettingRow
-          label="代码字号"
-          description="内置终端与代码视图的等宽字号（推荐 12px）。"
-        >
+        <SettingRow label="代码字号">
           <FontSizeInput
             label="代码字号"
             value={appearance.codeFontSize}
@@ -812,7 +790,7 @@ export function AppearanceSettings() {
           className="appearance-sample"
           style={{ fontFamily: theme.fonts.ui || systemUIFont }}
         >
-          <span>紧凑清爽的工作台，专注核心开发任务。</span>
+          <span>界面文字示例</span>
           <code
             style={{
               fontFamily: theme.fonts.code || systemCodeFont,
@@ -824,10 +802,7 @@ export function AppearanceSettings() {
         </div>
 
         <h4>显示与交互</h4>
-        <SettingRow
-          label="使用指针光标"
-          description="悬停在按钮等可交互控件上时显示手形。"
-        >
+        <SettingRow label="使用指针光标">
           <label className="appearance-switch">
             <input
               type="checkbox"
@@ -862,26 +837,23 @@ export function AppearanceSettings() {
         </SettingRow>
       </fieldset>
 
-      <div className="appearance-save-state" role="status">
-        {saving ? (
-          <>
-            <LoaderCircle size={12} className="spin" />
-            正在保存…
-          </>
-        ) : error ? (
-          <>
-            <span>未保存</span>
-            <button className="text-button" onClick={retry}>
-              重试保存
-            </button>
-          </>
-        ) : (
-          <>
-            <Check size={13} />
-            更改自动保存，即时生效
-          </>
-        )}
-      </div>
+      {(saving || error) && (
+        <div className="appearance-save-state" role="status">
+          {saving ? (
+            <>
+              <LoaderCircle size={12} className="spin" />
+              正在保存…
+            </>
+          ) : (
+            <>
+              <span>未保存</span>
+              <button className="text-button" onClick={retry}>
+                重试保存
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {error && (
         <div className="error-message" role="alert">
           {error}

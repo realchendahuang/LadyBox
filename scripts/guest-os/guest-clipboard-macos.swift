@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 private let wireLimit = 30 * 1024 * 1024
 private let textLimit = 2 * 1024 * 1024
 private let imageLimit = 20 * 1024 * 1024
-private let label = "dev.cage.GuestClipboard"
+private let label = "local.ws.GuestClipboard"
 
 private struct ClipboardFailure: Error {
     let reason: String
@@ -21,7 +21,7 @@ private struct ClipboardFailure: Error {
 private func requireGuest() throws {
     guard cageGuestIsVirtualMac(),
           getuid() >= 500 else { throw ClipboardFailure("not_guest") }
-    let fd = open("/var/db/cage-guest-os", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    let fd = open("/var/db/ws-guest-os", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard fd >= 0 else { throw ClipboardFailure("not_guest") }
     defer { close(fd) }
     var info = stat()
@@ -250,7 +250,7 @@ private final class ClipboardAgent: @unchecked Sendable {
     private var copiesLoaded = false
     private var collectingCopies = false
     private var copiesNeedCollection = false
-    private let cacheQueue = DispatchQueue(label: "cage.clipboard.cache")
+    private let cacheQueue = DispatchQueue(label: "ws.clipboard.cache")
     private var session = UUID().uuidString.lowercased()
     private let board: NSPasteboard
     private let gui: () -> Bool
@@ -267,7 +267,7 @@ private final class ClipboardAgent: @unchecked Sendable {
         self.diagnostic = diagnostic
         available = gui()
         revision = board.changeCount
-        helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/cage-guest-files")
+        helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/ws-guest-files")
     }
     private func check(_ expectedSession: String? = nil) throws {
         guard gui(), available, expectedSession == nil || expectedSession == session else { throw ClipboardFailure("requires_gui_login") }
@@ -669,7 +669,7 @@ private final class ClipboardTestState: @unchecked Sendable {
 }
 
 private func testAgentTransport(_ board: NSPasteboard) throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cage-clipboard-selftest-" + UUID().uuidString)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ws-clipboard-selftest-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     let previousTemp = getenv("TMPDIR").map { String(cString: $0) }
     setenv("TMPDIR", root.path, 1)
@@ -757,7 +757,7 @@ private func testAgentTransport(_ board: NSPasteboard) throws {
 }
 
 private func selfTest() throws {
-    let board = NSPasteboard(name: NSPasteboard.Name("cage-clipboard-qa-" + UUID().uuidString))
+    let board = NSPasteboard(name: NSPasteboard.Name("ws-clipboard-qa-" + UUID().uuidString))
     defer { board.releaseGlobally() }
     let text = "中文🙂\nexact text"
     try setBoard(board, ["text": text]); guard try boardContent(board)["text"] as? String == text else { throw ClipboardFailure("text_test_failed") }

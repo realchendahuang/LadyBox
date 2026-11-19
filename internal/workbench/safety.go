@@ -31,14 +31,32 @@ import (
 var guestSafetyProbe string
 
 type safetyState struct {
-	MacOSExitCandidate *macOSExitCandidate `json:"macos_exit_candidate,omitempty"`
-	pauseVersion       uint64
-	monitorError       string
-	Gate               *cage.GateStatus   `json:"gate,omitempty"`
-	Report             *cage.SafetyReport `json:"report,omitempty"`
-	Error              string             `json:"error,omitempty"`
-	ExitIP             string             `json:"exit_ip,omitempty"`
-	VerifiedAt         time.Time          `json:"verified_at,omitempty"`
+	MacOSExitCandidate  *macOSExitCandidate `json:"macos_exit_candidate,omitempty"`
+	pauseVersion        uint64
+	monitorError        string
+	lastTraceVerifiedAt time.Time
+	lastTraceVerifiedIP string
+	lastTraceConfig     string
+	Gate                *cage.GateStatus   `json:"gate,omitempty"`
+	Report              *cage.SafetyReport `json:"report,omitempty"`
+	Error               string             `json:"error,omitempty"`
+	ExitIP              string             `json:"exit_ip,omitempty"`
+	VerifiedAt          time.Time          `json:"verified_at,omitempty"`
+}
+
+func (s *Server) currentExitIP() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.TrimSpace(s.safety.ExitIP)
+}
+
+func (s *Server) hasActiveTerminals() bool {
+	for _, item := range s.terminals.snapshot() {
+		if item["closed"] != true {
+			return true
+		}
+	}
+	return false
 }
 
 type networkObservation struct {
@@ -810,7 +828,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 		}
 	} else {
 		shares, networkLayout := s.inspectVMLayout()
-		private, err := os.CreateTemp(s.profile, ".cage-private-probe-*")
+		private, err := os.CreateTemp(s.profile, ".ws-private-probe-*")
 		if err != nil {
 			return usererror.Wrap("创建私有目录检查文件", err, "请检查 Cage 配置目录的写入权限和磁盘剩余空间，然后重新检测。外网保持关闭。")
 		}
@@ -857,7 +875,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 				shareRoot = approved
 			}
 		}
-		shared, err := os.CreateTemp(shareRoot, ".cage-share-probe-*")
+		shared, err := os.CreateTemp(shareRoot, ".ws-share-probe-*")
 		if err != nil {
 			return usererror.Wrap("创建项目共享检查文件", err, "请确认环境目录仍存在且可写，再重新检测；不要删除个人配置目录。外网保持关闭。")
 		}
@@ -1064,9 +1082,19 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.setMessage("正在核对静态 IP 或动态地区范围…")
 	hostIP, hostErr := cage.ProbeExitIP(ctx, cfg)
 	_ = diagnostics.New(s.profile).Record("info", "safety-probe", fmt.Sprintf("stage=host-exit error=%v ip=%s", hostErr, hostIP))
-	result, message := cage.CheckPassed, "终端、浏览器与宿主检测出口均未命中大陆网段，定位为非中国大陆且符合已保存的 IP 变化规则；此结论限于检测采样"
+	if hostErr == nil && hostIP != "" {
+		s.mu.Lock()
+		s.safety.lastTraceVerifiedAt = time.Now()
+		s.safety.lastTraceVerifiedIP = hostIP
+		s.safety.lastTraceConfig = cfg.Fingerprint()
+		s.mu.Unlock()
+	}
+	result, message := cage.CheckPassed, "终端、浏览器与宿主检测出口一致且均未命中大陆网段，定位为非中国大陆并符合已保存的 IP 变化规则；此结论限于检测采样"
 	if missing := incompleteExitSamples(hostIP, hostErr, network.Egress, networkErr, browser.Network, browserErr); missing != "" {
 		result, message = cage.CheckUnknown, missing
+	} else if hostIP != network.Egress.IP || hostIP != browser.Network.IP {
+		result = cage.CheckFailed
+		message = fmt.Sprintf("宿主（%s）、客机终端（%s）与隔离浏览器（%s）采样到的公网出口 IP 不一致，疑似按请求轮换的动态池或代理分流异常；为防同会话跳 IP 封号，外网保持关闭", hostIP, network.Egress.IP, browser.Network.IP)
 	} else {
 		for _, ip := range []string{hostIP, network.Egress.IP, browser.Network.IP} {
 			observed, why := s.checkExitPolicy(ctx, cfg, ip)
@@ -1079,11 +1107,42 @@ func (s *Server) runSafetyCheck() (returned error) {
 			}
 		}
 	}
-	set("exit_consistency", result, message, "选择非中国大陆出口，并核对静态 IP 或允许地区；静态 IP 和不限地区均须确认出口国家，已有基准不会随重检改变")
-	report.Checks = append(report.Checks, cage.SafetyCheck{ID: "third_party_reputation", Title: "第三方 IP 信誉", State: cage.CheckUnknown, CheckedAt: time.Now(), Evidence: "未自动获取社区评分。可在 Cage 浏览器中打开补充检查；结果不替代底层隔离证据。"})
+	set("exit_consistency", result, message, "选择粘性非中国大陆出口（避免每次建连换 IP 的轮换池），并核对静态 IP 或允许地区；已有基准不会随重检改变")
 	s.mu.Lock()
-	autoLanguage, location := s.preferences.AutoLanguage, s.location
+	autoTimezone := s.preferences.AutoTimezone
+	autoLanguage := s.preferences.AutoLanguage
+	blockHostingASN := s.preferences.BlockHostingASN
+	hostLoc, hasHostLoc := s.locations[hostIP]
+	location := s.location
 	s.mu.Unlock()
+	if result == cage.CheckPassed && autoTimezone && hasHostLoc && hostLoc.Timezone != "" && cfg.Timezone != "" && hostLoc.Timezone != cfg.Timezone {
+		set("guest_settings", cage.CheckFailed, fmt.Sprintf("当前出口 IP 所在时区（%s）与客机应用时区（%s）不一致；切换跨时区节点后需同步时区与语言设置", hostLoc.Timezone, cfg.Timezone), "在设置中重新应用自动时区或重启环境使新节点时区生效")
+	} else if result == cage.CheckPassed && autoLanguage && hasHostLoc && hostLoc.SuggestedLocale != "" && cfg.Locale != "" && !strings.EqualFold(hostLoc.SuggestedLocale, cfg.Locale) {
+		set("guest_settings", cage.CheckFailed, fmt.Sprintf("当前出口 IP 建议语言（%s）与客机应用语言（%s）不一致；切换节点后请同步地区与语言设置", hostLoc.SuggestedLocale, cfg.Locale), "在设置中重新应用自动语言或重启环境使新节点语言生效")
+	}
+	reputationCheck := cage.SafetyCheck{
+		ID:        "third_party_reputation",
+		Title:     "第三方 IP 信誉与运营商类型",
+		State:     cage.CheckUnknown,
+		CheckedAt: time.Now(),
+		Evidence:  "未自动获取社区欺诈评分。可在隔离浏览器中打开补充检查；结果不替代底层隔离证据。",
+	}
+	if hasHostLoc && hostLoc.ASN != "" {
+		if provider, hosting := exitpolicy.ClassifyHostingASN(hostLoc.ASN); hosting {
+			reputationCheck.State = cage.CheckFailed
+			reputationCheck.Critical = blockHostingASN
+			reputationCheck.Evidence = fmt.Sprintf("检测到当前出口属于数据中心/云主机运营商（%s · %s），运行消费级 Claude 订阅极易触发跳盾验证、绑卡拒付或新号封禁。", hostLoc.ASN, provider)
+			if blockHostingASN {
+				reputationCheck.Remedy = "已开启「严格拦截机房 ASN」且当前命中云服务器运营商，外网保持关闭；请更换住宅出口节点或在安全设置中关闭拦截"
+			} else {
+				reputationCheck.Remedy = "建议更换为独享静态住宅（ISP/Residential）出口节点，或在设置中开启「严格拦截机房 ASN」"
+			}
+		} else {
+			reputationCheck.State = cage.CheckUnknown
+			reputationCheck.Evidence = fmt.Sprintf("当前出口运营商 %s 未命中内置常见机房 ASN 名单，但不能证明为独享住宅 IP（请结合第三方纯净度检测确认）。", hostLoc.ASN)
+		}
+	}
+	report.Checks = append(report.Checks, reputationCheck)
 	if autoLanguage && (location == nil || location.SuggestedLocale == "") {
 		report.Checks = append(report.Checks, cage.SafetyCheck{ID: "language_suggestion", Title: "地区语言建议", State: cage.CheckUnknown, CheckedAt: time.Now(), Evidence: "当前地区没有可用的自动语言建议，已保留配置中的语言。", Remedy: "可在时区与语言设置中关闭自动，并手动选择"})
 	}
@@ -1127,8 +1186,37 @@ func (s *Server) networkMonitorBlockedLocked() bool {
 	return s.closing || s.networkPaused || (job.Running && job.Kind != "environment-tools" && job.Kind != "claude-desktop-install")
 }
 
+const traceReverifyInterval = 30 * time.Minute
+
+func (s *Server) monitorProbeExitIP(ctx context.Context, cfg cage.Config) (string, error) {
+	fingerprint := cfg.Fingerprint()
+	s.mu.Lock()
+	cachedIP := s.safety.lastTraceVerifiedIP
+	cachedCfg := s.safety.lastTraceConfig
+	verifiedAt := s.safety.lastTraceVerifiedAt
+	s.mu.Unlock()
+	if cachedIP != "" && cachedCfg == fingerprint && !verifiedAt.IsZero() && time.Since(verifiedAt) < traceReverifyInterval {
+		ip, err := cage.ProbeExitIPWithoutTrace(ctx, cfg)
+		if err != nil {
+			return "", err
+		}
+		if ip == cachedIP {
+			return ip, nil
+		}
+	}
+	ip, err := cage.ProbeExitIP(ctx, cfg)
+	if err == nil && ip != "" {
+		s.mu.Lock()
+		s.safety.lastTraceVerifiedAt = time.Now()
+		s.safety.lastTraceVerifiedIP = ip
+		s.safety.lastTraceConfig = fingerprint
+		s.mu.Unlock()
+	}
+	return ip, err
+}
+
 func (s *Server) monitorSafety() {
-	s.monitorSafetyWithProbe(cage.ProbeExitIP)
+	s.monitorSafetyWithProbe(s.monitorProbeExitIP)
 }
 
 func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config) (string, error)) {
@@ -1237,10 +1325,22 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	if issue == "" {
 		guest, e := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone})
 		timing.stage("guest_settings")
-		if e == nil && s.windowsGuest == nil && s.macosGuest == nil && guestClockSkewIssue(guest, time.Now()) != "" {
-			if _, syncErr := s.guestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
-				if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil {
-					guest = refreshed
+		now := time.Now()
+		if e == nil && s.windowsGuest == nil && s.macosGuest == nil && guestClockSkewIssue(guest, now) != "" {
+			allowLiveClockStep := true
+			if s.hasActiveTerminals() && guest.UnixTimeMs != nil {
+				deltaMs := now.UnixMilli() - *guest.UnixTimeMs
+				// Never step guest wall-clock backwards or across a multi-minute jump
+				// while live Claude CLI/shell sessions are running.
+				if deltaMs < 0 || deltaMs > int64((5*time.Minute)/time.Millisecond) {
+					allowLiveClockStep = false
+				}
+			}
+			if allowLiveClockStep {
+				if _, syncErr := s.guestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+					if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil {
+						guest = refreshed
+					}
 				}
 			}
 		}

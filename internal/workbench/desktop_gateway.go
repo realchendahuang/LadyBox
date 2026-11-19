@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -34,9 +33,8 @@ type DesktopLocalStatus struct {
 }
 
 var (
-	errDesktopLocalLocked = errors.New("请先切回本机解锁账户，再停止本机环境")
-	errViewChanged        = errors.New("工作环境已切换，请刷新后重试")
-	errCandidateChanged   = errors.New("候选连接已取消或发生变化，请重新选择")
+	errViewChanged      = errors.New("工作环境已切换，请刷新后重试")
+	errCandidateChanged = errors.New("候选连接已取消或发生变化，请重新选择")
 )
 
 type desktopCandidate struct {
@@ -311,36 +309,11 @@ func (d *desktopGateway) stopLocalCard(ctx context.Context, in switchRequest) er
 	return nil
 }
 
-func suspendLocalView(ctx context.Context, t *desktopTarget) error {
-	session, err := t.acquire()
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, session.Origin+"/api/account/suspend", strings.NewReader("{}"))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Origin", session.Origin)
-	req.Header.Set("Content-Type", "application/json")
-	response, err := session.Client.Do(req)
-	if err != nil {
-		return errors.New("未能锁定本机会话，请重新连接本机工作台")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusLocked {
-		return errors.New("本机工作台未确认账户锁定")
-	}
-	return nil
-}
-
 func (d *desktopGateway) leaveLocal(ctx context.Context, in switchRequest, old *desktopTarget) error {
 	switch in.LocalAction {
 	case "stop":
 		return d.stopLocal(ctx, in.LocalControllerID)
 	case "keep":
-		if old != nil && old.mode == "local" {
-			return suspendLocalView(ctx, old)
-		}
 		return nil
 	case "", "auto":
 		if d.local == nil {
@@ -353,14 +326,8 @@ func (d *desktopGateway) leaveLocal(ctx context.Context, in switchRequest, old *
 		if !st.ServiceRunning {
 			return nil
 		}
-		released, err := d.local.ReleaseOwnedIdle(ctx, st)
-		if err != nil {
-			return err
-		}
-		if !released && old != nil && old.mode == "local" && old.state().State == "connected" {
-			return suspendLocalView(ctx, old)
-		}
-		return nil
+		_, err = d.local.ReleaseOwnedIdle(ctx, st)
+		return err
 	default:
 		return errors.New("本机处理方式无效")
 	}
@@ -410,18 +377,11 @@ func (d *desktopGateway) freezeView() func() {
 	}
 }
 
-func (d *desktopGateway) disconnect(ctx context.Context, in switchRequest) error {
+func (d *desktopGateway) disconnect(_ context.Context, in switchRequest) error {
 	d.change.Lock()
 	defer d.change.Unlock()
 	if err := d.checkGeneration(in.ConnectionID); err != nil {
 		return err
-	}
-	resume := d.freezeView()
-	defer resume()
-	if t := d.active; t != nil && t.mode == "local" && t.state().State == "connected" {
-		if err := suspendLocalView(ctx, t); err != nil {
-			return err
-		}
 	}
 	d.clearSelection()
 	return nil
@@ -460,19 +420,10 @@ func (d *desktopGateway) close() {
 	d.mu.Lock()
 	d.closed = true
 	d.mu.Unlock()
-	if t := d.active; t != nil && t.mode == "local" && t.state().State == "connected" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = suspendLocalView(ctx, t)
-		cancel()
-	}
 	d.clearSelection()
 }
 
 func (d *desktopGateway) handle(path string, w http.ResponseWriter, r *http.Request) bool {
-	if path == "trusted-login" {
-		d.trustedLogin(w, r)
-		return true
-	}
 	if path == "local-status" && r.Method == http.MethodGet {
 		if d.local == nil {
 			jsonReply(w, DesktopLocalStatus{Known: true})
@@ -523,11 +474,7 @@ func (d *desktopGateway) handle(path string, w http.ResponseWriter, r *http.Requ
 		err = d.stopLocalCard(r.Context(), in)
 	}
 	if err != nil {
-		code := http.StatusConflict
-		if errors.Is(err, errDesktopLocalLocked) {
-			code = http.StatusLocked
-		}
-		http.Error(w, err.Error(), code)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return true
 	}
 	jsonReply(w, d.context())

@@ -16,7 +16,7 @@ spec.loader.exec_module(helper)
 
 class DownloadSaveTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='cage-download-test-')
+        self.temp = tempfile.TemporaryDirectory(prefix='ws-download-test-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.source = self.root / 'source'
@@ -41,7 +41,7 @@ class DownloadSaveTests(unittest.TestCase):
         self.assertEqual(Path(result['path']).read_bytes(), self.source.read_bytes())
         self.assertEqual((destination / 'report.txt').read_text(), 'original')
         self.assertTrue((destination / 'report (1).txt').is_symlink())
-        self.assertFalse(list(destination.glob('.cage-download-*')))
+        self.assertFalse(list(destination.glob('.ws-download-*')))
 
     def test_write_failure_keeps_source_and_publishes_no_partial_file(self):
         with mock.patch.object(helper.os, 'fsync', side_effect=OSError(errno.ENOSPC, 'full')):

@@ -131,6 +131,23 @@ func (s Store) Find(id string) (Node, bool) {
 	}
 	return Node{}, false
 }
+func (s Store) FindByIDOrName(ref string) (Node, bool) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return Node{}, false
+	}
+	if n, ok := s.Find(ref); ok {
+		return n, true
+	}
+	for _, src := range s.Sources {
+		for _, n := range src.Nodes {
+			if strings.EqualFold(strings.TrimSpace(n.Name), ref) {
+				return n, true
+			}
+		}
+	}
+	return Node{}, false
+}
 func (s Store) Count() int {
 	n := 0
 	for _, src := range s.Sources {
@@ -281,10 +298,12 @@ func (s Store) Runtime(profile string) ([]byte, error) {
 	proxies := []map[string]any{}
 	for _, src := range s.Sources {
 		for _, n := range src.Nodes {
-			config := make(map[string]any, len(n.Config))
+			config := make(map[string]any, len(n.Config)+2)
 			for key, value := range n.Config {
 				config[key] = value
 			}
+			config["udp"] = false
+			config["ip-version"] = "ipv4"
 			// Older stores may contain legacy headers accepted before normalization.
 			if err := normalizeWebSocket(config); err != nil {
 				return nil, fmt.Errorf("节点 %q：%w", n.Name, err)
@@ -301,7 +320,17 @@ func (s Store) Runtime(profile string) ([]byte, error) {
 	// Infrastructure DNS bootstraps only the core's server domains. Guest DNS
 	// remains behind Cage Egress, and there is no host-system resolver fallback.
 	dns := map[string]any{"enable": true, "ipv6": false, "use-hosts": false, "use-system-hosts": false, "default-nameserver": BootstrapDNSURLs(), "proxy-server-nameserver": BootstrapDNSURLs(), "nameserver": []string{"https://1.1.1.1/dns-query#" + Group}}
-	config := map[string]any{"mixed-port": s.Port, "bind-address": "127.0.0.1", "allow-lan": false, "authentication": []string{"cage:" + s.Auth}, "skip-auth-prefixes": []string{}, "mode": "rule", "ipv6": false, "log-level": "warning", "find-process-mode": "off", "external-controller-unix": Socket(profile), "tun": map[string]any{"enable": false}, "dns": dns, "geo-auto-update": false, "profile": map[string]any{"store-selected": false}, "proxies": proxies, "proxy-groups": []any{map[string]any{"name": Group, "type": "select", "proxies": []string{s.Selected}}}, "rules": []string{"MATCH," + Group}}
+	sniffer := map[string]any{
+		"enable":               true,
+		"force-dns-mapping":    true,
+		"parse-pure-ip":        true,
+		"override-destination": true,
+		"sniff": map[string]any{
+			"HTTP": map[string]any{"ports": []int{80, 8080}, "override-destination": true},
+			"TLS":  map[string]any{"ports": []int{443, 8443}},
+		},
+	}
+	config := map[string]any{"mixed-port": s.Port, "bind-address": "127.0.0.1", "allow-lan": false, "authentication": []string{"cage:" + s.Auth}, "skip-auth-prefixes": []string{}, "mode": "rule", "ipv6": false, "log-level": "warning", "find-process-mode": "off", "external-controller-unix": Socket(profile), "secret": s.Auth, "sniffer": sniffer, "tun": map[string]any{"enable": false}, "dns": dns, "geo-auto-update": false, "profile": map[string]any{"store-selected": false}, "proxies": proxies, "proxy-groups": []any{map[string]any{"name": Group, "type": "select", "proxies": []string{s.Selected}}}, "rules": []string{"MATCH," + Group}}
 	// Measure a request on the established connection rather than folding
 	// protocol and TLS setup into the node's displayed HTTP latency.
 	config["unified-delay"] = true

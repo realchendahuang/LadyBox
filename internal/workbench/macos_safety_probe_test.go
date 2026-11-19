@@ -44,7 +44,7 @@ Module._load = function(name, ...args) {
     execFileSync(command, args) {
       if (command === '/usr/sbin/netstat') return 'Internet6:\n' + scenario.routes;
       if (command === '/sbin/route') return 'interface: ' + scenario.iface;
-      if (command === '/usr/local/libexec/cage-macos-ipv6-check') {
+      if (command === '/usr/local/libexec/ws-macos-ipv6-check') {
         if (args[0] === 'default') return '{"globalSources":0,"boundIndex":0,"result":"no-route"}';
         if (args[0] === 'link') {
           if (args[1] !== scenario.iface) throw Error('wrong interface');

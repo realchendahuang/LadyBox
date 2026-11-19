@@ -11,21 +11,11 @@ import { relayMacOSBrowser, serveMacOSBrowser } from "./macos-browser-service.mj
 import { lstat, readFile } from "node:fs/promises";
 import { checkedBrowserProfile } from "./browser-protocol.mjs";
 
-const data = path.join(homedir(), "Library", "Application Support", "Cage");
+const data = path.join(homedir(), "Library", "Application Support", "Workbench");
 const editors = new Map();
 
 async function resolveEditorFolder(id) {
-  const natural = path.join(homedir(), "Projects", id);
-  const legacy = path.join(homedir(), "Cage", "Projects", id);
-  try {
-    await lstat(natural);
-    return natural;
-  } catch {}
-  try {
-    await lstat(legacy);
-    return legacy;
-  } catch {}
-  return natural;
+  return path.join(homedir(), "Projects", id);
 }
 
 async function openIsolatedEditorWindow(url, id, fallbackLaunch) {
@@ -40,7 +30,9 @@ async function openIsolatedEditorWindow(url, id, fallbackLaunch) {
       "--no-default-browser-check",
       "--disable-sync",
       "--disable-background-networking",
+      "--disable-quic",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--enforce-webrtc-ip-permission-check",
       "--app=" + url,
     ], { detached: true, stdio: "ignore" });
     child.unref();
@@ -64,7 +56,7 @@ async function openEditor(id, restart, launch) {
     const config = path.join(directory, id + ".yaml");
     await mkdir(directory, { mode: 0o700, recursive: true });
     await writeFile(config, "bind-addr: 127.0.0.1:0\nauth: password\npassword: " + password + "\ncert: false\n", { mode: 0o600 });
-    const child = spawn("/usr/local/libexec/cage-macos-terminal", ["--editor", folder], { stdio: "pipe" });
+    const child = spawn("/usr/local/libexec/ws-macos-terminal", ["--editor", folder], { stdio: "pipe" });
     child.stdin.on("error", () => {});
     editor = { child, password, config };
     editors.set(id, editor);
@@ -110,10 +102,10 @@ async function openEditor(id, restart, launch) {
   finally { callback.close(); }
 }
 
-const marker = await lstat("/var/db/cage-guest-os");
+const marker = await lstat("/var/db/ws-guest-os");
 if (process.platform !== "darwin" || process.getuid() < 500 || !marker.isFile() || marker.uid !== 0 || (marker.mode & 0o022) ||
-    (await readFile("/var/db/cage-guest-os", "utf8")).trim() !== "macos") throw new Error("Cage browser requires its bound guest user");
-const directory = path.join(homedir(), "Library", "Caches", "dev.cage.GuestBrowser");
+    (await readFile("/var/db/ws-guest-os", "utf8")).trim() !== "macos") throw new Error("Guest browser requires its bound guest user");
+const directory = path.join(homedir(), "Library", "Caches", "local.ws.GuestBrowser");
 if (process.argv.length > 3 || process.argv[2] && process.argv[2] !== "--service" && process.argv[2] !== "--client")
   throw new Error("Unknown browser service operation");
 if (process.argv[2] !== "--service") {
@@ -121,7 +113,7 @@ if (process.argv[2] !== "--service") {
   // service and receive ownership capability metadata with the first reply.
   await relayMacOSBrowser(directory);
 } else {
-  const socket = path.join(homedir(), "Library", "Caches", "dev.cage.GuestClaudeWindow", "window.sock");
+  const socket = path.join(homedir(), "Library", "Caches", "local.ws.GuestClaudeWindow", "window.sock");
   const tailnet = createTailnetClient();
   void tailnet.restore().catch(() => {});
   const profile = async input => {

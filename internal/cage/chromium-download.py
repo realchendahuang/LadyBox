@@ -24,7 +24,7 @@ def stock_security_uri(uri):
     if uri.startswith("mirror+file:" + str(SECURITY_LIST) + "/"):
         if not SECURITY_LIST.is_file():
             return False
-        return SECURITY_LIST.read_text().startswith("# Cage managed Debian mirrors\n")
+        return SECURITY_LIST.read_text().startswith("# Managed Debian mirrors\n")
     return False
 
 
@@ -32,7 +32,7 @@ def security_mirrors():
     if not SECURITY_LIST.is_file():
         return []
     lines = SECURITY_LIST.read_text().splitlines()
-    if not lines or lines[0] != "# Cage managed Debian mirrors":
+    if not lines or lines[0] != "# Managed Debian mirrors":
         return []
     # Reuse only mirrors selected by the bounded reachability probe. Explicit
     # official preference and custom sources never cause hidden mirror requests.
@@ -61,7 +61,7 @@ class Progress(AcquireProgress):
 def fetch(package, version, target):
     hashes = apt_pkg.HashStringList()
     hashes.append(apt_pkg.HashString("SHA256", version.sha256))
-    partial = target.parent / "partial" / (target.name + ".cage")
+    partial = target.parent / "partial" / (target.name + ".part")
     for mirror in security_mirrors():
         print(f"Downloading {package} {version.version} from {mirror}", flush=True)
         progress = Progress(package, version.size)

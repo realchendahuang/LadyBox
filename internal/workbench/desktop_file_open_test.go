@@ -24,11 +24,11 @@ func TestNativeDesktopProjectPathsUseCurrentGuestMount(t *testing.T) {
 			var guest string
 			closed := make(chan struct{})
 			if system == "macos" {
-				s.macosGuest = &guestos.MacOSProfile{User: "cage"}
-				guest = macOSProjectPath("cage", project)
+				s.macosGuest = &guestos.MacOSProfile{User: "devuser"}
+				guest = macOSProjectPath("devuser", project)
 			} else {
 				s.windowsGuest = &guestos.WindowsProfile{}
-				guest = "C:/Cage/Projects/0123456789abcdef"
+				guest = "C:/Users/Guest/Projects/0123456789abcdef"
 				s.projectShares = map[string]*projectShare{project: {done: closed, windowsProject: &windowsProjectBinding{Path: guest, ID: "0123456789abcdef", Grant: "test"}}}
 			}
 			got, err := s.resolveDesktopProjectFile(guest+"/"+filepath.Base(file), []string{project})
@@ -127,10 +127,6 @@ func TestDesktopFileOpenAdmissionRejectsUntrustedRequests(t *testing.T) {
 		if w.Code != tc.code {
 			t.Fatal(w.Code, w.Body.String())
 		}
-	}
-	s.account.lock()
-	if w := request(s, "POST", path, s.origin, body, true); w.Code != 423 {
-		t.Fatal("locked file operation accepted", w.Code)
 	}
 }
 

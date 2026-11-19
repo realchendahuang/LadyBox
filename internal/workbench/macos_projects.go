@@ -35,7 +35,7 @@ func macOSLegacyProjectPath(user, hostDirectory string) string {
 // approval; do not accept an APFS directory or a stale mount as this project.
 var errMacOSProjectApproval = &projectShareError{Recovery: "project-approval", Message: "请在 Cage 显示的客机授权窗口中允许此项目，然后验证授权。"}
 
-const macProjectAgent = "/Applications/CageProjectAccess.app/Contents/MacOS/CageProjectAccess"
+const macProjectAgent = "/Applications/WsProjectAccess.app/Contents/MacOS/WsProjectAccess"
 const macProjectLoginCheck = `test "$(/usr/bin/stat -f %u /dev/console)" = "$(/usr/bin/id -u)" && /bin/launchctl print "gui/$(/usr/bin/id -u)" >/dev/null 2>&1`
 
 func macOSProjectPrepareError(err error) error {
@@ -113,23 +113,23 @@ func (s *Server) startMacOSProjectShare(ctx context.Context, hostDir, guestDir s
 	folder := shellescape.Quote(guestDir)
 
 	prepare := `set -e; ` + macProjectLoginCheck + ` || exit 73
-		test -x /usr/local/libexec/cage-sshfs && test -x ` + macProjectAgent + ` || exit 74
+		test -x /usr/local/libexec/ws-sshfs && test -x ` + macProjectAgent + ` || exit 74
 		p=` + folder + `; if /sbin/mount | /usr/bin/grep -Fq " on $p ("; then exit 76; fi; for d in "$HOME/Projects" "$p"; do
 		test ! -L "$d" || exit 77; if test ! -e "$d"; then /bin/mkdir -m 700 "$d" || exit 78; fi; test -d "$d" && test -O "$d" || exit 77
 	done; entries=$(/bin/ls -A "$p") || exit 78; test -z "$entries" || exit 77
-	/usr/bin/open -gj -a /Applications/CageProjectAccess.app || exit 79
-	if /usr/local/libexec/cage-sshfs --help 2>/dev/null | /usr/bin/grep -Fq 'cage_openwith='; then
+	/usr/bin/open -gj -a /Applications/WsProjectAccess.app || exit 79
+	if /usr/local/libexec/ws-sshfs --help 2>/dev/null | /usr/bin/grep -Fq 'ws_openwith='; then
 		printf '\nCAGE_SSHFS_OPENWITH\n'
 	fi`
 	capabilities, err := s.guestControl(ctx, prepare, "macos-project-prepare")
 	if err != nil {
 		return nil, macOSProjectPrepareError(err)
 	}
-	command := "exec /usr/local/libexec/cage-sshfs :/ " + folder +
+	command := "exec /usr/local/libexec/ws-sshfs :/ " + folder +
 		" -f -o slave,backend=fskit,nodev,nosuid,dir_cache=no"
 	if strings.Contains("\n"+string(capabilities)+"\n", "\nCAGE_SSHFS_OPENWITH\n") {
-		metadata := path.Join("/Users", s.macosGuest.User, "Library/Caches/dev.cage.GuestClaudeWindow/openwith.data")
-		command += " -o " + shellescape.Quote("cage_openwith="+metadata)
+		metadata := path.Join("/Users", s.macosGuest.User, "Library/Caches/local.ws.GuestClaudeWindow/openwith.data")
+		command += " -o " + shellescape.Quote("ws_openwith="+metadata)
 	}
 	cmd := s.sshCommand(s.lifetimeContext(), "-T", s.sshTarget(), "--", command)
 	stderr := &fileControlStderr{}
@@ -197,7 +197,7 @@ func macOSLegacyMountID(data []byte) (string, error) {
 }
 
 func (s *Server) probeMacOSProject(ctx context.Context, hostDir, guestDir string, share *projectShare) error {
-	probe, err := os.CreateTemp(hostDir, ".cage-mount-probe-*")
+	probe, err := os.CreateTemp(hostDir, ".ws-mount-probe-*")
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 
-const address = path.join(homedir(), "Library", "Caches", "dev.cage.GuestBrowser", "browser.sock");
+const address = path.join(homedir(), "Library", "Caches", "local.ws.GuestBrowser", "browser.sock");
 const socket = connect(address);
 try {
   await once(socket, "connect");
@@ -18,7 +18,7 @@ try {
       if (!["navigate", "audit", "editor"].includes(input.action)) throw Error();
       if (input.action === "editor") {
         input.workspace = path.basename(input.folder);
-        if (!/^[a-f0-9]{24}$/.test(input.workspace) || input.folder !== path.join(homedir(), "Cage", "Projects", input.workspace)) throw Error();
+        if (!/^[a-f0-9]{24}$/.test(input.workspace) || input.folder !== path.join(homedir(), "Projects", input.workspace)) throw Error();
       }
       socket.write(JSON.stringify({ method: "POST", path: "/" + input.action, input }) + "\n");
       const reply = await replies.next();

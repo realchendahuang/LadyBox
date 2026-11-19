@@ -11,7 +11,6 @@ const { BrowserClipboard } = await import(source("browser-clipboard.mjs"));
 const { UploadManager } = await import(source("browser-uploads.mjs"));
 const { DownloadManager } = await import(source("browser-downloads.mjs"));
 const { browserCookies } = await import(source("browser-cookies.mjs"));
-const { BrowserVault } = await import(source("browser-vault.mjs"));
 const { chromium } = await import(pathToFileURL(process.env.CAGE_BROWSER_TEST_PLAYWRIGHT));
 const payload = Buffer.alloc(131089);
 for (let index = 0; index < payload.length; index++) payload[index] = index % 251;
@@ -32,7 +31,7 @@ const service = createNativeBrowserService({
   directory: path.join(directory, "controller"), downloadDirectory: path.join(directory, "guest-saved"),
   executablePath: process.env.CAGE_BROWSER_TEST_CHROMIUM,
   chromium: { launchPersistentContext: async (...args) => browser = await chromium.launchPersistentContext(...args) },
-  modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies, BrowserVault },
+  modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies },
 });
 try {
   await service.request({ operation: "configure", input: { proxy: "http://127.0.0.1:18501" } });

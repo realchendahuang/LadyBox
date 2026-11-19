@@ -10,7 +10,7 @@ die "invalid probe mode" if @ARGV && !$server_readonly;
 # Two child processes connected only to one another. A local, read-only SFTP
 # endpoint substitutes for the project transport and no host files are shared.
 umask 077;
-my $tmp = tempdir('cage-check-XXXXXXXX', DIR => '/private/var/tmp', CLEANUP => 0);
+my $tmp = tempdir('ws-check-XXXXXXXX', DIR => '/private/var/tmp', CLEANUP => 0);
 my $source = "$tmp/source";
 my $mount = "$tmp/mount";
 my @children;
@@ -39,14 +39,14 @@ my $ok = eval {
     mkdir $source, 0700 or die "source";
     mkdir $mount, 0700 or die "target";
     open my $fixture, '>', "$source/readonly" or die "fixture";
-    print {$fixture} 'cage-readonly-probe' or die "fixture";
+    print {$fixture} 'ws-readonly-probe' or die "fixture";
     close $fixture or die "fixture";
     socketpair(my $a,my $b,AF_UNIX,SOCK_STREAM,PF_UNSPEC) or die "socketpair";
     push @children, spawn_peer($a,$b,'/usr/libexec/sftp-server','-R','-d',$source);
     # FSKit before macOS 26.4 cannot advertise a read-only mount. The SFTP
     # endpoint stays -R in both modes and remains the authority for writes.
     my $options = 'slave,'.($server_readonly ? '' : 'ro,').'quiet,backend=fskit,nodev,nosuid,dir_cache=no';
-    push @children, spawn_peer($b,$a,'/usr/local/libexec/cage-sshfs',":$source",$mount,'-f','-o',$options);
+    push @children, spawn_peer($b,$a,'/usr/local/libexec/ws-sshfs',":$source",$mount,'-f','-o',$options);
     close $a; close $b;
     for (1..35) {
         $attached = mounted_line();
@@ -61,7 +61,7 @@ my $ok = eval {
     open my $read, '<', "$mount/readonly" or die "read-only mount unreadable";
     my $content = do { local $/; <$read> };
     close $read or die "read-only mount unreadable";
-    die "wrong read-only source" unless $content eq 'cage-readonly-probe';
+    die "wrong read-only source" unless $content eq 'ws-readonly-probe';
     if (open my $write, '>', "$mount/forbidden") {
         close $write;
         die "read-only endpoint accepted a write";

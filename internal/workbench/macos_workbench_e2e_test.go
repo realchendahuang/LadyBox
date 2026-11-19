@@ -163,7 +163,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 		if os.Getenv("CAGE_TEST_MACOS_WORKBENCH_BOUNDARY") == "1" {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
-			probe, err := os.CreateTemp(project, ".cage-share-probe-*")
+			probe, err := os.CreateTemp(project, ".ws-share-probe-*")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +174,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			private, err := os.CreateTemp(s.profile, ".cage-private-probe-*")
+			private, err := os.CreateTemp(s.profile, ".ws-private-probe-*")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -369,7 +369,7 @@ func TestMacOSGuestIPv6LinkDrop(t *testing.T) {
 	}()
 	// Both IDs come from the selected instance's gate controller. No general
 	// diagnostic request can publish observed-frame evidence.
-	command := `iface=$(/sbin/route -n get -inet 198.18.0.254 | /usr/bin/awk '/interface:/{print $2}'); [[ "$iface" =~ ^(en|vmen|vmenet|vmnet|bridge|tap|lima)[0-9]+$ ]] || exit 1; /usr/local/libexec/cage-macos-ipv6-check link "$iface" ` + shellescape.Quote(state.RunID) + " " + shellescape.Quote(state.CheckID)
+	command := `iface=$(/sbin/route -n get -inet 198.18.0.254 | /usr/bin/awk '/interface:/{print $2}'); [[ "$iface" =~ ^(en|vmen|vmenet|vmnet|bridge|tap|lima)[0-9]+$ ]] || exit 1; /usr/local/libexec/ws-macos-ipv6-check link "$iface" ` + shellescape.Quote(state.RunID) + " " + shellescape.Quote(state.CheckID)
 	out, err := s.guest(ctx, command)
 	if err != nil || strings.TrimSpace(string(out)) != "sent" {
 		t.Fatalf("guest failed to submit the one-hop datagram: %v", err)

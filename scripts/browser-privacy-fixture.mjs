@@ -79,9 +79,9 @@ export async function createPrivacyController({ preferences, headless = true } =
     const marker = 'const input = JSON.parse(text || "{}");';
     assert.ok(source.includes(marker));
     assert.ok(source.includes('spawn(browserBinary, flags'), 'Update the isolated browser launch adapter');
-    const adapted = source.replaceAll('/home/cage-browser', directory)
+    const adapted = source.replaceAll('/home/webuser', directory)
       .replace('/etc/workbench/browser-control.json', join(directory, 'control.json'))
-      .replace('/usr/local/lib/cage-split', join(directory, 'extension'))
+      .replace('/usr/local/lib/ws-panes', join(directory, 'extension'))
       .replace('spawn(browserBinary, flags', `spawn(${JSON.stringify(browserPath)}, [...flags, "--use-mock-keychain", "--password-store=basic"]`)
       .replace('"--start-fullscreen",', headless ? '"--headless=new", "--disable-background-networking",' : '"--start-fullscreen", "--disable-background-networking",')
       .replace('server.listen(18500, "127.0.0.1");', 'server.listen(0,"127.0.0.1",()=>console.log("PORT="+server.address().port));')

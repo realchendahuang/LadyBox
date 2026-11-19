@@ -34,10 +34,9 @@ const open = async () => {
   });
 };
 const saved = async () => {
-  await page
-    .locator(".appearance-save-state")
-    .filter({ hasText: /更改自动保存|已同步 Codex 外观/ })
-    .waitFor();
+  await page.waitForFunction(
+    () => !document.querySelector(".appearance-save-state"),
+  );
 };
 const edit = async (label, value) => {
   const input = page.getByLabel(label, { exact: true });

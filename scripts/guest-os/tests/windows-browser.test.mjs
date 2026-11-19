@@ -18,7 +18,6 @@ const { UploadManager } = await import(moduleURL("browser-uploads.mjs"));
 const { DownloadManager } = await import(moduleURL("browser-downloads.mjs"));
 const { browserCookies } = await import(moduleURL("browser-cookies.mjs"));
 const { BrowserExtensions } = await import(moduleURL("browser-extensions.mjs"));
-const { BrowserVault } = await import(moduleURL("browser-vault.mjs"));
 
 test("Windows controller accepts only loopback proxy and HTTP pages without credentials", () => {
   assert.equal(checkedLoopbackProxy("http://127.0.0.1:18501"), "http://127.0.0.1:18501");
@@ -108,15 +107,15 @@ test("Windows controller uses --headless=new, de-fingerprints launch args, and i
           return fakeContext;
         },
       },
-      modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies, BrowserVault },
+      modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies },
     });
     await service.request({ operation: "configure", input: { proxy: "http://127.0.0.1:18501" } });
     const tabs = await service.request({ method: "GET", path: "/tabs", input: {} });
     assert.equal(launchOptions.headless, false, "regular Chrome must not use legacy Playwright headless:true");
     assert.ok(launchOptions.args.includes("--headless=new"), "must pass --headless=new");
     assert.ok(launchOptions.args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
-    assert.ok(!launchOptions.args.some(a => a.includes("cage-editor")), "must not leak cage-editor in Chrome argv");
-    assert.ok(!String(launchOptions.proxy?.bypass || "").includes("cage-editor"), "must not leak cage-editor in proxy bypass");
+    assert.ok(!launchOptions.args.some(a => a.includes("ws-editor") || a.includes("cage-editor")), "must not leak ws-editor in Chrome argv");
+    assert.ok(!String(launchOptions.proxy?.bypass || "").includes("ws-editor") && !String(launchOptions.proxy?.bypass || "").includes("cage-editor"), "must not leak ws-editor in proxy bypass");
 
     const tabId = tabs.active;
     const proof = await service.request({ method: "GET", path: "/frame-proof", input: {} });
@@ -162,9 +161,9 @@ async function fixture(t, configured = {}, overrides = {}) {
     platform: process.env.CAGE_BROWSER_TEST_PLATFORM,
     testing: true, headless: process.env.CAGE_BROWSER_TEST_HEADED !== "1", directory: path.join(root, "controller"), downloadDirectory: path.join(root, "saved"), executablePath,
     chromium: { launchPersistentContext: async (directory, options) => { launchOptions = options; return browserContext = await chromium.launchPersistentContext(directory, options); } },
-    modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies, BrowserVault, ...(process.env.CAGE_BROWSER_TEST_EXTENSIONS === "1" ? { BrowserExtensions } : {}) }, displayScale: 2,
+    modules: { BrowserClipboard, UploadManager, DownloadManager, browserCookies, ...(process.env.CAGE_BROWSER_TEST_EXTENSIONS === "1" ? { BrowserExtensions } : {}) }, displayScale: 2,
     splitDirectory: process.env.CAGE_BROWSER_TEST_SPLIT_DIRECTORY,
-    editor: async workspace => ({ url: `http://${workspace.slice(0, 16)}.cage-editor.localhost:${server.address().port}/editor-` + workspace }),
+    editor: async workspace => ({ url: `http://${workspace.slice(0, 16)}.ws-editor.localhost:${server.address().port}/editor-` + workspace }),
     ...overrides,
   };
   let service = createWindowsBrowserService(options);
@@ -306,7 +305,7 @@ integration("actual Chromium tabs restore and project switching retains unsaved 
 });
 (process.env.CAGE_BROWSER_TEST_PLATFORM === "darwin" ? test.skip : integration)("Windows private editor connection applies only the issued alias's HTML defaults through loopback", async t => {
   const f = await fixture(t), project = "d".repeat(16), connection = "e".repeat(32);
-  const url = new URL(f.url); url.hostname = project + ".cage-editor.localhost"; url.search = "?editor=" + project;
+  const url = new URL(f.url); url.hostname = project + ".ws-editor.localhost"; url.search = "?editor=" + project;
   const input = { workspace: project, connection, url: url.href, folder: f.root, trust_default: false };
   await f.call("new", { url: f.url + "/one" });
   const serviceConnection = { operation: "editor-connect", input };

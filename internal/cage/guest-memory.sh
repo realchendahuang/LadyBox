@@ -3,11 +3,11 @@
 # Containers share the host kernel. Their memory and swap limits belong to
 # the container cgroup; never load host modules or create swap devices here.
 if ! systemd-detect-virt --container --quiet; then
-sudo tee /usr/local/bin/cage-memory-start >/dev/null <<'SCRIPT'
+sudo tee /usr/local/bin/ws-memory-start >/dev/null <<'SCRIPT'
 #!/bin/sh
 set -eu
-if [ -f /run/cage-zram-device ]; then
-  device=$(cat /run/cage-zram-device)
+if [ -f /run/ws-zram-device ]; then
+  device=$(cat /run/ws-zram-device)
   if grep -q "^$device " /proc/swaps; then exit 0; fi
 fi
 modprobe zram
@@ -19,25 +19,25 @@ size=$(awk '/^MemTotal:/ { n=int($2*1024/4); if(n>2147483648)n=2147483648; print
 echo "$size" > "/sys/block/zram$number/disksize"
 mkswap "$device" >/dev/null
 swapon -p 100 "$device"
-printf '%s\n' "$device" > /run/cage-zram-device
+printf '%s\n' "$device" > /run/ws-zram-device
 trap - EXIT
 SCRIPT
-sudo chmod 0755 /usr/local/bin/cage-memory-start
-sudo tee /etc/systemd/system/cage-memory.service >/dev/null <<'UNIT'
+sudo chmod 0755 /usr/local/bin/ws-memory-start
+sudo tee /etc/systemd/system/ws-memory.service >/dev/null <<'UNIT'
 [Unit]
-Description=Cage compressed memory reserve
+Description=Compressed memory reserve
 After=systemd-modules-load.service
-Before=cage-browser.service cage-editor.service
+Before=ws-browser.service ws-editor.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/bin/cage-memory-start
+ExecStart=/usr/local/bin/ws-memory-start
 [Install]
 WantedBy=multi-user.target
 UNIT
 sudo systemctl daemon-reload
-sudo systemctl enable cage-memory.service >/dev/null
-if ! sudo systemctl start cage-memory.service; then
+sudo systemctl enable ws-memory.service >/dev/null
+if ! sudo systemctl start ws-memory.service; then
   printf 'Compressed memory reserve unavailable; automatic host memory management remains enabled.\n' >&2
 fi
 fi

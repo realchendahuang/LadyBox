@@ -40,7 +40,7 @@ func compressedClipboardCommand(script string) (string, error) {
 		return "", err
 	}
 	// 移除载荷参数后，辅助脚本仍收到原有操作参数，stdin 也仍用于剪贴板协议。
-	const bootstrap = `import base64,sys,zlib; exec(compile(zlib.decompress(base64.b64decode(sys.argv.pop(1))), '<cage-shared-clipboard>', 'exec'))`
+	const bootstrap = `import base64,sys,zlib; exec(compile(zlib.decompress(base64.b64decode(sys.argv.pop(1))), '<ws-shared-clipboard>', 'exec'))`
 	return "exec sudo -n /usr/bin/python3 -c " + shellescape.Quote(bootstrap) + " " +
 		base64.StdEncoding.EncodeToString(compressed.Bytes()), nil
 }
@@ -95,7 +95,7 @@ func (s *Server) clipboardCommand(ctx context.Context, operation string, selecti
 		if operation == "export" && selection.User != "guest" {
 			return nil, "", errors.New("剪贴板文件来源无效")
 		}
-		command := "exec '/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard' --client " + operation
+		command := "exec '/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard' --client " + operation
 		cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 		if operation == "export" {
 			data, _ := json.Marshal(selection.Paths)
@@ -119,7 +119,7 @@ func (s *Server) clipboardCommand(ctx context.Context, operation string, selecti
 		s.mu.Unlock()
 		command += " --import --session " + shellescape.Quote(session)
 	case "export":
-		if selection.User != "cage" && selection.User != "cage-browser" {
+		if selection.User != "devuser" && selection.User != "webuser" {
 			return nil, "", errors.New("剪贴板文件来源无效")
 		}
 		command += " --export-user " + selection.User + " --paths-stdin"
@@ -131,7 +131,7 @@ func (s *Server) clipboardCommand(ctx context.Context, operation string, selecti
 		data, _ := json.Marshal(selection.Paths)
 		cmd.Stdin = bytes.NewReader(data)
 	}
-	return cmd, "cage", nil
+	return cmd, "devuser", nil
 }
 
 type clipboardFileSelection struct {
@@ -342,7 +342,7 @@ func (s *Server) sharedClipboard(w http.ResponseWriter, r *http.Request) {
 				if json.Unmarshal(payload.Files, &paths) != nil || len(paths) == 0 || len(paths) > 100 {
 					return
 				}
-				if payload.Source != source && !(source == "cage" && payload.Source == "cage-browser") {
+				if payload.Source != source && !(source == "devuser" && payload.Source == "webuser") {
 					return
 				}
 				payload.Files, _ = json.Marshal(s.registerClipboardFiles(paths, payload.Source))

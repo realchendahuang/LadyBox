@@ -49,7 +49,12 @@ func TestMacOSInstallRecoveryIdentityFailuresAreDistinctAndRecorded(t *testing.T
 	if credentials.Code != http.StatusConflict || !strings.Contains(credentials.Body.String(), "暂时无法读取原客机凭据") {
 		t.Fatalf("missing credentials refusal: %d %s", credentials.Code, credentials.Body.String())
 	}
-	s.account = newSharedMacAccount(t)
+	if err := writePrivate(filepath.Join(s.profile, "mac-guest-credentials.json"), macGuestCredentialsRecord{
+		Version: 1,
+		Guests:  map[string]macGuestCredential{id.String(): {Username: "shihao", Password: "Fixture-Password-123456"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Without a guest disk the entry is not preparable yet.
 	undisked := trustedRecoveryRequest(s, http.MethodPost, `{"action":"prepare"}`)
 	if undisked.Code != http.StatusConflict || !strings.Contains(undisked.Body.String(), "磁盘或机器标识尚未就绪") {
@@ -79,7 +84,7 @@ func TestMacOSInstallRecoveryIdentityFailuresAreDistinctAndRecorded(t *testing.T
 	}
 	events := diagnosticEvents(t, s.profile)
 	for _, want := range []string{
-		"读取原客机凭据失败",
+		"准备恢复入口被拒绝：原客机凭据不完整",
 		"准备恢复入口被拒绝：原客机磁盘或机器标识尚未就绪",
 		"核对原客机磁盘身份失败",
 		"恢复入口身份校验未通过",
@@ -142,12 +147,12 @@ func TestPendingMacOSWithoutDiskReturnsToInstallerAdmission(t *testing.T) {
 			r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
 			w := httptest.NewRecorder()
 			s.start(w, r)
-			want := "请先注册或确认 Cage 账密"
 			if started {
-				want = "请先准备与原客机身份匹配的恢复入口"
-			}
-			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), want) || s.jobs.snapshot().Running {
-				t.Fatalf("wrong pending installation admission: %d %s", w.Code, w.Body.String())
+				if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "请先准备与原客机身份匹配的恢复入口") || s.jobs.snapshot().Running {
+					t.Fatalf("wrong started pending installation admission: %d %s", w.Code, w.Body.String())
+				}
+			} else if w.Code != http.StatusConflict || s.jobs.snapshot().Running {
+				t.Fatalf("wrong unstarted pending installation admission: %d %s", w.Code, w.Body.String())
 			}
 			pending, err := guestos.LoadInstallation(s.profile)
 			if err != nil || pending == nil || *pending != install {
@@ -207,7 +212,6 @@ func TestMacOSInstallRecoveryRouteAllowsOnlyUnstartedReselect(t *testing.T) {
 	}
 	for _, give := range []struct{ method, path string }{
 		{http.MethodDelete, "/api/environment/guest-systems/activate"},
-		{http.MethodDelete, "/api/account"},
 		{http.MethodPut, "/api/environment/guest-systems"},
 		{http.MethodPost, "/api/environment"},
 	} {

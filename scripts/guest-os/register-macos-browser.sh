@@ -2,13 +2,13 @@
 # Register the ordinary guest user's persistent browser service.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-[[ ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) && $(cat /var/db/cage-guest-os) == macos ]] || exit 2
+[[ ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) && $(cat /var/db/ws-guest-os) == macos ]] || exit 2
 [[ $# == 0 || ( $# == 1 && $1 == --prepare ) ]] || exit 2
 uid=$(id -u)
 [[ $uid -ge 500 ]] || exit 2
-base=/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0
+base=/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0
 [[ -x $base/editor/lib/node && -f $base/controller/macos-native-browser.mjs && -f $base/controller/macos-browser-service.mjs ]] || exit 1
-label=dev.cage.GuestBrowser
+label=local.ws.GuestBrowser
 cache="$HOME/Library/Caches/$label"
 agents="$HOME/Library/LaunchAgents"
 agent="$agents/$label.plist"

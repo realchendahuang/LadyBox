@@ -173,7 +173,7 @@ export function installAgentNativeConsumer(dependencies, environment = globalThi
   environment.window.addEventListener("cage-session-ready", start);
   environment.window.addEventListener("pagehide", () => consumer.stop());
   environment.window.addEventListener("pageshow", start);
-  // A fresh launch URL must first be exchanged by ClientRoot/AccountProvider.
+  // A fresh launch URL must first be exchanged by ClientRoot.
   // Existing windows without a fragment already hold their session cookie.
   if (!environment.location?.hash) start();
 }

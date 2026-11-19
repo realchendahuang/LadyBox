@@ -129,7 +129,7 @@ internal static unsafe partial class RemoteNetworkPolicy
     }
 
     private static Guid Key(WindowsProfile profile, string name) => new(SHA256.HashData(
-        Encoding.UTF8.GetBytes($"Cage.Remote.Network/v1\0{profile.VM:D}\0{profile.SID}\0{name}")).AsSpan(0, 16));
+        Encoding.UTF8.GetBytes($"Ws.App.Network/v1\0{profile.VM:D}\0{profile.SID}\0{name}")).AsSpan(0, 16));
 
     private static bool Matches(IntPtr pointer, Guid key, Guid sublayer, Guid layer, byte[] descriptor)
     {

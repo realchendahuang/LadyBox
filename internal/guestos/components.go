@@ -19,8 +19,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/version"
 )
 
-const MacOSBrowserTools = "/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0"
-const MacOSCLIRuntime = "/usr/local/libexec/cage-cli-runtime-2.1.311-py3.13.18-git2.56.0"
+const MacOSBrowserTools = "/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0"
+const MacOSCLIRuntime = "/usr/local/libexec/ws-cli-runtime-2.1.311-py3.13.18-git2.56.0"
 
 type NativeComponentFile struct {
 	Source          string `json:"source"`
@@ -43,9 +43,9 @@ func RequiredNativeComponents(kit, system string) (NativeComponentManifest, erro
 	if system != MacOS && system != Windows11 {
 		return manifest, errors.New("原生客机系统无效")
 	}
-	essential := []string{"payload/Cage.GuestClipboard.exe", "payload/cage-guest-files.exe", "payload/cage-guest-boot.exe", "payload/Cage.HyperVManager.exe", "payload/windows-browser.mjs"}
+	essential := []string{"payload/WsGuestBridge.exe", "payload/ws-guest-files.exe", "payload/ws-guest-boot.exe", "payload/Cage.HyperVManager.exe", "payload/windows-browser.mjs"}
 	if system == MacOS {
-		essential = []string{"Cage Guest Window.app/Contents/MacOS/CageGuestWindow", "Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard", "project/cage-sshfs", "project/cage-macos-terminal", "native-browser/macos-native-browser.mjs", "native-browser/macos-browser-service.mjs", "native-browser/macos-browser-window.mjs", "register-macos-browser.sh", "macos-cli.py", "cli_channel.py"}
+		essential = []string{"Workspace Window.app/Contents/MacOS/WsGuestWindow", "Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard", "project/ws-sshfs", "project/ws-macos-terminal", "native-browser/macos-native-browser.mjs", "native-browser/macos-browser-service.mjs", "native-browser/macos-browser-window.mjs", "register-macos-browser.sh", "macos-cli.py", "cli_channel.py"}
 	}
 	for _, relative := range essential {
 		info, err := os.Lstat(filepath.Join(kit, filepath.FromSlash(relative)))
@@ -103,8 +103,8 @@ func RequiredNativeComponents(kit, system string) (NativeComponentManifest, erro
 			installed = hex.EncodeToString(rewritten[:])
 		}
 		manifest.Files = append(manifest.Files, NativeComponentFile{Source: relative, Target: target, SHA256: digest, InstalledSHA256: installed})
-		if system == Windows11 && relative == "payload/Cage.GuestClipboard.exe" {
-			manifest.Files = append(manifest.Files, NativeComponentFile{Source: relative, Target: "network/Cage.GuestNetwork.exe", SHA256: digest, InstalledSHA256: installed})
+		if system == Windows11 && relative == "payload/WsGuestBridge.exe" {
+			manifest.Files = append(manifest.Files, NativeComponentFile{Source: relative, Target: "network/WsGuestNetwork.exe", SHA256: digest, InstalledSHA256: installed})
 		}
 		return nil
 	})
@@ -159,31 +159,31 @@ func nativeComponentTarget(source, system string) string {
 		return "bridge/" + name
 	}
 	switch {
-	case strings.HasPrefix(source, "Cage ") && strings.Contains(source, ".app/"):
+	case strings.HasPrefix(source, "Workspace ") && strings.Contains(source, ".app/"):
 		return "/Applications/" + source
-	case strings.HasPrefix(source, "project/CageProjectAccess.app/"):
+	case strings.HasPrefix(source, "project/WsProjectAccess.app/"):
 		return "/Applications/" + strings.TrimPrefix(source, "project/")
 	case strings.HasPrefix(source, "native-browser/"):
 		return MacOSBrowserTools + "/controller/" + strings.TrimPrefix(source, "native-browser/")
 	}
 	targets := map[string]string{
-		"cage-guest-check":                "/usr/local/libexec/cage-guest-check",
-		"project/cage-sshfs":              "/usr/local/libexec/cage-sshfs",
-		"project/cage-macos-terminal":     "/usr/local/libexec/cage-macos-terminal",
-		"cage-finish-initial-setup":       "/usr/local/libexec/cage-finish-initial-setup",
-		"cage-macos-ipv6-check":           "/usr/local/libexec/cage-macos-ipv6-check",
-		"macos-browser.mjs":               "/usr/local/libexec/cage-macos-browser.mjs",
-		"cage-macos-editor":               "/usr/local/libexec/cage-macos-editor",
-		"enable-macos-screensharing.sh":   "/usr/local/libexec/cage-enable-screensharing",
-		"register-macos-claude-window.sh": "/usr/local/libexec/cage-register-claude-window",
-		"register-macos-clipboard.sh":     "/usr/local/libexec/cage-register-clipboard",
-		"register-macos-browser.sh":       "/usr/local/libexec/cage-register-browser",
-		"macos-cli.py":                    "/usr/local/libexec/cage-cli/macos-cli.py",
-		"client_runtime.py":               "/usr/local/libexec/cage-cli/client_runtime.py",
-		"cli_channel.py":                  "/usr/local/libexec/cage-cli/cli_channel.py",
-		"cli_channel.resume.md":           "/usr/local/libexec/cage-cli/cli_channel.resume.md",
-		"claude_account_resume.md":        "/usr/local/libexec/cage-cli/cli_channel.account-resume.md",
-		"claude-account.py":               "/usr/local/libexec/cage-cli/bin/ws-cli-account",
+		"ws-guest-check":                  "/usr/local/libexec/ws-guest-check",
+		"project/ws-sshfs":                "/usr/local/libexec/ws-sshfs",
+		"project/ws-macos-terminal":       "/usr/local/libexec/ws-macos-terminal",
+		"ws-finish-initial-setup":         "/usr/local/libexec/ws-finish-initial-setup",
+		"ws-macos-ipv6-check":             "/usr/local/libexec/ws-macos-ipv6-check",
+		"macos-browser.mjs":               "/usr/local/libexec/ws-macos-browser.mjs",
+		"cage-macos-editor":               "/usr/local/libexec/ws-macos-editor",
+		"enable-macos-screensharing.sh":   "/usr/local/libexec/ws-enable-screensharing",
+		"register-macos-claude-window.sh": "/usr/local/libexec/ws-register-claude-window",
+		"register-macos-clipboard.sh":     "/usr/local/libexec/ws-register-clipboard",
+		"register-macos-browser.sh":       "/usr/local/libexec/ws-register-browser",
+		"macos-cli.py":                    "/usr/local/libexec/ws-cli/macos-cli.py",
+		"client_runtime.py":               "/usr/local/libexec/ws-cli/client_runtime.py",
+		"cli_channel.py":                  "/usr/local/libexec/ws-cli/cli_channel.py",
+		"cli_channel.resume.md":           "/usr/local/libexec/ws-cli/cli_channel.resume.md",
+		"claude_account_resume.md":        "/usr/local/libexec/ws-cli/cli_channel.account-resume.md",
+		"claude-account.py":               "/usr/local/libexec/ws-cli/bin/ws-cli-account",
 	}
 	return targets[source]
 }
@@ -210,7 +210,7 @@ func (m NativeComponentManifest) Validate() error {
 		if file.Target != "" && seen["\x00"+file.Target] {
 			return errors.New("原生组件安装位置重复")
 		}
-		if file.Target != "" && m.System == MacOS && !strings.HasPrefix(file.Target, "/Applications/Cage") && !strings.HasPrefix(file.Target, "/usr/local/libexec/cage-") {
+		if file.Target != "" && m.System == MacOS && !strings.HasPrefix(file.Target, "/Applications/Workspace ") && !strings.HasPrefix(file.Target, "/Applications/Ws") && !strings.HasPrefix(file.Target, "/usr/local/libexec/ws-") {
 			return errors.New("macOS 组件安装位置无效")
 		}
 		if file.Target != "" && m.System == Windows11 && !strings.HasPrefix(file.Target, "bridge/") && !strings.HasPrefix(file.Target, "network/") {

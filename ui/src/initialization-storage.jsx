@@ -41,11 +41,11 @@ export function InitializationStorage({ value, onChange, disabled }) {
           </button>
         )}
       </div>
-      <small className="initialization-storage-note">
-        {value?.location.has_environment
-          ? "已有虚拟磁盘，继续使用原目录（完成后可在设置中迁移）。"
-          : "这是 Lady Box 的环境数据目录。更新、重装或卸载应用会保留这里的数据；请勿手动删除。"}
-      </small>
+      {value?.location.has_environment && (
+        <small className="initialization-storage-note">
+          已有虚拟磁盘，将继续使用原目录
+        </small>
+      )}
       {error && (
         <p role="alert" className="initialization-inline-error">
           {error}

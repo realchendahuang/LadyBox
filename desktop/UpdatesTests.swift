@@ -43,7 +43,7 @@ enum UpdatesTests {
             try expect(String(data: inherited, encoding: .utf8) == pinned.path, "actual child process inherits absolute profile")
         }
         let personalFiles = [
-            "account.json", "favorites.json", "projects.json", "appearance.json", "workbench.json",
+            "desktop-keyring.json", "favorites.json", "projects.json", "appearance.json", "workbench.json",
             "state/lima/persistent/disk", "webview/data/Local Storage/leveldb/000001.log",
             "workspace/project.txt"
         ]

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Profile = 'C:\ProgramData\Cage Remote\windows-guest.json',
+    [string]$Profile = 'C:\ProgramData\Workbench Remote\windows-guest.json',
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Packages,
     [Parameter(Mandatory)][string]$Manifest
@@ -33,10 +33,10 @@ foreach ($path in @($receipt,$failure)) {
     Set-Acl -LiteralPath $path -AclObject $acl
     [IO.File]::WriteAllText($path,'')
 }
-$taskName = 'Cage Remote CLI Setup ' + $binding.vm_id
+$taskName = 'Workbench Remote CLI Setup ' + $binding.vm_id
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'A CLI setup task already exists; preserve the active installation.' }
 function Quote-PS([string]$value) { return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($value) + "'" }
-$toolPath = if ($binding.sandbox_package) { 'AppData\Local\Programs\Tools' } else { 'Cage\CLI\tools' }
+$toolPath = if ($binding.sandbox_package) { 'AppData\Local\Programs\Tools' } else { 'Workbench\CLI\tools' }
 $command = '$ErrorActionPreference=''Stop''; try { & ' + (Quote-PS (Join-Path $bridge 'install-cli.ps1')) + ' -BundleDirectory ' + (Quote-PS $stage) + ' -BridgeDirectory ' + (Quote-PS $bridge) + ' -ToolDirectory (Join-Path $env:USERPROFILE ' + (Quote-PS $toolPath) + ') -WorkbenchSetup; exit 0 } catch { [IO.File]::WriteAllText(' + (Quote-PS $failure) + ',$_.Exception.Message); exit 1 }'
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + $encoded)

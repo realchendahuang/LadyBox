@@ -60,7 +60,6 @@ export function InitializationChecks({ status, busy, onWorkspace, onCheck, onSta
         )}
         {code === "project-directory" && <button disabled={busy} onClick={onDiagnostics}>查看诊断记录</button>}
       </div>
-      <p className="mac-setup-retention">检查通过前客机外网保持关闭，已有安装与文件保留。</p>
     </section>
   );
 }
@@ -89,7 +88,7 @@ export function InitializationDetails({ status }) {
         </>
       )}
       <h3>操作记录</h3>
-      <pre className="job-log">{job.log || "当前操作没有额外日志。失败原因显示在上方，完整记录可在「日志与诊断」中导出。"}</pre>
+      <pre className="job-log">{job.log || "暂无日志"}</pre>
     </div>
   );
 }

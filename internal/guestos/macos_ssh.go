@@ -95,7 +95,7 @@ func MacOSProvisionUser(profile string) (string, error) {
 		if len(fields) == 0 || !strings.EqualFold(fields[0], "User") {
 			continue
 		}
-		if len(fields) != 2 || user != "" || (fields[1] != "cage" && fields[1] != "cageprovision") {
+		if len(fields) != 2 || user != "" || (fields[1] != "devuser" && fields[1] != "wsprovision") {
 			return "", errors.New("macOS 客机安装账户配置无效")
 		}
 		user = fields[1]

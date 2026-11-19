@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Sources,
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Install
 )
 $ErrorActionPreference = 'Stop'
@@ -27,7 +27,7 @@ Copy-Item -LiteralPath $configPath -Destination (Join-Path $Root "config.before-
 $env:LADYBOX_CONFIG = $configPath
 & (Join-Path $Install 'cage.exe') proxy-stop
 if ($LASTEXITCODE) { throw 'Could not stop the existing managed proxy.' }
-$taskName = 'Cage Remote Proxy ' + $binding.vm_id
+$taskName = 'Workbench Remote Proxy ' + $binding.vm_id
 if ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName }
 $utf8 = [Text.UTF8Encoding]::new($false)
 [IO.File]::WriteAllText($sourcePath, ($candidate | ConvertTo-Json -Depth 40), $utf8)

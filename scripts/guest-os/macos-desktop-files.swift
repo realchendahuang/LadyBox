@@ -153,7 +153,7 @@ private func clipboardRequest(_ request: [String: Any]) async throws -> [String:
     return try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard")
+            process.executableURL = URL(fileURLWithPath: "/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard")
             process.arguments = ["--client", "request"]
             let input = Pipe(), output = Pipe()
             process.standardInput = input
@@ -348,7 +348,7 @@ final class MacDesktopFiles {
             var info = stat()
             let url = URL(fileURLWithPath: path)
             guard url.standardizedFileURL.path == path, path.hasPrefix("/"), !path.contains("\0"),
-                  url.deletingLastPathComponent().lastPathComponent.hasPrefix("cage-clipboard-"),
+                  url.deletingLastPathComponent().lastPathComponent.hasPrefix("ws-clipboard-"),
                   lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(), info.st_size <= 2 * 1024 * 1024 * 1024 else {
                 throw Failure(8, "attachment_path_invalid")
             }

@@ -3,7 +3,7 @@ param([guid]$VMId,[string]$GUIUserSID,[string]$Stage,[string]$ArchiveSHA256,[boo
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 if ([guid](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $VMId -or
-    $GUIUserSID -notmatch '^S-1-5-21-' -or $Stage -notlike (Join-Path $env:ProgramFiles 'Cage Component Update\*')) { throw '组件更新目标与客机身份不一致。' }
+    $GUIUserSID -notmatch '^S-1-5-21-' -or $Stage -notlike (Join-Path $env:ProgramFiles 'Workbench Component Update\*')) { throw '组件更新目标与客机身份不一致。' }
 function Assert-LocalFile([string]$Path) {
     for ($entry=Get-Item -LiteralPath $Path -Force; $entry; $entry=if ($entry -is [IO.FileInfo]) {$entry.Directory} else {$entry.Parent}) {
         if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '组件目录包含文件链接。' }
@@ -16,7 +16,7 @@ if ((Get-FileHash -LiteralPath $archive).Hash -ne $ArchiveSHA256) { throw '传�
 if ($LASTEXITCODE) { throw '无法展开已校验的组件包。' }
 $manifest=Get-Content -LiteralPath (Join-Path $Stage 'native-components.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($manifest.protocol -ne 1 -or $manifest.system -cne 'windows-11' -or $manifest.revision -notmatch '^[a-f0-9]{64}$' -or @($manifest.files).Count -notin 1..10000) { throw '客机组件清单无效。' }
-$roots=@{bridge=(Join-Path $env:ProgramFiles ('Cage Guest Bridge\'+$VMId));network=(Join-Path $env:ProgramFiles ('Cage Guest Network\'+$VMId))}
+$roots=@{bridge=(Join-Path $env:ProgramFiles ('Workbench Guest Bridge\'+$VMId));network=(Join-Path $env:ProgramFiles ('Workbench Guest Network\'+$VMId))}
 foreach ($root in $roots.Values) { Assert-LocalFile $root }
 $targets=@{}
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $Stage 'files') -File -Recurse -Force) {
@@ -30,17 +30,17 @@ foreach ($entry in $manifest.files) {
     if (!$entry.target) { continue }
     if (!$targets.ContainsKey($entry.target) -or (Get-FileHash -LiteralPath (Join-Path $Stage ('files/'+$entry.target))).Hash -ne $entry.installed_sha256) { throw '待安装组件与清单不一致。' }
 }
-$guiTask="Cage-GUI-Bridge-$VMId-$GUIUserSID"
-$networkTask="Cage-Packet-Bridge-$VMId"
+$guiTask="WsGuiBridge-$VMId-$GUIUserSID"
+$networkTask="WsNetBridge-$VMId"
 $tasks=@()
-foreach ($spec in @(@($guiTask,'bridge','Cage.GuestClipboard.exe',"Cage protected GUI bridge $VMId $GUIUserSID"),@($networkTask,'network','Cage.GuestNetwork.exe',"Cage protected packet bridge $VMId $GUIUserSID"))) {
+foreach ($spec in @(@($guiTask,'bridge','WsGuestBridge.exe',"Workbench GUI bridge $VMId $GUIUserSID"),@($networkTask,'network','WsGuestNetwork.exe',"Workbench packet bridge $VMId $GUIUserSID"))) {
     $task=Get-ScheduledTask -TaskName $spec[0]
     if ($task.Description -cne $spec[3] -or $task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ine (Join-Path $roots[$spec[1]] $spec[2])) { throw '客机后台任务与已绑定组件不一致。' }
     $tasks+=@{Name=$spec[0];Active=($task.State -eq 'Running')}
 }
-$bootName='Cage-Workbench-Boot-'+$VMId.ToString('D')
+$bootName='WsBootSvc-'+$VMId.ToString('D')
 $boot=Get-CimInstance Win32_Service -Filter "Name='$bootName'"
-if ($boot -and ($boot.StartName -ne 'LocalSystem' -or $boot.PathName -cne ('"'+(Join-Path $roots.bridge 'cage-guest-boot.exe')+'" '+$VMId.ToString('D')))) { throw '客机启动服务与已绑定组件不一致。' }
+if ($boot -and ($boot.StartName -ne 'LocalSystem' -or $boot.PathName -cne ('"'+(Join-Path $roots.bridge 'ws-guest-boot.exe')+'" '+$VMId.ToString('D')))) { throw '客机启动服务与已绑定组件不一致。' }
 $backup=Join-Path $Stage 'backup'
 $null=New-Item -ItemType Directory -Path $backup
 $changed=[Collections.Generic.List[object]]::new()
@@ -111,7 +111,7 @@ try {
     foreach ($entry in $manifest.files) {
         if ($entry.target -and (Get-FileHash -LiteralPath $targets[$entry.target]).Hash -ne $entry.installed_sha256) { throw '安装后的组件校验失败。' }
     }
-    & (Join-Path $roots.bridge 'Cage.GuestClipboard.exe') self-test | Out-Null
+    & (Join-Path $roots.bridge 'WsGuestBridge.exe') self-test | Out-Null
     if ($LASTEXITCODE) { throw '新客机连接组件未通过自检。' }
     Install-Component (Join-Path $Stage 'native-components.json') (Join-Path $roots.bridge 'native-components.json')
     foreach ($name in $stopped) { Start-ScheduledTask -TaskName $name }

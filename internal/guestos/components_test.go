@@ -11,9 +11,9 @@ import (
 func nativeManifestKit(t *testing.T, system string) string {
 	t.Helper()
 	kit := t.TempDir()
-	names := []string{"payload/Cage.GuestClipboard.exe", "payload/cage-guest-files.exe", "payload/cage-guest-boot.exe", "payload/Cage.HyperVManager.exe", "payload/windows-browser.mjs", "payload/cli-dependencies.json"}
+	names := []string{"payload/WsGuestBridge.exe", "payload/ws-guest-files.exe", "payload/ws-guest-boot.exe", "payload/Cage.HyperVManager.exe", "payload/windows-browser.mjs", "payload/cli-dependencies.json"}
 	if system == MacOS {
-		names = []string{"Cage Guest Window.app/Contents/MacOS/CageGuestWindow", "Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard", "project/cage-sshfs", "project/cage-macos-terminal", "native-browser/macos-native-browser.mjs", "native-browser/macos-browser-service.mjs", "native-browser/macos-browser-window.mjs", "register-macos-browser.sh", "enable-macos-screensharing.sh", "macos-cli.py", "cli_channel.py", "claude-account.py"}
+		names = []string{"Workspace Window.app/Contents/MacOS/WsGuestWindow", "Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard", "project/ws-sshfs", "project/ws-macos-terminal", "native-browser/macos-native-browser.mjs", "native-browser/macos-browser-service.mjs", "native-browser/macos-browser-window.mjs", "register-macos-browser.sh", "enable-macos-screensharing.sh", "macos-cli.py", "cli_channel.py", "claude-account.py"}
 	}
 	for _, name := range names {
 		filename := filepath.Join(kit, filepath.FromSlash(name))
@@ -59,11 +59,11 @@ func TestNativeManifestTracksInstalledComponents(t *testing.T) {
 				if item.Source == source {
 					found = item.Target != "" && item.SHA256 == item.InstalledSHA256
 				}
-				if item.Target == "network/Cage.GuestNetwork.exe" {
-					packet = item.Source == "payload/Cage.GuestClipboard.exe"
+				if item.Target == "network/WsGuestNetwork.exe" {
+					packet = item.Source == "payload/WsGuestBridge.exe"
 				}
 				if item.Source == "enable-macos-screensharing.sh" {
-					sharing = item.Target == "/usr/local/libexec/cage-enable-screensharing"
+					sharing = item.Target == "/usr/local/libexec/ws-enable-screensharing"
 				}
 				if item.Source == "claude-account.py" {
 					expected := sha256.Sum256([]byte("#!" + MacOSCLIRuntime + "/bin/python3 -I\n{}"))
@@ -90,7 +90,7 @@ func TestNativeManifestRejectsEscapedTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{"/usr/local/libexec/cage-cli/../../private", "/etc/passwd", "network/Cage.GuestNetwork.exe"} {
+	for _, target := range []string{"/usr/local/libexec/ws-cli/../../private", "/etc/passwd", "network/WsGuestNetwork.exe"} {
 		manifest.Files[0].Target = target
 		if manifest.Validate() == nil {
 			t.Fatalf("accepted target %q", target)

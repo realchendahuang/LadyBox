@@ -90,11 +90,6 @@ func TestMobileCLIAccountAndConnectionBoundaries(t *testing.T) {
 	if w := request(s, "GET", path, "", "", true); w.Code != 409 {
 		t.Fatal("client-only host allowed work", w.Code)
 	}
-	s.clientOnly = false
-	s.account.lock()
-	if w := request(s, "GET", path, "", "", true); w.Code != http.StatusLocked {
-		t.Fatal("locked account allowed read", w.Code)
-	}
 }
 
 func TestMobileCLILaunchScopeAndOldApproval(t *testing.T) {
@@ -191,22 +186,20 @@ func TestMobileCLIStopFromPreviousUnlock(t *testing.T) {
 	run, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.mobileCLI.active = map[string]*mobileRun{id: {record: record, cancel: cancel}}
-	stop := func(epoch context.Context) int {
+	stop := func(reqCtx context.Context) int {
 		req := httptest.NewRequest("POST", "/", strings.NewReader(`{"request_id":"`+turnID+`"}`))
 		req.SetPathValue("id", id)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		s.mobileStop(w, req.WithContext(context.WithValue(req.Context(), accountEpochKey{}, epoch)))
+		s.mobileStop(w, req.WithContext(reqCtx))
 		return w.Code
 	}
-	oldEpoch, _ := s.account.access()
-	s.account.lock()
-	s.account.setKey(make([]byte, 32))
-	if code := stop(oldEpoch); code != http.StatusLocked || run.Err() != nil {
-		t.Fatalf("expired request stopped active turn: HTTP %d, %v", code, run.Err())
+	canceledCtx, cancelReq := context.WithCancel(context.Background())
+	cancelReq()
+	if code := stop(canceledCtx); code != http.StatusForbidden || run.Err() != nil {
+		t.Fatalf("canceled request stopped active turn: HTTP %d, %v", code, run.Err())
 	}
-	newEpoch, _ := s.account.access()
-	if code := stop(newEpoch); code != http.StatusOK || run.Err() == nil {
+	if code := stop(context.Background()); code != http.StatusOK || run.Err() == nil {
 		t.Fatalf("current request failed to stop active turn: HTTP %d, %v", code, run.Err())
 	}
 }

@@ -16,7 +16,7 @@ internal static class CacheMaintenanceRpc
         if (!available()) throw new InvalidDataException("requires_gui_login");
         var request = await Protocol.Read(stream, 32768, token) ?? throw new EndOfStreamException();
         if (request["action"]?.GetValue<string>() is not ("inspect" or "clean" or "restore")) throw new InvalidDataException("cache_operation_invalid");
-        using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Cage.CacheMaintenance") ?? throw new InvalidDataException("cache_helper_missing");
+        using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Ws.CacheMaintenance") ?? throw new InvalidDataException("cache_helper_missing");
         using var reader = new StreamReader(resource, Protocol.Utf8);
         var source = await reader.ReadToEndAsync(token);
         var start = new ProcessStartInfo(WindowsCliRpc.MaintenancePython())

@@ -171,12 +171,8 @@ func (s *Server) mobileApprovalResponse(w http.ResponseWriter, r *http.Request) 
 		jsonReply(w, result)
 		return
 	}
-	// Serialize the actual decision with explicit account locking. Do not
-	// retain either mutex while writing the HTTP response.
-	s.account.mu.Lock()
 	if !s.mobileAuthorized(r.Context()) {
-		s.account.mu.Unlock()
-		http.Error(w, "请先解锁 Cage", 423)
+		http.Error(w, errMobileLocked.Error(), 403)
 		return
 	}
 	m := &s.mobileCLI
@@ -191,13 +187,11 @@ func (s *Server) mobileApprovalResponse(w http.ResponseWriter, r *http.Request) 
 			run.record.changed()
 			view = run.record.snapshot()
 			m.mu.Unlock()
-			s.account.mu.Unlock()
 			jsonReply(w, view)
 			return
 		}
 	}
 	m.mu.Unlock()
-	s.account.mu.Unlock()
 	http.Error(w, "这项请求已结束或由其他设备处理，请重新读取会话", 409)
 }
 func (s *Server) mobileProjects(w http.ResponseWriter, r *http.Request) {
@@ -285,14 +279,11 @@ func (s *Server) mobileNewSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "当前启动命令无法连接手机，请在主机使用 claude 或 ccs 配置名", 409)
 		return
 	}
-	s.account.mu.Lock()
 	if !s.mobileAuthorized(r.Context()) {
-		s.account.mu.Unlock()
-		http.Error(w, errMobileLocked.Error(), 423)
+		http.Error(w, errMobileLocked.Error(), 403)
 		return
 	}
 	view, err := s.mobileCLI.create(s.profile, workspace, input.ID)
-	s.account.mu.Unlock()
 	if err != nil {
 		http.Error(w, "无法创建会话，请检查编号、磁盘和目录权限", 409)
 		return
@@ -417,7 +408,7 @@ func (s *Server) mobileMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errMobileLocked) {
-			http.Error(w, err.Error(), http.StatusLocked)
+			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
 		http.Error(w, err.Error(), 409)
@@ -449,14 +440,11 @@ func (s *Server) mobileStop(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, result)
 		return
 	}
-	s.account.mu.Lock()
 	if !s.mobileAuthorized(r.Context()) {
-		s.account.mu.Unlock()
-		http.Error(w, errMobileLocked.Error(), http.StatusLocked)
+		http.Error(w, errMobileLocked.Error(), http.StatusForbidden)
 		return
 	}
 	result, err := s.stopMobileTurn(view.ID, input.ID)
-	s.account.mu.Unlock()
 	if err != nil {
 		http.Error(w, "未找到这次执行", 404)
 		return

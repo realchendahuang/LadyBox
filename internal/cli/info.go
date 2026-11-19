@@ -35,7 +35,12 @@ func (e *app) refs() []mounts.Ref {
 // entries are the usable entries of ~/.agent-vm/volumes for the project
 // dir, their warnings on warn.
 func (e *app) entries(dir string, warn io.Writer) []mounts.Entry {
-	return mounts.Entries(e.state.Path("volumes"), dir, paths.Home(), e.refs(), warn)
+	refs := e.refs()
+	entries := mounts.Entries(e.state.Path("volumes"), dir, paths.Home(), refs, warn)
+	if cageWritableGit() {
+		entries = mounts.FilterNonCredentialEntries(entries, refs, warn)
+	}
+	return entries
 }
 
 // scan is the git scan of the project dir's writable shares (see

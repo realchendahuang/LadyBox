@@ -16,8 +16,8 @@ import "./macos-claude-window.css";
 
 const messages = {
   requires_gui_login: "请先登录并解锁虚拟 Mac 的图形账户。",
-  screen_recording_permission: "请在虚拟 Mac 的系统授权中，允许 Cage Guest Window 录制屏幕。",
-  accessibility_permission: "要操作窗口，请允许虚拟 Mac 中的 Cage Guest Window 使用辅助功能。",
+  screen_recording_permission: "请在虚拟 Mac 的系统授权中，允许 Workspace Window 录制屏幕。",
+  accessibility_permission: "要操作窗口，请允许虚拟 Mac 中的 Workspace Window 使用辅助功能。",
   not_running: "请打开虚拟 Mac 中的应用。",
   no_visible_window: "应用尚未显示窗口，请重新打开应用。",
   identity_error: "虚拟 Mac 中的应用未通过签名检查。",

@@ -2,7 +2,7 @@
 // The debugger permission maps CDP target IDs to Chrome tab IDs. We never
 // attach a debugger through the extension or accept messages from webpages.
 const targetsByTab = new Map();
-globalThis.manageCageExtensions = async function (input) {
+globalThis.manageWsExtensions = async function (input) {
   const items = (await chrome.management.getAll()).filter(item => item.id !== chrome.runtime.id && item.type === 'extension');
   if (input.mode === 'list') return { items: items.map(({ id, name, description, version, enabled, mayDisable, optionsUrl, permissions, hostPermissions, installType }) =>
     ({ id, name, description, version, enabled, mayDisable, optionsUrl, permissions, hostPermissions, installType })) };

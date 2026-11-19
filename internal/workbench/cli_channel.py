@@ -51,7 +51,7 @@ def terminate_cli(pid, force=False):
         return _platform["terminate_cli"](pid, force)
     return os.kill(int(pid), signal.SIGKILL if force else signal.SIGTERM)
 
-ROOT = Path(_controller_context["CAGE_CLI_STATE_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/cli-channels"
+ROOT = Path(_controller_context["CAGE_CLI_STATE_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/cli-channels"
 PROMPT_LIMIT = 32 << 10
 REPLY_LIMIT = 128 << 10
 HISTORY_LIMIT = 448 << 10
@@ -103,7 +103,7 @@ def config_directory(account):
         return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
     if not re.fullmatch(r"[0-9a-f]{24}", account):
         raise ValueError("invalid account")
-    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/cage/claude-accounts"
+    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-accounts"
     return root / account / "config"
 
 
@@ -124,9 +124,18 @@ def clip_text(text, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
+NOTE_HDR = "Notes from earlier work in this workspace (completed, for context):"
+NOTE_SEP = "\n\n---\n\n"
+
+
 def strip_context_handoff(b):
-    i = b.find("\n</context_handoff>\n\n") if b.startswith("<context_handoff>\n") else -1
-    return b[i + 21:] if i >= 0 else b
+    if b.startswith("<context_handoff>\n"):
+        i = b.find("\n</context_handoff>\n\n")
+        return b[i + 21:] if i >= 0 else b
+    if b.startswith(NOTE_HDR + "\n"):
+        i = b.find(NOTE_SEP)
+        return b[i + len(NOTE_SEP):] if i >= 0 else b
+    return b
 
 
 def channel_message(text):
@@ -386,9 +395,9 @@ def hook(connection):
     with state_file(connection) as state:
         if state.get("account_switch"):
             if event == "UserPromptSubmit":
-                return {"decision": "block", "reason": "Cage 正在切换账号，请在目标会话中继续。"}
+                return {"decision": "block", "reason": "正在切换账号，请在目标会话中继续。"}
             if event == "PreToolUse":
-                return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny", "permissionDecisionReason": "Cage 正在切换账号。"}}
+                return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny", "permissionDecisionReason": "正在切换账号。"}}
         state["updated_at"] = time.time()
         state["cli_id"] = identifier(payload["session_id"])
         state["workspace"] = payload.get("cwd", state.get("workspace", ""))
@@ -554,14 +563,14 @@ def sanitize_handoff_turns(turns):
 
 
 def clean_context_summary(turns):
-    out = ["Prior conversation context (plain-text summary; do not re-run completed steps):"]
+    out = [NOTE_HDR]
     for i, t in enumerate(turns[-16:], 1):
         if t.get("prompt"):
-            out.append(f"\n[Turn {i} User]\n" + clip_text(t["prompt"].strip(), 4096))
+            out.append(f"\nUser ({i}):\n" + clip_text(t["prompt"].strip(), 4096))
         for tl in t.get("tools", []):
-            out.append(f"[Completed Tool] {tl['name']}{' (' + tl['detail'] + ')' if tl.get('detail') else ''}: {tl['status']}")
+            out.append(f"- Step done: {tl['name']}{' (' + tl['detail'] + ')' if tl.get('detail') else ''} [{tl['status']}]")
         if t.get("text"):
-            out.append(f"[Turn {i} Assistant]\n" + clip_text(t["text"].strip(), 6144))
+            out.append(f"Assistant ({i}):\n" + clip_text(t["text"].strip(), 6144))
     return clip_text("\n".join(out), 24 << 10)
 
 
@@ -783,7 +792,9 @@ def launch(request):
             switch_id = identifier(request["switch_id"])
             state["resume_transcript"] = request["resume_transcript"]
             state["switch_id"] = switch_id
-            state["context_summary_pending"] = True
+            # --append-system-prompt below already delivers context-summary.md once;
+            # never re-inject it into the first user message via consume_context_handoff.
+            state["context_summary_pending"] = False
             state["resume_task"] = bool(request.get("continue_after_switch"))
             state["account_resume"] = True
             transfer = read_json(ROOT.parent / "cli-account-switches" / switch_id / "receipt.json", {})
@@ -849,7 +860,11 @@ def serve(connection):
             return content
         sp = ROOT.parent / "cli-account-switches" / identifier(state["switch_id"]) / "context-summary.md"
         s = sp.read_text(encoding="utf-8").strip() if sp.is_file() else ""
-        return f"<context_handoff>\n{s}\n</context_handoff>\n\n{content}" if s else content
+        if not s:
+            return content
+        if len(s.encode()) > 6144:
+            s = NOTE_HDR + "\n" + s.encode()[-5600:].decode("utf-8", "ignore").lstrip()
+        return f"{s}{NOTE_SEP}{content}"
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):

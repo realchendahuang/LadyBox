@@ -15,12 +15,11 @@ func TestRemoteHostManagementKeepsLocalSessionAndOriginBoundary(t *testing.T) {
 	s := testServer(t)
 	s.remote = newRemoteGateway(s.profile)
 	defer s.remote.manager.Close()
-	s.account.lock()
 	if got := request(s, "GET", "/api/client/hosts", "", "", false).Code; got != 401 {
 		t.Fatalf("unauthenticated host list: %d", got)
 	}
 	if got := request(s, "GET", "/api/client/context", "", "", true).Code; got != 200 {
-		t.Fatalf("locked local account prevents connection management: %d", got)
+		t.Fatalf("local connection management failed: %d", got)
 	}
 	if got := request(s, "POST", "/api/client/disconnect", "https://untrusted.example", "{}", true).Code; got != 403 {
 		t.Fatalf("cross-origin connection mutation: %d", got)

@@ -11,10 +11,10 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
     Add-Type -TypeDefinition $cageWindowSource -ReferencedAssemblies $references
 }
 
-if ([CageClaudeWindow]::FrameProblem([int[]]@()) -ne 'empty_frame' -or
-    [CageClaudeWindow]::FrameProblem([int[]]@(0, 0x010204)) -ne 'black_frame' -or
-    [CageClaudeWindow]::FrameProblem([int[]]@(0xFAFAFA, 0xFBFBFB)) -ne 'uniform_frame' -or
-    [CageClaudeWindow]::FrameProblem([int[]]@(0xFAFAFA, 0x111111))) {
+if ([WsClaudeWindow]::FrameProblem([int[]]@()) -ne 'empty_frame' -or
+    [WsClaudeWindow]::FrameProblem([int[]]@(0, 0x010204)) -ne 'black_frame' -or
+    [WsClaudeWindow]::FrameProblem([int[]]@(0xFAFAFA, 0xFBFBFB)) -ne 'uniform_frame' -or
+    [WsClaudeWindow]::FrameProblem([int[]]@(0xFAFAFA, 0x111111))) {
     throw 'Blank or nonuniform frame classification failed.'
 }
 

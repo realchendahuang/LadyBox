@@ -23,7 +23,7 @@ $winPE = @($answer.SelectNodes('//u:settings[@pass="windowsPE"]//u:component', $
 Assert-Check ($winPE.Count -eq 1 -and $winPE[0].GetAttribute('name') -ceq 'Microsoft-Windows-Setup') 'The manual ISO answer needs one windowsPE component so Windows Setup accepts it.'
 Assert-Check (@($winPE[0].ChildNodes | Where-Object NodeType -eq 'Element').Count -eq 1 -and $winPE[0].SelectSingleNode('u:EnableNetwork', $ns).InnerText -ceq 'true') 'The windowsPE setting must only keep Setup''s default network behaviour.'
 Assert-Check ($answer.SelectNodes('//u:DiskConfiguration | //u:ImageInstall | //u:HideEULAPage | //u:AcceptEula | //u:ProductKey | //u:AutoLogon | //u:UILanguage | //u:SkipMachineOOBE', $ns).Count -eq 0) 'Manual ISO choices or administrator sign-in were overridden.'
-foreach ($name in @('Administrator', 'cagesetup', 'host\user', 'user@example.com', 'abcdefghijklmnopqrstu')) {
+foreach ($name in @('Administrator', 'wssetup', 'host\user', 'user@example.com', 'abcdefghijklmnopqrstu')) {
     try {
         $null = New-CageISOAnswer ([pscredential]::new($name, $credential.Password))
         throw 'Invalid account accepted'
@@ -48,10 +48,10 @@ Assert-Check ($answer.SelectSingleNode('//u:ComputerName', $ns).InnerText -ceq $
 . $createAnswer
 Assert-Check ($script:prompts -eq 1) 'An explicit credential prompted again.'
 $fromHost = $true
-$GuestAdministrator = [pscredential]::new('cagesetup', $credential.Password)
+$GuestAdministrator = [pscredential]::new('wssetup', $credential.Password)
 $ImageLanguage = 'zh-CN'
 . $createAnswer
-Assert-Check ($answer.SelectSingleNode('//u:LocalAccount/u:Name', $ns).InnerText -ceq 'cagesetup') 'Clone setup account changed.'
+Assert-Check ($answer.SelectSingleNode('//u:LocalAccount/u:Name', $ns).InnerText -ceq 'wssetup') 'Clone setup account changed.'
 Assert-Check ($answer.SelectSingleNode('//u:UILanguage', $ns).InnerText -ceq 'zh-CN') 'Clone locale changed.'
 Assert-Check ($answer.SelectSingleNode('//u:ComputerName', $ns).InnerText -ceq $ComputerName) 'The clone route dropped the selected computer name.'
 

@@ -26,7 +26,7 @@ func TestIntelMacOSBootstrapProduct(t *testing.T) {
 	if err := prepareIntelBootstrapPackage(context.Background(), dir, helper, vm.IntelMacOSMedia{Installation: uuid.New(), UUID: uuid.NewString()}); err != nil {
 		t.Fatal(err)
 	}
-	product := filepath.Join(dir, "cage-bootstrap.pkg")
+	product := filepath.Join(dir, "ws-bootstrap.pkg")
 	expanded := filepath.Join(dir, "expanded")
 	if out, err := exec.Command("/usr/sbin/pkgutil", "--expand-full", product, expanded).CombinedOutput(); err != nil {
 		t.Fatalf("expand: %v %s", err, out)
@@ -41,23 +41,23 @@ func TestIntelMacOSBootstrapProduct(t *testing.T) {
 			Version string `xml:"version,attr"`
 		} `xml:"product"`
 	}
-	if err := xml.Unmarshal(distribution, &spec); err != nil || spec.Product.ID != "dev.cage.intel-bootstrap.product" || spec.Product.Version != "1" {
+	if err := xml.Unmarshal(distribution, &spec); err != nil || spec.Product.ID != "local.ws.intel-bootstrap.product" || spec.Product.Version != "1" {
 		t.Fatal("offline product has no startosinstall product identity")
 	}
-	if !strings.Contains(string(distribution), "dev.cage.intel-bootstrap") || strings.Contains(string(distribution), "io.macfuse") {
+	if !strings.Contains(string(distribution), "local.ws.intel-bootstrap") || strings.Contains(string(distribution), "io.macfuse") {
 		t.Fatal("bootstrap must be independent of the interactive macFUSE product")
 	}
 	postinstall, err := os.ReadFile(filepath.Join(expanded, "bootstrap-component.pkg", "Scripts", "postinstall"))
-	if err != nil || !strings.Contains(string(postinstall), "launchctl bootstrap system /Library/LaunchDaemons/dev.cage.intel-init.plist") || !strings.Contains(string(postinstall), "--hardware-uuid") {
+	if err != nil || !strings.Contains(string(postinstall), "launchctl bootstrap system /Library/LaunchDaemons/local.ws.intel-init.plist") || !strings.Contains(string(postinstall), "--hardware-uuid") {
 		t.Fatal("live installation does not activate its bound first-boot job")
 	}
 	payload := filepath.Join(expanded, "bootstrap-component.pkg", "Payload")
-	job := filepath.Join(payload, "Library/LaunchDaemons/dev.cage.intel-init.plist")
+	job := filepath.Join(payload, "Library/LaunchDaemons/local.ws.intel-init.plist")
 	out, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments.0", "raw", "-o", "-", job).Output()
 	if err != nil || strings.TrimSpace(string(out)) != "/bin/sh" {
 		t.Fatal("bootstrap has no explicit system shell")
 	}
-	built, err := os.ReadFile(filepath.Join(payload, "usr/local/libexec/cage-guest-check"))
+	built, err := os.ReadFile(filepath.Join(payload, "usr/local/libexec/ws-guest-check"))
 	if err != nil {
 		t.Fatal(err)
 	}

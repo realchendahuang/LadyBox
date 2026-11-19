@@ -24,7 +24,7 @@ import (
 func macMaintenanceKit(t *testing.T) string {
 	t.Helper()
 	kit := filepath.Join(t.TempDir(), "guest-os")
-	for _, name := range []string{"Cage Guest Window.app/Contents/MacOS/CageGuestWindow", "Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard", "project/cage-sshfs", "project/cage-macos-terminal", "native-browser/macos-native-browser.mjs", "native-browser/macos-browser-service.mjs", "native-browser/macos-browser-window.mjs", "register-macos-browser.sh", "native-browser/macos-phone-browser.mjs", "macos-cli.py", "cli_channel.py"} {
+	for _, name := range []string{"Workspace Window.app/Contents/MacOS/WsGuestWindow", "Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard", "project/ws-sshfs", "project/ws-macos-terminal", "native-browser/macos-native-browser.mjs", "native-browser/macos-browser-service.mjs", "native-browser/macos-browser-window.mjs", "register-macos-browser.sh", "native-browser/macos-phone-browser.mjs", "macos-cli.py", "cli_channel.py"} {
 		filename := filepath.Join(kit, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
 			t.Fatal(err)
@@ -51,10 +51,10 @@ func TestNativeVersionsUsesBoundTransportAndActualManifest(t *testing.T) {
 	var mu sync.Mutex
 	snapshot := nativeComponentSnapshot{}
 	guest := newMacWorkspaceGuest(t, func(channel ssh.Channel, command string) (uint32, bool) {
-		if !strings.Contains(command, "cage-components.json") {
+		if !strings.Contains(command, "ws-components.json") {
 			return 0, false
 		}
-		if !strings.Contains(command, "cage-cli/bin/python3") || !strings.Contains(command, "hashlib.file_digest") {
+		if !strings.Contains(command, "ws-cli/bin/python3") || !strings.Contains(command, "hashlib.file_digest") {
 			t.Error("version read omitted the bundled Python and actual file verification")
 			return 1, true
 		}
@@ -100,7 +100,7 @@ func TestNativeVersionsUsesBoundTransportAndActualManifest(t *testing.T) {
 	check("current", true)
 	mu.Lock()
 	snapshot.Installed = false
-	snapshot.Missing = []string{"/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard"}
+	snapshot.Missing = []string{"/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard"}
 	mu.Unlock()
 	check("update_required", false)
 	if err = os.Remove(filepath.Join(kit, "macos-cli.py")); err != nil {
@@ -120,11 +120,11 @@ func TestNativeMaintenanceTransfersToExistingMacIdentity(t *testing.T) {
 	guest := newMacWorkspaceGuest(t, func(channel ssh.Channel, command string) (uint32, bool) {
 		calls.Add(1)
 		switch {
-		case strings.Contains(command, "mktemp -d /private/var/tmp/cage-components."):
-			if !strings.Contains(command, "cage") {
+		case strings.Contains(command, "mktemp -d /private/var/tmp/ws-components."):
+			if !strings.Contains(command, "devuser") {
 				t.Error("missing provisioning identity")
 			}
-			fmt.Fprintln(channel, "/private/var/tmp/cage-components.ABCDEFGH")
+			fmt.Fprintln(channel, "/private/var/tmp/ws-components.ABCDEFGH")
 		case strings.Contains(command, "/usr/bin/tar -xf -"):
 			archive := tar.NewReader(channel)
 			for {
@@ -149,14 +149,14 @@ func TestNativeMaintenanceTransfersToExistingMacIdentity(t *testing.T) {
 			}
 			io.Copy(io.Discard, channel)
 		case strings.Contains(command, "maintain-macos-workbench.sh"):
-			if !strings.Contains(command, "cageuser components") || !strings.Contains(command, "/Users/cage/password") {
+			if !strings.Contains(command, "cageuser components") || !strings.Contains(command, "/Users/devuser/password") {
 				t.Errorf("maintenance did not retain old provisioning/user identities: %s", command)
 			}
 			if fail.Load() {
 				return 1, true
 			}
-		case strings.Contains(command, "/usr/sbin/chown -R root:wheel /private/var/tmp/cage-components.ABCDEFGH"),
-			strings.Contains(command, "/bin/rm -rf /private/var/tmp/cage-components.ABCDEFGH"):
+		case strings.Contains(command, "/usr/sbin/chown -R root:wheel /private/var/tmp/ws-components.ABCDEFGH"),
+			strings.Contains(command, "/bin/rm -rf /private/var/tmp/ws-components.ABCDEFGH"):
 		default:
 			t.Errorf("unexpected operation: %s", command)
 			return 1, true

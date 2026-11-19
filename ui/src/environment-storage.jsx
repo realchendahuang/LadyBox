@@ -70,15 +70,13 @@ export function EnvironmentStorage({ status, onConfirm }) {
   return <section className="environment-versions environment-storage" aria-label="本机环境存储">
     <h4>本机环境存储</h4>
     {recovery?.required ? <>
-      <p className="field-help">环境存储需要恢复。请连接迁移使用的磁盘后重试。恢复完成后可以启动环境。</p>
+      <p className="field-help">请连接迁移使用的磁盘后重试恢复。</p>
       <p role="alert" className="error-message"><SafetyMessage message={recovery.error} /></p>
       <div className="storage-actions">
         <button type="button" disabled={busy} onClick={() => recover(false)}>重试恢复</button>
         {recovery.repair_allowed && <button type="button" disabled={busy} onClick={() => recover(true)}>修复系统助手并恢复</button>}
       </div>
-      {recovery.repair_allowed && <p className="field-help storage-repair-help">修复系统助手需要 Windows 系统授权。完成后会继续恢复原环境。</p>}
     </> : <>
-    <p className="field-help">系统镜像、缓存与虚拟磁盘可迁移至其他本地磁盘；项目文件仍保存在各自文件夹。</p>
     <div className="setting-summary-row"><span>当前环境目录</span><strong>{location?.directory || "正在读取…"}</strong></div>
     {status.environment_identity_directory && status.environment_identity_directory !== status.environment_directory &&
       <p className="field-help">原工作目录保留在 <code>{status.environment_identity_directory}</code>，可从工作台添加为项目目录。</p>}

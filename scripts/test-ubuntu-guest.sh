@@ -20,8 +20,8 @@ before=$(system_chromium_state)
 cage_install_ubuntu_browser
 [[ $(system_chromium_state) == "$before" ]]
 cage_install_ubuntu_novnc
-test -r /usr/local/share/cage-novnc/core/rfb.js
-sudo python3 internal/cage/novnc-patch.py /usr/local/share/cage-novnc
+test -r /usr/local/share/ws-novnc/core/rfb.js
+sudo python3 internal/cage/novnc-patch.py /usr/local/share/ws-novnc
 /usr/local/lib/workbench-browser/chromium --version
 # Exercise the same pipe transport, sandbox and actual extension as the guest.
 stage=$(mktemp -d "$HOME/browser-test.XXXXXX")

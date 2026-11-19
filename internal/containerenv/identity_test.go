@@ -54,7 +54,7 @@ func TestGuestIdentityCreationAndLoopbackValidation(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(restored, identity) {
 			t.Fatal("saved identity changed on reconnect")
 		}
-		container.HostConfig.ExtraHosts = []string{"cage:127.0.1.1"}
+		container.HostConfig.ExtraHosts = []string{"devuser:127.0.1.1"}
 		if checkContainerConfiguration(container) == nil {
 			t.Fatal("accepted a hostname alias outside the saved identity")
 		}

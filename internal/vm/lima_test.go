@@ -67,7 +67,7 @@ func TestCageDebianMirrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *instance.Config.User.Name != "cage" || *instance.Config.User.Home != "/home/cage" {
+	if *instance.Config.User.Name != "devuser" || *instance.Config.User.Home != "/home/devuser" {
 		t.Fatal("recreating a base for a legacy environment changed its Linux account")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(config), "guest-profile.json")); !os.IsNotExist(err) {

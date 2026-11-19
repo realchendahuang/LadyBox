@@ -14,12 +14,12 @@ import (
 
 // Stage beside the installed executable so a running node can finish on its old
 // inode. Identity and user data live elsewhere and are never part of installation.
-const tailnetInstallScript = `set -eu; tmp=$(mktemp /tmp/cage-tailnet.XXXXXX); stage=; trap 'rm -f "$tmp"; if test -n "$stage"; then sudo rm -f "$stage"; fi' EXIT; cat > "$tmp"; stage=$(sudo mktemp /usr/local/bin/.cage-tailnet.XXXXXX); sudo install -m 0755 "$tmp" "$stage"; sudo mv -f "$stage" /usr/local/bin/cage-tailnet; printf 'cage-browser ALL=(cage) NOPASSWD: /usr/local/bin/cage-tailnet\n' | sudo tee /etc/sudoers.d/cage-tailnet >/dev/null; sudo chmod 0440 /etc/sudoers.d/cage-tailnet`
+const tailnetInstallScript = `set -eu; tmp=$(mktemp /tmp/ws-tailnet.XXXXXX); stage=; trap 'rm -f "$tmp"; if test -n "$stage"; then sudo rm -f "$stage"; fi' EXIT; cat > "$tmp"; stage=$(sudo mktemp /usr/local/bin/.ws-tailnet.XXXXXX); sudo install -m 0755 "$tmp" "$stage"; sudo mv -f "$stage" /usr/local/bin/ws-tailnet; printf 'webuser ALL=(devuser) NOPASSWD: /usr/local/bin/ws-tailnet\n' | sudo tee /etc/sudoers.d/ws-tailnet >/dev/null; sudo chmod 0440 /etc/sudoers.d/ws-tailnet`
 
 func (s *Server) refreshInstalledTailnet() error {
 	ctx, cancel := context.WithTimeout(s.operationContext(), 15*time.Second)
 	defer cancel()
-	installed, err := s.guest(ctx, "if test -x /usr/local/bin/cage-tailnet; then printf installed; fi")
+	installed, err := s.guest(ctx, "if test -x /usr/local/bin/ws-tailnet; then printf installed; fi")
 	if err != nil {
 		return err
 	}

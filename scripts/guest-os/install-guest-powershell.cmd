@@ -7,7 +7,7 @@ set "CAGE_PWSH_VERSION=__CAGE_PWSH_VERSION__"
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$medium = [IO.DriveInfo]::new($env:CAGE_PWSH_MEDIA);" ^
-  "if ($medium.DriveType -ne 'CDRom' -or $medium.VolumeLabel -ne 'CAGE_ANSWER' -or ![Environment]::Is64BitProcess -or ![Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { throw 'PowerShell guest installation requires Windows Setup and the Cage answer DVD.' }" ^
+  "if ($medium.DriveType -ne 'CDRom' -or $medium.VolumeLabel -ne 'OEMDRV' -or ![Environment]::Is64BitProcess -or ![Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { throw 'PowerShell guest installation requires Windows Setup and the guest tools DVD.' }" ^
   "$system = Get-CimInstance Win32_ComputerSystem;" ^
   "if ($system.Manufacturer -ne 'Microsoft Corporation' -or $system.Model -ne 'Virtual Machine') { throw 'Expected the Hyper-V guest.' }" ^
   "$zip = Join-Path $medium.RootDirectory.FullName 'PowerShell.zip';" ^

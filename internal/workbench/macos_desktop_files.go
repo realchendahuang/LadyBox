@@ -20,7 +20,7 @@ func macOSFileFailure(reason string) error {
 	case "requires_gui_login":
 		return errors.New("请先登录并解锁虚拟 Mac 的普通账户")
 	case "accessibility_permission":
-		return errors.New("请在虚拟 Mac 中允许 Cage Guest Window 使用辅助功能，再重新传递文件")
+		return errors.New("请在虚拟 Mac 中允许 Workspace Window 使用辅助功能，再重新传递文件")
 	case "window_changed", "file_dialog_changed", "gui_session_changed", "attachment_cancelled":
 		return errors.New("接收文件的 Claude 窗口已变化，请回到原窗口重新选择文件")
 	case "file_dialog_navigation_failed", "file_dialog_still_open", "file_dialog_selection_mismatch":
@@ -64,7 +64,7 @@ func validMacOSClipboardAttachment(value, name string) bool {
 		return false
 	}
 	directory := path.Base(path.Dir(value))
-	suffix, ok := strings.CutPrefix(directory, "cage-clipboard-")
+	suffix, ok := strings.CutPrefix(directory, "ws-clipboard-")
 	return ok && suffix != "" && strings.Trim(suffix, "0123456789") == ""
 }
 
@@ -126,7 +126,7 @@ func (s *Server) macOSUploadDesktopAttachment(ctx context.Context, name, id stri
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		request, _ := json.Marshal(map[string]any{"operation": "discard", "files": reply.Paths})
-		command := s.sshCommand(cleanup, "-T", s.sshTarget(), "--", "exec '/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard' --client request")
+		command := s.sshCommand(cleanup, "-T", s.sshTarget(), "--", "exec '/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard' --client request")
 		command.Stdin = bytes.NewReader(append(request, '\n'))
 		command.Stdout, command.Stderr = io.Discard, io.Discard
 		_ = command.Run()

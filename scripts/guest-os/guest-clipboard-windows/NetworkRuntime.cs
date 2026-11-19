@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Cage.GuestClipboard;
@@ -16,7 +17,14 @@ internal static class NetworkRuntime
     internal static readonly Guid Service = new("f4a4c1ce-3c9f-49f1-b7bf-82df6592c0fb");
     internal const string IP = "192.168.127.2", Gateway = "192.168.127.1";
     private static readonly SemaphoreSlim PacketSlot = new(1,1);
-    private static readonly byte[] GuestMac = [0x00,0x15,0x5d,0xe4,0x0c,0xee], GatewayMac = [0x00,0x15,0x5d,0xe4,0x0c,0xdd];
+
+    internal static (byte[] GatewayMac, byte[] GuestMac) DerivePacketMacs(Guid vm)
+    {
+        var digest = SHA256.HashData(Encoding.ASCII.GetBytes("windows-packet-mac-v1:" + vm.ToString("D").ToLowerInvariant()));
+        var gw = new byte[] { 0x00, 0x15, 0x5d, (byte)(digest[0] & 0x7f), digest[1], (byte)((digest[2] & 0xfc) | 0x02) };
+        var guest = new byte[] { 0x00, 0x15, 0x5d, (byte)(digest[3] & 0x7f), digest[4], (byte)((digest[5] & 0xfc) | 0x03) };
+        return (gw, guest);
+    }
     internal static async Task Run(Guid vm, string sid, string keyPath, CancellationToken token)
     {
         if (WindowsIdentity.GetCurrent().User?.Value != "S-1-5-18") throw new InvalidDataException("network_requires_system");
@@ -100,12 +108,13 @@ internal static class NetworkRuntime
         {
             while(!connection.IsCancellationRequested)
             {
-                var data = new JsonObject { ["version"] = 1,["vm_id"] = vm.ToString("D"),["gui_user_sid"] = sid,["adapter"] = "Cage-" + vm.ToString("N")[..8],["interface_name"] = tun.Name,["interface_index"] = tun.Index,["session"] = session,["updated_at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),["network"] = "packet" };
+                var data = new JsonObject { ["version"] = 1,["vm_id"] = vm.ToString("D"),["gui_user_sid"] = sid,["adapter"] = "Ethernet-" + vm.ToString("N")[..8],["interface_name"] = tun.Name,["interface_index"] = tun.Index,["session"] = session,["updated_at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),["network"] = "packet" };
                 var stage = readyPath+"."+session;
                 await PublishReceipt(stage,readyPath,data.ToJsonString(),connection.Token);
                 await Task.Delay(1000,connection.Token);
             }
         },connection.Token);
+        var (gatewayMac, guestMac) = DerivePacketMacs(vm);
         var outgoing = Task.Run(async () =>
         {
             while(!connection.IsCancellationRequested)
@@ -115,7 +124,7 @@ internal static class NetworkRuntime
                 // moment for one system clock tick, about 15 ms on Windows.
                 // The bounded wait still observes the end of the connection.
                 if (packet is null) { if (!tun.WaitForPacket(100)) await Task.Delay(5,connection.Token); continue; }
-                var wire = new byte[18+packet.Length]; GatewayMac.CopyTo(wire,4); GuestMac.CopyTo(wire,10);
+                var wire = new byte[18+packet.Length]; gatewayMac.CopyTo(wire,4); guestMac.CopyTo(wire,10);
                 wire[16] = packet[0]>>4 == 6 ? (byte)0x86 : (byte)0x08; wire[17] = packet[0]>>4 == 6 ? (byte)0xdd : (byte)0;
                 packet.CopyTo(wire,18); await SendWire(wire);
             }
@@ -130,10 +139,10 @@ internal static class NetworkRuntime
                 var frame = new byte[size]; await stream.ReadExactlyAsync(frame,connection.Token);
                 if (frame[12]==8 && frame[13]==6)
                 {
-                    var response = Arp(frame); if (response is not null) await Send(response); continue;
+                    var response = Arp(frame, guestMac); if (response is not null) await Send(response); continue;
                 }
                 if (!(frame[12]==8 && frame[13]==0 || frame[12]==0x86 && frame[13]==0xdd)) continue;
-                if (!frame.AsSpan(0,6).SequenceEqual(GuestMac) && !frame.AsSpan(0,6).SequenceEqual(new byte[]{255,255,255,255,255,255})) continue;
+                if (!frame.AsSpan(0,6).SequenceEqual(guestMac) && !frame.AsSpan(0,6).SequenceEqual(new byte[]{255,255,255,255,255,255})) continue;
                 tun.Send(frame.AsSpan(14));
             }
         },connection.Token);
@@ -168,11 +177,11 @@ internal static class NetworkRuntime
         catch(Exception error) when(!token.IsCancellationRequested) { throw new NetworkFailure("receipt-replace",error); }
     }
 
-    private static byte[]? Arp(byte[] frame)
+    private static byte[]? Arp(byte[] frame, byte[] guestMac)
     {
         if (frame.Length < 42 || frame[14]!=0 || frame[15]!=1 || frame[16]!=8 || frame[17]!=0 || frame[18]!=6 || frame[19]!=4 || frame[20]!=0 || frame[21]!=1 || !frame.AsSpan(38,4).SequenceEqual(new byte[]{192,168,127,2})) return null;
-        var result = new byte[42]; frame.AsSpan(6,6).CopyTo(result); GuestMac.CopyTo(result,6); result[12]=8; result[13]=6;
-        frame.AsSpan(14,8).CopyTo(result.AsSpan(14)); result[21]=2; GuestMac.CopyTo(result,22); new byte[]{192,168,127,2}.CopyTo(result,28);
+        var result = new byte[42]; frame.AsSpan(6,6).CopyTo(result); guestMac.CopyTo(result,6); result[12]=8; result[13]=6;
+        frame.AsSpan(14,8).CopyTo(result.AsSpan(14)); result[21]=2; guestMac.CopyTo(result,22); new byte[]{192,168,127,2}.CopyTo(result,28);
         frame.AsSpan(22,10).CopyTo(result.AsSpan(32)); return result;
     }
 

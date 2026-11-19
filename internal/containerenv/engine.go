@@ -255,7 +255,7 @@ func checkContainerConfiguration(container *engineContainer) error {
 	if err != nil {
 		return err
 	}
-	hostname := "cage"
+	hostname := "devuser"
 	if identity != nil {
 		hostname = identity.Hostname
 	}

@@ -70,15 +70,20 @@ func (s *Server) browserUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	query := url.Values{"id": {id}, "name": {name}}
 	r.Body = http.MaxBytesReader(w, r.Body, browserFileLimit)
-	s.proxyBrowserFile(w, r, token, "POST", "/upload-file?"+query.Encode(), r.Body)
+	uploadBody, uploadLen, err := maybeSanitizeUpload(name, r.Body, r.ContentLength)
+	if err != nil {
+		http.Error(w, "读取上传文件失败", 400)
+		return
+	}
+	s.proxyBrowserFile(w, r, token, "POST", "/upload-file?"+query.Encode(), uploadBody, uploadLen)
 }
 
-func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token, method, path string, body io.Reader) {
+func (s *Server) proxyBrowserFile(w http.ResponseWriter, r *http.Request, token, method, path string, body io.Reader, length int64) {
 	if s.macosGuest != nil || s.windowsGuest != nil {
 		s.nativeBrowserFile(w, r, method, path, body)
 		return
 	}
-	response, err := s.browserClient().file(r.Context(), token, method, path, body, r.ContentLength)
+	response, err := s.browserClient().file(r.Context(), token, method, path, body, length)
 	if err != nil {
 		http.Error(w, usererror.Wrap("传递浏览器文件", err, "请恢复环境连接后核对文件是否已收到，再重新选择文件。").Error(), 502)
 		return
@@ -236,11 +241,7 @@ func (s *Server) startNativeDownload(item browserDownloadInfo) (*nativeDownload,
 	if item.Target != "desktop" {
 		client = s.nativeBrowserClient()
 	}
-	epoch, unlocked := s.account.access()
-	if !unlocked {
-		return nil, errors.New("Cage 已锁定，请先解锁再保存下载")
-	}
-	ctx, finish, err := s.beginActivity(epoch)
+	ctx, finish, err := s.beginActivity(s.lifetimeContext())
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +490,7 @@ func (s *Server) browserDownload(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	token := s.credentials.Token
 	s.mu.Unlock()
-	s.proxyBrowserFile(w, r, token, "GET", "/download-file?id="+url.QueryEscape(item.ID), nil)
+	s.proxyBrowserFile(w, r, token, "GET", "/download-file?id="+url.QueryEscape(item.ID), nil, r.ContentLength)
 }
 
 type cancelableDownload struct {

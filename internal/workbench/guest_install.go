@@ -227,10 +227,6 @@ func guestInstallFailureMessage(system string, err error) error {
 }
 
 func (s *Server) beginGuestInstallMode(w http.ResponseWriter, r *http.Request, in guestInstallRequest, guiAuthorize bool, recoveryUser string) {
-	if in.System == guestos.MacOS && !s.account.view().MacOSCredentialsReady {
-		http.Error(w, "请先注册或确认 Cage 账密，再安装 macOS 客机", http.StatusConflict)
-		return
-	}
 	v, err := s.guestInstallView()
 	if err != nil {
 		requestError(w, err)
@@ -350,7 +346,7 @@ func (s *Server) beginGuestInstallMode(w http.ResponseWriter, r *http.Request, i
 		}
 		var credential macGuestCredential
 		if install.System == guestos.MacOS {
-			saved, err := s.account.savedMacGuestPassword(s.operationContext(), install.ID)
+			saved, err := s.localSecrets.savedMacGuestPassword(s.profile, install.ID)
 			if err != nil {
 				return err
 			}
@@ -359,9 +355,9 @@ func (s *Server) beginGuestInstallMode(w http.ResponseWriter, r *http.Request, i
 				return err
 			}
 			if saved == "" && !unstarted {
-				return errors.New("客机安装凭据缺失，请恢复加密保险箱；现有账户和磁盘已保留")
+				return errors.New("客机安装凭据缺失，原磁盘和安装记录已保留")
 			}
-			credential, err = s.account.macGuestCredentials(s.operationContext(), install.ID)
+			credential, err = s.localSecrets.ensureMacGuestCredentials(s.profile, install.ID)
 			if err != nil {
 				return err
 			}

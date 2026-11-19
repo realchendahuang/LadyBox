@@ -83,7 +83,7 @@ func (s *Server) macOSGuestObservation(ctx context.Context, in map[string]any) (
 	if err != nil {
 		return result, err
 	}
-	node := "/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0/editor/lib/node"
+	node := "/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0/editor/lib/node"
 	out, err := s.guestControl(ctx, "exec "+shellescape.QuoteCommand([]string{node, "-e", macOSSafetyProbe, base64.StdEncoding.EncodeToString(data)}), "safety-probe")
 	if err != nil || json.Unmarshal(out, &result) != nil {
 		return result, errors.New("macOS 客机未返回完整的网络观测")
@@ -101,7 +101,7 @@ func (s *Server) macOSGuestObservation(ctx context.Context, in map[string]any) (
 // Use only the VM provisioning identity for this fixed read-only operation.
 // The GUI user never receives an administrator key, password, or root shell.
 func (s *Server) checkMacOSPrivateFile(ctx context.Context, private string) string {
-	if filepath.Dir(private) != s.profile || !strings.HasPrefix(filepath.Base(private), ".cage-private-probe-") {
+	if filepath.Dir(private) != s.profile || !strings.HasPrefix(filepath.Base(private), ".ws-private-probe-") {
 		return "unknown"
 	}
 	user, err := guestos.MacOSProvisionUser(s.profile)
@@ -132,7 +132,7 @@ func (s *Server) checkMacOSPrivateFile(ctx context.Context, private string) stri
 func (s *Server) checkMacOSSharedFile(ctx context.Context, shared, challenge string) bool {
 	host := filepath.Dir(shared)
 	name := filepath.Base(shared)
-	if !strings.HasPrefix(name, ".cage-share-probe-") || challenge == "" {
+	if !strings.HasPrefix(name, ".ws-share-probe-") || challenge == "" {
 		return false
 	}
 	s.mu.Lock()
@@ -153,7 +153,7 @@ func (s *Server) checkMacOSSharedFile(ctx context.Context, shared, challenge str
 	}
 	dir := macOSProjectPath(s.macosGuest.User, host)
 	op := `p=` + shellescape.Quote(name) + `; if test -f "$p" && test ! -L "$p" && test "$(cat "$p")" = ` + shellescape.Quote(challenge) + `; then printf %s ` + shellescape.Quote(challenge+":guest") + ` > "$p"; fi; exit`
-	cmd := s.macOSSSHCommand(ctx, "-tt", s.sshTarget(), "--", "exec /usr/local/libexec/cage-macos-terminal "+shellescape.Quote(dir))
+	cmd := s.macOSSSHCommand(ctx, "-tt", s.sshTarget(), "--", "exec /usr/local/libexec/ws-macos-terminal "+shellescape.Quote(dir))
 	tty, err := startTerminal(cmd, 80, 24)
 	if err != nil {
 		return false

@@ -58,7 +58,7 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 	for i, p := range proxies {
 		// Canonicalize only fields Cage reads or rewrites. Protocol parameters
 		// and opaque maps such as HTTP headers belong to the bundled core.
-		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "udp", "dialer-proxy")
+		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "udp", "ip-version", "dialer-proxy")
 		name, _ := p["name"].(string)
 		counts[name]++
 	}
@@ -113,7 +113,7 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 	byID := map[string]Node{}
 	for _, n := range candidates {
 		p := n.Config
-		p["name"], p["udp"] = n.ID, false
+		p["name"], p["udp"], p["ip-version"] = n.ID, false, "ipv4"
 		if v, exists := p["dialer-proxy"]; exists {
 			target, ok := v.(string)
 			if !ok || names[target] == "" {

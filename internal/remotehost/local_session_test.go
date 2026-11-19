@@ -28,7 +28,7 @@ func TestLocalSessionMarksRefusedControllerLostButAllowsRequestCancellation(t *t
 	defer s.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", origin+"/api/account", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", origin+"/api/status", nil)
 	if _, err = s.Client.Do(req); err == nil || s.Context.Err() != nil {
 		l.Close()
 		t.Fatal("cancelled request invalidated view", err)
@@ -36,7 +36,7 @@ func TestLocalSessionMarksRefusedControllerLostButAllowsRequestCancellation(t *t
 	if err = l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Client.Get(origin + "/api/account"); err == nil {
+	if _, err = s.Client.Get(origin + "/api/status"); err == nil {
 		t.Fatal("closed controller accepted request")
 	}
 	select {

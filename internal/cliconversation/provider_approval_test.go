@@ -48,7 +48,7 @@ func TestDecisionsFollowTheOriginalRequestThroughSupervisor(t *testing.T) {
 	if err := p.control("control_response", []byte(`{"response":{"subtype":"success","request_id":"wrong-init"}}`)); err == nil {
 		t.Fatal("accepted an unrelated initialization reply")
 	}
-	if err := p.control("control_response", []byte(`{"response":{"subtype":"success","request_id":"cage-cli-initialize"}}`)); err != nil {
+	if err := p.control("control_response", []byte(`{"response":{"subtype":"success","request_id":"cli-session-init"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	request := func(id, command string) error {

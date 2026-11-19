@@ -76,7 +76,7 @@ func (s *Server) startMonitors() {
 		defer s.monitors.Done()
 		// macOS performs both probes from the same tick. Its periodic SSH
 		// attestation otherwise races this loop for the lifecycle lock.
-		if s.macosGuest == nil && (s.windowsGuest == nil || s.windowsGuest.NetworkPairingFile != "") {
+		if s.macosGuest == nil {
 			s.monitorNetwork(ctx)
 		}
 	}()

@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
-import { useAccount } from "./account";
 import { MacOSLogin } from "./macos-login";
 import { DiagnosticSettings } from "./diagnostics.jsx";
 import { ScreenSharingChecks } from "./macos-screen-sharing";
@@ -10,14 +9,13 @@ import logo from "./logo.png";
 import "./initialization.css";
 
 const steps = [
-  { id: "screen", label: "窗口录制", hint: "打开 Cage Guest Window 的窗口录制开关。如果提示「退出并重新打开」，按提示操作。" },
-  { id: "input", label: "辅助功能", hint: "打开 Cage Guest Window 的辅助功能开关，允许 Lady Box 操作客机窗口。" },
+  { id: "screen", label: "窗口录制", hint: "打开 Workspace Window 的窗口录制开关。如果提示「退出并重新打开」，按提示操作。" },
+  { id: "input", label: "辅助功能", hint: "打开 Workspace Window 的辅助功能开关，允许 Lady Box 操作客机窗口。" },
   { id: "projects", label: "文件系统扩展", hint: "打开 macFUSE 和 macFUSE (local) 两个开关，用于在客机中访问你选择的项目。" },
   { id: "sharing", label: "屏幕共享", hint: "在「系统设置 → 通用 → 共享」中打开「屏幕共享」，允许当前客机普通账户访问后点击「已开启，重新检查」。" },
 ];
 
-export function MacOSFirstSetup() {
-  const { account, refresh } = useAccount();
+export function MacOSFirstSetup({ onComplete }) {
   const [permissionPage, setPermissionPage] = useState("screen");
   const [state, setState] = useState(null);
   const [permissions, setPermissions] = useState({});
@@ -28,8 +26,8 @@ export function MacOSFirstSetup() {
   const [busy, setBusy] = useState(false);
   const [diagnostics, setDiagnostics] = useState(false);
   const [details, setDetails] = useState(false);
-  const current = useRef({ account, refresh });
-  current.current = { account, refresh };
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
   const control = useRef({ active: false, inFlight: false, started: false, finished: false, measured: false, waitingSince: 0, requested: "", pending: "" });
 
   async function request(action) {
@@ -40,7 +38,7 @@ export function MacOSFirstSetup() {
       result = await api(lifecycle ? `/${action}` : "/macos/first-setup", action === "start" ? { guest_system: "macos" } : action === "stop" ? {} : { action }, undefined, {}, { signal });
     } catch (e) {
       if (signal.aborted) throw new Error("等待客机响应超时。请重新检查状态，确认刚才的操作是否已完成后继续。");
-      if (e.status === 410) await current.current.refresh();
+      if (e.status === 410) await onCompleteRef.current?.();
       throw e;
     }
     if (result.error) throw new Error(result.error);
@@ -56,15 +54,14 @@ export function MacOSFirstSetup() {
       const next = await api("/status", undefined, undefined, {}, { signal: AbortSignal.timeout(15000) });
       if (!c.active) return;
       setState(next);
-      const credentialsPending = current.current.account.macos_password_pending;
-      if ((!next.vm_running || credentialsPending) && !next.job?.running && !next.job?.error && !next.job?.canceled && !c.started) {
+      if (!next.vm_running && !next.job?.running && !next.job?.error && !next.job?.canceled && !c.started) {
         c.started = true;
         setBusy(true);
         try { await request("start"); }
         catch (e) { if (c.active) setError(e.message); }
         return;
       }
-      if (!next.ready || next.job?.running || credentialsPending) { setReadError(""); setDesktopWaiting(false); return; }
+      if (!next.ready || next.job?.running) { setReadError(""); setDesktopWaiting(false); return; }
       let measured;
       try { measured = await request("permissions"); }
       catch (e) {
@@ -94,7 +91,7 @@ export function MacOSFirstSetup() {
       if (!pending && !c.finished) {
         c.finished = true;
         setBusy(true);
-        try { await request("finish"); if (c.active) await current.current.refresh(); }
+        try { await request("finish"); if (c.active) await onCompleteRef.current?.(); }
         catch (e) { if (c.active) { setCompletionFailed(true); setError(e.message); } }
       }
     } catch (e) { if (c.active) setReadError(e.name === "TimeoutError" ? "读取客机状态超时。请重新检查状态；已有安装进度会保留。" : e.message); }
@@ -128,7 +125,7 @@ export function MacOSFirstSetup() {
     setBusy(true); setError("");
     try {
       await request(action);
-      if (action === "finish") { await current.current.refresh(); setCompletionFailed(false); }
+      if (action === "finish") { await onCompleteRef.current?.(); setCompletionFailed(false); }
     } catch (e) {
       if (action === "finish") setCompletionFailed(true);
       setError(e.message);
@@ -141,9 +138,9 @@ export function MacOSFirstSetup() {
   const selectedHint = projectInstallation ? "先在客机中完成 macFUSE 安装与管理员授权，完成后打开文件系统扩展设置并开启两个开关。" : selected.hint;
   const running = Boolean(state?.job?.running);
   const canOperate = Boolean(state?.vm_running && !running && !busy);
-  const canFinish = Boolean(state?.ready && !account.macos_password_pending && !pending && !readError);
+  const canFinish = Boolean(state?.ready && !pending && !readError);
   const progress = !state ? "正在读取安装进度…" : running ? state.job.message || "正在启动和配置虚拟 Mac…" :
-    account.macos_password_pending ? "客机密码尚未同步，请重试同步后继续授权。" : !state.vm_running ? "虚拟 Mac 尚未启动，可从已有磁盘继续。" :
+    !state.vm_running ? "虚拟 Mac 尚未启动，可从已有磁盘继续。" :
     !state.ready ? "虚拟 Mac 已启动，正在等待客机连接。若停在登录画面，请打开客机画面完成登录。" :
     desktopWaiting ? "虚拟 Mac 正在完成首次登录并启动桌面（约 1–3 分钟），就绪后自动打开首项授权。" :
     readError ? "暂时无法确认权限状态，恢复连接后会继续检查。" :
@@ -176,7 +173,6 @@ export function MacOSFirstSetup() {
       <section className="initialization-content mac-setup-content">
         <div className="initialization-title">
           <h1>完成虚拟 Mac 的系统授权</h1>
-          <p>在虚拟 Mac 内依次开启四项权限，验证通过后自动推进。</p>
         </div>
         <ol className="mac-setup-checklist" aria-label="系统授权进度">
           {steps.map(({ id, label }, index) => (
@@ -198,9 +194,9 @@ export function MacOSFirstSetup() {
             </>
           )}
           <div className="initialization-recovery">
-            {state && !running && (!state.ready || account.macos_password_pending || state.job?.error) && (
+            {state && !running && (!state.ready || state.job?.error) && (
               <button className="primary" disabled={busy} onClick={() => act("start")}>
-                {account.macos_password_pending ? "重试同步客机密码" : "继续启动并连接"}
+                继续启动并连接
               </button>
             )}
             {pending && state?.ready && controls}
@@ -214,7 +210,7 @@ export function MacOSFirstSetup() {
                 disabled={!canOperate}
                 label="打开客机系统设置"
                 setupActions={controls}
-                setupHint={`${selectedHint} 管理员用户名填 cagesetup；选中密码框后可点击「填写授权密码」。`}
+                setupHint={`${selectedHint} 管理员用户名填 wssetup；选中密码框后可点击「填写授权密码」。`}
                 setupStatus={failure || progress}
                 setupError={Boolean(failure)}
               />
@@ -231,8 +227,7 @@ export function MacOSFirstSetup() {
         <details className="mac-setup-help">
           <summary>管理员密码与找不到设置页时的帮助</summary>
           <p>
-            管理员用户名填 <strong>cagesetup</strong>，
-            {account.macos_password_pending ? "密码同步前可能仍需原客机密码。" : account.macos_credentials_ready ? "密码与 Lady Box 账户相同。" : "选中密码框后点击「填写授权密码」。"}
+            管理员用户名填 <strong>wssetup</strong>，选中密码框后点击「填写授权密码」。
           </p>
           <div className="initialization-recovery">
             {steps.map(({ id, label }) => (
@@ -246,7 +241,7 @@ export function MacOSFirstSetup() {
             <div className="modal-body">
               <p>{progress}</p>
               {failure && <p role="alert">{failure}</p>}
-              <pre className="job-log">{state?.job?.log || "当前步骤没有额外操作日志。可通过「日志与诊断」导出完整记录。"}</pre>
+              <pre className="job-log">{state?.job?.log || "暂无日志"}</pre>
             </div>
           </Modal>
         )}

@@ -13,14 +13,14 @@ const (
 // Permit a project request to wait out a periodic network check. Other
 // operation conflicts keep their immediate busy response.
 func (s *Server) lockProjectOperation(ctx context.Context) bool {
-	epoch, _ := ctx.Value(accountEpochKey{}).(context.Context)
-	if ctx.Err() != nil || (epoch != nil && epoch.Err() != nil) {
+	lifetime := s.lifetimeContext()
+	if ctx.Err() != nil || lifetime.Err() != nil {
 		return false
 	}
 	s.mu.Lock()
 	if s.op.TryLock() {
 		s.mu.Unlock()
-		if ctx.Err() != nil || (epoch != nil && epoch.Err() != nil) {
+		if ctx.Err() != nil || lifetime.Err() != nil {
 			s.op.Unlock()
 			return false
 		}
@@ -41,14 +41,10 @@ func (s *Server) lockProjectOperation(ctx context.Context) bool {
 
 	wait, cancel := context.WithTimeout(ctx, projectNetworkWait)
 	defer cancel()
-	var accountDone <-chan struct{}
-	if epoch != nil {
-		accountDone = epoch.Done()
-	}
 	select {
 	case <-wait.Done():
 		return false
-	case <-accountDone:
+	case <-lifetime.Done():
 		return false
 	case <-done:
 	}
@@ -57,7 +53,7 @@ func (s *Server) lockProjectOperation(ctx context.Context) bool {
 	retry := time.NewTicker(projectOperationRetry)
 	defer retry.Stop()
 	for {
-		if wait.Err() != nil || (epoch != nil && epoch.Err() != nil) {
+		if wait.Err() != nil || lifetime.Err() != nil {
 			return false
 		}
 		s.mu.Lock()
@@ -68,7 +64,7 @@ func (s *Server) lockProjectOperation(ctx context.Context) bool {
 			return false
 		}
 		if acquired {
-			if wait.Err() != nil || (epoch != nil && epoch.Err() != nil) {
+			if wait.Err() != nil || lifetime.Err() != nil {
 				s.op.Unlock()
 				return false
 			}
@@ -77,7 +73,7 @@ func (s *Server) lockProjectOperation(ctx context.Context) bool {
 		select {
 		case <-wait.Done():
 			return false
-		case <-accountDone:
+		case <-lifetime.Done():
 			return false
 		case <-retry.C:
 		}

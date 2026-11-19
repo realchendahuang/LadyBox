@@ -22,7 +22,7 @@ internal static class WindowsFileDialogNative
                 throw new InvalidDataException("file_dialog_owner_changed");
         }
     }
-    private static readonly string Property="Cage.FileDialog."+Guid.NewGuid().ToString("N");
+    private static readonly string Property="Ws.FileDialog."+Guid.NewGuid().ToString("N");
     private static readonly ConcurrentDictionary<IntPtr,Observer> Observers=new();
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     [return: MarshalAs(UnmanagedType.Bool)]

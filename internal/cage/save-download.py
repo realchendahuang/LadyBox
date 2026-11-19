@@ -22,7 +22,7 @@ def copy_to_workspace(source, size, workspace, name):
     parent = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     destination = None
     published = None
-    temporary = '.cage-download-' + secrets.token_hex(12) + '.part'
+    temporary = '.ws-download-' + secrets.token_hex(12) + '.part'
     try:
         try:
             os.mkdir('Downloads', mode=0o755, dir_fd=parent)
@@ -100,17 +100,17 @@ def main():
     checked_download(source_name, name)
     with open('/etc/workbench/browser-control.json') as config:
         workspace = json.load(config)['workspace']
-    directory = os.open('/home/cage-browser/Downloads', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = os.open('/home/webuser/Downloads', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     source = None
     try:
-        browser_uid = pwd.getpwnam('cage-browser').pw_uid
+        browser_uid = pwd.getpwnam('webuser').pw_uid
         if os.fstat(directory).st_uid != browser_uid:
             raise ValueError('下载目录所有者无效')
         source = os.open(source_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         source_stat = os.fstat(source)
         if not stat.S_ISREG(source_stat.st_mode) or source_stat.st_uid != browser_uid:
             raise ValueError('下载源文件不是普通文件')
-        user = pwd.getpwnam('cage')
+        user = pwd.getpwnam('devuser')
         receive, send = os.pipe()
         child = os.fork()
         if child == 0:

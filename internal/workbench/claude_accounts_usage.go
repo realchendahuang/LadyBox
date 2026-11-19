@@ -49,6 +49,25 @@ type claudeUsageTarget struct {
 	id, guest, subject string
 }
 
+func panelAutoUsageLimit(list claudeAccountList, hasTestProbe bool) int {
+	if !hasTestProbe && evaluateSharedExitWarning(list.Accounts) != "" {
+		return 1
+	}
+	return maxPanelAutoUsageTargets
+}
+
+func (s *Server) defaultAccountBindingError(list claudeAccountList) error {
+	for i := range list.Accounts {
+		a := &list.Accounts[i]
+		if a.Source == "default" {
+			if err := s.claudeExitBindingError(a); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Only opening a visible account panel starts a batch. It uses one worker,
 // leaving one slot available for an explicit refresh. Reading panel snapshots
 // can keep an existing batch alive but never starts another one.
@@ -56,8 +75,8 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 	if s.usageAvailability() != nil {
 		return
 	}
-	epoch, unlocked := s.account.access()
-	if !unlocked {
+	epoch := s.lifetimeContext()
+	if epoch.Err() != nil {
 		return
 	}
 	m := &s.claudeAccounts
@@ -67,15 +86,20 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		m.mu.Unlock()
 		return
 	}
+	hasTestProbe := m.usageProbe != nil
+	limit := panelAutoUsageLimit(list, hasTestProbe)
 	var targets []claudeUsageTarget
-	if detected != nil && claudeUsageDueFor(detected.Identity, detected.UsageCheckedAt) {
+	if detected != nil && claudeUsageDueFor(detected.Identity, detected.UsageCheckedAt) && s.defaultAccountBindingError(list) == nil {
 		targets = append(targets, claudeUsageTarget{guest: "default", subject: detected.Identity})
 	}
 	for _, a := range list.Accounts {
-		if len(targets) >= maxPanelAutoUsageTargets {
+		if len(targets) >= limit {
 			break
 		}
 		if a.Status != "ready" || a.Email == "" || !claudeUsageDueFor(a.ID, a.UsageCheckedAt) {
+			continue
+		}
+		if s.claudeExitBindingError(&a) != nil {
 			continue
 		}
 		subject := claudeIdentityHash(a.Email, a.Organization)
@@ -88,7 +112,6 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		m.mu.Unlock()
 		return
 	}
-	hasTestProbe := m.usageProbe != nil
 	m.panelRunning = true
 	m.mu.Unlock()
 	ctx, finish, err := s.beginActivity(epoch)
@@ -103,7 +126,7 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList, detected *claudeD
 		defer func() { m.mu.Lock(); m.panelRunning = false; m.mu.Unlock() }()
 		for i := 0; i < len(targets); {
 			if i > 0 && !hasTestProbe {
-				jitterWait := 3*time.Second + time.Duration(rand.IntN(4000))*time.Millisecond
+				jitterWait := 8*time.Second + time.Duration(rand.IntN(7000))*time.Millisecond
 				select {
 				case <-ctx.Done():
 					return
@@ -178,6 +201,9 @@ func (s *Server) refreshClaudeUsage(ctx context.Context, input claudeAccountInpu
 	if a == nil {
 		return errors.New("未找到要检查的账号")
 	}
+	if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+		return bindErr
+	}
 	if a.Email == "" {
 		if err = s.refreshClaudeAccount(ctx, input.ID); err != nil {
 			return err
@@ -200,8 +226,8 @@ func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarg
 	if err := s.usageAvailability(); err != nil {
 		return err
 	}
-	epoch, unlocked := s.account.access()
-	if !unlocked {
+	epoch := s.lifetimeContext()
+	if epoch.Err() != nil {
 		return errClaudeAccessLost
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)

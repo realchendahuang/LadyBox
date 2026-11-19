@@ -232,7 +232,7 @@ func TestNativeDownloadsPublishHostCopiesAndPreserveSavedLocations(t *testing.T)
 }
 
 func TestNativeDownloadFailureRetryAndCancellation(t *testing.T) {
-	for _, mode := range []string{"failed-read", "account-lock", "symlink"} {
+	for _, mode := range []string{"failed-read", "server-close", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			id := uuid.NewString()
 			item := browserDownloadInfo{ID: id, Name: "retry.txt", State: "saved", Path: "Downloads/retry.txt"}
@@ -243,7 +243,7 @@ func TestNativeDownloadFailureRetryAndCancellation(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(directory, "fail"), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
-			case "account-lock":
+			case "server-close":
 				if err := os.WriteFile(filepath.Join(directory, "block"), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -256,7 +256,7 @@ func TestNativeDownloadFailureRetryAndCancellation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if mode == "account-lock" {
+			if mode == "server-close" {
 				deadline := time.Now().Add(5 * time.Second)
 				for {
 					if _, err := os.Stat(filepath.Join(directory, "reading")); err == nil {
@@ -267,7 +267,7 @@ func TestNativeDownloadFailureRetryAndCancellation(t *testing.T) {
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
-				s.account.lock()
+				s.beginClose()
 			}
 			select {
 			case <-transfer.done:
@@ -284,14 +284,11 @@ func TestNativeDownloadFailureRetryAndCancellation(t *testing.T) {
 			if len(files) != 0 {
 				t.Fatal("failed download left a host file", files)
 			}
-			if mode == "symlink" {
+			if mode == "symlink" || mode == "server-close" {
 				return
 			}
 			_ = os.Remove(filepath.Join(directory, "fail"))
 			_ = os.Remove(filepath.Join(directory, "block"))
-			if mode == "account-lock" {
-				s.account.setKey(make([]byte, 32))
-			}
 			response := windowsBrowserRequestForTest(s, "POST", "/api/browser/download-retry", []byte(`{"id":"`+id+`"}`))
 			if response.Code != 200 {
 				t.Fatalf("retry refused: %d %s", response.Code, response.Body.String())

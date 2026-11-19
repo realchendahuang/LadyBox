@@ -66,13 +66,10 @@ export function HostCloneSummary({ pending, onChange }) {
           </button>
         )}
       </div>
-      <small>
-        {pending ? "沿用首次选择的系统镜像，继续安装独立客机。" : "根据本机系统版本匹配官方镜像，安装到独立客机中。"}
-        {host.build ? `（构建 ${host.build} → ${plan.build}）` : ""}
-      </small>
+      {host.build && <small>构建 {host.build} → {plan.build}</small>}
       {!result.enough_space && (
         <small role="alert" className="host-clone-error">
-          当前可用 {result.free_gib} GiB，请在存储设置中选择空间充足的位置后重试。
+          可用空间不足（当前 {result.free_gib} GiB）
         </small>
       )}
     </div>
@@ -148,21 +145,16 @@ export function GuestSystemPicker({ system, onChange, preserveOnUnmount = false,
         {!view.host_match_only && <option value="macos" disabled={view.system !== "macos" || !view.available}>macOS{view.system === "macos" ? view.available ? "" : "（暂不可用）" : "（需要兼容的 Mac）"}</option>}
         <option value="windows-11" disabled={view.system !== "windows-11" || !view.available}>Windows 11{view.system === "windows-11" ? view.available ? "" : "（暂不可用）" : "（需要 Windows 11 与 Hyper-V）"}</option>
       </InlineSelect>
-      {system.clone && !system.activate && (
-        deferMatch
-          ? <small className="guest-install-fields">Lady Box 会检测本机系统版本，在下一步显示匹配的官方镜像、下载量与空间要求。</small>
-          : <HostCloneSummary pending={system.pending} onChange={onChange} />
-      )}
-      {!system.activate && (
-        <small className="guest-install-fields">系统镜像通过主机网络下载，遵循主机系统代理或 TUN 设置。</small>
+      {system.clone && !system.activate && !deferMatch && (
+        <HostCloneSummary pending={system.pending} onChange={onChange} />
       )}
       {!system.clone && os !== "debian-13" && !system.activate && (
         <div className="guest-install-fields">
           {os === "ubuntu-22.04" ? (
-            <small>从 Ubuntu 官方源下载 Ubuntu 22.04 LTS 镜像并校验 SHA-256（至少需 17 GiB 空间，持久保存开发工具与登录态）。</small>
+            <small>Ubuntu 22.04 LTS（需 ≥ 17 GiB 空间）</small>
           ) : os === "macos" ? (
             <>
-              <small>{system.media || "从 Apple 下载 macOS 26.5.2（19.77 GB），创建 64 GiB 稀疏虚拟磁盘并自动配置加密客机账户。"}</small>
+              <small>{system.media || "macOS 26.5.2（下载 19.77 GB，需 64 GiB 磁盘）"}</small>
               {!system.pending && (
                 <div>
                   <button type="button" onClick={choose}>选择本机 IPSW</button>
@@ -172,7 +164,7 @@ export function GuestSystemPicker({ system, onChange, preserveOnUnmount = false,
             </>
           ) : (
             <>
-              <small>需要 Hyper-V 与至少 64 GiB 可用空间；安装前设置本地管理员，进入桌面后返回继续组件置备。</small>
+              <small>需 Hyper-V 与 ≥ 64 GiB 空间</small>
               {!system.pending && (
                 <div>
                   <button type="button" onClick={() => reference("windows-media")}>从微软下载 ISO</button>
@@ -208,7 +200,6 @@ export function GuestSystemPicker({ system, onChange, preserveOnUnmount = false,
       )}
       {system.clone && os === "windows-11" && (
         <div className="guest-install-fields">
-          <small>安装时需确认一次 Windows 管理员授权，随后自动创建独立客机账户。</small>
           <div className="guest-license-row">
             <label>
               <input
@@ -239,7 +230,6 @@ export function GuestSystemPicker({ system, onChange, preserveOnUnmount = false,
           重新选择系统或镜像
         </button>
       )}
-      {system.activate && <small className="guest-install-fields">客机已安装，可以打开工作台。</small>}
       {error && <p role="alert" className="guest-install-fields">{error}</p>}
     </div>
   );

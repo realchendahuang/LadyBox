@@ -22,7 +22,7 @@ const fixture = await createWorkbench({
       context.fillRect(0, 0, canvas.width, canvas.height);
       return canvas.toDataURL("image/png").split(",")[1];
     });
-    state.account.guest_system = state.status.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.status.vm_running = state.status.ready = true;
     state.status.project_error = "请在虚拟 Mac 的项目授权窗口中选中此项目，然后重新打开";
     state.status.project_errors = [{ path: state.settings.workspace, message: state.status.project_error }];
@@ -54,7 +54,7 @@ const fixture = await createWorkbench({
       return route.fulfill({ json: { maintenance_version: 1 } });
     });
     await page.route("**/api/cli/sessions/*/account", route => route.fulfill({ json: { supported: false, candidates: [], session: {} } }));
-    await page.routeWebSocket("**/api/terminals/**", socket => socket.send(Buffer.from("隔离测试终端\r\n/Users/cage/.local/share/cage/workspace $ ")));
+    await page.routeWebSocket("**/api/terminals/**", socket => socket.send(Buffer.from("隔离测试终端\r\n/Users/devuser/.local/share/workbench/workspace $ ")));
   },
 });
 const { page, state, browser, errors } = fixture;
@@ -111,7 +111,6 @@ try {
   const f = await createWorkbench({
     initialization: { required: true, tracked: true, started: true, prepared: true },
     async beforeNavigate(page, state) {
-      state.account.guest_system = "macos";
       Object.assign(state.status, {
         guest_system: "macos", ready: true, vm_running: true,
         job: { kind: "safety", running: false, error: "需要授权工作区", recovery: "project-approval", workspace: state.settings.workspace },

@@ -2,6 +2,10 @@
 
 package main
 
-func verifySandboxLoopbackPeer(string, string) bool {
+func deriveAppContainerSID(string) (string, bool) {
+	return "", false
+}
+
+func verifySandboxLoopbackPeer(string, string, string) bool {
 	return false
 }

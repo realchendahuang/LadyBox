@@ -1,11 +1,11 @@
 #requires -Version 5.1
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'windows-host-image.ps1')
-$credential=[pscredential]::new('cagesetup',(ConvertTo-SecureString 'Test-only_Account!123' -AsPlainText -Force))
+$credential=[pscredential]::new('wssetup',(ConvertTo-SecureString 'Test-only_Account!123' -AsPlainText -Force))
 $answer=New-CageCloneAnswer $credential 'zh-CN'
 $ns=[Xml.XmlNamespaceManager]::new($answer.NameTable)
 $ns.AddNamespace('u','urn:schemas-microsoft-com:unattend')
-if($answer.SelectSingleNode('//u:LocalAccount/u:Name',$ns).InnerText -cne 'cagesetup'){throw 'Wrong setup account.'}
+if($answer.SelectSingleNode('//u:LocalAccount/u:Name',$ns).InnerText -cne 'wssetup'){throw 'Wrong setup account.'}
 if($answer.SelectSingleNode('//u:LocalAccount/u:Password/u:Value',$ns).InnerText -cne $credential.GetNetworkCredential().Password){throw 'Setup password changed in XML.'}
 if($answer.SelectSingleNode('//u:UILanguage',$ns).InnerText -cne 'zh-CN'){throw 'Image language was not preserved.'}
 if($answer.SelectNodes('//u:ProductKey | //u:AutoLogon',$ns).Count){throw 'Unexpected host key or automatic administrator logon.'}

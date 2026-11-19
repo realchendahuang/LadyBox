@@ -78,8 +78,8 @@ try {
  await page.locator('.settings-content').evaluate(el=>el.scrollTop=0);
  await page.screenshot({path:path.join(output,'chain-draft.png')});
  await page.getByRole('button',{name:'应用代理',exact:true}).click(); await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
  await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  assert.deepEqual(saved.route,['entry','exit']);
  assert.deepEqual(submissions[0],{node_ids:['entry','exit'],port:17896});
  await page.reload();await enter();
@@ -97,7 +97,8 @@ try {
  await page.screenshot({path:path.join(output,'failed-apply.png')});
  failRoute=false;
  await page.getByRole('button',{name:'应用代理',exact:true}).click(); await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  assert.deepEqual(saved.route,['entry','extra','exit']);
  await page.getByRole('button',{name:'移除中转节点 2',exact:true}).click();
  await page.getByRole('button',{name:'撤销修改',exact:true}).click();
@@ -105,14 +106,16 @@ try {
  await page.getByRole('button',{name:'单节点',exact:true}).click();
  assert.equal(await page.locator('.proxy-route-hop').count(),1);
  await page.getByRole('button',{name:'应用代理',exact:true}).click(); await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  assert.deepEqual(saved.route,['exit']);
  // A changed backend list cannot silently shorten a pending route.
  saved.sources[0].nodes=saved.sources[0].nodes.filter(n=>n.id!=='extra');
  await page.getByRole('button',{name:'链式代理',exact:true}).click();
  await chooseInline(page.getByRole('combobox',{name:'中转节点',exact:true}),'entry');
  await page.getByRole('button',{name:'应用代理',exact:true}).click(); await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  await page.locator('.settings-content').evaluate(el=>el.scrollTop=0);
  await page.waitForFunction(()=>[...document.querySelectorAll('.proxy-route-hop')].every(el=>getComputedStyle(el).opacity==='1'));
  await page.screenshot({path:path.join(output,'chain-applied.png')});

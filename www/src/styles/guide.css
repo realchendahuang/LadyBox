@@ -22,7 +22,6 @@
 .guide-sidebar nav a { display: block; font-size: 13px; line-height: 1.45; padding: 7px 12px; margin: 2px 0; border-radius: 10px; transition: color 150ms, background 150ms; }
 .guide-sidebar nav a:hover { background: var(--hover); }
 .guide-sidebar nav a[aria-current="page"] { color: var(--accent); background: var(--brand-soft); font-weight: 600; }
-.guide-sidebar-note { border-top: 1px solid var(--line); margin-top: 20px; padding: 14px 10px 0; color: var(--muted); font-size: 11px; }
 .guide-mobile-menu { display: none; }
 .guide-main { min-width: 0; max-width: 840px; padding: 26px 0 0; }
 .guide-main:focus { outline: none; }
@@ -101,7 +100,7 @@
   .guide-header .nav-download { padding: 6px 9px; }
   .guide-shell { display: block; }
   .guide-sidebar { position: static; max-height: none; padding: 22px 0 0; }
-  .guide-home, .guide-sidebar-note, .guide-desktop-menu { display: none; }
+  .guide-home, .guide-desktop-menu { display: none; }
   .guide-search { margin: 0 0 14px; }
   .guide-search label { font-size: 12px; }
   .search-field { padding: 10px 12px; }

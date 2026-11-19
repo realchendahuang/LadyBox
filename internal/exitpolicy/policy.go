@@ -152,6 +152,23 @@ func (p Policy) BindMissing(location Location) Policy {
 	return p.Normalized()
 }
 
+// CheckBasicPolicy verifies mandatory country restrictions and configured
+// static IP / country bounds using trace evidence without external GeoIP.
+func CheckBasicPolicy(policy Policy, ip, countryCode string) (State, string) {
+	loc := &Location{IP: ip, CountryCode: countryCode}
+	if state, msg := CheckExitCountry(ip, loc); state != Passed {
+		return state, msg
+	}
+	policy = policy.Normalized()
+	if policy.Mode == "static" && policy.IP != "" && policy.IP != ip {
+		return Failed, "检测出口已偏离绑定的静态 IP"
+	}
+	if policy.Mode == "dynamic" && policy.Scope != "any" && policy.CountryCode != "" && !strings.EqualFold(policy.CountryCode, loc.CountryCode) {
+		return Failed, "检测出口超出允许的国家或地区"
+	}
+	return Passed, "检测出口符合基本策略与受限地区要求"
+}
+
 func (p Policy) Evaluate(ip string, location *Location) (State, string) {
 	p = p.Normalized()
 	if err := p.Validate(); err != nil {

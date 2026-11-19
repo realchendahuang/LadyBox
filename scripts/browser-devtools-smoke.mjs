@@ -50,9 +50,9 @@ try {
   // Auto-open exercises Chromium's real DevTools availability check without
   // relying on OS-specific shortcut synthesis. Keep the production mode flag.
   const adapted = source
-    .replaceAll("/home/cage-browser", directory)
+    .replaceAll("/home/webuser", directory)
     .replace("/etc/workbench/browser-control.json", join(directory, "control.json"))
-    .replace("/usr/local/lib/cage-split", join(directory, "extension"))
+    .replace("/usr/local/lib/ws-panes", join(directory, "extension"))
     .replace('spawn(browserBinary, flags', `spawn(${JSON.stringify(executable)}, [...flags, "--use-mock-keychain", "--password-store=basic", "--auto-open-devtools-for-tabs"]`)
     .replace(listen, 'server.listen(0, "127.0.0.1", () => console.log("PORT=" + server.address().port));')
     .replace(input, `${input}

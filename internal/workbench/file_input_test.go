@@ -34,10 +34,6 @@ func TestFileInputBrowserGestureAuthorizationAndTarget(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	s.account.lock()
-	if w := request(s, "POST", path, s.origin, body, true); w.Code != 423 || calls != 1 {
-		t.Fatal("locked gesture reached guest", w.Code, calls)
-	}
 }
 
 func TestDesktopDownloadsRegisterOnlyCompletedFilesInSharedDownloadDirectory(t *testing.T) {

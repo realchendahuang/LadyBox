@@ -34,12 +34,12 @@ func ClaudeDesktopInstallScript() string {
 func ClaudeDesktopProvisionScript() string {
 	return "set -euo pipefail\n" + clientRuntimeScript() + sharedClipboardScript() + nativeInputScript() + fileInputScript() + displayGovernorScript() +
 		"sudo install -d -m 0755 /etc/workbench\n" +
-		"sudo tee /usr/local/bin/cage-claude-session >/dev/null <<'WS_DESKTOP_SESSION'\n" + claudeDesktopSession + "\nWS_DESKTOP_SESSION\n" +
+		"sudo tee /usr/local/bin/ws-claude-session >/dev/null <<'WS_DESKTOP_SESSION'\n" + claudeDesktopSession + "\nWS_DESKTOP_SESSION\n" +
 		"sudo tee /usr/local/bin/ws-cli-open >/dev/null <<'WS_DESKTOP_OPEN'\n" + claudeDesktopOpen + "\nWS_DESKTOP_OPEN\n" +
-		"sudo tee /usr/local/bin/cage-claude-start >/dev/null <<'WS_DESKTOP_START'\n" + claudeDesktopStart + "\nWS_DESKTOP_START\n" +
-		"sudo chmod 0755 /usr/local/bin/cage-claude-session /usr/local/bin/ws-cli-open /usr/local/bin/cage-claude-start\n" + guestOpenScript() + `
-printf 'cage-browser ALL=(cage) NOPASSWD: /usr/local/bin/ws-cli-open *\n' | sudo tee /etc/sudoers.d/cage-claude-desktop >/dev/null
-sudo chmod 0440 /etc/sudoers.d/cage-claude-desktop
+		"sudo tee /usr/local/bin/ws-claude-start >/dev/null <<'WS_DESKTOP_START'\n" + claudeDesktopStart + "\nWS_DESKTOP_START\n" +
+		"sudo chmod 0755 /usr/local/bin/ws-claude-session /usr/local/bin/ws-cli-open /usr/local/bin/ws-claude-start\n" + guestOpenScript() + `
+printf 'webuser ALL=(devuser) NOPASSWD: /usr/local/bin/ws-cli-open *\n' | sudo tee /etc/sudoers.d/ws-claude-desktop >/dev/null
+sudo chmod 0440 /etc/sudoers.d/ws-claude-desktop
 sudo python3 - <<'CAGE_DESKTOP_DOWNLOAD_CONFIG'
 import json, os
 from pathlib import Path
@@ -59,20 +59,20 @@ sudo tee /etc/workbench/desktop-openbox.xml >/dev/null <<'WS_DESKTOP_WINDOWS'
 <applications><application type="normal"><decor>no</decor><maximized>yes</maximized></application></applications>
 </openbox_config>
 WS_DESKTOP_WINDOWS
-sudo tee /etc/systemd/system/cage-claude-desktop.service >/dev/null <<'WS_DESKTOP_UNIT'
+sudo tee /etc/systemd/system/ws-claude-desktop.service >/dev/null <<'WS_DESKTOP_UNIT'
 [Unit]
 Description=Workspace desktop session
 [Service]
 Type=notify
 NotifyAccess=all
-User=cage
-WorkingDirectory=/home/cage
-Environment=HOME=/home/cage
+User=devuser
+WorkingDirectory=/home/devuser
+Environment=HOME=/home/devuser
 EnvironmentFile=/etc/workbench/environment
-RuntimeDirectory=cage-desktop
+RuntimeDirectory=ws-desktop
 RuntimeDirectoryMode=0700
-ExecStart=/usr/local/bin/cage-log-run /usr/local/bin/cage-claude-session
-LogNamespace=cage
+ExecStart=/usr/local/bin/ws-log-run /usr/local/bin/ws-claude-session
+LogNamespace=workbench
 KillMode=control-group
 TimeoutStartSec=45
 TimeoutStopSec=20

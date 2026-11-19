@@ -87,7 +87,8 @@ try{
  await choose('最终出口','住宅出口');
  await choose('中转节点','本地中转');
  await page.getByRole('button',{name:'应用代理',exact:true}).click();await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  const state=()=>page.evaluate(()=>fetch('/api/proxy').then(r=>r.json()));
  const applied=await state();assert.equal(applied.active,true);assert.equal(applied.running,true);assert.equal(applied.route.length,2);
  const stored=JSON.parse(await fs.readFile(path.join(profile,'proxy/sources.json')));
@@ -107,13 +108,15 @@ try{
  const entryCount=entry.destinations.length;
  await page.getByRole('button',{name:'单节点',exact:true}).click();
  await page.getByRole('button',{name:'应用代理',exact:true}).click();await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  assert.equal((await through()).stdout,'residential-exit-verified');
  assert.equal(entry.destinations.length,entryCount);
  // Re-enable the chain, then break its exit: no direct target request may occur.
  await page.getByRole('button',{name:'链式代理',exact:true}).click();await choose('中转节点','本地中转');
  await page.getByRole('button',{name:'应用代理',exact:true}).click();await idle();
- await page.getByText('当前配置已应用',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重新应用',exact:true}).waitFor();
+ assert.equal(await page.getByText('有未应用的代理修改').count(),0);
  for(const socket of sockets)socket.destroy();
  await new Promise(resolve=>exit.server.close(resolve));
  const beforeFailure=targetRequests;

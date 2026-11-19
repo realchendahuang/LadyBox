@@ -15,14 +15,14 @@ class EditorIdentityTests(unittest.TestCase):
         self.argv = [helper.NODE, helper.ROOT, '--bind-addr', '127.0.0.1:18080', '--config', helper.CONFIG, '--disable-telemetry', '/shared/project']
         self.exe = str(Path(helper.NODE).resolve())
 
-    def test_only_installed_cage_editor_identity_matches(self):
+    def test_only_installed_editor_identity_matches(self):
         self.assertTrue(helper.is_legacy_editor(self.argv, self.exe, 1000, 1000))
         direct = self.argv.copy()
         direct[1] = helper.ENTRY
         self.assertTrue(helper.is_legacy_editor(direct, self.exe, 1000, 1000))
-        self.assertFalse(helper.is_legacy_editor(self.argv, '/home/cage/fake-node', 1000, 1000))
+        self.assertFalse(helper.is_legacy_editor(self.argv, '/home/devuser/fake-node', 1000, 1000))
         self.assertFalse(helper.is_legacy_editor(self.argv, self.exe, 1001, 1000))
-        for index, value in ((1, '/home/cage/custom.js'), (3, '127.0.0.1:18081'), (5, '/home/cage/other.yaml')):
+        for index, value in ((1, '/home/devuser/custom.js'), (3, '127.0.0.1:18081'), (5, '/home/devuser/other.yaml')):
             other = self.argv.copy()
             other[index] = value
             self.assertFalse(helper.is_legacy_editor(other, self.exe, 1000, 1000))

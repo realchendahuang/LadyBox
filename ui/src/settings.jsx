@@ -1,6 +1,5 @@
 import { MobilePairSettings } from "./mobile-pair-settings";
 import { ArchivedSessions } from "./cli-sessions";
-import { PasswordVaultSettings } from "./password-vault";
 import { InlineSelect } from "./inline-select";
 import { clientKeyboard, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
 import { shortcut, usesControl } from "./platform.mjs";
@@ -14,11 +13,9 @@ import {
   ArrowLeft,
   Settings,
   Palette,
-  UserRound,
   Archive,
   Info,
   Smartphone,
-  KeyRound,
 } from "lucide-react";
 import { api } from "./api";
 import "./settings.css";
@@ -34,7 +31,6 @@ import { ResourceSettings } from "./resources";
 import { DiagnosticSettings } from "./diagnostics.jsx";
 import { MacOSLogin } from "./macos-login";
 import { ScreenSharingChecks } from "./macos-screen-sharing";
-import { AccountSettings } from "./account";
 import { AboutSettings } from "./about-settings";
 import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motion";
 
@@ -53,13 +49,6 @@ const sectionGroups = [
       ["network", "网络与代理", Globe2],
       ["region", "时区与语言", Clock3],
       ["mobile", "远程连接", Smartphone],
-    ],
-  ],
-  [
-    "账户与凭据",
-    [
-      ["account", "账户", UserRound],
-      ["vault", "密码保险箱", KeyRound],
     ],
   ],
   [
@@ -87,7 +76,6 @@ export function SettingsPanel({
   initialSection = "keyboard",
 }) {
   const [localKeyboard, setLocalKeyboard] = useState(() => clientKeyboard(current.keyboard));
-  const [accountDirty, setAccountDirty] = useState(false);
   const [proxyDirty, setProxyDirty] = useState(false);
   const [resourceDirty, setResourceDirty] = useState(false);
   const [envFilter, setEnvFilter] = useState("all");
@@ -149,7 +137,7 @@ export function SettingsPanel({
       return;
     }
     if (
-      (!changed && !accountDirty && !proxyDirty && !resourceDirty) ||
+      (!changed && !proxyDirty && !resourceDirty) ||
       (await onConfirm({
         title: "放弃尚未保存的修改？",
         body: "当前环境不会改变。关闭后会丢弃这次表单修改。",
@@ -291,7 +279,6 @@ export function SettingsPanel({
                     className={section === id ? "selected" : ""}
                     aria-current={section === id ? "page" : undefined}
                     onClick={async () => {
-                      if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
                       if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
                       setSection(id);
                     }}
@@ -323,14 +310,12 @@ export function SettingsPanel({
           {section === "appearance" && <AppearanceSettings />}
           {section === "about" && <AboutSettings />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
-          {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
-          {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} />}
           <fieldset className="settings-fields" disabled={busy && !(section === "project" && status.storage_recovery?.required)}>
             {section === "mobile" && (
               isRemoteClient() ? (
                 <section className="section-title">
                   <h3>连接这台电脑</h3>
-                  <p>请先切换到本机环境，再生成或管理手机配对码。</p>
+                  <p>仅支持在本机环境管理手机配对</p>
                 </section>
               ) : (
                 <MobilePairSettings
@@ -375,7 +360,6 @@ export function SettingsPanel({
                       验证出口
                     </button>
                   </div>
-                  <p className="field-help">代理不可用时自动阻断外网；修改 DNS 或出口规则后保存生效。</p>
                 </div>
                 <section className="network-exit-policy" aria-label="IP 变化规则">
                   <ExitPolicyFields
@@ -387,6 +371,18 @@ export function SettingsPanel({
                     busy={busy}
                     probing={probing}
                   />
+                  <label className="toggle-row">
+                    <span>
+                      <strong>将机房 / VPN 出口视为阻断项</strong>
+                      <small className="field-help">开启后，当出口 IP 命中已知云厂商或机房/VPN ASN 时拒绝放行外网</small>
+                    </span>
+                    <input
+                      role="switch"
+                      type="checkbox"
+                      checked={Boolean(draft.block_hosting_asn)}
+                      onChange={(e) => update("block_hosting_asn", e.target.checked)}
+                    />
+                  </label>
                 </section>
               </>
             )}
@@ -394,17 +390,10 @@ export function SettingsPanel({
               <>
                 <div className="section-title">
                   <h3>时区与语言</h3>
-                  <p>同步作用于客机系统、CLI 与内置浏览器。</p>
                 </div>
-                {!draft.auto_timezone && !draft.auto_language && (
-                  <p className="field-help">
-                    手动指定时区与语言；所有出口仍须确认非中国大陆地区。
-                  </p>
-                )}
                 <label className="toggle-row">
                   <span>
                     <strong>跟随出口 IP 的时区</strong>
-                    <small>启动或应用设置时查询更新，不中断运行中任务。</small>
                   </span>
                   <input
                     role="switch"
@@ -431,9 +420,7 @@ export function SettingsPanel({
                   <div className="inline-info">
                     <Clock3 size={14} />
                     <span>
-                      {probe
-                        ? `出口建议时区：${probe.timezone}（保存时应用）`
-                        : "保存时经代理查询所在地；失败则保留原配置。"}
+                      {probe ? `出口建议时区：${probe.timezone}` : "未检测出口时区"}
                     </span>
                     <button type="button" className="text-button" onClick={check} disabled={busy}>
                       现在检测
@@ -443,7 +430,6 @@ export function SettingsPanel({
                 <label className="toggle-row">
                   <span>
                     <strong>跟随出口地区的语言建议</strong>
-                    <small>按出口地区更新系统与浏览器首选语言。</small>
                   </span>
                   <input
                     role="switch"
@@ -458,7 +444,7 @@ export function SettingsPanel({
                     <span>
                       {currentLoc?.suggested_locale
                         ? `地区建议：${currentLoc.suggested_locale} / ${currentLoc.suggested_browser_language}`
-                        : "检测出口后获取地区建议，或关闭自动手动选择。"}
+                        : "未检测地区建议"}
                     </span>
                     <button type="button" className="text-button" onClick={check} disabled={busy}>
                       现在检测
@@ -539,7 +525,6 @@ export function SettingsPanel({
               <>
                 <div className="section-title">
                   <h3>通用</h3>
-                  <p>配置工作台启动命令、快捷键映射与显示偏好。</p>
                 </div>
                 <div className="field-row">
                   <label>
@@ -565,14 +550,10 @@ export function SettingsPanel({
                     </InlineSelect>
                   </label>
                 </div>
-                <p className="field-help">
-                  新建“Claude 终端”时在项目目录执行此命令（如 <code>claude --continue</code>），留空默认 <code>claude</code>。
-                </p>
                 {typeof current.balanced_display === "boolean" && (
                   <label className="toggle-row">
                     <span>
                       <strong>优先流畅</strong>
-                      <small>适度降低远程画面分辨率并减少动效（下次启动生效）。</small>
                     </span>
                     <input
                       type="checkbox"
@@ -586,7 +567,6 @@ export function SettingsPanel({
                   <label className="toggle-row">
                     <span>
                       <strong>项目文件缓存</strong>
-                      <small>减少文件读取往返（本机改动最多 20 秒同步，下次启动生效）。</small>
                     </span>
                     <input
                       type="checkbox"
@@ -599,17 +579,9 @@ export function SettingsPanel({
                 <h4>键盘习惯</h4>
                 <div className="choice-list">
                   {[
-                    [
-                      "mac",
-                      "Mac 快捷键",
-                      "使用 ⌘ 操作网页与编辑器（Linux/Windows 客机自动映射为 Ctrl）。",
-                    ],
-                    [
-                      "native",
-                      "客机原生快捷键",
-                      "直接使用客机系统的 Control / Command 组合键。",
-                    ],
-                  ].map(([value, title, help]) => (
+                    ["mac", "Mac 快捷键"],
+                    ["native", "客机原生快捷键"],
+                  ].map(([value, title]) => (
                     <label
                       className={`choice ${(isRemoteClient() ? localKeyboard : draft.keyboard) === value ? "checked" : ""}`}
                       key={value}
@@ -627,15 +599,10 @@ export function SettingsPanel({
                       />
                       <span>
                         <strong>{title}</strong>
-                        <small>{help}</small>
                       </span>
                     </label>
                   ))}
                 </div>
-                <p className="field-help">
-                  终端复制粘贴使用 {usesControl ? "Ctrl+Shift+C / V" : "⌘C / ⌘V"}，Ctrl+C 保持中断命令。
-                  {isRemoteClient() && " 键盘习惯仅保存在当前客户端。"}
-                </p>
                 <h4>工作台快捷键</h4>
                 <div className="shortcut-list">
                   {[
@@ -660,7 +627,6 @@ export function SettingsPanel({
                 <div className="section-title section-title--with-bar">
                   <div>
                     <h3>环境与恢复</h3>
-                    <p>{isRemoteClient() ? "管理云端环境资源、组件版本与诊断日志。" : "管理虚拟磁盘位置、计算资源、组件版本与诊断日志。"}</p>
                   </div>
                   <LayoutGroup id="env-filter-pills">
                     <div className="env-filter-pills" role="group" aria-label="环境设置筛选">
@@ -734,7 +700,7 @@ export function SettingsPanel({
                     {status.guest_system === "macos" && (
                       <section className="env-card" aria-label="客机系统权限">
                         <h4>客机系统权限</h4>
-                        <p className="field-help">在受限客机窗口中修复授权，完成后自动重连。</p>
+
                         <div className="project-recovery-actions">
                           <MacOSLogin maintenance="projects" label="文件共享权限" disabled={!status.ready || busy} />
                           <MacOSLogin maintenance="screen" label="屏幕录制权限" disabled={!status.ready || busy} />
@@ -777,19 +743,17 @@ export function SettingsPanel({
           )}
           </AnimatedView>
         </div>
-        {(!["appearance", "browser", "account", "vault", "mobile", "archived-sessions", "project", "about"].includes(section) || (changed && section !== "mobile")) && (
+        {(!["appearance", "browser", "mobile", "archived-sessions", "project", "about"].includes(section) || (changed && section !== "mobile")) && (
           <footer className="settings-footer">
-            <span className="save-note">
-              {status.job?.running
-                ? status.job.message
-                : proxyDirty
-                  ? "代理修改待应用，请点击「应用代理」"
-                  : changed
-                    ? environmentChanged && status.vm_running
-                      ? "网络和系统设置需要重启"
-                      : "有尚未保存的修改"
-                    : "没有未保存的修改"}
-            </span>
+            {(status.job?.running || proxyDirty || (changed && environmentChanged && status.vm_running)) && (
+              <span className="save-note">
+                {status.job?.running
+                  ? status.job.message
+                  : proxyDirty
+                    ? "代理修改待应用，请点击「应用代理」"
+                    : "网络和系统设置需要重启"}
+              </span>
+            )}
             {proxyDirty && !changed && (
               <button
                 type="button"
@@ -833,7 +797,7 @@ function MacOSScreenSharingSettings({ disabled, onError }) {
   return (
     <section className="env-card" aria-label="客机屏幕共享">
       <h4>客机屏幕共享</h4>
-      <p className="field-help">通过本机 SSH 环回连接客机屏幕共享（重新启用服务或修改系统共享开关前需先暂停外网）。</p>
+
       <ScreenSharingChecks status={sharingStatus} />
       <div className="project-recovery-actions">
         <button

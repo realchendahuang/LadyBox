@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Sources,
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Install
 )
 $ErrorActionPreference = 'Stop'
@@ -45,7 +45,7 @@ $config.proxy_url = "socks5://cage:$($store.auth)@127.0.0.1:$($store.port)"
 $config | Add-Member -MemberType NoteProperty -Name proxy_revision -Value $store.revision -Force
 [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 30), [Text.UTF8Encoding]::new($false))
 Protect-ProxyPath $configPath
-$taskName = 'Cage Remote Proxy ' + $binding.vm_id
+$taskName = 'Workbench Remote Proxy ' + $binding.vm_id
 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $runner + '" -Root "' + $Root + '" -Install "' + $Install + '"')
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name

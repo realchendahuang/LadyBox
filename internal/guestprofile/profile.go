@@ -114,7 +114,7 @@ func (o Options) Validate() error {
 }
 
 func reserved(u string) bool {
-	for _, s := range strings.Fields("root daemon bin sys sync games man lp mail news uucp proxy www_data backup list irc gnats nobody systemd_network systemd_timesync messagebus sshd pulse polkitd cage cagesetup cageprovision") {
+	for _, s := range strings.Fields("root daemon bin sys sync games man lp mail news uucp proxy www_data backup list irc gnats nobody systemd_network systemd_timesync messagebus sshd pulse polkitd cage cagesetup cageprovision devuser webuser wssetup wsprovision") {
 		if s == u {
 			return true
 		}
@@ -142,12 +142,25 @@ func randomText(n int) (string, error) {
 	return string(b), nil
 }
 
+func normalizePlatform(platform string) string {
+	switch platform {
+	case "darwin", "windows", "linux":
+		return platform
+	default:
+		return "linux"
+	}
+}
+
 func New(o Options) (*Profile, error) {
+	return NewForPlatform(o, "linux")
+}
+
+func NewForPlatform(o Options, platform string) (*Profile, error) {
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
 	if o.Hostname == "" {
-		i, e := guestidentity.NewForOS("linux")
+		i, e := guestidentity.NewForOS(normalizePlatform(platform))
 		if e != nil {
 			return nil, e
 		}
@@ -281,10 +294,15 @@ func Load(directory string) (*Profile, error) {
 
 // Create never overwrites an existing profile, including after a failed install.
 func Create(directory string, o Options) (*Profile, error) {
+	return CreateForPlatform(directory, o, "linux")
+}
+
+// CreateForPlatform generates a platform-appropriate guest profile once.
+func CreateForPlatform(directory string, o Options, platform string) (*Profile, error) {
 	if p, e := Load(directory); e != nil || p != nil {
 		return p, e
 	}
-	p, e := New(o)
+	p, e := NewForPlatform(o, platform)
 	if e != nil {
 		return nil, e
 	}

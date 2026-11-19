@@ -11,7 +11,7 @@ const {once} = require('node:events');
 const bridge = require('./windows_ccs_launch.cjs');
 
 function fixture(t) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cage-ccs-spawn-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-ccs-spawn-'));
   t.after(() => fs.rmSync(folder,{recursive:true,force:true}));
   return {folder,id:crypto.randomUUID(),session_id:crypto.randomUUID(),profile:'qa',binary:path.join(folder,'trusted-claude.exe'),python:process.execPath,helper:path.join(folder,'actual-helper.py')};
 }

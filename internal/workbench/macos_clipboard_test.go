@@ -29,7 +29,7 @@ func TestMacOSClipboardUsesBoundGUIAgent(t *testing.T) {
 			t.Fatalf("%s transport: %v", operation, err)
 		}
 		command := cmd.Args[len(cmd.Args)-1]
-		if command != "exec '/Applications/Cage Guest Clipboard.app/Contents/MacOS/CageGuestClipboard' --client "+operation ||
+		if command != "exec '/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard' --client "+operation ||
 			!slices.Contains(cmd.Args, "guestdev") || slices.Contains(cmd.Args, "root") || strings.Contains(command, selected[0]) {
 			t.Fatalf("%s escaped its fixed guest transport", operation)
 		}

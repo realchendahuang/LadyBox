@@ -24,7 +24,6 @@ import { projectName, readLocal } from "./workspace-state.mjs";
 import { clientStorageKey } from "./client-context.mjs";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { projectSessionRows, sessionKey } from "./session-order.mjs";
-import { AccountMenu } from "./account";
 import { useSSHNavigation } from "./remote-hosts";
 import { GuestSystemIcon } from "./guest-system-icon";
 import { AnimatedDisclosure, AnimatedPill, LayoutGroup, MOTION_EASE, m } from "./motion";
@@ -90,8 +89,6 @@ export function WorkspaceSidebar({
   desktopOpen,
   onEditor,
   onSettings,
-  onAccountConfirm,
-  onAccountStatus,
   onSafety,
   onCollapse,
   updateAction,
@@ -245,7 +242,7 @@ export function WorkspaceSidebar({
                 className="icon-button"
                 onClick={onProjectRefresh}
                 aria-label="刷新项目文件"
-                title="刷新项目文件：让环境立即看到在本机上所做的改动"
+                title="刷新项目文件"
                 disabled={busy || !running || projectRefreshing}
               >
                 <RefreshCw
@@ -459,20 +456,13 @@ export function WorkspaceSidebar({
                         : `展开全部 (${rows.length})`}
                     </button>
                   )}
-                  {!rows.length && !running && (
-                    <p className="sidebar-empty">启动后可新建终端</p>
-                  )}
                 </div>
               </div>
             </section>
           );
         })}
         {!projects.length && (
-          <p className="sidebar-empty">
-            {projectsAvailable
-              ? "打开本地文件夹开始工作"
-              : "使用 PowerShell 管理隔离工作目录中的文件"}
-          </p>
+          <p className="sidebar-empty">暂无项目</p>
         )}
       </div>
       <div className="sidebar-bottom">
@@ -498,19 +488,14 @@ export function WorkspaceSidebar({
           )}
         </div>
         <div className="sidebar-footer-actions">
-          <AccountMenu
-            onSettings={onSettings}
-            onConfirm={onAccountConfirm}
-            onStatus={onAccountStatus}
-            busy={busy}
-          />
           <button
-            className="icon-button"
+            className="sidebar-link"
             aria-label="设置"
             title={shortcut("设置 ⌘,")}
             onClick={() => onSettings("keyboard")}
           >
             <Settings size={15} />
+            <span>设置</span>
           </button>
           {updateAction}
         </div>

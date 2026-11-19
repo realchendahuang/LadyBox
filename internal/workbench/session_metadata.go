@@ -31,12 +31,8 @@ func (s *Server) updateSessionMetadata(id string, input sessionMetadataInput, re
 	}
 	s.conversationMu.Lock()
 	defer s.conversationMu.Unlock()
-	if requestContext != nil {
-		s.account.mu.Lock()
-		defer s.account.mu.Unlock()
-		if !s.mobileAuthorized(requestContext) {
-			return mobileSession{}, errMobileLocked
-		}
+	if requestContext != nil && !s.mobileAuthorized(requestContext) {
+		return mobileSession{}, errMobileLocked
 	}
 	m := &s.mobileCLI
 	m.mu.Lock()
@@ -82,20 +78,13 @@ func (s *Server) setSessionArchived(id string, archived bool, requestContext con
 	s.conversationMu.Lock()
 	defer s.conversationMu.Unlock()
 	m := &s.mobileCLI
-	if requestContext != nil {
-		s.account.mu.Lock()
-		if !s.mobileAuthorized(requestContext) {
-			s.account.mu.Unlock()
-			return errMobileLocked
-		}
+	if requestContext != nil && !s.mobileAuthorized(requestContext) {
+		return errMobileLocked
 	}
 	m.mu.Lock()
 	record, err := m.record(s.profile, id)
 	if err != nil || record.Deleted {
 		m.mu.Unlock()
-		if requestContext != nil {
-			s.account.mu.Unlock()
-		}
 		if err != nil {
 			return err
 		}
@@ -104,9 +93,6 @@ func (s *Server) setSessionArchived(id string, archived bool, requestContext con
 	previous := *record
 	if record.Deleting && !archived {
 		m.mu.Unlock()
-		if requestContext != nil {
-			s.account.mu.Unlock()
-		}
 		return errors.New("永久删除尚未完成，请先重试删除")
 	}
 	record.Archived = archived
@@ -114,9 +100,6 @@ func (s *Server) setSessionArchived(id string, archived bool, requestContext con
 	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
 		*record = previous
 		m.mu.Unlock()
-		if requestContext != nil {
-			s.account.mu.Unlock()
-		}
 		return err
 	}
 	if m.catalog != nil {
@@ -129,9 +112,6 @@ func (s *Server) setSessionArchived(id string, archived bool, requestContext con
 	}
 	terminalID := record.TerminalID
 	m.mu.Unlock()
-	if requestContext != nil {
-		s.account.mu.Unlock()
-	}
 	if terminal := s.terminals.get(terminalID); archived && terminal != nil {
 		if terminal.summary()["cli_session_id"] == id {
 			s.terminals.remove(terminalID)
@@ -210,10 +190,7 @@ func (s *Server) purgeSession(ctx context.Context, id string) error {
 	defer s.op.Unlock()
 	s.conversationMu.Lock()
 	defer s.conversationMu.Unlock()
-	s.account.mu.Lock()
-	authorized := s.mobileAuthorized(ctx)
-	s.account.mu.Unlock()
-	if !authorized {
+	if !s.mobileAuthorized(ctx) {
 		return errMobileLocked
 	}
 	m := &s.mobileCLI

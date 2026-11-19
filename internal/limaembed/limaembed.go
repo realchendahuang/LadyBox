@@ -106,12 +106,12 @@ func Run(args []string) bool {
 			// Verify proxy egress and non-Mainland exit before opening the base
 			// builder's network path. Project VMs always start with GateClosed.
 			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 20*time.Second)
-			exitIP, probeErr := cage.ProbeExitIP(probeCtx, cfg)
+			exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cfg)
 			cancelProbe()
 			if probeErr != nil {
 				logrus.Fatalf("构建基础镜像前出口检测失败: %v", probeErr)
 			}
-			if exitState, msg := exitpolicy.CheckExitCountry(exitIP, nil); exitState == exitpolicy.Failed {
+			if exitState, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); exitState != exitpolicy.Passed {
 				logrus.Fatalf("构建基础镜像前出口被拒绝 (%s): %s", exitIP, msg)
 			}
 			egress, err := cage.NewEgress(cfg)

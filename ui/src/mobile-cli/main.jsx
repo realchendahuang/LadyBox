@@ -589,18 +589,18 @@ function Chat({ id, drafts, ready, visible, refresh, onOpenWeb, onDenied, onMiss
     {session && <SessionAccount id={id} request={request} onChanged={()=>setReload(n=>n+1)} compact />}
     {(sendProgress || connectionProgress || readProgress) && <p className="note" role="status">{sendProgress || connectionProgress || readProgress}</p>}
     {session?.connection_notice && <Notice>{session.connection_notice}</Notice>}
-    {session?.history_truncated && <p className="note">手机显示的历史已截断，完整内容保存在电脑 Claude Code 中。</p>}
+    {session?.history_truncated && <p className="note">仅显示部分历史记录</p>}
     <section className="transcript" ref={transcript} aria-label="会话消息" onScroll={(e) => {
       const box = e.currentTarget; follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 64;
     }}>
       {!session && !readError && <Empty icon={LoaderCircle} title="正在读取会话…" />}
-      {session && !session.turns?.length && <Empty icon={Terminal} title="发送第一条消息">Claude Code 会在所选项目中处理你的请求。</Empty>}
+      {session && !session.turns?.length && <Empty icon={Terminal} title="发送第一条消息" />}
       <TranscriptContext.Provider value={transcriptContext}><AnimatePresence initial={false}>{session?.turns?.map((turn) => <m.div key={turn.id} className="turn-group" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: MOTION_EASE }}>
         <article className="message user" aria-label="你的消息"><MessageBody text={turn.prompt} /></article>
         <article className="message" aria-label="回复">
           <ToolActivity tools={turn.tools} />
           {turn.text && <MessageBody text={turn.text} />}
-          {turn.truncated && <p className="note">本轮输出超过记录上限，仅显示已保存的部分。</p>}
+          {turn.truncated && <p className="note">输出已截断</p>}
           {!turn.text && !turn.approval && active(turn.status) && <p className="note">等待输出…</p>}
           <AnimatePresence>
             {turn.id === last.id && turn.status === "running" && turn.approval?.id && <Approval
@@ -615,8 +615,8 @@ function Chat({ id, drafts, ready, visible, refresh, onOpenWeb, onDenied, onMiss
     </section>
     <form className="compose" onSubmit={send}>
       {actionError && <Notice onRetry={uncertain ? retry : undefined} label="再次连接">{actionError}</Notice>}
-      {session?.single_turn && <p className="note">当前凭据或路由只能验证本轮。请返回会话列表，新建会话后继续。</p>}
-      {!ready && <p className="note">请在电脑上启动 Lady Box 环境。</p>}
+      {session?.single_turn && <p className="note">当前仅支持单轮会话，请新建会话继续</p>}
+      {!ready && <p className="note">电脑端环境未启动</p>}
       <div className="composer-field">
         <textarea ref={composerInput} aria-label="消息" rows="1" placeholder="给 Claude Code 发消息" value={draft} disabled={!session || session.single_turn || !ready || uncertain || busy}
           onChange={(e) => {
@@ -652,7 +652,7 @@ function Approval({ approval, busy, feedback, onDecide }) {
     <h2>允许使用 {approval.tool}？</h2>
     {input === null ? <p className="note">无法显示完整参数，请拒绝或重新读取。</p>
       : <pre tabIndex={0} aria-label={approval.preview ? "工具参数预览" : "完整工具参数"}>{input}</pre>}
-    {approval.preview && <p className="note">参数预览由 Claude Code 提供。若显示省略内容，请在电脑查看完整参数后处理。</p>}
+    {approval.preview && <p className="note">参数为预览片段，完整内容请到电脑确认</p>}
     {feedback && <p className="note" role="status">{feedback.message}</p>}
     <div className="approval-actions">
       <button type="button" className="action secondary" disabled={busy || feedback?.checking} onClick={() => onDecide(false)}>拒绝</button>

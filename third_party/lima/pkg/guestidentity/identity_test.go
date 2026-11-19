@@ -93,3 +93,19 @@ func TestValidateRejectsUnsafeIdentity(t *testing.T) {
 		t.Fatal("accepted nil identity")
 	}
 }
+
+func TestNewForOSGatewayMACIsUnicastGloballyOrLocallyAdministered(t *testing.T) {
+	for _, osName := range []string{"linux", "darwin", "windows"} {
+		identity, err := NewForOS(osName)
+		if err != nil {
+			t.Fatalf("%s: %v", osName, err)
+		}
+		mac, err := net.ParseMAC(identity.GatewayMACAddress)
+		if err != nil || len(mac) != 6 || mac[0]&1 != 0 {
+			t.Fatalf("%s invalid gateway MAC %q: %v", osName, identity.GatewayMACAddress, err)
+		}
+		if err := identity.Validate(); err != nil {
+			t.Fatalf("%s Validate: %v", osName, err)
+		}
+	}
+}

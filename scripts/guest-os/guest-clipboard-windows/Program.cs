@@ -69,7 +69,7 @@ internal static class Program
             var secret = Pairing.Load(tokenFile, vm, sid, false);
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             using var lifetime = new CancellationTokenSource();
-            using var agent = new ClipboardAgent(Path.Combine(AppContext.BaseDirectory, "cage-guest-files.exe"));
+            using var agent = new ClipboardAgent(Path.Combine(AppContext.BaseDirectory, "ws-guest-files.exe"));
             using var listener = remoteMachine.HasValue ? null : HyperVEndPoint.Socket();
             if (listener != null) { listener.Bind(new HyperVEndPoint(Protocol.Parent, Protocol.Service)); listener.Listen(64); }
             GuestDiagnostics.Record("lifecycle", "started");

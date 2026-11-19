@@ -38,7 +38,9 @@ export function useClaudeAccounts() {
   return { accounts: registry?.accounts ?? null, detected: registry?.detected,
     detectionStatus: registry?.detection_status, detectionError: registry?.detection_error,
     usageRunning: registry?.usage_panel_running, usageUnavailable: registry?.usage_unavailable_reason,
-    scheduling: registry?.scheduling || {mode:"balanced",switch_policy:"ask"}, loginNotice: registry?.login_notice, error, load };
+    scheduling: registry?.scheduling || {mode:"balanced",switch_policy:"ask"}, loginNotice: registry?.login_notice,
+    sharedExitWarning: registry?.shared_exit_warning || "", exitNodes: registry?.exit_nodes || [],
+    activeExitNode: registry?.active_exit_node || "", error, load };
 }
 
 const statusLabels = {
@@ -220,7 +222,7 @@ function DetectedProfile({ profile, usageEnvironment, busy, join, perform, chang
   </m.article>;
 }
 
-function ProfileCard({ profile, environment, usageEnvironment, busy, active, defaultActive, perform, change, login, cancelDraft }) {
+function ProfileCard({ profile, environment, usageEnvironment, busy, active, defaultActive, exitNodes = [], activeExitNode = "", perform, change, login, cancelDraft }) {
   const [renaming, setRenaming] = useState(false);
   const [label, setLabel] = useState("");
   const [group, setGroup] = useState(profile.handoff_group || "");
@@ -229,6 +231,12 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
   const savedLabel = label.trim() || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const groupDirty = group !== (profile.handoff_group || "");
+  const boundRaw = profile.bound_exit_node || "";
+  const matchedNode = exitNodes.find(n => n.id === boundRaw || n.name === boundRaw);
+  const boundValue = matchedNode ? matchedNode.id : boundRaw;
+  const boundMissing = Boolean(boundRaw && !matchedNode);
+  const activeNode = exitNodes.find(n => n.id === activeExitNode);
+  const boundMismatch = Boolean(boundRaw && (boundMissing || (activeExitNode && boundValue !== activeExitNode)));
   return <m.article
     className="claude-profile"
     aria-label={displayName}
@@ -281,6 +289,11 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
     </p>}
     {!fromTerminal && profile.status === "changed" && <p className="field-help">请用原账号重新登录。若要使用新的身份，请点击「登录新账号」。</p>}
     {profile.status === "duplicate" && <p className="field-help">同一订阅只参与一次分配。请在此位置登录另一个账号。</p>}
+    {boundMismatch && <p className="field-help claude-exit-mismatch" role="status">
+      {boundMissing
+        ? `绑定的出口节点「${boundRaw}」在当前订阅中未找到，已阻止该账号在未知出口运行，请重新绑定。`
+        : `此账号已绑定「${matchedNode?.name || boundRaw}」，与当前活动节点「${activeNode?.name || activeExitNode}」不一致；请先切换节点。`}
+    </p>}
     <div className="claude-profile-actions">
       {fromTerminal ? <span className="claude-profile-source">普通终端账号</span> :
         <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(() => login(profile.id))}>
@@ -289,6 +302,15 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
         <RefreshCw size={13} />检查状态</button>
       {!fromTerminal && !profile.email && !active && ["pending", "signed_out", "duplicate"].includes(profile.status) &&
         <button className="text-button" disabled={busy} onClick={() => perform(() => cancelDraft(profile))}>撤销添加</button>}
+      <label className="claude-exit-binding">
+        <span className="claude-handoff-tag" aria-hidden="true">出口</span>
+        <InlineSelect aria-label={`${displayName} 的绑定出口节点`} value={boundValue} disabled={busy}
+          onValueChange={bound_exit_node => perform(() => change({ action: "update", id: profile.id, bound_exit_node }))}>
+          <option value="">未绑定（跟随当前出口）</option>
+          {exitNodes.map(node => <option key={node.id} value={node.id}>{node.name}</option>)}
+          {boundMissing && <option value={boundRaw}>{boundRaw}（未找到）</option>}
+        </InlineSelect>
+      </label>
       <form className="claude-handoff-group" data-dirty={groupDirty || undefined} onSubmit={event => {
         event.preventDefault();
         perform(() => change({ action: "update", id: profile.id, handoff_group: group }));
@@ -303,7 +325,7 @@ function ProfileCard({ profile, environment, usageEnvironment, busy, active, def
 }
 
 export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, login, onConfirm }) {
-  const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
+  const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, sharedExitWarning, exitNodes, activeExitNode, load, error } = store;
   const [busy, setBusy] = useState(false);
   const [requestingUsage, setRequestingUsage] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -370,7 +392,6 @@ export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, log
   };
   return <section className="claude-profiles" aria-label="Claude 账号管理">
     <div className="claude-toolbar">
-      <p className="claude-toolbar-desc">管理多订阅池与限额调度，新建 Claude 终端时自动分配。</p>
       <details className="claude-scheduling">
         <summary>调度设置 · {store.scheduling.mode === "sequential" ? "顺序优先" : "均衡分配"}</summary>
         <div className="claude-scheduling-fields">
@@ -383,7 +404,6 @@ export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, log
             <option value="ask">每次询问</option><option value="allow">额度耗尽后自动接续</option><option value="wait">始终等待原账号</option>
           </InlineSelect></label>
         </div>
-        <p className="field-help">已有会话保持原绑定；仅在同一接续分组且任务可安全暂停时跨账号接续。</p>
         {store.scheduling.mode === "sequential" && accounts?.length > 1 && <div className="claude-account-order" aria-label="账号优先顺序">
           {accounts.map((profile,index) => <div key={profile.id}><span>{index+1}. {profile.label || profile.email}</span>
             <button disabled={busy || index===0} aria-label={`提高 ${profile.label} 的优先级`} onClick={() => {
@@ -394,12 +414,13 @@ export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, log
       </details>
     </div>
     {(actionError || error) && <p className="account-error" role="alert">{actionError || error}</p>}
+    {sharedExitWarning && <p className="claude-exit-warning" role="alert">{sharedExitWarning}</p>}
     {loginNotice && <p className="claude-profile-note" role="status">{loginNotice}</p>}
     {detectionError && <p className="account-error" role="alert">{detectionError}</p>}
     {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{usageUnavailable}</p>}
-    {!running ? <p className="claude-profile-note">启动 Lady Box 环境后可检测普通终端的登录，也可登录新账号。</p> :
-      detectionStatus === "offline" ? <p className="claude-profile-note">工作环境就绪后可检测和登录账号。</p> :
-      detectionStatus === "signed_out" && <p className="claude-profile-note">普通终端尚未登录 Claude 订阅。可在其中运行 <code>claude auth login</code>，登录后会在这里出现。</p>}
+    {running && detectionStatus === "signed_out" && (
+      <p className="claude-profile-note">普通终端尚未登录 Claude 订阅。可在其中运行 <code>claude auth login</code>，登录后会在这里出现。</p>
+    )}
     <div className="claude-list-heading">
       <div className="claude-list-title">
         <h4>账号列表 <span>{visibleProfiles?.length ?? "—"}</span></h4>
@@ -414,7 +435,7 @@ export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, log
     <div className="claude-profile-list" role="region" aria-label="账号列表" tabIndex={0}>
       {accounts === null && !error && <p role="status">正在读取账号…</p>}
       {accounts?.length === 0 && !detected && <div className="claude-profile-empty">
-        <img src={crabIcon} alt="" /><p>尚无已加入调度的账号。</p><small>加入第一个账号前，新终端沿用环境原有的登录。</small>
+        <img src={crabIcon} alt="" /><p>尚无已加入调度的账号</p>
       </div>}
       <QuotaClock accounts={visibleProfiles}>
         {detected && <DetectedProfile key={detected.identity} profile={detected} usageEnvironment={usageEnvironment} busy={busy || environmentBusy || !!environment}
@@ -422,6 +443,7 @@ export function ClaudeAccountsPanel({ store, running, environmentBusy, tabs, log
           join={() => perform(joinDetected)} />}
         {accounts?.map((profile) => <ProfileCard key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
           busy={busy || environmentBusy} perform={perform} change={load} login={login} cancelDraft={cancelDraft}
+          exitNodes={exitNodes} activeExitNode={activeExitNode}
           active={activeCounts.get(profile.id)?.all || 0} defaultActive={activeCounts.get(profile.id)?.fromDefault || 0} />)}
       </QuotaClock>
     </div>

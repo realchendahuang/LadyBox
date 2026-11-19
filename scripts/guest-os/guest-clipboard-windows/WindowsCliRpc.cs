@@ -131,11 +131,11 @@ internal static class WindowsCliRpc
     {
         var tools=LoadTools();
         var home=sandbox?.Home??Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var root=sandbox?.InstancePackage == true ? Path.Combine(home,".local","share","cli",profile) : Path.Combine(home,"Cage","CLI",profile);
+        var root=sandbox?.InstancePackage == true ? Path.Combine(home,".local","share","cli",profile) : Path.Combine(home,"Workbench","CLI",profile);
         var accounts=Path.Combine(root,"accounts");var state=Path.Combine(root,"channels");var shared=Path.Combine(root,"shared");
         foreach(var path in new[]{root,accounts,state,shared})PrivateDirectory(path,sandbox);
         string Read(string resource){using var input=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)??throw new InvalidDataException("cli_helper_missing");using var reader=new StreamReader(input,Protocol.Utf8);return reader.ReadToEnd();}
-        var files=new Dictionary<string,string>{{"client_runtime.py",Read("Cage.ClientRuntime")},{"cli_channel.py",Read("Cage.CliChannel")},{"ws-cli-account.py",Read("Cage.CliAccount")},{"windows_cli_platform.py",Read("Cage.CliPlatform")},{"windows_ccs_launch.cjs",Read("Cage.CliCCS")},{"mobile_cli_identity.py",Read("Cage.CliIdentity")},{"cli_channel.resume.md",Read("Cage.CliResume")},{"cli_channel.account-resume.md",Read("Cage.CliAccountResume")}};
+        var files=new Dictionary<string,string>{{"client_runtime.py",Read("Ws.ClientRuntime")},{"cli_channel.py",Read("Ws.CliChannel")},{"ws-cli-account.py",Read("Ws.CliAccount")},{"windows_cli_platform.py",Read("Ws.CliPlatform")},{"windows_ccs_launch.cjs",Read("Ws.CliCCS")},{"mobile_cli_identity.py",Read("Ws.CliIdentity")},{"cli_channel.resume.md",Read("Ws.CliResume")},{"cli_channel.account-resume.md",Read("Ws.CliAccountResume")}};
         var digest=Convert.ToHexString(SHA256.HashData(Protocol.Utf8.GetBytes(string.Join("\n",files.Values)))).ToLowerInvariant();
         var code=Path.Combine(root,"code",digest);PrivateDirectory(code,sandbox,readOnly:true);
         foreach(var file in files){var path=Path.Combine(code,file.Key);if(!File.Exists(path))File.WriteAllText(path,file.Value,Protocol.Utf8);else if(File.ReadAllText(path,Protocol.Utf8)!=file.Value)throw new InvalidDataException("cli_helper_changed");}
@@ -252,7 +252,7 @@ internal static class WindowsCliRpc
         if(value["resume_transcript"] is JsonValue t&&t.TryGetValue<string>(out var transcript)&&transcript!="")
         {
             var id=Guid.Parse(value["switch_id"]?.GetValue<string>()??"");
-            var expected=Path.Combine(layout.Root,"cli-account-switches",id.ToString("D"),"history.jsonl");
+            var expected=Path.Combine(layout.Root,"cli-account-switches",id.ToString("D"),"context-summary.md");
             if(!Path.GetFullPath(transcript).Equals(expected,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("cli_history_unregistered");
         }
     }

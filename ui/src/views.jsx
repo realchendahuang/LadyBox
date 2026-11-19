@@ -288,7 +288,6 @@ export const RemoteView = forwardRef(function RemoteView(
           <h3>
             {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
           </h3>
-          <p>后台任务不会因画面断开而自动结束。</p>
           {connection === "disconnected" && (
             <button
               className="primary"
@@ -629,7 +628,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       {!connected && (
         <div className="terminal-note">
           {session.closed
-            ? "终端会话已结束。可点击项目右侧的终端图标新建终端。"
+            ? "终端会话已结束"
             : "正在连接终端…"}
           {!session.closed && (
             <button onClick={() => setAttempt((v) => v + 1)}>

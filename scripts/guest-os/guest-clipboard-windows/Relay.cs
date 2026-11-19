@@ -12,7 +12,7 @@ internal sealed class WindowsProfile
     [JsonPropertyName("mode")] public string? Mode { get; set; }
     [JsonPropertyName("machine_id")] public Guid MachineID { get; set; }
     [JsonPropertyName("sandbox_package")] public string? SandboxPackage { get; set; }
-    internal string PackageName => SandboxPackage ?? "Cage.Remote." + VM.ToString("N");
+    internal string PackageName => SandboxPackage ?? "Ws.App." + VM.ToString("N");
     internal bool Remote => Mode == "remote";
     [JsonPropertyName("vm_id")] public Guid VM { get; set; }
     [JsonPropertyName("gui_user_sid")] public string SID { get; set; } = "";

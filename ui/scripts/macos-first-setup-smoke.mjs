@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 for (const failure of ["http", "native"]) {
-  const user = "cage";
+  const user = "devuser";
   const permissions = { screen:false, input:false, projects:false, sharing:false, managed_credential:true };
   const calls = []; let finishFailed = false;
   const {page, browser, errors} = await createWorkbench({
+    initialization: { required: true, initial_mac_setup: true, guest_system: "macos" },
     async beforeNavigate(page, state) {
-      Object.assign(state.account, {initial_mac_setup:true, guest_system:"macos", macos_guest_user:user});
-      Object.assign(state.status, {ready:true, vm_running:true});
+      Object.assign(state.status, {guest_system:"macos", macos_guest_user:user, ready:true, vm_running:true});
       const frame = await page.evaluate(() => {
         const canvas = document.createElement("canvas");
         canvas.width = 160; canvas.height = 100;
@@ -40,7 +40,7 @@ for (const failure of ["http", "native"]) {
               ? r.fulfill({status:409,body:"临时设置账户未关闭，请重试完成设置"})
               : r.fulfill({json:{error:"未能保存首次设置，请重试"}});
           }
-          state.account.initial_mac_setup = false; return r.fulfill({json:{closed:true}});
+          state.initialization.initial_mac_setup = false; state.initialization.required = false; return r.fulfill({json:{closed:true}});
         }
         return r.fulfill({json:{}});
       });
@@ -53,7 +53,7 @@ for (const failure of ["http", "native"]) {
   try {
     await page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).waitFor();
     await waitCall("screen");
-    await page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).getByText(/打开 Cage Guest Window 的窗口录制开关/).waitFor();
+    await page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).getByText(/打开 Workspace Window 的窗口录制开关/).waitFor();
     const image = page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).getByRole("img");
     await image.waitFor();
     if (process.env.CAGE_INITIALIZATION_EVIDENCE) await page.screenshot({ path: `${process.env.CAGE_INITIALIZATION_EVIDENCE}/setup-window-${failure}.png`, fullPage: true });
@@ -66,7 +66,7 @@ for (const failure of ["http", "native"]) {
     await waitCall("fill-password");
     permissions.screen=true;
     await waitCall("input");
-    await page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).getByText(/打开 Cage Guest Window 的辅助功能开关/).waitFor();
+    await page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).getByText(/打开 Workspace Window 的辅助功能开关/).waitFor();
     permissions.input=true;
     await waitCall("projects");
     await page.getByRole("dialog",{name:"首次设置虚拟 Mac"}).getByText(/打开 macFUSE 和 macFUSE \(local\) 两个开关，用于/).waitFor();

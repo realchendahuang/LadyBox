@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -59,7 +60,7 @@ func TestRandomProfiles(t *testing.T) {
 }
 
 func TestInvalidOptions(t *testing.T) {
-	for _, o := range []Options{{Hostname: "bad\nname"}, {Hostname: "-abc"}, {Hostname: "0123"}, {Username: "root"}, {Username: "cage"}, {Username: "a;id"}, {Username: "same", BrowserUsername: "same"}, {AudioName: "a;id"}, {AudioDescription: "x\nload-module bad"}, {ExtensionName: "\"; id"}, {DisplayWidth: 1920}, {BrowserWidth: 8000, BrowserHeight: 600}, {DisplayWidth: 800, DisplayHeight: 600, BrowserWidth: 1280, BrowserHeight: 720}, {WebGL: "fake-gpu"}, {Canvas: "unknown"}} {
+	for _, o := range []Options{{Hostname: "bad\nname"}, {Hostname: "-abc"}, {Hostname: "0123"}, {Username: "root"}, {Username: "cage"}, {Username: "devuser"}, {Username: "webuser"}, {Username: "a;id"}, {Username: "same", BrowserUsername: "same"}, {AudioName: "a;id"}, {AudioDescription: "x\nload-module bad"}, {ExtensionName: "\"; id"}, {DisplayWidth: 1920}, {BrowserWidth: 8000, BrowserHeight: 600}, {DisplayWidth: 800, DisplayHeight: 600, BrowserWidth: 1280, BrowserHeight: 720}, {WebGL: "fake-gpu"}, {Canvas: "unknown"}} {
 		if _, e := New(o); e == nil {
 			t.Fatalf("accepted invalid options %+v", o)
 		}
@@ -107,5 +108,26 @@ func TestConcurrentCreateUsesOneCompleteProfile(t *testing.T) {
 		if first == nil || next == nil || *first != *next {
 			t.Error("installers did not receive the same complete profile")
 		}
+	}
+}
+
+func TestNewForPlatform(t *testing.T) {
+	mac, err := NewForPlatform(Options{}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mac.Hostname == "" || !strings.HasPrefix(mac.Hostname, "Mac") && len(mac.Hostname) < 3 {
+		// guestidentity.NewForOS("darwin") generates valid macOS hostnames such as MacMini-XXXX or iMac-XXXX
+		t.Logf("darwin hostname: %s", mac.Hostname)
+	}
+	if err := mac.Validate(); err != nil {
+		t.Fatalf("darwin profile invalid: %v", err)
+	}
+	win, err := NewForPlatform(Options{}, "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if win.Hostname == "" || win.Validate() != nil {
+		t.Fatalf("windows profile invalid: %+v", win)
 	}
 }

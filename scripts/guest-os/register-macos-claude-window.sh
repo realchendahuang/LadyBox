@@ -2,17 +2,17 @@
 # Run once as the intended guest GUI user after installing the signed helper.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-[[ ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) && $(cat /var/db/cage-guest-os) == macos ]] || exit 2
+[[ ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) && $(cat /var/db/ws-guest-os) == macos ]] || exit 2
 [[ $# == 0 || ( $# == 1 && $1 == --prepare ) ]] || exit 2
 uid=$(id -u)
 [[ $uid -ge 500 && ( ${1:-} == --prepare || $(stat -f %u /dev/console) == "$uid" ) ]] || { echo 'Log into the guest as the intended desktop user.' >&2; exit 4; }
-app='/Applications/Cage Guest Window.app'
-codesign --verify --strict -R '=identifier "dev.cage.GuestClaudeWindow"' "$app"
+app='/Applications/Workspace Window.app'
+codesign --verify --strict -R '=identifier "local.ws.GuestClaudeWindow"' "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
-label=dev.cage.GuestClaudeWindow
+label=local.ws.GuestClaudeWindow
 cache="$HOME/Library/Caches/$label"
 agent="$HOME/Library/LaunchAgents/$label.plist"
-executable="$app/Contents/MacOS/CageGuestWindow"
+executable="$app/Contents/MacOS/WsGuestWindow"
 umask 077
 mkdir -p "$HOME/Library/LaunchAgents" "$cache"
 [[ ! -L $cache && $(stat -f %u "$cache") == "$uid" ]] || exit 2

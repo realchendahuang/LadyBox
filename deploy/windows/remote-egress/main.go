@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -85,8 +86,16 @@ func run() error {
 		return err
 	}
 	defer gate.Close("remote broker stopped")
+	packageName := binding.SandboxPackage
+	if packageName == "" {
+		packageName = "Ws.App." + strings.ReplaceAll(binding.VMID.String(), "-", "")
+	}
+	expectedPackageSID, ok := deriveAppContainerSID(packageName)
+	if !ok {
+		return errors.New("failed to derive AppContainer package SID")
+	}
 	handler, err := cage.GateProxyWithPeerCheck(gate, credential.Token, func(remoteAddr string) bool {
-		return verifySandboxLoopbackPeer(remoteAddr, binding.GUIUserSID)
+		return verifySandboxLoopbackPeer(remoteAddr, binding.GUIUserSID, expectedPackageSID)
 	})
 	if err != nil {
 		return err

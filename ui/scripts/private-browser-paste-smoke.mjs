@@ -15,7 +15,7 @@ const { browser, page, state, errors } = await createWorkbench({
   },
   async beforeNavigate(page, state) {
     state.status.ready = state.status.vm_running = true;
-    state.status.guest_system = state.account.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.tabs = [
       { id: "input-one", kind: "web", title: "输入测试一", url: "https://one.example.test" },
       { id: "input-two", kind: "web", title: "输入测试二", url: "https://two.example.test" },

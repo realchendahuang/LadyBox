@@ -11,10 +11,10 @@ import socket
 import subprocess
 import sys
 
-STATE = Path('/run/cage-phone-desktop-owner')
-RUNTIME = Path('/run/cage-phone-desktop')
-TOOLS = '/usr/local/lib/cage-phone-desktop'
-UNIT = 'cage-phone-desktop.service'
+STATE = Path('/run/ws-phone-desktop-owner')
+RUNTIME = Path('/run/ws-phone-desktop')
+TOOLS = '/usr/local/lib/ws-phone-desktop'
+UNIT = 'ws-phone-desktop.service'
 
 
 class Failure(Exception):
@@ -49,24 +49,24 @@ def launch(request, record):
         raise Failure(400)
     if type(w) is not int or type(h) is not int or not (240 <= w <= 1440 and 160 <= h <= 1600):
         raise Failure(400)
-    desktop = command('systemctl', 'show', 'cage-claude-desktop.service', '-p', 'ActiveState', '--value').strip()
-    if desktop != b'active' or not Path('/run/cage-desktop/keyring-ready').exists():
+    desktop = command('systemctl', 'show', 'ws-claude-desktop.service', '-p', 'ActiveState', '--value').strip()
+    if desktop != b'active' or not Path('/run/ws-desktop/keyring-ready').exists():
         raise Failure(412)
     owner = {'id': ident, 'mode': 'shared'}
     state = unit_state()
     if record.exists() and json.loads(record.read_bytes()) == owner and state in (b'active', b'activating'):
         return
     stop()
-    user = pwd.getpwnam('cage')
+    user = pwd.getpwnam('devuser')
     args = ['systemd-run', '--quiet', '--collect', '--unit=' + UNIT, '--service-type=exec',
             '--working-directory=' + user.pw_dir, '--uid=' + user.pw_name, '--gid=' + str(user.pw_gid)]
     # This unit owns only capture and input. Closing it leaves Desktop running.
-    for prop in ['RuntimeDirectory=cage-phone-desktop',
+    for prop in ['RuntimeDirectory=ws-phone-desktop',
                  'RuntimeDirectoryMode=0700', 'UMask=0077', 'KillMode=control-group', 'TimeoutStopSec=8',
                  'ProtectSystem=strict', 'ProtectHome=read-only',
-                 'ReadWritePaths=/run/cage-desktop',
+                 'ReadWritePaths=/run/ws-desktop',
                  'ExecStopPost=' + TOOLS + '/session.sh --restore',
-                 'BindsTo=cage-claude-desktop.service', 'After=cage-claude-desktop.service',
+                 'BindsTo=ws-claude-desktop.service', 'After=ws-claude-desktop.service',
                  'StandardOutput=null', 'StandardError=null']:
         args.append('--property=' + prop)
     for name, value in [('HOME', user.pw_dir), ('CAGE_PHONE_ID', ident), ('CAGE_PHONE_WIDTH', w), ('CAGE_PHONE_HEIGHT', h),
@@ -106,7 +106,7 @@ def main():
             return {'id': req['id']}
         if unit_state() not in (b'active', b'activating'):
             raise Failure(503)
-        user = pwd.getpwnam('cage')
+        user = pwd.getpwnam('devuser')
         os.setgroups([])
         os.setgid(user.pw_gid)
         os.setuid(user.pw_uid)

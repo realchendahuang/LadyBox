@@ -84,17 +84,15 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   };
   if (data?.runtime === "container") return <section className="environment-versions" aria-label="计算资源">
     <h4>服务器容器资源上限</h4>
-    <p className="field-help">CPU、内存与进程数量由服务器容器资源组限制。</p>
     <div className="setting-summary-row"><span>资源限制核验</span><strong>{data.running ? resourcesVerified ? "已核验" : "未通过核验" : "环境未运行"}</strong></div>
     <div className="setting-summary-row"><span>容器内存上限</span><strong>{data.running ? resourcesVerified ? gib(data.configured_memory_bytes) : "未核验" : gib(data.recommended_memory_bytes)}</strong></div>
     <div className="setting-summary-row"><span>容器 CPU 上限</span><strong>{data.running ? resourcesVerified ? `${data.configured_cpus ?? "—"} 个逻辑核心` : "未核验" : `${data.recommended_cpus ?? "—"} 个逻辑核心`}</strong></div>
     <div className="setting-summary-row"><span>进程与线程总数上限</span><strong>{data.running ? resourcesVerified ? data.pids_limit : "未核验" : "运行后核验"}</strong></div>
-    <p className="field-help">{data.running ? resourcesVerified ? "已核验容器所属资源组的实际限制。" : "无法确认运行中容器的实际资源限制，请查看下方错误或等待重新核验。" : "环境尚未运行，显示部署配置中的资源上限。"}</p>
+    {data.running && !resourcesVerified && <p className="field-help">无法确认运行中容器的实际资源限制，请查看下方错误或等待重新核验。</p>}
     {resourceError && <p role="alert" className="error-message"><SafetyMessage message={resourceError} /></p>}
   </section>;
   return <section className="environment-versions resource-settings" aria-label="计算资源">
     <h4>计算资源</h4>
-    <p className="field-help resource-intro">默认上限为主机资源的一半。{macOS ? "macOS 客机按固定启动容量预留内存；需释放主机内存时请调低上限并重启。" : "内存与 CPU 按需占用，空闲后逐步释放。"}</p>
     {ready && draft ? <form className="resource-allocation" onSubmit={save}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">资源配置</legend>
@@ -112,9 +110,8 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
         <button className="text-button" type="button" disabled={busy || draft.automatic} onClick={reset}>恢复默认</button>
         <button type="submit" disabled={busy || !dirty}>{starting ? "正在保存…" : "保存资源配置"}</button>
       </div>
-      <p role={saved ? "status" : undefined} className="field-help resource-save-note">{saved ? "已保存，" : "保存后，"}{data.running ? "重启环境后生效。" : "下次启动环境时生效。"}</p>
+      {(saved || dirty) && <p role={saved ? "status" : undefined} className="field-help resource-save-note">{saved ? "已保存，" : "保存后，"}{data.running ? "重启环境后生效。" : "下次启动环境时生效。"}</p>}
     </form> : !resourceError && <p role="status" className="field-help">正在读取资源配置…</p>}
-    {macOS && data.minimum_requirements?.source === "existing-configuration" && <p className="field-help resource-minimum-note">最低值沿用现有启动配置。</p>}
     {data?.running && <div className="resource-runtime">
       <div className="resource-runtime-heading"><h5>当前运行</h5>{data.restart_required && <button className="text-button" disabled={busy} onClick={apply}>重启并应用已保存配置</button>}</div>
       <div className="setting-summary-row"><span>本次启动的内存上限</span><strong>{gib(data.configured_memory_bytes)}</strong></div>
@@ -126,6 +123,5 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
       {(observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{macOS ? "客机内存压力较高，请减少并行任务或上调内存上限并重启。" : observation.host_pressure ? "主机内存紧张，暂缓扩大分配。" : "环境内存紧张，正在上限内扩容。"}</p>}
     </div>}
     {(resourceError || observation?.error) && <p role="alert" className="error-message"><SafetyMessage message={resourceError || observation.error} /></p>}
-    {data?.running && <details className="resource-observation-note"><summary>资源统计说明</summary><p className="field-help">{macOS ? "内存按客机物理容量减去空闲与非活跃页估算（含压缩页）；主机监视器另含虚拟化开销。" : data.runtime === "hyperv" ? "用量来自 Windows 客机系统观测；Hyper-V 在上下限间动态分配，主机监视器另含虚拟化开销。" : "内存用量不含可回收缓存；主机监视器另含虚拟化开销。"}</p></details>}
   </section>;
 }

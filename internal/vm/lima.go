@@ -345,7 +345,7 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				}
 				e = append(e, `.vmType = "qemu"`, `.video.display = "egl-headless"`)
 			}
-			if profile != nil && guestOS != "darwin" {
+			if profile != nil && profile.Hostname != "" {
 				identity.Hostname = profile.Hostname
 			}
 			if template == "template:debian-13" {
@@ -365,7 +365,7 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				if tmpl.Config.User.UID != nil && *tmpl.Config.User.UID >= 501 && *tmpl.Config.User.UID <= 599 {
 					uid = int(*tmpl.Config.User.UID)
 				}
-				e = append(e, `.user.name = "cageprovision"`, `.user.home = "/Users/cageprovision"`, `.user.comment = "System Provisioning"`, fmt.Sprintf(".user.uid = %d", uid), `.video.display = "offscreen"`)
+				e = append(e, `.user.name = "wsprovision"`, `.user.home = "/Users/wsprovision"`, `.user.comment = "System Provisioning"`, fmt.Sprintf(".user.uid = %d", uid), `.video.display = "offscreen"`)
 			} else {
 				e = append(e, `.user.name = `+strconv.Quote(profile.WorkUser()), `.user.home = `+strconv.Quote(profile.WorkHomePath()), `.user.comment = ""`, ".user.uid = 1000")
 			}
@@ -417,7 +417,13 @@ func linuxMachineIDBootScript(machineID string) string {
 		"    printf '%s\\n' \"$mid\" > /var/lib/dbus/machine-id\n" +
 		"  fi\n" +
 		"fi\n" +
-		"sed -i '/host\\.lima\\.internal/d' /etc/hosts 2>/dev/null || true\n"
+		"sed -i '/host\\.lima\\.internal/d' /etc/hosts 2>/dev/null || true\n" +
+		"mkdir -p /var/lib/cloud/scripts/per-boot\n" +
+		"cat <<'HOOK' > /var/lib/cloud/scripts/per-boot/99-clean-hosts.sh\n" +
+		"#!/bin/sh\n" +
+		"sed -i '/host\\.lima\\.internal/d' /etc/hosts 2>/dev/null || true\n" +
+		"HOOK\n" +
+		"chmod 0755 /var/lib/cloud/scripts/per-boot/99-clean-hosts.sh\n"
 }
 
 func (l *Lima) Clone(ctx context.Context, from, to string) error {
@@ -448,7 +454,7 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 		if e != nil {
 			return e
 		}
-		if profile != nil && guestOS != "darwin" {
+		if profile != nil && profile.Hostname != "" {
 			identity.Hostname = profile.Hostname
 		}
 	}
@@ -795,6 +801,14 @@ func (l *Lima) Shell(ctx context.Context, name string, o ShellOpts) (int, error)
 	}
 	args = append(args, "-o", "LogLevel="+logLevel, "-p", strconv.Itoa(inst.SSHLocalPort), inst.SSHAddress, "--", script)
 	cmd := exec.CommandContext(ctx, sshExe.Exe, args...)
+	env := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "LANG=") || strings.HasPrefix(entry, "LC_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = o.Stdin, o.Stdout, o.Stderr
 	err = cmd.Run()
 	var ee *exec.ExitError

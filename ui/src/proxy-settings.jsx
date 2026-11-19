@@ -12,7 +12,6 @@ import {
   Pencil,
   LoaderCircle,
   Square,
-  CircleHelp,
   ArrowRight,
   X,
   Route,
@@ -81,7 +80,6 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, initializ
   const [manual, setManual] = useState(emptyManual);
   const [routeDraft, setRouteDraft] = useState(null);
   const [hostRefresh, setHostRefresh] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const alive = useRef(true),
     loading = useRef(false),
@@ -321,32 +319,8 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, initializ
   return (
     <div className="proxy-manager">
       <div className="section-title">
-        <div className="proxy-heading">
-          <h3>内置代理</h3>
-          <button
-            type="button"
-            className="icon-button proxy-help-toggle"
-            aria-label="代理使用说明"
-            title={helpOpen ? "收起代理使用说明" : "查看代理使用说明"}
-            aria-expanded={helpOpen}
-            aria-controls="proxy-help"
-            onClick={() => setHelpOpen((open) => !open)}
-          >
-            <CircleHelp size={15} aria-hidden="true" />
-          </button>
-        </div>
-        <p>仅放行经所选节点转发的 IPv4 TCP 与加密 DNS，公网 UDP / IPv6 持续阻断。</p>
+        <h3>内置代理</h3>
       </div>
-      {helpOpen && (
-        <section id="proxy-help" className="proxy-help" aria-labelledby="proxy-help-title">
-          <h4 id="proxy-help-title">代理使用说明</h4>
-          <ol className="proxy-help-steps">
-            <li><strong>导入来源：</strong>在「订阅」添加 Clash/Mihomo HTTPS 订阅、本地 YAML 或 SOCKS5 / HTTP / SSH 手动节点（首次无可用代理时可勾选通过主机网络下载）。</li>
-            <li><strong>启用链路：</strong>选择最终出口并点击「应用代理」；住宅 IP 需国内中转时切换「链式代理」前置中转节点。</li>
-            <li><strong>核验放行：</strong>{initializing ? "点击「开始安装」完成安装与隔离检测。" : "以工作台联网检查通过为准，「测速」仅检测 HTTP 往返延迟。"}</li>
-          </ol>
-        </section>
-      )}
       <div className="proxy-summary">
         <Server size={15} />
         <div className="proxy-summary-main">
@@ -500,11 +474,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, initializ
               )}
               <div className="proxy-route-actions">
                 <span aria-live="polite">
-                  {routeChanged
-                    ? "有未应用的代理修改"
-                    : proxy.active
-                      ? "当前配置已应用"
-                      : "选择完成后应用代理"}
+                  {routeChanged ? "有未应用的代理修改" : ""}
                 </span>
                 <div>
                   {routeDraft !== null && (
@@ -593,7 +563,6 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, initializ
             <div className="proxy-empty">
               <Download size={20} />
               <strong>添加第一份节点来源</strong>
-              <p>支持 Clash/Mihomo YAML 订阅、本地配置或手动节点。</p>
               <button
                 type="button"
                 className="primary"
@@ -1030,7 +999,7 @@ export function ProxySettings({ status, onApplied, onConfirm, onDirty, initializ
       )}
       {tab === "diagnostics" && (
         <>
-          <p className="field-help">随附核心 {proxy.version || "未运行"}（脱敏状态摘要）。</p>
+          {proxy.version && <p className="field-help">核心 {proxy.version}</p>}
           <div className="proxy-diagnostics" role="log">
             {logs.map((line, i) => (
               <div key={i}>{line}</div>

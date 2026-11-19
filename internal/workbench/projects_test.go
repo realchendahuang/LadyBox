@@ -3,6 +3,7 @@ package workbench
 import (
 	"encoding/json"
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/guard"
 	"io"
 	"net"
 	"net/http"
@@ -293,4 +294,42 @@ func TestProjectActionsUseExplicitDirectoryWithoutSwitchingProject(t *testing.T)
 	if len(s.terminals.snapshot()) != 1 || s.workspace() != b {
 		t.Fatal("rejected requests changed existing sessions")
 	}
+}
+
+func TestGuardedWritesBlockGitHooks(t *testing.T) {
+	t.Setenv("AGENT_VM_GUARDED_WRITES", "deny")
+	stateDir := t.TempDir()
+	g, err := guard.Load(stateDir, "test-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := reversesshfs.Guard
+	reversesshfs.Guard = g.Allow
+	t.Cleanup(func() { reversesshfs.Guard = prev })
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git", "hooks"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server, conn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = reversesshfs.ServeConfinedVirtual(server, root, false, nil)
+	}()
+	client, err := sftp.NewClientPipe(conn, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close(); _ = conn.Close(); <-done }()
+
+	if _, err := client.Create("/.git/hooks/pre-commit"); err == nil {
+		t.Fatal("guarded .git/hooks/pre-commit write was allowed")
+	}
+	file, err := client.Create("/normal.txt")
+	if err != nil {
+		t.Fatalf("ordinary project file blocked: %v", err)
+	}
+	_, _ = file.Write([]byte("ok"))
+	_ = file.Close()
 }

@@ -85,7 +85,7 @@ type node struct {
 
 func dataDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "cage-tailnet")
+	return filepath.Join(home, ".config", "ws-tailnet")
 }
 func newNode(dir string) (*node, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -117,7 +117,7 @@ func (n *node) start() error {
 		return nil
 	}
 	hostname, _ := os.Hostname()
-	hostname = strings.TrimPrefix(strings.TrimSpace(hostname), "cage-")
+	hostname = strings.TrimPrefix(strings.TrimSpace(hostname), "ws-")
 	if hostname == "" {
 		hostname = "workstation"
 	}
@@ -248,7 +248,7 @@ func applyStatus(out *state, status *ipnstate.Status) {
 func currentUser() string {
 	u, err := user.Current()
 	if err != nil {
-		return "cage"
+		return "devuser"
 	}
 	return filepath.Base(strings.ReplaceAll(u.Username, `\`, "/"))
 }

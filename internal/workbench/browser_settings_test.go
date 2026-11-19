@@ -61,10 +61,6 @@ func TestBrowserPreferencesPatchAndFailure(t *testing.T) {
 	if strings.Join(homes, ",") != "https://example.test/new,https://example.test/rejected,https://example.test/new" {
 		t.Fatal("guest homepage was not rolled back", homes)
 	}
-	s.account.lock()
-	if w := request(s, "GET", "/api/browser/preferences", "", "", true); w.Code != 423 {
-		t.Fatal("locked preferences accessible")
-	}
 }
 
 func TestLocalExtensionImportCopiesProgramOnly(t *testing.T) {

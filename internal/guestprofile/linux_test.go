@@ -11,8 +11,8 @@ func TestLinuxAccountsAndRoles(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	s := p.Linux("User=cage-browser\nGroup=cage-audio\nUser=cage\nsudo -H -u cage cat /home/cage/file\nsudo useradd --create-home --shell /bin/bash cage-browser\ncage-browser ALL=(cage) NOPASSWD: /usr/local/bin/tool\nsystemctl restart cage-browser.service\nmessage['source'] = 'cage-browser'\naccount = pwd.getpwnam(user)\n")
-	for _, want := range []string{"User=web\n", "Group=cage-audio\n", "User=alex\n", "-u alex cat /home/alex/file", "/bin/bash web", "web ALL=(alex)", "restart cage-browser.service", "message['source'] = 'cage-browser'", "'cage': 'alex', 'cage-browser': 'web'"} {
+	s := p.Linux("User=webuser\nGroup=ws-audio\nUser=devuser\nsudo -H -u devuser cat /home/devuser/file\nsudo useradd --create-home --shell /bin/bash webuser\nwebuser ALL=(devuser) NOPASSWD: /usr/local/bin/tool\nsystemctl restart ws-browser.service\nmessage['source'] = 'webuser'\naccount = pwd.getpwnam(user)\n")
+	for _, want := range []string{"User=web\n", "Group=ws-audio\n", "User=alex\n", "-u alex cat /home/alex/file", "/bin/bash web", "web ALL=(alex)", "restart ws-browser.service", "message['source'] = 'webuser'", "'devuser': 'alex', 'webuser': 'web'"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -27,11 +27,11 @@ func TestLinuxDimensionsAndBrowser(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	s := p.Linux(`load-module module-null-sink sink_name=cage_output sink_properties=device.description=Cage
-set-default-source cage_output.monitor
+	s := p.Linux(`load-module module-null-sink sink_name=ws_audio_out sink_properties=device.description=Audio
+set-default-source ws_audio_out.monitor
 const flags = ["--no-first-run", "--window-size=1440,900"];
-const directory = "/usr/local/lib/cage-split";
-{"name": "Cage browser panes"}
+const directory = "/usr/local/lib/ws-panes";
+{"name": "Browser Workspace Panes"}
 `)
 	for _, want := range []string{"sink_name=speakers", "speakers.monitor", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tabs"`} {
 		if !strings.Contains(s, want) {
@@ -53,7 +53,7 @@ func TestLiteralOptionsDoNotChangeShellGrammar(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	s := p.Linux("sudo -u cage-browser true\ncat <<'PULSE'\nload-module module-null-sink sink_name=cage_output sink_properties=device.description=Cage\nPULSE\n")
+	s := p.Linux("sudo -u webuser true\ncat <<'PULSE'\nload-module module-null-sink sink_name=ws_audio_out sink_properties=device.description=Audio\nPULSE\n")
 	cmd := exec.Command("bash", "-n")
 	cmd.Stdin = strings.NewReader(s)
 	if b, e := cmd.CombinedOutput(); e != nil {

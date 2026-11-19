@@ -7,7 +7,7 @@ import (
 
 func (s *Server) busy() bool { return s.jobs.snapshot().Running }
 
-// submitJob keeps network intent and account policy in the workbench. The
+// submitJob keeps network intent and job orchestration in the workbench. The
 // manager owns admission, execution, cancellation and published job state.
 func (s *Server) submitJob(kind string, run func() error) (Job, error) {
 	s.mu.Lock()
@@ -19,11 +19,6 @@ func (s *Server) submitJob(kind string, run func() error) (Job, error) {
 		err := fmt.Errorf("环境存储待恢复，请在设置中恢复后继续。%s", s.storageRecoveryError)
 		s.mu.Unlock()
 		return Job{}, err
-	}
-	var afterSuccess func() error
-	if kind == "logout" {
-		kind = "stop"
-		afterSuccess = func() error { return s.account.lockAccess(true) }
 	}
 	intentFailed := false
 	job, err := s.jobs.submit(&s.op, kind, s.safety.pauseVersion, func() error {
@@ -37,7 +32,7 @@ func (s *Server) submitJob(kind string, run func() error) (Job, error) {
 			s.monitorCancel()
 		}
 		return nil
-	}, afterSuccess, run)
+	}, nil, run)
 	s.mu.Unlock()
 	if intentFailed {
 		_ = s.closeProxyGate("网络恢复意图无法保存，外网保持关闭")

@@ -39,7 +39,7 @@ async function confirmRemoval() {
 }
 try {
   await open();
-  await page.getByText("远程待机已请求主机保持运行，屏幕可正常熄灭。移除配对或结束后台服务后恢复原系统休眠策略。",{exact:true}).waitFor();
+  await page.getByRole("heading", { name: "手机已配对", exact: true }).waitFor();
   power = {active:false,error:"测试：系统未允许防休眠"};
   await page.getByRole("alert").filter({hasText:"主机防休眠未生效：测试：系统未允许防休眠"}).waitFor();
   power = {active:true};

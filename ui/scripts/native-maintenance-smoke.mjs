@@ -5,7 +5,7 @@ for (const system of ["macos", "windows-11", "debian"]) {
   const calls = [];
   const native = system !== "debian";
   const fixture = await createWorkbench({ beforeNavigate: async (page, state) => {
-    state.account.guest_system = state.status.guest_system = system;
+    state.status.guest_system = system;
     state.status.vm_running = state.status.ready = true;
     await page.route("**/api/environment/versions", route => route.fulfill({ json: {
       vm_running: true, tools_update_allowed: true,

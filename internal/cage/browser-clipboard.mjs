@@ -1,5 +1,19 @@
 import { randomBytes } from "node:crypto";
 
+function originOf(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+function frameOrigin(frame) {
+  return originOf(frame?.url) ||
+    (typeof frame?.securityOrigin === "string" && (frame.securityOrigin.startsWith("https://") || frame.securityOrigin.startsWith("http://")) ? frame.securityOrigin : "");
+}
+
 // This runs only in a CDP isolated world. Website globals and clipboard APIs
 // stay unchanged; this observer records trusted input, never clipboard data.
 function observeInput(binding, token, key) {
@@ -68,14 +82,20 @@ export class BrowserClipboard {
       state.source = source;
       await this.cdp("Page.addScriptToEvaluateOnNewDocument", { source, worldName: state.world }, sessionId);
       const { frameTree } = await this.cdp("Page.getFrameTree", {}, sessionId);
-      const frames = node => [node.frame.id, ...(node.childFrames || []).flatMap(frames)];
+      state.topOrigin = originOf(frameTree?.frame?.url);
+      const frames = (node, root = true) => {
+        if (!node?.frame) return [];
+        const childOrigin = frameOrigin(node.frame);
+        const allow = root || !state.topOrigin || !childOrigin || childOrigin === state.topOrigin;
+        const ids = allow ? [node.frame.id] : [];
+        for (const child of node.childFrames || []) ids.push(...frames(child, false));
+        return ids;
+      };
       const skipped = [];
-      for (const frameId of frameTree ? frames(frameTree) : []) {
+      for (const frameId of frameTree ? frames(frameTree, true) : []) {
         try { await this.#world(sessionId, state, frameId); }
         catch { skipped.push({ frameId, reason: "Document changed during input observer installation" }); }
       }
-      await this.cdp("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
-        filter: [{ type: "iframe" }, { exclude: true }] }, sessionId);
       if (this.copyContexts.has(state.tabId)) await this.#applyContext(sessionId, state, this.copyContexts.get(state.tabId));
       return { skipped };
     } catch (error) {
@@ -178,14 +198,19 @@ export class BrowserClipboard {
     }
     const state = this.sessions.get(event.sessionId);
     if (!state) return;
-    if (event.method === "Target.attachedToTarget" && p.targetInfo?.type === "iframe") {
-      void this.attach(p.sessionId, state.tabId).catch(() => {});
-    } else if (event.method === "Target.detachedFromTarget") this.detachSession(p.sessionId);
+    if (event.method === "Target.detachedFromTarget") this.detachSession(p.sessionId);
     else if (event.method === "Page.frameDetached" || event.method === "Page.frameNavigated") {
       const frame = p.frameId || p.frame?.id;
       state.documents.set(frame, (state.documents.get(frame) || 0) + 1);
       for (const [id, value] of state.contexts) if (value === frame) state.contexts.delete(id);
       if (event.method === "Page.frameDetached") return;
+      if (!p.frame?.parentId) {
+        const top = originOf(p.frame?.url);
+        if (top) state.topOrigin = top;
+      } else {
+        const childOrigin = frameOrigin(p.frame);
+        if (state.topOrigin && childOrigin && childOrigin !== state.topOrigin) return;
+      }
       // The document-start script has already run in the new document; give
       // it the binding and the host context, including frames created after
       // the host copy handshake.

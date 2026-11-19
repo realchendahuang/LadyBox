@@ -58,7 +58,7 @@ func init() {
 		}
 		size += int64(n)
 	}
-	path := `C:\Users\Guest\Cage\Attachments\0123456789abcdef0123456789abcdef\` + request["name"]
+	path := `C:\Users\Guest\Workbench\Attachments\0123456789abcdef0123456789abcdef\` + request["name"]
 	if os.Getenv("CAGE_TEST_WINDOWS_ATTACHMENT_BAD_PATH") == "1" {
 		path = `C:\outside\` + request["name"]
 	}

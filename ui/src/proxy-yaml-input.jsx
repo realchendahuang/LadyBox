@@ -148,7 +148,7 @@ export function ProxyYAMLInput({
           <strong>
             {dragging ? "松开以读取配置文件" : reading ? "正在读取配置…" : selected ? selected.name : "拖入配置文件或点击选择"}
           </strong>
-          <span id={helpID}>支持 YAML / YML / JSON（≤ 8 MiB）</span>
+          <span id={helpID}>YAML / YML / JSON（≤ 8 MiB）</span>
         </span>
         <span className="proxy-yaml-choose" aria-hidden="true">
           {selected ? "更换文件" : "选择文件"}
@@ -156,9 +156,9 @@ export function ProxyYAMLInput({
       </button>
       <p className="proxy-yaml-status" role="status">
         {reading
-          ? "正在读取文件，请稍候。"
+          ? "正在读取…"
           : selected
-            ? `${fileSize} · ${edited ? "内容已编辑" : "文件已读取"}，待导入验证`
+            ? `${fileSize} · ${edited ? "已编辑" : "已读取"}`
             : ""}
       </p>
       {error && (

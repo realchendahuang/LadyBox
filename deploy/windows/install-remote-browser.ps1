@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Archive,
     [Parameter(Mandatory)][string]$Source,
-    [string]$Root = 'C:\ProgramData\Cage Remote',
+    [string]$Root = 'C:\ProgramData\Workbench Remote',
     [string]$Components
 )
 $ErrorActionPreference='Stop'
@@ -38,7 +38,7 @@ if (-not ($browserSettings.timezone -is [string]) -or -not $browserSettings.time
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class CageBrowserPackageIdentity {
+public static class WsBrowserPackageIdentity {
     [DllImport("userenv.dll", CharSet=CharSet.Unicode)] public static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
     [DllImport("advapi32.dll")] public static extern IntPtr FreeSid(IntPtr sid);
 }
@@ -46,11 +46,11 @@ public static class CageBrowserPackageIdentity {
 $packageName = if ($binding.sandbox_package) {
     if ($binding.sandbox_package -cne ([guid]$binding.vm_id).ToString('D')) { throw 'Invalid package binding.' }
     $binding.sandbox_package
-} else { 'Cage.Remote.' + ([guid]$binding.vm_id).ToString('N') }
+} else { 'Ws.App.' + ([guid]$binding.vm_id).ToString('N') }
 $pointer=[IntPtr]::Zero
-[Runtime.InteropServices.Marshal]::ThrowExceptionForHR([CageBrowserPackageIdentity]::DeriveAppContainerSidFromAppContainerName($packageName,[ref]$pointer))
+[Runtime.InteropServices.Marshal]::ThrowExceptionForHR([WsBrowserPackageIdentity]::DeriveAppContainerSidFromAppContainerName($packageName,[ref]$pointer))
 try { $package=[Security.Principal.SecurityIdentifier]::new($pointer) }
-finally { [void][CageBrowserPackageIdentity]::FreeSid($pointer) }
+finally { [void][WsBrowserPackageIdentity]::FreeSid($pointer) }
 $acl=Get-Acl -LiteralPath $destination
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($package,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
 Set-Acl -LiteralPath $destination -AclObject $acl

@@ -31,7 +31,7 @@ internal static class WindowsEditorServer
     {
         var folder = ProjectRpc.Resolve(project, grant);
         if (!Installed()) throw new InvalidDataException("editor_components_missing");
-        var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cage", "Editors");
+        var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Workbench", "Editors");
         var trustDefault = WindowsEditorPreferences.TrustDefault(home);
         if (Editors.TryGetValue(project, out var existing))
         {
@@ -80,7 +80,7 @@ internal static class WindowsEditorServer
             var url = await address.Task.WaitAsync(timeout.Token);
             var endpoint = new Uri(url);
             await File.WriteAllTextAsync(portFile, endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), Protocol.Utf8, token);
-            editor.Connection = new Connection(Guid.NewGuid().ToString("N"), project, grant, folder, "http://" + project + ".cage-editor.localhost:" + endpoint.Port + "/?tkn=" + Uri.EscapeDataString(secret), trustDefault);
+            editor.Connection = new Connection(Guid.NewGuid().ToString("N"), project, grant, folder, "http://" + project + ".ws-editor.localhost:" + endpoint.Port + "/?tkn=" + Uri.EscapeDataString(secret), trustDefault);
             if (ProjectRpc.Resolve(project, grant) != folder || process.HasExited) throw new InvalidDataException("project_grant_unavailable");
             if (!Editors.TryAdd(project, editor)) throw new InvalidDataException("editor_start_busy");
             return editor.Connection;

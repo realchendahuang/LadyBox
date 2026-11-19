@@ -46,7 +46,7 @@ function jpegFrameSize(value) {
 // Playwright appends <-loopback> unless already present. Put it first so the
 // following exact loopback rules can reach authorized local project services.
 const proxyBypass = "<-loopback>,127.0.0.1,localhost,*.localhost";
-const editorHost = value => value === "127.0.0.1" || /^(?:[a-f0-9]{16}|[a-f0-9]{24})\.(?:cage-)?editor\.localhost$/.test(value);
+const editorHost = value => value === "127.0.0.1" || /^(?:[a-f0-9]{16}|[a-f0-9]{24})\.(?:ws-)?editor\.localhost$/.test(value);
 const keys = new Set(["Tab", "Enter", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Space", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"]);
 const specialKeys = new Map([
   [0xff08, ["Backspace", "Backspace", 8]], [0xff09, ["Tab", "Tab", 9]], [0xff0d, ["Enter", "Enter", 13]], [0xff1b, ["Escape", "Escape", 27]],
@@ -146,10 +146,10 @@ export function createNativeBrowserService(options = {}) {
   // site hasn't finished downloading fonts. Playwright otherwise waits on
   // document.fonts.ready for every screenshot, blocking the input queue too.
   if (!mac) process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = "1";
-  const directory = options.directory ?? path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "Cage", "Browser");
+  const directory = options.directory ?? path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "Workbench", "Browser");
   const selectionFile = path.join(directory, "tabs.json");
   const uploadDirectory = path.join(directory, "Uploads");
-  const destination = options.downloadDirectory ?? path.join(homedir(), "Downloads", "Cage");
+  const destination = options.downloadDirectory ?? path.join(homedir(), "Downloads", "Workbench");
   let context, owner, browserCDP, initialized, closing, proxy, networkMode = "proxy", configured = false;
   let active = "", home = options.homepage ?? "https://www.bing.com/", displayScale = options.displayScale ?? 2;
   // The density the controller starts with. A viewer that names its own
@@ -189,7 +189,7 @@ export function createNativeBrowserService(options = {}) {
   const events = [], transfers = new Map(), privateContexts = new Set(), editorConnections = new Map(), logins = new Map();
   const clipboardCopies = new Map();
   let clipboardHelper, clipboardSourceConnection, clipboardSourceID, copyVersion = 0, pendingCopy, copying;
-  let eventSequence = 0, uploads, downloads, clipboard, pointer, composition, clipboardAvailable = false, cookieActions, extensions, controller, internalCreation, vault;
+  let eventSequence = 0, uploads, downloads, clipboard, pointer, composition, clipboardAvailable = false, cookieActions, extensions, controller, internalCreation;
   let stateVersion = 0, snapshotVersion = -1, snapshotAt = 0, snapshotCache;
   let rfbTarget = "", rfbMask = 0, lastClick, rfbPointer;
   let split, rfbPane;
@@ -622,7 +622,6 @@ export function createNativeBrowserService(options = {}) {
       for (const frame of tab.frameSessions.keys()) detachFrame(tab, frame);
       tabs.delete(id); clipboard?.detachTab(id); uploads?.cancelTab(id);
       if (active === id) invalidateCopies();
-      if (vault) for (const [sid, entry] of vault.sessions) if (entry.tab === id) vault.sessions.delete(sid);
       if (active === id) active = [...tabs.keys()].at(-1) || "";
       if (pointer?.id === id) pointer = undefined;
       if (composition?.id === id) composition = undefined;
@@ -636,7 +635,7 @@ export function createNativeBrowserService(options = {}) {
         if (active === id) invalidateCopies();
         if (tab.kind !== "editor") {
           try {
-            const address = new URL(page.url()), project = /^([a-f0-9]{16}(?:[a-f0-9]{8})?)\.cage-editor\.localhost$/.exec(address.hostname)?.[1];
+            const address = new URL(page.url()), project = /^([a-f0-9]{16}(?:[a-f0-9]{8})?)\.ws-editor\.localhost$/.exec(address.hostname)?.[1];
             if (project) {
               const connection = editorConnections.get(project);
               tab.kind = "editor"; tab.workspace = project; tab.visibleWorkspace = connection?.folder ?? project; tab.editorConnection = connection?.id; tab.blocked = !connection;
@@ -670,14 +669,13 @@ export function createNativeBrowserService(options = {}) {
     tab.browserContextId = (await connection.send("Target.getTargetInfo")).targetInfo.browserContextId;
     tab.nativeTarget = (await connection.send("Target.getTargetInfo")).targetInfo.targetId;
     for (const method of ["Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared", "Runtime.bindingCalled", "Page.frameDetached", "Page.frameNavigated"]) {
-      connection.on(method, params => { clipboard.event({ sessionId: sid, method, params }); vault?.event({ sessionId: sid, method, params }); });
+      connection.on(method, params => { clipboard.event({ sessionId: sid, method, params }); });
     }
     connection.on("Page.fileChooserOpened", params => {
       if (active === id) void uploads.opened(id, sid, params).catch(() => {});
     });
     await connection.send("Page.setInterceptFileChooserDialog", { enabled: true });
     await clipboard.attach(sid, id);
-    await vault?.attach(id, sid);
     for (const frame of page.frames()) if (frame !== page.mainFrame()) await attachFrame(tab, frame);
     if (incognito) {
       await browserCDP.send("Browser.setDownloadBehavior", { behavior: "allowAndName", browserContextId: tab.browserContextId, downloadPath: path.join(directory, "Downloads"), eventsEnabled: true });
@@ -717,8 +715,7 @@ export function createNativeBrowserService(options = {}) {
           await import(new URL("./modules/browser-uploads.mjs", import.meta.url)),
           await import(new URL("./modules/browser-downloads.mjs", import.meta.url)),
           await import(new URL("./modules/browser-cookies.mjs", import.meta.url)),
-          await import(new URL("./modules/browser-extensions.mjs", import.meta.url)),
-          await import(new URL("./modules/browser-vault.mjs", import.meta.url)));
+          await import(new URL("./modules/browser-extensions.mjs", import.meta.url)));
       } catch { throw failure("browser_unavailable", "Windows 客机浏览器组件尚未完整安装"); }
       await mkdir(directory, { recursive: true, mode: 0o700 });
       if (!creationProfile) {
@@ -745,6 +742,14 @@ export function createNativeBrowserService(options = {}) {
         await rm(splitDirectory, { recursive: true, force: true });
         await mkdir(path.dirname(splitDirectory), { recursive: true, mode: 0o700 });
         await cp(sourceSplitDirectory, splitDirectory, { recursive: true });
+        try {
+          const manifestPath = path.join(splitDirectory, "manifest.json");
+          const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+          manifest.name = typeof creationProfile?.extension_name === "string" && creationProfile.extension_name.trim()
+            ? creationProfile.extension_name.trim()
+            : "Browser Workspace";
+          await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+        } catch {}
       }
       const extensionTools = !options.remoteHeadless && typeof modules.BrowserExtensions === "function" && existsSync(path.join(splitDirectory, "manifest.json"));
       const resolvedExecutable = options.executablePath ?? browserExecutable();
@@ -776,7 +781,6 @@ export function createNativeBrowserService(options = {}) {
         return id;
       } });
       clipboardAvailable = true;
-      if (modules.BrowserVault) vault = new modules.BrowserVault({ cdp, active: () => active, tab: id => { const tab = tabs.get(id); return tab ? { ...tab, url: tab.page.url() } : undefined; } });
       cookieActions = modules.browserCookies;
       uploads = new modules.UploadManager({ directory: uploadDirectory, cdp, changed });
       downloads = new modules.DownloadManager({ directory, save: saveDownload, changed, cancel: id => browserCDP.send("Browser.cancelDownload", { guid: id }) });
@@ -790,7 +794,7 @@ export function createNativeBrowserService(options = {}) {
         const controlURL = extensionTools ? `chrome-extension://${nativeExtensionIDForPath(splitDirectory)}/control.html` : "";
         if (controlURL && page.url() === controlURL) { internalPages.add(page); continue; }
         let editorProject;
-        try { editorProject = /^([a-f0-9]{16}(?:[a-f0-9]{8})?)\.(?:cage-)?editor\.localhost$/.exec(new URL(page.url()).hostname)?.[1]; } catch {}
+        try { editorProject = /^([a-f0-9]{16}(?:[a-f0-9]{8})?)\.(?:ws-)?editor\.localhost$/.exec(new URL(page.url()).hostname)?.[1]; } catch {}
         if (editorProject) { await addPage(page, { kind: "editor", workspace: editorProject, blocked: true }); continue; }
         const match = Array.isArray(saved?.tabs) ? saved.tabs.find(t => tokenPattern.test(t.id || "") && !restoredIDs.has(t.id) && t.url === page.url()) : undefined;
         const tab = await addPage(page, match ? { id: match.id, kind: match.kind === "browser-settings" ? "browser-settings" : "web" } : {});
@@ -834,7 +838,7 @@ export function createNativeBrowserService(options = {}) {
                 await page.goto(`chrome-extension://${protectedID}/control.html`, { waitUntil: "load", timeout: 7000 });
                 const connection = await context.newCDPSession(page), session = token(); sessions.set(session, connection);
                 controller = { page, session };
-                if (!await page.evaluate(() => typeof globalThis.manageCageExtensions === "function")) throw failure("extensions_unavailable", "扩展管理组件没有就绪");
+                if (!await page.evaluate(() => typeof globalThis.manageWsExtensions === "function")) throw failure("extensions_unavailable", "扩展管理组件没有就绪");
               } finally { complete(); internalCreation = undefined; }
               await tabs.get(active)?.page.bringToFront();
             }
@@ -899,7 +903,7 @@ export function createNativeBrowserService(options = {}) {
       for (const id of [split.left, split.right]) try { const h = await cdp("Page.getNavigationHistory", {}, tabs.get(id).session); history[id] = { back: h.currentIndex > 0, forward: h.currentIndex < h.entries.length - 1 }; } catch {}
       panes = { left: split.left, right: split.right, fraction: split.fraction, history };
     }
-    const result = { active, split: panes, back, forward, tabs: list, uploads: uploads.snapshot(), downloads: downloads.snapshot(), capabilities: { nativeClipboard: true, systemClipboard: !mac && !options.remoteHeadless, copyObserver: clipboardAvailable && clipboard.available !== false, files: true, frames: true, cookies: typeof cookieActions === "function", vault: Boolean(vault), login: true, editor: typeof options.editor === "function" || editorConnections.size > 0, split: true, extensions: Boolean(extensions) } };
+    const result = { active, split: panes, back, forward, tabs: list, uploads: uploads.snapshot(), downloads: downloads.snapshot(), capabilities: { nativeClipboard: true, systemClipboard: !mac && !options.remoteHeadless, copyObserver: clipboardAvailable && clipboard.available !== false, files: true, frames: true, cookies: typeof cookieActions === "function", login: true, editor: typeof options.editor === "function" || editorConnections.size > 0, split: true, extensions: Boolean(extensions) } };
     snapshotVersion = version; snapshotAt = Date.now(); snapshotCache = result;
     return result;
   }
@@ -932,7 +936,7 @@ export function createNativeBrowserService(options = {}) {
       if (focus && !focus.exceptionDetails) return focus.result?.value === true;
     }
     tab.focusWorld = undefined;
-    const isolated = await cdp("Page.createIsolatedWorld", { frameId: frame.id, worldName: "cage-native-window-proof" }, tab.session);
+    const isolated = await cdp("Page.createIsolatedWorld", { frameId: frame.id, worldName: "window-focus-check" }, tab.session);
     const focus = await cdp("Runtime.evaluate", { expression, contextId: isolated.executionContextId, returnByValue: true }, tab.session);
     if (!focus.exceptionDetails) tab.focusWorld = { key, context: isolated.executionContextId };
     return focus.result?.value === true;
@@ -1354,7 +1358,7 @@ export function createNativeBrowserService(options = {}) {
       await initialize();
       if (!/^[a-f0-9]{16}$/.test(input.workspace || "") || !tokenPattern.test(input.connection || "") || typeof input.folder !== "string" || input.folder.length > 8192) throw failure("project_grant_unavailable", "项目授权无效");
       const url = new URL(input.url);
-      if (url.protocol !== "http:" || !editorHost(url.hostname) || !url.port || url.username || url.password || url.href.length > 8192 || url.hostname !== "127.0.0.1" && url.hostname !== input.workspace + ".editor.localhost" && url.hostname !== input.workspace + ".cage-editor.localhost") throw failure("editor_unavailable", "编辑器本地会话无效");
+      if (url.protocol !== "http:" || !editorHost(url.hostname) || !url.port || url.username || url.password || url.href.length > 8192 || url.hostname !== "127.0.0.1" && url.hostname !== input.workspace + ".editor.localhost" && url.hostname !== input.workspace + ".ws-editor.localhost") throw failure("editor_unavailable", "编辑器本地会话无效");
       if (input.trust_default !== undefined && input.trust_default !== null && typeof input.trust_default !== "boolean") throw failure("editor_unavailable", "编辑器默认策略无效");
       editorConnections.set(input.workspace, { id: input.connection, url: url.href, folder: input.folder, trustDefault: input.trust_default ?? undefined }); return { ok: true };
     }
@@ -1394,10 +1398,6 @@ export function createNativeBrowserService(options = {}) {
     if (action.startsWith("paste-")) return pasteAction(action, input, signal);
     if (action === "input") return remoteInput(input, signal);
     if (action === "split") return setSplit(input);
-    if (action === "vault") {
-      if (!vault) return { vaultError: "Windows 浏览器密码组件尚未安装" };
-      try { return await vault.request(input); } catch { return { vaultError: "密码操作未完成，请重新解锁并核对当前页面" }; }
-    }
     if (action === "login-finish" || action === "login-open") {
       if (!/^[a-f0-9-]{16,64}$/.test(input.login || "")) throw failure("invalid_input", "登录任务无效");
       let url;

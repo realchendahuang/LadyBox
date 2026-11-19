@@ -150,7 +150,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
                 autoComplete="off"
                 spellCheck="false"
               />
-              <small>填写绝对路径。密钥留在本机，不上传到云端。</small>
             </label>
           )}
           <details>
@@ -164,7 +163,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
                   placeholder="cage"
                   spellCheck="false"
                 />
-                <small>默认使用 cage，也可填写云端程序的绝对路径。</small>
               </label>
               <label>
                 Lady Box 配置文件
@@ -176,7 +174,6 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
                   placeholder={form.platform === "windows" ? "例如 C:\\ProgramData\\Cage Remote\\config.json" : "默认使用云端账户的 ~/.ladybox/config.json"}
                   spellCheck="false"
                 />
-                <small>自定义时填写云端绝对路径。</small>
               </label>
             </div>
           </details>

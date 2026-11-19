@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
         }
         NSString *project = [NSString stringWithUTF8String:argv[editor || claude ? 2 : 1]];
         if (!project || !project.isAbsolutePath) return 2;
-        NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Cage/project-terminal.sock"];
+        NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Workbench/project-terminal.sock"];
         struct sockaddr_un addr = {.sun_family = AF_UNIX};
         if (strlcpy(addr.sun_path, path.fileSystemRepresentation, sizeof(addr.sun_path)) >= sizeof(addr.sun_path)) return 2;
         addr.sun_len = SUN_LEN(&addr);

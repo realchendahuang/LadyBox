@@ -4,7 +4,7 @@
 #include <sys/sysctl.h>
 #include <stdbool.h>
 
-static NSString *const cageIdentityPath = @"/var/db/cage-intel-macos.json";
+static NSString *const cageIdentityPath = @"/var/db/ws-intel-macos.json";
 static BOOL cageRootRegular(NSString *path) {
     struct stat st;
     return lstat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) &&

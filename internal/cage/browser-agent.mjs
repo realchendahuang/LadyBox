@@ -7,7 +7,6 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants }
 import { open } from "node:fs/promises";
 import http from "node:http";
 import { auditBrowser } from "./browser-audit.mjs";
-import { BrowserVault } from "./browser-vault.mjs";
 import { LoginBrowser } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies } from "./browser-cookies.mjs";
@@ -26,10 +25,10 @@ const config = JSON.parse(
 );
 const displayScale = config.display_scale === 1.5 ? 1.5 : 2;
 // Started before Chromium, which then opens at this density.
-const displaySettings = createDisplaySettings({ file: "/home/cage-browser/.cache/cage-display/xsettings.conf", initial: displayScale });
+const displaySettings = createDisplaySettings({ file: "/home/webuser/.cache/ws-display/xsettings.conf", initial: displayScale });
 process.on("exit", () => displaySettings.close());
-const selectionFile = "/home/cage-browser/workbench-state.json";
-const homepageFile = "/home/cage-browser/homepage.json";
+const selectionFile = "/home/webuser/workbench-state.json";
+const homepageFile = "/home/webuser/homepage.json";
 let homeURL = "https://www.bing.com/";
 try {
   homeURL = checkedURL(JSON.parse(readFileSync(homepageFile, "utf8")).url);
@@ -47,17 +46,17 @@ function rememberSelection() {
       });
     } catch {}
 }
-const downloadPath = "/home/cage-browser/Downloads";
+const downloadPath = "/home/webuser/Downloads";
 mkdirSync(downloadPath, { recursive: true });
 const snapLauncher = "/usr/local/lib/workbench-browser/chromium";
 const snapBrowser = existsSync(snapLauncher);
 const browserBinary = snapBrowser ? snapLauncher : "/usr/bin/chromium";
-const splitDirectory = snapBrowser ? "/var/snap/chromium/common/workbench-extension" : "/usr/local/lib/cage-split";
+const splitDirectory = snapBrowser ? "/var/snap/chromium/common/workbench-extension" : "/usr/local/lib/ws-panes";
 const extensionId = createHash("sha256").update(splitDirectory).digest("hex").slice(0, 32)
   .replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
 const splitURL = `chrome-extension://${extensionId}/control.html`;
 const settingsURL = `chrome-extension://${extensionId}/settings.html`;
-const extensionRepairURL = "chrome://extensions/?cage-browser-controller";
+const extensionRepairURL = "chrome://extensions/?ws-extension-repair";
 const isSettingsTab = tab => tab.url === settingsURL || tab.url.startsWith(settingsURL + "#");
 const publicURL = tab => isSettingsTab(tab) ? "cage://settings" + new URL(tab.url).hash : tab.url;
 let splitView = null, splitSession, splitTarget, splitOpening, resizeTimer;
@@ -70,9 +69,28 @@ function isBrowserTab(target) {
     !auditExclusions.has(target.targetId) && !auditExclusions.has(target.url);
 }
 
+function expandAcceptLanguages(language = "en-US") {
+  const raw = String(language || "en-US").trim();
+  const tags = raw.split(",").map(item => item.split(";")[0].trim()).filter(Boolean);
+  const primary = tags[0] || "en-US";
+  const base = primary.split("-")[0].toLowerCase();
+  const out = [];
+  const push = tag => { if (tag && !out.some(existing => existing.toLowerCase() === tag.toLowerCase())) out.push(tag); };
+  for (const tag of tags) push(tag);
+  if (primary.includes("-")) push(base);
+  if (base !== "en") {
+    push("en-US");
+    push("en");
+  }
+  return out.join(",");
+}
+
+const primaryBrowserLanguage = (process.env.WS_LANGUAGE || "en-US").split(",")[0].trim() || "en-US";
+const acceptBrowserLanguages = expandAcceptLanguages(process.env.WS_LANGUAGE || "en-US");
+
 const flags = [
   `--load-extension=${splitDirectory}`,
-  "--user-data-dir=/home/cage-browser/profile",
+  "--user-data-dir=/home/webuser/profile",
   "--remote-debugging-pipe",
   // The pipe carries user interaction. Set this before any document is created
   // so normal pages, login popups and private contexts share the native getter.
@@ -89,10 +107,10 @@ const flags = [
   "--disable-session-crashed-bubble",
   "--window-size=1440,900",
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
-  `--lang=${process.env.CAGE_LANGUAGE || "en-US"}`,
-  `--accept-lang=${process.env.CAGE_LANGUAGE || "en-US"}`,
+  `--lang=${primaryBrowserLanguage}`,
+  `--accept-lang=${acceptBrowserLanguages}`,
 ];
-const freshProfile = !existsSync("/home/cage-browser/profile/Default/Sessions");
+const freshProfile = !existsSync("/home/webuser/profile/Default/Sessions");
 if (freshProfile) flags.push("about:blank");
 const chrome = spawn(browserBinary, flags, {
   stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"],
@@ -109,7 +127,7 @@ const auditExclusions = new Set();
 const auditCreations = new Set(), deferredTargetInfo = new Map();
 const loginBrowser = new LoginBrowser(cdp);
 const privateBrowser = new PrivateBrowser(cdp, downloadPath);
-const browserExtensions = new BrowserExtensions({ directory: "/home/cage-browser", cdp, control: splitController, protectedID: extensionId });
+const browserExtensions = new BrowserExtensions({ directory: "/home/webuser", cdp, control: splitController, protectedID: extensionId });
 const pending = new Map(),
   targets = new Map(),
   sessions = new Map();
@@ -119,7 +137,7 @@ const isNativeNewTab = url => /^chrome:\/\/(newtab|new-tab-page|new-tab-page-thi
 // Developer tools share the window with the page they inspect, or cover it.
 const inspectors = new Set();
 const pointerProbe = createPointerProbe();
-const displayActivity = createActivitySignal({ path: "/home/cage-browser/.cache/cage-display/activity.sock" });
+const displayActivity = createActivitySignal({ path: "/home/webuser/.cache/ws-display/activity.sock" });
 process.on("exit", () => { pointerProbe.close(); displayActivity.close(); });
 // A scrolled distance goes to the one page that fills the window. Two panes,
 // developer tools and a hidden window keep the wheel steps of the display.
@@ -181,22 +199,21 @@ async function clipboardSource() {
     throw error;
   }
 }
-const vault = new BrowserVault({ cdp, active: () => activeId, tab: id => targets.get(id) });
 const downloads = new DownloadManager({
-  directory: "/home/cage-browser",
+  directory: "/home/webuser",
   changed: () => broadcastState(),
   cancel: id => cdp("Browser.cancelDownload", { guid: id }),
   save: async (id, name) => {
     let output;
     try {
-      output = (await runFile("/usr/bin/sudo", ["/usr/local/bin/cage-save-download", id, name], { maxBuffer: 16384 })).stdout;
+      output = (await runFile("/usr/bin/sudo", ["/usr/local/bin/ws-save-download", id, name], { maxBuffer: 16384 })).stdout;
     } catch (error) {
       output = error.stdout || '{"ok":false,"error":"下载保存未完成，请检查共享目录后重试。"}';
     }
     return JSON.parse(output);
   },
 });
-const uploadDirectory = snapBrowser ? "/home/cage-browser/snap/chromium/common/uploads" : "/home/cage-browser/.cage-uploads";
+const uploadDirectory = snapBrowser ? "/home/webuser/snap/chromium/common/uploads" : "/home/webuser/.ws-uploads";
 rmSync(uploadDirectory, { recursive: true, force: true });
 const uploadSessions = new Map();
 const uploads = new UploadManager({ directory: uploadDirectory, cdp, changed: () => broadcastState() });
@@ -289,7 +306,6 @@ chrome.stdio[4].on("data", (chunk) => {
         : call.resolve(event.result);
       continue;
     }
-    vault.event(event);
     const p = event.params || {};
     browserClipboard.event(event);
     if (event.sessionId === splitSession && event.method === "Runtime.bindingCalled" &&
@@ -330,7 +346,6 @@ chrome.stdio[4].on("data", (chunk) => {
       closingTargets.get(p.targetId)?.();
       if (!targets.has(p.targetId)) continue;
       const wasPrivate = targets.get(p.targetId).incognito;
-      vault.remove(p.targetId);
       targets.delete(p.targetId);
       browserClipboard.detachTab(p.targetId);
       favicons.delete(p.targetId);
@@ -395,7 +410,6 @@ async function session(id) {
         await browserClipboard.attach(r.sessionId, id).then(result => {
           if (result?.skipped.length) console.warn("Browser copy observer skipped a modified or replaced document; reload the page to enable copy buttons.");
         }).catch(() => console.warn("Browser copy observer unavailable for this page."));
-        await vault.attach(id, r.sessionId).catch(() => {});
         return r.sessionId;
       }).catch(error => { sessions.delete(id); throw error; }),
     );
@@ -618,7 +632,7 @@ async function editor(workspace = config.workspace, reload = false) {
   return newTab(editorURL);
 }
 async function restartEditor(workspace) {
-  await runFile("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "cage-editor.service"], { timeout: 18000, maxBuffer: 4096 });
+  await runFile("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "ws-editor.service"], { timeout: 18000, maxBuffer: 4096 });
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     try {
@@ -745,7 +759,7 @@ async function resizeDisplay(width, height, density) {
   }
   await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]);
   displaySize = name;
-  for (const old of stdout.matchAll(/^\s+((?:mode|cage)-\d+x\d+)/gm))
+  for (const old of stdout.matchAll(/^\s+((?:mode|ws)-\d+x\d+)/gm))
     if (old[1] !== name) {
       await runFile("/usr/bin/xrandr", ["--delmode", "VNC-0", old[1]]).catch(
         () => {},
@@ -766,7 +780,7 @@ function pasteImage(png) {
   const data = Buffer.from(png, "base64");
   if (!data.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new Error("Invalid PNG");
   return new Promise((resolve, reject) => {
-    const child = spawn("/usr/local/bin/cage-image-input", ["paste"], {
+    const child = spawn("/usr/local/bin/ws-image-input", ["paste"], {
       stdio: ["pipe", "ignore", "ignore"], timeout: 15000,
     });
     child.on("error", reject);
@@ -896,10 +910,6 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const result = await mutate(async () => {
-      if (req.url === "/vault") {
-        try { return await vault.request(input); }
-        catch (error) { return { vaultError: error.message }; }
-      }
       if (req.url === "/login-open") {
         return loginBrowser.open(input.login, input.url, async tab => {
           if (!targets.has(tab.targetId)) targets.set(tab.targetId, loginBrowser.tab(tab));

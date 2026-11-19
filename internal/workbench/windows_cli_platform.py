@@ -125,7 +125,8 @@ def launch_cli(args, request, connection, state_file):
     account = runpy.run_path(_controller_context["CAGE_CLI_ACCOUNT_HELPER"])
     base = account["profile"](request.get("account") or "default")
     env = account["cli_environment"](base)
-    account["shared_profile_resources"](base)
+    if account["resources_shared_enabled"](base):
+        account["shared_profile_resources"](base)
     args = [args[0], *account["shared_launch_arguments"](base, args[1:], None)]
     if request.get("subject"):
         reading = account["identity"](args[0], env, Path.cwd(), account["settings_flags"](args[1:]))

@@ -54,15 +54,15 @@ func (s *Server) failStorageRecovery(err error) error {
 	return err
 }
 
-// Recovery keeps local account access and host diagnostics available. Guest
+// Recovery keeps host diagnostics and session bootstrap available. Guest
 // reads can also create sessions, so admission names the host-only reads.
 func storageRecoveryRoute(r *http.Request) bool {
 	path := r.URL.Path
-	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/account/") || strings.HasPrefix(path, "/api/diagnostics") {
+	if !strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/api/diagnostics") {
 		return true
 	}
 	switch path {
-	case "/api/account", "/api/session", "/api/launch", "/api/handoff", "/api/remote/manifest", "/api/environment/storage/recover":
+	case "/api/session", "/api/launch", "/api/handoff", "/api/remote/manifest", "/api/environment/storage/recover":
 		return true
 	}
 	if r.Method == http.MethodGet {

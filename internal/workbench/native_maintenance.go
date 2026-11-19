@@ -40,7 +40,7 @@ func (s *Server) nativeComponentKit() (string, string) {
 func (s *Server) readNativeComponents(ctx context.Context) (nativeComponentSnapshot, error) {
 	var snapshot nativeComponentSnapshot
 	if s.macosGuest != nil {
-		command := shellescape.QuoteCommand([]string{"/usr/local/libexec/cage-cli/bin/python3", "-I", "-c", nativeComponentProbe})
+		command := shellescape.QuoteCommand([]string{"/usr/local/libexec/ws-cli/bin/python3", "-I", "-c", nativeComponentProbe})
 		data, err := s.guest(ctx, "exec "+command)
 		if err != nil {
 			return snapshot, err

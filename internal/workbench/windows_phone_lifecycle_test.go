@@ -152,8 +152,8 @@ func TestWindowsPhoneProductionRestoreAndStop(t *testing.T) {
 			t.Fatal("production Serve did not restore the saved Windows phone")
 		}
 		reply, err := client.Do(ctx, http.MethodGet, "/api/mobile/cli/projects", nil)
-		if err != nil || reply.Status != http.StatusLocked {
-			t.Fatalf("restored phone lost pairing proof or bypassed locked account: %v %#v", err, reply)
+		if err != nil || reply.Status != http.StatusOK {
+			t.Fatalf("restored phone lost pairing proof: %v %#v", err, reply)
 		}
 		// This Windows binding has no verifiable resident VM on this POSIX host.
 		// Trigger Serve's real signal shutdown instead of faking an idle handoff.

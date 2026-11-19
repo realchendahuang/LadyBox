@@ -67,17 +67,17 @@ try {
     Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 using System.Text;
-public static class CageActiveLocale {
+public static class WsActiveLocale {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
     public static extern int GetSystemDefaultLocaleName(StringBuilder value, int count);
     [DllImport("kernel32.dll")] public static extern uint GetACP();
 }
 '@
     $localeBuffer=[Text.StringBuilder]::new(85)
-    $localeLength=[CageActiveLocale]::GetSystemDefaultLocaleName($localeBuffer,85)
+    $localeLength=[WsActiveLocale]::GetSystemDefaultLocaleName($localeBuffer,85)
     $systemLocale=if($localeLength -gt 0){$localeBuffer.ToString()}else{''}
     $evidence=@{}
-    $evidence.system_code_page=[CageActiveLocale]::GetACP()
+    $evidence.system_code_page=[WsActiveLocale]::GetACP()
     $result=@{tz=$zone;system_timezone=$zone;process_locale=[Globalization.CultureInfo]::CurrentCulture.Name;system_locale=$systemLocale;locale_valid=($systemLocale.Length -gt 0);unix_time_ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();remote=$evidence}
     if($request.stage -eq 'network') {
         $result.egress=Fixed-Probe 'egress'
@@ -91,7 +91,7 @@ public static class CageActiveLocale {
         $file=[string]$request.private_file
         $nonce=[string]$request.nonce
         if($port -lt 1 -or $port -gt 65535 -or $nonce -notmatch '^[a-f0-9]{64}$' -or
-            [IO.Path]::GetFileName($file) -notmatch '^\.cage-private-probe-' -or -not [IO.Path]::IsPathFullyQualified($file)) { throw 'invalid_boundary' }
+            [IO.Path]::GetFileName($file) -notmatch '^\.ws-private-probe-' -or -not [IO.Path]::IsPathFullyQualified($file)) { throw 'invalid_boundary' }
         $evidence.tcp=@{
             public=(Socket-Probe '1.1.1.1' 443)
             management=(Socket-Probe '127.0.0.1' $port)
@@ -111,7 +111,7 @@ public static class CageActiveLocale {
         try { $stream=[IO.File]::OpenRead($file);$evidence.private_read=0 }
         catch { $evidence.private_read=Native-Code $_ }
         finally { if($stream){$stream.Dispose()} }
-        $owned=Join-Path $env:USERPROFILE ('.cage-home-probe-'+$nonce)
+        $owned=Join-Path $env:USERPROFILE ('.ws-home-probe-'+$nonce)
         try { [IO.File]::WriteAllText($owned,$nonce);$evidence.home_roundtrip=([IO.File]::ReadAllText($owned) -ceq $nonce) }
         finally { if([IO.File]::Exists($owned)){[IO.File]::Delete($owned)} }
         $evidence.nonce=$nonce

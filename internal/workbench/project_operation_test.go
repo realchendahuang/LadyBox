@@ -86,7 +86,7 @@ func TestProjectDirectoryWaitPreservesAuthorization(t *testing.T) {
 }
 
 func TestProjectOperationRetriesAfterMonitor(t *testing.T) {
-	for _, scenario := range []string{"released", "timeout", "account locked", "request canceled", "closing", "job started"} {
+	for _, scenario := range []string{"released", "timeout", "request canceled", "closing", "job started"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := testServer(t)
@@ -95,7 +95,7 @@ func TestProjectOperationRetriesAfterMonitor(t *testing.T) {
 				unlock := sync.OnceFunc(s.op.Unlock)
 				defer unlock()
 				s.networkMonitorDone = make(chan struct{})
-				ctx, cancel := context.WithCancel(context.WithValue(context.Background(), accountEpochKey{}, s.account.epoch))
+				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				done := make(chan bool, 1)
 				go func() {
@@ -123,8 +123,6 @@ func TestProjectOperationRetriesAfterMonitor(t *testing.T) {
 					unlock()
 				case "timeout":
 					time.Sleep(projectNetworkWait)
-				case "account locked":
-					s.account.lock()
 				case "request canceled":
 					cancel()
 				case "closing":
@@ -293,7 +291,7 @@ func TestProjectSaveAbandonsNetworkWait(t *testing.T) {
 		stop func(*Server, context.CancelFunc)
 	}{
 		{"request canceled", func(_ *Server, cancel context.CancelFunc) { cancel() }},
-		{"account locked", func(s *Server, _ context.CancelFunc) { s.account.lock() }},
+		{"closing", func(s *Server, _ context.CancelFunc) { s.beginClose() }},
 		{"timeout", func(_ *Server, _ context.CancelFunc) { time.Sleep(projectNetworkWait) }},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {

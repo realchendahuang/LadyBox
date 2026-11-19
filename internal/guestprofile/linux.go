@@ -17,7 +17,7 @@ func (p *Profile) Linux(script string) string {
 	script = linuxHomePaths.ReplaceAllStringFunc(script, func(path string) string {
 		m := linuxHomePaths.FindStringSubmatch(path)
 		home := p.WorkHomePath()
-		if m[1] == "cage-browser" {
+		if m[1] == "webuser" {
 			home = p.BrowserHomePath()
 		}
 		return home + m[2]
@@ -29,32 +29,32 @@ func (p *Profile) Linux(script string) string {
 		}
 		script = rule.pattern.ReplaceAllString(script, rule.prefix+name+"${1}")
 	}
-	script = strings.NewReplacer("cage-browser ALL=", p.BrowserUsername+" ALL=", "cage ALL=", p.Username+" ALL=").Replace(script)
+	script = strings.NewReplacer("webuser ALL=", p.BrowserUsername+" ALL=", "devuser ALL=", p.Username+" ALL=").Replace(script)
 	script = strings.ReplaceAll(script, "useradd --create-home --shell /bin/bash "+p.BrowserUsername, "useradd --create-home --home-dir "+p.BrowserHomePath()+" --shell /bin/bash "+p.BrowserUsername)
 	// Clipboard messages carry stable roles, not operating-system usernames.
-	roles := fmt.Sprintf("{'cage': '%s', 'cage-browser': '%s'}", p.Username, p.BrowserUsername)
+	roles := fmt.Sprintf("{'devuser': '%s', 'webuser': '%s'}", p.Username, p.BrowserUsername)
 	for _, v := range []string{"user", "sys.argv[2]"} {
 		script = strings.ReplaceAll(script, "pwd.getpwnam("+v+")", "pwd.getpwnam("+roles+".get("+v+", "+v+"))")
 	}
-	script = strings.ReplaceAll(script, "cage_output", p.AudioName)
-	script = strings.ReplaceAll(script, "sink_properties=device.description=Cage", `sink_properties="device.description='`+p.AudioDescription+`'"`)
+	script = strings.ReplaceAll(script, "ws_audio_out", p.AudioName)
+	script = strings.ReplaceAll(script, "sink_properties=device.description=Audio", `sink_properties="device.description='`+p.AudioDescription+`'"`)
 	script = strings.ReplaceAll(script, "2880x1800", fmt.Sprintf("%dx%d", p.DisplayWidth, p.DisplayHeight))
 	script = strings.ReplaceAll(script, "--window-size=1440,900", fmt.Sprintf("--window-size=%d,%d", p.BrowserWidth, p.BrowserHeight))
 	if p.GPUBackend == "virgl" {
 		script = strings.ReplaceAll(script, "/usr/bin/Xtigervnc :77 -geometry ", "/usr/bin/Xtigervnc :77 -rendernode /dev/dri/renderD128 -geometry ")
 		script = strings.ReplaceAll(script, `Xtigervnc "$DISPLAY" -geometry `, `Xtigervnc "$DISPLAY" -rendernode /dev/dri/renderD128 -geometry `)
 		// Dependencies and both accounts must exist before checking DRI3.
-		marker := "# New website passwords belong to the host vault. Keep existing browser data."
+		marker := "# Apply privacy defaults via recommended policy so Chromium does not advertise"
 		if !strings.Contains(script, "# CAGE_VIRGL_SETUP") {
 			script = strings.Replace(script, marker, p.virGLSetup()+"\n"+marker, 1)
 		}
 	}
 	manifestName, _ := json.Marshal(p.ExtensionName)
-	script = strings.ReplaceAll(script, `"name": "Cage browser panes"`, `"name": `+string(manifestName))
+	script = strings.ReplaceAll(script, `"name": "Browser Workspace Panes"`, `"name": `+string(manifestName))
 	// The unpacked extension ID is derived from its path. Give each new
 	// environment a saved path as well as a configurable display name.
 	script = strings.NewReplacer(
-		"/usr/local/lib/cage-split", "/usr/local/lib/browser-panes-"+p.ExtensionSuffix,
+		"/usr/local/lib/ws-panes", "/usr/local/lib/browser-panes-"+p.ExtensionSuffix,
 		"/var/snap/chromium/common/workbench-extension", "/var/snap/chromium/common/browser-panes-"+p.ExtensionSuffix,
 	).Replace(script)
 	flags := p.GraphicsFlags()
@@ -90,7 +90,7 @@ sudo -u ` + p.BrowserUsername + ` test -w /dev/dri/renderD128
 `
 }
 
-var linuxHomePaths = regexp.MustCompile(`/home/(cage-browser|cage)([/\s"']|$)`)
+var linuxHomePaths = regexp.MustCompile(`/home/(webuser|devuser)([/\s"']|$)`)
 
 type accountRule struct {
 	pattern *regexp.Regexp
@@ -100,9 +100,9 @@ type accountRule struct {
 
 var linuxAccountRules = func() []accountRule {
 	var rules []accountRule
-	for _, old := range []string{"cage-browser", "cage"} {
-		for _, prefix := range []string{"User=", "Group=", "-u ", `"-u", "`, "-o ", "-g ", "id ", "id -u ", "enable-linger ", "--shell /bin/bash ", "-G cage-audio ", "ALL=(", "getpwnam('", "getgrnam('", `getpwnam("`, `getgrnam("`, "= "} {
-			rules = append(rules, accountRule{regexp.MustCompile(regexp.QuoteMeta(prefix+old) + `([^A-Za-z0-9_-]|$)`), prefix, old == "cage-browser"})
+	for _, old := range []string{"webuser", "devuser"} {
+		for _, prefix := range []string{"User=", "Group=", "-u ", `"-u", "`, "-o ", "-g ", "id ", "id -u ", "enable-linger ", "--shell /bin/bash ", "-G ws-audio ", "ALL=(", "getpwnam('", "getgrnam('", `getpwnam("`, `getgrnam("`, "= "} {
+			rules = append(rules, accountRule{regexp.MustCompile(regexp.QuoteMeta(prefix+old) + `([^A-Za-z0-9_-]|$)`), prefix, old == "webuser"})
 		}
 	}
 	return rules
@@ -110,13 +110,13 @@ var linuxAccountRules = func() []accountRule {
 
 func (p *Profile) WorkUser() string {
 	if p == nil {
-		return "cage"
+		return "devuser"
 	}
 	return p.Username
 }
 func (p *Profile) BrowserUser() string {
 	if p == nil {
-		return "cage-browser"
+		return "webuser"
 	}
 	return p.BrowserUsername
 }

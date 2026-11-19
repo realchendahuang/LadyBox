@@ -99,3 +99,36 @@ func TestRootedGuardParents(t *testing.T) {
 		t.Errorf("tasks.json: %q", b)
 	}
 }
+
+func TestRootedReadlinkBoundary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink boundary test")
+	}
+	c, root := setupRooted(t, false)
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "target"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", filepath.Join(root, "abs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../outside", filepath.Join(root, "sub", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("sub/target", filepath.Join(root, "inside")); err != nil {
+		t.Fatal(err)
+	}
+
+	if target, err := c.ReadLink(filepath.Join(root, "abs")); err == nil {
+		t.Fatalf("absolute symlink target leaked: %q", target)
+	}
+	if target, err := c.ReadLink(filepath.Join(root, "sub", "escape")); err == nil {
+		t.Fatalf("escaping relative symlink leaked: %q", target)
+	}
+	target, err := c.ReadLink(filepath.Join(root, "inside"))
+	if err != nil || target != "sub/target" {
+		t.Fatalf("valid in-root symlink failed: target=%q err=%v", target, err)
+	}
+}

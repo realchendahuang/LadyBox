@@ -13,7 +13,7 @@ const failures = {
 // Desktop and mobile use the same session operation and durable request ID.
 export function SessionAccount({ id, request, onChanged, compact = false }) {
   const [open, setOpen] = useState(false), [view, setView] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [target, setTarget] = useState(""), [confirmed, setConfirmed] = useState(false), [continueTask, setContinueTask] = useState(false);
+  const [target, setTarget] = useState(""), [confirmed, setConfirmed] = useState(false), [continueTask, setContinueTask] = useState(false), [ackSameExit, setAckSameExit] = useState(false);
   const pending = useRef(null), current = useRef({ request, onChanged });
   current.current = { request, onChanged };
   const terminalID = useRef(null);
@@ -25,7 +25,11 @@ export function SessionAccount({ id, request, onChanged, compact = false }) {
         const result = await current.current.request(path, { body: { action: "inspect" } });
         if (live) {
           setView(result);
-          setTarget(previous => result.candidates.some(a => a.id === previous) ? previous : (result.candidates[0]?.id || ""));
+          setTarget(previous => {
+            const nextTarget = result.candidates.some(a => a.id === previous) ? previous : (result.candidates[0]?.id || "");
+            if (nextTarget !== previous) setAckSameExit(false);
+            return nextTarget;
+          });
           const next = result.session.desktop_terminal_id;
           if (terminalID.current && next && next !== terminalID.current) current.current.onChanged?.(result.session);
           terminalID.current = next;
@@ -43,12 +47,14 @@ export function SessionAccount({ id, request, onChanged, compact = false }) {
       const result = await current.current.request(path, { body });
       setView(result);
       current.current.onChanged?.(result.session);
-      if (body.action === "switch") { pending.current = null; setConfirmed(false); }
+      if (body.action === "switch") { pending.current = null; setConfirmed(false); setAckSameExit(false); }
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   if (!view?.supported) return null;
   const session = view.session, sw = session.account_switch;
   const switching = sw && sw.phase !== "completed";
+  const selectedCandidate = view.candidates.find(a => a.id === target);
+  const sameExitRisk = Boolean(selectedCandidate?.same_exit_risk);
   return <section className={`session-account ${compact ? "session-account--compact" : ""}`} aria-label="会话账号">
     <button type="button" className="quiet-button" aria-expanded={open} onClick={() => setOpen(v => !v)}>
       {session.account_label || "Claude 账号"} · {session.account_failure ? "需要处理" : switching ? "正在交接" : "会话绑定"}
@@ -59,28 +65,31 @@ export function SessionAccount({ id, request, onChanged, compact = false }) {
         {sw && <span role="status" className="session-account-badge">{sw.phase === "completed" ? "已接续至 " : "交接至 "}{sw.target_label}{sw.error && ` · ${sw.error}`}</span>}
       </div>
       {session.account_failure && <p role="status" className="session-account-alert">{failures[session.account_failure] || "本轮发生错误，原会话已保留"}</p>}
+      {sw?.warning && <p role="status" className="session-account-warning">{sw.warning}</p>}
+      {!sw?.warning && view.exit_warning && <p role="status" className="session-account-warning">{view.exit_warning}</p>}
       <div className="session-account-grid">
         <label>此会话切换授权<InlineSelect aria-label="此会话切换授权" disabled={busy || switching} value={view.switch_policy} onValueChange={policy => change({ action: "policy", policy })}>
           <option value="ask">每次询问</option><option value="allow">额度耗尽后自动接续</option><option value="wait">始终等待原账号</option>
         </InlineSelect></label>
-        {!switching && <label>接续账号<InlineSelect aria-label="接续账号" value={target} disabled={busy || !view.candidates.length} onValueChange={value => { setTarget(value); setConfirmed(false); pending.current = null; }}>
+        {!switching && <label>接续账号<InlineSelect aria-label="接续账号" value={target} disabled={busy || !view.candidates.length} onValueChange={value => { setTarget(value); setConfirmed(false); setAckSameExit(false); pending.current = null; }}>
           {view.candidates.length ? view.candidates.map(a => <option key={a.id} value={a.id}>{a.label}</option>) : <option value="">无可用账号</option>}
         </InlineSelect></label>}
       </div>
+      {!switching && sameExitRisk && <p role="alert" className="session-account-warning">所选接续账号与当前会话可能共用同一出口 IP，继续切换存在跨账号连坐风险，请先切换独立出口节点或确认风险。</p>}
       {!switching && <>
-        {!view.candidates.length && <p className="session-account-hint">将目标账号设为同一接续分组后可在此切换。</p>}
         <label className="check-line"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />允许将此会话历史交给所选账号</label>
+        {sameExitRisk && <label className="check-line"><input type="checkbox" checked={ackSameExit} onChange={e => { setAckSameExit(e.target.checked); pending.current = null; }} />我已了解同一出口 IP 接续风险并确认继续</label>}
         <label className="check-line"><input type="checkbox" checked={continueTask} onChange={e => { setContinueTask(e.target.checked); pending.current = null; }} />恢复后继续未完成的任务</label>
         <div className="session-account-actions">
-          <button type="button" className="primary" disabled={busy || !target || !confirmed} onClick={() => {
-            pending.current ||= { action: "switch", target, request_id: crypto.randomUUID(), source_id: view.source_id, confirm: true, continue: continueTask };
+          <button type="button" className="primary" disabled={busy || !target || !confirmed || (sameExitRisk && !ackSameExit)} onClick={() => {
+            pending.current ||= { action: "switch", target, request_id: crypto.randomUUID(), source_id: view.source_id, confirm: true, continue: continueTask, acknowledge_same_exit: sameExitRisk && ackSameExit };
             void change(pending.current);
           }}>{busy ? "正在交接…" : "切换并恢复历史"}</button>
         </div>
       </>}
-      {switching && sw.phase !== "starting" && <button disabled={busy} onClick={() => change({ action: "switch", request_id: sw.id, source_id: view.source_id, target, confirm: true })}>重试账号交接</button>}
+      {switching && sw.phase !== "starting" && <button disabled={busy} onClick={() => change({ action: "switch", request_id: sw.id, source_id: view.source_id, target, confirm: true, acknowledge_same_exit: Boolean(sw.warning) || (sameExitRisk && ackSameExit) })}>重试账号交接</button>}
       {switching && sw.phase === "preparing" && <button disabled={busy} onClick={() => change({ action: "cancel", request_id: sw.id })}>取消交接，保留原账号</button>}
-      {switching && sw.phase === "starting" && <p className="session-account-hint">正在等待目标账号连接，请保留当前页面。</p>}
+      {switching && sw.phase === "starting" && <p className="session-account-hint">正在切换账号…</p>}
       {error && <p role="alert" className="account-error">{error}</p>}
     </div>}
   </section>;

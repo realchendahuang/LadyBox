@@ -42,11 +42,11 @@ func TestWindowsAttachmentFramesRequireCompleteSource(t *testing.T) {
 }
 
 func TestWindowsAttachmentPathConfinedToGeneratedDirectory(t *testing.T) {
-	valid := `C:\Users\CageLabSetup\Cage\Attachments\0123456789abcdef0123456789abcdef\中文 O'Brien.txt`
+	valid := `C:\Users\WsLabSetup\Workbench\Attachments\0123456789abcdef0123456789abcdef\中文 O'Brien.txt`
 	if !validWindowsAttachmentPath(valid, "中文 O'Brien.txt") {
 		t.Fatal("valid guest path rejected")
 	}
-	for _, path := range []string{`C:\Users\Cage\secret.txt`, `C:\Users\Cage\Cage\Attachments\..\secret.txt`, `\\server\Cage\Attachments\0123456789abcdef0123456789abcdef\中文 O'Brien.txt`, valid + ":stream", valid + "\n"} {
+	for _, path := range []string{`C:\Users\Workbench\secret.txt`, `C:\Users\Workbench\Workbench\Attachments\..\secret.txt`, `\\server\Workbench\Attachments\0123456789abcdef0123456789abcdef\中文 O'Brien.txt`, valid + ":stream", valid + "\n"} {
 		if validWindowsAttachmentPath(path, "中文 O'Brien.txt") {
 			t.Fatalf("unsafe response accepted: %q", path)
 		}
@@ -56,7 +56,7 @@ func TestWindowsAttachmentPathConfinedToGeneratedDirectory(t *testing.T) {
 func TestWindowsChooserAttachmentPathRetainsNameInPrivateChild(t *testing.T) {
 	const batch = "0123456789abcdef0123456789abcdef"
 	const file = "fedcba9876543210fedcba9876543210"
-	base := `C:\Users\guest\Cage\Attachments\` + batch + `\`
+	base := `C:\Users\guest\Workbench\Attachments\` + batch + `\`
 	if !validWindowsAttachmentPath(base+file+`\same.txt`, "same.txt") {
 		t.Fatal("fixed chooser file directory rejected")
 	}

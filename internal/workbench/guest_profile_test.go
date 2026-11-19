@@ -38,11 +38,11 @@ func TestCreationPreferencesSurviveRetry(t *testing.T) {
 	if e != nil || *p != *q {
 		t.Fatal("retry changed creation identity")
 	}
-	script, e := s.linuxTemplate("sudo -u cage cat /home/cage/file")
+	script, e := s.linuxTemplate("sudo -u devuser cat /home/devuser/file")
 	if e != nil || script != "sudo -u alex cat /home/alex/file" {
 		t.Fatal("control command does not follow saved account")
 	}
-	if !s.linuxPathHasPrefix("/home/alex/.local/files/a", "/home/cage/.local/files/") || s.linuxPathHasPrefix("/home/cage/.local/files/a", "/home/cage/.local/files/") {
+	if !s.linuxPathHasPrefix("/home/alex/.local/files/a", "/home/devuser/.local/files/") || s.linuxPathHasPrefix("/home/devuser/.local/files/a", "/home/devuser/.local/files/") {
 		t.Fatal("attachment validator did not follow the configured home")
 	}
 }

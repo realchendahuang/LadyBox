@@ -66,17 +66,14 @@ func (s *Server) serveFavorites(w http.ResponseWriter, r *http.Request) {
 	var f Favorites
 	var err error
 	if r.URL.Path == "/api/mobile/browser/favorites" {
-		s.account.mu.Lock()
 		s.phones.mu.Lock()
 		if !s.mobileAuthorized(r.Context()) || !s.phones.pairedRequestLocked(r) {
 			s.phones.mu.Unlock()
-			s.account.mu.Unlock()
 			http.Error(w, "请用电脑的配对码或二维码连接后打开收藏夹。", http.StatusForbidden)
 			return
 		}
 		f, err = s.changeFavorites(change)
 		s.phones.mu.Unlock()
-		s.account.mu.Unlock()
 	} else {
 		f, err = s.changeFavorites(change)
 	}

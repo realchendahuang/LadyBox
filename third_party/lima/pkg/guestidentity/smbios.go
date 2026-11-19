@@ -102,18 +102,38 @@ func SMBIOSProfile(seed string) SMBIOS {
 	model := sanitizeSMBIOSToken(comp.model)
 	sysSerial := vendorSerial(comp.vendor, digest, 4)
 
-	boardProduct := sanitizeSMBIOSToken(comp.prefix) + "-MB"
-	if comp.vendor == "Dell" {
+	var boardProduct string
+	switch comp.vendor {
+	case "Dell":
 		boardProduct = "0" + deterministicAlnum(digest, 12, 5)
-	} else if len(catalog.motherboards) > 0 && comp.vendor == "ASRock" {
-		mbIdx := int(binary.BigEndian.Uint32(digest[4:8]) % uint32(len(catalog.motherboards)))
-		boardProduct = sanitizeSMBIOSToken(catalog.motherboards[mbIdx].model)
+	case "HP":
+		boardProduct = "8" + deterministicAlnum(digest, 12, 3)
+	case "Lenovo":
+		boardProduct = "SDK0" + deterministicAlnum(digest, 12, 6)
+	case "ASRock":
+		if len(catalog.motherboards) > 0 {
+			mbIdx := int(binary.BigEndian.Uint32(digest[4:8]) % uint32(len(catalog.motherboards)))
+			boardProduct = sanitizeSMBIOSToken(catalog.motherboards[mbIdx].model)
+		} else {
+			boardProduct = sanitizeSMBIOSToken(comp.prefix) + deterministicAlnum(digest, 12, 4)
+		}
+	default:
+		boardProduct = sanitizeSMBIOSToken(comp.prefix) + deterministicAlnum(digest, 12, 4)
 	}
 
-	versions := []string{"A01", "Rev 1.0", "ThinkPad", "1.0"}
-	version := versions[int(digest[8])%len(versions)]
-	if comp.vendor == "Dell" || comp.vendor == "HP" {
+	version := "1.0"
+	switch comp.vendor {
+	case "Dell", "HP":
 		version = ""
+	case "Lenovo":
+		if strings.Contains(strings.ToLower(model), "thinkpad") {
+			version = "ThinkPad"
+		} else if strings.Contains(strings.ToLower(model), "ideapad") {
+			version = "IdeaPad"
+		}
+	case "ASRock", "ASUS", "MSI", "Gigabyte":
+		versions := []string{"1.0", "Rev 1.0", "Rev 1.xx"}
+		version = versions[int(digest[8])%len(versions)]
 	}
 
 	return SMBIOS{
@@ -125,6 +145,6 @@ func SMBIOSProfile(seed string) SMBIOS {
 		BaseboardProduct:      boardProduct,
 		BaseboardSerial:       deterministicAlnum(digest, 10, 12),
 		ChassisManufacturer:   mfg,
-		ChassisSerial:         sysSerial,
+		ChassisSerial:         vendorSerial(comp.vendor, digest, 20),
 	}
 }

@@ -379,6 +379,34 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion
 	s.safety.Report = nil
 	s.mu.Unlock()
 	if s.vmRunning() {
+		if selectExit {
+			s.mu.Lock()
+			prefs := s.preferences
+			s.mu.Unlock()
+			if prefs.AutoTimezone || prefs.AutoLanguage {
+				if loc, locErr := probeLocation(ctx, cfg); locErr == nil {
+					nextCfg := autoRegionSettings(cfg, prefs, loc)
+					if nextCfg.Timezone != cfg.Timezone || nextCfg.Locale != cfg.Locale || nextCfg.BrowserLanguage != cfg.BrowserLanguage {
+						timezoneChanged := nextCfg.Timezone != cfg.Timezone
+						if err := writePrivate(s.configPath, nextCfg); err != nil {
+							return err
+						}
+						cfg = nextCfg
+						if s.macosGuest == nil || timezoneChanged {
+							s.setMessage("新节点所在时区或语言已变化，正在重启环境以同步客机配置…")
+							if err := s.stopEnvironment(); err != nil {
+								return err
+							}
+							return s.startEnvironment(false)
+						} else {
+							if err := s.syncMacOSRegion(ctx, cfg); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			}
+		}
 		client, err := s.gateClient()
 		if err != nil {
 			return err
@@ -500,8 +528,11 @@ func (s *Server) refreshProxySubscriptions() {
 }
 
 func (s *Server) checkProxyHealth() {
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
 	job := s.jobs.snapshot()
-	if s.closing || (job.Running && job.Kind == "proxy") {
+	if closing || (job.Running && job.Kind == "proxy") {
 		return
 	}
 	cfg, err := loadConfig(s.configPath)

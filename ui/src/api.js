@@ -58,7 +58,6 @@ export async function api(path, body, method, headers = {}, { signal } = {}) {
     await renewSession();
     response = await send();
   }
-  if (response.status === 423 && !path.startsWith("/client/")) window.dispatchEvent(new Event("cage-account-locked"));
   if (!response.ok) throw await responseError(response, path, options.method);
   let value;
   try { value = await response.json(); }
@@ -82,7 +81,6 @@ export async function uploadFile(path, file, { signal, onProgress } = {}) {
     request.onabort = () => { cleanup(); reject(new DOMException("上传已取消", "AbortError")); };
     request.onload = () => {
       cleanup();
-      if (request.status === 423) window.dispatchEvent(new Event("cage-account-locked"));
       if (request.status !== 200) {
         const error = new Error(httpErrorMessage(path, request.status, request.responseText, request.getResponseHeader("Content-Type") || ""));
         error.status = request.status; reject(error); return;
@@ -105,32 +103,9 @@ export async function uploadFile(path, file, { signal, onProgress } = {}) {
 const nativeBridge = () =>
   window.cageNativeBridge || window.webkit?.messageHandlers?.cage;
 export const nativeAvailable = () => Boolean(nativeBridge());
-const lostLocalView = (context) =>
-  context.desktop_gateway && context.mode === "local" &&
-  context.connection?.state === "failed" && context.connection.error_code === "connection_lost";
-
-async function suspendBeforeQuit(context) {
-  if (context.mode !== "local" || context.client_only || lostLocalView(context)) return;
-  try {
-    await api("/account/suspend", {});
-  } catch (error) {
-    if (error.status === 423) return;
-    // The first request after CLI shutdown can fail before the next context poll.
-    if (context.desktop_gateway && [409, 502].includes(error.status)) {
-      const latest = await api("/client/context");
-      if (latest.connection_id === context.connection_id && lostLocalView(latest)) return;
-    }
-    throw error;
-  }
-}
 export async function native(action, extra = {}) {
   const context = getClientContext();
   const connection = context.connection_id;
-  if (action === "quitNow") {
-    try { await suspendBeforeQuit(context); }
-    catch (error) { if (!(error instanceof WorkbenchUnreachable)) throw error; }
-    assertConnection(connection);
-  }
   try {
     const result = await nativeBridge().postMessage({ action, ...extra, connection_id: connection });
     assertConnection(connection);

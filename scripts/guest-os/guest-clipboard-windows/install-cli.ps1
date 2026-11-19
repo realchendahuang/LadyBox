@@ -1,11 +1,11 @@
 # Run as the already paired ordinary GUI user. All packages are staged offline;
-# this installer changes only Cage-owned tool files and the bridge receipt.
+# this installer changes only Workbench-owned tool files and the bridge receipt.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$BundleDirectory,
     [Parameter(Mandatory)][string]$BridgeDirectory,
-    [string]$ReceiptDirectory = (Join-Path $env:USERPROFILE 'Cage\CLI\install-receipts'),
-    [string]$ToolDirectory = (Join-Path $env:USERPROFILE 'Cage\CLI\tools'),
+    [string]$ReceiptDirectory = (Join-Path $env:USERPROFILE 'Workbench\CLI\install-receipts'),
+    [string]$ToolDirectory = (Join-Path $env:USERPROFILE 'Workbench\CLI\tools'),
     [switch]$WorkbenchSetup
 )
 $ErrorActionPreference = 'Stop'
@@ -16,11 +16,11 @@ if ((New-Object Security.Principal.WindowsPrincipal($user)).IsInRole([Security.P
 $manifest = Get-Content (Join-Path $BundleDirectory 'resolved-cli-dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $bundle = [IO.Path]::GetFullPath($BundleDirectory)
 $bridge = [IO.Path]::GetFullPath($BridgeDirectory)
-if (-not (Test-Path (Join-Path $bridge 'Cage.GuestClipboard.exe') -PathType Leaf)) { throw 'The paired GUI bridge must be installed first.' }
+if (-not (Test-Path (Join-Path $bridge 'WsGuestBridge.exe') -PathType Leaf)) { throw 'The paired GUI bridge must be installed first.' }
 function Assert-NoReparse([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     while ($null -ne $item) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'A Cage tool path is a reparse point.' }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'A Workbench tool path is a reparse point.' }
         if ($item -is [IO.FileInfo]) { $item = $item.Directory } else { $item = $item.Parent }
     }
 }
@@ -34,7 +34,7 @@ function Protect-Path([string]$Path, [bool]$Directory) {
         $existing = [Security.AccessControl.FileSecurity]::new($Path, $ownerSection)
         $acl = New-Object Security.AccessControl.FileSecurity
     }
-    if ($existing.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user.User) { throw 'The Cage tool path must already belong to the current GUI user.' }
+    if ($existing.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user.User) { throw 'The Workbench tool path must already belong to the current GUI user.' }
     $acl.SetAccessRuleProtection($true, $false)
     foreach ($sid in @($user.User, [Security.Principal.SecurityIdentifier]'S-1-5-18', [Security.Principal.SecurityIdentifier]'S-1-5-32-544')) {
         if ($Directory) { $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow') }
@@ -50,7 +50,7 @@ function Protect-Path([string]$Path, [bool]$Directory) {
 }
 function New-PrivateDirectory([string]$Path) {
     $parent = [IO.DirectoryInfo]$Path
-    while (-not $parent.Exists) { $parent = $parent.Parent; if ($null -eq $parent) { throw 'A Cage tool parent is invalid.' } }
+    while (-not $parent.Exists) { $parent = $parent.Parent; if ($null -eq $parent) { throw 'A Workbench tool parent is invalid.' } }
     Assert-NoReparse $parent.FullName
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
     Assert-NoReparse $Path; Protect-Path $Path $true
@@ -109,7 +109,7 @@ try {
     if ($null -eq $entry) { throw 'The fixed uv archive has no native executable.' }
     $reader = $entry.Open(); $hasher = [Security.Cryptography.SHA256]::Create()
     try { $expected = ([BitConverter]::ToString($hasher.ComputeHash($reader))).Replace('-','').ToLowerInvariant() } finally { $reader.Dispose(); $hasher.Dispose() }
-    if ((Get-FileHash $uv -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'The Cage-owned uv executable changed.' }
+    if ((Get-FileHash $uv -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'The Workbench-owned uv executable changed.' }
 } finally { $zip.Dispose() }
 if ((& $uv --version) -notmatch ('^uv ' + [Regex]::Escape($manifest.uv.version) + '(?: |$)')) { throw 'The offline uv version does not match.' }
 $pythonDir = Join-Path $tools 'python'
@@ -145,13 +145,13 @@ try {
     if ($null -eq $entry) { throw 'The fixed GitHub CLI archive has no native executable.' }
     $reader = $entry.Open(); $hasher = [Security.Cryptography.SHA256]::Create()
     try { $expected = ([BitConverter]::ToString($hasher.ComputeHash($reader))).Replace('-','').ToLowerInvariant() } finally { $reader.Dispose(); $hasher.Dispose() }
-    if ((Get-FileHash $gh -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'The Cage-owned GitHub CLI executable changed.' }
+    if ((Get-FileHash $gh -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'The Workbench-owned GitHub CLI executable changed.' }
 } finally { $ghZip.Dispose() }
 $claudeDir = Join-Path $tools ('claude\' + $manifest.claude.version)
 New-PrivateDirectory $claudeDir
 $claude = Join-Path $claudeDir 'claude.exe'
 if (-not (Test-Path -LiteralPath $claude)) { [IO.File]::Copy($packages.claude, $claude, $false) }
-if ((Get-FileHash -LiteralPath $claude -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.claude.sha256) { throw 'The Cage-owned native Claude binary changed.' }
+if ((Get-FileHash -LiteralPath $claude -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.claude.sha256) { throw 'The Workbench-owned native Claude binary changed.' }
 $selected=Select-ClaudeCodeBinary $claude $manifest.claude.version $manifest.claude.sha256 $bridge
 $claude=$selected.Path; $claudeVersion=$selected.Version; $claudeDigest=$selected.SHA256
 # The official native binary is used as a versioned custom launcher. No default
@@ -169,12 +169,12 @@ if ($WorkbenchSetup) {
     return
 }
 $receiptDir = [IO.Path]::GetFullPath($ReceiptDirectory)
-$receiptRoot = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Cage\CLI'))
-if (-not $receiptDir.StartsWith($receiptRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The receipt staging directory must be inside the current user Cage CLI directory.' }
+$receiptRoot = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Workbench\CLI'))
+if (-not $receiptDir.StartsWith($receiptRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The receipt staging directory must be inside the current user Workbench CLI directory.' }
 New-PrivateDirectory $receiptDir
 $target = Join-Path $receiptDir 'cli-tools.json'
 $temporary = Join-Path $receiptDir ('cli-tools.' + [Guid]::NewGuid().ToString('N') + '.json')
 [IO.File]::WriteAllText($temporary, ($receipt | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 Protect-Path $temporary $false
 Move-Item -LiteralPath $temporary -Destination $target -Force
-Write-Output 'Native Cage CLI tools installed. Management must copy the staged receipt into the readonly paired bridge, then restart only that bridge. Official account login remains user-controlled.'
+Write-Output 'Native Workbench CLI tools installed. Management must copy the staged receipt into the readonly paired bridge, then restart only that bridge. Official account login remains user-controlled.'

@@ -104,10 +104,6 @@ func (s *Server) desktopLocalControl(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "本机环境仍在运行", http.StatusConflict)
 			return
 		}
-		if _, unlocked := s.account.access(); !unlocked {
-			http.Error(w, "请先返回本机解锁，再停止本机环境", http.StatusLocked)
-			return
-		}
 		// This stop may not cancel another admitted operation. Check and submit
 		// under the same admission lock used by submitJob, then let the existing
 		// job manager execute stopEnvironment under the operation lock.

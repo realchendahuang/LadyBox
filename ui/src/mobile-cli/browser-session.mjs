@@ -28,12 +28,16 @@ export function connectDisplay(stage, update, id, start, tool, initialURL) {
   const toolName = desktop ? "Claude Desktop" : "远程浏览器";
   let waitingSince = 0, homeNotice = "";
   const base = "/" + id;
-  let alive = true, visible = true, opened = false, opening = true, writing = false;
+  let alive = true, visible = true, opened = false, opening = true, writing = false, wideMode = false;
   let frame = null, read, timer, paused = false, mayExist = false;
   let generation = 0, actionFrame = false, quietReads = 0, writeType = "";
   let pixelRatioSupported = false;
-  const displaySize = () => ({...viewportSize(stage),
-    ...(pixelRatioSupported ? {pixel_ratio:clamp(window.devicePixelRatio || 1, 1, 8)} : {})});
+  const displaySize = () => (wideMode && !desktop
+    ? { width: 1280, height: 800 }
+    : {
+        ...viewportSize(stage),
+        ...(pixelRatioSupported ? { pixel_ratio: clamp(window.devicePixelRatio || 1, 1, 8) } : {}),
+      });
   const needsResize = size => frame && (frame.width !== size.width || frame.height !== size.height ||
     (pixelRatioSupported && frame.requested_pixel_ratio !== size.pixel_ratio));
   let queuedScroll = null, scrollTimer;
@@ -59,7 +63,7 @@ export function connectDisplay(stage, update, id, start, tool, initialURL) {
     frame = null;
     paused = true;
     if (!desktop && operation === "frame" && error.status === 503) opened = mayExist = false;
-    const reopen = !opened || [401, 404, 410, 423].includes(error.status) || (error.status === 403 && operation !== "action");
+    const reopen = !opened || [401, 404, 410].includes(error.status) || (error.status === 403 && operation !== "action");
     const message = error.status === 404 && !opened ? "这台电脑尚不支持" + toolName + "，请更新电脑端 Lady Box。" :
       error.message;
     publish({error: message, uncertain: operation === "action" && !error.status, reopen});
@@ -252,6 +256,10 @@ export function connectDisplay(stage, update, id, start, tool, initialURL) {
   }
   return {
     send, canSend, scroll, cancelScroll,
+    setWide(enabled) {
+      wideMode = Boolean(enabled);
+      resize();
+    },
     async navigate(url) {
       if (!alive || !visible || !opened || paused) throw new Error("请先恢复远程画面，再前往网址。");
       if (awaitingResizeFrame && !pendingAddress) {

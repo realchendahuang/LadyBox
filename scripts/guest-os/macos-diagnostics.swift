@@ -7,7 +7,7 @@ enum GuestDiagnostic {
 
     static func record(_ source: String, _ reason: String) {
         guard sources.contains(source), reason.range(of: "^[a-zA-Z][a-zA-Z0-9_]{0,95}$", options: .regularExpression) != nil else { return }
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Cage")
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Workbench")
         try? append(source, reason, directory: directory)
     }
 

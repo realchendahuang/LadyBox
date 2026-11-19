@@ -16,9 +16,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 )
 
-func TestDiagnosticRoutesAuthenticateRedactAndExportWhenLocked(t *testing.T) {
+func TestDiagnosticRoutesAuthenticateRedactAndExport(t *testing.T) {
 	s := testServer(t)
-	s.account.lock()
 	for _, path := range []string{"/api/diagnostics", "/api/diagnostics/export"} {
 		if w := request(s, "GET", path, "", "", false); w.Code != 401 {
 			t.Fatalf("anonymous %s: %d", path, w.Code)

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Profile = 'C:\ProgramData\Cage Remote\windows-guest.json',
+    [string]$Profile = 'C:\ProgramData\Workbench Remote\windows-guest.json',
     [Parameter(Mandatory)][string]$Source,
     [switch]$SkipEditor
 )

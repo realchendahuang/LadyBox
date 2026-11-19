@@ -49,9 +49,7 @@ try {
   await ready(third.id);
   assert.equal(await evaluate(third.id, 'localStorage.getItem("private-only")'), null);
   assert.equal((await list(third.id)).total, 0);
-  const vault = await api('/vault', { action: 'status', tab: third.id, lease: 'f'.repeat(64) });
-  assert.equal(vault.origin, ''); assert.deepEqual(vault.candidates, []);
-  checks.push('private popups stay private; closing final private tab clears storage; private pages do not enter vault');
+  checks.push('private popups stay private; closing final private tab clears storage');
 
   // Same name and domain, different paths and partition keys must be distinct.
   await cdp(normal, 'Network.setCookies', { cookies: [

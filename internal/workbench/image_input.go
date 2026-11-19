@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"image/png"
@@ -163,7 +164,48 @@ func validateInputImage(data []byte) ([]byte, error) {
 	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
 		return nil, errors.New("图片已损坏，请重新复制或选择图片")
 	}
-	return data, nil
+	cleaned, err := stripPNGMetadata(data)
+	if err != nil {
+		return nil, errors.New("图片已损坏，请重新复制或选择图片")
+	}
+	return cleaned, nil
+}
+
+var pngMagic = [8]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+// stripPNGMetadata removes EXIF, tEXt/zTXt/iTXt software tags, tIME host
+// creation timestamps, and host display ICC profiles (e.g. Apple Display P3)
+// while preserving verified pixel and basic color/transparency chunks verbatim.
+func stripPNGMetadata(data []byte) ([]byte, error) {
+	if len(data) < 8 || !bytes.Equal(data[:8], pngMagic[:]) {
+		return nil, errors.New("invalid PNG header")
+	}
+	var out bytes.Buffer
+	out.Grow(len(data))
+	out.Write(pngMagic[:])
+	offset := 8
+	sawIEND := false
+	for offset+12 <= len(data) {
+		chunkLen := int(binary.BigEndian.Uint32(data[offset : offset+4]))
+		if chunkLen < 0 || offset+12+chunkLen > len(data) {
+			return nil, errors.New("truncated PNG chunk")
+		}
+		chunkType := string(data[offset+4 : offset+8])
+		total := 12 + chunkLen
+		switch chunkType {
+		case "IHDR", "PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "pHYs", "IDAT", "IEND":
+			out.Write(data[offset : offset+total])
+		}
+		offset += total
+		if chunkType == "IEND" {
+			sawIEND = true
+			break
+		}
+	}
+	if !sawIEND {
+		return nil, errors.New("missing PNG IEND")
+	}
+	return out.Bytes(), nil
 }
 
 func (s *Server) imageInput(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +256,7 @@ func (s *Server) imageInput(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		body, _ := json.Marshal(map[string]string{"id": input.ID, "png": input.PNG, "transfer": input.Transfer})
+		body, _ := json.Marshal(map[string]string{"id": input.ID, "png": base64.StdEncoding.EncodeToString(data), "transfer": input.Transfer})
 		if _, err = s.guestAPI(ctx, token, "POST", "/paste-image", body); err != nil {
 			http.Error(w, "图片未能粘贴，请点击支持图片的输入框后重试；环境组件过旧时请先更新环境", 502)
 			return
@@ -270,9 +312,9 @@ func (s *Server) guestImage(ctx context.Context, target string, data []byte, win
 		err := s.windowsDesktopRequest(ctx, "paste-image", map[string]any{"png": base64.StdEncoding.EncodeToString(data)}, &result)
 		return result, err
 	}
-	script := "sudo -H -u cage /usr/local/bin/cage-image-input save"
+	script := "sudo -H -u devuser /usr/local/bin/ws-image-input save"
 	if target == "desktop" {
-		script = "systemctl is-active --quiet cage-claude-desktop.service && sudo -H -u cage env DISPLAY=:78 XAUTHORITY=/run/cage-desktop/Xauthority /usr/local/bin/cage-image-input paste"
+		script = "systemctl is-active --quiet ws-claude-desktop.service && sudo -H -u devuser env DISPLAY=:78 XAUTHORITY=/run/ws-desktop/Xauthority /usr/local/bin/ws-image-input paste"
 	}
 	script, err := s.linuxTemplate(script)
 	if err != nil {
@@ -285,7 +327,7 @@ func (s *Server) guestImage(ctx context.Context, target string, data []byte, win
 		return nil, err
 	}
 	if err = cmd.Start(); err != nil {
-		return nil, errors.New("无法连接 Cage 环境")
+		return nil, errors.New("无法连接工作区环境")
 	}
 	output, readErr := io.ReadAll(io.LimitReader(pipe, 4097))
 	if readErr != nil || len(output) > 4096 {
@@ -294,7 +336,7 @@ func (s *Server) guestImage(ctx context.Context, target string, data []byte, win
 		return nil, errors.New("图片传递响应无效")
 	}
 	if err = cmd.Wait(); err != nil {
-		return nil, errors.New("图片未能传入 Cage，请确认目标已打开并支持图片；环境组件过旧时请先更新环境")
+		return nil, errors.New("图片未能传入环境，请确认目标已打开并支持图片；环境组件过旧时请先更新环境")
 	}
 	var result map[string]any
 	if json.Unmarshal(output, &result) != nil {
@@ -302,7 +344,7 @@ func (s *Server) guestImage(ctx context.Context, target string, data []byte, win
 	}
 	if target == "terminal" {
 		path, ok := result["path"].(string)
-		if !ok || !s.linuxPathHasPrefix(path, "/home/cage/.local/share/cage/attachments/image-") || strings.ContainsAny(path, "'\r\n\x00") {
+		if !ok || !s.linuxPathHasPrefix(path, "/home/devuser/.local/share/workbench/attachments/image-") || strings.ContainsAny(path, "'\r\n\x00") {
 			return nil, errors.New("图片保存路径无效")
 		}
 	}

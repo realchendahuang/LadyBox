@@ -13,10 +13,10 @@ func TestMacOSProvisionIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ config, want string }{
-		{"Host lima-mac\n User cage\n Port 12345\n", "cage"},
-		{"Host lima-mac\n User cageprovision\n Port 12345\n", "cageprovision"},
+		{"Host lima-mac\n User devuser\n Port 12345\n", "devuser"},
+		{"Host lima-mac\n User wsprovision\n Port 12345\n", "wsprovision"},
 		{"User cageuser\n", ""}, {"User root\n", ""}, {"Port 12345\n", ""},
-		{"User cage\nUser cageprovision\n", ""}, {"User cage extra\n", ""},
+		{"User devuser\nUser wsprovision\n", ""}, {"User devuser extra\n", ""},
 	} {
 		if err := os.WriteFile(filepath.Join(dir, "ssh.config"), []byte(tc.config), 0600); err != nil {
 			t.Fatal(err)

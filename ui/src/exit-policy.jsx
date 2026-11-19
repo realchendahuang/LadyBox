@@ -4,7 +4,7 @@ import { Globe2, LoaderCircle } from "lucide-react";
 import { canonicalExitPolicy } from "./safety-state.mjs";
 
 const countries =
-  "US GB CA DE FR NL SE FI IE CH AU NZ JP SG KR HK MO TW IN BR".split(" ");
+  "US GB CA DE FR NL SE FI IE CH AU NZ JP SG KR TW IN BR".split(" ");
 const names = new Intl.DisplayNames(["zh-CN"], { type: "region" });
 
 export function ExitPolicyFields({
@@ -38,7 +38,6 @@ export function ExitPolicyFields({
     <>
       <div className="section-title">
         <h3>IP 变化规则</h3>
-        <p>中国大陆出口禁止放行；静态 IP 和不限地区也必须确认出口国家。</p>
       </div>
       <div className="probe-line">
         <button type="button" disabled={busy} onClick={onProbe}>
@@ -69,7 +68,6 @@ export function ExitPolicyFields({
       <label className="toggle-row">
         <span>
           <strong>静态 IP</strong>
-          <small>绑定当前出口节点 IPv4；地址漂移时自动暂停外网。</small>
         </span>
         <input
           type="checkbox"
@@ -101,7 +99,7 @@ export function ExitPolicyFields({
                 <option value="city">同一城市</option>
                 <option value="region">同一州／省</option>
                 <option value="country">同一国家／地区</option>
-                <option value="any">不限地区（中国大陆除外）</option>
+                <option value="any">不限地区（受限国家/地区除外）</option>
               </InlineSelect>
             </label>
             {policy.scope !== "any" && (
@@ -149,9 +147,6 @@ export function ExitPolicyFields({
           )}
         </>
       )}
-      <p className="footnote">
-        规则按最终出口节点独立记忆；命中大陆网段、定位为中国大陆、无法确认出口地区或超出保存范围时自动暂停外网。
-      </p>
     </>
   );
 }

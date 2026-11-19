@@ -35,7 +35,7 @@ try {
   state.status.job = { ...state.status.job, running: false, error: "下载重试次数已用尽，未完成文件已保存" };
   await panel.getByRole("alert").waitFor();
   assert.equal(await bar.count(), 0);
-  await panel.getByText("可手动继续安装，已保存的下载会尝试续传。").waitFor();
+  await panel.getByRole("button", { name: "继续安装" }).waitFor();
   assert.equal(starts, 1);
   await panel.getByRole("button", { name: "继续安装" }).click();
   await panel.getByText("25 MiB / 100 MiB").waitFor();

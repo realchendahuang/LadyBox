@@ -22,7 +22,6 @@ import { api, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { shareClipboard } from "./shared-clipboard.mjs";
 import { RemoteView, TerminalView, Modal } from "./views";
-import { usePasswordVault } from "./password-vault";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, validGuestChoice } from "./guest-system-picker";
@@ -47,7 +46,6 @@ import { MacOSAppWindow } from "./macos-claude-window";
 import { ProjectRecovery } from "./project-recovery";
 import { ClaudeDesktop } from "./claude-desktop";
 import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
-import { AccountProvider, AccountGate, useAccount } from "./account";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
@@ -76,7 +74,6 @@ import { stopAndExit } from "./quit";
 import { guestCapability } from "./guest-capabilities.mjs";
 
 function App() {
-  const { account } = useAccount();
   const [, refreshClientPreferences] = useState(0);
   useEffect(() => {
     const refresh = () => refreshClientPreferences((value) => value + 1);
@@ -140,7 +137,7 @@ function App() {
   const status = clientStatus && startRequest
     ? { ...clientStatus, job: { running: true, kind: "start", message: "正在启动 Lady Box 环境…" } }
     : clientStatus;
-  const system = status?.guest_system || account?.guest_system;
+  const system = status?.guest_system;
   const macGuest = system === "macos";
   const nativeGuestLabel = {macos: "macOS", "windows-11": "Windows", "windows-remote": "Windows 云端"}[system];
   const { active } = layout;
@@ -186,7 +183,6 @@ function App() {
   const panes = !split ? [current].filter(Boolean)
     : layout.side === "left" ? [current, other] : [other, current];
   const webPanes = panes.filter(tab => tab.kind !== "terminal");
-  const passwordVault = usePasswordVault(Boolean(status?.ready && !macGuest && browserAvailable), browser.active);
   const dualBrowser = split && webPanes.length === 2;
   const leftId = dualBrowser ? panes[0].id : "";
   const rightId = dualBrowser ? panes[1].id : "";
@@ -309,7 +305,7 @@ function App() {
   const notify = (text) => setToast(text);
   // A Linux environment keeps what it learned about project files for a while.
   const projectFilesCached = settings?.project_file_cache === true &&
-    !/^(windows|macos)/.test(account?.guest_system || status?.guest_system || "");
+    !/^(windows|macos)/.test(status?.guest_system || "");
   const refreshProjectFiles = async () => {
     setProjectRefreshing(true);
     try {
@@ -1331,7 +1327,7 @@ function App() {
   };
   const paneTabs = tab => !dualBrowser ? browserTabs : browserTabs.filter(item =>
     item.id === tab.id || (tab.id === leftId && item.id !== rightId));
-  const browserHeader = tab => <BrowserHeader vault={passwordVault} onManageVault={() => openSettings("vault")} tab={tab} tabs={paneTabs(tab)} metadata={metadata}
+  const browserHeader = tab => <BrowserHeader tab={tab} tabs={paneTabs(tab)} metadata={metadata}
     vertical={browserTabLayout === "vertical"}
     ready={status.ready} busy={busy} focused={active === tab.id} compact={split} splitDrag={splitDrag}
     sidebarButton={sidebarButton(paneSide(tab.id))} exitButton={expandButton(tab)}
@@ -1396,12 +1392,11 @@ function App() {
             className="modal-body"
             role={quitting.error ? "alert" : "status"}
           >
-            <p>
-              {quitting.error ||
-                (connectionError
-                  ? "正在恢复工作台连接，恢复后会继续确认停止结果。"
-                  : "停止完成后 Lady Box 会自动退出。取消自动退出只保留窗口，环境仍会停止。")}
-            </p>
+            {(quitting.error || connectionError) && (
+              <p>
+                {quitting.error || "正在恢复工作台连接，恢复后会继续确认停止结果。"}
+              </p>
+            )}
             {!quitting.error && (
               <p>
                 <LoaderCircle size={16} className="spin" />{" "}
@@ -1470,7 +1465,7 @@ function App() {
             tailscaleOpen={managementPage === "tailscale"}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
-            guestSystem={account?.guest_system || status.guest_system || guestSystem?.guest_system || "debian-13"}
+            guestSystem={status.guest_system || guestSystem?.guest_system || "debian-13"}
             projects={projects}
             projectGroups={groups}
             tabs={displayTabs}
@@ -1521,8 +1516,6 @@ function App() {
             onClaudeDesktop={() => { setManagementPage(""); setHome(false); setDesktopOpen(true); }}
             onEditor={openEditor}
             onSettings={openSettings}
-            onAccountConfirm={confirm}
-            onAccountStatus={notify}
             onSafety={() => setSafetyOpen(true)}
             onCollapse={() =>
               persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
@@ -1663,7 +1656,6 @@ function App() {
                         onFallback={(text, message) => setTransfer({ text, message })} />}
                       {!status.ready && <div className="view-overlay">
                         <RefreshCw /><h3>浏览器连接暂时不可用</h3>
-                        <p>环境和终端仍可运行；恢复浏览器不会停止现有终端。</p>
                         <button className="primary" disabled={busy} onClick={() => startEnvironment({})}>恢复浏览器</button>
                       </div>}
                       {status.ready && !splitReady && <div className="view-overlay">正在调整浏览器布局…</div>}
@@ -1726,9 +1718,6 @@ function App() {
                           </p>
                         </div>
                       </div>
-                      <p className="field-help">
-                        在设置中恢复环境存储后，再启动浏览器和终端。诊断包可以从同一页面导出。
-                      </p>
                       <button className="primary" onClick={() => openSettings("project")}>
                         恢复环境存储
                       </button>
@@ -1775,44 +1764,23 @@ function App() {
                                   ? "为 Claude 准备独立工作区"
                                   : "先启动 Lady Box 环境"}
                           </h1>
-                          <p className="welcome-subtitle">
-                            <SafetyMessage
-                              message={
-                                busy
-                                  ? status.job.message
-                                  : running
-                                    ? !status.ready
+                          {(busy ||
+                            (running && (!status.ready || network.mode !== "open"))) && (
+                            <p className="welcome-subtitle">
+                              <SafetyMessage
+                                message={
+                                  busy
+                                    ? status.job.message
+                                    : !status.ready
                                       ? status.environment_update_error ||
                                         "浏览器连接尚未就绪，可恢复连接或继续使用终端。"
-                                      : network.mode === "open"
-                                        ? status.guest_system === "windows-remote"
-                                          ? "网络与隔离检查已通过，可使用浏览器或隔离 PowerShell。"
-                                          : "网络与隔离检查已通过，可直接选择项目进入终端或打开浏览器。"
-                                        : `${network.label}。终端与${status.guest_system === "windows-remote" ? "隔离工作目录" : "本地文件"}仍可使用。`
-                                    : setupProxy
-                                      ? "先连接你的代理节点，再启动隔离浏览器、终端与编辑器。"
-                                      : "一键启动隔离环境，自动核验网络出口后开始工作。"
-                              }
-                            />
-                          </p>
+                                      : `${network.label}`
+                                }
+                              />
+                            </p>
+                          )}
                         </div>
                       </header>
-
-                      {!running && !nativeGuestLabel && (
-                        <ol className="onboarding-steps" aria-label="开始使用 Lady Box">
-                          {["配置代理", "启动环境", "开始工作"].map((label, index) => (
-                            <li
-                              key={label}
-                              aria-current={
-                                index === (setupProxy ? 0 : 1) ? "step" : undefined
-                              }
-                            >
-                              <span>{index + 1}</span>
-                              {label}
-                            </li>
-                          ))}
-                        </ol>
-                      )}
 
                       <div className="start-project-box">
                         <div className="environment-summary">
@@ -1822,21 +1790,19 @@ function App() {
                           />
                           <span className="environment-summary-text">
                             <strong>Lady Box 隔离环境</strong>
-                            <small>
-                              {running
-                                ? [
-                                    runtimeLabel,
-                                    (status.safety?.exit_ip || status.location?.ip) &&
-                                      `${status.safety?.exit_ip || status.location?.ip}${status.location?.country ? ` (${status.location.country})` : ""}`,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")
-                                : setupProxy
-                                  ? "支持订阅链接、YAML 配置或手动节点"
-                                  : nativeGuestLabel
-                                    ? `${nativeGuestLabel} 客机已就绪`
-                                    : "代理已配置，首次启动将自动准备客机"}
-                            </small>
+                            {(running || nativeGuestLabel) && (
+                              <small>
+                                {running
+                                  ? [
+                                      runtimeLabel,
+                                      (status.safety?.exit_ip || status.location?.ip) &&
+                                        `${status.safety?.exit_ip || status.location?.ip}${status.location?.country ? ` (${status.location.country})` : ""}`,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")
+                                  : nativeGuestLabel}
+                              </small>
+                            )}
                           </span>
                           <span className="environment-status-pill">
                             <i className={`status-dot ${network.mode}`} />
@@ -1856,7 +1822,7 @@ function App() {
                               Boolean(connectionError) ||
                               (!running &&
                                 !setupProxy &&
-                                ((!account?.guest_system &&
+                                ((!nativeGuestLabel &&
                                   status.local_vm_storage &&
                                   !isRemoteClient() &&
                                   guestSystem === undefined) ||
@@ -1924,7 +1890,7 @@ function App() {
                         </div>
                         {!busy &&
                           !running &&
-                          !account?.guest_system &&
+                          !nativeGuestLabel &&
                           status.local_vm_storage &&
                           !isRemoteClient() && (
                             <GuestSystemPicker
@@ -2037,11 +2003,7 @@ function App() {
                                   })}
                                 </ul>
                               ) : (
-                                <p className="overview-empty">
-                                  {projectsAvailable
-                                    ? "尚未挂载本地目录，点击右上角添加项目。"
-                                    : "隔离目录已就绪，可直接新建终端。"}
-                                </p>
+                                <p className="overview-empty">暂无项目</p>
                               )}
                             </section>
 
@@ -2118,9 +2080,7 @@ function App() {
                                     ))}
                                 </ul>
                               ) : (
-                                <p className="overview-empty">
-                                  暂无打开的终端，在项目右侧点击终端图标即可启动。
-                                </p>
+                                <p className="overview-empty">暂无打开的终端</p>
                               )}
                             </section>
                           </div>
@@ -2132,7 +2092,6 @@ function App() {
                   {status.project_error && (
                     <div className="start-error" role="alert">
                       <strong>部分项目文件夹尚未连接</strong>
-                      <p>环境和浏览器可继续使用。</p>
                       {status.project_errors?.length ? (
                         <ul className="project-connection-errors">
                           {status.project_errors.map(({ path, message, recovery }) => (
@@ -2316,7 +2275,6 @@ function App() {
           onClose={() => setRename(null)}
           footer={
             <>
-              <span className="save-note">仅修改工作台中显示的名称</span>
               <button onClick={() => setRename(null)}>取消</button>
               <button
                 className="primary"
@@ -2379,7 +2337,6 @@ function App() {
           onClose={() => setTransfer(null)}
           footer={
             <>
-              <span className="save-note">仅在你的操作下传递文本</span>
               <button onClick={() => setTransfer(null)}>关闭</button>
               <button
                 className="primary"
@@ -2456,16 +2413,12 @@ function AppearanceMotionBridge({ children }) {
 
 export default function Workbench() {
   return (
-    <AccountProvider>
-      <AppearanceProvider>
-        <AppearanceMotionBridge>
-          <AccountGate>
-            <InitializationGate>
-              <App />
-            </InitializationGate>
-          </AccountGate>
-        </AppearanceMotionBridge>
-      </AppearanceProvider>
-    </AccountProvider>
+    <AppearanceProvider>
+      <AppearanceMotionBridge>
+        <InitializationGate>
+          <App />
+        </InitializationGate>
+      </AppearanceMotionBridge>
+    </AppearanceProvider>
   );
 }

@@ -6,10 +6,9 @@ import "./tailscale.css";
 
 const labels = { Running: "已连接", NeedsLogin: "等待登录", NeedsMachineAuth: "等待管理员批准", Starting: "正在连接", Stopped: "已断开", NotInstalled: "尚未安装" };
 const descriptions = {
-  Stopped: "登录 Tailscale，让 Lady Box 加入你的私网。其他设备加入同一网络后，会显示在这里。",
-  NeedsLogin: "在内置浏览器中登录并授权当前设备。",
-  NeedsMachineAuth: "登录已完成。请让此网络的管理员在 Tailscale 管理台批准 Lady Box 设备。",
-  Starting: "正在连接 Tailscale，设备清单会在连接成功后自动更新。",
+  NeedsLogin: "请在内置浏览器中完成登录授权",
+  NeedsMachineAuth: "等待网络管理员批准",
+  Starting: "正在连接…",
 };
 const deviceName = peer => peer.hostname || peer.name?.split(".")[0] || peer.ip;
 function DeviceIcon({ os }) { return ["android", "iOS"].includes(os) ? <Smartphone size={16} /> : <Monitor size={16} />; }
@@ -88,7 +87,9 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           </div>
           <button className="icon-button" aria-label="刷新 Tailscale 状态" disabled={!ready || busy} onClick={refresh}><RefreshCw size={16} /></button>
         </div>
-        <p className="field-help">{!ready ? "启动 Lady Box 环境后，即可登录并连接私网。" : connected ? "Lady Box 已加入私网。选择设备，查看地址并使用它的服务。" : state?.backend === "NeedsLogin" && !state.auth_url ? "正在向 Tailscale 获取登录链接。若长时间没有打开浏览器，请检查环境联网后重新发起登录。" : descriptions[state?.backend] || "正在读取当前环境的 Tailscale 状态。"}</p>
+        {(!ready || (state?.backend === "NeedsLogin" && !state.auth_url) || (!connected && descriptions[state?.backend])) && (
+          <p className="field-help">{!ready ? "环境未启动" : state?.backend === "NeedsLogin" && !state.auth_url ? "正在获取登录链接…" : descriptions[state?.backend]}</p>
+        )}
         {state?.account && connected && <p className="tailscale-account">登录账号 · {state.account}</p>}
         {ready && state && <div className="tailscale-actions">
           {!state.installed ? <button className="primary-button" disabled={busy} onClick={async () => {
@@ -113,9 +114,9 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       <section className="tailscale-section tailscale-devices" aria-labelledby="tailscale-devices-title">
         <div className="tailscale-section-heading"><h3 id="tailscale-devices-title">网络中的设备{connected && <span>{peers.length}</span>}</h3>{connected && peers.length > 0 && <span className="field-help">{peers.filter(peer => peer.online).length} 台在线</span>}</div>
         {connected && peers.length > 0 && <label className="tailscale-search"><Search size={16} /><input aria-label="搜索设备" type="search" placeholder="搜索设备名称或地址" value={query} onChange={e => setQuery(e.target.value)} /></label>}
-        {!connected ? <div className="tailscale-empty"><Monitor size={26} /><strong>连接后查看你的设备</strong><p>在浏览器完成登录，设备清单会自动出现。</p></div>
-          : peers.length === 0 ? <div className="tailscale-empty"><Monitor size={26} /><strong>私网已连接，还没有发现其他设备</strong><p>在电脑或手机安装 Tailscale，并加入同一网络。这里只显示此网络允许 Lady Box 发现的设备。</p></div>
-          : visible.length === 0 ? <p className="tailscale-empty">没有匹配的设备，请尝试其他名称或地址。</p>
+        {!connected ? <div className="tailscale-empty"><Monitor size={26} /><strong>尚未连接</strong></div>
+          : peers.length === 0 ? <div className="tailscale-empty"><Monitor size={26} /><strong>暂无其他设备</strong></div>
+          : visible.length === 0 ? <p className="tailscale-empty">没有匹配的设备</p>
           : <div className="tailscale-peers">{visible.map(peer => <article className="tailscale-peer" key={peer.id || peer.ip}>
             <div className="tailscale-peer-row"><DeviceIcon os={peer.os} /><div className="tailscale-peer-info"><strong>{deviceName(peer)}</strong><span>{peer.ip}{peer.os ? ` · ${peer.os}` : ""}</span></div>
               <span className={`tailscale-presence${peer.online ? " online" : ""}`}><i />{peer.online ? "在线" : "离线"}</span>
@@ -124,22 +125,18 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
             </div>
             <AnimatedDisclosure open={selected === peer.ip}><div className="tailscale-device-detail" id={`tailnet-device-${peer.ip}`}>
               {peer.name && <p className="field-help tailscale-dns">{peer.name}</p>}
-              {!peer.online && <p className="field-help">设备当前离线，请先在该设备上连接 Tailscale。</p>}
+              {!peer.online && <p className="field-help">设备当前离线</p>}
               <label className="field-label" htmlFor="tailnet-service-port">访问设备上的服务</label>
-              <p className="field-help">填写服务端口，为 Lady Box 内的浏览器、数据库客户端或其他应用创建本地连接地址。</p>
               <div className="tailscale-connect-form"><input id="tailnet-service-port" aria-label="服务端口" type="number" min="1" max="65535" inputMode="numeric" value={port} onChange={e => setPort(e.target.value)} /><button className="quiet-button" disabled={busy || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535} onClick={async () => { if (await act("open-service", { host: peer.ip, port: Number(port) })) setNotice("本地连接地址已就绪，请在 Lady Box 环境内使用。"); }}>创建连接地址</button></div>
               {(state.forwards || []).filter(entry => entry.host === peer.ip).map(entry => <div className="tailscale-forward" key={`${entry.host}:${entry.port}`}><span><strong>端口 {entry.port}</strong><code>{entry.address}</code></span><button className="icon-button" aria-label={`复制端口 ${entry.port} 的连接地址`} onClick={() => copy(entry.address, "已复制 Lady Box 内可用的连接地址")}><Copy size={14} /></button><button className="quiet-button" onClick={async () => { try { if (!await onOpenBrowser(`http://${entry.address}`)) setError("服务页面未能打开，请重试。"); } catch { setError("服务页面未能打开，请重试。"); } }}>打开 HTTP 页面</button></div>)}
               <label className="field-label" htmlFor="tailnet-ssh-user"><Terminal size={14} />SSH 连接</label>
-              <p className="field-help">填写这台设备的系统用户名。目标设备需开启 SSH，并允许当前账号登录。</p>
               <div className="tailscale-connect-form"><input id="tailnet-ssh-user" value={username} onChange={e => setUsername(e.target.value)} placeholder="设备的系统用户名" autoComplete="off" maxLength={128} /><button className="quiet-button" disabled={!username.trim() || !/^[a-zA-Z0-9_.@\\-]+$/.test(username.trim())} onClick={() => copy(`ssh -l '${username.trim()}' ${peer.ip}`, "已复制 SSH 命令，请在 Lady Box 终端运行")}>复制 SSH 命令</button></div>
-              <p className="field-help">SSH、SFTP 与使用 OpenSSH 的工具可直接使用以上私网地址。其他应用的接入方式见下方“应用访问私网”。</p>
             </div></AnimatedDisclosure>
           </article>)}</div>}
       </section>
       {connected && <section className="tailscale-section">
         <button className="tailscale-disclosure" aria-expanded={sshOpen} aria-controls="tailnet-inbound-ssh" onClick={() => setSSHOpen(!sshOpen)}><span><KeyRound size={16} />从其他设备 SSH 到 Lady Box</span><ChevronDown size={16} /></button>
         <AnimatedDisclosure open={sshOpen}><div id="tailnet-inbound-ssh" className="tailscale-detail">
-          <p className="field-help">仅在需要远程终端、SFTP 或编辑器连接时配置。将连接设备的 SSH 公钥添加到这里，私钥保留在原设备。</p>
           {address && <div className="tailscale-command"><code>{`ssh ${state.user}@${address}`}</code><button className="icon-button" aria-label="复制连接 Lady Box 命令" onClick={() => copy(`ssh ${state.user}@${address}`)}><Copy size={15} /></button></div>}
           <label className="field-label" htmlFor="tailscale-key">连接设备的 SSH 公钥</label>
           <textarea id="tailscale-key" rows={3} placeholder="ssh-ed25519 AAAA…" value={key} onChange={e => setKey(e.target.value)} maxLength={8192} spellCheck={false} />
@@ -149,9 +146,8 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       </section>}
       {connected && state.proxy_url && <section className="tailscale-section">
         <button className="tailscale-disclosure" aria-expanded={appsOpen} aria-controls="tailnet-apps" onClick={() => setAppsOpen(!appsOpen)}><span><Network size={16} />应用访问私网</span><ChevronDown size={16} /></button>
-        <AnimatedDisclosure open={appsOpen}><div id="tailnet-apps" className="tailscale-detail"><p className="field-help">需要直接使用设备域名、HTTPS 或多个端口时，在 Lady Box 内的应用中配置 HTTP 代理。仅允许访问此私网中可见的设备，公网继续使用原有出口。</p><button className="quiet-button" onClick={() => copy(state.proxy_url, "已复制私网 HTTP 代理地址（含本地访问凭据）")}>复制私网代理地址</button><p className="field-help">代理地址含本地访问凭据，请仅用于 Lady Box 内的应用。此接入方式支持 TCP 服务；UDP、系统 VPN 和子网路由未启用。</p></div></AnimatedDisclosure>
+        <AnimatedDisclosure open={appsOpen}><div id="tailnet-apps" className="tailscale-detail"><button className="quiet-button" onClick={() => copy(state.proxy_url, "已复制私网 HTTP 代理地址（含本地访问凭据）")}>复制私网代理地址</button></div></AnimatedDisclosure>
       </section>}
-      <p className="field-help tailscale-footer">其他设备需安装 Tailscale 并加入同一网络。设备访问受网络权限控制；暂停 Lady Box 联网或停止环境会中断私网连接。</p>
       {notice && <p className="tailscale-notice" role="status"><Check size={14} />{notice}</p>}
     </div>;
 }

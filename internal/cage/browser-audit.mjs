@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { collectDeviceObservation } from "./device-observation.mjs";
 
 // Read settings in a background blank page in the user profile, excluded from
-// Cage's tab strip. Chromium's hidden-target path skips the profile's renderer
+// Chromium's tab strip. Chromium's hidden-target path skips the profile's renderer
 // preferences and reads UI-locale defaults even in the default context.
 async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
-  const url = `about:blank#cage-settings-${randomUUID()}`;
+  const url = `about:blank#probe-${randomUUID()}`;
   // Target events can arrive before the createTarget reply.
   exclusions.add(url);
   let targetId;

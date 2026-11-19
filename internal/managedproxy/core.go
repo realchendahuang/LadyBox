@@ -21,6 +21,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/host"
+	"go.yaml.in/yaml/v3"
 )
 
 // Preserve causes for errors.Is/As without exposing private socket paths,
@@ -111,6 +112,21 @@ func Validate(ctx context.Context, profile string, s Store) error {
 	}
 	return nil
 }
+func configSecret(profile string) string {
+	if data, err := os.ReadFile(filepath.Join(Dir(profile), "config.yaml")); err == nil {
+		var cfg struct {
+			Secret string `yaml:"secret"`
+		}
+		if yaml.Unmarshal(data, &cfg) == nil && cfg.Secret != "" {
+			return cfg.Secret
+		}
+	}
+	if s, err := Load(profile); err == nil {
+		return s.Auth
+	}
+	return ""
+}
+
 func API(ctx context.Context, profile, method, path string, body any, reply any) error {
 	tr := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", Socket(profile))
@@ -130,6 +146,9 @@ func API(ctx context.Context, profile, method, path string, body any, reply any)
 		return &coreError{stage: "api.request", err: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if secret := configSecret(profile); secret != "" {
+		req.Header.Set("Authorization", "Bearer "+secret)
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return &coreError{stage: "api.transport", err: err}

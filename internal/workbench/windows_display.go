@@ -433,7 +433,7 @@ func serveWindowsWindowRFB(stream io.ReadWriter, initial windowsWindowFrame, req
 	binary.BigEndian.PutUint16(init, uint16(initial.Width))
 	binary.BigEndian.PutUint16(init[2:], uint16(initial.Height))
 	copy(init[4:], []byte{32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0})
-	name := []byte("Cage application")
+	name := []byte("Desktop application")
 	binary.BigEndian.PutUint32(init[20:], uint32(len(name)))
 	init = append(init, name...)
 	if err = write(init); err != nil {

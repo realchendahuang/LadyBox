@@ -5,7 +5,7 @@ $Packages=$PackagesJSON | ConvertFrom-Json
 $CLI=$CLIJSON | ConvertFrom-Json
 $ErrorActionPreference='Stop'
 if ([guid](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters').VirtualMachineId -ne $VMId -or
-    $Bridge -ne (Join-Path $env:ProgramFiles ("Cage Guest Bridge\"+$VMId)) -or $Stage -ne (Join-Path $Bridge 'setup-packages')) {
+    $Bridge -ne (Join-Path $env:ProgramFiles ("Workbench Guest Bridge\"+$VMId)) -or $Stage -ne (Join-Path $Bridge 'setup-packages')) {
     throw 'Incorrect guest installation target.'
 }
 foreach ($file in @($Packages.desktop,$Packages.winfsp,$Packages.sshfs,$CLI.uv,$CLI.python,$CLI.claude,$CLI.git,$CLI.gh)) {
@@ -13,10 +13,10 @@ foreach ($file in @($Packages.desktop,$Packages.winfsp,$Packages.sshfs,$CLI.uv,$
 }
 $extras=Join-Path $Stage 'extras.zip'
 if ((Get-FileHash -LiteralPath $extras).Hash -ne $ExtrasSHA) { throw 'Guest components digest mismatch.' }
-$taskName="Cage-GUI-Bridge-$VMId-$GUIUserSID"
+$taskName="WsGuiBridge-$VMId-$GUIUserSID"
 $bridgeTask=Get-ScheduledTask -TaskName $taskName
-if ($bridgeTask.Description -cne "Cage protected GUI bridge $VMId $GUIUserSID" -or $bridgeTask.Principal.RunLevel -ne 'Limited' -or
-    $bridgeTask.Actions[0].Execute -ne (Join-Path $Bridge 'Cage.GuestClipboard.exe')) { throw 'The registered bridge does not match this guest.' }
+if ($bridgeTask.Description -cne "Workbench GUI bridge $VMId $GUIUserSID" -or $bridgeTask.Principal.RunLevel -ne 'Limited' -or
+    $bridgeTask.Actions[0].Execute -ne (Join-Path $Bridge 'WsGuestBridge.exe')) { throw 'The registered bridge does not match this guest.' }
 
 # All paths below are inside the administrator-owned bridge. Extraction and
 # package operations never take a filename supplied by an ordinary guest user.
@@ -82,11 +82,11 @@ function Install-GuestComponents {
     . (Join-Path $Bridge 'claude-desktop-windows.ps1')
     Assert-ClaudeDesktopRelease $msix $Packages.desktop.version
     Install-ProvisionedClaude $msix $GUIUserSID
-    $name='Cage-Workbench-Boot-'+$VMId.ToString('D')
-    $image='"'+(Join-Path $Bridge 'cage-guest-boot.exe')+'" '+$VMId.ToString('D')
+    $name='WsBootSvc-'+$VMId.ToString('D')
+    $image='"'+(Join-Path $Bridge 'ws-guest-boot.exe')+'" '+$VMId.ToString('D')
     $service=Get-CimInstance Win32_Service -Filter "Name='$name'"
     if (!$service) {
-        $service=New-Service -Name $name -BinaryPathName $image -StartupType Automatic -DisplayName 'Cage dedicated workbench boot sign-in'
+        $service=New-Service -Name $name -BinaryPathName $image -StartupType Automatic -DisplayName 'Workbench boot sign-in'
     } elseif ($service.PathName -cne $image -or $service.StartName -ne 'LocalSystem') { throw 'An unrelated boot service was preserved.' }
     Start-Service -Name $name
     Disable-UnusedGuestServices
@@ -112,8 +112,8 @@ function Set-ReceiptAccess([string]$Path,[string]$UserRights) {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 Set-ReceiptAccess $receipt 'Read,Write'
-$cliTask="Cage-Workbench-CLI-Setup-$VMId"
-$description="Cage guest workbench tool install $VMId $GUIUserSID"
+$cliTask="WsCliSetup-$VMId"
+$description="Workbench tool install $VMId $GUIUserSID"
 if ($old=Get-ScheduledTask -TaskName $cliTask -ErrorAction SilentlyContinue) {
     if ($old.Description -cne $description -or $old.State -eq 'Running') { throw 'A workbench installation is already active.' }
     Unregister-ScheduledTask -TaskName $cliTask -Confirm:$false

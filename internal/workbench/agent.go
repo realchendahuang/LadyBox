@@ -53,9 +53,6 @@ func AgentOperations() []AgentOperation {
 		add(name, description, "POST", path, schema)
 	}
 	get("status", "Environment readiness, network checks and current job", "/api/status")
-	get("account.status", "Account presence and lock state; no credentials", "/api/account")
-	post("account.create", "Create an account only on an empty profile; user chooses the password. Returns a recovery_key once; deliver it privately to the user for secure storage", "/api/account/create", object(map[string]string{"username": "string", "password": "string", "confirm_password": "string", "avatar": "string"}))
-	post("account.unlock", "Unlock using a user-provided password via private input", "/api/account/unlock", object(map[string]string{"password": "string"}))
 	get("settings.get", "Read settings without proxy credentials", "/api/settings")
 	post("settings.patch", "Merge specified fields under the operation lock; dry_run validates without writing", "/api/agent/settings", object(map[string]string{"patch": "object", "dry_run": "boolean"}))
 	// Include the production Settings schema inside the patch field.
@@ -89,16 +86,6 @@ func AgentOperations() []AgentOperation {
 	post("project.remove", "Remove a project and revoke every bound folder share. Close its terminals, running sessions and editors first. Preserve files and history", "/api/projects/remove", object(map[string]string{"workspace": "string"}))
 	post("project.refresh", "Linux guests only: forget cached names and attributes of project files so host-side changes show at once", "/api/projects/refresh", object(nil))
 
-	for _, action := range []string{"profile", "password", "lock", "logout", "suspend"} {
-		schema := object(nil)
-		if action == "profile" {
-			schema = object(map[string]string{"username": "string", "avatar": "string"})
-		}
-		if action == "password" {
-			schema = object(map[string]string{"old_password": "string", "password": "string", "confirm_password": "string"})
-		}
-		post("account."+action, "Same account action and verification as the workbench", "/api/account/"+action, schema)
-	}
 	get("appearance.get", "Read complete appearance and saved themes", "/api/appearance")
 	post("appearance.set", "Save complete appearance using the workbench validator", "/api/appearance", from(Appearance{}))
 	get("appearance.codex", "Read the same local Codex appearance import as the UI", "/api/appearance/codex")
@@ -109,10 +96,6 @@ func AgentOperations() []AgentOperation {
 	add("guest.reselect", "Clear only the same unstarted installation the UI can reselect", "DELETE", "/api/environment/guest-systems", object(map[string]string{"id": "string"}))
 	get("claude-accounts.get", "Read account roster, quotas and scheduling", "/api/claude-accounts")
 	post("claude-accounts.change", "Apply the same join, cancel, update, scheduling, refresh and removal actions as the UI", "/api/claude-accounts", from(claudeAccountInput{}))
-	get("vault.get", "List metadata; passwords remain hidden exactly as in the UI", "/api/vault")
-	post("vault.change", "Save/delete/unblock; reveal requires the same account_password reauthentication as the UI", "/api/vault", object(map[string]string{"action": "string", "entry": "object", "id": "string", "origin": "string", "account_password": "string"}))
-	ops[len(ops)-1].InputSchema["properties"].(map[string]any)["entry"] = from(vaultEntry{})
-	post("vault.browser", "Use the browser vault's existing save/fill/block actions", "/api/vault/browser", from(vaultBrowserInput{}))
 	get("mobile.get", "Inspect phone pairing", "/api/mobile-pair")
 	post("mobile.pair", "Generate the same phone pairing invitation", "/api/mobile-pair", object(map[string]string{"admin": "string", "relay": "string"}))
 	add("mobile.remove", "Remove the same paired device", "DELETE", "/api/mobile-pair", object(nil))
@@ -141,7 +124,6 @@ func AgentOperations() []AgentOperation {
 	for _, action := range []string{"candidate", "commit", "cancel", "disconnect", "local-stop"} {
 		post("client."+action, "Use the desktop chooser's same explicit connection/candidate protocol", "/api/client/"+action, from(switchRequest{}))
 	}
-	post("client.trusted-login", "Use create/resume/enable/disable/protect through the desktop's native trusted-login owner", "/api/client/trusted-login", object(map[string]string{"action": "string", "password": "string", "connection_id": "string"}))
 	post("native.submit", "Queue an existing native bridge action or clientPreferences request for the desktop window; use desktop scope", "/api/agent/native", object(map[string]string{"request": "object", "connection_id": "string"}))
 
 	get("diagnostics.status", "Read log collection status", "/api/diagnostics")
@@ -164,10 +146,6 @@ func agentHTTPError(code int) *AgentError {
 	case 401:
 		e.Code = "authentication_failed"
 		e.NextAction = "service.start"
-	case 423:
-		e.Code = "account_locked"
-		e.Message = "Unlock Cage before configuring the environment."
-		e.NextAction = "account.unlock"
 	case 403:
 		e.Code = "user_action_required"
 		e.Message = "This operation requires a local system or account action."

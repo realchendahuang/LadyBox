@@ -8,8 +8,7 @@ import { pathToFileURL } from 'node:url';
 const entries = [
   '.ladybox/config.json',
   '.ladybox/environment.json',
-  '.ladybox/account.json',
-  '.ladybox/password-vault.json',
+  '.ladybox/desktop-keyring.json',
   '.ladybox/favorites.json',
   '.ladybox/projects.json',
   '.ladybox/workbench.json',

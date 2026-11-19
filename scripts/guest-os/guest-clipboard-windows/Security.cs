@@ -26,7 +26,7 @@ internal static class SetupAccount
     // disable flag. A failed query stays unknown and cannot complete cleanup.
     internal static bool? Disabled()
     {
-        uint result = NetUserGetInfo(null, "cagesetup", 20, out var buffer);
+        uint result = NetUserGetInfo(null, "wssetup", 20, out var buffer);
         try
         {
             if (result != 0 || buffer == IntPtr.Zero) return null;
@@ -158,14 +158,14 @@ internal static class Pairing
 
     internal static byte[] Crypt(byte[] data, Guid vm, string sid, bool protect)
     {
-        var entropyBytes = SHA256.HashData(Protocol.Utf8.GetBytes("Cage.HyperV.v1:" + vm.ToString("D") + ":" + sid));
+        var entropyBytes = SHA256.HashData(Protocol.Utf8.GetBytes("Ws.HyperV.v1:" + vm.ToString("D") + ":" + sid));
         var input = new Blob { Size = data.Length, Data = Marshal.AllocHGlobal(data.Length) };
         var entropy = new Blob { Size = entropyBytes.Length, Data = Marshal.AllocHGlobal(entropyBytes.Length) };
         Blob output = default;
         try
         {
             Marshal.Copy(data, 0, input.Data, data.Length); Marshal.Copy(entropyBytes, 0, entropy.Data, entropyBytes.Length);
-            var ok = protect ? CryptProtectData(ref input, "Cage guest pairing", ref entropy, IntPtr.Zero, IntPtr.Zero, 1, out output)
+            var ok = protect ? CryptProtectData(ref input, "Workbench guest pairing", ref entropy, IntPtr.Zero, IntPtr.Zero, 1, out output)
                 : CryptUnprotectData(ref input, IntPtr.Zero, ref entropy, IntPtr.Zero, IntPtr.Zero, 1, out output);
             if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), "pairing_unavailable");
             var result = new byte[output.Size]; Marshal.Copy(output.Data, result, 0, result.Length); return result;

@@ -116,7 +116,7 @@ func TestHTTPProxyUsesTailnetAndRevokesConnections(t *testing.T) {
 	if err = json.Unmarshal(b, &record); err != nil {
 		t.Fatal(err)
 	}
-	proxyURL := &url.URL{Scheme: "http", Host: record.Address, User: url.UserPassword("cage", record.Token)}
+	proxyURL := &url.URL{Scheme: "http", Host: record.Address, User: url.UserPassword("ws", record.Token)}
 	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
@@ -250,7 +250,7 @@ func TestHTTPProxyUsesTailnetAndRevokesConnections(t *testing.T) {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	authorization := base64.StdEncoding.EncodeToString([]byte("cage:" + record.Token))
+	authorization := base64.StdEncoding.EncodeToString([]byte("ws:" + record.Token))
 	fmt.Fprintf(conn, "CONNECT private-web:8080 HTTP/1.1\r\nHost: private-web:8080\r\nProxy-Authorization: Basic %s\r\n\r\n", authorization)
 	reader := bufio.NewReader(conn)
 	connected, err := http.ReadResponse(reader, &http.Request{Method: "CONNECT"})

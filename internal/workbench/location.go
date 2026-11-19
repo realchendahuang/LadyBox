@@ -17,7 +17,7 @@ func lookupLocation(ctx context.Context, client *http.Client, address net.IP) (L
 	return Location{
 		IP: loc.IP, Country: loc.Country, CountryCode: loc.CountryCode,
 		Region: loc.Region, RegionCode: loc.RegionCode, City: loc.City,
-		Timezone: loc.Timezone, CheckedAt: loc.CheckedAt,
+		Timezone: loc.Timezone, ASN: loc.ASN, CheckedAt: loc.CheckedAt,
 		SuggestedLocale: locale, SuggestedBrowserLanguage: browser,
 	}, nil
 }

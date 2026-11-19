@@ -23,7 +23,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 
-public static class CageClaudeWindow {
+public static class WsClaudeWindow {
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int left, top, right, bottom; }
 
@@ -142,15 +142,15 @@ if ($session -eq 0 -or ![Environment]::UserInteractive -or
     !(Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session)) {
     throw 'requires_gui_login: Run in the signed-in guest user''s desktop session.'
 }
-if (!('CageClaudeWindow' -as [type])) { Add-Type -TypeDefinition $cageWindowSource -ReferencedAssemblies System.Drawing }
-if (![CageClaudeWindow]::IsDefaultInputDesktop()) { throw 'requires_gui_login: Unlock the guest desktop.' }
+if (!('WsClaudeWindow' -as [type])) { Add-Type -TypeDefinition $cageWindowSource -ReferencedAssemblies System.Drawing }
+if (![WsClaudeWindow]::IsDefaultInputDesktop()) { throw 'requires_gui_login: Unlock the guest desktop.' }
 $registered = Get-RegisteredClaude
 if (!$registered) { throw 'not_registered: Install the official x64 Claude MSIX for this guest user.' }
 $target = Get-Process -Name Claude -ErrorAction SilentlyContinue | Where-Object {
     $_.SessionId -eq $session -and $_.MainWindowHandle -ne 0 -and $_.Path -eq $registered.Executable
 } | Select-Object -First 1
 if (!$target) { throw 'no_visible_window: Open Claude Desktop for this guest user.' }
-$png = [CageClaudeWindow]::CaptureWithTimeout($target.MainWindowHandle, $target.Id)
+$png = [WsClaudeWindow]::CaptureWithTimeout($target.MainWindowHandle, $target.Id)
 $staged = Join-Path ([IO.Path]::GetDirectoryName($file)) ([IO.Path]::GetRandomFileName())
 $stream = [IO.File]::Open($staged, 'CreateNew', 'Write', 'None')
 try {

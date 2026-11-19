@@ -1,45 +1,6 @@
 .proxy-manager {
   margin-bottom: 14px;
 }
-.proxy-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.settings-content .proxy-heading h3 {
-  margin: 0;
-}
-.proxy-heading .proxy-help-toggle {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  color: var(--muted);
-}
-.proxy-help-toggle[aria-expanded="true"] {
-  color: var(--strong);
-  background: var(--selected);
-}
-.proxy-help {
-  margin: 8px 0 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--ds-card-border, var(--line));
-  border-radius: var(--radius-lg, 16px);
-  background: var(--ds-card, var(--chrome));
-  font-size: var(--text-xs, 11.5px);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.proxy-help h4 {
-  margin: 0 0 6px;
-  font-size: var(--text-sm, 12px);
-}
-.proxy-help-steps {
-  margin: 0;
-  padding-left: 18px;
-}
-.proxy-help-steps > li + li {
-  margin-top: 4px;
-}
 
 .proxy-summary {
   display: flex;
@@ -238,7 +199,7 @@
   border-radius: var(--radius-pill, 9999px);
   background: var(--chrome);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   white-space: nowrap;
 }
 .proxy-delay {
@@ -613,7 +574,7 @@
   flex: none;
   border: 1px solid var(--line);
   border-radius: 50%;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .is-exit .proxy-hop-number {

@@ -324,7 +324,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	if s.macosGuest != nil {
 		script = `cd -- "$HOME" && exec env TERM=xterm-256color COLORTERM=truecolor /bin/zsh -l`
 		if input.Kind != "claude-login" {
-			script = "exec /usr/local/libexec/cage-macos-terminal " + shellescape.Quote(macOSProjectPath(s.macosGuest.User, workspace))
+			script = "exec /usr/local/libexec/ws-macos-terminal " + shellescape.Quote(macOSProjectPath(s.macosGuest.User, workspace))
 		}
 	}
 	var selection claudeSelection
@@ -333,6 +333,20 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		login := input.Kind == "claude-login"
 		if sharedRecord != nil && sharedRecord.Terminal {
 			selection = sharedRecord.Account
+			if selection.ID != "" {
+				if bindErr := s.claudeExitBindingErrorByID(selection.ID); bindErr != nil {
+					return nil, bindErr
+				}
+			} else if selection.GuestID == "default" {
+				s.claudeAccounts.mu.Lock()
+				list, listErr := s.loadClaudeAccounts()
+				s.claudeAccounts.mu.Unlock()
+				if listErr == nil {
+					if bindErr := s.defaultAccountBindingError(list); bindErr != nil {
+						return nil, bindErr
+					}
+				}
+			}
 		} else {
 			selection, err = s.selectTerminalClaudeAccount(command, input.ClaudeAccountID, login, workspace)
 		}
@@ -381,17 +395,10 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		}
 	}
 	cmd := s.sshCommand(s.lifetimeContext(), "-tt", s.sshTarget(), "--", script)
-	if input.requestContext != nil {
-		s.account.mu.Lock()
-		if !s.mobileAuthorized(input.requestContext) {
-			s.account.mu.Unlock()
-			return nil, errMobileLocked
-		}
+	if input.requestContext != nil && !s.mobileAuthorized(input.requestContext) {
+		return nil, errMobileLocked
 	}
 	session, err := s.terminals.startSession(cmd, workspace, input.Kind, selection, finished)
-	if input.requestContext != nil {
-		s.account.mu.Unlock()
-	}
 	if err == nil && conversation != nil {
 		session.mu.Lock()
 		session.sharedID = conversation.ID
@@ -488,18 +495,19 @@ func (s *Server) defaultManagedShellAccount(workspace string) claudeSelection {
 	}
 	if workspace != "" {
 		if recent, ok := m.recent[workspace]; ok {
-			if a := list.find(recent.id); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" {
+			if a := list.find(recent.id); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil {
 				return claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
 			}
 		}
 	}
 	if m.lastPick != "" {
-		if a := list.find(m.lastPick); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" {
+		if a := list.find(m.lastPick); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil {
 			return claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
 		}
 	}
 	for _, a := range list.Accounts {
-		if a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" {
+		candidate := a
+		if a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(&candidate) == nil {
 			return claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
 		}
 	}
@@ -509,7 +517,7 @@ func (s *Server) defaultManagedShellAccount(workspace string) claudeSelection {
 func managedShellTerminalScript(workspace, accountID, subject string) string {
 	body := `export WS_CLI_ACCOUNT_ID=` + shellescape.Quote(accountID) +
 		` WS_CLI_SUBJECT=` + shellescape.Quote(subject) + `; ` +
-		`export CLAUDE_CONFIG_DIR="$HOME/.local/share/cage/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; ` +
+		`export CLAUDE_CONFIG_DIR="$HOME/.local/share/workbench/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; ` +
 		`export PATH="/usr/local/lib/ws-cli-bin:$PATH"; exec bash -i`
 	return "cd " + shellescape.Quote(workspace) +
 		" && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 bash -lic " + shellescape.Quote(body)
@@ -525,7 +533,7 @@ func managedClaudeTerminalScript(workspace, command, accountID, subject string, 
 	env := `export WS_CLI_ACCOUNT_ID=` + shellescape.Quote(accountID) +
 		` WS_CLI_SUBJECT=` + shellescape.Quote(subject) + "; "
 	if accountID != "default" {
-		env += `export CLAUDE_CONFIG_DIR="$HOME/.local/share/cage/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; `
+		env += `export CLAUDE_CONFIG_DIR="$HOME/.local/share/workbench/claude-accounts/$WS_CLI_ACCOUNT_ID/config"; `
 	}
 	env += `export PATH="/usr/local/lib/ws-cli-bin:$PATH"; `
 	body := env + `eval "$WS_TERMINAL_COMMAND"; unset WS_TERMINAL_COMMAND; exec bash -i`

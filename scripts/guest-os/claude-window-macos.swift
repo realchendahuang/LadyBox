@@ -1,7 +1,7 @@
 @_silgen_name("cageGuestIsVirtualMac")
 private func cageGuestIsVirtualMac() -> Bool
 
-// Capture one visible Claude Desktop window to stdout inside a Cage macOS VM.
+// Capture one visible Claude Desktop window to stdout inside a virtual Mac VM.
 // Build with swiftc -parse-as-library -target arm64-apple-macos14.0.
 import AppKit
 import ImageIO
@@ -22,17 +22,17 @@ struct Failure: Error {
 
 func requireGuest() throws {
     guard cageGuestIsVirtualMac() else {
-        throw Failure(2, "not_cage_guest: Run inside a Cage virtual Mac.")
+        throw Failure(2, "not_guest: Run inside a virtual Mac.")
     }
-    let fd = open("/var/db/cage-guest-os", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    guard fd >= 0 else { throw Failure(2, "not_cage_guest: Missing guest marker.") }
+    let fd = open("/var/db/ws-guest-os", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { throw Failure(2, "not_guest: Missing guest marker.") }
     let marker = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     var metadata = stat()
     guard fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
           metadata.st_uid == 0, metadata.st_mode & 0o022 == 0,
           (5...6).contains(metadata.st_size),
           let bytes = try marker.read(upToCount: 6), [Data("macos".utf8), Data("macos\n".utf8)].contains(bytes) else {
-        throw Failure(2, "not_cage_guest: Invalid guest marker.")
+        throw Failure(2, "not_guest: Invalid guest marker.")
     }
 }
 

@@ -65,11 +65,6 @@ func TestBrowserPrivacyHTTPContract(t *testing.T) {
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated request: %d", response.Code)
 	}
-	s.account.lock()
-	response = request(s, "POST", "/api/browser/cookies", s.origin, `{"id":"tab","mode":"list","scope":"all"}`, true)
-	if response.Code != http.StatusLocked {
-		t.Fatalf("locked request: %d", response.Code)
-	}
 	if calls != 2 {
 		t.Fatal("unauthorized request reached guest")
 	}

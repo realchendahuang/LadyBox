@@ -126,7 +126,7 @@ func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
 		"en-US": "en-US,en",
 	} {
 		cmd := exec.Command("python3", "-c", script)
-		cmd.Env = append(os.Environ(), "FIXTURE="+dir, "CAGE_LANGUAGE="+language)
+		cmd.Env = append(os.Environ(), "FIXTURE="+dir, "WS_LANGUAGE="+language)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
@@ -148,7 +148,7 @@ func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
 }
 
 func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
-	start := strings.Index(guestStart, `case "${CAGE_LANGUAGE:-}:${CAGE_LOCALE:-}" in`)
+	start := strings.Index(guestStart, `case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in`)
 	if start < 0 {
 		t.Fatal("locale-gated CJK fontconfig block missing")
 	}
@@ -163,7 +163,7 @@ func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
 
 	run := func(lang, locale string) {
 		cmd := exec.Command("bash", "-c", snippet)
-		cmd.Env = append(os.Environ(), "CAGE_LANGUAGE="+lang, "CAGE_LOCALE="+locale)
+		cmd.Env = append(os.Environ(), "WS_LANGUAGE="+lang, "CAGE_LOCALE="+locale)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s/%s failed: %v %s", lang, locale, err, out)
 		}

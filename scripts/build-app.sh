@@ -59,7 +59,7 @@ install_stage=''
 trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
 bundle="$build_stage/LadyBox.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift desktop/AccountDevice.swift desktop/MacGuestLogin.swift -o "$bundle/Contents/MacOS/Cage"
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift desktop/MacGuestLogin.swift -o "$bundle/Contents/MacOS/Cage"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
 cp _output/bin/cage "$bundle/Contents/Resources/cage"
 "$bundle/Contents/Resources/cage" verify-macos-guest
@@ -111,18 +111,10 @@ PLIST
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != - ]]; then sign+=(--timestamp --options runtime); fi
 "${sign[@]}" --entitlements third_party/lima/vz.entitlements "$bundle/Contents/Resources/cage"
-account_signing=("${sign[@]}")
-if [[ -n "${CAGE_PROVISIONING_PROFILE:-}" ]]; then
-  [[ "$identity" != - ]] || { echo 'Biometric provisioning requires a Developer ID signature.' >&2; exit 1; }
-  signing_team="$(codesign -dv --verbose=4 "$bundle/Contents/Resources/cage" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
-  bash scripts/prepare-account-signing.sh "$CAGE_PROVISIONING_PROFILE" "$signing_team" "$build_stage/account.entitlements"
-  cp "$CAGE_PROVISIONING_PROFILE" "$bundle/Contents/embedded.provisionprofile"
-  account_signing+=(--entitlements "$build_stage/account.entitlements")
-fi
 "${sign[@]}" "$bundle/Contents/Resources/mihomo"
 "${sign[@]}" "$bundle/Contents/Resources/CageUpdateInstaller"
-"${account_signing[@]}" "$bundle/Contents/MacOS/Cage"
-"${account_signing[@]}" "$bundle"
+"${sign[@]}" "$bundle/Contents/MacOS/Cage"
+"${sign[@]}" "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
 # Keep the working App until the replacement has passed signature verification.
 check_destination "$app_destination"

@@ -141,7 +141,6 @@ function Environment({ context, refresh, children }) {
   const [remove, setRemove] = useState(null);
   const [stop, setStop] = useState(null);
   const [decision, setDecision] = useState(null);
-  const [localLocked, setLocalLocked] = useState(false);
   const [localStatus, setLocalStatus] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -236,16 +235,10 @@ function Environment({ context, refresh, children }) {
     runningAction.current = true;
     setBusy(name);
     setError("");
-    setLocalLocked(false);
     try {
       await operation();
     } catch (e) {
-      setLocalLocked(e.status === 423);
-      setError(
-        e.status === 423
-          ? "本机环境已锁定。请先返回本机解锁，再停止本机环境。"
-          : e.message,
-      );
+      setError(e.message);
     } finally {
       runningAction.current = false;
       setBusy("");
@@ -296,7 +289,7 @@ function Environment({ context, refresh, children }) {
           return;
         }
       }
-      if (action === "stop" && e.status !== 423) {
+      if (action === "stop") {
         const actual = await readLocal();
         if (actual.known && !actual.service_running && !occupied(actual)) {
           setDecision(null);
@@ -425,7 +418,7 @@ function Environment({ context, refresh, children }) {
     setError("");
     openSidebar();
   };
-  // Enter the ordinary local account/workbench on a fresh desktop launch.
+  // Enter the ordinary local workbench on a fresh desktop launch.
   // Connecting this control service never invokes /start (the VM stays manual).
   const attemptedDefault = useRef(false);
   useEffect(() => {
@@ -450,27 +443,6 @@ function Environment({ context, refresh, children }) {
   const modalOpen = Boolean(form || remove || stop || decision);
   const decisionBusy = busy === "commit" || busy === "cancel";
   const cancelDecision = () => act("cancel", () => cancel(decision.pending));
-  const unlockButton = localLocked && (
-    <button
-      disabled={Boolean(busy)}
-      onClick={() =>
-        act("unlock-local", async () => {
-          const pending = decision?.pending || candidate;
-          if (pending) await cancel(pending);
-          setStop(null);
-          setDecision(null);
-          if (local && !localLost) {
-            location.reload();
-            return;
-          }
-          setExpanded(true);
-          await requestTarget("local", null, "", true);
-        })
-      }
-    >
-      返回本机解锁
-    </button>
-  );
   const access = { expanded: showHosts, open: openSidebar };
   const showBackground =
     gateway &&
@@ -490,10 +462,8 @@ function Environment({ context, refresh, children }) {
           <img className="brand-logo" src={logo} alt="" />
         )}
         <strong>{ready ? hostName : "LadyBox"}</strong>
-        {ready && (
-          <span className="client-toolbar-hint">
-            {remote ? "SSH · 云端运行" : "当前工作环境"}
-          </span>
+        {ready && remote && (
+          <span className="client-toolbar-hint">SSH · 云端</span>
         )}
         {ready && !showHosts && (
           <button className="ssh-fallback" onClick={openSidebar}>
@@ -685,9 +655,6 @@ function Environment({ context, refresh, children }) {
                   {localButton("进入本机工作台")}
                 </div>
               )}
-              {!context.client_only && local && (
-                <p className="ssh-help">云端连接就绪后再切换工作台。</p>
-              )}
               {error && !decision && !stop && !remove && (
                 <p className="error-message" role="alert">
                   {error}
@@ -720,9 +687,7 @@ function Environment({ context, refresh, children }) {
                   </div>
                 )}
               {remote && !active && !connection?.message && (
-                <p className="ssh-help" role="status">
-                  连接已断开。请重新连接并核对云端任务。
-                </p>
+                <p className="ssh-help" role="status">连接已断开</p>
               )}
               {gateway && candidate && !decision && (
                 <>
@@ -759,11 +724,6 @@ function Environment({ context, refresh, children }) {
                     ? "重新连接 SSH 主机"
                     : defaultLocal ? "本机工作台连接未完成" : "连接 SSH 主机"}
               </h1>
-              <p>
-                {context.client_only
-                  ? "通过 SSH 连接服务器，首次连接可自动部署 Lady Box。项目、应用和网络由服务器管理。"
-                  : "本机和 SSH 主机使用同一个工作台。项目、应用和网络由选中的环境管理。"}
-              </p>
               {!context.client_only &&
                 localStatus?.known &&
                 localStatus.available === false &&
@@ -917,7 +877,6 @@ function Environment({ context, refresh, children }) {
                 {error}
               </p>
             )}
-            {unlockButton}
           </div>
         </Modal>
       )}
@@ -960,7 +919,6 @@ function Environment({ context, refresh, children }) {
                 {error}
               </p>
             )}
-            {unlockButton}
           </div>
         </Modal>
       )}

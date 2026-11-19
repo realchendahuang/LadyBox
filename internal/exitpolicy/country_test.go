@@ -80,8 +80,14 @@ func TestAllModesRequireMatchingNonMainlandCountryEvidence(t *testing.T) {
 			{"invalid country", &Location{IP: "8.8.8.8", CountryCode: "??"}, Unknown},
 			{"mainland geolocation", &Location{IP: "8.8.8.8", CountryCode: "cn"}, Failed},
 			{"United States", &Location{IP: "8.8.8.8", CountryCode: "US"}, Passed},
-			{"Hong Kong", &Location{IP: "8.8.8.8", CountryCode: "HK"}, Passed},
-			{"Macao", &Location{IP: "8.8.8.8", CountryCode: "MO"}, Passed},
+			{"Hong Kong", &Location{IP: "8.8.8.8", CountryCode: "HK"}, Failed},
+			{"Macao", &Location{IP: "8.8.8.8", CountryCode: "MO"}, Failed},
+			{"Russia", &Location{IP: "8.8.8.8", CountryCode: "RU"}, Failed},
+			{"Belarus", &Location{IP: "8.8.8.8", CountryCode: "BY"}, Failed},
+			{"North Korea", &Location{IP: "8.8.8.8", CountryCode: "KP"}, Failed},
+			{"Iran", &Location{IP: "8.8.8.8", CountryCode: "IR"}, Failed},
+			{"Syria", &Location{IP: "8.8.8.8", CountryCode: "SY"}, Failed},
+			{"Cuba", &Location{IP: "8.8.8.8", CountryCode: "CU"}, Failed},
 			{"Taiwan", &Location{IP: "8.8.8.8", CountryCode: "TW"}, Passed},
 		} {
 			t.Run(policy.Mode+"/"+tc.name, func(t *testing.T) {

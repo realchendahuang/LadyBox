@@ -18,10 +18,10 @@ func validWindowsAttachmentPath(path, name string) bool {
 	}
 	parts := strings.Split(path[3:], `\`)
 	root := len(parts) - 4
-	if root >= 1 && parts[root] != "Cage" && parts[root-1] == "Cage" && parts[root] == "Attachments" {
+	if root >= 1 && parts[root] != "Workbench" && parts[root-1] == "Workbench" && parts[root] == "Attachments" {
 		root-- // Chooser batches give each file its own private child directory.
 	}
-	if root < 0 || parts[root] != "Cage" || parts[root+1] != "Attachments" || parts[len(parts)-1] != name {
+	if root < 0 || parts[root] != "Workbench" || parts[root+1] != "Attachments" || parts[len(parts)-1] != name {
 		return false
 	}
 	for _, id := range parts[root+2 : len(parts)-1] {

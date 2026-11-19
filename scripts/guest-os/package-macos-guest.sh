@@ -9,11 +9,11 @@ dest=$1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$dest/project"
-bash "$src/build-macos-project-access.sh" "$dest/project/CageProjectAccess.app"
-bash "$src/build-macos-claude-window.sh" "$dest/Cage Guest Window.app"
-bash "$src/build-macos-clipboard.sh" "$dest/Cage Guest Clipboard.app"
-xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -O2 -fobjc-arc -framework Foundation "$src/macos-project-terminal.m" -o "$dest/project/cage-macos-terminal"
-codesign -f -s "${CAGE_SIGNING_IDENTITY:--}" "$dest/project/cage-macos-terminal"
+bash "$src/build-macos-project-access.sh" "$dest/project/WsProjectAccess.app"
+bash "$src/build-macos-claude-window.sh" "$dest/Workspace Window.app"
+bash "$src/build-macos-clipboard.sh" "$dest/Workspace Clipboard.app"
+xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -O2 -fobjc-arc -framework Foundation "$src/macos-project-terminal.m" -o "$dest/project/ws-macos-terminal"
+codesign -f -s "${CAGE_SIGNING_IDENTITY:--}" "$dest/project/ws-macos-terminal"
 fuse="$work/macfuse.dmg"
 if [[ -n ${CAGE_BUILD_MACFUSE_DMG:-} ]]; then
     fuse=$CAGE_BUILD_MACFUSE_DMG
@@ -22,11 +22,11 @@ else
 fi
 bash "$src/macos-fuse-media.sh" "$fuse" "$work/fuse.pkg"
 pkgutil --expand-full "$work/fuse.pkg" "$work/sdk"
-bash "$src/build-macos-sshfs.sh" "$work/sdk/Core.pkg/Payload/usr/local" "$dest/project/cage-sshfs" "$work/sshfs-source"
+bash "$src/build-macos-sshfs.sh" "$work/sdk/Core.pkg/Payload/usr/local" "$dest/project/ws-sshfs" "$work/sshfs-source"
 xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -mmacosx-version-min=14.0 -O2 -fobjc-arc -framework Foundation -framework OpenDirectory -framework IOKit \
-    "$src/macos-setup-account.m" -o "$dest/cage-finish-initial-setup"
-xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -mmacosx-version-min=14.0 -O2 -fobjc-arc -framework Foundation -framework IOKit "$src/macos-guest-identity.m" -o "$dest/cage-guest-check"
-xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -O2 "$src/macos-ipv6-check.c" -o "$dest/cage-macos-ipv6-check"
+    "$src/macos-setup-account.m" -o "$dest/ws-finish-initial-setup"
+xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -mmacosx-version-min=14.0 -O2 -fobjc-arc -framework Foundation -framework IOKit "$src/macos-guest-identity.m" -o "$dest/ws-guest-check"
+xcrun clang -arch "$CAGE_MACOS_NATIVE_ARCH" -O2 "$src/macos-ipv6-check.c" -o "$dest/ws-macos-ipv6-check"
 bash "$src/package-macos-browser.sh" "$dest/native-browser"
 for f in macos-guest-arch.sh prepare-macos-media.sh macos-cli.py prepare-macos-cli-kit.sh install-macos-cli.sh claude-desktop-macos.sh install-macos-browser.sh install-macos-node.sh install-macos-project-tools.sh register-macos-claude-window.sh register-macos-clipboard.sh register-macos-browser.sh macos-browser.mjs cage-macos-editor macos-fuse-media.sh provision-macos-workbench.sh enable-macos-screensharing.sh; do
     cp "$src/$f" "$dest/"
@@ -41,5 +41,5 @@ bash "$src/sign-macos-guest.sh" "$dest" "${CAGE_SIGNING_IDENTITY:--}"
 # Bind the source distribution to the final Developer ID bytes, after the kit
 # has signed SSHFS. The outer host App signature does not change this helper.
 version=$(tr -d '\n\r' < "$src/../../VERSION")
-node "$src/collect-macos-sshfs-sources.mjs" finish "$work/sshfs-source" "$dest/project/cage-sshfs" \
+node "$src/collect-macos-sshfs-sources.mjs" finish "$work/sshfs-source" "$dest/project/ws-sshfs" \
   "$dest/sources/cage-macos-guest-$version-source.tar.gz" "$dest/licenses/sshfs"

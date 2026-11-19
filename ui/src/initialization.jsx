@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, LoaderCircle, ShieldCheck } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { isRemoteClient } from "./client-context.mjs";
-import { MacOSAccountGate, useAccount } from "./account";
 import { GuestSystemPicker, HostCloneSummary, validGuestChoice } from "./guest-system-picker";
 import { InitializationStorage } from "./initialization-storage";
 import { GuestProfileOptions, guestOptionsForSystem } from "./guest-profile";
@@ -40,7 +39,6 @@ export function InitializationFrame({ children, stepLabel = "首次设置", extr
 }
 
 export function InitializationGate({ children }) {
-  const { account } = useAccount();
   const [state, setState] = useState(null);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
@@ -51,13 +49,16 @@ export function InitializationGate({ children }) {
     setError("");
     (async () => {
       const next = await api("/environment/initialization");
-      if (next.required && !next.tracked && !next.started && !account?.initial_mac_setup) await api("/environment/initialization", { action: "begin" });
+      if (next.required && !next.tracked && !next.started && !next.initial_mac_setup) await api("/environment/initialization", { action: "begin" });
       if (live) setState(next);
     })().catch(error => { if (live) setError(error.message); });
     return () => { live = false; };
-  }, [remote, attempt, account?.initial_mac_setup]);
+  }, [remote, attempt]);
+  useEffect(() => {
+    if (error && nativeAvailable()) native("workbenchReady").catch(() => {});
+  }, [error]);
   if (remote) return children;
-  if (account?.initial_mac_setup) return <MacOSAccountGate><MacOSFirstSetup /></MacOSAccountGate>;
+  if (state?.initial_mac_setup) return <MacOSFirstSetup onComplete={() => retry(value => value + 1)} />;
   if (error) return (
     <InitializationFrame>
       <section className="initialization-content">
@@ -78,13 +79,12 @@ export function InitializationGate({ children }) {
       </section>
     </InitializationFrame>
   );
-  return state.required ? <MacOSAccountGate><Initialization initial={state} onComplete={() => setState({ required: false })} /></MacOSAccountGate> : children;
+  return state.required ? <Initialization initial={state} onComplete={() => setState({ required: false })} /> : children;
 }
 
 function Initialization({ initial, onComplete }) {
-  const { account, refresh } = useAccount();
   const navigation = useSSHNavigation();
-  const [step, setStep] = useState(initial.started || account?.guest_system ? "install" : "system");
+  const [step, setStep] = useState(initial.started || initial.guest_system ? "install" : "system");
   const [status, setStatus] = useState(null);
   const [proxy, setProxy] = useState(null);
   const [choice, setChoice] = useState(undefined);
@@ -127,9 +127,10 @@ function Initialization({ initial, onComplete }) {
         if (!alive.current) return;
         setStatus(next);
         setConnectionError("");
+        const nativeGuest = /^(macos|windows)/.test(next.guest_system || initial.guest_system || "");
         const results = await Promise.allSettled([
           api("/proxy"),
-          account?.guest_system ? Promise.resolve(null) : api("/environment/guest-systems"),
+          nativeGuest ? Promise.resolve(null) : api("/environment/guest-systems"),
         ]);
         if (!alive.current) return;
         if (results[0].status === "fulfilled") setProxy(results[0].value);
@@ -143,7 +144,7 @@ function Initialization({ initial, onComplete }) {
           setPending(install?.pending || null);
           if (!restored.current) {
             restored.current = true;
-            if (initial.started && !initial.prepared && !account?.guest_system && !install?.pending && !next.job?.running && !next.job?.setup_progress && !next.ready) setStep("system");
+            if (initial.started && !initial.prepared && !nativeGuest && !install?.pending && !next.job?.running && !next.job?.setup_progress && !next.ready) setStep("system");
           }
           if (install?.activate && !activation.current) {
             activation.current = true;
@@ -169,7 +170,7 @@ function Initialization({ initial, onComplete }) {
     if (nativeAvailable()) native("workbenchReady").catch(() => {});
     window.cageWorkbenchAction = async action => { if (action === "quit") await native("quitNow"); };
     return () => { alive.current = false; clearTimeout(timer); pollNow.current = null; delete window.cageWorkbenchAction; };
-  }, [account?.guest_system]);
+  }, []);
 
   async function run(operation) {
     if (actionPending.current) return;
@@ -179,8 +180,9 @@ function Initialization({ initial, onComplete }) {
     catch (error) { if (alive.current) setError(error.message); }
     finally { actionPending.current = false; if (alive.current) { setSubmitting(false); pollNow.current?.(); } }
   }
+  const nativeGuest = /^(macos|windows)/.test(status?.guest_system || initial.guest_system || "");
   function startOptions() {
-    if (account?.guest_system) return {};
+    if (nativeGuest) return {};
     if (pending) return { guest_system: pending.system };
     const preferences = guestProfile ? { guest_profile: guestOptionsForSystem(guestProfile, choice?.guest_system) } : {};
     if (!choice) return job.setup_progress?.system ? { guest_system: job.setup_progress.system } : preferences;
@@ -201,7 +203,7 @@ function Initialization({ initial, onComplete }) {
     await run(async () => { const accepted = await api("/stop", {}); setStatus(current => ({ ...current, job: { ...accepted, running: true } })); });
   }
   async function enter() {
-    await run(async () => { await api("/environment/initialization", { action: "complete" }); await refresh(); if (alive.current) onComplete(); });
+    await run(async () => { await api("/environment/initialization", { action: "complete" }); if (alive.current) onComplete(); });
   }
   async function waitForJob(accepted, kind) {
     if (!accepted.id) throw new Error("操作未返回任务编号，请核对状态后重试。");
@@ -250,7 +252,7 @@ function Initialization({ initial, onComplete }) {
   async function back() {
     if (step === "proxy" && proxyDirty && !await confirm({ title: "放弃尚未应用的代理修改？", body: "已经保存并应用的代理会保留，当前未应用的表单修改会丢弃。", confirm: "放弃修改" })) return;
     setProxyDirty(false);
-    setStep(step === "install" ? "proxy" : pending || account?.guest_system ? "install" : "system");
+    setStep(step === "install" ? "proxy" : pending || nativeGuest ? "install" : "system");
   }
   async function nextFromSystem() {
     await run(async () => {
@@ -277,13 +279,6 @@ function Initialization({ initial, onComplete }) {
   const networkPending = Boolean(status?.ready && status.vm_running && network.mode !== "open");
   const progress = !status?.ready && job.setup_progress ? { ...job, setup_progress: job.setup_progress } : null;
   const title = step === "system" ? "为 Lady Box 准备独立环境" : step === "proxy" ? "连接你的网络代理" : ready ? "Lady Box 已准备就绪" : !busy && networkPending ? "环境已启动，等待联网检查" : failed ? "继续完成环境安装" : busy ? "正在准备你的环境" : "安装并检查客机环境";
-  const subtitle = step === "system"
-    ? "选择客机系统与数据目录，完成后进入隔离工作台。"
-    : step === "proxy"
-      ? "客机内浏览器、终端和开发工具统一使用所选出口节点。"
-      : ready
-        ? "系统、组件和网络隔离检查均已通过。"
-        : "安装、必要授权与隔离检查在此完成，中断后可随时续接。";
   const index = steps.findIndex(([key]) => key === step);
   const stepTracker = useRef({ index, direction: 1 });
   if (stepTracker.current.index !== index) {
@@ -320,7 +315,6 @@ function Initialization({ initial, onComplete }) {
         </LayoutGroup>
         <div className="initialization-title">
           <h1>{title}</h1>
-          <p>{subtitle}</p>
         </div>
         {connectionError && (
           <div className="initialization-notice" role="alert">
@@ -365,19 +359,17 @@ function Initialization({ initial, onComplete }) {
                   <div className="initialization-ready">
                     <ShieldCheck size={28} />
                     <h2>环境已就绪</h2>
-                    <p>独立客机与持久磁盘已就绪，后续打开可直接进入工作台。</p>
                   </div>
                 ) : (
                   <>
                     {exitCandidate && (
                       <section className="initialization-notice" aria-label="确认固定出口">
-                        <p>客机终端、浏览器与代理已测得一致出口 IP，可将其绑定为固定出口。</p>
                         <button disabled={busy || Boolean(connectionError)} onClick={bindExit}>绑定检测到的固定出口 {exitCandidate}</button>
                       </section>
                     )}
                     {needsExitRestart && (
                       <section className="initialization-notice" aria-label="固定出口已保存">
-                        <p>固定出口已保存，需重启客机并重新验证后进入工作台。</p>
+                        <p>需重启客机以验证固定出口</p>
                         <button className="primary" disabled={busy || Boolean(connectionError)} onClick={restart}>
                           {status.vm_running ? "重启客机并重新检测" : "启动客机并重新检测"}
                         </button>
@@ -396,7 +388,7 @@ function Initialization({ initial, onComplete }) {
                       <div className="initialization-operation" role="status">
                         <div className="initialization-operation-row">
                           {busy && <LoaderCircle size={16} className="spin" />}
-                          <p>{job.message || (status.vm_running ? "请完成客机连接和网络检查。" : "准备继续原安装，已有文件和磁盘会保留。")}</p>
+                          <p>{job.message || (status.vm_running ? "等待网络与连接检查" : "继续未完成的安装")}</p>
                         </div>
                         <div className="initialization-recovery">
                           {!busy && !job.error && !needsExitRestart && (
@@ -411,7 +403,7 @@ function Initialization({ initial, onComplete }) {
                     {pending?.system === "macos" && macRecovery?.available && (
                       <section className="initialization-notice" aria-label="恢复 macOS 组件安装">
                         <h2>继续安装 macFUSE</h2>
-                        <p>macOS 需完成一次客机管理员授权（用户名 <code>cagesetup</code>，密码同 Lady Box 账户），系统提示时选择允许。</p>
+                        <p>需完成客机管理员授权（用户名 <code>wssetup</code>，密码可在恢复画面中点击「填写授权密码」或「查看授权密码」获取）</p>
                         <div className="initialization-recovery">
                           {!macRecovery.running && (
                             <button className="primary" disabled={busy} onClick={() => run(() => api("/macos/install-recovery", { action: "start" }))}>启动恢复客机</button>
@@ -420,8 +412,9 @@ function Initialization({ initial, onComplete }) {
                             <MacOSLogin
                               initialSetup
                               installRecovery
+                              managedCredential={Boolean(macRecovery.managed_credential)}
                               label="打开恢复画面"
-                              setupHint="先登录安装时创建的客机普通账户，再点击「打开 Apple Installer」。管理员用户名填 cagesetup，密码与 Lady Box 账户相同；系统提示时选择允许。"
+                              setupHint="先登录客机普通账户（可在上方点击「查看授权密码」），再点击「打开 Apple Installer」。管理员用户名填 wssetup，选中密码框后可点击「填写授权密码」；系统提示时选择允许。"
                               setupStatus="安装完成后返回 Lady Box 继续置备。"
                               setupActions={<button disabled={busy} onClick={() => run(() => api("/macos/install-recovery", { action: "resume" }))}>打开 Apple Installer</button>}
                               onSettings={() => setHelp(true)}
@@ -432,13 +425,13 @@ function Initialization({ initial, onComplete }) {
                     )}
                     {pending?.system === "macos" && macRecovery && !macRecovery.available && macRecovery.can_prepare && (
                       <section className="initialization-notice" aria-label="macOS 安装恢复">
-                        <p>检测到未完成的 macOS 安装，沿用原虚拟磁盘准备恢复入口后继续管理员授权。</p>
+                        <p>检测到未完成的 macOS 安装</p>
                         <button className="primary" disabled={busy} onClick={() => run(async () => { await api("/macos/install-recovery", { action: "prepare" }); pollNow.current?.(); })}>准备恢复入口</button>
                       </section>
                     )}
                     {pending?.system === "macos" && macRecovery && !macRecovery.available && !macRecovery.can_prepare && (
                       <section className="initialization-notice" aria-label="macOS 恢复入口不可用">
-                        <p>检测到未完成的 macOS 安装，恢复入口仍在准备中；可查看详情或继续原安装（保留已有数据）。</p>
+                        <p>检测到未完成的 macOS 安装，恢复入口准备中</p>
                         <div className="initialization-recovery">
                           <button disabled={busy} onClick={() => setDetails(true)}>查看操作详情</button>
                           <button className="primary" disabled={busy || Boolean(connectionError)} onClick={install}>继续原安装</button>
@@ -462,7 +455,7 @@ function Initialization({ initial, onComplete }) {
                     {status.guest_system === "macos" && status.vm_running && !status.ready && !busy && (
                       <section className="initialization-notice">
                         <h2>连接虚拟 Mac</h2>
-                        <p>{status.environment_update_error || "客机已启动，尚未建立工作台连接。请检查客机是否停留在登录画面。"}</p>
+                        <p>{status.environment_update_error || "客机已启动，等待工作台连接"}</p>
                         <div className="initialization-recovery">
                           <MacOSLogin onSessionClosed={() => pollNow.current?.()} />
                           <button disabled={Boolean(connectionError)} onClick={install}>重新连接并检查</button>
@@ -484,9 +477,11 @@ function Initialization({ initial, onComplete }) {
                       ) : (
                         <section className="initialization-notice" aria-label="完成安装检查">
                           <h2>完成联网与隔离检查</h2>
-                          <p role={job.error || status.safety?.error || status.network_error ? "alert" : undefined}>
-                            <SafetyMessage message={status.safety?.error || job.error || status.network_error || "客机已连接，请运行网络和隔离检查后进入工作台。"} />
-                          </p>
+                          {(status.safety?.error || job.error || status.network_error) && (
+                            <p role="alert">
+                              <SafetyMessage message={status.safety?.error || job.error || status.network_error} />
+                            </p>
+                          )}
                           <div className="initialization-recovery">
                             <button className="primary" disabled={Boolean(connectionError)} onClick={checkNetwork}>运行网络与隔离检查</button>
                           </div>
@@ -516,7 +511,7 @@ function Initialization({ initial, onComplete }) {
               {step === "proxy" && (
                 <button
                   className="primary"
-                  disabled={busy || proxyDirty || (!account?.guest_system && !pending && !validGuestChoice(choice)) || needsProxySetup(null, status, proxy) || Boolean(connectionError)}
+                  disabled={busy || proxyDirty || (!nativeGuest && !pending && !validGuestChoice(choice)) || needsProxySetup(null, status, proxy) || Boolean(connectionError)}
                   onClick={install}
                 >
                   {submitting ? <LoaderCircle size={14} className="spin" /> : null}开始安装

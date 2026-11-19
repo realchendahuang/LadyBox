@@ -15,7 +15,7 @@ type resourceEvidence struct {
 	PIDs        int64 `json:"pids"`
 }
 
-func (r *Runtime) resourceSlice() string { return "cage" + r.identity + ".slice" }
+func (r *Runtime) resourceSlice() string { return "ws" + r.identity + ".slice" }
 
 // Read the host-owned parent cgroup, outside the guest's writable namespace,
 // and verify that systemd placed this exact container scope underneath it.

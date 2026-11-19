@@ -17,7 +17,7 @@ test("stdio requests are serialized, preserve component errors and reject wire c
   } finally {client.close();}
 });
 test("missing guest payload offers installation without spawning a host VPN", async()=>{
- const client=createTailnetClient({executable:"/nonexistent-cage-tailnet",start:()=>{throw Error("must not spawn")}});
+ const client=createTailnetClient({executable:"/nonexistent-ws-tailnet",start:()=>{throw Error("must not spawn")}});
  assert.equal((await client.request({action:"status"})).installed,false);
 });
 test("service destinations are validated and forwarded through the same private protocol", async () => {

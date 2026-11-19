@@ -8,7 +8,7 @@ const inputs = [], status = { installed: true, running: true, screen: true, inpu
 let image, geometry = "input-geometry-1";
 const { page, browser, errors } = await createWorkbench({
   async beforeNavigate(page, state) {
-    state.account.guest_system = state.status.guest_system = "macos";
+    state.status.guest_system = "macos";
     state.status.vm_running = state.status.ready = true;
     if (chrome) {
       status.surface = "browser";

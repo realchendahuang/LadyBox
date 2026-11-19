@@ -24,18 +24,14 @@ func Download(ctx context.Context, address, target, name, accept, cache, digest 
 	// Parallel ranges need separate TCP connections, including behind proxies.
 	tr.ForceAttemptHTTP2 = false
 	defer tr.CloseIdleConnections()
-	resolve := tr.Proxy
-	tr.Proxy = func(req *http.Request) (*url.URL, error) {
-		proxy, err := resolve(req)
-		route := "主机直连"
-		if err != nil {
-			route = "主机代理解析失败"
-		} else if proxy != nil {
-			route = "主机代理"
+	var configuredProxy *url.URL
+	if raw := strings.TrimSpace(os.Getenv("CAGE_MANAGED_DOWNLOAD_PROXY")); raw != "" {
+		if u, err := proxyURL(raw); err == nil {
+			configuredProxy = u
 		}
-		fmt.Fprintf(out, "%s：%s\n", name, route)
-		return proxy, err
 	}
+	resolve := tr.Proxy
+	tr.Proxy = downloadProxyResolver(name, configuredProxy, resolve, out)
 	client := &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, previous []*http.Request) error {
 		if req.URL.Scheme != "https" || req.URL.User != nil || len(previous) >= 5 {
 			return errors.New("下载重定向无效")
@@ -70,6 +66,33 @@ func Download(ctx context.Context, address, target, name, accept, cache, digest 
 		}
 		return os.RemoveAll(partial + ".ranges")
 	})
+}
+
+func downloadProxyResolver(name string, configuredProxy *url.URL, resolve func(*http.Request) (*url.URL, error), out io.Writer) func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		if configuredProxy != nil {
+			fmt.Fprintf(out, "%s：已配置出口代理\n", name)
+			return configuredProxy, nil
+		}
+		proxy, err := resolve(req)
+		route := "主机直连"
+		if err != nil {
+			route = "主机代理解析失败"
+		} else if proxy != nil {
+			route = "主机代理"
+		}
+		fmt.Fprintf(out, "%s：%s\n", name, route)
+		if err == nil && proxy == nil && isAnthropicDownloadHost(req.URL.Hostname()) {
+			fmt.Fprintf(out, "%s：警告：当前通过主机直连访问 %s（未配置代理）\n", name, req.URL.Hostname())
+		}
+		return proxy, err
+	}
+}
+
+func isAnthropicDownloadHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	return host == "claude.ai" || strings.HasSuffix(host, ".claude.ai") ||
+		host == "anthropic.com" || strings.HasSuffix(host, ".anthropic.com")
 }
 
 func downloadAttempts(ctx context.Context, client *http.Client, address, target, name, accept, digest string, out io.Writer) error {

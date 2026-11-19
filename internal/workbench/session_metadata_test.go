@@ -203,12 +203,6 @@ func TestSessionMetadataBidirectionalAndDurable(t *testing.T) {
 	if w := request(s, "POST", path+"/metadata", "https://other.invalid", `{"pinned":true}`, true); w.Code != http.StatusForbidden {
 		t.Fatal("cross-origin write", w.Code)
 	}
-	s.account.lock()
-	for _, action := range []string{"metadata", "delete"} {
-		if w := request(s, "POST", path+"/"+action, s.origin, `{}`, true); w.Code != http.StatusLocked {
-			t.Fatal("locked mutation", w.Code)
-		}
-	}
 }
 
 func TestSessionArchiveClosesBothListsAndRestores(t *testing.T) {

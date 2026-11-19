@@ -71,7 +71,7 @@ try {
     if (($secretsDir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$acl.AreAccessRulesProtected -or $unexpected.Count) {
         throw 'The test credential directory must have a private, protected Windows ACL.'
     }
-    foreach ($name in @('CageQaAdmin', 'CageQaUser')) {
+    foreach ($name in @('WsQaAdmin', 'WsQaUser')) {
         $path = Join-Path $secrets "$name.credential.xml"
         $qualified = "$guestComputer\$name"
         if (Test-Path -LiteralPath $path) {
@@ -90,7 +90,7 @@ try {
     $provision = Invoke-Command -Session $session -ArgumentList $VMId,$credentials[0],$credentials[1] -ScriptBlock {
         param($expected, [pscredential]$admin, [pscredential]$standard)
         $ErrorActionPreference = 'Stop'
-        $tag = "Cage isolated test VM $expected"
+        $tag = "Workbench isolated test VM $expected"
         $admins = Get-LocalGroup -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
         $users = Get-LocalGroup -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'))
         foreach ($credential in @($admin,$standard)) {
@@ -98,15 +98,15 @@ try {
             $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
             if ($u -and $u.Description -ne $tag) { throw "An unrelated guest account already uses the name $name." }
             if (!$u) { $u = New-LocalUser -Name $name -Password $credential.Password -Description $tag }
-            $group = if ($name -eq 'CageQaAdmin') { $admins } else { $users }
+            $group = if ($name -eq 'WsQaAdmin') { $admins } else { $users }
             if (!(Get-LocalGroupMember -Group $group | Where-Object { $_.SID -eq $u.SID })) {
                 Add-LocalGroupMember -Group $group -Member $u
             }
-            if ($name -eq 'CageQaUser' -and (Get-LocalGroupMember -Group $admins | Where-Object { $_.SID -eq $u.SID })) {
+            if ($name -eq 'WsQaUser' -and (Get-LocalGroupMember -Group $admins | Where-Object { $_.SID -eq $u.SID })) {
                 throw 'The test desktop user is unexpectedly an administrator.'
             }
         }
-        [pscustomobject]@{ Computer = $env:COMPUTERNAME; Admin = 'CageQaAdmin'; DesktopUser = 'CageQaUser' }
+        [pscustomobject]@{ Computer = $env:COMPUTERNAME; Admin = 'WsQaAdmin'; DesktopUser = 'WsQaUser' }
     }
     # Authenticate a fresh VMBus session using the new administrator.
     $verified = Invoke-Command -VMId $VMId -Credential $credentials[0] -ScriptBlock { [Security.Principal.WindowsIdentity]::GetCurrent().Name }
@@ -114,7 +114,7 @@ try {
     [pscustomobject]@{
         VMId = $VMId; Computer = $provision.Computer; Admin = $provision.Admin; StandardDesktopUser = $provision.DesktopUser
         PowerShellDirectVerified = $true
-        AdminCredentialFile = Join-Path $secrets 'CageQaAdmin.credential.xml'
-        DesktopCredentialFile = Join-Path $secrets 'CageQaUser.credential.xml'
+        AdminCredentialFile = Join-Path $secrets 'WsQaAdmin.credential.xml'
+        DesktopCredentialFile = Join-Path $secrets 'WsQaUser.credential.xml'
     }
 } finally { Remove-PSSession -Session $session }

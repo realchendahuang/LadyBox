@@ -106,7 +106,7 @@ func TestDeviceChecksSavedOptionsAndIdentityConsistency(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, _ := evaluateDevice(p, v)
-	if checkState(items, "user-agent") != "passed" || checkState(items, "webgl-render") != "failed" || checkState(items, "canvas-render") != "failed" {
+	if checkState(items, "user-agent") != "passed" || checkState(items, "webgl-render") != "warning" || checkState(items, "canvas-render") != "failed" {
 		t.Fatal("saved privacy settings were not checked against actual capability")
 	}
 	v.WebGL.State = "unavailable"

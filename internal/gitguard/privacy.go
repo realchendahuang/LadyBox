@@ -3,7 +3,7 @@ package gitguard
 import (
 	"context"
 	"net/url"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,16 +12,91 @@ import (
 )
 
 // IdentityLeak describes a host personal identity or embedded credential inside
-// a repository's local .git/config that could leak into guest agent sessions.
+// a repository's local Git metadata or commit history that could leak into guest sessions.
 type IdentityLeak struct {
 	Key    string `json:"key"`
 	Kind   string `json:"kind"`
 	Detail string `json:"detail"`
 }
 
-// ScanIdentityLeaks inspects only the repository's local .git/config (never
-// host global config, which is not shared into the guest) for personal author
-// email/name overrides or embedded HTTP credentials in remote URLs.
+func isBenignGitEmail(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return lower == "" ||
+		strings.HasSuffix(lower, ".noreply.github.com") ||
+		strings.HasSuffix(lower, "@users.noreply.github.com") ||
+		strings.HasSuffix(lower, "@localhost") ||
+		strings.HasSuffix(lower, ".local") ||
+		strings.HasSuffix(lower, ".invalid")
+}
+
+func hasEmbeddedURLCredentials(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil || u.User == nil {
+		return false
+	}
+	if _, hasPass := u.User.Password(); hasPass {
+		return true
+	}
+	user := u.User.Username()
+	return user != "" && !strings.EqualFold(user, "git")
+}
+
+func resolveLocalGitConfigs(realProject string) []string {
+	dotGit := filepath.Join(realProject, ".git")
+	st, err := os.Lstat(dotGit)
+	if err != nil {
+		return nil
+	}
+	if st.IsDir() {
+		cfg := filepath.Join(dotGit, "config")
+		if _, err := os.Stat(cfg); err == nil {
+			return []string{cfg}
+		}
+		return nil
+	}
+	if !st.Mode().IsRegular() || st.Size() > 4096 {
+		return nil
+	}
+	raw, err := os.ReadFile(dotGit)
+	if err != nil {
+		return nil
+	}
+	line := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(strings.ToLower(line), "gitdir:") {
+		return nil
+	}
+	gitDir := strings.TrimSpace(line[len("gitdir:"):])
+	if gitDir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(realProject, gitDir)
+	}
+	gitDir = filepath.Clean(gitDir)
+	var configs []string
+	for _, candidate := range []string{filepath.Join(gitDir, "config"), filepath.Join(gitDir, "config.worktree")} {
+		if _, err := os.Stat(candidate); err == nil {
+			configs = append(configs, candidate)
+		}
+	}
+	if commonBytes, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil && len(commonBytes) <= 4096 {
+		commonDir := strings.TrimSpace(string(commonBytes))
+		if commonDir != "" {
+			if !filepath.IsAbs(commonDir) {
+				commonDir = filepath.Join(gitDir, commonDir)
+			}
+			commonCfg := filepath.Join(filepath.Clean(commonDir), "config")
+			if _, err := os.Stat(commonCfg); err == nil {
+				configs = append(configs, commonCfg)
+			}
+		}
+	}
+	return configs
+}
+
+// ScanIdentityLeaks inspects only the repository's local Git configuration
+// (supporting both standard .git directories and worktree/submodule .git files,
+// without reading host global config) plus recent commit author/committer emails.
 func ScanIdentityLeaks(ctx context.Context, project string) []IdentityLeak {
 	if !gitx.Have() || project == "" {
 		return nil
@@ -30,17 +105,7 @@ func ScanIdentityLeaks(ctx context.Context, project string) []IdentityLeak {
 	if !ok {
 		return nil
 	}
-	localCfg := filepath.Join(realProject, ".git", "config")
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	cmd := gitx.Untrusted(cctx, "config", "--file", localCfg, "--list", "-z")
-	cmd.WaitDelay = 2 * time.Second
-	out, err := cmd.Output()
-	if err != nil {
-		var ee *exec.ExitError
-		_ = ee
-		return nil
-	}
+	cfgFiles := resolveLocalGitConfigs(realProject)
 	var leaks []IdentityLeak
 	seen := map[string]bool{}
 	add := func(key, kind, detail string) {
@@ -50,25 +115,61 @@ func ScanIdentityLeaks(ctx context.Context, project string) []IdentityLeak {
 			leaks = append(leaks, IdentityLeak{Key: key, Kind: kind, Detail: detail})
 		}
 	}
-	for _, entry := range strings.Split(string(out), "\x00") {
-		if entry == "" {
+	for _, localCfg := range cfgFiles {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		cmd := gitx.Untrusted(cctx, "config", "--file", localCfg, "--list", "-z")
+		cmd.WaitDelay = 2 * time.Second
+		out, err := cmd.Output()
+		cancel()
+		if err != nil {
 			continue
 		}
-		key, val, ok := strings.Cut(entry, "\n")
-		if !ok {
-			continue
-		}
-		lk := strings.ToLower(strings.TrimSpace(key))
-		val = strings.TrimSpace(val)
-		switch {
-		case lk == "user.email" && val != "" && !strings.HasSuffix(strings.ToLower(val), ".noreply.github.com") && !strings.HasSuffix(strings.ToLower(val), "@localhost"):
-			add(key, "author_email", "仓库本地 .git/config 显式配置了提交邮箱，客机内可读取")
-		case lk == "user.signingkey" && val != "":
-			add(key, "signing_key", "仓库本地 .git/config 包含签名密钥标识")
-		case strings.HasPrefix(lk, "remote.") && strings.HasSuffix(lk, ".url") && val != "":
-			if u, err := url.Parse(val); err == nil && u.User != nil {
-				if _, hasPass := u.User.Password(); hasPass || u.User.Username() != "" && !strings.EqualFold(u.User.Username(), "git") {
+		for _, entry := range strings.Split(string(out), "\x00") {
+			if entry == "" {
+				continue
+			}
+			key, val, ok := strings.Cut(entry, "\n")
+			if !ok {
+				continue
+			}
+			lk := strings.ToLower(strings.TrimSpace(key))
+			val = strings.TrimSpace(val)
+			switch {
+			case lk == "user.email" && !isBenignGitEmail(val):
+				add(key, "author_email", "仓库本地 Git 配置显式包含提交邮箱，客机内可读取")
+			case lk == "user.name" && val != "":
+				add(key, "author_name", "仓库本地 Git 配置显式包含提交者姓名，可能暴露宿主机身份")
+			case lk == "user.signingkey" && val != "":
+				add(key, "signing_key", "仓库本地 Git 配置包含签名密钥标识")
+			case strings.HasPrefix(lk, "remote.") && (strings.HasSuffix(lk, ".url") || strings.HasSuffix(lk, ".pushurl")) && val != "":
+				if hasEmbeddedURLCredentials(val) {
 					add(key, "remote_credentials", "远端仓库 URL 内嵌了用户名或访问凭据")
+				}
+			case strings.HasPrefix(lk, "url.") && (strings.HasSuffix(lk, ".insteadof") || strings.HasSuffix(lk, ".pushinsteadof")):
+				rawBase := key[4:]
+				if idx := strings.LastIndexByte(rawBase, '.'); idx > 0 && hasEmbeddedURLCredentials(rawBase[:idx]) {
+					add(key, "url_rewrite_credentials", "Git URL 重写规则内嵌了访问凭据或令牌")
+				}
+			case strings.HasPrefix(lk, "http.") && strings.HasSuffix(lk, ".extraheader") && val != "":
+				lv := strings.ToLower(val)
+				if strings.Contains(lv, "authorization") || strings.Contains(lv, "bearer ") || strings.Contains(lv, "basic ") || strings.Contains(lv, "token") {
+					add(key, "http_extraheader", "仓库本地 Git 配置包含 HTTP 认证头凭据")
+				}
+			}
+		}
+	}
+
+	if _, err := os.Lstat(filepath.Join(realProject, ".git")); err == nil {
+		logCtx, logCancel := context.WithTimeout(ctx, 3*time.Second)
+		defer logCancel()
+		logCmd := gitx.Untrusted(logCtx, "-C", realProject, "log", "-n", "5", "--format=%ae%n%ce")
+		logCmd.WaitDelay = 2 * time.Second
+		if logOut, logErr := logCmd.Output(); logErr == nil {
+			for _, line := range strings.Split(string(logOut), "\n") {
+				email := strings.TrimSpace(line)
+				if email != "" && !isBenignGitEmail(email) {
+					add("git.log.email", "history_email", "近期 Git 提交历史包含非匿名个人邮箱，Claude 读取 git log 时可能关联历史身份")
+					break
 				}
 			}
 		}

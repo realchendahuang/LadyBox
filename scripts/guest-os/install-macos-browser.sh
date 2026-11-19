@@ -2,15 +2,15 @@
 # Run as the administrator inside the prepared virtual Mac. All media are local.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-[[ ( $# == 1 || ( $# == 2 && $2 == --update-tools ) ) && $EUID == 0 && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
-[[ -f /var/db/cage-guest-os && ! -L /var/db/cage-guest-os && $(stat -f %u /var/db/cage-guest-os) == 0 && $(cat /var/db/cage-guest-os) == macos ]] || exit 1
+[[ ( $# == 1 || ( $# == 2 && $2 == --update-tools ) ) && $EUID == 0 && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
+[[ -f /var/db/ws-guest-os && ! -L /var/db/ws-guest-os && $(stat -f %u /var/db/ws-guest-os) == 0 && $(cat /var/db/ws-guest-os) == macos ]] || exit 1
 src=$(cd "$(dirname "$0")" && pwd)
 . "$src/macos-guest-arch.sh"
 media=$(cd "$1" && pwd)
 base=/usr/local/libexec
-tools="$base/cage-workbench-browser-4.145.0-pw1.65.0"
+tools="$base/ws-workbench-browser-4.145.0-pw1.65.0"
 mkdir -p "$base"
-stage=$(mktemp -d "$base/.cage-browser.XXXXXXXX")
+stage=$(mktemp -d "$base/.ws-browser.XXXXXXXX")
 volume="$stage/volume"
 trap 'if mount | grep -Fq " on $volume ("; then hdiutil detach "$volume" >/dev/null; fi; rm -rf "$stage"' EXIT
 umask 022
@@ -59,8 +59,8 @@ if [[ ! -e $app || ${2:-} == --update-tools ]]; then
 fi
 codesign --verify --strict -R="$requirement" "$app"
 sources=$(cd "$(dirname "$0")" && pwd)
-install -m 644 "$sources/macos-browser.mjs" "$base/cage-macos-browser.mjs"
-install -m 755 "$sources/cage-macos-editor" "$base/cage-macos-editor"
+install -m 644 "$sources/macos-browser.mjs" "$base/ws-macos-browser.mjs"
+install -m 755 "$sources/cage-macos-editor" "$base/ws-macos-editor"
 if [[ -f "$media/native-browser/macos-native-browser.mjs" ]]; then
     cp -R "$media/native-browser" "$stage/controller"
 else
@@ -68,5 +68,5 @@ else
 fi
 install -d "$tools/controller" "$tools/controller/modules"
 install -m 644 "$stage/controller/"*.mjs "$stage/controller/browser-check.html" "$tools/controller/"
-install -m 755 "$stage/controller/cage-tailnet" "$tools/controller/cage-tailnet"
+install -m 755 "$stage/controller/ws-tailnet" "$tools/controller/ws-tailnet"
 install -m 644 "$stage/controller/modules/"*.mjs "$tools/controller/modules/"

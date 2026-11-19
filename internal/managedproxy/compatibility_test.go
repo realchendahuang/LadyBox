@@ -52,7 +52,7 @@ func TestProtocolOptionsSurviveImportStoreAndRuntime(t *testing.T) {
 				t.Fatal("runtime lost the imported node", err)
 			}
 			want := original.Proxies[0]
-			want["name"], want["udp"] = loaded.Selected, false
+			want["name"], want["udp"], want["ip-version"] = loaded.Selected, false, "ipv4"
 			if !reflect.DeepEqual(generated.Proxies[0], want) {
 				t.Fatal("protocol fields changed during import, persistence or runtime generation")
 			}

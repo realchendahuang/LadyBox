@@ -79,7 +79,7 @@ try {
   await page.getByRole("button", { name: "应用代理", exact: true }).click();
   await page.getByText("核心运行中", { exact: false }).waitFor();
   await page.waitForFunction(() => !document.querySelector(".proxy-progress"));
-  await page.getByText("没有未保存的修改", { exact: true }).waitFor();
+  await page.waitForFunction(() => !document.querySelector(".save-note"));
   async function state() { return page.evaluate(() => fetch("/api/proxy").then((r) => r.json())); }
   let p = await state(); assert.equal(p.running, true); assert.equal(p.active, true); assert.equal(p.port, port);
   const firstRevision = p.revision;

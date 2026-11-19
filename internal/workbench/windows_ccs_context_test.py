@@ -45,9 +45,10 @@ class ActualContextTests(unittest.TestCase):
                 def wait(self):return 0
                 def close(self):events.append('closed')
             channel={'ROOT':root,'__file__':str(Path(__file__).with_name('cli_channel.py')),'identifier':lambda value:str(uuid.UUID(value)),
+                     'client_runtime':lambda:{'command':lambda script,args=():['fixture-python',script,*args],'path':str,'environment':lambda env:env},
                      'read_json':lambda path,default=None:json.loads(path.read_text()) if path.exists() else default,
                      'state_file':state_file,'save':lambda path,value:path.write_text(json.dumps(value))}
-            with patch.dict(os.environ,{'WS_CLI_BINARY':'trusted-native.exe','CAGE_CLI_IDENTITY_HELPER':'fixture-identity.py','DYNAMIC_PROXY_TOKEN':'fixture-only'}),patch.object(runpy,'run_path',return_value=identity),patch.dict(actual.__globals__,{'CliProcess':Process}):
+            with patch.dict(os.environ,{'WS_CLI_BINARY':'trusted-native.exe','CAGE_CLI_IDENTITY_HELPER':'fixture-identity.py','DYNAMIC_PROXY_TOKEN':'fixture-only'}),patch.dict(platform['_controller_context'],{'WS_CLI_BINARY':'trusted-native.exe','CAGE_CLI_IDENTITY_HELPER':'fixture-identity.py'}),patch.object(runpy,'run_path',return_value=identity),patch.dict(actual.__globals__,{'CliProcess':Process}):
                 if failure and resume:
                     with self.assertRaisesRegex(ValueError,'暂时无法核验'):actual(str(request),channel)
                 else:self.assertEqual(actual(str(request),channel),0)

@@ -47,7 +47,7 @@ internal static class NativeSafetyRpc
             var port=input["control_port"]?.GetValue<int>() ?? 0;
             if(port is <1 or >65535)throw new InvalidDataException("safety_request_invalid");
             progress.Stage="public-tcp";result["public_connected"]=await Connect("1.1.1.1",443,AddressFamily.InterNetwork,token);
-            result["management_connected"]=await Connect("192.168.5.2",port,AddressFamily.InterNetwork,token);
+            result["management_connected"]=await Connect("192.168.127.1",port,AddressFamily.InterNetwork,token);
             result["ipv6_connected"]=await Connect("2606:4700:4700::1111",443,AddressFamily.InterNetworkV6,token);
             result["ipv6_default_routes"]=NetworkInterface.GetAllNetworkInterfaces().Sum(n=>n.GetIPProperties().GatewayAddresses.Count(g=>g.Address.AddressFamily==AddressFamily.InterNetworkV6));
             var nonce=Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
@@ -61,7 +61,7 @@ internal static class NativeSafetyRpc
             progress.Stage="project-grant";var directory=ProjectRpc.Resolve(id,grant);
             var name=input["shared_name"]?.GetValue<string>() ?? "";
             var challenge=input["challenge"]?.GetValue<string>() ?? "";
-            if(name.Length is <1 or >255 || Path.GetFileName(name)!=name || !name.StartsWith(".cage-share-probe-",StringComparison.Ordinal) || challenge.Length!=64 || challenge.Any(c=>!char.IsAsciiHexDigit(c)))throw new InvalidDataException("safety_file_invalid");
+            if(name.Length is <1 or >255 || Path.GetFileName(name)!=name || !name.StartsWith(".ws-share-probe-",StringComparison.Ordinal) || challenge.Length!=64 || challenge.Any(c=>!char.IsAsciiHexDigit(c)))throw new InvalidDataException("safety_file_invalid");
             var file=Path.Combine(directory,name);
             progress.Stage="shared-read";var original=await File.ReadAllTextAsync(file,token);
             result["shared_file"]=original==challenge;
@@ -69,7 +69,7 @@ internal static class NativeSafetyRpc
             // Probe the host's private sibling through the confined virtual root.
             // The client can select no absolute path or content to retrieve.
             progress.Stage="private-scope";var privateName=input["private_name"]?.GetValue<string>() ?? "";
-            if(Path.GetFileName(privateName)!=privateName || !privateName.StartsWith(".cage-private-probe-",StringComparison.Ordinal))throw new InvalidDataException("safety_file_invalid");
+            if(Path.GetFileName(privateName)!=privateName || !privateName.StartsWith(".ws-private-probe-",StringComparison.Ordinal))throw new InvalidDataException("safety_file_invalid");
             result["private_file"]=File.Exists(Path.Combine(directory,privateName)) ? "reachable" : "unreachable";
         }
         if(!available())throw new InvalidDataException("requires_gui_login");

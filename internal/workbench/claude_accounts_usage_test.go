@@ -159,7 +159,7 @@ func TestClaudeUsageUnregisteredDefaultRequiresTheDisplayedIdentity(t *testing.T
 }
 
 func TestClaudeUsageBatchBoundedAndCancellable(t *testing.T) {
-	for _, how := range []string{"lock", "stop"} {
+	for _, how := range []string{"close", "stop"} {
 		t.Run(how, func(t *testing.T) {
 			s, list := usageServer(t, 40)
 			entered := make(chan string, 40)
@@ -200,8 +200,8 @@ func TestClaudeUsageBatchBoundedAndCancellable(t *testing.T) {
 			if w := request(s, "POST", "/api/claude-accounts", s.origin, body, true); w.Code != http.StatusConflict {
 				t.Fatal("per-account probes exceeded global limit", w.Code)
 			}
-			if how == "lock" {
-				s.account.lock()
+			if how == "close" {
+				s.beginClose()
 			} else {
 				s.mu.Lock()
 				s.ready = false

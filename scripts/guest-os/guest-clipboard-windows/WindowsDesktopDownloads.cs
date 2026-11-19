@@ -102,9 +102,9 @@ internal static class WindowsDesktopDownloads
     {
         if (directory is not null) return directory;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var root = Path.Combine(home, "Cage", "DesktopDownloads");
+        var root = Path.Combine(home, "Workbench", "DesktopDownloads");
         using var user = WindowsIdentity.GetCurrent();
-        foreach (var path in new[] { Path.Combine(home, "Cage"), root })
+        foreach (var path in new[] { Path.Combine(home, "Workbench"), root })
         {
             Directory.CreateDirectory(path);
             var info = new DirectoryInfo(path);

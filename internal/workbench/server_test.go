@@ -36,12 +36,7 @@ func testServer(t *testing.T) *Server {
 	if e := writePrivate(path, c); e != nil {
 		t.Fatal(e)
 	}
-	// Non-account tests exercise an already unlocked workbench. Account tests
-	// replace this in-memory fixture with the real persisted account store.
-	account := &localAccount{path: filepath.Join(profile, "account.json"), record: &accountRecord{Version: 1, Username: "Test"}}
-	account.setKey(make([]byte, 32))
-	t.Cleanup(account.lock)
-	return &Server{account: account, profile: profile, configPath: path, origin: "http://localhost:17777", token: strings.Repeat("a", 64), session: strings.Repeat("b", 64), preferences: Preferences{Keyboard: "mac"}}
+	return &Server{profile: profile, configPath: path, origin: "http://localhost:17777", token: strings.Repeat("a", 64), session: strings.Repeat("b", 64), preferences: Preferences{Keyboard: "mac"}}
 }
 
 // Fixtures for network policy tests need a published state without executing

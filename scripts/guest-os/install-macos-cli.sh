@@ -2,9 +2,9 @@
 # Offline installation. Only Cage-owned guest tools are published.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-[[ ( $# == 1 || ( $# == 2 && $2 == --components ) ) && $1 == /* && $EUID == 0 && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
+[[ ( $# == 1 || ( $# == 2 && $2 == --components ) ) && $1 == /* && $EUID == 0 && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
 components=${2:-}
-marker=/var/db/cage-guest-os
+marker=/var/db/ws-guest-os
 [[ ! -L $marker && -f $marker && $(stat -f %u "$marker") == 0 && $(cat "$marker") == macos ]] || exit 1
 mode=$(stat -f %OLp "$marker")
 (( (8#$mode & 022) == 0 )) || exit 1
@@ -24,13 +24,13 @@ CAGE_MACOS_GUEST_ARCH=$(uname -m)
 umask 022
 base=/usr/local/libexec
 mkdir -p "$base" /usr/local/bin
-work=$(mktemp -d "$base/.cage-cli-install.XXXXXXXX")
+work=$(mktemp -d "$base/.ws-cli-install.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 cp "$kit"/{macos-cli.py,cli_channel.py,cli_channel.resume.md,claude_account_resume.md,claude-account.py,client_runtime.py} .
-runtime="$base/cage-cli-runtime-2.1.311-py3.13.18-git2.56.0"
-github="$base/cage-gh-2.103.3"
-current="$base/cage-cli"
+runtime="$base/ws-cli-runtime-2.1.311-py3.13.18-git2.56.0"
+github="$base/ws-gh-2.103.3"
+current="$base/ws-cli"
 verify_claude() {
     codesign --verify --strict --architecture "$CAGE_MACOS_NATIVE_ARCH" -R '=anchor apple generic and identifier "com.anthropic.claude-code" and certificate leaf[subject.OU] = "Q6L2SF6YDW"' "$1"
 }
@@ -133,7 +133,7 @@ GIT
     publish_dir tools "$runtime"
 fi
 revision=$({ shasum -a 256 macos-cli.py cli_channel.py cli_channel.resume.md claude_account_resume.md claude-account.py client_runtime.py "$claude"; if [[ -x $github/bin/gh ]]; then echo gh-2.103.3; fi; } | shasum -a 256 | cut -c1-16)
-target="$base/cage-cli-2.$revision"
+target="$base/ws-cli-2.$revision"
 if [[ -d $target ]]; then
     intact=yes
     for name in macos-cli.py cli_channel.py cli_channel.resume.md client_runtime.py; do
@@ -165,7 +165,7 @@ if [[ ! -d $target ]]; then
     publish_dir helpers "$target"
 fi
 if [[ -e $current || -L $current ]]; then
-    [[ -L $current && $(readlink "$current") == "$base"/cage-cli-2.* ]] || exit 1
+    [[ -L $current && $(readlink "$current") == "$base"/ws-cli-2.* ]] || exit 1
 fi
 ln -s "$target" "$work/current"
 mv -fh "$work/current" "$current"

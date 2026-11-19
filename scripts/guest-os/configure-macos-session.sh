@@ -2,14 +2,14 @@
 # Root configures only the installer-bound ordinary account inside a Cage VM.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-[[ $# == 2 && $EUID == 0 && $(uname -s) == Darwin && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/cage-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
+[[ $# == 2 && $EUID == 0 && $(uname -s) == Darwin && ( $(sysctl -n hw.model) =~ ^VirtualMac[0-9]+,[0-9]+$ || $(/usr/local/libexec/ws-guest-check --check >/dev/null 2>&1; echo $?) == 0 ) ]] || exit 1
 user=$1
 installation=$2
-[[ $user =~ ^[a-z][a-z0-9_]{0,30}$ && $user != root && $user != cageprovision && $user != cagesetup ]] || exit 1
-[[ -f /var/db/cage-guest-os && ! -L /var/db/cage-guest-os && $(stat -f %u /var/db/cage-guest-os) == 0 && $(cat /var/db/cage-guest-os) == macos ]] || exit 1
-receipt=/var/db/cage-initial-setup/account.json
+[[ $user =~ ^[a-z][a-z0-9_]{0,30}$ && $user != root && $user != wsprovision && $user != wssetup ]] || exit 1
+[[ -f /var/db/ws-guest-os && ! -L /var/db/ws-guest-os && $(stat -f %u /var/db/ws-guest-os) == 0 && $(cat /var/db/ws-guest-os) == macos ]] || exit 1
+receipt=/var/db/ws-initial-setup/account.json
 [[ -f $receipt && ! -L $receipt && $(stat -f %u "$receipt") == 0 && $(plutil -extract installation raw "$receipt") == "$installation" ]] || exit 1
-bound_user=$(plutil -extract user raw "$receipt" 2>/dev/null || echo cage)
+bound_user=$(plutil -extract user raw "$receipt" 2>/dev/null || echo devuser)
 [[ $bound_user == "$user" ]] || exit 1
 phase=$(plutil -extract state raw "$receipt")
 [[ $phase == ready ]] || exit 1
@@ -25,7 +25,7 @@ fi
 existing=$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || true)
 [[ -z $existing || $existing == "$user" ]] || exit 1
 umask 077
-tmp=$(mktemp /etc/cage-autologin.XXXXXXXX)
+tmp=$(mktemp /etc/ws-autologin.XXXXXXXX)
 trap 'rm -f "$tmp"' EXIT
 # macOS's system auto-login record is reversible and root-readable. The host
 # copy is separately encrypted with the Cage account key. No password argument.
@@ -45,7 +45,7 @@ defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string 
 defaults write /Library/Preferences/com.apple.loginwindow autoLoginUserUID -int "$(id -u "$user")"
 # Match Lima's first-login suppression for the ordinary account. Its generated
 # plist contains the current OS build/version stamps and no credentials.
-provision=cageprovision
+provision=wsprovision
 source=/Users/$provision/Library/Preferences/com.apple.SetupAssistant.plist
 if [[ -f $source && ! -L $source ]]; then
     cat "$source" | sudo -Hu "$user" /bin/bash -ec '

@@ -66,19 +66,21 @@ func TestMacOSWorkbenchLocalViewIsolation(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%s trusted=%v: got %d; want %d", path, trusted, w.Code, want)
 		}
-		if path == "/api/account" && trusted && !strings.Contains(w.Body.String(), `"guest_system":"macos"`) {
+		if path == "/api/status" && trusted && !strings.Contains(w.Body.String(), `"guest_system":"macos"`) {
 			t.Fatal("trusted view did not select the macOS workbench")
 		}
 	}
-	check("/api/account", false, http.StatusForbidden)
-	check("/api/account", true, http.StatusOK)
-	r := httptest.NewRequest("GET", s.origin+"/api/account", nil)
+	check("/api/status", false, http.StatusForbidden)
+	check("/api/status", true, http.StatusOK)
+	r := httptest.NewRequest("GET", s.origin+"/api/status", nil)
 	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
 	r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	var account accountView
-	if err := json.Unmarshal(w.Body.Bytes(), &account); err != nil || account.MacOSGuestUser != "guestdev" {
+	var status struct {
+		MacOSGuestUser string `json:"macos_guest_user"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || status.MacOSGuestUser != "guestdev" {
 		t.Fatalf("actual guest login was not returned: %s", w.Body.String())
 	}
 
@@ -242,7 +244,7 @@ func TestPendingMacOSInstallQuarantinesWorkbench(t *testing.T) {
 }
 
 func TestMacOSSetupAdministratorIdentity(t *testing.T) {
-	for _, user := range []string{"cage", "cageprovision"} {
+	for _, user := range []string{"devuser", "wsprovision"} {
 		t.Run(user, func(t *testing.T) {
 			s := testServer(t)
 			s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "cage"}
@@ -256,7 +258,7 @@ func TestMacOSSetupAdministratorIdentity(t *testing.T) {
 			if cmd.Err != nil {
 				t.Fatal(cmd.Err)
 			}
-			if !slices.Contains(cmd.Args, user) || cmd.Args[len(cmd.Args)-1] != "exec /usr/bin/sudo -S -p '' /usr/local/libexec/cage-finish-initial-setup < /Users/"+user+"/password" {
+			if !slices.Contains(cmd.Args, user) || cmd.Args[len(cmd.Args)-1] != "exec /usr/bin/sudo -S -p '' /usr/local/libexec/ws-finish-initial-setup < /Users/"+user+"/password" {
 				t.Fatalf("incorrect setup identity: %v", cmd.Args)
 			}
 		})

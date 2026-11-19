@@ -7,7 +7,7 @@ import stat
 import subprocess
 
 
-def snapshot(receipt=Path('/var/db/cage-components.json')):
+def snapshot(receipt=Path('/var/db/ws-components.json')):
     result = {'manifest': None, 'tools': {}, 'installed': False, 'missing': []}
     try:
         info = receipt.lstat()
@@ -22,7 +22,7 @@ def snapshot(receipt=Path('/var/db/cage-components.json')):
             if not target:
                 continue
             if ('..' in Path(target).parts or not
-                    (target.startswith('/Applications/Cage') or target.startswith('/usr/local/libexec/cage-'))):
+                    (target.startswith('/Applications/Workspace ') or target.startswith('/Applications/Ws') or target.startswith('/usr/local/libexec/ws-'))):
                 raise ValueError('invalid component target')
             file = Path(target)
             try:
@@ -41,7 +41,7 @@ def snapshot(receipt=Path('/var/db/cage-components.json')):
         result['error'] = '客机尚无可核验的组件记录，请同步环境组件。'
     # Launching code-server, even with --version, can create a user config
     # and print its path before the version on first use.
-    editor = Path('/usr/local/libexec/cage-workbench-browser-4.145.0-pw1.65.0/editor')
+    editor = Path('/usr/local/libexec/ws-workbench-browser-4.145.0-pw1.65.0/editor')
     result['tools']['code_server'] = ''
     try:
         package = json.loads((editor / 'package.json').read_text())
@@ -51,11 +51,11 @@ def snapshot(receipt=Path('/var/db/cage-components.json')):
         pass
     commands = {
         'chromium': ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '--version'],
-        'claude': ['/usr/local/libexec/cage-cli/bin/claude', '--version'],
-        'python': ['/usr/local/libexec/cage-cli/bin/python3', '--version'],
-        'git': ['/usr/local/libexec/cage-cli/bin/git', '--version'],
-        'gh': ['/usr/local/libexec/cage-cli/bin/gh', '--version'],
-        'node': ['/usr/local/libexec/cage-node-v24.22.2/bin/node', '--version'],
+        'claude': ['/usr/local/libexec/ws-cli/bin/claude', '--version'],
+        'python': ['/usr/local/libexec/ws-cli/bin/python3', '--version'],
+        'git': ['/usr/local/libexec/ws-cli/bin/git', '--version'],
+        'gh': ['/usr/local/libexec/ws-cli/bin/gh', '--version'],
+        'node': ['/usr/local/libexec/ws-node-v24.22.2/bin/node', '--version'],
     }
     for name, command in commands.items():
         try:

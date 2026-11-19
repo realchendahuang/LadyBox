@@ -7,7 +7,7 @@ import (
 )
 
 const MacIPv6ProbePort = 49417
-const MacIPv6ProbePrefix = "Cage IPv6 link probe v1 "
+const MacIPv6ProbePrefix = "Workbench IPv6 link probe v1 "
 
 // ObserveDroppedIPv6 is called at the actual VM switch, before forwarding,
 // only when its instantiated network stack has no IPv6 protocol. Validate the

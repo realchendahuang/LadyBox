@@ -13,7 +13,7 @@ func validateHardwareOptions(o Options) error {
 		if home != "" && !homePattern.MatchString(home) {
 			return errors.New("主目录须为 /home/ 下独立的单层目录，仅含字母、数字、点、连字符或下划线")
 		}
-		if home == "/home/cage" || home == "/home/cage-browser" {
+		if home == "/home/cage" || home == "/home/cage-browser" || home == "/home/devuser" || home == "/home/webuser" {
 			return errors.New("主目录不能使用基础镜像的保留账户目录")
 		}
 	}
@@ -53,7 +53,7 @@ func validateHardwareOptions(o Options) error {
 
 func (p *Profile) WorkHomePath() string {
 	if p == nil {
-		return "/home/cage"
+		return "/home/devuser"
 	}
 	if p.WorkHome != "" {
 		return p.WorkHome
@@ -62,7 +62,7 @@ func (p *Profile) WorkHomePath() string {
 }
 func (p *Profile) BrowserHomePath() string {
 	if p == nil {
-		return "/home/cage-browser"
+		return "/home/webuser"
 	}
 	if p.BrowserHome != "" {
 		return p.BrowserHome

@@ -8,7 +8,7 @@ if ([guid](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\Guest\Para
 $manifest=$ManifestJSON|ConvertFrom-Json
 if ($manifest.protocol -ne 1 -or $manifest.system -cne 'windows-11' -or $manifest.revision -notmatch '^[a-f0-9]{64}$' -or
     @($manifest.files).Count -lt 1 -or @($manifest.files).Count -gt 10000) { throw '组件版本清单无效。' }
-$roots=@{bridge=(Join-Path $env:ProgramFiles ('Cage Guest Bridge\'+$VMId));network=(Join-Path $env:ProgramFiles ('Cage Guest Network\'+$VMId))}
+$roots=@{bridge=(Join-Path $env:ProgramFiles ('Workbench Guest Bridge\'+$VMId));network=(Join-Path $env:ProgramFiles ('Workbench Guest Network\'+$VMId))}
 $seen=@{}
 foreach ($entry in $manifest.files) {
     if (!$entry.target) { continue }
