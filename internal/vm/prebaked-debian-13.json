@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "distro": "debian-13",
+  "version": "0.1.8",
+  "base_build": "20260712-2537",
+  "images": []
+}

@@ -36,6 +36,7 @@ func (f *Fake) get(name string) (*vm.Instance, error) {
 	}
 	c := *v
 	c.Mounts = append([]vm.Mount(nil), v.Mounts...)
+	c.AdditionalDisks = append([]string(nil), v.AdditionalDisks...)
 	return &c, nil
 }
 
@@ -152,6 +153,13 @@ func apply(v *vm.Instance, s vm.Settings) {
 	}
 	if s.Mounts != nil {
 		v.Mounts = append([]vm.Mount(nil), (*s.Mounts)...)
+	}
+	if s.UserDataDisk != nil {
+		if *s.UserDataDisk == "" {
+			v.AdditionalDisks = nil
+		} else {
+			v.AdditionalDisks = []string{*s.UserDataDisk}
+		}
 	}
 }
 

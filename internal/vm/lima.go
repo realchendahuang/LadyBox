@@ -239,6 +239,9 @@ func fromLima(inst *limatype.Instance) *Instance {
 			}
 			out.Mounts = append(out.Mounts, mm)
 		}
+		for _, d := range c.AdditionalDisks {
+			out.AdditionalDisks = append(out.AdditionalDisks, d.Name)
+		}
 	}
 	return out
 }
@@ -289,6 +292,9 @@ func exprs(s Settings) ([]string, error) {
 			return nil, err
 		}
 		e = append(e, ".mounts = "+strings.TrimSuffix(j.String(), "\n"))
+	}
+	if s.UserDataDisk != nil {
+		e = append(e, userDataExprs(*s.UserDataDisk, currentGuestProfile())...)
 	}
 	return e, nil
 }
@@ -366,26 +372,10 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 	})
 }
 
-// All three locations must supply the exact release pinned by the embedded
-// template. In particular, never accept an unpinned daily image on fallback.
+// Select verified pre-baked Debian 13 golden images when configured, else
+// fall back to the pinned official genericcloud images and mirrors.
 func cageDebianImages(images []limatype.Image) ([]byte, error) {
-	const upstream = "https://cloud.debian.org/images/cloud/"
-	var candidates []limatype.Image
-	for _, img := range images {
-		suffix, ok := strings.CutPrefix(img.Location, upstream)
-		if !ok || img.Variant != "genericcloud" || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
-			continue
-		}
-		for _, base := range []string{upstream, "https://mirrors.nju.edu.cn/debian-cdimage/cloud/", "https://mirrors.ustc.edu.cn/debian-cdimage/cloud/"} {
-			candidate := img
-			candidate.Location = base + suffix
-			candidates = append(candidates, candidate)
-		}
-	}
-	if len(candidates) == 0 {
-		return nil, errors.New("embedded Debian template contains no pinned cloud image")
-	}
-	return json.Marshal(candidates)
+	return resolveDebianImages(images)
 }
 
 func linuxMachineIDBootScript(machineID string) string {
@@ -622,6 +612,11 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	}
 	if err := NetworkConfined(inst.Config); err != nil {
 		return err
+	}
+	for _, d := range inst.Config.AdditionalDisks {
+		if err := l.ensureAdditionalDisk(ctx, inst, d); err != nil {
+			return err
+		}
 	}
 	var guestAgent string
 	if *inst.Config.OS == limatype.LINUX && !*inst.Config.Plain {

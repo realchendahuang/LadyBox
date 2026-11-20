@@ -104,14 +104,23 @@ func (s *start) applyShares(writable bool) error {
 	return nil
 }
 
+func (s *start) wantsUserDataDisk() bool {
+	return !s.opts.Scratch && os.Getenv(cage.ConfigEnv) != ""
+}
+
 // applyResources gives the stopped VM the memory, CPUs and SSH port asked
-// for. The disk apart, with a warning only: it can grow, not shrink.
+// for. For persistent Cage workspace VMs it also ensures the separate user data
+// disk is attached. The disk apart, with a warning only: it can grow, not shrink.
 func (s *start) applyResources() error {
 	b, err := s.backend()
 	if err != nil {
 		return err
 	}
 	set := vm.Settings{CPUs: s.opts.CPUs, MemoryGiB: s.opts.Memory}
+	if s.wantsUserDataDisk() {
+		disk := vm.UserDataDiskName
+		set.UserDataDisk = &disk
+	}
 	if s.opts.SSHPort >= 0 {
 		p := s.opts.SSHPort
 		set.SSHLocalPort = &p
@@ -489,7 +498,7 @@ func (s *start) ensureRunningLocked() error {
 				s.warnf("Warning: could not record the base VM '%s' was cloned from: %v. Every start will say that the base has been updated.", s.name, err)
 			}
 		}
-	} else if ((o.Disk > 0 || o.Memory > 0 || o.CPUs > 0) && s.resourcesDiffer(inst)) || (o.SSHPort >= 0 && o.SSHPort != inst.SSHPortConfig) {
+	} else if ((o.Disk > 0 || o.Memory > 0 || o.CPUs > 0) && s.resourcesDiffer(inst)) || (o.SSHPort >= 0 && o.SSHPort != inst.SSHPortConfig) || (s.wantsUserDataDisk() && inst.Status != vm.Running && !slices.Contains(inst.AdditionalDisks, vm.UserDataDiskName)) {
 		// Only when the request differs: a caller passing its defaults every
 		// time would otherwise be asked every time. Declined, the VM keeps
 		// its settings and everything below still applies.

@@ -59,8 +59,9 @@ type Instance struct {
 	VMType, Arch string
 	// MountType is the backend's name for how the shares reach the guest,
 	// empty for its default.
-	MountType string
-	Mounts    []Mount
+	MountType       string
+	Mounts          []Mount
+	AdditionalDisks []string
 	// ConfigErr is why the backend cannot read the VM's config (Broken).
 	ConfigErr error
 	// Orphaned: Broken, the VM still running without the backend's process
@@ -79,12 +80,21 @@ type SSHFS = spec.SSHFS
 // which is where readonlyNames are enforced.
 const ReverseSSHFS = "reverse-sshfs"
 
+// UserDataDiskName is the separate persistent user data disk attached to
+// persistent workspace VMs (/home/<workuser> and /home/<browseruser>) so OS
+// base disk rebuilds preserve ~/.claude, shell history, caches, and logins.
+const (
+	UserDataDiskName       = "userdata"
+	DefaultUserDataDiskGiB = 32
+)
+
 // Settings change a VM. A zero field is left as it is.
 type Settings struct {
 	CPUs         int
 	MemoryGiB    int
 	DiskGiB      int
-	SSHLocalPort *int // 0 gives the port back to the backend
+	UserDataDisk *string // non-nil updates additionalDisks and home bind-mount provisioning; "" clears
+	SSHLocalPort *int    // 0 gives the port back to the backend
 	Mounts       *[]Mount
 	MountType    *string // "" goes back to the backend's default
 	// NoContainerd leaves out the backend's own containerd: Docker, when

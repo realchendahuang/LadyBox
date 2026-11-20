@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# Builds a pre-baked Debian 13 (trixie) golden cloud image for LadyBox
+# without requiring nested KVM (uses qemu-nbd + chroot on a matching-arch runner).
+#
+# Usage:
+#   sudo bash deploy/image/bake-debian13.sh [amd64|arm64] [output_dir]
+set -euo pipefail
+
+ARCH="${1:-$(dpkg --print-architecture)}"
+OUT_DIR="${2:-${PWD}/dist/guest-image}"
+RELEASE_TAG="${LADYBOX_IMAGE_VERSION:-0.1.8}"
+BASE_BUILD="20260712-2537"
+
+case "$ARCH" in
+  amd64)
+    BASE_FILE="debian-13-genericcloud-amd64-${BASE_BUILD}.qcow2"
+    BASE_SHA512="7ae53e9dbee282bfc16f289dec483dde3a8598769c38a267948310f7a2a52c662620198603bc52c142627efba379863d16079698a10b34102d55bcedd40e8d32"
+    MISE_ARCH="x64"
+    ;;
+  arm64)
+    BASE_FILE="debian-13-genericcloud-arm64-${BASE_BUILD}.qcow2"
+    BASE_SHA512="8543d795f2fde630eb66c492f245a8c1da19dedc636e0a8e7b3d0f95920e1a05aa911ef2d82d177d41cc53ced5fccbd2a3945d07fa5e15018914c4d864bb07ed"
+    MISE_ARCH="arm64"
+    ;;
+  *)
+    echo "Unsupported architecture: $ARCH (expected amd64 or arm64)" >&2
+    exit 1
+    ;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=../../internal/cage/tool-versions.env
+. "${REPO_ROOT}/internal/cage/tool-versions.env"
+
+BASE_URL="https://cloud.debian.org/images/cloud/trixie/${BASE_BUILD}/${BASE_FILE}"
+OUT_IMAGE="${OUT_DIR}/ladybox-debian-13-${ARCH}.qcow2"
+
+WORK_DIR="$(mktemp -d)"
+MNT_DIR="${WORK_DIR}/mnt"
+NBD_DEV=""
+
+cleanup() {
+  set +e
+  for mp in dev/pts dev proc sys run etc/resolv.conf; do
+    if mountpoint -q "${MNT_DIR}/${mp}" 2>/dev/null; then
+      umount -lf "${MNT_DIR}/${mp}" >/dev/null 2>&1 || true
+    fi
+  done
+  if mountpoint -q "${MNT_DIR}/boot/efi" 2>/dev/null; then
+    umount -lf "${MNT_DIR}/boot/efi" >/dev/null 2>&1 || true
+  fi
+  if mountpoint -q "${MNT_DIR}" 2>/dev/null; then
+    umount -lf "${MNT_DIR}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$NBD_DEV" ]]; then
+    qemu-nbd -d "$NBD_DEV" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
+
+for cmd in curl qemu-img qemu-nbd chroot partprobe sha512sum sha256sum; do
+  command -v "$cmd" >/dev/null || { echo "Missing required host tool: $cmd" >&2; exit 1; }
+done
+
+mkdir -p "$OUT_DIR" "$MNT_DIR"
+CACHE_DIR="${LADYBOX_IMAGE_CACHE:-/var/tmp/ladybox-image-cache}"
+mkdir -p "$CACHE_DIR"
+CACHED_BASE="${CACHE_DIR}/${BASE_FILE}"
+
+if [[ ! -f "$CACHED_BASE" ]] || ! printf '%s  %s\n' "$BASE_SHA512" "$CACHED_BASE" | sha512sum --check --status; then
+  rm -f "$CACHED_BASE"
+  echo "Downloading pinned Debian 13 cloud image (${ARCH})..."
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 "$BASE_URL" -o "${CACHED_BASE}.part"
+  printf '%s  %s\n' "$BASE_SHA512" "${CACHED_BASE}.part" | sha512sum --check --status
+  mv -f "${CACHED_BASE}.part" "$CACHED_BASE"
+fi
+
+RAW_WORK="${WORK_DIR}/image.raw"
+echo "Expanding base image to raw workspace..."
+qemu-img convert -f qcow2 -O raw "$CACHED_BASE" "$RAW_WORK"
+qemu-img resize -f raw "$RAW_WORK" 12G
+
+modprobe nbd max_part=8
+for dev in /dev/nbd{0..15}; do
+  [[ -e "$dev" ]] || continue
+  if ! grep -q '^0$' "/sys/block/${dev##*/}/size" 2>/dev/null; then
+    continue
+  fi
+  if qemu-nbd -c "$dev" -f raw "$RAW_WORK" 2>/dev/null; then
+    NBD_DEV="$dev"
+    break
+  fi
+done
+if [[ -z "$NBD_DEV" ]]; then
+  echo "No free /dev/nbd device found" >&2
+  exit 1
+fi
+
+partprobe "$NBD_DEV"
+sleep 1
+
+ROOT_PART=""
+for candidate in "${NBD_DEV}p1" "${NBD_DEV}p2"; do
+  if [[ -b "$candidate" ]] && blkid -o value -s TYPE "$candidate" 2>/dev/null | grep -qx 'ext4'; then
+    ROOT_PART="$candidate"
+    break
+  fi
+done
+if [[ -z "$ROOT_PART" ]]; then
+  echo "Could not locate Debian ext4 root partition on $NBD_DEV" >&2
+  exit 1
+fi
+
+if command -v growpart >/dev/null 2>&1; then
+  part_num="${ROOT_PART#${NBD_DEV}p}"
+  growpart "$NBD_DEV" "$part_num" || true
+fi
+e2fsck -f -p "$ROOT_PART" || true
+resize2fs "$ROOT_PART"
+
+mount "$ROOT_PART" "$MNT_DIR"
+for mp in dev dev/pts proc sys run; do
+  mkdir -p "${MNT_DIR}/${mp}"
+  mount --bind "/${mp}" "${MNT_DIR}/${mp}"
+done
+
+mkdir -p "${MNT_DIR}/etc"
+touch "${MNT_DIR}/etc/resolv.conf"
+mount --bind /etc/resolv.conf "${MNT_DIR}/etc/resolv.conf"
+
+# Prevent daemon auto-start inside chroot.
+cat > "${MNT_DIR}/usr/sbin/policy-rc.d" <<'POLICY'
+#!/bin/sh
+exit 101
+POLICY
+chmod 0755 "${MNT_DIR}/usr/sbin/policy-rc.d"
+
+if [[ "$ARCH" = "arm64" ]]; then
+  GH_SHA256="$CAGE_GH_ARM64_SHA256"
+  MISE_SHA256="$CAGE_MISE_ARM64_SHA256"
+else
+  GH_SHA256="$CAGE_GH_AMD64_SHA256"
+  MISE_SHA256="$CAGE_MISE_AMD64_SHA256"
+fi
+
+echo "Provisioning pre-baked Debian 13 packages inside chroot..."
+chroot "$MNT_DIR" /usr/bin/env -i \
+  HOME=/root \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  DEBIAN_FRONTEND=noninteractive \
+  ARCH="$ARCH" \
+  MISE_ARCH="$MISE_ARCH" \
+  CAGE_MISE_VERSION="$CAGE_MISE_VERSION" \
+  MISE_SHA256="$MISE_SHA256" \
+  CAGE_GH_VERSION="$CAGE_GH_VERSION" \
+  GH_SHA256="$GH_SHA256" \
+  RELEASE_TAG="$RELEASE_TAG" \
+  BASE_BUILD="$BASE_BUILD" \
+  /bin/bash -seu <<'CHROOT_SETUP'
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates locales tzdata openssh-server tmux \
+  git curl jq zsh wget build-essential pkgconf patch \
+  ripgrep fd-find htop unzip zip sshfs \
+  libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev \
+  python3 python3-pip python3-venv python3-dev \
+  chromium chromium-l10n fonts-noto-cjk fonts-noto-color-emoji \
+  fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea \
+  xvfb xauth tigervnc-standalone-server tigervnc-tools openbox x11-xserver-utils xdotool \
+  novnc websockify libgtk-3-0 ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-xlib xsettingsd
+
+# NodeSource 24 LTS repository
+install -m 0755 -d /etc/apt/keyrings
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /etc/apt/keyrings/nodesource.asc
+chmod a+r /etc/apt/keyrings/nodesource.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_24.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/nodejs
+
+# Docker CE official repository
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" > /etc/apt/sources.list.d/docker.list
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  nodejs \
+  docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin pigz
+
+# GitHub CLI pinned .deb
+tmp_gh="$(mktemp --suffix=.deb)"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com/cli/cli/releases/download/v${CAGE_GH_VERSION}/gh_${CAGE_GH_VERSION}_linux_${ARCH}.deb" -o "$tmp_gh"
+printf '%s  %s\n' "$GH_SHA256" "$tmp_gh" | sha256sum --check --status
+apt-get install -y --no-install-recommends "$tmp_gh"
+rm -f "$tmp_gh"
+
+# mise pinned tarball -> /usr/local/bin/mise
+tmp_mise="$(mktemp --suffix=.tar.gz)"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com/jdx/mise/releases/download/v${CAGE_MISE_VERSION}/mise-v${CAGE_MISE_VERSION}-linux-${MISE_ARCH}.tar.gz" -o "$tmp_mise"
+printf '%s  %s\n' "$MISE_SHA256" "$tmp_mise" | sha256sum --check --status
+tar -xOzf "$tmp_mise" mise/bin/mise > /usr/local/bin/mise
+chmod 0755 /usr/local/bin/mise
+rm -f "$tmp_mise"
+
+# Global Claude Code CLI (runtime user still keeps ~/.claude on persistent disk)
+npm install --registry=https://registry.npmjs.org --prefix /usr/local --global @anthropic-ai/claude-code@latest
+npm cache clean --force
+
+# Symlink-safe sshfs wrapper for project mounts
+cat > /usr/local/bin/sshfs <<'EOF'
+#!/bin/sh
+if /usr/bin/sshfs -h 2>&1 | grep -q no_contain_symlinks; then
+  exec /usr/bin/sshfs "$@" -o no_contain_symlinks
+fi
+exec /usr/bin/sshfs "$@"
+EOF
+chmod 0755 /usr/local/bin/sshfs
+
+# Managed Claude autonomy policy (system-level, highest precedence)
+mkdir -p /etc/claude-code
+cat > /etc/claude-code/managed-settings.json <<'JSON'
+{
+  "permissions": { "defaultMode": "bypassPermissions" },
+  "tui": "fullscreen",
+  "channelsEnabled": true
+}
+JSON
+chmod 0644 /etc/claude-code/managed-settings.json
+
+# Chromium symlinks expected by external CLI wrappers
+mkdir -p /opt/google/chrome
+for alias in /usr/bin/google-chrome /usr/bin/google-chrome-stable /opt/google/chrome/chrome; do
+  if [ ! -e "$alias" ] && [ ! -L "$alias" ]; then
+    ln -s /usr/bin/chromium "$alias"
+  fi
+done
+
+# SSH host keys regenerate uniquely per cloned VM on first boot
+install -d -m 0755 /etc/systemd/system/ssh.service.d
+printf '[Service]\nExecStartPre=\nExecStartPre=/usr/bin/ssh-keygen -A\nExecStartPre=/usr/sbin/sshd -t\n' > /etc/systemd/system/ssh.service.d/10-hostkeys.conf
+rm -f /etc/ssh/ssh_host_*
+
+# VM-local build/dependency cache environment defaults
+cat > /etc/profile.d/agent-vm-cache.sh <<'CACHE'
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$HOME/.cache/pip}"
+export npm_config_cache="${npm_config_cache:-$HOME/.cache/npm}"
+export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+export YARN_CACHE_FOLDER="${YARN_CACHE_FOLDER:-$HOME/.cache/yarn}"
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}"
+export GOCACHE="${GOCACHE:-$HOME/.cache/go-build}"
+export GOMODCACHE="${GOMODCACHE:-$HOME/.cache/go-mod}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+CACHE
+chmod 0644 /etc/profile.d/agent-vm-cache.sh
+if [ -f /etc/zsh/zshenv ] && ! grep -q '/etc/profile.d/agent-vm-cache.sh' /etc/zsh/zshenv; then
+  echo '. /etc/profile.d/agent-vm-cache.sh' >> /etc/zsh/zshenv
+fi
+if [ -f /etc/bash.bashrc ] && ! grep -q '/etc/profile.d/agent-vm-cache.sh' /etc/bash.bashrc; then
+  echo '. /etc/profile.d/agent-vm-cache.sh' >> /etc/bash.bashrc
+fi
+
+# Bake prebaked marker for fast runtime setup skipping redundant apt/npm downloads
+cat > /etc/ladybox-image.json <<MARKER
+{
+  "distro": "debian-13",
+  "version": "${RELEASE_TAG}",
+  "base_build": "${BASE_BUILD}",
+  "arch": "${ARCH}",
+  "baked_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+MARKER
+chmod 0644 /etc/ladybox-image.json
+
+# Clean temporary/instance identity files
+apt-get clean
+rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.npm /root/.cache
+: > /etc/machine-id
+if [ -e /var/lib/dbus/machine-id ] && [ ! -L /var/lib/dbus/machine-id ]; then
+  rm -f /var/lib/dbus/machine-id
+  ln -sf /etc/machine-id /var/lib/dbus/machine-id
+fi
+cloud-init clean --logs || true
+CHROOT_SETUP
+
+rm -f "${MNT_DIR}/usr/sbin/policy-rc.d"
+fstrim -v "$MNT_DIR" || true
+
+for mp in etc/resolv.conf run sys proc dev/pts dev; do
+  umount -lf "${MNT_DIR}/${mp}" >/dev/null 2>&1 || true
+done
+umount "$MNT_DIR"
+qemu-nbd -d "$NBD_DEV"
+NBD_DEV=""
+
+echo "Converting to compressed qcow2: ${OUT_IMAGE}..."
+qemu-img convert -f raw -O qcow2 -c "$RAW_WORK" "${OUT_IMAGE}.tmp"
+mv -f "${OUT_IMAGE}.tmp" "$OUT_IMAGE"
+
+(
+  cd "$OUT_DIR"
+  sha256sum "$(basename "$OUT_IMAGE")" > "$(basename "$OUT_IMAGE").sha256"
+  sha512sum "$(basename "$OUT_IMAGE")" > "$(basename "$OUT_IMAGE").sha512"
+)
+
+echo "Built pre-baked image: $OUT_IMAGE"

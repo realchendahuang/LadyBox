@@ -1,0 +1,143 @@
+name: Build pre-baked Debian 13 guest images
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image release version tag (defaults to VERSION)
+        required: false
+        type: string
+      publish_release:
+        description: Attach images and checksums to a GitHub release tag (requires version)
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: ladybox-guest-image-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            lima_arch: x86_64
+            os: ubuntu-24.04
+          - arch: arm64
+            lima_arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install image baking tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils cloud-guest-utils e2fsprogs util-linux curl
+      - name: Bake Debian 13 (${{ matrix.arch }}) image
+        env:
+          LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$LADYBOX_IMAGE_VERSION" ]; then
+            LADYBOX_IMAGE_VERSION="$(tr -d ' \r\n' < VERSION)"
+          fi
+          sudo -E bash deploy/image/bake-debian13.sh "${{ matrix.arch }}" dist/guest-image
+          sudo chown -R "$USER:$USER" dist/guest-image
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-image-${{ matrix.arch }}
+          path: dist/guest-image/
+          if-no-files-found: error
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: ${{ inputs.publish_release && inputs.version != '' && 'write' || 'read' }}
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: guest-image-*
+          path: dist/guest-image
+          merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Generate combined checksums and manifest
+        env:
+          IMAGE_VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const dir = 'dist/guest-image';
+          const version = process.env.IMAGE_VERSION || fs.readFileSync('VERSION', 'utf8').trim();
+          const repo = process.env.REPO;
+          const tag = `guest-image-v${version.replace(/^v/, '')}`;
+          const sha256Lines = [];
+          const sha512Lines = [];
+          const entries = [];
+          for (const [arch, limaArch] of [['amd64', 'x86_64'], ['arm64', 'aarch64']]) {
+            const name = `ladybox-debian-13-${arch}.qcow2`;
+            const s256 = fs.readFileSync(path.join(dir, `${name}.sha256`), 'utf8').trim();
+            const s512 = fs.readFileSync(path.join(dir, `${name}.sha512`), 'utf8').trim();
+            sha256Lines.push(s256);
+            sha512Lines.push(s512);
+            const hex512 = s512.split(/\s+/)[0];
+            entries.push({
+              arch: limaArch,
+              location: `https://github.com/${repo}/releases/download/${tag}/${name}`,
+              digest: `sha512:${hex512}`,
+              variant: 'ladybox-prebaked',
+            });
+          }
+          fs.writeFileSync(path.join(dir, 'SHA256SUMS'), sha256Lines.join('\n') + '\n');
+          fs.writeFileSync(path.join(dir, 'SHA512SUMS'), sha512Lines.join('\n') + '\n');
+          fs.writeFileSync(path.join(dir, 'prebaked-debian-13.json'), JSON.stringify({
+            schema_version: 1,
+            distro: 'debian-13',
+            version,
+            base_build: '20260712-2537',
+            images: entries,
+          }, null, 2) + '\n');
+          EOF
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/guest-image/ladybox-debian-13-amd64.qcow2
+            dist/guest-image/ladybox-debian-13-arm64.qcow2
+            dist/guest-image/SHA256SUMS
+            dist/guest-image/SHA512SUMS
+            dist/guest-image/prebaked-debian-13.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-image-manifest
+          path: |
+            dist/guest-image/SHA256SUMS
+            dist/guest-image/SHA512SUMS
+            dist/guest-image/prebaked-debian-13.json
+      - name: Upload to release when explicitly requested
+        if: ${{ inputs.publish_release && inputs.version != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_VERSION: ${{ inputs.version }}
+        run: |
+          tag="guest-image-v${IMAGE_VERSION#v}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Guest Image ${tag}" --notes "Pre-baked Debian 13 (trixie) guest images with SHA-512 checksums."
+          gh release upload "$tag" --clobber \
+            dist/guest-image/ladybox-debian-13-amd64.qcow2 \
+            dist/guest-image/ladybox-debian-13-arm64.qcow2 \
+            dist/guest-image/SHA256SUMS \
+            dist/guest-image/SHA512SUMS \
+            dist/guest-image/prebaked-debian-13.json

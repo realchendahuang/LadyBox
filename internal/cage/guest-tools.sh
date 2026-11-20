@@ -158,7 +158,11 @@ cage_install_tool() (
       ;;
     mise)
       wanted="$CAGE_MISE_VERSION"
-      if [ -x "$HOME/.local/bin/mise" ]; then current="$(MISE_DISABLE_UPDATE_WARNING=1 "$HOME/.local/bin/mise" --version | cage_tool_version)" || current=''; fi
+      if [ -x "$HOME/.local/bin/mise" ]; then
+        current="$(MISE_DISABLE_UPDATE_WARNING=1 "$HOME/.local/bin/mise" --version | cage_tool_version)" || current=''
+      elif command -v mise >/dev/null; then
+        current="$(MISE_DISABLE_UPDATE_WARNING=1 mise --version | cage_tool_version)" || current=''
+      fi
       if [ "$arch" = arm64 ]; then checksum="$CAGE_MISE_ARM64_SHA256"; else checksum="$CAGE_MISE_AMD64_SHA256"; fi
       url="https://github.com/jdx/mise/releases/download/v$wanted/mise-v$wanted-linux-$(if [ "$arch" = arm64 ]; then echo arm64; else echo x64; fi).tar.gz"
       artifact=mise.tar.gz

@@ -165,31 +165,45 @@ echo '$nrconf{restart} = '"'"'a'"'"';' | sudo tee /etc/needrestart/conf.d/no-pro
 # of MB nobody uses here (Chromium alone brought printer config, Samba,
 # avahi-daemon, upower, Vulkan drivers), some of them running daemons. The
 # recommended packages that are used are listed by name instead.
-echo "Installing base packages..."
-if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
-  # This runs in the guest, through its configured DNS and proxy-only route.
-  package_host=$(. /etc/os-release; if [ "$ID" = ubuntu ]; then printf '%s' archive.ubuntu.com; else printf '%s' deb.debian.org; fi)
-  echo "Checking guest DNS for system packages..."
-  if ! timeout 15 getent ahostsv4 mirrors.nju.edu.cn >/dev/null &&
-     ! timeout 15 getent ahostsv4 mirrors.ustc.edu.cn >/dev/null &&
-     ! timeout 15 getent ahostsv4 "$package_host" >/dev/null; then
-    echo 'Guest DNS could not resolve the system download sources. Check Cage Network & Proxy / DNS settings, apply and retry.' >&2
-    exit 1
-  fi
-fi
-apt_get update
-apt_get install -y --no-install-recommends \
-  git curl jq zsh \
-  wget build-essential pkgconf patch \
-  ripgrep fd-find htop \
-  unzip zip \
-  ca-certificates sshfs \
-  libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev
+packages_missing() {
+  local pkg status
+  for pkg in "$@"; do
+    status="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
+    if [[ "$status" != "install ok installed" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
 
-# Cage's download inactivity monitor needs Python even when an optional
-# language preinstall is disabled. Keep standalone agent-vm choices intact.
+echo "Installing base packages..."
+base_pkgs=(
+  git curl jq zsh
+  wget build-essential pkgconf patch
+  ripgrep fd-find htop
+  unzip zip
+  ca-certificates sshfs
+  libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev
+)
 if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
-  apt_get install -y --no-install-recommends python3
+  base_pkgs+=(python3)
+fi
+if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing "${base_pkgs[@]}"; then
+  echo "Base packages already present in pre-baked image."
+else
+  if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
+    # This runs in the guest, through its configured DNS and proxy-only route.
+    package_host=$(. /etc/os-release; if [ "$ID" = ubuntu ]; then printf '%s' archive.ubuntu.com; else printf '%s' deb.debian.org; fi)
+    echo "Checking guest DNS for system packages..."
+    if ! timeout 15 getent ahostsv4 mirrors.nju.edu.cn >/dev/null &&
+       ! timeout 15 getent ahostsv4 mirrors.ustc.edu.cn >/dev/null &&
+       ! timeout 15 getent ahostsv4 "$package_host" >/dev/null; then
+      echo 'Guest DNS could not resolve the system download sources. Check Cage Network & Proxy / DNS settings, apply and retry.' >&2
+      exit 1
+    fi
+  fi
+  apt_get update
+  apt_get install -y --no-install-recommends "${base_pkgs[@]}"
 fi
 
 # sshfs 3.7.6 (and Debian's 3.7.3-1.2~deb13u1) refuses symlinks whose target
@@ -209,9 +223,13 @@ EOF
 sudo chmod 755 /usr/local/bin/sshfs
 
 if [[ "$INSTALL_PYTHON" == "1" ]]; then
-  echo "Installing Python 3..."
-  # python3-dev: headers for pip builds of C extensions.
-  apt_get install -y --no-install-recommends python3 python3-pip python3-venv python3-dev
+  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing python3 python3-pip python3-venv python3-dev; then
+    echo "Python 3 already present in pre-baked image."
+  else
+    echo "Installing Python 3..."
+    # python3-dev: headers for pip builds of C extensions.
+    apt_get install -y --no-install-recommends python3 python3-pip python3-venv python3-dev
+  fi
 fi
 
 if [[ "$INSTALL_RUBY" == "1" ]]; then
@@ -259,11 +277,37 @@ echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.zshenv
 # auto-exports each KEY=value line, so the file content stays a plain dotenv.
 echo '[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }' >> ~/.zshenv
 
+# Point language package/build caches to the VM-local disk by default so high
+# small-file I/O never crosses host/guest file shares unless overridden.
+sudo install -d -m 0755 /etc/profile.d
+sudo tee /etc/profile.d/agent-vm-cache.sh >/dev/null <<'CACHE_ENV'
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$HOME/.cache/pip}"
+export npm_config_cache="${npm_config_cache:-$HOME/.cache/npm}"
+export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+export YARN_CACHE_FOLDER="${YARN_CACHE_FOLDER:-$HOME/.cache/yarn}"
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}"
+export GOCACHE="${GOCACHE:-$HOME/.cache/go-build}"
+export GOMODCACHE="${GOMODCACHE:-$HOME/.cache/go-mod}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+CACHE_ENV
+sudo chmod 0644 /etc/profile.d/agent-vm-cache.sh
+if ! grep -q '/etc/profile.d/agent-vm-cache.sh' ~/.zshenv 2>/dev/null; then
+  echo '. /etc/profile.d/agent-vm-cache.sh' >> ~/.zshenv
+fi
+if [ -f /etc/bash.bashrc ] && ! grep -q '/etc/profile.d/agent-vm-cache.sh' /etc/bash.bashrc; then
+  echo '. /etc/profile.d/agent-vm-cache.sh' | sudo tee -a /etc/bash.bashrc >/dev/null
+fi
+
 # Install mise (polyglot version manager for Ruby, Python, Node, etc.).
 # Always installed so users can `mise install ruby@latest`, etc., even when
 # they've opted out of preinstalled Node.
 echo "Installing mise..."
-if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && command -v mise >/dev/null; then
+  mkdir -p "$HOME/.local/bin"
+  [ -x "$HOME/.local/bin/mise" ] || ln -sf "$(command -v mise)" "$HOME/.local/bin/mise"
+elif [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
   cage_install_tool mise
 else
   curl -fsSL https://mise.run | sh
@@ -271,37 +315,46 @@ fi
 echo 'eval "$(~/.local/bin/mise activate zsh)"' >> ~/.zshenv
 
 if [[ "$INSTALL_DOCKER" == "1" ]]; then
-  # Install Docker from official repo (includes docker compose)
-  echo "Installing Docker..."
-  sudo install -m 0755 -d /etc/apt/keyrings
-  docker_distribution=$(. /etc/os-release && printf '%s' "$ID")
-  case "$docker_distribution" in debian|ubuntu) ;; *) echo "Unsupported Docker distribution: $docker_distribution" >&2; exit 1;; esac
-  install_repository_key "https://download.docker.com/linux/$docker_distribution/gpg" /etc/apt/keyrings/docker.asc
-  sudo chmod a+r /etc/apt/keyrings/docker.asc
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$docker_distribution $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-  apt_get update
-  # buildx and pigz are Recommends: `docker build` needs buildx, pigz speeds
-  # up layer decompression. docker-ce-rootless-extras is left out: the user is
-  # in the docker group of the rootful daemon.
-  apt_get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io \
-    docker-compose-plugin docker-buildx-plugin pigz
-  sudo usermod -aG docker "$(whoami)"
+  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin pigz; then
+    echo "Docker already present in pre-baked image."
+    sudo usermod -aG docker "$(whoami)"
+  else
+    # Install Docker from official repo (includes docker compose)
+    echo "Installing Docker..."
+    sudo install -m 0755 -d /etc/apt/keyrings
+    docker_distribution=$(. /etc/os-release && printf '%s' "$ID")
+    case "$docker_distribution" in debian|ubuntu) ;; *) echo "Unsupported Docker distribution: $docker_distribution" >&2; exit 1;; esac
+    install_repository_key "https://download.docker.com/linux/$docker_distribution/gpg" /etc/apt/keyrings/docker.asc
+    sudo chmod a+r /etc/apt/keyrings/docker.asc
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$docker_distribution $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+    apt_get update
+    # buildx and pigz are Recommends: `docker build` needs buildx, pigz speeds
+    # up layer decompression. docker-ce-rootless-extras is left out: the user is
+    # in the docker group of the rootful daemon.
+    apt_get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io \
+      docker-compose-plugin docker-buildx-plugin pigz
+    sudo usermod -aG docker "$(whoami)"
+  fi
 fi
 
 if [[ "$INSTALL_NODE" == "1" ]]; then
-  # Install Node.js 24 LTS (needed for MCP servers and Codex CLI)
-  # The NodeSource repo is set up by hand, as their setup_24.x script does,
-  # rather than piping that script to a root shell: it also installs gnupg
-  # just to dearmor the key, while apt reads an armored .asc key as is. The pin
-  # keeps apt on NodeSource's nodejs over Debian's older one.
-  echo "Installing Node.js 24..."
-  sudo install -m 0755 -d /etc/apt/keyrings
-  install_repository_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key /etc/apt/keyrings/nodesource.asc
-  sudo chmod a+r /etc/apt/keyrings/nodesource.asc
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_24.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list > /dev/null
-  printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' | sudo tee /etc/apt/preferences.d/nodejs > /dev/null
-  apt_get update
-  apt_get install -y --no-install-recommends nodejs
+  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing nodejs; then
+    echo "Node.js 24 already present in pre-baked image."
+  else
+    # Install Node.js 24 LTS (needed for MCP servers and Codex CLI)
+    # The NodeSource repo is set up by hand, as their setup_24.x script does,
+    # rather than piping that script to a root shell: it also installs gnupg
+    # just to dearmor the key, while apt reads an armored .asc key as is. The pin
+    # keeps apt on NodeSource's nodejs over Debian's older one.
+    echo "Installing Node.js 24..."
+    sudo install -m 0755 -d /etc/apt/keyrings
+    install_repository_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key /etc/apt/keyrings/nodesource.asc
+    sudo chmod a+r /etc/apt/keyrings/nodesource.asc
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_24.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list > /dev/null
+    printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' | sudo tee /etc/apt/preferences.d/nodejs > /dev/null
+    apt_get update
+    apt_get install -y --no-install-recommends nodejs
+  fi
 fi
 
 if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
@@ -313,7 +366,12 @@ if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
   # Disposable browser contexts use the application locale's language defaults.
   # Debian ships the non-English locale resources in this separate package.
   chromium_binary=/usr/bin/chromium
-  if [[ "${CLAUDE_CAGE:-}" == 1 ]] && cage_is_ubuntu; then
+  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && \
+     [ "$(dpkg-query -W -f='${Status}' chromium 2>/dev/null || true)" = "install ok installed" ] && \
+     [ "$(dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null || true)" = "install ok installed" ] && \
+     [ "$(dpkg-query -W -f='${Status}' xvfb 2>/dev/null || true)" = "install ok installed" ]; then
+    echo "Chromium already present in pre-baked image."
+  elif [[ "${CLAUDE_CAGE:-}" == 1 ]] && cage_is_ubuntu; then
     cage_install_chromium
     chromium_binary=/usr/local/lib/workbench-browser/chromium
   else
@@ -332,7 +390,9 @@ if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_GH" == "1" ]]; then
-  if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
+  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && command -v gh >/dev/null; then
+    echo "GitHub CLI already present in pre-baked image."
+  elif [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
     cage_install_tool gh
   else
     # Install GitHub CLI from official repo
@@ -347,13 +407,17 @@ if [[ "$INSTALL_GH" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_CLAUDE" == "1" ]]; then
-  echo "Installing Claude Code..."
-  if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
-    # Resolve the official npm latest version when the guest installs it.
-    # npm retries interrupted package transfers and verifies registry integrity.
-    cage_install_tool claude
+  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && command -v claude >/dev/null; then
+    echo "Claude Code already present in pre-baked image."
   else
-    curl -fsSL https://claude.ai/install.sh | bash
+    echo "Installing Claude Code..."
+    if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+      # Resolve the official npm latest version when the guest installs it.
+      # npm retries interrupted package transfers and verifies registry integrity.
+      cage_install_tool claude
+    else
+      curl -fsSL https://claude.ai/install.sh | bash
+    fi
   fi
   echo 'export PATH=$HOME/.claude/local/bin:$PATH' >> ~/.zshenv
 fi

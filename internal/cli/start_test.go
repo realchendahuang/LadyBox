@@ -934,3 +934,36 @@ func TestStartPolicyFiles(t *testing.T) {
 		t.Errorf("doctor, open: %s", se.stdout.String())
 	}
 }
+
+func TestCageAttachesUserDataDiskOnlyToPersistentWorkspace(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	configPath := filepath.Join(se.home, "cage-config.json")
+	data, err := json.Marshal(cage.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(configPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(cage.ConfigEnv, configPath)
+
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("cage persistent run: %d %s", code, se.out())
+	}
+	name := vmname.Name(se.proj)
+	inst := se.fake.VMs[name]
+	if inst == nil || len(inst.AdditionalDisks) != 1 || inst.AdditionalDisks[0] != vm.UserDataDiskName {
+		t.Fatalf("expected userdata disk attached on persistent VM, got %+v", inst)
+	}
+	if len(se.fake.VMs[vmname.Template].AdditionalDisks) != 0 {
+		t.Fatalf("base template must not attach userdata disk: %+v", se.fake.VMs[vmname.Template].AdditionalDisks)
+	}
+	// Second run on running VM must not re-edit resources or disk.
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("second run: %d %s", code, se.out())
+	}
+	if strings.Contains(se.fake.CallLog(), "edit ") {
+		t.Fatalf("second run unexpectedly edited VM: %s", se.fake.CallLog())
+	}
+}

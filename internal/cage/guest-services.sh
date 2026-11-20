@@ -26,9 +26,22 @@ if [ -f /etc/workbench/environment ]; then
 fi
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY NO_PROXY CAGE_INSTALL_PROXY CAGE_APT_CONFIG NODE_USE_ENV_PROXY http_proxy https_proxy all_proxy ftp_proxy no_proxy
 export BROWSER=/usr/local/bin/ws-open
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$HOME/.cache/pip}"
+export npm_config_cache="${npm_config_cache:-$HOME/.cache/npm}"
+export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+export YARN_CACHE_FOLDER="${YARN_CACHE_FOLDER:-$HOME/.cache/yarn}"
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}"
+export GOCACHE="${GOCACHE:-$HOME/.cache/go-build}"
+export GOMODCACHE="${GOMODCACHE:-$HOME/.cache/go-mod}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 SCRIPT
 if ! grep -q '/etc/profile.d/workbench-env.sh' /etc/zsh/zshenv; then
   echo '. /etc/profile.d/workbench-env.sh' | sudo tee -a /etc/zsh/zshenv >/dev/null
+fi
+if [ -f /etc/bash.bashrc ] && ! grep -q '/etc/profile.d/workbench-env.sh' /etc/bash.bashrc; then
+  echo '. /etc/profile.d/workbench-env.sh' | sudo tee -a /etc/bash.bashrc >/dev/null
 fi
 sudo tee /etc/systemd/system/ws-display.service >/dev/null <<'UNIT'
 [Unit]
