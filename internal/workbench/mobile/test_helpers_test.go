@@ -834,6 +834,7 @@ func (ft *fakeTerminals) ReadClaudeGuestSnapshot(context.Context, string) (core.
 func (ft *fakeTerminals) ReadClaudeGuestUsage(context.Context, string, string) (core.ClaudeGuestSnapshot, error) {
 	return core.ClaudeGuestSnapshot{}, nil
 }
+func (ft *fakeTerminals) RestorePersistedTerminals(context.Context) {}
 func (ft *fakeTerminals) Remove(id string) {
 	ft.mu.Lock()
 	s := ft.sessions[id]

@@ -264,6 +264,7 @@ type TerminalInspector interface {
 	StartSessionWithPTY(cmd *exec.Cmd, workspace, kind string, selection ClaudeSelection, finished func(), start func() (TerminalPTY, error)) (TerminalHandle, error)
 	ReadClaudeGuestSnapshot(ctx context.Context, id string) (ClaudeGuestSnapshot, error)
 	ReadClaudeGuestUsage(ctx context.Context, id, subject string) (ClaudeGuestSnapshot, error)
+	RestorePersistedTerminals(ctx context.Context)
 	Remove(id string)
 	CloseAll()
 	Close() error

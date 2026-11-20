@@ -26,6 +26,7 @@ type TerminalSession struct {
 	workspace             string
 	kind, claudeAccountID string
 	loginGuestID          string
+	tmuxSession           string
 	loginLinkMu           sync.Mutex
 	loginLinkCleanup      sync.Once
 	claudeAccountSource   string
@@ -113,6 +114,7 @@ func (t *TerminalSession) Summary() map[string]any {
 		"claude_account_source": t.claudeAccountSource,
 		"cli_session_id":        t.sharedID,
 		"cli_starting":          t.cliStartupPendingLocked(),
+		"tmux_session":          t.tmuxSession,
 	}
 }
 

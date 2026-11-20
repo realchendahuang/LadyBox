@@ -76,6 +76,25 @@ describe("PaneHeaders", () => {
     expect(onNew).toHaveBeenCalledTimes(1);
   });
 
+  it("renders TerminalHeader local dev server preview button when detected", () => {
+    const onPreviewURL = vi.fn();
+    render(
+      <TerminalHeader
+        tab={{ id: "terminal:t1", kind: "terminal", title: "Claude 1", workspace: "/app" }}
+        project="app"
+        metadata={{}}
+        previewURL={{ url: "http://localhost:5173/", label: "localhost:5173" }}
+        onPreviewURL={onPreviewURL}
+        onHome={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const previewBtn = screen.getByRole("button", { name: "右侧预览 localhost:5173" });
+    fireEvent.click(previewBtn);
+    expect(onPreviewURL).toHaveBeenCalledWith("http://localhost:5173/");
+  });
+
   it("renders BrowserHeader navigation form, incognito badge, and incognito toggle", () => {
     const onNavigate = vi.fn();
     const action = vi.fn();

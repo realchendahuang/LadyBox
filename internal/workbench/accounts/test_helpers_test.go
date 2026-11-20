@@ -210,6 +210,7 @@ func (f *fakeTerminals) ReadClaudeGuestSnapshot(context.Context, string) (core.C
 func (f *fakeTerminals) ReadClaudeGuestUsage(context.Context, string, string) (core.ClaudeGuestSnapshot, error) {
 	return core.ClaudeGuestSnapshot{}, nil
 }
+func (f *fakeTerminals) RestorePersistedTerminals(context.Context) {}
 func (f *fakeTerminals) Remove(id string) {
 	f.mu.Lock()
 	f.removed = append(f.removed, id)

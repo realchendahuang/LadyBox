@@ -246,6 +246,9 @@ func (b *terminalBridge) ReadClaudeGuestSnapshot(ctx context.Context, id string)
 func (b *terminalBridge) ReadClaudeGuestUsage(ctx context.Context, id, subject string) (core.ClaudeGuestSnapshot, error) {
 	return b.s.terminalSvc.ReadClaudeGuestUsage(ctx, id, subject)
 }
+func (b *terminalBridge) RestorePersistedTerminals(ctx context.Context) {
+	b.s.terminalSvc.RestorePersistedTerminals(ctx)
+}
 func (b *terminalBridge) Remove(id string) { b.s.terminalSvc.Remove(id) }
 func (b *terminalBridge) CloseAll()        { b.s.terminalSvc.CloseAll() }
 func (b *terminalBridge) Close() error     { return b.s.terminalSvc.Close() }

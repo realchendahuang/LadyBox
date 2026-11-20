@@ -41,6 +41,7 @@ type Service struct {
 	deps        Deps
 	logger      *slog.Logger
 	mu          sync.Mutex
+	persistMu   sync.Mutex
 	sessions    map[string]*TerminalSession
 	sequence    int
 	closed      bool
@@ -181,25 +182,36 @@ func (s *Service) StartSessionWithPTY(cmd *exec.Cmd, workspace, kind string, sel
 }
 
 func (s *Service) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, selection core.ClaudeSelection, finished func(), start func() (core.TerminalPTY, error)) (*TerminalSession, error) {
+	return s.startSessionWithID("", "", cmd, workspace, kind, selection, "", finished, start)
+}
+
+func (s *Service) startSessionWithID(id, title string, cmd *exec.Cmd, workspace, kind string, selection core.ClaudeSelection, tmuxSession string, finished func(), start func() (core.TerminalPTY, error)) (*TerminalSession, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.admissionErrorLocked(); err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
 	file, err := start()
 	if err != nil {
+		s.mu.Unlock()
 		return nil, core.ErrTerminalStart
 	}
 	s.sequence++
-	title := fmt.Sprintf("终端 %d", s.sequence)
-	if kind == "claude" {
-		title = fmt.Sprintf("Claude %d", s.sequence)
-	} else if kind == "claude-login" {
-		title = "Claude 账号登录"
+	if title == "" {
+		title = fmt.Sprintf("终端 %d", s.sequence)
+		if kind == "claude" {
+			title = fmt.Sprintf("Claude %d", s.sequence)
+		} else if kind == "claude-login" {
+			title = "Claude 账号登录"
+		}
+	}
+	if id == "" {
+		id = core.RandomToken()[:16]
 	}
 	session := newTerminalSession(file)
-	session.id, session.title, session.workspace, session.cmd = core.RandomToken()[:16], title, workspace, cmd
+	session.id, session.title, session.workspace, session.cmd = id, title, workspace, cmd
 	session.kind, session.claudeAccountID = kind, selection.ID
+	session.tmuxSession = tmuxSession
 	if kind == "claude-login" {
 		session.loginGuestID = selection.GuestID
 	}
@@ -212,13 +224,27 @@ func (s *Service) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, sel
 		s.sessions = make(map[string]*TerminalSession)
 	}
 	s.sessions[session.id] = session
+	rec := persistedTerminal{
+		ID:                  session.id,
+		Title:               session.title,
+		Workspace:           session.workspace,
+		Kind:                session.kind,
+		ClaudeAccountID:     session.claudeAccountID,
+		ClaudeAccountSource: session.claudeAccountSource,
+		TmuxSession:         tmuxSession,
+	}
 	s.workers.Go(func() error {
 		session.run()
 		if finished != nil {
 			finished()
 		}
+		if tmuxSession != "" {
+			s.checkAndPruneExitedTmuxSession(rec.ID, tmuxSession)
+		}
 		return nil
 	})
+	s.mu.Unlock()
+	s.upsertPersistedTerminal(rec)
 	return session, nil
 }
 
@@ -367,12 +393,18 @@ func (s *Service) Remove(id string) {
 	s.mu.Lock()
 	session := s.sessions[id]
 	s.mu.Unlock()
+	tmuxName := ""
 	if session != nil {
+		tmuxName = session.tmuxSession
 		// Keep its Claude account reserved until the old PTY has exited.
 		session.close()
 		s.mu.Lock()
 		delete(s.sessions, id)
 		s.mu.Unlock()
+	}
+	s.removePersistedTerminal(id)
+	if tmuxName != "" {
+		s.killGuestTmuxSession(tmuxName)
 	}
 }
 
@@ -553,11 +585,20 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 			return nil, err
 		}
 	}
+	sessionID := ""
+	tmuxSession := ""
+	if input.Kind != "claude-login" && conversation == nil {
+		sessionID = core.RandomToken()[:16]
+		tmuxSession = tmuxSessionName(sessionID)
+		script = wrapTmuxTerminalScript(tmuxSession, script)
+	}
 	cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-tt", s.deps.Guest.SSHTarget(), "--", script)
 	if input.RequestContext != nil && s.deps.Mobile != nil && !s.deps.Mobile.MobileAuthorized(input.RequestContext) {
 		return nil, core.ErrMobileLocked
 	}
-	session, err := s.startSession(cmd, workspace, input.Kind, selection, finished)
+	session, err := s.startSessionWithID(sessionID, "", cmd, workspace, input.Kind, selection, tmuxSession, finished, func() (core.TerminalPTY, error) {
+		return startTerminal(cmd, 100, 30)
+	})
 	if err == nil && conversation != nil {
 		session.SetConversation(conversation.ID, conversation.Connection)
 		if saveErr := s.deps.Mobile.SaveMobileRecordTerminalID(conversation.ID, session.id); saveErr != nil {

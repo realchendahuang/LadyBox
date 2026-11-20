@@ -37,6 +37,11 @@ import {
 } from "./remote-input";
 import { terminalClipboardText } from "./terminal-clipboard";
 import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link";
+import {
+  detectClaudeLoginURL,
+  detectLocalPreviewURL,
+  type LocalPreviewTarget,
+} from "./terminal-url-probe";
 import { useWindowVisibility } from "./window-visibility";
 
 export interface RemoteViewHandle {
@@ -470,6 +475,7 @@ export interface TerminalViewProps {
   onStatus: (text: string) => void;
   onControls?: (controls: TerminalControls | null) => void;
   onLoginTab?: (tab: unknown) => void;
+  onLocalURL?: (target: LocalPreviewTarget) => void;
 }
 
 type TerminalClipboardInput =
@@ -484,6 +490,7 @@ export function TerminalView({
   onStatus,
   onControls,
   onLoginTab,
+  onLocalURL,
 }: TerminalViewProps) {
   const { appearance, theme, variant } = useAppearance();
   const box = useRef<HTMLDivElement>(null);
@@ -502,8 +509,8 @@ export function TerminalView({
   sessionRef.current = session;
   const appearanceRef = useRef({ appearance, theme, variant });
   appearanceRef.current = { appearance, theme, variant };
-  const callbacksRef = useRef({ onStatus, onControls, onLoginTab });
-  callbacksRef.current = { onStatus, onControls, onLoginTab };
+  const callbacksRef = useRef({ onStatus, onControls, onLoginTab, onLocalURL });
+  callbacksRef.current = { onStatus, onControls, onLoginTab, onLocalURL };
 
   useEffect(() => {
     void attempt;
@@ -624,7 +631,17 @@ export function TerminalView({
       } catch {}
     };
 
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    const streamDecoder = new TextDecoder();
+    let scanBuffer = "";
+    let lastLocalURL = "";
+    let lastAutoLoginURL = "";
+
     ws.onopen = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       setConnected(true);
       resize();
       if (startupVisible && visibleRef.current && focusedRef.current) terminal.focus();
@@ -675,13 +692,38 @@ export function TerminalView({
           replayingHistory = false;
         });
       } else {
-        terminal.write(new Uint8Array(event.data as ArrayBuffer));
+        const chunk = new Uint8Array(event.data as ArrayBuffer);
+        terminal.write(chunk);
+        const decoded = streamDecoder.decode(chunk, { stream: true });
+        if (decoded) {
+          scanBuffer = (scanBuffer + decoded).slice(-4096);
+          const local = detectLocalPreviewURL(scanBuffer);
+          if (local && local.url !== lastLocalURL) {
+            lastLocalURL = local.url;
+            callbacksRef.current.onLocalURL?.(local);
+          }
+          if ((sessionRef.current.terminalKind || sessionRef.current.kind) === "claude-login") {
+            const authURL = detectClaudeLoginURL(scanBuffer);
+            if (authURL && authURL !== lastAutoLoginURL) {
+              lastAutoLoginURL = authURL;
+              void activateLogin(null, authURL);
+            }
+          }
+        }
       }
     };
 
     ws.onclose = () => {
       setConnected(false);
       reveal();
+      if (!disposed && !sessionRef.current.closed && !reconnectTimer) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (!disposed && !sessionRef.current.closed) {
+            setAttempt((value) => value + 1);
+          }
+        }, 1200);
+      }
     };
 
     const send = (data: string) => {
@@ -913,6 +955,7 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (startupTimer) clearTimeout(startupTimer);
       revealStartup.current = null;
       startupRender.dispose();

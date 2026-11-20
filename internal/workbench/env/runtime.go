@@ -584,6 +584,9 @@ func (s *Service) Attach() error {
 	if s.deps.Projects != nil {
 		s.deps.Projects.RestoreProjectShares()
 	}
+	if s.deps.Terminals != nil {
+		s.deps.Terminals.RestorePersistedTerminals(ctx)
+	}
 	if s.deps.Display != nil {
 		s.deps.Display.BackgroundBrowserViews()
 	}

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  ExternalLink,
   FolderOpen,
   Globe2,
   Maximize2,
@@ -70,6 +71,8 @@ export interface TerminalHeaderProps {
   metadata: WorkspaceMetadata;
   terminalDetail?: string;
   terminalDetailHint?: string;
+  previewURL?: { url: string; label: string } | null;
+  onPreviewURL?: (url: string) => void;
   onHome: () => void;
   busy?: boolean;
   onClose?: () => void;
@@ -87,6 +90,8 @@ export function TerminalHeader({
   metadata,
   terminalDetail,
   terminalDetailHint,
+  previewURL,
+  onPreviewURL,
   onHome,
   busy = false,
   onClose,
@@ -132,6 +137,19 @@ export function TerminalHeader({
           )}
         </div>
         <div className="heading-actions flex-none flex items-center gap-0.5">
+          {tab && previewURL && onPreviewURL && (
+            <button
+              type="button"
+              className="terminal-preview-btn inline-flex items-center gap-1 min-h-control-xs px-2 py-0.5 mr-1 rounded-pill border border-line bg-ds-control-bg text-xs text-strong cursor-[var(--control-cursor,default)] hover:not-disabled:bg-hover disabled:opacity-45"
+              aria-label={`右侧预览 ${previewURL.label}`}
+              title={`在右侧浏览器分屏预览 ${previewURL.url}`}
+              disabled={busy}
+              onClick={() => onPreviewURL(previewURL.url)}
+            >
+              <ExternalLink size={12} aria-hidden="true" />
+              <span>预览 {previewURL.label}</span>
+            </button>
+          )}
           {tab && (
             <button
               type="button"

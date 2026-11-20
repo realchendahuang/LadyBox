@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, native, nativeAvailable, normalizeURL } from "./api";
 import { queryKeys } from "./api/query-client";
 import { AppUpdateButton, type UseAppUpdatesResult, useAppUpdates } from "./app-updates";
@@ -34,6 +34,7 @@ import {
   type PaneSide,
   projectGroups,
   projectName,
+  splitTab,
   tabName,
   useOverlayStore,
   useWorkbenchStore,
@@ -42,6 +43,7 @@ import {
   type WorkspaceTab,
 } from "./stores";
 import { TerminalMenu } from "./terminal-menu";
+import type { LocalPreviewTarget } from "./terminal-url-probe";
 import type {
   BrowserActionResult,
   TerminalApiItem,
@@ -126,6 +128,7 @@ export function AppContent() {
   const workspaceBoxRef = useRef<HTMLElement | null>(null);
   const remoteRef = useRef<WorkbenchRemoteHandle | null>(null);
   const terminalControlsRef = useRef(new Map<string, TerminalControls>());
+  const [localPreviews, setLocalPreviews] = useState<Record<string, LocalPreviewTarget>>({});
   const terminalTriggerRef = useRef<HTMLButtonElement | null>(null);
   const lastBrowserTabRef = useRef("");
   const activeRef = useRef(layout.active);
@@ -510,6 +513,45 @@ export function AppContent() {
       setLayout({ active: nextTab.id });
     },
     [setManagementPage, setHome, setTabs, setLayout],
+  );
+
+  const splitBrowserBesideTerminal = useCallback(
+    (terminalTabId: string, result?: WorkspaceTab | BrowserActionResult | null) => {
+      if (!result?.id) return;
+      const nextTab: WorkspaceTab = {
+        ...result,
+        id: result.id,
+        kind: result.kind || "web",
+      };
+      browserDismissedRef.current = false;
+      setManagementPage("");
+      setHome(false);
+      const currentTabs = useWorkspaceStore.getState().tabs;
+      const mergedTabs = currentTabs.some((tab) => tab.id === nextTab.id)
+        ? currentTabs.map((tab) => (tab.id === nextTab.id ? { ...tab, ...nextTab } : tab))
+        : [...currentTabs, nextTab];
+      setTabs(mergedTabs);
+      setLayout((previous) =>
+        splitTab({ ...previous, active: terminalTabId }, mergedTabs, nextTab.id, "right"),
+      );
+    },
+    [setManagementPage, setHome, setTabs, setLayout],
+  );
+
+  const previewLocalURL = useCallback(
+    async (terminalTabId: string, url: string) => {
+      const result = await action<BrowserActionResult>("/browser/new", { url, incognito: false });
+      if (result?.id) {
+        splitBrowserBesideTerminal(terminalTabId, {
+          ...result,
+          kind: "web",
+          url,
+          incognito: false,
+          title: url.replace(/^https?:\/\//, ""),
+        });
+      }
+    },
+    [action, splitBrowserBesideTerminal],
   );
 
   const openBrowserSettings = useCallback(
@@ -1034,6 +1076,8 @@ export function AppContent() {
               ? "此终端按启动时的普通终端登录标记。若普通终端已换号，请重新打开工作会话确认身份。"
               : detail
           }
+          previewURL={tab ? localPreviews[tab.id] : null}
+          onPreviewURL={tab ? (url) => void previewLocalURL(tab.id, url) : undefined}
           busy={busy}
           onHome={() => setHome(true)}
           sidebarButton={sidebarButton(paneSide(tab?.id))}
@@ -1050,6 +1094,8 @@ export function AppContent() {
     [
       workspace,
       terminalAccountName,
+      localPreviews,
+      previewLocalURL,
       split,
       groups,
       metadata,
@@ -1334,6 +1380,14 @@ export function AppContent() {
               onOpenSettingsPageResult={openSettingsPageResult}
               onSaveSettings={updateSettingsCache}
               onShowBrowserResult={showBrowserResult}
+              onTerminalLoginTab={splitBrowserBesideTerminal}
+              onLocalURL={(terminalTabId, target) =>
+                setLocalPreviews((previous) =>
+                  previous[terminalTabId]?.url === target.url
+                    ? previous
+                    : { ...previous, [terminalTabId]: target },
+                )
+              }
               onFocusHeader={focusHeader}
               welcomeProps={{
                 status,

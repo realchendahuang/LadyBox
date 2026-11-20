@@ -87,6 +87,17 @@ export interface WorkbenchWorkspaceProps {
     incognito?: boolean;
     title?: string;
   }) => void;
+  onTerminalLoginTab?: (
+    terminalTabId: string,
+    result: {
+      id: string;
+      kind: string;
+      login?: boolean;
+      incognito?: boolean;
+      title?: string;
+    },
+  ) => void;
+  onLocalURL?: (terminalTabId: string, target: { url: string; label: string }) => void;
   onFocusHeader: (tab?: WorkspaceTab) => void;
   welcomeProps: WorkbenchWelcomeProps;
 }
@@ -133,6 +144,8 @@ export function WorkbenchWorkspace({
   onOpenSettingsPageResult,
   onSaveSettings,
   onShowBrowserResult,
+  onTerminalLoginTab,
+  onLocalURL,
   onFocusHeader,
   welcomeProps,
 }: WorkbenchWorkspaceProps) {
@@ -358,16 +371,19 @@ export function WorkbenchWorkspace({
                     <div className="pane-body relative flex-1 min-h-0 overflow-hidden">
                       <TerminalView
                         session={{ ...tab, id: tab.sessionId || tab.id }}
+                        onLocalURL={(target) => onLocalURL?.(tab.id, target)}
                         onLoginTab={(loginTab) => {
                           const typed = loginTab as { id?: string } | null;
                           if (typed?.id) {
-                            onShowBrowserResult({
+                            const next = {
                               id: typed.id,
                               kind: "web",
                               login: true,
                               incognito: true,
                               title: "账号授权",
-                            });
+                            };
+                            if (onTerminalLoginTab) onTerminalLoginTab(tab.id, next);
+                            else onShowBrowserResult(next);
                           }
                         }}
                         onControls={(control) => {

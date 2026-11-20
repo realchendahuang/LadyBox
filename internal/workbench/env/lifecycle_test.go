@@ -344,6 +344,7 @@ func (f *fakeTerminals) ReadClaudeGuestSnapshot(context.Context, string) (core.C
 func (f *fakeTerminals) ReadClaudeGuestUsage(context.Context, string, string) (core.ClaudeGuestSnapshot, error) {
 	return core.ClaudeGuestSnapshot{}, nil
 }
+func (f *fakeTerminals) RestorePersistedTerminals(context.Context) {}
 func (f *fakeTerminals) Remove(string) {}
 func (f *fakeTerminals) CloseAll()     { f.closed++ }
 func (f *fakeTerminals) Close() error  { f.closed++; return nil }

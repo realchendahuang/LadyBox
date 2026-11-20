@@ -221,6 +221,7 @@ func (t *fullFakeTerminals) ReadClaudeGuestSnapshot(context.Context, string) (co
 func (t *fullFakeTerminals) ReadClaudeGuestUsage(context.Context, string, string) (core.ClaudeGuestSnapshot, error) {
 	return core.ClaudeGuestSnapshot{}, nil
 }
+func (t *fullFakeTerminals) RestorePersistedTerminals(context.Context) {}
 
 type fakeEnvLifecycle struct {
 	core.EnvLifecycle
