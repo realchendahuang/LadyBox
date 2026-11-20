@@ -27,7 +27,7 @@ sudo tee /etc/systemd/system/ws-memory.service >/dev/null <<'UNIT'
 [Unit]
 Description=Compressed memory reserve
 After=systemd-modules-load.service
-Before=ws-browser.service ws-editor.service
+Before=ws-browser.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes

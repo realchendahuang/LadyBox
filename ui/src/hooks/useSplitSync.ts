@@ -13,7 +13,6 @@ import type { SplitDragController } from "../workspace-tabs";
 interface ViewBeforeBrowserState {
   layout: { active: string; other?: string; side?: PaneSide };
   home: boolean;
-  desktopOpen: boolean;
   selectedProject: string;
 }
 
@@ -27,9 +26,7 @@ export interface UseSplitSyncOptions {
   busy: boolean;
   running: boolean;
   ready: boolean;
-  browserAvailable: boolean;
   showHome: boolean;
-  desktopOpen: boolean;
   workspaceBoxRef: MutableRefObject<HTMLElement | null>;
   selectTab: (id: string, focusContent?: boolean) => Promise<void>;
 }
@@ -58,9 +55,7 @@ export function useSplitSync({
   busy,
   running,
   ready,
-  browserAvailable,
   showHome,
-  desktopOpen,
   workspaceBoxRef,
   selectTab,
 }: UseSplitSyncOptions): UseSplitSyncResult {
@@ -72,14 +67,13 @@ export function useSplitSync({
 
   const selectedProject = useWorkbenchStore((state) => state.selectedProject);
   const setHome = useWorkbenchStore((state) => state.setHome);
-  const setDesktopOpen = useWorkbenchStore((state) => state.setDesktopOpen);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
 
   const notify = useOverlayStore((state) => state.notify);
 
   const viewBeforeBrowserRef = useRef<ViewBeforeBrowserState | null>(null);
   const browserDismissedRef = useRef(false);
-  const browserVisible = !desktopOpen && !showHome && webPanes.length > 0;
+  const browserVisible = !showHome && webPanes.length > 0;
   const browserWasVisibleRef = useRef(false);
 
   const closeBrowser = useCallback(() => {
@@ -103,10 +97,9 @@ export function useSplitSync({
           }
         : { active: currentLayout.active },
     );
-    setHome(Boolean(previous?.home || (!previous?.desktopOpen && !restoredId)));
-    setDesktopOpen(Boolean(previous?.desktopOpen));
+    setHome(Boolean(previous?.home || !restoredId));
     if (previous?.selectedProject) setSelectedProject(previous.selectedProject);
-  }, [setLayout, setHome, setDesktopOpen, setSelectedProject]);
+  }, [setLayout, setHome, setSelectedProject]);
 
   useEffect(() => {
     // Preserve return destination until the last browser tab removal completes.
@@ -116,12 +109,11 @@ export function useSplitSync({
       viewBeforeBrowserRef.current = {
         layout,
         home: showHome,
-        desktopOpen,
         selectedProject,
       };
     }
     browserWasVisibleRef.current = browserVisible;
-  }, [browserVisible, layout, showHome, desktopOpen, selectedProject, tabs, closeBrowser]);
+  }, [browserVisible, layout, showHome, selectedProject, tabs, closeBrowser]);
 
   const splitQueueRef = useRef<Promise<void>>(Promise.resolve());
   const requestedSplitRef = useRef(false);
@@ -131,7 +123,7 @@ export function useSplitSync({
 
   const needsSplitTeardown = Boolean(!leftId && nativeSplit);
   useEffect(() => {
-    if (!ready || !browserAvailable) {
+    if (!ready) {
       requestedSplitRef.current = false;
       return undefined;
     }
@@ -166,7 +158,7 @@ export function useSplitSync({
     return () => {
       cancelled = true;
     };
-  }, [leftId, rightId, ready, browserAvailable, needsSplitTeardown, notify, setBrowser, setLayout]);
+  }, [leftId, rightId, ready, needsSplitTeardown, notify, setBrowser, setLayout]);
 
   const mixedBrowserId = split && !dualBrowser ? webPanes[0]?.id : undefined;
   useEffect(() => {
@@ -184,7 +176,6 @@ export function useSplitSync({
         !box ||
         busy ||
         !running ||
-        desktopOpen ||
         tabs.length < 2 ||
         document.elementFromPoint(x, y)?.closest(".chrome") ||
         !tabs.some((tab) => tab.id === id) ||
@@ -200,7 +191,7 @@ export function useSplitSync({
       const splitRatio = dualBrowser && nativeSplit?.fraction ? nativeSplit.fraction : 0.5;
       return x < box.left + box.width * splitRatio ? "left" : "right";
     },
-    [workspaceBoxRef, busy, running, desktopOpen, tabs, dualBrowser, nativeSplit?.fraction],
+    [workspaceBoxRef, busy, running, tabs, dualBrowser, nativeSplit?.fraction],
   );
 
   const splitDrag: SplitDragController = {

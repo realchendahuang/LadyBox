@@ -52,105 +52,6 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(channel.channel_message('<channel source="session" request_id="' + request + '">\n' + body + '\n</channel>'), (request, body))
         self.assertEqual(channel.clip_text("你好abc", 4), "你")
 
-    def test_account_switch_preserves_tools_and_receipt(self):
-        tool = {"type":"tool_use","id":"tool-completed","name":"Bash","input":{"command":"already completed"}}
-        path = self.history(self.session,self.project,[
-            {"type":"user","message":{"content":"perform task"}},
-            {"type":"assistant","message":{"content":[tool]}},
-            {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-completed","content":"done"}]}},
-        ])
-        connection,switch_id,target = [str(uuid.uuid4()) for _ in range(3)]
-        request = {"cli_id":self.session,"config":str(self.home / ".claude"),"connection":connection,"workspace":self.project,"target_cli_id":target,"switch_id":switch_id}
-        channel.save(self.root/connection/"state.json",{"cli_id":self.session,"config":request["config"],"workspace":self.project,"busy":False,"requests":{"accepted":"digest"}})
-        completed = type("Result",(),{"returncode":0,"stdout":"[]"})()
-        original = path.read_bytes()
-        with patch.object(channel,"active_sessions",return_value=[]),patch.object(channel.subprocess,"run",return_value=completed):
-            result=channel.prepare_account_switch(request)
-            summary_path = Path(result["transcript"])
-            self.assertEqual(summary_path.name, "context-summary.md")
-            self.assertNotEqual(summary_path.read_bytes(), original)
-            self.assertIn("perform task", summary_path.read_text(encoding="utf-8"))
-            self.assertNotIn("tool-completed", summary_path.read_text(encoding="utf-8"))
-            self.assertEqual(channel.prepare_account_switch(request),result)
-        receipt=channel.read_json(Path(result["transcript"]).with_name("receipt.json"))
-        self.assertEqual(receipt["requests"],{"accepted":"digest"})
-        self.assertEqual(path.read_bytes(),original)
-        payload={"hook_event_name":"PreToolUse","session_id":self.session}
-        with patch.object(channel.sys,"stdin",io.StringIO(json.dumps(payload))):
-            denied=channel.hook(connection)
-        self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"],"deny")
-        self.assertTrue(channel.cancel_account_switch(request)["ok"])
-        self.assertFalse(Path(result["transcript"]).exists())
-        self.assertTrue(path.exists())
-
-    def test_account_switch_refuses_busy_and_unresolved_tools(self):
-        path=self.history(self.session,self.project,[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"uncertain","name":"Bash","input":{}}]}}])
-        connection,switch_id,target=[str(uuid.uuid4()) for _ in range(3)]
-        request={"cli_id":self.session,"config":str(self.home/".claude"),"connection":connection,"workspace":self.project,"target_cli_id":target,"switch_id":switch_id}
-        state={"cli_id":self.session,"config":request["config"],"workspace":self.project,"busy":True}
-        channel.save(self.root/connection/"state.json",state)
-        with patch.object(channel.os,"kill") as kill:
-            with self.assertRaises(ValueError): channel.prepare_account_switch(request)
-            kill.assert_not_called()
-        state["busy"]=False
-        channel.save(self.root/connection/"state.json",state)
-        completed=type("Result",(),{"returncode":0,"stdout":"[]"})()
-        with patch.object(channel,"active_sessions",return_value=[]),patch.object(channel.subprocess,"run",return_value=completed):
-            with self.assertRaisesRegex(ValueError,"工具"): channel.prepare_account_switch(request)
-        self.assertTrue(path.exists())
-        self.assertFalse((self.root.parent/"cli-account-switches"/switch_id/"history.jsonl").exists())
-        self.assertFalse((self.root.parent/"cli-account-switches"/switch_id/"context-summary.md").exists())
-
-    def test_clean_context_handoff_strips_server_ids_and_signatures_and_avoids_fork_session(self):
-        path = self.history(self.session, self.project, [
-            {"uuid": "u-1", "sessionId": self.session, "cwd": self.project, "type": "user", "message": {"content": "build login flow"}},
-            {"uuid": "u-2", "sessionId": self.session, "cwd": self.project, "requestId": "req_01SECRETREQ", "type": "assistant", "message": {
-                "id": "msg_01SECRETMSG",
-                "content": [
-                    {"type": "thinking", "thinking": "internal chain", "signature": "sig_SECRET_CRYPTO_SIGNATURE"},
-                    {"type": "tool_use", "id": "toolu_01SECRETTOOL", "name": "Bash", "input": {"description": "run unit tests"}},
-                ],
-            }},
-            {"uuid": "u-3", "sessionId": self.session, "cwd": self.project, "type": "user", "message": {
-                "content": [{"type": "tool_result", "tool_use_id": "toolu_01SECRETTOOL", "content": "ok"}],
-            }},
-            {"uuid": "u-4", "sessionId": self.session, "cwd": self.project, "requestId": "req_01SECRETREQ2", "type": "assistant", "message": {
-                "id": "msg_01SECRETMSG2",
-                "content": [{"type": "text", "text": "login flow completed"}],
-            }},
-        ])
-        self.assertTrue(path.exists())
-        connection, switch_id, target = [str(uuid.uuid4()) for _ in range(3)]
-        request = {"cli_id": self.session, "config": str(self.home / ".claude"), "connection": connection, "workspace": self.project, "target_cli_id": target, "switch_id": switch_id}
-        channel.save(self.root / connection / "state.json", {"cli_id": self.session, "config": request["config"], "workspace": self.project, "busy": False})
-        completed = type("Result", (), {"returncode": 0, "stdout": "[]"})()
-        with patch.object(channel, "active_sessions", return_value=[]), patch.object(channel.subprocess, "run", return_value=completed):
-            result = channel.prepare_account_switch(request)
-        summary_file = Path(result["transcript"])
-        self.assertEqual(summary_file.name, "context-summary.md")
-        self.assertFalse((summary_file.parent / "history.jsonl").exists())
-        summary_body = summary_file.read_text(encoding="utf-8")
-        receipt_body = (summary_file.parent / "receipt.json").read_text(encoding="utf-8")
-        for forbidden in ("msg_01SECRET", "req_01SECRET", "toolu_01SECRET", "sig_SECRET_CRYPTO_SIGNATURE", "internal chain"):
-            self.assertNotIn(forbidden, summary_body)
-            self.assertNotIn(forbidden, receipt_body)
-        self.assertIn("build login flow", summary_body)
-        self.assertIn("login flow completed", summary_body)
-        new_conn = str(uuid.uuid4())
-        with patch.object(channel, "migrate_cage_policy"), patch.object(channel.os, "execvpe") as execute:
-            channel.launch({
-                "id": new_conn,
-                "session_id": target,
-                "prefix": ["claude"],
-                "resume_transcript": str(summary_file),
-                "switch_id": switch_id,
-            })
-        args = execute.call_args.args[1]
-        self.assertNotIn("--resume", args)
-        self.assertNotIn("--fork-session", args)
-        self.assertEqual(args[args.index("--session-id") + 1], target)
-        self.assertIn("build login flow", args[args.index("--append-system-prompt") + 1])
-
     def test_failure_hook_reports_kind_and_new_turn_clears_it(self):
         payload={"hook_event_name":"StopFailure","session_id":self.session,"error":"rate_limit","error_details":"private upstream diagnostic"}
         with patch.object(channel.sys,"stdin",io.StringIO(json.dumps(payload))):channel.hook(self.session)
@@ -305,29 +206,6 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CONFIG_DIR"], str(self.home / ".claude"))
             completed.stdout = "[]"
             self.assertFalse(any(item["running"] for item in channel.discover(request)))
-
-    def test_discovery_identifies_desktop_from_live_registration_only(self):
-        self.history(self.session, self.project, [{"type":"user", "entrypoint":"claude-desktop", "message":{"content":"hello"}}])
-        request = {"accounts":["default"], "workspaces":{self.project:self.project}}
-        row = {"sessionId":self.session, "pid":os.getpid(), "startedAt":123, "status":"idle"}
-        registry = self.home / ".claude/sessions" / (str(os.getpid()) + ".json")
-        channel.save(registry, {**row, "entrypoint":"claude-desktop"})
-        with patch.object(channel, "running_sessions", return_value=[row]):
-            for entrypoint in ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent", "remote_desktop", "cli", "claude-vscode", "sdk-ts", "", "future-client"):
-                with self.subTest(entrypoint=entrypoint):
-                    channel.save(registry, {**row, "entrypoint":entrypoint})
-                    self.assertEqual(channel.discover(request)[0]["claude_desktop"], entrypoint in ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent", "remote_desktop"))
-            for invalid in ({**row, "startedAt":122}, {**row, "sessionId":str(uuid.uuid4())}, {**row, "pid":1}):
-                channel.save(registry, {**invalid, "entrypoint":"claude-desktop"})
-                self.assertFalse(channel.discover(request)[0]["claude_desktop"], "stale registration claimed Desktop ownership")
-            registry.write_text("invalid json")
-            self.assertFalse(channel.discover(request)[0]["claude_desktop"])
-            registry.unlink()
-            self.assertFalse(channel.discover(request)[0]["claude_desktop"], "transcript origin was used as live ownership")
-            row["entrypoint"] = "claude-desktop"
-            self.assertTrue(channel.discover(request)[0]["claude_desktop"], "explicit CLI source was ignored")
-        with patch.object(channel, "running_sessions", return_value=[]):
-            self.assertFalse(channel.discover(request)[0]["claude_desktop"])
 
     def test_purge_removes_only_target_transcripts_and_retries(self):
         target = self.history(self.session, self.project, [{"type":"user", "message":{"content":"delete this"}}])

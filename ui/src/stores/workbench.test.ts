@@ -9,12 +9,11 @@ describe("workbench store", () => {
     useWorkbenchStore.getState().reset();
   });
 
-  it("manages navigation between home, desktop, settings, and management pages", () => {
+  it("manages navigation between home, settings, and management pages", () => {
     const store = useWorkbenchStore.getState();
     expect(store.home).toBe(true);
 
-    store.openDesktop();
-    expect(useWorkbenchStore.getState().desktopOpen).toBe(true);
+    store.setHome(false);
     expect(useWorkbenchStore.getState().home).toBe(false);
 
     store.openSettings("network");
@@ -29,32 +28,26 @@ describe("workbench store", () => {
 
     store.goHome();
     expect(useWorkbenchStore.getState().managementPage).toBe("");
-    expect(useWorkbenchStore.getState().desktopOpen).toBe(false);
     expect(useWorkbenchStore.getState().home).toBe(true);
   });
 
-  it("persists sidebarCollapsed and browserTabLayout using instance-scoped storage keys", () => {
-    setClientContext({ mode: "remote", connection_id: "r1", instance_id: "inst-x" });
+  it("persists sidebarCollapsed and browserTabLayout using local storage keys", () => {
+    setClientContext({ mode: "local", connection_id: "r1", instance_id: "inst-x" });
     useWorkbenchStore.getState().setSidebarCollapsed(true);
     useWorkbenchStore.getState().setBrowserTabLayout("vertical");
 
-    expect(localStorage.getItem("cage-sidebar-collapsed:remote:inst-x")).toBe("true");
-    expect(localStorage.getItem("cage-browser-tab-layout:remote:inst-x")).toBe('"vertical"');
+    expect(localStorage.getItem("cage-sidebar-collapsed")).toBe("true");
+    expect(localStorage.getItem("cage-browser-tab-layout")).toBe('"vertical"');
 
     useWorkbenchStore.getState().reset();
     expect(useWorkbenchStore.getState().sidebarCollapsed).toBe(true);
     expect(useWorkbenchStore.getState().browserTabLayout).toBe("vertical");
-
-    setClientContext({ mode: "remote", connection_id: "r2", instance_id: "inst-y" });
-    useWorkbenchStore.getState().hydrateFromStorage();
-    expect(useWorkbenchStore.getState().sidebarCollapsed).toBe(false);
-    expect(useWorkbenchStore.getState().browserTabLayout).toBe("horizontal");
   });
 
   it("auto-collapses sidebar when opening management page on narrow viewport", () => {
     window.matchMedia = vi.fn(() => ({ matches: true }) as MediaQueryList);
-    useWorkbenchStore.getState().openManagementPage("tailscale");
-    expect(useWorkbenchStore.getState().managementPage).toBe("tailscale");
+    useWorkbenchStore.getState().openManagementPage("claude-accounts");
+    expect(useWorkbenchStore.getState().managementPage).toBe("claude-accounts");
     expect(useWorkbenchStore.getState().sidebarCollapsed).toBe(true);
   });
 });

@@ -16,8 +16,7 @@ export type ControlTopic =
   | "downloads"
   | "safety"
   | "claude.accounts"
-  | "diagnostics"
-  | "desktop.status";
+  | "diagnostics";
 
 export type ControlEventType = "hello" | "heartbeat" | ControlTopic;
 
@@ -51,7 +50,6 @@ export interface ControlHeartbeatPayload {
 export interface ControlStatusPayload {
   ready: boolean;
   vm_running: boolean;
-  guest_system?: string;
   workspace?: string;
   job: {
     id?: string;
@@ -111,17 +109,6 @@ export interface ControlDiagnosticsPayload {
   count?: number;
 }
 
-export interface ControlDesktopStatusPayload {
-  installed: boolean;
-  version?: string;
-  running: boolean;
-  failed: boolean;
-  managed: boolean;
-  native_user_session?: boolean;
-  display_scale?: number;
-  failure_reason?: string;
-}
-
 export interface ControlPayloadMap {
   hello: ControlHelloPayload;
   heartbeat: ControlHeartbeatPayload;
@@ -131,7 +118,6 @@ export interface ControlPayloadMap {
   safety: ControlSafetyPayload;
   "claude.accounts": ControlClaudeAccountsPayload;
   diagnostics: ControlDiagnosticsPayload;
-  "desktop.status": ControlDesktopStatusPayload;
 }
 
 export type ControlConnectionStatus =
@@ -494,7 +480,6 @@ export interface ControlDispatchCallbacks {
   onSafety?: (payload: ControlSafetyPayload) => void;
   onClaudeAccounts?: (payload: ControlClaudeAccountsPayload) => void;
   onDiagnostics?: (payload: ControlDiagnosticsPayload) => void;
-  onDesktopStatus?: (payload: ControlDesktopStatusPayload) => void;
 }
 
 function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
@@ -502,11 +487,6 @@ function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
   const workspace = useWorkspaceStore.getState();
 
   workbench.setBrowserError("");
-  if (snapshot.desktopFocus === true) {
-    workbench.setDesktopOpen(true);
-    workbench.setHome(false);
-    workbench.closeSettings();
-  }
 
   const previousPair = workspace.browser.split;
   const localLayout = workspace.layout;
@@ -529,7 +509,6 @@ function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
   workspace.mergeBrowserTabs(incomingTabs);
 
   if (snapshot.active && snapshot.focus) {
-    workbench.setDesktopOpen(false);
     workbench.setHome(false);
   }
 
@@ -642,13 +621,6 @@ export function dispatchControlEnvelope(
       callbacks.onDiagnostics?.(payload);
       break;
     }
-
-    case "desktop.status": {
-      const payload = envelope.payload as ControlDesktopStatusPayload;
-      targetQueryClient.setQueryData(queryKeys.environment.desktopStatus(), payload);
-      callbacks.onDesktopStatus?.(payload);
-      break;
-    }
   }
 }
 
@@ -715,7 +687,6 @@ export function useControlWebSocket({
       onSafety: (payload) => callbacksRef.current?.onSafety?.(payload),
       onClaudeAccounts: (payload) => callbacksRef.current?.onClaudeAccounts?.(payload),
       onDiagnostics: (payload) => callbacksRef.current?.onDiagnostics?.(payload),
-      onDesktopStatus: (payload) => callbacksRef.current?.onDesktopStatus?.(payload),
     });
     client.connect();
 

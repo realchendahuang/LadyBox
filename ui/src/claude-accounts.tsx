@@ -55,13 +55,11 @@ export interface ClaudeAccountProfile {
   usage_status?: string;
   usage_checked_at?: number;
   usage_checking?: boolean;
-  handoff_group?: string;
   bound_exit_node?: string;
 }
 
 export interface ClaudeSchedulingConfig {
   mode: "balanced" | "sequential" | (string & {});
-  switch_policy: "ask" | "allow" | "wait" | (string & {});
 }
 
 export interface ClaudeExitNode {
@@ -102,7 +100,7 @@ export interface UseClaudeAccountsResult {
   ) => Promise<ClaudeAccountProfile[] | undefined>;
 }
 
-const DEFAULT_SCHEDULING: ClaudeSchedulingConfig = { mode: "balanced", switch_policy: "ask" };
+const DEFAULT_SCHEDULING: ClaudeSchedulingConfig = { mode: "balanced" };
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -601,7 +599,6 @@ function ProfileCard({
 }: ProfileCardProps) {
   const [renaming, setRenaming] = useState(false);
   const [label, setLabel] = useState("");
-  const [group, setGroup] = useState(profile.handoff_group || "");
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -612,7 +609,6 @@ function ProfileCard({
   const fromTerminal = profile.source === "default";
   const savedLabel = label.trim() || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
-  const groupDirty = group !== (profile.handoff_group || "");
   const boundRaw = profile.bound_exit_node || "";
   const matchedNode = exitNodes.find((n) => n.id === boundRaw || n.name === boundRaw);
   const boundValue = matchedNode ? matchedNode.id : boundRaw;
@@ -874,38 +870,6 @@ function ProfileCard({
             {boundMissing && <option value={boundRaw}>{boundRaw}（未找到）</option>}
           </InlineSelect>
         </div>
-        <form
-          className="claude-handoff-group flex-1 @[391px]:flex-none inline-flex items-center gap-1 h-[22px] pr-1 pl-2 border border-ds-card-border rounded-xs bg-paper min-w-0 max-w-full focus-within:border-focus focus-within:bg-paper"
-          data-dirty={groupDirty || undefined}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void perform(() => change({ action: "update", id: profile.id, handoff_group: group }));
-          }}
-        >
-          <span
-            className="claude-handoff-tag text-2xs text-muted whitespace-nowrap"
-            aria-hidden="true"
-          >
-            分组
-          </span>
-          <input
-            aria-label={`${displayName} 的接续分组`}
-            className="flex-1 @[391px]:flex-none w-auto @[391px]:w-[5.5em] min-w-[3.5em] h-[18px] min-h-[18px] border-0 px-[3px] py-0 bg-transparent text-xs text-strong focus:outline-none"
-            value={group}
-            maxLength={32}
-            placeholder="未分组"
-            onChange={(event) => setGroup(event.target.value)}
-          />
-          {groupDirty && (
-            <button
-              type="submit"
-              className="min-h-4 h-4 px-1.5 border-0 rounded-[4px] bg-focus text-2xs text-accent-ink flex-none cursor-[var(--control-cursor,default)]"
-              disabled={busy}
-            >
-              保存分组
-            </button>
-          )}
-        </form>
         <UsageNote profile={profile} state={usage.state} />
       </div>
     </m.article>
@@ -1080,26 +1044,6 @@ export function ClaudeAccountsPanel({
               >
                 <option value="balanced">均衡分配</option>
                 <option value="sequential">按列表顺序优先</option>
-              </InlineSelect>
-            </div>
-            <div className="grid gap-1 text-xs text-muted">
-              <span>新会话切换授权</span>
-              <InlineSelect
-                aria-label="新会话切换授权"
-                value={store.scheduling.switch_policy}
-                disabled={busy}
-                onValueChange={(switch_policy) =>
-                  void perform(() =>
-                    load({
-                      action: "scheduling",
-                      scheduling: { ...store.scheduling, switch_policy },
-                    }),
-                  )
-                }
-              >
-                <option value="ask">每次询问</option>
-                <option value="allow">额度耗尽后自动接续</option>
-                <option value="wait">始终等待原账号</option>
               </InlineSelect>
             </div>
           </div>

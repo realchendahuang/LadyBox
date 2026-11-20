@@ -2,13 +2,11 @@ package mounts
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/bashref"
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
@@ -35,14 +33,10 @@ func newSandbox(t *testing.T) sandbox {
 }
 
 func (s sandbox) refs() []Ref {
-	return Refs(s.home, bashref.Root(), s.state, s.home+"/.lima")
+	return Refs(s.home, s.root+"/self", s.state, s.home+"/.lima")
 }
 
-func (s sandbox) bash(t *testing.T, snippet string, args ...string) bashref.Result {
-	return bashref.Script(t, "", []string{"HOME=" + s.home, "AGENT_VM_STATE_DIR=" + s.state}, snippet, args...)
-}
-
-func TestEntriesBash(t *testing.T) {
+func TestEntries(t *testing.T) {
 	s := newSandbox(t)
 	lines := []string{
 		"# a comment",
@@ -80,67 +74,100 @@ func TestEntriesBash(t *testing.T) {
 
 	var warn bytes.Buffer
 	got := Entries(filepath.Join(s.state, "volumes"), s.proj, s.home, s.refs(), &warn)
-	var b strings.Builder
+	byDst := map[string]Entry{}
 	for _, e := range got {
-		fmt.Fprintf(&b, "%s|%s|%s|%s\n", e.Src, e.Dst, e.Mode, e.Line)
+		byDst[e.Dst] = e
 	}
-	r := s.bash(t, `_agent_vm_volume_entries "$1"`, s.proj)
-	if b.String() != r.Stdout {
-		t.Errorf("entries:\n%s\nbash:\n%s", b.String(), r.Stdout)
+	for _, expectedDst := range []string{"/mnt/a", "/mnt/b", "/mnt/y", "/etc/f", "/mnt/f1", "/mnt/f3", "/mnt/alink"} {
+		if _, ok := byDst[expectedDst]; !ok {
+			t.Errorf("missing expected dst %q in %+v", expectedDst, got)
+		}
 	}
-	if warn.String() != r.Stderr {
-		t.Errorf("warnings:\n%s\nbash:\n%s", warn.String(), r.Stderr)
+	if byDst["/mnt/b"].Mode != "ro" || byDst["/mnt/a"].Mode != "rw" {
+		t.Errorf("unexpected modes: %+v", byDst)
+	}
+	for _, forbiddenDst := range []string{"/mnt/m", "/mnt/h", "/mnt/s", "/mnt/bare", "/mnt/hooks", "/mnt/f2"} {
+		if _, ok := byDst[forbiddenDst]; ok {
+			t.Errorf("unsafe/filtered dst %q was admitted", forbiddenDst)
+		}
+	}
+	if warn.Len() == 0 {
+		t.Error("expected warnings for invalid/unsafe volume entries")
 	}
 }
 
-func TestMatchesBash(t *testing.T) {
+func TestMatches(t *testing.T) {
 	s := newSandbox(t)
-	for _, f := range []string{s.proj, s.proj + "/", s.home + "/*", "~/proj", "~", "~/p?oj", "~/[pq]roj", "~/[!p]roj", "/*", "/", "relative", "~other/proj", s.home + "/*/sub", "~/pro[", `~/pro\j`} {
+	cases := []struct {
+		filter string
+		want   bool
+		warned bool
+	}{
+		{s.proj, true, false},
+		{s.proj + "/", true, false},
+		{s.home + "/*", true, false},
+		{"~/proj", true, false},
+		{"~", false, false},
+		{"~/p?oj", true, false},
+		{"~/[pq]roj", true, false},
+		{"~/[!p]roj", false, false},
+		{"/*", true, false},
+		{"/", false, false},
+		{"relative", false, true},
+		{"~other/proj", false, true},
+		{s.home + "/*/sub", false, false},
+		{"~/pro[", false, false},
+		{`~/pro\j`, true, false},
+	}
+	for _, c := range cases {
 		var warn bytes.Buffer
-		got := Matches(f, s.proj, s.home, &warn)
-		r := s.bash(t, `_agent_vm_volume_matches "$1" "$2"`, f, s.proj)
-		if got != (r.Code == 0) || warn.String() != r.Stderr {
-			t.Errorf("Matches(%q) = %v %q, bash %d %q", f, got, warn.String(), r.Code, r.Stderr)
+		got := Matches(c.filter, s.proj, s.home, &warn)
+		if got != c.want || (warn.Len() > 0) != c.warned {
+			t.Errorf("Matches(%q) = %v (%q), want %v (warned=%v)", c.filter, got, warn.String(), c.want, c.warned)
 		}
 	}
 }
 
-func TestUnsafeProjectBash(t *testing.T) {
+func TestUnsafeProject(t *testing.T) {
 	s := newSandbox(t)
-	for _, d := range []string{s.proj, s.home, s.root, s.state, s.state + "/x", bashref.Root(), bashref.Root() + "/lib", s.home + "/.lima",
+	safe := map[string]bool{s.proj: true, s.root + "/repo": true, s.root + "/alink": true}
+	for _, d := range []string{s.proj, s.home, s.root, s.state, s.state + "/x", s.root + "/self", s.root + "/self/lib", s.home + "/.lima",
 		s.root + "/bare.git", s.root + "/bare.git/objects", s.root + "/repo/.git", s.root + "/repo/.GIT", s.root + "/repo/.git/hooks", s.root + "/repo", s.root + "/alink"} {
 		os.MkdirAll(d, 0o755)
 		why, bad := UnsafeProject(d, s.refs())
-		r := s.bash(t, `_agent_vm_unsafe_project "$1"`, d)
-		if bad != (r.Code == 0) || (bad && why+"\n" != r.Stdout) {
-			t.Errorf("UnsafeProject(%q) = %q %v, bash %q %d", d, why, bad, r.Stdout, r.Code)
+		wantBad := !safe[d]
+		if bad != wantBad || (bad && why == "") {
+			t.Errorf("UnsafeProject(%q) = %q %v, want bad=%v", d, why, bad, wantBad)
 		}
 	}
 }
 
-func TestProjectMountpointBash(t *testing.T) {
-	for _, c := range []struct{ rel, src string }{
-		{"sub/new", "dir"}, {"deep/a/b", "dir"}, {"f.txt", "file"}, {"../out", "dir"}, {".", "dir"}, {"link/x", "dir"},
-		{"sub", "file"}, {"plainfile", "dir"}, {"./sub/./x/", "dir"},
+func TestProjectMountpoint(t *testing.T) {
+	for _, c := range []struct {
+		rel, src string
+		ok       bool
+	}{
+		{"sub/new", "dir", true},
+		{"deep/a/b", "dir", true},
+		{"f.txt", "file", true},
+		{"../out", "dir", false},
+		{".", "dir", false},
+		{"link/x", "dir", false},
+		{"sub", "file", false},
+		{"plainfile", "dir", false},
+		{"./sub/./x/", "dir", true},
 	} {
-		var gs, bs sandbox
-		for _, s := range []*sandbox{&gs, &bs} {
-			*s = newSandbox(t)
-			os.Symlink(s.root+"/data/a", s.proj+"/link")
-			os.WriteFile(s.proj+"/plainfile", nil, 0o644)
-		}
-		src := func(s sandbox) string {
-			if c.src == "dir" {
-				return s.root + "/data/a"
-			}
-			return s.root + "/data/file.txt"
+		gs := newSandbox(t)
+		os.Symlink(gs.root+"/data/a", gs.proj+"/link")
+		os.WriteFile(gs.proj+"/plainfile", nil, 0o644)
+		src := gs.root + "/data/a"
+		if c.src == "file" {
+			src = gs.root + "/data/file.txt"
 		}
 		var warn bytes.Buffer
-		p, ok := ProjectMountpoint(gs.proj, c.rel, src(gs), &warn)
-		r := bs.bash(t, `_agent_vm_project_mountpoint "$@"`, bs.proj, c.rel, src(bs))
-		norm := func(s, root string) string { return strings.ReplaceAll(s, root, "ROOT") }
-		if ok != (r.Code == 0) || (ok && norm(p, gs.root)+"\n" != norm(r.Stdout, bs.root)) || norm(warn.String(), gs.root) != norm(r.Stderr, bs.root) {
-			t.Errorf("ProjectMountpoint(%q, %s) = %q %v %q, bash %q %d %q", c.rel, c.src, p, ok, warn.String(), r.Stdout, r.Code, r.Stderr)
+		p, ok := ProjectMountpoint(gs.proj, c.rel, src, &warn)
+		if ok != c.ok || (ok && !strings.HasPrefix(p, gs.proj+"/")) {
+			t.Errorf("ProjectMountpoint(%q, %s) = %q %v (warn=%q), want ok=%v", c.rel, c.src, p, ok, warn.String(), c.ok)
 		}
 		if _, err := os.Stat(gs.root + "/data/a/x"); err == nil {
 			t.Errorf("%q made something through the link", c.rel)

@@ -90,13 +90,7 @@ func (s *Service) RecoverNetwork() {
 	if s.deps.Proxy != nil {
 		s.deps.Proxy.RebindProxyInterface()
 	}
-	var err error
-	if s.macOSProfile() != nil {
-		err = s.CheckMacOSNetwork()
-	} else {
-		err = s.RunSafetyCheck()
-	}
-	if err != nil {
+	if err := s.RunSafetyCheck(); err != nil {
 		s.logger.Warn("automatic network recovery check failed",
 			slog.String("source", "network-monitor"),
 			slog.Any("err", err),

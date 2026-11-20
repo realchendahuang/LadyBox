@@ -18,10 +18,10 @@ import (
 
 // Spec is the top-level OpenAPI 3.1.0 specification document.
 type Spec struct {
-	OpenAPI    string                `json:"openapi"`
-	Info       Info                  `json:"info"`
-	Paths      map[string]*PathItem  `json:"paths"`
-	Components Components            `json:"components"`
+	OpenAPI    string               `json:"openapi"`
+	Info       Info                 `json:"info"`
+	Paths      map[string]*PathItem `json:"paths"`
+	Components Components           `json:"components"`
 }
 
 // Info holds API metadata for the OpenAPI specification.
@@ -47,14 +47,14 @@ type PathItem struct {
 
 // OperationSpec describes an individual HTTP/WebSocket operation in OpenAPI 3.1.
 type OperationSpec struct {
-	OperationID string                `json:"operationId,omitempty"`
-	Summary     string                `json:"summary,omitempty"`
-	Description string                `json:"description,omitempty"`
-	Tags        []string              `json:"tags,omitempty"`
-	Parameters  []Parameter           `json:"parameters,omitempty"`
-	RequestBody *RequestBody          `json:"requestBody,omitempty"`
-	Responses   map[string]*Response  `json:"responses"`
-	WebSocket   bool                  `json:"x-websocket,omitempty"`
+	OperationID string               `json:"operationId,omitempty"`
+	Summary     string               `json:"summary,omitempty"`
+	Description string               `json:"description,omitempty"`
+	Tags        []string             `json:"tags,omitempty"`
+	Parameters  []Parameter          `json:"parameters,omitempty"`
+	RequestBody *RequestBody         `json:"requestBody,omitempty"`
+	Responses   map[string]*Response `json:"responses"`
+	WebSocket   bool                 `json:"x-websocket,omitempty"`
 }
 
 // Parameter describes an OpenAPI path or query parameter.
@@ -276,38 +276,9 @@ func (r *Registry) addRoute(prefix string, groupMW gin.HandlersChain, op Operati
 	r.specCache = nil
 }
 
-// AgentRoutes returns the sorted list of `"METHOD /api/path"` route strings
-// consumed by `/api/agent/routes` and `cage agent routes`.
-func (r *Registry) AgentRoutes() []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	seen := make(map[string]bool, len(r.routes))
-	out := make([]string, 0, len(r.routes))
-	for _, rt := range r.routes {
-		if rt.op.Hidden {
-			continue
-		}
-		key := rt.method + " " + rt.openAPIPath
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, key)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// RegisterBuiltinEndpoints registers `GET /api/openapi.json` and `GET /api/agent/routes`
+// RegisterBuiltinEndpoints registers `GET /api/openapi.json`
 // onto the registry itself. Call before Mount.
 func (r *Registry) RegisterBuiltinEndpoints() {
-	r.GET("/api/agent/routes", Operation{
-		OperationID: "listAgentRoutes",
-		Summary:     "List registered API route patterns",
-		Tags:        []string{"agent"},
-		Response:    []string{},
-	}, func(c *gin.Context) {
-		c.JSON(http.StatusOK, r.AgentRoutes())
-	})
 	r.GET("/api/openapi.json", Operation{
 		OperationID: "getOpenAPISpec",
 		Summary:     "Serve OpenAPI 3.1.0 specification",

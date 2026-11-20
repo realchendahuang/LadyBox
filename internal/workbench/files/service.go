@@ -6,10 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -21,7 +19,7 @@ var _ core.FilesBridge = (*Service)(nil)
 
 // OKResponse is the standard boolean acknowledgment DTO.
 type OKResponse struct {
-	OK bool `json:"ok"`
+	OK bool   `json:"ok"`
 	ID string `json:"id,omitempty"`
 }
 
@@ -68,25 +66,14 @@ type Deps struct {
 	Guest     core.GuestExecutor
 	GuestAPI  core.GuestAPIExecutor
 	Projects  core.ProjectResolver
-	Desktop   core.DesktopController
-	Clipboard core.ClipboardBridge
 	Terminals core.TerminalInspector
 	Events    core.EventPublisher
 	Jobs      core.JobLauncher
 	Logger    *slog.Logger
 
-	// Sibling/native hooks wired at Phase 3 assembly to preserve domain isolation.
-	SanitizeUpload         func(name string, body io.Reader, contentLength int64) (io.Reader, int64, error)
-	LinuxBrowserFile       func(ctx context.Context, token, method, path string, body io.Reader, length int64) (*http.Response, error)
-	NativeBrowserFile      func(c *gin.Context, method, path string, body io.Reader)
-	NativeBrowserDownload  func(ctx context.Context, id string) (io.ReadCloser, int64, string, error)
-	OpenNativeFileDownload func(ctx context.Context, id string, request func(context.Context, string, string, any) ([]byte, error)) (io.ReadCloser, int64, string, error)
-}
-
-type nativeDownload struct {
-	item core.BrowserDownloadInfo
-	done chan struct{}
-	err  error
+	// Sibling hooks wired at Phase 3 assembly to preserve domain isolation.
+	SanitizeUpload   func(name string, body io.Reader, contentLength int64) (io.Reader, int64, error)
+	LinuxBrowserFile func(ctx context.Context, token, method, path string, body io.Reader, length int64) (*http.Response, error)
 }
 
 // Service owns browser/desktop upload/download routing, host staging, and download progress tracking.
@@ -94,14 +81,9 @@ type Service struct {
 	deps   Deps
 	logger *slog.Logger
 
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
+	bgCtx     context.Context
+	bgCancel  context.CancelFunc
 	transfers errgroup.Group
-
-	mu                     sync.Mutex
-	nativeDownloads        map[string]*nativeDownload
-	nativeDownloadSlots    chan struct{}
-	nativeDownloadRevision uint64
 }
 
 // New constructs a files domain Service.
@@ -176,17 +158,12 @@ func (s *Service) RegisterRoutes(registry *openapi.Registry) {
 	}, s.savedBrowserDownloads)
 }
 
-func (s *Service) isNativeGuest() bool {
-	return s.deps.Runtime != nil && (s.deps.Runtime.MacOSProfile() != nil || s.deps.Runtime.WindowsProfile() != nil)
-}
-
 func (s *Service) publishDownloadsResult(target string, result map[string]any) {
 	if s.deps.Events == nil || result == nil {
 		return
 	}
 	payload := controlws.DownloadsPayload{
-		Target:   target,
-		Revision: s.NativeDownloadRevision(),
+		Target: target,
 	}
 	if v, ok := result["uploads"]; ok && v != nil {
 		if raw, err := json.Marshal(v); err == nil {
@@ -204,25 +181,6 @@ func (s *Service) publishDownloadsResult(target string, result map[string]any) {
 		}
 	}
 	s.deps.Events.Publish(string(controlws.EventDownloads), payload)
-}
-
-func (s *Service) publishDownloadItem(item core.BrowserDownloadInfo) {
-	if s.deps.Events == nil {
-		return
-	}
-	target := item.Target
-	if target == "" {
-		target = "browser"
-	}
-	raw, err := json.Marshal([]core.BrowserDownloadInfo{item})
-	if err != nil {
-		return
-	}
-	s.deps.Events.Publish(string(controlws.EventDownloads), controlws.DownloadsPayload{
-		Target:    target,
-		Revision:  s.NativeDownloadRevision(),
-		Downloads: raw,
-	})
 }
 
 // RunDesktopPollLoop polls pending desktop file requests using errgroup and
@@ -248,9 +206,6 @@ func (s *Service) RunDesktopPollLoop(ctx context.Context) error {
 					continue
 				}
 				s.RememberDesktopDownloads(result)
-				ackCtx, ackCancel := context.WithTimeout(gctx, 5*time.Second)
-				s.acknowledgeDesktopDownloads(ackCtx, result)
-				ackCancel()
 				raw, _ := json.Marshal(result)
 				if string(raw) != lastDigest {
 					lastDigest = string(raw)

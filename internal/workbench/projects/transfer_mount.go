@@ -1,16 +1,12 @@
 package projects
 
 import (
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 // RequireCurrentLinuxTransferMount ensures a running Linux Lima VM does not continue
 // serving a stale base transfer mount after storage migration.
 func (s *Service) RequireCurrentLinuxTransferMount() error {
-	if s.macosProfile() != nil || s.windowsProfile() != nil || containerenv.Configured(s.profile()) {
-		return nil
-	}
 	if s.deps.Runtime == nil || !s.deps.Runtime.IsVMRunning() {
 		return nil
 	}

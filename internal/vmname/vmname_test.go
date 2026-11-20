@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/bashref"
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
@@ -43,24 +42,6 @@ func TestName(t *testing.T) {
 	}
 	if Name("/a/b") == Name("/a/b/") {
 		t.Error("the path is hashed as spelled: /a/b and /a/b/ differ")
-	}
-}
-
-// The names 0.2 gave, without its prefix: its VMs are found once moved.
-func TestNameBash(t *testing.T) {
-	for _, dir := range dirs {
-		r := bashref.Run(t, "", nil, "_agent_vm_name", dir)
-		if r.Code != 0 {
-			t.Fatalf("_agent_vm_name %q: %d %s", dir, r.Code, r.Stderr)
-		}
-		want := strings.TrimSuffix(r.Stdout, "\n")
-		if strings.HasPrefix(want, OldPrefix+"-") {
-			// Nothing of the folder's name: a name Lima refused in 0.2.
-			continue
-		}
-		if Name(dir) != FromOld(want) {
-			t.Errorf("Name(%q) = %q, bash %q", dir, Name(dir), want)
-		}
 	}
 }
 
@@ -105,19 +86,14 @@ func TestFromOld(t *testing.T) {
 	}
 }
 
-func TestScratchBash(t *testing.T) {
+func TestScratch(t *testing.T) {
 	for _, dir := range dirs {
 		got, err := Scratch(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !IsScratch(got) || len(got) > 76 {
+		if !IsScratch(got) || len(got) > 76 || !strings.Contains(got, "-scratch-") {
 			t.Errorf("Scratch(%q) = %q", dir, got)
-		}
-		r := bashref.Run(t, "", nil, "_agent_vm_scratch_name", dir)
-		want := FromOld(strings.TrimSuffix(r.Stdout, "\n"))
-		if got[:len(got)-8] != want[:len(want)-8] {
-			t.Errorf("Scratch(%q) = %q, bash %q", dir, got, want)
 		}
 	}
 }

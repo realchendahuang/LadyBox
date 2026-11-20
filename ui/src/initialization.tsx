@@ -4,35 +4,19 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
 import { DiagnosticSettings } from "./diagnostic-settings";
-import { type GuestProfileData, GuestProfileOptions, guestOptionsForSystem } from "./guest-profile";
-import {
-  GuestSystemPicker,
-  type GuestSystemPickerChoice,
-  type GuestSystemsView,
-  HostCloneSummary,
-  validGuestChoice,
-} from "./guest-system-picker";
-import {
-  InitializationChecks,
-  type InitializationChecksStatus,
-  InitializationDetails,
-} from "./initialization-checks";
+import { type GuestProfileData, GuestProfileOptions } from "./guest-profile";
+import { type InitializationChecksStatus, InitializationDetails } from "./initialization-checks";
 import { InitializationStorage, type InitializationStorageValue } from "./initialization-storage";
 import logo from "./logo.png";
-import { MacOSFirstSetup } from "./macos-first-setup";
-import { MacOSLogin } from "./macos-login";
-import { InitializationProjectApproval } from "./macos-project-approval";
 import { Modal } from "./modal";
 import { AnimatedDisclosure, AnimatedPill, AnimatedView, LayoutGroup } from "./motion";
 import { needsProxySetup, type ProxySetupState } from "./onboarding-state";
 import { BTN_BASE, BTN_PRIMARY, BTN_TEXT, useActiveQueryClient } from "./panel-helpers";
 import { ProxySettings } from "./proxy-settings";
-import { useSSHNavigation } from "./remote-hosts";
-import { bindDetectedMacOSExit } from "./safety";
 import { SafetyMessage } from "./safety-message";
 import { networkState, type SafetyStatusInput } from "./safety-state";
 import { SetupProgress, type SetupProgressJob } from "./setup-progress";
-import { type ConfirmDialogOptions, useClientContextStore } from "./stores";
+import type { ConfirmDialogOptions } from "./stores";
 
 declare global {
   interface Window {
@@ -43,7 +27,7 @@ declare global {
 type InitStep = "system" | "proxy" | "install";
 
 const STEPS: ReadonlyArray<readonly [InitStep, string]> = [
-  ["system", "系统与存储"],
+  ["system", "存储位置"],
   ["proxy", "网络代理"],
   ["install", "安装与检查"],
 ];
@@ -53,8 +37,6 @@ interface InitializationGateState {
   tracked?: boolean;
   started?: boolean;
   prepared?: boolean;
-  guest_system?: string;
-  initial_mac_setup?: boolean;
 }
 
 interface InitializationJob {
@@ -75,17 +57,7 @@ interface InitializationStatus extends InitializationChecksStatus, SafetyStatusI
   vm_running?: boolean;
   environment_update_error?: string;
   job?: InitializationJob;
-  safety?: InitializationChecksStatus["safety"] &
-    SafetyStatusInput["safety"] & {
-      macos_exit_candidate?: { ip?: string };
-    };
-}
-
-interface MacOSInstallRecoveryState {
-  available?: boolean;
-  running?: boolean;
-  can_prepare?: boolean;
-  managed_credential?: boolean;
+  safety?: InitializationChecksStatus["safety"] & SafetyStatusInput["safety"];
 }
 
 interface PendingDialogState extends ConfirmDialogOptions {
@@ -135,19 +107,17 @@ export interface InitializationGateProps {
   children: ReactNode;
 }
 
-/** Routes local desktop sessions through initial macOS/guest setup before mounting the workbench. */
+/** Routes local desktop sessions through initial guest setup before mounting the workbench. */
 export function InitializationGate({ children }: InitializationGateProps) {
   const activeQueryClient = useActiveQueryClient();
-  const remote = useClientContextStore((s) => s.context.mode === "remote");
 
   const initQuery = useQuery<InitializationGateState>(
     {
       queryKey: queryKeys.environment.initialization(),
-      enabled: !remote,
       retry: false,
       queryFn: async () => {
         const next = await api<InitializationGateState>("/environment/initialization");
-        if (next.required && !next.tracked && !next.started && !next.initial_mac_setup) {
+        if (next.required && !next.tracked && !next.started) {
           await api("/environment/initialization", { action: "begin" });
         }
         return next;
@@ -164,12 +134,7 @@ export function InitializationGate({ children }: InitializationGateProps) {
     }
   }, [errorMessage]);
 
-  if (remote) return children;
-
   const state = initQuery.data;
-  if (state?.initial_mac_setup) {
-    return <MacOSFirstSetup onComplete={() => void initQuery.refetch()} />;
-  }
 
   if (errorMessage) {
     return (
@@ -235,15 +200,9 @@ interface InitializationProps {
   onComplete: () => void;
 }
 
-const initMacRecoveryQueryKey = [...queryKeys.environment.all(), "macos-install-recovery"] as const;
-
 function Initialization({ initial, onComplete }: InitializationProps) {
   const activeQueryClient = useActiveQueryClient();
-  const navigation = useSSHNavigation();
-  const [step, setStep] = useState<InitStep>(
-    initial.started || initial.guest_system ? "install" : "system",
-  );
-  const [choice, setChoice] = useState<GuestSystemPickerChoice | undefined>(undefined);
+  const [step, setStep] = useState<InitStep>(initial.started ? "install" : "system");
   const [guestProfile, setGuestProfile] = useState<GuestProfileData | null>(null);
   const [storage, setStorage] = useState<InitializationStorageValue | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -251,11 +210,9 @@ function Initialization({ initial, onComplete }: InitializationProps) {
   const [details, setDetails] = useState(false);
   const [help, setHelp] = useState(false);
   const [dialog, setDialog] = useState<PendingDialogState | null>(null);
-  const [approvalWorkspace, setApprovalWorkspace] = useState("");
   const [proxyDirty, setProxyDirty] = useState(false);
 
   const alive = useRef(true);
-  const activation = useRef(false);
   const actionPending = useRef(false);
   const restored = useRef(false);
 
@@ -284,7 +241,6 @@ function Initialization({ initial, onComplete }: InitializationProps) {
   );
 
   const status = statusQuery.data ?? null;
-  const nativeGuest = /^(macos|windows)/.test(status?.guest_system || initial.guest_system || "");
 
   const proxyQuery = useQuery<ProxySetupState>(
     {
@@ -295,115 +251,41 @@ function Initialization({ initial, onComplete }: InitializationProps) {
     activeQueryClient,
   );
 
-  const guestSystemsQuery = useQuery<GuestSystemsView>(
-    {
-      queryKey: queryKeys.environment.guestSystems(),
-      enabled: !nativeGuest,
-      queryFn: ({ signal }) =>
-        api<GuestSystemsView>("/environment/guest-systems", undefined, undefined, {}, { signal }),
-      refetchInterval: 1200,
-    },
-    activeQueryClient,
-  );
-
-  const installView = !nativeGuest ? (guestSystemsQuery.data ?? null) : null;
-  const pending = installView?.pending ?? null;
-
-  const macRecoveryQuery = useQuery<MacOSInstallRecoveryState>(
-    {
-      queryKey: initMacRecoveryQueryKey,
-      enabled: Boolean(!nativeGuest && pending?.system === "macos" && !installView?.activate),
-      queryFn: ({ signal }) =>
-        api<MacOSInstallRecoveryState>(
-          "/macos/install-recovery",
-          undefined,
-          undefined,
-          {},
-          { signal },
-        ),
-      refetchInterval: 1200,
-    },
-    activeQueryClient,
-  );
-
   const proxy = proxyQuery.data ?? null;
-  const macRecovery =
-    pending?.system === "macos" && !installView?.activate ? (macRecoveryQuery.data ?? null) : null;
-  const recoveryError =
-    pending?.system === "macos" && !installView?.activate && macRecoveryQuery.error
-      ? getErrorMessage(macRecoveryQuery.error)
-      : "";
 
   const pollNow = async () => {
-    await Promise.allSettled([
-      statusQuery.refetch(),
-      proxyQuery.refetch(),
-      nativeGuest ? Promise.resolve() : guestSystemsQuery.refetch(),
-      pending?.system === "macos" && !installView?.activate
-        ? macRecoveryQuery.refetch()
-        : Promise.resolve(),
-    ]);
+    await Promise.allSettled([statusQuery.refetch(), proxyQuery.refetch()]);
   };
 
   useEffect(() => {
     if (!status) return;
-    if (
-      status.job?.running &&
-      status.job.kind &&
-      ["start", "guest-install", "safety"].includes(status.job.kind)
-    ) {
+    if (status.job?.running && status.job.kind && ["start", "safety"].includes(status.job.kind)) {
       setStep("install");
     }
   }, [status]);
 
   useEffect(() => {
     if (restored.current || !status) return;
-    if (!nativeGuest && guestSystemsQuery.data === undefined) return;
     restored.current = true;
     if (
       initial.started &&
       !initial.prepared &&
-      !nativeGuest &&
-      !guestSystemsQuery.data?.pending &&
       !status.job?.running &&
       !status.job?.setup_progress &&
       !status.ready
     ) {
       setStep("system");
     }
-  }, [guestSystemsQuery.data, initial.prepared, initial.started, nativeGuest, status]);
-
-  useEffect(() => {
-    if (!installView?.activate || activation.current) return;
-    activation.current = true;
-    setStep("install");
-    api("/environment/guest-systems/activate", {})
-      .then(() => native("reconnect"))
-      .catch((err: unknown) => {
-        activation.current = false;
-        if (alive.current) setError(getErrorMessage(err));
-      });
-  }, [installView?.activate]);
+  }, [initial.prepared, initial.started, status]);
 
   const job: InitializationJob = status?.job ?? {};
   const busy = submitting || Boolean(job.running);
   const network = networkState(status);
-  const exitCandidate =
-    status?.guest_system === "macos" ? status.safety?.macos_exit_candidate?.ip : undefined;
-  const needsExitRestart =
-    status?.guest_system === "macos" &&
-    status.safety?.error === "已保存固定出口。请重启 macOS 客机，登录后重新检测。";
   const ready = Boolean(
-    status?.ready &&
-      status.vm_running &&
-      !busy &&
-      !job.error &&
-      !needsExitRestart &&
-      network.mode === "open",
+    status?.ready && status.vm_running && !busy && !job.error && network.mode === "open",
   );
 
-  const connectionFailure =
-    statusQuery.error ?? proxyQuery.error ?? (!nativeGuest ? guestSystemsQuery.error : null);
+  const connectionFailure = statusQuery.error ?? proxyQuery.error;
   const connectionError = connectionFailure ? getErrorMessage(connectionFailure) : "";
 
   const confirm = (options: ConfirmDialogOptions) =>
@@ -433,24 +315,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
   }
 
   function startOptions(): Record<string, unknown> {
-    if (nativeGuest) return {};
-    if (pending) return { guest_system: pending.system };
-    const preferences = guestProfile
-      ? {
-          guest_profile: guestOptionsForSystem(guestProfile, choice?.guest_system),
-        }
-      : {};
-    if (!choice) {
-      return job.setup_progress?.system ? { guest_system: job.setup_progress.system } : preferences;
-    }
-    return {
-      guest_system: choice.guest_system,
-      media: choice.media,
-      sha256: choice.sha256,
-      clone_key: choice.clone_key,
-      editor_terms: choice.editor_terms,
-      ...preferences,
-    };
+    return guestProfile ? { guest_profile: guestProfile } : {};
   }
 
   async function install() {
@@ -502,79 +367,6 @@ function Initialization({ initial, onComplete }: InitializationProps) {
     });
   }
 
-  async function waitForJob(
-    accepted: { id?: string },
-    kind: string,
-  ): Promise<InitializationStatus> {
-    if (!accepted.id) {
-      throw new Error("操作未返回任务编号，请核对状态后重试。");
-    }
-    while (alive.current) {
-      const next = await api<InitializationStatus>("/status");
-      if (!alive.current) break;
-      activeQueryClient.setQueryData(queryKeys.status(), next);
-      const current = next.job;
-      if (current?.id !== accepted.id || current.kind !== kind) {
-        throw new Error("操作状态已变化，请核对状态后重试。");
-      }
-      if (current.error || current.canceled) {
-        throw new Error(current.error || "操作已取消，请核对状态后重试。");
-      }
-      if (!current.running) return next;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    throw new Error("初始化页面已关闭，操作未继续。");
-  }
-
-  async function bindExit() {
-    if (!exitCandidate) return;
-    await run(async () => {
-      const accepted = await bindDetectedMacOSExit(exitCandidate, confirm);
-      if (!accepted) return;
-      await waitForJob(accepted, "settings");
-    });
-  }
-
-  async function restart() {
-    await run(async () => {
-      const running = Boolean(status?.vm_running);
-      if (
-        !(await confirm({
-          title: running ? "重启虚拟 Mac 并检查？" : "启动客机并重新检测？",
-          body: "请先保存文件。当前终端会话会结束，浏览器登录和项目文件会保留。重新检测通过前，外网保持关闭。",
-          confirm: running ? "重启并检查" : "启动并检测",
-        }))
-      ) {
-        return;
-      }
-      const current = await api<InitializationStatus>("/status");
-      if (!alive.current) return;
-      if (current.job?.running) {
-        throw new Error("其他操作仍在进行，请等待完成后重试。");
-      }
-      if (current.vm_running) {
-        const stopped = await waitForJob(await api<{ id?: string }>("/stop", {}), "stop");
-        if (stopped.vm_running) {
-          throw new Error("客机尚未停止，请核对状态后重试。");
-        }
-      }
-      if (!alive.current) return;
-      const accepted = await api<InitializationJob>("/start", {});
-      if (!accepted.id) {
-        throw new Error("启动请求未返回任务编号，请核对状态后重试。");
-      }
-      activeQueryClient.setQueryData<InitializationStatus>(queryKeys.status(), (currentStatus) => ({
-        ...currentStatus,
-        job: {
-          ...accepted,
-          running: true,
-          kind: "start",
-          message: accepted.message || "正在启动并检查客机…",
-        },
-      }));
-    });
-  }
-
   async function checkNetwork() {
     await run(async () => {
       const accepted = await api<InitializationJob>("/safety/check", {});
@@ -603,7 +395,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
       return;
     }
     setProxyDirty(false);
-    setStep(step === "install" ? "proxy" : pending || nativeGuest ? "install" : "system");
+    setStep(step === "install" ? "proxy" : "system");
   }
 
   async function nextFromSystem() {
@@ -675,27 +467,12 @@ function Initialization({ initial, onComplete }: InitializationProps) {
     };
   }
 
-  const hasMacRecoveryPanel = pending?.system === "macos" && Boolean(macRecovery || recoveryError);
-  const showGenericOperation =
-    !progress &&
-    !hasMacRecoveryPanel &&
-    (busy ||
-      (!networkPending &&
-        !(status?.guest_system === "macos" && status.vm_running && !status.ready)));
+  const showGenericOperation = !progress && (busy || !networkPending);
 
   return (
     <InitializationFrame
       extra={
         <div className="initialization-top-links ml-auto flex items-center gap-3">
-          {navigation && !busy && (
-            <button
-              type="button"
-              className={`${BTN_TEXT} text-sm min-h-[26px]`}
-              onClick={() => navigation.open()}
-            >
-              只连接 SSH 主机
-            </button>
-          )}
           <button
             type="button"
             className={`${BTN_TEXT} text-sm min-h-[26px]`}
@@ -777,43 +554,29 @@ function Initialization({ initial, onComplete }: InitializationProps) {
               className="initialization-stage min-w-0 motion-reduce:animate-none"
             >
               {step === "system" && (
-                <div className="initialization-card grid gap-4 px-5 py-[18px] border border-ds-card-border rounded-lg bg-paper shadow-xs [&_.guest-system-picker]:p-0 [&_.guest-system-picker]:m-0 [&_.guest-system-picker]:text-base max-[600px]:[&_.guest-system-picker]:grid-cols-1 [&_.guest-install-fields_small]:text-xs [&_.guest-install-fields_small]:leading-normal">
-                  <GuestSystemPicker
-                    system={choice}
-                    onChange={setChoice}
-                    preserveOnUnmount
-                    deferMatch
-                  />
+                <div className="initialization-card grid gap-4 px-5 py-[18px] border border-ds-card-border rounded-lg bg-paper shadow-xs">
                   <InitializationStorage value={storage} onChange={setStorage} disabled={busy} />
                   <GuestProfileOptions
                     value={guestProfile}
                     onChange={setGuestProfile}
                     disabled={busy}
-                    system={choice?.guest_system}
                   />
                 </div>
               )}
 
               {step === "proxy" && (
-                <>
-                  {choice?.clone && !needsProxySetup(null, status, proxy) && (
-                    <div className="[&_.host-clone-summary]:mb-3 [&_.host-clone-summary]:px-3 [&_.host-clone-summary]:py-2.5 [&_.host-clone-summary]:bg-chrome">
-                      <HostCloneSummary pending={choice.pending} onChange={setChoice} />
-                    </div>
-                  )}
-                  <ProxySettings
-                    initializing
-                    status={status}
-                    onConfirm={confirm}
-                    onDirty={setProxyDirty}
-                    onApplied={async () => {
-                      await activeQueryClient.invalidateQueries({
-                        queryKey: queryKeys.proxy(),
-                      });
-                      await pollNow();
-                    }}
-                  />
-                </>
+                <ProxySettings
+                  initializing
+                  status={status}
+                  onConfirm={confirm}
+                  onDirty={setProxyDirty}
+                  onApplied={async () => {
+                    await activeQueryClient.invalidateQueries({
+                      queryKey: queryKeys.proxy(),
+                    });
+                    await pollNow();
+                  }}
+                />
               )}
 
               {step === "install" &&
@@ -824,39 +587,12 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                   </div>
                 ) : (
                   <>
-                    {exitCandidate && (
-                      <section className={FRAME_NOTICE_CLASS} aria-label="确认固定出口">
-                        <button
-                          type="button"
-                          className={BTN_BASE}
-                          disabled={busy || Boolean(connectionError)}
-                          onClick={bindExit}
-                        >
-                          绑定检测到的固定出口 {exitCandidate}
-                        </button>
-                      </section>
-                    )}
-
-                    {needsExitRestart && (
-                      <section className={FRAME_NOTICE_CLASS} aria-label="固定出口已保存">
-                        <p>需重启客机以验证固定出口</p>
-                        <button
-                          type="button"
-                          className={BTN_PRIMARY}
-                          disabled={busy || Boolean(connectionError)}
-                          onClick={restart}
-                        >
-                          {status.vm_running ? "重启客机并重新检测" : "启动客机并重新检测"}
-                        </button>
-                      </section>
-                    )}
-
                     {progress && (
                       <SetupProgress
                         job={progress}
                         onDetails={() => setDetails(true)}
                         onStop={stop}
-                        onRetry={needsExitRestart ? restart : install}
+                        onRetry={install}
                         disconnected={Boolean(connectionError) || submitting}
                       />
                     )}
@@ -874,7 +610,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                           </p>
                         </div>
                         <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
-                          {!busy && !job.error && !needsExitRestart && (
+                          {!busy && !job.error && (
                             <button
                               type="button"
                               className={BTN_PRIMARY}
@@ -898,213 +634,44 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                       </div>
                     )}
 
-                    {pending?.system === "macos" && macRecovery?.available && (
-                      <section className={FRAME_NOTICE_CLASS} aria-label="恢复 macOS 组件安装">
-                        <h2>继续安装 macFUSE</h2>
-                        <p>
-                          需完成客机管理员授权（用户名 <code>wssetup</code>
-                          ，密码可在恢复画面中点击「填写授权密码」或「查看授权密码」获取）
-                        </p>
-                        <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
-                          {!macRecovery.running && (
-                            <button
-                              type="button"
-                              className={BTN_PRIMARY}
-                              disabled={busy}
-                              onClick={() =>
-                                void run(async () => {
-                                  await api("/macos/install-recovery", {
-                                    action: "start",
-                                  });
-                                })
-                              }
-                            >
-                              启动恢复客机
-                            </button>
-                          )}
-                          {macRecovery.running && (
-                            <MacOSLogin
-                              initialSetup
-                              installRecovery
-                              managedCredential={Boolean(macRecovery.managed_credential)}
-                              label="打开恢复画面"
-                              setupHint="先登录客机普通账户（可在上方点击「查看授权密码」），再点击「打开 Apple Installer」。管理员用户名填 wssetup，选中密码框后可点击「填写授权密码」；系统提示时选择允许。"
-                              setupStatus="安装完成后返回 Lady Box 继续置备。"
-                              setupActions={
-                                <button
-                                  type="button"
-                                  className={BTN_BASE}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void run(async () => {
-                                      await api("/macos/install-recovery", {
-                                        action: "resume",
-                                      });
-                                    })
-                                  }
-                                >
-                                  打开 Apple Installer
-                                </button>
-                              }
-                              onSettings={() => setHelp(true)}
-                            />
-                          )}
-                        </div>
-                      </section>
-                    )}
-
-                    {pending?.system === "macos" &&
-                      macRecovery &&
-                      !macRecovery.available &&
-                      macRecovery.can_prepare && (
-                        <section className={FRAME_NOTICE_CLASS} aria-label="macOS 安装恢复">
-                          <p>检测到未完成的 macOS 安装</p>
-                          <button
-                            type="button"
-                            className={BTN_PRIMARY}
-                            disabled={busy}
-                            onClick={() =>
-                              void run(async () => {
-                                await api("/macos/install-recovery", {
-                                  action: "prepare",
-                                });
-                                await pollNow();
-                              })
-                            }
-                          >
-                            准备恢复入口
-                          </button>
-                        </section>
-                      )}
-
-                    {pending?.system === "macos" &&
-                      macRecovery &&
-                      !macRecovery.available &&
-                      !macRecovery.can_prepare && (
-                        <section className={FRAME_NOTICE_CLASS} aria-label="macOS 恢复入口不可用">
-                          <p>检测到未完成的 macOS 安装，恢复入口准备中</p>
-                          <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
-                            <button
-                              type="button"
-                              className={BTN_BASE}
-                              disabled={busy}
-                              onClick={() => setDetails(true)}
-                            >
-                              查看操作详情
-                            </button>
-                            <button
-                              type="button"
-                              className={BTN_PRIMARY}
-                              disabled={busy || Boolean(connectionError)}
-                              onClick={install}
-                            >
-                              继续原安装
-                            </button>
-                          </div>
-                        </section>
-                      )}
-
-                    {pending?.system === "macos" && recoveryError && (
-                      <section
-                        className={FRAME_NOTICE_CLASS}
-                        role="alert"
-                        aria-label="恢复状态读取失败"
-                      >
-                        <p>
-                          暂时无法读取 macOS 恢复状态：
-                          <SafetyMessage message={recoveryError} />
-                        </p>
-                        <button
-                          type="button"
-                          className={BTN_BASE}
-                          disabled={busy}
-                          onClick={() => void pollNow()}
-                        >
-                          重新检查
-                        </button>
-                      </section>
-                    )}
-
                     {job.error && !progress && !networkPending && (
                       <div className={FRAME_NOTICE_CLASS} role="alert">
                         <p>
                           <SafetyMessage message={job.error} />
                         </p>
-                        {!needsExitRestart && (
-                          <button
-                            type="button"
-                            className={BTN_PRIMARY}
-                            disabled={busy || Boolean(connectionError)}
-                            onClick={install}
-                          >
-                            继续安装
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className={BTN_PRIMARY}
+                          disabled={busy || Boolean(connectionError)}
+                          onClick={install}
+                        >
+                          继续安装
+                        </button>
                       </div>
                     )}
 
-                    {status.guest_system === "macos" &&
-                      status.vm_running &&
-                      !status.ready &&
-                      !busy && (
-                        <section className={FRAME_NOTICE_CLASS}>
-                          <h2>连接虚拟 Mac</h2>
-                          <p>{status.environment_update_error || "客机已启动，等待工作台连接"}</p>
-                          <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
-                            <MacOSLogin onSessionClosed={() => void pollNow()} />
-                            <button
-                              type="button"
-                              className={BTN_BASE}
-                              disabled={Boolean(connectionError)}
-                              onClick={install}
-                            >
-                              重新连接并检查
-                            </button>
-                          </div>
-                        </section>
-                      )}
-
-                    {status.ready &&
-                      network.mode !== "open" &&
-                      !busy &&
-                      !needsExitRestart &&
-                      (status.guest_system === "macos" ? (
-                        <InitializationChecks
-                          status={status}
-                          busy={Boolean(connectionError)}
-                          onWorkspace={setApprovalWorkspace}
-                          onCheck={checkNetwork}
-                          onStart={install}
-                          onRestart={restart}
-                          onUpdate={() =>
-                            void run(async () => {
-                              await api("/environment/update", {});
-                            })
-                          }
-                          onDiagnostics={() => setHelp(true)}
-                        />
-                      ) : (
-                        <section className={FRAME_NOTICE_CLASS} aria-label="完成安装检查">
-                          <h2>完成联网与隔离检查</h2>
-                          {(status.safety?.error || job.error || status.network_error) && (
-                            <p role="alert">
-                              <SafetyMessage
-                                message={status.safety?.error || job.error || status.network_error}
-                              />
-                            </p>
-                          )}
-                          <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
-                            <button
-                              type="button"
-                              className={BTN_PRIMARY}
-                              disabled={Boolean(connectionError)}
-                              onClick={checkNetwork}
-                            >
-                              运行网络与隔离检查
-                            </button>
-                          </div>
-                        </section>
-                      ))}
+                    {status.ready && network.mode !== "open" && !busy && (
+                      <section className={FRAME_NOTICE_CLASS} aria-label="完成安装检查">
+                        <h2>完成联网与隔离检查</h2>
+                        {(status.safety?.error || job.error || status.network_error) && (
+                          <p role="alert">
+                            <SafetyMessage
+                              message={status.safety?.error || job.error || status.network_error}
+                            />
+                          </p>
+                        )}
+                        <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
+                          <button
+                            type="button"
+                            className={BTN_PRIMARY}
+                            disabled={Boolean(connectionError)}
+                            onClick={checkNetwork}
+                          >
+                            运行网络与隔离检查
+                          </button>
+                        </div>
+                      </section>
+                    )}
 
                     <div className="initialization-sub-actions flex gap-3.5 flex-wrap mt-2.5 text-muted text-sm">
                       <button
@@ -1144,16 +711,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                 <button
                   type="button"
                   className={BTN_PRIMARY}
-                  disabled={
-                    busy ||
-                    !storage?.directory.trim() ||
-                    choice === undefined ||
-                    (!choice?.clone && !validGuestChoice(choice)) ||
-                    (choice?.clone &&
-                      choice.guest_system === "windows-11" &&
-                      !choice.editor_terms) ||
-                    Boolean(connectionError)
-                  }
+                  disabled={busy || !storage?.directory.trim() || Boolean(connectionError)}
                   onClick={nextFromSystem}
                 >
                   {submitting && <LoaderCircle size={14} className="spin" />}
@@ -1167,7 +725,6 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                   disabled={
                     busy ||
                     proxyDirty ||
-                    (!nativeGuest && !pending && !validGuestChoice(choice)) ||
                     needsProxySetup(null, status, proxy) ||
                     Boolean(connectionError)
                   }
@@ -1195,21 +752,6 @@ function Initialization({ initial, onComplete }: InitializationProps) {
           <DiagnosticSettings />
         </AnimatedDisclosure>
       </section>
-
-      {approvalWorkspace && (
-        <InitializationProjectApproval
-          workspace={approvalWorkspace}
-          jobRunning={Boolean(job.running)}
-          onClose={() => {
-            setApprovalWorkspace("");
-            void pollNow();
-          }}
-          onApproved={() => {
-            setApprovalWorkspace("");
-            void checkNetwork();
-          }}
-        />
-      )}
 
       {details && (
         <Modal title="初始化操作详情" onClose={() => setDetails(false)}>

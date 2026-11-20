@@ -27,26 +27,10 @@ func TrustedViewProof(token string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// RemoteViewProof computes the remote Windows view cookie proof from token.
-func RemoteViewProof(token string) string {
-	digest := sha256.Sum256([]byte("windows remote view\x00" + token))
-	return hex.EncodeToString(digest[:])
-}
-
 // HasTrustedView checks whether the request carries the local desktop launcher view cookie.
 func HasTrustedView(r *http.Request, origin, token string) bool {
 	c, err := r.Cookie(SessionCookieName(origin) + "-desktop")
 	return err == nil && EqualSecret(c.Value, TrustedViewProof(token))
-}
-
-// HasRemoteWindowsView checks whether the request carries the remote Windows view cookie.
-func HasRemoteWindowsView(r *http.Request, origin, token string) bool {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	c, err := r.Cookie("cage_remote_view_" + u.Port())
-	return err == nil && EqualSecret(c.Value, RemoteViewProof(token))
 }
 
 // HostCheck rejects any HTTP Host header that does not exactly match origin's host,
@@ -270,27 +254,17 @@ func SlogRecovery(logger *slog.Logger) gin.HandlerFunc {
 	}
 }
 
-// PlatformGuardConfig configures mode- and guest-specific route guards.
+// PlatformGuardConfig configures mode- and storage-specific route guards.
 type PlatformGuardConfig struct {
-	ClientOnly       bool
-	DesktopEntry     bool
-	HasWindowsGuest  bool
-	WindowsRemote    bool
-	HasMacOSGuest    bool
-	MacSetupPending  func() bool
-	HasPendingMacOS  func() (pending bool, err error)
-	CheckStorage     func() error
-	HandleRemote     func(*gin.Context) bool
-	BeginActivity    func(context.Context) (context.Context, func(), error)
-	HasTrustedView   func(*gin.Context) bool
-	HasRemoteWinView func(*gin.Context) bool
-	PairedPhoneRoom  func(*gin.Context) context.Context
-	HasPhoneHeader   func(*gin.Context) bool
-	OnWindowsBlocked func(*gin.Context)
+	DesktopEntry   bool
+	CheckStorage   func() error
+	HandleRemote   func(*gin.Context) bool
+	BeginActivity  func(context.Context) (context.Context, func(), error)
+	HasTrustedView func(*gin.Context) bool
 }
 
-// PlatformGuard applies the workbench's platform, installation recovery,
-// remote forwarding, activity lifetime, mobile room, and storage readiness checks.
+// PlatformGuard applies the workbench's platform, remote forwarding,
+// activity lifetime, and storage readiness checks.
 func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		r := c.Request
@@ -298,7 +272,7 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 
 		// Launcher-local routes are always handled by this listener only.
 		if strings.HasPrefix(path, "/api/desktop-local/") || path == "/api/desktop-owner" {
-			if (strings.HasPrefix(path, "/api/desktop-local/") && (cfg.DesktopEntry || cfg.ClientOnly)) ||
+			if (strings.HasPrefix(path, "/api/desktop-local/") && cfg.DesktopEntry) ||
 				(path == "/api/desktop-owner" && !cfg.DesktopEntry) {
 				AbortErrorCode(c, http.StatusNotFound, "not_found", "Not found")
 				return
@@ -306,7 +280,7 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if path == "/api/remote/manifest" && (cfg.DesktopEntry || cfg.ClientOnly) {
+		if path == "/api/remote/manifest" && cfg.DesktopEntry {
 			AbortErrorCode(c, http.StatusNotFound, "not_found", "Not found")
 			return
 		}
@@ -314,49 +288,18 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if !cfg.HasMacOSGuest && !cfg.DesktopEntry && !cfg.ClientOnly && strings.HasPrefix(path, "/api/") && cfg.HasPendingMacOS != nil {
-			pending, err := cfg.HasPendingMacOS()
-			if err != nil {
-				if !MacOSInstallRecoveryRoute(r.Method, path) {
-					AbortErrorCode(c, http.StatusConflict, "install_unreadable", "安装记录无法读取，请保留现有数据")
-					return
-				}
-			} else if pending && !MacOSInstallRecoveryRoute(r.Method, path) {
-				AbortErrorCode(c, http.StatusConflict, "macos_install_pending", "macOS 客机尚未完成安装")
-				return
-			}
-		}
-		if strings.HasPrefix(path, "/api/agent/native") || path == "/api/agent/routes" {
-			c.Next()
-			return
-		}
-		if cfg.HasWindowsGuest && (!WindowsWorkbenchRoute(path) || (cfg.WindowsRemote && strings.HasPrefix(path, "/api/projects/"))) {
-			if cfg.OnWindowsBlocked != nil {
-				cfg.OnWindowsBlocked(c)
-			} else {
-				AbortErrorCode(c, http.StatusConflict, "windows_unavailable", "此功能尚未接入 Windows 客机")
-			}
-			return
-		}
-		if cfg.HasMacOSGuest {
-			setupPending := cfg.MacSetupPending != nil && cfg.MacSetupPending()
-			if !MacOSWorkbenchRoute(path) || (setupPending && !MacOSSetupRoute(path)) {
-				AbortErrorCode(c, http.StatusConflict, "macos_unavailable", "此功能尚未接入 macOS 客机")
-				return
-			}
-		}
 		if strings.HasPrefix(path, "/api/mobile/") {
-			if cfg.DesktopEntry && !cfg.ClientOnly && r.Header.Get(ConnectionHeader) != "" && cfg.HandleRemote != nil {
+			if cfg.DesktopEntry && r.Header.Get(ConnectionHeader) != "" && cfg.HandleRemote != nil {
 				if cfg.HandleRemote(c) {
 					c.Abort()
 					return
 				}
 			}
-			if cfg.ClientOnly || cfg.DesktopEntry {
+			if cfg.DesktopEntry {
 				AbortErrorCode(c, http.StatusConflict, "host_required", "请连接运行 Cage 环境的主机")
 				return
 			}
-		} else if !cfg.HasMacOSGuest && !cfg.HasWindowsGuest && cfg.HandleRemote != nil {
+		} else if cfg.HandleRemote != nil {
 			if cfg.HandleRemote(c) {
 				c.Abort()
 				return
@@ -373,28 +316,6 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 			c.Request = r.WithContext(ctx)
 		}
 
-		bootstrapRoute := IsBootstrapRoute(path)
-		trustedDesktop := cfg.HasTrustedView != nil && cfg.HasTrustedView(c)
-		var phoneRoom context.Context
-		if cfg.PairedPhoneRoom != nil {
-			phoneRoom = cfg.PairedPhoneRoom(c)
-		}
-		hasPhoneHdr := cfg.HasPhoneHeader != nil && cfg.HasPhoneHeader(c)
-		if strings.HasPrefix(path, "/api/") && !bootstrapRoute && hasPhoneHdr && phoneRoom == nil {
-			AbortErrorCode(c, http.StatusForbidden, "phone_auth_required", "请通过当前配对手机或本机 Cage 窗口访问")
-			return
-		}
-		remoteWin := cfg.HasRemoteWinView != nil && cfg.HasRemoteWinView(c)
-		if (cfg.HasWindowsGuest || cfg.HasMacOSGuest) && strings.HasPrefix(path, "/api/") && !bootstrapRoute && !trustedDesktop && phoneRoom == nil && !remoteWin {
-			AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请通过本机 Cage 窗口或当前配对手机打开客机")
-			return
-		}
-		if strings.HasPrefix(path, "/api/") && phoneRoom != nil {
-			ctx, cancel := context.WithCancel(c.Request.Context())
-			stopPhone := context.AfterFunc(phoneRoom, cancel)
-			defer func() { stopPhone(); cancel() }()
-			c.Request = c.Request.WithContext(ctx)
-		}
 		if !StorageRecoveryRoute(c.Request.Method, path) && cfg.CheckStorage != nil {
 			if err := cfg.CheckStorage(); err != nil {
 				AbortErrorCode(c, http.StatusConflict, "storage_recovery_required", err.Error())

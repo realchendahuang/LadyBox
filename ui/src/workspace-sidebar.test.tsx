@@ -14,7 +14,6 @@ vi.mock("./api", () => ({
 function buildSidebarProps(overrides: Partial<WorkspaceSidebarProps> = {}): WorkspaceSidebarProps {
   return {
     workspace: "/projects/alpha",
-    guestSystem: "debian-12",
     projects: ["/projects/alpha"],
     projectGroups: [
       {
@@ -56,11 +55,8 @@ function buildSidebarProps(overrides: Partial<WorkspaceSidebarProps> = {}): Work
     onNewTerminal: vi.fn(),
     terminalMenuAt: () => null,
     onBrowser: vi.fn(),
-    onTailscale: vi.fn(),
     onClaudeAccounts: vi.fn(),
     onClaudeWeb: vi.fn(),
-    onClaudeDesktop: vi.fn(),
-    onEditor: vi.fn(),
     onSettings: vi.fn(),
     onSafety: vi.fn(),
     onCollapse: vi.fn(),
@@ -82,7 +78,7 @@ describe("WorkspaceSidebar", () => {
     localStorage.clear();
   });
 
-  it("renders navigation items, guest icon, health shield, and project session list", () => {
+  it("renders navigation items, health shield, and project session list", () => {
     const props = buildSidebarProps();
     const client = createAppQueryClient();
     render(
@@ -91,16 +87,13 @@ describe("WorkspaceSidebar", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole("img", { name: "客户机系统：Debian" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "工作台" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "打开浏览器" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "打开 Tailscale" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Claude Desktop" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Claude 账号管理" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "环境运行正常，网络检查通过" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "打开 Tailscale" }));
-    expect(props.onTailscale).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Claude 账号管理" }));
+    expect(props.onClaudeAccounts).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
     expect(props.onCollapse).toHaveBeenCalledTimes(1);

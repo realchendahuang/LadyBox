@@ -246,12 +246,6 @@ func fromLima(inst *limatype.Instance) *Instance {
 // exprs are the yq expressions of s, as limactl's edit flags make them.
 func exprs(s Settings) ([]string, error) {
 	var e []string
-	if s.macOSInstaller != nil {
-		e = append(e, fmt.Sprintf(".vmOpts.qemu.macOS.installer = %t", *s.macOSInstaller))
-	}
-	if s.macOSTimezone != "" {
-		e = append(e, ".timezone = "+strconv.Quote(s.macOSTimezone))
-	}
 	if s.CPUs > 0 {
 		e = append(e, fmt.Sprintf(".cpus = %d", s.CPUs))
 	}
@@ -322,11 +316,7 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 		if err != nil {
 			return err
 		}
-		guestOS := "linux"
-		if tmpl.Config.OS != nil && *tmpl.Config.OS == limatype.DARWIN {
-			guestOS = "darwin"
-		}
-		identity, err := guestidentity.NewForOS(guestOS)
+		identity, err := guestidentity.NewForOS("linux")
 		if err != nil {
 			return err
 		}
@@ -360,19 +350,9 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 			}
 			tz, _ := json.Marshal(cfg.Timezone)
 			e = append(e, ".propagateProxyEnv = false", `.env = {"http_proxy":"","https_proxy":"","ftp_proxy":"","no_proxy":"","HTTP_PROXY":"","HTTPS_PROXY":"","FTP_PROXY":"","NO_PROXY":"","ALL_PROXY":"","all_proxy":""}`, ".timezone = "+string(tz))
-			if tmpl.Config.OS != nil && *tmpl.Config.OS == limatype.DARWIN {
-				uid := 501
-				if tmpl.Config.User.UID != nil && *tmpl.Config.User.UID >= 501 && *tmpl.Config.User.UID <= 599 {
-					uid = int(*tmpl.Config.User.UID)
-				}
-				e = append(e, `.user.name = "wsprovision"`, `.user.home = "/Users/wsprovision"`, `.user.comment = "System Provisioning"`, fmt.Sprintf(".user.uid = %d", uid), `.video.display = "offscreen"`)
-			} else {
-				e = append(e, `.user.name = `+strconv.Quote(profile.WorkUser()), `.user.home = `+strconv.Quote(profile.WorkHomePath()), `.user.comment = ""`, ".user.uid = 1000")
-			}
+			e = append(e, `.user.name = `+strconv.Quote(profile.WorkUser()), `.user.home = `+strconv.Quote(profile.WorkHomePath()), `.user.comment = ""`, ".user.uid = 1000")
 		}
-		if guestOS == "linux" {
-			e = append(e, `.provision += [{"mode": "boot", "script": `+strconv.Quote(linuxMachineIDBootScript(identity.MachineID()))+`}]`)
-		}
+		e = append(e, `.provision += [{"mode": "boot", "script": `+strconv.Quote(linuxMachineIDBootScript(identity.MachineID()))+`}]`)
 		data, err := json.Marshal(identity)
 		if err != nil {
 			return err
@@ -441,11 +421,7 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	if sock := filepath.Join(dir, filenames.LongestSock); len(sock) >= osutil.UnixPathMax {
 		return fmt.Errorf("%w: its sockets in %s would need %d characters, at most %d", ErrNameTooLong, filepath.Dir(dir), len(sock), osutil.UnixPathMax-1)
 	}
-	guestOS := "linux"
-	if inst.Config != nil && inst.Config.OS != nil && *inst.Config.OS == limatype.DARWIN {
-		guestOS = "darwin"
-	}
-	identity, err := guestidentity.NewForOS(guestOS)
+	identity, err := guestidentity.NewForOS("linux")
 	if err != nil {
 		return err
 	}
@@ -462,7 +438,7 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	if err != nil {
 		return err
 	}
-	if guestOS == "linux" && cloned != nil {
+	if cloned != nil {
 		yamlPath := filepath.Join(cloned.Dir, filenames.LimaYAML)
 		raw, err := os.ReadFile(yamlPath)
 		if err != nil {
@@ -587,22 +563,6 @@ var logMu sync.Mutex
 
 // withLog runs fn with third_party/lima's logrus output going to log.
 // third_party/lima writes directly to logrus.StandardLogger().
-// The installer runs with a bounded guest memory so the host keeps its page
-// cache for the disk images; 8 GiB is twice Apple's minimum.
-const macOSInstallerMemoryGiB = 8
-
-func macOSInstallerActive(config *limatype.LimaYAML) bool {
-	if config == nil || config.OS == nil || *config.OS != limatype.DARWIN {
-		return false
-	}
-	var options struct {
-		MacOS struct {
-			Installer bool `yaml:"installer"`
-		} `yaml:"macOS"`
-	}
-	return limayaml.Convert(config.VMOpts["qemu"], &options, "vmOpts.qemu") == nil && options.MacOS.Installer
-}
-
 // Until the guest's SSH server is up, the hostagent reports every refused
 // forwarding attempt. They remain in ha.stderr.log but are not progress.
 type quietBootLog struct{ io.Writer }
@@ -647,26 +607,6 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			return loadErr
 		}
 		settings.MemoryGiB, settings.CPUs, err = allocation.Limits()
-		if *inst.Config.OS == limatype.DARWIN && err == nil {
-			cfg, loadErr := cage.Load(configPath)
-			if loadErr != nil {
-				return loadErr
-			}
-			settings.macOSTimezone = cfg.Timezone
-			requirements, requirementErr := ReadMacOSResourceRequirements(inst.Dir)
-			if requirementErr != nil {
-				return requirementErr
-			}
-			settings.MemoryGiB, settings.CPUs, err = requirements.Limits(allocation)
-			if err == nil {
-				err = saveMacOSResourceRequirements(inst.Dir, requirements)
-			}
-			// Apple's installer is I/O bound. A large guest only competes with
-			// the host page cache; the user's allocation applies after install.
-			if err == nil && macOSInstallerActive(inst.Config) && settings.MemoryGiB > macOSInstallerMemoryGiB {
-				settings.MemoryGiB = macOSInstallerMemoryGiB
-			}
-		}
 		if err != nil {
 			return err
 		}
@@ -684,9 +624,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		return err
 	}
 	var guestAgent string
-	// Lima always needs the Darwin helper for first boot. Windows and FreeBSD
-	// have no guest agent, and Linux plain mode works without one.
-	if *inst.Config.OS == limatype.DARWIN || (*inst.Config.OS == limatype.LINUX && !*inst.Config.Plain) {
+	if *inst.Config.OS == limatype.LINUX && !*inst.Config.Plain {
 		guestAgent, err = share.GuestAgent(*inst.Config.OS, *inst.Config.Arch)
 		if err != nil {
 			return err

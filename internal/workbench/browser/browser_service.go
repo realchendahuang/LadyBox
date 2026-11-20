@@ -7,10 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
-	"time"
 
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -21,29 +18,8 @@ func (s *Service) browserClient() *browserClient {
 		s.browserControl = newBrowserClient(s.lifetimeContext(), s.logger)
 		transport := s.browserControl.http.Transport.(*http.Transport)
 		lifetime := s.browserControl.ctx
-		profile := ""
-		if s.deps.Runtime != nil {
-			profile = s.deps.Runtime.Profile()
-		}
-		if profile != "" && containerenv.Configured(profile) {
-			transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-				environment, err := containerenv.Load(profile)
-				if err != nil {
-					return nil, err
-				}
-				state, err := environment.State(ctx)
-				if err != nil {
-					return nil, err
-				}
-				if !state.Ready {
-					return nil, errBrowserNotReady
-				}
-				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, state.BrowserAddress)
-			}
-		} else {
-			transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return s.dialGuestBrowser(ctx, lifetime)
-			}
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return s.dialGuestBrowser(ctx, lifetime)
 		}
 	}
 	return s.browserControl
@@ -60,13 +36,10 @@ func (s *Service) GuestAPI(ctx context.Context, method, path string, body []byte
 
 // GuestAPIWithToken executes a guest browser API request with explicit bearer credentials.
 func (s *Service) GuestAPIWithToken(ctx context.Context, token, method, path string, body []byte) ([]byte, error) {
-	if s.isNativeGuest() {
-		return s.nativeBrowserAPI(ctx, method, path, body)
-	}
 	return s.browserClient().request(ctx, token, method, path, body)
 }
 
-// BrowserAction executes a validated browser controller command across Linux, macOS, or Windows guests.
+// BrowserAction executes a validated browser controller command on the Linux guest.
 func (s *Service) BrowserAction(ctx context.Context, action string, rawInput any) ([]byte, error) {
 	var input *BrowserInput
 	switch v := rawInput.(type) {
@@ -98,11 +71,6 @@ func (s *Service) browserAction(ctx context.Context, action string, input *Brows
 	var body []byte
 	if input != nil {
 		method = http.MethodPost
-		if action == "download-retry" && s.isNativeGuest() && s.deps.Files != nil {
-			if handled, err := s.deps.Files.RetryNativeDownload(input.ID); handled {
-				return []byte(`{"ok":true}`), err
-			}
-		}
 		if action == "cookies" && (input.ID == "" ||
 			(input.Mode != "list" && input.Mode != "details" && input.Mode != "delete" && input.Mode != "clear") ||
 			(input.Scope != "site" && input.Scope != "all") || len(input.Query) > 800 || input.Page < 0 ||
@@ -117,8 +85,7 @@ func (s *Service) browserAction(ctx context.Context, action string, input *Brows
 		}
 		if action == "wheel" {
 			// Only the Linux guest's controller scrolls a page by a distance.
-			// The native displays take it inside their own display stream.
-			if s.isNativeGuest() || !validWheel(input) {
+			if !validWheel(input) {
 				return nil, core.BrowserInputError{Err: errors.New("滚动位置或距离无效")}
 			}
 			encoded, _ := json.Marshal(map[string]int{"x": input.X, "y": input.Y, "deltaX": input.DeltaX, "deltaY": input.DeltaY})
@@ -161,20 +128,6 @@ func (s *Service) browserAction(ctx context.Context, action string, input *Brows
 				return nil, core.BrowserInputError{Err: err}
 			}
 			input.Workspace = s.deps.Projects.CLIWorkspace(workspace)
-			if s.deps.Runtime.MacOSProfile() != nil {
-				if s.deps.Projects.IsClientMountPath(workspace) {
-					return nil, core.BrowserInputError{Err: errors.New("请先打开并授权本机项目")}
-				}
-				input.Workspace = filepath.Base(s.deps.Projects.MacOSProjectPath(s.deps.Runtime.MacOSProfile().User, workspace))
-			} else if s.deps.Runtime.WindowsProfile() != nil {
-				id, winPath, grant, err := s.deps.Projects.WindowsProjectForHost(workspace)
-				if err != nil {
-					return nil, core.BrowserInputError{Err: err}
-				}
-				input.Workspace = winPath
-				input.ProjectID = id
-				input.ProjectGrant = grant
-			}
 		}
 		body, _ = json.Marshal(input)
 	}
@@ -204,9 +157,6 @@ func validWheel(input *BrowserInput) bool {
 func (s *Service) subscribeBrowser(ctx context.Context) (io.ReadCloser, error) {
 	if s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
 		return nil, errBrowserNotReady
-	}
-	if s.isNativeGuest() {
-		return s.subscribeNativeBrowser(ctx), nil
 	}
 	token := s.deps.Runtime.GuestCredentials().Token
 	return s.browserClient().events(ctx, token)

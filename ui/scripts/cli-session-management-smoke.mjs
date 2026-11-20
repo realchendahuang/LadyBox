@@ -68,32 +68,8 @@ try {
   await page.getByRole("group",{name:"电脑保留的历史 的操作"}).getByRole("button",{name:"归档",exact:true}).click();
   await page.getByRole("dialog",{name:"归档这段会话？"}).getByRole("button",{name:"归档会话",exact:true}).click();
   await page.getByRole("tab",{name:"电脑保留的历史",exact:true}).waitFor({state:"hidden"});
+  assert.equal(sessions.find(s => s.id === id).archived,true,"desktop archive did not reach the host");
   assert.deepEqual(errors,[],"desktop archive");
-
-  const context = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:"CageMobile/1"});
-  const phone = await context.newPage();
-  const phoneErrors = [];
-  phone.on("pageerror",error => phoneErrors.push(error.message));
-  await phone.route("**/api/**",async route => {
-    const path = new URL(route.request().url()).pathname.replace("/api/mobile/cli","/cli");
-    if (path.endsWith("/projects")) return route.fulfill({json:{host:"测试电脑",ready:true,shared_sessions:true,projects:[{path:workspace,name:".ladybox-workspace"},{path:otherProject,name:"mobile"}]}});
-    return handle(route,path,route.request().postDataJSON());
-  });
-  await phone.goto(base+"/mobile.html");
-  const drawer = phone.getByRole("dialog",{name:"工作区侧栏"});
-  await drawer.getByRole("button",{name:"设置",exact:true}).click();
-  await phone.getByRole("button",{name:"已归档会话",exact:true}).click();
-  let archived = phone.getByRole("article").filter({has:phone.getByRole("heading",{name:"电脑保留的历史",exact:true})});
-  await archived.getByRole("button",{name:"取消归档"}).click();
-  await history.waitFor();
-  await phone.getByRole("button",{name:"返回设置"}).click();
-  await phone.getByRole("button",{name:"返回会话"}).click();
-  const row = drawer.locator(".swipe-session").filter({has:phone.getByRole("button",{name:"电脑保留的历史",exact:true})});
-  await row.getByRole("button",{name:"电脑保留的历史的更多操作"}).click();
-  await row.getByRole("button",{name:"归档",exact:true}).click();
-  await phone.getByRole("dialog",{name:"归档会话",exact:true}).getByRole("button",{name:"归档会话",exact:true}).click();
-  await history.waitFor({state:"hidden"});
-  assert.deepEqual(errors,[],"phone archive");
 
   await page.getByRole("button",{name:"设置",exact:true}).click();
   await page.getByRole("navigation",{name:"设置分组"}).getByRole("button",{name:"已归档会话",exact:true}).click();
@@ -134,20 +110,13 @@ try {
   failPurge = false;
   await target.getByRole("button",{name:"永久删除",exact:true}).click();
   await target.waitFor({state:"hidden"});
-  await phone.evaluate(() => window.dispatchEvent(new Event("cage-open-archives")));
-  await drawer.waitFor({state:"hidden"});
-  await phone.getByRole("heading",{name:"准备发布说明",exact:true}).waitFor();
-  assert.equal(await phone.getByRole("heading",{name:"电脑保留的历史",exact:true}).count(),0);
-  const phoneGroup = phone.locator(".archive-project").first();
-  const phoneBefore = await phoneGroup.boundingBox();
-  const phoneFilter = phone.getByRole("combobox",{name:"项目筛选"});
-  await phoneFilter.click();
-  const phoneOptions = await phone.getByRole("listbox",{name:"项目筛选选项"}).boundingBox();
-  assert.ok(Math.abs((await phoneGroup.boundingBox()).y-phoneBefore.y)<1 && phoneOptions.height>0,"floating phone filter moved content");
-  await phoneFilter.press("Escape");
-  assert.ok(Math.abs((await phoneGroup.boundingBox()).y-phoneBefore.y)<2);
-  await phone.getByRole("heading",{name:"已归档会话",exact:true}).click();
-  await phone.screenshot({path:output+"/"+(process.env.CAGE_TEST_BROWSER||"chromium")+"-archived-mobile.png"});
+  // Restoring from the archived list keeps the conversation without reviving a tab.
+  const restorable = panel.getByRole("article").filter({has:panel.getByRole("heading",{name:"准备发布说明",exact:true})});
+  await restorable.getByRole("button",{name:"取消归档",exact:true}).click();
+  await panel.getByRole("status").filter({hasText:"已取消归档 1 个会话"}).waitFor();
+  await restorable.waitFor({state:"hidden"});
+  assert.equal(sessions.find(s => s.title === "准备发布说明").archived,false,"restore did not reach the host");
+  assert.equal(sessions.length,4,"restore changed the history count");
   assert.deepEqual(errors,[],"before reload");
   await page.waitForLoadState("networkidle");
   await page.reload();
@@ -156,6 +125,5 @@ try {
   assert.equal(sessions.length,4);
   assert.equal(sessions[0].id,otherID);
   assert.deepEqual(errors,[]);
-  assert.deepEqual(phoneErrors,[]);
-  console.log("Persistent desktop history, terminal resume, bidirectional archive/restore, purge confirmation/failure/retry, reload passed");
+  console.log("Persistent desktop history, terminal resume, archive/restore, purge confirmation/failure/retry, reload passed");
 } finally { await browser.close(); }

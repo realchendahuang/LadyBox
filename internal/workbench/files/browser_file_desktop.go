@@ -84,28 +84,12 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 	if connection.DesktopGateway && connection.Mode == "local" {
 		profile = filepath.Dir(profile)
 	}
-	saveProfile, err := core.ClientDownloadProfile(profile, connection)
-	if err != nil {
-		return result, err
-	}
 	var item core.BrowserDownloadInfo
-	if connection.Mode == "remote" && action != "save" {
-		saved, readErr := core.ReadSavedDownload(saveProfile, id)
-		if readErr != nil || saved.InstanceID != connection.InstanceID {
-			return result, errors.New("请先将文件另存为到本机，再打开或显示所在位置")
-		}
-		result = saved
-	} else {
-		status, err = client.Call(http.MethodGet, "/api/browser/files/downloads/"+id, nil, &item)
-		if err != nil || status != http.StatusOK {
-			return result, errors.New("下载文件不可用，请确认 Cage 已解锁且下载已完成")
-		}
-		result = core.SavedDownload{ID: id, Name: item.Name, Path: item.Path}
-		if connection.Mode == "remote" {
-			result.Path = ""
-			result.InstanceID = connection.InstanceID
-		}
+	status, err = client.Call(http.MethodGet, "/api/browser/files/downloads/"+id, nil, &item)
+	if err != nil || status != http.StatusOK {
+		return result, errors.New("下载文件不可用，请确认 Cage 已解锁且下载已完成")
 	}
+	result = core.SavedDownload{ID: id, Name: item.Name, Path: item.Path}
 	if action == "save" {
 		if !filepath.IsAbs(destination) || filepath.Base(destination) == "." {
 			return result, errors.New("保存位置无效")
@@ -131,7 +115,7 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		}
 		result.Path = destination
 		result.Name = filepath.Base(destination)
-		if err = core.RememberDownload(saveProfile, result, false); err != nil {
+		if err = core.RememberDownload(profile, result, false); err != nil {
 			return result, err
 		}
 	} else {

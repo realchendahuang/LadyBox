@@ -15,92 +15,6 @@ type SetupProgress = core.SetupProgress
 // continues through the existing redacted operation log.
 func parseSetupProgress(line string) *SetupProgress {
 	line = strings.TrimSpace(line)
-	if strings.HasPrefix(line, "CAGE_HOST_RETRY ") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 || (fields[2] != "2" && fields[2] != "3") {
-			return nil
-		}
-		label := macOSDownloadLabel(fields[1])
-		if label == "" {
-			return nil
-		}
-		return &SetupProgress{Phase: "image", Label: label + "（准备第 " + fields[2] + "/3 次尝试）", System: "macos", Operation: "download"}
-	}
-	if strings.HasPrefix(line, "CAGE_HOST_BYTES ") {
-		fields := strings.Fields(line)
-		if len(fields) != 4 {
-			return nil
-		}
-		label := macOSDownloadLabel(fields[1])
-		received, err := strconv.ParseInt(fields[2], 10, 64)
-		total, te := strconv.ParseInt(fields[3], 10, 64)
-		if label == "" || err != nil || te != nil || received < 0 || total < 0 || total > 0 && received > total {
-			return nil
-		}
-		return &SetupProgress{Phase: "image", Label: label, System: "macos", Operation: "download", Received: &received, Total: total}
-	}
-	if strings.HasPrefix(line, "下载 ") {
-		if label := macOSDownloadLabel(strings.TrimPrefix(line, "下载 ")); label != "" {
-			return &SetupProgress{Phase: "image", Label: label, System: "macos"}
-		}
-	}
-	if strings.HasPrefix(line, "CAGE_GUEST_BYTES ") {
-		fields := strings.Fields(line)
-		if len(fields) != 5 {
-			return nil
-		}
-		name := guestProgressName(fields[1])
-		received, err := strconv.ParseInt(fields[3], 10, 64)
-		total, te := strconv.ParseInt(fields[4], 10, 64)
-		if name == "" || err != nil || te != nil || received < 0 || total < 0 || (total > 0 && received > total) {
-			return nil
-		}
-		label := "正在下载 " + name + " 系统镜像"
-		switch fields[2] {
-		case "download":
-		case "verify":
-			label = "正在校验 " + name + " 系统镜像"
-		default:
-			return nil
-		}
-		return &SetupProgress{Phase: "image", Label: label, Received: &received, Total: total, System: fields[1], Operation: fields[2]}
-	}
-	if strings.HasPrefix(line, "CAGE_GUEST_STAGE ") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 || guestProgressName(fields[1]) == "" {
-			return nil
-		}
-		p := &SetupProgress{System: fields[1]}
-		if fields[1] == "windows-11" {
-			p.Operation = fields[2]
-		}
-		switch fields[2] {
-		case "restore":
-			p.Phase, p.Label = "packages", "正在安装 "+guestProgressName(fields[1])+" 系统"
-		case "account", "oobe", "credentials":
-			if fields[1] != "windows-11" {
-				return nil
-			}
-			p.Phase = "packages"
-			switch fields[2] { //nolint:gosec // G101 false positive on Windows setup stage identifier
-			case "account":
-				p.Label = "请在安装窗口设置客机本地管理员"
-			case "oobe":
-				p.Label = "请在虚拟机连接窗口完成 Windows 首次设置"
-			case "credentials":
-				p.Label = "请在安装窗口输入客机管理员账户"
-			}
-		case "media":
-			p.Phase, p.Label = "image", "正在下载并校验客机开发组件"
-		case "tools":
-			p.Phase, p.Label = "tools", "正在安装客机应用和开发工具"
-		case "services":
-			p.Phase, p.Label = "services", "正在完成客机配置"
-		default:
-			return nil
-		}
-		return p
-	}
 	if strings.HasPrefix(line, "CAGE_IMAGE_BYTES ") {
 		fields := strings.Fields(line)
 		if len(fields) != 3 {
@@ -133,8 +47,6 @@ func parseSetupProgress(line string) *SetupProgress {
 		switch fields[1] {
 		case "mise.tar.gz":
 			p.Phase, p.Label = "packages", "正在下载 mise"
-		case "code-server.deb":
-			p.Label = "正在下载网页编辑器 code-server"
 		case "chromium.deb":
 			p.Phase, p.Label = "packages", "正在下载 Chromium 浏览器"
 		case "chromium-common.deb":
@@ -163,30 +75,11 @@ func parseSetupProgress(line string) *SetupProgress {
 		return &SetupProgress{Phase: "packages", Label: "正在安装 mise"}
 	case "Installing Claude Code...":
 		return &SetupProgress{Phase: "tools", Label: "正在安装 Claude Code"}
-	case "Installing code-server...":
-		return &SetupProgress{Phase: "tools", Label: "正在安装网页编辑器 code-server"}
 	}
 	if strings.HasPrefix(line, "Running custom setup from ") {
 		return &SetupProgress{Phase: "services", Label: "正在配置桌面服务"}
 	}
 	return nil
-}
-
-func macOSDownloadLabel(name string) string {
-	component := map[string]string{
-		"editor.tgz": "macOS 网页编辑器", "node.tgz": "Node.js",
-		"macfuse.dmg": "macFUSE 文件共享组件", "claude.dmg": "Claude Desktop", "chrome.dmg": "Chrome 浏览器",
-		"macos-cli-claude": "Claude Code", "macos-cli-uv.tar.gz": "uv 开发工具",
-		"macos-cli-python.tar.gz": "Python", "macos-cli-git.tar.gz": "Git", "macos-cli-gh.zip": "GitHub CLI",
-	}[name]
-	if component == "" {
-		return ""
-	}
-	return "正在下载 " + component
-}
-
-func guestProgressName(system string) string {
-	return map[string]string{"macos": "macOS", "windows-11": "Windows 11", "debian-12": "Debian 12", "debian-13": "Debian 13", "ubuntu-22.04": "Ubuntu 22.04", "ubuntu-24.04": "Ubuntu 24.04"}[system]
 }
 
 func (e *jobExecution) setSetupProgress(p *SetupProgress) {

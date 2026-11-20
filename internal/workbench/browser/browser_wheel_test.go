@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/guestos"
 )
 
 func TestBrowserWheelReachesTheLinuxControllerWithItsDistance(t *testing.T) {
@@ -55,27 +53,5 @@ func TestBrowserWheelReachesTheLinuxControllerWithItsDistance(t *testing.T) {
 	reply = `{"handled":false}`
 	if w = env.request("POST", path, env.origin, valid, true); w.Code != 200 || strings.TrimSpace(w.Body.String()) != reply {
 		t.Fatal("declined wheel not passed on", w.Code, w.Body.String())
-	}
-}
-
-func TestBrowserWheelIsRejectedByNativeGuests(t *testing.T) {
-	env := newTestEnv(t)
-	env.rt.SetReady(true)
-
-	// Authenticated native requests must reject the controller's wheel because
-	// native displays negotiate scroll distances inside their own RFB stream.
-	env.rt.mu.Lock()
-	env.rt.winProfile = &guestos.WindowsProfile{}
-	env.rt.mu.Unlock()
-	if w := env.trustedRequest(http.MethodPost, "/api/browser/wheel", []byte(`{"x":1,"y":1,"deltaY":5}`)); w.Code != http.StatusBadRequest {
-		t.Fatal("native guest accepted a controller wheel", w.Code)
-	}
-
-	env.rt.mu.Lock()
-	env.rt.winProfile = nil
-	env.rt.macProfile = &guestos.MacOSProfile{}
-	env.rt.mu.Unlock()
-	if w := env.trustedRequest(http.MethodPost, "/api/browser/wheel", []byte(`{"x":1,"y":1,"deltaY":5}`)); w.Code != http.StatusBadRequest {
-		t.Fatal("macOS guest accepted a controller wheel", w.Code)
 	}
 }

@@ -73,21 +73,7 @@ vi.mock("./app-updates", () => ({
   AppUpdateButton: () => <button type="button">update</button>,
 }));
 
-vi.mock("./audio", () => ({
-  useAudioOutput: () => ({
-    enabled: false,
-    state: "idle",
-    error: "",
-    muted: false,
-    volume: 1,
-    toggle: vi.fn(),
-    volumeChange: vi.fn(),
-  }),
-  AudioControls: () => <div data-testid="audio-controls" />,
-}));
-
 vi.mock("./browser-downloads", () => ({
-  useDesktopFiles: () => ({ uploads: [], downloads: [], opens: [] }),
   useDownloadNotifications: vi.fn(),
 }));
 
@@ -117,33 +103,12 @@ vi.mock("./cli-sessions", () => ({
   sessionsChanged: vi.fn(),
 }));
 
-vi.mock("./claude-desktop", () => ({
-  ClaudeDesktop: () => <div data-testid="claude-desktop" />,
-}));
-
-vi.mock("./macos-claude-window", () => ({
-  MacOSAppWindow: () => <div data-testid="macos-app-window" />,
-}));
-
-vi.mock("./macos-login", () => ({
-  MacOSLogin: () => null,
-}));
-
-vi.mock("./guest-system-picker", () => ({
-  GuestSystemPicker: () => <div data-testid="guest-system-picker" />,
-  validGuestChoice: () => true,
-}));
-
 vi.mock("./setup-progress", () => ({
   SetupProgress: () => <div data-testid="setup-progress" />,
 }));
 
 vi.mock("./browser-settings", () => ({
   BrowserSettingsPage: () => <div data-testid="browser-settings-page" />,
-}));
-
-vi.mock("./tailscale", () => ({
-  TailscalePanel: () => <div data-testid="tailscale-panel" />,
 }));
 
 vi.mock("./settings", () => ({
@@ -267,7 +232,6 @@ describe("AppContent workbench decomposition", () => {
     useOverlayStore.getState().reset();
     useClientContextStore.setState({
       context: { mode: "local", connection_id: "local" },
-      keyboardRevision: 0,
     });
     mockNativeAvailable = false;
     latestControlOptions = null;
@@ -314,7 +278,6 @@ describe("AppContent workbench decomposition", () => {
         return {
           ready: false,
           vm_running: false,
-          guest_system: "debian-13",
           workspace: "/workspace/demo",
           projects: ["/workspace/demo"],
           job: { running: false },
@@ -346,7 +309,6 @@ describe("AppContent workbench decomposition", () => {
         return {
           ready: true,
           vm_running: true,
-          guest_system: "debian-13",
           workspace: "/workspace/app",
           projects: ["/workspace/app"],
           job: { running: false },
@@ -403,7 +365,6 @@ describe("AppContent workbench decomposition", () => {
         return {
           ready: true,
           vm_running: true,
-          guest_system: "debian-13",
           workspace: "/workspace/app",
           projects: ["/workspace/app"],
           environment_update_required: true,

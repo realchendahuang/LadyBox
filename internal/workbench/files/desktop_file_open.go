@@ -23,14 +23,11 @@ import (
 
 // Resolve a guest path against directory grants, never against the host root.
 // Both lexical traversal and a host-side symlink out of the project are denied.
-func resolveProjectFilePath(guest string, projects []string, isClientMount func(string) bool) (string, error) {
+func resolveProjectFilePath(guest string, projects []string) (string, error) {
 	if !pathpkg.IsAbs(guest) || pathpkg.Clean(guest) != guest || strings.ContainsAny(guest, "\x00\\") {
 		return "", errors.New("文件位置无效")
 	}
 	for _, project := range projects {
-		if isClientMount != nil && isClientMount(project) {
-			continue
-		}
 		root := strings.TrimRight(core.GuestPath(project), "/")
 		if guest != root && !strings.HasPrefix(guest, root+"/") {
 			continue
@@ -57,59 +54,24 @@ func resolveProjectFilePath(guest string, projects []string, isClientMount func(
 }
 
 func (s *Service) resolveDesktopProjectFile(guest string, projects []string) (string, error) {
-	win := s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil
-	var mac *string
-	if s.deps.Runtime != nil && s.deps.Runtime.MacOSProfile() != nil {
-		u := s.deps.Runtime.MacOSProfile().User
-		mac = &u
-	}
-	if win {
-		guest = strings.ReplaceAll(guest, "\\", "/")
-		if !core.WindowsCLIAbsolutePath(guest) || strings.Contains(guest[2:], ":") {
-			return "", errors.New("文件位置无效")
-		}
-	}
 	if pathpkg.Clean(guest) != guest || strings.ContainsAny(guest, "\x00\\") {
 		return "", errors.New("文件位置无效")
 	}
-	var isClientMount func(string) bool
-	if s.deps.Projects != nil {
-		isClientMount = s.deps.Projects.IsClientMountPath
-	}
 	for _, project := range projects {
-		if isClientMount != nil && isClientMount(project) {
-			continue
-		}
-		var roots []string
-		if mac != nil && s.deps.Projects != nil {
-			roots = []string{
-				s.deps.Projects.MacOSProjectPath(*mac, project),
-				s.deps.Projects.MacOSLegacyProjectPath(*mac, project),
-			}
-		} else if win && s.deps.Projects != nil {
-			_, bindingPath, _, err := s.deps.Projects.WindowsProjectForHost(project)
-			if err != nil {
-				continue
-			}
-			roots = []string{strings.ReplaceAll(bindingPath, "\\", "/")}
-		} else if s.deps.Projects != nil {
+		roots := []string{core.GuestPath(project)}
+		if s.deps.Projects != nil {
 			roots = []string{s.deps.Projects.CLIWorkspace(project), core.GuestPath(project)}
-		} else {
-			roots = []string{core.GuestPath(project)}
 		}
 		for _, root := range roots {
 			root = strings.TrimRight(root, "/")
-			if !core.CLIWorkspaceWithin(guest, root, win) {
+			if !core.CLIWorkspaceWithin(guest, root, false) {
 				continue
 			}
 			mapped := strings.TrimRight(core.GuestPath(project), "/") + guest[len(root):]
-			return resolveProjectFilePath(mapped, []string{project}, isClientMount)
+			return resolveProjectFilePath(mapped, []string{project})
 		}
 	}
-	if mac == nil && !win {
-		return resolveProjectFilePath(guest, projects, isClientMount)
-	}
-	return "", errors.New("只能打开已授权 Cage 项目中的文件和文件夹")
+	return resolveProjectFilePath(guest, projects)
 }
 
 func (s *Service) desktopFileOpenAction(c *gin.Context) {
@@ -140,21 +102,10 @@ func (s *Service) desktopFileOpenAction(c *gin.Context) {
 	guest, _ := result["path"].(string)
 	action, _ := result["action"].(string)
 	var target string
-	download, _ := result["download_id"].(string)
 	if message, _ := result["error"].(string); message != "" {
 		err = errors.New(message)
 	} else if action != "open" && action != "reveal" {
 		err = errors.New("文件打开操作无效")
-	} else if download != "" && s.isNativeGuest() {
-		var saved core.BrowserDownloadInfo
-		saved, err = s.DownloadInfo(ctx, download)
-		if err == nil && saved.State != "saved" {
-			err = errors.New("文件尚未完整保存到主机，请稍后重新打开")
-		}
-		target = saved.Path
-		if err == nil && result["directory"] == true {
-			target = filepath.Dir(target)
-		}
 	} else {
 		var projects []string
 		if s.deps.Projects == nil {

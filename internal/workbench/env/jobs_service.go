@@ -25,7 +25,6 @@ func (s *Service) SubmitJob(kind string, run func() error) (Job, error) {
 		s.mu.Unlock()
 		return Job{}, err
 	}
-	macos := s.macosGuest != nil
 	s.mu.Unlock()
 
 	var pauseVersion uint64
@@ -34,7 +33,7 @@ func (s *Service) SubmitJob(kind string, run func() error) (Job, error) {
 	}
 	intentFailed := false
 	job, err := s.jobs.submit(&s.op, kind, pauseVersion, func() error {
-		if (kind == "safety" || (!macos && (kind == "start" || kind == "restore"))) && s.deps.Safety != nil {
+		if (kind == "safety" || kind == "start" || kind == "restore") && s.deps.Safety != nil {
 			if err := s.deps.Safety.SaveNetworkIntent(false); err != nil {
 				intentFailed = true
 				return err

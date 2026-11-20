@@ -156,14 +156,6 @@ cage_install_tool() (
       if [ "$arch" = arm64 ]; then checksum="$CAGE_GH_ARM64_SHA256"; else checksum="$CAGE_GH_AMD64_SHA256"; fi
       artifact=gh.deb
       ;;
-    code-server)
-      wanted="$CAGE_CODE_SERVER_VERSION"
-      if command -v code-server >/dev/null; then current="$(code-server --version | cage_tool_version)" || current=''; fi
-      url="https://github.com/coder/code-server/releases/download/v$wanted/code-server_${wanted}_${arch}.deb"
-      if [ "$arch" = arm64 ]; then checksum="$CAGE_CODE_SERVER_ARM64_SHA256"; else checksum="$CAGE_CODE_SERVER_AMD64_SHA256"; fi
-      mirror="https://mirrors.ustc.edu.cn/github-release/coder/code-server/v$wanted/code-server_${wanted}_${arch}.deb"
-      artifact=code-server.deb
-      ;;
     mise)
       wanted="$CAGE_MISE_VERSION"
       if [ -x "$HOME/.local/bin/mise" ]; then current="$(MISE_DISABLE_UPDATE_WARNING=1 "$HOME/.local/bin/mise" --version | cage_tool_version)" || current=''; fi

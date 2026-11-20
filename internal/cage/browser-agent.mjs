@@ -1,4 +1,3 @@
-import { createTailnetClient } from "./tailnet-client.mjs";
 // Chromium is controlled through inherited pipes, never an exposed CDP port.
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -593,56 +592,6 @@ async function browserSettings(section = "general") {
   if (created) created.url = url;
   return { ...result, kind: "browser-settings", title: "设置", url: "cage://settings#" + section };
 }
-async function editor(workspace = config.workspace, reload = false) {
-  if (typeof workspace !== "string" || !workspace.startsWith("/")) throw new Error("Invalid workspace");
-  const editorURL = `http://127.0.0.1:18080/?folder=${encodeURIComponent(workspace)}`;
-  const existing = [...targets.values()].find((t) =>
-    t.url === editorURL,
-  );
-  if (existing && !reload) {
-    await activate(existing.targetId);
-    return { id: existing.targetId };
-  }
-  const response = await fetch("http://127.0.0.1:18080/login", {
-    method: "POST",
-    redirect: "manual",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ password: config.editorPassword }),
-    signal: AbortSignal.timeout(5000),
-  });
-  const cookies = response.headers.getSetCookie().map((raw) => {
-    const first = raw.split(";")[0],
-      index = first.indexOf("=");
-    return {
-      name: first.slice(0, index),
-      value: first.slice(index + 1),
-      domain: "127.0.0.1",
-      path: "/",
-      httpOnly: true,
-      sameSite: "Lax",
-    };
-  });
-  if (!cookies.length) throw new Error("Editor authentication is unavailable");
-  await cdp("Storage.setCookies", { cookies });
-  if (existing) {
-    await activate(existing.targetId);
-    await cdp("Page.reload", {}, await session(existing.targetId));
-    return { id: existing.targetId };
-  }
-  return newTab(editorURL);
-}
-async function restartEditor(workspace) {
-  await runFile("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "ws-editor.service"], { timeout: 18000, maxBuffer: 4096 });
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch("http://127.0.0.1:18080/healthz", { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return editor(workspace || config.workspace, true);
-    } catch {}
-    await new Promise(resolve => setTimeout(resolve, 200));
-  }
-  throw new Error("编辑器尚未恢复，请稍后重试。");
-}
 async function tabState() {
   await Promise.allSettled([...auditCreations]);
   const { targetInfos } = await cdp("Target.getTargets");
@@ -703,8 +652,7 @@ function publicState() {
       url: publicURL(t),
       document: documents.get(t.targetId) || "",
       favicon: favicons.get(t.targetId) || "",
-      kind: isSettingsTab(t) ? "browser-settings" : t.url.startsWith("http://127.0.0.1:18080/") ? "editor" : "web",
-      workspace: t.url.startsWith("http://127.0.0.1:18080/") ? new URL(t.url).searchParams.get("folder") || config.workspace : undefined,
+      kind: isSettingsTab(t) ? "browser-settings" : "web",
     })),
   };
 }
@@ -790,10 +738,6 @@ function pasteImage(png) {
   });
 }
 
-const tailnet = createTailnetClient();
-void tailnet.restore().catch(() => {});
-process.once("exit", () => tailnet.close());
-let phoneBrowser;
 const server = http.createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Type", "application/json");
@@ -865,25 +809,6 @@ const server = http.createServer(async (req, res) => {
     const input = JSON.parse(text || "{}");
     // Ahead of the queue below: a scroll does not wait for a tab operation.
     if (req.url === "/wheel") { res.end(JSON.stringify(await browserWheel.deliver(input))); return; }
-    if (req.url === "/tailnet") { res.end(JSON.stringify(await tailnet.request(input))); return; }
-    if (["/phone-desktop/open", "/phone-desktop/frame", "/phone-desktop/action", "/phone-desktop/close"].includes(req.url)) {
-      const { phoneDesktop } = await import("./browser-phone-desktop.mjs");
-      try { res.end(JSON.stringify(await phoneDesktop(req.url.split("/").pop(), input))); }
-      catch (error) { res.writeHead(error.status || 503); res.end("{}"); }
-      return;
-    }
-    if (["/phone-browser/open", "/phone-browser/action", "/phone-browser/frame", "/phone-browser/close"].includes(req.url)) {
-      // Load only for a phone operation, keeping desktop startup independent.
-      const { PhoneBrowser } = await import("./browser-phone.mjs");
-      phoneBrowser ??= new PhoneBrowser({ binary: browserBinary });
-      try {
-        res.end(JSON.stringify(await phoneBrowser.run(req.url.slice("/phone-browser/".length), input)));
-      } catch (error) {
-        res.writeHead([403, 409, 410, 503].includes(error.status) ? error.status : 400);
-        res.end(JSON.stringify({ error: error.message }));
-      }
-      return;
-    }
     if (req.url === "/desktop-focus") {
       broadcastState(false, true);
       res.end('{"ok":true}');
@@ -968,8 +893,6 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/resize")
         return resizeDisplay(input.width, input.height, input.scale);
       if (req.url === "/new") return newTab(input.url || undefined, input.incognito === true);
-      if (req.url === "/editor") return editor(input.workspace || config.workspace);
-      if (req.url === "/editor-restart") return restartEditor(input.workspace);
       if (req.url === "/ime") {
         if (!["browser", "desktop"].includes(input.target)) throw new Error("Input target is invalid");
         if (input.target === "browser" && input.mode !== "cancel" &&
@@ -1096,7 +1019,6 @@ server.listen(18500, "127.0.0.1");
 process.on("SIGTERM", () => {
   shuttingDown = true;
   server.close();
-  void phoneBrowser?.dispose();
   cdp("Browser.close").catch(() => {});
   setTimeout(() => process.exit(0), 2000).unref();
 });

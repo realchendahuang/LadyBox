@@ -11,9 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
-	"github.com/sylvinus/agent-vm/internal/remotehost"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -79,11 +77,6 @@ func (d *DesktopLocal) offlineStatus(ctx context.Context, available bool) Deskto
 		st.ServiceRunning = true
 		return st
 	}
-	// A container host requires an explicit engine probe. Listing the desktop
-	// selector must not contact or start a container engine.
-	if containerenv.Configured(d.profile) {
-		return st
-	}
 	running, err := core.ControllerVMState(d.profile)
 	if err != nil || running {
 		st.Running = running
@@ -123,7 +116,7 @@ func (d *DesktopLocal) Status(ctx context.Context) (DesktopLocalStatus, error) {
 }
 
 // Connect starts or attaches to the local workbench controller and returns an authenticated client session.
-func (d *DesktopLocal) Connect(ctx context.Context) (_ *remotehost.Session, returned error) {
+func (d *DesktopLocal) Connect(ctx context.Context) (_ *Session, returned error) {
 	st, err := d.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -249,7 +242,7 @@ func (d *DesktopLocal) ReleaseOwnedIdle(ctx context.Context, expected DesktopLoc
 
 // ReleaseUnused handles a prepared local view that the user never entered.
 // A previous controller, including an idle one, belongs to its original owner.
-func (d *DesktopLocal) ReleaseUnused(ctx context.Context, session *remotehost.Session) error {
+func (d *DesktopLocal) ReleaseUnused(ctx context.Context, session *Session) error {
 	if session == nil || session.Context == nil {
 		return nil
 	}
@@ -300,7 +293,7 @@ func (d *DesktopLocal) releaseFailedLaunch(id string) {
 	}
 }
 
-func (d *DesktopLocal) localSession(life, bootstrap context.Context, c *core.ControllerClient, view DesktopLocalReply) (*remotehost.Session, error) {
+func (d *DesktopLocal) localSession(life, bootstrap context.Context, c *core.ControllerClient, view DesktopLocalReply) (*Session, error) {
 	var launch core.LaunchResponse
 	status, err := c.CallContext(bootstrap, http.MethodPost, "/api/launch", map[string]string{"token": c.Record.Token}, &launch)
 	if err != nil || status != http.StatusOK || launch.Controller != view.Identity {
@@ -319,7 +312,7 @@ func (d *DesktopLocal) localSession(life, bootstrap context.Context, c *core.Con
 	if err != nil || status != http.StatusOK || m.InstanceID != view.InstanceID || m.APIProtocol != core.RemoteAPIProtocol || m.Origin != c.Origin || m.Platform != runtime.GOOS {
 		return nil, errors.New("本机工作台版本或环境身份不符")
 	}
-	manifest := remotehost.PublicManifest{
+	manifest := core.PublicManifest{
 		APIProtocol:  m.APIProtocol,
 		InstanceID:   m.InstanceID,
 		Version:      m.Version,
@@ -334,7 +327,7 @@ func (d *DesktopLocal) localSession(life, bootstrap context.Context, c *core.Con
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	}})
-	return remotehost.LocalSession(life, c.Origin, manifest, c.Client.Jar)
+	return LocalSession(life, c.Origin, manifest, c.Client.Jar)
 }
 
 // Release instructs the running local controller to optionally stop active workloads and exit cleanly.

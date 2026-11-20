@@ -2,8 +2,6 @@ package version
 
 import (
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/bashref"
 )
 
 var atLeastCases = []struct {
@@ -63,19 +61,6 @@ func TestAtLeastPrerelease(t *testing.T) {
 	for _, c := range prereleaseCases {
 		if got := AtLeast(c.have, c.want); got != c.ok {
 			t.Errorf("AtLeast(%q, %q) = %v", c.have, c.want, got)
-		}
-	}
-}
-
-// The same answers as _agent_vm_ver_ge, but for the prerelease it ignored.
-func TestAtLeastBash(t *testing.T) {
-	for _, c := range atLeastCases {
-		r := bashref.Run(t, "", nil, "_agent_vm_ver_ge", c.have, c.want)
-		if c.have == "0.3.0-dev" && c.want == "0.3.0" {
-			continue
-		}
-		if (r.Code == 0) != c.ok {
-			t.Errorf("_agent_vm_ver_ge %q %q: status %d, Go says %v", c.have, c.want, r.Code, c.ok)
 		}
 	}
 }

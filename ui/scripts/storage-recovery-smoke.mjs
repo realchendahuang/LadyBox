@@ -14,7 +14,7 @@ try {
   const attempts = [];
   let location = null;
   Object.assign(state.status, {
-    local_vm_storage: true, guest_system: "windows-11", ready: false, vm_running: false,
+    local_vm_storage: true, ready: false, vm_running: false,
     storage_recovery: { required: true, error: "系统管理服务尚未完成旧磁盘恢复", repair_allowed: true },
   });
   await page.route("**/api/environment/storage", route => {

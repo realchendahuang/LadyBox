@@ -12,35 +12,14 @@ var assets embed.FS
 //go:embed safety_probe.py
 var safetyProbePy string
 
-//go:embed macos_safety_probe.cjs
-var macosSafetyProbeCJS string
-
-//go:embed macos_diagnostics.py
-var macosDiagnosticsPy string
-
-//go:embed linux-desktop-visibility.py
-var linuxDesktopVisibilityPy string
-
-//go:embed macos_resources.py
-var macosResourcesPy string
-
-//go:embed macos_extension_probe.pl
-var macosExtensionProbePL string
-
 //go:embed mobile_cli_supervisor.py
 var mobileCLISupervisorPy string
 
 //go:embed mobile_cli_identity.py
 var mobileCLIIdentityPy string
 
-//go:embed native_component_probe.py
-var nativeComponentProbePy string
-
 //go:embed guest-session.py
 var guestSessionPy string
-
-//go:embed macos-locale.sh
-var macosLocaleSH string
 
 //go:embed cli_channel.py
 var cliChannelPy string
@@ -56,20 +35,13 @@ var cacheMaintenancePy string
 
 func embeddedAssets() core.EmbeddedAssets {
 	return core.EmbeddedAssets{
-		SafetyProbePy:            safetyProbePy,
-		MacOSSafetyProbeCJS:      macosSafetyProbeCJS,
-		MacOSDiagnosticsPy:       macosDiagnosticsPy,
-		LinuxDesktopVisibilityPy: linuxDesktopVisibilityPy,
-		MacOSResourcesPy:         macosResourcesPy,
-		MacOSExtensionProbePL:    macosExtensionProbePL,
-		MobileCLISupervisorPy:    mobileCLISupervisorPy,
-		MobileCLIIdentityPy:      mobileCLIIdentityPy,
-		NativeComponentProbePy:   nativeComponentProbePy,
-		GuestSessionPy:           guestSessionPy,
-		MacOSLocaleSH:            macosLocaleSH,
-		CLIChannelPy:             cliChannelPy,
-		CLIChannelResumeMD:       cliChannelResumeMD,
-		ClaudeAccountResumeMD:    claudeAccountResumeMD,
-		CacheMaintenancePy:       cacheMaintenancePy,
+		SafetyProbePy:         safetyProbePy,
+		MobileCLISupervisorPy: mobileCLISupervisorPy,
+		MobileCLIIdentityPy:   mobileCLIIdentityPy,
+		GuestSessionPy:        guestSessionPy,
+		CLIChannelPy:          cliChannelPy,
+		CLIChannelResumeMD:    cliChannelResumeMD,
+		ClaudeAccountResumeMD: claudeAccountResumeMD,
+		CacheMaintenancePy:    cacheMaintenancePy,
 	}
 }

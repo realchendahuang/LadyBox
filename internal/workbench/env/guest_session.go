@@ -259,7 +259,7 @@ func (s *Service) guestSessionCommand(ctx context.Context) *exec.Cmd {
 
 // GuestShared runs a script on the persistent shared guest session when available.
 func (s *Service) GuestShared(ctx context.Context, script string) (reply core.GuestSessionReply, ok bool, err error) {
-	if s.windowsGuest != nil || s.macosGuest != nil || s.deps.Assets.GuestSessionPy == "" {
+	if s.deps.Assets.GuestSessionPy == "" {
 		return reply, false, nil
 	}
 	return s.controlSession.run(ctx, s.LifetimeContext(), s.guestSessionCommand, script)

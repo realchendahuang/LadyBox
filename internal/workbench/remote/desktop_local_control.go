@@ -68,7 +68,7 @@ func (s *Service) DesktopLocalSnapshot() DesktopLocalReply {
 		}
 	}
 	reply.Busy = s.isClosing() || job.Running
-	if (s.deps.Mobile != nil && s.deps.Mobile.HasActiveTurns()) || s.IsRemote() {
+	if s.deps.Mobile != nil && s.deps.Mobile.HasActiveTurns() {
 		reply.Busy = true
 	}
 	if reply.Busy {
@@ -91,7 +91,7 @@ func (s *Service) DesktopLocalControl(c *gin.Context) {
 	if !core.ReadJSON(c, &request) {
 		return
 	}
-	if s.isClientOnly() || !core.VerifyLauncherToken(c, request.Token, s.launcherToken()) {
+	if !core.VerifyLauncherToken(c, request.Token, s.launcherToken()) {
 		if !c.IsAborted() {
 			core.AbortErrorCode(c, http.StatusUnauthorized, "launcher_refused", "Launcher refused")
 		}

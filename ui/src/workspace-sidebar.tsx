@@ -1,16 +1,12 @@
 import {
   CircleAlert,
-  ExternalLink,
   Folder,
   FolderOpen,
   Globe2,
   Home,
-  Monitor,
-  Network,
   PanelLeftClose,
   Plus,
   RefreshCw,
-  Server,
   Settings,
   Sparkles,
   SquareTerminal,
@@ -20,12 +16,10 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { clientStorageKey } from "./client-context";
 import { EnvironmentShield } from "./environment-shield";
-import { GuestSystemIcon } from "./guest-system-icon";
 import brandLogo from "./logo.png";
 import { AnimatedDisclosure, AnimatedPill, LayoutGroup, MOTION_EASE, m } from "./motion";
 import { BTN_ICON } from "./panel-ui";
 import { shortcut } from "./platform";
-import { useSSHNavigation } from "./remote-hosts";
 import {
   type CLISessionEntry,
   type ProjectSessionRow,
@@ -63,7 +57,6 @@ export interface SidebarNetworkState {
 
 export interface WorkspaceSidebarProps {
   workspace?: string;
-  guestSystem?: string;
   projects: readonly string[];
   projectGroups?: readonly ProjectGroup[];
   tabs: readonly WorkspaceTab[];
@@ -88,9 +81,6 @@ export interface WorkspaceSidebarProps {
   runtimeLabel?: string;
   network: SidebarNetworkState;
   onHome: () => void;
-  browserAvailable?: boolean;
-  editorAvailable?: boolean;
-  projectsAvailable?: boolean;
   onOpenProject: (path?: string) => void;
   onProjectSelect: (path: string) => void;
   onSelect: (id: string, focus?: boolean) => void;
@@ -103,14 +93,9 @@ export interface WorkspaceSidebarProps {
   onNewTerminal: (path: string, anchor: HTMLElement) => void;
   terminalMenuAt: (path: string) => ReactNode;
   onBrowser: () => void;
-  onTailscale?: () => void;
-  tailscaleOpen?: boolean;
   onClaudeAccounts?: () => void;
   claudeAccountsOpen?: boolean;
   onClaudeWeb: () => void;
-  onClaudeDesktop: () => void;
-  desktopOpen?: boolean;
-  onEditor: (path: string) => void;
   onSettings: (section?: string) => void;
   onSafety: () => void;
   onCollapse: () => void;
@@ -122,7 +107,6 @@ const SIDEBAR_LINK_CLASS =
 
 export function WorkspaceSidebar({
   workspace = "",
-  guestSystem,
   projects,
   projectGroups = [],
   tabs,
@@ -147,9 +131,6 @@ export function WorkspaceSidebar({
   runtimeLabel = "",
   network,
   onHome,
-  browserAvailable = true,
-  editorAvailable = true,
-  projectsAvailable = true,
   onOpenProject,
   onProjectSelect,
   onSelect,
@@ -161,20 +142,14 @@ export function WorkspaceSidebar({
   onNewTerminal,
   terminalMenuAt,
   onBrowser,
-  onTailscale,
-  tailscaleOpen = false,
   onClaudeAccounts,
   claudeAccountsOpen = false,
   onClaudeWeb,
-  onClaudeDesktop,
-  desktopOpen = false,
-  onEditor,
   onSettings,
   onSafety,
   onCollapse,
   updateAction,
 }: WorkspaceSidebarProps) {
-  const ssh = useSSHNavigation();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [allSessionsShown, setAllSessionsShown] = useState<Record<string, boolean>>({});
   const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
@@ -209,13 +184,9 @@ export function WorkspaceSidebar({
   };
 
   const browserSelected =
-    !desktopOpen &&
     !home &&
-    !tailscaleOpen &&
     !claudeAccountsOpen &&
     tabs.some((tab) => tab.id === active && tab.kind !== "terminal");
-
-  if (ssh?.expanded) return null;
 
   const healthy = ready && network.mode === "open";
   const statusDotTone =
@@ -242,7 +213,6 @@ export function WorkspaceSidebar({
             alt=""
           />
           <span className="sidebar-brand-title truncate">LadyBox</span>
-          <GuestSystemIcon system={guestSystem} />
         </span>
         <button
           type="button"
@@ -272,9 +242,7 @@ export function WorkspaceSidebar({
           </button>
           <div
             className={`sidebar-browser-row relative isolate flex items-center rounded-[10px] hover:not-[.selected]:bg-hover [&.selected]:bg-selected [&.selected]:text-strong [&.selected]:font-medium [&.selected:has(.motion-pill)]:bg-transparent [&.selected>.sidebar-link>svg]:text-strong [&>.sidebar-link]:flex-1 [&>.sidebar-link]:min-w-0 [&>.sidebar-link]:w-auto [&>.sidebar-link:hover:not(:disabled)]:bg-transparent ${
-              !desktopOpen &&
-              !home &&
-              tabs.some((tab) => tab.id === active && tab.kind !== "terminal")
+              !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal")
                 ? "selected"
                 : ""
             }`}
@@ -286,7 +254,7 @@ export function WorkspaceSidebar({
               type="button"
               className={SIDEBAR_LINK_CLASS}
               onClick={onBrowser}
-              disabled={!ready || busy || !browserAvailable}
+              disabled={!ready || busy}
               aria-label="打开浏览器"
               title="打开浏览器"
             >
@@ -297,39 +265,13 @@ export function WorkspaceSidebar({
               type="button"
               className={`${BTN_ICON} sidebar-claude-shortcut w-[22px] h-[22px] min-h-[22px] mr-[3px] text-muted hover:not-disabled:text-strong hover:not-disabled:bg-paper`}
               onClick={onClaudeWeb}
-              disabled={!ready || busy || !browserAvailable}
+              disabled={!ready || busy}
               aria-label="claude.ai"
               title="打开 claude.ai"
             >
               <Sparkles size={13} aria-hidden="true" />
             </button>
           </div>
-          <button
-            type="button"
-            className={`${SIDEBAR_LINK_CLASS} ${tailscaleOpen ? "selected" : ""}`}
-            aria-current={tailscaleOpen ? "page" : undefined}
-            onClick={onTailscale}
-            aria-label="打开 Tailscale"
-          >
-            {tailscaleOpen && (
-              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
-            )}
-            <Network size={14} aria-hidden="true" />
-            <span>Tailscale</span>
-          </button>
-          <button
-            type="button"
-            className={`${SIDEBAR_LINK_CLASS} ${desktopOpen ? "selected" : ""}`}
-            onClick={onClaudeDesktop}
-            disabled={!running || busy}
-            title="安装或打开 Claude Desktop"
-          >
-            {desktopOpen && (
-              <AnimatedPill layoutId="sidebar-nav-pill" className="motion-pill sidebar-nav-pill" />
-            )}
-            <Monitor size={14} aria-hidden="true" />
-            <span>Claude Desktop</span>
-          </button>
           <button
             type="button"
             className={`${SIDEBAR_LINK_CLASS} ${claudeAccountsOpen ? "selected" : ""}`}
@@ -370,12 +312,8 @@ export function WorkspaceSidebar({
               className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}
               onClick={() => onOpenProject()}
               aria-label="添加项目"
-              title={
-                projectsAvailable
-                  ? "添加项目"
-                  : "当前环境尚未支持外部项目，文件保存在隔离工作目录中"
-              }
-              disabled={busy || !projectsAvailable}
+              title="添加项目"
+              disabled={busy}
             >
               <Plus size={14} aria-hidden="true" />
             </button>
@@ -475,16 +413,6 @@ export function WorkspaceSidebar({
                 <button
                   type="button"
                   className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted opacity-72 group-hover/proj:opacity-100 focus-visible:opacity-100`}
-                  aria-label={`打开 ${project} 的编辑器`}
-                  title="在 code-server 中打开项目目录"
-                  disabled={!ready || busy || !editorAvailable}
-                  onClick={() => onEditor(path)}
-                >
-                  <ExternalLink size={13} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted opacity-72 group-hover/proj:opacity-100 focus-visible:opacity-100`}
                   aria-label={`在 ${project} 新建终端`}
                   title="新建终端"
                   aria-haspopup="menu"
@@ -513,9 +441,9 @@ export function WorkspaceSidebar({
                       key={folder}
                       className="flex gap-1.5 items-center min-w-0 min-h-6 border-0 rounded-xs bg-transparent px-1.5 py-0.5 text-left text-muted text-xs hover:bg-hover hover:text-sidebar-ink [&>span]:flex-1 [&>span]:truncate"
                       title={folder}
-                      disabled={!ready || busy || !editorAvailable}
-                      onClick={() => onEditor(folder)}
-                      aria-label={`打开文件夹 ${projectName(folder)} 的编辑器`}
+                      disabled={!running || busy}
+                      onClick={(event) => onNewTerminal(folder, event.currentTarget)}
+                      aria-label={`在文件夹 ${projectName(folder)} 新建终端`}
                     >
                       <Folder size={12} aria-hidden="true" />
                       <span>{projectName(folder)}</span>
@@ -535,7 +463,7 @@ export function WorkspaceSidebar({
                       saved={rowMetadata}
                       openingSession={openingSession}
                       sessionOpenError={sessionOpenError}
-                      active={home || desktopOpen ? "" : active}
+                      active={home ? "" : active}
                       label={`${project} 的终端`}
                       busy={busy}
                       ready={ready}
@@ -617,17 +545,6 @@ export function WorkspaceSidebar({
             <span>{healthy ? "环境运行正常" : runtimeLabel}</span>
             <EnvironmentShield size={14} healthy={healthy} />
           </button>
-          {ssh && (
-            <button
-              type="button"
-              className={`${BTN_ICON} sidebar-utility-btn ssh-navigation w-control-sm h-control-sm min-h-control-sm text-muted`}
-              onClick={ssh.open}
-              aria-label="SSH 主机"
-              title="SSH 远程主机"
-            >
-              <Server size={14} aria-hidden="true" />
-            </button>
-          )}
         </div>
         <div className="sidebar-footer-actions flex flex-wrap items-center gap-x-1 gap-y-0.5 [&>.sidebar-link]:flex-1 [&>.sidebar-link]:min-w-0">
           <button

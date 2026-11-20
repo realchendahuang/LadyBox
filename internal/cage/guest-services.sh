@@ -1,7 +1,3 @@
-# Complete the browser change before interrupting access to the running session.
-if cage_is_ubuntu && [[ ! -x /usr/local/lib/workbench-browser/chromium ]]; then
-  cage_install_ubuntu_browser
-fi
 # Publish browser assets while the web endpoint is stopped, so clients cannot
 # mix old and new noVNC modules during an upgrade.
 if systemctl is-active --quiet ws-webvnc; then
@@ -11,61 +7,17 @@ if ! command -v Xtigervnc >/dev/null || ! command -v openbox >/dev/null || ! com
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-tools openbox x11-xserver-utils xdotool libgtk-3-0 ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-xlib xsettingsd
 fi
 cage_novnc_root=/usr/share/novnc
-if cage_is_ubuntu; then
-  # snap run tracks Chromium in this dedicated user's systemd session.
-  sudo loginctl enable-linger webuser
-  sudo systemctl start "user@$(id -u webuser).service"
-  cage_install_ubuntu_novnc
-  cage_novnc_root=/usr/local/share/ws-novnc
-fi
 sudo install -d -m 0755 /usr/local/share
 sudo ln -sfn "$cage_novnc_root" /usr/local/share/ws-webvnc
 sudo install -d -m 0755 /etc/workbench /usr/local/lib
 # Apply privacy defaults via recommended policy so Chromium does not advertise
 # Enterprise "Managed by your organization" state to web pages or chrome://management.
 cage_browser_policy_base=/etc/chromium/policies
-if cage_is_ubuntu; then cage_browser_policy_base=/etc/chromium-browser/policies; fi
 sudo rm -f "$cage_browser_policy_base/managed/password-vault.json"
 sudo install -d -m 0755 "$cage_browser_policy_base/recommended"
 cage_browser_policy_json='{"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}'
 printf '%s\n' "$cage_browser_policy_json" | sudo tee "$cage_browser_policy_base/recommended/browser-defaults.json" >/dev/null
 sudo chmod 0644 "$cage_browser_policy_base/recommended/browser-defaults.json"
-if [ -d /var/snap/chromium/current ]; then
-  sudo rm -f /var/snap/chromium/current/policies/managed/password-vault.json
-  sudo install -d -m 0755 /var/snap/chromium/current/policies/recommended
-  printf '%s\n' "$cage_browser_policy_json" | sudo tee /var/snap/chromium/current/policies/recommended/browser-defaults.json >/dev/null
-  sudo chmod 0644 /var/snap/chromium/current/policies/recommended/browser-defaults.json
-fi
-# Resolve Tailscale application links in the workbench browser's user session.
-if ! command -v xdg-mime >/dev/null; then
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends xdg-utils </dev/null
-fi
-sudo install -d -m 0755 /usr/local/share/applications
-printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Tailscale' 'NoDisplay=true' 'Exec=/usr/local/bin/ws-open %u' 'MimeType=x-scheme-handler/tailscale;' | sudo tee /usr/local/share/applications/tailnet-login.desktop >/dev/null
-sudo -H -u webuser xdg-mime default tailnet-login.desktop x-scheme-handler/tailscale
-sudo tee /usr/local/bin/ws-editor-start >/dev/null <<'SCRIPT'
-#!/bin/sh
-set -eu
-workspace=$(cat /home/devuser/.config/workbench/editor-workspace)
-exec /usr/bin/code-server --bind-addr 127.0.0.1:18080 --config /home/devuser/.config/workbench/code-server.yaml --disable-telemetry --disable-update-check --disable-workspace-trust --disable-proxy "$workspace"
-SCRIPT
-sudo chmod 0755 /usr/local/bin/ws-editor-start
-sudo tee /etc/systemd/system/ws-editor.service >/dev/null <<'UNIT'
-[Unit]
-Description=Workspace file editor
-[Service]
-User=devuser
-WorkingDirectory=/home/devuser
-Environment=HOME=/home/devuser
-EnvironmentFile=/etc/workbench/environment
-ExecStart=/usr/local/bin/ws-log-run /usr/local/bin/ws-editor-start
-LogNamespace=workbench
-Restart=on-failure
-RestartSec=2
-TimeoutStopSec=15
-UNIT
-printf 'webuser ALL=(root) NOPASSWD: /usr/bin/systemctl restart ws-editor.service\n' | sudo tee /etc/sudoers.d/ws-editor >/dev/null
-sudo chmod 0440 /etc/sudoers.d/ws-editor
 sudo tee /etc/profile.d/workbench-env.sh >/dev/null <<'SCRIPT'
 if [ -f /etc/workbench/environment ]; then
   set -a

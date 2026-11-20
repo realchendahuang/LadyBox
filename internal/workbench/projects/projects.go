@@ -21,12 +21,10 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 	"github.com/lima-vm/sshocker/pkg/reversesshfs"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
-	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -48,10 +46,9 @@ type OpenProjectRequest struct {
 	Activate  bool   `json:"activate"`
 }
 
-// OpenProjectResponse returns the opened project workspace and optional macOS GUI approval grant.
+// OpenProjectResponse returns the opened project workspace.
 type OpenProjectResponse struct {
 	Workspace string `json:"workspace"`
-	Approval  string `json:"approval,omitempty"`
 }
 
 // RefreshProjectFilesResponse reports successful Linux guest dentry/inode cache invalidation.
@@ -68,27 +65,20 @@ type Deps struct {
 	Guest    core.GuestExecutor
 	Proxy    core.ProxyGateController
 	Browser  core.BrowserController
-	Desktop  core.DesktopController
 	Terminal core.TerminalInspector
 	Mobile   core.MobileCoordinator
-	Remote   *remote.Service
 	Assets   core.EmbeddedAssets
 	Profile  string
 	Logger   *slog.Logger
 }
 
-// Service owns project authorizations, groups, host-to-guest SFTP transports, and client shares.
+// Service owns project authorizations, groups, and host-to-guest SFTP transports.
 type Service struct {
-	deps                  Deps
-	logger                *slog.Logger
-	mu                    sync.Mutex
-	projectShares         map[string]*projectShare
-	projectErrors         []core.ProjectShareError
-	clientMounts          map[string]*guestClientMount
-	clientWorkspace       string
-	windowsProjectHistory map[string]string
-	macProjectsRetryAt    time.Time
-	clientShares          map[string]*clientProjectGrant
+	deps          Deps
+	logger        *slog.Logger
+	mu            sync.Mutex
+	projectShares map[string]*projectShare
+	projectErrors []core.ProjectShareError
 }
 
 // New constructs a projects domain Service with the given dependencies.
@@ -103,14 +93,13 @@ func New(deps Deps) *Service {
 	}
 }
 
-// Close terminates all active SFTP project shares, guest client mounts, and remote client grants.
+// Close terminates all active SFTP project shares.
 func (s *Service) Close() error {
 	s.CloseProjectShares()
-	s.DrainClientShares()
 	return nil
 }
 
-// RegisterRoutes mounts all project discovery, open/save/remove, macOS approval, and client share endpoints.
+// RegisterRoutes mounts all project discovery, open/save/remove, and refresh endpoints.
 func (s *Service) RegisterRoutes(r *openapi.Registry) {
 	projectsGroup := r.Group("/api/projects")
 	projectsGroup.GET("/directories", openapi.Operation{
@@ -152,54 +141,6 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Response:    RefreshProjectFilesResponse{},
 		Errors:      []int{http.StatusConflict, http.StatusBadGateway},
 	}, s.refreshProjectFiles)
-	projectsGroup.GET("/client-share", openapi.Operation{
-		OperationID: "getGuestClientShareStatus",
-		Summary:     "Check whether a temporary remote client project SFTP mount is ready inside the Linux guest",
-		Tags:        []string{"projects"},
-		Query:       GuestClientShareQuery{},
-		Response:    GuestClientShareResponse{},
-		Errors:      []int{http.StatusBadRequest, http.StatusConflict, http.StatusNotFound},
-	}, s.guestClientShare)
-	projectsGroup.POST("/client-share", openapi.Operation{
-		OperationID: "upgradeGuestClientShare",
-		Summary:     "Upgrade an internal SSH-forwarded connection into a reverse SFTP mount stream",
-		Tags:        []string{"projects"},
-		Query:       GuestClientShareQuery{},
-		Errors:      []int{http.StatusBadRequest, http.StatusConflict, http.StatusNotFound, http.StatusServiceUnavailable},
-	}, s.guestClientShare)
-
-	r.POST("/api/macos/project-approval", openapi.Operation{
-		OperationID: "macosProjectApproval",
-		Summary:     "Relay frame/click/cancel events to an active macOS guest project approval prompt",
-		Tags:        []string{"projects"},
-		Request:     MacOSProjectApprovalRequest{},
-		Response:    MacOSProjectApprovalResponse{},
-		Errors:      []int{http.StatusBadRequest, http.StatusConflict},
-	}, s.macOSProjectApproval)
-
-	clientShares := r.Group("/api/client/project-shares")
-	clientShares.GET("", openapi.Operation{
-		OperationID: "listClientProjectShares",
-		Summary:     "List temporary workstation directories currently shared with the connected remote Cage",
-		Tags:        []string{"projects"},
-		Response:    ClientProjectSharesResponse{},
-		Errors:      []int{http.StatusConflict},
-	}, s.listClientProjectShares)
-	clientShares.POST("", openapi.Operation{
-		OperationID: "createClientProjectShare",
-		Summary:     "Authorize and stream a workstation directory to a connected Linux container Cage",
-		Tags:        []string{"projects"},
-		Request:     ClientShareRequest{},
-		Response:    ClientProjectShare{},
-		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict},
-	}, s.createClientProjectShareHandler)
-	clientShares.DELETE("/:id", openapi.Operation{
-		OperationID: "deleteClientProjectShare",
-		Summary:     "Revoke and tear down an active temporary workstation share",
-		Tags:        []string{"projects"},
-		Response:    ClientShareOKResponse{},
-		Errors:      []int{http.StatusNotFound, http.StatusConflict},
-	}, s.deleteClientProjectShare)
 }
 
 func (s *Service) profile() string {
@@ -259,32 +200,11 @@ func (s *Service) busy() bool {
 	return s.deps.Jobs != nil && s.deps.Jobs.Busy()
 }
 
-func (s *Service) windowsProfile() *guestos.WindowsProfile {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.WindowsProfile()
-	}
-	return nil
-}
-
-func (s *Service) macosProfile() *guestos.MacOSProfile {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.MacOSProfile()
-	}
-	return nil
-}
-
 func (s *Service) launcherToken() string {
 	if s.deps.Auth != nil {
 		return s.deps.Auth.LauncherToken()
 	}
 	return ""
-}
-
-// ClientWorkspace returns the active ephemeral client mount workspace if one is selected.
-func (s *Service) ClientWorkspace() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.clientWorkspace
 }
 
 func (s *Service) linuxWorkHome() string {
@@ -350,10 +270,7 @@ func linuxProjectPath(workHome, hostDirectory string) string {
 
 // CLIWorkspace resolves host path raw into the effective guest working directory path.
 func (s *Service) CLIWorkspace(raw string) string {
-	if mg := s.macosProfile(); mg != nil {
-		return s.MacOSProjectPath(mg.User, raw)
-	}
-	if raw == "" || s.IsClientMountPath(raw) || s.windowsProfile() != nil {
+	if raw == "" {
 		return core.GuestPath(raw)
 	}
 	if raw == s.environmentDir() {
@@ -371,9 +288,6 @@ func (s *Service) CLIWorkspace(raw string) string {
 func (s *Service) ConnectProject(path string, add bool) (string, error) {
 	if path == "" {
 		path = s.workspace()
-	}
-	if s.IsClientMountPath(path) {
-		return s.clientMountWorkspace(path)
 	}
 	path, err := core.ValidateWorkspace(path, s.profile())
 	if err != nil {
@@ -429,31 +343,16 @@ func (s *Service) openProject(c *gin.Context) {
 	}
 	workspace, err := s.ConnectProject(input.Workspace, input.Add)
 	if err != nil {
-		s.projectConnectionError(c, err, input.Workspace)
+		s.projectConnectionError(c, err)
 		return
 	}
-	if input.Activate && s.IsClientMountPath(workspace) {
-		s.mu.Lock()
-		if m := s.clientMounts[workspace]; m == nil || !m.live() {
-			s.mu.Unlock()
-			core.RequestError(c, s.logger, errClientMountGone)
-			return
-		}
-		s.clientWorkspace = workspace
-		s.mu.Unlock()
-		if s.deps.Prefs != nil {
-			s.deps.Prefs.SetClientWorkspace(workspace)
-		}
-	} else if input.Activate {
+	if input.Activate {
 		if s.deps.Prefs != nil {
 			if err = s.deps.Prefs.SaveWorkspace(workspace); err != nil {
 				core.RequestError(c, s.logger, err)
 				return
 			}
 		}
-		s.mu.Lock()
-		s.clientWorkspace = ""
-		s.mu.Unlock()
 	}
 	c.JSON(http.StatusOK, OpenProjectResponse{Workspace: workspace})
 }
@@ -466,16 +365,12 @@ type projectTransport struct {
 func (p projectTransport) Close() error { _ = p.ReadCloser.Close(); return p.WriteCloser.Close() }
 
 type projectShare struct {
-	cmd            *exec.Cmd
-	transport      projectTransport
-	done           chan struct{}
-	eg             errgroup.Group
-	once           sync.Once
-	detach         func()
-	approval       string
-	approvalTimer  *time.Timer
-	windowsProject *windowsProjectBinding
-	stderr         *core.FileControlStderr
+	cmd       *exec.Cmd
+	transport projectTransport
+	done      chan struct{}
+	eg        errgroup.Group
+	once      sync.Once
+	detach    func()
 }
 
 func (p *projectShare) stop() {
@@ -497,9 +392,6 @@ func (p *projectShare) stop() {
 }
 
 func (p *projectShare) close() {
-	if p.approvalTimer != nil {
-		p.approvalTimer.Stop()
-	}
 	p.stop()
 	if p.done != nil {
 		<-p.done
@@ -510,8 +402,8 @@ func (p *projectShare) close() {
 	}
 }
 
-// The local SFTP server owns the host authorization boundary for both macOS
-// and Linux mounts. The remote shell receives only that directory's byte stream.
+// The local SFTP server owns the host authorization boundary for Linux mounts.
+// The remote shell receives only that directory's byte stream.
 func startProjectTransport(cmd *exec.Cmd, path string) (*projectShare, error) {
 	output, err := cmd.StdoutPipe()
 	if err != nil {
@@ -555,12 +447,6 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 		}
 		s.setProjectError(path, returned)
 	}()
-	if s.windowsProfile() != nil {
-		return s.ensureWindowsProjectShare(path)
-	}
-	if s.macosProfile() != nil {
-		return s.ensureMacOSProjectShare(path)
-	}
 	if path == s.environmentDir() {
 		return nil
 	}
@@ -640,10 +526,6 @@ func projectShareOptions(cache bool) string {
 }
 
 func (s *Service) refreshProjectFiles(c *gin.Context) {
-	if s.windowsProfile() != nil || s.macosProfile() != nil {
-		core.AbortError(c, http.StatusConflict, "此环境的项目文件始终直接读取，无需刷新")
-		return
-	}
 	if s.closing() || !s.ready() {
 		core.AbortError(c, http.StatusConflict, "环境尚未就绪，请稍后重试")
 		return
@@ -718,16 +600,13 @@ func (s *Service) ProjectPaths() ([]string, error) {
 			paths = append(paths, p)
 		}
 	}
-	return s.appendClientMounts(paths), nil
+	return paths, nil
 }
 
-// ProjectWorkspace resolves path to an already-authorized host directory or live client mount.
+// ProjectWorkspace resolves path to an already-authorized host directory.
 func (s *Service) ProjectWorkspace(path string) (string, error) {
 	if path == "" {
 		path = s.workspace()
-	}
-	if s.IsClientMountPath(path) {
-		return s.clientMountWorkspace(path)
 	}
 	paths, err := s.ProjectPaths()
 	if err != nil {
@@ -788,9 +667,8 @@ func (s *Service) RestoreProjectShares() {
 	s.mu.Unlock()
 }
 
-// CloseProjectShares tears down all active host-to-guest project transports and ephemeral client mounts.
+// CloseProjectShares tears down all active host-to-guest project transports.
 func (s *Service) CloseProjectShares() {
-	s.closeClientMounts()
 	s.mu.Lock()
 	shares := s.projectShares
 	s.projectShares = nil

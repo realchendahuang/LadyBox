@@ -6,7 +6,6 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -91,30 +89,6 @@ func TestClipboardFileReleaseSupportsLegacyAgents(t *testing.T) {
 	svc.releaseClipboardFiles(id)
 	if len(svc.clipboardFileSelection(id).Paths) != 0 {
 		t.Fatal("legacy selection reference remained")
-	}
-}
-
-func TestClipboardCopyRejectsMissingRevisionAndInvalidPhaseBeforeGuestAccess(t *testing.T) {
-	rt := newFakeRuntime(t)
-	rt.macProfile = &guestos.MacOSProfile{Instance: "mac", User: "guestdev"}
-	svc := New(Deps{Runtime: rt})
-	handler := newTestRouter(rt, svc, "session-secret")
-
-	for _, body := range []string{
-		`{"phase":"unknown"}`,
-		`{"phase":"read","session":"gui-a"}`,
-		`{"phase":"read","session":"gui-a","revision":-1}`,
-		`{"phase":"read","session":"","revision":1}`,
-	} {
-		response := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, rt.Origin()+"/api/clipboard/copy", strings.NewReader(body))
-		request.Header.Set("Origin", rt.Origin())
-		request.Header.Set("Content-Type", "application/json")
-		request.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: "session-secret"})
-		handler.ServeHTTP(response, request)
-		if response.Code != http.StatusBadRequest {
-			t.Fatalf("invalid copy request reached the guest: %d (%s)", response.Code, response.Body.String())
-		}
 	}
 }
 
@@ -311,13 +285,5 @@ func TestSharedClipboardArchiveRejectsSelectedSymlinks(t *testing.T) {
 	var wire bytes.Buffer
 	if err := WriteClipboardArchive(&wire, []string{filepath.Join(root, "link")}); err == nil {
 		t.Fatal("selected symlink accepted")
-	}
-}
-
-func TestClipboardCopyRequestMarshaling(t *testing.T) {
-	rev := 4
-	raw, _ := json.Marshal(ClipboardCopyRequest{Phase: "read", Session: "s1", Revision: &rev})
-	if !strings.Contains(string(raw), `"revision":4`) {
-		t.Fatalf("unexpected encoding: %s", raw)
 	}
 }

@@ -8,13 +8,12 @@ const original = "Windows Claude Code 尚未就绪，请检查原生组件、图
 const current = "未能连接 Windows 会话服务，请确认 Windows 环境已启动；持续失败时在设置中导出诊断包";
 const longError = (current + "。").repeat(4);
 const evidence = [];
-for (const [platform, guestSystem] of [["windows", "windows-11"], ["darwin", "macos"], ["linux", "debian-13"]]) {
+for (const platform of ["windows", "darwin", "linux"]) {
   let message = original, httpFailure = false, pending = false, release, requests = 0;
   const fixture = await createWorkbench({
     url: process.env.CAGE_UI_URL || "http://127.0.0.1:5217",
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
     beforeNavigate: async (_page, state) => {
-      state.status.guest_system = guestSystem;
       state.status.ready = state.status.vm_running = true;
     },
     cliRequest: async route => {

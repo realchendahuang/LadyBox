@@ -40,8 +40,8 @@ func (s *Service) removeProject(c *gin.Context) {
 	ready := s.ready()
 	preferences := s.preferences()
 	path := input.Workspace
-	if path == "" || s.IsClientMountPath(path) {
-		core.AbortError(c, http.StatusBadRequest, "请选择已添加的项目；客户端共享请使用停止共享。")
+	if path == "" {
+		core.AbortError(c, http.StatusBadRequest, "请选择已添加的项目")
 		return
 	}
 	projects, err := s.ProjectPaths()
@@ -91,7 +91,7 @@ func (s *Service) removeProject(c *gin.Context) {
 		}
 		nextWorkspace := ""
 		for _, project := range projects {
-			if !slices.Contains(folders, project) && !s.IsClientMountPath(project) {
+			if !slices.Contains(folders, project) {
 				nextWorkspace = project
 				break
 			}

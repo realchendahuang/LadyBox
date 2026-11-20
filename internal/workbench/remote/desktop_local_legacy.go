@@ -62,7 +62,7 @@ func (d *DesktopLocal) handoffOldLocal(ctx context.Context) (bool, error) {
 	if err != nil || (status != http.StatusOK && status != http.StatusNotFound && status != http.StatusLocked) {
 		return false, errors.New("无法确认旧工作台的连接状态。" + previousLocalWorkbench)
 	}
-	if status == http.StatusOK && (selection.ClientOnly || selection.Mode != "local") {
+	if status == http.StatusOK && selection.Mode != "local" {
 		return false, errors.New("已有工作台正在管理其他连接。" + previousLocalWorkbench)
 	}
 	var ack HandoffStoppingResponse

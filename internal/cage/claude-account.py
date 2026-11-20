@@ -800,37 +800,9 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
     raise ValueError("unknown operation")
 
 
-def macos_open(args):
-    login = _controller_context.get("WS_CLI_LOGIN", "")
-    if len(args) == 3 and args[0] == "--login-id":
-        login, args = args[1], args[2:]
-    if len(args) != 1 or not re.fullmatch("[0-9a-f]{24}", login):
-        return 2
-    finish = args[0] == "--finish-login"
-    data = {"action": "login-finish" if finish else "login-open", "login": login}
-    if not finish:
-        from urllib.parse import urlsplit
-        url = urlsplit(args[0])
-        if len(args[0]) > 8192 or url.scheme != "https" or url.username or url.password or url.hostname not in (
-                "claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com", "platform.anthropic.com"):
-            return 2
-        data["url"] = args[0]
-    address = Path.home() / "Library/Application Support/Workbench/Login/open.sock"
-    owner = address.lstat()
-    if not stat.S_ISSOCK(owner.st_mode) or owner.st_uid != os.getuid() or owner.st_mode & 0o077:
-        return 1
-    with socket.socket(socket.AF_UNIX) as client:
-        client.settimeout(12)
-        client.connect(str(address))
-        client.sendall(json.dumps(data).encode())
-        client.shutdown(socket.SHUT_WR)
-        with client.makefile("rb") as reply:
-            return 0 if reply.read(4) == b"OK" else 1
-
-
 def entrypoint(args):
     try:
-        return macos_open(args) if sys.platform == "darwin" and Path(sys.argv[0]).name == "ws-open" else main(args)
+        return main(args)
     except KeyboardInterrupt:
         return 130
     except SharedResourceConflict as error:

@@ -60,9 +60,7 @@ export function SetupProgress({
   onRetry,
   disconnected = false,
 }: SetupProgressProps) {
-  const { phase, label, received, total, bytes_per_second, operation, system } = job.setup_progress;
-  const isNative = job.kind === "guest-install";
-  const isWindows = isNative && system === "windows-11";
+  const { phase, label, received, total, bytes_per_second, operation } = job.setup_progress;
   const stage = SETUP_STAGES.find(([key]) => key === phase);
   const Icon = stage?.[2] || Box;
   const hasBytes = typeof received === "number" && Number.isFinite(received) && received >= 0;
@@ -74,8 +72,6 @@ export function SetupProgress({
     received <= total;
   const percent = knownSize ? Math.floor((received / total) * 100) : null;
   const failed = Boolean(job.error);
-  const waitingForWindows = isWindows && operation === "oobe";
-  const canContinue = failed || (waitingForWindows && !job.running);
   const meter = knownSize
     ? `${formatBytes(received)} / ${formatBytes(total)}`
     : hasBytes
@@ -96,11 +92,7 @@ export function SetupProgress({
               key === phase ? "text-strong font-semibold border-focus" : "text-muted border-line"
             }`}
           >
-            {isNative && key === "image"
-              ? "安装材料"
-              : isNative && key === "packages"
-                ? "系统安装"
-                : name}
+            {name}
           </li>
         ))}
       </ol>
@@ -134,7 +126,7 @@ export function SetupProgress({
             </strong>
           )}
         </div>
-        {!failed && !waitingForWindows && (
+        {!failed && (
           <div
             role="progressbar"
             aria-label={label || stage?.[1] || "当前操作"}
@@ -151,26 +143,6 @@ export function SetupProgress({
               style={knownSize ? { width: `${(received / total) * 100}%` } : undefined}
             />
           </div>
-        )}
-        {isWindows && operation === "account" && (
-          <p className="setup-transfer-hint text-muted text-xs leading-normal mt-1.5 mb-0">
-            为虚拟 Windows 设置本地管理员名称和密码，安装后用此账户登录并继续。
-          </p>
-        )}
-        {waitingForWindows && (
-          <p className="setup-transfer-hint text-muted text-xs leading-normal mt-1.5 mb-0">
-            在虚拟机连接（VMConnect）窗口完成 Windows 初始设置并登录桌面，再返回 Lady Box 继续。
-          </p>
-        )}
-        {isWindows && operation === "credentials" && (
-          <p className="setup-transfer-hint text-muted text-xs leading-normal mt-1.5 mb-0">
-            在 PowerShell 安装窗口输入客机管理员账户，请保持该窗口开启直至完成。
-          </p>
-        )}
-        {isWindows && operation && ["media", "tools", "services"].includes(operation) && (
-          <p className="setup-transfer-hint text-muted text-xs leading-normal mt-1.5 mb-0">
-            请保持 PowerShell 安装窗口开启，组件安装完成后会自动关闭。
-          </p>
         )}
         {failed && (
           <p
@@ -189,14 +161,14 @@ export function SetupProgress({
         >
           操作详情
         </button>
-        {canContinue ? (
+        {failed ? (
           <button
             type="button"
             className={`${BTN_PRIMARY} text-sm min-h-control-md`}
             onClick={onRetry}
             disabled={disconnected}
           >
-            {waitingForWindows && !failed ? "已进入桌面，继续安装" : "继续安装"}
+            继续安装
           </button>
         ) : (
           <button

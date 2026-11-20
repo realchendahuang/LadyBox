@@ -89,10 +89,9 @@ func TestDeviceCheckEvaluatorsAndHTTPHandler(t *testing.T) {
 	h.svc.mu.Unlock()
 	h.guest.guestFn = func(context.Context, string) ([]byte, error) {
 		return json.Marshal(DeviceSystemObservation{
-			Hostname:         "work-host",
-			Username:         "work",
-			Home:             "/home/work",
-			AudioDescription: "Analog Stereo",
+			Hostname: "work-host",
+			Username: "work",
+			Home:     "/home/work",
 		})
 	}
 	h.guestAPI.handler = func(context.Context, string, string, []byte) ([]byte, error) {
@@ -113,12 +112,6 @@ func TestDeviceCheckEvaluatorsAndHTTPHandler(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "exit-asn") {
 		t.Fatalf("expected exit-asn warning in device-check response: %s", w.Body.String())
-	}
-
-	h.desktop.deviceState = &core.DesktopStatusSummary{Installed: true, Running: true, Version: "1.2.3"}
-	dw := h.request("POST", "/api/environment/device-check", h.origin, `{"target":"desktop"}`, true)
-	if dw.Code != http.StatusOK || !strings.Contains(dw.Body.String(), "desktop-process") {
-		t.Fatalf("desktop device-check failed: %d %s", dw.Code, dw.Body.String())
 	}
 	_ = filepath.Join
 }

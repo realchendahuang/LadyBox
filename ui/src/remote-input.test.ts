@@ -95,7 +95,6 @@ function createFixture(isNative = false, browserComposition = false, options: Fi
   let reads = 0;
   let mode: "mac" | "native" = "mac";
   let currentTabId = "tab-1";
-  let guestPlatform = "linux";
   let systemClipboard = true;
   let visibilityState: DocumentVisibilityState = "visible";
   let hasDocFocus = true;
@@ -170,7 +169,6 @@ function createFixture(isNative = false, browserComposition = false, options: Fi
 
   const controller: RemoteInputController = installRemoteInput(rfb, container, {
     mode: () => mode,
-    guestPlatform: () => guestPlatform,
     systemClipboard: () => systemClipboard,
     surface: options.surface ? () => options.surface ?? null : undefined,
     preparePaste: options.preparePaste,
@@ -260,9 +258,6 @@ function createFixture(isNative = false, browserComposition = false, options: Fi
     setMode: (value: "mac" | "native") => {
       mode = value;
     },
-    setGuestPlatform: (value: string) => {
-      guestPlatform = value;
-    },
     setSystemClipboard: (value: boolean) => {
       systemClipboard = value;
     },
@@ -319,47 +314,43 @@ describe("remote-input", () => {
     document.body.innerHTML = "";
   });
 
-  for (const guest of ["linux", "windows", "darwin"]) {
-    it(`${guest}: Shift+Enter restores a modifier missed during focus changes`, () => {
+  it("Shift+Enter restores a modifier missed during focus changes", () => {
+    const f = createFixture();
+    try {
+      expect(f.key("keydown", "Enter", "Enter", { shiftKey: true }).defaultPrevented).toBe(true);
+      f.key("keyup", "Enter", "Enter", { shiftKey: true });
+      expect(f.keys).toEqual([
+        [0xffe1, "ShiftLeft", true],
+        [0xff0d, "Enter", true],
+        [0xff0d, "Enter", false],
+        [0xffe1, "ShiftLeft", false],
+      ]);
+      f.keys.length = 0;
+      f.key("keydown", "Enter", "Enter", { shiftKey: true, isComposing: true });
+      expect(f.keys).toEqual([]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  for (const code of ["ShiftLeft", "ShiftRight"]) {
+    it(`Shift+Enter keeps held ${code} until its release`, () => {
       const f = createFixture();
-      f.setGuestPlatform(guest);
       try {
-        expect(f.key("keydown", "Enter", "Enter", { shiftKey: true }).defaultPrevented).toBe(true);
+        const sym = code === "ShiftRight" ? 0xffe2 : 0xffe1;
+        f.key("keydown", "Shift", code, { shiftKey: true });
+        f.key("keydown", "Enter", "Enter", { shiftKey: true });
         f.key("keyup", "Enter", "Enter", { shiftKey: true });
-        expect(f.keys).toEqual([
-          [0xffe1, "ShiftLeft", true],
-          [0xff0d, "Enter", true],
-          [0xff0d, "Enter", false],
-          [0xffe1, "ShiftLeft", false],
-        ]);
+        expect(f.keys.some(([key, , down]) => key === sym && !down)).toBe(false);
+        f.key("keyup", "Shift", code);
+        expect(f.keys.at(-1)).toEqual([sym, code, false]);
         f.keys.length = 0;
-        f.key("keydown", "Enter", "Enter", { shiftKey: true, isComposing: true });
+        window.dispatchEvent(new Event("blur"));
         expect(f.keys).toEqual([]);
       } finally {
         f.cleanup();
       }
     });
-
-    for (const code of ["ShiftLeft", "ShiftRight"]) {
-      it(`${guest}: Shift+Enter keeps held ${code} until its release`, () => {
-        const f = createFixture();
-        f.setGuestPlatform(guest);
-        try {
-          const sym = code === "ShiftRight" ? 0xffe2 : 0xffe1;
-          f.key("keydown", "Shift", code, { shiftKey: true });
-          f.key("keydown", "Enter", "Enter", { shiftKey: true });
-          f.key("keyup", "Enter", "Enter", { shiftKey: true });
-          expect(f.keys.some(([key, , down]) => key === sym && !down)).toBe(false);
-          f.key("keyup", "Shift", code);
-          expect(f.keys.at(-1)).toEqual([sym, code, false]);
-          f.keys.length = 0;
-          window.dispatchEvent(new Event("blur"));
-          expect(f.keys).toEqual([]);
-        } finally {
-          f.cleanup();
-        }
-      });
-    }
   }
 
   it("Mac find and redo preserve the Linux Ctrl/Shift chord", () => {
@@ -387,44 +378,6 @@ describe("remote-input", () => {
     }
   });
 
-  it("Mac guests use Command for edit actions and preserve physical Control", () => {
-    const f = createFixture();
-    f.setGuestPlatform("darwin");
-    try {
-      f.key("keydown", "f", "KeyF", { metaKey: true });
-      expect(f.keys.map(([symbol, , down]) => [symbol, down])).toEqual([
-        [0xffeb, true],
-        [102, true],
-        [102, false],
-        [0xffeb, false],
-      ]);
-      f.keys.length = 0;
-      f.controller.edit("selectAll");
-      expect(f.keys.map(([symbol, , down]) => [symbol, down])).toEqual([
-        [0xffeb, true],
-        [97, true],
-        [97, false],
-        [0xffeb, false],
-      ]);
-      f.keys.length = 0;
-      f.key("keydown", "Control", "ControlLeft", { ctrlKey: true });
-      f.key("keydown", "a", "KeyA", { ctrlKey: true });
-      f.key("keyup", "a", "KeyA", { ctrlKey: true });
-      f.key("keyup", "Control", "ControlLeft");
-      expect(f.keys.map(([symbol, , down]) => [symbol, down])).toEqual([
-        [0xffe3, true],
-        [97, true],
-        [97, false],
-        [0xffe3, false],
-      ]);
-      f.keys.length = 0;
-      f.key("keydown", "c", "KeyC", { ctrlKey: true });
-      expect(f.keys.map(([symbol, , down]) => [symbol, down])).toEqual([[99, true]]);
-    } finally {
-      f.cleanup();
-    }
-  });
-
   it("a private browser clipboard uses its surface path while OS sharing is active", async () => {
     const order: string[] = [];
     const f = createFixture(true, false, {
@@ -439,7 +392,6 @@ describe("remote-input", () => {
       },
       onRead: () => order.push("read"),
     });
-    f.setGuestPlatform("darwin");
     f.setSystemClipboard(false);
     window.cageSharedClipboardActive = true;
     try {
@@ -483,21 +435,6 @@ describe("remote-input", () => {
       expect(nativeCalls).toEqual([]);
       expect(f.armCopy()).not.toBe(beforeSharing);
       expect(nativeCalls).toEqual(["clipboardRevision"]);
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  it("a right Command shortcut never leaves an extra left Command pressed", () => {
-    const f = createFixture();
-    f.setGuestPlatform("macos");
-    try {
-      f.key("keydown", "Meta", "MetaRight", { metaKey: true });
-      f.key("keydown", "f", "KeyF", { metaKey: true });
-      f.key("keyup", "f", "KeyF", { metaKey: true });
-      f.key("keyup", "Meta", "MetaRight");
-      expect(f.keys.some(([, code]) => code === "MetaLeft")).toBe(false);
-      expect(f.keys.at(-1)?.slice(1)).toEqual(["MetaRight", false]);
     } finally {
       f.cleanup();
     }
@@ -1006,7 +943,6 @@ describe("remote-input", () => {
         return { text: "cut result" };
       },
     });
-    f.setGuestPlatform("darwin");
     f.setSystemClipboard(false);
     try {
       await f.controller.copy("x");
@@ -1025,14 +961,13 @@ describe("remote-input", () => {
         return { text: "fresh desktop text" };
       },
     });
-    f.setGuestPlatform("darwin");
     try {
       await f.controller.copy();
       expect(f.keys.map(([symbol, , down]) => [symbol, down])).toEqual([
-        [0xffeb, true],
+        [0xffe3, true],
         [99, true],
         [99, false],
-        [0xffeb, false],
+        [0xffe3, false],
       ]);
       expect(f.writes).toEqual(["fresh desktop text"]);
     } finally {
@@ -1169,69 +1104,28 @@ describe("remote-input", () => {
     }
   });
 
-  for (const platform of ["windows", "windows-11"]) {
-    it(`${platform} hover after toolbar focus refreshes cursor without activating native IME`, async () => {
-      const changes: unknown[] = [];
-      const calls: Array<[string, Record<string, unknown> | undefined]> = [];
-      let cursor = "default";
-      const surface = document.createElement("canvas");
-      vi.spyOn(surface.style, "setProperty").mockImplementation((...args) => {
-        changes.push(args);
-      });
-      const f = createFixture(true, false, {
-        surface,
-        caretRect: async () => ({ available: true, cursor, rect: [20, 20, 1, 20] }),
-        nativeImpl: async (op, val) => {
-          calls.push([op, val]);
-          return true;
-        },
-      });
-      f.setGuestPlatform(platform);
-      try {
-        f.local.focus();
-        window.cageNativeIMEAvailable = true;
-        f.container.dispatchEvent(new Event("pointermove"));
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(changes.at(-1)).toEqual(["cursor", "default", "important"]);
-        cursor = "text";
-        f.container.dispatchEvent(new Event("pointermove"));
-        await new Promise((resolve) => setTimeout(resolve, 280));
-        expect(changes.at(-1)).toEqual(["cursor", "text", "important"]);
-        expect(
-          calls.filter(([name, value]) => name === "remoteInput" && value?.operation === "activate")
-            .length,
-        ).toBe(0);
-      } finally {
-        f.cleanup();
-      }
+  it("toolbar hover makes no cursor query and keeps focused IME polling", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    let readings = 0;
+    const f = createFixture(false, true, {
+      caretRect: async () => {
+        readings++;
+        return { available: true, context: "a".repeat(32) };
+      },
     });
-  }
-
-  for (const platform of ["linux", "darwin"]) {
-    it(`${platform} toolbar hover makes no cursor query and keeps focused IME polling`, async () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(1_000_000);
-      let readings = 0;
-      const f = createFixture(false, true, {
-        caretRect: async () => {
-          readings++;
-          return { available: true, context: "a".repeat(32) };
-        },
-      });
-      f.setGuestPlatform(platform);
-      try {
-        f.local.focus();
-        await vi.advanceTimersByTimeAsync(1000);
-        const before = readings;
-        f.container.dispatchEvent(new Event("pointermove"));
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(readings).toBe(before);
-        f.rfb.focus();
-        await vi.advanceTimersByTimeAsync(2500);
-        expect(readings).toBeGreaterThan(before);
-      } finally {
-        f.cleanup();
-      }
-    });
-  }
+    try {
+      f.local.focus();
+      await vi.advanceTimersByTimeAsync(1000);
+      const before = readings;
+      f.container.dispatchEvent(new Event("pointermove"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(readings).toBe(before);
+      f.rfb.focus();
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(readings).toBeGreaterThan(before);
+    } finally {
+      f.cleanup();
+    }
+  });
 });

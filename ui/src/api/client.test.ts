@@ -209,7 +209,7 @@ describe("api & native client", () => {
   });
 
   it("rejects API responses when connection_id changes mid-flight", async () => {
-    setClientContext({ mode: "remote", connection_id: "first", instance_id: "inst-1" });
+    setClientContext({ mode: "local", connection_id: "first", instance_id: "inst-1" });
     let releaseFetch!: (res: Response) => void;
     globalThis.fetch = vi.fn((_input, init) => {
       const headers = init?.headers as Record<string, string> | undefined;
@@ -220,7 +220,7 @@ describe("api & native client", () => {
     });
 
     const pending = api("/input/files/create", { target: "browser" });
-    setClientContext({ mode: "remote", connection_id: "second", instance_id: "inst-2" });
+    setClientContext({ mode: "local", connection_id: "second", instance_id: "inst-2" });
     releaseFetch(jsonResponse({ id: "old-upload" }));
 
     await expect(pending).rejects.toBeInstanceOf(ConnectionChangedError);
@@ -237,7 +237,7 @@ describe("api & native client", () => {
   });
 
   it("supports typed openapi-fetch client middleware with 401 retry and connection headers", async () => {
-    setClientContext({ mode: "remote", connection_id: "gen-42" });
+    setClientContext({ mode: "local", connection_id: "gen-42" });
     let attempts = 0;
     window.cageNativeBridge = {
       postMessage: async () => ({ url: `${window.location.origin}/#ticket-42` }),

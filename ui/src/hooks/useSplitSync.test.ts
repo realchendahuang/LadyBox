@@ -32,7 +32,6 @@ describe("useSplitSync", () => {
     useWorkbenchStore.setState({
       selectedProject: "/workspace/a",
       home: false,
-      desktopOpen: false,
     });
 
     const workspaceBoxRef = { current: document.createElement("main") };
@@ -50,9 +49,7 @@ describe("useSplitSync", () => {
           busy: false,
           running: true,
           ready: true,
-          browserAvailable: true,
           showHome: props.showHome,
-          desktopOpen: false,
           workspaceBoxRef,
           selectTab,
         }),
@@ -109,9 +106,7 @@ describe("useSplitSync", () => {
         busy: false,
         running: true,
         ready: true,
-        browserAvailable: true,
         showHome: false,
-        desktopOpen: false,
         workspaceBoxRef,
         selectTab: async () => {},
       }),

@@ -12,7 +12,7 @@ import {
   FIELD_HELP,
   useActiveQueryClient,
 } from "./panel-helpers";
-import { runtimeURL, useClientContextStore } from "./stores";
+import { runtimeURL } from "./stores";
 
 export interface DiagnosticsInfo {
   bytes?: number;
@@ -26,7 +26,6 @@ function getErrorMessage(error: unknown): string {
 /** Displays local or server diagnostic log stats and exports redacted diagnostic archives. */
 export function DiagnosticSettings() {
   const activeQueryClient = useActiveQueryClient();
-  const remote = useClientContextStore((state) => state.context.mode === "remote");
   const [notice, setNotice] = useState("");
   const [exportError, setExportError] = useState("");
 
@@ -88,7 +87,7 @@ export function DiagnosticSettings() {
       <h3 className="m-0 mb-1.5 text-md font-semibold text-strong">日志与诊断</h3>
       {info && Number.isFinite(info.bytes) && Number.isFinite(info.files) && (
         <div className="setting-summary-row flex flex-row items-center justify-between gap-2.5 py-2 mb-3 border-y border-ds-hairline text-sm text-ink">
-          <span>{remote ? "服务器" : "本机"}日志占用</span>
+          <span>本机日志占用</span>
           <strong className="m-0 text-strong font-medium">
             {((info.bytes ?? 0) / 1024 / 1024).toFixed(1)} MiB · {info.files} 个文件
           </strong>
@@ -106,7 +105,7 @@ export function DiagnosticSettings() {
           ) : (
             <ArrowDownToLine size={14} />
           )}
-          {busy ? "正在导出…" : remote ? "导出服务器诊断包" : "导出诊断包"}
+          {busy ? "正在导出…" : "导出诊断包"}
         </button>
       </div>
       {notice && (

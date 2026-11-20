@@ -1,6 +1,5 @@
 import { Clock3, MapPin, MoreHorizontal, Power } from "lucide-react";
 import { AppUpdateButton, type UseAppUpdatesResult } from "../app-updates";
-import { AudioControls, type AudioOutputController } from "../audio";
 import { EnvironmentClock } from "../environment-clock";
 import { EnvironmentShield } from "../environment-shield";
 import { AnimatePresence, MOTION_EASE, m } from "../motion";
@@ -21,11 +20,10 @@ export interface WorkbenchStatusBarProps {
   busy: boolean;
   network: NetworkStateResult;
   appUpdates: UseAppUpdatesResult;
-  audio: AudioOutputController;
   onStop: () => Promise<void>;
 }
 
-/** Renders the 24px IDE bottom status bar with safety, exit IP, timezone, latency, audio, and stop controls. */
+/** Renders the 24px IDE bottom status bar with safety, exit IP, timezone, latency, and stop controls. */
 export function WorkbenchStatusBar({
   status,
   settings,
@@ -34,7 +32,6 @@ export function WorkbenchStatusBar({
   busy,
   network,
   appUpdates,
-  audio,
   onStop,
 }: WorkbenchStatusBarProps) {
   const sidebarCollapsed = useWorkbenchStore((state) => state.sidebarCollapsed);
@@ -126,7 +123,6 @@ export function WorkbenchStatusBar({
           )}
         </AnimatePresence>
       </span>
-      <AudioControls audio={audio} />
       <EnvironmentClock
         timezone={settings.timezone}
         clock12Hour={Boolean(settings.clock_12_hour)}

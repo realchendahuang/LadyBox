@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
@@ -180,16 +178,10 @@ func TestReadJSONStrictness(t *testing.T) {
 }
 
 func TestPlatformGuardAndRoutePredicates(t *testing.T) {
-	for _, p := range []string{"/api/control/ws", "/api/openapi.json", "/api/status", "/api/agent/routes"} {
-		if !NativeWorkbenchRoute(p) || !MacOSWorkbenchRoute(p) || !WindowsWorkbenchRoute(p) {
-			t.Fatalf("route %s should be allowed on native platforms", p)
-		}
+	for _, p := range []string{"/api/control/ws", "/api/openapi.json", "/api/status"} {
 		if !StorageRecoveryRoute(http.MethodGet, p) {
 			t.Fatalf("GET %s should be allowed during storage recovery", p)
 		}
-	}
-	if !MacOSSetupRoute("/api/control/ws") || !MacOSInstallRecoveryRoute(http.MethodGet, "/api/control/ws") {
-		t.Fatal("/api/control/ws must be allowed during macOS setup and install recovery")
 	}
 
 	var logBuf bytes.Buffer
@@ -201,9 +193,8 @@ func TestPlatformGuardAndRoutePredicates(t *testing.T) {
 		recordedStatus = status
 	}))
 	r.Use(PlatformGuard(PlatformGuardConfig{
-		HasWindowsGuest: true,
-		HasTrustedView:  func(*gin.Context) bool { return true },
-		CheckStorage:    func() error { return nil },
+		HasTrustedView: func(*gin.Context) bool { return true },
+		CheckStorage:   func() error { return errors.New("pending storage recovery") },
 		BeginActivity: func(ctx context.Context) (context.Context, func(), error) {
 			return ctx, func() {}, nil
 		},
@@ -215,18 +206,18 @@ func TestPlatformGuardAndRoutePredicates(t *testing.T) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
-	// /api/status passes Windows guard
+	// /api/status passes during storage recovery
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/status", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on /api/status, got %d", w.Code)
 	}
 
-	// /api/projects/refresh is blocked on Windows guard
+	// /api/projects/refresh is blocked during storage recovery
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/projects/refresh", nil))
 	if w.Code != http.StatusConflict || recordedStatus != http.StatusConflict {
-		t.Fatalf("expected 409 on blocked Windows route, got %d (logged=%d)", w.Code, recordedStatus)
+		t.Fatalf("expected 409 on blocked storage recovery route, got %d (logged=%d)", w.Code, recordedStatus)
 	}
 	if !strings.Contains(logBuf.String(), "http request failed") {
 		t.Fatalf("expected slog warning in output, got: %s", logBuf.String())
@@ -280,16 +271,9 @@ func TestSharedCoreHelpers(t *testing.T) {
 	if !IsValidRemoteInstanceID(strings.Repeat("a", 64)) || IsValidRemoteInstanceID("short") {
 		t.Fatal("IsValidRemoteInstanceID failed")
 	}
-	if _, err := ClientDownloadProfile(dir, ClientContext{Mode: "remote", InstanceID: "bad"}); err == nil {
-		t.Fatal("expected error for invalid remote instance id")
-	}
-	p, err := ClientDownloadProfile(dir, ClientContext{Mode: "remote", InstanceID: strings.Repeat("b", 64)})
-	if err != nil || !strings.Contains(p, "remote-downloads") {
-		t.Fatalf("unexpected ClientDownloadProfile: %q (%v)", p, err)
-	}
 
-	execErr := ExecutionFailure("更新工具", errors.New("exit 1"), "CAGE_WINDOWS_MAINTENANCE_HOST_RELAY")
-	if !strings.Contains(execErr.Error(), "主机连接组件更新未完成") {
+	execErr := ExecutionFailure("更新工具", errors.New("exit 1"), "curl: (28) operation timed out")
+	if !strings.Contains(execErr.Error(), "超时") {
 		t.Fatalf("unexpected ExecutionFailure: %v", execErr)
 	}
 	fileErr := FileServiceFailure(http.StatusBadRequest, []byte("上传窗口已关闭，请重新选择文件"))
@@ -340,9 +324,6 @@ func TestDomainBridgeHelpers(t *testing.T) {
 	if !CLIWorkspaceWithin(`C:\Work\Sub`, `c:\work`, true) || CLIWorkspaceWithin(`/home/other`, `/home/dev`, false) {
 		t.Fatal("CLIWorkspaceWithin failed")
 	}
-	if !TransientWindowFrame("desktop_capture_busy") || TransientWindowFrame("permission_denied") {
-		t.Fatal("TransientWindowFrame failed")
-	}
 
 	var imgBuf bytes.Buffer
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
@@ -356,12 +337,6 @@ func TestDomainBridgeHelpers(t *testing.T) {
 	}
 	if _, err := DecodeInputImage("not-base64!!!"); err == nil {
 		t.Fatal("DecodeInputImage should reject invalid base64")
-	}
-
-	timer := time.NewTimer(time.Hour)
-	finished := make(chan struct{})
-	if !CancelWindowsAdmissionDeadline(timer, finished) {
-		t.Fatal("expected active timer cancellation to return true")
 	}
 
 	dir := t.TempDir()
@@ -386,35 +361,4 @@ func TestDomainBridgeHelpers(t *testing.T) {
 	if err != nil || sz <= 0 || sanitized == nil {
 		t.Fatalf("MaybeSanitizeUpload failed: sz=%d err=%v", sz, err)
 	}
-	dlReader, dlSize, dlName, err := OpenNativeFileDownload(context.Background(), dlID, func(_ context.Context, _, path string, _ any) ([]byte, error) {
-		switch path {
-		case "/file-open":
-			return json.Marshal(map[string]any{"transfer": strings.Repeat("a", 32), "size": 5, "name": "a.txt"})
-		case "/file-read":
-			return json.Marshal(map[string]any{"sequence": 1, "eof": true, "data": base64.StdEncoding.EncodeToString([]byte("hello"))})
-		default:
-			return []byte(`{}`), nil
-		}
-	})
-	if err != nil || dlSize != 5 || dlName != "a.txt" {
-		t.Fatalf("OpenNativeFileDownload failed: size=%d name=%q err=%v", dlSize, dlName, err)
-	}
-	gotBytes, err := io.ReadAll(dlReader)
-	if err != nil || string(gotBytes) != "hello" {
-		t.Fatalf("native download read failed: %q err=%v", gotBytes, err)
-	}
-	_ = dlReader.Close()
-
-	decodedFrame, err := NativeFrameImage(WindowsWindowFrame{
-		Target: "desktop",
-		Width:  2,
-		Height: 2,
-		PNG:    base64.StdEncoding.EncodeToString(imgBuf.Bytes()),
-	})
-	if err != nil || decodedFrame.Bounds().Dx() != 2 || decodedFrame.Bounds().Dy() != 2 {
-		t.Fatalf("NativeFrameImage failed: %v", err)
-	}
 }
-
-
-

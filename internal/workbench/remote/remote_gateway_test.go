@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -28,11 +27,12 @@ type fakeAuth struct {
 	tickets map[string]time.Time
 }
 
-func (a *fakeAuth) CookieName() string                       { return core.SessionCookieName(a.origin) }
-func (a *fakeAuth) SessionToken() string                     { return a.session }
-func (a *fakeAuth) LauncherToken() string                    { return a.token }
-func (a *fakeAuth) HasTrustedView(c *gin.Context) bool       { return core.HasTrustedView(c.Request, a.origin, a.token) }
-func (a *fakeAuth) HasRemoteWindowsView(c *gin.Context) bool { return core.HasRemoteWindowsView(c.Request, a.origin, a.token) }
+func (a *fakeAuth) CookieName() string    { return core.SessionCookieName(a.origin) }
+func (a *fakeAuth) SessionToken() string  { return a.session }
+func (a *fakeAuth) LauncherToken() string { return a.token }
+func (a *fakeAuth) HasTrustedView(c *gin.Context) bool {
+	return core.HasTrustedView(c.Request, a.origin, a.token)
+}
 func (a *fakeAuth) IssueTicket() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -66,7 +66,6 @@ type fakeRuntime struct {
 	origin     string
 	instanceID string
 	closing    bool
-	clientOnly bool
 	op         sync.Mutex
 }
 
@@ -74,43 +73,37 @@ func newFakeRuntime(profile, origin, instanceID string) *fakeRuntime {
 	return &fakeRuntime{profile: profile, configPath: filepath.Join(profile, "config.json"), origin: origin, instanceID: instanceID}
 }
 
-func (r *fakeRuntime) Profile() string                                        { return r.profile }
-func (r *fakeRuntime) ConfigPath() string                                     { return r.configPath }
-func (r *fakeRuntime) Exe() string                                            { return "/usr/local/bin/cage" }
-func (r *fakeRuntime) Origin() string                                         { return r.origin }
-func (r *fakeRuntime) InstanceID() string                                     { return r.instanceID }
-func (r *fakeRuntime) IsReady() bool                                          { return true }
-func (r *fakeRuntime) SetReady(bool)                                          {}
-func (r *fakeRuntime) IsClosing() bool                                        { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
-func (r *fakeRuntime) SetClosing(v bool)                                      { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsVMRunning() bool                                      { return false }
-func (r *fakeRuntime) IsClientOnly() bool                                     { return r.clientOnly }
-func (r *fakeRuntime) IsDesktopEntry() bool                                   { return false }
-func (r *fakeRuntime) LocalVMStorage() bool                                   { return false }
-func (r *fakeRuntime) StorageRecoveryRequired() bool                          { return false }
-func (r *fakeRuntime) MacSetupPending() bool                                  { return false }
-func (r *fakeRuntime) IsGuestUpdateRequired() bool                            { return false }
-func (r *fakeRuntime) GuestCredentials() core.GuestCredentials                { return core.GuestCredentials{} }
-func (r *fakeRuntime) ToolsNetworkAllowed() bool                              { return false }
-func (r *fakeRuntime) DesktopKey() ([]byte, error)                            { return nil, nil }
-func (r *fakeRuntime) WindowsCapabilities() (map[string]bool, string, bool)   { return nil, "", false }
-func (r *fakeRuntime) WindowsRemoteHome() string                              { return "" }
-func (r *fakeRuntime) RefreshWindowsComponents()                              {}
-func (r *fakeRuntime) MacOSProfile() *guestos.MacOSProfile                    { return nil }
-func (r *fakeRuntime) WindowsProfile() *guestos.WindowsProfile                { return nil }
-func (r *fakeRuntime) OpLocker() core.TryLocker                               { return &r.op }
-func (r *fakeRuntime) OpTryLock() bool                                        { return r.op.TryLock() }
-func (r *fakeRuntime) OpUnlock()                                              { r.op.Unlock() }
-func (r *fakeRuntime) SafetyLocker() sync.Locker                              { return &sync.Mutex{} }
-func (r *fakeRuntime) LifetimeContext() context.Context                       { return context.Background() }
-func (r *fakeRuntime) ControlContext() (context.Context, context.CancelFunc)  { return context.WithCancel(context.Background()) }
+func (r *fakeRuntime) Profile() string                         { return r.profile }
+func (r *fakeRuntime) ConfigPath() string                      { return r.configPath }
+func (r *fakeRuntime) Exe() string                             { return "/usr/local/bin/cage" }
+func (r *fakeRuntime) Origin() string                          { return r.origin }
+func (r *fakeRuntime) InstanceID() string                      { return r.instanceID }
+func (r *fakeRuntime) IsReady() bool                           { return true }
+func (r *fakeRuntime) SetReady(bool)                           {}
+func (r *fakeRuntime) IsClosing() bool                         { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
+func (r *fakeRuntime) SetClosing(v bool)                       { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsVMRunning() bool                       { return false }
+func (r *fakeRuntime) IsDesktopEntry() bool                    { return false }
+func (r *fakeRuntime) LocalVMStorage() bool                    { return false }
+func (r *fakeRuntime) StorageRecoveryRequired() bool           { return false }
+func (r *fakeRuntime) IsGuestUpdateRequired() bool             { return false }
+func (r *fakeRuntime) GuestCredentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (r *fakeRuntime) ToolsNetworkAllowed() bool               { return false }
+func (r *fakeRuntime) DesktopKey() ([]byte, error)             { return nil, nil }
+func (r *fakeRuntime) OpLocker() core.TryLocker                { return &r.op }
+func (r *fakeRuntime) OpTryLock() bool                         { return r.op.TryLock() }
+func (r *fakeRuntime) OpUnlock()                               { r.op.Unlock() }
+func (r *fakeRuntime) SafetyLocker() sync.Locker               { return &sync.Mutex{} }
+func (r *fakeRuntime) LifetimeContext() context.Context        { return context.Background() }
+func (r *fakeRuntime) ControlContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.Background())
+}
 func (r *fakeRuntime) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	return parent, func() {}, nil
 }
-func (r *fakeRuntime) SetMacSetupProjectsChecked(time.Time) {}
-func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{}  { return nil }
-func (r *fakeRuntime) IncProjectOperationWaiters()          {}
-func (r *fakeRuntime) DecProjectOperationWaiters()          {}
+func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{} { return nil }
+func (r *fakeRuntime) IncProjectOperationWaiters()         {}
+func (r *fakeRuntime) DecProjectOperationWaiters()         {}
 func (r *fakeRuntime) LockProjectOperation(context.Context) bool {
 	return false
 }
@@ -193,9 +186,9 @@ func (t *fakeTerminals) TerminalSnapshots() []map[string]any {
 	return out
 }
 
-func (t *fakeTerminals) CanStart() error                              { return nil }
-func (t *fakeTerminals) IsTerminalReady(string) bool                  { return false }
-func (t *fakeTerminals) GetTerminal(string) core.TerminalHandle       { return nil }
+func (t *fakeTerminals) CanStart() error                                    { return nil }
+func (t *fakeTerminals) IsTerminalReady(string) bool                        { return false }
+func (t *fakeTerminals) GetTerminal(string) core.TerminalHandle             { return nil }
 func (t *fakeTerminals) TerminalForConversation(string) core.TerminalHandle { return nil }
 func (t *fakeTerminals) ExistingClaudeLogin(string, bool) (core.TerminalHandle, error) {
 	return nil, nil
@@ -211,8 +204,8 @@ func (t *fakeTerminals) CloseAll() {
 	t.live = nil
 	t.mu.Unlock()
 }
-func (t *fakeTerminals) Remove(string)                                        {}
-func (t *fakeTerminals) Close() error                                         { return nil }
+func (t *fakeTerminals) Remove(string) {}
+func (t *fakeTerminals) Close() error  { return nil }
 
 // Ensure fakeTerminals implements core.TerminalInspector completely.
 type fullFakeTerminals struct {
@@ -220,9 +213,6 @@ type fullFakeTerminals struct {
 }
 
 func (t *fullFakeTerminals) StartSessionWithPTY(_ *exec.Cmd, _, _ string, _ core.ClaudeSelection, _ func(), _ func() (core.TerminalPTY, error)) (core.TerminalHandle, error) {
-	return nil, nil
-}
-func (t *fullFakeTerminals) StartWindowsGuestTerminalRequest(_ *exec.Cmd, _ any) (core.TerminalPTY, error) {
 	return nil, nil
 }
 func (t *fullFakeTerminals) ReadClaudeGuestSnapshot(context.Context, string) (core.ClaudeGuestSnapshot, error) {
@@ -396,14 +386,13 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func TestRemoteHostManagementKeepsLocalSessionAndOriginBoundary(t *testing.T) {
+func TestClientContextKeepsLocalSessionAndOriginBoundary(t *testing.T) {
 	var h *testHarness
 	h = newTestHarness(t, nil, func(r *gin.Engine) {
-		r.POST("/api/start", func(c *gin.Context) { h.jobs.Launch(c, "start", func() error { return nil }) })
 		r.POST("/api/stop", func(c *gin.Context) { h.jobs.Launch(c, "stop", func() error { return nil }) })
 	})
-	if got := h.request(http.MethodGet, "/api/client/hosts", "", "", false).Code; got != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated host list: %d", got)
+	if got := h.request(http.MethodGet, "/api/client/context", "", "", false).Code; got != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated context request: %d", got)
 	}
 	if got := h.request(http.MethodGet, "/api/client/context", "", "", true).Code; got != http.StatusOK {
 		t.Fatalf("local connection management failed: %d", got)
@@ -411,14 +400,6 @@ func TestRemoteHostManagementKeepsLocalSessionAndOriginBoundary(t *testing.T) {
 	if got := h.request(http.MethodPost, "/api/client/disconnect", "https://untrusted.example", "{}", true).Code; got != http.StatusForbidden {
 		t.Fatalf("cross-origin connection mutation: %d", got)
 	}
-	h.service.SetRemote(true)
-	if got := h.request(http.MethodPost, "/api/start", h.origin, "{}", true).Code; got != http.StatusConflict {
-		t.Fatalf("disconnected remote fell back to local start: %d", got)
-	}
-	if job := h.jobs.Snapshot(); job.ID != "" {
-		t.Fatal("disconnected remote created a local job")
-	}
-	h.service.SetRemote(false)
 	r := httptest.NewRequest(http.MethodPost, h.origin+"/api/stop", strings.NewReader("{}"))
 	r.Header.Set("Origin", h.origin)
 	r.Header.Set("Content-Type", "application/json")
@@ -427,7 +408,7 @@ func TestRemoteHostManagementKeepsLocalSessionAndOriginBoundary(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.engine.ServeHTTP(w, r)
 	if w.Code != http.StatusConflict {
-		t.Fatalf("old remote request reached local runtime: %d", w.Code)
+		t.Fatalf("stale connection request reached local runtime: %d", w.Code)
 	}
 }
 
@@ -470,30 +451,5 @@ func TestRemoteRoutePassesThroughProjectsDirectoriesLocally(t *testing.T) {
 	w := h.request(http.MethodGet, "/api/projects/directories", "", "", true)
 	if w.Code != http.StatusOK || !called {
 		t.Fatalf("expected local route passthrough: code=%d called=%v", w.Code, called)
-	}
-}
-
-func TestRemoteDownloadsAreScopedToPersistentInstance(t *testing.T) {
-	profile := t.TempDir()
-	first := core.ClientContext{Mode: "remote", InstanceID: strings.Repeat("a", 64)}
-	second := core.ClientContext{Mode: "remote", InstanceID: strings.Repeat("b", 64)}
-	one, err := core.ClientDownloadProfile(profile, first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	two, err := core.ClientDownloadProfile(profile, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const testBrowserFileID = "550e8400-e29b-41d4-a716-446655440000"
-	saved := core.SavedDownload{ID: testBrowserFileID, InstanceID: first.InstanceID, Name: "project.zip", Path: filepath.Join(t.TempDir(), "project.zip")}
-	if err := core.RememberDownload(one, saved, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := core.ReadSavedDownload(two, saved.ID); !os.IsNotExist(err) {
-		t.Fatal("another host inherited the local file", err)
-	}
-	if _, err := core.ClientDownloadProfile(profile, core.ClientContext{Mode: "remote", InstanceID: "../../private"}); err == nil {
-		t.Fatal("invalid instance path accepted")
 	}
 }

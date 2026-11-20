@@ -1,6 +1,4 @@
 import {
-  ExternalLink,
-  FileCode2,
   Folder,
   FolderOpen,
   Globe2,
@@ -10,25 +8,17 @@ import {
   RefreshCw,
   TerminalSquare,
 } from "lucide-react";
-import { type Dispatch, type ReactNode, type SetStateAction, useCallback } from "react";
-import { api, native } from "../api";
+import type { ReactNode } from "react";
 import type { CLISession } from "../cli-sessions";
 import { EnvironmentShield } from "../environment-shield";
-import {
-  GuestSystemPicker,
-  type GuestSystemPickerChoice,
-  validGuestChoice,
-} from "../guest-system-picker";
 import logo from "../logo.png";
-import { MacOSLogin } from "../macos-login";
 import { AnimatedView, MOTION_EASE, m } from "../motion";
-import { BTN_ICON, BTN_PRIMARY, BTN_TEXT } from "../panel-ui";
+import { BTN_PRIMARY, BTN_TEXT } from "../panel-ui";
 import { ProjectRecovery } from "../project-recovery";
 import { SafetyMessage } from "../safety-message";
 import type { NetworkStateResult } from "../safety-state";
 import { SetupProgress, type SetupProgressDetails } from "../setup-progress";
 import {
-  isRemoteClient,
   type ProjectGroup,
   projectName,
   tabName,
@@ -49,14 +39,10 @@ export interface WorkbenchWelcomeProps {
   storageRecovery: boolean;
   setupProgress: SetupProgressDetails | undefined;
   setupProxy: boolean;
-  nativeGuestLabel?: string;
-  macGuest: boolean;
   network: NetworkStateResult;
   runtimeLabel: string;
   workspace: string;
   contentWorkspace: string;
-  projectsAvailable: boolean;
-  editorAvailable: boolean;
   projects: string[];
   groups: ProjectGroup[];
   displayTabs: WorkspaceTab[];
@@ -68,7 +54,6 @@ export interface WorkbenchWelcomeProps {
   onStop: () => Promise<void>;
   onNewTerminal: (path?: string, anchor?: HTMLElement | null) => void;
   onNewTerminalHere: () => void;
-  onOpenEditor: (path?: string) => Promise<void>;
   onOpenBrowser: () => Promise<unknown>;
   onSelectTab: (id: string) => Promise<void>;
   onOpenSessionTerminal: (session: CLISession) => Promise<void>;
@@ -85,14 +70,10 @@ export function WorkbenchWelcome({
   storageRecovery,
   setupProgress,
   setupProxy,
-  nativeGuestLabel,
-  macGuest,
   network,
   runtimeLabel,
   workspace,
-  contentWorkspace,
-  projectsAvailable,
-  editorAvailable,
+  contentWorkspace: _contentWorkspace,
   projects,
   groups,
   displayTabs,
@@ -104,30 +85,17 @@ export function WorkbenchWelcome({
   onStop,
   onNewTerminal,
   onNewTerminalHere,
-  onOpenEditor,
   onOpenBrowser,
   onSelectTab,
   onOpenSessionTerminal,
 }: WorkbenchWelcomeProps) {
   const connectionError = useWorkbenchStore((state) => state.connectionError);
-  const guestSystem = useWorkbenchStore((state) => state.guestSystem);
   const openingSession = useWorkbenchStore((state) => state.openingSession);
   const openSettings = useWorkbenchStore((state) => state.openSettings);
-  const setGuestSystem = useWorkbenchStore((state) => state.setGuestSystem);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
 
   const openProjectDialog = useOverlayStore((state) => state.openProjectDialog);
   const setDetails = useOverlayStore((state) => state.setDetails);
-  const notify = useOverlayStore((state) => state.notify);
-
-  const handleGuestSystemChange: Dispatch<SetStateAction<GuestSystemPickerChoice | undefined>> =
-    useCallback(
-      (next) => {
-        const currentChoice = useWorkbenchStore.getState().guestSystem;
-        setGuestSystem(typeof next === "function" ? next(currentChoice) : next);
-      },
-      [setGuestSystem],
-    );
 
   const viewKey = storageRecovery
     ? "recovery"
@@ -137,22 +105,9 @@ export function WorkbenchWelcome({
         ? "ready"
         : "idle";
 
-  const showInstallPicker =
-    !busy && !running && !nativeGuestLabel && Boolean(status.local_vm_storage) && !isRemoteClient();
+  const showStorageEntry = !running && Boolean(status.local_vm_storage);
 
-  const showStorageEntry =
-    !running && !nativeGuestLabel && Boolean(status.local_vm_storage) && !isRemoteClient();
-
-  const startButtonDisabled =
-    busy ||
-    Boolean(connectionError) ||
-    (!running &&
-      !setupProxy &&
-      ((!nativeGuestLabel &&
-        Boolean(status.local_vm_storage) &&
-        !isRemoteClient() &&
-        guestSystem === undefined) ||
-        !validGuestChoice(guestSystem)));
+  const startButtonDisabled = busy || Boolean(connectionError);
 
   const statusDotColor =
     network.mode === "open"
@@ -219,13 +174,7 @@ export function WorkbenchWelcome({
               }}
               onDetails={() => setDetails(true)}
               onStop={() => void onStop()}
-              onRetry={() =>
-                void onStartEnvironment(
-                  status.job?.kind === "guest-install"
-                    ? { guest_system: setupProgress.system }
-                    : {},
-                )
-              }
+              onRetry={() => void onStartEnvironment({})}
               disconnected={Boolean(connectionError)}
             />
           </div>
@@ -277,17 +226,15 @@ export function WorkbenchWelcome({
                 <EnvironmentShield healthy={status.ready && network.mode === "open"} size={18} />
                 <span className="environment-summary-text grid gap-0.5 flex-1 min-w-40">
                   <strong className="text-strong text-base font-[550]">Lady Box 隔离环境</strong>
-                  {(running || nativeGuestLabel) && (
+                  {running && (
                     <small className="text-muted text-xs">
-                      {running
-                        ? [
-                            runtimeLabel,
-                            (status.safety?.exit_ip || status.location?.ip) &&
-                              `${status.safety?.exit_ip || status.location?.ip}${status.location?.country ? ` (${status.location.country})` : ""}`,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : nativeGuestLabel}
+                      {[
+                        runtimeLabel,
+                        (status.safety?.exit_ip || status.location?.ip) &&
+                          `${status.safety?.exit_ip || status.location?.ip}${status.location?.country ? ` (${status.location.country})` : ""}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </small>
                   )}
                 </span>
@@ -309,29 +256,11 @@ export function WorkbenchWelcome({
                   data-terminal-location="start"
                   disabled={startButtonDisabled}
                   onClick={(event) => {
-                    if (!running && guestSystem?.activate) {
-                      api("/environment/guest-systems/activate", {})
-                        .then(() => native("reconnect"))
-                        .catch((error: unknown) =>
-                          notify(error instanceof Error ? error.message : String(error)),
-                        );
-                    } else if (!running && setupProxy) {
+                    if (!running && setupProxy) {
                       openSettings("network");
                     } else if (!running || !status.ready) {
-                      void onStartEnvironment(
-                        !running && guestSystem?.guest_system === "debian-13" && !guestSystem.clone
-                          ? { guest_system: "debian-13" }
-                          : !running && guestSystem
-                            ? {
-                                guest_system: guestSystem.guest_system,
-                                media: guestSystem.media,
-                                sha256: guestSystem.sha256,
-                                clone_key: guestSystem.clone_key,
-                                editor_terms: guestSystem.editor_terms,
-                              }
-                            : {},
-                      );
-                    } else if (!workspace && projectsAvailable) {
+                      void onStartEnvironment({});
+                    } else if (!workspace) {
                       openProjectDialog("");
                     } else {
                       onNewTerminal(workspace, event.currentTarget);
@@ -346,7 +275,7 @@ export function WorkbenchWelcome({
                     <Power size={14} />
                   ) : !status.ready ? (
                     <RefreshCw size={14} />
-                  ) : !workspace && projectsAvailable ? (
+                  ) : !workspace ? (
                     <FolderOpen size={14} />
                   ) : (
                     <TerminalSquare size={14} />
@@ -356,23 +285,14 @@ export function WorkbenchWelcome({
                     : !running
                       ? setupProxy
                         ? "配置网络与代理"
-                        : guestSystem?.activate
-                          ? "打开工作台"
-                          : guestSystem?.pending
-                            ? "继续安装"
-                            : guestSystem && guestSystem.guest_system !== "debian-13"
-                              ? "安装客户机"
-                              : "启动 Lady Box 环境"
+                        : "启动 Lady Box 环境"
                       : !status.ready
                         ? "恢复浏览器"
-                        : !workspace && projectsAvailable
+                        : !workspace
                           ? "打开项目"
                           : "新建终端"}
                 </button>
               </div>
-              {showInstallPicker && (
-                <GuestSystemPicker system={guestSystem} onChange={handleGuestSystemChange} />
-              )}
               {showStorageEntry && (
                 <div className="start-project-subbar px-5 pb-3.5">
                   <button
@@ -391,7 +311,6 @@ export function WorkbenchWelcome({
             {running && (
               <>
                 <div className="welcome-shortcuts flex flex-wrap items-center gap-2">
-                  {macGuest && <MacOSLogin disabled={!status.ready || busy} />}
                   <button
                     type="button"
                     className={SHORTCUT_BTN}
@@ -403,20 +322,6 @@ export function WorkbenchWelcome({
                     <TerminalSquare size={14} />
                     新建终端
                   </button>
-                  <button
-                    type="button"
-                    className={SHORTCUT_BTN}
-                    onClick={() => void onOpenEditor(contentWorkspace)}
-                    disabled={!status.ready || busy || !editorAvailable}
-                    title={
-                      editorAvailable
-                        ? undefined
-                        : "当前环境尚未接通文件编辑器，可使用 PowerShell 管理隔离工作目录中的文件"
-                    }
-                  >
-                    <FileCode2 size={14} />
-                    浏览文件
-                  </button>
                 </div>
                 {terminalMenuAt("shortcuts")}
 
@@ -424,17 +329,15 @@ export function WorkbenchWelcome({
                   <section className="overview-card border border-ds-card-border rounded-lg bg-ds-card px-4 py-3.5 flex flex-col gap-2 min-w-0 overflow-hidden">
                     <div className="overview-card-head flex items-center justify-between gap-2">
                       <strong className="text-xs font-semibold text-muted">已连接项目</strong>
-                      {projectsAvailable && (
-                        <button
-                          type="button"
-                          className={BTN_TEXT}
-                          disabled={busy}
-                          onClick={() => openProjectDialog("")}
-                        >
-                          <Plus size={12} />
-                          添加
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={BTN_TEXT}
+                        disabled={busy}
+                        onClick={() => openProjectDialog("")}
+                      >
+                        <Plus size={12} />
+                        添加
+                      </button>
                     </div>
                     {projects.length ? (
                       <ul className="overview-list list-none m-0 p-0 flex flex-col gap-0.5 min-w-0">
@@ -468,17 +371,6 @@ export function WorkbenchWelcome({
                                   </small>
                                 )}
                               </button>
-                              {editorAvailable && (
-                                <button
-                                  type="button"
-                                  className={`${BTN_ICON} shrink-0`}
-                                  title={`打开 ${name} 编辑器`}
-                                  disabled={!status.ready || busy}
-                                  onClick={() => void onOpenEditor(path)}
-                                >
-                                  <ExternalLink size={12} />
-                                </button>
-                              )}
                             </li>
                           );
                         })}

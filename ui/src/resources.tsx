@@ -49,8 +49,6 @@ export interface EnvironmentResources {
   recommended_cpus?: number;
   configured_memory_bytes?: number;
   configured_cpus?: number;
-  pids_limit?: number | string;
-  resources_verified?: boolean;
   resource_error?: string;
   restart_required?: boolean;
   observation?: ResourceObservation;
@@ -119,7 +117,6 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   const data = resourcesQuery.data ?? null;
   const ready = Boolean(
     data &&
-      data.runtime !== "container" &&
       Number.isFinite(data.recommended_memory_bytes) &&
       Number.isFinite(data.recommended_cpus) &&
       Number.isFinite(data.memory_gib) &&
@@ -184,11 +181,9 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
 
   const observation = data?.observation;
   const guest = observation?.guest;
-  const macOS = data?.runtime === "vz-macos" || data?.runtime === "qemu-macos";
   const fresh = Boolean(observation && Date.now() - Date.parse(observation.observed_at) < 10000);
   const readError = resourcesQuery.error ? getErrorMessage(resourcesQuery.error) : "";
   const resourceError = actionError || readError || data?.resource_error || "";
-  const resourcesVerified = data?.resources_verified === true && !resourceError;
   const starting = saveMutation.isPending || applyMutation.isPending;
   const busy = starting || Boolean(status.job?.running);
   const dirty = Boolean(
@@ -224,56 +219,6 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     setActionError("");
   };
 
-  if (data?.runtime === "container") {
-    return (
-      <section className={`environment-versions mt-3 ${CARD_SURFACE}`} aria-label="计算资源">
-        <h4 className="mt-0 mb-2 text-md font-semibold text-strong">服务器容器资源上限</h4>
-        <div className={SUMMARY_ROW}>
-          <span>资源限制核验</span>
-          <strong className="font-semibold text-strong">
-            {data.running ? (resourcesVerified ? "已核验" : "未通过核验") : "环境未运行"}
-          </strong>
-        </div>
-        <div className={SUMMARY_ROW}>
-          <span>容器内存上限</span>
-          <strong className="font-semibold text-strong">
-            {data.running
-              ? resourcesVerified
-                ? gib(data.configured_memory_bytes)
-                : "未核验"
-              : gib(data.recommended_memory_bytes)}
-          </strong>
-        </div>
-        <div className={SUMMARY_ROW}>
-          <span>容器 CPU 上限</span>
-          <strong className="font-semibold text-strong">
-            {data.running
-              ? resourcesVerified
-                ? `${data.configured_cpus ?? "—"} 个逻辑核心`
-                : "未核验"
-              : `${data.recommended_cpus ?? "—"} 个逻辑核心`}
-          </strong>
-        </div>
-        <div className={SUMMARY_ROW}>
-          <span>进程与线程总数上限</span>
-          <strong className="font-semibold text-strong">
-            {data.running ? (resourcesVerified ? data.pids_limit : "未核验") : "运行后核验"}
-          </strong>
-        </div>
-        {data.running && !resourcesVerified && (
-          <p className={FIELD_HELP}>
-            无法确认运行中容器的实际资源限制，请查看下方错误或等待重新核验。
-          </p>
-        )}
-        {resourceError && (
-          <p role="alert" className={ERROR_BANNER}>
-            <SafetyMessage message={resourceError} />
-          </p>
-        )}
-      </section>
-    );
-  }
-
   return (
     <section
       className={`environment-versions resource-settings mt-3 ${CARD_SURFACE}`}
@@ -288,7 +233,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
           >
             <legend className="sr-only">资源配置</legend>
             <label className="flex flex-col gap-[5px] m-0 min-w-0 text-sm font-semibold text-strong">
-              <span>内存{macOS ? "容量" : "上限"}</span>
+              <span>内存上限</span>
               <span className="resource-input relative flex items-center gap-1.5">
                 <input
                   aria-label="内存上限（GiB）"
@@ -409,7 +354,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
             </strong>
           </div>
           <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>{macOS ? "环境内存用量（估算）" : "环境内存用量"}</span>
+            <span>环境内存用量</span>
             <strong className="font-medium text-strong tabular-nums">
               {fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
                 ? gib(guest.total_bytes - guest.available_bytes)
@@ -417,7 +362,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
             </strong>
           </div>
           <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>{macOS ? "客机物理内存容量" : "环境当前可用内存总量"}</span>
+            <span>环境当前可用内存总量</span>
             <strong className="font-medium text-strong tabular-nums">
               {fresh && guest ? gib(guest.total_bytes) : "—"}
             </strong>
@@ -440,11 +385,9 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
           )}
           {(observation?.pressure || observation?.host_pressure) && (
             <p className={`${FIELD_HELP} mt-2 mb-0`} role="status">
-              {macOS
-                ? "客机内存压力较高，请减少并行任务或上调内存上限并重启。"
-                : observation.host_pressure
-                  ? "主机内存紧张，暂缓扩大分配。"
-                  : "环境内存紧张，正在上限内扩容。"}
+              {observation.host_pressure
+                ? "主机内存紧张，暂缓扩大分配。"
+                : "环境内存紧张，正在上限内扩容。"}
             </p>
           )}
         </div>

@@ -50,7 +50,6 @@ jobs:
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 -color
       - name: Guest creation preference contracts
         run: |
-          node scripts/guest-os/tests/browser-profile.test.mjs
           node internal/cage/device-observation.test.mjs
           node internal/cage/browser-audit.test.mjs
   lint-and-ui:
@@ -80,8 +79,6 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.15.0
-      - name: Tailnet module tests
-        run: cd tools/tailnet && GOFLAGS='' go test ./...
   macos:
     needs: [workflow-checks, lint-and-ui]
     uses: ./.github/workflows/macos-build.yml

@@ -1,8 +1,6 @@
 package workbench
 
 import (
-	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,15 +27,12 @@ func TestHostGitConfigurationIsNotManaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := agentTestController(t)
+	s := testServer(t)
 	for _, method := range []string{"GET", "POST"} {
 		w := request(s, method, "/api/host/git", s.origin, `{"confirm":true}`, true)
 		if w.Code != 404 && w.Code != 405 {
 			t.Fatalf("retired %s route: %d %s", method, w.Code, w.Body.String())
 		}
-	}
-	if _, err := AgentCall(context.Background(), s.configPath, "host.git.enable", json.RawMessage(`{"confirm":true}`)); err == nil {
-		t.Fatal("retired agent action accepted")
 	}
 	saved, err := os.ReadFile(path)
 	if err != nil || string(saved) != string(original) {

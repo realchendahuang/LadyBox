@@ -73,15 +73,6 @@ func (s *Service) browserExtensionUpload(c *gin.Context) {
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
-	if s.isNativeGuest() {
-		data, err := s.nativeBrowserClient().UploadExtension(c.Request.Context(), c.Request.Body, c.Request.ContentLength)
-		if err != nil {
-			core.RequestError(c, s.logger, err)
-			return
-		}
-		c.Data(http.StatusOK, "application/json", data)
-		return
-	}
 	token := s.deps.Runtime.GuestCredentials().Token
 	response, err := s.browserClient().file(c.Request.Context(), token, http.MethodPost, "/extensions-upload", c.Request.Body, c.Request.ContentLength)
 	if err != nil {

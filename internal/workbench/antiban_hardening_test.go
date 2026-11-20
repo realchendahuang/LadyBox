@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,13 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/accounts"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
-	"github.com/sylvinus/agent-vm/internal/workbench/mobile"
 	"github.com/sylvinus/agent-vm/internal/workbench/projects"
-	"github.com/sylvinus/agent-vm/internal/workbench/safety"
 )
 
 func makePNGChunk(chunkType string, payload []byte) []byte {
@@ -77,30 +73,6 @@ func TestValidateInputImageStripsEXIFAndTextMetadata(t *testing.T) {
 	}
 }
 
-func TestWindowsPacketMACsAreDeterministicUniqueAndMatchCSharpFormula(t *testing.T) {
-	id1 := uuid.MustParse("01234567-89ab-4cde-8f01-23456789abcd")
-	id2 := uuid.MustParse("fedcba98-7654-4321-8fed-cba987654321")
-
-	gw1, guest1 := safety.WindowsPacketMACs(id1)
-	gw1Again, guest1Again := safety.WindowsPacketMACs(id1)
-	gw2, guest2 := safety.WindowsPacketMACs(id2)
-
-	if gw1 != gw1Again || guest1 != guest1Again {
-		t.Fatalf("non-deterministic MACs: (%s,%s) vs (%s,%s)", gw1, guest1, gw1Again, guest1Again)
-	}
-	if gw1 == guest1 || gw2 == guest2 || guest1 == guest2 || gw1 == gw2 {
-		t.Fatalf("MAC collision: vm1=(%s,%s) vm2=(%s,%s)", gw1, guest1, gw2, guest2)
-	}
-	for _, mac := range []string{gw1, guest1, gw2, guest2} {
-		if !strings.HasPrefix(mac, "00:15:5d:") || mac == "00:15:5d:e4:0c:ee" || mac == "00:15:5d:e4:0c:dd" {
-			t.Fatalf("unexpected or legacy static MAC: %s", mac)
-		}
-		if hw, err := net.ParseMAC(mac); err != nil || len(hw) != 6 || hw[0]&0x01 != 0 {
-			t.Fatalf("invalid unicast MAC %s: %v", mac, err)
-		}
-	}
-}
-
 func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.T) {
 	s := testServer(t)
 	s.envSvc.SetReady(true)
@@ -124,10 +96,10 @@ func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.
 
 	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
 	list := accounts.ClaudeAccountList{
-		Scheduling: accounts.ClaudeScheduling{Mode: "sequential", SwitchPolicy: "allow"},
+		Scheduling: accounts.ClaudeScheduling{Mode: "sequential"},
 		Accounts: []accounts.ClaudeAccount{
-			{ID: aID, Label: "AcctA", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, HandoffGroup: "g1", BoundExitNode: "us-static-2"},
-			{ID: bID, Label: "AcctB", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, HandoffGroup: "g1", BoundExitNode: "us-static-1"},
+			{ID: aID, Label: "AcctA", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, BoundExitNode: "us-static-2"},
+			{ID: bID, Label: "AcctB", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, BoundExitNode: "us-static-1"},
 		},
 	}
 	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
@@ -157,60 +129,6 @@ func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.
 	}
 	if _, err := s.accountsSvc.SelectClaudeAccount("auto", false, s.profile); err == nil || !strings.Contains(err.Error(), "找不到") {
 		t.Fatalf("expected Fail-Closed block for missing bound node, got %v", err)
-	}
-
-	// Valid distinct BoundExitNodes still enforce live ExitIP anti-correlation on handoff!
-	list.Accounts[0].BoundExitNode = "us-static-1"
-	list.Accounts[0].Quota = &core.ClaudeQuota{FiveHour: &core.ClaudeWindow{UsedPercentage: 100, ResetsAt: time.Now().Add(time.Hour).Unix(), ObservedAt: time.Now().Unix()}}
-	list.Accounts[1].Enabled = true
-	list.Accounts[1].BoundExitNode = "us-static-2"
-	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
-		t.Fatal(err)
-	}
-	s.safetySvc.SetExitIP("198.51.100.25")
-	s.accountsSvc.NoteClaudeSelection(aID, s.profile)
-
-	recID := "22222222-2222-4222-8222-222222222222"
-	if _, err := s.mobileSvc.CreateCLIPlaceholder(s.profile, recID); err != nil {
-		t.Fatal(err)
-	}
-	rec, err := s.mobileSvc.MobileRecord(recID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec.Terminal = true
-	rec.Launcher = "claude"
-	rec.SwitchPolicy = "allow"
-	rec.AccountFailure = "rate_limit"
-	rec.Account = core.ClaudeSelection{ID: aID, GuestID: aID, Subject: core.ClaudeIdentityHash("a@example.org", "")}
-	if err := core.WritePrivate(mobile.MobileRecordPath(s.profile, recID), rec); err != nil {
-		t.Fatal(err)
-	}
-
-	// Switch active proxy to node2 before invoking target AcctB (bound to us-static-2), keeping same live ExitIP.
-	p.Selected = node2.ID
-	if err := p.Save(s.profile); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx := t.Context()
-	err = s.accountsSvc.SwitchClaudeAccount(ctx, recID, core.ClaudeSwitchInput{
-		RequestID: "44444444-4444-4444-8444-444444444444",
-		SourceID:  rec.CLIID,
-		Target:    bID,
-	}, true)
-	if err == nil || !strings.Contains(err.Error(), "出口 IP 未变更") {
-		t.Fatalf("expected live same-IP automatic handoff block, got %v", err)
-	}
-	// Manual same-IP handoff requires explicit AcknowledgeSameExit!
-	err = s.accountsSvc.SwitchClaudeAccount(ctx, recID, core.ClaudeSwitchInput{
-		RequestID: "55555555-5555-4555-8555-555555555555",
-		SourceID:  rec.CLIID,
-		Target:    bID,
-		Confirm:   true,
-	}, false)
-	if err == nil || !strings.Contains(err.Error(), "勾选风险确认") {
-		t.Fatalf("expected manual same-IP switch without AcknowledgeSameExit to block, got %v", err)
 	}
 }
 

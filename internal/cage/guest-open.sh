@@ -13,10 +13,6 @@ case "${1:-}" in
     [ -n "$login" ] || exit 2
     set -- /login-finish "" "$login"
     ;;
-  tailscale:*)
-    if [ "$(id -un)" = devuser ]; then exec /usr/local/bin/ws-tailnet --browser-return; fi
-    exec sudo -n -H -u devuser /usr/local/bin/ws-tailnet --browser-return
-    ;;
   claude://*)
     sudo -u devuser /usr/local/bin/ws-cli-open "$1"
     # Publish focus only after the running application accepted the handoff.

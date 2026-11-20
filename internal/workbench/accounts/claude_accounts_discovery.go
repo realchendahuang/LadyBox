@@ -54,9 +54,6 @@ func (s *Service) probeClaude(ctx context.Context, guestID string) (core.ClaudeG
 	if s.deps.Terminals != nil {
 		return s.deps.Terminals.ReadClaudeGuestSnapshot(ctx, guestID)
 	}
-	if s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil {
-		return s.ReadWindowsClaudeAccount(ctx, "snapshot", guestID, "")
-	}
 	return core.ClaudeGuestSnapshot{}, errors.New("终端服务不可用")
 }
 

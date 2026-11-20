@@ -4,8 +4,6 @@ import {
   focusTab,
   orderedTabs,
   projectGroups,
-  projectName,
-  rememberClientProjectName,
   splitTab,
   tabName,
   useWorkspaceStore,
@@ -52,11 +50,7 @@ describe("workspace store & layout helpers", () => {
     expect(next).toEqual({ active: "web-2", other: "terminal:1", side: "left" });
   });
 
-  it("formats project names, client mounts, and incognito tab names", () => {
-    const guestPath = "/run/cage-client-projects/0123456789abcdef0123456789abcdef";
-    rememberClientProjectName({ guest_path: guestPath, path: "/Users/dev/my-repo" });
-    expect(projectName(guestPath)).toBe("my-repo");
-
+  it("formats project names and incognito tab names", () => {
     const groups = projectGroups({ projects: ["/workspace/demo"] });
     expect(groups).toEqual([
       { workspace: "/workspace/demo", name: "demo", folders: ["/workspace/demo"] },

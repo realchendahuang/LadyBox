@@ -8,7 +8,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-func TestSessionSummaryAccountAfterRestartAndSwitch(t *testing.T) {
+func TestSessionSummaryAccountAfterRestart(t *testing.T) {
 	profile, workspace := t.TempDir(), t.TempDir()
 	id := uuid.NewString()
 	// Older records store the binding in Account without an account_id in the summary.

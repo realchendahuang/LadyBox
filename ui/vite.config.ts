@@ -33,7 +33,6 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         desktop: "index.html",
-        mobile: "mobile.html",
       },
     },
   },

@@ -75,46 +75,42 @@ func TestSessionArchiveContentionInBrowser(t *testing.T) {
 }
 
 func TestSessionArchiveWaitsForEnvironmentOperation(t *testing.T) {
-	for _, route := range []string{"/api/cli/sessions/", "/api/mobile/cli/sessions/"} {
-		t.Run(route, func(t *testing.T) {
-			s, id, project := metadataFixture(t)
-			s.runtime.OpLocker().Lock()
-			locked := true
-			defer func() {
-				if locked {
-					s.runtime.OpLocker().Unlock()
-				}
-			}()
-			done := make(chan *httptest.ResponseRecorder, 1)
-			go func() { done <- request(s, "POST", route+id+"/archive", s.runtime.Origin(), `{}`, true) }()
-			select {
-			case response := <-done:
-				t.Fatalf("archive rejected during background operation: %d %s", response.Code, response.Body.String())
-			case <-time.After(100 * time.Millisecond):
-			}
+	s, id, project := metadataFixture(t)
+	s.runtime.OpLocker().Lock()
+	locked := true
+	defer func() {
+		if locked {
 			s.runtime.OpLocker().Unlock()
-			locked = false
-			select {
-			case response := <-done:
-				if response.Code != http.StatusOK {
-					t.Fatal(response.Code, response.Body.String())
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("archive did not finish after background operation released the lock")
-			}
-			if len(s.terminals.TerminalSnapshots()) != 0 {
-				t.Fatal("archive left its terminal visible")
-			}
-			s.svc.mobileCLI = mobileCLIStore{}
-			active, err := s.svc.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false)
-			if err != nil || len(active) != 0 {
-				t.Fatal("archived session remained active after reload", active, err)
-			}
-			archived, err := s.svc.mobileCLI.summaries(s.profile, map[string]bool{project: true}, true)
-			if err != nil || len(archived) != 1 || archived[0].ID != id {
-				t.Fatal("archived history was not retained", archived, err)
-			}
-		})
+		}
+	}()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request(s, "POST", "/api/cli/sessions/"+id+"/archive", s.runtime.Origin(), `{}`, true) }()
+	select {
+	case response := <-done:
+		t.Fatalf("archive rejected during background operation: %d %s", response.Code, response.Body.String())
+	case <-time.After(100 * time.Millisecond):
+	}
+	s.runtime.OpLocker().Unlock()
+	locked = false
+	select {
+	case response := <-done:
+		if response.Code != http.StatusOK {
+			t.Fatal(response.Code, response.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("archive did not finish after background operation released the lock")
+	}
+	if len(s.terminals.TerminalSnapshots()) != 0 {
+		t.Fatal("archive left its terminal visible")
+	}
+	s.svc.mobileCLI = mobileCLIStore{}
+	active, err := s.svc.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false)
+	if err != nil || len(active) != 0 {
+		t.Fatal("archived session remained active after reload", active, err)
+	}
+	archived, err := s.svc.mobileCLI.summaries(s.profile, map[string]bool{project: true}, true)
+	if err != nil || len(archived) != 1 || archived[0].ID != id {
+		t.Fatal("archived history was not retained", archived, err)
 	}
 }
 
@@ -176,7 +172,7 @@ func metadataFixture(t *testing.T) (*testHarness, string, string) {
 
 func TestSessionMetadataBidirectionalAndDurable(t *testing.T) {
 	s, id, project := metadataFixture(t)
-	path := "/api/mobile/cli/sessions/" + id
+	path := "/api/cli/sessions/" + id
 	if w := request(s, "POST", path+"/metadata", s.runtime.Origin(), `{"title":"手机命名","pinned":true}`, true); w.Code != 200 {
 		t.Fatalf("mobile metadata: %d %s", w.Code, w.Body.String())
 	}
@@ -213,12 +209,12 @@ func TestSessionMetadataBidirectionalAndDurable(t *testing.T) {
 }
 
 func TestSessionArchiveClosesBothListsAndRestores(t *testing.T) {
-	for _, fromPhone := range []bool{false, true} {
-		t.Run(map[bool]string{true: "phone", false: "desktop"}[fromPhone], func(t *testing.T) {
+	for _, byArchive := range []bool{false, true} {
+		t.Run(map[bool]string{true: "archive", false: "desktop"}[byArchive], func(t *testing.T) {
 			s, id, project := metadataFixture(t)
 			method, path, body := "DELETE", "/api/terminals/fixture-terminal", ""
-			if fromPhone {
-				method, path, body = "POST", "/api/mobile/cli/sessions/"+id+"/delete", `{}`
+			if byArchive {
+				method, path, body = "POST", "/api/cli/sessions/"+id+"/archive", `{}`
 			}
 			if w := request(s, method, path, s.runtime.Origin(), body, true); w.Code != 200 {
 				t.Fatal(w.Code, w.Body.String())
@@ -235,7 +231,7 @@ func TestSessionArchiveClosesBothListsAndRestores(t *testing.T) {
 			if err != nil || !record.Archived || record.Deleted || record.CLIID == "" {
 				t.Fatal("history identity tombstone lost", err)
 			}
-			if w := request(s, "GET", "/api/mobile/cli/sessions/"+id, "", "", true); w.Code != 410 {
+			if w := request(s, "GET", "/api/cli/sessions/"+id, "", "", true); w.Code != 410 {
 				t.Fatal("removed entry accessible", w.Code)
 			}
 			if _, err := s.svc.mobileCLI.create(s.profile, project, id); err == nil {
@@ -248,11 +244,9 @@ func TestSessionArchiveClosesBothListsAndRestores(t *testing.T) {
 			if w := request(s, "POST", "/api/cli/sessions/"+id+"/restore", s.runtime.Origin(), `{}`, true); w.Code != 200 {
 				t.Fatal(w.Code, w.Body.String())
 			}
-			for _, route := range []string{"/api/cli/sessions", "/api/mobile/cli/sessions"} {
-				w := request(s, "GET", route, "", "", true)
-				if w.Code != 200 || !strings.Contains(w.Body.String(), id) {
-					t.Fatal("restored history missing from a client", route, w.Body.String())
-				}
+			w := request(s, "GET", "/api/cli/sessions", "", "", true)
+			if w.Code != 200 || !strings.Contains(w.Body.String(), id) {
+				t.Fatal("restored history missing from catalog", w.Body.String())
 			}
 		})
 	}

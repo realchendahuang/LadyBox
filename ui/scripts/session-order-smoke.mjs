@@ -38,19 +38,6 @@ try {
   await project.getByRole("img",{name:"会话正在运行"}).waitFor();
   await mkdir(output,{recursive:true});
   await page.screenshot({path:`${output}/${engine}-active.png`});
-  const phoneContext = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:"CageMobile/1"});
-  const phone = await phoneContext.newPage();
-  await phone.route("**/api/**", async route => {
-    const pathname = new URL(route.request().url()).pathname;
-    return route.fulfill({json:pathname.endsWith("/projects")
-      ? {host:"隔离测试",ready:true,shared_sessions:true,projects:[{path:state.settings.workspace,name:".ladybox-workspace"}]}
-      : {sessions}});
-  });
-  await phone.goto((process.env.CAGE_UI_URL || "http://127.0.0.1:5217")+"/mobile.html");
-  const drawer = phone.getByRole("dialog",{name:"工作区侧栏"});
-  await drawer.getByRole("img",{name:"会话正在运行"}).waitFor();
-  assert.equal(await drawer.locator(".session-select").first().getAttribute("aria-label"),sessions[1].title);
-  await phoneContext.close();
   const target = project.getByRole("button",{name:sessions[1].title,exact:true});
   const from = await saved.boundingBox(), to = await target.boundingBox();
   await page.mouse.move(from.x+35,from.y+from.height/2); await page.mouse.down();

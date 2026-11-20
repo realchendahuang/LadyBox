@@ -6,12 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/bashref"
 	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
@@ -96,33 +94,13 @@ func (b *box) useEnv() {
 	}
 }
 
-// compare runs both scans of the project and wants the same lines.
+// compare runs the scan on the sandboxed project.
 func (b *box) compare(name string) []string {
 	b.t.Helper()
 	b.useEnv()
-	refs := mounts.Refs(b.home, bashref.Root(), b.state, b.home+"/.lima")
+	refs := mounts.Refs(b.home, b.root+"/self", b.state, b.home+"/.lima")
 	shares := Shares(b.proj, mounts.RWDirs(mounts.Entries(b.volumes, b.proj, b.home, refs, io.Discard)))
-	got := Scan(context.Background(), shares, b.home).Lines()
-	r := bashref.Run(b.t, "", b.env(), "_agent_vm_git_scan", b.proj)
-	// 0.2 named the project ".".
-	r.Stdout = strings.ReplaceAll(r.Stdout, "repositories in .:", "repositories in the project:")
-	want := strings.Split(strings.TrimSuffix(r.Stdout, "\n"), "\n")
-	if r.Stdout == "" {
-		want = nil
-	}
-	g := append([]string(nil), got...)
-	sort.Strings(g)
-	sort.Strings(want)
-	if name == "other capitals" && paths.NoCase() {
-		// Where case is ignored the uppercased path names the hooks
-		// folder, which the Linux oracle cannot see. The table below
-		// checks Go's lines.
-		return got
-	}
-	if strings.Join(g, "\n") != strings.Join(want, "\n") {
-		b.t.Errorf("%s:\n go:\n  %s\n bash:\n  %s", name, strings.Join(g, "\n  "), strings.Join(want, "\n  "))
-	}
-	return got
+	return Scan(context.Background(), shares, b.home).Lines()
 }
 
 // A hooks name keeps a risk under it read-only only when accepted.

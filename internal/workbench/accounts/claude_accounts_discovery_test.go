@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -225,7 +224,7 @@ func TestClaudeDuplicateLoginRecoversOriginalManagedProfile(t *testing.T) {
 			ctx := context.Background()
 			id, guest := strings.Repeat("a", 24), strings.Repeat("b", 24)
 			reading := core.ClaudeGuestSnapshot{LoggedIn: true, Email: "same@example.org", Organization: "work", Plan: "pro"}
-			list := claudeAccountList{Accounts: []ClaudeAccount{{ID: id, ProfileID: guest, Source: "managed", Label: "工作账号", HandoffGroup: "papers", Email: reading.Email, Organization: reading.Organization, Status: status}}}
+			list := claudeAccountList{Accounts: []ClaudeAccount{{ID: id, ProfileID: guest, Source: "managed", Label: "工作账号", Email: reading.Email, Organization: reading.Organization, Status: status}}}
 			if err := h.svc.saveClaudeAccounts(list); err != nil {
 				t.Fatal(err)
 			}
@@ -255,7 +254,7 @@ func TestClaudeDuplicateLoginRecoversOriginalManagedProfile(t *testing.T) {
 				t.Fatalf("successful login was discarded: %+v %v", got, err)
 			}
 			a := got.Accounts[0]
-			if a.ID != id || a.guestID() != guest || a.Status != "ready" || a.Enabled || a.Label != "工作账号" || a.HandoffGroup != "papers" {
+			if a.ID != id || a.guestID() != guest || a.Status != "ready" || a.Enabled || a.Label != "工作账号" {
 				t.Fatalf("recovery changed account settings or conversation directory: %+v", a)
 			}
 			// A controller restart and a future allocation must still use the original profile.
@@ -281,7 +280,7 @@ func TestClaudeDuplicateLoginRecoversOriginalManagedProfile(t *testing.T) {
 }
 
 func TestClaudeDuplicateLoginRecoveryFailureKeepsOriginalBinding(t *testing.T) {
-	for _, scenario := range []string{"unsupported", "windows", "wrong_identity", "closed", "cancelled"} {
+	for _, scenario := range []string{"unsupported", "wrong_identity", "closed", "cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := newTestHarness(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -310,10 +309,6 @@ func TestClaudeDuplicateLoginRecoveryFailureKeepsOriginalBinding(t *testing.T) {
 				default:
 					return core.ClaudeGuestSnapshot{}, errors.New("keychain-backed login")
 				}
-			}
-			if scenario == "windows" {
-				h.runtime.SetWindowsProfile(&guestos.WindowsProfile{})
-				h.svc.state.recoverLogin = nil
 			}
 			err = h.svc.ConfirmClaudeLogin(ctx, login.ID)
 			if (err != nil) != (scenario == "closed" || scenario == "cancelled") {

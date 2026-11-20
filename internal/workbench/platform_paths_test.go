@@ -78,13 +78,4 @@ func TestProjectPathsRedactHostIdentityAndDeCage(t *testing.T) {
 			t.Fatalf("LinuxProjectPath(%q) leaked host username or missed Projects prefix: %q", tc.hostPath, got)
 		}
 	}
-	var projSvc projects.Service
-	macPath := projSvc.MacOSProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
-	if !strings.HasPrefix(macPath, "/Users/alex_chen/Projects/") || strings.Contains(macPath, "/Cage/") || strings.Contains(macPath, "realhostuser") {
-		t.Fatalf("MacOSProjectPath leaked Cage or host username: %q", macPath)
-	}
-	legacyMac := projSvc.MacOSLegacyProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
-	if !strings.HasPrefix(legacyMac, "/Users/alex_chen/Cage/Projects/") {
-		t.Fatalf("MacOSLegacyProjectPath unexpected: %q", legacyMac)
-	}
 }

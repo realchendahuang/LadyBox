@@ -722,22 +722,16 @@ func (s *Service) applyProxy(p managedproxy.Store, old cage.Config, resumeVersio
 				if loc, locErr := ProbeLocation(ctx, cfg); locErr == nil {
 					nextCfg := AutoRegionSettings(cfg, prefs, loc)
 					if nextCfg.Timezone != cfg.Timezone || nextCfg.Locale != cfg.Locale || nextCfg.BrowserLanguage != cfg.BrowserLanguage {
-						timezoneChanged := nextCfg.Timezone != cfg.Timezone
 						if err := core.WritePrivate(configPath, nextCfg); err != nil {
 							return err
 						}
 						cfg = nextCfg
 						if s.deps.Env != nil {
-							if s.deps.Runtime == nil || s.deps.Runtime.MacOSProfile() == nil || timezoneChanged {
-								s.setMessage("新节点所在时区或语言已变化，正在重启环境以同步客机配置…")
-								if err := s.deps.Env.StopEnvironment(); err != nil {
-									return err
-								}
-								return s.deps.Env.StartEnvironment(false)
-							}
-							if err := s.deps.Env.SyncMacOSRegion(ctx, cfg); err != nil {
+							s.setMessage("新节点所在时区或语言已变化，正在重启环境以同步客机配置…")
+							if err := s.deps.Env.StopEnvironment(); err != nil {
 								return err
 							}
+							return s.deps.Env.StartEnvironment(false)
 						}
 					}
 				}

@@ -1,8 +1,6 @@
 package browser
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -18,7 +16,7 @@ func (s *Service) browser(c *gin.Context) {
 	}
 	switch action {
 	case "tabs", "split", "new", "activate", "close", "navigate", "back", "forward", "reload",
-		"editor", "editor-restart", "download-retry", "upload-finish", "upload-cancel",
+		"download-retry", "upload-finish", "upload-cancel",
 		"resize", "wheel", "insert-text", "copy-context", "copy", "cut",
 		"cookies", "settings", "extensions", "internal-page", "info":
 	default:
@@ -51,37 +49,10 @@ func (s *Service) browser(c *gin.Context) {
 }
 
 func (s *Service) remoteInput(c *gin.Context) {
-	// The authenticated workbench endpoint shares browser transport with both
-	// graphical sessions; it does not create another guest listener.
+	// The authenticated workbench endpoint shares browser transport with the
+	// graphical session; it does not create another guest listener.
 	var input BrowserInput
 	if !core.ReadJSON(c, &input) {
-		return
-	}
-	if s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil && input.Target == "desktop" {
-		if input.ID != "desktop" || len(input.Text) > 8192 {
-			core.AbortError(c, http.StatusBadRequest, "输入目标或文字无效")
-			return
-		}
-		if s.deps.Desktop == nil {
-			core.AbortError(c, http.StatusBadGateway, "Windows 桌面控制器不可用")
-			return
-		}
-		body, _ := json.Marshal(input)
-		var value map[string]any
-		_ = json.Unmarshal(body, &value)
-		var output map[string]any
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
-		defer cancel()
-		request := s.deps.Desktop.WindowsDesktopRequest
-		if input.Mode == "status" {
-			// Caret polls only read the focused control.
-			request = s.deps.Desktop.WindowsDesktopQuick
-		}
-		if err := request(ctx, "ime", value, &output); err != nil {
-			core.AbortError(c, http.StatusBadGateway, err.Error())
-			return
-		}
-		c.JSON(http.StatusOK, output)
 		return
 	}
 	data, err := s.browserAction(c.Request.Context(), "ime", &input)

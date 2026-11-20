@@ -49,14 +49,6 @@ type ToolVersion struct {
 	Required string `json:"required"`
 }
 
-// MaintenanceInfo describes native guest maintenance capabilities and locks.
-type MaintenanceInfo struct {
-	Native                      bool   `json:"native"`
-	GuestSystem                 string `json:"guest_system"`
-	RequiresClosedTerminals     bool   `json:"requires_closed_terminals"`
-	RequiresSystemAuthorization bool   `json:"requires_system_authorization"`
-}
-
 // EnvironmentVersionsResponse represents GET /api/environment/versions.
 type EnvironmentVersionsResponse struct {
 	VMRunning          bool                    `json:"vm_running"`
@@ -64,10 +56,8 @@ type EnvironmentVersionsResponse struct {
 	Components         ComponentVersions       `json:"components"`
 	Controller         core.ControllerIdentity `json:"controller"`
 	Tools              map[string]ToolVersion  `json:"tools"`
-	Installed          *bool                   `json:"installed,omitempty"`
 	ToolsUpdateAllowed bool                    `json:"tools_update_allowed"`
 	Error              string                  `json:"error"`
-	Maintenance        *MaintenanceInfo        `json:"maintenance,omitempty"`
 }
 
 func (s *Service) registerVersionsRoutes(api *openapi.Group) {
@@ -93,10 +83,6 @@ func (s *Service) registerVersionsRoutes(api *openapi.Group) {
 
 // Version commands run only for this explicit request, never in status polling.
 func (s *Service) handleEnvironmentVersions(c *gin.Context) {
-	if s.macosGuest != nil || s.windowsGuest != nil {
-		s.handleNativeEnvironmentVersions(c)
-		return
-	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 	defer cancel()
 	running := s.IsVMRunning()
@@ -117,7 +103,7 @@ versions={}
 env={**os.environ,'DISABLE_AUTOUPDATER':'1','PATH':str(Path.home()/'.local/bin')+':'+os.environ.get('PATH','')}
 browser='/usr/local/lib/workbench-browser/chromium'
 if not os.path.isfile(browser): browser='/usr/bin/chromium'
-for name,args in {'chromium':[browser,'--version'],'code_server':['code-server','--version'],'claude':['claude','--version'],'gh':['gh','--version'],'git':['git','--version'],'mise':[str(Path.home()/'.local/bin/mise'),'--version']}.items():
+for name,args in {'chromium':[browser,'--version'],'claude':['claude','--version'],'gh':['gh','--version'],'git':['git','--version'],'mise':[str(Path.home()/'.local/bin/mise'),'--version']}.items():
  try:
   result=subprocess.run(args,env=env,capture_output=True,text=True,timeout=4)
   versions[name]=result.stdout.strip().splitlines()[0][:200] if result.returncode==0 and result.stdout.strip() else ''
@@ -181,37 +167,19 @@ CAGE_VERSIONS`)
 }
 
 func (s *Service) handleUpdateEnvironment(c *gin.Context) {
-	if err := s.nativeMaintenancePreflight(); err != nil {
-		core.AbortErrorCode(c, http.StatusConflict, "maintenance_preflight_failed", err.Error())
-		return
-	}
 	s.Launch(c, "environment-update", s.synchronizeEnvironment)
 }
 
 func (s *Service) handleUpdateEnvironmentTools(c *gin.Context) {
-	if err := s.nativeMaintenancePreflight(); err != nil {
-		core.AbortErrorCode(c, http.StatusConflict, "maintenance_preflight_failed", err.Error())
-		return
-	}
 	s.Launch(c, "environment-tools", s.upgradeEnvironmentTools)
 }
 
 func (s *Service) synchronizeEnvironment() error {
-	if s.macosGuest != nil || s.windowsGuest != nil {
-		return s.maintainNativeComponents(false)
-	}
 	if !s.IsVMRunning() {
 		return errors.New("请先启动 Cage 环境。")
 	}
 	if err := s.closeProxyGate("正在更新环境组件，外网暂时关闭"); err != nil {
 		return err
-	}
-	// Publish the new guest-only binary before runCage restarts its controller;
-	// otherwise updated JavaScript would keep talking to the old protocol.
-	if s.deps.Tailnet != nil {
-		if err := s.deps.Tailnet.RefreshInstalledTailnet(); err != nil {
-			return err
-		}
 	}
 	s.mu.Lock()
 	s.ready = false
@@ -233,9 +201,6 @@ func (s *Service) synchronizeEnvironment() error {
 }
 
 func (s *Service) upgradeEnvironmentTools() error {
-	if s.macosGuest != nil || s.windowsGuest != nil {
-		return s.maintainNativeComponents(true)
-	}
 	if !s.IsVMRunning() {
 		return errors.New("请先启动 Cage 环境。")
 	}

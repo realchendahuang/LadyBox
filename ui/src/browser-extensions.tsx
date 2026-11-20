@@ -1,20 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Download,
-  ExternalLink,
-  FolderInput,
-  Puzzle,
-  RefreshCw,
-  Trash2,
-  Upload,
-  X,
-} from "lucide-react";
+import { ExternalLink, Puzzle, RefreshCw, Trash2, Upload } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { api, uploadFile } from "./api";
 import { queryKeys } from "./api/query-client";
-import { InlineSelect } from "./inline-select";
-import { BTN_BASE, BTN_ICON, BTN_PRIMARY } from "./panel-ui";
-import { assertConnection, getClientContext } from "./stores";
+import { BTN_BASE, BTN_PRIMARY } from "./panel-ui";
+import { getClientContext } from "./stores";
 
 export interface BrowserExtensionItem {
   id: string;
@@ -33,25 +23,6 @@ export interface BrowserExtensionItem {
 
 interface ExtensionPreview extends BrowserExtensionItem {
   session: string;
-}
-
-interface LocalExtensionCandidate {
-  id: string;
-  name: string;
-  version?: string;
-  compatible?: boolean;
-  enabled?: boolean;
-  state_known?: boolean;
-  identity_preserved?: boolean;
-  permissions?: string[];
-  hostPermissions?: string[];
-}
-
-interface LocalBrowserProfile {
-  id: string;
-  browser: string;
-  name: string;
-  extensions: LocalExtensionCandidate[];
 }
 
 interface ExtensionsListResponse {
@@ -110,237 +81,11 @@ function Permissions({
   );
 }
 
-interface LocalExtensionImportProps {
-  existing: BrowserExtensionItem[];
-  onUpdated: (items: BrowserExtensionItem[]) => void;
-  onClose: () => void;
-}
-
-function LocalExtensionImport({ existing, onUpdated, onClose }: LocalExtensionImportProps) {
-  const [selectedProfileId, setSelectedProfileId] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [results, setResults] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [mutationError, setMutationError] = useState("");
-  const alive = useRef(true);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
-  const { data: profilesData, error: profilesError } = useQuery({
-    queryKey: [...queryKeys.client.all(), "browser-extensions"],
-    queryFn: () => api<{ profiles: LocalBrowserProfile[] }>("/client/browser-extensions"),
-    retry: false,
-  });
-
-  const profiles = profilesData?.profiles ?? null;
-  const profileID =
-    selectedProfileId && profiles?.some((p) => p.id === selectedProfileId)
-      ? selectedProfileId
-      : profiles?.[0]?.id || "";
-  const profile = profiles?.find((item) => item.id === profileID);
-  const installed = new Set(existing.map((item) => item.source).filter(Boolean));
-  const completed = Object.values(results).some((value) => value.startsWith("已导入"));
-  const eligible = (item: LocalExtensionCandidate) =>
-    Boolean(item.compatible) && !installed.has(`${profileID}:${item.id}`);
-  const importCount =
-    profile?.extensions.filter((item) => selected.has(item.id) && eligible(item)).length || 0;
-
-  const choose = (value: string) => {
-    setSelectedProfileId(value);
-    setSelected(new Set());
-    setResults({});
-    setMutationError("");
-  };
-
-  const importSelected = async () => {
-    if (busy || !profile) return;
-    const connection = getClientContext().connection_id;
-    setBusy(true);
-    setMutationError("");
-    for (const item of profile.extensions.filter((ext) => selected.has(ext.id) && eligible(ext))) {
-      let pending: { session: string } | null = null;
-      try {
-        assertConnection(connection);
-        if (!alive.current) break;
-        setResults((previous) => ({ ...previous, [item.id]: "正在导入…" }));
-        const response = await fetch("/api/client/browser-extensions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile: profileID, id: item.id, version: item.version }),
-        });
-        if (!response.ok) throw new Error((await response.text()).trim());
-        const file = new File([await response.blob()], `${item.id}.zip`, {
-          type: "application/zip",
-        });
-        assertConnection(connection);
-        if (!alive.current) break;
-        pending = await uploadFile<{ session: string }>("/browser/extensions/upload", file);
-        assertConnection(connection);
-        if (!alive.current) throw new Error("导入已停止");
-        const next = await api<ExtensionsListResponse>("/browser/extensions", {
-          mode: "install",
-          session: pending.session,
-          target: `${profileID}:${item.id}`,
-          enabled: item.state_known && item.enabled,
-        });
-        pending = null;
-        if (alive.current) {
-          onUpdated(next.items);
-          setResults((previous) => ({
-            ...previous,
-            [item.id]: item.state_known && item.enabled ? "已导入并启用" : "已导入，保持停用",
-          }));
-        }
-      } catch (err) {
-        if (pending && getClientContext().connection_id === connection) {
-          await api("/browser/extensions", {
-            mode: "cancel",
-            session: pending.session,
-          }).catch(() => {});
-        }
-        const msg = err instanceof Error ? err.message : String(err);
-        if (alive.current) {
-          setResults((previous) => ({ ...previous, [item.id]: `导入失败：${msg}` }));
-        }
-        if (getClientContext().connection_id !== connection) break;
-      }
-    }
-    if (alive.current) setBusy(false);
-  };
-
-  const error = mutationError || (profilesError instanceof Error ? profilesError.message : "");
-
-  return (
-    <section className={`extension-import ${CARD_CLASS}`} aria-label="从本机导入扩展">
-      <div className="browser-setting-heading flex items-center justify-between gap-2.5 mt-0 mb-2">
-        <h3 className="text-base font-[550] m-0 text-strong">从本机浏览器导入</h3>
-        <button
-          type="button"
-          className={BTN_ICON}
-          aria-label="关闭本机导入"
-          disabled={busy}
-          onClick={onClose}
-        >
-          <X size={16} />
-        </button>
-      </div>
-      {error && (
-        <p className="browser-settings-error text-danger text-sm my-1" role="alert">
-          {error}
-        </p>
-      )}
-      {!profiles && !error && <p role="status">正在查找本机浏览器配置…</p>}
-      {profiles?.length === 0 && <p>未找到 Edge、Chrome、Brave 或 Chromium 的扩展配置。</p>}
-      {Boolean(profiles?.length) && (
-        <>
-          <div className="browser-setting-field grid gap-[5px] min-w-0 text-sm font-[550]">
-            <span>本机浏览器配置</span>
-            <InlineSelect
-              aria-label="本机浏览器配置"
-              value={profileID}
-              disabled={busy}
-              onValueChange={choose}
-            >
-              {profiles?.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.browser} · {item.name}
-                </option>
-              ))}
-            </InlineSelect>
-          </div>
-          <div className="extension-import-actions flex items-center justify-between flex-wrap gap-2 my-2.5">
-            <button
-              type="button"
-              className={PILL_BTN_CLASS}
-              disabled={busy}
-              onClick={() =>
-                setSelected(
-                  new Set(profile?.extensions.filter(eligible).map((item) => item.id) || []),
-                )
-              }
-            >
-              选择全部兼容扩展
-            </button>
-            {completed && !busy && !importCount ? (
-              <button type="button" className={PILL_PRIMARY_CLASS} onClick={onClose}>
-                完成并关闭
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={PILL_PRIMARY_CLASS}
-                disabled={busy || !importCount}
-                onClick={() => void importSelected()}
-              >
-                <Download size={15} />
-                {busy ? "正在导入…" : `导入所选扩展（${importCount}）`}
-              </button>
-            )}
-          </div>
-          {!profile?.extensions.length && <p>此配置没有可读取的扩展。</p>}
-          {profile?.extensions.map((item) => (
-            <article
-              className="extension-import-row border-t border-line pt-2.5 mt-2.5"
-              key={item.id}
-            >
-              <label className="flex items-start flex-wrap gap-1.5 break-words">
-                <input
-                  type="checkbox"
-                  className="accent-focus w-3.5 h-3.5 flex-none mt-0.5"
-                  disabled={busy || !eligible(item)}
-                  checked={selected.has(item.id)}
-                  onChange={(event) =>
-                    setSelected((previous) => {
-                      const next = new Set(previous);
-                      if (event.target.checked) next.add(item.id);
-                      else next.delete(item.id);
-                      return next;
-                    })
-                  }
-                />
-                <strong className="text-strong">{item.name}</strong>
-                <span className="text-muted text-xs">{item.version}</span>
-              </label>
-              <p
-                className="extension-import-state mb-1.5 text-muted text-sm"
-                role={results[item.id] ? "status" : undefined}
-              >
-                {results[item.id] ||
-                  (!item.compatible
-                    ? "不支持此扩展版本，仅支持 Manifest V3"
-                    : installed.has(`${profileID}:${item.id}`)
-                      ? "已导入"
-                      : !item.state_known
-                        ? "未能读取启停状态，导入后停用"
-                        : item.enabled
-                          ? "本机已启用"
-                          : "本机已停用")}
-              </p>
-              {item.compatible && !item.identity_preserved && (
-                <p className="mb-1.5 text-muted text-xs">
-                  此扩展的标识可能变化，依赖浏览器身份或授权的功能可能需要重新配置。
-                </p>
-              )}
-              <Permissions item={item} />
-            </article>
-          ))}
-        </>
-      )}
-    </section>
-  );
-}
-
 export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: BrowserExtensionsProps) {
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState("");
   const [preview, setPreview] = useState<ExtensionPreview | null>(null);
-  const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   const pending = useRef<string | null>(null);
@@ -436,7 +181,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
       mode === "remove" &&
       !(await onConfirm({
         title: "移除此扩展？",
-        body: "扩展将从 Lady Box 浏览器中移除。本机 Edge 或 Chrome 中的扩展保持原状。",
+        body: "扩展将从 Lady Box 浏览器中移除，且不可撤销（如需恢复请重新上传扩展包）。",
         confirm: "移除扩展",
       }))
     ) {
@@ -475,15 +220,6 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
         >
           <Upload size={14} />
           添加 ZIP 扩展
-        </button>
-        <button
-          type="button"
-          className={PILL_BTN_CLASS}
-          disabled={Boolean(busy || preview)}
-          onClick={() => setImporting(true)}
-        >
-          <FolderInput size={14} />
-          从本机导入
         </button>
         <button
           type="button"
@@ -537,13 +273,6 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
             </button>
           </div>
         </section>
-      )}
-      {importing && (
-        <LocalExtensionImport
-          existing={items || []}
-          onUpdated={setItems}
-          onClose={() => setImporting(false)}
-        />
       )}
       <div className="browser-setting-heading flex items-center justify-between gap-2.5 mt-3 mb-2">
         <h3 className="text-base font-[550] m-0 text-strong">

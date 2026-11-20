@@ -20,11 +20,9 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/hostimage"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
@@ -42,6 +40,12 @@ var (
 	_ core.JobLauncher            = (*Service)(nil)
 )
 
+// StartRequest represents POST /api/start payloads for configuring or starting the Debian 13 guest VM.
+type StartRequest struct {
+	GuestProfile *guestprofile.Options `json:"guest_profile,omitempty"`
+	System       string                `json:"guest_system,omitempty"`
+}
+
 // Deps supplies dependencies injected by the root workbench facade.
 type Deps struct {
 	Profile             string
@@ -51,12 +55,9 @@ type Deps struct {
 	Origin              string
 	InstanceID          string
 	Token               string
-	ClientOnly          bool
 	DesktopEntry        bool
 	ControlPublished    bool
 	Identity            core.ControllerIdentity
-	WindowsGuest        *guestos.WindowsProfile
-	MacOSGuest          *guestos.MacOSProfile
 	Store               *diagnostics.Store
 	Logger              *slog.Logger
 	Assets              core.EmbeddedAssets
@@ -64,20 +65,17 @@ type Deps struct {
 	Events    core.EventPublisher
 	Safety    core.SafetyController
 	Proxy     core.ProxyGateController
-	Tailnet   core.TailnetController
 	Browser   core.BrowserController
 	Display   core.DisplayViewController
 	Projects  core.ProjectResolver
-	Desktop   core.DesktopController
 	Terminals core.TerminalInspector
 	Mobile    core.MobileCoordinator
 	Auth      core.AuthProvider
 
-	InspectNativeVMLayout func() (shares bool, netConfined bool)
-	Shutdown              func()
+	Shutdown func()
 }
 
-// Service owns workbench environment lifecycle, VM/container control, settings,
+// Service owns workbench environment lifecycle, VM control, settings,
 // storage recovery, appearance, diagnostics, resources, and background jobs.
 type Service struct {
 	deps Deps
@@ -93,12 +91,9 @@ type Service struct {
 	origin              string
 	instanceID          string
 	token               string
-	clientOnly          bool
 	desktopEntry        bool
 	controlPublished    bool
 	identity            core.ControllerIdentity
-	windowsGuest        *guestos.WindowsProfile
-	macosGuest          *guestos.MacOSProfile
 
 	preferences          core.Preferences
 	jobs                 jobManager
@@ -106,26 +101,14 @@ type Service struct {
 	closing              bool
 	guestManifest        *cage.GuestManifest
 	guestUpdateRequired  bool
-	macComponentsChecked bool
 	guestUpdateError     string
 	storageRecoveryError string
 	clientWorkspace      string
 	credentials          core.GuestCredentials
 
-	windowsState   windowsGuestState
 	localSecrets   localCredentials
 	controlSession guestSession
-	nativeControl  nativeControl
-	screenSharing  macOSScreenSharing
-	macResources   macOSResourceObserver
 	cache          *cacheMaintenance
-
-	macLoginLease            *macLoginLease
-	macSetupProjectsChecked  time.Time
-	macSetupProjectsAttempt  time.Time
-	macSetupSharingAttempt   time.Time
-	macSetupSharingConfirmed bool
-	macSetupSharingStatus    MacOSScreenSharingStatus
 
 	networkMonitorDone      chan struct{}
 	projectOperationWaiters int
@@ -161,12 +144,9 @@ func New(deps Deps) *Service {
 		origin:              deps.Origin,
 		instanceID:          deps.InstanceID,
 		token:               deps.Token,
-		clientOnly:          deps.ClientOnly,
 		desktopEntry:        deps.DesktopEntry,
 		controlPublished:    deps.ControlPublished,
 		identity:            deps.Identity,
-		windowsGuest:        deps.WindowsGuest,
-		macosGuest:          deps.MacOSGuest,
 		shutdown:            deps.Shutdown,
 		preferences: core.Preferences{
 			Keyboard:         defaultKeyboard(),
@@ -230,9 +210,9 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 	}, s.handleStatus)
 	api.POST("/start", openapi.Operation{
 		OperationID: "startEnvironment",
-		Summary:     "Start or install the guest environment",
+		Summary:     "Start or install the Debian 13 guest environment",
 		Tags:        []string{"lifecycle"},
-		Request:     GuestInstallRequest{},
+		Request:     StartRequest{},
 		Response:    core.Job{},
 	}, s.handleStart)
 	api.POST("/stop", openapi.Operation{
@@ -250,39 +230,41 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 	s.registerVersionsRoutes(api)
 	s.registerGuestProfileRoutes(api)
 	s.registerCacheMaintenanceRoutes(api)
-	s.registerGuestInstallRoutes(api)
-	s.registerHostCloneRoutes(api)
 	s.registerStorageRoutes(api)
 	s.registerResourceRoutes(api)
-	s.registerMacOSScreenSharingRoutes(api)
-	s.registerMacOSInstallRecoveryRoutes(api)
-	if s.macosGuest != nil {
-		s.registerMacOSLoginRoutes(api)
-	}
 }
 
 // RuntimeContext implementation.
-func (s *Service) Profile() string                          { return s.profile }
-func (s *Service) ConfigPath() string                       { return s.configPath }
-func (s *Service) Exe() string                              { return s.exe }
-func (s *Service) Origin() string                           { return s.origin }
-func (s *Service) InstanceID() string                       { return s.instanceID }
-func (s *Service) IsClientOnly() bool                       { return s.clientOnly }
-func (s *Service) IsDesktopEntry() bool                     { return s.desktopEntry }
-func (s *Service) MacOSProfile() *guestos.MacOSProfile      { return s.macosGuest }
-func (s *Service) WindowsProfile() *guestos.WindowsProfile  { return s.windowsGuest }
-func (s *Service) OpLocker() core.TryLocker                 { return &s.op }
-func (s *Service) OpTryLock() bool                          { return s.op.TryLock() }
-func (s *Service) OpUnlock()                                { s.op.Unlock() }
-func (s *Service) SafetyLocker() sync.Locker                { return &s.safetyMu }
-func (s *Service) DesktopKey() ([]byte, error)              { return s.localSecrets.desktopKey(s.profile) }
-func (s *Service) Shutdown()                                { if s.shutdown != nil { s.shutdown() } }
-func (s *Service) InvalidateDesktopStatus()                 { if s.deps.Desktop != nil { s.deps.Desktop.InvalidateDesktopStatus() } }
-func (s *Service) IsReady() bool                            { s.mu.Lock(); defer s.mu.Unlock(); return s.ready }
-func (s *Service) SetReady(ready bool)                      { s.mu.Lock(); s.ready = ready; s.mu.Unlock(); s.publishStatus() }
-func (s *Service) SetOrigin(origin string)                  { s.mu.Lock(); s.origin = origin; s.mu.Unlock() }
-func (s *Service) SetExe(exe string)                        { s.mu.Lock(); s.exe = exe; s.mu.Unlock() }
-func (s *Service) SetIdentity(id core.ControllerIdentity)   { s.mu.Lock(); s.identity = id; s.mu.Unlock() }
+func (s *Service) Profile() string             { return s.profile }
+func (s *Service) ConfigPath() string          { return s.configPath }
+func (s *Service) Exe() string                 { return s.exe }
+func (s *Service) Origin() string              { return s.origin }
+func (s *Service) InstanceID() string          { return s.instanceID }
+func (s *Service) IsDesktopEntry() bool        { return s.desktopEntry }
+func (s *Service) OpLocker() core.TryLocker    { return &s.op }
+func (s *Service) OpTryLock() bool             { return s.op.TryLock() }
+func (s *Service) OpUnlock()                   { s.op.Unlock() }
+func (s *Service) SafetyLocker() sync.Locker   { return &s.safetyMu }
+func (s *Service) DesktopKey() ([]byte, error) { return s.localSecrets.desktopKey(s.profile) }
+func (s *Service) Shutdown() {
+	if s.shutdown != nil {
+		s.shutdown()
+	}
+}
+func (s *Service) IsReady() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.ready }
+func (s *Service) SetReady(ready bool) {
+	s.mu.Lock()
+	s.ready = ready
+	s.mu.Unlock()
+	s.publishStatus()
+}
+func (s *Service) SetOrigin(origin string) { s.mu.Lock(); s.origin = origin; s.mu.Unlock() }
+func (s *Service) SetExe(exe string)       { s.mu.Lock(); s.exe = exe; s.mu.Unlock() }
+func (s *Service) SetIdentity(id core.ControllerIdentity) {
+	s.mu.Lock()
+	s.identity = id
+	s.mu.Unlock()
+}
 func (s *Service) SetProfilePaths(profile, configPath, exe string) {
 	s.mu.Lock()
 	s.profile = profile
@@ -290,13 +272,13 @@ func (s *Service) SetProfilePaths(profile, configPath, exe string) {
 	s.exe = exe
 	s.mu.Unlock()
 }
-func (s *Service) SetPreferences(p core.Preferences)        { s.mu.Lock(); s.preferences = p; s.mu.Unlock() }
-func (s *Service) SetCredentials(c core.GuestCredentials)   { s.mu.Lock(); s.credentials = c; s.mu.Unlock() }
-func (s *Service) SetWindowsProfile(p *guestos.WindowsProfile) { s.mu.Lock(); s.windowsGuest = p; s.mu.Unlock() }
-func (s *Service) SetMacOSProfile(p *guestos.MacOSProfile)     { s.mu.Lock(); s.macosGuest = p; s.mu.Unlock() }
-func (s *Service) SetWindowsRunning(running bool)           { s.mu.Lock(); s.windowsState.Running = running; s.mu.Unlock() }
-func (s *Service) SetClientOnly(only bool)                  { s.mu.Lock(); s.clientOnly = only; s.mu.Unlock() }
-func (s *Service) SetDesktopEntry(entry bool)               { s.mu.Lock(); s.desktopEntry = entry; s.mu.Unlock() }
+func (s *Service) SetPreferences(p core.Preferences) { s.mu.Lock(); s.preferences = p; s.mu.Unlock() }
+func (s *Service) SetCredentials(c core.GuestCredentials) {
+	s.mu.Lock()
+	s.credentials = c
+	s.mu.Unlock()
+}
+func (s *Service) SetDesktopEntry(entry bool) { s.mu.Lock(); s.desktopEntry = entry; s.mu.Unlock() }
 func (s *Service) LifeCancel() {
 	s.mu.Lock()
 	cancel := s.lifeCancel
@@ -305,19 +287,37 @@ func (s *Service) LifeCancel() {
 		cancel()
 	}
 }
-func (s *Service) IsClosing() bool                          { s.mu.Lock(); defer s.mu.Unlock(); return s.closing }
-func (s *Service) SetClosing(closing bool)                  { s.mu.Lock(); s.closing = closing; s.mu.Unlock() }
-func (s *Service) IsGuestUpdateRequired() bool              { s.mu.Lock(); defer s.mu.Unlock(); return s.guestUpdateRequired }
-func (s *Service) GuestUpdateRequired() bool                { return s.IsGuestUpdateRequired() }
-func (s *Service) GuestCredentials() core.GuestCredentials  { s.mu.Lock(); defer s.mu.Unlock(); return s.credentials }
-func (s *Service) Credentials() core.GuestCredentials       { return s.GuestCredentials() }
-func (s *Service) ToolsNetworkAllowed() bool                { s.mu.Lock(); defer s.mu.Unlock(); return !s.closing }
-func (s *Service) StorageRecoveryRequired() bool            { return s.StorageRecoveryStatus().Required }
-func (s *Service) WindowsRemoteHome() string                { s.mu.Lock(); defer s.mu.Unlock(); return s.windowsState.Home }
-func (s *Service) SetMacSetupProjectsChecked(t time.Time)   { s.mu.Lock(); s.macSetupProjectsChecked = t; s.mu.Unlock() }
-func (s *Service) NetworkMonitorDone() <-chan struct{}      { s.mu.Lock(); defer s.mu.Unlock(); return s.networkMonitorDone }
-func (s *Service) IncProjectOperationWaiters()              { s.mu.Lock(); s.projectOperationWaiters++; s.mu.Unlock() }
-func (s *Service) DecProjectOperationWaiters()              { s.mu.Lock(); s.projectOperationWaiters--; s.mu.Unlock() }
+func (s *Service) IsClosing() bool         { s.mu.Lock(); defer s.mu.Unlock(); return s.closing }
+func (s *Service) SetClosing(closing bool) { s.mu.Lock(); s.closing = closing; s.mu.Unlock() }
+func (s *Service) IsGuestUpdateRequired() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.guestUpdateRequired
+}
+func (s *Service) GuestUpdateRequired() bool { return s.IsGuestUpdateRequired() }
+func (s *Service) GuestCredentials() core.GuestCredentials {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.credentials
+}
+func (s *Service) Credentials() core.GuestCredentials { return s.GuestCredentials() }
+func (s *Service) ToolsNetworkAllowed() bool          { s.mu.Lock(); defer s.mu.Unlock(); return !s.closing }
+func (s *Service) StorageRecoveryRequired() bool      { return s.StorageRecoveryStatus().Required }
+func (s *Service) NetworkMonitorDone() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.networkMonitorDone
+}
+func (s *Service) IncProjectOperationWaiters() {
+	s.mu.Lock()
+	s.projectOperationWaiters++
+	s.mu.Unlock()
+}
+func (s *Service) DecProjectOperationWaiters() {
+	s.mu.Lock()
+	s.projectOperationWaiters--
+	s.mu.Unlock()
+}
 func (s *Service) LockProjectOperation(ctx context.Context) bool {
 	lifetime := s.LifetimeContext()
 	if ctx.Err() != nil || lifetime.Err() != nil {
@@ -417,29 +417,10 @@ func (s *Service) closeProxyGate(reason string) error {
 func (s *Service) EnvironmentDir() string { return core.EnvironmentWorkspace(s.profile) }
 
 func (s *Service) SSHTarget() string {
-	if s.macosGuest != nil {
-		return "cage-macos"
-	}
-	if containerenv.Configured(s.profile) {
-		return "cage-container"
-	}
 	return "lima-" + cage.InstanceName(s.profile, s.EnvironmentDir())
 }
 
 func (s *Service) environmentPrepared() bool {
-	if s.windowsGuest != nil {
-		return true
-	}
-	if containerenv.Configured(s.profile) {
-		environment, err := containerenv.Load(s.profile)
-		if err != nil {
-			return false
-		}
-		ctx, cancel := context.WithTimeout(s.LifetimeContext(), 3*time.Second)
-		defer cancel()
-		state, err := environment.State(ctx)
-		return err == nil && state.Exists
-	}
 	_, err := os.Stat(filepath.Join(s.profile, "state", ".agent-vm-base-version"))
 	return err == nil
 }
@@ -455,12 +436,6 @@ func (s *Service) SSHCommandWithForwarding(ctx context.Context, args ...string) 
 }
 
 func (s *Service) sshCommandOptions(ctx context.Context, maintenance bool, args ...string) *exec.Cmd {
-	if s.windowsGuest != nil {
-		return &exec.Cmd{Err: errors.New("Windows 客机不支持 Linux SSH 控制脚本")}
-	}
-	if s.macosGuest != nil {
-		return s.MacOSSSHCommand(ctx, args...)
-	}
 	cfg := filepath.Join(s.InstanceDir(), "ssh.config")
 	base := []string{"-q", "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
 	if maintenance {
@@ -484,9 +459,6 @@ func (s *Service) Guest(ctx context.Context, script string) ([]byte, error) {
 
 // GuestControl runs a bash control script with optional bounded stderr diagnostics logging.
 func (s *Service) GuestControl(ctx context.Context, script, diagnosticSource string) ([]byte, error) {
-	if s.windowsGuest != nil {
-		return nil, errors.New("Windows 客机不支持 Linux 控制脚本")
-	}
 	// SSH enters the user's default shell. Run control scripts in Bash so
 	// zsh initialization cannot change their redirection or error behavior.
 	command := "exec /bin/bash --noprofile --norc -c " + shellescape.Quote(script)
@@ -519,27 +491,8 @@ func (s *Service) GuestControl(ctx context.Context, script, diagnosticSource str
 	return data, nil
 }
 
-// InspectVMLayout checks whether the guest VM/container enforces isolated filesystem shares and network isolation.
+// InspectVMLayout checks whether the guest VM enforces isolated filesystem shares and network isolation.
 func (s *Service) InspectVMLayout() (bool, bool) {
-	if s.windowsGuest != nil || s.macosGuest != nil {
-		if s.deps.InspectNativeVMLayout != nil {
-			return s.deps.InspectNativeVMLayout()
-		}
-		return false, false
-	}
-	if containerenv.Configured(s.profile) {
-		environment, err := containerenv.Load(s.profile)
-		if err != nil {
-			return false, false
-		}
-		ctx, cancel := s.ControlContext()
-		defer cancel()
-		inspection, err := environment.Inspect(ctx)
-		if err != nil {
-			return false, false
-		}
-		return inspection.FilesystemConfined, inspection.NetworkConfined
-	}
 	workspace, err := core.ValidateWorkspace(s.EnvironmentDir(), s.profile)
 	if err != nil {
 		return false, false
@@ -576,12 +529,6 @@ func (s *Service) Attach() error {
 	if err := s.RequireStorageReady(); err != nil {
 		return err
 	}
-	if s.windowsGuest != nil {
-		return s.attachWindowsGuest()
-	}
-	if s.macosGuest != nil {
-		return s.attachMacOSGuest()
-	}
 	if s.deps.Projects != nil {
 		if err := s.deps.Projects.RequireCurrentLinuxTransferMount(); err != nil {
 			return err
@@ -589,31 +536,7 @@ func (s *Service) Attach() error {
 	}
 	ctx, cancel := s.ControlContext()
 	defer cancel()
-	if containerenv.Configured(s.profile) {
-		environment, err := containerenv.Load(s.profile)
-		if err != nil {
-			return err
-		}
-		state, err := environment.State(ctx)
-		if err != nil {
-			return err
-		}
-		if !state.Running {
-			return errors.New("环境尚未启动")
-		}
-		if !state.Ready {
-			s.SetReady(false)
-			if !state.MountsReady {
-				failure := &core.ProjectShareError{Recovery: "environment-restart", Message: "容器文件共享需要重新连接，请保存工作后完整停止并重新启动环境；文件和登录状态会保留。"}
-				_ = s.closeProxyGate(failure.Message)
-				return failure
-			}
-			if !state.ResourcesVerified {
-				return errors.New("容器资源限制尚未通过核验，请检查服务器资源配置")
-			}
-			return errors.New("容器网络与文件连接尚未就绪，请重试启动")
-		}
-	} else if !s.IsVMRunning() {
+	if !s.IsVMRunning() {
 		return errors.New("环境尚未启动")
 	}
 	b, err := s.Guest(ctx, guestConnectionSnapshot)
@@ -656,11 +579,6 @@ func (s *Service) Attach() error {
 		s.credentials = credentials
 		s.mu.Unlock()
 	}
-	if containerenv.Configured(s.profile) && s.deps.Projects != nil {
-		if err := s.deps.Projects.RecoverClientMounts(ctx); err != nil {
-			return err
-		}
-	}
 	s.mu.Lock()
 	s.credentials = credentials
 	s.ready = true
@@ -669,7 +587,6 @@ func (s *Service) Attach() error {
 		s.deps.Projects.RestoreProjectShares()
 	}
 	if s.deps.Display != nil {
-		s.deps.Display.BackgroundDesktopViews()
 		s.deps.Display.BackgroundBrowserViews()
 	}
 	s.publishStatus()
@@ -688,7 +605,7 @@ func (s *Service) monitor(ctx context.Context) {
 				s.mu.Lock()
 				ready := s.ready
 				s.mu.Unlock()
-				if !ready || s.macosGuest != nil || s.windowsGuest != nil {
+				if !ready {
 					_ = s.Attach()
 				} else if s.deps.Browser != nil {
 					checkCtx, cancel := s.ControlContext()
@@ -699,10 +616,6 @@ func (s *Service) monitor(ctx context.Context) {
 					}
 				}
 				timing.stage("environment_health")
-				if s.macosGuest != nil {
-					s.monitorNetworkTick()
-					timing.stage("network_tick")
-				}
 			} else {
 				timing.result = "job_running"
 			}
@@ -782,59 +695,19 @@ func (s *Service) runCage(args ...string) error {
 // StartEnvironment starts the configured guest environment, optionally syncing timezone/locale.
 func (s *Service) StartEnvironment(syncTimezone bool) error {
 	if s.deps.Display != nil {
-		s.deps.Display.ResetDesktopViews()
 		s.deps.Display.ResetBrowserViews()
 	}
 	s.controlSession.close()
-	s.nativeControl.close()
-	s.InvalidateDesktopStatus()
-	defer s.InvalidateDesktopStatus()
 	if err := s.RequireStorageReady(); err != nil {
 		return err
-	}
-	if s.macosGuest != nil {
-		return s.startMacOSGuest()
-	}
-	if s.windowsGuest != nil {
-		return s.startWindowsGuest()
 	}
 	if s.deps.Projects != nil {
 		if err := s.deps.Projects.RequireCurrentLinuxTransferMount(); err != nil {
 			return err
 		}
 	}
-	pending, err := guestos.LoadInstallation(s.profile)
-	if err != nil || (pending != nil && !hostimage.IsLinux(pending.System)) {
-		return errors.New("请从首次安装入口继续原生客户机安装")
-	}
-	linuxSystem, err := s.installedLinuxSystem()
-	if err != nil {
-		return err
-	}
-	if pending != nil {
-		prepared, loadErr := hostimage.Load(filepath.Join(s.profile, "state", "guest-media"))
-		if loadErr != nil || pending.Media == "" || prepared != pending.Source {
-			return errors.New("请从首次安装入口完成本机系统材料准备")
-		}
-	}
 	if _, err := core.ValidateWorkspace(s.EnvironmentDir(), s.profile); err != nil {
 		return err
-	}
-	if containerenv.Configured(s.profile) {
-		environment, err := containerenv.Load(s.profile)
-		if err != nil {
-			return err
-		}
-		state, err := environment.State(s.OperationContext())
-		if err != nil {
-			return err
-		}
-		if state.Running && !state.MountsReady {
-			s.SetReady(false)
-			failure := &core.ProjectShareError{Recovery: "environment-restart", Message: "容器文件共享需要重新连接，请保存工作后完整停止并重新启动环境；文件和登录状态会保留。"}
-			_ = s.closeProxyGate(failure.Message)
-			return failure
-		}
 	}
 	cfg, err := core.LoadConfig(s.configPath)
 	if err != nil {
@@ -940,10 +813,10 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 	} else if probeErr != nil {
 		s.SetMessage("代理出口无法通过检查，正在启动离线环境…")
 	}
-	if _, err = os.Stat(filepath.Join(s.profile, "state", ".agent-vm-base-version")); !containerenv.Configured(s.profile) && os.IsNotExist(err) {
+	if _, err = os.Stat(filepath.Join(s.profile, "state", ".agent-vm-base-version")); os.IsNotExist(err) {
 		s.SetMessage("首次准备 Linux 环境与开发工具，可能需要数分钟…")
 		job := s.jobs.execution()
-		job.setSetupProgress(&SetupProgress{Phase: "image", System: linuxSystem, Label: "正在准备 " + guestProgressName(linuxSystem) + " 镜像"})
+		job.setSetupProgress(&SetupProgress{Phase: "image", System: "debian-13", Label: "正在准备 Debian 13 镜像"})
 		if err = s.runCage("setup"); err != nil {
 			return err
 		}
@@ -971,8 +844,6 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 
 // StopEnvironment stops the running guest environment cleanly.
 func (s *Service) StopEnvironment() (returned error) {
-	s.InvalidateDesktopStatus()
-	defer s.InvalidateDesktopStatus()
 	explicitStop := s.jobs.snapshot().Kind == "stop"
 	defer func() {
 		if explicitStop && returned == nil {
@@ -980,12 +851,6 @@ func (s *Service) StopEnvironment() (returned error) {
 		}
 		s.publishStatus()
 	}()
-	if s.windowsGuest != nil {
-		return s.stopWindowsGuest()
-	}
-	if s.macosGuest != nil {
-		return s.stopMacOSGuest()
-	}
 	s.SetMessage("正在停止 Cage 环境…")
 	if (explicitStop || s.jobs.snapshot().Kind == "storage") && cage.InstanceJobID(filepath.Join(s.profile, "state"), "base-building") != "" {
 		if err := s.runCage("stop", "--keep-proxy", "base-building"); err != nil {
@@ -1005,7 +870,6 @@ func (s *Service) StopEnvironment() (returned error) {
 	s.credentials = core.GuestCredentials{}
 	s.guestManifest = nil
 	s.guestUpdateRequired = false
-	s.macComponentsChecked = false
 	s.guestUpdateError = ""
 	s.mu.Unlock()
 	if s.deps.Terminals != nil {
@@ -1017,7 +881,7 @@ func (s *Service) StopEnvironment() (returned error) {
 	if s.deps.Projects != nil {
 		s.deps.Projects.CloseProjectShares()
 	}
-	if _, err := os.Stat(filepath.Join(s.InstanceDir(), "lima.yaml")); !containerenv.Configured(s.profile) && os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(s.InstanceDir(), "lima.yaml")); os.IsNotExist(err) {
 		return nil
 	}
 	// Internal restarts keep the already validated core alive. Explicit stop
@@ -1036,11 +900,6 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 	s.mu.Lock()
 	oldPrefs := s.preferences
 	wasReady := vmAlive(s.profile, s.EnvironmentDir())
-	if s.windowsGuest != nil {
-		wasReady = s.windowsState.Running
-	} else if s.macosGuest != nil {
-		wasReady = macOSInstanceRunning(s.InstanceDir(), s.macosGuest.Backend)
-	}
 	s.mu.Unlock()
 	var resumeVersion uint64
 	if s.deps.Safety != nil {
@@ -1075,16 +934,6 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		}
 	}
 	if changed {
-		if s.windowsGuest != nil && wasReady && (old.Timezone != v.Config.Timezone || old.Locale != v.Config.Locale) {
-			if err := s.closeProxyGate("正在应用 Windows 系统设置，外网等待重新检查"); err != nil {
-				return err
-			}
-			if s.deps.Safety != nil {
-				if err := s.deps.Safety.ApplyWindowsGuestSettings(s.OperationContext(), v.Config); err != nil {
-					return err
-				}
-			}
-		}
 		if s.deps.Safety != nil {
 			if err := s.deps.Safety.ResumeNetworkIntentAt(resumeVersion); err != nil {
 				return err
@@ -1156,10 +1005,6 @@ func (s *Service) monitorNetworkTick() {
 		timing.result = "storage_recovery_pending"
 		return
 	}
-	if s.MacSetupPending() {
-		timing.result = "setup_pending"
-		return
-	}
 	if s.deps.Proxy != nil {
 		s.deps.Proxy.MonitorProxyInterface()
 		timing.stage("physical_interface")
@@ -1223,16 +1068,6 @@ func (s *Service) runNetworkMonitor(ctx context.Context, tick func()) {
 }
 
 func vmAlive(profile, workspace string) bool {
-	if containerenv.Configured(profile) {
-		environment, err := containerenv.Load(profile)
-		if err != nil {
-			return false
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		state, err := environment.State(ctx)
-		return err == nil && state.Running
-	}
 	if workspace == "" {
 		return false
 	}
@@ -1252,59 +1087,37 @@ func vmAlive(profile, workspace string) bool {
 
 // IsVMRunning reports whether the configured guest VM or container is currently running.
 func (s *Service) IsVMRunning() bool {
-	if s.windowsGuest != nil {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.windowsState.Running
-	}
-	if s.macosGuest != nil {
-		return macOSInstanceRunning(s.InstanceDir(), s.macosGuest.Backend)
-	}
 	return vmAlive(s.profile, s.EnvironmentDir())
 }
 
 // StatusResponse represents GET /api/status.
 type StatusResponse struct {
-	Projects                   []string                 `json:"projects"`
-	ProjectGroups              []core.ProjectGroup      `json:"project_groups"`
-	Ready                      bool                     `json:"ready"`
-	VMRunning                  bool                     `json:"vm_running"`
-	Workspace                  string                   `json:"workspace"`
-	EnvironmentDirectory       string                   `json:"environment_directory"`
-	EnvironmentIdentityDir     string                   `json:"environment_identity_directory"`
-	LocalVMStorage             bool                     `json:"local_vm_storage"`
-	ProjectError               string                   `json:"project_error"`
-	ProjectErrors              []core.ProjectShareError `json:"project_errors"`
-	StorageRecovery            core.StorageRecoveryView `json:"storage_recovery"`
-	Keyboard                   string                   `json:"keyboard"`
-	AutoTimezone               bool                     `json:"auto_timezone"`
-	Job                        core.Job                 `json:"job"`
-	Location                   *core.Location           `json:"location"`
-	NetworkError               string                   `json:"network_error"`
-	CanRestore                 bool                     `json:"can_restore"`
-	Safety                     core.SafetySnapshot      `json:"safety"`
-	EnvironmentUpdateRequired  bool                     `json:"environment_update_required"`
-	EnvironmentUpdateError     string                   `json:"environment_update_error"`
-	GuestSystem                string                   `json:"guest_system,omitempty"`
-	WorkloadReady              *bool                    `json:"workload_ready,omitempty"`
-	GuestCapabilities          *WindowsCapabilitiesView `json:"guest_capabilities,omitempty"`
-	InitialMacSetup            *bool                    `json:"initial_mac_setup,omitempty"`
-	MacOSGuestUser             string                   `json:"macos_guest_user,omitempty"`
-	GuestSystemError           string                   `json:"guest_system_error,omitempty"`
+	Projects                  []string                 `json:"projects"`
+	ProjectGroups             []core.ProjectGroup      `json:"project_groups"`
+	Ready                     bool                     `json:"ready"`
+	VMRunning                 bool                     `json:"vm_running"`
+	Workspace                 string                   `json:"workspace"`
+	EnvironmentDirectory      string                   `json:"environment_directory"`
+	EnvironmentIdentityDir    string                   `json:"environment_identity_directory"`
+	LocalVMStorage            bool                     `json:"local_vm_storage"`
+	ProjectError              string                   `json:"project_error"`
+	ProjectErrors             []core.ProjectShareError `json:"project_errors"`
+	StorageRecovery           core.StorageRecoveryView `json:"storage_recovery"`
+	Keyboard                  string                   `json:"keyboard"`
+	AutoTimezone              bool                     `json:"auto_timezone"`
+	Job                       core.Job                 `json:"job"`
+	Location                  *core.Location           `json:"location"`
+	NetworkError              string                   `json:"network_error"`
+	CanRestore                bool                     `json:"can_restore"`
+	Safety                    core.SafetySnapshot      `json:"safety"`
+	EnvironmentUpdateRequired bool                     `json:"environment_update_required"`
+	EnvironmentUpdateError    string                   `json:"environment_update_error"`
 }
 
 func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, running bool) StatusResponse {
 	var projectErrors []core.ProjectShareError
 	if s.deps.Projects != nil {
 		projectErrors = s.deps.Projects.ProjectErrors()
-	}
-	clientLive := false
-	var clientWS string
-	if s.deps.Projects != nil {
-		clientWS = s.deps.Projects.ClientWorkspace()
-		if clientWS != "" {
-			clientLive = s.deps.Projects.IsClientMountLive(clientWS)
-		}
 	}
 	var loc *core.Location
 	var netErr string
@@ -1320,9 +1133,6 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 	projectError := ""
 	if len(projectErrors) > 0 {
 		projectError = "部分项目文件夹尚未连接，环境和浏览器可继续使用。"
-	}
-	if clientWS != "" && !clientLive {
-		projectError = "当前本机项目已断开，请重新共享或选择其他项目。"
 	}
 	resp := StatusResponse{
 		Projects:                  projects,
@@ -1346,45 +1156,12 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		EnvironmentUpdateRequired: s.guestUpdateRequired,
 		EnvironmentUpdateError:    s.guestUpdateError,
 	}
-	if s.windowsGuest != nil {
-		resp.GuestSystem = guestos.Windows11
-		if s.windowsGuest.Remote() {
-			resp.GuestSystem = "windows-remote"
-			resp.Workspace = s.windowsState.Home
-			resp.Projects = []string{}
-			resp.ProjectGroups = []core.ProjectGroup{}
-			workloadReady := false
-			resp.WorkloadReady = &workloadReady
-		}
-		caps := s.windowsCapabilitiesLocked(safetySnap)
-		resp.GuestCapabilities = &caps
-		resp.Location = nil
-		if safetySnap.Gate == nil && resp.NetworkError == "" {
-			resp.NetworkError = "Windows 客机网络组件尚未连接，外网保持关闭"
-		}
-	} else if s.macosGuest != nil {
-		resp.GuestSystem = guestos.MacOS
-		resp.MacOSGuestUser = s.macosGuest.User
-	}
 	s.mu.Unlock()
 
-	if s.macosGuest != nil {
-		pending := s.MacSetupPending()
-		resp.InitialMacSetup = &pending
-	} else if s.windowsGuest == nil {
-		if system, err := s.installedLinuxSystem(); err != nil {
-			resp.GuestSystemError = err.Error()
-		} else if system != guestos.Debian13 {
-			resp.GuestSystem = system
-		}
-	}
 	return resp
 }
 
 func (s *Service) handleStatus(c *gin.Context) {
-	if s.windowsGuest != nil && !s.StorageRecoveryStatus().Required {
-		s.RefreshWindowsComponents()
-	}
 	projects, err := s.projectPaths()
 	if err != nil {
 		core.RequestError(c, s.log, errors.New("无法读取项目列表，请检查项目配置"))
@@ -1417,7 +1194,6 @@ func (s *Service) publishStatus() {
 	s.deps.Events.Publish(string(controlws.EventStatus), controlws.StatusPayload{
 		Ready:                     full.Ready,
 		VMRunning:                 full.VMRunning,
-		GuestSystem:               full.GuestSystem,
 		Workspace:                 full.Workspace,
 		Job:                       full.Job,
 		Location:                  full.Location,
@@ -1430,7 +1206,7 @@ func (s *Service) publishStatus() {
 }
 
 func (s *Service) handleStart(c *gin.Context) {
-	var input GuestInstallRequest
+	var input StartRequest
 	if c.Request.ContentLength != 0 && !core.ReadJSON(c, &input) {
 		return
 	}
@@ -1439,94 +1215,13 @@ func (s *Service) handleStart(c *gin.Context) {
 			core.RequestError(c, s.log, err)
 			return
 		}
-		if s.windowsGuest != nil || s.macosGuest != nil {
-			core.AbortErrorCode(c, http.StatusConflict, "guest_profile_immutable", "已有客机不能替换创建配置")
-			return
-		}
 	}
-	if s.windowsGuest != nil {
-		if input.System != "" && input.System != guestos.Windows11 {
-			core.AbortErrorCode(c, http.StatusConflict, "guest_system_mismatch", "此配置已绑定 Windows 客机")
-			return
-		}
-		s.Launch(c, "start", s.startWindowsGuest)
-		return
-	}
-	if s.macosGuest != nil {
-		if input.System != "" && input.System != guestos.MacOS {
-			core.AbortErrorCode(c, http.StatusConflict, "guest_system_mismatch", "此配置已绑定 macOS 客机")
-			return
-		}
-		s.Launch(c, "start", s.startMacOSGuest)
-		return
-	}
-	if input.System == guestos.MacOS {
-		pending, err := guestos.LoadInstallation(s.profile)
-		if err != nil {
-			core.RequestError(c, s.log, err)
-			return
-		}
-		if pending != nil && pending.System == guestos.MacOS {
-			if recovery, loadErr := guestos.LoadMacOSInstallRecovery(s.profile); loadErr != nil {
-				core.RequestError(c, s.log, loadErr)
-				return
-			} else if recovery != nil {
-				s.resumePendingMacOSInstall(c, pending.ID)
-				return
-			}
-		}
-	}
-	if input.System == guestos.MacOS || input.System == guestos.Windows11 || input.CloneKey != "" {
-		s.beginGuestInstall(c, input)
-		return
-	}
-	pending, err := guestos.LoadInstallation(s.profile)
-	if err != nil {
-		core.AbortErrorCode(c, http.StatusConflict, "install_record_unreadable", "客户机安装记录无法读取，请保留现有数据")
-		return
-	}
-	if pending != nil && pending.System == guestos.MacOS {
-		unstarted, err := guestos.UnstartedInstallation(s.profile, *pending)
-		if err != nil {
-			core.RequestError(c, s.log, err)
-			return
-		}
-		if unstarted {
-			input.System = pending.System
-			s.beginGuestInstall(c, input)
-		} else {
-			s.resumePendingMacOSInstall(c, pending.ID)
-		}
-		return
-	}
-	if pending != nil && !hostimage.IsLinux(pending.System) {
-		core.AbortErrorCode(c, http.StatusConflict, "native_install_pending", "已有原生客户机安装，请继续原安装")
-		return
-	}
-	if pending != nil && input.System != "" && pending.System != input.System {
-		core.AbortErrorCode(c, http.StatusConflict, "linux_system_bound", "此环境已绑定所选 Linux 系统，请继续原安装")
-		return
-	}
-	if pending != nil {
-		input.System = pending.System
-		s.beginGuestInstall(c, input)
-		return
-	}
-	boundSystem, err := s.installedLinuxSystem()
-	if err != nil {
-		core.RequestError(c, s.log, err)
-		return
-	}
-	if input.System != "" && input.System != boundSystem {
-		if canInstallCatalogLinux(input.System) {
-			s.beginGuestInstall(c, input)
-		} else {
-			core.AbortErrorCode(c, http.StatusConflict, "guest_system_unavailable", "当前环境无法启动所选客户机系统，请保留原环境并重新检查安装选择")
-		}
+	if input.System != "" && input.System != "debian-13" {
+		core.AbortErrorCode(c, http.StatusConflict, "guest_system_unavailable", "当前环境仅支持 Debian 13 Linux 客机，请保留原环境并重新检查安装选择")
 		return
 	}
 	s.Launch(c, "start", func() error {
-		if err := s.prepareGuestProfile(input.GuestProfile, input.System); err != nil {
+		if err := s.prepareGuestProfile(input.GuestProfile); err != nil {
 			return err
 		}
 		if err := s.PrepareEnvironment(); err != nil {
@@ -1556,11 +1251,7 @@ func (s *Service) RequestStop(c *gin.Context, logout bool, afterSuccess func() e
 		_ = cage.RequestJobStop(s.profile, jobID)
 	}
 	if s.deps.Safety != nil {
-		if s.macosGuest != nil {
-			_ = s.deps.Safety.RevokeNetworkNow("正在停止环境", false)
-		} else if s.windowsGuest == nil {
-			_ = s.deps.Safety.PauseNetworkNow("正在停止环境")
-		}
+		_ = s.deps.Safety.PauseNetworkNow("正在停止环境")
 	}
 	kind := "stop"
 	if logout {

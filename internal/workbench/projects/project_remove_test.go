@@ -10,7 +10,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -23,79 +22,65 @@ func removeProjectRequest(t *testing.T, h *projectsHarness, path string, want in
 	}
 }
 
-func TestProjectRemovalPersistsRevocationAcrossGuests(t *testing.T) {
-	for _, system := range []string{"linux", "macos", "windows"} {
-		t.Run(system, func(t *testing.T) {
-			h := newProjectsHarness(t)
-			if system == "macos" {
-				h.rt.mu.Lock()
-				h.rt.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "guestdev"}
-				h.rt.mu.Unlock()
-			}
-			if system == "windows" {
-				h.rt.mu.Lock()
-				h.rt.windowsGuest = &guestos.WindowsProfile{}
-				h.rt.mu.Unlock()
-			}
-			root, _ := filepath.EvalSymlinks(t.TempDir())
-			other, _ := filepath.EvalSymlinks(t.TempDir())
-			file := filepath.Join(root, "keep.txt")
-			if err := os.WriteFile(file, []byte("keep project data"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			h.prefs.prefs = core.Preferences{Workspace: root, Keyboard: "native", AutoLanguage: true}
-			before := h.prefs.prefs
-			for _, p := range []string{root, other} {
-				if err := h.service.rememberSharedProject(p); err != nil {
-					t.Fatal(err)
-				}
-			}
-			detached := 0
-			done := make(chan struct{})
-			close(done)
-			share := &projectShare{done: done, detach: func() { detached++ }}
-			h.service.projectShares = map[string]*projectShare{root: share, other: {}}
-			h.service.projectErrors = []core.ProjectShareError{{Path: root, Message: "old failure"}, {Path: other, Message: "keep failure"}}
-			h.terminal.sessions = []map[string]any{{"id": "other", "workspace": other, "closed": false}}
+func TestProjectRemovalPersistsRevocation(t *testing.T) {
+	h := newProjectsHarness(t)
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	other, _ := filepath.EvalSymlinks(t.TempDir())
+	file := filepath.Join(root, "keep.txt")
+	if err := os.WriteFile(file, []byte("keep project data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.prefs.prefs = core.Preferences{Workspace: root, Keyboard: "native", AutoLanguage: true}
+	before := h.prefs.prefs
+	for _, p := range []string{root, other} {
+		if err := h.service.rememberSharedProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detached := 0
+	done := make(chan struct{})
+	close(done)
+	share := &projectShare{done: done, detach: func() { detached++ }}
+	h.service.projectShares = map[string]*projectShare{root: share, other: {}}
+	h.service.projectErrors = []core.ProjectShareError{{Path: root, Message: "old failure"}, {Path: other, Message: "keep failure"}}
+	h.terminal.sessions = []map[string]any{{"id": "other", "workspace": other, "closed": false}}
 
-			removeProjectRequest(t, h, root, http.StatusOK)
-			if detached != 1 || h.service.projectShares[root] != nil || h.service.projectShares[other] == nil {
-				t.Fatal("wrong share was detached")
-			}
-			errs := h.service.ProjectErrors()
-			if len(errs) != 1 || errs[0].Path != other {
-				t.Fatal("unrelated project error was changed", errs)
-			}
-			before.Workspace = other
-			if h.prefs.GetPreferences() != before {
-				t.Fatal("preferences changed beyond current project")
-			}
-			saved, err := os.ReadFile(filepath.Join(h.profile, "workbench.json"))
-			var prefs core.Preferences
-			if err != nil || json.Unmarshal(saved, &prefs) != nil || prefs != before {
-				t.Fatal("current project was not persisted", err)
-			}
-			reloaded := New(Deps{
-				Runtime: newFakeRuntime(h.profile, h.origin),
-				Prefs:   &fakePrefs{profile: h.profile, prefs: prefs},
-				Profile: h.profile,
-			})
-			paths, err := reloaded.ProjectPaths()
-			if err != nil || slices.Contains(paths, root) || !slices.Contains(paths, other) {
-				t.Fatal("revoked project returned after restart", paths, err)
-			}
-			if _, err := h.service.ProjectWorkspace(root); err == nil {
-				t.Fatal("removed grant still authorizes new work")
-			}
-			content, _ := os.ReadFile(file)
-			if string(content) != "keep project data" {
-				t.Fatal("project files changed")
-			}
-			removeProjectRequest(t, h, root, http.StatusOK)
-			if detached != 1 {
-				t.Fatal("retry detached twice")
-			}
-		})
+	removeProjectRequest(t, h, root, http.StatusOK)
+	if detached != 1 || h.service.projectShares[root] != nil || h.service.projectShares[other] == nil {
+		t.Fatal("wrong share was detached")
+	}
+	errs := h.service.ProjectErrors()
+	if len(errs) != 1 || errs[0].Path != other {
+		t.Fatal("unrelated project error was changed", errs)
+	}
+	before.Workspace = other
+	if h.prefs.GetPreferences() != before {
+		t.Fatal("preferences changed beyond current project")
+	}
+	saved, err := os.ReadFile(filepath.Join(h.profile, "workbench.json"))
+	var prefs core.Preferences
+	if err != nil || json.Unmarshal(saved, &prefs) != nil || prefs != before {
+		t.Fatal("current project was not persisted", err)
+	}
+	reloaded := New(Deps{
+		Runtime: newFakeRuntime(h.profile, h.origin),
+		Prefs:   &fakePrefs{profile: h.profile, prefs: prefs},
+		Profile: h.profile,
+	})
+	paths, err := reloaded.ProjectPaths()
+	if err != nil || slices.Contains(paths, root) || !slices.Contains(paths, other) {
+		t.Fatal("revoked project returned after restart", paths, err)
+	}
+	if _, err := h.service.ProjectWorkspace(root); err == nil {
+		t.Fatal("removed grant still authorizes new work")
+	}
+	content, _ := os.ReadFile(file)
+	if string(content) != "keep project data" {
+		t.Fatal("project files changed")
+	}
+	removeProjectRequest(t, h, root, http.StatusOK)
+	if detached != 1 {
+		t.Fatal("retry detached twice")
 	}
 }
 

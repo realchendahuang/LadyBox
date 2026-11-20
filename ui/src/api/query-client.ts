@@ -11,7 +11,6 @@ export const queryKeys = {
   client: {
     all: () => [...queryKeys.all, "client"] as const,
     context: () => [...queryKeys.client.all(), "context"] as const,
-    hosts: () => [...queryKeys.client.all(), "hosts"] as const,
     localStatus: () => [...queryKeys.client.all(), "local-status"] as const,
     about: () => [...queryKeys.client.all(), "about"] as const,
   },
@@ -33,19 +32,14 @@ export const queryKeys = {
   claudeAccounts: {
     all: () => [...queryKeys.all, "claude-accounts"] as const,
   },
-  tailscale: {
-    all: () => [...queryKeys.all, "tailscale"] as const,
-  },
   safety: {
     all: () => [...queryKeys.all, "safety"] as const,
   },
   environment: {
     all: () => [...queryKeys.all, "environment"] as const,
-    guestSystems: () => [...queryKeys.environment.all(), "guest-systems"] as const,
     versions: () => [...queryKeys.environment.all(), "versions"] as const,
     resources: () => [...queryKeys.environment.all(), "resources"] as const,
     initialization: () => [...queryKeys.environment.all(), "initialization"] as const,
-    desktopStatus: () => [...queryKeys.environment.all(), "desktop-status"] as const,
   },
   diagnostics: {
     all: () => [...queryKeys.all, "diagnostics"] as const,

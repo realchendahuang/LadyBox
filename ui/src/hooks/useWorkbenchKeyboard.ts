@@ -1,7 +1,7 @@
 import { type MutableRefObject, useEffect } from "react";
 import { native } from "../api";
 import { primaryModifier } from "../platform";
-import { isRemoteClient, useOverlayStore, useWorkbenchStore, type WorkspaceTab } from "../stores";
+import { useOverlayStore, useWorkbenchStore, type WorkspaceTab } from "../stores";
 import type { TerminalControls, WorkbenchRemoteHandle, WorkbenchStatus } from "../types/workbench";
 
 export interface UseWorkbenchKeyboardOptions {
@@ -13,8 +13,6 @@ export interface UseWorkbenchKeyboardOptions {
   running: boolean;
   terminal: boolean;
   showHome: boolean;
-  macGuest: boolean;
-  projectsAvailable: boolean;
   storageRecovery: boolean;
   remoteRef: MutableRefObject<WorkbenchRemoteHandle | null>;
   terminalControlsRef: MutableRefObject<Map<string, TerminalControls>>;
@@ -40,8 +38,6 @@ export function useWorkbenchKeyboard({
   running,
   terminal,
   showHome,
-  macGuest,
-  projectsAvailable,
   storageRecovery,
   remoteRef,
   terminalControlsRef,
@@ -55,11 +51,9 @@ export function useWorkbenchKeyboard({
 }: UseWorkbenchKeyboardOptions): void {
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const managementPage = useWorkbenchStore((state) => state.managementPage);
-  const desktopOpen = useWorkbenchStore((state) => state.desktopOpen);
   const connectionError = useWorkbenchStore((state) => state.connectionError);
   const fatal = useWorkbenchStore((state) => state.fatal);
   const openSettings = useWorkbenchStore((state) => state.openSettings);
-  const setDesktopOpen = useWorkbenchStore((state) => state.setDesktopOpen);
 
   const dialog = useOverlayStore((state) => state.dialog);
   const projectDialog = useOverlayStore((state) => state.projectDialog);
@@ -78,7 +72,7 @@ export function useWorkbenchKeyboard({
       window.dispatchEvent(new Event("cage-input-interrupted"));
       if (document.querySelector("[data-environment-dialog]") || !primaryModifier(event)) return;
       const k = event.key.toLowerCase();
-      if (document.querySelector("[data-browser-dialog], .mac-login-fullscreen")) {
+      if (document.querySelector("[data-browser-dialog]")) {
         if (k === "w") {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -117,31 +111,15 @@ export function useWorkbenchKeyboard({
         }
         return;
       }
-      const targetElement = event.target instanceof Element ? event.target : null;
-      // The guest owns Chrome's address bar, tabs and browser shortcuts.
-      if (
-        macGuest &&
-        !showHome &&
-        !desktopOpen &&
-        !terminal &&
-        targetElement?.closest(".mac-claude-frame")
-      ) {
-        return;
-      }
       let handle: (() => unknown) | undefined;
       if (k === "o") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (event.shiftKey) {
-          document.dispatchEvent(new Event("cage-show-favorites"));
-          return;
-        }
-        if (projectsAvailable && !busy && running) openProjectDialog("");
+        if (!busy && running) openProjectDialog("");
         return;
       }
       if (k === "t" && !event.shiftKey) handle = newPage;
       if (k === "n" && event.shiftKey) handle = () => openBrowserPage(undefined, true);
-      if (k === "d") handle = () => document.dispatchEvent(new Event("cage-add-favorite"));
       if (k === "enter" && event.shiftKey) handle = newTerminalHere;
       if (k === "l") {
         handle = () => {
@@ -153,7 +131,7 @@ export function useWorkbenchKeyboard({
           input?.select();
         };
       }
-      if (k === "w" && current && !desktopOpen) handle = () => closeTab(current);
+      if (k === "w" && current) handle = () => closeTab(current);
       if (/^[1-9]$/.test(k)) {
         const tab = k === "9" ? switchTabs.at(-1) : switchTabs[Number(k) - 1];
         if (tab) handle = () => selectTab(tab.id);
@@ -176,7 +154,6 @@ export function useWorkbenchKeyboard({
     window.addEventListener("keydown", key, true);
 
     window.cageEditAction = (command: string) => {
-      if (document.querySelector(".mac-login-fullscreen")) return false;
       if (
         settingsOpen ||
         managementPage ||
@@ -199,12 +176,6 @@ export function useWorkbenchKeyboard({
 
     window.cageWorkbenchAction = async (command: string) => {
       window.dispatchEvent(new Event("cage-input-interrupted"));
-      if (document.querySelector(".mac-login-fullscreen")) {
-        if (command === "closeTab" || command === "quit") {
-          document.dispatchEvent(new Event("cage-close-modal"));
-        }
-        if (command !== "quit") return;
-      }
       if (document.querySelector("[data-environment-dialog]")) {
         if (command === "closeTab") document.dispatchEvent(new Event("cage-close-modal"));
         return;
@@ -219,7 +190,6 @@ export function useWorkbenchKeyboard({
       }
       if (command === "openProject") {
         if (
-          projectsAvailable &&
           !busy &&
           running &&
           !settingsOpen &&
@@ -241,7 +211,7 @@ export function useWorkbenchKeyboard({
       if (command === "newTab" && status?.ready) await newPage();
       if (command === "newTerminal" && status?.vm_running) newTerminalHere();
       if (command === "closeTab") {
-        if (document.querySelector("[data-browser-dialog], .mac-login-fullscreen")) {
+        if (document.querySelector("[data-browser-dialog]")) {
           document.dispatchEvent(new Event("cage-close-modal"));
           return;
         }
@@ -258,20 +228,12 @@ export function useWorkbenchKeyboard({
           rename
         ) {
           document.dispatchEvent(new Event("cage-close-modal"));
-        } else if (desktopOpen) {
-          setDesktopOpen(false);
-        } else if (macGuest && current && !terminal && !showHome) {
-          remoteRef.current?.closeNativeTab?.();
         } else if (current) {
           await closeTab(current);
         }
       }
       if (command === "quit") {
         if (quitAfterStopRef.current) return;
-        if (isRemoteClient()) {
-          await native("quitNow");
-          return;
-        }
         if (status && !connectionError && !status.vm_running && !busy) {
           await native("quitNow");
           return;
@@ -330,17 +292,13 @@ export function useWorkbenchKeyboard({
     projectDialog,
     rename,
     showHome,
-    macGuest,
-    desktopOpen,
     terminal,
-    projectsAvailable,
     storageRecovery,
     terminalChoice,
     remoteRef,
     terminalControlsRef,
     quitAfterStopRef,
     openSettings,
-    setDesktopOpen,
     finishDialog,
     setDialog,
     openProjectDialog,

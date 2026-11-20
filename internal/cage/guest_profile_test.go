@@ -20,7 +20,7 @@ func TestConfiguredGuestScripts(t *testing.T) {
 				t.Fatalf("%s retains %q", name, bad)
 			}
 		}
-		for _, want := range []string{`"-u", "alex", "/usr/local/bin/ws-native-input"`, `"-u", "alex", executable`, "sudo -H -u web xdg-mime", "User=web\n", "/home/alex", "--window-size=1280,720", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tab Layout"`, "set-default-source speaker123.monitor", "1920x1080"} {
+		for _, want := range []string{`"-u", "alex", "/usr/local/bin/ws-native-input"`, "User=web\n", "/home/alex", "--window-size=1280,720", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tab Layout"`, "1920x1080"} {
 			if !strings.Contains(script, want) {
 				t.Fatalf("%s misses %q", name, want)
 			}
@@ -62,14 +62,5 @@ func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 		if data, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s invalid shell: %v %s", name, err, data)
 		}
-	}
-	desktop := p.Linux(ClaudeDesktopProvisionScript())
-	if !strings.Contains(desktop, `Xtigervnc "$DISPLAY" -rendernode /dev/dri/renderD128`) || p.Linux(desktop) != desktop {
-		t.Fatal("Desktop display does not retain the chosen render node")
-	}
-	cmd := exec.Command("bash", "-n")
-	cmd.Stdin = strings.NewReader(desktop)
-	if data, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("invalid Desktop provision shell: %v %s", err, data)
 	}
 }

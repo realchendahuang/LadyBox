@@ -4,24 +4,20 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const capture = process.env.CAGE_TEST_CAPTURE;
 if (capture) await mkdir(capture, { recursive: true });
-for (const [platform, system] of [["darwin", "macos"], ["win32", "windows-11"], ["linux", "debian-13"]]) {
+for (const platform of ["darwin", "win32", "linux"]) {
   const { page, state, browser, errors } = await createWorkbench({
     clientContext: { mode: "local", connection_id: "local", client_platform: platform,
       server_platform: platform, connection: { state: "disconnected" } },
     beforeNavigate: async (page, state) => {
       await page.addInitScript(value => Object.defineProperty(navigator, "platform", { get: () => value }),
         platform === "darwin" ? "MacIntel" : platform === "win32" ? "Win32" : "Linux x86_64");
-      state.status.guest_system = system;
       state.status.ready = state.status.vm_running = true;
       state.tabs = [{ id: "existing-web", kind: "web", title: "原有网页", url: "https://example.test/" }];
       state.active = "existing-web";
       state.terminals = [{ id: "existing-terminal", kind: "shell", title: "原有终端", workspace: state.settings.workspace }];
-      const desktop = { installed: true, running: true, native_user_session: true, version: "4.0", screen: false, input: false };
-      await page.route("**/api/claude-desktop", route => route.fulfill({ json: desktop }));
-      await page.route("**/api/macos/claude/window", route => route.fulfill({ json: desktop }));
       await page.route("**/api/claude-accounts*", route => route.fulfill({ json: {
         accounts: [{ id: "navigation-account", email: "test@example.invalid", label: "测试账号", enabled: true, status: "ready" }],
-        detection_status: "ready", scheduling: { mode: "balanced", switch_policy: "ask" },
+        detection_status: "ready", scheduling: { mode: "balanced" },
       } }));
     },
   });
@@ -61,9 +57,6 @@ for (const [platform, system] of [["darwin", "macos"], ["win32", "windows-11"], 
     await page.locator(".address-bar input").first().waitFor();
     assert.equal(state.requests.filter(request => request.path === "/browser/new").length, 0);
     await openAccounts();
-    await nav.getByRole("button", { name: "Claude Desktop", exact: true }).click();
-    await page.locator(".claude-desktop-toolbar").waitFor();
-    await openAccounts();
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByRole("navigation", { name: "设置分组" }).waitFor();
     await page.locator("#settings-back").click();
@@ -77,6 +70,6 @@ for (const [platform, system] of [["darwin", "macos"], ["win32", "windows-11"], 
     assert.equal(state.requests.filter(request => /\/close$/.test(request.path)).length, 0,
       "closing the account page must preserve the previous terminal and browser");
     assert.deepEqual(errors, []);
-    console.log(`${platform}: main-area account page, visible sidebar, active navigation, retained browser/terminal/Desktop, settings return and collapse/expand passed`);
+    console.log(`${platform}: main-area account page, visible sidebar, active navigation, retained browser/terminal, settings return and collapse/expand passed`);
   } finally { await browser.close(); }
 }

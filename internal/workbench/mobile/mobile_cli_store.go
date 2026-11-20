@@ -41,7 +41,6 @@ type mobileCLIStore struct {
 	active     map[string]*mobileRun
 	catalog    map[string]core.MobileSummary
 	running    map[string]bool // Fresh guest process observation, never restored from disk.
-	desktop    map[string]bool // Claude Desktop ownership from the same live observation.
 	generation string
 }
 
@@ -73,15 +72,6 @@ func mobileRecordSummary(record *core.MobileRecord) core.MobileSummary {
 func snapshotMobileRecord(record *core.MobileRecord) core.MobileSession {
 	view := record.MobileSession
 	view.AccountID = record.Account.ID
-	if sw := record.Switch; sw != nil {
-		view.AccountSwitch = &core.ClaudeSwitchView{
-			ID:          sw.ID,
-			Phase:       sw.Phase,
-			TargetLabel: sw.TargetLabel,
-			Error:       sw.Error,
-			Warning:     sw.Warning,
-		}
-	}
 	if !record.Terminal {
 		view.Active = mobileRecordTurnActive(record)
 	}
@@ -184,7 +174,6 @@ func (m *mobileCLIStore) summaries(profile string, granted map[string]bool, arch
 			summary.Active = mobileRecordTurnActive(run.record)
 		}
 		summary.Running = m.running[id]
-		summary.ClaudeDesktop = summary.Running && m.desktop[id]
 		if granted[summary.Workspace] && !summary.Deleted && summary.Archived == archived {
 			if summary.CustomTitle != "" {
 				summary.Title = summary.CustomTitle

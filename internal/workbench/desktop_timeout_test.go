@@ -9,13 +9,13 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-// Status and handoff wait on a Hyper-V probe that can outlast the ordinary
-// launcher timeout (#140). Other requests keep the short timeout.
-func TestControllerVMRequestsOutlastWindowsProbe(t *testing.T) {
+// Status and handoff requests use extended budgets so slower probe or release
+// steps outlast the ordinary launcher timeout.
+func TestControllerVMRequestsOutlastDefaultTimeout(t *testing.T) {
 	statusBudget := core.ControllerRequestBudget("/api/desktop-local/status")
 	releaseBudget := core.ControllerRequestBudget("/api/desktop-local/release")
-	if statusBudget <= core.WindowsVMProbeTimeout || releaseBudget <= 2*core.WindowsVMProbeTimeout || core.LocalBootstrapTimeout <= statusBudget {
-		t.Fatal("controller budgets do not cover the Windows VM probe")
+	if statusBudget <= 0 || releaseBudget <= statusBudget || core.LocalBootstrapTimeout <= statusBudget {
+		t.Fatalf("unexpected controller budgets: status=%s release=%s bootstrap=%s", statusBudget, releaseBudget, core.LocalBootstrapTimeout)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(150 * time.Millisecond)

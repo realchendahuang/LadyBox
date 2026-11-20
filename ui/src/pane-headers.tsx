@@ -22,7 +22,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BrowserCookies } from "./browser-cookies";
 import { BrowserDownloads, type DownloadItem } from "./browser-downloads";
-import { BrowserFavorites } from "./browser-favorites";
 import brandLogo from "./logo.png";
 import { BTN_ICON } from "./panel-ui";
 import { shortcut } from "./platform";
@@ -268,9 +267,6 @@ export interface BrowserHeaderProps {
   onReload?: () => void;
   downloads?: DownloadItem[];
   onStatus: (message: string) => void;
-  onEditor?: () => void;
-  onRecover?: () => void;
-  recoveringEditor?: boolean;
 }
 
 const MENU_ITEM_CLASS =
@@ -282,7 +278,7 @@ export function BrowserHeader({
   metadata,
   ready = true,
   busy = false,
-  focused = false,
+  focused: _focused = false,
   compact = false,
   triggerRef,
   vertical = false,
@@ -301,7 +297,7 @@ export function BrowserHeader({
   forward = false,
   action,
   onNavigate,
-  onOpen,
+  onOpen: _onOpen,
   onNewPrivate,
   onNewRegular,
   onCloseBrowser,
@@ -309,8 +305,6 @@ export function BrowserHeader({
   onReload,
   downloads,
   onStatus,
-  onRecover,
-  recoveringEditor = false,
 }: BrowserHeaderProps) {
   const [address, setAddress] = useState("");
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -562,12 +556,6 @@ export function BrowserHeader({
             <ArrowUpRight size={13} aria-hidden="true" />
           </button>
         </form>
-        <BrowserFavorites
-          current={tab}
-          shortcuts={focused}
-          ready={ready && !busy}
-          onOpen={onOpen}
-        />
         <BrowserDownloads downloads={downloads} ready={ready && !busy} onStatus={onStatus} />
         <button
           type="button"
@@ -660,24 +648,6 @@ export function BrowserHeader({
               ready={ready && !busy}
               onStatus={onStatus}
             />
-            {tab.kind === "editor" && (
-              <button
-                type="button"
-                className={MENU_ITEM_CLASS}
-                role="menuitem"
-                aria-label="恢复编辑器"
-                title="单独重启编辑器"
-                disabled={!ready || busy || recoveringEditor}
-                onClick={onRecover}
-              >
-                <RefreshCw
-                  size={14}
-                  className={recoveringEditor ? "spin" : ""}
-                  aria-hidden="true"
-                />
-                <span>恢复编辑器</span>
-              </button>
-            )}
           </div>
           <div className="browser-settings-menu-row border-t border-ds-hairline mt-1 pt-1">
             <button

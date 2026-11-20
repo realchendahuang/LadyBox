@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-for (const system of ["macos", "windows-11", "debian"]) {
+const system = "debian";
+{
   const calls = [];
   let moved = false;
   let failInventory = false;
   const fixture = await createWorkbench({ beforeNavigate: async (page, state) => {
-    state.status.guest_system = system;
     state.status.ready = state.status.vm_running = true;
     await page.route("**/api/environment/cache/**", async route => {
       const action = new URL(route.request().url()).pathname.split("/").at(-1);

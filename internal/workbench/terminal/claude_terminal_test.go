@@ -191,7 +191,9 @@ func TestManagedTerminalPreservesTheSelectedProfileInTheGuestShell(t *testing.T)
 		{
 			name:    "managed profile selects managed account config dir",
 			guestID: managed,
-			want:    func(home string) string { return filepath.Join(home, ".local", "share", "workbench", "claude-accounts", managed, "config") },
+			want: func(home string) string {
+				return filepath.Join(home, ".local", "share", "workbench", "claude-accounts", managed, "config")
+			},
 		},
 	}
 

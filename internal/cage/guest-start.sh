@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Ubuntu installs or migrates its workbench launcher in the service setup.
-if ! cage_is_ubuntu && [[ ! -x /usr/bin/chromium ]]; then
+if [[ ! -x /usr/bin/chromium ]]; then
   echo 'Missing chromium; run cage setup first.' >&2
   exit 1
 fi
-for app in code-server Xtigervnc openbox websockify; do
+for app in Xtigervnc openbox websockify; do
   command -v "$app" >/dev/null || { echo "Missing $app; run cage setup first." >&2; exit 1; }
 done
 # Only apply Simplified Chinese fallback for Chinese locales/languages.
@@ -53,9 +52,6 @@ chmod 700 "$HOME/.config/workbench"
 if [ "$PWD" != "$HOME/Workspace" ] && ! mountpoint -q "$HOME/Workspace" 2>/dev/null; then
   sudo mount --bind "$PWD" "$HOME/Workspace" 2>/dev/null || true
 fi
-if [ ! -s "$HOME/.config/workbench/code-server.yaml" ]; then
-  (umask 077; printf 'auth: password\npassword: %s\ncert: false\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" > "$HOME/.config/workbench/code-server.yaml")
-fi
 if [ ! -s "$HOME/.config/workbench/browser-password" ]; then
   (umask 077; od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$HOME/.config/workbench/browser-password")
 fi
@@ -64,7 +60,7 @@ cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 07
 sudo systemctl stop ws-browser || true
 # Existing images may predate the explicit locale dependency. The scoped
 # maintenance channel can install it while business networking stays closed.
-if ! cage_is_ubuntu && ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install ok installed'; then
+if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install ok installed'; then
   # APT can reuse an empty Packages file after an InRelease cache hit. Clear
   # empty package indexes under APT's lists lock so they are fetched again.
   sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
@@ -86,8 +82,6 @@ scale_file = Path('/etc/workbench/display-scale')
 scale_file.write_text(str(scale) + '\n')
 scale_file.chmod(0o644)
 d['workspace']=os.environ['CAGE_WORKSPACE']
-yaml=Path(os.environ['CAGE_USER_HOME']) / '.config/workbench/code-server.yaml'
-d['editorPassword']=next(line.split(':',1)[1].strip() for line in yaml.read_text().splitlines() if line.startswith('password:'))
 p.write_text(json.dumps(d))
 p.chmod(0o640)
 os.chown(p,0,grp.getgrnam('webuser').gr_gid)
@@ -125,20 +119,5 @@ sudo systemctl reset-failed ws-display ws-window-manager ws-browser ws-webvnc 2>
 sudo systemctl reset-failed ws-display-governor 2>/dev/null || true
 sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
 sudo systemctl restart ws-display ws-window-manager ws-browser ws-webvnc
-# Seed only appearance settings for a new editor profile. Existing preferences stay intact.
-python3 - <<'PYEDITOR'
-import shutil
-from pathlib import Path
-p = Path.home() / '.local/share/code-server/User/settings.json'
-if not p.exists():
-    p.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile('/etc/workbench/editor-theme.json', p)
-PYEDITOR
-# Systemd owns the editor independently of the SSH session and restarts crashes.
-(umask 077; printf '%s' "$PWD" > "$HOME/.config/workbench/editor-workspace")
-if ! systemctl is-active --quiet ws-editor.service; then
-  sudo /usr/local/bin/ws-editor-migrate
-  sudo systemctl start ws-editor.service
-fi
 sudo python3 /usr/local/lib/ws-wait-services.py
 printf 'Services ready. Timezone=%s Locale=%s Browser=%s\n' "$CAGE_TZ" "$CAGE_LOCALE" "$WS_LANGUAGE"

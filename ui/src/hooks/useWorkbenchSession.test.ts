@@ -3,7 +3,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ControlDispatchCallbacks, ControlWSState } from "../api/control-ws";
-import { queryKeys } from "../api/query-client";
 import {
   useClientContextStore,
   useOverlayStore,
@@ -57,7 +56,6 @@ describe("useWorkbenchSession", () => {
     useOverlayStore.getState().reset();
     useClientContextStore.setState({
       context: { mode: "local", connection_id: "local" },
-      keyboardRevision: 0,
     });
     mockNativeAvailable = false;
     latestCallbacks = undefined;
@@ -85,7 +83,6 @@ describe("useWorkbenchSession", () => {
       if (path === "/browser/tabs") {
         return { active: "b1", tabs: [{ id: "b1", kind: "web", title: "Home" }] };
       }
-      if (path === "/environment/guest-systems") return { activate: true };
       if (path === "/terminals") return [];
       return {};
     });
@@ -128,20 +125,6 @@ describe("useWorkbenchSession", () => {
       latestCallbacks?.onBrowserClipboard?.({ text: "copied" }, "clipboard");
     });
     expect(receiveCopy).toHaveBeenCalledWith({ text: "copied" });
-
-    // Triggering job completion refreshes settings and activates guest-install prompt
-    await act(async () => {
-      client.setQueryData(queryKeys.status(), {
-        ready: true,
-        vm_running: true,
-        workspace: "/workspace/demo",
-        job: { id: "job-install", running: false, kind: "guest-install" },
-      });
-    });
-
-    await waitFor(() => {
-      expect(useWorkbenchStore.getState().guestSystem?.activate).toBe(true);
-    });
   });
 
   it("migrates legacy terminal metadata from localStorage when terminal is ready", async () => {

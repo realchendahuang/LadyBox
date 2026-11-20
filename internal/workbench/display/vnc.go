@@ -12,7 +12,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/sync/errgroup"
 )
@@ -23,29 +22,17 @@ func (s *Service) vncCredentials(c *gin.Context) {
 		return
 	}
 	creds := s.deps.Runtime.GuestCredentials()
-	// A Windows guest's browser takes the viewer's density with each size;
-	// one that predates it answers without a density and keeps its own.
-	// A Linux guest scrolls its page by the viewer's distance, outside the
-	// display stream. The native guests negotiate it inside theirs.
 	c.JSON(http.StatusOK, VNCCredentialsResponse{
 		Password:     creds.VNCPassword,
 		DisplayScale: creds.DisplayScale,
-		DynamicScale: creds.DynamicScale || s.deps.Runtime.WindowsProfile() != nil,
-		PixelWheel:   s.deps.Runtime.MacOSProfile() == nil && s.deps.Runtime.WindowsProfile() == nil,
+		DynamicScale: creds.DynamicScale,
+		PixelWheel:   true,
 	})
 }
 
 func (s *Service) vnc(c *gin.Context) {
 	if s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
 		core.AbortError(c, http.StatusConflict, "环境尚未就绪")
-		return
-	}
-	if s.deps.Runtime.MacOSProfile() != nil || s.deps.Runtime.WindowsProfile() != nil {
-		if s.deps.NativeBrowserVNC == nil {
-			core.AbortError(c, http.StatusConflict, "原生浏览器显示尚未连接")
-			return
-		}
-		s.deps.NativeBrowserVNC(c)
 		return
 	}
 	release, err := s.AcquireBrowserView()
@@ -56,20 +43,6 @@ func (s *Service) vnc(c *gin.Context) {
 	defer release()
 
 	address := "127.0.0.1:15900"
-	profile := s.deps.Runtime.Profile()
-	if containerenv.Configured(profile) {
-		environment, err := containerenv.Load(profile)
-		if err != nil {
-			core.RequestError(c, s.logger, err)
-			return
-		}
-		state, err := environment.State(c.Request.Context())
-		if err != nil || !state.Ready {
-			core.AbortError(c, http.StatusConflict, "容器画面连接尚未就绪")
-			return
-		}
-		address = state.VNCAddress
-	}
 	remote, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(c.Request.Context(), "tcp", address)
 	if err != nil {
 		core.AbortError(c, http.StatusBadGateway, "画面连接暂时不可用")

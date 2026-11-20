@@ -9,57 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
-
-func TestNativeDesktopProjectPathsUseCurrentGuestMount(t *testing.T) {
-	for _, system := range []string{"macos", "windows"} {
-		t.Run(system, func(t *testing.T) {
-			rt := newFakeRuntime(t)
-			projects := &fakeProjectResolver{
-				winProjects: map[string]struct{ ID, Path, Grant string }{},
-			}
-			project := t.TempDir()
-			file := filepath.Join(project, "中文 #+%.md")
-			if err := os.WriteFile(file, []byte("project document"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var guest string
-			active := true
-			if system == "macos" {
-				rt.macProfile = &guestos.MacOSProfile{User: "devuser"}
-				guest = projects.MacOSProjectPath("devuser", project)
-			} else {
-				rt.winProfile = &guestos.WindowsProfile{}
-				guest = "C:/Users/Guest/Projects/0123456789abcdef"
-				projects.winProjects[project] = struct{ ID, Path, Grant string }{
-					ID:    "0123456789abcdef",
-					Path:  guest,
-					Grant: "test",
-				}
-			}
-			svc := New(Deps{Runtime: rt, Projects: projects})
-			got, err := svc.resolveDesktopProjectFile(guest+"/"+filepath.Base(file), []string{project})
-			want, _ := filepath.EvalSymlinks(file)
-			if err != nil || got != want {
-				t.Fatalf("guest mount did not resolve to host original: %q %v", got, err)
-			}
-			for _, invalid := range []string{guest + "-other/" + filepath.Base(file), guest + "/../outside", guest + "/missing", "relative", "file://" + guest} {
-				if _, err := svc.resolveDesktopProjectFile(invalid, []string{project}); err == nil {
-					t.Fatalf("accepted invalid guest path %q", invalid)
-				}
-			}
-			if system == "windows" {
-				_ = active
-				delete(projects.winProjects, project)
-				if _, err := svc.resolveDesktopProjectFile(guest+"/"+filepath.Base(file), []string{project}); err == nil {
-					t.Fatal("revoked Windows share still granted file access")
-				}
-			}
-		})
-	}
-}
 
 func TestDesktopFilePathsStayInProjectGrants(t *testing.T) {
 	project := t.TempDir()
@@ -68,7 +19,7 @@ func TestDesktopFilePathsStayInProjectGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{file, project} {
-		got, err := resolveProjectFilePath(core.GuestPath(p), []string{project}, nil)
+		got, err := resolveProjectFilePath(core.GuestPath(p), []string{project})
 		want, _ := filepath.EvalSymlinks(p)
 		if err != nil || got != want {
 			t.Fatalf("project file did not map: %q %v", got, err)
@@ -79,7 +30,7 @@ func TestDesktopFilePathsStayInProjectGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{outside, project + "-sibling/secret.txt", core.GuestPath(project) + "/../secret", "file:///etc/passwd", "relative", core.GuestPath(file) + "\x00", core.GuestPath(project) + "/missing"} {
-		if got, err := resolveProjectFilePath(p, []string{project}, nil); err == nil {
+		if got, err := resolveProjectFilePath(p, []string{project}); err == nil {
 			t.Fatalf("ungranted path accepted: %q -> %q", p, got)
 		}
 	}
@@ -87,7 +38,7 @@ func TestDesktopFilePathsStayInProjectGrants(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(outside), link); err != nil {
 		t.Skip("symlink unavailable: " + err.Error())
 	}
-	if _, err := resolveProjectFilePath(core.GuestPath(filepath.Join(link, "secret.txt")), []string{project}, nil); err == nil {
+	if _, err := resolveProjectFilePath(core.GuestPath(filepath.Join(link, "secret.txt")), []string{project}); err == nil {
 		t.Fatal("host-side symlink escaped project")
 	}
 }
@@ -185,7 +136,7 @@ func TestDesktopFileNativeReveal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resolved, err := resolveProjectFilePath(core.GuestPath(file), []string{project}, nil)
+	resolved, err := resolveProjectFilePath(core.GuestPath(file), []string{project})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ export interface ProjectGroup {
 
 export interface WorkspaceTab {
   id: string;
-  kind: "web" | "editor" | "terminal" | "browser-settings" | (string & {});
+  kind: "web" | "terminal" | "browser-settings" | (string & {});
   title?: string;
   url?: string;
   incognito?: boolean;
@@ -104,18 +104,7 @@ export function orderedTabs(tabs: WorkspaceTab[], saved: WorkspaceMetadata): Wor
   });
 }
 
-const clientMount = /^\/run\/cage-client-projects\/[0-9a-f]{32}$/;
 const folderName = (path?: string) => path?.split(/[\\/]/).filter(Boolean).at(-1);
-
-export function rememberClientProjectName(share: { guest_path: string; path: string }): void {
-  if (!clientMount.test(share.guest_path)) return;
-  try {
-    const name = folderName(share.path);
-    if (name) globalThis.sessionStorage?.setItem(share.guest_path, name);
-  } catch {
-    // The mount is usable without browser storage.
-  }
-}
 
 export function projectGroups(
   status?: { project_groups?: ProjectGroup[]; projects?: string[] } | null,
@@ -131,13 +120,6 @@ export function projectGroups(
 }
 
 export function projectName(path = "", groups: ProjectGroup[] = []): string {
-  if (clientMount.test(path)) {
-    try {
-      return globalThis.sessionStorage?.getItem(path) || "本机共享项目";
-    } catch {
-      return "本机共享项目";
-    }
-  }
   const group = groups.find((item) => item.workspace === path || item.folders.includes(path));
   if (group?.name) return group.name;
   return folderName(path) || "新项目";

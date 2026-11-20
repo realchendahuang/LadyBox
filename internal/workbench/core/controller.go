@@ -20,19 +20,13 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/remotehost"
 )
-
-// WindowsVMProbeTimeout bounds Hyper-V probes for a bound Windows guest.
-const WindowsVMProbeTimeout = 15 * time.Second
 
 const (
 	controllerRequestTimeout        = 5 * time.Second
-	controllerVMRequestTimeout      = WindowsVMProbeTimeout + 5*time.Second
-	controllerReleaseRequestTimeout = 2*WindowsVMProbeTimeout + 5*time.Second
+	controllerVMRequestTimeout      = 20 * time.Second
+	controllerReleaseRequestTimeout = 35 * time.Second
 	// LocalBootstrapTimeout bounds starting and connecting a local controller.
 	LocalBootstrapTimeout = controllerVMRequestTimeout + 12*time.Second
 )
@@ -48,10 +42,30 @@ type ControlFile struct {
 	Controller ControllerIdentity `json:"controller"`
 }
 
+// PublicManifest describes an attached local workbench server's capabilities and identity.
+type PublicManifest struct {
+	APIProtocol  int             `json:"api_protocol"`
+	InstanceID   string          `json:"instance_id"`
+	Version      string          `json:"version"`
+	Platform     string          `json:"platform"`
+	Runtime      string          `json:"runtime"`
+	Capabilities map[string]bool `json:"capabilities"`
+}
+
+// ConnectionState describes the local desktop connection state.
+type ConnectionState struct {
+	State        string          `json:"state"`
+	ConnectionID string          `json:"connection_id,omitempty"`
+	InstanceID   string          `json:"instance_id,omitempty"`
+	Phase        string          `json:"phase,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	ErrorCode    string          `json:"error_code,omitempty"`
+	Manifest     *PublicManifest `json:"manifest,omitempty"`
+}
+
 // LaunchResponse is returned by POST /api/launch to native launchers and CLI helpers.
 type LaunchResponse struct {
 	ConfigPath     string             `json:"config_path,omitempty"`
-	ClientOnly     bool               `json:"client_only,omitempty"`
 	DesktopGateway bool               `json:"desktop_gateway,omitempty"`
 	URL            string             `json:"url"`
 	Controller     ControllerIdentity `json:"controller"`
@@ -59,25 +73,22 @@ type LaunchResponse struct {
 
 // DesktopCandidate describes a pending connection switch target in the desktop gateway.
 type DesktopCandidate struct {
-	ID         string                     `json:"id"`
-	Mode       string                     `json:"mode"`
-	Connection remotehost.ConnectionState `json:"connection"`
+	ID         string          `json:"id"`
+	Mode       string          `json:"mode"`
+	Connection ConnectionState `json:"connection"`
 }
 
-// ClientContext is returned by GET /api/client/context describing local/remote scope.
+// ClientContext is returned by GET /api/client/context describing desktop gateway connection state.
 type ClientContext struct {
-	DesktopGateway  bool                       `json:"desktop_gateway,omitempty"`
-	Candidate       *DesktopCandidate          `json:"candidate,omitempty"`
-	ClientOnly      bool                       `json:"client_only"`
-	Mode            string                     `json:"mode"`
-	ClientPlatform  string                     `json:"client_platform"`
-	ConnectionID    string                     `json:"connection_id"`
-	State           remotehost.ConnectionState `json:"connection"`
-	InstanceID      string                     `json:"instance_id,omitempty"`
-	HostID          string                     `json:"host_id,omitempty"`
-	HostFingerprint string                     `json:"host_fingerprint,omitempty"`
-	ServerPlatform  string                     `json:"server_platform"`
-	Name            string                     `json:"name,omitempty"`
+	DesktopGateway bool              `json:"desktop_gateway,omitempty"`
+	Candidate      *DesktopCandidate `json:"candidate,omitempty"`
+	Mode           string            `json:"mode"`
+	ClientPlatform string            `json:"client_platform"`
+	ConnectionID   string            `json:"connection_id"`
+	State          ConnectionState   `json:"connection"`
+	InstanceID     string            `json:"instance_id,omitempty"`
+	ServerPlatform string            `json:"server_platform"`
+	Name           string            `json:"name,omitempty"`
 }
 
 // DesktopConfigPath returns the desktop-entry profile's config.json path for fullConfig.
@@ -367,9 +378,6 @@ func (c *ControllerClient) BindConnection(expected string) (ClientContext, error
 	if current.DesktopGateway && (expected == "" || current.Mode == "none") {
 		return current, errors.New("请先选择工作环境，再重新进行文件操作")
 	}
-	if current.Mode == "remote" && (expected == "" || current.State.State != "connected") {
-		return current, errors.New("远程连接不可用，请重新连接后选择文件")
-	}
 	if expected != "" && expected != current.ConnectionID {
 		return current, errors.New("连接已经切换，请在当前主机重新选择文件")
 	}
@@ -406,43 +414,8 @@ func ControllerHasVM(profile string) (bool, error) {
 	return ControllerVMState(profile)
 }
 
-// ControllerVMOwners enumerates active VM or container process owners recorded under profile.
+// ControllerVMOwners enumerates active VM process owners recorded under profile.
 func ControllerVMOwners(profile string) ([]string, error) {
-	binding, err := guestos.LoadWindowsProfile(profile)
-	if err != nil {
-		return nil, err
-	}
-	if binding != nil {
-		if binding.Remote() {
-			return nil, nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), WindowsVMProbeTimeout)
-		defer cancel()
-		state, err := guestos.WindowsVMResources(ctx, profile, 0, 0)
-		if err != nil {
-			return nil, err
-		}
-		if state.State == "" {
-			return nil, errors.New("无法确认已绑定 Windows 客机的运行状态，现有环境保持不变")
-		}
-		if state.State == "Off" || state.State == "Saved" {
-			return nil, nil
-		}
-		return []string{fmt.Sprintf("windows/%s/%s", binding.VMID, state.State)}, nil
-	}
-	if containerenv.Configured(profile) {
-		environment, err := containerenv.Load(profile)
-		if err != nil {
-			return nil, err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		state, err := environment.State(ctx)
-		if err != nil || !state.Running {
-			return nil, err
-		}
-		return []string{fmt.Sprintf("%s/%d", state.ContainerID, state.PID)}, nil
-	}
 	records, err := filepath.Glob(filepath.Join(profile, "state", "lima", "*", "cage-running.json"))
 	if err != nil {
 		return nil, err

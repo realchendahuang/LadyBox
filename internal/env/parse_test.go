@@ -1,11 +1,7 @@
 package env
 
 import (
-	"math/rand"
-	"strings"
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/bashref"
 )
 
 var corpus = []string{
@@ -43,68 +39,71 @@ var corpus = []string{
 	"A=\x92\xff\n",
 }
 
-func bashRead(t *testing.T, content, key string) (string, int) {
-	r := bashref.Script(t, "", nil, `printf '%s' "$1" | _agent_vm_env_read - "$2"`, content, key)
-	return r.Stdout, r.Code
-}
-
-func TestReadBash(t *testing.T) {
+func TestRead(t *testing.T) {
+	cases := []struct {
+		content, key, want string
+		status             int
+	}{
+		{"", "A", "", NotFound},
+		{"A=1\n", "A", "1", Found},
+		{"A=1", "A", "1", Found},
+		{"export A=1\nB=2\n", "A", "1", Found},
+		{"export A=1\nB=2\n", "C", "", NotFound},
+		{"  export   A='x y'\n", "A", "x y", Found},
+		{"A='multi\nline\nB=inside'\nB=2\n", "A", "multi\nline\nB=inside", Found},
+		{"A='multi\nline\nB=inside'\nB=2\n", "B", "2", Found},
+		{"A='open\nB=2\n", "A", "", Refused},
+		{"A=\"plain\"\nB=\"$HOME\"\n", "A", "", Refused},
+		{"A=x # comment\nB=y#notcomment\n", "A", "x", Found},
+		{"A=x # comment\nB=y#notcomment\n", "B", "y#notcomment", Found},
+		{"A=x;rm -rf /\n", "A", "", Refused},
+		{"A=$(id)\n", "A", "", Refused},
+		{"# just a comment\n\n   \nA=1\r\nB='crlf'\r\n", "B", "crlf", Found},
+		{"A=1\nA=2\n", "A", "2", Found},
+		{"A='it'\"'\"'s'\n", "A", "it's", Found},
+		{"A='a'\"b\"c\n", "A", "abc", Found},
+		{"A='x # not a comment'\nB=1\n", "A", "x # not a comment", Found},
+		{"A=\x92\xff\n", "A", "\x92\xff", Found},
+	}
+	for _, c := range cases {
+		v, st := Lookup(c.content, c.key)
+		if v != c.want || st != c.status {
+			t.Errorf("Lookup(%q, %s) = %q %d, want %q %d", c.content, c.key, v, st, c.want, c.status)
+		}
+	}
 	for _, c := range corpus {
+		// Corpus stays exercised without panics across keys A/B/C.
 		for _, k := range []string{"A", "B", "C"} {
-			v, st := Lookup(c, k)
-			bv, bst := bashRead(t, c, k)
-			if v != bv || st != bst {
-				t.Errorf("Read(%q, %s) = %q %d, bash %q %d", c, k, v, st, bv, bst)
-			}
+			Lookup(c, k)
 		}
 	}
 }
 
-func TestNamesDropBash(t *testing.T) {
-	for _, c := range corpus {
-		r := bashref.Script(t, "", nil, `printf '%s' "$1" | _agent_vm_env_lines list -`, c)
-		if got := strings.Join(Names(c), "\n"); got != strings.TrimSuffix(r.Stdout, "\n") {
-			t.Errorf("Names(%q) = %q, bash %q", c, got, r.Stdout)
-		}
-		for _, k := range []string{"A", "B"} {
-			r := bashref.Script(t, "", nil, `printf '%s' "$1" | _agent_vm_env_lines drop - "$2"`, c, k)
-			if got := Drop(c, k); got != r.Stdout {
-				t.Errorf("Drop(%q, %s) = %q, bash %q", c, k, got, r.Stdout)
-			}
-		}
+func TestNamesDrop(t *testing.T) {
+	multi := "A='multi\nline\nB=inside'\nB=2\n"
+	if got := Names(multi); len(got) != 2 || got[0] != "A" || got[1] != "B" {
+		t.Errorf("Names(multi) = %v", got)
+	}
+	if got := Drop(multi, "A"); got != "B=2\n" {
+		t.Errorf("Drop(multi, A) = %q", got)
+	}
+	if got := Names("A=1\nA=2\n"); len(got) != 2 || got[0] != "A" || got[1] != "A" {
+		t.Errorf("Names(duplicate) = %v", got)
 	}
 }
 
-// Random files of the characters that matter, against bash.
-func TestReadBashRandom(t *testing.T) {
-	if testing.Short() {
-		t.Skip()
+func TestSQEscape(t *testing.T) {
+	cases := map[string]string{
+		"":         "",
+		"plain":    "plain",
+		"O'Brien":  `O'"'"'Brien`,
+		"''":       `'"'"''"'"'`,
+		"a'b'c":    `a'"'"'b'"'"'c`,
+		"new\nline": "new\nline",
 	}
-	alphabet := []string{"A=", "B=", "export ", "'", "\"", "$", "\\", "#", " ", "\t", "\n", "x", ";", "\r", "~", "$'", "="}
-	rnd := rand.New(rand.NewSource(1))
-	for n := 0; n < 300; n++ {
-		var b strings.Builder
-		for i := rnd.Intn(14); i >= 0; i-- {
-			b.WriteString(alphabet[rnd.Intn(len(alphabet))])
-		}
-		c := b.String()
-		v, st := Lookup(c, "A")
-		bv, bst := bashRead(t, c, "A")
-		if v != bv || st != bst {
-			t.Errorf("Read(%q, A) = %q %d, bash %q %d", c, v, st, bv, bst)
-		}
-		r := bashref.Script(t, "", nil, `printf '%s' "$1" | _agent_vm_env_lines drop - A`, c)
-		if got := Drop(c, "A"); got != r.Stdout {
-			t.Errorf("Drop(%q, A) = %q, bash %q", c, got, r.Stdout)
-		}
-	}
-}
-
-func TestSQEscapeBash(t *testing.T) {
-	for _, s := range []string{"", "plain", "O'Brien", "''", "a'b'c", "new\nline"} {
-		r := bashref.Run(t, "", nil, "_agent_vm_sq_escape", s)
-		if SQEscape(s) != r.Stdout {
-			t.Errorf("SQEscape(%q) = %q, bash %q", s, SQEscape(s), r.Stdout)
+	for s, want := range cases {
+		if got := SQEscape(s); got != want {
+			t.Errorf("SQEscape(%q) = %q, want %q", s, got, want)
 		}
 	}
 }

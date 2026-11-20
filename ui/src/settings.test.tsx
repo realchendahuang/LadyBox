@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionRoot } from "./motion";
 import { SettingsPanel, type SettingsValues } from "./settings";
-import { clientKeyboard, useClientContextStore } from "./stores";
+import { useClientContextStore } from "./stores";
 
 const mockApi = vi.fn();
 
@@ -92,7 +92,6 @@ describe("SettingsPanel", () => {
     const status = {
       ready: true,
       vm_running: true,
-      guest_system: "debian-13",
       can_restore: false,
       local_vm_storage: false,
       job: { running: false },
@@ -172,7 +171,7 @@ describe("SettingsPanel", () => {
         <MotionRoot reducedMotion="always">
           <SettingsPanel
             current={makeCurrentSettings({ auto_timezone: true, auto_language: true })}
-            status={{ ready: true, vm_running: false, guest_system: "debian-13" }}
+            status={{ ready: true, vm_running: false }}
             initialSection="region"
             onClose={vi.fn()}
             onSaved={vi.fn()}
@@ -194,38 +193,13 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("combobox", { name: "系统语言" })).toBeEnabled();
   });
 
-  it("saves keyboard habit locally in remote client mode without changing server draft", () => {
-    useClientContextStore.getState().setContext({
-      mode: "remote",
-      connection_id: "conn-1",
-    });
-
-    render(
-      <QueryClientProvider client={makeTestClient()}>
-        <MotionRoot reducedMotion="always">
-          <SettingsPanel
-            current={makeCurrentSettings({ keyboard: "mac" })}
-            status={{ ready: true, vm_running: false, guest_system: "debian-13" }}
-            onClose={vi.fn()}
-            onSaved={vi.fn()}
-            onConfirm={vi.fn(async () => true)}
-          />
-        </MotionRoot>
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(screen.getByLabelText("客机原生快捷键"));
-    expect(clientKeyboard("mac")).toBe("native");
-    expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
-  });
-
   it("filters environment & recovery sub-tabs in the project section", async () => {
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/environment/resources") {
-        return { runtime: "container" };
+        return { runtime: "lima" };
       }
       if (path === "/environment/versions") {
-        return { guest_system: "debian-13", tools: {} };
+        return { tools: {} };
       }
       if (path === "/diagnostics") {
         return { bytes: 2048, files: 2 };
@@ -238,7 +212,7 @@ describe("SettingsPanel", () => {
         <MotionRoot reducedMotion="always">
           <SettingsPanel
             current={makeCurrentSettings()}
-            status={{ ready: true, vm_running: true, guest_system: "debian-13" }}
+            status={{ ready: true, vm_running: true }}
             initialSection="project"
             onClose={vi.fn()}
             onSaved={vi.fn()}

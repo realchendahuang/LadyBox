@@ -13,11 +13,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -35,7 +33,6 @@ type fakeRuntime struct {
 	ready               bool
 	closing             bool
 	guestUpdateRequired bool
-	winProfile          *guestos.WindowsProfile
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	opLock              testTryLock
@@ -54,34 +51,32 @@ func newFakeRuntime(t *testing.T) *fakeRuntime {
 	}
 }
 
-func (r *fakeRuntime) Profile() string                        { return r.profile }
-func (r *fakeRuntime) ConfigPath() string                     { return "" }
-func (r *fakeRuntime) Exe() string                            { return "cage" }
-func (r *fakeRuntime) Origin() string                         { return r.origin }
-func (r *fakeRuntime) InstanceID() string                     { return "test-instance" }
-func (r *fakeRuntime) IsReady() bool                          { r.mu.Lock(); defer r.mu.Unlock(); return r.ready }
-func (r *fakeRuntime) SetReady(v bool)                        { r.mu.Lock(); r.ready = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsClosing() bool                        { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
-func (r *fakeRuntime) SetClosing(v bool)                      { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsVMRunning() bool                      { return r.IsReady() }
-func (r *fakeRuntime) IsClientOnly() bool                     { return false }
-func (r *fakeRuntime) IsDesktopEntry() bool                   { return false }
-func (r *fakeRuntime) LocalVMStorage() bool                   { return true }
-func (r *fakeRuntime) StorageRecoveryRequired() bool          { return false }
-func (r *fakeRuntime) MacSetupPending() bool                  { return false }
-func (r *fakeRuntime) IsGuestUpdateRequired() bool            { r.mu.Lock(); defer r.mu.Unlock(); return r.guestUpdateRequired }
-func (r *fakeRuntime) SetGuestUpdateRequired(v bool)          { r.mu.Lock(); r.guestUpdateRequired = v; r.mu.Unlock() }
-func (r *fakeRuntime) GuestCredentials() core.GuestCredentials { return core.GuestCredentials{} }
-func (r *fakeRuntime) ToolsNetworkAllowed() bool              { return true }
-func (r *fakeRuntime) DesktopKey() ([]byte, error)            { return nil, nil }
-func (r *fakeRuntime) WindowsCapabilities() (map[string]bool, string, bool) {
-	return nil, "", false
+func (r *fakeRuntime) Profile() string               { return r.profile }
+func (r *fakeRuntime) ConfigPath() string            { return "" }
+func (r *fakeRuntime) Exe() string                   { return "cage" }
+func (r *fakeRuntime) Origin() string                { return r.origin }
+func (r *fakeRuntime) InstanceID() string            { return "test-instance" }
+func (r *fakeRuntime) IsReady() bool                 { r.mu.Lock(); defer r.mu.Unlock(); return r.ready }
+func (r *fakeRuntime) SetReady(v bool)               { r.mu.Lock(); r.ready = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsClosing() bool               { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
+func (r *fakeRuntime) SetClosing(v bool)             { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsVMRunning() bool             { return r.IsReady() }
+func (r *fakeRuntime) IsDesktopEntry() bool          { return false }
+func (r *fakeRuntime) LocalVMStorage() bool          { return true }
+func (r *fakeRuntime) StorageRecoveryRequired() bool { return false }
+func (r *fakeRuntime) IsGuestUpdateRequired() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.guestUpdateRequired
 }
-func (r *fakeRuntime) WindowsRemoteHome() string               { return "" }
-func (r *fakeRuntime) RefreshWindowsComponents()               {}
-func (r *fakeRuntime) MacOSProfile() *guestos.MacOSProfile     { return nil }
-func (r *fakeRuntime) WindowsProfile() *guestos.WindowsProfile { r.mu.Lock(); defer r.mu.Unlock(); return r.winProfile }
-func (r *fakeRuntime) SetWindowsProfile(p *guestos.WindowsProfile) { r.mu.Lock(); r.winProfile = p; r.mu.Unlock() }
+func (r *fakeRuntime) SetGuestUpdateRequired(v bool) {
+	r.mu.Lock()
+	r.guestUpdateRequired = v
+	r.mu.Unlock()
+}
+func (r *fakeRuntime) GuestCredentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (r *fakeRuntime) ToolsNetworkAllowed() bool               { return true }
+func (r *fakeRuntime) DesktopKey() ([]byte, error)             { return nil, nil }
 func (r *fakeRuntime) OpLocker() core.TryLocker                { return &r.opLock }
 func (r *fakeRuntime) OpTryLock() bool                         { return r.opLock.TryLock() }
 func (r *fakeRuntime) OpUnlock()                               { r.opLock.Unlock() }
@@ -99,10 +94,9 @@ func (r *fakeRuntime) BeginActivity(parent context.Context) (context.Context, fu
 	}
 	return parent, func() {}, nil
 }
-func (r *fakeRuntime) SetMacSetupProjectsChecked(time.Time) {}
-func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{}  { return nil }
-func (r *fakeRuntime) IncProjectOperationWaiters()          {}
-func (r *fakeRuntime) DecProjectOperationWaiters()          {}
+func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{} { return nil }
+func (r *fakeRuntime) IncProjectOperationWaiters()         {}
+func (r *fakeRuntime) DecProjectOperationWaiters()         {}
 func (r *fakeRuntime) LockProjectOperation(context.Context) bool {
 	return true
 }
@@ -132,46 +126,38 @@ type fakeSafety struct {
 }
 
 func (s *fakeSafety) RunSafetyCheck() error                                       { return nil }
-func (s *fakeSafety) CheckMacOSNetwork() error                                    { return nil }
-func (s *fakeSafety) MacOSGuestObservation(context.Context, map[string]any) (core.MacOSGuestObservation, error) {
-	return core.MacOSGuestObservation{}, nil
-}
-func (s *fakeSafety) GuestSettingsOK(core.MacOSGuestObservation, cage.Config) bool { return true }
-func (s *fakeSafety) MonitorSafety()                                               {}
-func (s *fakeSafety) CancelMonitor()                                               {}
-func (s *fakeSafety) MonitorNetwork(context.Context)                               {}
-func (s *fakeSafety) MonitorNetworkTick()                                          {}
-func (s *fakeSafety) CheckNetworkIfWanted() error                                  { return nil }
-func (s *fakeSafety) CurrentExitIP() string                                        { s.mu.Lock(); defer s.mu.Unlock(); return s.exitIP }
-func (s *fakeSafety) SetExitIP(ip string)                                          { s.mu.Lock(); s.exitIP = ip; s.mu.Unlock() }
-func (s *fakeSafety) LocationSnapshot() *core.Location                             { return nil }
-func (s *fakeSafety) NetworkPaused() bool                                          { s.mu.Lock(); defer s.mu.Unlock(); return s.paused }
-func (s *fakeSafety) ProxyNetworkLost() bool                                       { return false }
-func (s *fakeSafety) PauseVersion() uint64                                         { return 0 }
-func (s *fakeSafety) CurrentNetworkError() string                                  { return "" }
-func (s *fakeSafety) ClearExitObservations()                                       {}
-func (s *fakeSafety) SetMonitorError(string)                                       {}
-func (s *fakeSafety) PauseNetworkNow(string) error                                 { return nil }
-func (s *fakeSafety) RevokeNetworkNow(string, bool) error                          { return nil }
-func (s *fakeSafety) FinishLocationProbe(cage.Config, core.Location, error) error  { return nil }
-func (s *fakeSafety) GateClient() (*cage.GateClient, error)                        { return nil, nil }
-func (s *fakeSafety) PublishGate(cage.GateStatus)                                  {}
-func (s *fakeSafety) RecoverNetwork()                                              {}
-func (s *fakeSafety) SaveNetworkIntent(bool) error                                 { return nil }
-func (s *fakeSafety) ResumeNetworkIntentAt(uint64) error                           { return nil }
-func (s *fakeSafety) RestoreNetworkIntent() error                                  { return nil }
-func (s *fakeSafety) StartWindowsNetwork() error                                   { return nil }
-func (s *fakeSafety) CloseWindowsNetwork()                                         {}
-func (s *fakeSafety) SafetySnapshot() core.SafetySnapshot                          { return core.SafetySnapshot{} }
-func (s *fakeSafety) ApplyWindowsGuestSettings(context.Context, cage.Config) error { return nil }
+func (s *fakeSafety) MonitorSafety()                                              {}
+func (s *fakeSafety) CancelMonitor()                                              {}
+func (s *fakeSafety) MonitorNetwork(context.Context)                              {}
+func (s *fakeSafety) MonitorNetworkTick()                                         {}
+func (s *fakeSafety) CheckNetworkIfWanted() error                                 { return nil }
+func (s *fakeSafety) CurrentExitIP() string                                       { s.mu.Lock(); defer s.mu.Unlock(); return s.exitIP }
+func (s *fakeSafety) SetExitIP(ip string)                                         { s.mu.Lock(); s.exitIP = ip; s.mu.Unlock() }
+func (s *fakeSafety) LocationSnapshot() *core.Location                            { return nil }
+func (s *fakeSafety) NetworkPaused() bool                                         { s.mu.Lock(); defer s.mu.Unlock(); return s.paused }
+func (s *fakeSafety) ProxyNetworkLost() bool                                      { return false }
+func (s *fakeSafety) PauseVersion() uint64                                        { return 0 }
+func (s *fakeSafety) CurrentNetworkError() string                                 { return "" }
+func (s *fakeSafety) ClearExitObservations()                                      {}
+func (s *fakeSafety) SetMonitorError(string)                                      {}
+func (s *fakeSafety) PauseNetworkNow(string) error                                { return nil }
+func (s *fakeSafety) RevokeNetworkNow(string, bool) error                         { return nil }
+func (s *fakeSafety) FinishLocationProbe(cage.Config, core.Location, error) error { return nil }
+func (s *fakeSafety) GateClient() (*cage.GateClient, error)                       { return nil, nil }
+func (s *fakeSafety) PublishGate(cage.GateStatus)                                 {}
+func (s *fakeSafety) RecoverNetwork()                                             {}
+func (s *fakeSafety) SaveNetworkIntent(bool) error                                { return nil }
+func (s *fakeSafety) ResumeNetworkIntentAt(uint64) error                          { return nil }
+func (s *fakeSafety) RestoreNetworkIntent() error                                 { return nil }
+func (s *fakeSafety) SafetySnapshot() core.SafetySnapshot                         { return core.SafetySnapshot{} }
 
 type fakeTerminals struct {
-	mu          sync.Mutex
-	snapshots   []map[string]any
-	created     []core.TerminalRequest
-	removed     []string
-	createErr   error
-	byID        map[string]core.TerminalHandle
+	mu        sync.Mutex
+	snapshots []map[string]any
+	created   []core.TerminalRequest
+	removed   []string
+	createErr error
+	byID      map[string]core.TerminalHandle
 }
 
 func (f *fakeTerminals) HasLiveTerminals() bool { return false }
@@ -218,9 +204,6 @@ func (f *fakeTerminals) CreateTerminalLocked(req core.TerminalRequest) (core.Ter
 func (f *fakeTerminals) StartSessionWithPTY(*exec.Cmd, string, string, core.ClaudeSelection, func(), func() (core.TerminalPTY, error)) (core.TerminalHandle, error) {
 	return nil, nil
 }
-func (f *fakeTerminals) StartWindowsGuestTerminalRequest(*exec.Cmd, any) (core.TerminalPTY, error) {
-	return nil, nil
-}
 func (f *fakeTerminals) ReadClaudeGuestSnapshot(context.Context, string) (core.ClaudeGuestSnapshot, error) {
 	return core.ClaudeGuestSnapshot{}, nil
 }
@@ -237,18 +220,18 @@ func (f *fakeTerminals) Close() error { return nil }
 
 type fakeTerminalHandle struct{ id string }
 
-func (h fakeTerminalHandle) ID() string                          { return h.id }
-func (h fakeTerminalHandle) Summary() map[string]any             { return nil }
-func (h fakeTerminalHandle) OwnsConversation() bool              { return true }
-func (h fakeTerminalHandle) Done() <-chan struct{}               { return make(chan struct{}) }
-func (h fakeTerminalHandle) History() []byte                     { return nil }
+func (h fakeTerminalHandle) ID() string              { return h.id }
+func (h fakeTerminalHandle) Summary() map[string]any { return nil }
+func (h fakeTerminalHandle) OwnsConversation() bool  { return true }
+func (h fakeTerminalHandle) Done() <-chan struct{}   { return make(chan struct{}) }
+func (h fakeTerminalHandle) History() []byte         { return nil }
 func (h fakeTerminalHandle) EnqueueInput(context.Context, string) error {
 	return nil
 }
-func (h fakeTerminalHandle) StartCLIStartup()              {}
-func (h fakeTerminalHandle) FinishCLIStartup()             {}
+func (h fakeTerminalHandle) StartCLIStartup()               {}
+func (h fakeTerminalHandle) FinishCLIStartup()              {}
 func (h fakeTerminalHandle) SetConversation(string, string) {}
-func (h fakeTerminalHandle) SetConversationEnded()         {}
+func (h fakeTerminalHandle) SetConversationEnded()          {}
 
 type fakeMobile struct {
 	mu           sync.Mutex
@@ -271,8 +254,8 @@ func newFakeMobile(profile string) *fakeMobile {
 	}
 }
 
-func (m *fakeMobile) HasActiveTurns() bool                  { return len(m.AccountActiveCounts()) > 0 }
-func (m *fakeMobile) HasActiveAccountTurn(id string) bool   { return m.AccountActiveCounts()[id] > 0 }
+func (m *fakeMobile) HasActiveTurns() bool                { return len(m.AccountActiveCounts()) > 0 }
+func (m *fakeMobile) HasActiveAccountTurn(id string) bool { return m.AccountActiveCounts()[id] > 0 }
 func (m *fakeMobile) AccountActiveCounts() map[string]int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -282,11 +265,7 @@ func (m *fakeMobile) AccountActiveCounts() map[string]int {
 	}
 	return out
 }
-func (m *fakeMobile) StopAllTurns()                                {}
-func (m *fakeMobile) PairedPhoneRoom(*gin.Context) context.Context { return context.Background() }
-func (m *fakeMobile) RestorePhone() error                          { return nil }
-func (m *fakeMobile) StopPhone()                                   {}
-func (m *fakeMobile) PhoneStatusMessage() string                   { return "" }
+func (m *fakeMobile) StopAllTurns() {}
 func (m *fakeMobile) MobileAuthorized(context.Context) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -334,34 +313,11 @@ func (m *fakeMobile) SaveMobileRecordTerminalID(id, termID string) error {
 	}
 	return nil
 }
-func (m *fakeMobile) SaveMobileRecordSwitch(record *core.MobileRecord) error {
-	m.putRecord(record)
-	return nil
-}
-func (m *fakeMobile) SetMobileSwitchPolicy(id, policy string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	rec, ok := m.records[id]
-	if !ok {
-		return os.ErrNotExist
-	}
-	if rec.Switch != nil && rec.Switch.Phase != "completed" {
-		return fmt.Errorf("账号交接中，请等待完成后修改授权")
-	}
-	rec.SwitchPolicy = policy
-	return nil
-}
 func (m *fakeMobile) RunCLIChannel(ctx context.Context, mode string, input, output any) error {
 	if m.channelFn != nil {
 		return m.channelFn(ctx, mode, input, output)
 	}
 	return nil
-}
-func (m *fakeMobile) WindowsConversationInput(*core.MobileRecord, map[string]any) error { return nil }
-func (m *fakeMobile) WindowsCLIRequest(context.Context, map[string]any, any) error    { return nil }
-func (m *fakeMobile) MacOSLegacyWorkspace(*core.MobileRecord) string                  { return "" }
-func (m *fakeMobile) CreateWindowsCLITerminal(core.TerminalRequest) (core.TerminalHandle, error) {
-	return nil, nil
 }
 func (m *fakeMobile) CheckFoldersIdle(context.Context, []string, []string, bool) error { return nil }
 func (m *fakeMobile) PrepareCLIConnection(core.TerminalHandle, string)                 {}
@@ -386,7 +342,7 @@ func (m *fakeMobile) StopTerminalConversation(context.Context, core.MobileSessio
 	return core.MobileSession{}, nil
 }
 func (m *fakeMobile) SetSessionArchived(string, bool, context.Context) error { return nil }
-func (m *fakeMobile) TerminalSummaries() []map[string]any                   { return nil }
+func (m *fakeMobile) TerminalSummaries() []map[string]any                    { return nil }
 
 type fakeEvents struct {
 	mu     sync.Mutex

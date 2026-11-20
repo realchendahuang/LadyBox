@@ -124,10 +124,7 @@ func (s *Service) handleDiagnosticExport(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 		defer cancel()
 		var err error
-		if s.macosGuest != nil || s.windowsGuest != nil {
-			guest, err = s.nativeGuestDiagnostics(ctx)
-		} else {
-			guest, err = s.Guest(ctx, `sudo python3 - <<'CAGE_DIAGNOSTIC_JOURNAL'
+		guest, err = s.Guest(ctx, `sudo python3 - <<'CAGE_DIAGNOSTIC_JOURNAL'
 import subprocess, sys
 result = subprocess.run(['journalctl','--namespace=workbench','--no-pager','-o','short-iso','-n','150','--since','14 days ago'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True)
 data = result.stdout
@@ -136,7 +133,6 @@ if len(data) > 49152:
     data = data.partition(b'\n')[2]
 sys.stdout.buffer.write(data)
 CAGE_DIAGNOSTIC_JOURNAL`)
-		}
 		if err != nil {
 			guest = nil
 			guestState = "guest collection failed"
@@ -162,39 +158,10 @@ func ExportDiagnostics(configPath, destination string) error {
 
 // ExportDiagnosticsForConnection exports diagnostics for a specific desktop connection ID.
 func ExportDiagnosticsForConnection(configPath, connectionID, destination string) error {
-	return exportDiagnostics(configPath, connectionID, destination, false)
+	return exportDiagnostics(configPath, connectionID, destination)
 }
 
-// ExportAgentDiagnostics pins the owning local workload and uses its native
-// launcher proof. The output is exclusive even if another writer races it.
-func ExportAgentDiagnostics(configPath, destination string) error {
-	return exportDiagnostics(configPath, "local", destination, true)
-}
-
-func connectAgentController(ctx context.Context, configPath string) (*core.ControllerClient, error) {
-	c, err := core.ConnectController(filepath.Dir(configPath))
-	if err != nil {
-		return nil, err
-	}
-	fail := func(err error) (*core.ControllerClient, error) {
-		c.Close()
-		return nil, err
-	}
-	want, err := core.CurrentController()
-	if err != nil || !want.Matches(c.Launch.Controller) || c.Launch.DesktopGateway || c.Launch.ClientOnly ||
-		filepath.Clean(c.Launch.ConfigPath) != filepath.Clean(configPath) {
-		return fail(errors.New("controller mismatch"))
-	}
-	u, _ := url.Parse(c.Launch.URL)
-	code, err := c.CallContext(ctx, http.MethodPost, "/api/session", map[string]string{"token": u.Fragment}, nil)
-	if err != nil || code != http.StatusOK {
-		return fail(errors.New("无法创建诊断导出会话"))
-	}
-	c.SetTrustedViewCookie(u)
-	return c, nil
-}
-
-func exportDiagnostics(configPath, connectionID, destination string, agentLocal bool) error {
+func exportDiagnostics(configPath, connectionID, destination string) error {
 	if !filepath.IsAbs(destination) {
 		return errors.New("请选择本机绝对保存路径")
 	}
@@ -212,13 +179,7 @@ func exportDiagnostics(configPath, connectionID, destination string, agentLocal 
 		return err
 	}
 	export := func() error {
-		var c *core.ControllerClient
-		var e error
-		if agentLocal {
-			c, e = connectAgentController(context.Background(), configPath)
-		} else {
-			c, e = core.ConnectController(profile)
-		}
+		c, e := core.ConnectController(profile)
 		if e != nil {
 			if connectionID != "" && connectionID != "local" {
 				return errors.New("远程连接不可用，无法导出云端诊断包")
@@ -229,27 +190,22 @@ func exportDiagnostics(configPath, connectionID, destination string, agentLocal 
 			return store.Export(f, version.Version, nil, "controller unavailable or invalid; host logs only")
 		}
 		defer c.Close()
-		if !agentLocal {
-			parsed, e := url.Parse(c.Launch.URL)
-			if e != nil {
-				return e
-			}
-			ticket := parsed.Fragment
-			code, e := c.Call(http.MethodPost, "/api/session", map[string]string{"token": ticket}, nil)
-			if e != nil || code != http.StatusOK {
-				return errors.New("无法创建诊断导出会话，请重新打开 Cage")
-			}
-			if _, err := c.BindConnection(connectionID); err != nil {
-				return err
-			}
+		parsed, e := url.Parse(c.Launch.URL)
+		if e != nil {
+			return e
+		}
+		ticket := parsed.Fragment
+		code, e := c.Call(http.MethodPost, "/api/session", map[string]string{"token": ticket}, nil)
+		if e != nil || code != http.StatusOK {
+			return errors.New("无法创建诊断导出会话，请重新打开 Cage")
+		}
+		if _, err := c.BindConnection(connectionID); err != nil {
+			return err
 		}
 		c.Client.Timeout = 30 * time.Second
 		req, err := http.NewRequest(http.MethodGet, c.Origin+"/api/diagnostics/export", nil)
 		if err != nil {
 			return err
-		}
-		if agentLocal {
-			req.Header.Set(core.ConnectionHeader, "local")
 		}
 		response, e := c.Client.Do(req)
 		if e != nil {
@@ -284,9 +240,6 @@ func exportDiagnostics(configPath, connectionID, destination string, agentLocal 
 		return errors.New("诊断包未完整生成，请重新导出")
 	}
 	_ = archive.Close()
-	if agentLocal {
-		return os.Link(temp, destination)
-	}
 	// Never follow a destination symlink or replace a directory.
 	if st, e := os.Lstat(destination); e == nil && !st.Mode().IsRegular() {
 		return errors.New("请选择普通文件作为保存位置")

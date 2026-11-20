@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 )
 
@@ -18,7 +17,7 @@ func TestCreationPreferencesSurviveRetry(t *testing.T) {
 		Hostname: "lady-dev",
 		Username: "alice",
 	}
-	if err := h.svc.prepareGuestProfile(&opts, guestos.Debian13); err != nil {
+	if err := h.svc.prepareGuestProfile(&opts); err != nil {
 		t.Fatalf("initial prepareGuestProfile: %v", err)
 	}
 	loaded, err := guestprofile.Load(h.svc.profile)
@@ -28,11 +27,11 @@ func TestCreationPreferencesSurviveRetry(t *testing.T) {
 	if loaded.Options.Hostname != "lady-dev" || loaded.Options.Username != "alice" {
 		t.Fatalf("unexpected saved profile options: %+v", loaded.Options)
 	}
-	if err := h.svc.prepareGuestProfile(&opts, guestos.Debian13); err != nil {
+	if err := h.svc.prepareGuestProfile(&opts); err != nil {
 		t.Fatalf("identical retry failed: %v", err)
 	}
 	changed := guestprofile.Options{Hostname: "other-host", Username: "alice"}
-	if err := h.svc.prepareGuestProfile(&changed, guestos.Debian13); err == nil {
+	if err := h.svc.prepareGuestProfile(&changed); err == nil {
 		t.Fatal("expected error when retrying with modified creation options")
 	}
 }
@@ -89,14 +88,14 @@ func TestLegacyContainerRetainsItsGuestAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := h.svc.prepareGuestProfile(nil, guestos.Debian13); err != nil {
+	if err := h.svc.prepareGuestProfile(nil); err != nil {
 		t.Fatalf("prepareGuestProfile nil on legacy env: %v", err)
 	}
 	if loaded, err := guestprofile.Load(h.svc.profile); err != nil || loaded != nil {
 		t.Fatalf("legacy env should not synthesize guestprofile: loaded=%v err=%v", loaded, err)
 	}
 	opts := guestprofile.Options{Hostname: "overwrite"}
-	if err := h.svc.prepareGuestProfile(&opts, guestos.Debian13); err == nil {
+	if err := h.svc.prepareGuestProfile(&opts); err == nil {
 		t.Fatal("expected existing legacy env to reject custom creation profile")
 	}
 }
@@ -109,10 +108,7 @@ func TestReselectValidatesSavedGraphicsWhenPreferencesOmitted(t *testing.T) {
 	}, "linux"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.prepareGuestProfile(nil, guestos.MacOS); err == nil {
-		t.Fatal("expected saved Linux-only graphics option to fail validation against macOS guest")
-	}
-	if err := h.svc.prepareGuestProfile(nil, guestos.Debian13); err != nil {
+	if err := h.svc.prepareGuestProfile(nil); err != nil {
 		t.Fatalf("expected saved Linux graphics option to succeed for Debian: %v", err)
 	}
 }

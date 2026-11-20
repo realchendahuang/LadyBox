@@ -18,7 +18,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"golang.org/x/crypto/ssh"
@@ -46,8 +45,6 @@ type fakeRuntime struct {
 	vmRunning           bool
 	guestUpdateRequired bool
 	creds               core.GuestCredentials
-	macProfile          *guestos.MacOSProfile
-	winProfile          *guestos.WindowsProfile
 	lifetimeCtx         context.Context
 	lifetimeCancel      context.CancelFunc
 }
@@ -108,7 +105,6 @@ func (f *fakeRuntime) IsVMRunning() bool {
 	defer f.mu.Unlock()
 	return f.vmRunning
 }
-func (f *fakeRuntime) IsClientOnly() bool            { return false }
 func (f *fakeRuntime) IsDesktopEntry() bool          { return false }
 func (f *fakeRuntime) LocalVMStorage() bool          { return true }
 func (f *fakeRuntime) StorageRecoveryRequired() bool { return false }
@@ -127,45 +123,29 @@ func (f *fakeRuntime) ToolsNetworkAllowed() bool { return false }
 func (f *fakeRuntime) DesktopKey() ([]byte, error) {
 	return nil, nil
 }
-func (f *fakeRuntime) WindowsCapabilities() (map[string]bool, string, bool) {
-	return nil, "", false
-}
-func (f *fakeRuntime) WindowsRemoteHome() string     { return "" }
-func (f *fakeRuntime) RefreshWindowsComponents()     {}
-func (f *fakeRuntime) MacOSProfile() *guestos.MacOSProfile {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.macProfile
-}
-func (f *fakeRuntime) WindowsProfile() *guestos.WindowsProfile {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.winProfile
-}
-func (f *fakeRuntime) OpLocker() core.TryLocker              { return nil }
-func (f *fakeRuntime) OpTryLock() bool                       { return true }
-func (f *fakeRuntime) OpUnlock()                             {}
-func (f *fakeRuntime) SafetyLocker() sync.Locker             { return &sync.Mutex{} }
-func (f *fakeRuntime) LifetimeContext() context.Context      { return f.lifetimeCtx }
+func (f *fakeRuntime) OpLocker() core.TryLocker         { return nil }
+func (f *fakeRuntime) OpTryLock() bool                  { return true }
+func (f *fakeRuntime) OpUnlock()                        {}
+func (f *fakeRuntime) SafetyLocker() sync.Locker        { return &sync.Mutex{} }
+func (f *fakeRuntime) LifetimeContext() context.Context { return f.lifetimeCtx }
 func (f *fakeRuntime) ControlContext() (context.Context, context.CancelFunc) {
 	return context.WithCancel(f.lifetimeCtx)
 }
 func (f *fakeRuntime) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	return parent, func() {}, nil
 }
-func (f *fakeRuntime) SetMacSetupProjectsChecked(time.Time) {}
 func (f *fakeRuntime) NetworkMonitorDone() <-chan struct{} {
 	ch := make(chan struct{})
 	close(ch)
 	return ch
 }
-func (f *fakeRuntime) IncProjectOperationWaiters()        {}
-func (f *fakeRuntime) DecProjectOperationWaiters()        {}
+func (f *fakeRuntime) IncProjectOperationWaiters()               {}
+func (f *fakeRuntime) DecProjectOperationWaiters()               {}
 func (f *fakeRuntime) LockProjectOperation(context.Context) bool { return true }
 func (f *fakeRuntime) Shutdown()                                 {}
 
 type fakeGuestExecutor struct {
-	sshCmdFn    func(ctx context.Context, args ...string) *exec.Cmd
+	sshCmdFn     func(ctx context.Context, args ...string) *exec.Cmd
 	guestQuickFn func(ctx context.Context, cmd string) ([]byte, error)
 }
 
@@ -191,22 +171,17 @@ func (g *fakeGuestExecutor) SSHCommand(ctx context.Context, args ...string) *exe
 func (g *fakeGuestExecutor) SSHCommandWithForwarding(ctx context.Context, args ...string) *exec.Cmd {
 	return g.SSHCommand(ctx, args...)
 }
-func (g *fakeGuestExecutor) MacOSSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
-	return g.SSHCommand(ctx, args...)
-}
 func (g *fakeGuestExecutor) SSHTarget() string                        { return "cage-guest" }
 func (g *fakeGuestExecutor) LinuxTemplate(s string) (string, error)   { return s, nil }
 func (g *fakeGuestExecutor) LinuxPathHasPrefix(p, prefix string) bool { return false }
 func (g *fakeGuestExecutor) RunMaintenanceScript(context.Context, string, io.Writer, io.Writer) error {
 	return nil
 }
-func (g *fakeGuestExecutor) RemoteWindowsCLIWorkspace(p string) (string, error) { return p, nil }
-func (g *fakeGuestExecutor) InspectVMLayout() (bool, bool)                      { return true, true }
-func (g *fakeGuestExecutor) WindowsStatusHome(context.Context) (string, error)  { return "", nil }
-func (g *fakeGuestExecutor) Credentials() core.GuestCredentials                 { return core.GuestCredentials{} }
-func (g *fakeGuestExecutor) EnvironmentDir() string                             { return "" }
-func (g *fakeGuestExecutor) InstanceDir() string                                { return "" }
-func (g *fakeGuestExecutor) Workspace() string                                  { return "" }
+func (g *fakeGuestExecutor) InspectVMLayout() (bool, bool)      { return true, true }
+func (g *fakeGuestExecutor) Credentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (g *fakeGuestExecutor) EnvironmentDir() string             { return "" }
+func (g *fakeGuestExecutor) InstanceDir() string                { return "" }
+func (g *fakeGuestExecutor) Workspace() string                  { return "" }
 
 type fakeGuestAPI struct {
 	fn func(ctx context.Context, token, method, path string, body []byte) ([]byte, error)

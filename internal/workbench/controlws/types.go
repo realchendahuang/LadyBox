@@ -20,10 +20,9 @@ const (
 	EventSafety         EventType = "safety"
 	EventClaudeAccounts EventType = "claude.accounts"
 	EventDiagnostics    EventType = "diagnostics"
-	EventDesktopStatus  EventType = "desktop.status"
 )
 
-// AllTopics lists the seven domain event streams multiplexed over /api/control/ws.
+// AllTopics lists the six domain event streams multiplexed over /api/control/ws.
 var AllTopics = []EventType{
 	EventStatus,
 	EventBrowserEvent,
@@ -31,7 +30,6 @@ var AllTopics = []EventType{
 	EventSafety,
 	EventClaudeAccounts,
 	EventDiagnostics,
-	EventDesktopStatus,
 }
 
 // Envelope is the sequence-numbered JSON frame emitted on /api/control/ws.
@@ -70,7 +68,6 @@ type HeartbeatPayload struct {
 type StatusPayload struct {
 	Ready                     bool            `json:"ready"`
 	VMRunning                 bool            `json:"vm_running"`
-	GuestSystem               string          `json:"guest_system,omitempty"`
 	Workspace                 string          `json:"workspace,omitempty"`
 	Job                       core.Job        `json:"job"`
 	Location                  *core.Location  `json:"location,omitempty"`
@@ -83,7 +80,7 @@ type StatusPayload struct {
 
 // BrowserEventPayload replaces the legacy /api/browser/events SSE stream.
 type BrowserEventPayload struct {
-	Kind      string          `json:"kind" enum:"snapshot,clipboard,native-clipboard,copy-expired"`
+	Kind      string          `json:"kind" enum:"snapshot,clipboard,copy-expired"`
 	EventID   string          `json:"event_id,omitempty"`
 	State     json.RawMessage `json:"state,omitempty"`
 	Clipboard json.RawMessage `json:"clipboard,omitempty"`
@@ -124,16 +121,4 @@ type DiagnosticsPayload struct {
 	Message   string `json:"message,omitempty"`
 	SizeBytes int64  `json:"size_bytes,omitempty"`
 	Count     int    `json:"count,omitempty"`
-}
-
-// DesktopStatusPayload pushes Claude Desktop availability and runtime status.
-type DesktopStatusPayload struct {
-	Installed         bool    `json:"installed"`
-	Version           string  `json:"version,omitempty"`
-	Running           bool    `json:"running"`
-	Failed            bool    `json:"failed"`
-	Managed           bool    `json:"managed"`
-	NativeUserSession bool    `json:"native_user_session,omitempty"`
-	DisplayScale      float64 `json:"display_scale,omitempty"`
-	FailureReason     string  `json:"failure_reason,omitempty"`
 }

@@ -445,12 +445,12 @@ func TestChromiumPrefetchFallsBackButPropagatesCancellation(t *testing.T) {
 func TestPinnedToolInstallerRejectsWrongHashBeforeInstalling(t *testing.T) {
 	dir := t.TempDir()
 	commands := map[string]string{
-		"flock":       "#!/bin/sh\nexit 0\n",
-		"dpkg":        "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else exit 1; fi\n",
-		"code-server": "#!/bin/sh\necho 1.0.0\n",
-		"curl":        "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = -o ]; then shift; printf altered-package > \"$1\"; exit; fi; shift; done\nexit 1\n",
-		"sha256sum":   "#!/bin/sh\ncat >/dev/null\nexit 1\n",
-		"sudo":        "#!/bin/sh\nprintf attempted > \"$AUDIT_INSTALL\"\nexit 0\n",
+		"flock":     "#!/bin/sh\nexit 0\n",
+		"dpkg":      "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else exit 1; fi\n",
+		"gh":        "#!/bin/sh\necho 'gh version 1.0.0 (2025-01-01)'\n",
+		"curl":      "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = -o ]; then shift; printf altered-package > \"$1\"; exit; fi; shift; done\nexit 1\n",
+		"sha256sum": "#!/bin/sh\ncat >/dev/null\nexit 1\n",
+		"sudo":      "#!/bin/sh\nprintf attempted > \"$AUDIT_INSTALL\"\nexit 0\n",
 	}
 	for name, content := range commands {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0755); err != nil {
@@ -458,7 +458,7 @@ func TestPinnedToolInstallerRejectsWrongHashBeforeInstalling(t *testing.T) {
 		}
 	}
 	installed := filepath.Join(dir, "installed")
-	cmd := exec.Command("bash", "-c", ToolInstallPrelude()+"\ncage_install_tool code-server")
+	cmd := exec.Command("bash", "-c", ToolInstallPrelude()+"\ncage_install_tool gh")
 	cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "AUDIT_INSTALL="+installed)
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "checksum mismatch") {
@@ -470,20 +470,20 @@ func TestPinnedToolInstallerRejectsWrongHashBeforeInstalling(t *testing.T) {
 }
 
 func TestPinnedToolVersionIgnoresFirstRunNotices(t *testing.T) {
-	for _, version := range []string{"4.144.0", "v4.144.1", "4.144.0-rc.1"} {
+	for _, version := range []string{"2.100.0", "v2.100.1", "2.100.0-rc.1"} {
 		t.Run(version, func(t *testing.T) {
 			dir := t.TempDir()
 			commands := map[string]string{
-				"code-server": "#!/bin/sh\nprintf '%s\\n' '[2026-11-05T14:58:49.600Z] info Wrote default config file' '" + version + " commit with Code 1.144.0'\n",
-				"dpkg":        "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else test \"$2\" = \"${EXPECTED_VERSION#v}\"; fi\n",
-				"curl":        "#!/bin/sh\necho unexpected-download >&2\nexit 90\n",
+				"gh":   "#!/bin/sh\nprintf 'gh version %s (2026-01-01)\\n' '" + version + "'\n",
+				"dpkg": "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else test \"$2\" = \"${EXPECTED_VERSION#v}\"; fi\n",
+				"curl": "#!/bin/sh\necho unexpected-download >&2\nexit 90\n",
 			}
 			for name, body := range commands {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command("bash", "-c", ToolInstallPrelude()+"\ncage_install_tool code-server")
+			cmd := exec.Command("bash", "-c", ToolInstallPrelude()+"\ncage_install_tool gh")
 			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "EXPECTED_VERSION="+version)
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "already meets") {

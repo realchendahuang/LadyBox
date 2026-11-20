@@ -136,7 +136,7 @@ func TestControlWSFreshConnectLiveAndReplay(t *testing.T) {
 	hub.Publish(string(EventDownloads), DownloadsPayload{Target: "desktop", Revision: 1})
 	hub.Publish(string(EventClaudeAccounts), ClaudeAccountsPayload{PendingLogin: "acc1"})
 	hub.Publish(string(EventDiagnostics), DiagnosticsPayload{Level: "warn", Message: "disk low"})
-	hub.Publish(string(EventDesktopStatus), DesktopStatusPayload{Installed: true, Running: true})
+	hub.Publish(string(EventBrowserEvent), BrowserEventPayload{Kind: "snapshot", State: json.RawMessage(`{"tabs":[]}`)})
 
 	// Reconnect with stale ?since=1 triggers ReplayTruncated + latest snapshots per topic.
 	ws3 := dialControlWS(t, origin, "?since=1")
@@ -146,13 +146,13 @@ func TestControlWSFreshConnectLiveAndReplay(t *testing.T) {
 	if !hp3.ReplayTruncated || hp3.Reset || hp3.OldestSeq != 4 || hp3.HeadSeq != 7 {
 		t.Fatalf("expected truncated replay hello, got %+v", hp3)
 	}
-	// Latest map still holds all 7 topics (seq 1..7) sorted ascending.
-	seen := make([]EventType, 0, 7)
-	for i := 0; i < 7; i++ {
+	// Latest map holds all 6 topics sorted ascending by latest sequence.
+	seen := make([]EventType, 0, 6)
+	for i := 0; i < 6; i++ {
 		ev := readEnvelope(t, ws3)
 		seen = append(seen, ev.Type)
 	}
-	if len(seen) != 7 || seen[0] != EventStatus || seen[6] != EventDesktopStatus {
+	if len(seen) != 6 || seen[0] != EventStatus || seen[5] != EventBrowserEvent {
 		t.Fatalf("unexpected truncated snapshot recovery events: %v", seen)
 	}
 
@@ -191,7 +191,7 @@ func TestControlWSOpenAPISchemasAndSlowClientEviction(t *testing.T) {
 	for _, name := range []string{
 		"ControlWsEnvelope", "ControlWsStatusPayload", "ControlWsBrowserEventPayload",
 		"ControlWsDownloadsPayload", "ControlWsSafetyPayload", "ControlWsClaudeAccountsPayload",
-		"ControlWsDiagnosticsPayload", "ControlWsDesktopStatusPayload",
+		"ControlWsDiagnosticsPayload",
 	} {
 		if spec.Components.Schemas[name] == nil {
 			t.Fatalf("missing schema %s", name)

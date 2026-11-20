@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -70,10 +68,6 @@ func (s *Service) mobileOpenTerminal(c *gin.Context) {
 			mode = "handoff"
 		}
 		query := map[string]any{"cli_id": record.CLIID, "config": record.GuestConfig, "workspace": record.GuestWorkspace}
-		if err := s.windowsConversationInput(record, query); err != nil {
-			core.AbortError(c, http.StatusConflict, err.Error())
-			return
-		}
 		if err := s.runCLIChannel(c.Request.Context(), mode, query, &state); err != nil {
 			core.AbortError(c, http.StatusServiceUnavailable, err.Error())
 			return
@@ -89,10 +83,6 @@ func (s *Service) mobileOpenTerminal(c *gin.Context) {
 						OK bool `json:"ok"`
 					}
 					resume := map[string]any{"cli_id": record.CLIID, "connection": record.Connection, "action": "resume"}
-					if err := s.windowsConversationInput(record, resume); err != nil {
-						core.AbortError(c, http.StatusConflict, err.Error())
-						return
-					}
 					if err := s.runCLIChannel(c.Request.Context(), "rpc", resume, &result); err != nil || !result.OK {
 						core.AbortError(c, http.StatusServiceUnavailable, "会话恢复暂未完成，请重试")
 						return
@@ -129,100 +119,6 @@ func (s *Service) mobileOpenTerminal(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, view)
-}
-
-func (s *Service) mobileApprovalResponse(c *gin.Context) {
-	view, ok := s.authorizedMobileSession(c)
-	if !ok {
-		return
-	}
-	var input MobileApprovalRequest
-	if !core.ReadJSON(c, &input) {
-		return
-	}
-	if !core.ValidMobileID(input.TurnID) || !core.ValidMobileID(input.ApprovalID) || input.Allow == nil {
-		core.AbortError(c, http.StatusBadRequest, "需要本次操作的完整确认")
-		return
-	}
-	if s.isTerminalConversation(view.ID) {
-		if len(view.Turns) == 0 || view.Turns[len(view.Turns)-1].ID != input.TurnID {
-			core.AbortError(c, http.StatusConflict, "审批轮次已变化，请重新读取会话")
-			return
-		}
-		result, err := s.terminalConversationAction(c.Request.Context(), view.ID, map[string]any{
-			"action":      "approve",
-			"approval_id": input.ApprovalID,
-			"allow":       *input.Allow,
-		})
-		if err != nil {
-			core.AbortError(c, http.StatusConflict, err.Error())
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
-	if !s.mobileAuthorized(c.Request.Context()) {
-		core.AbortError(c, http.StatusForbidden, core.ErrMobileLocked.Error())
-		return
-	}
-	m := &s.mobileCLI
-	m.mu.Lock()
-	run := m.active[view.ID]
-	if run != nil && run.pending != nil && run.pending.ctx.Err() == nil {
-		turn := &run.record.Turns[len(run.record.Turns)-1]
-		if turn.ID == input.TurnID && turn.Status == "running" && turn.Approval != nil && turn.Approval.ID == input.ApprovalID {
-			run.pending.reply <- *input.Allow
-			run.pending = nil
-			turn.Approval = nil
-			touchMobileRecord(run.record)
-			view = snapshotMobileRecord(run.record)
-			m.mu.Unlock()
-			c.JSON(http.StatusOK, view)
-			return
-		}
-	}
-	m.mu.Unlock()
-	core.AbortError(c, http.StatusConflict, "这项请求已结束或由其他设备处理，请重新读取会话")
-}
-
-func (s *Service) mobileProjects(c *gin.Context) {
-	if s.isWindowsGuest() && s.deps.Runtime != nil {
-		s.deps.Runtime.RefreshWindowsComponents()
-	}
-	if s.deps.Projects == nil {
-		core.AbortError(c, http.StatusInternalServerError, "无法读取已授权的项目")
-		return
-	}
-	groups, err := s.deps.Projects.ProjectGroups()
-	if err != nil {
-		core.AbortError(c, http.StatusInternalServerError, "无法读取已授权的项目")
-		return
-	}
-	projects := []MobileProjectItem{}
-	for _, group := range groups {
-		projects = append(projects, MobileProjectItem{
-			Path:    group.Workspace,
-			Name:    group.Name,
-			Folders: group.Folders,
-		})
-	}
-	ready := s.isReadyAndOpen()
-	launcher := ""
-	if s.deps.Prefs != nil {
-		launcher = s.deps.Prefs.ClaudeTerminalCommand()
-	}
-	shared := core.SharedCLILauncher(launcher)
-	if s.isWindowsGuest() && s.deps.Runtime != nil {
-		available, _, _ := s.deps.Runtime.WindowsCapabilities()
-		shared = shared && available["cli"] && available["terminal"] && available["projects"]
-	}
-	name, _ := os.Hostname()
-	c.JSON(http.StatusOK, MobileProjectsResponse{
-		Projects:       projects,
-		Ready:          ready,
-		Host:           name,
-		SharedSessions: shared,
-	})
 }
 
 func (s *Service) mobileSessions(c *gin.Context) {
@@ -265,67 +161,6 @@ func (s *Service) mobileSessions(c *gin.Context) {
 		Sessions: sessions,
 		Notice:   notice,
 	})
-}
-
-func (s *Service) mobileNewSession(c *gin.Context) {
-	var input NewMobileSessionRequest
-	if !core.ReadJSON(c, &input) {
-		return
-	}
-	if !core.ValidMobileID(input.ID) || input.Workspace == "" {
-		core.AbortError(c, http.StatusBadRequest, "需要项目和有效的创建编号")
-		return
-	}
-	if s.deps.Projects == nil {
-		core.AbortError(c, http.StatusForbidden, "项目未授权或已不可用")
-		return
-	}
-	workspace, err := s.deps.Projects.ProjectWorkspace(input.Workspace)
-	if err != nil {
-		core.AbortError(c, http.StatusForbidden, "项目未授权或已不可用")
-		return
-	}
-	launcher := ""
-	if s.deps.Prefs != nil {
-		launcher = s.deps.Prefs.ClaudeTerminalCommand()
-	}
-	if !core.SharedCLILauncher(launcher) {
-		core.AbortError(c, http.StatusConflict, "当前启动命令无法连接手机，请在主机使用 claude 或 ccs 配置名")
-		return
-	}
-	if !s.mobileAuthorized(c.Request.Context()) {
-		core.AbortError(c, http.StatusForbidden, core.ErrMobileLocked.Error())
-		return
-	}
-	view, err := s.mobileCLI.create(s.profile(), workspace, input.ID)
-	if err != nil {
-		core.AbortError(c, http.StatusConflict, "无法创建会话，请检查编号、磁盘和目录权限")
-		return
-	}
-	// Older phones do not send shared. The host chooses the common session
-	// implementation, so updating only the computer still fixes new sessions.
-	if len(view.Turns) == 0 {
-		if s.deps.Terminals == nil {
-			core.AbortError(c, http.StatusConflict, core.ErrTerminalNotReady.Error())
-			return
-		}
-		if _, err := s.deps.Terminals.CreateTerminal(core.TerminalRequest{
-			Workspace:      workspace,
-			Kind:           "claude",
-			SharedID:       view.ID,
-			RequestContext: c.Request.Context(),
-		}); err != nil {
-			core.AbortError(c, http.StatusConflict, err.Error())
-			return
-		}
-		s.mobileCLI.mu.Lock()
-		record, err := s.mobileCLI.record(s.profile(), view.ID)
-		if err == nil {
-			view = snapshotMobileRecord(record)
-		}
-		s.mobileCLI.mu.Unlock()
-	}
-	c.JSON(http.StatusOK, view)
 }
 
 func (s *Service) authorizedMobileSession(c *gin.Context) (core.MobileSession, bool) {
@@ -406,80 +241,4 @@ func (s *Service) mobileSessionView(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, view)
-}
-
-func (s *Service) mobileMessage(c *gin.Context) {
-	view, ok := s.authorizedMobileSession(c)
-	if !ok {
-		return
-	}
-	var input MobileMessageRequest
-	if !core.ReadJSON(c, &input, 72<<10) {
-		return
-	}
-	if !core.ValidMobileID(input.ID) || strings.TrimSpace(input.Text) == "" || len(input.Text) > mobilePromptLimit || !utf8.ValidString(input.Text) {
-		core.AbortError(c, http.StatusBadRequest, "需要有效的发送编号和 32 KiB 以内的消息")
-		return
-	}
-	if s.isTerminalConversation(view.ID) {
-		result, err := s.terminalConversationAction(c.Request.Context(), view.ID, map[string]any{
-			"action":     "send",
-			"request_id": input.ID,
-			"text":       input.Text,
-		})
-		if err != nil {
-			core.AbortError(c, http.StatusConflict, err.Error())
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
-	result, err := s.submitMobileTurn(c.Request.Context(), view.ID, input.ID, input.Text)
-	if err != nil {
-		if errors.Is(err, core.ErrTerminalBusy) {
-			core.AbortError(c, http.StatusServiceUnavailable, "主机正在处理其他请求，请保留发送编号重试")
-			return
-		}
-		if errors.Is(err, core.ErrMobileLocked) {
-			core.AbortError(c, http.StatusForbidden, err.Error())
-			return
-		}
-		core.AbortError(c, http.StatusConflict, err.Error())
-		return
-	}
-	c.JSON(http.StatusOK, result)
-}
-
-func (s *Service) mobileStop(c *gin.Context) {
-	view, ok := s.authorizedMobileSession(c)
-	if !ok {
-		return
-	}
-	var input MobileStopRequest
-	if !core.ReadJSON(c, &input) {
-		return
-	}
-	if !core.ValidMobileID(input.ID) {
-		core.AbortError(c, http.StatusBadRequest, "执行编号无效")
-		return
-	}
-	if s.isTerminalConversation(view.ID) {
-		result, err := s.stopTerminalConversation(c.Request.Context(), view, input.ID)
-		if err != nil {
-			core.AbortError(c, http.StatusConflict, err.Error())
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
-	if !s.mobileAuthorized(c.Request.Context()) {
-		core.AbortError(c, http.StatusForbidden, core.ErrMobileLocked.Error())
-		return
-	}
-	result, err := s.stopMobileTurn(view.ID, input.ID)
-	if err != nil {
-		core.AbortError(c, http.StatusNotFound, "未找到这次执行")
-		return
-	}
-	c.JSON(http.StatusOK, result)
 }

@@ -3,9 +3,7 @@ package display
 import (
 	"log/slog"
 	"net/http"
-	"sync"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -21,34 +19,20 @@ type VNCCredentialsResponse struct {
 	PixelWheel   bool    `json:"pixel_wheel"`
 }
 
-// AudioFormatResponse describes the raw PCM format emitted over the audio stream.
-type AudioFormatResponse struct {
-	Format     string `json:"format"`
-	SampleRate int    `json:"sample_rate"`
-	Channels   int    `json:"channels"`
-}
-
 // Deps supplies external dependencies required by the display domain service.
 type Deps struct {
-	Runtime          core.RuntimeContext
-	Guest            core.GuestExecutor
-	GuestAPI         core.GuestAPIExecutor
-	Assets           core.EmbeddedAssets
-	Logger           *slog.Logger
-	NativeBrowserVNC func(*gin.Context)
-	// DesktopVisibilityHook optionally overrides guest desktop visibility updates in tests.
-	DesktopVisibilityHook func(bool) error
+	Runtime  core.RuntimeContext
+	Guest    core.GuestExecutor
+	GuestAPI core.GuestAPIExecutor
+	Assets   core.EmbeddedAssets
+	Logger   *slog.Logger
 }
 
-// Service owns display demand leasing, VNC streaming, and guest audio capture.
+// Service owns display demand leasing and VNC streaming.
 type Service struct {
 	deps   Deps
 	logger *slog.Logger
 
-	mu           sync.Mutex
-	audioClients int
-
-	desktopViews displayViewDemand
 	browserViews displayViewDemand
 }
 
@@ -74,7 +58,6 @@ func (s *Service) RegisterRoutes(registry *openapi.Registry) {
 		Errors:      []int{http.StatusConflict},
 	}, s.vncCredentials)
 	registry.HandleRaw(http.MethodGet, "/api/vnc", s.vnc)
-	registry.HandleRaw(http.MethodGet, "/api/audio", s.audio)
 }
 
 func (s *Service) origin() string {

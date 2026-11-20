@@ -2,7 +2,6 @@ package clipboard
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -11,27 +10,9 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
 
-// Compile-time check ensuring Service satisfies core.ClipboardBridge.
-var _ core.ClipboardBridge = (*Service)(nil)
-
 // OKResponse is the standard boolean acknowledgment DTO.
 type OKResponse struct {
 	OK bool `json:"ok"`
-}
-
-// ClipboardCopyRequest describes a two-phase explicit macOS guest copy operation.
-type ClipboardCopyRequest struct {
-	Phase    string `json:"phase"`
-	Session  string `json:"session"`
-	Revision *int   `json:"revision"`
-}
-
-// ClipboardCopyResponse returns copied text and macOS pasteboard session metadata.
-type ClipboardCopyResponse struct {
-	Text     *string `json:"text,omitempty"`
-	Session  string  `json:"session"`
-	Revision int     `json:"revision"`
-	Error    string  `json:"error,omitempty"`
 }
 
 // ClipboardFilesResponse returns the opaque token referencing staged clipboard files.
@@ -66,16 +47,8 @@ type Deps struct {
 	GuestAPI  core.GuestAPIExecutor
 	Files     core.FilesBridge
 	Browser   core.BrowserController
-	Desktop   core.NativeGuestBridge
 	Terminals core.TerminalInspector
 	Logger    *slog.Logger
-
-	// Native/sibling hooks wired at facade assembly to preserve domain boundaries.
-	NativeBrowserRequest   func(ctx context.Context, method, path string, input any) ([]byte, error)
-	NativeBrowserPasteData func(ctx context.Context, id string, data []byte, transfer, mime string) ([]byte, error)
-	MacOSPasteDesktopImage func(ctx context.Context, data []byte, window core.MacOSWindowRequest) (map[string]any, error)
-	ValidMacOSAttachment   func(value, name string) bool
-	WindowsSaveAttachment  func(ctx context.Context, name string, body io.Reader) (map[string]any, error)
 }
 
 // Service owns bidirectional clipboard streaming, file archive exchange, and image/text paste.
@@ -118,14 +91,6 @@ func (s *Service) Close() {
 // RegisterRoutes registers all clipboard and input paste endpoints on registry.
 func (s *Service) RegisterRoutes(registry *openapi.Registry) {
 	registry.HandleRaw(http.MethodGet, "/api/clipboard", s.sharedClipboard)
-	registry.POST("/api/clipboard/copy", openapi.Operation{
-		OperationID: "copyClipboard",
-		Summary:     "Copy selected text from macOS guest clipboard",
-		Tags:        []string{"clipboard"},
-		Request:     ClipboardCopyRequest{},
-		Response:    ClipboardCopyResponse{},
-		Errors:      []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
-	}, s.clipboardCopy)
 	registry.HandleRaw(http.MethodPost, "/api/clipboard/files", s.importClipboardFiles)
 	registry.HandleRaw(http.MethodGet, "/api/clipboard/files/:id", s.exportClipboardFiles)
 	registry.DELETE("/api/clipboard/files/:id", openapi.Operation{

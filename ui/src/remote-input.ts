@@ -76,7 +76,6 @@ export interface RemoteInputOptions<
   TPrepared extends PreparedClipboardPaste = PreparedClipboardPaste,
 > {
   mode: () => "mac" | "native";
-  guestPlatform?: () => string;
   systemClipboard?: () => boolean;
   onStatus: (text: string) => void;
   onFallback: (text: string, message: string) => void;
@@ -142,7 +141,6 @@ export function installRemoteInput<
   container: HTMLElement,
   {
     mode,
-    guestPlatform = () => "linux",
     systemClipboard = () => true,
     onStatus,
     onFallback,
@@ -213,15 +211,11 @@ export function installRemoteInput<
       container.contains(document.activeElement) ||
       document.activeElement === target);
 
-  const macGuest = (): boolean => ["darwin", "macos"].includes(guestPlatform());
-  const windowsGuest = (): boolean => ["windows", "windows-11"].includes(guestPlatform());
   const sharedClipboard = (): boolean =>
     Boolean(systemClipboard() && window.cageSharedClipboardActive);
 
-  const shortcutModifier = (): [number, string] => {
-    if (macGuest()) return physical.has("MetaRight") ? [0xffec, "MetaRight"] : [0xffeb, "MetaLeft"];
-    return physical.has("ControlRight") ? [0xffe4, "ControlRight"] : [0xffe3, "ControlLeft"];
-  };
+  const shortcutModifier = (): [number, string] =>
+    physical.has("ControlRight") ? [0xffe4, "ControlRight"] : [0xffe3, "ControlLeft"];
 
   const cancelCopy = () => {
     copyContext = "";
@@ -325,7 +319,7 @@ export function installRemoteInput<
     target.style.top = `${Math.max(0, Math.min(y, window.innerHeight - 24))}px`;
   };
 
-  const syncCaret = async (cursorOnly = false) => {
+  const syncCaret = async () => {
     if (!caretRect || caretPending || disposed || !isActive()) return;
     caretPending = true;
     const id = getTargetId();
@@ -337,7 +331,6 @@ export function installRemoteInput<
         const canvas = surface?.() || container.querySelector("canvas");
         canvas?.style?.setProperty("cursor", value.cursor, "important");
       }
-      if (cursorOnly) return;
       caretState = value?.available ? { ...value, target: id, time: Date.now() } : null;
       if (!value?.available) {
         deactivateNative(true);
@@ -383,52 +376,6 @@ export function installRemoteInput<
 
   const bounds = container.getBoundingClientRect();
   position(bounds.left + 12, bounds.top + 12);
-
-  let lastHoverProbe = -Infinity;
-  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
-  let hovered = false;
-
-  const probeHover = () => {
-    if (
-      !windowsGuest() ||
-      !hovered ||
-      !isActive() ||
-      disposed ||
-      document.visibilityState === "hidden" ||
-      (!document.hasFocus() && !nativeOwned)
-    ) {
-      return;
-    }
-    if (caretPending) {
-      hoverTimer = setTimeout(probeHover, caretPollFast);
-      return;
-    }
-    lastHoverProbe = Date.now();
-    void syncCaret(true);
-  };
-  listeners.push(() => clearTimeout(hoverTimer));
-
-  on(container, "pointerleave", () => {
-    hovered = false;
-    clearTimeout(hoverTimer);
-  });
-  on(container, "pointermove", () => {
-    if (
-      !windowsGuest() ||
-      !isActive() ||
-      disposed ||
-      document.visibilityState === "hidden" ||
-      (!document.hasFocus() && !nativeOwned)
-    ) {
-      return;
-    }
-    acted();
-    hovered = true;
-    clearTimeout(hoverTimer);
-    // Hover may follow a toolbar click. Update shape without acquiring IME
-    // ownership or moving focus into the remote application.
-    hoverTimer = setTimeout(probeHover, Math.max(0, caretPollFast - (Date.now() - lastHoverProbe)));
-  });
 
   on(
     container,
@@ -941,7 +888,7 @@ export function installRemoteInput<
         return;
       }
       const code = getKeycode(event);
-      const mapping = mode() === "mac" && !macGuest();
+      const mapping = mode() === "mac";
       const malformedCommandLetter =
         event.metaKey && /^Key[A-Z]$/.test(code) && !/^[a-z]$/i.test(event.key);
       const key = malformedCommandLetter ? code.charAt(3).toLowerCase() : event.key.toLowerCase();
@@ -992,7 +939,7 @@ export function installRemoteInput<
         return;
       }
       const clipboard =
-        (event.metaKey || (!macGuest() && event.ctrlKey)) &&
+        (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
         ((!event.shiftKey && ["c", "x"].includes(key)) || key === "v");
       if (clipboard) {
@@ -1013,7 +960,7 @@ export function installRemoteInput<
         return;
       }
       if (
-        (mapping || macGuest()) &&
+        mapping &&
         event.metaKey &&
         !["Meta", "Shift", "Control", "Alt", "CapsLock"].includes(event.key)
       ) {
@@ -1033,7 +980,7 @@ export function installRemoteInput<
           transport.sendKey(sym, code, true);
           transport.sendKey(sym, code, false);
           if (event.shiftKey && !held("Shift")) transport.sendKey(...shift, false);
-          if (!held(macGuest() ? "Meta" : "Control")) transport.sendKey(...modifier, false);
+          if (!held("Control")) transport.sendKey(...modifier, false);
           event.preventDefault();
           event.stopImmediatePropagation();
           handled.add(code);
@@ -1065,15 +1012,6 @@ export function installRemoteInput<
       ) {
         // Let the host input method choose punctuation (e.g. ? -> ？).
         // The resulting input event carries the actual character to insert.
-        event.stopImmediatePropagation();
-      } else if (macGuest()) {
-        // noVNC's host-Mac modifier conversion targets non-Mac guests.
-        const sym: number | null = getKeysym(event);
-        if (sym !== null) {
-          transport.sendKey(sym, code, true);
-          remote.set(code, sym);
-        }
-        event.preventDefault();
         event.stopImmediatePropagation();
       }
     },

@@ -7,7 +7,6 @@ export interface CLISessionEntry {
   active?: boolean;
   pinned?: boolean;
   running?: boolean;
-  claude_desktop?: boolean;
   account_id?: string;
   claudeAccountNumber?: number;
   [key: string]: unknown;
@@ -24,7 +23,6 @@ export type SessionOrderTabInput = Pick<
 export interface ProjectSessionRow extends SessionOrderTabInput {
   sessionActive: boolean;
   sessionRunningElsewhere: boolean;
-  sessionClaudeDesktop: boolean;
   sessionPinned: boolean;
 }
 
@@ -72,9 +70,6 @@ export function projectSessionRows(
         : tab.claudeAccountNumber,
       sessionActive: Boolean(session?.active),
       sessionRunningElsewhere: Boolean(tab.historySession && session?.running),
-      sessionClaudeDesktop: Boolean(
-        tab.historySession && session?.running && session?.claude_desktop,
-      ),
       sessionPinned: Boolean(session ? session.pinned : isTabPinned(saved, tab.id)),
     };
   });

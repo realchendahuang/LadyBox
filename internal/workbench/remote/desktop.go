@@ -29,7 +29,7 @@ type DesktopResult struct {
 
 const (
 	// Connecting may start a controller and then wait for its first status.
-	localBootstrapTimeout = core.WindowsVMProbeTimeout + 17*time.Second
+	localBootstrapTimeout = 32 * time.Second
 )
 
 func pendingUpdate(c *core.ControllerClient) DesktopResult {
@@ -201,28 +201,10 @@ func stopAndHandoff(c *core.ControllerClient) error {
 	}
 	var clientContext core.ClientContext
 	contextStatus, contextErr := c.Call("GET", "/api/client/context", nil, &clientContext)
-	if contextErr == nil && contextStatus == http.StatusOK && (clientContext.Mode == "remote" || clientContext.ClientOnly) {
-		path := "/api/client/local"
-		if clientContext.ClientOnly {
-			path = "/api/client/disconnect"
-		}
-		status, err = c.Call("POST", path, map[string]string{"connection_id": clientContext.ConnectionID}, nil)
-		if err != nil || status != http.StatusOK {
-			return errors.New("无法断开本地远程连接，未继续更新")
-		}
-		if clientContext.ClientOnly {
-			status, err = c.Call("POST", "/api/handoff", map[string]string{"token": c.Record.Token}, nil)
-			if err != nil || status != http.StatusOK {
-				return errors.New("本地连接服务尚未退出，请稍后重试")
-			}
-			return c.WaitForExit()
-		}
-	} else if !legacy && !c.Launch.DesktopGateway && !c.Launch.ClientOnly &&
+	if !legacy && !c.Launch.DesktopGateway &&
 		c.Launch.ConfigPath != "" && filepath.Dir(c.Launch.ConfigPath) == filepath.Clean(c.Profile) &&
 		contextErr == nil && contextStatus == http.StatusOK && !clientContext.DesktopGateway &&
 		clientContext.Mode == "local" && clientContext.ConnectionID == "local" {
-		// A selection change after the context request must not send the
-		// stop request to a remote workload.
 		c.ConnectionID = clientContext.ConnectionID
 		c.SetTrustedViewCookie(u)
 	}

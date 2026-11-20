@@ -7,22 +7,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
-	"github.com/sylvinus/agent-vm/internal/remotehost"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/env"
 	"github.com/sylvinus/agent-vm/internal/workbench/proxy"
@@ -65,40 +61,6 @@ func testServer(t *testing.T) *Server {
 	return s
 }
 
-func agentTestController(t *testing.T) *Server {
-	t.Helper()
-	s := testServer(t)
-	identity, err := core.CurrentController()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.setIdentity(identity)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handler().ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	u, _ := url.Parse(server.URL)
-	port, _ := strconv.Atoi(u.Port())
-	s.setOrigin("http://localhost:" + u.Port())
-	lock, err := core.OpenControllerLock(s.profile, os.O_CREATE|os.O_RDWR)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = core.LockController(lock); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = core.UnlockController(lock); _ = lock.Close() })
-	if err := core.WritePrivate(filepath.Join(s.profile, "control.json"), core.ControlFile{
-		Port:       port,
-		Token:      s.token,
-		PID:        os.Getpid(),
-		Controller: identity,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
 // setJobForTest seeds a published job snapshot without running a background job.
 func (s *Server) setJobForTest(job Job) {
 	s.envSvc.SetJobForTest(job)
@@ -132,7 +94,7 @@ func request(s *Server, method, path, origin, body string, auth bool) *httptest.
 	return w
 }
 
-func windowsBrowserRequestForTest(s *Server, method, path string, body []byte) *httptest.ResponseRecorder {
+func trustedBrowserRequestForTest(s *Server, method, path string, body []byte) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, s.origin+path, bytes.NewReader(body))
 	if s.origin != "" {
 		r.Header.Set("Origin", s.origin)
@@ -166,13 +128,13 @@ type testDesktopLocalController struct {
 	status   remote.DesktopLocalStatus
 }
 
-func (f *testDesktopLocalController) Connect(ctx context.Context) (*remotehost.Session, error) {
-	return &remotehost.Session{
+func (f *testDesktopLocalController) Connect(ctx context.Context) (*remote.Session, error) {
+	return &remote.Session{
 		Context:   ctx,
 		Origin:    f.endpoint.URL,
 		Client:    f.endpoint.Client(),
 		Transport: f.endpoint.Client().Transport,
-		Manifest:  remotehost.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("a", 64)},
+		Manifest:  core.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("a", 64)},
 	}, nil
 }
 
@@ -392,16 +354,6 @@ func TestDisplayPreferenceAppliesAtNextLaunch(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &active) != nil || !active.Dynamic {
 		t.Fatal("viewer was not told that the display follows its screen")
 	}
-	// A Windows guest's browser takes each viewer's density with its size.
-	creds = s.envSvc.Credentials()
-	creds.DynamicScale = false
-	s.envSvc.SetCredentials(creds)
-	s.setWindowsGuest(&guestos.WindowsProfile{})
-	w = windowsBrowserRequestForTest(s, http.MethodGet, "/api/vnc-credentials", nil)
-	s.setWindowsGuest(nil)
-	if json.Unmarshal(w.Body.Bytes(), &active) != nil || !active.Dynamic {
-		t.Fatalf("a Windows guest viewer was not told that the browser follows its screen: %d %s", w.Code, w.Body)
-	}
 	// A client that omits the new preference must preserve the user's choice.
 	settings := request(s, "GET", "/api/settings", "", "", true)
 	var payload map[string]any
@@ -513,7 +465,7 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 	if spec.OpenAPI != "3.1.0" {
 		t.Fatalf("unexpected OpenAPI version: %q", spec.OpenAPI)
 	}
-	if len(spec.Paths) < 80 {
+	if len(spec.Paths) < 60 {
 		t.Fatalf("expected full API surface in OpenAPI spec, got only %d paths", len(spec.Paths))
 	}
 	for _, required := range []string{
@@ -526,12 +478,11 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 		"/api/proxy",
 		"/api/safety/check",
 		"/api/control/ws",
-		"/api/agent/routes",
 		"/api/openapi.json",
 		"/api/browser/{action}",
 		"/api/claude-accounts",
 		"/api/terminals/{id}/stream",
-		"/api/mobile/cli/sessions",
+		"/api/cli/sessions",
 	} {
 		if _, ok := spec.Paths[required]; !ok {
 			t.Fatalf("OpenAPI spec missing required path %q", required)
@@ -545,7 +496,6 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 		"ControlWsSafetyPayload",
 		"ControlWsClaudeAccountsPayload",
 		"ControlWsDiagnosticsPayload",
-		"ControlWsDesktopStatusPayload",
 	} {
 		if _, ok := spec.Components.Schemas[schemaName]; !ok {
 			t.Fatalf("OpenAPI spec missing Control WS component schema %q", schemaName)

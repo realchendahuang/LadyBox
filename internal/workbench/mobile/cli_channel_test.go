@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -23,9 +22,6 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/google/uuid"
-	"github.com/sylvinus/agent-vm/internal/mobilelink"
-	"github.com/sylvinus/agent-vm/internal/relay"
-	"github.com/sylvinus/agent-vm/internal/remotelink"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -210,7 +206,7 @@ func TestArchivedCLIHistoryIsNotRediscovered(t *testing.T) {
 	if err := s.svc.discoverTerminalConversations(context.Background(), []string{project}); err != nil {
 		t.Fatal(err)
 	}
-	if w := request(s, "POST", "/api/mobile/cli/sessions/"+id+"/metadata", s.runtime.Origin(), `{"title":"保留用户命名","pinned":true}`, true); w.Code != 200 {
+	if w := request(s, "POST", "/api/cli/sessions/"+id+"/metadata", s.runtime.Origin(), `{"title":"保留用户命名","pinned":true}`, true); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	if err := s.svc.discoverTerminalConversations(context.Background(), []string{project}); err != nil {
@@ -262,12 +258,12 @@ func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T
 		t.Fatal(err)
 	}
 	s.runtime.SetReady(true)
-	for _, phase := range []struct{ present, running, desktop bool }{
-		{true, true, true}, {true, true, false}, {true, false, true}, {true, true, true}, {false, false, false},
+	for _, phase := range []struct{ present, running bool }{
+		{true, true}, {true, false}, {true, true}, {false, false},
 	} {
 		found := []terminalConversation{}
 		if phase.present {
-			found = append(found, terminalConversation{CLIID: record.CLIID, Workspace: core.GuestPath(project), Config: filepath.Join(home, ".claude"), Running: phase.running, ClaudeDesktop: phase.desktop})
+			found = append(found, terminalConversation{CLIID: record.CLIID, Workspace: core.GuestPath(project), Config: filepath.Join(home, ".claude"), Running: phase.running})
 		}
 		if err := core.WritePrivate(observation, found); err != nil {
 			t.Fatal(err)
@@ -276,7 +272,7 @@ func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T
 			t.Fatal(err)
 		}
 		list, err := s.svc.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false)
-		if err != nil || len(list) != 1 || list[0].Running != phase.running || list[0].ClaudeDesktop != (phase.running && phase.desktop) {
+		if err != nil || len(list) != 1 || list[0].Running != phase.running {
 			t.Fatalf("phase %+v: summaries = %+v, error = %v", phase, list, err)
 		}
 	}
@@ -346,9 +342,6 @@ func sharedCLIWorkbench(t *testing.T) (*testHarness, string, *atomic.Bool) {
 		"customApiKeyResponses":      map[string]any{"approved": []string{key[len(key)-20:]}, "rejected": []string{}},
 		"projects":                   map[string]any{project: map[string]bool{"hasTrustDialogAccepted": true}},
 	}
-	if t.Name() == "TestSharedTerminalUntrustedProject" {
-		delete(config, "projects")
-	}
 	for _, path := range []string{filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude", ".claude.json")} {
 		if err := core.WritePrivate(path, config); err != nil {
 			t.Fatal(err)
@@ -385,252 +378,6 @@ func sharedCLIWorkbench(t *testing.T) (*testHarness, string, *atomic.Bool) {
 	return s, project, &resumed
 }
 
-func TestSharedTerminalConversation(t *testing.T) {
-	testSharedTerminalConversation(t)
-}
-
-func TestSharedCCSTerminalConversation(t *testing.T) {
-	testSharedTerminalConversation(t)
-}
-
-func testSharedTerminalConversation(t *testing.T) {
-	s, project, resumed := sharedCLIWorkbench(t)
-	originalLauncher := s.prefs.ClaudeTerminalCommand()
-	if os.Getenv("CAGE_TEST_CHANNEL_BROWSER") != "" {
-		runSharedConversationBrowser(t, s, project)
-		return
-	}
-	api := func(method, path string, body any) core.MobileSession {
-		t.Helper()
-		data, _ := json.Marshal(body)
-		if body == nil {
-			data = nil
-		}
-		response := request(s, method, "/api/mobile/cli/"+path, s.runtime.Origin(), string(data), true)
-		if response.Code != http.StatusOK {
-			t.Fatalf("%s %s: %d %s", method, path, response.Code, response.Body.String())
-		}
-		var result core.MobileSession
-		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
-	id := uuid.NewString()
-	api("POST", "sessions", map[string]any{"id": id, "workspace": project})
-	s.svc.mobileCLI.mu.Lock()
-	starting, err := s.svc.mobileCLI.record(s.profile, id)
-	if err == nil {
-		starting.TerminalRunning = false
-		err = core.WritePrivate(mobileRecordPath(s.profile, id), starting)
-	}
-	s.svc.mobileCLI.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if view := api("POST", "sessions", map[string]any{"id": id, "workspace": project, "shared": false}); !view.TerminalAvailable {
-		t.Fatal("a client flag created a phone-only session")
-	}
-	terminals := s.terminals.TerminalSnapshots()
-	if len(terminals) != 1 || terminals[0]["cli_session_id"] != id {
-		t.Fatalf("mobile creation did not expose its desktop terminal: %#v", terminals)
-	}
-	terminal := s.terminals.GetTerminal(terminals[0]["id"].(string))
-	deadline := time.Now().Add(30 * time.Second)
-	var current core.MobileSession
-	wait := func(predicate func(core.MobileSession) bool) {
-		t.Helper()
-		for time.Now().Before(deadline) {
-			current = api("GET", "sessions/"+id, nil)
-			if predicate(current) {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatalf("shared conversation did not reach state: %#v\n%s", current, terminal.History())
-	}
-	wait(func(view core.MobileSession) bool { return view.CanSend != nil && *view.CanSend })
-	turn := uuid.NewString()
-	message := map[string]any{"request_id": turn, "text": "initial mobile prompt"}
-	api("POST", "sessions/"+id+"/messages", message)
-	api("POST", "sessions/"+id+"/messages", message)
-	wait(func(view core.MobileSession) bool { return len(view.Turns) == 1 && view.Turns[0].Approval != nil })
-	if _, err := os.Stat(filepath.Join(project, "mobile-approved.txt")); !os.IsNotExist(err) {
-		t.Fatal("tool ran before permission")
-	}
-	approval := map[string]any{"request_id": turn, "approval_id": current.Turns[0].Approval.ID, "allow": true}
-	api("POST", "sessions/"+id+"/approval", approval)
-	wait(func(view core.MobileSession) bool {
-		return len(view.Turns) == 1 && view.Turns[0].Text == "isolated tool completed" && view.Turns[0].Status == "completed"
-	})
-	if err := terminal.EnqueueInput(context.Background(), "follow-up\r"); err != nil {
-		t.Fatal(err)
-	}
-	wait(func(view core.MobileSession) bool {
-		return len(view.Turns) == 2 && view.Turns[1].Prompt == "follow-up" && view.Turns[1].Text == "isolated continuation"
-	})
-	if !resumed.Load() || current.Turns[0].ID != turn {
-		t.Fatal("desktop and mobile diverged or duplicated a request")
-	}
-	listing := request(s, "GET", "/api/mobile/cli/sessions", s.runtime.Origin(), "", true)
-	var catalog struct {
-		Sessions []core.MobileSummary `json:"sessions"`
-	}
-	if err := json.Unmarshal(listing.Body.Bytes(), &catalog); err != nil || len(catalog.Sessions) != 1 || catalog.Sessions[0].ID != id {
-		t.Fatalf("catalog duplicated the terminal: %s", listing.Body.String())
-	}
-	mutate := func(path string, body string) {
-		t.Helper()
-		response := request(s, "POST", path, s.runtime.Origin(), body, true)
-		if response.Code != 200 {
-			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
-		}
-	}
-	s.svc.mobileCLI.mu.Lock()
-	record, err := s.svc.mobileCLI.record(s.profile, id)
-	s.svc.mobileCLI.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cliID, config := record.CLIID, record.GuestConfig
-	mutate("/api/cli/sessions/"+id+"/archive", `{}`)
-	if len(s.terminals.TerminalSnapshots()) != 0 {
-		t.Fatal("archive kept its terminal open")
-	}
-	mutate("/api/mobile/cli/sessions/"+id+"/restore", `{}`)
-	s.prefs.mu.Lock()
-	s.prefs.prefs.ClaudeTerminalCommand = "ccs changed"
-	s.prefs.mu.Unlock()
-	if response := request(s, "POST", "/api/mobile/cli/sessions/"+id+"/open", s.runtime.Origin(), `{"automatic":true}`, true); response.Code != 422 || len(s.terminals.TerminalSnapshots()) != 0 {
-		t.Fatal("changed launcher created a terminal during automatic resume", response.Code)
-	}
-	s.prefs.mu.Lock()
-	s.prefs.prefs.ClaudeTerminalCommand = originalLauncher
-	s.prefs.mu.Unlock()
-	mutate("/api/cli/sessions/"+id+"/open", `{}`)
-	terminals = s.terminals.TerminalSnapshots()
-	if len(terminals) != 1 {
-		t.Fatal("restore did not open a single terminal")
-	}
-	terminal = s.terminals.GetTerminal(terminals[0]["id"].(string))
-	deadline = time.Now().Add(30 * time.Second)
-	wait(func(view core.MobileSession) bool { return view.CanSend != nil && *view.CanSend && len(view.Turns) == 2 })
-	api("POST", "sessions/"+id+"/messages", message)
-	if current = api("GET", "sessions/"+id, nil); len(current.Turns) != 2 {
-		t.Fatal("resume lost message idempotency")
-	}
-	mutate("/api/mobile/cli/sessions/"+id+"/archive", `{}`)
-	purged := false
-	for attempt := 0; attempt < 20; attempt++ {
-		response := request(s, "POST", "/api/cli/sessions/"+id+"/purge", s.runtime.Origin(), `{"confirm":true}`, true)
-		if response.Code == 200 {
-			purged = true
-			break
-		}
-		if attempt == 19 {
-			t.Fatal(response.Code, response.Body.String())
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !purged {
-		t.Fatal("purge did not complete")
-	}
-	mutate("/api/cli/sessions/"+id+"/purge", `{"confirm":true}`)
-	var removed terminalConversation
-	if err := s.svc.runCLIChannel(context.Background(), "view", map[string]string{"cli_id": cliID, "config": config}, &removed); err != nil || removed.HasHistory || len(removed.Turns) != 0 {
-		t.Fatal("purge retained the CLI transcript", err)
-	}
-	probe := s.guest.SSHCommand(context.Background(), "-T", s.guest.SSHTarget(), "--", "claude --resume "+cliID+" --print")
-	output, err := probe.CombinedOutput()
-	if err == nil || !strings.Contains(strings.ToLower(string(output)), "no conversation found") {
-		t.Fatalf("Claude still resumed the deleted transcript: %v %s", err, output)
-	}
-	if response := request(s, "POST", "/api/cli/sessions/"+id+"/restore", s.runtime.Origin(), `{}`, true); response.Code != 404 {
-		t.Fatal("purged history was restored", response.Code)
-	}
-}
-
-func TestLegacyMobileSessionOpensOnDesktop(t *testing.T) {
-	s, project, _ := sharedCLIWorkbench(t)
-	id, requestID := uuid.NewString(), uuid.NewString()
-	if _, err := s.svc.mobileCLI.create(s.profile, project, id); err != nil {
-		t.Fatal(err)
-	}
-	path := "/api/mobile/cli/sessions/" + id
-	body, _ := json.Marshal(map[string]string{"request_id": requestID, "text": "follow-up"})
-	if w := request(s, "POST", path+"/messages", s.runtime.Origin(), string(body), true); w.Code != 200 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	read := func() core.MobileSession {
-		t.Helper()
-		w := request(s, "GET", path, s.runtime.Origin(), "", true)
-		if w.Code != 200 {
-			t.Fatal(w.Code, w.Body.String())
-		}
-		var view core.MobileSession
-		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
-			t.Fatal(err)
-		}
-		return view
-	}
-	for {
-		view := read()
-		if len(view.Turns) == 1 && view.Turns[0].Status == "completed" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("legacy turn did not finish: %#v", view)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	w := request(s, "POST", "/api/cli/sessions/"+id+"/open", s.runtime.Origin(), "{}", true)
-	if w.Code != 200 {
-		t.Fatal("desktop open", w.Code, w.Body.String())
-	}
-	var opened core.MobileSession
-	if err := json.Unmarshal(w.Body.Bytes(), &opened); err != nil {
-		t.Fatal(err)
-	}
-	terminal := s.terminals.GetTerminal(opened.DesktopTerminalID)
-	if terminal == nil || terminal.Summary()["cli_session_id"] != id {
-		t.Fatal("desktop did not attach the original session")
-	}
-	for {
-		view := read()
-		if view.CanSend != nil && *view.CanSend {
-			if len(view.Turns) != 1 || view.Turns[0].ID != requestID {
-				t.Fatalf("history changed: %#v", view)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("adopted terminal not ready: %#v", view)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if w := request(s, "POST", path+"/messages", s.runtime.Origin(), string(body), true); w.Code != 200 || !strings.Contains(w.Body.String(), requestID) {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if view := read(); len(view.Turns) != 1 {
-		t.Fatal("old request was replayed", view)
-	}
-	newBody, _ := json.Marshal(map[string]string{"request_id": uuid.NewString(), "text": "follow-up"})
-	if w := request(s, "POST", path+"/messages", s.runtime.Origin(), string(newBody), true); w.Code != 200 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	for {
-		view := read()
-		if len(view.Turns) == 2 && view.Turns[1].Status == "completed" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("shared continuation failed: %#v", view)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 func TestFailedLegacyMobileSessionOpensOnDesktop(t *testing.T) {
 	s, project, _ := sharedCLIWorkbench(t)
 	id := uuid.NewString()
@@ -652,7 +399,7 @@ func TestFailedLegacyMobileSessionOpensOnDesktop(t *testing.T) {
 	}
 	deadline := time.Now().Add(25 * time.Second)
 	for {
-		w = request(s, "GET", "/api/mobile/cli/sessions/"+id, s.runtime.Origin(), "", true)
+		w = request(s, "GET", "/api/cli/sessions/"+id, s.runtime.Origin(), "", true)
 		if w.Code != 200 {
 			t.Fatal(w.Code, w.Body.String())
 		}
@@ -675,6 +422,7 @@ func TestFailedLegacyMobileSessionOpensOnDesktop(t *testing.T) {
 
 func TestImportAndResumeDesktopConversation(t *testing.T) {
 	s, project, resumed := sharedCLIWorkbench(t)
+	originalLauncher := s.prefs.ClaudeTerminalCommand()
 	cmd := s.guest.SSHCommand(s.runtime.LifetimeContext(), "-tt", s.guest.SSHTarget(), "--", terminalScriptForTest(core.GuestPath(project), "claude", "claude"))
 	original, err := startTestPTYSession(s, cmd, project, "claude")
 	if err != nil {
@@ -682,7 +430,7 @@ func TestImportAndResumeDesktopConversation(t *testing.T) {
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	strip := regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\s+`)
-	waitScreen := func(terminal *testTerminalSession, phrase string) {
+	waitScreen := func(terminal interface{ History() []byte }, phrase string) {
 		t.Helper()
 		var text string
 		for time.Now().Before(deadline) {
@@ -708,7 +456,7 @@ func TestImportAndResumeDesktopConversation(t *testing.T) {
 		Sessions []core.MobileSummary `json:"sessions"`
 	}
 	for time.Now().Before(deadline) {
-		response := request(s, "GET", "/api/mobile/cli/sessions", s.runtime.Origin(), "", true)
+		response := request(s, "GET", "/api/cli/sessions", s.runtime.Origin(), "", true)
 		if response.Code != 200 {
 			t.Fatal(response.Code, response.Body.String())
 		}
@@ -724,7 +472,7 @@ func TestImportAndResumeDesktopConversation(t *testing.T) {
 		t.Fatal("desktop history was not discovered")
 	}
 	id := catalog.Sessions[0].ID
-	path := "/api/mobile/cli/sessions/" + id
+	path := "/api/cli/sessions/" + id
 	before := request(s, "GET", path, s.runtime.Origin(), "", true)
 	var view core.MobileSession
 	if before.Code != 200 || json.Unmarshal(before.Body.Bytes(), &view) != nil || len(view.Turns) != 1 || view.CanSend == nil || *view.CanSend {
@@ -751,6 +499,7 @@ func TestImportAndResumeDesktopConversation(t *testing.T) {
 	}
 	s.svc.mobileCLI.mu.Lock()
 	record, err := s.svc.mobileCLI.record(s.profile, id)
+	cliID, config := record.CLIID, record.GuestConfig
 	s.svc.mobileCLI.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -766,45 +515,57 @@ func TestImportAndResumeDesktopConversation(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	message, _ := json.Marshal(map[string]string{"request_id": uuid.NewString(), "text": "follow-up"})
-	if response := request(s, "POST", path+"/messages", s.runtime.Origin(), string(message), true); response.Code != 200 {
-		t.Fatal(response.Code, response.Body.String())
+	if err := terminal.EnqueueInput(context.Background(), "follow-up\r"); err != nil {
+		t.Fatal(err)
 	}
-	for time.Now().Before(deadline) {
-		response := request(s, "GET", path, s.runtime.Origin(), "", true)
-		if response.Code == 200 && json.Unmarshal(response.Body.Bytes(), &view) == nil && len(view.Turns) == 2 && view.Turns[1].Text == "isolated continuation" {
-			if !resumed.Load() {
-				t.Fatal("resumed CLI lost the desktop context")
-			}
-			return
+	waitScreen(terminal, "isolatedcontinuation")
+	if !resumed.Load() {
+		t.Fatal("resumed CLI lost the desktop context")
+	}
+	mutate := func(route string, body string) {
+		t.Helper()
+		response := request(s, "POST", route, s.runtime.Origin(), body, true)
+		if response.Code != 200 {
+			t.Fatalf("%s: %d %s", route, response.Code, response.Body.String())
+		}
+	}
+	mutate(path+"/archive", `{}`)
+	if len(s.terminals.TerminalSnapshots()) != 0 {
+		t.Fatal("archive kept its terminal open")
+	}
+	mutate(path+"/restore", `{}`)
+	s.prefs.mu.Lock()
+	s.prefs.prefs.ClaudeTerminalCommand = "ccs changed"
+	s.prefs.mu.Unlock()
+	if response := request(s, "POST", path+"/open", s.runtime.Origin(), `{"automatic":true}`, true); response.Code != 422 || len(s.terminals.TerminalSnapshots()) != 0 {
+		t.Fatal("changed launcher created a terminal during automatic resume", response.Code)
+	}
+	s.prefs.mu.Lock()
+	s.prefs.prefs.ClaudeTerminalCommand = originalLauncher
+	s.prefs.mu.Unlock()
+	mutate(path+"/archive", `{}`)
+	purged := false
+	for attempt := 0; attempt < 20; attempt++ {
+		response := request(s, "POST", path+"/purge", s.runtime.Origin(), `{"confirm":true}`, true)
+		if response.Code == 200 {
+			purged = true
+			break
+		}
+		if attempt == 19 {
+			t.Fatal(response.Code, response.Body.String())
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("resumed history did not finish: %#v", view)
-}
-
-func TestSharedTerminalUntrustedProject(t *testing.T) {
-	s, project, _ := sharedCLIWorkbench(t)
-	id := uuid.NewString()
-	body, _ := json.Marshal(map[string]any{"id": id, "workspace": project, "shared": true})
-	response := request(s, "POST", "/api/mobile/cli/sessions", s.runtime.Origin(), string(body), true)
-	if response.Code != 200 {
-		t.Fatal(response.Code, response.Body.String())
+	if !purged {
+		t.Fatal("purge did not complete")
 	}
-	deadline := time.Now().Add(35 * time.Second)
-	for time.Now().Before(deadline) {
-		response = request(s, "GET", "/api/mobile/cli/sessions/"+id, s.runtime.Origin(), "", true)
-		var view core.MobileSession
-		if response.Code == 200 && json.Unmarshal(response.Body.Bytes(), &view) == nil && view.CanSend != nil && *view.CanSend {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	var removed terminalConversation
+	if err := s.svc.runCLIChannel(context.Background(), "view", map[string]string{"cli_id": cliID, "config": config}, &removed); err != nil || removed.HasHistory || len(removed.Turns) != 0 {
+		t.Fatal("purge retained the CLI transcript", err)
 	}
-	for _, summary := range s.terminals.TerminalSnapshots() {
-		terminal := s.terminals.GetTerminal(summary["id"].(string))
-		t.Log(cliStartupText(terminal.History()))
+	if response := request(s, "POST", path+"/restore", s.runtime.Origin(), `{}`, true); response.Code != 404 {
+		t.Fatal("purged history was restored", response.Code)
 	}
-	t.Fatal("untrusted project startup required desktop input")
 }
 
 func TestSharedTerminalStartupBrowser(t *testing.T) {
@@ -824,174 +585,5 @@ func TestSharedTerminalStartupBrowser(t *testing.T) {
 		t.Fatalf("startup browser: %v\n%s", err, output)
 	} else {
 		t.Log(string(output))
-	}
-}
-
-func TestWaitingDesktopApprovalMovesToPhone(t *testing.T) {
-	s, project, _ := sharedCLIWorkbench(t)
-	cmd := s.guest.SSHCommand(s.runtime.LifetimeContext(), "-tt", s.guest.SSHTarget(), "--", terminalScriptForTest(core.GuestPath(project), "claude", "claude"))
-	original, err := startTestPTYSession(s, cmd, project, "claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(45 * time.Second)
-	waitScreen := func(phrase string) {
-		t.Helper()
-		for time.Now().Before(deadline) {
-			text := cliStartupText(original.History())
-			if strings.Contains(text, phrase) {
-				return
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		t.Fatal("legacy CLI did not show ", phrase)
-	}
-	waitScreen("manualmodeon")
-	if err := original.EnqueueInput(context.Background(), "initial mobile prompt\r"); err != nil {
-		t.Fatal(err)
-	}
-	waitScreen("Tabtoamend")
-	for time.Now().Before(deadline) {
-		probe := s.guest.SSHCommand(context.Background(), "-T", s.guest.SSHTarget(), "--", "claude agents --json")
-		data, err := probe.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var rows []struct {
-			Status string `json:"status"`
-		}
-		if json.Unmarshal(data, &rows) == nil && len(rows) == 1 && rows[0].Status == "waiting" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	listing := request(s, "GET", "/api/mobile/cli/sessions", s.runtime.Origin(), "", true)
-	var catalog struct {
-		Sessions []core.MobileSummary `json:"sessions"`
-	}
-	if listing.Code != 200 || json.Unmarshal(listing.Body.Bytes(), &catalog) != nil || len(catalog.Sessions) != 1 {
-		t.Fatal("missing legacy history", listing.Body.String())
-	}
-	path := "/api/mobile/cli/sessions/" + catalog.Sessions[0].ID
-	opened := request(s, "POST", path+"/open", s.runtime.Origin(), `{"automatic":true}`, true)
-	if opened.Code != 200 {
-		t.Fatal(opened.Code, opened.Body.String())
-	}
-	var view core.MobileSession
-	for time.Now().Before(deadline) {
-		response := request(s, "GET", path, s.runtime.Origin(), "", true)
-		if response.Code == 200 && json.Unmarshal(response.Body.Bytes(), &view) == nil && len(view.Turns) == 1 && view.Turns[0].Approval != nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if len(view.Turns) != 1 || view.Turns[0].Approval == nil {
-		t.Fatalf("phone did not receive fresh approval: %#v", view)
-	}
-	if view.Turns[0].Prompt != "initial mobile prompt" {
-		t.Fatal("internal reconnect notice leaked into the conversation")
-	}
-	if strings.Contains(view.Turns[0].Text, "No response requested.") {
-		t.Fatal("synthetic restart message leaked into the conversation")
-	}
-	if _, err := os.Stat(filepath.Join(project, "mobile-approved.txt")); !os.IsNotExist(err) {
-		t.Fatal("handoff approved the tool")
-	}
-	body, _ := json.Marshal(map[string]any{"request_id": view.Turns[0].ID, "approval_id": view.Turns[0].Approval.ID, "allow": true})
-	response := request(s, "POST", path+"/approval", s.runtime.Origin(), string(body), true)
-	if response.Code != 200 {
-		t.Fatal(response.Code, response.Body.String())
-	}
-	for time.Now().Before(deadline) {
-		response = request(s, "GET", path, s.runtime.Origin(), "", true)
-		if response.Code == 200 && json.Unmarshal(response.Body.Bytes(), &view) == nil && len(view.Turns) == 1 && view.Turns[0].Status == "completed" {
-			if data, err := os.ReadFile(filepath.Join(project, "mobile-approved.txt")); err != nil || string(data) != "approved" {
-				t.Fatal("approved task did not complete", err)
-			}
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal("resumed task did not complete")
-}
-
-func runSharedConversationBrowser(t *testing.T, s *testHarness, project string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	server := httptest.NewServer(s.handler())
-	defer server.Close()
-	s.runtime.SetOrigin(server.URL)
-	workbench, err := mobilelink.OpenWorkbench(ctx, s.runtime.Origin(), s.auth.IssueTicket())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer workbench.Close()
-	admin := strings.Repeat("c", 48)
-	service, err := relay.New(relay.Config{AdminToken: admin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer service.Close()
-	relayServer := httptest.NewServer(service)
-	defer relayServer.Close()
-	hostIdentity, _ := remotelink.NewIdentity()
-	phoneIdentity, _ := remotelink.NewIdentity()
-	room, err := mobilelink.CreateRoom(ctx, relayServer.URL, admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		_ = mobilelink.ServeHost(ctx, relayServer.URL, room.ID, room.HostToken, hostIdentity, phoneIdentity.Pin, workbench)
-	}()
-	client, err := mobilelink.ConnectClient(ctx, relayServer.URL, room.ID, room.ClientToken, phoneIdentity, hostIdentity.Pin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	web := httptest.NewUnstartedServer(nil)
-	assets, _ := filepath.Abs("../web")
-	handler, entry, err := mobilelink.NewBrowser("http://"+web.Listener.Addr().String(), assets, client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer handler.Close()
-	web.Config.Handler = handler
-	web.Start()
-	defer web.Close()
-	desktopCtx, stopDesktop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		replied := false
-		strip := regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\s+`)
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-desktopCtx.Done():
-				return
-			case <-ticker.C:
-				for _, row := range s.terminals.TerminalSnapshots() {
-					terminal := s.terminals.GetTerminal(row["id"].(string))
-					output := strip.ReplaceAllString(string(terminal.History()), "")
-					if !replied && strings.Contains(output, "isolatedtoolcompleted") {
-						_ = terminal.EnqueueInput(desktopCtx, "follow-up\r")
-						replied = true
-					}
-				}
-			}
-		}
-	}()
-	defer func() { stopDesktop(); <-done }()
-	driver := exec.CommandContext(ctx, "node", "../../../ui/scripts/shared-cli-live-smoke.mjs")
-	driver.Stdin = strings.NewReader(entry)
-	driver.Env = append(os.Environ(), "CAGE_TEST_MOBILE_MARKER="+filepath.Join(project, "mobile-approved.txt"))
-	if output, err := driver.CombinedOutput(); err != nil {
-		for _, row := range s.terminals.TerminalSnapshots() {
-			terminal := s.terminals.GetTerminal(row["id"].(string))
-			t.Log(cliStartupText(terminal.History()))
-		}
-		t.Fatalf("shared browser: %v\n%s", err, output)
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -43,47 +42,39 @@ type fakeRuntime struct {
 	cancel     context.CancelFunc
 }
 
-func (f *fakeRuntime) Profile() string                                    { return f.profile }
-func (f *fakeRuntime) ConfigPath() string                                 { return f.configPath }
-func (f *fakeRuntime) Exe() string                                        { return "" }
-func (f *fakeRuntime) Origin() string                                     { return f.origin }
-func (f *fakeRuntime) InstanceID() string                                 { return "" }
-func (f *fakeRuntime) IsReady() bool                                      { return f.ready.Load() }
-func (f *fakeRuntime) SetReady(ready bool)                                { f.ready.Store(ready) }
-func (f *fakeRuntime) IsClosing() bool                                    { return f.closing.Load() }
-func (f *fakeRuntime) SetClosing(closing bool)                            { f.closing.Store(closing) }
-func (f *fakeRuntime) IsVMRunning() bool                                  { return f.vmRunning.Load() }
-func (f *fakeRuntime) IsClientOnly() bool                                 { return false }
-func (f *fakeRuntime) IsDesktopEntry() bool                               { return false }
-func (f *fakeRuntime) LocalVMStorage() bool                               { return false }
-func (f *fakeRuntime) StorageRecoveryRequired() bool                      { return false }
-func (f *fakeRuntime) MacSetupPending() bool                              { return false }
-func (f *fakeRuntime) IsGuestUpdateRequired() bool                        { return false }
-func (f *fakeRuntime) GuestCredentials() core.GuestCredentials            { return core.GuestCredentials{} }
-func (f *fakeRuntime) ToolsNetworkAllowed() bool                          { return true }
-func (f *fakeRuntime) DesktopKey() ([]byte, error)                        { return nil, nil }
-func (f *fakeRuntime) WindowsCapabilities() (map[string]bool, string, bool) { return nil, "", false }
-func (f *fakeRuntime) WindowsRemoteHome() string                          { return "" }
-func (f *fakeRuntime) RefreshWindowsComponents()                          {}
-func (f *fakeRuntime) MacOSProfile() *guestos.MacOSProfile                { return nil }
-func (f *fakeRuntime) WindowsProfile() *guestos.WindowsProfile            { return nil }
-func (f *fakeRuntime) OpLocker() core.TryLocker                           { return &f.opMu }
-func (f *fakeRuntime) OpTryLock() bool                                    { return f.opMu.TryLock() }
-func (f *fakeRuntime) OpUnlock()                                          { f.opMu.Unlock() }
-func (f *fakeRuntime) SafetyLocker() sync.Locker                          { return &f.safetyMu }
-func (f *fakeRuntime) LifetimeContext() context.Context                   { return f.ctx }
+func (f *fakeRuntime) Profile() string                         { return f.profile }
+func (f *fakeRuntime) ConfigPath() string                      { return f.configPath }
+func (f *fakeRuntime) Exe() string                             { return "" }
+func (f *fakeRuntime) Origin() string                          { return f.origin }
+func (f *fakeRuntime) InstanceID() string                      { return "" }
+func (f *fakeRuntime) IsReady() bool                           { return f.ready.Load() }
+func (f *fakeRuntime) SetReady(ready bool)                     { f.ready.Store(ready) }
+func (f *fakeRuntime) IsClosing() bool                         { return f.closing.Load() }
+func (f *fakeRuntime) SetClosing(closing bool)                 { f.closing.Store(closing) }
+func (f *fakeRuntime) IsVMRunning() bool                       { return f.vmRunning.Load() }
+func (f *fakeRuntime) IsDesktopEntry() bool                    { return false }
+func (f *fakeRuntime) LocalVMStorage() bool                    { return false }
+func (f *fakeRuntime) StorageRecoveryRequired() bool           { return false }
+func (f *fakeRuntime) IsGuestUpdateRequired() bool             { return false }
+func (f *fakeRuntime) GuestCredentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (f *fakeRuntime) ToolsNetworkAllowed() bool               { return true }
+func (f *fakeRuntime) DesktopKey() ([]byte, error)             { return nil, nil }
+func (f *fakeRuntime) OpLocker() core.TryLocker                { return &f.opMu }
+func (f *fakeRuntime) OpTryLock() bool                         { return f.opMu.TryLock() }
+func (f *fakeRuntime) OpUnlock()                               { f.opMu.Unlock() }
+func (f *fakeRuntime) SafetyLocker() sync.Locker               { return &f.safetyMu }
+func (f *fakeRuntime) LifetimeContext() context.Context        { return f.ctx }
 func (f *fakeRuntime) ControlContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(f.ctx, 5*time.Second)
 }
 func (f *fakeRuntime) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	return parent, func() {}, nil
 }
-func (f *fakeRuntime) SetMacSetupProjectsChecked(time.Time)     {}
-func (f *fakeRuntime) NetworkMonitorDone() <-chan struct{}      { return nil }
-func (f *fakeRuntime) IncProjectOperationWaiters()              {}
-func (f *fakeRuntime) DecProjectOperationWaiters()              {}
+func (f *fakeRuntime) NetworkMonitorDone() <-chan struct{}       { return nil }
+func (f *fakeRuntime) IncProjectOperationWaiters()               {}
+func (f *fakeRuntime) DecProjectOperationWaiters()               {}
 func (f *fakeRuntime) LockProjectOperation(context.Context) bool { return true }
-func (f *fakeRuntime) Shutdown()                                { f.cancel() }
+func (f *fakeRuntime) Shutdown()                                 { f.cancel() }
 
 type fakeJobs struct {
 	mu      sync.Mutex
@@ -237,8 +228,8 @@ type fakeGuest struct {
 	envDir  string
 }
 
-func (f *fakeGuest) Guest(context.Context, string) ([]byte, error)        { return nil, nil }
-func (f *fakeGuest) GuestQuick(context.Context, string) ([]byte, error)   { return nil, nil }
+func (f *fakeGuest) Guest(context.Context, string) ([]byte, error)                { return nil, nil }
+func (f *fakeGuest) GuestQuick(context.Context, string) ([]byte, error)           { return nil, nil }
 func (f *fakeGuest) GuestControl(context.Context, string, string) ([]byte, error) { return nil, nil }
 func (f *fakeGuest) GuestShared(context.Context, string) (core.GuestSessionReply, bool, error) {
 	return core.GuestSessionReply{}, false, nil
@@ -249,40 +240,31 @@ func (f *fakeGuest) SSHCommand(ctx context.Context, args ...string) *exec.Cmd {
 func (f *fakeGuest) SSHCommandWithForwarding(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "true", args...)
 }
-func (f *fakeGuest) MacOSSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "true", args...)
-}
-func (f *fakeGuest) SSHTarget() string                           { return "" }
-func (f *fakeGuest) LinuxTemplate(s string) (string, error)      { return s, nil }
-func (f *fakeGuest) LinuxPathHasPrefix(string, string) bool      { return false }
+func (f *fakeGuest) SSHTarget() string                      { return "" }
+func (f *fakeGuest) LinuxTemplate(s string) (string, error) { return s, nil }
+func (f *fakeGuest) LinuxPathHasPrefix(string, string) bool { return false }
 func (f *fakeGuest) RunMaintenanceScript(context.Context, string, io.Writer, io.Writer) error {
 	return nil
 }
-func (f *fakeGuest) RemoteWindowsCLIWorkspace(string) (string, error) { return "", nil }
-func (f *fakeGuest) InspectVMLayout() (bool, bool)                    { return true, true }
-func (f *fakeGuest) WindowsStatusHome(context.Context) (string, error) { return "", nil }
-func (f *fakeGuest) Credentials() core.GuestCredentials              { return core.GuestCredentials{} }
-func (f *fakeGuest) EnvironmentDir() string                           { return f.envDir }
-func (f *fakeGuest) InstanceDir() string                              { return "" }
-func (f *fakeGuest) Workspace() string                                { return "" }
+func (f *fakeGuest) InspectVMLayout() (bool, bool)      { return true, true }
+func (f *fakeGuest) Credentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (f *fakeGuest) EnvironmentDir() string             { return f.envDir }
+func (f *fakeGuest) InstanceDir() string                { return "" }
+func (f *fakeGuest) Workspace() string                  { return "" }
 
 type fakeEnv struct {
 	stopCalls  int
 	startCalls int
-	syncCalls  int
 	stopErr    error
 	startErr   error
 }
 
-func (f *fakeEnv) StartEnvironment(bool) error                       { f.startCalls++; return f.startErr }
-func (f *fakeEnv) StopEnvironment() error                            { f.stopCalls++; return f.stopErr }
-func (f *fakeEnv) Attach() error                                     { return nil }
-func (f *fakeEnv) PrepareEnvironment() error                         { return nil }
-func (f *fakeEnv) Apply(core.SavedProfile, bool) error               { return nil }
-func (f *fakeEnv) SyncMacOSRegion(context.Context, cage.Config) error { f.syncCalls++; return nil }
-func (f *fakeEnv) GuestUpdateRequired() bool                         { return false }
-func (f *fakeEnv) LinuxSystem() (string, error)                      { return "", nil }
-func (f *fakeEnv) InvalidateDesktopStatus()                          {}
+func (f *fakeEnv) StartEnvironment(bool) error         { f.startCalls++; return f.startErr }
+func (f *fakeEnv) StopEnvironment() error              { f.stopCalls++; return f.stopErr }
+func (f *fakeEnv) Attach() error                       { return nil }
+func (f *fakeEnv) PrepareEnvironment() error           { return nil }
+func (f *fakeEnv) Apply(core.SavedProfile, bool) error { return nil }
+func (f *fakeEnv) GuestUpdateRequired() bool           { return false }
 
 type fakeSafety struct {
 	mu              sync.Mutex
@@ -309,18 +291,13 @@ func (f *fakeSafety) RunSafetyCheck() error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeSafety) CheckMacOSNetwork() error { return nil }
-func (f *fakeSafety) MacOSGuestObservation(context.Context, map[string]any) (core.MacOSGuestObservation, error) {
-	return core.MacOSGuestObservation{}, nil
-}
-func (f *fakeSafety) GuestSettingsOK(core.MacOSGuestObservation, cage.Config) bool { return true }
-func (f *fakeSafety) MonitorSafety()                                               {}
-func (f *fakeSafety) CancelMonitor()                                               {}
-func (f *fakeSafety) MonitorNetwork(context.Context)                               {}
-func (f *fakeSafety) MonitorNetworkTick()                                          {}
-func (f *fakeSafety) CheckNetworkIfWanted() error                                  { return nil }
-func (f *fakeSafety) CurrentExitIP() string                                        { return "" }
-func (f *fakeSafety) LocationSnapshot() *core.Location                             { return nil }
+func (f *fakeSafety) MonitorSafety()                   {}
+func (f *fakeSafety) CancelMonitor()                   {}
+func (f *fakeSafety) MonitorNetwork(context.Context)   {}
+func (f *fakeSafety) MonitorNetworkTick()              {}
+func (f *fakeSafety) CheckNetworkIfWanted() error      { return nil }
+func (f *fakeSafety) CurrentExitIP() string            { return "" }
+func (f *fakeSafety) LocationSnapshot() *core.Location { return nil }
 func (f *fakeSafety) NetworkPaused() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -403,11 +380,8 @@ func (f *fakeSafety) ResumeNetworkIntentAt(generation uint64) error {
 		Paused bool `json:"paused"`
 	}{Paused: false})
 }
-func (f *fakeSafety) RestoreNetworkIntent() error                              { return nil }
-func (f *fakeSafety) StartWindowsNetwork() error                               { return nil }
-func (f *fakeSafety) CloseWindowsNetwork()                                     {}
-func (f *fakeSafety) SafetySnapshot() core.SafetySnapshot                      { return core.SafetySnapshot{} }
-func (f *fakeSafety) ApplyWindowsGuestSettings(context.Context, cage.Config) error { return nil }
+func (f *fakeSafety) RestoreNetworkIntent() error         { return nil }
+func (f *fakeSafety) SafetySnapshot() core.SafetySnapshot { return core.SafetySnapshot{} }
 
 type proxyHarness struct {
 	t          *testing.T

@@ -3,7 +3,6 @@ package projects
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,8 +22,6 @@ import (
 	"github.com/pkg/sftp"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guard"
-	"github.com/sylvinus/agent-vm/internal/guestos"
-	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -38,8 +34,6 @@ type fakeRuntime struct {
 	closing            bool
 	vmRunning          bool
 	desktopEntry       bool
-	macosGuest         *guestos.MacOSProfile
-	windowsGuest       *guestos.WindowsProfile
 	op                 sync.Mutex
 	networkMonitorDone chan struct{}
 	waiters            int
@@ -52,43 +46,37 @@ func newFakeRuntime(profile, origin string) *fakeRuntime {
 	return &fakeRuntime{profile: profile, origin: origin, lifetimeCtx: ctx, lifetimeCancel: cancel}
 }
 
-func (r *fakeRuntime) Profile() string                                        { return r.profile }
-func (r *fakeRuntime) ConfigPath() string                                     { return filepath.Join(r.profile, "config.json") }
-func (r *fakeRuntime) Exe() string                                            { return "/usr/local/bin/cage" }
-func (r *fakeRuntime) Origin() string                                         { return r.origin }
-func (r *fakeRuntime) InstanceID() string                                     { return core.RandomToken() }
-func (r *fakeRuntime) IsReady() bool                                          { r.mu.Lock(); defer r.mu.Unlock(); return r.ready }
-func (r *fakeRuntime) SetReady(v bool)                                        { r.mu.Lock(); r.ready = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsClosing() bool                                        { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
-func (r *fakeRuntime) SetClosing(v bool)                                      { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsVMRunning() bool                                      { r.mu.Lock(); defer r.mu.Unlock(); return r.vmRunning }
-func (r *fakeRuntime) IsClientOnly() bool                                     { return false }
-func (r *fakeRuntime) IsDesktopEntry() bool                                   { r.mu.Lock(); defer r.mu.Unlock(); return r.desktopEntry }
-func (r *fakeRuntime) LocalVMStorage() bool                                   { return true }
-func (r *fakeRuntime) StorageRecoveryRequired() bool                          { return false }
-func (r *fakeRuntime) MacSetupPending() bool                                  { return false }
-func (r *fakeRuntime) IsGuestUpdateRequired() bool                            { return false }
-func (r *fakeRuntime) GuestCredentials() core.GuestCredentials                { return core.GuestCredentials{} }
-func (r *fakeRuntime) ToolsNetworkAllowed() bool                              { return false }
-func (r *fakeRuntime) DesktopKey() ([]byte, error)                            { return nil, nil }
-func (r *fakeRuntime) WindowsCapabilities() (map[string]bool, string, bool)   { return nil, "", false }
-func (r *fakeRuntime) WindowsRemoteHome() string                              { return "" }
-func (r *fakeRuntime) RefreshWindowsComponents()                              {}
-func (r *fakeRuntime) MacOSProfile() *guestos.MacOSProfile                    { r.mu.Lock(); defer r.mu.Unlock(); return r.macosGuest }
-func (r *fakeRuntime) WindowsProfile() *guestos.WindowsProfile                { r.mu.Lock(); defer r.mu.Unlock(); return r.windowsGuest }
-func (r *fakeRuntime) OpLocker() core.TryLocker                               { return &r.op }
-func (r *fakeRuntime) OpTryLock() bool                                        { return r.op.TryLock() }
-func (r *fakeRuntime) OpUnlock()                                              { r.op.Unlock() }
-func (r *fakeRuntime) SafetyLocker() sync.Locker                              { return &sync.Mutex{} }
-func (r *fakeRuntime) LifetimeContext() context.Context                       { return r.lifetimeCtx }
-func (r *fakeRuntime) ControlContext() (context.Context, context.CancelFunc)  { return context.WithCancel(r.lifetimeCtx) }
+func (r *fakeRuntime) Profile() string                         { return r.profile }
+func (r *fakeRuntime) ConfigPath() string                      { return filepath.Join(r.profile, "config.json") }
+func (r *fakeRuntime) Exe() string                             { return "/usr/local/bin/cage" }
+func (r *fakeRuntime) Origin() string                          { return r.origin }
+func (r *fakeRuntime) InstanceID() string                      { return core.RandomToken() }
+func (r *fakeRuntime) IsReady() bool                           { r.mu.Lock(); defer r.mu.Unlock(); return r.ready }
+func (r *fakeRuntime) SetReady(v bool)                         { r.mu.Lock(); r.ready = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsClosing() bool                         { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
+func (r *fakeRuntime) SetClosing(v bool)                       { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsVMRunning() bool                       { r.mu.Lock(); defer r.mu.Unlock(); return r.vmRunning }
+func (r *fakeRuntime) IsDesktopEntry() bool                    { r.mu.Lock(); defer r.mu.Unlock(); return r.desktopEntry }
+func (r *fakeRuntime) LocalVMStorage() bool                    { return true }
+func (r *fakeRuntime) StorageRecoveryRequired() bool           { return false }
+func (r *fakeRuntime) IsGuestUpdateRequired() bool             { return false }
+func (r *fakeRuntime) GuestCredentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (r *fakeRuntime) ToolsNetworkAllowed() bool               { return false }
+func (r *fakeRuntime) DesktopKey() ([]byte, error)             { return nil, nil }
+func (r *fakeRuntime) OpLocker() core.TryLocker                { return &r.op }
+func (r *fakeRuntime) OpTryLock() bool                         { return r.op.TryLock() }
+func (r *fakeRuntime) OpUnlock()                               { r.op.Unlock() }
+func (r *fakeRuntime) SafetyLocker() sync.Locker               { return &sync.Mutex{} }
+func (r *fakeRuntime) LifetimeContext() context.Context        { return r.lifetimeCtx }
+func (r *fakeRuntime) ControlContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(r.lifetimeCtx)
+}
 func (r *fakeRuntime) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	if r.IsClosing() {
 		return nil, nil, ErrJobsClosed
 	}
 	return parent, func() {}, nil
 }
-func (r *fakeRuntime) SetMacSetupProjectsChecked(time.Time) {}
 func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{} {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -108,7 +96,11 @@ type fakePrefs struct {
 	clientWorkspace string
 }
 
-func (p *fakePrefs) GetPreferences() core.Preferences { p.mu.Lock(); defer p.mu.Unlock(); return p.prefs }
+func (p *fakePrefs) GetPreferences() core.Preferences {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.prefs
+}
 func (p *fakePrefs) Workspace() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -132,7 +124,7 @@ func (p *fakePrefs) SaveWorkspace(ws string) error {
 	p.mu.Unlock()
 	return nil
 }
-func (p *fakePrefs) BrowserHomeURL() string      { return core.DefaultBrowserHomeURL }
+func (p *fakePrefs) BrowserHomeURL() string          { return core.DefaultBrowserHomeURL }
 func (p *fakePrefs) SaveBrowserHomeURL(string) error { return nil }
 func (p *fakePrefs) ClaudeTerminalCommand() string {
 	return p.GetPreferences().EffectiveClaudeTerminalCommand()
@@ -144,26 +136,27 @@ type fakeAuth struct {
 	token   string
 }
 
-func (a *fakeAuth) CookieName() string                       { return core.SessionCookieName(a.origin) }
-func (a *fakeAuth) SessionToken() string                     { return a.session }
-func (a *fakeAuth) LauncherToken() string                    { return a.token }
-func (a *fakeAuth) HasTrustedView(c *gin.Context) bool       { return core.HasTrustedView(c.Request, a.origin, a.token) }
-func (a *fakeAuth) HasRemoteWindowsView(c *gin.Context) bool { return false }
-func (a *fakeAuth) IssueTicket() string                      { return core.RandomToken()[:16] }
-func (a *fakeAuth) ConsumeTicket(string) bool                { return true }
+func (a *fakeAuth) CookieName() string    { return core.SessionCookieName(a.origin) }
+func (a *fakeAuth) SessionToken() string  { return a.session }
+func (a *fakeAuth) LauncherToken() string { return a.token }
+func (a *fakeAuth) HasTrustedView(c *gin.Context) bool {
+	return core.HasTrustedView(c.Request, a.origin, a.token)
+}
+func (a *fakeAuth) IssueTicket() string       { return core.RandomToken()[:16] }
+func (a *fakeAuth) ConsumeTicket(string) bool { return true }
 
 type fakeJobs struct {
 	mu  sync.Mutex
 	job core.Job
 }
 
-func (j *fakeJobs) Launch(*gin.Context, string, func() error)           {}
-func (j *fakeJobs) SubmitJob(string, func() error) (core.Job, error)    { return core.Job{}, nil }
-func (j *fakeJobs) Snapshot() core.Job                                  { j.mu.Lock(); defer j.mu.Unlock(); return j.job }
-func (j *fakeJobs) Busy() bool                                          { return j.Snapshot().Running }
-func (j *fakeJobs) SetMessage(string)                                   {}
-func (j *fakeJobs) OperationContext() context.Context                   { return context.Background() }
-func (j *fakeJobs) ExecutionWriter() io.Writer                          { return io.Discard }
+func (j *fakeJobs) Launch(*gin.Context, string, func() error)        {}
+func (j *fakeJobs) SubmitJob(string, func() error) (core.Job, error) { return core.Job{}, nil }
+func (j *fakeJobs) Snapshot() core.Job                               { j.mu.Lock(); defer j.mu.Unlock(); return j.job }
+func (j *fakeJobs) Busy() bool                                       { return j.Snapshot().Running }
+func (j *fakeJobs) SetMessage(string)                                {}
+func (j *fakeJobs) OperationContext() context.Context                { return context.Background() }
+func (j *fakeJobs) ExecutionWriter() io.Writer                       { return io.Discard }
 
 type fakeGuest struct {
 	rt          *fakeRuntime
@@ -183,9 +176,6 @@ func (g *fakeGuest) GuestQuick(ctx context.Context, command string) ([]byte, err
 	return g.Guest(ctx, command)
 }
 func (g *fakeGuest) GuestControl(ctx context.Context, script, _ string) ([]byte, error) {
-	if g.rt.WindowsProfile() != nil {
-		return nil, errors.New("Windows 客机不支持 Linux 控制脚本")
-	}
 	command := "exec /bin/bash --noprofile --norc -c " + shellescape.Quote(script)
 	cmd := g.SSHCommand(ctx, "-T", g.SSHTarget(), "--", command)
 	return cmd.Output()
@@ -194,53 +184,28 @@ func (g *fakeGuest) GuestShared(context.Context, string) (core.GuestSessionReply
 	return core.GuestSessionReply{}, false, nil
 }
 func (g *fakeGuest) SSHCommand(ctx context.Context, args ...string) *exec.Cmd {
-	if mg := g.rt.MacOSProfile(); mg != nil {
-		return g.MacOSSSHCommand(ctx, args...)
-	}
 	return exec.CommandContext(ctx, "false")
 }
 func (g *fakeGuest) SSHCommandWithForwarding(ctx context.Context, args ...string) *exec.Cmd {
 	return g.SSHCommand(ctx, args...)
 }
-func (g *fakeGuest) MacOSSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
-	mg := g.rt.MacOSProfile()
-	if mg == nil {
-		return &exec.Cmd{Err: errors.New("no macos profile")}
-	}
-	base, err := guestos.MacOSSSHArgs(g.profile, mg.User)
-	if err != nil {
-		return &exec.Cmd{Err: err}
-	}
-	cmd := exec.CommandContext(ctx, core.SSHExecutable(), append(base, args...)...)
-	cmd.Env = core.SSHEnvironment()
-	host.HideCommandWindow(cmd)
-	return cmd
-}
 func (g *fakeGuest) SSHTarget() string {
-	if g.rt.MacOSProfile() != nil {
-		return "cage-macos"
-	}
 	return "cage-vm"
 }
-func (g *fakeGuest) LinuxTemplate(string) (string, error)               { return "", nil }
-func (g *fakeGuest) LinuxPathHasPrefix(string, string) bool             { return false }
+func (g *fakeGuest) LinuxTemplate(string) (string, error)   { return "", nil }
+func (g *fakeGuest) LinuxPathHasPrefix(string, string) bool { return false }
 func (g *fakeGuest) RunMaintenanceScript(context.Context, string, io.Writer, io.Writer) error {
 	return nil
 }
-func (g *fakeGuest) RemoteWindowsCLIWorkspace(string) (string, error)   { return "", nil }
 func (g *fakeGuest) InspectVMLayout() (bool, bool) {
 	if g.inspectHook != nil {
 		return g.inspectHook()
 	}
 	return g.sharesOK, true
 }
-func (g *fakeGuest) WindowsStatusHome(context.Context) (string, error)  { return "", nil }
-func (g *fakeGuest) Credentials() core.GuestCredentials                 { return core.GuestCredentials{} }
-func (g *fakeGuest) EnvironmentDir() string                             { return core.EnvironmentWorkspace(g.profile) }
+func (g *fakeGuest) Credentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (g *fakeGuest) EnvironmentDir() string             { return core.EnvironmentWorkspace(g.profile) }
 func (g *fakeGuest) InstanceDir() string {
-	if mg := g.rt.MacOSProfile(); mg != nil && mg.Instance != "" {
-		return filepath.Join(g.profile, "state", "lima", mg.Instance)
-	}
 	return filepath.Join(g.profile, "state", "lima", cage.InstanceName(g.profile, g.EnvironmentDir()))
 }
 func (g *fakeGuest) Workspace() string { return "" }
@@ -262,22 +227,6 @@ func (b *fakeBrowser) BrowserAction(ctx context.Context, act string, body any) (
 		return b.action(ctx, act, body)
 	}
 	return []byte(`{"tabs":[]}`), nil
-}
-
-type fakeDesktop struct {
-	core.DesktopController
-	lastReq *core.MacOSWindowRequest
-	fn      func(*gin.Context, core.MacOSWindowRequest)
-}
-
-func (d *fakeDesktop) MacOSWindowRPC(c *gin.Context, input core.MacOSWindowRequest) {
-	cp := input
-	d.lastReq = &cp
-	if d.fn != nil {
-		d.fn(c, input)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 type fakeTerminals struct {
@@ -308,7 +257,6 @@ type projectsHarness struct {
 	guest    *fakeGuest
 	proxy    *fakeProxy
 	browser  *fakeBrowser
-	desktop  *fakeDesktop
 	terminal *fakeTerminals
 	mobile   *fakeMobile
 	service  *Service
@@ -329,7 +277,6 @@ func newProjectsHarness(t *testing.T) *projectsHarness {
 	guest := &fakeGuest{rt: rt, profile: profile, sharesOK: true}
 	proxy := &fakeProxy{}
 	browser := &fakeBrowser{}
-	desktop := &fakeDesktop{}
 	terminal := &fakeTerminals{}
 	mobile := &fakeMobile{}
 	svc := New(Deps{
@@ -340,7 +287,6 @@ func newProjectsHarness(t *testing.T) *projectsHarness {
 		Guest:    guest,
 		Proxy:    proxy,
 		Browser:  browser,
-		Desktop:  desktop,
 		Terminal: terminal,
 		Mobile:   mobile,
 		Profile:  profile,
@@ -353,9 +299,8 @@ func newProjectsHarness(t *testing.T) *projectsHarness {
 		core.OriginCheck(origin),
 		core.SessionAuth(core.SessionCookieName(origin), session),
 		core.PlatformGuard(core.PlatformGuardConfig{
-			HasWindowsGuest: false,
-			BeginActivity:   rt.BeginActivity,
-			HasTrustedView:  auth.HasTrustedView,
+			BeginActivity:  rt.BeginActivity,
+			HasTrustedView: auth.HasTrustedView,
 		}),
 	)
 	reg := openapi.NewRegistry("cage", "test")
@@ -374,7 +319,6 @@ func newProjectsHarness(t *testing.T) *projectsHarness {
 		guest:    guest,
 		proxy:    proxy,
 		browser:  browser,
-		desktop:  desktop,
 		terminal: terminal,
 		mobile:   mobile,
 		service:  svc,
@@ -686,6 +630,3 @@ func TestGuardedWritesBlockGitHooks(t *testing.T) {
 	_, _ = file.Write([]byte("ok"))
 	_ = file.Close()
 }
-
-// Unused atomic reference guard kept cleanly inside test helper file for macOS SSH helper compilation.
-var _ = atomic.Bool{}

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/remotehost"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/sync/errgroup"
 )
@@ -18,7 +17,7 @@ import (
 // DesktopLocalController abstracts probing, attaching to, and gracefully releasing the local workbench process.
 type DesktopLocalController interface {
 	Status(context.Context) (DesktopLocalStatus, error)
-	Connect(context.Context) (*remotehost.Session, error)
+	Connect(context.Context) (*Session, error)
 	Release(context.Context, DesktopLocalStatus, bool) error
 	ReleaseOwnedIdle(context.Context, DesktopLocalStatus) (bool, error)
 }
@@ -47,33 +46,24 @@ type SwitchRequest struct {
 	ConnectionID      string `json:"connection_id"`
 	CandidateID       string `json:"candidate_id,omitempty"`
 	Mode              string `json:"mode,omitempty"`
-	HostID            string `json:"host_id,omitempty"`
-	Deploy            bool   `json:"deploy,omitempty"`
-	Passphrase        string `json:"passphrase,omitempty"`
 	LocalAction       string `json:"local_action,omitempty"`
 	LocalControllerID string `json:"local_controller_id,omitempty"`
 }
 
-// One target per connection generation. An SSH candidate has its own manager,
-// so opening a second host never closes or reroutes the current workbench.
 type desktopTarget struct {
 	id, mode string
-	remote   *remotehost.Manager
 	ctx      context.Context
 	cancel   context.CancelFunc
 	localEG  errgroup.Group
 	mu       sync.Mutex
-	session  *remotehost.Session
+	session  *Session
 	localErr error
 }
 
-func (t *desktopTarget) state() remotehost.ConnectionState {
-	if t.remote != nil {
-		return t.remote.Snapshot()
-	}
+func (t *desktopTarget) state() core.ConnectionState {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	state := remotehost.ConnectionState{
+	state := core.ConnectionState{
 		State:        "connecting",
 		ConnectionID: t.id,
 		Phase:        "local_connect",
@@ -92,10 +82,7 @@ func (t *desktopTarget) state() remotehost.ConnectionState {
 	return state
 }
 
-func (t *desktopTarget) acquire() (*remotehost.Session, error) {
-	if t.remote != nil {
-		return t.remote.Acquire(t.id)
-	}
+func (t *desktopTarget) acquire() (*Session, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.session == nil || t.ctx.Err() != nil || t.session.Context.Err() != nil {
@@ -109,10 +96,6 @@ func (t *desktopTarget) close() {
 		return
 	}
 	t.cancel()
-	if t.remote != nil {
-		_ = t.remote.Close()
-		return
-	}
 	_ = t.localEG.Wait()
 	t.mu.Lock()
 	s := t.session
@@ -129,13 +112,12 @@ func (t *desktopTarget) candidate() *core.DesktopCandidate {
 	return &core.DesktopCandidate{ID: t.id, Mode: t.mode, Connection: t.state()}
 }
 
-// DesktopGateway coordinates candidate handshakes and atomic switching between local and remote environments.
+// DesktopGateway coordinates candidate handshakes and atomic switching to the local workbench.
 type DesktopGateway struct {
 	// A slow stop can serialize selection changes, but status and requests for
 	// the current workbench must remain available while it finishes.
 	change          sync.Mutex
 	mu              sync.RWMutex
-	store           *remotehost.Store
 	local           DesktopLocalController
 	logger          *slog.Logger
 	generation      string
@@ -144,12 +126,11 @@ type DesktopGateway struct {
 	departing       bool
 }
 
-func newDesktopGateway(store *remotehost.Store, local DesktopLocalController, logger *slog.Logger) *DesktopGateway {
+func newDesktopGateway(local DesktopLocalController, logger *slog.Logger) *DesktopGateway {
 	if logger == nil {
 		logger = core.NewDomainLogger(nil, "remote")
 	}
 	return &DesktopGateway{
-		store:      store,
 		local:      local,
 		logger:     logger,
 		generation: core.RandomToken(),
@@ -164,7 +145,7 @@ func (d *DesktopGateway) Generation() string {
 }
 
 // SetActiveSessionForTest installs a connected local desktop target for integration tests.
-func (d *DesktopGateway) SetActiveSessionForTest(ctx context.Context, session *remotehost.Session) string {
+func (d *DesktopGateway) SetActiveSessionForTest(ctx context.Context, session *Session) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	cctx, cancel := context.WithCancel(ctx)
@@ -188,26 +169,15 @@ func (d *DesktopGateway) Context() core.ClientContext {
 		Mode:           "none",
 		ConnectionID:   generation,
 		ClientPlatform: runtime.GOOS,
-		State:          remotehost.ConnectionState{State: "disconnected"},
+		State:          core.ConnectionState{State: "disconnected"},
 		Candidate:      pending.candidate(),
 	}
 	if active == nil {
 		return c
 	}
 	c.Mode, c.State = active.mode, active.state()
-	c.HostID, c.InstanceID = c.State.HostID, c.State.InstanceID
-	if active.mode == "local" {
-		c.Name, c.ServerPlatform = "本机环境", runtime.GOOS
-	} else {
-		c.ServerPlatform = "linux"
-		if p, err := d.store.Get(c.HostID); err == nil {
-			c.Name = p.Name
-			c.ServerPlatform = p.Platform
-			if p.HostKey != nil {
-				c.HostFingerprint = p.HostKey.Fingerprint
-			}
-		}
-	}
+	c.InstanceID = c.State.InstanceID
+	c.Name, c.ServerPlatform = "本机环境", runtime.GOOS
 	if c.State.Manifest != nil {
 		c.ServerPlatform = c.State.Manifest.Platform
 	}
@@ -223,7 +193,7 @@ func (d *DesktopGateway) checkGeneration(id string) error {
 	return nil
 }
 
-// Prepare initiates a candidate connection while keeping the active view intact.
+// Prepare initiates a local candidate connection while keeping the active view intact.
 func (d *DesktopGateway) Prepare(in SwitchRequest) (*core.DesktopCandidate, error) {
 	d.change.Lock()
 	defer d.change.Unlock()
@@ -233,40 +203,28 @@ func (d *DesktopGateway) Prepare(in SwitchRequest) (*core.DesktopCandidate, erro
 	if d.pending != nil {
 		return nil, errors.New("请先取消当前候选连接")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t := &desktopTarget{mode: in.Mode, ctx: ctx, cancel: cancel}
-	switch in.Mode {
-	case "remote":
-		t.remote = remotehost.NewManager(d.store)
-		secret := []byte(in.Passphrase)
-		st, err := t.remote.Connect(in.HostID, remotehost.ConnectSecrets{Passphrase: secret, Deploy: in.Deploy})
-		clear(secret)
-		if err != nil {
-			t.close()
-			return nil, err
-		}
-		t.id = st.ConnectionID
-	case "local":
-		if d.active != nil && d.active.mode == "local" && d.active.state().State == "connected" {
-			t.close()
-			return nil, errors.New("已连接当前本机工作台")
-		}
-		t.id = core.RandomToken()
-		if d.local == nil {
-			t.close()
-			return nil, errors.New("本机运行组件不可用")
-		}
-		t.localEG.Go(func() error {
-			session, err := d.local.Connect(ctx)
-			t.mu.Lock()
-			t.session, t.localErr = session, err
-			t.mu.Unlock()
-			return nil
-		})
-	default:
-		t.close()
-		return nil, errors.New("请选择本机或远程主机")
+	if in.Mode != "local" {
+		return nil, errors.New("当前仅支持连接本机工作环境")
 	}
+	d.mu.RLock()
+	active := d.active
+	d.mu.RUnlock()
+	if active != nil && active.mode == "local" && active.state().State == "connected" {
+		return nil, errors.New("已连接当前本机工作台")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t := &desktopTarget{id: core.RandomToken(), mode: "local", ctx: ctx, cancel: cancel}
+	if d.local == nil {
+		t.close()
+		return nil, errors.New("本机运行组件不可用")
+	}
+	t.localEG.Go(func() error {
+		session, err := d.local.Connect(ctx)
+		t.mu.Lock()
+		t.session, t.localErr = session, err
+		t.mu.Unlock()
+		return nil
+	})
 	d.mu.Lock()
 	d.pending = t
 	d.mu.Unlock()
@@ -306,7 +264,7 @@ func (d *DesktopGateway) discard(t *desktopTarget) {
 		return
 	}
 	if owner, ok := d.local.(interface {
-		ReleaseUnused(context.Context, *remotehost.Session) error
+		ReleaseUnused(context.Context, *Session) error
 	}); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -351,32 +309,8 @@ func (d *DesktopGateway) StopLocalCard(ctx context.Context, in SwitchRequest) er
 	return nil
 }
 
-func (d *DesktopGateway) leaveLocal(ctx context.Context, in SwitchRequest, _ *desktopTarget) error {
-	switch in.LocalAction {
-	case "stop":
-		return d.stopLocal(ctx, in.LocalControllerID)
-	case "keep":
-		return nil
-	case "", "auto":
-		if d.local == nil {
-			return nil
-		}
-		st, err := d.local.Status(ctx)
-		if err != nil || !st.Known || st.Running || st.Busy || st.LiveTerminals > 0 {
-			return errors.New("本机环境可能仍有任务，请选择保留运行或停止本机")
-		}
-		if !st.ServiceRunning {
-			return nil
-		}
-		_, err = d.local.ReleaseOwnedIdle(ctx, st)
-		return err
-	default:
-		return errors.New("本机处理方式无效")
-	}
-}
-
-// Commit promotes the pending candidate to become the active connection generation.
-func (d *DesktopGateway) Commit(ctx context.Context, in SwitchRequest) error {
+// Commit promotes the pending local candidate to become the active connection generation.
+func (d *DesktopGateway) Commit(_ context.Context, in SwitchRequest) error {
 	d.change.Lock()
 	defer d.change.Unlock()
 	t, err := d.matchesCandidate(in)
@@ -391,11 +325,6 @@ func (d *DesktopGateway) Commit(ctx context.Context, in SwitchRequest) error {
 		resume := d.freezeView()
 		defer resume()
 	}
-	if t.mode == "remote" {
-		if err = d.leaveLocal(ctx, in, old); err != nil {
-			return err
-		}
-	}
 	if _, err = t.acquire(); err != nil {
 		return errors.New("候选工作台连接已中断，请重新连接")
 	}
@@ -406,9 +335,6 @@ func (d *DesktopGateway) Commit(ctx context.Context, in SwitchRequest) error {
 	return nil
 }
 
-// While a confirmed switch releases or suspends the old controller, another
-// window must not start new work through that view. A failed commit reopens
-// admission to the same generation.
 func (d *DesktopGateway) freezeView() func() {
 	d.mu.Lock()
 	d.departing = true
@@ -442,17 +368,16 @@ func (d *DesktopGateway) clearSelection() {
 	d.discard(pending)
 }
 
-func (d *DesktopGateway) acquire(id string) (*remotehost.Session, bool, error) {
+func (d *DesktopGateway) acquire(id string) (*Session, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if d.closed || d.active == nil {
-		return nil, false, ErrViewChanged
+		return nil, ErrViewChanged
 	}
 	if d.departing || id == "" || id != d.generation {
-		return nil, d.active.mode == "remote", ErrViewChanged
+		return nil, ErrViewChanged
 	}
-	session, err := d.active.acquire()
-	return session, d.active.mode == "remote", err
+	return d.active.acquire()
 }
 
 func (d *DesktopGateway) close() {
@@ -465,15 +390,6 @@ func (d *DesktopGateway) close() {
 	d.closed = true
 	d.mu.Unlock()
 	d.clearSelection()
-}
-
-// SetActiveRemoteForTest installs an active remote session directly for cross-package integration tests.
-func (d *DesktopGateway) SetActiveRemoteForTest(id string, session *remotehost.Session) {
-	ctx, cancel := context.WithCancel(session.Context)
-	d.mu.Lock()
-	d.generation = id
-	d.active = &desktopTarget{id: id, mode: "remote", ctx: ctx, cancel: cancel, session: session}
-	d.mu.Unlock()
 }
 
 func (d *DesktopGateway) localStatusHandler(c *gin.Context) {

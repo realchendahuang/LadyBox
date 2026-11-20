@@ -6,26 +6,30 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/bashref"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/vmname"
 )
 
-func TestCodePortsHostBash(t *testing.T) {
+func TestCodePortsHost(t *testing.T) {
 	for _, n := range []string{"proj-0000270f", "proj-ffffffff", "proj-00000000", "noHash", strings.Repeat("Long", 20) + "-abcdef12"} {
-		var ps []string
-		for _, p := range codePorts(n) {
-			ps = append(ps, strconv.Itoa(p))
+		ps := codePorts(n)
+		if len(ps) != 10 {
+			t.Fatalf("codePorts(%q) len = %d, want 10", n, len(ps))
 		}
-		r := bashref.Run(t, "", nil, "_agent_vm_code_ports", n)
-		if strings.Join(ps, " ")+" " != r.Stdout {
-			t.Errorf("codePorts(%q) = %v, bash %q", n, ps, r.Stdout)
+		for i, p := range ps {
+			if p < 20000 || p > 30008 || (i > 0 && p != ps[0]+i) {
+				t.Errorf("codePorts(%q) = %v", n, ps)
+			}
 		}
-		r = bashref.Run(t, "", nil, "_agent_vm_code_host", n)
-		if codeHost(n)+"\n" != r.Stdout {
-			t.Errorf("codeHost(%q) = %q, bash %q", n, codeHost(n), r.Stdout)
+		h := codeHost(n)
+		label, ok := strings.CutSuffix(h, ".localhost")
+		if !ok || len(label) > 63 || label != strings.ToLower(label) {
+			t.Errorf("codeHost(%q) = %q", n, h)
 		}
+	}
+	if !strings.HasSuffix(codeHost(strings.Repeat("Long", 20)+"-abcdef12"), "-abcdef12.localhost") {
+		t.Errorf("codeHost truncated hash: %q", codeHost(strings.Repeat("Long", 20)+"-abcdef12"))
 	}
 }
 

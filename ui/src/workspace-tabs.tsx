@@ -5,7 +5,6 @@ import {
   Globe2,
   LoaderCircle,
   type LucideIcon,
-  Monitor,
   Pencil,
   Pin,
   PinOff,
@@ -29,7 +28,6 @@ export interface WorkspaceTabItem extends Omit<WorkspaceTab, "kind"> {
   favicon?: string;
   historySession?: CLISessionEntry;
   sessionRunningElsewhere?: boolean;
-  sessionClaudeDesktop?: boolean;
   sessionActive?: boolean;
 }
 
@@ -526,10 +524,7 @@ export function WorkspaceTabs<TTab extends WorkspaceTabItem = WorkspaceTabItem>(
             const tabPinned = isTabPinned(saved, tab.id);
             const opening = Boolean(openingSession) && openingSession === tab.cli_session_id;
             const runningElsewhere = Boolean(tab.sessionRunningElsewhere);
-            const runningNotice = tab.sessionClaudeDesktop
-              ? "Claude Desktop 占用中，请先在 Claude Desktop 中退出此会话再接续"
-              : "其他窗口占用中，退出原会话后可接续";
-            const OwnerIcon = tab.sessionClaudeDesktop ? Monitor : TerminalSquare;
+            const runningNotice = "其他窗口占用中，退出原会话后可接续";
             const openError =
               tab.historySession && sessionOpenError && sessionOpenError.id === tab.cli_session_id
                 ? sessionOpenError.message
@@ -693,7 +688,7 @@ export function WorkspaceTabs<TTab extends WorkspaceTabItem = WorkspaceTabItem>(
                       aria-label={runningNotice}
                       title={runningNotice}
                     >
-                      <OwnerIcon size={13} aria-hidden="true" />
+                      <TerminalSquare size={13} aria-hidden="true" />
                     </button>
                   )}
                   {horizontal || vertical ? (
@@ -778,7 +773,7 @@ export function WorkspaceTabs<TTab extends WorkspaceTabItem = WorkspaceTabItem>(
                 />
                 <div className="all-tabs-results max-h-[min(340px,60vh)] overflow-y-auto grid gap-px">
                   {matchingTabs.length === 0 && (
-                    <p className="favorites-empty py-4 px-2 text-center text-muted text-xs m-0">
+                    <p className="all-tabs-empty py-4 px-2 text-center text-muted text-xs m-0">
                       没有匹配的标签页
                     </p>
                   )}

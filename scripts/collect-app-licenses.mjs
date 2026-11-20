@@ -33,24 +33,3 @@ for (const file of ["LICENSE.txt", "AUTHORS", "NOTICE.cage", "docs", "vendor/pak
 }
 // MPL-covered source and local modifications travel with the executable.
 cpSync(join(root, "ui/.generated/novnc"), join(target, "novnc-source"), { recursive: true });
-
-// The embedded Tailscale node is a separate guest executable and module.
-const tailnetModules = new Set();
-for (const [os, arch] of [["linux", "amd64"], ["darwin", "arm64"], ["windows", "amd64"]]) {
-  const dirs = execFileSync("go", ["list", "-deps", "-f", "{{if .Module}}{{.Module.Dir}}{{end}}", "."], {
-    cwd: join(root, "tools/tailnet"), env: { ...process.env, GOOS: os, GOARCH: arch, CGO_ENABLED: "0", GOFLAGS: "" }, encoding: "utf8",
-  });
-  for (const dir of dirs.split("\n").filter(Boolean)) if (resolve(dir) !== join(root, "tools/tailnet")) tailnetModules.add(dir);
-}
-const tailnetNotices = [];
-for (const dir of tailnetModules) {
-  const normalized = dir.replaceAll("\\", "/");
-  const name = normalized.slice(normalized.lastIndexOf("/pkg/mod/") + 9);
-  const dest = join(target, "tailnet-go", name);
-  const licenses = readdirSync(dir).filter(file => /^(licen[sc]e|copying|notice|patents|authors)(\.|$)/i.test(file) && statSync(join(dir, file)).isFile());
-  if (!licenses.length) throw Error(`Missing guest dependency license: ${name}`);
-  mkdirSync(dest, { recursive: true });
-  for (const file of licenses) cpSync(join(dir, file), join(dest, file));
-  tailnetNotices.push(name);
-}
-writeFileSync(join(target, "tailnet-go", "NOTICE.txt"), tailnetNotices.sort().join("\n") + "\n");

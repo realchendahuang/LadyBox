@@ -6,20 +6,11 @@ import Darwin
 let cageUpdateBundleID = "io.github.realchendahuang.ladybox"
 
 enum CageProfile {
-    static var clientOnly: Bool { Bundle.main.object(forInfoDictionaryKey: "CageClientOnly") as? Bool == true }
-    static var macGuestTrial: Bool { Bundle.main.bundleIdentifier == cageUpdateBundleID + ".macos-trial" }
-    static var intelMacTest: Bool { Bundle.main.bundleIdentifier == cageUpdateBundleID + ".intel-macos-test" }
     static func configURL() -> URL {
-        if macGuestTrial {
-            return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ladybox/macos-trial/config.json")
-        }
         if let path = ProcessInfo.processInfo.environment["LADYBOX_CONFIG"], !path.isEmpty {
             return URL(fileURLWithPath: path).standardizedFileURL
         }
-        if intelMacTest {
-            return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ladybox-intel-test/config.json")
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(clientOnly ? ".ladybox/client/config.json" : ".ladybox/config.json")
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ladybox/config.json")
     }
 
     // Every helper and relaunched app inherits the same absolute profile, even
@@ -282,24 +273,6 @@ final class CageAppUpdater {
         }
     }
     func handle(_ operation: String) -> [String: Any] {
-        if Bundle(url: bundleURL)?.bundleIdentifier == cageUpdateBundleID + ".intel-macos-test" {
-            if state["phase"] as? String != "manual" {
-                change(["phase": "manual", "message": "Intel 测试版通过独立测试包更新。"])
-            }
-            return state
-        }
-        if Bundle(url: bundleURL)?.bundleIdentifier == cageUpdateBundleID + ".macos-trial" {
-            if state["phase"] as? String != "manual" {
-                change(["phase": "manual", "message": "macOS 客机试用版通过本机安装更新。"])
-            }
-            return state
-        }
-        if Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "CageClientOnly") as? Bool == true {
-            if state["phase"] as? String != "manual" || operation != "status" {
-                change(["phase": "manual", "message": "轻量客户端使用独立安装包更新；连接配置会保留，云端任务不受影响。"])
-            }
-            return state
-        }
         #if arch(x86_64)
         // The current public desktop update channel supplies ARM64 packages.
         if Bundle(url: bundleURL)?.bundleIdentifier == cageUpdateBundleID {

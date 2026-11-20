@@ -22,7 +22,6 @@ const COMPONENT_LABELS: Record<string, string> = {
 
 const TOOL_NAMES: ReadonlyArray<readonly [string, string]> = [
   ["chromium", "浏览器"],
-  ["code_server", "文件编辑器"],
   ["claude", "Claude Code"],
   ["mise", "工具版本管理器"],
   ["node", "Node.js"],
@@ -42,7 +41,6 @@ export interface EnvironmentVersionsData {
   components?: { status?: string; update_required?: boolean };
   tools?: Record<string, ToolVersionEntry | undefined>;
   tools_update_allowed?: boolean;
-  maintenance?: { native?: boolean; guest_system?: string };
   error?: string;
 }
 
@@ -106,13 +104,7 @@ export function EnvironmentVersions({ status, onConfirm }: EnvironmentVersionsPr
     if (
       !(await onConfirm({
         title: tools ? "更新环境工具？" : "更新环境组件？",
-        body: data?.maintenance?.native
-          ? `请先保存内容并结束正在运行的终端和 Claude Code 轮次。更新会重启浏览器、编辑器和文件共享连接，聊天历史、项目文件与登录资料会保留。${
-              data.maintenance.guest_system === "windows-11"
-                ? "请在系统提示中确认主机管理授权，并验证已绑定客机的管理员账户。"
-                : ""
-            }`
-          : "请先保存浏览器和编辑器中的内容。浏览器、编辑器会短暂重启，编辑器内的终端可能结束；工作台终端、项目文件和登录状态会保留。",
+        body: "请先保存浏览器中的内容。浏览器会短暂重启；工作台终端、项目文件和登录状态会保留。",
         confirm: tools ? "更新工具" : "更新组件",
       }))
     ) {

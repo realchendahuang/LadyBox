@@ -1,10 +1,5 @@
 import createClient, { type Client, type Middleware } from "openapi-fetch";
-import {
-  assertConnection,
-  connectionHeaders,
-  getClientContext,
-  isProjectSharesPath,
-} from "../stores/client-context";
+import { assertConnection, connectionHeaders, getClientContext } from "../stores/client-context";
 import { reportDiagnostic } from "./diagnostics";
 import {
   ApiError,
@@ -135,11 +130,7 @@ function normalizeApiPath(schemaOrUrl: string): string {
 }
 
 function shouldAssertConnection(path: string): boolean {
-  return (
-    path !== "/session" &&
-    !path.startsWith("/agent/native") &&
-    (!path.startsWith("/client/") || isProjectSharesPath(path))
-  );
+  return path !== "/session" && !path.startsWith("/client/");
 }
 
 interface PendingRequestContext {

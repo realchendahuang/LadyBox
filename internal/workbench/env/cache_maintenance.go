@@ -1,10 +1,7 @@
 package env
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,7 +13,6 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -204,47 +200,19 @@ func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, 
 	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
-func windowsCLIProfileID(profile string) string {
-	sum := sha256.Sum256([]byte(profile))
-	return hex.EncodeToString(sum[:8])
-}
-
 func (s *Service) runCacheMaintenance(ctx context.Context, request map[string]any) ([]byte, error) {
-	if s.windowsGuest == nil {
-		rawScript := s.deps.Assets.CacheMaintenancePy
-		if rawScript == "" {
-			return nil, errors.New("cache maintenance script missing")
-		}
-		input, err := json.Marshal(request)
-		if err != nil {
-			return nil, err
-		}
-		script, err := s.LinuxTemplate(rawScript)
-		if err != nil {
-			return nil, err
-		}
-		python := []string{"sudo", "-n", "/usr/bin/python3", "-I", "-c", script}
-		if s.macosGuest != nil {
-			python = []string{macCLIInstall + "/bin/python3", "-I", "-c", rawScript}
-		}
-		return s.Guest(ctx, "exec "+shellescape.QuoteCommand(python)+" <<'MAINTENANCE_INPUT'\n"+string(input)+"\nMAINTENANCE_INPUT\n")
+	rawScript := s.deps.Assets.CacheMaintenancePy
+	if rawScript == "" {
+		return nil, errors.New("cache maintenance script missing")
 	}
-	request["profile"] = windowsCLIProfileID(s.profile)
-	data, err := json.Marshal(request)
+	input, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
-	cmd, err := guestos.WindowsRelayCommand(ctx, s.profile, "cache-maintenance")
+	script, err := s.LinuxTemplate(rawScript)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stdin = bytes.NewReader(append(data, '\n'))
-	cmd.Stderr = io.Discard
-	cmd.WaitDelay = 2 * time.Second
-	var output bytes.Buffer
-	cmd.Stdout = &core.BoundedWindowsStatusWriter{Buffer: &output, Remaining: 64 << 10}
-	if err := cmd.Run(); err != nil {
-		return nil, err
-	}
-	return output.Bytes(), nil
+	python := []string{"sudo", "-n", "/usr/bin/python3", "-I", "-c", script}
+	return s.Guest(ctx, "exec "+shellescape.QuoteCommand(python)+" <<'MAINTENANCE_INPUT'\n"+string(input)+"\nMAINTENANCE_INPUT\n")
 }

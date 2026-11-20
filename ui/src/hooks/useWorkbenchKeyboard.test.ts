@@ -49,8 +49,6 @@ describe("useWorkbenchKeyboard", () => {
         running: true,
         terminal: false,
         showHome: false,
-        macGuest: false,
-        projectsAvailable: true,
         storageRecovery: false,
         remoteRef: {
           current: {

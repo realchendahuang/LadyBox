@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -88,9 +87,7 @@ func TestInitializationPersistsBeforeDiskCreationAndDoesNotResetExisting(t *test
 }
 
 func TestInitializationCompletionRequiresReadyGuestAndCurrentNetworkEvidence(t *testing.T) {
-	h := newTestHarness(t, func(d *Deps) {
-		d.WindowsGuest = &guestos.WindowsProfile{}
-	})
+	h := newTestHarness(t)
 
 	// Fail when VM is not running / ready.
 	wNotReady := h.req(http.MethodPost, "/api/environment/initialization", h.svc.origin, `{"action":"complete"}`, true, true)
@@ -99,9 +96,15 @@ func TestInitializationCompletionRequiresReadyGuestAndCurrentNetworkEvidence(t *
 	}
 
 	// Mark guest ready and running, but supply stale config fingerprint.
+	dir := h.svc.InstanceDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WritePrivate(filepath.Join(dir, "cage-running.json"), map[string]any{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
 	h.svc.mu.Lock()
 	h.svc.ready = true
-	h.svc.windowsState.Running = true
 	h.svc.mu.Unlock()
 
 	now := time.Now()

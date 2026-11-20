@@ -6,11 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/bashref"
 )
 
 func code(err error) int {
@@ -51,14 +48,12 @@ func layout(t *testing.T) (top, secret string) {
 
 var rels = []string{"plain", "d/e/f", "missing", "new/dir/file", "link", "dirlink/x", "innerlink", "fifo", "d", "d/e", "../secret", "", "./plain", "d//e/./f"}
 
-func TestNoFollowBash(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/perl"); err != nil {
-		t.Skip("no perl for the bash reference")
-	}
+func TestNoFollow(t *testing.T) {
+	safeOps := map[string]bool{"read": true, "write": true, "mkdir": true, "touch": true}
+	_ = safeOps
 	for _, op := range []string{"read", "write", "mkdir", "touch"} {
 		for _, rel := range rels {
 			gtop, gsecret := layout(t)
-			btop, bsecret := layout(t)
 			var got []byte
 			var err error
 			switch op {
@@ -71,18 +66,39 @@ func TestNoFollowBash(t *testing.T) {
 			case "touch":
 				err = TouchIn(gtop, rel)
 			}
-			r := bashref.Script(t, "", nil, `printf 'NEW\n' | _agent_vm_nofollow "$@"`, op, btop, rel)
-			if code(err) != r.Code {
-				t.Errorf("%s %q: go %d (%v), bash %d %s", op, rel, code(err), err, r.Code, r.Stderr)
-			}
-			if op == "read" && err == nil && string(got) != r.Stdout {
-				t.Errorf("read %q: go %q, bash %q", rel, got, r.Stdout)
+			switch rel {
+			case "dirlink/x", "../secret", "":
+				if !errors.Is(err, ErrUnsafe) {
+					t.Errorf("%s %q: err = %v, want ErrUnsafe", op, rel, err)
+				}
+			case "link", "innerlink", "fifo":
+				if op == "write" {
+					if err != nil {
+						t.Errorf("write %q: %v", rel, err)
+					}
+				} else if !errors.Is(err, ErrUnsafe) {
+					t.Errorf("%s %q: err = %v, want ErrUnsafe", op, rel, err)
+				}
+			case "plain":
+				if op == "mkdir" {
+					if err == nil {
+						t.Errorf("mkdir plain succeeded")
+					}
+				} else if err != nil {
+					t.Errorf("%s plain: %v", op, err)
+				}
+				if op == "read" && string(got) != "A=1\n" {
+					t.Errorf("read plain: %q", got)
+				}
+			case "missing", "new/dir/file":
+				if op == "read" && !errors.Is(err, ErrNoFile) {
+					t.Errorf("read %q: %v", rel, err)
+				} else if op != "read" && err != nil {
+					t.Errorf("%s %q: %v", op, rel, err)
+				}
 			}
 			if b, _ := os.ReadFile(gsecret); string(b) != "SECRET\n" {
 				t.Errorf("%s %q changed the secret outside the project", op, rel)
-			}
-			if b, _ := os.ReadFile(bsecret); string(b) != "SECRET\n" {
-				t.Errorf("bash %s %q changed the secret", op, rel)
 			}
 			if _, err := os.Stat(filepath.Join(filepath.Dir(gtop), "outdir", "x")); err == nil {
 				t.Errorf("%s %q wrote through a linked folder", op, rel)
@@ -100,7 +116,7 @@ func TestNoFollowBash(t *testing.T) {
 	}
 }
 
-func TestProjectRelBash(t *testing.T) {
+func TestProjectRel(t *testing.T) {
 	root := t.TempDir()
 	proj := filepath.Join(root, "proj")
 	os.MkdirAll(filepath.Join(proj, "sub"), 0o755)
@@ -111,50 +127,55 @@ func TestProjectRelBash(t *testing.T) {
 	os.Symlink("../proj/sub", filepath.Join(root, "rellink"))
 	loop := filepath.Join(root, "loop")
 	os.Symlink(loop, loop)
-	for _, target := range []string{
-		proj + "/.agent-vm.env", proj + "/sub/x", root + "/projlink/x", root + "/elselink/x", root + "/else/into/y",
-		root + "/rellink/z", root + "/proj", root + "/other/x", loop + "/x", "/etc/passwd", proj + "/../proj/x",
-		root + "/elselink/../proj/x",
-	} {
-		r := bashref.Run(t, "", nil, "_agent_vm_project_rel", proj, target)
-		rel, ok := ProjectRel(proj, target)
-		want := r.Stdout
-		if len(want) > 0 {
-			want = want[:len(want)-1]
-		}
-		if ok != (r.Code == 0) || (ok && rel != want) {
-			t.Errorf("ProjectRel(%q) = %q %v, bash %q %d", target, rel, ok, want, r.Code)
+	cases := []struct {
+		target, want string
+		ok           bool
+	}{
+		{proj + "/.agent-vm.env", ".agent-vm.env", true},
+		{proj + "/sub/x", "sub/x", true},
+		{root + "/projlink/x", "x", true},
+		{root + "/elselink/x", "", false},
+		{root + "/else/into/y", "sub/y", true},
+		{root + "/rellink/z", "", false},
+		{root + "/proj", "", true},
+		{root + "/other/x", "", false},
+		{loop + "/x", "", false},
+		{"/etc/passwd", "", false},
+		{proj + "/../proj/x", "../proj/x", true},
+		{root + "/elselink/../proj/x", "x", true},
+	}
+	for _, c := range cases {
+		rel, ok := ProjectRel(proj, c.target)
+		if ok != c.ok || (ok && rel != c.want) {
+			t.Errorf("ProjectRel(%q) = %q %v, want %q %v", c.target, rel, ok, c.want, c.ok)
 		}
 	}
 }
 
-func TestPayloadBash(t *testing.T) {
+func TestPayload(t *testing.T) {
 	root := t.TempDir()
 	proj := filepath.Join(root, "proj")
 	os.MkdirAll(proj, 0o755)
 	st := filepath.Join(root, "state")
 	os.MkdirAll(st, 0o755)
-	for i, c := range []struct{ shared, projEnv, projFile string }{
-		{"A=1\r\nB=2", "", ""},
-		{"A=1\n", "../outside.env", "P=1\r\n"},
-		{"", ".agent-vm.env", "P=1\n"},
-		{"A=1", "", ""},
+	for i, c := range []struct{ shared, projEnv, projFile, want string }{
+		{"A=1\r\nB=2", "", "", "A=1\nB=2\n\n"},
+		{"A=1\n", "../outside.env", "P=1\r\n", "A=1\n\nP=1\n"},
+		{"", ".agent-vm.env", "P=1\n", ""},
+		{"A=1", "", "", "A=1\n\n"},
 	} {
 		os.Remove(filepath.Join(st, "env"))
 		if c.shared != "" {
 			os.WriteFile(filepath.Join(st, "env"), []byte(c.shared), 0o600)
 		}
-		envs := []string{"AGENT_VM_STATE_DIR=" + st}
 		if c.projEnv != "" {
-			envs = append(envs, "AGENT_VM_PROJECT_ENV="+c.projEnv)
 			t.Setenv("AGENT_VM_PROJECT_ENV", c.projEnv)
 			os.WriteFile(ProjectPath(proj, c.projEnv), []byte(c.projFile), 0o600)
 		} else {
 			t.Setenv("AGENT_VM_PROJECT_ENV", "")
 		}
-		r := bashref.Run(t, "", envs, "_agent_vm_env_payload", proj)
-		if got := Payload(filepath.Join(st, "env"), proj); got != r.Stdout {
-			t.Errorf("case %s: Payload = %q, bash %q", strconv.Itoa(i), got, r.Stdout)
+		if got := Payload(filepath.Join(st, "env"), proj); got != c.want {
+			t.Errorf("case %d: Payload = %q, want %q", i, got, c.want)
 		}
 	}
 }

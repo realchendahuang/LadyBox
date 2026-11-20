@@ -1,10 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { type CSSProperties, type MutableRefObject, type ReactNode, useCallback } from "react";
 import { BrowserSettingsPage } from "../browser-settings";
-import type { UploadRequestItem } from "../browser-uploads";
 import { ClaudeAccountsPanel, type UseClaudeAccountsResult } from "../claude-accounts";
-import { ClaudeDesktop } from "../claude-desktop";
-import { MacOSAppWindow, type MacOSAppWindowHandle } from "../macos-claude-window";
 import { AnimatePresence, MOTION_EASE, m, SPRING_SNAPPY } from "../motion";
 import { BrowserTabRail } from "../pane-headers";
 import { BTN_BASE, BTN_PRIMARY } from "../panel-ui";
@@ -16,7 +13,6 @@ import {
   type WorkspaceMetadata,
   type WorkspaceTab,
 } from "../stores";
-import { TailscalePanel } from "../tailscale";
 import type {
   TerminalControls,
   WorkbenchRemoteHandle,
@@ -62,7 +58,6 @@ export interface WorkbenchWorkspaceProps {
   showHome: boolean;
   busy: boolean;
   storageRecovery: boolean;
-  macGuest: boolean;
   workspace: string;
   metadata: WorkspaceMetadata;
   claudeProfiles: UseClaudeAccountsResult;
@@ -74,10 +69,6 @@ export interface WorkbenchWorkspaceProps {
   sidebarButton: (side?: PaneSide | "") => ReactNode;
   renderTerminalHeader: (tab: WorkspaceTab) => ReactNode;
   renderBrowserHeader: (tab: WorkspaceTab) => ReactNode;
-  onExpandSidebar: () => void;
-  onRefreshStatus: () => Promise<void>;
-  onAction: (path: string, body?: Record<string, unknown>) => Promise<unknown>;
-  onOpenBrowserPage: (url?: string, incognito?: boolean) => Promise<unknown>;
   onCreateTerminal: (path: string, kind: string, loginAccountId?: string) => Promise<void>;
   onSelectTab: (id: string, focusContent?: boolean) => Promise<void>;
   onCloseTab: (tab: WorkspaceTab) => Promise<void>;
@@ -96,14 +87,13 @@ export interface WorkbenchWorkspaceProps {
     incognito?: boolean;
     title?: string;
   }) => void;
-  onOpenSessionTerminal: (session: { id: string; running?: boolean }) => Promise<void>;
   onFocusHeader: (tab?: WorkspaceTab) => void;
   welcomeProps: WorkbenchWelcomeProps;
 }
 
 /**
- * Renders the main management views (Tailscale / Claude accounts) or split workspace panes
- * (macOS native windows, Claude Desktop, built-in browser/settings/editor, terminals, and home overview).
+ * Renders the main management views (Claude accounts) or split workspace panes
+ * (built-in browser/settings, terminals, and home overview).
  */
 export function WorkbenchWorkspace({
   status,
@@ -120,7 +110,6 @@ export function WorkbenchWorkspace({
   showHome,
   busy,
   storageRecovery,
-  macGuest,
   workspace,
   metadata,
   claudeProfiles,
@@ -132,10 +121,6 @@ export function WorkbenchWorkspace({
   sidebarButton,
   renderTerminalHeader,
   renderBrowserHeader,
-  onExpandSidebar,
-  onRefreshStatus,
-  onAction,
-  onOpenBrowserPage,
   onCreateTerminal,
   onSelectTab,
   onCloseTab,
@@ -148,17 +133,13 @@ export function WorkbenchWorkspace({
   onOpenSettingsPageResult,
   onSaveSettings,
   onShowBrowserResult,
-  onOpenSessionTerminal,
   onFocusHeader,
   welcomeProps,
 }: WorkbenchWorkspaceProps) {
   const managementPage = useWorkbenchStore((state) => state.managementPage);
-  const desktopOpen = useWorkbenchStore((state) => state.desktopOpen);
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
-  const sidebarCollapsed = useWorkbenchStore((state) => state.sidebarCollapsed);
   const browserTabLayout = useWorkbenchStore((state) => state.browserTabLayout);
   const openSettings = useWorkbenchStore((state) => state.openSettings);
-  const setTailnetLogin = useWorkbenchStore((state) => state.setTailnetLogin);
   const setBrowserTabLayout = useWorkbenchStore((state) => state.setBrowserTabLayout);
 
   const active = useWorkspaceStore((state) => state.layout.active);
@@ -168,21 +149,10 @@ export function WorkbenchWorkspace({
 
   const confirm = useOverlayStore((state) => state.confirm);
   const notify = useOverlayStore((state) => state.notify);
-  const setDetails = useOverlayStore((state) => state.setDetails);
   const openTransfer = useOverlayStore((state) => state.openTransfer);
 
-  const terminalActive = !desktopOpen && panes.some((pane) => pane.kind === "terminal");
+  const terminalActive = panes.some((pane) => pane.kind === "terminal");
   const nativeSplitFraction = dualBrowser && browser.split?.fraction ? browser.split.fraction : 0.5;
-  const uploadRequests = (
-    status.ready && Array.isArray(browser.uploads) ? browser.uploads : []
-  ) as UploadRequestItem[];
-
-  const setMacRemoteRef = useCallback(
-    (handle: MacOSAppWindowHandle | null) => {
-      remoteRef.current = handle;
-    },
-    [remoteRef],
-  );
 
   const setVncRemoteRef = useCallback(
     (handle: RemoteViewHandle | null) => {
@@ -211,50 +181,18 @@ export function WorkbenchWorkspace({
                 tabIndex={-1}
                 className="m-0 text-md font-semibold text-strong focus:outline-none"
               >
-                {managementPage === "tailscale" ? "Tailscale" : "Claude 账号管理"}
+                Claude 账号管理
               </h1>
             </header>
             <div className="management-content flex flex-col flex-1 min-h-0 px-[18px] py-3.5 overflow-y-auto">
-              {managementPage === "tailscale" ? (
-                <TailscalePanel
-                  status={status}
-                  onOpenBrowser={async (url) => Boolean(await onOpenBrowserPage(url, false))}
-                  onOpenLogin={async (value) => {
-                    const tab = (await onOpenBrowserPage(value.auth_url, false)) as
-                      | { id?: string }
-                      | null
-                      | undefined;
-                    if (tab?.id) {
-                      setTailnetLogin({ tabId: tab.id, returnID: value.return_id || "" });
-                    }
-                    return Boolean(tab?.id);
-                  }}
-                  onConfirm={confirm}
-                  onInstall={async () => {
-                    const nativeGuest = ["macos", "windows-11"].includes(status.guest_system || "");
-                    if (
-                      nativeGuest &&
-                      !(await confirm({
-                        title: "更新环境组件？",
-                        body: "更新会重新连接浏览器和显示组件，请先保存工作。设备身份、公钥和个人数据保留。",
-                        confirm: "更新组件",
-                      }))
-                    ) {
-                      return;
-                    }
-                    await onAction(nativeGuest ? "/environment/update" : "/tailscale/install", {});
-                  }}
-                />
-              ) : (
-                <ClaudeAccountsPanel
-                  store={claudeProfiles}
-                  tabs={tabs}
-                  onConfirm={confirm}
-                  running={status.vm_running}
-                  environmentBusy={busy || storageRecovery}
-                  login={(id) => onCreateTerminal(workspace, "claude-login", id)}
-                />
-              )}
+              <ClaudeAccountsPanel
+                store={claudeProfiles}
+                tabs={tabs}
+                onConfirm={confirm}
+                running={status.vm_running}
+                environmentBusy={busy || storageRecovery}
+                login={(id) => onCreateTerminal(workspace, "claude-login", id)}
+              />
             </div>
           </m.main>
         )}
@@ -286,46 +224,13 @@ export function WorkbenchWorkspace({
           )}
         </AnimatePresence>
 
-        {!storageRecovery && desktopOpen && macGuest && (
-          <MacOSAppWindow
-            key="claude-desktop"
-            uploads={uploadRequests}
-            keyboard={status.keyboard}
-            remoteRef={setMacRemoteRef}
-            onStatus={notify}
-            onFallback={(text: string, message: string) => openTransfer({ text, message })}
-            visible={!settingsOpen && !managementPage}
-            onConfirm={confirm}
-            sidebarCollapsed={sidebarCollapsed}
-            onExpand={onExpandSidebar}
-          />
-        )}
-
-        {!storageRecovery && desktopOpen && !macGuest && (
-          <ClaudeDesktop
-            uploads={
-              uploadRequests as Array<{ id: string; directory?: boolean; [k: string]: unknown }>
-            }
-            onProjectOpened={() => void onRefreshStatus()}
-            status={status}
-            visible={!settingsOpen && !managementPage}
-            remoteRef={setVncRemoteRef}
-            onStatus={notify}
-            onFallback={(text: string, message: string) => openTransfer({ text, message })}
-            onConfirm={confirm}
-            onDetails={() => setDetails(true)}
-            sidebarCollapsed={sidebarCollapsed}
-            onExpand={onExpandSidebar}
-          />
-        )}
-
         {status.environment_update_required && !busy && (
           <div
             className="environment-update-banner absolute z-[8] top-2 inset-x-3 px-3 py-[7px] flex items-center gap-2.5 justify-between bg-paper border border-line rounded-md shadow-sm text-sm"
             role="status"
           >
             <span>
-              {status.environment_update_error || "环境组件需要更新。请先保存编辑器中的文件。"}
+              {status.environment_update_error || "环境组件需要更新。请先保存工作台中的内容。"}
             </span>
             <button type="button" className={BTN_BASE} onClick={() => openSettings("project")}>
               查看并更新
@@ -335,29 +240,7 @@ export function WorkbenchWorkspace({
 
         {!storageRecovery && (status.vm_running || terminalActive) && (
           <>
-            {macGuest && !desktopOpen && !showHome && webPanes[0] && (
-              <section
-                className={`pane-lane browser-lane split-${paneSide(webPanes[0].id)} absolute inset-0 flex flex-col min-w-0`}
-              >
-                {status.ready && (
-                  <MacOSAppWindow
-                    key="chrome"
-                    browser
-                    onOpenPage={onOpenBrowserPage}
-                    visible={!settingsOpen}
-                    uploads={uploadRequests}
-                    keyboard={status.keyboard}
-                    remoteRef={setMacRemoteRef}
-                    onStatus={notify}
-                    sidebarCollapsed={sidebarCollapsed}
-                    onExpand={onExpandSidebar}
-                    onFallback={(text: string, message: string) => openTransfer({ text, message })}
-                  />
-                )}
-              </section>
-            )}
-
-            {!macGuest && !desktopOpen && !showHome && webPanes[0] && (
+            {!showHome && webPanes[0] && (
               <section
                 className={`pane-lane browser-lane ${
                   browserTabLayout === "vertical" ? VERTICAL_BROWSER_CLASSES : ""
@@ -429,7 +312,6 @@ export function WorkbenchWorkspace({
                       copyScope={webPanes.map((tab) => `${tab.id}:${tab.document || ""}`).join("|")}
                       focused={dualBrowser || liveBrowser?.id === active}
                       keyboard={status.keyboard}
-                      guestPlatform={status.guest_system}
                       systemClipboard={browser.capabilities?.systemClipboard !== false}
                       tabId={liveBrowser?.id}
                       onStatus={notify}
@@ -462,8 +344,7 @@ export function WorkbenchWorkspace({
             {tabs
               .filter((tab) => tab.kind === "terminal")
               .map((tab) => {
-                const visible =
-                  !desktopOpen && !showHome && panes.some((pane) => pane.id === tab.id);
+                const visible = !showHome && panes.some((pane) => pane.id === tab.id);
                 return (
                   <section
                     key={tab.id}
@@ -499,15 +380,6 @@ export function WorkbenchWorkspace({
                         visible={visible && !settingsOpen && !managementPage}
                         focused={active === tab.id}
                         onStatus={notify}
-                        onAccountChanged={(view) => {
-                          if (
-                            view?.desktop_terminal_id &&
-                            view.desktop_terminal_id !== tab.sessionId &&
-                            tab.cli_session_id
-                          ) {
-                            void onOpenSessionTerminal({ id: tab.cli_session_id });
-                          }
-                        }}
                       />
                     </div>
                   </section>

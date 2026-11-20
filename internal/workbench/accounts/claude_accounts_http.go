@@ -21,7 +21,6 @@ type ClaudeAccountInput struct {
 	ID            string            `json:"id"`
 	Label         string            `json:"label"`
 	Enabled       *bool             `json:"enabled"`
-	HandoffGroup  *string           `json:"handoff_group"`
 	BoundExitNode *string           `json:"bound_exit_node"`
 	Scheduling    *ClaudeScheduling `json:"scheduling"`
 	Order         []string          `json:"order"`
@@ -82,7 +81,7 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 		err = loadErr
 		if err == nil && input.Action == "scheduling" {
 			if input.Scheduling == nil || !input.Scheduling.valid() {
-				err = errors.New("请选择有效的调度模式和切换授权")
+				err = errors.New("请选择有效的调度模式")
 			} else {
 				list.Scheduling = *input.Scheduling
 			}
@@ -447,9 +446,6 @@ func (s *Service) recoverClaudeLogin(ctx context.Context, accountID, target, sou
 	}
 	if recover := s.state.recoverLogin; recover != nil {
 		return recover(ctx, target, source, subject)
-	}
-	if s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil {
-		return core.ClaudeGuestSnapshot{}, errors.New("请从原账号入口重新登录")
 	}
 	if !core.ValidClaudeID(target) || !core.ValidClaudeID(source) || len(subject) != 64 || strings.Trim(subject, "0123456789abcdef") != "" {
 		return core.ClaudeGuestSnapshot{}, errors.New("Claude 登录恢复参数无效")

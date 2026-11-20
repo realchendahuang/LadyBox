@@ -44,7 +44,6 @@ func (s *Service) StartMonitors() {
 	ctx := s.lifetimeContextLocked()
 	g := &errgroup.Group{}
 	s.monitors = g
-	macos := s.macosGuest != nil
 	s.mu.Unlock()
 
 	g.Go(func() error {
@@ -86,9 +85,7 @@ func (s *Service) StartMonitors() {
 		return nil
 	})
 	g.Go(func() error {
-		// macOS performs both probes from the same tick. Its periodic SSH
-		// attestation otherwise races this loop for the lifecycle lock.
-		if !macos && s.deps.Safety != nil {
+		if s.deps.Safety != nil {
 			s.monitorNetwork(ctx)
 		}
 		return nil
@@ -173,18 +170,8 @@ func (s *Service) Close() error {
 		s.waitActivities()
 		s.op.Lock()
 		defer s.op.Unlock()
-		s.closeMacOSScreenSharing()
 		if s.deps.Projects != nil {
 			s.deps.Projects.CloseProjectShares()
-		}
-		if s.deps.Browser != nil {
-			s.deps.Browser.CloseWindowsBrowser()
-		}
-		if s.windowsGuest != nil {
-			s.closeErr = s.closeProxyGate("控制服务正在退出，外网保持关闭")
-		}
-		if s.deps.Safety != nil {
-			s.deps.Safety.CloseWindowsNetwork()
 		}
 		s.mu.Lock()
 		s.ready = false
@@ -194,10 +181,7 @@ func (s *Service) Close() error {
 			s.deps.Browser.Close()
 		}
 		s.controlSession.close()
-		s.nativeControl.close()
-		if s.windowsGuest == nil {
-			s.closeErr = errors.Join(s.closeErr, s.closeProxyGate("控制服务正在退出，外网保持关闭"))
-		}
+		s.closeErr = errors.Join(s.closeErr, s.closeProxyGate("控制服务正在退出，外网保持关闭"))
 		s.closeErr = errors.Join(s.closeErr, managedproxy.Stop(s.profile))
 		if s.controlPublished {
 			if err := os.Remove(filepath.Join(s.profile, "control.json")); err != nil && !os.IsNotExist(err) {

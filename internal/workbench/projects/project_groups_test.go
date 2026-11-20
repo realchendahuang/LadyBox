@@ -9,7 +9,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -59,30 +58,10 @@ func TestProjectGroupSaveReloadLegacyAndLaunchDirectories(t *testing.T) {
 	if err != nil || len(paths) != 3 || !slices.Contains(paths, other) {
 		t.Fatal(paths, err)
 	}
-	for _, platform := range []string{"linux", "macos", "windows"} {
-		t.Run(platform, func(t *testing.T) {
-			h.rt.mu.Lock()
-			h.rt.macosGuest, h.rt.windowsGuest = nil, nil
-			h.rt.mu.Unlock()
-			expected := h.service.CLIWorkspace(b)
-			if platform == "macos" {
-				h.rt.mu.Lock()
-				h.rt.macosGuest = &guestos.MacOSProfile{User: "developer"}
-				h.rt.mu.Unlock()
-				expected = h.service.MacOSProjectPath("developer", b)
-			}
-			if platform == "windows" {
-				h.rt.mu.Lock()
-				h.rt.windowsGuest = &guestos.WindowsProfile{}
-				h.rt.mu.Unlock()
-				expected = `C:\Users\dev\Projects\backend`
-				h.service.projectShares[b].windowsProject = &windowsProjectBinding{ID: "binding", Grant: "grant", Path: expected}
-			}
-			actual, err := h.service.ProjectAdditionalDirectories(a)
-			if err != nil || !slices.Equal(actual, []string{expected}) {
-				t.Fatalf("directories=%q err=%v", actual, err)
-			}
-		})
+	expected := h.service.CLIWorkspace(b)
+	actual, err := h.service.ProjectAdditionalDirectories(a)
+	if err != nil || !slices.Equal(actual, []string{expected}) {
+		t.Fatalf("directories=%q err=%v", actual, err)
 	}
 }
 

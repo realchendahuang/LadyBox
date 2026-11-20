@@ -49,19 +49,6 @@ try {
       await refresh.waitFor({state:"hidden"});
       assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
-
-    // The other guest systems read project files directly: no button, no setting.
-    for (const system of ["macos","windows-11"]) {
-      ({browser,page,state,errors} = await open(platform, state => { state.status.guest_system = system; }));
-      try {
-        await page.getByRole("button",{name:"添加项目",exact:true}).waitFor();
-        assert.equal(await page.getByRole("button",{name:"刷新项目文件",exact:true}).count(),0,`${system} shows the refresh button`);
-        await page.getByRole("button",{name:"设置",exact:true}).click();
-        await page.getByRole("region",{name:"设置",exact:true}).waitFor();
-        assert.equal(await page.getByRole("switch",{name:/项目文件缓存/}).count(),0,`${system} shows the cache setting`);
-        assert.deepEqual(errors,[]);
-      } finally { await browser.close(); }
-    }
   }
   console.log("project file cache smoke passed");
 } finally {

@@ -62,7 +62,7 @@ function makeRegistry(overrides: Partial<ClaudeAccountsRegistry> = {}): ClaudeAc
       enabled: true,
     },
     detection_status: "ok",
-    scheduling: { mode: "balanced", switch_policy: "ask" },
+    scheduling: { mode: "balanced" },
     exit_nodes: [
       { id: "node-sg", name: "Singapore 01" },
       { id: "node-us", name: "US West 02" },

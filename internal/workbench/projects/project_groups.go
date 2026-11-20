@@ -1,7 +1,6 @@
 package projects
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -93,50 +91,12 @@ func (s *Service) ProjectAdditionalDirectories(workspace string) ([]string, erro
 			return nil, err
 		}
 		directory := s.CLIWorkspace(folder)
-		if s.windowsProfile() != nil {
-			binding, err := s.windowsProjectForHost(folder)
-			if err != nil {
-				return nil, err
-			}
-			directory = binding.Path
-		}
 		directories = append(directories, directory)
 	}
 	return directories, nil
 }
 
-// Saving and opening share the macOS approval flow. Approval never persists a
-// partial group; the caller retries the complete request after GUI approval.
-func (s *Service) projectConnectionError(c *gin.Context, err error, folder string) {
-	if errors.Is(err, ErrMacOSProjectApproval) {
-		if canonical, pathErr := core.ValidateWorkspace(folder, s.profile()); pathErr == nil {
-			folder = canonical
-		}
-		folders, _ := s.ProjectFolders(folder)
-		s.mu.Lock()
-		for _, member := range folders {
-			if share := s.projectShares[member]; share != nil && share.approval != "" {
-				folder = member
-				break
-			}
-		}
-		share := s.projectShares[folder]
-		grant := ""
-		if share != nil {
-			grant = share.approval
-		}
-		s.mu.Unlock()
-		if grant != "" && s.deps.Guest != nil {
-			ctx, cancel := context.WithTimeout(s.operationContext(), 5*time.Second)
-			_, openErr := s.deps.Guest.GuestControl(ctx, "/usr/bin/open -a /Applications/WsProjectAccess.app", "macos-project-approval")
-			cancel()
-			if openErr == nil {
-				c.JSON(http.StatusOK, OpenProjectResponse{Workspace: folder, Approval: grant})
-				return
-			}
-			err = &core.ProjectShareError{Recovery: "project-approval", Message: "未能显示项目授权窗口，请重试"}
-		}
-	}
+func (s *Service) projectConnectionError(c *gin.Context, err error) {
 	var failure *core.ProjectShareError
 	if errors.As(err, &failure) && failure.Recovery != "" {
 		core.AbortErrorWithRecovery(c, http.StatusBadRequest, "project_share_failed", failure.Message, failure.Recovery)
@@ -177,10 +137,6 @@ func (s *Service) saveProject(c *gin.Context) {
 	// Validate every directory before opening any transport, including aliases.
 	folders := []string{}
 	for _, folder := range input.Folders {
-		if s.IsClientMountPath(folder) {
-			core.AbortError(c, http.StatusBadRequest, "临时客户端共享请单独管理")
-			return
-		}
 		path, err := core.ValidateWorkspace(folder, s.profile())
 		if err != nil {
 			core.RequestError(c, s.logger, err)
@@ -240,16 +196,15 @@ func (s *Service) saveProject(c *gin.Context) {
 		return
 	}
 	// Failed creation must not leave new, invisible directory transports alive.
-	// Keep a pending macOS approval until the same save request is retried.
 	s.mu.Lock()
 	initialShares := make(map[string]*projectShare, len(folders))
 	for _, folder := range folders {
 		initialShares[folder] = s.projectShares[folder]
 	}
 	s.mu.Unlock()
-	committed, approving := false, false
+	committed := false
 	defer func() {
-		if committed || approving {
+		if committed {
 			return
 		}
 		var created []string
@@ -264,8 +219,7 @@ func (s *Service) saveProject(c *gin.Context) {
 	}()
 	for _, folder := range folders {
 		if err := s.EnsureProjectShare(folder); err != nil {
-			approving = errors.Is(err, ErrMacOSProjectApproval)
-			s.projectConnectionError(c, err, folder)
+			s.projectConnectionError(c, err)
 			return
 		}
 	}
@@ -276,7 +230,7 @@ func (s *Service) saveProject(c *gin.Context) {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	saved.Paths = slices.DeleteFunc(paths, func(p string) bool { return s.IsClientMountPath(p) || slices.Contains(removed, p) })
+	saved.Paths = slices.DeleteFunc(paths, func(p string) bool { return slices.Contains(removed, p) })
 	for _, folder := range folders {
 		if !slices.Contains(saved.Paths, folder) {
 			saved.Paths = append(saved.Paths, folder)

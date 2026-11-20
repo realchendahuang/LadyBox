@@ -2,18 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then echo 'LadyBox.app must be built on macOS.' >&2; exit 1; fi
-case "${1:-}" in ''|--install|--macos-trial|--install-macos-trial|--intel-macos-test) ;; *) echo 'Usage: scripts/build-app.sh [--install|--macos-trial|--install-macos-trial|--intel-macos-test]' >&2; exit 2 ;; esac
+case "${1:-}" in ''|--install) ;; *) echo 'Usage: scripts/build-app.sh [--install]' >&2; exit 2 ;; esac
 bundle_id=io.github.realchendahuang.ladybox
 app_name='LadyBox'
-if [[ "${1:-}" == *macos-trial ]]; then
-  bundle_id+=.macos-trial
-  app_name='LadyBox macOS'
-fi
-if [[ "${1:-}" == --intel-macos-test ]]; then
-  [[ $(uname -m) == x86_64 ]] || { echo 'Intel test packages require an Intel Mac.' >&2; exit 2; }
-  bundle_id+=.intel-macos-test
-  app_name='LadyBox Intel'
-fi
 installed_app="$HOME/Applications/$app_name.app"
 app_destination="${CAGE_BUILD_OUTPUT:-$PWD/_output/$app_name.app}"
 if [[ "$app_destination" != /*.app ]]; then echo 'CAGE_BUILD_OUTPUT must be an absolute .app path.' >&2; exit 2; fi
@@ -48,35 +39,16 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 export CGO_CFLAGS="${CGO_CFLAGS:-} -mmacosx-version-min=14.0"
 export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=14.0"
 bash scripts/fetch-proxy-core.sh
-if [[ "$(uname -m)" == arm64 ]]; then
-  bash scripts/guest-os/build-macos-guest-core.sh "$version"
-else
-  make cage VERSION="$version"
-fi
+make cage VERSION="$version"
 _output/bin/cage verify-web-assets
 build_stage="$(mktemp -d "$PWD/_output/app-build.XXXXXX")"
 install_stage=''
 trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
 bundle="$build_stage/LadyBox.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift desktop/MacGuestLogin.swift -o "$bundle/Contents/MacOS/Cage"
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift -o "$bundle/Contents/MacOS/Cage"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
 cp _output/bin/cage "$bundle/Contents/Resources/cage"
-"$bundle/Contents/Resources/cage" verify-macos-guest
-if [[ "$(uname -m)" == x86_64 ]]; then
-  bash scripts/build-intel-macos-runtime.sh "$bundle/Contents/Resources/intel-macos"
-fi
-if [[ "$(uname -m)" == arm64 || "$(uname -m)" == x86_64 ]]; then
-  bash scripts/guest-os/package-macos-guest.sh "$bundle/Contents/Resources/guest-os"
-  if [[ -d "$bundle/Contents/Resources/guest-os/licenses/sshfs" ]]; then
-  mkdir -p "$bundle/Contents/Resources/licenses/sshfs"
-  cp -R "$bundle/Contents/Resources/guest-os/licenses/sshfs/." "$bundle/Contents/Resources/licenses/sshfs/"
-  fi
-  # The kit signs all nested native code before this outer App is sealed.
-  # Do not generate or reuse an unsigned component manifest here: installation
-  # hashes the final signed kit, including each nested bundle's CodeResources.
-fi
-node scripts/bundle-cloud-kit.mjs "$bundle/Contents/Resources"
 cp _output/proxy-core/mihomo "$bundle/Contents/Resources/mihomo"
 for executable in "$bundle/Contents/MacOS/Cage" "$bundle/Contents/Resources/CageUpdateInstaller" "$bundle/Contents/Resources/cage" "$bundle/Contents/Resources/mihomo"; do
   minimum="$(otool -l "$executable" | awk '$1 == "minos" {print $2}')"
@@ -141,16 +113,11 @@ if [[ "${1:-}" == --install* ]]; then
   # An installed build has one launchable copy. Remove the staging build too,
   # along with historical validation copies, after the installed App verifies.
   codesign --verify --deep --strict --verbose=2 "$installed_app"
-  if [[ "${1:-}" == --install-macos-trial ]]; then
-    # Normal release cleanup scans other Cage installations. The trial has a separate identity.
-    if [[ ! "$bundle" -ef "$installed_app" ]]; then mv "$bundle" "$build_stage/installed-trial.app"; fi
-    exit 0
-  fi
   node scripts/cleanup-apps.mjs --keep "$installed_app" \
     --root "$bundle" --root "$PWD/_output" --root "$HOME/Applications" \
     --root /Applications --root "$HOME/.ladybox-validation"
 else
-  if [[ -z "${CAGE_BUILD_OUTPUT:-}" && "${1:-}" != --macos-trial && "${1:-}" != --intel-macos-test ]]; then
+  if [[ -z "${CAGE_BUILD_OUTPUT:-}" ]]; then
     node scripts/cleanup-apps.mjs --keep "$bundle" --root "$PWD/_output"
   fi
 fi

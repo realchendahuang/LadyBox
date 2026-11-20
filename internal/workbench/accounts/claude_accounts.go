@@ -32,7 +32,6 @@ type ClaudeAccount struct {
 	Email          string            `json:"email,omitempty"`
 	Organization   string            `json:"organization,omitempty"`
 	Plan           string            `json:"plan,omitempty"`
-	HandoffGroup   string            `json:"handoff_group,omitempty"`
 	BoundExitNode  string            `json:"bound_exit_node,omitempty"`
 	Quota          *core.ClaudeQuota `json:"quota,omitempty"`
 	CheckedAt      int64             `json:"checked_at,omitempty"`
@@ -50,24 +49,20 @@ type claudeAccountList struct {
 	Scheduling   ClaudeScheduling `json:"scheduling"`
 }
 
-// ClaudeScheduling controls account allocation order and automatic switch consent.
+// ClaudeScheduling controls account allocation order for new sessions.
 type ClaudeScheduling struct {
-	Mode         string `json:"mode"`
-	SwitchPolicy string `json:"switch_policy"`
+	Mode string `json:"mode"`
 }
 
 func (p ClaudeScheduling) defaults() ClaudeScheduling {
 	if p.Mode == "" {
 		p.Mode = "balanced"
 	}
-	if p.SwitchPolicy == "" {
-		p.SwitchPolicy = "ask"
-	}
 	return p
 }
 
 func (p ClaudeScheduling) valid() bool {
-	return (p.Mode == "balanced" || p.Mode == "sequential") && (p.SwitchPolicy == "ask" || p.SwitchPolicy == "allow" || p.SwitchPolicy == "wait")
+	return p.Mode == "balanced" || p.Mode == "sequential"
 }
 
 type claudeAccountManager struct {
@@ -85,8 +80,6 @@ type claudeAccountManager struct {
 	recoverLogin   func(context.Context, string, string, string) (core.ClaudeGuestSnapshot, error)
 	mu             sync.Mutex
 	lastPick       string
-	lastSwitchAt   time.Time
-	switchCooldown time.Duration
 	accountExitIP  map[string]string
 	recent         map[string]claudeProjectPick
 	refreshing     map[string]*claudeRefresh
@@ -119,7 +112,7 @@ func (s *Service) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.Source == "" {
 			a.Source = "managed"
 		}
-		if !core.ValidClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !core.ValidClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 || len(a.BoundExitNode) > 128 || strings.IndexFunc(a.BoundExitNode, unicode.IsControl) >= 0 {
+		if !core.ValidClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !core.ValidClaudeID(a.ProfileID) || len(a.BoundExitNode) > 128 || strings.IndexFunc(a.BoundExitNode, unicode.IsControl) >= 0 {
 			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
 		}
 		ids[a.ID] = true
@@ -193,13 +186,6 @@ func (list *claudeAccountList) change(input ClaudeAccountInput) error {
 	}
 	if input.Enabled != nil {
 		a.Enabled = *input.Enabled
-	}
-	if input.HandoffGroup != nil {
-		group := strings.TrimSpace(*input.HandoffGroup)
-		if len(group) > 64 || strings.IndexFunc(group, unicode.IsControl) >= 0 {
-			return errors.New("接续分组最多 64 字节，不能含控制字符")
-		}
-		a.HandoffGroup = group
 	}
 	if input.BoundExitNode != nil {
 		exitNode := strings.TrimSpace(*input.BoundExitNode)
@@ -464,19 +450,6 @@ type claudeGuestQuota struct {
 	Identity string `json:"identity"`
 }
 
-// ReadWindowsClaudeAccount queries Windows guest account snapshot or quota via MobileCoordinator.
-func (s *Service) ReadWindowsClaudeAccount(ctx context.Context, mode, id, subject string) (core.ClaudeGuestSnapshot, error) {
-	var result core.ClaudeGuestSnapshot
-	if !core.ValidClaudeGuestID(id) {
-		return result, errors.New("Claude 账号 ID 无效")
-	}
-	if s.deps.Mobile == nil {
-		return result, errors.New("Windows Claude 状态服务不可用")
-	}
-	err := s.deps.Mobile.WindowsCLIRequest(ctx, map[string]any{"action": "account", "mode": mode, "account": id, "subject": subject}, &result)
-	return result, err
-}
-
 func (s *Service) readClaudeGuestReport(ctx context.Context, id, command string) (core.ClaudeGuestSnapshot, error) {
 	var snapshot core.ClaudeGuestSnapshot
 	if !core.ValidClaudeGuestID(id) {
@@ -499,17 +472,7 @@ func (s *Service) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[
 		}
 	}
 	readings := make(map[string]claudeGuestQuota)
-	win := s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil
 	for chunk := range slices.Chunk(ids, 96) {
-		if win {
-			if s.deps.Mobile == nil {
-				return readings, errors.New("Windows Claude 状态服务不可用")
-			}
-			if err := s.deps.Mobile.WindowsCLIRequest(ctx, map[string]any{"action": "account", "mode": "quotas", "ids": chunk}, &readings); err != nil {
-				return readings, err
-			}
-			continue
-		}
 		if s.deps.Guest == nil {
 			return readings, errors.New("客机命令执行器不可用")
 		}
@@ -854,15 +817,4 @@ func (s *Service) ValidateClaudeSelection(selection core.ClaudeSelection) error 
 		return errors.New("原会话的 Claude 账号已停用或发生变化")
 	}
 	return s.claudeExitBindingError(account)
-}
-
-// SwitchPolicy returns the configured account handoff policy under the accounts lock.
-func (s *Service) SwitchPolicy() (string, error) {
-	s.state.mu.Lock()
-	list, err := s.loadClaudeAccounts()
-	s.state.mu.Unlock()
-	if err != nil {
-		return "", err
-	}
-	return list.Scheduling.SwitchPolicy, nil
 }

@@ -11,7 +11,6 @@ import {
   Palette,
   RotateCcw,
   Settings,
-  Smartphone,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AboutSettings } from "./about-settings";
@@ -24,9 +23,6 @@ import { EnvironmentStorage, type EnvironmentStorageStatus } from "./environment
 import { EnvironmentVersions } from "./environment-versions";
 import { type ExitLocationObservation, type ExitPolicy, ExitPolicyFields } from "./exit-policy";
 import { InlineSelect } from "./inline-select";
-import { MacOSLogin } from "./macos-login";
-import { ScreenSharingChecks, type ScreenSharingStatus } from "./macos-screen-sharing";
-import { MobilePairSettings } from "./mobile-pair-settings";
 import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motion";
 import {
   BTN_BASE,
@@ -45,14 +41,7 @@ import { ProxySettings, type ProxySettingsStatus } from "./proxy-settings";
 import { ResourceSettings } from "./resources";
 import { SafetyMessage } from "./safety-message";
 import { canonicalExitPolicy } from "./safety-state";
-import {
-  type ConfirmDialogOptions,
-  type ConfirmDialogResult,
-  clientKeyboard,
-  type KeyboardMode,
-  saveClientKeyboard,
-  useClientContextStore,
-} from "./stores";
+import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
 export type SettingsSectionId =
   | "keyboard"
@@ -60,7 +49,6 @@ export type SettingsSectionId =
   | "archived-sessions"
   | "network"
   | "region"
-  | "mobile"
   | "project"
   | "about";
 
@@ -80,7 +68,6 @@ export interface SettingsValues {
   clock_12_hour?: boolean;
   balanced_display?: boolean;
   project_file_cache?: boolean;
-  mobile_relay?: string;
   browser_home_url?: string;
   workspace?: string;
   [key: string]: unknown;
@@ -95,7 +82,6 @@ export interface SettingsProbeResult extends ExitLocationObservation {
 export interface SettingsStatus extends EnvironmentStorageStatus, ProxySettingsStatus {
   ready?: boolean;
   vm_running?: boolean;
-  guest_system?: string;
   can_restore?: boolean;
   local_vm_storage?: boolean;
   location?: ExitLocationObservation;
@@ -135,7 +121,6 @@ const SECTION_GROUPS: ReadonlyArray<
     [
       ["network", "网络与代理", Globe2],
       ["region", "时区与语言", Clock3],
-      ["mobile", "远程连接", Smartphone],
     ],
   ],
   [
@@ -190,7 +175,6 @@ const WORKBENCH_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
 const FOOTER_HIDDEN_SECTIONS = new Set<string>([
   "appearance",
   "browser",
-  "mobile",
   "archived-sessions",
   "project",
   "about",
@@ -217,12 +201,6 @@ export function SettingsPanel({
   initialSection = "keyboard",
 }: SettingsPanelProps) {
   const activeQueryClient = useActiveQueryClient();
-  const remoteClient = useClientContextStore((s) => s.context.mode === "remote");
-  const [localKeyboard, setLocalKeyboard] = useState<string>(() =>
-    clientKeyboard(
-      current.keyboard === "native" ? ("native" as KeyboardMode) : ("mac" as KeyboardMode),
-    ),
-  );
   const [proxyDirty, setProxyDirty] = useState(false);
   const [resourceDirty, setResourceDirty] = useState(false);
   const [envFilter, setEnvFilter] = useState<EnvFilterId>("all");
@@ -292,8 +270,6 @@ export function SettingsPanel({
     probing ||
     submitting ||
     Boolean(jobId);
-
-  const linuxGuest = !/^(windows|macos)/.test(status.guest_system || "");
 
   const update = <K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -423,7 +399,7 @@ export function SettingsPanel({
   const showEnvPart = (part: EnvFilterId) => envFilter === "all" || envFilter === part;
   const localeValue = draft.locale ?? "en_US.UTF-8";
   const browserLangValue = draft.browser_language ?? "en-US";
-  const activeKeyboard = remoteClient ? localKeyboard : draft.keyboard;
+  const activeKeyboard = draft.keyboard;
   const showFooter = !FOOTER_HIDDEN_SECTIONS.has(section) || (changed && section !== "mobile");
 
   return (
@@ -523,23 +499,6 @@ export function SettingsPanel({
               className="settings-fields border-0 p-0 m-0 min-w-0 [&_h4]:mt-[18px] [&_h4]:mx-0 [&_h4]:mb-2 [&_h4]:text-md [&_h4]:font-semibold [&_h4]:leading-[1.35] [&_h4]:text-strong"
               disabled={busy && !(section === "project" && status.storage_recovery?.required)}
             >
-              {section === "mobile" &&
-                (remoteClient ? (
-                  <section className="section-title">
-                    <h3>连接这台电脑</h3>
-                    <p className={FIELD_HELP}>仅支持在本机环境管理手机配对</p>
-                  </section>
-                ) : (
-                  <MobilePairSettings
-                    relay={draft.mobile_relay ?? ""}
-                    savedRelay={current.mobile_relay ?? ""}
-                    onChange={(value) => update("mobile_relay", value)}
-                    onSaveRelay={() => void save()}
-                    savingRelay={submitting || Boolean(jobId)}
-                    onConfirm={onConfirm}
-                  />
-                ))}
-
               {section === "network" && (
                 <>
                   <ProxySettings
@@ -804,7 +763,7 @@ export function SettingsPanel({
                     </label>
                   )}
 
-                  {typeof current.project_file_cache === "boolean" && linuxGuest && (
+                  {typeof current.project_file_cache === "boolean" && (
                     <label className={TOGGLE_LABEL_CLASS}>
                       <span>
                         <strong>项目文件缓存</strong>
@@ -838,19 +797,7 @@ export function SettingsPanel({
                             name="keyboard"
                             value={value}
                             checked={isChecked}
-                            onChange={() => {
-                              if (!remoteClient) {
-                                update("keyboard", value);
-                                return;
-                              }
-                              try {
-                                saveClientKeyboard(value);
-                                setLocalKeyboard(value);
-                                setError("");
-                              } catch {
-                                setError("未能保存本机键盘习惯，请检查本地存储空间。");
-                              }
-                            }}
+                            onChange={() => update("keyboard", value)}
                             className="w-3.5 h-3.5 mt-0.5 flex-none accent-accent"
                           />
                           <span>
@@ -966,7 +913,7 @@ export function SettingsPanel({
                             onDirtyChange={setResourceDirty}
                           />
                         )}
-                        {status.local_vm_storage && !remoteClient && (
+                        {status.local_vm_storage && (
                           <EnvironmentStorage status={status} onConfirm={onConfirm} />
                         )}
                       </>
@@ -979,42 +926,7 @@ export function SettingsPanel({
                       </>
                     )}
 
-                    {showEnvPart("diagnostics") && (
-                      <>
-                        {status.guest_system === "macos" && (
-                          <section
-                            className={`env-card ${CARD_SURFACE} mt-3 px-[18px] py-4 [&>h4]:mt-0`}
-                            aria-label="客机系统权限"
-                          >
-                            <h4>客机系统权限</h4>
-                            <div className="project-recovery-actions flex flex-wrap gap-2 mt-2">
-                              <MacOSLogin
-                                maintenance="projects"
-                                label="文件共享权限"
-                                disabled={!status.ready || busy}
-                              />
-                              <MacOSLogin
-                                maintenance="screen"
-                                label="屏幕录制权限"
-                                disabled={!status.ready || busy}
-                              />
-                              <MacOSLogin
-                                maintenance="input"
-                                label="辅助功能权限"
-                                disabled={!status.ready || busy}
-                              />
-                            </div>
-                          </section>
-                        )}
-                        {status.guest_system === "macos" && !remoteClient && (
-                          <MacOSScreenSharingSettings
-                            disabled={!status.ready || busy}
-                            onError={setError}
-                          />
-                        )}
-                        <DiagnosticSettings />
-                      </>
-                    )}
+                    {showEnvPart("diagnostics") && <DiagnosticSettings />}
                   </AnimatedView>
                 </>
               )}
@@ -1089,84 +1001,5 @@ export function SettingsPanel({
         )}
       </div>
     </m.section>
-  );
-}
-
-interface MacOSScreenSharingSettingsProps {
-  disabled: boolean;
-  onError: (message: string) => void;
-}
-
-function MacOSScreenSharingSettings({ disabled, onError }: MacOSScreenSharingSettingsProps) {
-  const activeQueryClient = useActiveQueryClient();
-  const [sharingStatus, setSharingStatus] = useState<ScreenSharingStatus | null>(null);
-
-  const actionMutation = useMutation<
-    ScreenSharingStatus | null,
-    Error,
-    "check" | "open" | "enable"
-  >(
-    {
-      mutationFn: (action) =>
-        api<ScreenSharingStatus | null>("/environment/macos-screen-sharing", {
-          action,
-        }),
-      onMutate: () => {
-        onError("");
-      },
-      onSuccess: (result, action) => {
-        if (action !== "open") setSharingStatus(result);
-      },
-      onError: (err) => {
-        onError(getErrorMessage(err));
-      },
-    },
-    activeQueryClient,
-  );
-
-  const sharingBusy = actionMutation.isPending ? actionMutation.variables : "";
-
-  return (
-    <section
-      className={`env-card ${CARD_SURFACE} mt-3 px-[18px] py-4 [&>h4]:mt-0`}
-      aria-label="客机屏幕共享"
-    >
-      <h4>客机屏幕共享</h4>
-      <ScreenSharingChecks status={sharingStatus} />
-      <div className="project-recovery-actions flex flex-wrap gap-2 mt-2">
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={disabled || Boolean(sharingBusy)}
-          onClick={() => actionMutation.mutate("check")}
-        >
-          {sharingBusy === "check" ? <LoaderCircle size={13} className="spin" /> : null}
-          检查屏幕共享状态
-        </button>
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={disabled || Boolean(sharingBusy)}
-          onClick={() => actionMutation.mutate("open")}
-        >
-          {sharingBusy === "open" ? <LoaderCircle size={13} className="spin" /> : null}
-          打开客机屏幕共享
-        </button>
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={disabled || Boolean(sharingBusy)}
-          onClick={() => actionMutation.mutate("enable")}
-        >
-          {sharingBusy === "enable" ? <LoaderCircle size={13} className="spin" /> : null}
-          重新启用屏幕共享服务
-        </button>
-        <MacOSLogin
-          maintenance="sharing"
-          label="打开屏幕共享设置"
-          disabled={disabled || Boolean(sharingBusy)}
-        />
-      </div>
-    </section>
   );
 }

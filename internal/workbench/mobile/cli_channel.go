@@ -146,10 +146,17 @@ type terminalConversation struct {
 	ChannelReady        bool              `json:"channel_ready"`
 	HasHistory          bool              `json:"has_history"`
 	Running             bool              `json:"running"`
-	ClaudeDesktop       bool              `json:"claude_desktop"`
 	Active              bool              `json:"active"`
 	ConnectionNotice    string            `json:"connection_notice"`
 	HistoryTruncated    bool              `json:"history_truncated"`
+}
+
+func (s *Service) cliWorkspace(ws string) string {
+	return core.GuestPath(ws)
+}
+
+func (s *Service) cliHelperCommand(mode, argument string) string {
+	return s.cliChannelCommand(mode, argument)
 }
 
 func (s *Service) cliChannelCommand(mode, argument string) string {
@@ -185,9 +192,6 @@ func (s *Service) runCLIChannel(ctx context.Context, mode string, input any, out
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	stop := context.AfterFunc(lifetime, cancel)
 	defer func() { stop(); cancel() }()
-	if s.isWindowsGuest() {
-		return s.windowsCLIRequest(ctx, map[string]any{"action": "channel", "mode": mode, "input": input}, output)
-	}
 	if s.deps.Guest == nil {
 		return core.ErrTerminalNotReady
 	}
@@ -250,33 +254,10 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 			accounts = ids
 		}
 	}
-	workspaces := make(map[string]string, len(paths))
-	isWin := s.isWindowsGuest()
-	winRemote := isWin && s.deps.Runtime.WindowsProfile().Remote()
+	workspaces := make(map[string]string, len(paths)*2)
 	for _, p := range paths {
-		if isWin {
-			if winRemote {
-				if s.deps.Guest != nil {
-					if home, err := s.deps.Guest.RemoteWindowsCLIWorkspace(p); err == nil {
-						workspaces[home] = home
-					}
-				}
-				continue
-			}
-			if s.deps.Projects != nil {
-				_, guestPath, _, err := s.deps.Projects.WindowsProjectForHost(p)
-				if err == nil {
-					workspaces[guestPath] = p
-				}
-			}
-		} else {
-			workspaces[s.cliWorkspace(p)] = p
-			if mac := s.deps.Runtime.MacOSProfile(); mac != nil && s.deps.Projects != nil {
-				workspaces[s.deps.Projects.MacOSLegacyProjectPath(mac.User, p)] = p
-			} else {
-				workspaces[core.GuestPath(p)] = p
-			}
-		}
+		workspaces[s.cliWorkspace(p)] = p
+		workspaces[core.GuestPath(p)] = p
 	}
 	var found []terminalConversation
 	if err := s.runCLIChannel(ctx, "discover", map[string]any{"accounts": accounts, "workspaces": workspaces}, &found); err != nil {
@@ -287,7 +268,6 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 	defer m.mu.Unlock()
 	known := map[string]*core.MobileRecord{}
 	running := map[string]bool{}
-	desktop := map[string]bool{}
 	for id := range m.catalog {
 		record, err := m.record(s.profile(), id)
 		if err != nil {
@@ -301,7 +281,7 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 	for _, item := range found {
 		var workspace, matched string
 		for guest, hostPath := range workspaces {
-			if core.CLIWorkspaceWithin(item.Workspace, guest, isWin) && len(guest) > len(matched) {
+			if core.CLIWorkspaceWithin(item.Workspace, guest, false) && len(guest) > len(matched) {
 				workspace, matched = hostPath, guest
 			}
 		}
@@ -331,7 +311,7 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 			record.Generation = m.epochLocked()
 			record.Account.GuestID = "default"
 			if s.deps.Accounts != nil {
-				if sel, _, ok := s.deps.Accounts.MatchGuestConfigAccount(item.Config, isWin); ok {
+				if sel, _, ok := s.deps.Accounts.MatchGuestConfigAccount(item.Config, false); ok {
 					record.Account = sel
 				}
 			}
@@ -352,11 +332,9 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 		}
 		m.catalog[record.ID] = mobileRecordSummary(record)
 		running[record.ID] = running[record.ID] || item.Running
-		desktop[record.ID] = desktop[record.ID] || item.Running && item.ClaudeDesktop
 		known[record.CLIID] = record
 	}
 	m.running = running
-	m.desktop = desktop
 	return nil
 }
 
@@ -377,44 +355,15 @@ func (s *Service) terminalConversationView(ctx context.Context, id string) (core
 		"connection": record.Connection,
 		"account":    record.Account.GuestID,
 	}
-	if err := s.windowsConversationInput(record, input); err != nil {
-		return core.MobileSession{}, err
-	}
 	if err := s.runCLIChannel(ctx, "view", input, &current); err != nil {
 		return core.MobileSession{}, err
 	}
 	root := s.cliWorkspace(record.Workspace)
-	if legacy := s.macOSLegacyWorkspace(record); legacy != "" {
-		root = legacy
-	}
-	isWin := s.isWindowsGuest()
-	if isWin {
-		root = record.GuestWorkspace
-	}
 	if current.Workspace == "" && !current.HasHistory && record.TerminalID != "" {
-		if record.Switch != nil && record.Switch.Phase == "starting" && !current.Running {
-			var owner core.TerminalHandle
-			if s.deps.Terminals != nil {
-				owner = s.deps.Terminals.GetTerminal(record.TerminalID)
-			}
-			if owner == nil || !owner.OwnsConversation() {
-				m.mu.Lock()
-				record.Switch.Phase, record.Switch.Error = "prepared", "目标账号未建立会话，请重试交接"
-				touchMobileRecord(record)
-				err = core.WritePrivate(mobileRecordPath(s.profile(), id), record)
-				m.mu.Unlock()
-				if err != nil {
-					return core.MobileSession{}, err
-				}
-			}
-		}
 		return snapshotMobileRecord(record), nil
 	}
 	legacyRoot := core.GuestPath(record.Workspace)
-	if mac := s.deps.Runtime.MacOSProfile(); mac != nil && s.deps.Projects != nil {
-		legacyRoot = s.deps.Projects.MacOSLegacyProjectPath(mac.User, record.Workspace)
-	}
-	if !core.CLIWorkspaceWithin(current.Workspace, root, isWin) && (isWin || !core.CLIWorkspaceWithin(current.Workspace, legacyRoot, false)) {
+	if !core.CLIWorkspaceWithin(current.Workspace, root, false) && !core.CLIWorkspaceWithin(current.Workspace, legacyRoot, false) {
 		return core.MobileSession{}, errors.New("终端的项目已变化，请重新读取会话列表")
 	}
 	if s.deps.Terminals != nil && current.Connection != "" && current.Workspace != "" && !current.Running {
@@ -439,9 +388,6 @@ func (s *Service) terminalConversationView(ctx context.Context, id string) (core
 		record.Turns = []core.MobileTurn{}
 	}
 	record.Title, record.ConnectionNotice = current.Title, current.ConnectionNotice
-	if s.macOSLegacyWorkspace(record) != "" {
-		record.ConnectionNotice = strings.TrimSpace(record.ConnectionNotice + "\n" + macOSLegacyWorkspaceNotice)
-	}
 	record.CanSend, record.HistoryTruncated = &current.CanSend, current.HistoryTruncated
 	record.GuestConfig, record.Connection = current.Config, current.Connection
 	record.GuestWorkspace = current.Workspace
@@ -449,25 +395,6 @@ func (s *Service) terminalConversationView(ctx context.Context, id string) (core
 	record.TerminalRunning = current.Running
 	record.Active = current.Active
 	record.AccountFailure = current.AccountFailure
-	if current.NativeHistory {
-		record.ResumeTranscript = ""
-	}
-	if record.Switch != nil && record.Switch.Phase == "starting" && current.CLIID == record.Switch.TargetID {
-		if current.ChannelReady && !current.ResumePending || current.HasHistory && !current.Running {
-			record.Switch.Phase, record.Switch.Error = "completed", ""
-			if current.NativeHistory {
-				record.ResumeTranscript = ""
-			}
-		} else if !current.Running {
-			var owner core.TerminalHandle
-			if s.deps.Terminals != nil {
-				owner = s.deps.Terminals.GetTerminal(record.TerminalID)
-			}
-			if owner == nil || !owner.OwnsConversation() {
-				record.Switch.Phase, record.Switch.Error = "prepared", "目标账号未建立会话，请重试交接"
-			}
-		}
-	}
 	after, _ := json.Marshal(record)
 	if string(before) != string(after) {
 		record.Revision++
@@ -520,9 +447,6 @@ func (s *Service) terminalConversationAction(ctx context.Context, id string, inp
 		return core.MobileSession{}, errors.New("此会话已归档，请先撤销归档")
 	}
 	input["cli_id"], input["connection"] = record.CLIID, record.Connection
-	if err := s.windowsConversationInput(record, input); err != nil {
-		return core.MobileSession{}, err
-	}
 	var response struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
@@ -569,14 +493,8 @@ func (s *Service) prepareTerminalConversation(workspace string, selection core.C
 	if s.deps.Prefs != nil {
 		launcher = s.deps.Prefs.ClaudeTerminalCommand()
 	}
-	switchPolicy := ""
 	accountLabel := ""
 	if s.deps.Accounts != nil {
-		policy, loadErr := s.deps.Accounts.SwitchPolicy()
-		if loadErr != nil {
-			return "", nil, loadErr
-		}
-		switchPolicy = policy
 		accountLabel = s.deps.Accounts.AccountLabel(selection.ID)
 	}
 	m := &s.mobileCLI
@@ -593,10 +511,6 @@ func (s *Service) prepareTerminalConversation(workspace string, selection core.C
 	if err != nil {
 		return "", nil, err
 	}
-	legacyWorkspace := ""
-	if existing != "" {
-		legacyWorkspace = s.macOSLegacyWorkspace(record)
-	}
 	if selection.ID == "" && selection.Subject == "" {
 		selection.GuestID = ""
 	}
@@ -605,17 +519,11 @@ func (s *Service) prepareTerminalConversation(workspace string, selection core.C
 		return "", nil, err
 	}
 	record.Terminal, record.Account, record.Launcher = true, selection, launcher
-	if record.SwitchPolicy == "" {
-		record.SwitchPolicy = switchPolicy
-		if accountLabel != "" {
-			record.AccountLabel = accountLabel
-		}
+	if record.AccountLabel == "" && accountLabel != "" {
+		record.AccountLabel = accountLabel
 	}
 	record.TerminalID, record.TerminalRunning = "", true
 	record.Connection = uuid.NewString()
-	if record.ResumeTranscript != "" && record.Switch != nil {
-		record.Connection = record.Switch.ID
-	}
 	payload := map[string]any{"id": record.Connection, "session_id": record.CLIID, "prefix": prefix, "config": record.GuestConfig}
 	if len(directories) > 0 {
 		payload["additional_directories"] = directories
@@ -623,62 +531,9 @@ func (s *Service) prepareTerminalConversation(workspace string, selection core.C
 	if record.Resume {
 		payload["resume"] = record.CLIID
 	}
-	if record.ResumeTranscript != "" {
-		payload["resume_transcript"] = record.ResumeTranscript
-		payload["resume"] = ""
-		payload["switch_id"] = record.Switch.ID
-		payload["continue_after_switch"] = record.Switch.Continue
-	}
-	if mac := s.deps.Runtime.MacOSProfile(); mac != nil && record.GuestWorkspace != "" {
-		root := s.cliWorkspace(workspace)
-		legacyMacRoot := s.deps.Projects.MacOSLegacyProjectPath(mac.User, workspace)
-		if legacyWorkspace != "" {
-			root = legacyWorkspace
-		} else if !core.CLIWorkspaceWithin(record.GuestWorkspace, root, false) && core.CLIWorkspaceWithin(record.GuestWorkspace, legacyMacRoot, false) {
-			// Migrate subdirectory relative to the new ~/Projects/<id> mount root.
-			sub := strings.TrimPrefix(strings.TrimPrefix(record.GuestWorkspace, legacyMacRoot), "/")
-			if sub == "" {
-				record.GuestWorkspace = root
-			} else {
-				record.GuestWorkspace = root + "/" + sub
-			}
-		}
-		if !core.CLIWorkspaceWithin(record.GuestWorkspace, root, false) {
-			return "", nil, errors.New("会话目录不在已授权的 macOS 项目内")
-		}
-		payload["project_subdir"] = strings.TrimPrefix(strings.TrimPrefix(record.GuestWorkspace, root), "/")
-	}
 	data, _ := json.Marshal(payload)
 	record.CanSend = new(bool)
 	record.ConnectionNotice = ""
-	if legacyWorkspace != "" {
-		record.ConnectionNotice = macOSLegacyWorkspaceNotice
-	}
-	if s.isWindowsGuest() {
-		if s.deps.Runtime.WindowsProfile().Remote() {
-			if s.deps.Guest == nil {
-				return "", nil, core.ErrTerminalNotReady
-			}
-			home, err := s.deps.Guest.RemoteWindowsCLIWorkspace(workspace)
-			if err != nil {
-				return "", nil, err
-			}
-			record.GuestWorkspace = home
-			if err := core.WritePrivate(mobileRecordPath(s.profile(), id), record); err != nil {
-				return "", nil, err
-			}
-			return string(data), record, nil
-		}
-		_, guestPath, _, err := s.deps.Projects.WindowsProjectForHost(workspace)
-		if err != nil {
-			return "", nil, err
-		}
-		record.GuestWorkspace = guestPath
-		if err := core.WritePrivate(mobileRecordPath(s.profile(), id), record); err != nil {
-			return "", nil, err
-		}
-		return string(data), record, nil
-	}
 	shellEnv := ""
 	if selection.GuestID != "" && selection.GuestID != "default" && core.ValidClaudeID(selection.GuestID) && len(selection.Subject) == 64 {
 		shellEnv = "export WS_CLI_ACCOUNT_ID=" + shellescape.Quote(selection.GuestID) +
@@ -694,12 +549,6 @@ func (s *Service) prepareTerminalConversation(workspace string, selection core.C
 	record.GuestWorkspace = directory
 	if err := core.WritePrivate(mobileRecordPath(s.profile(), id), record); err != nil {
 		return "", nil, err
-	}
-	if s.isMacOSGuest() {
-		if legacyWorkspace != "" {
-			return "cd -- " + shellescape.Quote(legacyWorkspace) + " && exec " + s.cliHelperCommand("macos-launch", string(data)), record, nil
-		}
-		return s.macOSClaudeLaunch(workspace, string(data)), record, nil
 	}
 	script := "cd " + shellescape.Quote(directory) + " && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 bash -lic " + shellescape.Quote(body)
 	return script, record, nil

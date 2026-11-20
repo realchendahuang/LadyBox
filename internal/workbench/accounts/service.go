@@ -166,22 +166,4 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 		Response:    ClaudePanel{},
 		Errors:      []int{http.StatusBadRequest, http.StatusConflict},
 	}, s.mutateClaudeAccounts)
-
-	reg.POST("/api/cli/sessions/{id}/account", openapi.Operation{
-		OperationID: "manageSessionAccount",
-		Summary:     "Inspect or switch Claude account ownership for a desktop/terminal CLI session",
-		Tags:        []string{"accounts", "mobile"},
-		Request:     core.ClaudeSwitchInput{},
-		Response:    SessionAccountResponse{},
-		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusServiceUnavailable},
-	}, s.mobileSessionAccount)
-
-	reg.POST("/api/mobile/cli/sessions/{id}/account", openapi.Operation{
-		OperationID: "manageMobileSessionAccount",
-		Summary:     "Inspect or switch Claude account ownership for a paired phone CLI session",
-		Tags:        []string{"accounts", "mobile"},
-		Request:     core.ClaudeSwitchInput{},
-		Response:    SessionAccountResponse{},
-		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusServiceUnavailable},
-	}, s.mobileSessionAccount)
 }

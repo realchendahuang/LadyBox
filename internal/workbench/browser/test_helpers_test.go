@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -59,8 +57,6 @@ type fakeRuntime struct {
 	ready      bool
 	closing    bool
 	creds      core.GuestCredentials
-	macProfile *guestos.MacOSProfile
-	winProfile *guestos.WindowsProfile
 	ctx        context.Context
 	cancel     context.CancelFunc
 	activities sync.WaitGroup
@@ -80,19 +76,17 @@ func newFakeRuntime(t *testing.T) *fakeRuntime {
 	}
 }
 
-func (f *fakeRuntime) Profile() string             { return f.profile }
-func (f *fakeRuntime) ConfigPath() string          { return filepath.Join(f.profile, "env.json") }
-func (f *fakeRuntime) Origin() string              { f.mu.Lock(); defer f.mu.Unlock(); return f.origin }
-func (f *fakeRuntime) InstanceID() string          { return "test-instance" }
-func (f *fakeRuntime) IsReady() bool               { f.mu.Lock(); defer f.mu.Unlock(); return f.ready }
-func (f *fakeRuntime) SetReady(r bool)             { f.mu.Lock(); f.ready = r; f.mu.Unlock() }
-func (f *fakeRuntime) IsClosing() bool             { f.mu.Lock(); defer f.mu.Unlock(); return f.closing }
-func (f *fakeRuntime) SetClosing(c bool)           { f.mu.Lock(); f.closing = c; f.mu.Unlock() }
-func (f *fakeRuntime) MacOSProfile() *guestos.MacOSProfile     { f.mu.Lock(); defer f.mu.Unlock(); return f.macProfile }
-func (f *fakeRuntime) WindowsProfile() *guestos.WindowsProfile { f.mu.Lock(); defer f.mu.Unlock(); return f.winProfile }
-func (f *fakeRuntime) OpLocker() core.TryLocker                { return &f.opMu }
-func (f *fakeRuntime) OpTryLock() bool                         { return f.opMu.TryLock() }
-func (f *fakeRuntime) OpUnlock()                               { f.opMu.Unlock() }
+func (f *fakeRuntime) Profile() string          { return f.profile }
+func (f *fakeRuntime) ConfigPath() string       { return filepath.Join(f.profile, "env.json") }
+func (f *fakeRuntime) Origin() string           { f.mu.Lock(); defer f.mu.Unlock(); return f.origin }
+func (f *fakeRuntime) InstanceID() string       { return "test-instance" }
+func (f *fakeRuntime) IsReady() bool            { f.mu.Lock(); defer f.mu.Unlock(); return f.ready }
+func (f *fakeRuntime) SetReady(r bool)          { f.mu.Lock(); f.ready = r; f.mu.Unlock() }
+func (f *fakeRuntime) IsClosing() bool          { f.mu.Lock(); defer f.mu.Unlock(); return f.closing }
+func (f *fakeRuntime) SetClosing(c bool)        { f.mu.Lock(); f.closing = c; f.mu.Unlock() }
+func (f *fakeRuntime) OpLocker() core.TryLocker { return &f.opMu }
+func (f *fakeRuntime) OpTryLock() bool          { return f.opMu.TryLock() }
+func (f *fakeRuntime) OpUnlock()                { f.opMu.Unlock() }
 func (f *fakeRuntime) LockProjectOperation(context.Context) bool {
 	return f.opMu.TryLock()
 }
@@ -138,11 +132,11 @@ func (f *fakeRuntime) BeginActivity(parent context.Context) (context.Context, fu
 
 type fakePreferences struct {
 	core.PreferencesProvider
-	mu                      sync.Mutex
-	profile                 string
-	workspace               string
-	browserHomeURL          string
-	claudeTerminalCommand   string
+	mu                    sync.Mutex
+	profile               string
+	workspace             string
+	browserHomeURL        string
+	claudeTerminalCommand string
 }
 
 func (p *fakePreferences) Workspace() string {
@@ -216,23 +210,16 @@ func (g *fakeGuestExecutor) SSHCommand(ctx context.Context, args ...string) *exe
 	return exec.CommandContext(ctx, "ssh", args...)
 }
 
-func (g *fakeGuestExecutor) MacOSSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
-	return g.SSHCommand(ctx, args...)
-}
-
 type sharedProjectsFile struct {
 	Paths []string `json:"paths"`
 }
 
 type fakeProjects struct {
 	core.ProjectResolver
-	mu            sync.Mutex
-	profile       string
-	prefs         *fakePreferences
-	connectErr    error
-	winProjects   map[string]struct{ ID, Path, Grant string }
-	winHistory    map[string]string
-	clientMountFn func(string) bool
+	mu         sync.Mutex
+	profile    string
+	prefs      *fakePreferences
+	connectErr error
 }
 
 func (p *fakeProjects) ProjectPaths() ([]string, error) {
@@ -266,40 +253,6 @@ func (p *fakeProjects) ConnectProject(ws string, _ bool) (string, error) {
 
 func (p *fakeProjects) CLIWorkspace(ws string) string { return core.GuestPath(ws) }
 
-func (p *fakeProjects) IsClientMountPath(path string) bool {
-	if p.clientMountFn != nil {
-		return p.clientMountFn(path)
-	}
-	return false
-}
-
-func (p *fakeProjects) MacOSProjectPath(user, hostPath string) string {
-	return "/Users/" + user + "/Projects/" + filepath.Base(hostPath)
-}
-
-func (p *fakeProjects) MacOSLegacyProjectPath(user, hostPath string) string {
-	return "/Volumes/Cage/" + user + "/" + filepath.Base(hostPath)
-}
-
-func (p *fakeProjects) WindowsProjectForHost(ws string) (string, string, string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if info, ok := p.winProjects[ws]; ok {
-		return info.ID, info.Path, info.Grant, nil
-	}
-	return "", "", "", fmt.Errorf("未连接项目 %s", ws)
-}
-
-func (p *fakeProjects) WindowsProjectHistory() map[string]string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := make(map[string]string, len(p.winHistory))
-	for k, v := range p.winHistory {
-		out[k] = v
-	}
-	return out
-}
-
 func (p *fakeProjects) projectWorkspace(guestPath string) (string, error) {
 	paths, err := p.ProjectPaths()
 	if err != nil {
@@ -317,46 +270,8 @@ type fakeFiles struct {
 	core.FilesBridge
 }
 
-func (f *fakeFiles) NativeDownloadForHost(item core.BrowserDownloadInfo) core.BrowserDownloadInfo {
-	return item
-}
-
-func (f *fakeFiles) DiscardMissingNativeDownloads([]core.BrowserDownloadInfo) {}
-
-func (f *fakeFiles) RetryNativeDownload(string) (bool, error) { return false, nil }
-
-func (f *fakeFiles) NativeDownloadRevision() uint64 { return 0 }
-
 type fakeDisplay struct {
 	core.DisplayViewController
-}
-
-type fakeDesktop struct {
-	core.DesktopController
-	winReqFn   func(ctx context.Context, action string, input any, output any) error
-	winQuickFn func(ctx context.Context, action string, input any, output any) error
-	rfbFn      func(conn io.ReadWriter, current core.WindowsWindowFrame, request func(map[string]any, any) error) error
-}
-
-func (d *fakeDesktop) WindowsDesktopRequest(ctx context.Context, action string, input any, output any) error {
-	if d.winReqFn != nil {
-		return d.winReqFn(ctx, action, input, output)
-	}
-	return nil
-}
-
-func (d *fakeDesktop) WindowsDesktopQuick(ctx context.Context, action string, input any, output any) error {
-	if d.winQuickFn != nil {
-		return d.winQuickFn(ctx, action, input, output)
-	}
-	return d.WindowsDesktopRequest(ctx, action, input, output)
-}
-
-func (d *fakeDesktop) ServeWindowRFB(conn io.ReadWriter, current core.WindowsWindowFrame, request func(map[string]any, any) error) error {
-	if d.rfbFn != nil {
-		return d.rfbFn(conn, current, request)
-	}
-	return nil
 }
 
 type publishedBrowserEvent struct {
@@ -391,7 +306,6 @@ type testEnv struct {
 	projects *fakeProjects
 	files    *fakeFiles
 	display  *fakeDisplay
-	desktop  *fakeDesktop
 	events   *fakeEventRecorder
 	svc      *Service
 	origin   string
@@ -405,14 +319,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	prefs := &fakePreferences{profile: rt.Profile()}
 	guest := &fakeGuestExecutor{rt: rt}
 	projects := &fakeProjects{
-		profile:     rt.Profile(),
-		prefs:       prefs,
-		winProjects: make(map[string]struct{ ID, Path, Grant string }),
-		winHistory:  make(map[string]string),
+		profile: rt.Profile(),
+		prefs:   prefs,
 	}
 	files := &fakeFiles{}
 	display := &fakeDisplay{}
-	desktop := &fakeDesktop{}
 	events := &fakeEventRecorder{}
 	svc := New(Deps{
 		Runtime:     rt,
@@ -421,7 +332,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		Projects:    projects,
 		Files:       files,
 		Display:     display,
-		Desktop:     desktop,
 		Events:      events,
 	})
 	t.Cleanup(svc.Close)
@@ -432,7 +342,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		projects: projects,
 		files:    files,
 		display:  display,
-		desktop:  desktop,
 		events:   events,
 		svc:      svc,
 		origin:   rt.Origin(),
@@ -444,12 +353,6 @@ func newTestEnv(t *testing.T) *testEnv {
 func (e *testEnv) setBrowserControl(client *browserClient) {
 	e.svc.mu.Lock()
 	e.svc.browserControl = client
-	e.svc.mu.Unlock()
-}
-
-func (e *testEnv) setWindowsBrowserControl(client *WindowsBrowserClient) {
-	e.svc.mu.Lock()
-	e.svc.windowsBrowserControl = client
 	e.svc.mu.Unlock()
 }
 

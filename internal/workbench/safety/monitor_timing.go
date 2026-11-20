@@ -13,16 +13,16 @@ type stageTiming struct {
 }
 
 type monitorTiming struct {
-	logger       *slog.Logger
-	monitor      string
-	start        time.Time
-	stageStart   time.Time
-	verifiedAge  time.Duration
-	hasAge       bool
-	skips        int
-	result       string
-	err          error
-	stages       []stageTiming
+	logger      *slog.Logger
+	monitor     string
+	start       time.Time
+	stageStart  time.Time
+	verifiedAge time.Duration
+	hasAge      bool
+	skips       int
+	result      string
+	err         error
+	stages      []stageTiming
 }
 
 func newMonitorTiming(logger *slog.Logger, monitor string) *monitorTiming {

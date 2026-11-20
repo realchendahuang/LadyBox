@@ -1,12 +1,11 @@
 // Isolated browser fixture. No request from this page reaches the running Lady Box service.
 import { createRequire } from "node:module";
-import { defaultAppearance, presets } from "../src/appearance-state.mjs";
+import { defaultAppearance } from "../src/appearance-state.mjs";
 const require = createRequire(import.meta.url);
 export async function createWorkbench({
   viewport = { width: 1280, height: 850 },
   recordVideo,
   deviceScaleFactor = 1,
-  favoritesRequest,
   browserRequest,
   mockWebSockets = true,
   url,
@@ -30,21 +29,6 @@ export async function createWorkbench({
   page.on("pageerror", (error) => errors.push(error.message));
   const state = {
     appearance: structuredClone(defaultAppearance),
-    codexAppearance: {
-      ...structuredClone(defaultAppearance),
-      uiFontSize: 16,
-      codeFontSize: 13,
-      lightTheme: {
-        ...structuredClone(defaultAppearance.lightTheme),
-        ...presets.light.solarized,
-        preset: "solarized",
-      },
-      darkTheme: {
-        ...structuredClone(defaultAppearance.darkTheme),
-        ...presets.dark.ayu,
-        preset: "ayu",
-      },
-    },
     failAppearance: false,
     chosenFolder: "/Users/shihao/Projects/design-lab",
     failSave: false,
@@ -127,12 +111,6 @@ export async function createWorkbench({
     }
     if (startupFailure && path === "/status") return route.fulfill({ status: 503, body: "测试：控制服务暂不可用" });
     let result = {};
-    if (path === "/favorites") {
-      if (favoritesRequest) return route.fulfill(await favoritesRequest(request));
-      return route.fulfill({ json: { items: [], folders: [] } });
-    }
-    if (path === "/appearance/codex")
-      return route.fulfill({ json: state.codexAppearance });
     if (path === "/appearance") {
       if (request.method() === "POST") {
         if (state.failAppearance)

@@ -194,10 +194,8 @@
   :root[data-macos-titlebar="inline"] .sidebar-top,
   :root[data-macos-titlebar="inline"] .content-heading,
   :root[data-macos-titlebar="inline"] .browser-tab-bar,
-  :root[data-macos-titlebar="inline"] .claude-desktop-toolbar,
   :root[data-macos-titlebar="inline"] .management-header,
   :root[data-macos-titlebar="inline"] .initialization-brand,
-  :root[data-macos-titlebar="inline"] .client-toolbar,
   :root[data-macos-titlebar="inline"] .macos-titlebar-drag {
     -webkit-app-region: drag;
   }
@@ -219,7 +217,6 @@
   }
 
   :root[data-macos-titlebar="inline"] .initialization-brand,
-  :root[data-macos-titlebar="inline"] .client-toolbar,
   :root[data-macos-titlebar="inline"] .macos-titlebar-inset-brand {
     padding-left: 78px;
     min-height: 38px;
@@ -233,7 +230,6 @@
   :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .content-heading,
   :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-bar,
   :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-rail-heading,
-  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .claude-desktop-toolbar,
   :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .management-header {
     padding-left: 74px;
     min-height: 36px;
@@ -290,72 +286,6 @@
 .xterm .xterm-viewport {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides xterm.js default canvas background for theme integration */
   background: transparent !important;
-}
-
-/* Range & Color Input Pseudo-Element Controls */
-.audio-volume-panel input[type="range"],
-.audio-volume-slider {
-  appearance: none;
-  -webkit-appearance: none;
-  writing-mode: vertical-lr;
-  direction: rtl;
-  width: 20px;
-  height: 84px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.audio-volume-panel input[type="range"]::-webkit-slider-runnable-track,
-.audio-volume-slider::-webkit-slider-runnable-track {
-  width: 4px;
-  height: 100%;
-  border-radius: 4px;
-  background: linear-gradient(
-    to top,
-    var(--accent) var(--volume-level),
-    var(--line) var(--volume-level)
-  );
-}
-
-.audio-volume-panel input[type="range"]::-webkit-slider-thumb,
-.audio-volume-slider::-webkit-slider-thumb {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 16px;
-  height: 8px;
-  margin-left: -6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
-}
-
-.audio-volume-panel input[type="range"]::-moz-range-track,
-.audio-volume-slider::-moz-range-track {
-  width: 4px;
-  height: 100%;
-  border-radius: 4px;
-  background: var(--line);
-}
-
-.audio-volume-panel input[type="range"]::-moz-range-progress,
-.audio-volume-slider::-moz-range-progress {
-  width: 4px;
-  border-radius: 4px;
-  background: var(--accent);
-}
-
-.audio-volume-panel input[type="range"]::-moz-range-thumb,
-.audio-volume-slider::-moz-range-thumb {
-  width: 16px;
-  height: 8px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
 }
 
 .theme-color-value input[type="color"]::-webkit-color-swatch-wrapper,

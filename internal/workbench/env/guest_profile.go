@@ -1,7 +1,6 @@
 package env
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,8 +9,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -23,7 +20,6 @@ type GuestProfileResponse struct {
 	Profile     *guestprofile.Profile     `json:"profile"`
 	Editable    bool                      `json:"editable"`
 	HostOS      string                    `json:"host_os"`
-	Container   bool                      `json:"container"`
 	AudioModels []guestprofile.AudioModel `json:"audio_models"`
 }
 
@@ -45,9 +41,6 @@ func (s *Service) registerGuestProfileRoutes(api *openapi.Group) {
 
 // LinuxTemplate substitutes Linux guest profile variables into script when running a Linux VM.
 func (s *Service) LinuxTemplate(script string) (string, error) {
-	if s.macosGuest != nil || s.windowsGuest != nil {
-		return script, nil
-	}
 	p, err := guestprofile.Load(s.profile)
 	if err != nil {
 		return "", err
@@ -71,7 +64,7 @@ func (s *Service) handleGetGuestProfile(c *gin.Context) {
 		core.RequestError(c, s.log, err)
 		return
 	}
-	exists, err := s.hasGuestEnvironment(c.Request.Context())
+	exists, err := s.hasGuestEnvironment()
 	if err != nil {
 		core.RequestError(c, s.log, err)
 		return
@@ -80,7 +73,6 @@ func (s *Service) handleGetGuestProfile(c *gin.Context) {
 		Profile:     p,
 		Editable:    p == nil && !exists && !s.Busy(),
 		HostOS:      runtime.GOOS,
-		Container:   containerenv.Configured(s.profile),
 		AudioModels: guestprofile.AudioModels(),
 	})
 }
@@ -102,32 +94,15 @@ func (s *Service) handlePreviewGuestProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, p.Options)
 }
 
-func (s *Service) hasGuestEnvironment(ctx context.Context) (bool, error) {
-	if s.macosGuest != nil || s.windowsGuest != nil {
-		return true, nil
-	}
-	if containerenv.Configured(s.profile) {
-		environment, err := containerenv.Load(s.profile)
-		if err != nil {
-			return false, err
-		}
-		state, err := environment.State(ctx)
-		return state.Exists, err
-	}
+func (s *Service) hasGuestEnvironment() (bool, error) {
 	location, err := cage.GetStorageLocation(s.profile)
 	return location.HasEnvironment, err
 }
 
 // Called inside the installation operation lock, before any disk is created.
 // Legacy environments retain their accounts and settings on ordinary upgrades.
-func (s *Service) prepareGuestProfile(options *guestprofile.Options, system string) error {
-	platform := "linux"
-	switch system {
-	case guestos.MacOS:
-		platform = "darwin"
-	case guestos.Windows11:
-		platform = "windows"
-	}
+func (s *Service) prepareGuestProfile(options *guestprofile.Options) error {
+	const platform = "linux"
 	if options != nil {
 		if err := options.Validate(); err != nil {
 			return err
@@ -135,7 +110,7 @@ func (s *Service) prepareGuestProfile(options *guestprofile.Options, system stri
 		if err := options.ValidatePlatform(platform); err != nil {
 			return err
 		}
-		if options.GPUBackend == "virgl" && (runtime.GOOS != "linux" || containerenv.Configured(s.profile)) {
+		if options.GPUBackend == "virgl" && runtime.GOOS != "linux" {
 			return errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机")
 		}
 	}
@@ -152,7 +127,7 @@ func (s *Service) prepareGuestProfile(options *guestprofile.Options, system stri
 		}
 		return nil
 	}
-	exists, err := s.hasGuestEnvironment(s.OperationContext())
+	exists, err := s.hasGuestEnvironment()
 	if err != nil {
 		return err
 	}

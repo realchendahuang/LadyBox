@@ -2,10 +2,8 @@ package host
 
 import (
 	"bytes"
-	"strconv"
+	"strings"
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/bashref"
 )
 
 // The same values and notices as _agent_vm_cap_resource, on a host of 8
@@ -19,24 +17,33 @@ func setHost(t *testing.T, cpus, mem int) {
 	MemGiB = func() int { return mem }
 }
 
-func TestCapBash(t *testing.T) {
+func TestCap(t *testing.T) {
 	setHost(t, 8, 16)
-	stub := `_agent_vm_host_cpus() { echo 8; }; _agent_vm_host_mem_gib() { echo 16; }; _agent_vm_cap_resource "$@"`
-	for _, share := range []string{"", "1", "4", "0", "x", "08"} {
-		var env []string
-		if share != "" {
-			t.Setenv("AGENT_VM_HOST_SHARE", share)
-			env = []string{"AGENT_VM_HOST_SHARE=" + share}
+	for _, c := range []struct {
+		share, kind string
+		ask, want   int
+		note        string
+	}{
+		{"", "cpus", 4, 4, ""},
+		{"", "cpus", 5, 4, "using 4."},
+		{"", "memory", 8, 8, ""},
+		{"", "memory", 9, 8, "using 8."},
+		{"1", "cpus", 8, 8, ""},
+		{"1", "cpus", 9, 8, "using 8."},
+		{"4", "cpus", 3, 2, "using 2."},
+		{"4", "memory", 5, 4, "using 4."},
+		{"0", "cpus", 5, 4, "Warning:"},
+		{"x", "cpus", 5, 4, "Warning:"},
+		{"08", "cpus", 4, 4, ""},
+	} {
+		t.Setenv("AGENT_VM_HOST_SHARE", c.share)
+		if c.share == "" {
+			t.Setenv("AGENT_VM_HOST_SHARE", "")
 		}
-		for _, kind := range []string{"cpus", "memory"} {
-			for _, v := range []int{1, 2, 3, 4, 5, 8, 9, 16, 64} {
-				var warn bytes.Buffer
-				got := Cap(kind, v, &warn)
-				r := bashref.Script(t, "", env, stub, kind, strconv.Itoa(v))
-				if strconv.Itoa(got)+"\n" != r.Stdout || warn.String() != r.Stderr {
-					t.Errorf("share %q, %s %d: %d %q, bash %q %q", share, kind, v, got, warn.String(), r.Stdout, r.Stderr)
-				}
-			}
+		var warn bytes.Buffer
+		got := Cap(c.kind, c.ask, &warn)
+		if got != c.want || (c.note != "" && !strings.Contains(warn.String(), c.note)) {
+			t.Errorf("share %q, %s %d: got %d (%q), want %d (%q)", c.share, c.kind, c.ask, got, warn.String(), c.want, c.note)
 		}
 	}
 	if Cap("cpus", 0, nil) != 0 {

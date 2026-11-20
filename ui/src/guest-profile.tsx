@@ -26,21 +26,6 @@ const DIMENSIONS = [
   ["browser", "浏览器初始窗口"],
 ] as const;
 
-const NATIVE_FIELDS = new Set([
-  "hostname",
-  "browser_width",
-  "browser_height",
-  "webgl",
-  "canvas",
-  "graphics_backend",
-]);
-
-const BACKEND_SYSTEMS: Record<string, string> = {
-  metal: "macos",
-  d3d11: "windows-11",
-  vulkan: "linux",
-};
-
 export interface GuestProfileData {
   hostname?: string;
   username?: string;
@@ -52,7 +37,6 @@ export interface GuestProfileData {
   display_height?: number;
   browser_width?: number;
   browser_height?: number;
-  audio_description?: string;
   graphics_backend?: string;
   gpu_backend?: string;
   webgl?: string;
@@ -63,31 +47,13 @@ export interface GuestProfileData {
 export interface GuestProfileResponse {
   profile: GuestProfileData | null;
   editable: boolean;
-  audio_models?: string[];
   host_os?: string;
-  container?: boolean;
-}
-
-/** Filters and validates initial guest profile fields for the selected guest OS. */
-export function guestOptionsForSystem(input: GuestProfileData, system?: string): GuestProfileData {
-  const isNative = system === "macos" || system === "windows-11";
-  const options: GuestProfileData = isNative
-    ? (Object.fromEntries(
-        Object.entries(input).filter(([key]) => NATIVE_FIELDS.has(key)),
-      ) as GuestProfileData)
-    : { ...input };
-  const required = options.graphics_backend ? BACKEND_SYSTEMS[options.graphics_backend] : undefined;
-  if (required && required !== (isNative ? system : "linux")) {
-    delete options.graphics_backend;
-  }
-  return options;
 }
 
 export interface GuestProfileOptionsProps {
   value: GuestProfileData | null;
   onChange: (next: GuestProfileData | null) => void;
   disabled?: boolean;
-  system?: string;
 }
 
 const guestProfileQueryKey = [...queryKeys.environment.all(), "guest-profile"] as const;
@@ -101,7 +67,6 @@ export function GuestProfileOptions({
   value,
   onChange,
   disabled = false,
-  system,
 }: GuestProfileOptionsProps) {
   const activeQueryClient = useActiveQueryClient();
   const [actionError, setActionError] = useState("");
@@ -135,7 +100,7 @@ export function GuestProfileOptions({
     {
       mutationFn: (payload) => api<GuestProfileData>("/environment/guest-profile/preview", payload),
       onMutate: () => setActionError(""),
-      onSuccess: (preview) => onChange(guestOptionsForSystem(preview, system)),
+      onSuccess: (preview) => onChange(preview),
       onError: (failure) => setActionError(getErrorMessage(failure)),
     },
     activeQueryClient,
@@ -147,8 +112,7 @@ export function GuestProfileOptions({
   const editable = Boolean(capabilities?.editable);
   const error = actionError || (profileQuery.error ? getErrorMessage(profileQuery.error) : "");
 
-  const isNative = system === "macos" || system === "windows-11";
-  const options = guestOptionsForSystem(saved || value || {}, system);
+  const options = saved || value || {};
   const locked = disabled || !editable || previewMutation.isPending;
 
   const set = (key: string, next: string | number) => {
@@ -176,22 +140,20 @@ export function GuestProfileOptions({
           disabled={locked}
           className="border-0 p-0 mt-2 mb-0 grid grid-cols-1 min-[521px]:grid-cols-2 gap-x-3 gap-y-2.5"
         >
-          {TEXT_FIELDS.filter(([key]) => !isNative || key === "hostname").map(
-            ([key, label, placeholder, maxLength]) => (
-              <label key={key} className="grid gap-1 min-w-0 text-xs text-strong font-medium">
-                {label}
-                <input
-                  className={`${INPUT_BASE} text-sm`}
-                  value={String(options[key] ?? "")}
-                  maxLength={maxLength}
-                  placeholder={placeholder}
-                  onChange={(event) => set(key, event.target.value)}
-                  autoComplete="off"
-                />
-              </label>
-            ),
-          )}
-          {DIMENSIONS.filter(([key]) => !isNative || key === "browser").map(([key, label]) => (
+          {TEXT_FIELDS.map(([key, label, placeholder, maxLength]) => (
+            <label key={key} className="grid gap-1 min-w-0 text-xs text-strong font-medium">
+              {label}
+              <input
+                className={`${INPUT_BASE} text-sm`}
+                value={String(options[key] ?? "")}
+                maxLength={maxLength}
+                placeholder={placeholder}
+                onChange={(event) => set(key, event.target.value)}
+                autoComplete="off"
+              />
+            </label>
+          ))}
+          {DIMENSIONS.map(([key, label]) => (
             <div key={key} className="grid gap-1 min-w-0 text-xs text-strong font-medium">
               <span>{label}</span>
               <span className="guest-profile-size flex gap-1 items-center">
@@ -218,15 +180,6 @@ export function GuestProfileOptions({
               </span>
             </div>
           ))}
-          {!isNative && (
-            <label className="grid gap-1 min-w-0 text-xs text-strong font-medium">
-              音频设备
-              <output className="flex items-center min-h-control-md px-2.5 border border-dashed border-ds-card-border rounded-sm text-muted text-xs font-normal">
-                {options.audio_description ||
-                  `从 ${capabilities?.audio_models?.length || 12} 个真实型号随机`}
-              </output>
-            </label>
-          )}
           <label className="grid gap-1 min-w-0 text-xs text-strong font-medium">
             浏览器身份
             <output className="flex items-center min-h-control-md px-2.5 border border-dashed border-ds-card-border rounded-sm text-muted text-xs font-normal">
@@ -242,18 +195,14 @@ export function GuestProfileOptions({
               disabled={locked || options.webgl === "disabled"}
             >
               <option value="auto">自动使用客机可用设备</option>
-              {system === "macos" && <option value="metal">ANGLE / Metal</option>}
-              {system === "windows-11" && <option value="d3d11">ANGLE / D3D11</option>}
-              {!isNative && (
-                <option value="vulkan" disabled={options.gpu_backend === "virgl"}>
-                  ANGLE / Vulkan
-                </option>
-              )}
+              <option value="vulkan" disabled={options.gpu_backend === "virgl"}>
+                ANGLE / Vulkan
+              </option>
               <option value="opengl">ANGLE / OpenGL</option>
               <option value="software">SwiftShader 软件模式</option>
             </InlineSelect>
           </div>
-          {!isNative && capabilities?.host_os === "linux" && !capabilities.container && (
+          {capabilities?.host_os === "linux" && (
             <div className="grid gap-1 min-w-0 text-xs text-strong font-medium">
               <span>虚拟 GPU</span>
               <InlineSelect

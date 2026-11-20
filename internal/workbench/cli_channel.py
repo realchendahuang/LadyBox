@@ -243,12 +243,6 @@ def view(config, session_id, path=None):
     path = path or next((config / "projects").glob("*/" + session_id + ".jsonl"), None)
     native_history = path is not None
     turns, workspace, title, received = transcript(path)
-    if state.get("switch_id"):
-        prior = read_json(ROOT.parent / "cli-account-switches" / identifier(state["switch_id"]) / "receipt.json", {})
-        pt = prior.get("turns") if isinstance(prior, dict) and isinstance(prior.get("turns"), list) else []
-        received |= {t["id"] for t in pt if isinstance(t, dict) and isinstance(t.get("id"), str)}
-        turns = [*pt, *turns][-256:] if pt else turns
-        workspace, title = (workspace or prior.get("workspace", ""), title or prior.get("title", "")) if isinstance(prior, dict) else (workspace, title)
     has_history = bool(turns)
     if connection and any(sent["id"] in received for sent in state.get("sent", [])):
         with state_file(connection) as latest:
@@ -348,11 +342,8 @@ def discover(request):
             if running is None:
                 running = running_sessions(config_name)
             return running
-        def process_state(session_id):
-            rows = [row for row in observed_running() if row.get("sessionId") == session_id]
-            return {"running": bool(rows), "claude_desktop": any(
-                session_entrypoint(row, config) in ("claude-desktop", "claude-desktop-3p", "local-agent", "local_agent", "remote_desktop")
-                for row in rows)}
+        def process_running(session_id):
+            return any(row.get("sessionId") == session_id for row in observed_running())
         paths = sorted((config / "projects").glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
         found = set()
         for path in paths:
@@ -366,11 +357,9 @@ def discover(request):
             if not any(workspace_within(workspace, root) for root in allowed):
                 continue
             connection, state = connection_for(session_id, config)
-            process = process_state(session_id)
             item = {"cli_id": session_id, "config": config_name, "connection": connection,
                     "workspace": workspace, "title": title or "Claude Code", "updated_at": path.stat().st_mtime,
-                    "running": process["running"] or bool(live(state.get("pid")) and not state.get("closed")),
-                    "claude_desktop": process["claude_desktop"],
+                    "running": process_running(session_id) or bool(live(state.get("pid")) and not state.get("closed")),
                     "active": bool(live(state.get("pid")) and not state.get("closed") and (state.get("busy") or state.get("approvals")))}
             found.add(session_id)
             sessions.append(item)
@@ -381,9 +370,7 @@ def discover(request):
             if state.get("config") != config_name or not session_id or session_id in found or not any(workspace_within(workspace, root) for root in allowed):
                 continue
             item = view(config, session_id)
-            process = process_state(session_id)
-            item["running"] = item["running"] or process["running"]
-            item["claude_desktop"] = process["claude_desktop"]
+            item["running"] = item["running"] or process_running(session_id)
             item.pop("turns")
             sessions.append(item)
     return sessions
@@ -393,11 +380,6 @@ def hook(connection):
     payload = json.load(sys.stdin)
     event = payload.get("hook_event_name")
     with state_file(connection) as state:
-        if state.get("account_switch"):
-            if event == "UserPromptSubmit":
-                return {"decision": "block", "reason": "正在切换账号，请在目标会话中继续。"}
-            if event == "PreToolUse":
-                return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny", "permissionDecisionReason": "正在切换账号。"}}
         state["updated_at"] = time.time()
         state["cli_id"] = identifier(payload["session_id"])
         state["workspace"] = payload.get("cwd", state.get("workspace", ""))
@@ -487,25 +469,6 @@ def running_sessions(config=""):
     return [row for row in json.loads(listing.stdout) if live(row.get("pid"))]
 
 
-def session_entrypoint(row, config):
-    # agents --json omits entrypoint in some CLI versions. Read only the
-    # matching live registration, never transcript origins or process arguments.
-    if row.get("entrypoint"):
-        return row["entrypoint"]
-    pid = row.get("pid")
-    if not isinstance(pid, int) or pid <= 0:
-        return ""
-    try:
-        with (config / "sessions" / (str(pid) + ".json")).open() as stream:
-            state = json.loads(stream.read(64 << 10))
-        if (state.get("pid") == pid and state.get("sessionId") == row.get("sessionId")
-                and row.get("startedAt") is not None and state.get("startedAt") == row["startedAt"]):
-            return state.get("entrypoint", "")
-    except (OSError, ValueError, AttributeError):
-        pass
-    return ""
-
-
 def handoff_session(request):
     session_id = identifier(request["cli_id"])
     config = request["config"]
@@ -546,144 +509,6 @@ def handoff_session(request):
 def handoff_receipt(config, session_id):
     key = hashlib.sha256((str(config) + "\n" + session_id).encode()).hexdigest()
     return ROOT.parent / "cli-handoffs" / (key + ".json")
-
-
-def sanitize_handoff_turns(turns):
-    out, step = [], 0
-    for t in turns[-32:]:
-        item = {k: t[k] for k in ("id", "prompt", "text", "status", "prompt_truncated", "truncated") if k in t}
-        tools = []
-        for tl in t.get("tools", []):
-            step += 1
-            tools.append({"id": f"s{step}", "name": tl.get("name", "Tool"), "status": tl.get("status", "completed"), **({"detail": tl["detail"]} if tl.get("detail") else {})})
-        if tools:
-            item["tools"] = tools
-        out.append(item)
-    return out
-
-
-def clean_context_summary(turns):
-    out = [NOTE_HDR]
-    for i, t in enumerate(turns[-16:], 1):
-        if t.get("prompt"):
-            out.append(f"\nUser ({i}):\n" + clip_text(t["prompt"].strip(), 4096))
-        for tl in t.get("tools", []):
-            out.append(f"- Step done: {tl['name']}{' (' + tl['detail'] + ')' if tl.get('detail') else ''} [{tl['status']}]")
-        if t.get("text"):
-            out.append(f"Assistant ({i}):\n" + clip_text(t["text"].strip(), 6144))
-    return clip_text("\n".join(out), 24 << 10)
-
-
-def prepare_account_switch(request):
-    # Freeze only an idle source. Never resubmit prompts or tools here, and
-    # never copy raw server-signed JSONL transcripts across accounts.
-    sid = identifier(request["cli_id"])
-    switch_id = identifier(request["switch_id"])
-    config = Path(request["config"]).resolve()
-    connection = identifier(request["connection"])
-    workspace = request["workspace"]
-    folder = ROOT.parent / "cli-account-switches" / switch_id
-    receipt = folder / "receipt.json"
-    binding = {key: request[key] for key in ("cli_id", "config", "connection", "workspace", "target_cli_id")}
-    if receipt.exists():
-        saved = read_json(receipt)
-        if saved["binding"] != binding:
-            raise ValueError("账号交接编号已用于另一项操作")
-        return {"transcript": str(folder / "context-summary.md")}
-    with state_file(connection) as state:
-        if state.get("cli_id") != sid or state.get("config") != str(config) or state.get("workspace") != workspace:
-            raise ValueError("原会话身份或项目已变化，请刷新后重试")
-        if state.get("busy") or state.get("approvals") or state.get("pending_send") or state.get("sent"):
-            raise ValueError("原会话仍有任务、待发消息或审批，请结束后再切换账号")
-        existing = state.get("account_switch")
-        if existing and existing != switch_id:
-            raise ValueError("此会话已有账号交接尚未完成")
-        state["account_switch"] = switch_id
-        save(ROOT / connection / "state.json", state)
-    rows = active_sessions(sid, str(config))
-    # Any other live worker in this account can represent a background
-    # child of the source. The registry does not expose a complete ancestry.
-    listing = subprocess.run(["claude", "agents", "--json"], env={**os.environ, "CLAUDE_CONFIG_DIR": str(config)}, capture_output=True, text=True, timeout=10)
-    if listing.returncode != 0:
-        raise ValueError("无法确认后台任务，未切换账号")
-    if any(row.get("sessionId") != sid and live(row.get("pid")) for row in json.loads(listing.stdout)):
-        raise ValueError("原账号仍有其他执行任务，请结束后台任务后再交接")
-    for row in rows:
-        if row.get("cwd") != workspace or row.get("status") != "idle" or row.get("kind") != "interactive":
-            raise ValueError("原 Claude Code 尚未安全停止，请先结束本轮任务")
-    pid = state.get("pid")
-    fingerprint = process_fingerprint(pid) if live(pid) else ""
-    def executing():
-        if not live(pid):
-            return False
-        if os.name == "nt":
-            return True
-        status = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=2)
-        return bool(status.stdout.strip()) and not status.stdout.lstrip().startswith("Z")
-    if executing() and not any(row.get("pid") == pid for row in rows):
-        raise ValueError("无法核对原进程状态，请先退出原 Claude Code 后重试")
-    for row in rows:
-        terminate_cli(row["pid"])
-    deadline = time.monotonic() + 5
-    while executing() and time.monotonic() < deadline:
-        time.sleep(.05)
-    if executing():
-        latest = read_json(ROOT / connection / "state.json", {})
-        current = process_fingerprint(pid)
-        # The CLI can finish its SessionEnd hook but hang while shutting down
-        # its MCP child. Terminate only that same, already idle and fenced CLI.
-        if latest.get("closed") and latest.get("account_switch") == switch_id and fingerprint and current == fingerprint and not active_sessions(sid, str(config)):
-            terminate_cli(pid, True)
-            deadline = time.monotonic() + 1
-            while executing() and time.monotonic() < deadline:
-                time.sleep(.05)
-    if executing():
-        raise ValueError("原进程尚未退出，未启动目标账号")
-    path = next((config / "projects").glob("*/" + sid + ".jsonl"), None)
-    if path is None or path.is_symlink():
-        raise ValueError("原会话历史不可用，未切换账号")
-    pending = set()
-    for line in path.read_text().splitlines():
-        row = json.loads(line)
-        if row.get("isSidechain"):
-            continue
-        if row.get("cwd") and row["cwd"] != workspace:
-            raise ValueError("历史项目与当前项目不一致")
-        blocks = (row.get("message") or {}).get("content", [])
-        if not isinstance(blocks, list):
-            continue
-        for block in blocks:
-            if block.get("type") == "tool_use":
-                pending.add(block["id"])
-            elif block.get("type") == "tool_result":
-                pending.discard(block.get("tool_use_id"))
-    if pending:
-        raise ValueError("历史仍有结果未确认的工具，不能自动接续")
-    prior_turns, turn_workspace, turn_title, _ = transcript(path)
-    sanitized_turns = sanitize_handoff_turns(prior_turns)
-    target = folder / "context-summary.md"
-    folder.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-    target.write_text(clean_context_summary(sanitized_turns), encoding="utf-8")
-    target.chmod(0o600)
-    save(receipt, {"binding": binding, "requests": state.get("requests", {}), "turns": sanitized_turns, "workspace": turn_workspace or workspace, "title": turn_title})
-    with state_file(connection) as state:
-        state["closed"] = True
-    return {"transcript": str(target)}
-
-
-def cancel_account_switch(request):
-    connection = identifier(request["connection"])
-    switch_id = identifier(request["switch_id"])
-    with state_file(connection) as state:
-        if state.get("cli_id") != identifier(request["cli_id"]) or state.get("account_switch") not in (None, switch_id):
-            raise ValueError("原会话交接已变化")
-        state.pop("account_switch", None)
-    # The source may already be stopped, but it remains resumable. Remove only
-    # this operation's frozen copy so a later retry cannot use stale history.
-    folder = ROOT.parent / "cli-account-switches" / switch_id
-    if folder.exists():
-        shutil.rmtree(folder)
-    return {"ok": True}
 
 
 def purge_session(request):
@@ -727,10 +552,6 @@ def purge_session(request):
     identity.unlink(missing_ok=True)
     handoff_receipt(config, session_id).unlink(missing_ok=True)
     save(receipt, {"cli_id": session_id, "config": str(config), "complete": True})
-    for saved in (ROOT.parent / "cli-account-switches").glob("*/receipt.json"):
-        binding = read_json(saved, {}).get("binding", {})
-        if binding.get("cli_id") == session_id or binding.get("target_cli_id") == session_id:
-            shutil.rmtree(saved.parent)
     return {"ok": True}
 
 
@@ -787,18 +608,6 @@ def launch(request):
         receipt = handoff_receipt(config_directory("default"), session_id)
         transfer = read_json(receipt, {})
         state["resume_task"] = previous.get("resume_task", False) or transfer.get("resume_task", False)
-        state["account_resume"] = previous.get("account_resume", False)
-        if request.get("resume_transcript"):
-            switch_id = identifier(request["switch_id"])
-            state["resume_transcript"] = request["resume_transcript"]
-            state["switch_id"] = switch_id
-            # --append-system-prompt below already delivers context-summary.md once;
-            # never re-inject it into the first user message via consume_context_handoff.
-            state["context_summary_pending"] = False
-            state["resume_task"] = bool(request.get("continue_after_switch"))
-            state["account_resume"] = True
-            transfer = read_json(ROOT.parent / "cli-account-switches" / switch_id / "receipt.json", {})
-            state["requests"] = {**transfer.get("requests", {}), **state["requests"]}
         state["handoff_permission_mode"] = transfer.get("permission_mode") or previous.get("handoff_permission_mode", "")
         receipt.unlink(missing_ok=True)
         for sent in state.get("sent", []):
@@ -817,14 +626,7 @@ def launch(request):
         if not isinstance(directory, str) or not Path(directory).is_absolute() or not Path(directory).is_dir():
             raise ValueError("项目文件夹未连接，请重新打开项目")
         args += ["--add-dir", directory]
-    if request.get("resume_transcript"):
-        expected = ROOT.parent / "cli-account-switches" / identifier(request["switch_id"]) / "context-summary.md"
-        if Path(request["resume_transcript"]) != expected or not expected.is_file():
-            raise ValueError("账号交接历史无效")
-        # Clean Context Handoff: never pass --resume or --fork-session across accounts.
-        args += ["--session-id", session_id, "--append-system-prompt", expected.read_text(encoding="utf-8")]
-    else:
-        args += ["--resume", session_id] if request.get("resume") else ["--session-id", session_id]
+    args += ["--resume", session_id] if request.get("resume") else ["--session-id", session_id]
     if state.get("handoff_permission_mode") == "manual":
         args += ["--permission-mode", "manual"]
     if os.name == "nt":
@@ -855,17 +657,6 @@ def serve(connection):
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
             sys.stdout.flush()
 
-    def consume_context_handoff(state, content):
-        if not state.pop("context_summary_pending", False) or not state.get("switch_id"):
-            return content
-        sp = ROOT.parent / "cli-account-switches" / identifier(state["switch_id"]) / "context-summary.md"
-        s = sp.read_text(encoding="utf-8").strip() if sp.is_file() else ""
-        if not s:
-            return content
-        if len(s.encode()) > 6144:
-            s = NOTE_HDR + "\n" + s.encode()[-5600:].decode("utf-8", "ignore").lstrip()
-        return f"{s}{NOTE_SEP}{content}"
-
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
             self.connection.settimeout(5)
@@ -875,8 +666,6 @@ def serve(connection):
                     if request["cli_id"] != state.get("cli_id") or state.get("closed"):
                         raise ValueError("终端已切换会话，请重新读取列表")
                     action = request["action"]
-                    if state.get("account_switch"):
-                        raise ValueError("此会话正在切换账号，请等待交接完成")
                     if action == "send":
                         request_id = identifier(request["request_id"])
                         text = request["text"]
@@ -895,11 +684,10 @@ def serve(connection):
                             state["pending_send"] = request_id
                             requests[request_id] = digest
                             state.setdefault("sent", []).append({"id": request_id, "text": text})
-                            payload_text = consume_context_handoff(state, text)
                             # Persist admission before writing to the CLI. A lost
                             # acknowledgement must never replay a channel event.
                             save(ROOT / connection / "state.json", state)
-                            emit({"method": "notifications/claude/channel", "params": {"content": payload_text, "meta": {"request_id": request_id}}})
+                            emit({"method": "notifications/claude/channel", "params": {"content": text, "meta": {"request_id": request_id}}})
                     elif action == "approve":
                         pending = state.get("approvals", [])
                         if not pending or pending[0]["id"] != request["approval_id"] or type(request["allow"]) is not bool:
@@ -915,8 +703,7 @@ def serve(connection):
                         if state.get("resume_task"):
                             state["resume_task"] = False
                             state["busy"] = True
-                            resume_body = Path(__file__).with_suffix(".account-resume.md" if state.get("account_resume") else ".resume.md").read_text(encoding="utf-8")
-                            resume_body = consume_context_handoff(state, resume_body)
+                            resume_body = Path(__file__).with_suffix(".resume.md").read_text(encoding="utf-8")
                             # Commit before notification; reconnecting must not
                             # inject the same continuation twice.
                             save(ROOT / connection / "state.json", state)
@@ -1008,8 +795,8 @@ def main():
         elif mode == "active":
             config = request.get("config") or str(config_directory(request.get("account") or "default"))
             result = {"running": active_session(identifier(request["cli_id"]), config)}
-        elif mode in ("handoff", "purge", "account-switch", "account-switch-cancel"):
-            ops = {"handoff": handoff_session, "purge": purge_session, "account-switch": prepare_account_switch, "account-switch-cancel": cancel_account_switch}
+        elif mode in ("handoff", "purge"):
+            ops = {"handoff": handoff_session, "purge": purge_session}
             try:
                 result = ops[mode](request)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:

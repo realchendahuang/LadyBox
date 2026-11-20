@@ -35,12 +35,6 @@ import {
   type RemoteInputController,
   type RemoteInputTransport,
 } from "./remote-input";
-import {
-  SessionAccount,
-  type SessionAccountRequestFn,
-  type SessionAccountSession,
-  type SessionAccountView,
-} from "./session-account";
 import { terminalClipboardText } from "./terminal-clipboard";
 import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link";
 import { useWindowVisibility } from "./window-visibility";
@@ -59,13 +53,11 @@ export interface RemoteViewProps {
   visible: boolean;
   focused?: boolean;
   keyboard?: "mac" | "native";
-  guestPlatform?: string;
   systemClipboard?: boolean;
   tabId?: string;
   copyScope?: string;
   onStatus: (text: string) => void;
   onFallback: (text: string, message: string) => void;
-  desktop?: boolean;
   zoom?: number | "auto";
 }
 
@@ -93,21 +85,16 @@ interface RFBExtended extends RFB {
   cageWheelSink?: (wheel: unknown) => Promise<boolean>;
 }
 
-const terminalAccountRequest: SessionAccountRequestFn = (path, options) =>
-  api<SessionAccountView>(`/cli${path}`, options.body);
-
 export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function RemoteView(
   {
     visible,
     focused = true,
     keyboard = "mac",
-    guestPlatform = "linux",
     systemClipboard = true,
     tabId,
     copyScope = tabId,
     onStatus,
     onFallback,
-    desktop = false,
     zoom = 1,
   },
   ref,
@@ -120,7 +107,6 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
   const current = useRef({
     visible: screenVisible && focused,
     keyboard,
-    guestPlatform,
     systemClipboard,
     tabId,
     onStatus,
@@ -131,7 +117,6 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
   current.current = {
     visible: screenVisible && focused,
     keyboard,
-    guestPlatform,
     systemClipboard,
     tabId,
     onStatus,
@@ -191,21 +176,19 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       );
     };
 
-    const desktopPrefix = desktop ? "/claude-desktop" : "";
-    api<VncCredentialsResponse>(`${desktopPrefix}/vnc-credentials`)
+    api<VncCredentialsResponse>("/vnc-credentials")
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
         if (disposed) return;
-        const activeGuestPlatform = current.current.guestPlatform;
-        // Such a guest renders at the density of the screen showing it.
+        // Renders at the density of the screen showing it.
         let followScreen = dynamic_scale === true;
         const options = {
           credentials: { password: password || "" },
-          cageBrowserDisplay: !desktop,
-          cageCursorFallback: desktop && activeGuestPlatform === "windows",
+          cageBrowserDisplay: true,
+          cageCursorFallback: false,
           // The Linux browser scrolls its page by the distance of a trackpad
           // gesture. A menu or a second pane declines it and gets wheel steps.
           cageWheelSink:
-            !desktop && pixel_wheel === true
+            pixel_wheel === true
               ? (wheel: unknown) =>
                   api<{ handled?: boolean }>("/browser/wheel", wheel).then(
                     (reply) => reply?.handled === true,
@@ -214,20 +197,13 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         };
         client = new RFB(
           container,
-          runtimeSocketURL(`${desktopPrefix}/vnc`),
+          runtimeSocketURL("/vnc"),
           options as ConstructorParameters<typeof RFB>[2],
         ) as RFBExtended;
         rfb.current = client;
-        if (!/^(windows|darwin|macos)/.test(activeGuestPlatform || "")) {
-          // A Linux guest takes key events as sent; see guest-keys.ts. The
-          // other systems arrive here as "macos" and "windows-11".
-          keys = guestKeys(client.sendKey.bind(client));
-          client.sendKey = keys.sendKey;
-        }
-        installLocalCursorFallback(
-          client._cursor,
-          !desktop && ["darwin", "macos"].includes(activeGuestPlatform),
-        );
+        keys = guestKeys(client.sendKey.bind(client));
+        client.sendKey = keys.sendKey;
+        installLocalCursorFallback(client._cursor, false);
         client.scaleViewport = true;
         client.resizeSession = false;
         client.background = "#ffffff";
@@ -243,7 +219,6 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
             if (disposed || !sizeSync) return;
             sizeSync.update(
               displayGeometry(container.getBoundingClientRect(), {
-                desktop,
                 zoom: current.current.zoom,
                 density: display_scale,
                 pixelRatio: followScreen ? window.devicePixelRatio : undefined,
@@ -253,10 +228,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
 
           sizeSync = displaySizeSync(
             async (size) => {
-              const reply = await api<{ scale?: number } | null>(
-                desktop ? "/claude-desktop/resize" : "/browser/resize",
-                size,
-              );
+              const reply = await api<{ scale?: number } | null>("/browser/resize", size);
               // The guest kept its own density: size the display for that one.
               if (size.scale !== undefined && reply?.scale !== size.scale && followScreen) {
                 followScreen = false;
@@ -274,7 +246,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
 
           const preparePaste = () => {
             const id = current.current.tabId || "";
-            return prepareClipboardPaste(desktop ? "desktop" : "browser", id, {
+            return prepareClipboardPaste("browser", id, {
               valid: () => !disposed && current.current.visible && current.current.tabId === id,
             });
           };
@@ -286,7 +258,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
             focus: () => client?.focus(),
             pasteText: (text) => {
               if (!client) return Promise.resolve();
-              if (desktop || current.current.systemClipboard) return client.cagePasteText(text);
+              if (current.current.systemClipboard) return client.cagePasteText(text);
               const prepared = preparePaste();
               return client
                 .cageRunInput(() => prepared.send({ text }))
@@ -297,32 +269,25 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
           };
 
           input.current = installRemoteInput(transport, container, {
-            guestPlatform: () => current.current.guestPlatform,
             systemClipboard: () => current.current.systemClipboard,
-            copyText: !desktop
-              ? (_sendCopy, valid, { id, context, key }) => {
-                  if (current.current.systemClipboard !== false) return undefined;
-                  if (!valid()) throw new Error("复制位置已切换，请重新复制");
-                  return api(`/browser/${key === "x" ? "cut" : "copy"}`, { id, context });
+            copyText: (_sendCopy, valid, { id, context, key }) => {
+              if (current.current.systemClipboard !== false) return undefined;
+              if (!valid()) throw new Error("复制位置已切换，请重新复制");
+              return api(`/browser/${key === "x" ? "cut" : "copy"}`, { id, context });
+            },
+            setCopyContext: (context, valid) =>
+              client?.cageRunInput(async () => {
+                if (!valid()) return;
+                try {
+                  await api("/browser/copy-context", { id: current.current.tabId, context });
+                } catch {
+                  if (valid()) {
+                    input.current?.cancelCopy();
+                    current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递");
+                  }
+                  // A metadata failure must not cancel the user's queued click.
                 }
-              : undefined,
-            setCopyContext: desktop
-              ? undefined
-              : (context, valid) =>
-                  client?.cageRunInput(async () => {
-                    if (!valid()) return;
-                    try {
-                      await api("/browser/copy-context", { id: current.current.tabId, context });
-                    } catch {
-                      if (valid()) {
-                        input.current?.cancelCopy();
-                        current.current.onStatus(
-                          "复制按钮同步暂未就绪，可使用复制快捷键或文本传递",
-                        );
-                      }
-                      // A metadata failure must not cancel the user's queued click.
-                    }
-                  }),
+              }),
             preparePaste,
             pasteContent: (content, prepared) => {
               const id = current.current.tabId || "";
@@ -337,54 +302,15 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
                     files?: readonly File[];
                   };
                   return typedPayload.files || typedPayload.fileSelection
-                    ? sendFiles(typedPayload, desktop ? "desktop" : "browser", id, { valid })
-                    : sendImage(typedPayload, desktop ? "desktop" : "browser", id, { prepared });
+                    ? sendFiles(typedPayload, "browser", id, { valid })
+                    : sendImage(typedPayload, "browser", id, { prepared });
                 },
                 valid,
-                !desktop && !current.current.systemClipboard
-                  ? (text) => prepared?.send({ text })
-                  : undefined,
+                !current.current.systemClipboard ? (text) => prepared?.send({ text }) : undefined,
               );
             },
             insertText: (text) => {
               if (!client) return Promise.resolve();
-              if (desktop) {
-                if (!window.cageSharedClipboardActive) return client.cagePasteText(text);
-                return client.cageRunInput(async () => {
-                  const valid = () => !disposed && current.current.visible;
-                  const state = await api<InputModeResponse>("/input", {
-                    target: "desktop",
-                    id: "desktop",
-                    mode: "status",
-                  });
-                  if (!state.available || !valid()) {
-                    throw new Error("输入位置已失去焦点，请重新点击输入框");
-                  }
-                  const session = crypto.randomUUID().replaceAll("-", "");
-                  const begun = await api<InputModeResponse>("/input", {
-                    target: "desktop",
-                    id: "desktop",
-                    mode: "begin",
-                    context: state.context,
-                    session,
-                    sequence: 0,
-                  });
-                  if (!begun.available || !valid()) {
-                    throw new Error("输入位置已失去焦点，请重新点击输入框");
-                  }
-                  const result = await api<InputModeResponse>("/input", {
-                    target: "desktop",
-                    id: "desktop",
-                    mode: "commit",
-                    session,
-                    sequence: 1,
-                    text,
-                  });
-                  if (!result.available) {
-                    throw new Error("文字输入未完成，请重新点击输入框");
-                  }
-                });
-              }
               const id = current.current.tabId;
               return client.cageRunInput(() => {
                 if (disposed || !current.current.visible || current.current.tabId !== id) {
@@ -398,14 +324,12 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
               return client.cageRunInput(async () => {
                 if (
                   value.mode !== "cancel" &&
-                  (disposed ||
-                    !current.current.visible ||
-                    (desktop ? "desktop" : current.current.tabId) !== id)
+                  (disposed || !current.current.visible || current.current.tabId !== id)
                 ) {
                   throw new Error("输入位置已切换，请重新输入");
                 }
                 const result = await api<InputModeResponse>("/input", {
-                  target: desktop ? "desktop" : "browser",
+                  target: "browser",
                   id,
                   ...value,
                 });
@@ -415,18 +339,16 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
                 return result;
               });
             },
-            tabId: () => (desktop ? "desktop" : current.current.tabId || ""),
+            tabId: () => current.current.tabId || "",
             caretRect: async (session) => {
-              const id = desktop ? "desktop" : current.current.tabId;
+              const id = current.current.tabId;
               const value = await api<Record<string, unknown>>("/input", {
-                target: desktop ? "desktop" : "browser",
+                target: "browser",
                 id,
                 mode: "status",
                 session,
               });
-              return !disposed &&
-                current.current.visible &&
-                (desktop ? "desktop" : current.current.tabId) === id
+              return !disposed && current.current.visible && current.current.tabId === id
                 ? value
                 : null;
             },
@@ -472,7 +394,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       client?.disconnect();
       rfb.current = null;
     };
-  }, [attempt, screenVisible, desktop]);
+  }, [attempt, screenVisible]);
 
   useEffect(() => {
     if (focused && screenVisible && connection === "connected") {
@@ -547,7 +469,6 @@ export interface TerminalViewProps {
   focused?: boolean;
   onStatus: (text: string) => void;
   onControls?: (controls: TerminalControls | null) => void;
-  onAccountChanged?: (session: SessionAccountSession) => void;
   onLoginTab?: (tab: unknown) => void;
 }
 
@@ -562,7 +483,6 @@ export function TerminalView({
   focused = true,
   onStatus,
   onControls,
-  onAccountChanged,
   onLoginTab,
 }: TerminalViewProps) {
   const { appearance, theme, variant } = useAppearance();
@@ -1040,14 +960,6 @@ export function TerminalView({
         >
           {session.workspace_notice}
         </p>
-      )}
-      {visible && session.cli_session_id && (
-        <SessionAccount
-          id={session.cli_session_id}
-          request={terminalAccountRequest}
-          compact
-          onChanged={onAccountChanged}
-        />
       )}
       <div
         className={`terminal-host flex-1 min-h-0 w-full ${preparing ? "terminal-preparing invisible" : ""}`}

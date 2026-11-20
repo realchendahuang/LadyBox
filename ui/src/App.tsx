@@ -1,12 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { api, native, nativeAvailable, normalizeURL } from "./api";
 import { queryKeys } from "./api/query-client";
 import { AppUpdateButton, type UseAppUpdatesResult, useAppUpdates } from "./app-updates";
 import { AppearanceProvider, useAppearance } from "./appearance";
-import { useAudioOutput } from "./audio";
-import { type DownloadItem, useDesktopFiles, useDownloadNotifications } from "./browser-downloads";
+import { type DownloadItem, useDownloadNotifications } from "./browser-downloads";
 import { BrowserUploads, type UploadRequestItem } from "./browser-uploads";
 import { useClaudeAccounts } from "./claude-accounts";
 import { type CLISession, sessionsChanged, useCLISessions } from "./cli-sessions";
@@ -14,9 +13,7 @@ import { ConnectingBootScreen, FatalBootScreen } from "./components/WorkbenchBoo
 import { WorkbenchDialogs } from "./components/WorkbenchDialogs";
 import { WorkbenchStatusBar } from "./components/WorkbenchStatusBar";
 import { WorkbenchWorkspace } from "./components/WorkbenchWorkspace";
-import { guestCapability } from "./guest-capabilities";
 import { useSplitSync } from "./hooks/useSplitSync";
-import { useTailnetLoginMonitor } from "./hooks/useTailnetLoginMonitor";
 import { useWorkbenchKeyboard } from "./hooks/useWorkbenchKeyboard";
 import { useWorkbenchSession } from "./hooks/useWorkbenchSession";
 import { InitializationGate } from "./initialization";
@@ -61,14 +58,12 @@ function getErrorMessage(error: unknown): string {
 /** Main interactive workbench application wired to Control WS, TanStack Query, and Zustand stores. */
 export function AppContent() {
   const queryClient = useQueryClient();
-  const [, refreshClientPreferences] = useState(0);
 
   const claudeProfiles = useClaudeAccounts();
   const appUpdates = useAppUpdates();
 
   // Workbench UI store state & actions
   const managementPage = useWorkbenchStore((state) => state.managementPage);
-  const desktopOpen = useWorkbenchStore((state) => state.desktopOpen);
   const home = useWorkbenchStore((state) => state.home);
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const settingsSection = useWorkbenchStore((state) => state.settingsSection);
@@ -79,26 +74,20 @@ export function AppContent() {
   const connectionError = useWorkbenchStore((state) => state.connectionError);
   const browserError = useWorkbenchStore((state) => state.browserError);
   const projectRefreshing = useWorkbenchStore((state) => state.projectRefreshing);
-  const recoveringEditor = useWorkbenchStore((state) => state.recoveringEditor);
   const openingSession = useWorkbenchStore((state) => state.openingSession);
   const sessionOpenError = useWorkbenchStore((state) => state.sessionOpenError);
-  const guestSystem = useWorkbenchStore((state) => state.guestSystem);
 
   const setManagementPage = useWorkbenchStore((state) => state.setManagementPage);
   const openManagementPage = useWorkbenchStore((state) => state.openManagementPage);
-  const setDesktopOpen = useWorkbenchStore((state) => state.setDesktopOpen);
   const setHome = useWorkbenchStore((state) => state.setHome);
   const openSettingsState = useWorkbenchStore((state) => state.openSettings);
   const closeSettings = useWorkbenchStore((state) => state.closeSettings);
   const setSidebarCollapsed = useWorkbenchStore((state) => state.setSidebarCollapsed);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
   const setProjectRefreshing = useWorkbenchStore((state) => state.setProjectRefreshing);
-  const setRecoveringEditor = useWorkbenchStore((state) => state.setRecoveringEditor);
   const setOpeningSession = useWorkbenchStore((state) => state.setOpeningSession);
   const setSessionOpenError = useWorkbenchStore((state) => state.setSessionOpenError);
   const setStartRequest = useWorkbenchStore((state) => state.setStartRequest);
-  const setTailnetLogin = useWorkbenchStore((state) => state.setTailnetLogin);
-  const hydrateWorkbenchStorage = useWorkbenchStore((state) => state.hydrateFromStorage);
 
   // Workspace tabs & split layout store
   const tabs = useWorkspaceStore((state) => state.tabs);
@@ -117,7 +106,6 @@ export function AppContent() {
   const removeTabFromStore = useWorkspaceStore((state) => state.removeTab);
   const changeTabMetadataInStore = useWorkspaceStore((state) => state.changeTabMetadata);
   const reorderTabsInStore = useWorkspaceStore((state) => state.reorderTabs);
-  const hydrateWorkspaceStorage = useWorkspaceStore((state) => state.hydrateFromStorage);
 
   // Overlay dialogs & toast store
   const toast = useOverlayStore((state) => state.toast);
@@ -150,16 +138,6 @@ export function AppContent() {
   const browserDismissedRef = useRef(false);
 
   useEffect(() => {
-    const refresh = () => {
-      hydrateWorkbenchStorage();
-      hydrateWorkspaceStorage();
-      refreshClientPreferences((value) => value + 1);
-    };
-    window.addEventListener("cage-client-preferences", refresh);
-    return () => window.removeEventListener("cage-client-preferences", refresh);
-  }, [hydrateWorkbenchStorage, hydrateWorkspaceStorage]);
-
-  useEffect(() => {
     return () => {
       const request = sessionOpenRequestRef.current;
       sessionOpenRequestRef.current = null;
@@ -174,36 +152,20 @@ export function AppContent() {
     });
 
   const active = layout.active;
-  const system = status?.guest_system;
-  const macGuest = system === "macos";
-  const nativeGuestLabel = system
-    ? {
-        macos: "macOS",
-        "windows-11": "Windows",
-        "windows-remote": "Windows 云端",
-      }[system]
-    : undefined;
 
   const storageRecovery = Boolean(status?.storage_recovery?.required);
-  const browserAvailable = guestCapability(status, "browser");
-  const projectsAvailable = guestCapability(status, "projects");
-  const editorAvailable = guestCapability(status, "editor");
-  const desktopAvailable = guestCapability(status, "desktop");
 
   const current = tabs.find((t) => t.id === active);
-  const terminal = !desktopOpen && current?.kind === "terminal";
+  const terminal = current?.kind === "terminal";
   const busy = Boolean(status?.job?.running);
   const running = Boolean(status?.vm_running);
-  const showHome = storageRecovery || (!desktopOpen && (home || !running || !current));
+  const showHome = storageRecovery || home || !running || !current;
   const setupProgress = busy || status?.job?.error ? status?.job?.setup_progress : undefined;
 
-  const cliSessions = useCLISessions(
-    Boolean(status && !busy && !storageRecovery && guestCapability(status, "claude-cli")),
-    windowVisible,
-  );
+  const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
 
   const other = tabs.find((tab) => tab.id === layout.other);
-  const split = Boolean(other && current && !showHome && !desktopOpen);
+  const split = Boolean(other && current && !showHome);
   const panes = useMemo(() => {
     if (!split) return current ? [current] : [];
     if (!current || !other) return [];
@@ -221,7 +183,6 @@ export function AppContent() {
   const liveBrowser = webPanes.find((tab) => tab.id === browser.active) || webPanes[0];
   const liveBrowserVisible = Boolean(
     !managementPage &&
-      !desktopOpen &&
       !showHome &&
       status?.ready &&
       liveBrowser &&
@@ -248,18 +209,6 @@ export function AppContent() {
     if (finishedLogins) claudeProfiles.load();
   }, [finishedLogins, claudeProfiles.load]);
 
-  // Guest audio output pipeline.
-  const audio = useAudioOutput(
-    running &&
-      guestCapability(status, "audio") &&
-      !storageRecovery &&
-      !status?.environment_update_required &&
-      !connectionError,
-  );
-  useEffect(() => {
-    if (audio.error) notify(audio.error);
-  }, [audio.error, notify]);
-
   const groups = useMemo(() => projectGroups(status), [status]);
   const projects = useMemo(() => groups.map((group) => group.workspace), [groups]);
   const selectedWorkspace = selectedProject || status?.workspace || "";
@@ -268,7 +217,7 @@ export function AppContent() {
     selectedWorkspace;
   const contentWorkspace = terminal && !showHome ? current?.workspace || workspace : workspace;
 
-  const setupProxy = !nativeGuestLabel && needsProxySetup(settings, status, proxy);
+  const setupProxy = needsProxySetup(settings, status, proxy);
   const network = connectionError
     ? { mode: "unknown" as const, label: "外网状态待确认" }
     : networkState(status);
@@ -292,8 +241,7 @@ export function AppContent() {
             : "浏览器待恢复"
           : "已停止";
 
-  const projectFilesCached =
-    settings?.project_file_cache === true && !/^(windows|macos)/.test(status?.guest_system || "");
+  const projectFilesCached = settings?.project_file_cache === true;
 
   const refreshProjectFiles = async () => {
     setProjectRefreshing(true);
@@ -307,25 +255,14 @@ export function AppContent() {
     }
   };
 
-  // Desktop uploads & downloads telemetry.
-  const desktopFiles = useDesktopFiles(
-    Boolean(status?.ready && desktopAvailable),
-    notify,
-    desktopOpen && !settingsOpen && !managementPage && !storageRecovery && windowVisible,
-    windowVisible,
-  );
   const downloads = useMemo(
-    () =>
-      [
-        ...(Array.isArray(browser.downloads) ? browser.downloads : []),
-        ...desktopFiles.downloads,
-      ] as DownloadItem[],
-    [browser.downloads, desktopFiles.downloads],
+    () => (Array.isArray(browser.downloads) ? browser.downloads : []) as DownloadItem[],
+    [browser.downloads],
   );
   useDownloadNotifications(
     downloads,
     notify,
-    Boolean((browser.uploads && browser.uploads.length > 0) || desktopFiles.uploads.length > 0),
+    Boolean(browser.uploads && browser.uploads.length > 0),
   );
 
   // Toast auto-dismissal
@@ -467,12 +404,10 @@ export function AppContent() {
 
   const select = useCallback(
     async (id: string, focusContent = true) => {
-      setTailnetLogin(null);
       setManagementPage("");
       const currentTabs = useWorkspaceStore.getState().tabs;
       const tab = currentTabs.find((t) => t.id === id);
       if (tab && tab.kind !== "terminal") browserDismissedRef.current = false;
-      setDesktopOpen(false);
       setHome(false);
       if (tab?.kind === "browser-settings") setLayout({ active: id });
       else setActive(id);
@@ -496,17 +431,7 @@ export function AppContent() {
         }
       }
     },
-    [
-      setTailnetLogin,
-      setManagementPage,
-      setDesktopOpen,
-      setHome,
-      setLayout,
-      setActive,
-      setSelectedProject,
-      setBrowser,
-      notify,
-    ],
+    [setManagementPage, setHome, setLayout, setActive, setSelectedProject, setBrowser, notify],
   );
 
   const { closeBrowser, splitDrag } = useSplitSync({
@@ -519,17 +444,9 @@ export function AppContent() {
     busy,
     running,
     ready: Boolean(status?.ready),
-    browserAvailable,
     showHome,
-    desktopOpen,
     workspaceBoxRef,
     selectTab: select,
-  });
-
-  // Override browserDismissedRef with split hook dismissal closure synced back via select/open
-  useTailnetLoginMonitor({
-    ready: Boolean(status?.ready),
-    showHome,
   });
 
   const startEnvironment = useCallback(
@@ -550,22 +467,14 @@ export function AppContent() {
 
   const openBrowserPage = useCallback(
     async (
-      url = status?.guest_system === "windows-remote" && !guestCapability(status, "network")
-        ? "about:blank"
-        : settings?.browser_home_url || "https://www.bing.com/",
+      url = settings?.browser_home_url || "https://www.bing.com/",
       incognito = Boolean(current?.incognito),
     ) => {
-      if (!browserAvailable) {
-        notify("此 Windows 云端环境的浏览器尚未接通。当前可使用隔离 PowerShell 终端。");
-        return null;
-      }
-      setTailnetLogin(null);
       browserDismissedRef.current = false;
       const result = await action<BrowserActionResult>("/browser/new", { url, incognito });
       if (result?.id) {
         const resultId = result.id;
         setManagementPage("");
-        setDesktopOpen(false);
         setHome(false);
         setTabs((list) =>
           list.some((t) => t.id === resultId)
@@ -586,15 +495,10 @@ export function AppContent() {
       return result;
     },
     [
-      status,
       settings?.browser_home_url,
       current?.incognito,
-      browserAvailable,
-      notify,
-      setTailnetLogin,
       action,
       setManagementPage,
-      setDesktopOpen,
       setHome,
       setTabs,
       setActive,
@@ -612,9 +516,7 @@ export function AppContent() {
         kind: result.kind || "web",
       };
       browserDismissedRef.current = false;
-      setTailnetLogin(null);
       setManagementPage("");
-      setDesktopOpen(false);
       setHome(false);
       setTabs((previous) =>
         previous.some((tab) => tab.id === nextTab.id)
@@ -623,7 +525,7 @@ export function AppContent() {
       );
       setLayout({ active: nextTab.id });
     },
-    [setTailnetLogin, setManagementPage, setDesktopOpen, setHome, setTabs, setLayout],
+    [setManagementPage, setHome, setTabs, setLayout],
   );
 
   const openBrowserSettings = useCallback(
@@ -658,7 +560,6 @@ export function AppContent() {
 
   const showTerminal = useCallback(
     (result: TerminalApiItem) => {
-      setTailnetLogin(null);
       setManagementPage("");
       const tab: WorkspaceTab = {
         ...result,
@@ -675,19 +576,10 @@ export function AppContent() {
         tab,
       ]);
       if (result.workspace) setSelectedProject(result.workspace);
-      setDesktopOpen(false);
       setHome(false);
       setActive(tab.id);
     },
-    [
-      setTailnetLogin,
-      setManagementPage,
-      setTabs,
-      setSelectedProject,
-      setDesktopOpen,
-      setHome,
-      setActive,
-    ],
+    [setManagementPage, setTabs, setSelectedProject, setHome, setActive],
   );
 
   const createTerminal = useCallback(
@@ -713,19 +605,13 @@ export function AppContent() {
 
   const newTerminal = useCallback(
     (path = workspace, anchor: HTMLElement | null = terminalTriggerRef.current) => {
-      if (system === "windows-remote" && !guestCapability(status, "claude-cli")) {
-        createTerminal(status?.workspace || "", "shell").catch((error: unknown) =>
-          notify(getErrorMessage(error)),
-        );
-        return;
-      }
-      if (!path && system !== "windows-remote") {
+      if (!path) {
         openProjectDialog("");
         return;
       }
       toggleTerminalChoice(path, anchor);
     },
-    [system, status, workspace, createTerminal, notify, openProjectDialog, toggleTerminalChoice],
+    [workspace, openProjectDialog, toggleTerminalChoice],
   );
 
   const newTerminalHere = useCallback(
@@ -832,63 +718,8 @@ export function AppContent() {
     [notify],
   );
 
-  const openEditor = useCallback(
-    async (path = workspace) => {
-      if (!browserAvailable || !editorAvailable) {
-        notify("此 Windows 云端环境的文件编辑器尚未接通。当前可在隔离 PowerShell 中操作文件。");
-        return;
-      }
-      if (!path) {
-        openProjectDialog("");
-        return;
-      }
-      browserDismissedRef.current = false;
-      setTailnetLogin(null);
-      const result = await action<BrowserActionResult>("/browser/editor", { workspace: path });
-      if (result?.id) {
-        const editorId = result.id;
-        setManagementPage("");
-        setDesktopOpen(false);
-        setHome(false);
-        setTabs((list) =>
-          list.some((t) => t.id === editorId)
-            ? list
-            : [
-                ...list,
-                {
-                  id: editorId,
-                  kind: "editor",
-                  workspace: path,
-                  url: `http://127.0.0.1:18080/?folder=${encodeURIComponent(path)}`,
-                  title: "文件编辑器",
-                },
-              ],
-        );
-        setActive(editorId);
-      }
-    },
-    [
-      workspace,
-      browserAvailable,
-      editorAvailable,
-      notify,
-      openProjectDialog,
-      setTailnetLogin,
-      action,
-      setManagementPage,
-      setDesktopOpen,
-      setHome,
-      setTabs,
-      setActive,
-    ],
-  );
-
   const closeTab = useCallback(
     async (tab: WorkspaceTab, anchor?: HTMLElement | null) => {
-      if (macGuest && tab.native_window) {
-        closeBrowser();
-        return;
-      }
       if (tab.cli_session_id) {
         await archiveSession({ id: tab.cli_session_id, title: tab.title }, anchor);
         return;
@@ -911,19 +742,7 @@ export function AppContent() {
           return;
         }
       } else {
-        if (
-          tab.kind === "editor" &&
-          !(await confirm({
-            title: "关闭文件编辑器？",
-            body: "请先保存未完成的修改。文件仍保留在共享项目中。",
-            confirm: "关闭编辑器",
-          }))
-        ) {
-          return;
-        }
         if (!(await action("/browser/close", { id: tab.id }))) return;
-        const currentTailnetLogin = useWorkbenchStore.getState().tailnetLogin;
-        if (tab.id === currentTailnetLogin?.tabId) setTailnetLogin(null);
       }
 
       removeTabFromStore(tab.id);
@@ -949,13 +768,10 @@ export function AppContent() {
       }
     },
     [
-      macGuest,
-      closeBrowser,
       archiveSession,
       confirm,
       notify,
       action,
-      setTailnetLogin,
       removeTabFromStore,
       tabs,
       split,
@@ -1048,8 +864,6 @@ export function AppContent() {
     running,
     terminal,
     showHome,
-    macGuest,
-    projectsAvailable,
     storageRecovery,
     remoteRef,
     terminalControlsRef,
@@ -1266,30 +1080,6 @@ export function AppContent() {
     ],
   );
 
-  const recoverEditor = useCallback(
-    async (tab: WorkspaceTab) => {
-      if (
-        !(await confirm({
-          title: "重启编辑器？",
-          body: "请先保存文件。浏览器、终端和环境会继续运行。",
-          confirm: "重启编辑器",
-        }))
-      ) {
-        return;
-      }
-      setRecoveringEditor(true);
-      try {
-        await api("/browser/editor-restart", { workspace: tab.workspace || workspace });
-        notify("编辑器已恢复");
-      } catch (error) {
-        notify(getErrorMessage(error));
-      } finally {
-        setRecoveringEditor(false);
-      }
-    },
-    [confirm, setRecoveringEditor, workspace, notify],
-  );
-
   const paneTabs = useCallback(
     (tab: WorkspaceTab) =>
       !dualBrowser
@@ -1346,9 +1136,6 @@ export function AppContent() {
         onCloseBrowser={!dualBrowser || tab.id === rightId ? closeBrowser : undefined}
         downloads={downloads}
         onStatus={notify}
-        onEditor={() => void openEditor(tab.workspace || workspace)}
-        recoveringEditor={recoveringEditor}
-        onRecover={() => void recoverEditor(tab)}
       />
     ),
     [
@@ -1381,10 +1168,6 @@ export function AppContent() {
       closeBrowser,
       downloads,
       notify,
-      openEditor,
-      workspace,
-      recoveringEditor,
-      recoverEditor,
     ],
   );
 
@@ -1446,10 +1229,8 @@ export function AppContent() {
             <WorkspaceSidebar
               onClaudeAccounts={() => openManagementPage("claude-accounts")}
               claudeAccountsOpen={managementPage === "claude-accounts"}
-              tailscaleOpen={managementPage === "tailscale"}
               updateAction={<SidebarAppUpdateButton appUpdates={appUpdates} />}
               workspace={selectedProject || status.workspace || ""}
-              guestSystem={status.guest_system || guestSystem?.guest_system || "debian-13"}
               projects={projects}
               projectGroups={groups}
               tabs={displayTabs}
@@ -1484,12 +1265,8 @@ export function AppContent() {
               network={network}
               onHome={() => {
                 setManagementPage("");
-                setDesktopOpen(false);
                 setHome(true);
               }}
-              browserAvailable={browserAvailable}
-              editorAvailable={editorAvailable}
-              projectsAvailable={projectsAvailable}
               onOpenProject={(path = "") => openProjectDialog(path)}
               onSelect={select}
               onClose={closeTab}
@@ -1507,15 +1284,7 @@ export function AppContent() {
               onNewTerminal={newTerminal}
               terminalMenuAt={terminalMenuAt}
               onBrowser={openBrowser}
-              onTailscale={() => openManagementPage("tailscale")}
-              desktopOpen={!managementPage && desktopOpen}
               onClaudeWeb={() => void openBrowserPage("https://claude.ai/")}
-              onClaudeDesktop={() => {
-                setManagementPage("");
-                setHome(false);
-                setDesktopOpen(true);
-              }}
-              onEditor={openEditor}
               onSettings={openSettings}
               onSafety={() => setSafetyOpen(true)}
               onCollapse={collapseSidebar}
@@ -1525,46 +1294,7 @@ export function AppContent() {
           <div className="workbench-main flex flex-col flex-1 min-w-0">
             {!managementPage && showHome && renderTerminalHeader(null)}
 
-            {!managementPage &&
-              status.ready &&
-              status.guest_system === "windows-remote" &&
-              !status.workload_ready &&
-              !connectionError && (
-                <div
-                  className="remote-capability-banner flex-none flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 bg-chrome border-b border-line text-xs"
-                  role="status"
-                >
-                  <span className="flex-[1_1_20em]">
-                    {browserAvailable
-                      ? `Windows 云端：隔离 PowerShell 和浏览器已接通，外网${guestCapability(status, "network") ? "已开放" : "尚未开放"}；桌面和外部项目仍在适配。`
-                      : "Windows 云端适配中：隔离 PowerShell 已接通，浏览器、桌面和外部项目尚未接通。"}
-                  </span>
-                  {browserAvailable && (
-                    <button
-                      type="button"
-                      className={BTN_BASE}
-                      disabled={!status.ready || busy}
-                      onClick={() => void openBrowser()}
-                    >
-                      打开浏览器
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={BTN_BASE}
-                    disabled={!status.ready || busy}
-                    onClick={() =>
-                      createTerminal(status.workspace || "", "shell").catch((error: unknown) =>
-                        notify(getErrorMessage(error)),
-                      )
-                    }
-                  >
-                    打开 PowerShell
-                  </button>
-                </div>
-              )}
-
-            {browserAvailable && browserError && running && !connectionError && (
+            {browserError && running && !connectionError && (
               <div className={CONNECTION_BANNER} role="status">
                 <span>客机浏览器暂时无法连接。{browserError}</span>
                 <button type="button" className={BTN_BASE} onClick={() => void refreshStatus()}>
@@ -1601,7 +1331,6 @@ export function AppContent() {
               showHome={showHome}
               busy={busy}
               storageRecovery={storageRecovery}
-              macGuest={macGuest}
               workspace={workspace}
               metadata={metadata}
               claudeProfiles={claudeProfiles}
@@ -1613,10 +1342,6 @@ export function AppContent() {
               sidebarButton={sidebarButton}
               renderTerminalHeader={renderTerminalHeader}
               renderBrowserHeader={renderBrowserHeader}
-              onExpandSidebar={expandSidebar}
-              onRefreshStatus={refreshStatus}
-              onAction={action}
-              onOpenBrowserPage={openBrowserPage}
               onCreateTerminal={createTerminal}
               onSelectTab={select}
               onCloseTab={closeTab}
@@ -1629,7 +1354,6 @@ export function AppContent() {
               onOpenSettingsPageResult={openSettingsPageResult}
               onSaveSettings={updateSettingsCache}
               onShowBrowserResult={showBrowserResult}
-              onOpenSessionTerminal={openSessionTerminal}
               onFocusHeader={focusHeader}
               welcomeProps={{
                 status,
@@ -1638,14 +1362,10 @@ export function AppContent() {
                 storageRecovery,
                 setupProgress,
                 setupProxy,
-                nativeGuestLabel,
-                macGuest,
                 network,
                 runtimeLabel,
                 workspace,
                 contentWorkspace,
-                projectsAvailable,
-                editorAvailable,
                 projects,
                 groups,
                 displayTabs,
@@ -1657,7 +1377,6 @@ export function AppContent() {
                 onStop: stop,
                 onNewTerminal: newTerminal,
                 onNewTerminalHere: () => newTerminalHere(),
-                onOpenEditor: openEditor,
                 onOpenBrowser: openBrowser,
                 onSelectTab: select,
                 onOpenSessionTerminal: openSessionTerminal,
@@ -1672,7 +1391,6 @@ export function AppContent() {
               busy={busy}
               network={network}
               appUpdates={appUpdates}
-              audio={audio}
               onStop={stop}
             />
           </div>

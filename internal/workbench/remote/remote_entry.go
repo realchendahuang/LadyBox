@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -54,103 +53,25 @@ type RemoteEntry struct {
 	Capabilities map[string]bool `json:"capabilities"`
 }
 
-// RemoteManifest serves GET /api/remote/manifest describing server runtime and capabilities.
+// RemoteManifest serves GET /api/remote/manifest describing local server runtime and capabilities.
 func (s *Service) RemoteManifest(c *gin.Context) {
-	if s.desktop != nil || s.isClientOnly() {
+	if s.desktop != nil {
 		core.AbortErrorCode(c, http.StatusNotFound, "not_found", "Not found")
 		return
-	}
-	if wg := s.windowsProfile(); wg != nil && wg.Remote() {
-		caps, _, _ := s.deps.Runtime.WindowsCapabilities()
-		c.JSON(http.StatusOK, RemoteEntry{
-			APIProtocol: core.RemoteAPIProtocol,
-			InstanceID:  s.instanceID(),
-			Version:     version.Version,
-			Platform:    runtime.GOOS,
-			Runtime:     "windows-remote",
-			Origin:      s.origin(),
-			Capabilities: map[string]bool{
-				"projects_browse": false,
-				"terminal":        caps["terminal"],
-				"browser":         caps["browser"],
-				"desktop":         false,
-				"audio":           false,
-			},
-		})
-		return
-	}
-	if s.macosProfile() != nil {
-		c.JSON(http.StatusOK, RemoteEntry{
-			APIProtocol: core.RemoteAPIProtocol,
-			InstanceID:  s.instanceID(),
-			Version:     version.Version,
-			Platform:    runtime.GOOS,
-			Runtime:     "lima",
-			Origin:      s.origin(),
-			Capabilities: map[string]bool{
-				"terminal":        true,
-				"projects_browse": true,
-			},
-		})
-		return
-	}
-	kind := "lima"
-	if _, err := os.Stat(filepath.Join(s.profile(), "container.json")); err == nil {
-		kind = "container"
 	}
 	c.JSON(http.StatusOK, RemoteEntry{
 		APIProtocol: core.RemoteAPIProtocol,
 		InstanceID:  s.instanceID(),
 		Version:     version.Version,
 		Platform:    runtime.GOOS,
-		Runtime:     kind,
+		Runtime:     "lima",
 		Origin:      s.origin(),
 		Capabilities: map[string]bool{
-			"projects_browse":      true,
-			"client_project_share": runtime.GOOS == "linux" && kind == "container",
-			"terminal":             true,
-			"browser":              true,
-			"desktop":              true,
-			"audio":                true,
+			"projects_browse": true,
+			"terminal":        true,
+			"browser":         true,
+			"desktop":         true,
+			"audio":           true,
 		},
 	})
-}
-
-// ServerEntry attaches to the existing server over an authenticated SSH command channel
-// without triggering desktop build takeover. The returned ticket must travel on that private pipe.
-func ServerEntry(configPath string) (RemoteEntry, error) {
-	var result RemoteEntry
-	c, err := core.ConnectController(filepath.Dir(configPath))
-	if err != nil {
-		return result, errors.New("云端 Cage 服务尚未运行或无法认证，请检查服务状态")
-	}
-	defer c.Close()
-	entry, err := url.Parse(c.Launch.URL)
-	if err != nil {
-		return result, err
-	}
-	status, err := c.Call(http.MethodPost, "/api/session", map[string]string{"token": entry.Fragment}, nil)
-	if err != nil || status != http.StatusOK {
-		return result, errors.New("无法建立云端入口会话")
-	}
-	status, err = c.Call(http.MethodGet, "/api/remote/manifest", nil, &result)
-	if err != nil || status != http.StatusOK || !core.IsValidRemoteInstanceID(result.InstanceID) {
-		return RemoteEntry{}, errors.New("云端服务不支持当前远程连接协议")
-	}
-	// The manifest lookup consumed the first ticket; issue another for the
-	// connecting client's private transport.
-	var launch core.LaunchResponse
-	status, err = c.Call(http.MethodPost, "/api/launch", map[string]string{"token": c.Record.Token}, &launch)
-	if err != nil || status != http.StatusOK {
-		return RemoteEntry{}, errors.New("无法取得云端一次性入口")
-	}
-	u, err := url.Parse(launch.URL)
-	if err != nil || u.Scheme+"://"+u.Host != c.Origin || u.Fragment == "" {
-		return RemoteEntry{}, errors.New("云端入口无效")
-	}
-	result.Ticket = u.Fragment
-	if result.Platform == "windows" && result.Runtime == "windows-remote" {
-		result.RemoteView = core.RemoteViewProof(c.Record.Token)
-	}
-	return result, nil
 }

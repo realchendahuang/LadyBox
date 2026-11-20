@@ -18,17 +18,15 @@ import (
 
 func TestUpdaterTrustedStop(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		configure    func(*core.ControllerClient, *testHarness)
-		wantProof    bool
-		stopStatus   int
-		wantOK       bool
-		switchRemote bool
-		replaceJob   bool
+		name       string
+		configure  func(*core.ControllerClient, *testHarness)
+		wantProof  bool
+		stopStatus int
+		wantOK     bool
+		replaceJob bool
 	}{
 		{name: "trusted unlocked", wantProof: true, stopStatus: http.StatusOK, wantOK: true},
 		{name: "changed stop job", replaceJob: true, wantProof: true, stopStatus: http.StatusOK},
-		{name: "switch to remote after context", switchRemote: true, wantProof: true, stopStatus: http.StatusConflict},
 		{name: "different profile", configure: func(c *core.ControllerClient, _ *testHarness) {
 			c.Launch.ConfigPath = filepath.Join(c.Profile, "other", "config.json")
 		}, stopStatus: http.StatusOK, wantOK: true},
@@ -37,9 +35,6 @@ func TestUpdaterTrustedStop(t *testing.T) {
 		}, wantProof: true, stopStatus: http.StatusOK},
 		{name: "gateway", configure: func(c *core.ControllerClient, _ *testHarness) {
 			c.Launch.DesktopGateway = true
-		}, stopStatus: http.StatusOK, wantOK: true},
-		{name: "client only", configure: func(c *core.ControllerClient, _ *testHarness) {
-			c.Launch.ClientOnly = true
 		}, stopStatus: http.StatusOK, wantOK: true},
 		{name: "legacy", configure: func(c *core.ControllerClient, _ *testHarness) {
 			c.Launch.Controller.Protocol = 0
@@ -79,9 +74,6 @@ func TestUpdaterTrustedStop(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/client/context":
 					h.engine.ServeHTTP(w, r)
-					if tc.switchRemote {
-						h.service.SetRemote(true)
-					}
 				case "/api/stop", "/api/status":
 					// Apply the real HTTP session and connection guards without starting a VM.
 					check := httptest.NewRecorder()
@@ -93,9 +85,6 @@ func TestUpdaterTrustedStop(t *testing.T) {
 						stopStatus = check.Code
 						_, err := r.Cookie(core.SessionCookieName(origin) + "-desktop")
 						stopProof = err == nil
-						if tc.switchRemote && core.RequestConnection(r) != "local" {
-							t.Error("updater stop did not pin the local connection")
-						}
 					}
 					if check.Code != http.StatusOK {
 						w.WriteHeader(check.Code)

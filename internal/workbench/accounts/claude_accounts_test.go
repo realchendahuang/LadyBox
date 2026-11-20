@@ -63,7 +63,7 @@ func TestClaudeAccountPanelConcurrentWindowsAndLock(t *testing.T) {
 	}
 	reg := openapi.NewRegistry("test", "1.0.0")
 	h.svc.RegisterRoutes(reg)
-	if reg.Spec().Paths["/api/claude-accounts"] == nil || reg.Spec().Paths["/api/cli/sessions/{id}/account"] == nil {
+	if reg.Spec().Paths["/api/claude-accounts"] == nil {
 		t.Fatal("missing OpenAPI paths for accounts")
 	}
 }
@@ -276,13 +276,13 @@ func TestClaudeDraftCancellationRespectsAdmissionsAndBoundIdentities(t *testing.
 	}
 }
 
-func TestClaudeBoundExitNodeSharedExitWarningAndSwitchCooldown(t *testing.T) {
+func TestClaudeBoundExitNodeSharedExitWarning(t *testing.T) {
 	h := newTestHarness(t)
 	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
 	list := claudeAccountList{
 		Accounts: []ClaudeAccount{
-			{ID: aID, Label: "A", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, HandoffGroup: "team"},
-			{ID: bID, Label: "B", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, HandoffGroup: "team"},
+			{ID: aID, Label: "A", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true},
+			{ID: bID, Label: "B", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true},
 		},
 	}
 	if err := h.svc.saveClaudeAccounts(list); err != nil {
@@ -304,36 +304,8 @@ func TestClaudeBoundExitNodeSharedExitWarningAndSwitchCooldown(t *testing.T) {
 			t.Fatalf("update bound_exit_node failed: %d %s", w.Code, w.Body)
 		}
 	}
-	panel, savedList, err := h.svc.claudePanelView(t.Context())
+	panel, _, err = h.svc.claudePanelView(t.Context())
 	if err != nil || panel.SharedExitWarning != "" {
 		t.Fatalf("expected no shared exit warning with distinct exit nodes, got %q (%v)", panel.SharedExitWarning, err)
-	}
-	if sameExitWarning(savedList.find(aID), savedList.find(bID)) != "" {
-		t.Fatal("distinct exit nodes reported sameExitWarning")
-	}
-	// Verify switch cooldown blocks rapid consecutive switches.
-	h.runtime.SetReady(true)
-	h.svc.state.mu.Lock()
-	h.svc.state.lastSwitchAt = time.Now()
-	h.svc.state.switchCooldown = 30 * time.Second
-	h.svc.state.mu.Unlock()
-	recordID := "11111111-1111-4111-8111-111111111111"
-	cliID := "22222222-2222-4222-8222-222222222222"
-	h.mobile.putRecord(&core.MobileRecord{
-		MobileSession: core.MobileSession{MobileSummary: core.MobileSummary{ID: recordID, Workspace: h.runtime.Profile()}},
-		CLIID:         cliID,
-		Terminal:      true,
-		Launcher:      "claude",
-		Account:       core.ClaudeSelection{ID: aID, GuestID: aID, Subject: core.ClaudeIdentityHash("a@example.org", "")},
-	})
-	err = h.svc.SwitchClaudeAccount(t.Context(), recordID, core.ClaudeSwitchInput{
-		Action:    "switch",
-		RequestID: "33333333-3333-4333-8333-333333333333",
-		SourceID:  cliID,
-		Target:    bID,
-		Confirm:   true,
-	}, false)
-	if err == nil || !strings.Contains(err.Error(), "冷却保护期") {
-		t.Fatalf("expected switch cooldown error, got %v", err)
 	}
 }

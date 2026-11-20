@@ -10,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -23,12 +22,10 @@ type initializationRecord struct {
 
 // InitializationView represents GET /api/environment/initialization.
 type InitializationView struct {
-	Required        bool   `json:"required"`
-	Started         bool   `json:"started"`
-	Tracked         bool   `json:"tracked"`
-	Prepared        bool   `json:"prepared"`
-	InitialMacSetup bool   `json:"initial_mac_setup,omitempty"`
-	GuestSystem     string `json:"guest_system,omitempty"`
+	Required bool `json:"required"`
+	Started  bool `json:"started"`
+	Tracked  bool `json:"tracked"`
+	Prepared bool `json:"prepared"`
 }
 
 // InitializationActionRequest represents POST /api/environment/initialization.
@@ -57,70 +54,32 @@ func (s *Service) registerInitializationRoutes(api *openapi.Group) {
 	}, s.handlePostInitialization)
 }
 
-func (s *Service) initializationNativeSystem() string {
-	switch {
-	case s.macosGuest != nil:
-		return guestos.MacOS
-	case s.windowsGuest != nil && s.windowsGuest.Remote():
-		return "windows-remote"
-	case s.windowsGuest != nil:
-		return guestos.Windows11
-	default:
-		return ""
-	}
-}
-
 func (s *Service) initializationState() (InitializationView, error) {
 	if !s.LocalVMStorage() || s.StorageRecoveryStatus().Required {
 		return InitializationView{}, nil
 	}
-	guestSystem := s.initializationNativeSystem()
 	data, err := os.ReadFile(filepath.Join(s.profile, "initialization.json"))
 	if err == nil {
 		var record initializationRecord
 		if json.Unmarshal(data, &record) != nil || record.Version != 1 {
 			return InitializationView{}, errors.New("初始化记录无法读取，请保留现有数据并导出诊断包")
 		}
-		pending, err := guestos.LoadInstallation(s.profile)
-		if err != nil {
-			return InitializationView{}, err
-		}
-		unboundMac := pending != nil && pending.System == guestos.MacOS && s.macosGuest == nil
 		return InitializationView{
-			Required:        !record.Completed || s.MacSetupPending() || unboundMac,
-			Started:         record.Started || unboundMac,
-			Tracked:         true,
-			Prepared:        s.environmentPrepared(),
-			InitialMacSetup: s.MacSetupPending(),
-			GuestSystem:     guestSystem,
+			Required: !record.Completed,
+			Started:  record.Started,
+			Tracked:  true,
+			Prepared: s.environmentPrepared(),
 		}, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return InitializationView{}, err
 	}
-	// Existing installations predate this screen. A directory or partial disk
-	// alone is not proof of a completed Linux installation.
-	pending, err := guestos.LoadInstallation(s.profile)
-	if err != nil {
-		return InitializationView{}, err
-	}
-	if s.macosGuest != nil || s.windowsGuest != nil {
-		return InitializationView{
-			Required:        s.MacSetupPending(),
-			InitialMacSetup: s.MacSetupPending(),
-			GuestSystem:     guestSystem,
-		}, nil
-	}
 	return InitializationView{
-		Required: pending != nil || !s.environmentPrepared(),
-		Started:  pending != nil,
+		Required: !s.environmentPrepared(),
 	}, nil
 }
 
 func (s *Service) finishInitialization() error {
-	if s.MacSetupPending() {
-		return errors.New("请先完成客机的系统权限确认")
-	}
 	gate := s.safetySnapshot().Gate
 	s.mu.Lock()
 	ready := s.ready

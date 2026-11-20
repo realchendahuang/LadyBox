@@ -47,7 +47,6 @@ export interface SafetyPanelStatus extends SafetyStatusInput {
   };
   safety?: SafetyStatusInput["safety"] & {
     error?: string;
-    macos_exit_candidate?: { ip?: string };
     report?: SafetyReport | null;
     gate?: {
       mode?: string;
@@ -63,23 +62,6 @@ export interface SafetyPanelProps {
   onSettings: (section?: string) => void;
   onOpenPage: (url: string) => Promise<unknown> | unknown;
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
-}
-
-/** Prompts confirmation and submits a detected static macOS exit IP policy. */
-export async function bindDetectedMacOSExit(
-  ip: string,
-  onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>,
-): Promise<{ id?: string } | null> {
-  if (
-    !(await onConfirm({
-      title: "绑定固定出口？",
-      body: `客机终端、浏览器和代理均测得 ${ip}。保存后请重启客机并重新检测。`,
-      confirm: "绑定固定出口",
-    }))
-  ) {
-    return null;
-  }
-  return api<{ id?: string }>("/macos/exit-policy", { ip });
 }
 
 function getErrorMessage(error: unknown): string {
@@ -129,19 +111,6 @@ export function SafetyPanel({
       onSuccess: () => {
         void activeQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
         void activeQueryClient.invalidateQueries({ queryKey: queryKeys.status() });
-      },
-      onError: (failure) => setError(getErrorMessage(failure)),
-    },
-    activeQueryClient,
-  );
-
-  const bindMutation = useMutation<{ id?: string } | null, Error, string>(
-    {
-      mutationFn: (ip) => bindDetectedMacOSExit(ip, onConfirm),
-      onSuccess: (res) => {
-        if (res) {
-          setNotice("固定出口已提交，请在保存完成后重启客机并重新检测。");
-        }
       },
       onError: (failure) => setError(getErrorMessage(failure)),
     },
@@ -218,16 +187,6 @@ export function SafetyPanel({
       }
     >
       <div className="modal-body safety-body flex flex-col gap-3 [&>*]:shrink-0">
-        {safety.macos_exit_candidate?.ip && (
-          <button
-            type="button"
-            className={BTN_BASE}
-            disabled={busy || bindMutation.isPending}
-            onClick={() => bindMutation.mutate(safety.macos_exit_candidate?.ip || "")}
-          >
-            绑定检测到的固定出口 {safety.macos_exit_candidate.ip}
-          </button>
-        )}
         <div
           className={`safety-summary ${network.mode} flex gap-2.5 items-start px-3.5 py-3 bg-ds-card border border-ds-card-border rounded-lg`}
         >

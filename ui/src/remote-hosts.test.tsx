@@ -2,127 +2,142 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "./api/query-client";
-import { ClientRoot, useSSHNavigation } from "./remote-hosts";
+import { ClientRoot } from "./remote-hosts";
 
 const mockApi = vi.fn();
 
 vi.mock("./api", () => ({
   ApiError: class ApiError extends Error {
-    status = 0;
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
   },
   api: (...args: unknown[]) => mockApi(...args),
-  native: vi.fn(async () => false),
+  native: vi.fn(async () => true),
   nativeAvailable: () => false,
 }));
 
-function ChildHarness() {
-  const ssh = useSSHNavigation();
-  return (
-    <div>
-      <span>工作台就绪</span>
-      {ssh && (
-        <button type="button" onClick={ssh.open}>
-          切换远程
-        </button>
-      )}
-    </div>
-  );
-}
-
-describe("ClientRoot & remote-hosts", () => {
+describe("ClientRoot local gateway", () => {
   afterEach(() => {
     mockApi.mockReset();
-    localStorage.clear();
-    sessionStorage.clear();
   });
 
-  it("connects local mode via /client/context query and exposes useSSHNavigation", async () => {
+  it("renders workbench children directly in non-gateway local mode", async () => {
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/client/context") {
         return {
           mode: "local",
-          connection_id: "conn-local",
+          connection_id: "local",
           desktop_gateway: false,
         };
       }
-      if (path === "/client/hosts") {
-        return {
-          hosts: [
-            {
-              id: "h1",
-              name: "Tokyo Dev",
-              host: "10.0.0.5",
-              port: 22,
-              user: "cage",
-              auth: { kind: "agent" },
-            },
-          ],
-        };
-      }
-      if (path === "/client/local-status") {
-        return { known: true, running: false, service_running: true };
-      }
       return {};
     });
 
-    const client = createAppQueryClient();
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={createAppQueryClient()}>
         <ClientRoot>
-          <ChildHarness />
+          <div data-testid="workbench-child">Workbench Ready</div>
         </ClientRoot>
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("正在连接 Lady Box…")).toBeInTheDocument();
+    expect(await screen.findByTestId("workbench-child")).toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText("工作台就绪")).toBeInTheDocument();
+  it("auto-connects local gateway on cold launch", async () => {
+    let phase: "none" | "connected" = "none";
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/client/context") {
+        return phase === "connected"
+          ? {
+              mode: "local",
+              connection_id: "gen-2",
+              desktop_gateway: true,
+              connection: { state: "connected" },
+            }
+          : {
+              mode: "none",
+              connection_id: "gen-1",
+              desktop_gateway: true,
+            };
+      }
+      if (path === "/client/local-status") {
+        return { available: true, known: true, service_running: false };
+      }
+      if (path === "/client/candidate") {
+        return {
+          id: "gen-2",
+          mode: "local",
+          connection: { state: "connected" },
+        };
+      }
+      if (path === "/client/commit") {
+        phase = "connected";
+        return {
+          mode: "local",
+          connection_id: "gen-2",
+          desktop_gateway: true,
+          connection: { state: "connected" },
+        };
+      }
+      return {};
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "切换远程" }));
-    expect(screen.getByRole("complementary", { name: "SSH 主机" })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText("Tokyo Dev")).toBeInTheDocument();
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <ClientRoot>
+          <div data-testid="workbench-child">Local Gateway Connected</div>
+        </ClientRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("workbench-child")).toBeInTheDocument();
+    expect(mockApi).toHaveBeenCalledWith("/client/candidate", {
+      connection_id: "gen-1",
+      mode: "local",
+    });
+    expect(mockApi).toHaveBeenCalledWith("/client/commit", {
+      connection_id: "gen-1",
+      candidate_id: "gen-2",
+      local_action: "auto",
     });
   });
 
-  it("renders SSH host picker in disconnected remote state and opens new host form", async () => {
+  it("shows local reconnect button when gateway session is disconnected", async () => {
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/client/context") {
         return {
-          mode: "remote",
-          connection_id: "conn-none",
+          mode: "local",
+          connection_id: "gen-1",
           desktop_gateway: true,
-          client_only: true,
-          connection: { state: "disconnected" },
+          connection: { state: "failed", message: "本机工作台连接已断开" },
         };
       }
-      if (path === "/client/hosts") {
-        return { hosts: [] };
-      }
       if (path === "/client/local-status") {
-        return { known: true, available: false };
+        return { available: true, known: true, service_running: false };
       }
       return {};
     });
 
-    const client = createAppQueryClient();
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={createAppQueryClient()}>
         <ClientRoot>
-          <ChildHarness />
+          <div data-testid="workbench-child">Should Not Render</div>
         </ClientRoot>
       </QueryClientProvider>,
     );
 
+    expect(await screen.findByRole("heading", { name: "重新连接本机工作台" })).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "重新连接本机" });
+    fireEvent.click(retry);
     await waitFor(() => {
-      expect(screen.getByRole("complementary", { name: "SSH 主机" })).toBeInTheDocument();
-      expect(screen.getByText("还没有远程主机")).toBeInTheDocument();
+      expect(mockApi).toHaveBeenCalledWith("/client/candidate", {
+        connection_id: "gen-1",
+        mode: "local",
+      });
     });
-
-    fireEvent.click(screen.getByRole("button", { name: "添加主机" }));
-    expect(screen.getByRole("dialog", { name: "添加远程主机" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "保存主机" })).toBeInTheDocument();
   });
 });

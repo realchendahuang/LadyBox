@@ -1,10 +1,9 @@
 import type { ControlStatusPayload } from "../api/control-ws";
-import type { GuestCapabilityStatus } from "../guest-capabilities";
 import type { ProxySetupState } from "../onboarding-state";
 import type { ReceiveCopyPayload } from "../remote-input";
 import type { SafetyPanelStatus } from "../safety";
 import type { SetupProgressDetails } from "../setup-progress";
-import type { GuestSystemChoice, ProjectGroup } from "../stores";
+import type { ProjectGroup } from "../stores";
 import type { TerminalControls } from "../views";
 
 declare global {
@@ -58,13 +57,9 @@ export interface WorkbenchLocation {
   [key: string]: unknown;
 }
 
-export interface WorkbenchStatus
-  extends Omit<ControlStatusPayload, "job" | "location">,
-    GuestCapabilityStatus {
+export interface WorkbenchStatus extends Omit<ControlStatusPayload, "job" | "location"> {
   ready: boolean;
   vm_running: boolean;
-  workload_ready?: boolean;
-  guest_system?: string;
   workspace?: string;
   environment_identity_directory?: string;
   environment_directory?: string;
@@ -133,8 +128,3 @@ export interface TailscaleMonitorState {
   backend?: string;
   return_id?: string;
 }
-
-export type GuestSystemUpdater =
-  | GuestSystemChoice
-  | undefined
-  | ((previous: GuestSystemChoice | undefined) => GuestSystemChoice | undefined);

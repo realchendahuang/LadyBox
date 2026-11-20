@@ -34,7 +34,6 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 	if s.deps.Runtime != nil {
 		profile = s.deps.Runtime.Profile()
 	}
-	native := s.isNativeGuest()
 	if json.Unmarshal(state["downloads"], &downloads) == nil {
 		root := ""
 		if s.deps.Guest != nil {
@@ -43,26 +42,10 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 		if root == "" && profile != "" {
 			root = core.EnvironmentWorkspace(profile)
 		}
-		nativeRecords := make([]core.BrowserDownloadInfo, 0, len(downloads))
 		for _, record := range downloads {
 			encoded, _ := json.Marshal(record)
 			var item core.BrowserDownloadInfo
 			if json.Unmarshal(encoded, &item) != nil {
-				continue
-			}
-			nativeRecords = append(nativeRecords, item)
-			if native && s.deps.Files != nil {
-				item.Target = "browser"
-				mapped := s.deps.Files.NativeDownloadForHost(item)
-				record["name"], _ = json.Marshal(mapped.Name)
-				record["path"], _ = json.Marshal(mapped.Path)
-				record["state"], _ = json.Marshal(mapped.State)
-				record["retryable"], _ = json.Marshal(mapped.Retryable)
-				delete(record, "error")
-				if mapped.Error != "" {
-					record["error"], _ = json.Marshal(mapped.Error)
-				}
-				downloadsChanged = true
 				continue
 			}
 			if item.State != "saved" || !core.IsValidBrowserFileID(item.ID) || !core.BrowserDownloadName(item.Name) || item.Path != core.GuestPath(filepath.Join(root, "Downloads", item.Name)) {
@@ -77,16 +60,11 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 				downloadsChanged = true
 			}
 		}
-		if native && s.deps.Files != nil {
-			s.deps.Files.DiscardMissingNativeDownloads(nativeRecords)
-		}
 	}
 
 	var tabs []map[string]json.RawMessage
 	if err := json.Unmarshal(state["tabs"], &tabs); err != nil {
-		winProfile := s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil
-		macProfile := s.deps.Runtime != nil && s.deps.Runtime.MacOSProfile() != nil
-		if !paths.Windows() && !winProfile && !macProfile {
+		if !paths.Windows() {
 			return body, nil
 		}
 		return nil, errors.New("浏览器标签状态无效")
@@ -94,60 +72,14 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 	if s.deps.Projects == nil {
 		return nil, errors.New("无法读取项目列表")
 	}
-	authorized, err := s.deps.Projects.ProjectPaths()
-	if err != nil {
+	if _, err := s.deps.Projects.ProjectPaths(); err != nil {
 		return nil, errors.New("无法读取项目列表")
 	}
-	byGuest := make(map[string]string, len(authorized)*2)
-	var macUser string
-	if s.deps.Runtime != nil && s.deps.Runtime.MacOSProfile() != nil {
-		macUser = s.deps.Runtime.MacOSProfile().User
-	}
-	for _, hostPath := range authorized {
-		if macUser != "" {
-			gp := s.deps.Projects.MacOSProjectPath(macUser, hostPath)
-			legacy := s.deps.Projects.MacOSLegacyProjectPath(macUser, hostPath)
-			byGuest[gp] = hostPath
-			byGuest[legacy] = hostPath
-			byGuest[filepath.Base(gp)] = hostPath
-		} else {
-			byGuest[s.deps.Projects.CLIWorkspace(hostPath)] = hostPath
-			byGuest[core.GuestPath(hostPath)] = hostPath
-		}
-	}
-	if s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil {
-		allowed := make(map[string]bool, len(authorized))
-		for _, hostPath := range authorized {
-			allowed[hostPath] = true
-		}
-		for guestPath, hostPath := range s.deps.Projects.WindowsProjectHistory() {
-			if allowed[hostPath] {
-				byGuest[guestPath] = hostPath
-			}
-		}
-	}
 
-	changed := downloadsChanged
-	for _, tab := range tabs {
-		var kind, workspace string
-		if json.Unmarshal(tab["kind"], &kind) != nil || kind != "editor" || json.Unmarshal(tab["workspace"], &workspace) != nil {
-			continue
-		}
-		if hostPath, ok := byGuest[workspace]; ok && hostPath != workspace {
-			tab["workspace"], _ = json.Marshal(hostPath)
-			changed = true
-		}
-	}
-	if !changed {
+	if !downloadsChanged {
 		return body, nil
 	}
-	if downloadsChanged {
-		state["downloads"], _ = json.Marshal(downloads)
-	}
-	state["tabs"], err = json.Marshal(tabs)
-	if err != nil {
-		return nil, err
-	}
+	state["downloads"], _ = json.Marshal(downloads)
 	return json.Marshal(state)
 }
 

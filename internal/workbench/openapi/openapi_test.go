@@ -59,19 +59,19 @@ func TestRegistryConflictResolutionAndRouting(t *testing.T) {
 		c.JSON(http.StatusOK, gin.H{"action": c.Param("action"), "pattern": core.RoutePattern(c)})
 	})
 
-	// 2) /api/agent/native + /api/agent/native/window + /api/agent/native/:id + /api/agent/native/:id/complete
-	nativeGroup := reg.Group("/api/agent/native")
-	nativeGroup.GET("", Operation{OperationID: "listNative"}, func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"route": "claim"})
+	// 2) /api/terminals + /api/terminals/:id + /api/terminals/:id/metadata
+	termGroup := reg.Group("/api/terminals")
+	termGroup.GET("", Operation{OperationID: "listTerminals"}, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"route": "list"})
 	})
-	nativeGroup.POST("/window", Operation{OperationID: "nativeWindow"}, func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"route": "window"})
+	termGroup.POST("/resize", Operation{OperationID: "resizeTerminals"}, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"route": "resize"})
 	})
-	nativeGroup.GET("/:id", Operation{OperationID: "getNative"}, func(c *gin.Context) {
+	termGroup.GET("/:id", Operation{OperationID: "getTerminal"}, func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"id": c.Param("id")})
 	})
-	nativeGroup.POST("/:id/complete", Operation{OperationID: "completeNative"}, func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"completed": c.Param("id")})
+	termGroup.POST("/:id/metadata", Operation{OperationID: "updateTerminalMeta"}, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"updated": c.Param("id")})
 	})
 
 	// 2b) /api/input/files/desktop/requests + /api/input/files/desktop/open + /api/input/files/:action + /api/input/files/:target/:id
@@ -122,11 +122,11 @@ func TestRegistryConflictResolutionAndRouting(t *testing.T) {
 		{http.MethodGet, "/api/proxy/connections", http.StatusOK, `"route":"connections"`},
 		{http.MethodPost, "/api/proxy/select", http.StatusOK, `"action":"select"`},
 		{http.MethodPost, "/api/proxy/select", http.StatusOK, `"/api/proxy/{action}"`},
-		{http.MethodGet, "/api/agent/native", http.StatusOK, `"route":"claim"`},
-		{http.MethodPost, "/api/agent/native/window", http.StatusOK, `"route":"window"`},
-		{http.MethodGet, "/api/agent/native/abc123", http.StatusOK, `"id":"abc123"`},
-		{http.MethodPost, "/api/agent/native/abc123/complete", http.StatusOK, `"completed":"abc123"`},
-		{http.MethodGet, "/api/agent/native/abc123/complete", http.StatusMethodNotAllowed, `method_not_allowed`},
+		{http.MethodGet, "/api/terminals", http.StatusOK, `"route":"list"`},
+		{http.MethodPost, "/api/terminals/resize", http.StatusOK, `"route":"resize"`},
+		{http.MethodGet, "/api/terminals/abc123", http.StatusOK, `"id":"abc123"`},
+		{http.MethodPost, "/api/terminals/abc123/metadata", http.StatusOK, `"updated":"abc123"`},
+		{http.MethodGet, "/api/terminals/abc123/metadata", http.StatusMethodNotAllowed, `method_not_allowed`},
 		{http.MethodGet, "/api/input/files/desktop/requests", http.StatusOK, `"route":"desktop-requests"`},
 		{http.MethodPost, "/api/input/files/desktop/open", http.StatusOK, `"route":"desktop-open"`},
 		{http.MethodPost, "/api/input/files/upload", http.StatusOK, `"action":"upload"`},
@@ -134,7 +134,6 @@ func TestRegistryConflictResolutionAndRouting(t *testing.T) {
 		{http.MethodPost, "/api/input/files/desktop/file-uuid-123", http.StatusOK, `"id":"file-uuid-123"`},
 		{http.MethodGet, "/api/multi/alpha", http.StatusOK, `"a":"alpha"`},
 		{http.MethodGet, "/api/multi/beta/items", http.StatusOK, `"b":"beta"`},
-		{http.MethodGet, "/api/agent/routes", http.StatusOK, `POST /api/proxy/{action}`},
 		{http.MethodGet, "/api/openapi.json", http.StatusOK, `"openapi":"3.1.0"`},
 	}
 

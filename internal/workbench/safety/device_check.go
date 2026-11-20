@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"os/user"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,12 +37,10 @@ type DeviceCheckItem struct {
 
 // DeviceSystemObservation captures sanitized guest system identity fields.
 type DeviceSystemObservation struct {
-	Hostname         string   `json:"hostname"`
-	Username         string   `json:"username"`
-	Home             string   `json:"home"`
-	AudioName        string   `json:"audio_name"`
-	AudioDescription string   `json:"audio_description"`
-	SandboxLeaks     []string `json:"sandbox_leaks"`
+	Hostname     string   `json:"hostname"`
+	Username     string   `json:"username"`
+	Home         string   `json:"home"`
+	SandboxLeaks []string `json:"sandbox_leaks"`
 }
 
 // DeviceObservation captures public navigator, screen, and WebGL properties reported by the browser.
@@ -80,7 +77,6 @@ type DeviceCheckReport struct {
 	RendererClass string                   `json:"renderer_class,omitempty"`
 	System        *DeviceSystemObservation `json:"system,omitempty"`
 	Browser       *DeviceObservation       `json:"browser,omitempty"`
-	Application   *core.DesktopStatusSummary `json:"application,omitempty"`
 	Checks        []DeviceCheckItem        `json:"checks"`
 }
 
@@ -173,32 +169,9 @@ try:
         leaks.append('dmi:QEMU')
 except Exception:
     pass
-result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':'','sandbox_leaks':leaks}
-try:
-    text=subprocess.run(['pactl','--server=unix:/run/ws-audio/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
-    sinks=json.loads(text)
-    if len(sinks)==1:
-        result['audio_name']=str(sinks[0].get('name',''))[:120]
-        result['audio_description']=str(sinks[0].get('description',''))[:128]
-except Exception:
-    pass
+result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'sandbox_leaks':leaks}
 print(json.dumps(result))
 CAGE_DEVICE_SYSTEM`
-
-const macOSDeviceSystemProbe = `/usr/bin/python3 - <<'CAGE_MAC_DEVICE_SYSTEM'
-import json, os, pathlib, pwd, socket, subprocess
-account=pwd.getpwuid(os.getuid())
-leaks=[]
-if pathlib.Path('/var/db/ws-intel-macos.json').exists():
-    leaks.append('file:/var/db/ws-intel-macos.json')
-try:
-    model=subprocess.run(['/usr/sbin/sysctl','-n','hw.model'],capture_output=True,text=True,timeout=2).stdout.strip()
-    if model.startswith('VirtualMac'):
-        leaks.append('sysctl:' + model)
-except Exception:
-    pass
-print(json.dumps({'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':'','sandbox_leaks':leaks}))
-CAGE_MAC_DEVICE_SYSTEM`
 
 func evaluateHostAndAccountIsolation(hostHome, guestWorkspace string, machine *DeviceSystemObservation, accounts []core.AccountIsolationSummary) []DeviceCheckItem {
 	var items []DeviceCheckItem
@@ -249,7 +222,7 @@ func (s *Service) deviceCheck(c *gin.Context) {
 	if !core.ReadJSON(c, &in, 1<<20) {
 		return
 	}
-	if in.Target != "browser" && in.Target != "desktop" {
+	if in.Target != "browser" {
 		core.AbortErrorCode(c, http.StatusBadRequest, "invalid_target", "检测对象无效")
 		return
 	}
@@ -271,29 +244,22 @@ func (s *Service) deviceCheck(c *gin.Context) {
 		return
 	}
 	report := DeviceCheckReport{Target: in.Target, CheckedAt: time.Now(), Checks: []DeviceCheckItem{}}
-	if s.windowsProfile() == nil && s.deps.Guest != nil {
-		probeScript := deviceSystemProbe
-		if s.macOSProfile() != nil {
-			probeScript = macOSDeviceSystemProbe
-		}
-		if data, e := s.deps.Guest.Guest(ctx, probeScript); e == nil {
+	if s.deps.Guest != nil {
+		if data, e := s.deps.Guest.Guest(ctx, deviceSystemProbe); e == nil {
 			var machine DeviceSystemObservation
 			if json.Unmarshal(data, &machine) == nil &&
 				publicDeviceText(machine.Hostname, 255) &&
 				publicDeviceText(machine.Username, 64) &&
-				publicDeviceText(machine.Home, 128) &&
-				(machine.AudioName == "" || publicDeviceText(machine.AudioName, 120)) &&
-				(machine.AudioDescription == "" || publicDeviceText(machine.AudioDescription, 128)) {
+				publicDeviceText(machine.Home, 128) {
 				report.System = &machine
 			}
 		}
 	}
-	if report.System != nil && p != nil && s.macOSProfile() == nil && s.windowsProfile() == nil {
+	if report.System != nil && p != nil {
 		for _, item := range []struct{ id, title, observed, expected string }{
 			{"hostname", "客机主机名", report.System.Hostname, p.Hostname},
 			{"username", "工作账户", report.System.Username, p.Username},
 			{"home", "工作主目录", report.System.Home, p.WorkHomePath()},
-			{"audio-model", "系统音频设备", report.System.AudioDescription, p.AudioDescription},
 		} {
 			state := "passed"
 			if item.observed == "" {
@@ -343,87 +309,35 @@ func (s *Service) deviceCheck(c *gin.Context) {
 			})
 		}
 	}
-	if in.Target == "desktop" {
-		state, err := s.deviceDesktopState(ctx)
-		if err == nil && state != nil {
-			report.Application = state
-			status := "unknown"
-			evidence := "应用未运行，无法观测进程状态。"
-			if state.Running {
-				status = "observed"
-				evidence = "已观测到 Claude Desktop 运行状态及版本 " + state.Version
-			}
-			report.Checks = append(report.Checks, DeviceCheckItem{ID: "desktop-process", Title: "Claude Desktop 应用", Status: status, Evidence: evidence})
+	cfg, e := core.LoadConfig(s.configPath())
+	if e != nil {
+		core.RequestError(c, s.logger, e)
+		return
+	}
+	var observation browserObservation
+	var obsErr error
+	if s.deps.GuestAPI != nil && s.deps.Runtime != nil {
+		token := s.deps.Runtime.GuestCredentials().Token
+		body, _ := json.Marshal(map[string]any{"timezone": cfg.Timezone, "network": false, "device": true})
+		data, err := s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/audit", body)
+		obsErr = err
+		if err == nil {
+			obsErr = json.Unmarshal(data, &observation)
 		}
-		report.Checks = append(report.Checks, DeviceCheckItem{
-			ID:       "desktop-renderer",
-			Title:    "Claude Desktop 内部渲染器",
-			Status:   "unknown",
-			Evidence: "官方应用没有受支持的本地渲染自检接口；未读取登录资料、注入代码或开启调试端口，未用浏览器结果代替应用内观测。",
-		})
 	} else {
-		cfg, e := core.LoadConfig(s.configPath())
-		if e != nil {
-			core.RequestError(c, s.logger, e)
-			return
-		}
-		var observation browserObservation
-		var obsErr error
-		if s.macOSProfile() != nil && s.deps.Browser != nil {
-			data, err := s.deps.Browser.AuditNativeBrowser(ctx, "/audit", map[string]any{"timezone": cfg.Timezone, "network": false, "device": true})
-			obsErr = err
-			if err == nil {
-				obsErr = json.Unmarshal(data, &observation)
-			}
-		} else if s.deps.GuestAPI != nil && s.deps.Runtime != nil {
-			token := s.deps.Runtime.GuestCredentials().Token
-			body, _ := json.Marshal(map[string]any{"timezone": cfg.Timezone, "network": false, "device": true})
-			data, err := s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/audit", body)
-			obsErr = err
-			if err == nil {
-				obsErr = json.Unmarshal(data, &observation)
-			}
-		} else {
-			obsErr = errors.New("浏览器观测接口未就绪")
-		}
-		if obsErr != nil {
-			report.Checks = append(report.Checks, DeviceCheckItem{ID: "browser-evidence", Title: "浏览器观测", Status: "unknown", Evidence: "本地诊断文档未完成，请确认浏览器及客机组件可用后重测。"})
-		} else {
-			items, class := evaluateDevice(p, observation.Device)
-			report.Checks = append(report.Checks, items...)
-			report.RendererClass = class
-			if observation.Device != nil && observation.Device.valid() {
-				report.Browser = observation.Device
-			}
+		obsErr = errors.New("浏览器观测接口未就绪")
+	}
+	if obsErr != nil {
+		report.Checks = append(report.Checks, DeviceCheckItem{ID: "browser-evidence", Title: "浏览器观测", Status: "unknown", Evidence: "本地诊断文档未完成，请确认浏览器及客机组件可用后重测。"})
+	} else {
+		items, class := evaluateDevice(p, observation.Device)
+		report.Checks = append(report.Checks, items...)
+		report.RendererClass = class
+		if observation.Device != nil && observation.Device.valid() {
+			report.Browser = observation.Device
 		}
 	}
 	c.JSON(http.StatusOK, report)
-}
-
-func (s *Service) deviceDesktopState(ctx context.Context) (*core.DesktopStatusSummary, error) {
-	if s.deps.Desktop != nil {
-		return s.deps.Desktop.DeviceDesktopState(ctx)
-	}
-	if s.macOSProfile() != nil && s.deps.Guest != nil {
-		data, err := s.deps.Guest.Guest(ctx, `app=/Applications/Claude.app; test -d /Applications/Claude/Claude.app && app=/Applications/Claude/Claude.app; test -d "$app" && printf 'installed\n'; /usr/bin/pgrep -x Claude >/dev/null && printf 'running\n'; /usr/bin/defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null || true`)
-		if err != nil {
-			return nil, err
-		}
-		var state core.DesktopStatusSummary
-		verRe := regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,4}$`)
-		for _, line := range strings.Fields(string(data)) {
-			switch {
-			case line == "installed":
-				state.Installed = true
-			case line == "running":
-				state.Running = true
-			case verRe.MatchString(line):
-				state.Version = line
-			}
-		}
-		return &state, nil
-	}
-	return nil, errors.New("桌面检测服务未就绪")
 }
 
 func originPortFromURL(origin string) int {

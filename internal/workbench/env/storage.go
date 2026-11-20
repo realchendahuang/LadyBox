@@ -6,12 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"runtime"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -60,14 +57,13 @@ func (s *Service) registerStorageRoutes(api *openapi.Group) {
 
 // LocalVMStorage reports whether this profile hosts its own local VM disk storage.
 func (s *Service) LocalVMStorage() bool {
-	return !s.clientOnly && !containerenv.Configured(s.profile)
+	return !s.desktopEntry
 }
 
 func (s *Service) storageRecoveryStatusLocked() core.StorageRecoveryView {
 	return core.StorageRecoveryView{
-		Required:      s.storageRecoveryError != "",
-		Error:         s.storageRecoveryError,
-		RepairAllowed: s.storageRecoveryError != "" && s.windowsGuest != nil && runtime.GOOS == "windows",
+		Required: s.storageRecoveryError != "",
+		Error:    s.storageRecoveryError,
 	}
 }
 
@@ -109,32 +105,13 @@ func (s *Service) handleRecoverStorage(c *gin.Context) {
 		return
 	}
 	var input RecoverStorageRequest
-	if !core.ReadJSON(c, &input) {
+	if c.Request.ContentLength != 0 && !core.ReadJSON(c, &input) {
 		return
 	}
 	s.Launch(c, "storage-recovery", func() error {
-		if input.Repair {
-			s.SetMessage("正在修复 Windows 系统助手，请完成系统授权…")
-			kit, _ := s.nativeComponentKit()
-			if err := guestos.RepairWindowsHostManager(s.OperationContext(), s.profile, kit, s.jobs.execution(), s.jobs.execution()); err != nil {
-				return s.FailStorageRecovery(core.ExecutionFailure("修复 Windows 系统助手", err, s.jobs.snapshot().Log))
-			}
-		}
 		s.SetMessage("正在恢复环境存储并检查数据位置…")
-		if err := guestos.RecoverWindowsStorage(s.OperationContext(), s.profile); err != nil {
-			return s.FailStorageRecovery(err)
-		}
 		if _, err := cage.GetStorageLocation(s.profile); err != nil {
 			return s.FailStorageRecovery(err)
-		}
-		if s.windowsGuest != nil {
-			binding, err := guestos.LoadWindowsProfile(s.profile)
-			if err != nil {
-				return s.FailStorageRecovery(err)
-			}
-			if binding == nil || binding.VMID != s.windowsGuest.VMID || binding.GUIUserSID != s.windowsGuest.GUIUserSID {
-				return s.FailStorageRecovery(errors.New("Windows 客机绑定已改变，请重新打开原工作台后恢复"))
-			}
 		}
 		if err := s.PrepareEnvironment(); err != nil {
 			return s.FailStorageRecovery(err)
@@ -195,9 +172,6 @@ func (s *Service) handlePostStorage(c *gin.Context) {
 		return
 	}
 	s.Launch(c, "storage", func() error {
-		if err := guestos.RecoverWindowsStorage(s.OperationContext(), s.profile); err != nil {
-			return s.FailStorageRecovery(err)
-		}
 		current, err := cage.GetStorageLocation(s.profile)
 		if err != nil {
 			return err
@@ -220,11 +194,7 @@ func (s *Service) handlePostStorage(c *gin.Context) {
 			}
 		}
 		s.SetMessage("正在检查环境存储…")
-		var runtime cage.StorageRuntime
-		if s.windowsGuest != nil {
-			runtime = guestos.WindowsStorageRuntime(s.profile)
-		}
-		_, err = cage.MoveStorageWithRuntime(s.OperationContext(), s.profile, input.Directory, current, runtime, func(copied, total int64) {
+		_, err = cage.MoveStorageWithRuntime(s.OperationContext(), s.profile, input.Directory, current, nil, func(copied, total int64) {
 			s.SetMessage(fmt.Sprintf("正在迁移环境数据 · %.1f / %.1f GiB", float64(copied)/(1<<30), float64(total)/(1<<30)))
 		})
 		if err != nil {

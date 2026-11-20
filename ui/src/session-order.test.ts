@@ -18,9 +18,8 @@ describe("session-order", () => {
   it("external running state blocks only history without an owned live terminal", () => {
     const running: CLISessionEntry[] = [
       { id: "external", running: true },
-      { id: "owned", running: true, claude_desktop: true },
-      { id: "stopped", running: false, claude_desktop: true },
-      { id: "desktop", running: true, claude_desktop: true },
+      { id: "owned", running: true },
+      { id: "stopped", running: false },
     ];
     const tabs: SessionOrderTabInput[] = [
       { id: "terminal:owned", cli_session_id: "owned" },
@@ -34,8 +33,6 @@ describe("session-order", () => {
     expect(rows.find((row) => row.cli_session_id === "stopped")?.sessionRunningElsewhere).toBe(
       false,
     );
-    expect(rows.find((row) => row.cli_session_id === "desktop")?.sessionClaudeDesktop).toBe(true);
-    expect(rows.filter((row) => row.sessionClaudeDesktop).length).toBe(1);
 
     const exited = projectSessionRows(
       tabs,
@@ -45,7 +42,6 @@ describe("session-order", () => {
       new Map(),
     );
     expect(exited.some((row) => row.sessionRunningElsewhere)).toBe(false);
-    expect(exited.some((row) => row.sessionClaudeDesktop)).toBe(false);
   });
 
   it("default activity, stable clicks and terminal attachment", () => {

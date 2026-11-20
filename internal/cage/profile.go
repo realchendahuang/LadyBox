@@ -81,11 +81,6 @@ func (c Config) CheckRunning(state string) error {
 	if err != nil {
 		return err
 	}
-	containerRecords, err := filepath.Glob(filepath.Join(state, "container", "*", "cage-running.json"))
-	if err != nil {
-		return err
-	}
-	files = append(files, containerRecords...)
 	for _, file := range files {
 		b, err := os.ReadFile(file)
 		if err != nil {

@@ -48,15 +48,8 @@ sys.stdout.buffer.write(b.getvalue())`], { stdio: ['ignore', 'pipe', 'ignore'], 
           return route.fulfill({ json: result });
         } catch (error) { return route.fulfill({ status: 400, contentType: 'text/plain; charset=utf-8', body: error.message }); }
       },
-      clientRequest: async (route, path, body) => {
+      clientRequest: async (route, path) => {
         if (path === '/client/context') return route.fulfill({ json: clientContext });
-        if (path === '/client/browser-extensions') {
-          if (body) return route.fulfill({ contentType: 'application/zip', body: archive });
-          return route.fulfill({ json: { profiles: [{ id: profileID, browser: 'Microsoft Edge', name: '个人配置', extensions: [
-            { id: extensionID, name: '阅读助手', version: '1.0', enabled: false, state_known: true, compatible: true, identity_preserved: false, permissions: ['storage'], hostPermissions: ['http://localhost/*'] },
-            { id: 'c'.repeat(32), name: '旧版扩展', version: '2.0', enabled: true, state_known: true, compatible: false, identity_preserved: false, permissions: [], hostPermissions: [] },
-          ] }] } });
-        }
         return route.fulfill({ json: path === '/client/hosts' ? { hosts: [] } : {} });
       },
     });

@@ -285,20 +285,6 @@ describe("ControlWSClient & dispatch", () => {
     expect(qc.getQueryData(queryKeys.claudeAccounts.all())).toEqual({
       accounts: [{ id: "acc-1" }],
     });
-
-    dispatchControlEnvelope(
-      {
-        seq: 17,
-        type: "desktop.status",
-        timestamp: "2026-11-19T10:00:07Z",
-        payload: { installed: true, running: true, failed: false, managed: true },
-      },
-      qc,
-    );
-    expect(qc.getQueryData(queryKeys.environment.desktopStatus())).toMatchObject({
-      installed: true,
-      running: true,
-    });
   });
 
   it("manages socket lifecycle in useControlWebSocket hook", () => {

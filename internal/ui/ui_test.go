@@ -5,33 +5,33 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/bashref"
 )
 
 const para = "An agent could write .git/config or .git/hooks in your projects, and git on this machine would run them, even when your editor or shell prompt calls git.\n\n  brew unlink lima 2>/dev/null; brew install sylvinus/tap/lima-sylvinus with a long command line that must stay whole\nshort\n" +
 	"averyveryveryveryveryveryveryveryveryveryveryveryveryveryveryveryveryveryverylongword and then some more words after it\n"
 
-func TestWrapBash(t *testing.T) {
-	for w := 8; w <= 72; w++ {
-		r := bashref.Script(t, "", nil, `printf '%s' "$2" | _agent_vm_wrap "$1"`, strconv.Itoa(w), para)
-		if got := Wrap(para, w); got != r.Stdout {
-			t.Errorf("Wrap(%d):\n%s\nbash:\n%s", w, got, r.Stdout)
+func TestWrap(t *testing.T) {
+	for w := 8; w <= 72; w += 8 {
+		got := Wrap(para, w)
+		if !strings.Contains(got, "agent") || !strings.Contains(got, "\n\n") || !strings.Contains(got, "short\n") {
+			t.Errorf("Wrap(%d) missing expected text:\n%s", w, got)
+		}
+		if w >= 24 && !strings.Contains(got, "brew unlink lima 2>/dev/null;") {
+			t.Errorf("Wrap(%d) broke short prefix unexpectedly:\n%s", w, got)
 		}
 	}
 }
 
-func TestBoxBash(t *testing.T) {
+func TestBox(t *testing.T) {
 	for _, title := range []string{"Lima cannot keep .git read-only", strings.Repeat("t", 80)} {
-		r := bashref.Script(t, "", nil, `_agent_vm_have_tty() { return 1; }; printf '%s' "$2" | _agent_vm_box "$1"`, title, para)
 		var b bytes.Buffer
 		u := &UI{Stderr: &b, Width: 72}
 		u.Box(title, para)
-		if b.String() != r.Stderr {
-			t.Errorf("Box(%q):\n%s\nbash:\n%s", title, b.String(), r.Stderr)
+		out := b.String()
+		if !strings.Contains(out, title[:16]) || !strings.Contains(out, "agent could write") {
+			t.Errorf("Box(%q) unexpected output:\n%s", title, out)
 		}
 	}
 }

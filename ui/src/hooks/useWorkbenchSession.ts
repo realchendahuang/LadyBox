@@ -3,11 +3,9 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import { api, native, nativeAvailable } from "../api";
 import { type ControlWSState, useControlWebSocket } from "../api/control-ws";
 import { queryKeys } from "../api/query-client";
-import { guestCapability } from "../guest-capabilities";
 import type { ReceiveCopyPayload } from "../remote-input";
 import { type ClipboardSocketLike, shareClipboard } from "../shared-clipboard";
 import {
-  clientKeyboard,
   clientStorageKey,
   readLocal,
   runtimeSocketURL,
@@ -74,8 +72,6 @@ export function useWorkbenchSession({
   const setConnectionError = useWorkbenchStore((state) => state.setConnectionError);
   const setBrowserError = useWorkbenchStore((state) => state.setBrowserError);
   const setStartRequest = useWorkbenchStore((state) => state.setStartRequest);
-  const setGuestSystem = useWorkbenchStore((state) => state.setGuestSystem);
-  const setDesktopOpen = useWorkbenchStore((state) => state.setDesktopOpen);
   const setHome = useWorkbenchStore((state) => state.setHome);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
   const setWindowVisible = useWorkbenchStore((state) => state.setWindowVisible);
@@ -246,30 +242,11 @@ export function useWorkbenchSession({
     const job = serverStatus?.job;
     if (!job || job.running || !job.id || lastJobRef.current === job.id) return;
     lastJobRef.current = job.id;
-    let live = true;
     void (async () => {
       await refreshSettings();
-      if (job.kind === "guest-install" && !job.error) {
-        try {
-          const install = await api<{ activate?: boolean }>("/environment/guest-systems");
-          if (live && install?.activate) {
-            const currentChoice = useWorkbenchStore.getState().guestSystem;
-            setGuestSystem({
-              guest_system: currentChoice?.guest_system || "debian-13",
-              ...currentChoice,
-              activate: true,
-            });
-          }
-        } catch {
-          // Non-fatal; picker queries guest-systems independently when mounted.
-        }
-      }
       if (job.error) notify(job.error);
     })();
-    return () => {
-      live = false;
-    };
-  }, [serverStatus?.job, refreshSettings, notify, setGuestSystem]);
+  }, [serverStatus?.job, refreshSettings, notify]);
 
   // Compose client-adjusted keyboard mode and optimistic start job.
   const settings = settingsQuery.data;
@@ -277,7 +254,7 @@ export function useWorkbenchSession({
   const clientStatus: WorkbenchStatus | undefined = serverStatus
     ? {
         ...serverStatus,
-        keyboard: clientKeyboard(serverStatus.keyboard || "mac") as WorkbenchStatus["keyboard"],
+        keyboard: (serverStatus.keyboard || "mac") as WorkbenchStatus["keyboard"],
       }
     : undefined;
   const status: WorkbenchStatus | undefined =
@@ -294,7 +271,6 @@ export function useWorkbenchSession({
 
   const connectionError = useWorkbenchStore((state) => state.connectionError);
   const storageRecovery = Boolean(status?.storage_recovery?.required);
-  const browserAvailable = guestCapability(status, "browser");
 
   useEffect(() => {
     if (!status?.workspace) return;
@@ -303,15 +279,10 @@ export function useWorkbenchSession({
 
   useEffect(() => {
     if (storageRecovery) {
-      setDesktopOpen(false);
       setHome(true);
       setStartRequest(null);
     }
-  }, [storageRecovery, setDesktopOpen, setHome, setStartRequest]);
-
-  useEffect(() => {
-    if (!browserAvailable) setBrowserError("");
-  }, [browserAvailable, setBrowserError]);
+  }, [storageRecovery, setHome, setStartRequest]);
 
   // Acknowledge native launch readiness once startup state settles without error.
   useEffect(() => {
@@ -339,7 +310,7 @@ export function useWorkbenchSession({
   // 4. Initial /browser/tabs query when guest becomes ready; live snapshots stream over ControlWS.
   const browserTabsQuery = useQuery({
     queryKey: queryKeys.browser.tabs(),
-    enabled: Boolean(status?.ready && browserAvailable && !status?.environment_update_required),
+    enabled: Boolean(status?.ready && !status?.environment_update_required),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: ({ signal }) =>
@@ -352,19 +323,9 @@ export function useWorkbenchSession({
       const next = browserTabsQuery.data;
       setBrowser((previous) => ({ ...previous, ...next }));
     } else if (browserTabsQuery.error) {
-      setBrowserError(
-        status?.guest_system === "macos"
-          ? "请在环境设置中同步 macOS 组件，并确认已登录客机图形账户。"
-          : getErrorMessage(browserTabsQuery.error),
-      );
+      setBrowserError(getErrorMessage(browserTabsQuery.error));
     }
-  }, [
-    browserTabsQuery.data,
-    browserTabsQuery.error,
-    status?.guest_system,
-    setBrowser,
-    setBrowserError,
-  ]);
+  }, [browserTabsQuery.data, browserTabsQuery.error, setBrowser, setBrowserError]);
 
   // 5. Terminals query (no dedicated ControlWS topic for shell exit / external terminal changes).
   const envKey =
@@ -417,8 +378,7 @@ export function useWorkbenchSession({
   // Synchronize combined browser + terminal tabs into WorkspaceStore and reconcile active tab.
   useEffect(() => {
     if (!status?.ready) return;
-    const activeBrowser = browserAvailable ? browser : { tabs: [] as WorkspaceTab[] };
-    const browserTabs = Array.isArray(activeBrowser.tabs) ? activeBrowser.tabs : [];
+    const browserTabs = Array.isArray(browser.tabs) ? browser.tabs : [];
     const terminalItems = terminalsQuery.data ?? [];
     if (!terminalsQuery.isFetched && terminalItems.length === 0 && browserTabs.length === 0) {
       return;
@@ -436,7 +396,7 @@ export function useWorkbenchSession({
 
     const currentLayout = useWorkspaceStore.getState().layout;
     const currentActive = currentLayout.active;
-    const activeBrowserId = activeBrowser.active;
+    const activeBrowserId = browser.active;
     const newActiveBrowserIntroduced =
       !browserDismissedHolderRef.current.current &&
       initializedRef.current &&
@@ -445,7 +405,6 @@ export function useWorkbenchSession({
       !browserIdsRef.current.has(activeBrowserId || "");
 
     if (newActiveBrowserIntroduced) {
-      setDesktopOpen(false);
       setHome(false);
     }
 
@@ -469,12 +428,10 @@ export function useWorkbenchSession({
     initializedRef.current = true;
   }, [
     status?.ready,
-    browserAvailable,
     browser,
     terminalsQuery.data,
     terminalsQuery.isFetched,
     setTabs,
-    setDesktopOpen,
     setHome,
     setActive,
   ]);
@@ -501,7 +458,7 @@ export function useWorkbenchSession({
     await Promise.all([
       statusQuery.refetch(),
       ...(status?.ready ? [terminalsQuery.refetch()] : []),
-      ...(status?.ready && browserAvailable && !status?.environment_update_required
+      ...(status?.ready && !status?.environment_update_required
         ? [browserTabsQuery.refetch()]
         : []),
     ]);
@@ -511,7 +468,6 @@ export function useWorkbenchSession({
     browserTabsQuery,
     status?.ready,
     status?.environment_update_required,
-    browserAvailable,
   ]);
 
   useEffect(() => {
@@ -536,9 +492,8 @@ export function useWorkbenchSession({
   ]);
 
   // Clipboard synchronization bridge over /clipboard WebSocket.
-  const clipboardAvailable = guestCapability(status, "clipboard");
   useEffect(() => {
-    if (!status?.ready || !clipboardAvailable || !nativeAvailable()) return undefined;
+    if (!status?.ready || !nativeAvailable()) return undefined;
     const clipboard = shareClipboard({
       connect: () => {
         const ws = new WebSocket(
@@ -601,7 +556,7 @@ export function useWorkbenchSession({
       clipboard.dispose();
       delete window.cageSyncClipboard;
     };
-  }, [status?.ready, clipboardAvailable, connectionId, notify]);
+  }, [status?.ready, connectionId, notify]);
 
   return {
     status,

@@ -2,17 +2,12 @@ package core
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"image"
-	"image/color"
-	"image/draw"
-	_ "image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -23,7 +18,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/paths"
@@ -167,15 +161,6 @@ func StripPNGMetadata(data []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// CancelWindowsAdmissionDeadline stops a Windows timeout timer and joins any in-flight callback.
-func CancelWindowsAdmissionDeadline(timer *time.Timer, finished <-chan struct{}) bool {
-	if timer.Stop() {
-		return true
-	}
-	<-finished
-	return false
-}
-
 // CLIWorkspaceWithin reports whether path is equal to or nested inside root.
 func CLIWorkspaceWithin(path, root string, foldCase bool) bool {
 	if foldCase {
@@ -288,100 +273,6 @@ func ValidCLIUUID(id string) bool {
 	return err == nil && v.String() == id
 }
 
-// WindowsCLIAbsolutePath reports whether value starts with an ASCII Windows drive root (e.g. C:\ or C:/).
-func WindowsCLIAbsolutePath(value string) bool {
-	return len(value) > 3 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':' && (value[2] == '\\' || value[2] == '/')
-}
-
-type nativeFileDownload struct {
-	request   func(context.Context, string, string, any) ([]byte, error)
-	ctx       context.Context
-	transfer  string
-	buffer    []byte
-	sequence  int
-	remaining int64
-	eof       bool
-	closed    bool
-}
-
-// OpenNativeFileDownload opens a streamed chunked file download over a native guest RPC bridge.
-func OpenNativeFileDownload(ctx context.Context, id string, request func(ctx context.Context, method, path string, input any) ([]byte, error)) (io.ReadCloser, int64, string, error) {
-	if !IsValidBrowserFileID(id) {
-		return nil, 0, "", BrowserInputError{errors.New("下载标识无效")}
-	}
-	data, err := request(ctx, "POST", "/file-open", map[string]any{"direction": "download", "id": id})
-	if err != nil {
-		return nil, 0, "", err
-	}
-	var opened struct {
-		Transfer string `json:"transfer"`
-		Size     int64  `json:"size"`
-		Name     string `json:"name"`
-	}
-	if json.Unmarshal(data, &opened) != nil || !ValidInputToken(opened.Transfer) || opened.Size < 0 || opened.Size > BrowserFileLimit || !BrowserDownloadName(opened.Name) {
-		if ValidInputToken(opened.Transfer) {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			_, _ = request(cleanup, "POST", "/file-close", map[string]any{"transfer": opened.Transfer})
-		}
-		return nil, 0, "", errors.New("客机没有返回有效的下载会话")
-	}
-	return &nativeFileDownload{request: request, ctx: ctx, transfer: opened.Transfer, remaining: opened.Size}, opened.Size, opened.Name, nil
-}
-
-func (d *nativeFileDownload) Read(output []byte) (int, error) {
-	if len(output) == 0 {
-		return 0, nil
-	}
-	if d.closed {
-		return 0, io.ErrClosedPipe
-	}
-	if len(d.buffer) == 0 && !d.eof {
-		data, err := d.request(d.ctx, "POST", "/file-read", map[string]any{"transfer": d.transfer, "sequence": d.sequence})
-		if err != nil {
-			return 0, err
-		}
-		var chunk struct {
-			Data     string `json:"data"`
-			Sequence int    `json:"sequence"`
-			EOF      bool   `json:"eof"`
-		}
-		if json.Unmarshal(data, &chunk) != nil || chunk.Sequence != d.sequence+1 || len(chunk.Data) > 87384 {
-			return 0, errors.New("客机下载数据块无效")
-		}
-		raw, err := base64.StdEncoding.Strict().DecodeString(chunk.Data)
-		if err != nil || len(raw) > 64<<10 || int64(len(raw)) > d.remaining || len(raw) == 0 && !chunk.EOF {
-			return 0, errors.New("客机下载数据块无效")
-		}
-		d.remaining -= int64(len(raw))
-		if chunk.EOF && d.remaining != 0 || !chunk.EOF && d.remaining == 0 {
-			return 0, io.ErrUnexpectedEOF
-		}
-		d.buffer, d.eof = raw, chunk.EOF
-		d.sequence++
-	}
-	count := copy(output, d.buffer)
-	d.buffer = d.buffer[count:]
-	if count == 0 && d.eof {
-		return 0, io.EOF
-	}
-	return count, nil
-}
-
-func (d *nativeFileDownload) Close() error {
-	if d.closed {
-		return nil
-	}
-	d.closed = true
-	if d.eof {
-		return nil
-	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 3*time.Second)
-	defer cancel()
-	_, err := d.request(cleanup, "POST", "/file-close", map[string]any{"transfer": d.transfer})
-	return err
-}
-
 // MaybeSanitizeUpload strips PNG metadata chunks from small PNG uploads while
 // passing non-PNG or larger streams through unmodified.
 func MaybeSanitizeUpload(name string, body io.Reader, contentLength int64) (io.Reader, int64, error) {
@@ -400,81 +291,6 @@ func MaybeSanitizeUpload(name string, body io.Reader, contentLength int64) (io.R
 		return bytes.NewReader(raw), int64(len(raw)), nil //nolint:nilerr // fall back to raw PNG bytes if metadata stripping fails
 	}
 	return bytes.NewReader(cleaned), int64(len(cleaned)), nil
-}
-
-// NativeFrameImage decodes and composites a WindowsWindowFrame (base PNG/JPEG, split panes, overlays).
-func NativeFrameImage(frame WindowsWindowFrame) (image.Image, error) {
-	if frame.Width < 1 || frame.Height < 1 || frame.Width > 8192 || frame.Height > 8192 || int64(frame.Width)*int64(frame.Height) > 40_000_000 || len(frame.Target) == 0 || len(frame.Target) > 256 {
-		return nil, errors.New("应用画面无效")
-	}
-	if len(frame.Overlays) > 0 {
-		if len(frame.Overlays) > 16 {
-			return nil, errors.New("应用覆盖画面无效")
-		}
-		overlays := frame.Overlays
-		frame.Overlays = nil
-		base, err := NativeFrameImage(frame)
-		if err != nil {
-			return nil, err
-		}
-		canvas := image.NewRGBA(base.Bounds())
-		draw.Draw(canvas, canvas.Bounds(), base, base.Bounds().Min, draw.Src)
-		for _, overlay := range overlays {
-			if len(overlay.Panes) != 0 || len(overlay.Overlays) != 0 || overlay.Width > frame.Width || overlay.Height > frame.Height || overlay.X < -frame.Width || overlay.Y < -frame.Height || overlay.X > frame.Width || overlay.Y > frame.Height {
-				return nil, errors.New("应用覆盖位置无效")
-			}
-			overlay.Target = frame.Target
-			img, err := NativeFrameImage(overlay.WindowsWindowFrame)
-			if err != nil {
-				return nil, err
-			}
-			area := image.Rect(overlay.X, overlay.Y, overlay.X+overlay.Width, overlay.Y+overlay.Height)
-			draw.Draw(canvas, area, img, img.Bounds().Min, draw.Over)
-		}
-		return canvas, nil
-	}
-	if len(frame.Panes) > 0 {
-		if len(frame.Panes) != 2 || frame.PNG != "" || frame.JPEG != "" {
-			return nil, errors.New("分屏画面无效")
-		}
-		img := image.NewRGBA(image.Rect(0, 0, frame.Width, frame.Height))
-		draw.Draw(img, img.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
-		var previous image.Rectangle
-		for index, pane := range frame.Panes {
-			bounds := image.Rect(pane.X, pane.Y, pane.X+pane.Width, pane.Y+pane.Height)
-			if pane.X < 0 || pane.Y < 0 || len(pane.Panes) != 0 || !bounds.In(img.Bounds()) || index > 0 && !previous.Intersect(bounds).Empty() {
-				return nil, errors.New("分屏画面位置无效")
-			}
-			pane.Target = frame.Target
-			part, err := NativeFrameImage(pane.WindowsWindowFrame)
-			if err != nil {
-				return nil, err
-			}
-			draw.Draw(img, bounds, part, part.Bounds().Min, draw.Src)
-			previous = bounds
-		}
-		return img, nil
-	}
-	encoded := frame.PNG
-	if encoded == "" {
-		encoded = frame.JPEG
-	}
-	if len(encoded) > (20<<20)*4/3+4 {
-		return nil, errors.New("应用画面无效")
-	}
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, err
-	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width != frame.Width || config.Height != frame.Height {
-		return nil, errors.New("应用画面尺寸无效")
-	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	return decoded, nil
 }
 
 // LoadConfig loads the Cage configuration from path.
@@ -535,7 +351,6 @@ func PrivateProjectDirectories(profile string) ([]string, error) {
 		return nil, err
 	}
 	directories = append(directories, profile)
-	directories = append(directories, guestos.WindowsPrivateStoragePaths()...)
 	for _, directory := range directories {
 		physical, err := cage.StoragePhysicalPath(directory)
 		if os.IsNotExist(err) {
@@ -622,15 +437,4 @@ func ValidateWorkspace(path, profile string) (string, error) {
 		return "", err
 	}
 	return abs, nil
-}
-
-// ClientDownloadProfile returns the local or per-remote-instance download cache directory.
-func ClientDownloadProfile(profile string, current ClientContext) (string, error) {
-	if current.Mode != "remote" {
-		return profile, nil
-	}
-	if !IsValidRemoteInstanceID(current.InstanceID) {
-		return "", errors.New("远程实例身份无效")
-	}
-	return filepath.Join(profile, "remote-downloads", current.InstanceID), nil
 }

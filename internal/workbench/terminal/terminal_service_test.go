@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -30,8 +29,6 @@ type fakeRuntime struct {
 	closing        bool
 	vmRunning      bool
 	creds          core.GuestCredentials
-	windowsGuest   *guestos.WindowsProfile
-	macosGuest     *guestos.MacOSProfile
 	op             sync.Mutex
 	lifetimeCtx    context.Context
 	lifetimeCancel context.CancelFunc
@@ -50,37 +47,33 @@ func newFakeRuntime(profile, origin string) *fakeRuntime {
 	}
 }
 
-func (r *fakeRuntime) Profile() string                                       { return r.profile }
-func (r *fakeRuntime) ConfigPath() string                                    { return filepath.Join(r.profile, "config.json") }
-func (r *fakeRuntime) Exe() string                                           { return "/usr/local/bin/cage" }
-func (r *fakeRuntime) Origin() string                                        { r.mu.Lock(); defer r.mu.Unlock(); return r.origin }
-func (r *fakeRuntime) setOrigin(o string)                                    { r.mu.Lock(); r.origin = o; r.mu.Unlock() }
-func (r *fakeRuntime) InstanceID() string                                    { return core.RandomToken() }
-func (r *fakeRuntime) IsReady() bool                                         { r.mu.Lock(); defer r.mu.Unlock(); return r.ready }
-func (r *fakeRuntime) SetReady(v bool)                                       { r.mu.Lock(); r.ready = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsClosing() bool                                       { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
-func (r *fakeRuntime) SetClosing(v bool)                                     { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
-func (r *fakeRuntime) IsVMRunning() bool                                     { r.mu.Lock(); defer r.mu.Unlock(); return r.vmRunning }
-func (r *fakeRuntime) IsClientOnly() bool                                    { return false }
-func (r *fakeRuntime) IsDesktopEntry() bool                                  { return false }
-func (r *fakeRuntime) LocalVMStorage() bool                                  { return true }
-func (r *fakeRuntime) StorageRecoveryRequired() bool                         { return false }
-func (r *fakeRuntime) MacSetupPending() bool                                 { return false }
-func (r *fakeRuntime) IsGuestUpdateRequired() bool                           { return false }
-func (r *fakeRuntime) GuestCredentials() core.GuestCredentials               { return r.creds }
-func (r *fakeRuntime) ToolsNetworkAllowed() bool                             { return false }
-func (r *fakeRuntime) DesktopKey() ([]byte, error)                           { return nil, nil }
-func (r *fakeRuntime) WindowsCapabilities() (map[string]bool, string, bool)  { return nil, "", false }
-func (r *fakeRuntime) WindowsRemoteHome() string                             { return "" }
-func (r *fakeRuntime) RefreshWindowsComponents()                             {}
-func (r *fakeRuntime) MacOSProfile() *guestos.MacOSProfile                   { r.mu.Lock(); defer r.mu.Unlock(); return r.macosGuest }
-func (r *fakeRuntime) WindowsProfile() *guestos.WindowsProfile               { r.mu.Lock(); defer r.mu.Unlock(); return r.windowsGuest }
-func (r *fakeRuntime) OpLocker() core.TryLocker                              { return &r.op }
-func (r *fakeRuntime) OpTryLock() bool                                       { return r.op.TryLock() }
-func (r *fakeRuntime) OpUnlock()                                             { r.op.Unlock() }
-func (r *fakeRuntime) SafetyLocker() sync.Locker                             { return &sync.Mutex{} }
-func (r *fakeRuntime) LifetimeContext() context.Context                      { return r.lifetimeCtx }
-func (r *fakeRuntime) ControlContext() (context.Context, context.CancelFunc) { return context.WithCancel(r.lifetimeCtx) }
+func (r *fakeRuntime) Profile() string                         { return r.profile }
+func (r *fakeRuntime) ConfigPath() string                      { return filepath.Join(r.profile, "config.json") }
+func (r *fakeRuntime) Exe() string                             { return "/usr/local/bin/cage" }
+func (r *fakeRuntime) Origin() string                          { r.mu.Lock(); defer r.mu.Unlock(); return r.origin }
+func (r *fakeRuntime) setOrigin(o string)                      { r.mu.Lock(); r.origin = o; r.mu.Unlock() }
+func (r *fakeRuntime) InstanceID() string                      { return core.RandomToken() }
+func (r *fakeRuntime) IsReady() bool                           { r.mu.Lock(); defer r.mu.Unlock(); return r.ready }
+func (r *fakeRuntime) SetReady(v bool)                         { r.mu.Lock(); r.ready = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsClosing() bool                         { r.mu.Lock(); defer r.mu.Unlock(); return r.closing }
+func (r *fakeRuntime) SetClosing(v bool)                       { r.mu.Lock(); r.closing = v; r.mu.Unlock() }
+func (r *fakeRuntime) IsVMRunning() bool                       { r.mu.Lock(); defer r.mu.Unlock(); return r.vmRunning }
+func (r *fakeRuntime) IsDesktopEntry() bool                    { return false }
+func (r *fakeRuntime) LocalVMStorage() bool                    { return true }
+func (r *fakeRuntime) StorageRecoveryRequired() bool           { return false }
+func (r *fakeRuntime) MacSetupPending() bool                   { return false }
+func (r *fakeRuntime) IsGuestUpdateRequired() bool             { return false }
+func (r *fakeRuntime) GuestCredentials() core.GuestCredentials { return r.creds }
+func (r *fakeRuntime) ToolsNetworkAllowed() bool               { return false }
+func (r *fakeRuntime) DesktopKey() ([]byte, error)             { return nil, nil }
+func (r *fakeRuntime) OpLocker() core.TryLocker                { return &r.op }
+func (r *fakeRuntime) OpTryLock() bool                         { return r.op.TryLock() }
+func (r *fakeRuntime) OpUnlock()                               { r.op.Unlock() }
+func (r *fakeRuntime) SafetyLocker() sync.Locker               { return &sync.Mutex{} }
+func (r *fakeRuntime) LifetimeContext() context.Context        { return r.lifetimeCtx }
+func (r *fakeRuntime) ControlContext() (context.Context, context.CancelFunc) {
+	return context.WithCancel(r.lifetimeCtx)
+}
 func (r *fakeRuntime) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	if r.IsClosing() {
 		return nil, nil, core.ErrJobsClosed
@@ -89,10 +82,9 @@ func (r *fakeRuntime) BeginActivity(parent context.Context) (context.Context, fu
 	stop := context.AfterFunc(r.lifetimeCtx, cancel)
 	return ctx, func() { stop(); cancel() }, nil
 }
-func (r *fakeRuntime) SetMacSetupProjectsChecked(time.Time) {}
-func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{}  { return nil }
-func (r *fakeRuntime) IncProjectOperationWaiters()          {}
-func (r *fakeRuntime) DecProjectOperationWaiters()          {}
+func (r *fakeRuntime) NetworkMonitorDone() <-chan struct{} { return nil }
+func (r *fakeRuntime) IncProjectOperationWaiters()         {}
+func (r *fakeRuntime) DecProjectOperationWaiters()         {}
 func (r *fakeRuntime) LockProjectOperation(context.Context) bool {
 	return false
 }
@@ -231,8 +223,7 @@ func (h *terminalHarness) setOrigin(origin string) {
 		core.OriginCheck(origin),
 		core.SessionAuth(core.SessionCookieName(origin), h.session),
 		core.PlatformGuard(core.PlatformGuardConfig{
-			HasWindowsGuest: h.rt.WindowsProfile() != nil,
-			BeginActivity:   h.rt.BeginActivity,
+			BeginActivity: h.rt.BeginActivity,
 			HasTrustedView: func(c *gin.Context) bool {
 				return core.HasTrustedView(c.Request, origin, h.token)
 			},

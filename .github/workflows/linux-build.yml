@@ -101,7 +101,6 @@ jobs:
           # leak into ordinary-user tests, including tests that isolate HOME.
           runuser -u cage -- uv python install 3.11
           runuser -u cage -- go test -tags yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell ./internal/... ./cmd/...
-          runuser -u cage -- bash -c "cd tools/tailnet && GOFLAGS='' go test ./..."
           runuser -u cage -- go vet -tags yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell ./internal/managedproxy ./internal/workbench/... ./cmd/cage
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/desktop-downloads.test.py
           runuser -u cage -- uv run --no-project --python 3.11 internal/cage/display-governor.test.py
@@ -144,22 +143,6 @@ jobs:
           retention-days: 14
       # KVM and physical desktop acceptance remain separate real-machine checks.
 
-  ubuntu-browser:
-    strategy:
-      matrix:
-        runner: [ubuntu-22.04, ubuntu-24.04]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Ubuntu Chromium stable, extensions and noVNC
-        run: bash scripts/test-ubuntu-guest.sh
   package-compatibility:
     needs: debian
     runs-on: ubuntu-22.04

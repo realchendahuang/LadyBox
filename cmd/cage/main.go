@@ -13,13 +13,10 @@ import (
 	"strings"
 	"time"
 
-	agentvm "github.com/sylvinus/agent-vm"
 	"github.com/sylvinus/agent-vm/internal/appupdate"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/cli"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
@@ -36,14 +33,9 @@ import (
 const help = `Lady Box — local isolated Claude development
 
 ladybox desktop       Open the unified Lady Box workbench (desktop launcher)
-ladybox agent         Discover and use the versioned, JSON-only external Agent interface
 ladybox serve         Run its private localhost control service
-ladybox server-entry --json  Issue a private SSH remote connection entry
-ladybox container-configure --json  Configure a Linux container from JSON stdin
 ladybox init          Create a private profile; add and select nodes in Lady Box settings
 ladybox check         Verify proxy transport (no VM required)
-ladybox guest-os --json  Check host prerequisites for a same-system guest
-                         On Windows, add --vm-id GUID to inspect one Hyper-V VM
 ladybox proxy-start   Start Lady Box's bundled proxy core with the applied node
 ladybox proxy-stop    Stop Lady Box's core and close external networking
 ladybox setup         Build the isolated base VM through the specified proxy
@@ -95,14 +87,6 @@ func run() int {
 	cli.Command = "ladybox"
 	cli.UpdateHint = "update Lady Box from the app, or with the installer or package that installed it"
 	args := os.Args[1:]
-	if len(args) > 0 && args[0] == "host-download" {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		if err := hostDownload(ctx, args[1:], os.Stdout); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(help)
 		return 0
@@ -112,29 +96,11 @@ func run() int {
 	if args[0] == "version" || args[0] == "--version" || args[0] == "-V" || args[0] == "licenses" {
 		return cli.Main(args, cli.Stdio())
 	}
-	if args[0] == "agent" {
-		return runAgent(args[1:], os.Stdin, os.Stdout)
-	}
 	if args[0] == "verify-web-assets" {
 		if len(args) != 1 {
 			return 2
 		}
 		if err := workbench.VerifyWebAssets(); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if len(args) == 1 && (args[0] == "verify-macos-guest" || args[0] == "verify-macos-trial") {
-		if !macGuestLoginAvailable() {
-			return fail(fmt.Errorf("this helper was built without the virtual Mac login view"))
-		}
-		return 0
-	}
-	macGuestCommand := len(args) >= 2 && args[0] == "guest-os" && args[1] == "macos"
-	if args[0] == "guest-os" && !macGuestCommand {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if err := writeGuestOSInspection(ctx, args[1:], os.Stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -148,18 +114,8 @@ func run() int {
 			return fail(err)
 		}
 		defer os.RemoveAll(dir)
-		share, err := limaembed.WriteShare(dir)
-		if err != nil {
+		if _, err := limaembed.WriteShare(dir); err != nil {
 			return fail(err)
-		}
-		if runtime.GOOS == "darwin" {
-			arch := "aarch64"
-			if runtime.GOARCH == "amd64" {
-				arch = "x86_64"
-			}
-			if _, err := share.GuestAgent("Darwin", arch); err != nil {
-				return fail(err)
-			}
 		}
 		return 0
 	}
@@ -177,108 +133,6 @@ func run() int {
 	}
 	store := diagnostics.New(filepath.Dir(path))
 	diagnostics.SetDefault(store)
-	if args[0] == "windows-network-host" {
-		if len(args) != 1 {
-			return fail(fmt.Errorf("windows-network-host takes its bound configuration from the profile"))
-		}
-		if err := workbench.ServeWindowsPacketNetwork(path); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if args[0] == "container-runtime" {
-		if len(args) != 2 {
-			return fail(fmt.Errorf("container-runtime prepare|start|stop|inspect"))
-		}
-		environment, err := containerenv.Load(filepath.Dir(path))
-		if err != nil {
-			return fail(err)
-		}
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		switch args[1] {
-		case "prepare":
-			err = environment.Prepare(ctx, os.Stdout)
-		case "start":
-			err = environment.Start(ctx, path, os.Stdout)
-		case "stop":
-			err = environment.Stop(ctx)
-		case "inspect":
-			inspection, inspectErr := environment.Inspect(ctx)
-			err = inspectErr
-			if err == nil {
-				err = json.NewEncoder(os.Stdout).Encode(inspection)
-			}
-		default:
-			err = fmt.Errorf("container-runtime prepare|start|stop|inspect")
-		}
-		if err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if args[0] == "container-configure" {
-		if len(args) != 2 || args[1] != "--json" {
-			return fail(fmt.Errorf("container-configure --json < configuration.json"))
-		}
-		if err := configureContainer(path); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if args[0] == "container-install-script" {
-		if len(args) != 2 {
-			return fail(fmt.Errorf("container-install-script tools|services"))
-		}
-		script, err := containerInstallScript(args[1])
-		if err != nil {
-			return fail(err)
-		}
-		_, err = io.WriteString(os.Stdout, script)
-		if err != nil {
-			return 1
-		}
-		return 0
-	}
-	if args[0] == "container-network" {
-		if len(args) != 1 {
-			return 2
-		}
-		environment, err := containerenv.Load(filepath.Dir(path))
-		if err != nil {
-			return fail(err)
-		}
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		if err := environment.ServeNetwork(ctx, path); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if args[0] == "container-tap" {
-		if len(args) > 2 {
-			return 2
-		}
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		if err := containerenv.RunTAP(ctx, os.Stdin, os.Stdout, args[1:]...); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if args[0] == "server-entry" {
-		if len(args) != 2 || args[1] != "--json" {
-			return fail(fmt.Errorf("server-entry --json"))
-		}
-		entry, err := workbench.ServerEntry(path)
-		if err != nil {
-			return fail(err)
-		}
-		if err := json.NewEncoder(os.Stdout).Encode(entry); err != nil {
-			return 1
-		}
-		return 0
-	}
 	if args[0] == "diagnostic-event" {
 		var event struct {
 			Source  string `json:"source"`
@@ -322,7 +176,7 @@ func run() int {
 		return appupdate.Run(path, args[1:], os.Stdout)
 	}
 	connectionID := ""
-	if (args[0] == "clipboard-files" || args[0] == "upload-files" || args[0] == "browser-file" || args[0] == "desktop-file" || args[0] == "share-project") && len(args) >= 3 && args[2] == "--connection" {
+	if (args[0] == "clipboard-files" || args[0] == "upload-files" || args[0] == "browser-file" || args[0] == "desktop-file") && len(args) >= 3 && args[2] == "--connection" {
 		if len(args) < 4 || args[3] == "" {
 			return fail(fmt.Errorf("missing file connection identity"))
 		}
@@ -346,18 +200,6 @@ func run() int {
 			return fail(fmt.Errorf("desktop-file --json --connection ID REQUEST"))
 		}
 		result, err := workbench.DesktopFileForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2])
-		if err != nil {
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
-			return 1
-		}
-		_ = json.NewEncoder(os.Stdout).Encode(result)
-		return 0
-	}
-	if args[0] == "share-project" {
-		if connectionID == "" || len(args) != 4 || args[1] != "--json" || (args[2] != "read" && args[2] != "write") {
-			return fail(fmt.Errorf("share-project --json --connection ID read|write DIRECTORY"))
-		}
-		result, err := workbench.ShareNativeCloudProject(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[3], args[2] == "read")
 		if err != nil {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
 			return 1
@@ -508,28 +350,23 @@ func run() int {
 	state := filepath.Join(profile, "state")
 	os.Unsetenv("CAGE_LIMA_CACHE_DIR")
 	os.Unsetenv("CAGE_LOGICAL_LIMA_HOME")
-	if !containerenv.Configured(profile) {
-		if err = guestos.RecoverWindowsStorage(context.Background(), profile); err != nil {
-			return fail(err)
-		}
-		lease, location, err := cage.AcquireStorageUse(profile)
+	lease, location, err := cage.AcquireStorageUse(profile)
+	if err != nil {
+		return fail(err)
+	}
+	defer lease.Close()
+	// Keep image caches on the same volume the initialization page shows,
+	// including the default location. The saved path survives app updates.
+	os.Setenv("CAGE_LIMA_CACHE_DIR", filepath.Join(location.Directory, "cache", "lima"))
+	if location.Custom {
+		// Resolve the profile prefix once, as Lima did before migration.
+		// Keep state itself logical so its original disk and socket paths survive.
+		realProfile, err := filepath.EvalSymlinks(profile)
 		if err != nil {
 			return fail(err)
 		}
-		defer lease.Close()
-		// Keep image caches on the same volume the initialization page shows,
-		// including the default location. The saved path survives app updates.
-		os.Setenv("CAGE_LIMA_CACHE_DIR", filepath.Join(location.Directory, "cache", "lima"))
-		if location.Custom {
-			// Resolve the profile prefix once, as Lima did before migration.
-			// Keep state itself logical so its original disk and socket paths survive.
-			realProfile, err := filepath.EvalSymlinks(profile)
-			if err != nil {
-				return fail(err)
-			}
-			state = filepath.Join(realProfile, "state")
-			os.Setenv("CAGE_LOGICAL_LIMA_HOME", filepath.Join(state, "lima"))
-		}
+		state = filepath.Join(realProfile, "state")
+		os.Setenv("CAGE_LOGICAL_LIMA_HOME", filepath.Join(state, "lima"))
 	}
 	os.Setenv("AGENT_VM_STATE_DIR", state)
 	os.Setenv("AGENT_VM_LIMA_HOME", filepath.Join(state, "lima"))
@@ -543,22 +380,8 @@ func run() int {
 	if limaembed.Run(args) {
 		return 0
 	}
-	if macGuestCommand {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		if err := runMacGuest(ctx, profile, state, args[2:]); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
 	if args[0] == "proxy-start" || args[0] == "proxy-stop" {
 		if err := proxyCommand(args[0], filepath.Dir(path), cfg); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if handled, err := containerOperation(path, args, cfg, keepProxy); handled {
-		if err != nil {
 			return fail(err)
 		}
 		return 0
@@ -631,7 +454,7 @@ func run() int {
 		if resourceErr != nil {
 			return fail(resourceErr)
 		}
-		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", "24", "--preinstall=node,python,chromium,gh,claude,code-server"}, args[1:]...)
+		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", "24", "--preinstall=node,python,chromium,gh,claude"}, args[1:]...)
 	}
 	if args[0] == "up" || args[0] == "login" {
 		result := cli.Main([]string{"run", "true"}, cli.Stdio())
@@ -657,33 +480,13 @@ func run() int {
 		return 0
 	}
 	if args[0] == "access" {
-		args = []string{"run", "bash", "-c", `printf 'Editor password: '; sed -n 's/^password: //p' "$HOME/.config/workbench/code-server.yaml"; printf 'Browser password: '; cat "$HOME/.config/workbench/browser-password"; printf '\n'`}
+		args = []string{"run", "bash", "-c", `printf 'Browser password: '; cat "$HOME/.config/workbench/browser-password"; printf '\n'`}
 	}
 	allowed := map[string]bool{"setup": true, "run": true, "shell": true, "claude": true, "stop": true, "list": true, "doctor": true, "info": true, "name": true}
 	if !allowed[args[0]] {
 		return fail(fmt.Errorf("unknown cage command %q; see cage help", args[0]))
 	}
 	return cli.Main(args, cli.Stdio())
-}
-
-func containerInstallScript(kind string) (string, error) {
-	switch kind {
-	case "services":
-		return cage.GuestSetup, nil
-	case "tools":
-		script := "set -e\nexport CLAUDE_CAGE=1\n" + cage.APTBootstrapScript + "\n" + cage.ToolInstallPrelude()
-		enabled := map[string]bool{"NODE": true, "PYTHON": true, "CHROMIUM": true, "GH": true, "CLAUDE": true, "CODE_SERVER": true}
-		for _, name := range []string{"PYTHON", "NODE", "RUBY", "RUST", "GOLANG", "DOCKER", "CHROMIUM", "GH", "CLAUDE", "OPENCODE", "CODEX", "VIBE", "PI", "CODE_SERVER", "CODE_CLAUDE", "CODE_OPENCODE", "CODE_CODEX", "CODE_VIBE", "MCP_CHROME", "MCP_PLAYWRIGHT"} {
-			value := "0"
-			if enabled[name] {
-				value = "1"
-			}
-			script += "export AGENT_VM_INSTALL_" + name + "=" + value + "\n"
-		}
-		return script + agentvm.SetupScript, nil
-	default:
-		return "", fmt.Errorf("container-install-script tools|services")
-	}
 }
 
 // Service assets exceed Windows' command-line limit. Give only this internal

@@ -14,7 +14,6 @@ export interface CLISession {
   deleting?: boolean;
   active?: boolean;
   running?: boolean;
-  claude_desktop?: boolean;
   account_id?: string;
   claudeAccountNumber?: number;
 }

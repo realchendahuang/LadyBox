@@ -12,15 +12,14 @@ test("build verification rejects corrupted or missing frontend resources", async
       try {
         await mkdir(join(directory, "assets"));
         const html = '<div id="root"></div><script type="module" src="/assets/main.js"></script><link rel="stylesheet" href="/assets/main.css">';
-        await writeFile(join(directory, "index.html"), html);
-        await writeFile(join(directory, "mobile.html"), problem === "missing entry" ? '<div id="root"></div>' : html);
+        await writeFile(join(directory, "index.html"), problem === "missing entry" ? '<div id="root"></div>' : html);
         if (problem !== "missing script") await writeFile(join(directory, "assets/main.js"), problem === "zero JS" ? Buffer.alloc(100) : problem === "invalid JS" ? "export const =;" : "export const valid = true;");
         await writeFile(join(directory, "assets/main.css"), problem === "zero CSS" ? Buffer.alloc(10) : "body { color: black }");
         if (problem === "uncompiled TS") await writeFile(join(directory, "assets/worklet.ts"), "export const x: number = 1;");
         if (problem !== "none") {
           await assert.rejects(verifyBuild(directory), /(?:NUL bytes|Invalid JavaScript|Missing build resource|Missing entry script|Uncompiled source)/);
         } else {
-          assert.equal(await verifyBuild(directory), 4);
+          assert.equal(await verifyBuild(directory), 3);
           const manifest = JSON.parse(await readFile(join(directory, "build-integrity.json"), "utf8"));
           assert.match(manifest.files["assets/main.js"], /^[a-f0-9]{64}$/);
         }

@@ -91,7 +91,6 @@ describe("WorkspaceTabs", () => {
           cli_session_id: "c2",
           historySession: { id: "c2", workspace: "/app" },
           sessionRunningElsewhere: true,
-          sessionClaudeDesktop: true,
         },
       ],
       sessionOpenError: { id: "c2", message: "会话正在其他进程运行" },
@@ -103,7 +102,7 @@ describe("WorkspaceTabs", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("会话正在其他进程运行");
     expect(
       screen.getByRole("button", {
-        name: "Claude Desktop 占用中，请先在 Claude Desktop 中退出此会话再接续",
+        name: "其他窗口占用中，退出原会话后可接续",
       }),
     ).toBeInTheDocument();
 

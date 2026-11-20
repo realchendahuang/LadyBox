@@ -295,8 +295,6 @@ func (s *Service) checkClaudeUsage(parent context.Context, target claudeUsageTar
 		reading, probeErr = m.usageProbe(ctx, target.guest, target.subject)
 	} else if s.deps.Terminals != nil {
 		reading, probeErr = s.deps.Terminals.ReadClaudeGuestUsage(ctx, target.guest, target.subject)
-	} else if s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil {
-		reading, probeErr = s.ReadWindowsClaudeAccount(ctx, "usage", target.guest, target.subject)
 	} else {
 		probeErr = errors.New("终端服务不可用")
 	}

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"golang.org/x/sync/errgroup"
@@ -149,20 +148,6 @@ func (s *Service) guestUpdateRequired() bool {
 	return s.deps.Runtime != nil && s.deps.Runtime.IsGuestUpdateRequired()
 }
 
-func (s *Service) windowsProfile() *guestos.WindowsProfile {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.WindowsProfile()
-	}
-	return nil
-}
-
-func (s *Service) macosProfile() *guestos.MacOSProfile {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.MacOSProfile()
-	}
-	return nil
-}
-
 func (s *Service) workspace() string {
 	if s.deps.Prefs != nil {
 		return s.deps.Prefs.Workspace()
@@ -235,11 +220,6 @@ func (s *Service) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, sel
 		return nil
 	})
 	return session, nil
-}
-
-// StartWindowsGuestTerminalRequest launches a Windows guest ConPTY relay command with the provided open request.
-func (s *Service) StartWindowsGuestTerminalRequest(cmd *exec.Cmd, open any) (core.TerminalPTY, error) {
-	return startWindowsGuestTerminalRequest(cmd, open)
 }
 
 func (s *Service) admissionErrorLocked() error {
@@ -440,15 +420,6 @@ func (s *Service) CreateTerminalLocked(input core.TerminalRequest) (core.Termina
 }
 
 func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.TerminalHandle, error) {
-	if wg := s.windowsProfile(); wg != nil {
-		if wg.Remote() {
-			return s.createRemoteWindowsTerminal(input)
-		}
-		if s.deps.Mobile == nil {
-			return nil, errors.New("Windows CLI 服务不可用")
-		}
-		return s.deps.Mobile.CreateWindowsCLITerminal(input)
-	}
 	var sharedRecord *core.MobileRecord
 	if input.SharedID != "" {
 		if s.deps.Mobile == nil {
@@ -459,9 +430,6 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 			return nil, err
 		}
 		sharedRecord = record
-		if record.Switch != nil && record.Switch.Phase == "preparing" {
-			return nil, errors.New("账号交接尚未完成，请先重试或取消交接")
-		}
 		if record.Archived || record.Deleted {
 			return nil, errors.New("此会话已归档或删除，请先从已归档会话恢复")
 		}
@@ -482,14 +450,6 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	}
 	if sharedRecord != nil && (!core.SharedCLILauncher(command) || (sharedRecord.Launcher != "" && sharedRecord.Launcher != command)) {
 		return nil, errors.New("主机启动命令与原会话不一致，请恢复原配置后重试")
-	}
-	if mg := s.macosProfile(); mg != nil {
-		if input.Kind == "claude" && !core.SharedCLILauncher(command) {
-			return nil, errors.New("macOS 客机支持 claude 或 ccs 配置名启动命令")
-		}
-		if !s.ready() {
-			return nil, core.ErrTerminalNotReady
-		}
 	}
 	if !s.vmRunning() || s.busy() {
 		return nil, core.ErrTerminalNotReady
@@ -513,11 +473,7 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	workspace := s.workspace()
 	var err error
 	if input.Kind != "claude-login" && s.deps.Projects != nil {
-		if s.deps.Mobile != nil && s.deps.Mobile.MacOSLegacyWorkspace(sharedRecord) != "" {
-			workspace, err = s.deps.Projects.ProjectWorkspace(sharedRecord.Workspace)
-		} else {
-			workspace, err = s.deps.Projects.ConnectProject(input.Workspace, false)
-		}
+		workspace, err = s.deps.Projects.ConnectProject(input.Workspace, false)
 		if err != nil {
 			return nil, err
 		}
@@ -535,19 +491,9 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 		}
 	}
 	script := terminalScript(s.cliWorkspace(workspace), input.Kind, launchCommand)
-	if !managed && s.macosProfile() == nil && s.windowsProfile() == nil && s.deps.Accounts != nil {
+	if !managed && s.deps.Accounts != nil {
 		if shellSel := s.deps.Accounts.DefaultManagedShellAccount(workspace); shellSel.GuestID != "" && shellSel.GuestID != "default" {
 			script = managedShellTerminalScript(s.cliWorkspace(workspace), shellSel.GuestID, shellSel.Subject)
-		}
-	}
-	if mg := s.macosProfile(); mg != nil {
-		script = `cd -- "$HOME" && exec env TERM=xterm-256color COLORTERM=truecolor /bin/zsh -l`
-		if input.Kind != "claude-login" {
-			p := workspace
-			if s.deps.Projects != nil {
-				p = s.deps.Projects.MacOSProjectPath(mg.User, workspace)
-			}
-			script = "exec /usr/local/libexec/ws-macos-terminal " + shellescape.Quote(p)
 		}
 	}
 	var selection core.ClaudeSelection
@@ -589,14 +535,6 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 			}
 			script = managedClaudeTerminalScript(s.cliWorkspace(workspace), launchCommand, selection.GuestID, selection.Subject, login)
 			if login {
-				if s.macosProfile() != nil && s.deps.GuestAPI != nil {
-					ctx, cancel := context.WithTimeout(s.lifetimeContext(), 20*time.Second)
-					_, browserErr := s.deps.GuestAPI.GuestAPIWithToken(ctx, "", http.MethodGet, "/health", nil)
-					cancel()
-					if browserErr != nil {
-						return nil, errors.New("客机登录浏览器尚未就绪，请恢复浏览器连接后重试")
-					}
-				}
 				accounts := s.deps.Accounts
 				lifetime := s.lifetimeContext()
 				selID := selection.ID
@@ -627,9 +565,6 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 			return nil, saveErr
 		}
 		s.deps.Mobile.PrepareCLIConnection(session, conversation.ID)
-		if s.deps.Accounts != nil {
-			s.deps.Accounts.MonitorClaudeAccount(session, conversation.ID)
-		}
 	}
 	if err == nil && input.Kind == "claude" && selection.ID != "" && s.deps.Accounts != nil {
 		s.deps.Accounts.NoteClaudeSelection(selection.ID, workspace)
@@ -653,9 +588,6 @@ func (s *Service) selectTerminalClaudeAccount(command, requested string, login b
 
 // ReadClaudeGuestSnapshot queries guest Claude account login/plan metadata for account id.
 func (s *Service) ReadClaudeGuestSnapshot(ctx context.Context, id string) (core.ClaudeGuestSnapshot, error) {
-	if s.windowsProfile() != nil && s.deps.Accounts != nil {
-		return s.deps.Accounts.ReadWindowsClaudeAccount(ctx, "snapshot", id, "")
-	}
 	return s.readClaudeGuestReport(ctx, id, claudeSnapshotCommand(id))
 }
 
@@ -663,9 +595,6 @@ func (s *Service) ReadClaudeGuestSnapshot(ctx context.Context, id string) (core.
 func (s *Service) ReadClaudeGuestUsage(ctx context.Context, id, subject string) (core.ClaudeGuestSnapshot, error) {
 	if _, err := hex.DecodeString(subject); err != nil || len(subject) != 64 {
 		return core.ClaudeGuestSnapshot{}, errors.New("Claude 账号身份无效")
-	}
-	if s.windowsProfile() != nil && s.deps.Accounts != nil {
-		return s.deps.Accounts.ReadWindowsClaudeAccount(ctx, "usage", id, subject)
 	}
 	return s.readClaudeGuestReport(ctx, id, claudeGuestReportCommand(id, subject))
 }

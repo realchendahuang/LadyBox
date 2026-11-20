@@ -10,17 +10,11 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, api, native, nativeAvailable } from "./api";
+import { api, native, nativeAvailable } from "./api";
 import type { ControlDownloadsPayload } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
 import { BTN_ICON, BTN_MENU_ITEM } from "./panel-ui";
-import {
-  assertConnection,
-  getClientContext,
-  isRemoteClient,
-  runtimeURL,
-  useWorkspaceStore,
-} from "./stores";
+import { runtimeURL, useWorkspaceStore } from "./stores";
 
 export interface DownloadItem {
   id: string;
@@ -35,23 +29,6 @@ export interface DownloadItem {
   totalBytes?: number;
   receivedBytes?: number;
   localSaved?: boolean;
-}
-
-export interface DesktopUploadRequest {
-  id: string;
-  directory?: boolean;
-  kind?: string;
-  multiple?: boolean;
-}
-
-export interface DesktopOpenRequest {
-  id: string;
-}
-
-export interface DesktopFilesState {
-  uploads: DesktopUploadRequest[];
-  downloads: DownloadItem[];
-  opens?: DesktopOpenRequest[];
 }
 
 export interface BrowserDownloadsProps {
@@ -143,175 +120,6 @@ export function useDownloadNotifications(
   }, [downloads, uploading]);
 }
 
-// With the Lady Box window hidden nobody can answer a file request, and every poll
-// makes the guest inspect its application windows. Downloads still arrive.
-function desktopFilesPollDelay(failures: number, windowVisible: boolean): number {
-  return Math.min((windowVisible ? 1500 : 4500) * 2 ** Math.min(failures, 4), 15000);
-}
-
-export function useDesktopFiles(
-  ready: boolean,
-  onStatus: (message: string) => void,
-  desktopVisible: boolean,
-  windowVisible = true,
-): { uploads: DesktopUploadRequest[]; downloads: DownloadItem[] } {
-  const queryClient = useQueryClient();
-  const connection = getClientContext().connection_id;
-  const windowShown = useRef(windowVisible);
-  windowShown.current = windowVisible;
-  const viewVisible = useRef(desktopVisible);
-  viewVisible.current = desktopVisible;
-  const status = useRef(onStatus);
-  status.current = onStatus;
-  const failures = useRef(0);
-  const handled = useRef(new Set<string>());
-  const [files, setFiles] = useState<{
-    uploads: DesktopUploadRequest[];
-    downloads: DownloadItem[];
-  }>({
-    uploads: [],
-    downloads: [],
-  });
-
-  const desktopQueryKey = [
-    ...queryKeys.browser.downloads(),
-    "desktop-requests",
-    connection,
-  ] as const;
-
-  const { data: queryData, refetch } = useQuery<DesktopFilesState | null>({
-    queryKey: desktopQueryKey,
-    enabled: ready,
-    staleTime: 0,
-    retry: false,
-    refetchInterval: () =>
-      ready ? desktopFilesPollDelay(failures.current, windowShown.current) : false,
-    queryFn: async () => {
-      try {
-        const value = await api<DesktopFilesState>("/input/files/desktop/requests");
-        failures.current = 0;
-        return {
-          uploads: value.uploads || [],
-          downloads: value.downloads || [],
-          opens: value.opens || [],
-        };
-      } catch (error) {
-        setFiles((previous) => ({ ...previous, uploads: [] }));
-        if (failures.current === 0 && !(error instanceof ApiError && error.status === 409)) {
-          status.current?.(error instanceof Error ? error.message : String(error));
-        }
-        failures.current++;
-        return null;
-      }
-    },
-  });
-
-  // React immediately when Control WS delivers a `downloads` event for desktop or all targets.
-  useEffect(() => {
-    if (!ready) return undefined;
-    const downloadsKey = JSON.stringify(queryKeys.browser.downloads());
-    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.action.type !== "success") return;
-      if (JSON.stringify(event.query.queryKey) !== downloadsKey) return;
-      const payload = event.query.state.data as ControlDownloadsPayload | undefined;
-      if (payload && (payload.target === "desktop" || payload.target === "all")) {
-        void refetch();
-      }
-    });
-    return unsubscribe;
-  }, [ready, queryClient, refetch]);
-
-  useEffect(() => {
-    // A request raised while hidden should not wait out the slow interval.
-    if (ready && windowVisible) {
-      void refetch();
-    }
-  }, [ready, windowVisible, refetch]);
-
-  useEffect(() => {
-    if (!ready) {
-      failures.current = 0;
-      handled.current.clear();
-      setFiles({ uploads: [], downloads: [] });
-    }
-  }, [ready]);
-
-  useEffect(() => {
-    if (!ready || !queryData) return undefined;
-    let disposed = false;
-    setFiles({
-      uploads: queryData.uploads,
-      downloads: queryData.downloads,
-    });
-
-    const processRequests = async () => {
-      for (const request of queryData.uploads) {
-        if (disposed || !viewVisible.current || !nativeAvailable()) break;
-        if (
-          request.directory ||
-          (request.kind && request.kind !== "chooser") ||
-          handled.current.has(request.id)
-        ) {
-          continue;
-        }
-        handled.current.add(request.id);
-        const body = { target: "desktop", id: request.id };
-        try {
-          assertConnection(connection);
-          const selection = await native<{ canceled?: boolean; fileSelection?: unknown }>(
-            "chooseUploadFiles",
-            { multiple: request.multiple },
-          );
-          assertConnection(connection);
-          if (selection.canceled) {
-            await api("/input/files/cancel", body);
-          } else {
-            await native("uploadHostFiles", { ...body, selection: selection.fileSelection });
-            await api("/input/files/finish", body);
-            status.current?.("所选文件已交给 Claude Desktop");
-          }
-        } catch (error) {
-          try {
-            assertConnection(connection);
-            await api("/input/files/cancel", body);
-          } catch {
-            // Ignore secondary cancel failures when connection changed.
-          }
-          status.current?.(error instanceof Error ? error.message : String(error));
-        }
-      }
-
-      for (const request of queryData.opens || []) {
-        if (disposed || handled.current.has(request.id)) continue;
-        handled.current.add(request.id);
-        try {
-          assertConnection(connection);
-          if (!nativeAvailable()) {
-            await api("/input/files/desktop/open", {
-              id: request.id,
-              stage: "complete",
-              error: "请在 Lady Box 桌面应用中打开文件",
-            });
-            throw new Error("请在 Lady Box 桌面应用中打开文件，或从下载列表保存文件");
-          }
-          await native("desktopFileAction", { id: request.id });
-        } catch (error) {
-          if (!disposed) {
-            status.current?.(error instanceof Error ? error.message : String(error));
-          }
-        }
-      }
-    };
-
-    void processRequests();
-    return () => {
-      disposed = true;
-    };
-  }, [ready, queryData, connection]);
-
-  return files;
-}
-
 export function BrowserDownloads({
   downloads,
   ready = false,
@@ -337,7 +145,6 @@ export function BrowserDownloads({
     wsDownloadItems ??
     [];
 
-  const remote = isRemoteClient();
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -447,8 +254,8 @@ export function BrowserDownloads({
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const labels: Record<string, string> = {
     downloading: "正在下载",
-    saving: remote ? "正在保存到云端" : "正在保存到本机",
-    saved: remote ? "已保存到云端" : "已保存到本机",
+    saving: "正在保存到本机",
+    saved: "已保存到本机",
     failed: "保存失败",
     canceled: "下载已取消",
   };
@@ -544,7 +351,6 @@ export function BrowserDownloads({
                           className="download-path truncate select-text text-2xs"
                           title={item.path}
                         >
-                          {remote ? (item.localSaved ? "本机：" : "云端：") : ""}
                           {item.path}
                         </span>
                       )}
@@ -593,7 +399,6 @@ export function BrowserDownloads({
                         )}
                         {nativeAvailable() &&
                           item.state === "saved" &&
-                          (!remote || item.localSaved) &&
                           (
                             [
                               ["open", "打开文件"],

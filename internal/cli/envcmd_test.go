@@ -8,102 +8,82 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/bashref"
 	"github.com/sylvinus/agent-vm/internal/state"
 )
 
-// Each sequence of env and project-env commands gives the same output,
-// status and files as 0.2, run each in its own project and state folder.
-func TestEnvBash(t *testing.T) {
-	type step struct {
-		args  []string
-		stdin string
+func TestEnv(t *testing.T) {
+	proj, _ := filepath.EvalSymlinks(t.TempDir())
+	st, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Chdir(proj)
+	t.Setenv("PWD", proj)
+	runCmd := func(stdin string, args ...string) (int, string, string) {
+		te := newTestEnv(t, nil)
+		te.state = state.Dir(st)
+		te.io.Stdin = strings.NewReader(stdin)
+		code := te.main(context.Background(), args)
+		return code, te.stdout.String(), te.stderr.String()
 	}
-	seqs := [][]step{
-		{{[]string{"env", "list"}, ""}, {[]string{"env", "get", "A"}, ""}, {[]string{"env", "has", "A"}, ""}},
-		{{[]string{"env", "set", "A", "O'Brien"}, ""}, {[]string{"env", "get", "A"}, ""}, {[]string{"env"}, ""}},
-		{{[]string{"env", "set", "A"}, "piped\n"}, {[]string{"env", "set", "B"}, "multi\nline\n"}, {[]string{"env", "get", "B"}, ""},
-			{[]string{"env", "set", "A", "again"}, ""}, {[]string{"env", "list"}, ""}, {[]string{"env", "unset", "A"}, ""}, {[]string{"env", "list"}, ""}},
-		{{[]string{"env", "set", "A"}, ""}, {[]string{"env", "set", "1A", "x"}, ""}, {[]string{"env", "set"}, ""}, {[]string{"env", "set", "A", "b", "c"}, ""},
-			{[]string{"env", "frob"}, ""}, {[]string{"env", "get", "A", "B"}, ""}, {[]string{"env", "list", "x"}, ""}, {[]string{"env", "unset", "NOPE"}, ""}},
-		{{[]string{"project-env", "set", "K", "v"}, ""}, {[]string{"project-env", "get", "K"}, ""}, {[]string{"project-env", "list"}, ""}},
+	if code, out, _ := runCmd("piped\n", "env", "set", "A"); code != 0 || out != "" {
+		t.Fatalf("env set A: %d %q", code, out)
 	}
-	for i, seq := range seqs {
-		// Resolved: the bash recordings read back under one spelling
-		// (/var is a link to /private/var on macOS).
-		gproj, _ := filepath.EvalSymlinks(t.TempDir())
-		bproj, _ := filepath.EvalSymlinks(t.TempDir())
-		gst, _ := filepath.EvalSymlinks(t.TempDir())
-		bst, _ := filepath.EvalSymlinks(t.TempDir())
-		bfiles := []string{filepath.Join(bst, "env"), filepath.Join(bproj, ".agent-vm.env")}
-		var want bashref.Result
-		for _, s := range seq {
-			te := newTestEnv(t, nil)
-			te.state = state.Dir(gst)
-			te.io.Stdin = strings.NewReader(s.stdin)
-			t.Chdir(gproj)
-			t.Setenv("PWD", gproj)
-			code := te.main(context.Background(), s.args)
-			got := bashref.Result{Stdout: te.stdout.String(), Stderr: te.stderr.String(), Code: code}
-
-			want = bashStdin(t, bproj, []string{"AGENT_VM_STATE_DIR=" + bst}, s.stdin, bfiles, s.args...)
-			got.Stderr = strings.ReplaceAll(got.Stderr, gst, "STATE")
-			want.Stderr = strings.ReplaceAll(want.Stderr, bst, "STATE")
-			got.Stderr = strings.ReplaceAll(got.Stderr, gproj, "PROJ")
-			want.Stderr = strings.ReplaceAll(want.Stderr, bproj, "PROJ")
-			if got.Stdout != want.Stdout || got.Stderr != want.Stderr || got.Code != want.Code {
-				t.Errorf("seq %d, %q:\n go:   %+v\n bash: %+v", i, s.args, got, want)
-			}
+	if code, out, _ := runCmd("multi\nline\n", "env", "set", "B"); code != 0 || out != "" {
+		t.Fatalf("env set B: %d %q", code, out)
+	}
+	if code, out, _ := runCmd("", "env", "get", "B"); code != 0 || out != "multi\nline\n" {
+		t.Fatalf("env get B: %d %q", code, out)
+	}
+	if code, _, _ := runCmd("", "env", "has", "A"); code != 0 {
+		t.Fatalf("env has A: %d", code)
+	}
+	if code, out, _ := runCmd("", "env", "list"); code != 0 || out != "A\nB\n" {
+		t.Fatalf("env list: %d %q", code, out)
+	}
+	if code, _, _ := runCmd("", "env", "unset", "A"); code != 0 {
+		t.Fatalf("env unset A: %d", code)
+	}
+	if code, out, _ := runCmd("", "env", "list"); code != 0 || out != "B\n" {
+		t.Fatalf("env list after unset: %d %q", code, out)
+	}
+	for _, bad := range [][]string{{"env", "set"}, {"env", "set", "1A", "x"}, {"env", "set", "A", "b", "c"}, {"env", "frob"}, {"env", "get", "A", "B"}, {"env", "list", "x"}} {
+		if code, _, _ := runCmd("", bad...); code == 0 {
+			t.Errorf("invalid args %q succeeded", bad)
 		}
-		for j, f := range []string{filepath.Join(gst, "env"), filepath.Join(gproj, ".agent-vm.env")} {
-			gb, gerr := os.ReadFile(f)
-			bb, bok := want.Files[bfiles[j]]
-			if string(gb) != bb || (gerr == nil) != bok {
-				t.Errorf("seq %d: %s: go %q, bash %q", i, filepath.Base(f), gb, bb)
-			}
-			if gerr == nil {
-				if fi, _ := os.Stat(f); fi.Mode().Perm() != 0o600 {
-					t.Errorf("seq %d: %s mode %v", i, f, fi.Mode())
-				}
-			}
+	}
+	if code, _, _ := runCmd("", "project-env", "set", "K", "v"); code != 0 {
+		t.Fatalf("project-env set: %d", code)
+	}
+	if code, out, _ := runCmd("", "project-env", "get", "K"); code != 0 || out != "v\n" {
+		t.Fatalf("project-env get: %d %q", code, out)
+	}
+	for _, f := range []string{filepath.Join(st, "env"), filepath.Join(proj, ".agent-vm.env")} {
+		fi, err := os.Stat(f)
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: err=%v mode=%v", f, err, fi)
 		}
 	}
 }
 
-func bashStdin(t *testing.T, dir string, envs []string, stdin string, files []string, args ...string) bashref.Result {
-	t.Helper()
-	return bashref.Exec(t, bashref.Cmd{Dir: dir, Env: append([]string{"PWD=" + dir}, envs...), Stdin: stdin,
-		Snippet: `agent-vm "$@"`, Args: args, Files: files})
-}
-
-// After a set, the same warnings as 0.2 when git would commit the file.
-func TestProjectEnvGitBash(t *testing.T) {
+func TestProjectEnvGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	for _, tracked := range []bool{false, true} {
-		// Resolved, as above: git prints --show-toplevel resolved too.
 		gproj, _ := filepath.EvalSymlinks(t.TempDir())
-		bproj, _ := filepath.EvalSymlinks(t.TempDir())
-		for _, p := range []string{gproj, bproj} {
-			sub := filepath.Join(p, "sub")
-			os.MkdirAll(sub, 0o755)
-			exec.Command("git", "-C", p, "init", "-q").Run()
-			if tracked {
-				os.WriteFile(filepath.Join(sub, ".agent-vm.env"), []byte("X=1\n"), 0o600)
-				exec.Command("git", "-C", p, "add", "sub/.agent-vm.env").Run()
-			}
+		sub := filepath.Join(gproj, "sub")
+		os.MkdirAll(sub, 0o755)
+		exec.Command("git", "-C", gproj, "init", "-q").Run()
+		if tracked {
+			os.WriteFile(filepath.Join(sub, ".agent-vm.env"), []byte("X=1\n"), 0o600)
+			exec.Command("git", "-C", gproj, "add", "sub/.agent-vm.env").Run()
 		}
 		te := newTestEnv(t, nil)
-		t.Chdir(filepath.Join(gproj, "sub"))
-		t.Setenv("PWD", filepath.Join(gproj, "sub"))
+		t.Chdir(sub)
+		t.Setenv("PWD", sub)
 		code := te.main(context.Background(), []string{"project-env", "set", "K", "v"})
-		want := bashStdin(t, filepath.Join(bproj, "sub"), []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}, "", nil, "project-env", "set", "K", "v")
-		got := strings.ReplaceAll(te.stderr.String(), gproj, "PROJ")
-		if code != want.Code || got != strings.ReplaceAll(want.Stderr, bproj, "PROJ") || got == "" {
-			t.Errorf("tracked %v:\n go:   %d %q\n bash: %d %q", tracked, code, got, want.Code, want.Stderr)
+		if code != 0 || te.stderr.String() == "" {
+			t.Errorf("tracked %v: code=%d stderr=%q", tracked, code, te.stderr.String())
 		}
 	}
 }

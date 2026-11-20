@@ -237,7 +237,7 @@ func (h *Hub) Latest(eventType EventType) (Envelope, bool) {
 
 type controlWSQuery struct {
 	Since  uint64 `query:"since" description:"Last sequence number processed by the client; missed events after since are replayed"`
-	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,desktop.status)"`
+	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics)"`
 }
 
 // RegisterRoutes mounts GET /api/control/ws and registers all ControlWS payload
@@ -253,12 +253,11 @@ func (h *Hub) RegisterRoutes(reg *openapi.Registry) {
 	reg.RegisterSchema("ControlWsSafetyPayload", SafetyPayload{})
 	reg.RegisterSchema("ControlWsClaudeAccountsPayload", ClaudeAccountsPayload{})
 	reg.RegisterSchema("ControlWsDiagnosticsPayload", DiagnosticsPayload{})
-	reg.RegisterSchema("ControlWsDesktopStatusPayload", DesktopStatusPayload{})
 
 	reg.GET("/api/control/ws", openapi.Operation{
 		OperationID: "connectControlWS",
 		Summary:     "Sequence-numbered control-plane WebSocket event stream",
-		Description: "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, and desktop.status updates with ?since=<seq> ring-buffer replay.",
+		Description: "Multiplexes status, browser.event, downloads, safety, claude.accounts, and diagnostics updates with ?since=<seq> ring-buffer replay.",
 		Tags:        []string{"control"},
 		Query:       controlWSQuery{},
 		WebSocket:   true,

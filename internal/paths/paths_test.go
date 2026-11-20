@@ -1,10 +1,7 @@
 package paths
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/sylvinus/agent-vm/internal/bashref"
 )
 
 // simulateWindows makes the host a Windows one for the test.
@@ -57,16 +54,24 @@ func TestWindowsPaths(t *testing.T) {
 	}
 }
 
-func TestJoinBash(t *testing.T) {
-	cases := [][2]string{
-		{"/a/b", "c"}, {"/a/b/", "./c/"}, {"/a/b", "../c"}, {"/a/b", "../../.."}, {"/a/b", "../../../x"},
-		{"/", "x"}, {"/", ".."}, {"", "x"}, {"/a", "b//c/./d/../e"}, {"/a/b", ""}, {"C:", "Users/x/../y"},
-		{"/a", "../"}, {"/a/b", "c/.."},
-	}
-	for _, c := range cases {
-		r := bashref.Run(t, "", nil, "_agent_vm_path_join", c[0], c[1])
-		if want := strings.TrimSuffix(r.Stdout, "\n"); Join(c[0], c[1]) != want {
-			t.Errorf("Join(%q, %q) = %q, bash %q", c[0], c[1], Join(c[0], c[1]), want)
+func TestJoin(t *testing.T) {
+	for _, c := range [][3]string{
+		{"/a/b", "c", "/a/b/c"},
+		{"/a/b/", "./c/", "/a/b/c"},
+		{"/a/b", "../c", "/a/c"},
+		{"/a/b", "../../..", "/"},
+		{"/a/b", "../../../x", "/x"},
+		{"/", "x", "/x"},
+		{"/", "..", "/"},
+		{"", "x", "/x"},
+		{"/a", "b//c/./d/../e", "/a/b/c/e"},
+		{"/a/b", "", "/a/b"},
+		{"C:", "Users/x/../y", "C:/Users/y"},
+		{"/a", "../", "/"},
+		{"/a/b", "c/..", "/a/b"},
+	} {
+		if got := Join(c[0], c[1]); got != c[2] {
+			t.Errorf("Join(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
 	}
 }

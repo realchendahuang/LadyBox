@@ -49,13 +49,13 @@ GO_BUILD := CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -tags $(TAGS) -ldfl
 all: agent-vm
 
 # Lady Box ships a separate entry point with a mandatory proxy profile.
-ladybox: cage-ui assets tailnet-assets
+ladybox: cage-ui assets
 	$(GO_BUILD) -o _output/bin/ladybox$(EXE) ./cmd/cage
 ifeq ($(GOOS),darwin)
 	codesign -f --entitlements third_party/lima/vz.entitlements -s - _output/bin/ladybox
 endif
 
-cage: cage-ui assets tailnet-assets
+cage: cage-ui assets
 	$(GO_BUILD) -o _output/bin/cage$(EXE) ./cmd/cage
 ifeq ($(GOOS),darwin)
 	codesign -f --entitlements third_party/lima/vz.entitlements -s - _output/bin/cage
@@ -121,7 +121,6 @@ test: test-go
 
 test-go:
 	$(GO) test -tags $(TAGS) . ./cmd/... ./internal/...
-	cd tools/tailnet && GOFLAGS= $(GO) test ./...
 
 # The Windows build and its tests compile and vet, from any OS. The Windows
 # paths' logic is tested everywhere (paths.Windows); the tests themselves
@@ -158,10 +157,3 @@ fuzz:
 clean:
 	rm -rf _output
 	find $(ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +
-
-.PHONY: tailnet-assets
-tailnet-assets:
-	bash scripts/build-tailnet.sh linux amd64 "$(CURDIR)/_output/tailnet/cage-tailnet-linux-amd64"
-	bash scripts/build-tailnet.sh linux arm64 "$(CURDIR)/_output/tailnet/cage-tailnet-linux-arm64"
-	gzip -n -c _output/tailnet/cage-tailnet-linux-amd64 > internal/tailnetassets/assets/cage-tailnet-linux-amd64.gz
-	gzip -n -c _output/tailnet/cage-tailnet-linux-arm64 > internal/tailnetassets/assets/cage-tailnet-linux-arm64.gz

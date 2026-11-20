@@ -29,15 +29,9 @@ func TestBrowserVisibilityUsesGuestControllerAndIndependentDemand(t *testing.T) 
 		},
 	}
 	svc := New(Deps{
-		Runtime:               rt,
-		GuestAPI:              guestAPI,
-		DesktopVisibilityHook: func(bool) error { return nil },
+		Runtime:  rt,
+		GuestAPI: guestAPI,
 	})
-	desktop, err := svc.AcquireDesktopView()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer desktop()
 	first, err := svc.AcquireBrowserView()
 	if err != nil {
 		t.Fatal(err)
@@ -63,41 +57,6 @@ func TestBrowserVisibilityUsesGuestControllerAndIndependentDemand(t *testing.T) 
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Desktop viewing prevented the browser from hiding")
-	}
-}
-
-func TestPhoneDesktopCloseReleasesOnlyPhoneDisplay(t *testing.T) {
-	rt := newFakeRuntime(t)
-	changes := make(chan bool, 4)
-	svc := New(Deps{
-		Runtime:               rt,
-		DesktopVisibilityHook: func(show bool) error { changes <- show; return nil },
-	})
-	computer, err := svc.AcquireDesktopView()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !<-changes {
-		t.Fatal("computer not shown")
-	}
-	phone, err := svc.AcquireDesktopView()
-	if err != nil {
-		t.Fatal(err)
-	}
-	phone()
-	select {
-	case show := <-changes:
-		t.Fatalf("phone close changed computer display to %t", show)
-	case <-time.After(600 * time.Millisecond):
-	}
-	computer()
-	select {
-	case show := <-changes:
-		if show {
-			t.Fatal("last computer close did not hide")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("phone lease leaked")
 	}
 }
 

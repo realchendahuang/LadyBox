@@ -95,8 +95,8 @@ func TestStorageFirstSelectionAndMigrationThroughWorkbench(t *testing.T) {
 }
 
 func TestStorageChangeRequiresLocalVMStorage(t *testing.T) {
-	h := newTestHarness(t, func(d *Deps) { d.ClientOnly = true })
+	h := newTestHarness(t, func(d *Deps) { d.DesktopEntry = true })
 	if r := h.req("POST", "/api/environment/storage", h.svc.origin, "{}", true, false); r.Code != http.StatusConflict {
-		t.Fatalf("client-only controller accepted storage request: %d", r.Code)
+		t.Fatalf("desktop gateway accepted local storage request: %d", r.Code)
 	}
 }

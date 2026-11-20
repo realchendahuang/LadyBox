@@ -22,10 +22,8 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/usererror"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -51,10 +49,8 @@ type Deps struct {
 	Proxy    core.ProxyGateController
 	Browser  core.BrowserController
 	Projects core.ProjectResolver
-	Desktop  core.DesktopController
 	Accounts core.AccountInspector
 	Terminal core.TerminalInspector
-	Tailnet  core.TailnetController
 	Auth     core.AuthProvider
 	Events   core.EventPublisher
 	Assets   core.EmbeddedAssets
@@ -91,12 +87,10 @@ type Service struct {
 	locations            map[string]core.Location
 	terminalExit         map[string]core.NetworkObservation
 	browserExit          map[string]core.NetworkObservation
-	macOSExitCandidate   *core.MacOSExitCandidate
 	recovery             networkRecoveryState
 	consecutiveLockSkips int
 	checkCancel          context.CancelFunc
 	monitorCancel        context.CancelFunc
-	windowsNetwork       *windowsHostNetwork
 }
 
 var _ core.SafetyController = (*Service)(nil)
@@ -115,13 +109,6 @@ type SafetyExportResponse struct {
 }
 
 type guestObservation struct {
-	Remote                 *windowsRemoteEvidence `json:"remote,omitempty"`
-	IPv6UnscopedAbsent     bool                   `json:"ipv6_unscoped_absent,omitempty"`
-	IPv6Unbound            core.MacIPv6Probe      `json:"ipv6_unbound,omitempty"`
-	IPv6Scoped             []core.MacIPv6Probe    `json:"ipv6_scoped,omitempty"`
-	IPv6LinkSent           bool                   `json:"ipv6_link_sent,omitempty"`
-	IPv6LinkInterfaceValid bool                   `json:"ipv6_link_interface_valid,omitempty"`
-
 	ProcessLocale       string                  `json:"process_locale,omitempty"`
 	SystemLocale        string                  `json:"system_locale,omitempty"`
 	SystemLanguage      string                  `json:"system_language,omitempty"`
@@ -169,74 +156,6 @@ type browserObservation struct {
 	Network          core.NetworkObservation `json:"network"`
 }
 
-func (g guestObservation) toMacOS() core.MacOSGuestObservation {
-	scoped := append([]core.MacIPv6Probe(nil), g.IPv6Scoped...)
-	return core.MacOSGuestObservation{
-		IPv6UnscopedAbsent:     g.IPv6UnscopedAbsent,
-		IPv6Unbound:            g.IPv6Unbound,
-		IPv6Scoped:             scoped,
-		IPv6LinkSent:           g.IPv6LinkSent,
-		IPv6LinkInterfaceValid: g.IPv6LinkInterfaceValid,
-		ProcessLocale:          g.ProcessLocale,
-		SystemLocale:           g.SystemLocale,
-		SystemLanguage:         g.SystemLanguage,
-		TZ:                     g.TZ,
-		Lang:                   g.Lang,
-		LCAll:                  g.LCAll,
-		SystemTimezone:         g.SystemTimezone,
-		LocaleValid:            g.LocaleValid,
-		LocaltimeTarget:        g.LocaltimeTarget,
-		UnixTimeMs:             g.UnixTimeMs,
-		UTCOffsetExpected:      g.UTCOffsetExpected,
-		UTCOffsetActual:        g.UTCOffsetActual,
-		UTCOffsetSystem:        g.UTCOffsetSystem,
-		PublicConnected:        g.PublicConnected,
-		ManagementConnected:    g.ManagementConnected,
-		IPv6Connected:          g.IPv6Connected,
-		IPv6DefaultRoutes:      g.IPv6DefaultRoutes,
-		UDPAttempted:           g.UDPAttempted,
-		PublicDNSAnswered:      g.PublicDNSAnswered,
-		PrivateFile:            g.PrivateFile,
-		SharedFile:             g.SharedFile,
-		Egress:                 g.Egress,
-		DNS:                    g.DNS,
-	}
-}
-
-func guestObservationFromMacOS(v core.MacOSGuestObservation) guestObservation {
-	scoped := append([]core.MacIPv6Probe(nil), v.IPv6Scoped...)
-	return guestObservation{
-		IPv6UnscopedAbsent:     v.IPv6UnscopedAbsent,
-		IPv6Unbound:            v.IPv6Unbound,
-		IPv6Scoped:             scoped,
-		IPv6LinkSent:           v.IPv6LinkSent,
-		IPv6LinkInterfaceValid: v.IPv6LinkInterfaceValid,
-		ProcessLocale:          v.ProcessLocale,
-		SystemLocale:           v.SystemLocale,
-		SystemLanguage:         v.SystemLanguage,
-		TZ:                     v.TZ,
-		Lang:                   v.Lang,
-		LCAll:                  v.LCAll,
-		SystemTimezone:         v.SystemTimezone,
-		LocaleValid:            v.LocaleValid,
-		LocaltimeTarget:        v.LocaltimeTarget,
-		UnixTimeMs:             v.UnixTimeMs,
-		UTCOffsetExpected:      v.UTCOffsetExpected,
-		UTCOffsetActual:        v.UTCOffsetActual,
-		UTCOffsetSystem:        v.UTCOffsetSystem,
-		PublicConnected:        v.PublicConnected,
-		ManagementConnected:    v.ManagementConnected,
-		IPv6Connected:          v.IPv6Connected,
-		IPv6DefaultRoutes:      v.IPv6DefaultRoutes,
-		UDPAttempted:           v.UDPAttempted,
-		PublicDNSAnswered:      v.PublicDNSAnswered,
-		PrivateFile:            v.PrivateFile,
-		SharedFile:             v.SharedFile,
-		Egress:                 v.Egress,
-		DNS:                    v.DNS,
-	}
-}
-
 // New constructs a safety Service with a structured domain logger and background errgroup.
 func New(deps Deps) *Service {
 	logger := deps.Logger
@@ -263,15 +182,14 @@ func New(deps Deps) *Service {
 	}
 }
 
-// Close cancels safety monitors, stops any Windows packet helper, and waits for background workers.
+// Close cancels safety monitors and waits for background workers.
 func (s *Service) Close() error {
 	s.CancelMonitor()
 	s.bgCancel()
-	s.CloseWindowsNetwork()
 	return s.bgGroup.Wait()
 }
 
-// RegisterRoutes mounts safety, device-check, and macOS exit-policy endpoints on reg.
+// RegisterRoutes mounts safety and device-check endpoints on reg.
 func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 	reg.POST("/api/safety/check", openapi.Operation{
 		OperationID: "runSafetyCheck",
@@ -305,15 +223,6 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 		Response:    DeviceCheckReport{},
 		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusUnsupportedMediaType},
 	}, s.deviceCheck)
-
-	reg.POST("/api/macos/exit-policy", openapi.Operation{
-		OperationID: "bindMacOSExitPolicy",
-		Summary:     "Bind the measured macOS exit IP as a static exit policy",
-		Tags:        []string{"safety"},
-		Request:     BindMacOSExitRequest{},
-		Response:    core.Job{},
-		Errors:      []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusUnsupportedMediaType, http.StatusServiceUnavailable},
-	}, s.bindMacOSExit)
 }
 
 func (s *Service) profile() string {
@@ -366,20 +275,6 @@ func (s *Service) controlContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(s.lifetimeContext(), 5*time.Second)
 }
 
-func (s *Service) macOSProfile() *guestos.MacOSProfile {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.MacOSProfile()
-	}
-	return nil
-}
-
-func (s *Service) windowsProfile() *guestos.WindowsProfile {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.WindowsProfile()
-	}
-	return nil
-}
-
 func (s *Service) envDir() string {
 	if s.deps.Guest != nil {
 		return s.deps.Guest.EnvironmentDir()
@@ -417,10 +312,6 @@ func (s *Service) safetyLock() sync.Locker {
 func (s *Service) safetyCheck(c *gin.Context) {
 	if s.deps.Jobs == nil {
 		core.AbortErrorCode(c, http.StatusServiceUnavailable, "jobs_unavailable", "任务调度服务尚未就绪")
-		return
-	}
-	if s.macOSProfile() != nil {
-		s.deps.Jobs.Launch(c, "safety", s.CheckMacOSNetwork)
 		return
 	}
 	s.deps.Jobs.Launch(c, "safety", s.RunSafetyCheck)
@@ -535,7 +426,6 @@ func (s *Service) ClearExitObservations() {
 	s.terminalExit = make(map[string]core.NetworkObservation)
 	s.browserExit = make(map[string]core.NetworkObservation)
 	s.location = nil
-	s.macOSExitCandidate = nil
 	s.lastTraceVerifiedAt = time.Time{}
 	s.lastTraceVerifiedIP = ""
 	s.lastTraceConfig = ""
@@ -586,14 +476,9 @@ func (s *Service) SafetySnapshot() core.SafetySnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := core.SafetySnapshot{
-		Error:                 s.safetyError,
-		ExitIP:                s.exitIP,
-		VerifiedAt:            s.verifiedAt,
-		WindowsNetworkRunning: s.windowsNetwork != nil,
-	}
-	if s.macOSExitCandidate != nil {
-		c := *s.macOSExitCandidate
-		snap.MacOSExitCandidate = &c
+		Error:      s.safetyError,
+		ExitIP:     s.exitIP,
+		VerifiedAt: s.verifiedAt,
 	}
 	if s.gate != nil {
 		g := *s.gate
@@ -803,12 +688,6 @@ func (s *Service) FinishLocationProbe(cfg cage.Config, loc core.Location, probeE
 }
 
 func (s *Service) guestObservation(ctx context.Context, input map[string]any) (guestObservation, error) {
-	if s.windowsProfile() != nil {
-		return s.windowsGuestObservation(ctx, input)
-	}
-	if s.macOSProfile() != nil {
-		return s.macOSGuestObservation(ctx, input)
-	}
 	if s.deps.Guest == nil {
 		return guestObservation{}, errors.New("客机执行服务尚未就绪")
 	}
@@ -829,9 +708,6 @@ func (s *Service) guestObservation(ctx context.Context, input map[string]any) (g
 }
 
 func (s *Service) browserObservation(ctx context.Context, cfg cage.Config, network bool) (browserObservation, error) {
-	if s.macOSProfile() != nil {
-		return s.macOSBrowserObservation(ctx, cfg, network)
-	}
 	if s.deps.GuestAPI == nil || s.deps.Runtime == nil {
 		return browserObservation{}, errors.New("浏览器检测通道尚未就绪")
 	}
@@ -847,7 +723,7 @@ func (s *Service) browserObservation(ctx context.Context, cfg cage.Config, netwo
 
 func (s *Service) browserExitObservation(ctx context.Context, cfg cage.Config) (browserObservation, error) {
 	observation, err := s.browserObservation(ctx, cfg, true)
-	if err != nil || s.browserSettingsIssue(observation, cfg) != "" ||
+	if err != nil || browserSettingsMismatch(observation, cfg) != "" ||
 		(observation.Network.Status != 0 && observation.Network.Status != http.StatusServiceUnavailable) {
 		return observation, err
 	}
@@ -1031,24 +907,13 @@ func (s *Service) ipv6PolicyVerified(v guestObservation, before, after cage.Gate
 	if v.IPv6Connected || !after.PolicyVerified {
 		return false
 	}
-	if s.macOSProfile() != nil {
-		return networkLayout && (macOSIPv6LinkVerified(v, before, after) ||
-			(v.IPv6DefaultRoutes == 0 && v.IPv6UnscopedAbsent && v.IPv6Unbound.Result == "no-route"))
-	}
-	if s.windowsProfile() == nil && (v.IPv6GlobalAddresses == nil || *v.IPv6GlobalAddresses != 0) {
+	if v.IPv6GlobalAddresses == nil || *v.IPv6GlobalAddresses != 0 {
 		return false
 	}
 	return v.IPv6DefaultRoutes == 0 || after.Counters.IPv6Denied > before.Counters.IPv6Denied
 }
 
 func (s *Service) inspectVMLayout() (bool, bool) {
-	if s.windowsProfile() != nil {
-		return s.windowsVMLayout()
-	}
-	if s.macOSProfile() != nil {
-		ok := macOSVMLayout(s.profile())
-		return ok, ok
-	}
 	if s.deps.Guest != nil {
 		return s.deps.Guest.InspectVMLayout()
 	}
@@ -1264,11 +1129,8 @@ func reportHasUnknown(report cage.SafetyReport) bool {
 	return false
 }
 
-// RunSafetyCheck runs the full verification suite for Linux or Windows guests and opens the egress gate on pass.
+// RunSafetyCheck runs the full verification suite for Linux guests and opens the egress gate on pass.
 func (s *Service) RunSafetyCheck() error {
-	if s.macOSProfile() != nil {
-		return s.CheckMacOSNetwork()
-	}
 	if !s.vmRunning() {
 		return errors.New("请先启动环境再进行网络检测")
 	}
@@ -1326,141 +1188,110 @@ func (s *Service) RunSafetyCheck() error {
 	}()
 
 	s.setMessage("正在验证离线约束、共享文件与系统配置…")
-	wp := s.windowsProfile()
-	linuxProbe := wp == nil && s.macOSProfile() == nil
-	remoteWindows := wp != nil && wp.Remote()
 
 	var boundary guestObservation
 	var boundaryErr error
 	var afterGate cage.GateStatus
 	var gateErr error
 
-	if remoteWindows {
-		boundary, afterGate, boundaryErr = s.remoteWindowsBoundary(ctx, cfg, client, set)
-		if boundaryErr != nil {
-			s.mu.Lock()
-			s.safetyError = boundaryErr.Error()
-			s.mu.Unlock()
-			s.publishSafety()
-			return boundaryErr
+	privateFile, err := os.CreateTemp(s.profile(), ".ws-private-probe-*")
+	if err != nil {
+		return usererror.Wrap("创建宿主私有隔离检查文件", err, "请确认环境配置目录存在且可写")
+	}
+	defer os.Remove(privateFile.Name())
+	defer privateFile.Close()
+
+	shareRoot := s.envDir()
+	sharedFile, err := os.CreateTemp(shareRoot, ".ws-share-probe-*")
+	if err != nil {
+		return usererror.Wrap("创建项目共享检查文件", err, "请确认环境目录仍存在且可写")
+	}
+	defer os.Remove(sharedFile.Name())
+	defer sharedFile.Close()
+	challenge := core.RandomToken()
+	if _, err = sharedFile.WriteString(challenge); err != nil {
+		return err
+	}
+	_ = sharedFile.Sync()
+
+	boundaryInput := boundaryProbeInput(originPortFromURL(s.origin()), report.ID, privateFile.Name(), sharedFile.Name(), challenge)
+	boundaryInput["timezone"] = cfg.Timezone
+	if host, port := guestProxyEndpoint(cfg, boundaryInput["management_host"].(string)); port != 0 {
+		boundaryInput["proxy_host"], boundaryInput["proxy_port"] = host, port
+	}
+
+	boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
+	if boundaryErr == nil && guestClockSkewIssue(boundary, time.Now()) != "" && s.deps.Guest != nil {
+		if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+			if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
+				boundary.UnixTimeMs = refreshed.UnixTimeMs
+				boundary.UTCOffsetActual = refreshed.UTCOffsetActual
+				boundary.UTCOffsetSystem = refreshed.UTCOffsetSystem
+				boundary.UTCOffsetExpected = refreshed.UTCOffsetExpected
+			}
 		}
-		if skew := guestClockSkewIssue(boundary, time.Now()); skew != "" {
-			set("guest_settings", cage.CheckFailed, skew, "同步云端主机系统时钟后重新检测")
-		}
+	}
+
+	sharesOK, netLayoutOK := s.inspectVMLayout()
+	sharedData, _ := os.ReadFile(sharedFile.Name())
+	if boundaryErr != nil {
+		set("filesystem_boundary", cage.CheckUnknown, boundaryErr.Error(), "确认环境就绪后重新检测")
+		set("management_boundary", cage.CheckUnknown, boundaryErr.Error(), "重新检测")
+		set("guest_settings", cage.CheckUnknown, boundaryErr.Error(), "重新检测")
 	} else {
-		privateFile, err := os.CreateTemp(s.profile(), ".ws-private-probe-*")
-		if err != nil {
-			return usererror.Wrap("创建宿主私有隔离检查文件", err, "请确认环境配置目录存在且可写")
-		}
-		defer os.Remove(privateFile.Name())
-		defer privateFile.Close()
-
-		shareRoot := s.envDir()
-		sharedFile, err := os.CreateTemp(shareRoot, ".ws-share-probe-*")
-		if err != nil {
-			return usererror.Wrap("创建项目共享检查文件", err, "请确认环境目录仍存在且可写")
-		}
-		defer os.Remove(sharedFile.Name())
-		defer sharedFile.Close()
-		challenge := core.RandomToken()
-		if _, err = sharedFile.WriteString(challenge); err != nil {
-			return err
-		}
-		_ = sharedFile.Sync()
-
-		boundaryInput := boundaryProbeInput(originPortFromURL(s.origin()), report.ID, privateFile.Name(), sharedFile.Name(), challenge)
-		boundaryInput["timezone"] = cfg.Timezone
-		if wp != nil {
-			if err := s.windowsBoundaryInput(shareRoot, privateFile.Name(), sharedFile.Name(), challenge, boundaryInput); err != nil {
-				return err
-			}
-		}
-		if containerenv.Configured(s.profile()) {
-			boundaryInput["management_host"] = containerenv.GatewayIP
-		}
-		if linuxProbe {
-			if host, port := guestProxyEndpoint(cfg, boundaryInput["management_host"].(string)); port != 0 {
-				boundaryInput["proxy_host"], boundaryInput["proxy_port"] = host, port
-			}
-		}
-
-		boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
-		if boundaryErr == nil && linuxProbe && guestClockSkewIssue(boundary, time.Now()) != "" && s.deps.Guest != nil {
-			if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
-				if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
-					boundary.UnixTimeMs = refreshed.UnixTimeMs
-					boundary.UTCOffsetActual = refreshed.UTCOffsetActual
-					boundary.UTCOffsetSystem = refreshed.UTCOffsetSystem
-					boundary.UTCOffsetExpected = refreshed.UTCOffsetExpected
-				}
-			}
-		}
-
-		sharesOK, netLayoutOK := s.inspectVMLayout()
-		sharedData, _ := os.ReadFile(sharedFile.Name())
-		if boundaryErr != nil {
-			set("filesystem_boundary", cage.CheckUnknown, boundaryErr.Error(), "确认环境就绪后重新检测")
-			set("management_boundary", cage.CheckUnknown, boundaryErr.Error(), "重新检测")
-			set("guest_settings", cage.CheckUnknown, boundaryErr.Error(), "重新检测")
+		if filesystemBoundaryVerified(sharesOK, boundary, string(sharedData), challenge, false) {
+			set("filesystem_boundary", cage.CheckPassed, "私有目录不可读取，项目工作区读写正常", "")
 		} else {
-			if filesystemBoundaryVerified(sharesOK, boundary, string(sharedData), challenge, false) {
-				set("filesystem_boundary", cage.CheckPassed, "私有目录不可读取，项目工作区读写正常", "")
-			} else {
-				set("filesystem_boundary", cage.CheckFailed, fmt.Sprintf("shares=%t private=%s shared=%t", sharesOK, boundary.PrivateFile, boundary.SharedFile), "请重启环境使磁盘隔离和目录授权生效")
-			}
-			hostIssue, hostConfirmed := hostReachIssue(boundary, linuxProbe, cfg.ProxyURL != "")
-			if !boundary.ManagementConnected && !hostConfirmed && hostIssue == "" {
-				set("management_boundary", cage.CheckPassed, "客机无法直连宿主管理端口与代理端口", "")
-			} else if boundary.ManagementConnected || hostConfirmed {
-				set("management_boundary", cage.CheckFailed, firstNonEmpty(hostIssue, "客机可直接访问宿主管理服务"), "检查环境网络隔离策略")
-			} else {
-				set("management_boundary", cage.CheckUnknown, hostIssue, "重试网络检测")
-			}
-			if s.guestSettingsOK(boundary, cfg) {
-				set("guest_settings", cage.CheckPassed, fmt.Sprintf("timezone=%s locale=%s", cfg.Timezone, cfg.Locale), "")
-			} else {
-				mismatch := linuxGuestSettingsMismatch(boundary, cfg)
-				if mismatch == "" {
-					mismatch = fmt.Sprintf("时区或语言不匹配: tz=%s system=%s locale=%s/%s", boundary.TZ, boundary.SystemTimezone, boundary.ProcessLocale, boundary.SystemLocale)
-				}
-				set("guest_settings", cage.CheckFailed, mismatch, "重新保存设置或重启环境同步时区/语言")
-			}
+			set("filesystem_boundary", cage.CheckFailed, fmt.Sprintf("shares=%t private=%s shared=%t", sharesOK, boundary.PrivateFile, boundary.SharedFile), "请重启环境使磁盘隔离和目录授权生效")
 		}
+		hostIssue, hostConfirmed := hostReachIssue(boundary, true, cfg.ProxyURL != "")
+		if !boundary.ManagementConnected && !hostConfirmed && hostIssue == "" {
+			set("management_boundary", cage.CheckPassed, "客机无法直连宿主管理端口与代理端口", "")
+		} else if boundary.ManagementConnected || hostConfirmed {
+			set("management_boundary", cage.CheckFailed, firstNonEmpty(hostIssue, "客机可直接访问宿主管理服务"), "检查环境网络隔离策略")
+		} else {
+			set("management_boundary", cage.CheckUnknown, hostIssue, "重试网络检测")
+		}
+		if guestSettingsMatch(boundary, cfg) {
+			set("guest_settings", cage.CheckPassed, fmt.Sprintf("timezone=%s locale=%s", cfg.Timezone, cfg.Locale), "")
+		} else {
+			mismatch := linuxGuestSettingsMismatch(boundary, cfg)
+			if mismatch == "" {
+				mismatch = fmt.Sprintf("时区或语言不匹配: tz=%s system=%s locale=%s/%s", boundary.TZ, boundary.SystemTimezone, boundary.ProcessLocale, boundary.SystemLocale)
+			}
+			set("guest_settings", cage.CheckFailed, mismatch, "重新保存设置或重启环境同步时区/语言")
+		}
+	}
 
-		afterGate, gateErr = client.Status(ctx)
-		if gateErr == nil {
-			s.PublishGate(afterGate)
-		}
-		if boundaryErr == nil && gateErr == nil && netLayoutOK && afterGate.PolicyVerified && !boundary.PublicConnected {
-			set("egress_policy", cage.CheckPassed, "无直连网卡及有效策略验证通过", "")
-		} else if boundaryErr != nil || gateErr != nil {
-			set("egress_policy", cage.CheckUnknown, firstNonEmpty(errString(boundaryErr), errString(gateErr)), "重新检测")
-		} else {
-			set("egress_policy", cage.CheckFailed, "环境存在未隔离网络路径或策略校验未通过", "重启环境并确保受控代理生效")
-		}
-		if boundaryErr == nil && !boundary.PublicConnected {
-			set("udp_policy", cage.CheckPassed, "UDP 出站已禁用", "")
-		} else if boundaryErr != nil {
-			set("udp_policy", cage.CheckUnknown, boundaryErr.Error(), "重试网络检测")
-		} else {
-			set("udp_policy", cage.CheckFailed, "检测到直连 UDP 出站", "确认 UDP 出站阻断策略")
-		}
-		if boundaryErr == nil && gateErr == nil && s.ipv6PolicyVerified(boundary, state, afterGate, netLayoutOK) {
-			set("ipv6_policy", cage.CheckPassed, "未发现未受控 IPv6 公网通路", "")
-		} else if boundaryErr != nil || gateErr != nil {
-			set("ipv6_policy", cage.CheckUnknown, "IPv6 状态尚不明确", "重试网络检测")
-		} else {
-			set("ipv6_policy", cage.CheckFailed, "检测到未受控 IPv6 路由或地址", "关闭 IPv6 或重启环境")
-		}
+	afterGate, gateErr = client.Status(ctx)
+	if gateErr == nil {
+		s.PublishGate(afterGate)
+	}
+	if boundaryErr == nil && gateErr == nil && netLayoutOK && afterGate.PolicyVerified && !boundary.PublicConnected {
+		set("egress_policy", cage.CheckPassed, "无直连网卡及有效策略验证通过", "")
+	} else if boundaryErr != nil || gateErr != nil {
+		set("egress_policy", cage.CheckUnknown, firstNonEmpty(errString(boundaryErr), errString(gateErr)), "重新检测")
+	} else {
+		set("egress_policy", cage.CheckFailed, "环境存在未隔离网络路径或策略校验未通过", "重启环境并确保受控代理生效")
+	}
+	if boundaryErr == nil && !boundary.PublicConnected {
+		set("udp_policy", cage.CheckPassed, "UDP 出站已禁用", "")
+	} else if boundaryErr != nil {
+		set("udp_policy", cage.CheckUnknown, boundaryErr.Error(), "重试网络检测")
+	} else {
+		set("udp_policy", cage.CheckFailed, "检测到直连 UDP 出站", "确认 UDP 出站阻断策略")
+	}
+	if boundaryErr == nil && gateErr == nil && s.ipv6PolicyVerified(boundary, state, afterGate, netLayoutOK) {
+		set("ipv6_policy", cage.CheckPassed, "未发现未受控 IPv6 公网通路", "")
+	} else if boundaryErr != nil || gateErr != nil {
+		set("ipv6_policy", cage.CheckUnknown, "IPv6 状态尚不明确", "重试网络检测")
+	} else {
+		set("ipv6_policy", cage.CheckFailed, "检测到未受控 IPv6 路由或地址", "关闭 IPv6 或重启环境")
 	}
 
 	hostIP, hostErr := probeHostExitIP(ctx, cfg)
-	network := boundary
-	var networkErr error
-	if wp == nil {
-		network, networkErr = s.guestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
-	}
-	if !remoteWindows && networkErr == nil && network.PublicConnected {
+	network, networkErr := s.guestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
+	if networkErr == nil && network.PublicConnected {
 		set("egress_policy", cage.CheckFailed, "网络探测阶段检测到未隔离公网连接", "重启环境并确保受控代理生效")
 	}
 
@@ -1470,26 +1301,18 @@ func (s *Service) RunSafetyCheck() error {
 		set("proxy_transport", cage.CheckUnknown, fmt.Sprintf("status=%d err=%v", network.Egress.Status, networkErr), "检查代理连接与环境网络状态")
 	}
 
-	if remoteWindows {
-		if network.DNS.Status == 200 && remoteWindowsDNSBlocked(boundary) {
-			set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
-		} else {
-			set("dns_transport", cage.CheckFailed, "云端公共 DNS 探测未完整拦截", "关闭非受控 DNS 通路")
-		}
+	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary, true)
+	if networkErr == nil && network.DNS.Status == 200 && !boundary.PublicDNSAnswered && dnsIssue == "" {
+		set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
+	} else if dnsConfirmed || (boundaryErr == nil && boundary.PublicDNSAnswered) {
+		set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "客机可直连公共 DNS"), "关闭非受控 DNS 通路")
 	} else {
-		dnsIssue, dnsConfirmed := dnsBypassIssue(boundary, linuxProbe)
-		if networkErr == nil && network.DNS.Status == 200 && !boundary.PublicDNSAnswered && dnsIssue == "" {
-			set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
-		} else if dnsConfirmed || (boundaryErr == nil && boundary.PublicDNSAnswered) {
-			set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "客机可直连公共 DNS"), "关闭非受控 DNS 通路")
-		} else {
-			set("dns_transport", cage.CheckUnknown, firstNonEmpty(dnsIssue, "DNS 探测未完成"), "重试网络检测")
-		}
+		set("dns_transport", cage.CheckUnknown, firstNonEmpty(dnsIssue, "DNS 探测未完成"), "重试网络检测")
 	}
 
 	browser, browserErr := s.browserExitObservation(ctx, cfg)
 	if browserErr == nil {
-		if issue := s.browserSettingsIssue(browser, cfg); issue == "" {
+		if issue := browserSettingsMismatch(browser, cfg); issue == "" {
 			set("browser_settings", cage.CheckPassed, "浏览器诊断页面读到客机平台；实际时区与首选语言符合已应用配置", "")
 		} else {
 			set("browser_settings", cage.CheckFailed, issue, "更新环境组件以补齐浏览器语言包并应用已保存设置；仍失败时查看各字段的期望值与实际值")
@@ -1499,13 +1322,7 @@ func (s *Service) RunSafetyCheck() error {
 	}
 
 	faultStart, faultErr := client.SetFault(ctx, true)
-	var faultTerm guestObservation
-	var faultTermErr error
-	if wp != nil {
-		faultTerm, faultTermErr = s.windowsGuestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
-	} else {
-		faultTerm, faultTermErr = s.guestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
-	}
+	faultTerm, faultTermErr := s.guestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
 	faultBrowser, faultBrowserErr := s.browserObservation(ctx, cfg, true)
 	_, _ = client.SetFault(ctx, false)
 	faultEnd, faultEndErr := client.Status(ctx)
@@ -1711,17 +1528,6 @@ func (s *Service) MonitorNetworkTick() {
 		} else {
 			timing.stage("exit_ip")
 		}
-		if s.macOSProfile() != nil && s.deps.Browser != nil {
-			unchanged := s.recheckMacOSBrowserSettings(tickCtx, cfg)
-			timing.stage("browser_settings")
-			if !unchanged {
-				const reason = "macOS 隔离浏览器设置或进程与已保存配置不一致，外网保持关闭"
-				_ = s.RevokeNetworkNow(reason, false)
-				s.SetMonitorError(reason)
-				timing.record("browser_revoked", skips, errors.New(reason))
-				return
-			}
-		}
 	} else {
 		s.RecoverNetwork()
 		timing.stage("recovery")
@@ -1738,9 +1544,6 @@ func (s *Service) MonitorNetworkTick() {
 func (s *Service) CheckNetworkIfWanted() error {
 	if s.NetworkPaused() {
 		return nil
-	}
-	if s.macOSProfile() != nil {
-		return s.CheckMacOSNetwork()
 	}
 	return s.RunSafetyCheck()
 }

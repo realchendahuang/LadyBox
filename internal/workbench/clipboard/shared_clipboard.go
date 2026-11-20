@@ -23,7 +23,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/sync/errgroup"
 )
@@ -76,57 +75,13 @@ type clipboardFileLease struct {
 	release func()
 }
 
-// ClipboardUploadCommand builds a guest helper command configured to upload
-// host files via the clipboard helper protocol on Windows or macOS guests.
-func (s *Service) ClipboardUploadCommand(ctx context.Context) (*exec.Cmd, error) {
-	cmd, _, err := s.clipboardCommand(ctx, "upload", clipboardFileSelection{})
-	return cmd, err
-}
-
-// The profile chooses the transport. A guest file selection can never choose
-// an executable, account, remote command or host path.
+// The guest session helper runs inside the Linux guest via SSH.
 func (s *Service) clipboardCommand(ctx context.Context, operation string, selection clipboardFileSelection) (*exec.Cmd, string, error) {
 	if s.deps.Runtime == nil {
 		return nil, "", errors.New("运行环境不可用")
 	}
-	profile := s.deps.Runtime.Profile()
-	win, err := guestos.LoadWindowsProfile(profile)
-	if err != nil {
-		return nil, "", err
-	}
-	mac := s.deps.Runtime.MacOSProfile()
-	if win != nil {
-		if mac != nil {
-			return nil, "", errors.New("客机绑定冲突")
-		}
-		var args []string
-		if operation == "export" {
-			args = append(args, "--paths-stdin")
-		}
-		cmd, err := guestos.WindowsRelayCommand(ctx, profile, operation, args...)
-		if err == nil && operation == "export" {
-			data, _ := json.Marshal(selection.Paths)
-			cmd.Stdin = bytes.NewReader(data)
-		}
-		return cmd, "guest", err
-	}
 	if s.deps.Guest == nil {
 		return nil, "", errors.New("工作区命令执行器不可用")
-	}
-	if mac != nil {
-		if operation != "stream" && operation != "import" && operation != "export" && operation != "upload" && operation != "request" {
-			return nil, "", errors.New("剪贴板操作无效")
-		}
-		if operation == "export" && selection.User != "guest" {
-			return nil, "", errors.New("剪贴板文件来源无效")
-		}
-		command := "exec '/Applications/Workspace Clipboard.app/Contents/MacOS/WsGuestClipboard' --client " + operation
-		cmd := s.deps.Guest.SSHCommand(ctx, "-T", s.deps.Guest.SSHTarget(), "--", command)
-		if operation == "export" {
-			data, _ := json.Marshal(selection.Paths)
-			cmd.Stdin = bytes.NewReader(data)
-		}
-		return cmd, "guest", nil
 	}
 	helper, err := s.deps.Guest.LinuxTemplate(cage.SharedClipboardHelper)
 	if err != nil {
@@ -365,14 +320,7 @@ func (s *Service) sharedClipboard(c *gin.Context) {
 			}
 			if payload.Hello != nil {
 				hello := payload.Hello
-				expectedOS := "linux"
-				if source == "guest" {
-					expectedOS = "windows"
-					if s.deps.Runtime.MacOSProfile() != nil {
-						expectedOS = "darwin"
-					}
-				}
-				if hello.Version != 1 || hello.OS != expectedOS || len(hello.Session) == 0 || len(hello.Session) > 256 {
+				if hello.Version != 1 || hello.OS != "linux" || len(hello.Session) == 0 || len(hello.Session) > 256 {
 					s.logger.Warn("rejected clipboard hello", slog.String("os", hello.OS), slog.Int("version", hello.Version))
 					return errors.New("invalid clipboard hello")
 				}
@@ -513,49 +461,6 @@ func (s *Service) importClipboardFiles(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, ClipboardFilesResponse{Files: s.registerClipboardFiles(result.Paths, source)})
-}
-
-// clipboardCopy reads only the new text produced by an explicit web copy.
-// The UI sends the keys on its existing window input queue between both phases.
-func (s *Service) clipboardCopy(c *gin.Context) {
-	if s.deps.Runtime == nil || s.deps.Runtime.MacOSProfile() == nil {
-		core.AbortError(c, http.StatusNotFound, "Not found")
-		return
-	}
-	var request ClipboardCopyRequest
-	if !core.ReadJSON(c, &request) {
-		return
-	}
-	if (request.Phase != "prepare" && request.Phase != "read") ||
-		(request.Phase == "read" && (request.Revision == nil || *request.Revision < 0 || len(request.Session) == 0 || len(request.Session) > 256)) {
-		core.AbortError(c, http.StatusBadRequest, "剪贴板复制请求无效")
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
-	defer cancel()
-	cmd, _, err := s.clipboardCommand(ctx, "request", clipboardFileSelection{})
-	if err != nil {
-		core.AbortError(c, http.StatusBadGateway, "无法连接客机剪贴板")
-		return
-	}
-	body, _ := json.Marshal(map[string]any{"operation": "copy-" + request.Phase, "revision": request.Revision, "session": request.Session})
-	cmd.Stdin = bytes.NewReader(append(body, '\n'))
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		core.AbortError(c, http.StatusBadGateway, "无法连接客机剪贴板")
-		return
-	}
-	data, readErr := io.ReadAll(io.LimitReader(out, core.ClipboardWireLimit+1))
-	_ = out.Close()
-	finished := cmd.Wait()
-	var result ClipboardCopyResponse
-	if readErr != nil || finished != nil || len(data) > core.ClipboardWireLimit || json.Unmarshal(data, &result) != nil || result.Error != "" ||
-		len(result.Session) == 0 || (request.Phase == "read" && (result.Text == nil || len(*result.Text) > 2<<20 || result.Session != request.Session || result.Revision == *request.Revision)) {
-		core.AbortError(c, http.StatusConflict, "未收到新的选中文本，请确认客机已解锁并重新复制")
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, result)
 }
 
 // WriteClipboardArchive streams a tar archive of paths to output.

@@ -17,7 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/proxy"
@@ -35,55 +34,47 @@ type crossTestRuntime struct {
 	cancel     context.CancelFunc
 }
 
-func (f *crossTestRuntime) Profile() string                                    { return f.profile }
-func (f *crossTestRuntime) ConfigPath() string                                 { return f.configPath }
-func (f *crossTestRuntime) Exe() string                                        { return "" }
-func (f *crossTestRuntime) Origin() string                                     { return f.origin }
-func (f *crossTestRuntime) InstanceID() string                                 { return "" }
-func (f *crossTestRuntime) IsReady() bool                                      { return true }
-func (f *crossTestRuntime) SetReady(bool)                                      {}
-func (f *crossTestRuntime) IsClosing() bool                                    { return false }
-func (f *crossTestRuntime) SetClosing(bool)                                    {}
-func (f *crossTestRuntime) IsVMRunning() bool                                  { return f.vmRunning.Load() }
-func (f *crossTestRuntime) IsClientOnly() bool                                 { return false }
-func (f *crossTestRuntime) IsDesktopEntry() bool                               { return false }
-func (f *crossTestRuntime) LocalVMStorage() bool                             { return false }
-func (f *crossTestRuntime) StorageRecoveryRequired() bool                      { return false }
-func (f *crossTestRuntime) MacSetupPending() bool                              { return false }
-func (f *crossTestRuntime) IsGuestUpdateRequired() bool                        { return false }
-func (f *crossTestRuntime) GuestCredentials() core.GuestCredentials            { return core.GuestCredentials{} }
-func (f *crossTestRuntime) ToolsNetworkAllowed() bool                          { return true }
-func (f *crossTestRuntime) DesktopKey() ([]byte, error)                        { return nil, nil }
-func (f *crossTestRuntime) WindowsCapabilities() (map[string]bool, string, bool) { return nil, "", false }
-func (f *crossTestRuntime) WindowsRemoteHome() string                          { return "" }
-func (f *crossTestRuntime) RefreshWindowsComponents()                          {}
-func (f *crossTestRuntime) MacOSProfile() *guestos.MacOSProfile                { return nil }
-func (f *crossTestRuntime) WindowsProfile() *guestos.WindowsProfile            { return nil }
-func (f *crossTestRuntime) OpLocker() core.TryLocker                           { return &f.opMu }
-func (f *crossTestRuntime) OpTryLock() bool                                    { return f.opMu.TryLock() }
-func (f *crossTestRuntime) OpUnlock()                                          { f.opMu.Unlock() }
-func (f *crossTestRuntime) SafetyLocker() sync.Locker                          { return &f.safetyMu }
-func (f *crossTestRuntime) LifetimeContext() context.Context                   { return f.ctx }
+func (f *crossTestRuntime) Profile() string                         { return f.profile }
+func (f *crossTestRuntime) ConfigPath() string                      { return f.configPath }
+func (f *crossTestRuntime) Exe() string                             { return "" }
+func (f *crossTestRuntime) Origin() string                          { return f.origin }
+func (f *crossTestRuntime) InstanceID() string                      { return "" }
+func (f *crossTestRuntime) IsReady() bool                           { return true }
+func (f *crossTestRuntime) SetReady(bool)                           {}
+func (f *crossTestRuntime) IsClosing() bool                         { return false }
+func (f *crossTestRuntime) SetClosing(bool)                         {}
+func (f *crossTestRuntime) IsVMRunning() bool                       { return f.vmRunning.Load() }
+func (f *crossTestRuntime) IsDesktopEntry() bool                    { return false }
+func (f *crossTestRuntime) LocalVMStorage() bool                    { return false }
+func (f *crossTestRuntime) StorageRecoveryRequired() bool           { return false }
+func (f *crossTestRuntime) IsGuestUpdateRequired() bool             { return false }
+func (f *crossTestRuntime) GuestCredentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (f *crossTestRuntime) ToolsNetworkAllowed() bool               { return true }
+func (f *crossTestRuntime) DesktopKey() ([]byte, error)             { return nil, nil }
+func (f *crossTestRuntime) OpLocker() core.TryLocker                { return &f.opMu }
+func (f *crossTestRuntime) OpTryLock() bool                         { return f.opMu.TryLock() }
+func (f *crossTestRuntime) OpUnlock()                               { f.opMu.Unlock() }
+func (f *crossTestRuntime) SafetyLocker() sync.Locker               { return &f.safetyMu }
+func (f *crossTestRuntime) LifetimeContext() context.Context        { return f.ctx }
 func (f *crossTestRuntime) ControlContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(f.ctx, 5*time.Second)
 }
 func (f *crossTestRuntime) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	return parent, func() {}, nil
 }
-func (f *crossTestRuntime) SetMacSetupProjectsChecked(time.Time)     {}
-func (f *crossTestRuntime) NetworkMonitorDone() <-chan struct{}      { return nil }
-func (f *crossTestRuntime) IncProjectOperationWaiters()              {}
-func (f *crossTestRuntime) DecProjectOperationWaiters()              {}
+func (f *crossTestRuntime) NetworkMonitorDone() <-chan struct{}       { return nil }
+func (f *crossTestRuntime) IncProjectOperationWaiters()               {}
+func (f *crossTestRuntime) DecProjectOperationWaiters()               {}
 func (f *crossTestRuntime) LockProjectOperation(context.Context) bool { return true }
-func (f *crossTestRuntime) Shutdown()                                { f.cancel() }
+func (f *crossTestRuntime) Shutdown()                                 { f.cancel() }
 
 type crossTestGuest struct {
 	envDir  string
 	instDir string
 }
 
-func (f *crossTestGuest) Guest(context.Context, string) ([]byte, error)        { return nil, nil }
-func (f *crossTestGuest) GuestQuick(context.Context, string) ([]byte, error)   { return nil, nil }
+func (f *crossTestGuest) Guest(context.Context, string) ([]byte, error)      { return nil, nil }
+func (f *crossTestGuest) GuestQuick(context.Context, string) ([]byte, error) { return nil, nil }
 func (f *crossTestGuest) GuestControl(context.Context, string, string) ([]byte, error) {
 	return nil, nil
 }
@@ -96,22 +87,17 @@ func (f *crossTestGuest) SSHCommand(ctx context.Context, args ...string) *exec.C
 func (f *crossTestGuest) SSHCommandWithForwarding(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "true", args...)
 }
-func (f *crossTestGuest) MacOSSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "true", args...)
-}
 func (f *crossTestGuest) SSHTarget() string                      { return "" }
 func (f *crossTestGuest) LinuxTemplate(s string) (string, error) { return s, nil }
 func (f *crossTestGuest) LinuxPathHasPrefix(string, string) bool { return false }
 func (f *crossTestGuest) RunMaintenanceScript(context.Context, string, io.Writer, io.Writer) error {
 	return nil
 }
-func (f *crossTestGuest) RemoteWindowsCLIWorkspace(string) (string, error) { return "", nil }
-func (f *crossTestGuest) InspectVMLayout() (bool, bool)                    { return true, true }
-func (f *crossTestGuest) WindowsStatusHome(context.Context) (string, error) { return "", nil }
-func (f *crossTestGuest) Credentials() core.GuestCredentials              { return core.GuestCredentials{} }
-func (f *crossTestGuest) EnvironmentDir() string                           { return f.envDir }
-func (f *crossTestGuest) InstanceDir() string                              { return f.instDir }
-func (f *crossTestGuest) Workspace() string                                { return "" }
+func (f *crossTestGuest) InspectVMLayout() (bool, bool)      { return true, true }
+func (f *crossTestGuest) Credentials() core.GuestCredentials { return core.GuestCredentials{} }
+func (f *crossTestGuest) EnvironmentDir() string             { return f.envDir }
+func (f *crossTestGuest) InstanceDir() string                { return f.instDir }
+func (f *crossTestGuest) Workspace() string                  { return "" }
 
 type crossTestJobs struct{}
 

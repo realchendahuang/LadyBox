@@ -6,14 +6,10 @@ import (
 	"strings"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/mobilelink"
 )
 
 // SettingsView combines Config and Preferences into the redacted UI/API Settings DTO.
 func SettingsView(c cage.Config, p Preferences) Settings {
-	if p.MobileRelay == mobilelink.OfficialRelay {
-		p.MobileRelay = ""
-	}
 	p.BrowserHomeURL = p.EffectiveBrowserHomeURL()
 	p.ClaudeTerminalCommand = p.EffectiveClaudeTerminalCommand()
 	return Settings{
@@ -57,10 +53,6 @@ func ProposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 		return c, input.Preferences, errors.New("请选择 Mac 或原生 Linux 按键习惯")
 	}
 	p := input.Preferences
-	p.MobileRelay = strings.TrimSuffix(strings.TrimSpace(p.MobileRelay), "/")
-	if p.MobileRelay != "" && (!strings.HasPrefix(p.MobileRelay, "https://") || !mobilelink.ValidRelayOrigin(p.MobileRelay)) {
-		return c, p, errors.New("中继地址须为 HTTPS 地址，只包含主机和可选端口")
-	}
 	if len(p.ClaudeTerminalCommand) > 4096 || strings.ContainsAny(p.ClaudeTerminalCommand, "\x00\r\n") {
 		return c, p, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
 	}

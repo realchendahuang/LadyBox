@@ -15,10 +15,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-func (s *Service) isNativeGuest() bool {
-	return s.deps.Runtime != nil && (s.deps.Runtime.MacOSProfile() != nil || s.deps.Runtime.WindowsProfile() != nil)
-}
-
 func (s *Service) fileTargetReady(target, id string) bool {
 	if s.deps.Files == nil {
 		return false
@@ -31,20 +27,6 @@ func (s *Service) guestFiles(ctx context.Context, target, method, path string, b
 		return nil, errors.New("文件传输服务不可用")
 	}
 	return s.deps.Files.GuestFiles(ctx, target, method, path, body, name)
-}
-
-func (s *Service) nativeBrowserRequest(ctx context.Context, method, path string, input any) ([]byte, error) {
-	if s.deps.NativeBrowserRequest == nil {
-		return nil, errors.New("原生浏览器控制尚未连接")
-	}
-	return s.deps.NativeBrowserRequest(ctx, method, path, input)
-}
-
-func (s *Service) nativeBrowserPasteData(ctx context.Context, id string, data []byte, transfer, mime string) ([]byte, error) {
-	if s.deps.NativeBrowserPasteData == nil {
-		return nil, errors.New("原生浏览器输入尚未连接")
-	}
-	return s.deps.NativeBrowserPasteData(ctx, id, data, transfer, mime)
 }
 
 func (s *Service) browserIMEStatus(ctx context.Context, id string) ([]byte, error) {
@@ -89,18 +71,6 @@ func (s *Service) pasteInputStart(c *gin.Context) {
 		c.JSON(http.StatusOK, PasteStartResponse{Available: true, Transfer: id})
 		return
 	}
-	if s.isNativeGuest() {
-		data, err := s.nativeBrowserRequest(ctx, http.MethodPost, "/paste-start", map[string]any{"id": input.ID, "length": 0})
-		var result struct {
-			Transfer string `json:"transfer"`
-		}
-		if err != nil || json.Unmarshal(data, &result) != nil || !core.ValidInputToken(result.Transfer) {
-			core.AbortError(c, http.StatusConflict, "粘贴目标未能绑定，请重新点击输入框。旧客机需要先同步环境组件")
-			return
-		}
-		c.JSON(http.StatusOK, PasteStartResponse{Available: true, Transfer: result.Transfer})
-		return
-	}
 	data, err := s.browserIMEStatus(ctx, input.ID)
 	var state struct {
 		Available bool   `json:"available"`
@@ -123,8 +93,6 @@ func (s *Service) pasteInputCancel(c *gin.Context) {
 	if input.Target == "desktop" && core.IsValidBrowserFileID(input.Transfer) {
 		body, _ := json.Marshal(map[string]string{"id": input.Transfer})
 		_, _ = s.guestFiles(ctx, "desktop", http.MethodPost, "/cancel", bytes.NewReader(body), "")
-	} else if input.Target == "browser" && core.ValidInputToken(input.Transfer) && s.isNativeGuest() {
-		_, _ = s.nativeBrowserRequest(ctx, http.MethodPost, "/paste-cancel", map[string]string{"transfer": input.Transfer})
 	}
 	c.JSON(http.StatusOK, OKResponse{OK: true})
 }
@@ -149,25 +117,17 @@ func (s *Service) textInput(c *gin.Context) {
 		return
 	}
 	var err error
-	if s.isNativeGuest() {
-		if !core.ValidInputToken(input.Transfer) {
-			core.AbortError(c, http.StatusConflict, "粘贴目标尚未绑定，请重新点击输入框")
-			return
-		}
-		_, err = s.nativeBrowserPasteData(ctx, input.ID, []byte(*input.Text), input.Transfer, "text/plain")
-	} else {
-		if !core.ValidInputToken(input.Context) {
-			core.AbortError(c, http.StatusConflict, "粘贴目标尚未绑定，请重新点击输入框")
-			return
-		}
-		if s.deps.GuestAPI == nil || s.deps.Runtime == nil {
-			core.AbortError(c, http.StatusConflict, "环境控制不可用")
-			return
-		}
-		body, _ := json.Marshal(map[string]string{"id": input.ID, "text": *input.Text, "context": input.Context})
-		token := s.deps.Runtime.GuestCredentials().Token
-		_, err = s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/paste-text", body)
+	if !core.ValidInputToken(input.Context) {
+		core.AbortError(c, http.StatusConflict, "粘贴目标尚未绑定，请重新点击输入框")
+		return
 	}
+	if s.deps.GuestAPI == nil || s.deps.Runtime == nil {
+		core.AbortError(c, http.StatusConflict, "环境控制不可用")
+		return
+	}
+	body, _ := json.Marshal(map[string]string{"id": input.ID, "text": *input.Text, "context": input.Context})
+	token := s.deps.Runtime.GuestCredentials().Token
+	_, err = s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/paste-text", body)
 	if err != nil {
 		core.AbortError(c, http.StatusConflict, "文字未能交给原输入位置，请核对页面与客机组件后重试")
 		return
@@ -203,7 +163,7 @@ func (s *Service) imageInput(c *gin.Context) {
 	defer cancel()
 
 	if input.Target == "browser" {
-		if input.Context != "" && !s.isNativeGuest() {
+		if input.Context != "" {
 			state, checkErr := s.browserIMEStatus(ctx, input.ID)
 			var current struct {
 				Available bool   `json:"available"`
@@ -244,7 +204,7 @@ func (s *Service) imageInput(c *gin.Context) {
 		core.AbortError(c, http.StatusConflict, "图片未能交给原输入位置，请核对窗口和客机组件后重新粘贴")
 		return
 	}
-	result, err := s.guestImage(ctx, input.Target, data, core.MacOSWindowRequest{Window: input.Window, PID: input.PID})
+	result, err := s.guestImage(ctx, input.Target, data)
 	if err != nil {
 		core.AbortError(c, http.StatusBadGateway, err.Error())
 		return
@@ -252,69 +212,14 @@ func (s *Service) imageInput(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-func (s *Service) macOSPasteDesktopImage(ctx context.Context, data []byte, window core.MacOSWindowRequest) (map[string]any, error) {
-	if s.deps.MacOSPasteDesktopImage != nil {
-		return s.deps.MacOSPasteDesktopImage(ctx, data, window)
-	}
-	if dc, ok := s.deps.Desktop.(core.DesktopController); ok {
-		return dc.MacOSPasteDesktopImage(ctx, data, window)
-	}
-	return nil, errors.New("macOS 桌面图片粘贴不可用")
-}
-
-func (s *Service) validMacOSAttachmentPath(value, name string) bool {
-	if s.deps.ValidMacOSAttachment != nil {
-		return s.deps.ValidMacOSAttachment(value, name)
-	}
-	if dc, ok := s.deps.Desktop.(core.DesktopController); ok {
-		return dc.ValidMacOSAttachmentPath(value, name)
-	}
-	return false
-}
-
-func (s *Service) windowsSaveAttachment(ctx context.Context, name string, body io.Reader) (map[string]any, error) {
-	if s.deps.WindowsSaveAttachment != nil {
-		return s.deps.WindowsSaveAttachment(ctx, name, body)
-	}
-	if dc, ok := s.deps.Desktop.(core.DesktopController); ok {
-		return dc.WindowsSaveAttachment(ctx, name, body)
-	}
-	return nil, errors.New("Windows 附件保存不可用")
-}
-
-func (s *Service) guestImage(ctx context.Context, target string, data []byte, window core.MacOSWindowRequest) (map[string]any, error) {
-	if s.deps.Runtime != nil && s.deps.Runtime.MacOSProfile() != nil && target == "desktop" {
-		return s.macOSPasteDesktopImage(ctx, data, window)
-	}
-	if s.deps.Runtime != nil && s.deps.Runtime.MacOSProfile() != nil && target == "terminal" {
-		result, err := s.guestFiles(ctx, target, http.MethodPost, "/upload", bytes.NewReader(data), "image.png")
-		if err != nil {
-			return nil, err
-		}
-		path, _ := result["path"].(string)
-		if !s.validMacOSAttachmentPath(path, "image.png") {
-			return nil, errors.New("图片保存路径无效")
-		}
-		return result, nil
-	}
-	if s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil {
-		if target == "terminal" {
-			return s.windowsSaveAttachment(ctx, "image.png", bytes.NewReader(data))
-		}
-		if s.deps.Desktop == nil {
-			return nil, errors.New("Windows 桌面控制器不可用")
-		}
-		var result map[string]any
-		err := s.deps.Desktop.WindowsDesktopRequest(ctx, "paste-image", map[string]any{"png": base64.StdEncoding.EncodeToString(data)}, &result)
-		return result, err
-	}
+func (s *Service) guestImage(ctx context.Context, target string, data []byte) (map[string]any, error) {
 	if s.deps.Guest == nil {
 		return nil, errors.New("无法连接工作区环境")
 	}
-	script := "sudo -H -u devuser /usr/local/bin/ws-image-input save"
 	if target == "desktop" {
-		script = "systemctl is-active --quiet ws-claude-desktop.service && sudo -H -u devuser env DISPLAY=:78 XAUTHORITY=/run/ws-desktop/Xauthority /usr/local/bin/ws-image-input paste"
+		return nil, errors.New("Linux 虚拟机已移除独立桌面模式")
 	}
+	script := "sudo -H -u devuser /usr/local/bin/ws-image-input save"
 	script, err := s.deps.Guest.LinuxTemplate(script)
 	if err != nil {
 		return nil, err

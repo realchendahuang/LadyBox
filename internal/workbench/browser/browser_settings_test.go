@@ -1,8 +1,6 @@
 package browser
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -60,80 +58,5 @@ func TestBrowserPreferencesPatchAndFailure(t *testing.T) {
 	}
 	if strings.Join(homes, ",") != "https://example.test/new,https://example.test/rejected,https://example.test/new" {
 		t.Fatal("guest homepage was not rolled back", homes)
-	}
-}
-
-func TestLocalExtensionImportCopiesProgramOnly(t *testing.T) {
-	root := t.TempDir()
-	profile := filepath.Join(root, "Default")
-	id := strings.Repeat("a", 32)
-	directory := filepath.Join(profile, "Extensions", id, "1.0_0")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		t.Fatal(err)
-	}
-	write := func(path, body string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(filepath.Join(root, "Local State"), `{"profile":{"info_cache":{"Default":{"name":"工作配置"}}}}`)
-	write(filepath.Join(profile, "Secure Preferences"), `{"extensions":{"settings":{"`+id+`":{"state":1,"path":"`+id+`/1.0_0"}}}}`)
-	write(filepath.Join(directory, "manifest.json"), `{"manifest_version":3,"name":"Test extension","version":"1.0","key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA","update_url":"https://clients2.google.com/service/update2/crx","permissions":["storage"],"content_scripts":[{"matches":["https://example.test/*"],"js":["main.js"]}]}`)
-	write(filepath.Join(directory, "main.js"), `globalThis.testExtension=true`)
-	write(filepath.Join(profile, "Cookies"), "PRIVATE_COOKIE_FIXTURE")
-	write(filepath.Join(profile, "Preferences"), `{"unrelated_secret":"PRIVATE_PROFILE_FIXTURE"}`)
-	profiles := scanLocalBrowserProfiles([]localBrowserRoot{{"Edge", root}})
-	if len(profiles) != 1 || profiles[0].Name != "工作配置" || len(profiles[0].Extensions) != 1 {
-		t.Fatalf("scan: %+v", profiles)
-	}
-	extension := profiles[0].Extensions[0]
-	if !extension.Enabled || !extension.StateKnown || !extension.Compatible || extension.IdentityPreserved || len(extension.HostPermissions) != 1 {
-		t.Fatal("import metadata", extension)
-	}
-	encoded, _ := json.Marshal(profiles)
-	if bytes.Contains(encoded, []byte(root)) || bytes.Contains(encoded, []byte("PRIVATE_")) {
-		t.Fatal("inventory exposed filesystem path or profile data")
-	}
-	data, err := packageLocalExtension(extension)
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(archive.File) != 2 {
-		t.Fatalf("unexpected packaged files: %d", len(archive.File))
-	}
-	for _, file := range archive.File {
-		if file.Name != "manifest.json" && file.Name != "main.js" {
-			t.Fatal("unexpected file", file.Name)
-		}
-		if file.Name == "manifest.json" {
-			rc, _ := file.Open()
-			manifestBytes, _ := io.ReadAll(rc)
-			_ = rc.Close()
-			if bytes.Contains(manifestBytes, []byte(`"key"`)) || bytes.Contains(manifestBytes, []byte(`"update_url"`)) {
-				t.Fatalf("packaged manifest leaked host extension tracking key: %s", manifestBytes)
-			}
-		}
-	}
-}
-
-func TestImportedExtensionStates(t *testing.T) {
-	enabled, disabled := 1, 0
-	for _, tc := range []struct {
-		state          *int
-		reasons        string
-		enabled, known bool
-	}{
-		{nil, `[]`, true, true}, {nil, `["1"]`, false, true}, {nil, `0`, true, true}, {nil, `8`, false, true},
-		{&enabled, ``, true, true}, {&disabled, ``, false, true}, {nil, ``, false, false}, {&disabled, `[]`, false, true},
-	} {
-		actual, known := importedExtensionState(tc.state, json.RawMessage(tc.reasons))
-		if actual != tc.enabled || known != tc.known {
-			t.Fatalf("state %v reasons %q = %v,%v", tc.state, tc.reasons, actual, known)
-		}
 	}
 }

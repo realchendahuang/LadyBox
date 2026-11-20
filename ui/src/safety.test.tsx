@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnvironmentShield } from "./environment-shield";
-import { bindDetectedMacOSExit, SafetyPanel, type SafetyPanelStatus } from "./safety";
+import { SafetyPanel, type SafetyPanelStatus } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
 
 const mockApi = vi.fn();
@@ -126,18 +126,6 @@ describe("SafetyPanel & SafetyMessage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /IP 质量诊断/ }));
     expect(onOpenPage).toHaveBeenCalledWith("https://ip.net.coffee/claude/");
-  });
-
-  it("prompts confirmation in bindDetectedMacOSExit before posting /macos/exit-policy", async () => {
-    const cancelConfirm = vi.fn(async () => false);
-    expect(await bindDetectedMacOSExit("203.0.113.5", cancelConfirm)).toBeNull();
-    expect(mockApi).not.toHaveBeenCalled();
-
-    const okConfirm = vi.fn(async () => true);
-    mockApi.mockResolvedValueOnce({ id: "job-exit" });
-    const accepted = await bindDetectedMacOSExit("203.0.113.5", okConfirm);
-    expect(accepted).toEqual({ id: "job-exit" });
-    expect(mockApi).toHaveBeenCalledWith("/macos/exit-policy", { ip: "203.0.113.5" });
   });
 
   it("shows SafetyMessage checklist link only for safety-related failures and renders EnvironmentShield states", () => {
