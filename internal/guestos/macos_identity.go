@@ -131,6 +131,7 @@ func ApplePlatformSerials(machineUUID string) (serial, mlb string) {
 	weekTwoDigits := []byte{byte('0' + weekNum/10), byte('0' + weekNum%10)}
 	mlbUnit := make([]byte, 7)
 	for i := range mlbUnit {
+		//nolint:gosec // G602 false positive: sum is [32]byte and len(mlbUnit) == 7 (max index 12).
 		mlbUnit[i] = base34[int(sum[6+i])%len(base34)]
 	}
 	mlb = "C020" + string(weekTwoDigits) + string(mlbUnit) + pair.board

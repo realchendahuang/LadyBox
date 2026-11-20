@@ -1,0 +1,868 @@
+package accounts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/mail"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+// ClaudeAccount stores public metadata and observed quotas for a registered account.
+// Only public status fields enter this registry; the official CLI owns auth in the VM.
+type ClaudeAccount struct {
+	ID             string            `json:"id"`
+	Label          string            `json:"label"`
+	Source         string            `json:"source"`
+	ProfileID      string            `json:"profile_id,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	Status         string            `json:"status"`
+	Email          string            `json:"email,omitempty"`
+	Organization   string            `json:"organization,omitempty"`
+	Plan           string            `json:"plan,omitempty"`
+	HandoffGroup   string            `json:"handoff_group,omitempty"`
+	BoundExitNode  string            `json:"bound_exit_node,omitempty"`
+	Quota          *core.ClaudeQuota `json:"quota,omitempty"`
+	CheckedAt      int64             `json:"checked_at,omitempty"`
+	UsageStatus    string            `json:"usage_status,omitempty"`
+	UsageCheckedAt int64             `json:"usage_checked_at,omitempty"`
+	UsageChecking  bool              `json:"usage_checking,omitempty"`
+}
+
+// ClaudeAccountList stores configured Claude accounts and scheduling policy in claude-accounts.json.
+type ClaudeAccountList = claudeAccountList
+
+type claudeAccountList struct {
+	Accounts     []ClaudeAccount  `json:"accounts"`
+	PendingLogin string           `json:"pending_login,omitempty"`
+	Scheduling   ClaudeScheduling `json:"scheduling"`
+}
+
+// ClaudeScheduling controls account allocation order and automatic switch consent.
+type ClaudeScheduling struct {
+	Mode         string `json:"mode"`
+	SwitchPolicy string `json:"switch_policy"`
+}
+
+func (p ClaudeScheduling) defaults() ClaudeScheduling {
+	if p.Mode == "" {
+		p.Mode = "balanced"
+	}
+	if p.SwitchPolicy == "" {
+		p.SwitchPolicy = "ask"
+	}
+	return p
+}
+
+func (p ClaudeScheduling) valid() bool {
+	return (p.Mode == "balanced" || p.Mode == "sequential") && (p.SwitchPolicy == "ask" || p.SwitchPolicy == "allow" || p.SwitchPolicy == "wait")
+}
+
+type claudeAccountManager struct {
+	usageProbe     func(context.Context, string, string) (core.ClaudeGuestSnapshot, error)
+	usageActive    map[string]*claudeUsageCall
+	panelRunning   bool
+	panelUntil     time.Time
+	detectedUsage  map[string]*ClaudeAccount
+	defaultGate    chan struct{}
+	loginNotice    string
+	defaultChecked time.Time
+	defaultReading core.ClaudeGuestSnapshot
+	defaultError   error
+	probe          func(context.Context, string) (core.ClaudeGuestSnapshot, error)
+	recoverLogin   func(context.Context, string, string, string) (core.ClaudeGuestSnapshot, error)
+	mu             sync.Mutex
+	lastPick       string
+	lastSwitchAt   time.Time
+	switchCooldown time.Duration
+	accountExitIP  map[string]string
+	recent         map[string]claudeProjectPick
+	refreshing     map[string]*claudeRefresh
+	attempted      map[string]time.Time
+}
+
+type claudeRefresh struct {
+	done chan struct{}
+	err  error
+}
+
+func (s *Service) loadClaudeAccounts() (claudeAccountList, error) {
+	list := claudeAccountList{Accounts: []ClaudeAccount{}, Scheduling: (ClaudeScheduling{}).defaults()}
+	profile := s.profileDir()
+	data, err := os.ReadFile(filepath.Join(profile, "claude-accounts.json"))
+	if os.IsNotExist(err) {
+		return list, nil
+	}
+	if err != nil || json.Unmarshal(data, &list) != nil || list.Accounts == nil {
+		return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+	}
+	list.Scheduling = list.Scheduling.defaults()
+	if !list.Scheduling.valid() {
+		return list, errors.New("Claude 调度设置无效，请检查配置文件")
+	}
+	ids := make(map[string]bool)
+	profiles := make(map[string]bool)
+	for i := range list.Accounts {
+		a := &list.Accounts[i]
+		if a.Source == "" {
+			a.Source = "managed"
+		}
+		if !core.ValidClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !core.ValidClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 || len(a.BoundExitNode) > 128 || strings.IndexFunc(a.BoundExitNode, unicode.IsControl) >= 0 {
+			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
+		}
+		ids[a.ID] = true
+		if a.Source == "managed" {
+			if profiles[a.guestID()] {
+				return list, errors.New("多个账号引用了同一个独立登录目录，请从备份恢复")
+			}
+			profiles[a.guestID()] = true
+		}
+	}
+	if list.PendingLogin != "" && (!core.ValidClaudeID(list.PendingLogin) || ids[list.PendingLogin] || profiles[list.PendingLogin]) {
+		return list, errors.New("Claude 登录记录损坏，请恢复备份")
+	}
+	return list, nil
+}
+
+// SaveClaudeAccounts persists list to claude-accounts.json.
+func (s *Service) SaveClaudeAccounts(list ClaudeAccountList) error { return s.saveClaudeAccounts(list) }
+
+// SetProbeForTest replaces the guest Claude probe callback during integration tests.
+func (s *Service) SetProbeForTest(fn func(context.Context, string) (core.ClaudeGuestSnapshot, error)) {
+	s.state.mu.Lock()
+	s.state.probe = fn
+	s.state.mu.Unlock()
+}
+
+func (s *Service) saveClaudeAccounts(list claudeAccountList) error {
+	if err := core.WritePrivate(filepath.Join(s.profileDir(), "claude-accounts.json"), list); err != nil {
+		return errors.New("Claude 账号设置未保存，请检查配置目录权限和磁盘空间")
+	}
+	return nil
+}
+
+func (a ClaudeAccount) guestID() string {
+	if a.Source == "default" {
+		return "default"
+	}
+	if a.ProfileID != "" {
+		return a.ProfileID
+	}
+	return a.ID
+}
+
+func (list claudeAccountList) find(id string) *ClaudeAccount {
+	for i := range list.Accounts {
+		if list.Accounts[i].ID == id {
+			return &list.Accounts[i]
+		}
+	}
+	return nil
+}
+
+func validClaudeLabel(label string) bool {
+	return label != "" && utf8.RuneCountInString(label) <= 64 && strings.IndexFunc(label, unicode.IsControl) < 0
+}
+
+func (list *claudeAccountList) change(input ClaudeAccountInput) error {
+	label := strings.TrimSpace(input.Label)
+	if input.Action != "update" {
+		return errors.New("未知 Claude 账号操作")
+	}
+	a := list.find(input.ID)
+	if a == nil {
+		return errors.New("未找到 Claude 账号，请刷新面板")
+	}
+	if input.Label != "" {
+		if !validClaudeLabel(label) && (label == "" || label != a.Email) {
+			return errors.New("备注最多 64 个字符，不能含控制字符")
+		}
+		a.Label = label
+	}
+	if input.Enabled != nil {
+		a.Enabled = *input.Enabled
+	}
+	if input.HandoffGroup != nil {
+		group := strings.TrimSpace(*input.HandoffGroup)
+		if len(group) > 64 || strings.IndexFunc(group, unicode.IsControl) >= 0 {
+			return errors.New("接续分组最多 64 字节，不能含控制字符")
+		}
+		a.HandoffGroup = group
+	}
+	if input.BoundExitNode != nil {
+		exitNode := strings.TrimSpace(*input.BoundExitNode)
+		if len(exitNode) > 128 || strings.IndexFunc(exitNode, unicode.IsControl) >= 0 {
+			return errors.New("绑定出口节点最多 128 字节，不能含控制字符")
+		}
+		a.BoundExitNode = exitNode
+	}
+	return nil
+}
+
+func snapshotEmail(r core.ClaudeGuestSnapshot) string {
+	email := strings.ToLower(strings.TrimSpace(r.Email))
+	mailbox, err := mail.ParseAddress(email)
+	if !r.LoggedIn || err != nil || mailbox.Address != email {
+		return ""
+	}
+	return email
+}
+
+func snapshotSubject(r core.ClaudeGuestSnapshot) string {
+	if email := snapshotEmail(r); email != "" {
+		return core.ClaudeIdentityHash(email, r.Organization)
+	}
+	return ""
+}
+
+func validClaudeWindow(w *core.ClaudeWindow) bool {
+	return w != nil && !math.IsNaN(w.UsedPercentage) && w.UsedPercentage >= 0 && w.UsedPercentage <= 100 && w.ResetsAt >= 0
+}
+
+// A missing reading cannot invalidate an existing reading, or make an old
+// reading fresh. Never attach a previous identity's quota to a new identity.
+func (list claudeAccountList) observe(id string, observed core.ClaudeGuestSnapshot, now time.Time) error {
+	a := list.find(id)
+	if a == nil {
+		return errors.New("未找到 Claude 账号")
+	}
+	a.CheckedAt = now.Unix()
+	email := snapshotEmail(observed)
+	if email == "" {
+		a.Status = "signed_out"
+		return nil
+	}
+	organization := strings.TrimSpace(observed.Organization)
+	if a.Email != "" && (!strings.EqualFold(a.Email, email) || a.Organization != organization) {
+		a.Status = "changed"
+		return nil
+	}
+	for _, other := range list.Accounts {
+		if other.ID != id && strings.EqualFold(other.Email, email) && other.Organization == organization {
+			a.Status = "duplicate"
+			return nil
+		}
+	}
+	a.Status, a.Email, a.Organization, a.Plan = "ready", email, organization, observed.Plan
+	a.mergeQuota(observed.Quota, now)
+	return nil
+}
+
+func (a *ClaudeAccount) mergeQuota(q *core.ClaudeQuota, now time.Time) bool {
+	if q == nil || q.ObservedAt <= 0 || q.ObservedAt > now.Unix() {
+		return false
+	}
+	next := core.ClaudeQuota{}
+	if a.Quota != nil {
+		next = *a.Quota
+	}
+	merge := func(old, reading *core.ClaudeWindow) *core.ClaudeWindow {
+		if !validClaudeWindow(reading) {
+			return old
+		}
+		window := *reading
+		if window.ObservedAt == 0 {
+			window.ObservedAt = q.ObservedAt
+		}
+		if window.ObservedAt < 0 || window.ObservedAt > q.ObservedAt || old != nil && old.ObservedAt > window.ObservedAt {
+			return old
+		}
+		if old != nil && window == *old {
+			return old
+		}
+		return &window
+	}
+	next.FiveHour = merge(next.FiveHour, q.FiveHour)
+	next.SevenDay = merge(next.SevenDay, q.SevenDay)
+	if next.FiveHour == nil && next.SevenDay == nil || a.Quota != nil && next == *a.Quota {
+		return false
+	}
+	next.ObservedAt = max(next.ObservedAt, q.ObservedAt)
+	a.Quota = &next
+	return true
+}
+
+// A fully used window still blocks new sessions until its actual reset, even
+// if the snapshot is stale. An expired or unreported window stays unknown.
+func (a ClaudeAccount) headroom(now time.Time) (float64, bool) {
+	if a.Quota == nil {
+		return -1, true
+	}
+	least := -1.0
+	for _, w := range []*core.ClaudeWindow{a.Quota.FiveHour, a.Quota.SevenDay} {
+		if !validClaudeWindow(w) || w.ResetsAt > 0 && w.ResetsAt <= now.Unix() {
+			continue
+		}
+		fresh := now.Sub(time.Unix(w.ObservedAt, 0)) <= core.ClaudeQuotaFresh
+		if w.UsedPercentage >= 100 && (w.ResetsAt > now.Unix() || fresh) {
+			return 0, false
+		}
+		if fresh {
+			remaining := 100 - w.UsedPercentage
+			if least < 0 || remaining < least {
+				least = remaining
+			}
+		}
+	}
+	return least, true
+}
+
+// SelectClaudeAccount chooses an eligible subscription or reserves a login profile.
+func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace string) (core.ClaudeSelection, error) {
+	var empty core.ClaudeSelection
+	if !login && requestedID != "" && requestedID != "auto" {
+		return empty, errors.New("Claude 终端会自动分配账号")
+	}
+	m := &s.state
+	m.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	if err == nil && list.PendingLogin != "" && requestedID == "" && !s.claudeLoginActive(list.PendingLogin) {
+		m.mu.Unlock()
+		// Restore a successful login from before a controller restart
+		// before a new login could write into the same guest directory.
+		if probeErr := s.recoverClaudePending(s.lifetimeContext(), list.PendingLogin, login); login && probeErr != nil {
+			return empty, probeErr
+		}
+		m.mu.Lock()
+		list, err = s.loadClaudeAccounts()
+	}
+	if err == nil && login {
+		if requestedID == "" {
+			if list.PendingLogin == "" {
+				list.PendingLogin = core.RandomToken()[:24]
+				m.loginNotice = ""
+				err = s.saveClaudeAccounts(list)
+			}
+			requestedID = list.PendingLogin
+		} else if a := list.find(requestedID); a == nil || a.Source != "managed" {
+			err = errors.New("请在普通终端管理环境的默认登录")
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return empty, err
+	}
+	if login {
+		guestID := requestedID
+		if a := list.find(requestedID); a != nil {
+			if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+				return empty, bindErr
+			}
+			guestID = a.guestID()
+		}
+		return core.ClaudeSelection{ID: requestedID, GuestID: guestID}, nil
+	}
+	if len(list.Accounts) == 0 {
+		return empty, nil
+	}
+	return s.allocateClaudeAccount(list, workspace, s.readClaudeGuestQuotas)
+}
+
+// SelectTerminalClaudeAccount selects the Claude account binding for a terminal launch.
+func (s *Service) SelectTerminalClaudeAccount(command, requested string, login bool, workspace string) (core.ClaudeSelection, error) {
+	parts, valid := core.MobileLaunchArgs(command, core.ClaudeSelection{})
+	if !login && valid == nil && len(parts) == 2 && parts[0] == "ccs" {
+		if requested != "" && requested != "auto" {
+			return core.ClaudeSelection{}, errors.New("CCS 使用自己的配置，不能指定 Cage 账号")
+		}
+		return core.ClaudeSelection{}, nil
+	}
+	return s.SelectClaudeAccount(requested, login, workspace)
+}
+
+// DefaultManagedShellAccount picks a ready managed account for an interactive managed shell.
+func (s *Service) DefaultManagedShellAccount(workspace string) core.ClaudeSelection {
+	m := &s.state
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) == 0 {
+		return core.ClaudeSelection{}
+	}
+	if workspace != "" {
+		if recent, ok := m.recent[workspace]; ok {
+			if a := list.find(recent.id); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil {
+				return core.ClaudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}
+			}
+		}
+	}
+	if m.lastPick != "" {
+		if a := list.find(m.lastPick); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil {
+			return core.ClaudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}
+		}
+	}
+	for _, a := range list.Accounts {
+		candidate := a
+		if a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(&candidate) == nil {
+			return core.ClaudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}
+		}
+	}
+	return core.ClaudeSelection{}
+}
+
+func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
+	if s == nil || a == nil {
+		return nil
+	}
+	bound := strings.TrimSpace(a.BoundExitNode)
+	if bound == "" {
+		return nil
+	}
+	label := a.Label
+	if label == "" {
+		label = a.Email
+	}
+	p, err := managedproxy.Load(s.profileDir())
+	if err != nil {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但代理配置无法读取，拒绝在未知出口上操作", label, bound)
+	}
+	if p.Selected == "" {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前未选择活动出口节点，请先在网络设置中选择对应节点", label, bound)
+	}
+	selected, ok := p.Find(p.Selected)
+	if !ok {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点状态无效，请重新应用代理节点", label, bound)
+	}
+	target, known := p.FindByIDOrName(bound)
+	if !known {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前订阅中已找不到该节点，请重新绑定后再操作", label, bound)
+	}
+	if target.ID != selected.ID {
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点为 %q；请先切换到对应节点后再操作，避免同 IP 跨账号连坐", label, target.Name, selected.Name)
+	}
+	return nil
+}
+
+// ClaudeExitBindingErrorByID checks whether account id can launch on the active exit node.
+func (s *Service) ClaudeExitBindingErrorByID(id string) error {
+	if s == nil || id == "" {
+		return nil
+	}
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.claudeExitBindingError(list.find(id))
+}
+
+type claudeGuestQuota struct {
+	core.ClaudeQuota
+	Identity string `json:"identity"`
+}
+
+// ReadWindowsClaudeAccount queries Windows guest account snapshot or quota via MobileCoordinator.
+func (s *Service) ReadWindowsClaudeAccount(ctx context.Context, mode, id, subject string) (core.ClaudeGuestSnapshot, error) {
+	var result core.ClaudeGuestSnapshot
+	if !core.ValidClaudeGuestID(id) {
+		return result, errors.New("Claude 账号 ID 无效")
+	}
+	if s.deps.Mobile == nil {
+		return result, errors.New("Windows Claude 状态服务不可用")
+	}
+	err := s.deps.Mobile.WindowsCLIRequest(ctx, map[string]any{"action": "account", "mode": mode, "account": id, "subject": subject}, &result)
+	return result, err
+}
+
+func (s *Service) readClaudeGuestReport(ctx context.Context, id, command string) (core.ClaudeGuestSnapshot, error) {
+	var snapshot core.ClaudeGuestSnapshot
+	if !core.ValidClaudeGuestID(id) {
+		return snapshot, errors.New("Claude 账号 ID 无效")
+	}
+	if s.deps.Guest == nil {
+		return snapshot, errors.New("无法读取账号状态，请确认环境已启动并同步环境组件")
+	}
+	data, err := s.deps.Guest.Guest(ctx, command)
+	if err != nil || json.Unmarshal(data, &snapshot) != nil {
+		return snapshot, errors.New("无法读取账号状态，请确认环境已启动并同步环境组件")
+	}
+	return snapshot, nil
+}
+
+func (s *Service) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[string]claudeGuestQuota, error) {
+	for _, id := range ids {
+		if !core.ValidClaudeID(id) {
+			return nil, errors.New("Claude 账号 ID 无效")
+		}
+	}
+	readings := make(map[string]claudeGuestQuota)
+	win := s.deps.Runtime != nil && s.deps.Runtime.WindowsProfile() != nil
+	for chunk := range slices.Chunk(ids, 96) {
+		if win {
+			if s.deps.Mobile == nil {
+				return readings, errors.New("Windows Claude 状态服务不可用")
+			}
+			if err := s.deps.Mobile.WindowsCLIRequest(ctx, map[string]any{"action": "account", "mode": "quotas", "ids": chunk}, &readings); err != nil {
+				return readings, err
+			}
+			continue
+		}
+		if s.deps.Guest == nil {
+			return readings, errors.New("客机命令执行器不可用")
+		}
+		data, err := s.deps.Guest.Guest(ctx, "exec /usr/local/bin/ws-cli-account quotas "+strings.Join(chunk, " "))
+		if err != nil {
+			return readings, err
+		}
+		if err := json.Unmarshal(data, &readings); err != nil {
+			return readings, err
+		}
+	}
+	return readings, nil
+}
+
+// The status line may have written a newer reading while the account panel
+// was closed. Fetch only its small local files in one SSH command.
+func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace string, read func(context.Context, []string) (map[string]claudeGuestQuota, error)) (core.ClaudeSelection, error) {
+	var empty core.ClaudeSelection
+	epoch := s.lifetimeContext()
+	if epoch.Err() != nil {
+		return empty, errors.New("服务已关闭")
+	}
+	var ids []string
+	checkDefault := false
+	for _, a := range previous.Accounts {
+		if a.Source == "default" {
+			checkDefault = checkDefault || a.Enabled
+		} else if a.Enabled && a.Status == "ready" {
+			ids = append(ids, a.guestID())
+		}
+	}
+	var readings map[string]claudeGuestQuota
+	if len(ids) > 0 {
+		ctx, cancel := context.WithTimeout(epoch, 4*time.Second)
+		readings, _ = read(ctx, ids) // Retain the last snapshot when SSH is unavailable.
+		cancel()
+	}
+	defaultSubject := ""
+	if checkDefault {
+		if reading, _, err := s.inspectClaudeDefault(epoch, true); err == nil {
+			defaultSubject = snapshotSubject(reading)
+		}
+	}
+	m := &s.state
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if epoch.Err() != nil {
+		return empty, errors.New("Cage 已锁定，请先解锁")
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return empty, err
+	}
+	now := time.Now()
+	updated := false
+	for i := range list.Accounts {
+		a := &list.Accounts[i]
+		q, ok := readings[a.guestID()]
+		if a.Enabled && a.Status == "ready" && ok && q.Identity == core.ClaudeIdentityHash(a.Email, a.Organization) {
+			if a.mergeQuota(&q.ClaudeQuota, now) {
+				updated = true
+			}
+		}
+	}
+	if updated {
+		if err = s.saveClaudeAccounts(list); err != nil {
+			return empty, err
+		}
+	}
+	active := map[string]int{}
+	if s.deps.Mobile != nil {
+		for k, v := range s.deps.Mobile.AccountActiveCounts() {
+			active[k] = v
+		}
+	}
+	logins := make(map[string]bool)
+	if s.deps.Terminals != nil {
+		for _, session := range s.deps.Terminals.TerminalSnapshots() {
+			if session["closed"] == true {
+				continue
+			}
+			id, _ := session["claude_account_id"].(string)
+			if session["kind"] == "claude-login" {
+				logins[id] = true
+			} else {
+				active[id]++
+			}
+		}
+	}
+	recent := m.recent[workspace]
+	preferred := ""
+	if now.Sub(recent.at) < claudeProjectAffinity {
+		preferred = recent.id
+	}
+	// Only a positively verified matching default profile can be admitted, and
+	// accounts bound to another imported proxy node must never launch on this IP.
+	var exitBlocked error
+	for i := range list.Accounts {
+		a := &list.Accounts[i]
+		if a.Source == "default" && (defaultSubject == "" || defaultSubject != core.ClaudeIdentityHash(a.Email, a.Organization)) {
+			a.Enabled = false // local selection view, not the persisted preference
+			continue
+		}
+		if a.Enabled && a.Status == "ready" {
+			if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+				if exitBlocked == nil {
+					exitBlocked = bindErr
+				}
+				a.Enabled = false
+			}
+		}
+	}
+	selected := pickClaudeAccount(list, active, logins, m.lastPick, preferred, now)
+	if selected == "" {
+		if exitBlocked != nil {
+			return empty, exitBlocked
+		}
+		return empty, errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
+	}
+	a := list.find(selected)
+	if s.deps.Safety != nil {
+		if liveIP := s.deps.Safety.CurrentExitIP(); liveIP != "" {
+			if m.accountExitIP == nil {
+				m.accountExitIP = make(map[string]string)
+			}
+			m.accountExitIP[selected] = liveIP
+		}
+	}
+	return core.ClaudeSelection{ID: selected, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}, nil
+}
+
+// Start at the account following the last allocation. Among eligible accounts,
+// prefer fewer live sessions, then the largest known remaining minimum window.
+func pickClaudeAccount(list claudeAccountList, active map[string]int, logins map[string]bool, last, preferred string, now time.Time) string {
+	if list.Scheduling.Mode == "sequential" {
+		for _, a := range list.Accounts {
+			if _, eligible := a.headroom(now); a.Enabled && a.Status == "ready" && !logins[a.ID] && eligible {
+				return a.ID
+			}
+		}
+		return ""
+	}
+	start := slices.IndexFunc(list.Accounts, func(a ClaudeAccount) bool { return a.ID == last }) + 1
+	best := ""
+	var bestActive int
+	var bestRoom float64
+	for offset := range list.Accounts {
+		a := list.Accounts[(start+offset)%len(list.Accounts)]
+		if !a.Enabled || a.Status != "ready" || logins[a.ID] {
+			continue
+		}
+		room, eligible := a.headroom(now)
+		if eligible && (best == "" || active[a.ID] < bestActive || active[a.ID] == bestActive && room > bestRoom) {
+			best, bestActive, bestRoom = a.ID, active[a.ID], room
+		}
+	}
+	// Keep a recent project's profile only when it has the same load and
+	// comparable headroom (both unknown, or within five percentage points).
+	if a := list.find(preferred); a != nil && a.Enabled && a.Status == "ready" && !logins[a.ID] && active[a.ID] == bestActive {
+		room, ok := a.headroom(now)
+		if ok && (room == bestRoom || room >= 0 && bestRoom-room <= min(5, bestRoom*0.1)) {
+			return a.ID
+		}
+	}
+	return best
+}
+
+type claudeProjectPick struct {
+	id string
+	at time.Time
+}
+
+const claudeProjectAffinity = 5 * time.Minute
+
+// NoteClaudeSelection records recent workspace affinity and observed public IP for an account.
+func (s *Service) NoteClaudeSelection(id, workspace string) {
+	liveIP := ""
+	if s.deps.Safety != nil {
+		liveIP = s.deps.Safety.CurrentExitIP()
+	}
+	m := &s.state
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lastPick = id
+	if liveIP != "" && id != "" {
+		if m.accountExitIP == nil {
+			m.accountExitIP = make(map[string]string)
+		}
+		m.accountExitIP[id] = liveIP
+	}
+	if workspace == "" {
+		return
+	}
+	if m.recent == nil {
+		m.recent = make(map[string]claudeProjectPick)
+	}
+	now := time.Now()
+	var oldest string
+	for path, pick := range m.recent {
+		if now.Sub(pick.at) >= claudeProjectAffinity {
+			delete(m.recent, path)
+		} else if oldest == "" || pick.at.Before(m.recent[oldest].at) {
+			oldest = path
+		}
+	}
+	m.recent[workspace] = claudeProjectPick{id: id, at: now}
+	if len(m.recent) > 64 {
+		delete(m.recent, oldest)
+	}
+}
+
+// ActiveAccounts returns currently enabled, ready registered account IDs.
+func (s *Service) ActiveAccounts() []string {
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, a := range list.Accounts {
+		if a.Enabled && a.Status == "ready" {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids
+}
+
+// LoadClaudeAccountsForDeviceCheck returns account summaries used by device-check safety audits.
+func (s *Service) LoadClaudeAccountsForDeviceCheck() ([]core.AccountIsolationSummary, error) {
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.AccountIsolationSummary, 0, len(list.Accounts))
+	for _, a := range list.Accounts {
+		out = append(out, core.AccountIsolationSummary{
+			ID:            a.ID,
+			Label:         a.Label,
+			Source:        a.Source,
+			Email:         a.Email,
+			Organization:  a.Organization,
+			BoundExitNode: a.BoundExitNode,
+			Status:        a.Status,
+			Enabled:       a.Enabled,
+		})
+	}
+	return out, nil
+}
+
+// EvaluateSharedExitWarningForAccounts returns the shared-exit risk warning across ready accounts.
+func (s *Service) EvaluateSharedExitWarningForAccounts() string {
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return ""
+	}
+	return evaluateSharedExitWarning(list.Accounts)
+}
+
+// DiscoverableGuestIDs lists guest directory IDs (starting with "default") scanned for conversations.
+func (s *Service) DiscoverableGuestIDs() ([]string, error) {
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	accounts := []string{"default"}
+	for _, a := range list.Accounts {
+		if gid := a.guestID(); gid != "default" {
+			accounts = append(accounts, gid)
+		}
+	}
+	return accounts, nil
+}
+
+// MatchGuestConfigAccount matches a guest config directory path against known accounts.
+func (s *Service) MatchGuestConfigAccount(configPath string, windows bool) (core.ClaudeSelection, string, bool) {
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return core.ClaudeSelection{}, "", false
+	}
+	normalized := strings.ReplaceAll(configPath, "\\", "/")
+	for _, account := range list.Accounts {
+		gid := account.guestID()
+		if strings.Contains(normalized, "/claude-accounts/"+gid+"/") || (windows && strings.HasSuffix(strings.ToLower(normalized), "/accounts/"+gid+"/config")) {
+			return core.ClaudeSelection{
+				ID:      account.ID,
+				GuestID: gid,
+				Subject: core.ClaudeIdentityHash(account.Email, account.Organization),
+			}, account.Label, true
+		}
+	}
+	return core.ClaudeSelection{}, "", false
+}
+
+// AccountLabel looks up the user-configured display label for an account ID.
+func (s *Service) AccountLabel(id string) string {
+	if id == "" {
+		return ""
+	}
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return ""
+	}
+	if a := list.find(id); a != nil {
+		return a.Label
+	}
+	return ""
+}
+
+// DefaultClaudeSubject inspects the active default Claude login and returns its verified identity hash.
+func (s *Service) DefaultClaudeSubject(ctx context.Context) string {
+	reading, _, err := s.inspectClaudeDefault(ctx, true)
+	if err != nil {
+		return ""
+	}
+	return snapshotSubject(reading)
+}
+
+// ValidateClaudeSelection verifies an account selection remains enabled, ready, matching identity, and exit-bound.
+func (s *Service) ValidateClaudeSelection(selection core.ClaudeSelection) error {
+	if selection.ID == "" {
+		return nil
+	}
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	account := list.find(selection.ID)
+	if account == nil || !account.Enabled || account.Status != "ready" || account.guestID() != selection.GuestID || core.ClaudeIdentityHash(account.Email, account.Organization) != selection.Subject {
+		return errors.New("原会话的 Claude 账号已停用或发生变化")
+	}
+	return s.claudeExitBindingError(account)
+}
+
+// SwitchPolicy returns the configured account handoff policy under the accounts lock.
+func (s *Service) SwitchPolicy() (string, error) {
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return list.Scheduling.SwitchPolicy, nil
+}

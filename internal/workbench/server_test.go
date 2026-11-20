@@ -1,20 +1,37 @@
 package workbench
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/sylvinus/agent-vm/internal/host"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/remotehost"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/env"
+	"github.com/sylvinus/agent-vm/internal/workbench/proxy"
+	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 )
+
+func init() {
+	gin.SetMode(gin.TestMode)
+}
 
 func testServer(t *testing.T) *Server {
 	t.Helper()
@@ -33,18 +50,72 @@ func testServer(t *testing.T) *Server {
 	}
 	c.ProxyURL = p.Endpoint()
 	c.ProxyRevision = p.Revision
-	if e := writePrivate(path, c); e != nil {
+	if e := core.WritePrivate(path, c); e != nil {
 		t.Fatal(e)
 	}
-	return &Server{profile: profile, configPath: path, origin: "http://localhost:17777", token: strings.Repeat("a", 64), session: strings.Repeat("b", 64), preferences: Preferences{Keyboard: "mac"}}
+	s := newServer(serverOptions{
+		profile:    profile,
+		configPath: path,
+		origin:     "http://localhost:17777",
+		token:      strings.Repeat("a", 64),
+		session:    strings.Repeat("b", 64),
+	})
+	s.envSvc.SetPreferences(core.Preferences{Keyboard: "mac"})
+	t.Cleanup(func() { _ = s.Close() })
+	return s
 }
 
-// Fixtures for network policy tests need a published state without executing
-// a real environment operation. Production code submits through submitJob.
+func agentTestController(t *testing.T) *Server {
+	t.Helper()
+	s := testServer(t)
+	identity, err := core.CurrentController()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setIdentity(identity)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	u, _ := url.Parse(server.URL)
+	port, _ := strconv.Atoi(u.Port())
+	s.setOrigin("http://localhost:" + u.Port())
+	lock, err := core.OpenControllerLock(s.profile, os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = core.LockController(lock); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.UnlockController(lock); _ = lock.Close() })
+	if err := core.WritePrivate(filepath.Join(s.profile, "control.json"), core.ControlFile{
+		Port:       port,
+		Token:      s.token,
+		PID:        os.Getpid(),
+		Controller: identity,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// setJobForTest seeds a published job snapshot without running a background job.
 func (s *Server) setJobForTest(job Job) {
-	s.jobs.mu.Lock()
-	defer s.jobs.mu.Unlock()
-	s.jobs.state = job
+	s.envSvc.SetJobForTest(job)
+}
+
+func awaitJobIdle(t *testing.T, s *Server) env.Job {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		job := s.envSvc.Snapshot()
+		if !job.Running {
+			return job
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("workbench job did not become idle")
+	return env.Job{}
 }
 
 func request(s *Server, method, path, origin, body string, auth bool) *httptest.ResponseRecorder {
@@ -60,6 +131,102 @@ func request(s *Server, method, path, origin, body string, auth bool) *httptest.
 	s.handler().ServeHTTP(w, r)
 	return w
 }
+
+func windowsBrowserRequestForTest(s *Server, method, path string, body []byte) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, s.origin+path, bytes.NewReader(body))
+	if s.origin != "" {
+		r.Header.Set("Origin", s.origin)
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: core.TrustedViewProof(s.token)})
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, r)
+	return w
+}
+
+func callProposedSettings(s *Server, w *httptest.ResponseRecorder, r *http.Request) (core.SavedProfile, bool) {
+	c, _ := gin.CreateTestContext(w)
+	c.Request = r
+	return s.envSvc.ProposedSettings(c)
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func installBrowserTransportForTest(t *testing.T, s *Server, fn func(*http.Request) (*http.Response, error)) {
+	t.Helper()
+	cleanup := s.browserSvc.SetBrowserTransportForTest(t.Context(), roundTripperFunc(fn))
+	t.Cleanup(cleanup)
+}
+
+type testDesktopLocalController struct {
+	endpoint *httptest.Server
+	status   remote.DesktopLocalStatus
+}
+
+func (f *testDesktopLocalController) Connect(ctx context.Context) (*remotehost.Session, error) {
+	return &remotehost.Session{
+		Context:   ctx,
+		Origin:    f.endpoint.URL,
+		Client:    f.endpoint.Client(),
+		Transport: f.endpoint.Client().Transport,
+		Manifest:  remotehost.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("a", 64)},
+	}, nil
+}
+
+func (f *testDesktopLocalController) Status(context.Context) (remote.DesktopLocalStatus, error) {
+	return f.status, nil
+}
+
+func (f *testDesktopLocalController) Release(context.Context, remote.DesktopLocalStatus, bool) error {
+	return nil
+}
+
+func (f *testDesktopLocalController) ReleaseOwnedIdle(context.Context, remote.DesktopLocalStatus) (bool, error) {
+	return true, nil
+}
+
+func TestWorkbenchTerminalChild(t *testing.T) {
+	if os.Getenv("CAGE_WORKBENCH_TERMINAL_CHILD") != "1" {
+		return
+	}
+	buf := make([]byte, 1)
+	var line bytes.Buffer
+	for {
+		n, err := os.Stdin.Read(buf)
+		if n > 0 {
+			if buf[0] == '\n' || buf[0] == '\r' {
+				text := line.String()
+				line.Reset()
+				fmt.Println("child:" + text)
+				if text == "exit" {
+					os.Exit(0)
+				}
+			} else {
+				line.WriteByte(buf[0])
+			}
+		}
+		if err != nil {
+			os.Exit(0)
+		}
+	}
+}
+
+func terminalChildCommand(mode string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkbenchTerminalChild$")
+	cmd.Env = append(os.Environ(), "CAGE_WORKBENCH_TERMINAL_CHILD=1", "CAGE_WORKBENCH_TERMINAL_MODE="+mode)
+	return cmd
+}
+
+func terminalInputLine(text string) string {
+	if runtime.GOOS == "windows" {
+		return text + "\r"
+	}
+	return text + "\n"
+}
+
 func TestHostManagementBoundary(t *testing.T) {
 	s := testServer(t)
 	if w := request(s, "GET", "/api/settings", "", "", false); w.Code != 401 {
@@ -91,6 +258,7 @@ func TestHostManagementBoundary(t *testing.T) {
 		t.Fatal("guest frames allowed")
 	}
 }
+
 func TestBootstrapRequiresSecretAndIssuesHostOnlyCookie(t *testing.T) {
 	s := testServer(t)
 	if w := request(s, "POST", "/api/session", s.origin, `{"token":"wrong"}`, false); w.Code != 401 {
@@ -116,15 +284,16 @@ func TestBootstrapRequiresSecretAndIssuesHostOnlyCookie(t *testing.T) {
 		t.Fatalf("unsafe cookie attributes: %+v", c)
 	}
 }
+
 func TestSettingsPreserveSecretsAndRejectHostSharing(t *testing.T) {
 	s := testServer(t)
 	old, e := cage.Load(s.configPath)
 	if e != nil {
 		t.Fatal(e)
 	}
-	input := settingsView(old, s.preferences)
+	input := core.SettingsView(old, s.envSvc.GetPreferences())
 	input.Keyboard = "native"
-	next, _, e := proposedSettings(input, old, s.profile)
+	next, _, e := core.ProposedSettings(input, old, s.profile)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -132,11 +301,11 @@ func TestSettingsPreserveSecretsAndRejectHostSharing(t *testing.T) {
 		t.Fatal("blank password erased existing authentication")
 	}
 	input.Workspace = s.profile
-	if _, _, e = proposedSettings(input, old, s.profile); e == nil {
+	if _, _, e = core.ProposedSettings(input, old, s.profile); e == nil {
 		t.Fatal("profile may be shared")
 	}
 	input.Workspace = filepath.Dir(s.profile)
-	if _, _, e = proposedSettings(input, old, s.profile); e == nil {
+	if _, _, e = core.ProposedSettings(input, old, s.profile); e == nil {
 		t.Fatal("profile ancestor may be shared")
 	}
 	workspace := t.TempDir()
@@ -145,15 +314,16 @@ func TestSettingsPreserveSecretsAndRejectHostSharing(t *testing.T) {
 		t.Fatal(e)
 	}
 	input.Workspace = link
-	if _, _, e = proposedSettings(input, old, s.profile); e == nil {
+	if _, _, e = core.ProposedSettings(input, old, s.profile); e == nil {
 		t.Fatal("symlink bypassed share guard")
 	}
 }
+
 func TestInvalidSettingsDoNotReplaceCurrentProfile(t *testing.T) {
 	s := testServer(t)
 	before, _ := os.ReadFile(s.configPath)
 	old, _ := cage.Load(s.configPath)
-	input := settingsView(old, s.preferences)
+	input := core.SettingsView(old, s.envSvc.GetPreferences())
 	input.Timezone = "Invented/Invalid"
 	body, _ := json.Marshal(input)
 	w := request(s, "POST", "/api/settings", s.origin, string(body), true)
@@ -165,17 +335,18 @@ func TestInvalidSettingsDoNotReplaceCurrentProfile(t *testing.T) {
 		t.Fatal("invalid save changed profile")
 	}
 }
+
 func TestKeyboardPreferenceDoesNotRestartOrChangeNetwork(t *testing.T) {
 	s := testServer(t)
 	old, _ := cage.Load(s.configPath)
-	s.ready = true
-	p := s.preferences
+	s.envSvc.SetReady(true)
+	p := s.envSvc.GetPreferences()
 	p.Keyboard = "native"
-	if e := s.apply(savedProfile{old, p}, true); e != nil {
+	if e := s.envSvc.Apply(core.SavedProfile{Config: old, Preferences: p}, true); e != nil {
 		t.Fatal(e)
 	}
 	after, _ := cage.Load(s.configPath)
-	if after != old || !s.ready {
+	if after != old || !s.envSvc.IsReady() {
 		t.Fatal("keyboard-only save changed runtime")
 	}
 	b, _ := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
@@ -195,11 +366,13 @@ func TestDisplayPreferenceAppliesAtNextLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ready = true
-	s.credentials.DisplayScale = 2
-	p := s.preferences
+	s.envSvc.SetReady(true)
+	creds := s.envSvc.Credentials()
+	creds.DisplayScale = 2
+	s.envSvc.SetCredentials(creds)
+	p := s.envSvc.GetPreferences()
 	p.BalancedDisplay = true
-	if err := s.apply(savedProfile{cfg, p}, true); err != nil {
+	if err := s.envSvc.Apply(core.SavedProfile{Config: cfg, Preferences: p}, true); err != nil {
 		t.Fatal(err)
 	}
 	// Reconnecting before the next launch must still size the active 2x display.
@@ -212,16 +385,20 @@ func TestDisplayPreferenceAppliesAtNextLaunch(t *testing.T) {
 		t.Fatal("reconnect lost the running display density")
 	}
 	// A guest with a settings manager lets each viewer choose its density.
-	s.credentials.DynamicScale = true
+	creds = s.envSvc.Credentials()
+	creds.DynamicScale = true
+	s.envSvc.SetCredentials(creds)
 	w = request(s, "GET", "/api/vnc-credentials", "", "", true)
 	if json.Unmarshal(w.Body.Bytes(), &active) != nil || !active.Dynamic {
 		t.Fatal("viewer was not told that the display follows its screen")
 	}
 	// A Windows guest's browser takes each viewer's density with its size.
-	s.credentials.DynamicScale = false
-	s.windowsGuest = &guestos.WindowsProfile{}
+	creds = s.envSvc.Credentials()
+	creds.DynamicScale = false
+	s.envSvc.SetCredentials(creds)
+	s.setWindowsGuest(&guestos.WindowsProfile{})
 	w = windowsBrowserRequestForTest(s, http.MethodGet, "/api/vnc-credentials", nil)
-	s.windowsGuest = nil
+	s.setWindowsGuest(nil)
 	if json.Unmarshal(w.Body.Bytes(), &active) != nil || !active.Dynamic {
 		t.Fatalf("a Windows guest viewer was not told that the browser follows its screen: %d %s", w.Code, w.Body)
 	}
@@ -235,7 +412,7 @@ func TestDisplayPreferenceAppliesAtNextLaunch(t *testing.T) {
 	body, _ := json.Marshal(payload)
 	r := httptest.NewRequest("POST", "/api/settings", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
-	next, ok := s.proposed(httptest.NewRecorder(), r)
+	next, ok := callProposedSettings(s, httptest.NewRecorder(), r)
 	if !ok || !next.Preferences.BalancedDisplay || next.Config != cfg {
 		t.Fatal("legacy settings save changed the display preference or network configuration")
 	}
@@ -244,10 +421,11 @@ func TestDisplayPreferenceAppliesAtNextLaunch(t *testing.T) {
 func TestLocationProbeHasNoDirectFallback(t *testing.T) {
 	c := cage.DefaultConfig()
 	c.ProxyURL = "socks5://127.0.0.1:1"
-	if _, e := probeLocation(context.Background(), c); e == nil {
+	if _, e := proxy.ProbeLocation(context.Background(), c); e == nil {
 		t.Fatal("location probe bypassed unavailable proxy")
 	}
 }
+
 func TestLocationLiveIntegration(t *testing.T) {
 	path := os.Getenv("CAGE_TEST_CONFIG")
 	if path == "" {
@@ -257,7 +435,7 @@ func TestLocationLiveIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	loc, e := probeLocation(context.Background(), c)
+	loc, e := proxy.ProbeLocation(context.Background(), c)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -269,26 +447,28 @@ func TestLocationLiveIntegration(t *testing.T) {
 
 func TestRestoreCannotReplaceManagedEndpoint(t *testing.T) {
 	s := testServer(t)
-	s.ready = true
+	s.envSvc.SetReady(true)
 	old, _ := cage.Load(s.configPath)
 	bad := old
 	bad.ProxyURL = "socks5://127.0.0.1:1"
-	if e := s.apply(savedProfile{bad, s.preferences}, true); e != nil {
+	if e := s.envSvc.Apply(core.SavedProfile{Config: bad, Preferences: s.envSvc.GetPreferences()}, true); e != nil {
 		t.Fatal(e)
 	}
-	after, _ := loadConfig(s.configPath)
-	if after != old || !s.ready {
+	after, _ := core.LoadConfig(s.configPath)
+	if after != old || !s.envSvc.IsReady() {
 		t.Fatal("restore changed the managed endpoint or interrupted the environment")
 	}
 }
 
 func TestSSHIsolationOverridesLocalClientSettings(t *testing.T) {
-	if _, err := os.Stat(sshExecutable()); err != nil {
+	if _, err := os.Stat(core.SSHExecutable()); err != nil {
 		t.Skip("OpenSSH is required")
 	}
 	s := testServer(t)
-	s.preferences.Workspace = t.TempDir()
-	dir := filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, s.environmentDir()))
+	p := s.envSvc.GetPreferences()
+	p.Workspace = t.TempDir()
+	s.envSvc.SetPreferences(p)
+	dir := filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, s.envSvc.EnvironmentDir()))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +477,7 @@ func TestSSHIsolationOverridesLocalClientSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CAGE_TEST_HOST_SECRET", "must-not-cross-the-boundary")
-	cmd := s.sshCommand(context.Background(), "-G", "lima-test")
+	cmd := s.envSvc.SSHCommand(context.Background(), "-G", "lima-test")
 	if cmd.Env == nil {
 		t.Fatal("SSH inherits the host environment")
 	}
@@ -317,12 +497,63 @@ func TestSSHIsolationOverridesLocalClientSettings(t *testing.T) {
 		}
 	}
 }
+
 func TestImplicitHostTimezonesAreRejected(t *testing.T) {
 	for _, zone := range []string{"", "Local"} {
 		c := cage.DefaultConfig()
 		c.Timezone = zone
 		if c.Validate() == nil {
 			t.Errorf("implicit timezone %q accepted", zone)
+		}
+	}
+}
+
+func TestOpenAPI31CompletenessAndExport(t *testing.T) {
+	spec := BuildOpenAPISpec()
+	if spec.OpenAPI != "3.1.0" {
+		t.Fatalf("unexpected OpenAPI version: %q", spec.OpenAPI)
+	}
+	if len(spec.Paths) < 80 {
+		t.Fatalf("expected full API surface in OpenAPI spec, got only %d paths", len(spec.Paths))
+	}
+	for _, required := range []string{
+		"/healthz",
+		"/api/session",
+		"/api/launch",
+		"/api/handoff",
+		"/api/status",
+		"/api/settings",
+		"/api/proxy",
+		"/api/safety/check",
+		"/api/control/ws",
+		"/api/agent/routes",
+		"/api/openapi.json",
+		"/api/browser/{action}",
+		"/api/claude-accounts",
+		"/api/terminals/{id}/stream",
+		"/api/mobile/cli/sessions",
+	} {
+		if _, ok := spec.Paths[required]; !ok {
+			t.Fatalf("OpenAPI spec missing required path %q", required)
+		}
+	}
+	for _, schemaName := range []string{
+		"ControlWsEnvelope",
+		"ControlWsStatusPayload",
+		"ControlWsBrowserEventPayload",
+		"ControlWsDownloadsPayload",
+		"ControlWsSafetyPayload",
+		"ControlWsClaudeAccountsPayload",
+		"ControlWsDiagnosticsPayload",
+		"ControlWsDesktopStatusPayload",
+	} {
+		if _, ok := spec.Components.Schemas[schemaName]; !ok {
+			t.Fatalf("OpenAPI spec missing Control WS component schema %q", schemaName)
+		}
+	}
+	if dest := os.Getenv("CAGE_EXPORT_OPENAPI"); dest != "" {
+		if err := ExportOpenAPISpec(dest); err != nil {
+			t.Fatalf("ExportOpenAPISpec(%q): %v", dest, err)
 		}
 	}
 }

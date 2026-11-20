@@ -105,11 +105,11 @@ func noFollow(op, top, rel string, data []byte) ([]byte, error) {
 	_, werr := file.Write(data)
 	cerr := file.Close()
 	if err := errors.Join(werr, cerr); err != nil {
-		unix.Unlinkat(fd, tmp, 0)
+		_ = unix.Unlinkat(fd, tmp, 0)
 		return nil, err
 	}
 	if err := unix.Renameat(fd, tmp, fd, name); err != nil {
-		unix.Unlinkat(fd, tmp, 0)
+		_ = unix.Unlinkat(fd, tmp, 0)
 		return nil, err
 	}
 	return nil, nil

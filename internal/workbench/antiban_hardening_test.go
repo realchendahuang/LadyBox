@@ -19,6 +19,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/workbench/accounts"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/mobile"
+	"github.com/sylvinus/agent-vm/internal/workbench/projects"
+	"github.com/sylvinus/agent-vm/internal/workbench/safety"
 )
 
 func makePNGChunk(chunkType string, payload []byte) []byte {
@@ -53,7 +58,7 @@ func TestValidateInputImageStripsEXIFAndTextMetadata(t *testing.T) {
 	withMeta.Write(makePNGChunk("iCCP", []byte("Apple Display P3\x00\x00fakeprofile")))
 	withMeta.Write(src[iendIdx:])
 
-	cleaned, err := validateInputImage(withMeta.Bytes())
+	cleaned, err := core.ValidateInputImage(withMeta.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,9 +81,9 @@ func TestWindowsPacketMACsAreDeterministicUniqueAndMatchCSharpFormula(t *testing
 	id1 := uuid.MustParse("01234567-89ab-4cde-8f01-23456789abcd")
 	id2 := uuid.MustParse("fedcba98-7654-4321-8fed-cba987654321")
 
-	gw1, guest1 := windowsPacketMACs(id1)
-	gw1Again, guest1Again := windowsPacketMACs(id1)
-	gw2, guest2 := windowsPacketMACs(id2)
+	gw1, guest1 := safety.WindowsPacketMACs(id1)
+	gw1Again, guest1Again := safety.WindowsPacketMACs(id1)
+	gw2, guest2 := safety.WindowsPacketMACs(id2)
 
 	if gw1 != gw1Again || guest1 != guest1Again {
 		t.Fatalf("non-deterministic MACs: (%s,%s) vs (%s,%s)", gw1, guest1, gw1Again, guest1Again)
@@ -98,7 +103,7 @@ func TestWindowsPacketMACsAreDeterministicUniqueAndMatchCSharpFormula(t *testing
 
 func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.T) {
 	s := testServer(t)
-	s.ready = true
+	s.envSvc.SetReady(true)
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
 		t.Fatal(err)
@@ -118,68 +123,69 @@ func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.
 	}
 
 	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
-	list := claudeAccountList{
-		Scheduling: claudeScheduling{Mode: "sequential", SwitchPolicy: "allow"},
-		Accounts: []claudeAccount{
+	list := accounts.ClaudeAccountList{
+		Scheduling: accounts.ClaudeScheduling{Mode: "sequential", SwitchPolicy: "allow"},
+		Accounts: []accounts.ClaudeAccount{
 			{ID: aID, Label: "AcctA", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, HandoffGroup: "g1", BoundExitNode: "us-static-2"},
 			{ID: bID, Label: "AcctB", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, HandoffGroup: "g1", BoundExitNode: "us-static-1"},
 		},
 	}
-	if err := s.saveClaudeAccounts(list); err != nil {
+	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
 
 	// AcctA is first in sequential order, but bound to us-static-2 while us-static-1 is active -> must pick AcctB!
-	sel, err := s.selectClaudeAccount("auto", false, s.profile)
+	sel, err := s.accountsSvc.SelectClaudeAccount("auto", false, s.profile)
 	if err != nil || sel.ID != bID {
 		t.Fatalf("expected AcctB matching active node us-static-1, got (%+v, %v)", sel, err)
 	}
 
 	// If only AcctA (bound to us-static-2) is enabled while us-static-1 is active -> must hard-block!
 	list.Accounts[1].Enabled = false
-	if err := s.saveClaudeAccounts(list); err != nil {
+	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.selectClaudeAccount("auto", false, s.profile); err == nil || !strings.Contains(err.Error(), "us-static-2") {
+	if _, err := s.accountsSvc.SelectClaudeAccount("auto", false, s.profile); err == nil || !strings.Contains(err.Error(), "us-static-2") {
 		t.Fatalf("expected active exit mismatch block, got %v", err)
 	}
 	_ = node2
 
 	// Unresolvable BoundExitNode must Fail-Closed rather than silently falling back!
 	list.Accounts[0].BoundExitNode = "deleted-node-name"
-	if err := s.saveClaudeAccounts(list); err != nil {
+	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.selectClaudeAccount("auto", false, s.profile); err == nil || !strings.Contains(err.Error(), "找不到") {
+	if _, err := s.accountsSvc.SelectClaudeAccount("auto", false, s.profile); err == nil || !strings.Contains(err.Error(), "找不到") {
 		t.Fatalf("expected Fail-Closed block for missing bound node, got %v", err)
 	}
 
 	// Valid distinct BoundExitNodes still enforce live ExitIP anti-correlation on handoff!
 	list.Accounts[0].BoundExitNode = "us-static-1"
-	list.Accounts[0].Quota = &claudeQuota{FiveHour: &claudeWindow{UsedPercentage: 100, ResetsAt: time.Now().Add(time.Hour).Unix(), ObservedAt: time.Now().Unix()}}
+	list.Accounts[0].Quota = &core.ClaudeQuota{FiveHour: &core.ClaudeWindow{UsedPercentage: 100, ResetsAt: time.Now().Add(time.Hour).Unix(), ObservedAt: time.Now().Unix()}}
 	list.Accounts[1].Enabled = true
 	list.Accounts[1].BoundExitNode = "us-static-2"
-	if err := s.saveClaudeAccounts(list); err != nil {
+	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
-	s.mu.Lock()
-	s.safety.ExitIP = "198.51.100.25"
-	s.mu.Unlock()
-	s.noteClaudeSelection(aID, s.profile)
+	s.safetySvc.SetExitIP("198.51.100.25")
+	s.accountsSvc.NoteClaudeSelection(aID, s.profile)
 
 	recID := "22222222-2222-4222-8222-222222222222"
-	if _, err := s.mobileCLI.create(s.profile, s.profile, recID); err != nil {
+	if _, err := s.mobileSvc.CreateCLIPlaceholder(s.profile, recID); err != nil {
 		t.Fatal(err)
 	}
-	s.mobileCLI.mu.Lock()
-	rec, _ := s.mobileCLI.record(s.profile, recID)
+	rec, err := s.mobileSvc.MobileRecord(recID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec.Terminal = true
 	rec.Launcher = "claude"
 	rec.SwitchPolicy = "allow"
 	rec.AccountFailure = "rate_limit"
-	rec.Account = claudeSelection{ID: aID, GuestID: aID, Subject: claudeIdentityHash("a@example.org", "")}
-	_ = writePrivate(mobileRecordPath(s.profile, recID), rec)
-	s.mobileCLI.mu.Unlock()
+	rec.Account = core.ClaudeSelection{ID: aID, GuestID: aID, Subject: core.ClaudeIdentityHash("a@example.org", "")}
+	if err := core.WritePrivate(mobile.MobileRecordPath(s.profile, recID), rec); err != nil {
+		t.Fatal(err)
+	}
 
 	// Switch active proxy to node2 before invoking target AcctB (bound to us-static-2), keeping same live ExitIP.
 	p.Selected = node2.ID
@@ -188,7 +194,7 @@ func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.
 	}
 
 	ctx := t.Context()
-	err = s.switchClaudeAccount(ctx, recID, claudeSwitchInput{
+	err = s.accountsSvc.SwitchClaudeAccount(ctx, recID, core.ClaudeSwitchInput{
 		RequestID: "44444444-4444-4444-8444-444444444444",
 		SourceID:  rec.CLIID,
 		Target:    bID,
@@ -197,7 +203,7 @@ func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.
 		t.Fatalf("expected live same-IP automatic handoff block, got %v", err)
 	}
 	// Manual same-IP handoff requires explicit AcknowledgeSameExit!
-	err = s.switchClaudeAccount(ctx, recID, claudeSwitchInput{
+	err = s.accountsSvc.SwitchClaudeAccount(ctx, recID, core.ClaudeSwitchInput{
 		RequestID: "55555555-5555-4555-8555-555555555555",
 		SourceID:  rec.CLIID,
 		Target:    bID,
@@ -208,36 +214,19 @@ func TestBoundExitNodeEnforcedAgainstActiveManagedProxyAndLiveExitIP(t *testing.
 	}
 }
 
-func TestPanelAutoUsageLimitAndDefaultBindingGuard(t *testing.T) {
-	shared := claudeAccountList{Accounts: []claudeAccount{
-		{ID: strings.Repeat("a", 24), Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true},
-		{ID: strings.Repeat("b", 24), Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true},
-	}}
-	if got := panelAutoUsageLimit(shared, false); got != 1 {
-		t.Fatalf("expected shared production panel usage cap=1, got %d", got)
-	}
-	isolated := claudeAccountList{Accounts: []claudeAccount{
-		{ID: strings.Repeat("a", 24), Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, BoundExitNode: "n1"},
-		{ID: strings.Repeat("b", 24), Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, BoundExitNode: "n2"},
-	}}
-	if got := panelAutoUsageLimit(isolated, false); got != maxPanelAutoUsageTargets {
-		t.Fatalf("expected isolated panel usage cap=%d, got %d", maxPanelAutoUsageTargets, got)
-	}
-}
-
 func TestDefaultLinuxWorkspaceRedactsHostUserAndLadyboxDownloads(t *testing.T) {
 	s := testServer(t)
 	fakeHostEnv := "/Users/realhostuser/.ladybox-downloads"
-	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": fakeHostEnv}); err != nil {
+	if err := core.WritePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": fakeHostEnv}); err != nil {
 		t.Fatal(err)
 	}
-	got := s.cliWorkspace(fakeHostEnv)
+	got := s.projectsSvc.CLIWorkspace(fakeHostEnv)
 	if strings.Contains(got, "realhostuser") || strings.Contains(strings.ToLower(got), "ladybox") || got != "/home/devuser/Workspace" {
-		t.Fatalf("default Linux cliWorkspace leaked host user or ladybox marker: %q", got)
+		t.Fatalf("default Linux CLIWorkspace leaked host user or ladybox marker: %q", got)
 	}
-	proj := linuxProjectPath("/home/alex_dev", "/Users/realhostuser/code/ladybox-secret")
+	proj := projects.LinuxProjectPath("/home/alex_dev", "/Users/realhostuser/code/ladybox-secret")
 	if strings.Contains(proj, "realhostuser") || strings.Contains(strings.ToLower(proj), "ladybox") {
-		t.Fatalf("linuxProjectPath leaked ladybox/cage slug: %q", proj)
+		t.Fatalf("LinuxProjectPath leaked ladybox/cage slug: %q", proj)
 	}
 }
 
@@ -259,17 +248,13 @@ func TestMonitorProbeExitIPSkipsClaudeTraceWhenCachedAndReverifiesOnChange(t *te
 	_ = os.Setenv("NO_PROXY", "")
 
 	s := testServer(t)
-	cfg, err := loadConfig(s.configPath)
+	cfg, err := core.LoadConfig(s.configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Seed fresh verified trace state:
-	s.mu.Lock()
-	s.safety.lastTraceVerifiedAt = time.Now()
-	s.safety.lastTraceVerifiedIP = "8.8.8.8"
-	s.safety.lastTraceConfig = cfg.Fingerprint()
-	s.mu.Unlock()
-	if s.safety.lastTraceConfig == "" || traceHits.Load() != 0 {
+	s.safetySvc.SetLastTraceState("8.8.8.8", cfg.Fingerprint(), time.Now())
+	if s.safetySvc.LastTraceConfig() == "" || traceHits.Load() != 0 {
 		t.Fatal("unexpected initial trace state")
 	}
 }

@@ -23,6 +23,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/remotehost"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 )
 
 // Use only a new, explicitly designated QA profile. These actions start its
@@ -41,20 +43,28 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 	if binding.GUIUser != "user-"+hexID[:8] {
 		t.Fatal("use the independently provisioned standard workbench account")
 	}
-	s := testServer(t)
-	s.profile, s.configPath, s.exe, s.windowsGuest = profile, filepath.Join(profile, "config.json"), executable, binding
-	s.preferences = Preferences{Keyboard: "native"}
-	s.lifetimeContext()
-	defer s.lifeCancel()
-	defer s.closeWindowsBrowser()
-	defer s.closeWindowsNetwork()
-	defer s.closeProjectShares()
-	defer s.terminals.close()
+	s := newServer(serverOptions{
+		profile:      profile,
+		configPath:   filepath.Join(profile, "config.json"),
+		exe:          executable,
+		origin:       "http://localhost:17777",
+		token:        strings.Repeat("a", 64),
+		session:      strings.Repeat("b", 64),
+		windowsGuest: binding,
+	})
+	t.Cleanup(func() { _ = s.Close() })
+	s.envSvc.SetPreferences(core.Preferences{Keyboard: "native"})
+	s.envSvc.LifetimeContext()
+	defer s.envSvc.LifeCancel()
+	defer s.browserSvc.CloseWindowsBrowser()
+	defer s.safetySvc.CloseWindowsNetwork()
+	defer s.projectsSvc.CloseProjectShares()
+	defer s.terminalSvc.Close()
 	defer managedproxy.Stop(profile)
-	if err := s.prepareEnvironment(); err != nil {
+	if err := s.envSvc.PrepareEnvironment(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.attachWindowsGuest(); err != nil {
+	if err := s.envSvc.AttachWindowsGuest(); err != nil {
 		t.Fatalf("production attach: %v", err)
 	}
 
@@ -78,10 +88,10 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 	waitJob := func(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Minute)
-		for s.jobs.snapshot().Running && time.Now().Before(deadline) {
+		for s.envSvc.Snapshot().Running && time.Now().Before(deadline) {
 			time.Sleep(250 * time.Millisecond)
 		}
-		job := s.jobs.snapshot()
+		job := s.envSvc.Snapshot()
 		if job.Running || job.Error != "" {
 			t.Fatalf("workbench job %s did not complete: %s", job.Kind, job.Error)
 		}
@@ -90,9 +100,9 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 	if online {
 		// The private operator opts into pinning only this new VM's independently
 		// observed managed-proxy exit. Never replace an existing anchor.
-		var settings Settings
+		var settings core.Settings
 		call(t, "GET", "/api/settings", nil, &settings)
-		var loc Location
+		var loc core.Location
 		call(t, "POST", "/api/settings/probe", settings, &loc)
 		if settings.ExitPolicy.NeedsBinding() {
 			settings.ExitPolicy = cage.ExitPolicy{Mode: "static", IP: loc.IP}
@@ -105,10 +115,9 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 		}
 		call(t, "POST", "/api/safety/check", struct{}{}, nil)
 		waitJob(t)
-		s.mu.Lock()
-		report, gate := s.safety.Report, s.safety.Gate
-		s.mu.Unlock()
-		cfg, e := loadConfig(s.configPath)
+		snap := s.safetySvc.SafetySnapshot()
+		report, gate := snap.Report, snap.Gate
+		cfg, e := core.LoadConfig(s.configPath)
 		if e != nil || report == nil || gate == nil || gate.Mode != cage.GateOpen || report.Authorizes(gate.RunID, cfg.Fingerprint(), time.Now()) != nil {
 			t.Fatal("actual safety report did not authorize this exit")
 		}
@@ -116,9 +125,9 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			t.Logf("actual check %s: %s", check.ID, check.State)
 		}
 	}
-	frame := func(t *testing.T, name string, f windowsWindowFrame) {
+	frame := func(t *testing.T, name string, f core.WindowsWindowFrame) {
 		t.Helper()
-		img, e := nativeFrameImage(f)
+		img, e := core.NativeFrameImage(f)
 		if e != nil {
 			t.Fatalf("%s: %v", name, e)
 		}
@@ -137,7 +146,7 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 		}
 		t.Logf("owned %s frame: %dx%d", name, img.Bounds().Dx(), img.Bounds().Dy())
 	}
-	project := s.environmentDir()
+	project := s.envSvc.EnvironmentDir()
 	fixture, err := os.CreateTemp(project, "invoice-*.js")
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +161,12 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 	}
 	call(t, "POST", "/api/projects/open", map[string]any{"workspace": project, "activate": true}, nil)
 	t.Run("ClaudeDesktop", func(t *testing.T) {
-		var d claudeDesktopState
+		var d struct {
+			Installed         bool   `json:"installed"`
+			NativeUserSession bool   `json:"native_user_session"`
+			Running           bool   `json:"running"`
+			Version           string `json:"version"`
+		}
 		call(t, "GET", "/api/claude-desktop", nil, &d)
 		if !d.Installed || !d.NativeUserSession || d.Version == "" {
 			t.Fatal("signed guest desktop app not registered")
@@ -166,8 +180,8 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			call(t, "POST", "/api/claude-desktop/start", struct{}{}, nil)
 			deadline := time.Now().Add(time.Minute)
 			for time.Now().Before(deadline) {
-				if s.jobs.snapshot().Error != "" {
-					t.Fatal(s.jobs.snapshot().Error)
+				if s.envSvc.Snapshot().Error != "" {
+					t.Fatal(s.envSvc.Snapshot().Error)
 				}
 				time.Sleep(700 * time.Millisecond)
 				call(t, "GET", "/api/claude-desktop", nil, &d)
@@ -181,11 +195,11 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 		}
 		// A newly launched Electron window can be uniformly white during initial
 		// navigation. The guest refuses these frames until it has real content.
-		var f windowsWindowFrame
+		var f core.WindowsWindowFrame
 		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 		defer cancel()
 		for {
-			if err := s.windowsDesktopRequest(ctx, "frame", nil, &f); err == nil {
+			if err := s.claudedesktopSvc.WindowsDesktopRequest(ctx, "frame", nil, &f); err == nil {
 				break
 			}
 			select {
@@ -198,37 +212,43 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 		if script := os.Getenv("CAGE_WINDOWS_QA_UI_SCRIPT"); online && script != "" {
 			// Issue ephemeral authenticated cookies only to our local private smoke
 			// runner over stdin. This exercises the actual renderer and WebSocket.
-			s.token, s.session = randomToken(), randomToken()
 			server := httptest.NewServer(s.handler())
 			defer server.Close()
-			s.origin = strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+			s.setOrigin(strings.Replace(server.URL, "127.0.0.1", "localhost", 1))
 			authCookies := func(target *Server) []*http.Cookie {
 				return []*http.Cookie{
 					{Name: target.cookieName(), Value: target.session, Path: "/", HttpOnly: true},
-					{Name: target.cookieName() + "-desktop", Value: trustedViewProof(target.token), Path: "/", HttpOnly: true},
+					{Name: target.cookieName() + "-desktop", Value: core.TrustedViewProof(target.token), Path: "/", HttpOnly: true},
 				}
 			}
 			jar, _ := cookiejar.New(nil)
 			upstream, _ := url.Parse(s.origin)
 			jar.SetCookies(upstream, authCookies(s))
-			session, e := remotehost.LocalSession(s.lifetimeContext(), s.origin, remotehost.PublicManifest{Platform: "windows", InstanceID: randomToken()}, jar)
+			session, e := remotehost.LocalSession(s.envSvc.LifetimeContext(), s.origin, remotehost.PublicManifest{Platform: "windows", InstanceID: core.RandomToken()}, jar)
 			if e != nil {
 				t.Fatal(e)
 			}
 			defer session.Close()
-			gateway := testServer(t)
-			gateway.token, gateway.session = randomToken(), randomToken()
-			gateway.desktopEntry = true
-			gateway.remote = newDesktopGateway(gateway.profile, &desktopLocal{profile: s.profile})
-			d := gateway.remote.desktop
-			d.active = &desktopTarget{id: d.generation, mode: "local", ctx: s.lifetimeContext(), session: session}
-			gatewayServer := httptest.NewServer(gateway.handler())
+			gwProfile := t.TempDir()
+			gateway := newServer(serverOptions{
+				profile:      gwProfile,
+				configPath:   filepath.Join(gwProfile, "config.json"),
+				token:        core.RandomToken(),
+				session:      core.RandomToken(),
+				desktopEntry: true,
+				localDesktop: &testDesktopLocalController{status: remote.DesktopLocalStatus{Known: true}},
+			})
+			t.Cleanup(func() { _ = gateway.Close() })
+			gateway.remoteSvc.Gateway().SetActiveSessionForTest(s.envSvc.LifetimeContext(), session)
+			gatewayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gateway.handler().ServeHTTP(w, r)
+			}))
 			defer gatewayServer.Close()
-			gateway.origin = gatewayServer.URL
+			gateway.setOrigin(gatewayServer.URL)
 			payload, _ := json.Marshal(map[string]any{
 				"url": gateway.origin, "evidence": os.Getenv("CAGE_WINDOWS_GUEST_QA_EVIDENCE"),
 				"cookies": []map[string]string{
-					{"name": gateway.cookieName(), "value": gateway.session}, {"name": gateway.cookieName() + "-desktop", "value": trustedViewProof(gateway.token)},
+					{"name": gateway.cookieName(), "value": gateway.session}, {"name": gateway.cookieName() + "-desktop", "value": core.TrustedViewProof(gateway.token)},
 				},
 			})
 			uiCtx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -242,8 +262,8 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			call(t, "POST", "/api/claude-desktop/resize", map[string]int{"width": 1100, "height": 760}, nil)
 			resizeCtx, release := context.WithTimeout(context.Background(), 12*time.Second)
 			defer release()
-			var resized windowsWindowFrame
-			if e := s.windowsDesktopRequest(resizeCtx, "frame", nil, &resized); e != nil {
+			var resized core.WindowsWindowFrame
+			if e := s.claudedesktopSvc.WindowsDesktopRequest(resizeCtx, "frame", nil, &resized); e != nil {
 				t.Fatal(e)
 			}
 			frame(t, "windows-fresh-resized-claude", resized)
@@ -274,11 +294,11 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			t.Helper()
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			b, e := s.nativeBrowserClient().request(ctx, "GET", "/frame", nil)
+			b, e := s.browserSvc.NativeBrowserRequest(ctx, "GET", "/frame", nil)
 			if e != nil {
 				t.Fatal(e)
 			}
-			var f windowsWindowFrame
+			var f core.WindowsWindowFrame
 			if json.Unmarshal(b, &f) != nil {
 				t.Fatal("invalid guest browser frame")
 			}
@@ -298,24 +318,22 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			ID string `json:"id"`
 		}
 		call(t, "POST", "/api/terminals", map[string]any{"kind": "shell", "workspace": project}, &session)
-		terminal := s.terminals.get(session.ID)
-		if terminal == nil {
+		term := s.terminalSvc.GetTerminal(session.ID)
+		if term == nil {
 			t.Fatal("workbench shell was not created")
 		}
-		defer s.terminals.remove(session.ID)
+		defer s.terminalSvc.Remove(session.ID)
 		const marker = "CageInstalledShellVerified"
 		encoded := base64.StdEncoding.EncodeToString([]byte(marker))
 		line := "$v = (& pwsh --version).Trim(); if ($v -match '^PowerShell 7[.]') { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')) + $v }"
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		if e := terminal.enqueueInput(ctx, terminalInputLine(line)); e != nil {
+		if e := term.EnqueueInput(ctx, terminalInputLine(line)); e != nil {
 			t.Fatal(e)
 		}
 		version := regexp.MustCompile(marker + `PowerShell 7[.][0-9]+[.][0-9]+`)
 		for ctx.Err() == nil {
-			terminal.mu.Lock()
-			m := version.Find(terminal.history)
-			terminal.mu.Unlock()
+			m := version.Find(term.History())
 			if m != nil {
 				t.Log("standard user's pwsh --version:", string(m[len(marker):]))
 				return
@@ -330,18 +348,16 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			Conversation string `json:"cli_session_id"`
 		}
 		call(t, "POST", "/api/terminals", map[string]any{"kind": "claude", "workspace": project}, &session)
-		terminal := s.terminals.get(session.ID)
-		if terminal == nil || session.Conversation == "" {
+		term := s.terminalSvc.GetTerminal(session.ID)
+		if term == nil || session.Conversation == "" {
 			t.Fatal("shared Claude Code terminal not created")
 		}
-		defer s.terminals.remove(session.ID)
+		defer s.terminalSvc.Remove(session.ID)
 		deadline := time.Now().Add(time.Minute)
 		for time.Now().Before(deadline) {
-			terminal.mu.Lock()
-			text := strings.ToLower(string(terminal.history))
-			closed := terminal.closed
-			terminal.mu.Unlock()
-			plain := regexp.MustCompile("\\x1b\\[[0-9;>?]*[a-zA-Z]").ReplaceAllString(text, "")
+			text := strings.ToLower(string(term.History()))
+			closed := term.Summary()["closed"] == true
+			plain := regexp.MustCompile(`\x1b\[[0-9;>?]*[a-zA-Z]`).ReplaceAllString(text, "")
 			plain = strings.Join(strings.Fields(plain), "")
 			if strings.Contains(plain, "welcometoclaudecode") || strings.Contains(text, "claude code") || strings.Contains(text, "login method") || strings.Contains(text, "choose the text style") {
 				t.Log("shared terminal delivered official Claude Code onboarding")
@@ -353,6 +369,5 @@ func TestWindowsFreshWorkbenchApps(t *testing.T) {
 			time.Sleep(400 * time.Millisecond)
 		}
 		t.Fatal("workbench did not receive official Claude Code onboarding")
-
 	})
 }

@@ -24,6 +24,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/mobilelink"
 	"github.com/sylvinus/agent-vm/internal/relay"
 	"github.com/sylvinus/agent-vm/internal/remotelink"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/mobile"
 )
 
 // Spawn the production Serve entry twice. The binding names a nonexistent VM;
@@ -88,9 +90,9 @@ func TestWindowsPhoneProductionRestoreAndStop(t *testing.T) {
 	if _, err := rand.Read(lookup); err != nil {
 		t.Fatal(err)
 	}
-	paired := phoneRecord{Seed: hostSeed, Pin: phone.Pin, Relay: relayHTTP.URL, Lookup: base64.RawURLEncoding.EncodeToString(lookup), Admin: strings.Repeat("x", 32)}
+	paired := mobile.PhoneRecord{Seed: hostSeed, Pin: phone.Pin, Relay: relayHTTP.URL, Lookup: base64.RawURLEncoding.EncodeToString(lookup), Admin: strings.Repeat("x", 32)}
 	phoneFile := filepath.Join(profile, "mobile-paired-device.json")
-	if err := writePrivate(phoneFile, paired); err != nil {
+	if err := core.WritePrivate(phoneFile, paired); err != nil {
 		t.Fatal(err)
 	}
 	original, err := os.ReadFile(phoneFile)
@@ -118,7 +120,7 @@ func TestWindowsPhoneProductionRestoreAndStop(t *testing.T) {
 				<-done
 			}
 		})
-		var control controlFile
+		var control core.ControlFile
 		deadline := time.Now().Add(8 * time.Second)
 		for time.Now().Before(deadline) {
 			data, err := os.ReadFile(filepath.Join(profile, "control.json"))

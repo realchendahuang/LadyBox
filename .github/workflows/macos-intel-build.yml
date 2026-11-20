@@ -81,7 +81,9 @@ jobs:
       - name: Workbench checks
         run: |
           npm run --prefix ui lint
+          npm run --prefix ui typecheck
           npm test --prefix ui
+          npm run --prefix ui test:scripts
           node --test internal/cage/clipboard.test.cjs internal/cage/browser-audit.test.mjs internal/cage/browser-downloads.test.mjs internal/cage/browser-uploads.test.mjs internal/cage/browser-login.test.mjs internal/cage/browser-clipboard.test.mjs internal/cage/native-input.test.mjs internal/cage/display-density.test.mjs internal/cage/browser-wheel.test.mjs
           uv run internal/cage/claude-account.test.py
           uv run internal/cage/display-governor.test.py
@@ -109,8 +111,12 @@ jobs:
           test -x "$runtime/qemu-system-x86_64"
           export PATH="$runtime:$PATH"
           make test-go
-          go test -race ./internal/cage ./internal/managedproxy ./internal/workbench
-          go vet ./cmd/cage ./internal/cage ./internal/managedproxy ./internal/workbench
+          go test -race -tags yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell ./internal/cage ./internal/managedproxy ./internal/workbench/...
+          go vet -tags yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell ./cmd/cage ./internal/cage ./internal/managedproxy ./internal/workbench/...
+      - name: Go lint (golangci-lint)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
       - name: Native application updater
         run: bash scripts/test-app-updates.sh
       - name: External Agent CLI with an isolated profile

@@ -2,19 +2,22 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 
 	"github.com/sylvinus/agent-vm/internal/keepawake"
 )
 
-func keepHostAwake(parent context.Context, logger *log.Logger) func() {
+func keepHostAwake(parent context.Context, logger *slog.Logger) func() {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		keepawake.Run(ctx, func(state keepawake.State) {
 			if state.Error != "" {
-				logger.Println("Host keep-awake unavailable:", state.Error)
+				logger.Warn("Host keep-awake unavailable", "error", state.Error)
 			}
 		})
 	}()

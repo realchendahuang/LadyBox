@@ -21,6 +21,9 @@ import (
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/remotehost"
+	"github.com/sylvinus/agent-vm/internal/workbench/claudedesktop"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 )
 
 // Opt-in against an isolated, unlocked guest. The real workbench handlers,
@@ -59,54 +62,64 @@ func TestWindowsNativeDisplayWorkbench(t *testing.T) {
 	if err := guestos.BindWindowsProfile(s.profile, *binding); err != nil {
 		t.Fatal(err)
 	}
-	s.windowsGuest, s.ready = binding, true
-	s.windowsState.Running = true
-	s.preferences.Keyboard = "native"
-	s.preferences.BrowserHomeURL = os.Getenv("CAGE_NATIVE_DISPLAY_FIXTURE")
-	s.lifetimeContext()
-	defer s.lifeCancel()
-	defer s.closeWindowsBrowser()
-	data, err := s.nativeBrowserClient().request(s.lifetimeContext(), "GET", "/frame", nil)
+	s.setWindowsGuest(binding)
+	s.envSvc.SetReady(true)
+	s.envSvc.SetWindowsRunning(true)
+	prefs := s.envSvc.GetPreferences()
+	prefs.Keyboard = "native"
+	prefs.BrowserHomeURL = os.Getenv("CAGE_NATIVE_DISPLAY_FIXTURE")
+	s.envSvc.SetPreferences(prefs)
+	s.envSvc.LifetimeContext()
+	defer s.envSvc.LifeCancel()
+	defer s.browserSvc.CloseWindowsBrowser()
+	data, err := s.browserSvc.NativeBrowserRequest(s.envSvc.LifetimeContext(), "GET", "/frame", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var initial windowsWindowFrame
+	var initial core.WindowsWindowFrame
 	if err := json.Unmarshal(data, &initial); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := nativeTightRectangles(initial, -260); err != nil {
+	if _, _, _, err := claudedesktop.NativeTightRectangles(initial, -260); err != nil {
 		t.Fatalf("native encoded frame: %v", err)
 	}
 	t.Logf("native frame validated at %dx%d", initial.Width, initial.Height)
-	s.token, s.session = randomToken(), randomToken()
 	server := httptest.NewServer(s.handler())
 	defer server.Close()
-	s.origin = strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	s.setOrigin(strings.Replace(server.URL, "127.0.0.1", "localhost", 1))
 	jar, _ := cookiejar.New(nil)
 	upstream, _ := url.Parse(s.origin)
 	jar.SetCookies(upstream, []*http.Cookie{
 		{Name: s.cookieName(), Value: s.session, Path: "/", HttpOnly: true},
-		{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token), Path: "/", HttpOnly: true},
+		{Name: s.cookieName() + "-desktop", Value: core.TrustedViewProof(s.token), Path: "/", HttpOnly: true},
 	})
-	session, err := remotehost.LocalSession(s.lifetimeContext(), s.origin, remotehost.PublicManifest{Platform: "windows", InstanceID: randomToken()}, jar)
+	session, err := remotehost.LocalSession(s.envSvc.LifetimeContext(), s.origin, remotehost.PublicManifest{Platform: "windows", InstanceID: core.RandomToken()}, jar)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	gateway := testServer(t)
-	gateway.token, gateway.session = randomToken(), randomToken()
-	gateway.desktopEntry = true
-	gateway.remote = newDesktopGateway(gateway.profile, &desktopLocal{profile: s.profile})
-	desktop := gateway.remote.desktop
-	desktop.active = &desktopTarget{id: desktop.generation, mode: "local", ctx: s.lifetimeContext(), session: session}
-	entry := httptest.NewServer(gateway.handler())
+	gwProfile := t.TempDir()
+	gateway := newServer(serverOptions{
+		profile:      gwProfile,
+		configPath:   filepath.Join(gwProfile, "config.json"),
+		token:        core.RandomToken(),
+		session:      core.RandomToken(),
+		desktopEntry: true,
+		localDesktop: &testDesktopLocalController{status: remote.DesktopLocalStatus{Known: true}},
+	})
+	t.Cleanup(func() { _ = gateway.Close() })
+	desktop := gateway.remoteSvc.Gateway()
+	generation := desktop.SetActiveSessionForTest(s.envSvc.LifetimeContext(), session)
+	entry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gateway.handler().ServeHTTP(w, r)
+	}))
 	defer entry.Close()
-	gateway.origin = entry.URL
+	gateway.setOrigin(entry.URL)
 	for _, target := range []*Server{s, gateway} {
-		headers := http.Header{"Origin": {target.origin}, "Cookie": {target.cookieName() + "=" + target.session + "; " + target.cookieName() + "-desktop=" + trustedViewProof(target.token)}}
+		headers := http.Header{"Origin": {target.origin}, "Cookie": {target.cookieName() + "=" + target.session + "; " + target.cookieName() + "-desktop=" + core.TrustedViewProof(target.token)}}
 		connection := "local"
 		if target == gateway {
-			connection = desktop.generation
+			connection = generation
 		}
 		ws, response, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(target.origin, "http")+"/api/vnc?connection="+connection, headers)
 		if err != nil {
@@ -126,11 +139,11 @@ func TestWindowsNativeDisplayWorkbench(t *testing.T) {
 		}
 	}
 	payload, err := json.Marshal(map[string]any{
-		"url": gateway.origin, "fixture": s.preferences.BrowserHomeURL,
+		"url": gateway.origin, "fixture": prefs.BrowserHomeURL,
 		"evidence": evidence,
 		"cookies": []map[string]string{
 			{"name": gateway.cookieName(), "value": gateway.session},
-			{"name": gateway.cookieName() + "-desktop", "value": trustedViewProof(gateway.token)},
+			{"name": gateway.cookieName() + "-desktop", "value": core.TrustedViewProof(gateway.token)},
 		},
 	})
 	if err != nil {

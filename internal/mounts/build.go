@@ -149,7 +149,7 @@ func Stage(src, dst string, warn io.Writer) bool {
 	if err := out.Close(); cerr != nil || err != nil {
 		return false
 	}
-	os.Chtimes(dst, fi.ModTime(), fi.ModTime())
+	_ = os.Chtimes(dst, fi.ModTime(), fi.ModTime())
 	fmt.Fprintf(warn, "Warning: Staged '%s' via copy (cross-filesystem hardlink failed); live host changes will not propagate until VM (re)start.\n", src)
 	return true
 }

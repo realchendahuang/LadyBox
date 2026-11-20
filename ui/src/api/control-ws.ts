@@ -1,0 +1,730 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import {
+  type ClientContext,
+  getClientContext,
+  runtimeSocketURL,
+  useClientContextStore,
+} from "../stores/client-context";
+import { useWorkbenchStore } from "../stores/workbench";
+import { type BrowserSnapshot, useWorkspaceStore, type WorkspaceTab } from "../stores/workspace";
+import { queryKeys } from "./query-client";
+
+export type ControlTopic =
+  | "status"
+  | "browser.event"
+  | "downloads"
+  | "safety"
+  | "claude.accounts"
+  | "diagnostics"
+  | "desktop.status";
+
+export type ControlEventType = "hello" | "heartbeat" | ControlTopic;
+
+export interface ControlEnvelope<T = unknown> {
+  seq: number;
+  type: ControlEventType;
+  timestamp: string;
+  payload: T;
+}
+
+export interface ControlClientMessage {
+  type: "ping" | "subscribe";
+  topics?: ControlTopic[];
+}
+
+export interface ControlHelloPayload {
+  protocol: number;
+  head_seq: number;
+  oldest_seq: number;
+  resumed_from?: number;
+  replay_truncated: boolean;
+  reset?: boolean;
+  connection_id?: string;
+}
+
+export interface ControlHeartbeatPayload {
+  head_seq: number;
+  pong?: boolean;
+}
+
+export interface ControlStatusPayload {
+  ready: boolean;
+  vm_running: boolean;
+  guest_system?: string;
+  workspace?: string;
+  job: {
+    id?: string;
+    running: boolean;
+    kind?: string;
+    message?: string;
+    error?: string;
+    recovery?: string;
+    log?: string;
+    [key: string]: unknown;
+  };
+  location?: Record<string, unknown>;
+  network_error?: string;
+  project_error?: string;
+  environment_update_required?: boolean;
+  environment_update_error?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface ControlBrowserEventPayload {
+  kind: "snapshot" | "clipboard" | "native-clipboard" | "copy-expired";
+  event_id?: string;
+  state?: BrowserSnapshot;
+  clipboard?: unknown;
+}
+
+export interface ControlDownloadsPayload {
+  target?: "browser" | "desktop" | "all";
+  revision?: number;
+  uploads?: unknown[];
+  downloads?: unknown[];
+  opens?: unknown[];
+}
+
+export interface ControlSafetyPayload {
+  gate?: Record<string, unknown> | null;
+  report?: Record<string, unknown> | null;
+  exit_ip?: string;
+  verified_at?: string;
+  error?: string;
+  network_error?: string;
+}
+
+export interface ControlClaudeAccountsPayload {
+  accounts?: unknown[];
+  scheduling?: Record<string, unknown>;
+  pending_login?: string;
+  usage_panel_running?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export interface ControlDiagnosticsPayload {
+  level?: string;
+  source?: string;
+  message?: string;
+  size_bytes?: number;
+  count?: number;
+}
+
+export interface ControlDesktopStatusPayload {
+  installed: boolean;
+  version?: string;
+  running: boolean;
+  failed: boolean;
+  managed: boolean;
+  native_user_session?: boolean;
+  display_scale?: number;
+  failure_reason?: string;
+}
+
+export interface ControlPayloadMap {
+  hello: ControlHelloPayload;
+  heartbeat: ControlHeartbeatPayload;
+  status: ControlStatusPayload;
+  "browser.event": ControlBrowserEventPayload;
+  downloads: ControlDownloadsPayload;
+  safety: ControlSafetyPayload;
+  "claude.accounts": ControlClaudeAccountsPayload;
+  diagnostics: ControlDiagnosticsPayload;
+  "desktop.status": ControlDesktopStatusPayload;
+}
+
+export type ControlConnectionStatus =
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "closed";
+
+export interface ControlWSState {
+  status: ControlConnectionStatus;
+  lastSeq: number;
+  reconnectAttempt: number;
+  lastHello: ControlHelloPayload | null;
+}
+
+export interface WebSocketLike {
+  readonly readyState: number;
+  onopen: ((event: Event) => void) | null;
+  onmessage: ((event: MessageEvent<string>) => void) | null;
+  onerror: ((event: Event) => void) | null;
+  onclose: ((event: CloseEvent) => void) | null;
+  send: (data: string) => void;
+  close: (code?: number, reason?: string) => void;
+}
+
+export interface ControlWSOptions {
+  topics?: ControlTopic[];
+  initialSeq?: number;
+  seqQueryParam?: "since" | "last_seq";
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  jitter?: number;
+  pingIntervalMs?: number;
+  createSocket?: (url: string) => WebSocketLike;
+  buildUrl?: (lastSeq: number, topics?: ControlTopic[]) => string;
+  random?: () => number;
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (id: ReturnType<typeof setTimeout>) => void;
+  onError?: (error: unknown) => void;
+}
+
+export type ControlEventListener<K extends ControlEventType = ControlEventType> = (
+  payload: ControlPayloadMap[K],
+  envelope: ControlEnvelope<ControlPayloadMap[K]>,
+) => void;
+
+export type ControlAnyListener = (envelope: ControlEnvelope<unknown>) => void;
+export type ControlStateListener = (state: ControlWSState) => void;
+
+const WS_OPEN = 1;
+
+export function computeBackoffDelay(
+  attempt: number,
+  {
+    baseDelayMs = 500,
+    maxDelayMs = 30_000,
+    jitter = 0.2,
+    random = Math.random,
+  }: Pick<ControlWSOptions, "baseDelayMs" | "maxDelayMs" | "jitter" | "random"> = {},
+): number {
+  const exponent = Math.max(0, attempt);
+  const raw = Math.min(maxDelayMs, baseDelayMs * 2 ** exponent);
+  if (jitter <= 0) return Math.round(raw);
+  const offset = (random() * 2 - 1) * jitter * raw;
+  return Math.max(0, Math.round(raw + offset));
+}
+
+export function buildControlWSUrl(
+  lastSeq: number,
+  topics?: ControlTopic[],
+  seqQueryParam: "since" | "last_seq" = "since",
+  context: ClientContext = getClientContext(),
+): string {
+  const params = new URLSearchParams();
+  if (lastSeq > 0) {
+    params.set(seqQueryParam, String(lastSeq));
+  }
+  if (topics?.length) {
+    params.set("topics", topics.join(","));
+  }
+  const qs = params.toString();
+  return runtimeSocketURL(qs ? `/control/ws?${qs}` : "/control/ws", context);
+}
+
+export class ControlWSClient {
+  private readonly options: Required<
+    Pick<
+      ControlWSOptions,
+      | "seqQueryParam"
+      | "baseDelayMs"
+      | "maxDelayMs"
+      | "jitter"
+      | "pingIntervalMs"
+      | "createSocket"
+      | "buildUrl"
+      | "random"
+      | "setTimer"
+      | "clearTimer"
+    >
+  > &
+    Pick<ControlWSOptions, "topics" | "onError">;
+
+  private socket: WebSocketLike | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private shouldReconnect = false;
+  private state: ControlWSState;
+
+  private readonly eventListeners = new Map<ControlEventType, Set<ControlEventListener>>();
+  private readonly anyListeners = new Set<ControlAnyListener>();
+  private readonly stateListeners = new Set<ControlStateListener>();
+
+  constructor(options: ControlWSOptions = {}) {
+    const seqQueryParam = options.seqQueryParam ?? "since";
+    this.options = {
+      topics: options.topics,
+      seqQueryParam,
+      baseDelayMs: options.baseDelayMs ?? 500,
+      maxDelayMs: options.maxDelayMs ?? 30_000,
+      jitter: options.jitter ?? 0.2,
+      pingIntervalMs: options.pingIntervalMs ?? 25_000,
+      createSocket:
+        options.createSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike),
+      buildUrl:
+        options.buildUrl ??
+        ((lastSeq, topics) => buildControlWSUrl(lastSeq, topics, seqQueryParam)),
+      random: options.random ?? Math.random,
+      setTimer: options.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms)),
+      clearTimer: options.clearTimer ?? ((id) => globalThis.clearTimeout(id)),
+      onError: options.onError,
+    };
+    this.state = {
+      status: "idle",
+      lastSeq: options.initialSeq ?? 0,
+      reconnectAttempt: 0,
+      lastHello: null,
+    };
+  }
+
+  getState(): ControlWSState {
+    return { ...this.state };
+  }
+
+  getLastSeq(): number {
+    return this.state.lastSeq;
+  }
+
+  connect(): void {
+    this.clearReconnectTimer();
+    this.shouldReconnect = true;
+    if (this.socket) return;
+    this.openSocket();
+  }
+
+  disconnect(): void {
+    this.shouldReconnect = false;
+    this.clearReconnectTimer();
+    this.clearPingTimer();
+    const sock = this.socket;
+    this.socket = null;
+    if (sock) {
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
+      try {
+        sock.close(1000, "client disconnect");
+      } catch {
+        // Socket may already be closed.
+      }
+    }
+    this.updateState({ status: "closed", reconnectAttempt: 0 });
+  }
+
+  send(message: ControlClientMessage): boolean {
+    if (!this.socket || this.socket.readyState !== WS_OPEN) return false;
+    try {
+      this.socket.send(JSON.stringify(message));
+      return true;
+    } catch (error) {
+      this.options.onError?.(error);
+      return false;
+    }
+  }
+
+  sendPing(): boolean {
+    return this.send({ type: "ping" });
+  }
+
+  subscribe(topics: ControlTopic[]): boolean {
+    this.options.topics = topics;
+    return this.send({ type: "subscribe", topics });
+  }
+
+  on<K extends ControlEventType>(eventType: K, listener: ControlEventListener<K>): () => void {
+    let bucket = this.eventListeners.get(eventType);
+    if (!bucket) {
+      bucket = new Set();
+      this.eventListeners.set(eventType, bucket);
+    }
+    const wrapped = listener as ControlEventListener;
+    bucket.add(wrapped);
+    return () => {
+      bucket?.delete(wrapped);
+    };
+  }
+
+  onAny(listener: ControlAnyListener): () => void {
+    this.anyListeners.add(listener);
+    return () => {
+      this.anyListeners.delete(listener);
+    };
+  }
+
+  onStateChange(listener: ControlStateListener): () => void {
+    this.stateListeners.add(listener);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  private openSocket(): void {
+    this.updateState({
+      status: this.state.reconnectAttempt > 0 ? "reconnecting" : "connecting",
+    });
+    const url = this.options.buildUrl(this.state.lastSeq, this.options.topics);
+    let sock: WebSocketLike;
+    try {
+      sock = this.options.createSocket(url);
+    } catch (error) {
+      this.options.onError?.(error);
+      this.scheduleReconnect();
+      return;
+    }
+    this.socket = sock;
+
+    sock.onopen = () => {
+      if (this.socket !== sock) return;
+      this.updateState({ status: "connected" });
+      this.startPingTimer();
+    };
+
+    sock.onmessage = (event) => {
+      if (this.socket !== sock) return;
+      this.handleMessage(event.data);
+    };
+
+    sock.onerror = (event) => {
+      if (this.socket !== sock) return;
+      this.options.onError?.(event);
+    };
+
+    sock.onclose = () => {
+      if (this.socket !== sock) return;
+      this.socket = null;
+      this.clearPingTimer();
+      if (this.shouldReconnect) {
+        this.scheduleReconnect();
+      } else {
+        this.updateState({ status: "closed" });
+      }
+    };
+  }
+
+  private handleMessage(raw: string): void {
+    let envelope: ControlEnvelope<unknown>;
+    try {
+      envelope = JSON.parse(raw) as ControlEnvelope<unknown>;
+    } catch (error) {
+      this.options.onError?.(error);
+      return;
+    }
+    if (!envelope || typeof envelope.type !== "string") return;
+
+    if (envelope.type === "hello") {
+      const hello = envelope.payload as ControlHelloPayload;
+      const nextSeq = hello?.reset ? 0 : this.state.lastSeq;
+      this.updateState({
+        status: "connected",
+        reconnectAttempt: 0,
+        lastHello: hello ?? null,
+        lastSeq: nextSeq,
+      });
+    } else if (typeof envelope.seq === "number" && envelope.seq > 0) {
+      if (envelope.seq <= this.state.lastSeq) {
+        return;
+      }
+      this.updateState({ lastSeq: envelope.seq });
+    }
+
+    const bucket = this.eventListeners.get(envelope.type);
+    if (bucket) {
+      for (const listener of bucket) {
+        listener(envelope.payload as never, envelope as ControlEnvelope<never>);
+      }
+    }
+    for (const listener of this.anyListeners) {
+      listener(envelope);
+    }
+  }
+
+  private scheduleReconnect(): void {
+    this.clearReconnectTimer();
+    const attempt = this.state.reconnectAttempt;
+    const delay = computeBackoffDelay(attempt, this.options);
+    this.updateState({
+      status: "reconnecting",
+      reconnectAttempt: attempt + 1,
+    });
+    this.reconnectTimer = this.options.setTimer(() => {
+      this.reconnectTimer = null;
+      if (this.shouldReconnect && !this.socket) {
+        this.openSocket();
+      }
+    }, delay);
+  }
+
+  private startPingTimer(): void {
+    this.clearPingTimer();
+    if (this.options.pingIntervalMs <= 0) return;
+    this.pingTimer = globalThis.setInterval(() => {
+      this.sendPing();
+    }, this.options.pingIntervalMs);
+  }
+
+  private clearPingTimer(): void {
+    if (this.pingTimer !== null) {
+      globalThis.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      this.options.clearTimer(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private updateState(patch: Partial<ControlWSState>): void {
+    this.state = { ...this.state, ...patch };
+    const snapshot = this.getState();
+    for (const listener of this.stateListeners) {
+      listener(snapshot);
+    }
+  }
+}
+
+export function createControlWSClient(options?: ControlWSOptions): ControlWSClient {
+  return new ControlWSClient(options);
+}
+
+export interface ControlDispatchCallbacks {
+  onHello?: (payload: ControlHelloPayload) => void;
+  onStatus?: (payload: ControlStatusPayload) => void;
+  onBrowserClipboard?: (clipboard: unknown, kind: "clipboard" | "native-clipboard") => void;
+  onBrowserCopyExpired?: (eventId?: string) => void;
+  onDownloads?: (payload: ControlDownloadsPayload) => void;
+  onSafety?: (payload: ControlSafetyPayload) => void;
+  onClaudeAccounts?: (payload: ControlClaudeAccountsPayload) => void;
+  onDiagnostics?: (payload: ControlDiagnosticsPayload) => void;
+  onDesktopStatus?: (payload: ControlDesktopStatusPayload) => void;
+}
+
+function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
+  const workbench = useWorkbenchStore.getState();
+  const workspace = useWorkspaceStore.getState();
+
+  workbench.setBrowserError("");
+  if (snapshot.desktopFocus === true) {
+    workbench.setDesktopOpen(true);
+    workbench.setHome(false);
+    workbench.closeSettings();
+  }
+
+  const previousPair = workspace.browser.split;
+  const localLayout = workspace.layout;
+  const incomingTabs: WorkspaceTab[] = Array.isArray(snapshot.tabs) ? snapshot.tabs : [];
+
+  if (
+    previousPair &&
+    !snapshot.split &&
+    localLayout.other &&
+    [localLayout.active, localLayout.other].includes(previousPair.left) &&
+    [localLayout.active, localLayout.other].includes(previousPair.right)
+  ) {
+    const survivor = incomingTabs.some((tab) => tab.id === localLayout.active)
+      ? localLayout.active
+      : localLayout.other;
+    workspace.setLayout({ active: survivor });
+  }
+
+  workspace.setBrowser((previous) => ({ ...previous, ...snapshot }));
+  workspace.mergeBrowserTabs(incomingTabs);
+
+  if (snapshot.active && snapshot.focus) {
+    workbench.setDesktopOpen(false);
+    workbench.setHome(false);
+  }
+
+  const activeId = workspace.layout.active;
+  if (
+    snapshot.active &&
+    (snapshot.focus || !activeId || (!workspace.layout.other && !activeId.startsWith("terminal:")))
+  ) {
+    workspace.setActive(snapshot.active);
+  }
+}
+
+export function dispatchControlEnvelope(
+  envelope: ControlEnvelope<unknown>,
+  targetQueryClient: QueryClient,
+  callbacks: ControlDispatchCallbacks = {},
+): void {
+  const workbench = useWorkbenchStore.getState();
+
+  switch (envelope.type) {
+    case "hello": {
+      const hello = envelope.payload as ControlHelloPayload;
+      workbench.setConnectionError("");
+      if (hello.reset || hello.replay_truncated) {
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.status() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.browser.tabs() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.claudeAccounts.all() });
+      }
+      callbacks.onHello?.(hello);
+      break;
+    }
+
+    case "heartbeat":
+      break;
+
+    case "status": {
+      const status = envelope.payload as ControlStatusPayload;
+      workbench.setConnectionError("");
+      const currentStart = workbench.startRequest;
+      if (currentStart?.id && currentStart.id === status.job?.id && !status.job?.running) {
+        workbench.setStartRequest(null);
+      }
+      const { data, ...summary } = status;
+      const nextStatus = data && typeof data === "object" ? { ...summary, ...data } : summary;
+      targetQueryClient.setQueryData(queryKeys.status(), (previous: unknown) =>
+        previous && typeof previous === "object"
+          ? { ...(previous as Record<string, unknown>), ...nextStatus }
+          : nextStatus,
+      );
+      callbacks.onStatus?.(status);
+      break;
+    }
+
+    case "browser.event": {
+      const event = envelope.payload as ControlBrowserEventPayload;
+      if (event.kind === "snapshot" && event.state) {
+        applyBrowserSnapshot(event.state);
+        targetQueryClient.setQueryData(queryKeys.browser.tabs(), event.state);
+      } else if (event.kind === "clipboard" || event.kind === "native-clipboard") {
+        callbacks.onBrowserClipboard?.(event.clipboard, event.kind);
+      } else if (event.kind === "copy-expired") {
+        callbacks.onBrowserCopyExpired?.(event.event_id);
+      }
+      break;
+    }
+
+    case "downloads": {
+      const downloads = envelope.payload as ControlDownloadsPayload;
+      targetQueryClient.setQueryData(queryKeys.browser.downloads(), downloads);
+      if (downloads.downloads || downloads.uploads) {
+        useWorkspaceStore.getState().setBrowser((previous) => ({
+          ...previous,
+          ...(downloads.downloads ? { downloads: downloads.downloads } : {}),
+          ...(downloads.uploads ? { uploads: downloads.uploads } : {}),
+        }));
+      }
+      callbacks.onDownloads?.(downloads);
+      break;
+    }
+
+    case "safety": {
+      const safety = envelope.payload as ControlSafetyPayload;
+      targetQueryClient.setQueryData(queryKeys.safety.all(), safety);
+      targetQueryClient.setQueryData(queryKeys.status(), (previous: unknown) => {
+        if (!previous || typeof previous !== "object") return previous;
+        const prev = previous as Record<string, unknown>;
+        return {
+          ...prev,
+          safety: {
+            ...(typeof prev.safety === "object" && prev.safety ? prev.safety : {}),
+            ...safety,
+          },
+        };
+      });
+      callbacks.onSafety?.(safety);
+      break;
+    }
+
+    case "claude.accounts": {
+      const payload = envelope.payload as ControlClaudeAccountsPayload;
+      targetQueryClient.setQueryData(queryKeys.claudeAccounts.all(), payload.data ?? payload);
+      callbacks.onClaudeAccounts?.(payload);
+      break;
+    }
+
+    case "diagnostics": {
+      const payload = envelope.payload as ControlDiagnosticsPayload;
+      void targetQueryClient.invalidateQueries({ queryKey: queryKeys.diagnostics.all() });
+      callbacks.onDiagnostics?.(payload);
+      break;
+    }
+
+    case "desktop.status": {
+      const payload = envelope.payload as ControlDesktopStatusPayload;
+      targetQueryClient.setQueryData(queryKeys.environment.desktopStatus(), payload);
+      callbacks.onDesktopStatus?.(payload);
+      break;
+    }
+  }
+}
+
+export function attachControlWSToStores(
+  client: ControlWSClient,
+  targetQueryClient: QueryClient,
+  callbacks: ControlDispatchCallbacks = {},
+): () => void {
+  return client.onAny((envelope) => {
+    dispatchControlEnvelope(envelope, targetQueryClient, callbacks);
+  });
+}
+
+export interface UseControlWebSocketOptions extends ControlWSOptions {
+  enabled?: boolean;
+  queryClient: QueryClient;
+  callbacks?: ControlDispatchCallbacks;
+}
+
+export function useControlWebSocket({
+  enabled = true,
+  queryClient: targetQueryClient,
+  callbacks,
+  topics,
+  ...clientOptions
+}: UseControlWebSocketOptions): ControlWSState {
+  const [state, setState] = useState<ControlWSState>({
+    status: "idle",
+    lastSeq: clientOptions.initialSeq ?? 0,
+    reconnectAttempt: 0,
+    lastHello: null,
+  });
+
+  const context = useClientContextStore((store) => store.context);
+  const connectionId = context.connection_id;
+  const topicsKey = topics?.join(",") ?? "";
+  const clientOptionsRef = useRef(clientOptions);
+  clientOptionsRef.current = clientOptions;
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const resolvedTopics = topicsKey ? (topicsKey.split(",") as ControlTopic[]) : undefined;
+    const seqParam = clientOptionsRef.current.seqQueryParam ?? "since";
+    const client = new ControlWSClient({
+      ...clientOptionsRef.current,
+      topics: resolvedTopics,
+      buildUrl:
+        clientOptionsRef.current.buildUrl ??
+        ((lastSeq, activeTopics) =>
+          buildControlWSUrl(lastSeq, activeTopics, seqParam, {
+            ...getClientContext(),
+            connection_id: connectionId,
+          })),
+    });
+    const unsubState = client.onStateChange(setState);
+    const unsubDispatch = attachControlWSToStores(client, targetQueryClient, {
+      onHello: (payload) => callbacksRef.current?.onHello?.(payload),
+      onStatus: (payload) => callbacksRef.current?.onStatus?.(payload),
+      onBrowserClipboard: (clip, kind) => callbacksRef.current?.onBrowserClipboard?.(clip, kind),
+      onBrowserCopyExpired: (eventId) => callbacksRef.current?.onBrowserCopyExpired?.(eventId),
+      onDownloads: (payload) => callbacksRef.current?.onDownloads?.(payload),
+      onSafety: (payload) => callbacksRef.current?.onSafety?.(payload),
+      onClaudeAccounts: (payload) => callbacksRef.current?.onClaudeAccounts?.(payload),
+      onDiagnostics: (payload) => callbacksRef.current?.onDiagnostics?.(payload),
+      onDesktopStatus: (payload) => callbacksRef.current?.onDesktopStatus?.(payload),
+    });
+    client.connect();
+
+    return () => {
+      unsubDispatch();
+      unsubState();
+      client.disconnect();
+    };
+  }, [enabled, connectionId, topicsKey, targetQueryClient]);
+
+  return state;
+}

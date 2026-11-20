@@ -1,17 +1,24 @@
 package workbench
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 )
 
 func TestAgentRoutesComeFromTheActualListener(t *testing.T) {
@@ -35,14 +42,14 @@ func TestAgentRoutesComeFromTheActualListener(t *testing.T) {
 
 func TestAgentRawInputAndBinaryOutputUseProductionHandler(t *testing.T) {
 	s := agentTestController(t)
-	s.ready = true
+	s.envSvc.SetReady(true)
 	var received string
-	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
+	installBrowserTransportForTest(t, s, func(r *http.Request) (*http.Response, error) {
 		body := make([]byte, 4)
 		_, _ = r.Body.Read(body)
 		received = string(body)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"upload":"accepted"}`))}, nil
-	}))
+	})
 	// Existing UI upload boundary validates and forwards the binary archive.
 	upload, err := AgentRequest(context.Background(), s.configPath, AgentTarget{}, "POST", "/api/browser/extensions/upload", strings.NewReader("ZIP!"), "application/octet-stream", "")
 	if err != nil || !strings.Contains(string(upload.Data), "accepted") {
@@ -79,7 +86,10 @@ func TestAgentNativeQueueClaimsOnceAndKeepsReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var item agentNativeItem
+	var item struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
 	_ = json.Unmarshal(data, &item)
 	if item.Status != "pending" {
 		t.Fatal(string(data))
@@ -101,7 +111,7 @@ func TestAgentNativeQueueClaimsOnceAndKeepsReceipts(t *testing.T) {
 	}
 	claim := func(connection string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", s.origin+"/api/agent/native?consumer=window", nil)
-		r.Header.Set(connectionHeader, connection)
+		r.Header.Set(core.ConnectionHeader, connection)
 		r.Header.Set("X-Cage-Agent-Window", grant.Proof)
 		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
 		w := httptest.NewRecorder()
@@ -147,39 +157,58 @@ func TestAgentNativeQueueClaimsOnceAndKeepsReceipts(t *testing.T) {
 
 func TestAgentDesktopConfigurationUsesExplicitSelection(t *testing.T) {
 	full := filepath.Join(t.TempDir(), "config.json")
-	s := agentTestController(t)
-	// Reuse this production listener under the actual desktop-entry location.
-	s.desktopEntry = true
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { jsonReply(w, map[string]bool{"ok": true}) }))
-	t.Cleanup(endpoint.Close)
-	s.remote = newDesktopGateway(s.profile, &gatewayLocalFixture{endpoint: endpoint, status: DesktopLocalStatus{Known: true}})
-	t.Cleanup(s.remote.close)
-	path := desktopConfigPath(full)
+	path := core.DesktopConfigPath(full)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	record, err := os.ReadFile(filepath.Join(s.profile, "control.json"))
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(endpoint.Close)
+	identity, err := core.CurrentController()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writePrivate(filepath.Join(filepath.Dir(path), "control.json"), json.RawMessage(record)); err != nil {
-		t.Fatal(err)
-	}
-	lock, err := openControllerLock(filepath.Dir(path), os.O_CREATE|os.O_RDWR)
+	s := newServer(serverOptions{
+		profile:      filepath.Dir(path),
+		configPath:   path,
+		token:        strings.Repeat("a", 64),
+		session:      strings.Repeat("b", 64),
+		desktopEntry: true,
+		identity:     identity,
+		localDesktop: &testDesktopLocalController{endpoint: endpoint, status: remote.DesktopLocalStatus{Known: true}},
+	})
+	t.Cleanup(func() { _ = s.Close() })
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(listener.Close)
+	u, _ := url.Parse(listener.URL)
+	port, _ := strconv.Atoi(u.Port())
+	s.setOrigin("http://localhost:" + u.Port())
+	lock, err := core.OpenControllerLock(filepath.Dir(path), os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lockController(lock); err != nil {
+	if err := core.LockController(lock); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { unlockController(lock); lock.Close() }()
-	s.configPath = path
+	defer func() { _ = core.UnlockController(lock); _ = lock.Close() }()
+	if err := core.WritePrivate(filepath.Join(filepath.Dir(path), "control.json"), core.ControlFile{
+		Port:       port,
+		Token:      s.token,
+		PID:        os.Getpid(),
+		Controller: identity,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	target := AgentTarget{Scope: "desktop"}
 	result, err := AgentRequest(context.Background(), full, target, "GET", "/api/client/context", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var current ClientContext
+	var current core.ClientContext
 	_ = json.Unmarshal(result.Data, &current)
 	if !current.DesktopGateway || current.ConnectionID == "" {
 		t.Fatal(string(result.Data))
@@ -210,8 +239,11 @@ func TestAgentDesktopConfigurationUsesExplicitSelection(t *testing.T) {
 
 func TestAgentSocketUsesTheSameTerminalAndAccountLock(t *testing.T) {
 	s := agentTestController(t)
-	t.Cleanup(s.terminals.close)
-	session, err := s.terminals.start(terminalChildCommand("echo"), "/project", "shell")
+	t.Cleanup(s.terminalSvc.CloseAll)
+	cmd := terminalChildCommand("echo")
+	session, err := s.terminalSvc.StartSessionWithPTY(cmd, "/project", "shell", core.ClaudeSelection{}, nil, func() (core.TerminalPTY, error) {
+		return core.StartTerminalPTY(cmd, 100, 30)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +253,7 @@ func TestAgentSocketUsesTheSameTerminalAndAccountLock(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		err := AgentSocket(ctx, s.configPath, AgentTarget{}, "/api/terminals/"+session.id+"/stream", input, reader)
+		err := AgentSocket(ctx, s.configPath, AgentTarget{}, "/api/terminals/"+session.ID()+"/stream", input, reader)
 		reader.Close()
 		done <- err
 	}()
@@ -257,8 +289,8 @@ func TestAgentSocketUsesTheSameTerminalAndAccountLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	s.beginClose()
-	if err := AgentSocket(context.Background(), s.configPath, AgentTarget{}, "/api/terminals/"+session.id+"/stream", io.NopCloser(strings.NewReader("")), io.Discard); err == nil {
+	s.envSvc.BeginClose()
+	if err := AgentSocket(context.Background(), s.configPath, AgentTarget{}, "/api/terminals/"+session.ID()+"/stream", io.NopCloser(strings.NewReader("")), io.Discard); err == nil {
 		t.Fatal("closed workbench retained terminal access")
 	}
 }
@@ -275,17 +307,67 @@ func TestAgentDoesNotExportNativeDeviceWrappingCredentials(t *testing.T) {
 
 func TestAgentSocketRejectsMalformedInputWithoutWaitingForRemote(t *testing.T) {
 	s := agentTestController(t)
-	t.Cleanup(s.terminals.close)
-	session, err := s.terminals.start(terminalChildCommand("echo"), "/project", "shell")
+	t.Cleanup(s.terminalSvc.CloseAll)
+	cmd := terminalChildCommand("echo")
+	session, err := s.terminalSvc.StartSessionWithPTY(cmd, "/project", "shell", core.ClaudeSelection{}, nil, func() (core.TerminalPTY, error) {
+		return core.StartTerminalPTY(cmd, 100, 30)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	started := time.Now()
-	err = AgentSocket(ctx, s.configPath, AgentTarget{}, "/api/terminals/"+session.id+"/stream", io.NopCloser(strings.NewReader("malformed JSON")), io.Discard)
+	err = AgentSocket(ctx, s.configPath, AgentTarget{}, "/api/terminals/"+session.ID()+"/stream", io.NopCloser(strings.NewReader("malformed JSON")), io.Discard)
 	var ae *AgentError
 	if !errors.As(err, &ae) || ae.Code != "invalid_input" || time.Since(started) > time.Second {
 		t.Fatal("malformed input hung or was reported as success", err)
+	}
+}
+
+func TestAgentNativeDiagnosticExport(t *testing.T) {
+	for _, system := range []string{"linux", "macos", "windows"} {
+		t.Run(system, func(t *testing.T) {
+			s := agentTestController(t)
+			if system == "macos" {
+				s.setMacOSGuest(&guestos.MacOSProfile{Instance: "test", User: "test"})
+			}
+			if system == "windows" {
+				s.setWindowsGuest(&guestos.WindowsProfile{})
+			}
+			path := filepath.Join(t.TempDir(), "diagnostics.zip")
+			if err := ExportAgentDiagnostics(s.configPath, path); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil || len(before) == 0 {
+				t.Fatal("missing bundle", err)
+			}
+			archive, err := zip.OpenReader(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer archive.Close()
+			for _, file := range archive.File {
+				if file.Name == "manifest.json" {
+					reader, err := file.Open()
+					if err != nil {
+						t.Fatal(err)
+					}
+					body, _ := io.ReadAll(reader)
+					reader.Close()
+					if !strings.Contains(string(body), `"guest_collection": "environment unavailable"`) {
+						t.Fatal("did not use authenticated native diagnostic endpoint", string(body))
+					}
+				}
+			}
+			if err := ExportAgentDiagnostics(s.configPath, path); err == nil {
+				t.Fatal("overwrote previous diagnostic")
+			}
+			after, _ := os.ReadFile(path)
+			if string(before) != string(after) {
+				t.Fatal("existing bundle changed")
+			}
+		})
 	}
 }

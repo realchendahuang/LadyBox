@@ -780,7 +780,7 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 	case guestRuntime != "":
 		if probe.runtimeFound {
 			fmt.Fprintln(s.io.Stdout, "Running project runtime setup...")
-			s.shellRun(nil, guest, "zsh", "-lc", `[ -f "$3" ] || exit 0; i="$(awk "$1" "$3")" && awk "$2" "$3" | "$i" -s`,
+			_, _ = s.shellRun(nil, guest, "zsh", "-lc", `[ -f "$3" ] || exit 0; i="$(awk "$1" "$3")" && awk "$2" "$3" | "$i" -s`,
 				"agent-vm", runscript.ShebangAWK, runscript.StripCRAWK, guestRuntime)
 		}
 	case projectRuntime != "" && isFile(projectRuntime):
@@ -823,7 +823,7 @@ func (s *start) runHostScript(path string) {
 		return
 	}
 	interp := runscript.Interpreter(b)
-	s.shellRun(strings.NewReader(env.StripCR(b)), paths.Guest(s.dir), "zsh", "-lc", "exec "+interp+" -s")
+	_, _ = s.shellRun(strings.NewReader(env.StripCR(b)), paths.Guest(s.dir), "zsh", "-lc", "exec "+interp+" -s")
 }
 
 // shellRun runs args in the VM, its output on the command's, and returns

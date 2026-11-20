@@ -1,0 +1,95 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+// ExitLocation converts a core.Location into a cage.ExitLocation policy evaluation value.
+func ExitLocation(l core.Location) cage.ExitLocation {
+	return cage.ExitLocation{
+		IP:          l.IP,
+		CountryCode: l.CountryCode,
+		Region:      l.Region,
+		City:        l.City,
+		Timezone:    l.Timezone,
+		ASN:         l.ASN,
+	}
+}
+
+// LookupLocation queries the ordered geolocation providers using client for address.
+func LookupLocation(ctx context.Context, client *http.Client, address net.IP) (core.Location, error) {
+	loc, err := exitpolicy.Lookup(ctx, client, address)
+	if err != nil {
+		return core.Location{}, err
+	}
+	locale, browser := LanguageSuggestion(loc.CountryCode)
+	return core.Location{
+		IP:                       loc.IP,
+		Country:                  loc.Country,
+		CountryCode:              loc.CountryCode,
+		Region:                   loc.Region,
+		RegionCode:               loc.RegionCode,
+		City:                     loc.City,
+		Timezone:                 loc.Timezone,
+		ASN:                      loc.ASN,
+		CheckedAt:                loc.CheckedAt,
+		SuggestedLocale:          locale,
+		SuggestedBrowserLanguage: browser,
+	}, nil
+}
+
+// ProbeLocation uses the same fail-closed transport as the VM. No host resolver,
+// environment proxy, or direct fallback participates, including redirects.
+func ProbeLocation(ctx context.Context, c cage.Config) (core.Location, error) {
+	ip, err := cage.ProbeExitIP(ctx, c)
+	if err != nil {
+		return core.Location{}, err
+	}
+	if state, message := exitpolicy.CheckExitCountry(ip, nil); state == cage.CheckFailed {
+		return core.Location{IP: ip, CheckedAt: time.Now()}, errors.New(message)
+	}
+	loc, err := ProbeLocationForIP(ctx, c, ip)
+	if err != nil {
+		return core.Location{IP: ip, CheckedAt: time.Now()}, err
+	}
+	observed := ExitLocation(loc)
+	if state, message := exitpolicy.CheckExitCountry(ip, &observed); state != cage.CheckPassed {
+		return loc, errors.New(message)
+	}
+	return loc, nil
+}
+
+// ProbeEnvironmentLocation probes exit location while preserving mandatory country evidence.
+func ProbeEnvironmentLocation(ctx context.Context, c cage.Config, _ core.Preferences) (core.Location, error) {
+	return ProbeLocation(ctx, c)
+}
+
+// ProbeLocationForIP resolves geolocation for an already-measured exit IP through c's proxy egress.
+func ProbeLocationForIP(ctx context.Context, c cage.Config, ip string) (core.Location, error) {
+	address := net.ParseIP(ip)
+	if address == nil {
+		return core.Location{}, errors.New("出口地址无效")
+	}
+	e, err := cage.NewEgress(c)
+	if err != nil {
+		return core.Location{}, err
+	}
+	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, ForceAttemptHTTP2: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("redirect refused")
+		},
+	}
+	return LookupLocation(ctx, client, address)
+}

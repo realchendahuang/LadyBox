@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -102,7 +102,7 @@ func TestShutdownClosesPairedWebSockets(t *testing.T) {
 	defer server.Close()
 	defer listener.Close()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, listener, server, log.New(io.Discard, "", 0)) }()
+	go func() { done <- serve(ctx, listener, server, slog.New(slog.DiscardHandler)) }()
 	base := listener.Addr().String()
 	request, err := http.NewRequest(http.MethodPost, "http://"+base+"/v1/rooms", nil)
 	if err != nil {

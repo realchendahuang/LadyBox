@@ -9,7 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -69,8 +69,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		_ = server.Close()
 		return fmt.Errorf("listen: %w", err)
 	}
-	logger := log.New(output, "cage-relay: ", log.LstdFlags)
-	logger.Printf("listening on %s", listener.Addr())
+	logger := slog.New(slog.NewTextHandler(output, nil)).With("component", "cage-relay")
+	logger.Info("listening", "addr", listener.Addr().String())
 	return serve(ctx, listener, server, logger)
 }
 
@@ -117,9 +117,12 @@ func readTokenFile(name string) (string, error) {
 	return string(value), nil
 }
 
-func serve(ctx context.Context, listener net.Listener, relayServer *relay.Server, logger *log.Logger) error {
+func serve(ctx context.Context, listener net.Listener, relayServer *relay.Server, logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	httpServer := &http.Server{
-		Handler: relayServer, ErrorLog: logger,
+		Handler: relayServer, ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
@@ -143,7 +146,9 @@ func serve(ctx context.Context, listener net.Listener, relayServer *relay.Server
 		if shutdownErr != nil {
 			_ = httpServer.Close()
 		}
-		<-serveErr
+		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) && shutdownErr == nil {
+			shutdownErr = err
+		}
 		return errors.Join(closeErr, shutdownErr)
 	}
 }

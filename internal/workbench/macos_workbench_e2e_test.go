@@ -22,6 +22,9 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gorilla/websocket"
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/projects"
+	"github.com/sylvinus/agent-vm/internal/workbench/safety"
 )
 
 //go:embed testdata/macos_editor_file.swift
@@ -40,20 +43,26 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 		t.Fatalf("unavailable macOS test profile: %v", err)
 	}
 	s := testServer(t)
-	s.profile, s.macosGuest = profile, binding
-	s.token, s.session = randomToken(), randomToken()
-	s.preferences.Workspace = s.environmentDir()
-	ctx, cancel := s.controlContext()
+	s.setProfilePaths(profile, filepath.Join(profile, "config.json"), s.exe)
+	s.setMacOSGuest(binding)
+	s.token, s.session = core.RandomToken(), core.RandomToken()
+	if s.auth != nil {
+		s.auth.token, s.auth.session = s.token, s.session
+	}
+	prefs := s.envSvc.GetPreferences()
+	prefs.Workspace = s.envSvc.EnvironmentDir()
+	s.envSvc.SetPreferences(prefs)
+	ctx, cancel := s.envSvc.ControlContext()
 	defer cancel()
-	if err := s.checkMacOSGuest(ctx); err != nil {
+	if err := s.envSvc.CheckMacOSGuest(ctx); err != nil {
 		t.Fatal(err)
 	}
-	s.ready = true
-	defer s.terminals.close()
+	s.envSvc.SetReady(true)
+	defer s.terminalSvc.Close()
 	server := httptest.NewServer(s.handler())
 	defer server.Close()
-	s.origin = server.URL
-	cookie := s.cookieName() + "=" + s.session + "; " + s.cookieName() + "-desktop=" + trustedViewProof(s.token)
+	s.setOrigin(server.URL)
+	cookie := s.cookieName() + "=" + s.session + "; " + s.cookieName() + "-desktop=" + core.TrustedViewProof(s.token)
 	post := func(route string, body map[string]any) (int, string) {
 		t.Helper()
 		data, err := json.Marshal(body)
@@ -78,7 +87,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 		}
 		return resp.StatusCode, string(out)
 	}
-	defer s.closeProjectShares()
+	defer s.projectsSvc.CloseProjectShares()
 	var fixture string
 	if project != "" {
 		fixture, err = os.MkdirTemp(project, ".cage-live-workbench-")
@@ -105,7 +114,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 				time.Sleep(2 * time.Second)
 				continue
 			}
-			if strings.TrimSpace(message) != errMacOSProjectApproval.Error() || time.Now().After(deadline) {
+			if strings.TrimSpace(message) != projects.ErrMacOSProjectApproval.Error() || time.Now().After(deadline) {
 				if strings.Contains(message, `"approval":`) {
 					t.Fatal("waiting for guest project approval timed out")
 				}
@@ -168,7 +177,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer os.Remove(probe.Name())
-			challenge := randomToken()
+			challenge := core.RandomToken()
 			_, err = probe.WriteString(challenge)
 			probe.Close()
 			if err != nil {
@@ -180,7 +189,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 			}
 			private.Close()
 			defer os.Remove(private.Name())
-			client, err := s.gateClient()
+			client, err := s.safetySvc.GateClient()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +197,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 			if err != nil || before.Mode != "closed" {
 				t.Fatal("require an offline test guest")
 			}
-			boundary, err := s.guestObservation(ctx, boundaryProbeInput(17777, randomToken()[:16], private.Name(), probe.Name(), challenge))
+			boundary, err := s.safetySvc.MacOSGuestObservation(ctx, safety.BoundaryProbeInput(17777, core.RandomToken()[:16], private.Name(), probe.Name(), challenge))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +205,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 			if err != nil || after.Mode != "closed" {
 				t.Fatal("test network unexpectedly opened")
 			}
-			files, network := s.inspectVMLayout()
+			files, network := s.envSvc.InspectVMLayout()
 			t.Logf("policy files=%t network=%t; shared=%t private=%s process TZ=%s locale=%s system TZ=%s locale=%s; IPv6 default routes=%d connected=%t; UDP attempted=%t; denied tcp/udp/dns counters %d/%d/%d -> %d/%d/%d", files, network, boundary.SharedFile, boundary.PrivateFile, boundary.TZ, boundary.ProcessLocale, boundary.SystemTimezone, boundary.SystemLocale, boundary.IPv6DefaultRoutes, boundary.IPv6Connected, boundary.UDPAttempted, before.Counters.TCPDenied, before.Counters.UDPDenied, before.Counters.DNSDenied, after.Counters.TCPDenied, after.Counters.UDPDenied, after.Counters.DNSDenied)
 			if !files || !network || !boundary.SharedFile || boundary.PrivateFile != "unreachable" || boundary.PublicConnected || boundary.ManagementConnected || boundary.PublicDNSAnswered || !boundary.UDPAttempted || after.Counters.UDPDenied <= before.Counters.UDPDenied || after.Counters.DNSDenied <= before.Counters.DNSDenied {
 				t.Fatal("guest boundary evidence incomplete")
@@ -204,7 +213,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 		}
 
 		if os.Getenv("CAGE_TEST_MACOS_WORKBENCH_EDITOR") == "1" {
-			defer s.closeWindowsBrowser()
+			defer s.browserSvc.CloseWindowsBrowser()
 			doc, err := os.CreateTemp(project, "qa-*.txt")
 			if err != nil {
 				t.Fatal(err)
@@ -296,7 +305,7 @@ func TestMacOSWorkbenchTerminal(t *testing.T) {
 				time.Sleep(400 * time.Millisecond)
 			}
 			snapshot("file-editor")
-			marker := "guest-editor-write-" + randomToken()[:12]
+			marker := "guest-editor-write-" + core.RandomToken()[:12]
 			fields := func(body map[string]any) map[string]any {
 				for _, key := range []string{"pid", "window", "geometry"} {
 					body[key] = frame[key]
@@ -344,8 +353,9 @@ func TestMacOSGuestIPv6LinkDrop(t *testing.T) {
 	if err != nil || binding == nil {
 		t.Fatal("invalid macOS test profile")
 	}
-	s := &Server{profile: profile, macosGuest: binding}
-	client, err := s.gateClient()
+	s := newServer(serverOptions{profile: profile, macosGuest: binding})
+	defer func() { _ = s.Close() }()
+	client, err := s.safetySvc.GateClient()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +380,7 @@ func TestMacOSGuestIPv6LinkDrop(t *testing.T) {
 	// Both IDs come from the selected instance's gate controller. No general
 	// diagnostic request can publish observed-frame evidence.
 	command := `iface=$(/sbin/route -n get -inet 198.18.0.254 | /usr/bin/awk '/interface:/{print $2}'); [[ "$iface" =~ ^(en|vmen|vmenet|vmnet|bridge|tap|lima)[0-9]+$ ]] || exit 1; /usr/local/libexec/ws-macos-ipv6-check link "$iface" ` + shellescape.Quote(state.RunID) + " " + shellescape.Quote(state.CheckID)
-	out, err := s.guest(ctx, command)
+	out, err := s.envSvc.Guest(ctx, command)
 	if err != nil || strings.TrimSpace(string(out)) != "sent" {
 		t.Fatalf("guest failed to submit the one-hop datagram: %v", err)
 	}

@@ -233,8 +233,7 @@ var placeholder = regexp.MustCompile(`\{T\d+\}`)
 func (p *paths) in(s string) string {
 	s = placeholder.ReplaceAllStringFunc(s, func(m string) string {
 		var i int
-		fmt.Sscanf(m, "{T%d}", &i)
-		if i >= len(p.dirs) {
+		if _, err := fmt.Sscanf(m, "{T%d}", &i); err != nil || i >= len(p.dirs) {
 			return m
 		}
 		return p.spell[i] + "/" + p.dirs[i]

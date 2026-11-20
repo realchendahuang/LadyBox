@@ -1,0 +1,139 @@
+package controlws
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+// EventType identifies the domain category of a Control WebSocket message.
+type EventType string
+
+const (
+	EventHello          EventType = "hello"
+	EventHeartbeat      EventType = "heartbeat"
+	EventStatus         EventType = "status"
+	EventBrowserEvent   EventType = "browser.event"
+	EventDownloads      EventType = "downloads"
+	EventSafety         EventType = "safety"
+	EventClaudeAccounts EventType = "claude.accounts"
+	EventDiagnostics    EventType = "diagnostics"
+	EventDesktopStatus  EventType = "desktop.status"
+)
+
+// AllTopics lists the seven domain event streams multiplexed over /api/control/ws.
+var AllTopics = []EventType{
+	EventStatus,
+	EventBrowserEvent,
+	EventDownloads,
+	EventSafety,
+	EventClaudeAccounts,
+	EventDiagnostics,
+	EventDesktopStatus,
+}
+
+// Envelope is the sequence-numbered JSON frame emitted on /api/control/ws.
+// Control frames (hello, heartbeat) carry Seq == 0; domain events carry monotonic Seq >= 1.
+type Envelope struct {
+	Seq       uint64          `json:"seq"`
+	Type      EventType       `json:"type"`
+	Timestamp string          `json:"timestamp"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+// ClientMessage is an optional JSON command sent from the browser to /api/control/ws.
+type ClientMessage struct {
+	Type   string      `json:"type" enum:"ping,subscribe"`
+	Topics []EventType `json:"topics,omitempty"`
+}
+
+// HelloPayload is sent immediately upon establishing /api/control/ws.
+type HelloPayload struct {
+	Protocol        int    `json:"protocol"`
+	HeadSeq         uint64 `json:"head_seq"`
+	OldestSeq       uint64 `json:"oldest_seq"`
+	ResumedFrom     uint64 `json:"resumed_from,omitempty"`
+	ReplayTruncated bool   `json:"replay_truncated"`
+	Reset           bool   `json:"reset,omitempty"`
+	ConnectionID    string `json:"connection_id,omitempty"`
+}
+
+// HeartbeatPayload is returned in response to a client ping or keepalive tick.
+type HeartbeatPayload struct {
+	HeadSeq uint64 `json:"head_seq"`
+	Pong    bool   `json:"pong,omitempty"`
+}
+
+// StatusPayload conveys environment readiness, active job state, and network errors.
+type StatusPayload struct {
+	Ready                     bool            `json:"ready"`
+	VMRunning                 bool            `json:"vm_running"`
+	GuestSystem               string          `json:"guest_system,omitempty"`
+	Workspace                 string          `json:"workspace,omitempty"`
+	Job                       core.Job        `json:"job"`
+	Location                  *core.Location  `json:"location,omitempty"`
+	NetworkError              string          `json:"network_error,omitempty"`
+	ProjectError              string          `json:"project_error,omitempty"`
+	EnvironmentUpdateRequired bool            `json:"environment_update_required,omitempty"`
+	EnvironmentUpdateError    string          `json:"environment_update_error,omitempty"`
+	Data                      json.RawMessage `json:"data,omitempty"`
+}
+
+// BrowserEventPayload replaces the legacy /api/browser/events SSE stream.
+type BrowserEventPayload struct {
+	Kind      string          `json:"kind" enum:"snapshot,clipboard,native-clipboard,copy-expired"`
+	EventID   string          `json:"event_id,omitempty"`
+	State     json.RawMessage `json:"state,omitempty"`
+	Clipboard json.RawMessage `json:"clipboard,omitempty"`
+}
+
+// DownloadsPayload pushes updates for browser/desktop file uploads, downloads, and open requests.
+type DownloadsPayload struct {
+	Target    string          `json:"target,omitempty" enum:"browser,desktop,all"`
+	Revision  uint64          `json:"revision,omitempty"`
+	Uploads   json.RawMessage `json:"uploads,omitempty"`
+	Downloads json.RawMessage `json:"downloads,omitempty"`
+	Opens     json.RawMessage `json:"opens,omitempty"`
+}
+
+// SafetyPayload pushes safety gate, verification report, and exit IP updates.
+type SafetyPayload struct {
+	Gate         *cage.GateStatus   `json:"gate,omitempty"`
+	Report       *cage.SafetyReport `json:"report,omitempty"`
+	ExitIP       string             `json:"exit_ip,omitempty"`
+	VerifiedAt   *time.Time         `json:"verified_at,omitempty"`
+	Error        string             `json:"error,omitempty"`
+	NetworkError string             `json:"network_error,omitempty"`
+}
+
+// ClaudeAccountsPayload pushes Claude account roster, quota, and scheduling updates.
+type ClaudeAccountsPayload struct {
+	Accounts          json.RawMessage `json:"accounts,omitempty"`
+	Scheduling        json.RawMessage `json:"scheduling,omitempty"`
+	PendingLogin      string          `json:"pending_login,omitempty"`
+	UsagePanelRunning bool            `json:"usage_panel_running,omitempty"`
+	Data              json.RawMessage `json:"data,omitempty"`
+}
+
+// DiagnosticsPayload pushes diagnostic store summaries and warning/error alerts.
+type DiagnosticsPayload struct {
+	Level     string `json:"level,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Message   string `json:"message,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+	Count     int    `json:"count,omitempty"`
+}
+
+// DesktopStatusPayload pushes Claude Desktop availability and runtime status.
+type DesktopStatusPayload struct {
+	Installed         bool    `json:"installed"`
+	Version           string  `json:"version,omitempty"`
+	Running           bool    `json:"running"`
+	Failed            bool    `json:"failed"`
+	Managed           bool    `json:"managed"`
+	NativeUserSession bool    `json:"native_user_session,omitempty"`
+	DisplayScale      float64 `json:"display_scale,omitempty"`
+	FailureReason     string  `json:"failure_reason,omitempty"`
+}

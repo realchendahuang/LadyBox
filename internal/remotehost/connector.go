@@ -277,7 +277,7 @@ func connect(lifetime context.Context, p HostProfile, secrets ConnectSecrets, ph
 		s.Close()
 		return nil, failure("server_session_failed", "无法建立云端 Cage 会话")
 	}
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	response.Body.Close()
 	if response.StatusCode != http.StatusOK || len(jar.Cookies(origin)) == 0 {
 		s.Close()

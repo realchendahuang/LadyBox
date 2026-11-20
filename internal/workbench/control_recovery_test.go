@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 )
 
 // Reusing a dead controller's port must not turn an old token into a
@@ -27,7 +30,7 @@ func TestDesktopRecoversStaleRecordOnReusedPort(t *testing.T) {
 			defer server.Close()
 			_, portText, _ := net.SplitHostPort(server.Listener.Addr().String())
 			port, _ := strconv.Atoi(portText)
-			if err := writePrivate(filepath.Join(profile, "control.json"), controlFile{Port: port, PID: os.Getpid(), Token: strings.Repeat("a", 64)}); err != nil {
+			if err := core.WritePrivate(filepath.Join(profile, "control.json"), core.ControlFile{Port: port, PID: os.Getpid(), Token: strings.Repeat("a", 64)}); err != nil {
 				t.Fatal(err)
 			}
 			lock, err := os.OpenFile(filepath.Join(profile, "control.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -36,13 +39,13 @@ func TestDesktopRecoversStaleRecordOnReusedPort(t *testing.T) {
 			}
 			defer lock.Close()
 			if held {
-				if err := lockController(lock); err != nil {
+				if err := core.LockController(lock); err != nil {
 					t.Fatal(err)
 				}
-				defer unlockController(lock)
+				defer core.UnlockController(lock)
 			}
 			started := errors.New("replacement started")
-			_, err = desktopLaunch(profile, false, DesktopOptions{}, func() error { return started })
+			_, err = remote.DesktopLaunch(profile, false, DesktopOptions{}, func() error { return started })
 			if held && (err == nil || errors.Is(err, started)) {
 				t.Fatalf("replaced a locked unauthenticated controller: %v", err)
 			}
@@ -51,7 +54,7 @@ func TestDesktopRecoversStaleRecordOnReusedPort(t *testing.T) {
 			}
 			if !held {
 				exe, _ := os.Executable()
-				st, err := NewDesktopLocalController(filepath.Join(profile, "config.json"), exe).Status(context.Background())
+				st, err := remote.NewDesktopLocalController(filepath.Join(profile, "config.json"), exe).Status(context.Background())
 				if err != nil || !st.Known || st.ServiceRunning {
 					t.Fatalf("stale port/PID reported as a live controller: %+v %v", st, err)
 				}
@@ -82,10 +85,10 @@ func TestControllerRestartAfterGracefulAndForcedExit(t *testing.T) {
 				t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 				return cmd
 			}
-			waitReady := func() *controllerClient {
+			waitReady := func() *core.ControllerClient {
 				deadline := time.Now().Add(10 * time.Second)
 				for time.Now().Before(deadline) {
-					c, err := connectController(profile)
+					c, err := core.ConnectController(profile)
 					if err == nil {
 						return c
 					}
@@ -94,10 +97,10 @@ func TestControllerRestartAfterGracefulAndForcedExit(t *testing.T) {
 				t.Fatal("controller never became ready")
 				return nil
 			}
-			stop := func(c *controllerClient) {
+			stop := func(c *core.ControllerClient) {
 				deadline := time.Now().Add(3 * time.Second)
 				for {
-					status, err := c.call("POST", "/api/handoff", map[string]string{"token": c.record.Token}, nil)
+					status, err := c.Call("POST", "/api/handoff", map[string]string{"token": c.Record.Token}, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -109,13 +112,13 @@ func TestControllerRestartAfterGracefulAndForcedExit(t *testing.T) {
 					}
 					time.Sleep(25 * time.Millisecond)
 				}
-				if err := c.waitForExit(); err != nil {
+				if err := c.WaitForExit(); err != nil {
 					t.Fatal(err)
 				}
 			}
 			cmd := start()
 			c := waitReady()
-			old := c.record
+			old := c.Record
 			if forced {
 				if err := cmd.Process.Kill(); err != nil {
 					t.Fatal(err)
@@ -133,8 +136,8 @@ func TestControllerRestartAfterGracefulAndForcedExit(t *testing.T) {
 					t.Fatalf("normal exit left a connection record: %v", err)
 				}
 			}
-			c.close()
-			if !controllerLockFree(profile) {
+			c.Close()
+			if !core.ControllerLockFree(profile) {
 				t.Fatal("exited process left the OS lock held")
 			}
 			// Occupy the old port with a different service while reopening Cage.
@@ -147,13 +150,13 @@ func TestControllerRestartAfterGracefulAndForcedExit(t *testing.T) {
 			foreign.Listener = listener
 			foreign.Start()
 			defer foreign.Close()
-			_, err = desktopLaunch(profile, false, DesktopOptions{}, func() error { cmd = start(); return nil })
+			_, err = remote.DesktopLaunch(profile, false, DesktopOptions{}, func() error { cmd = start(); return nil })
 			if err != nil {
 				t.Fatalf("reopen failed: %v", err)
 			}
 			c = waitReady()
-			defer c.close()
-			if c.record.PID == old.PID || c.record.Token == old.Token {
+			defer c.Close()
+			if c.Record.PID == old.PID || c.Record.Token == old.Token {
 				t.Fatal("reopen reused a dead controller's identity")
 			}
 			stop(c)
@@ -178,7 +181,7 @@ func TestDesktopRecoveryRejectsNonRegularLock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(profile, "control.json"), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := desktopLaunch(profile, false, DesktopOptions{}, func() error {
+	_, err := remote.DesktopLaunch(profile, false, DesktopOptions{}, func() error {
 		t.Fatal("started with an unusable lock")
 		return nil
 	})
@@ -189,20 +192,20 @@ func TestDesktopRecoveryRejectsNonRegularLock(t *testing.T) {
 
 func TestDesktopWaitsForRetiringController(t *testing.T) {
 	profile := t.TempDir()
-	lock, err := openControllerLock(profile, os.O_CREATE|os.O_RDWR)
+	lock, err := core.OpenControllerLock(profile, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := lockController(lock); err != nil {
+	if err := core.LockController(lock); err != nil {
 		t.Fatal(err)
 	}
 	released := make(chan struct{})
-	go func() { time.Sleep(100 * time.Millisecond); _ = unlockController(lock); close(released) }()
+	go func() { time.Sleep(100 * time.Millisecond); _ = core.UnlockController(lock); close(released) }()
 	defer func() { <-released }()
 	started := errors.New("new controller started")
-	_, err = desktopLaunch(profile, false, DesktopOptions{}, func() error {
-		if !controllerLockFree(profile) {
+	_, err = remote.DesktopLaunch(profile, false, DesktopOptions{}, func() error {
+		if !core.ControllerLockFree(profile) {
 			t.Error("started before the retiring controller released its lock")
 		}
 		return started
@@ -214,23 +217,23 @@ func TestDesktopWaitsForRetiringController(t *testing.T) {
 
 func TestPrepareUpdateWaitsForRetiringController(t *testing.T) {
 	profile := t.TempDir()
-	lock, err := openControllerLock(profile, os.O_CREATE|os.O_RDWR)
+	lock, err := core.OpenControllerLock(profile, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := lockController(lock); err != nil {
+	if err := core.LockController(lock); err != nil {
 		t.Fatal(err)
 	}
 	// Shutdown has removed control.json but has not released the profile yet.
 	released := make(chan struct{})
-	go func() { time.Sleep(100 * time.Millisecond); _ = unlockController(lock); close(released) }()
+	go func() { time.Sleep(100 * time.Millisecond); _ = core.UnlockController(lock); close(released) }()
 	defer func() { <-released }()
 	result, err := PrepareUpdate(filepath.Join(profile, "config.json"), false)
 	if err != nil || result.Status != "prepared" {
 		t.Fatalf("retiring controller prevented update: %+v %v", result, err)
 	}
-	if !controllerLockFree(profile) {
+	if !core.ControllerLockFree(profile) {
 		t.Fatal("update accepted before the controller released its lock")
 	}
 }

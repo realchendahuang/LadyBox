@@ -55,7 +55,7 @@ func (u *UI) NewWindow(out io.Writer, log io.Writer) *Window {
 }
 
 func (w *Window) Write(p []byte) (int, error) {
-	w.log.Write(p)
+	_, _ = w.log.Write(p)
 	if !w.tty {
 		return w.out.Write(p)
 	}

@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyThemePreset, defaultAppearance } from "../appearance-state";
+import {
+  applyAppearanceToDocument,
+  getActiveTheme,
+  getEffectiveVariant,
+  useAppearanceStore,
+} from "./appearance";
+
+describe("appearance store", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-translucent");
+    document.documentElement.removeAttribute("data-font-smoothing");
+    document.documentElement.removeAttribute("data-reduced-motion");
+    document.documentElement.style.cssText = "";
+    useAppearanceStore.getState().reset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("resolves effective variant and theme for system/light/dark modes", () => {
+    expect(getEffectiveVariant(defaultAppearance, true)).toBe("dark");
+    expect(getEffectiveVariant(defaultAppearance, false)).toBe("light");
+    expect(getEffectiveVariant({ ...defaultAppearance, mode: "dark" }, false)).toBe("dark");
+    expect(getActiveTheme(defaultAppearance, true)).toEqual(defaultAppearance.darkTheme);
+  });
+
+  it("applies CSS variables and data attributes to document root for light/dark themes", () => {
+    const nordDark = applyThemePreset(defaultAppearance.darkTheme, "dark", "nord");
+    const custom = {
+      ...defaultAppearance,
+      mode: "dark" as const,
+      darkTheme: { ...nordDark, opaqueWindows: true },
+      uiFontSize: 14,
+      codeFontSize: 13,
+      pointerCursors: true,
+      fontSmoothing: false,
+      reducedMotion: "on" as const,
+    };
+
+    const result = applyAppearanceToDocument(custom, false, false, document);
+    expect(result.variant).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.translucent).toBe("false");
+    expect(document.documentElement.dataset.fontSmoothing).toBe("false");
+    expect(document.documentElement.dataset.reducedMotion).toBe("true");
+    expect(document.documentElement.style.getPropertyValue("--ui-font-size")).toBe("14px");
+    expect(document.documentElement.style.getPropertyValue("--code-font-size")).toBe("13px");
+    expect(document.documentElement.style.getPropertyValue("--control-cursor")).toBe("pointer");
+    expect(document.documentElement.style.getPropertyValue("--paper")).toBe("#2e3440");
+  });
+
+  it("loads appearance from API and caches normalized payload in localStorage", async () => {
+    await useAppearanceStore.getState().load(async () => ({
+      mode: "dark",
+      uiFontSize: 15,
+    }));
+
+    const state = useAppearanceStore.getState();
+    expect(state.loading).toBe(false);
+    expect(state.error).toBe("");
+    expect(state.appearance.mode).toBe("dark");
+    expect(state.appearance.uiFontSize).toBe(15);
+    expect(JSON.parse(localStorage.getItem("cage-appearance") || "{}")).toMatchObject({
+      mode: "dark",
+      uiFontSize: 15,
+    });
+  });
+
+  it("serializes optimistic updates and skips superseded revisions", async () => {
+    const savedRevisions: string[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const p1 = useAppearanceStore.getState().update({ mode: "light" }, async (cfg) => {
+      await firstGate;
+      savedRevisions.push(cfg.mode);
+    });
+    const p2 = useAppearanceStore.getState().update({ mode: "dark" }, async (cfg) => {
+      savedRevisions.push(cfg.mode);
+    });
+
+    expect(useAppearanceStore.getState().appearance.mode).toBe("dark");
+    expect(useAppearanceStore.getState().saving).toBe(true);
+
+    releaseFirst();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toBe(false);
+    expect(r2).toBe(true);
+    expect(savedRevisions).toEqual(["dark"]);
+    expect(useAppearanceStore.getState().saving).toBe(false);
+  });
+
+  it("captures save error and allows retry", async () => {
+    let fail = true;
+    const saver = vi.fn(async () => {
+      if (fail) throw new Error("保存失败");
+    });
+
+    await expect(useAppearanceStore.getState().update({ mode: "dark" }, saver)).resolves.toBe(
+      false,
+    );
+    expect(useAppearanceStore.getState().error).toBe("保存失败");
+
+    fail = false;
+    await expect(useAppearanceStore.getState().retry(saver)).resolves.toBe(true);
+    expect(useAppearanceStore.getState().error).toBe("");
+  });
+
+  it("subscribes to matchMedia changes and cleans up listeners", () => {
+    const listeners = new Map<string, Set<() => void>>();
+    const state = { dark: false, reduced: false };
+
+    window.matchMedia = vi.fn((query: string) => {
+      const bucket = listeners.get(query) ?? new Set<() => void>();
+      listeners.set(query, bucket);
+      return {
+        get matches() {
+          return query.includes("dark") ? state.dark : state.reduced;
+        },
+        media: query,
+        onchange: null,
+        addEventListener: (_: string, cb: () => void) => bucket.add(cb),
+        removeEventListener: (_: string, cb: () => void) => bucket.delete(cb),
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => true,
+      } as unknown as MediaQueryList;
+    });
+
+    const cleanup = useAppearanceStore.getState().initMediaListeners();
+    state.dark = true;
+    for (const cb of listeners.get("(prefers-color-scheme: dark)") ?? []) cb();
+    expect(useAppearanceStore.getState().systemDark).toBe(true);
+
+    cleanup();
+    expect(listeners.get("(prefers-color-scheme: dark)")?.size).toBe(0);
+  });
+});

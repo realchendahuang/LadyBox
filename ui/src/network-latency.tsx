@@ -1,0 +1,97 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Activity } from "lucide-react";
+import { api } from "./api";
+import { queryKeys } from "./api/query-client";
+
+interface ProxyStatusResponse {
+  active?: boolean;
+  running?: boolean;
+  selected?: string;
+  revision?: string | number;
+}
+
+interface ProxyDelayResponse {
+  delay?: number;
+}
+
+interface LatencySample {
+  label: string;
+  detail: string;
+}
+
+export interface NetworkLatencyProps {
+  enabled: boolean;
+  revision?: string | number;
+  selected?: string;
+}
+
+async function fetchNetworkLatency(): Promise<LatencySample | null> {
+  try {
+    const proxy = await api<ProxyStatusResponse>("/proxy");
+    if (!proxy.active || !proxy.running || !proxy.selected) {
+      return { label: "延迟 —", detail: "当前代理未连接" };
+    }
+    const result = await api<ProxyDelayResponse>("/proxy/delay", { node_id: proxy.selected });
+    const current = await api<ProxyStatusResponse>("/proxy");
+    if (
+      !current.active ||
+      !current.running ||
+      current.selected !== proxy.selected ||
+      current.revision !== proxy.revision
+    ) {
+      return null;
+    }
+    if (typeof result.delay === "number" && Number.isFinite(result.delay) && result.delay > 0) {
+      return {
+        label: `${Math.round(result.delay)} ms`,
+        detail:
+          "当前节点到 www.gstatic.com 的 HTTP 往返延迟（统一延迟口径），通常不含建连开销，不代表网页首开耗时。每 30 秒更新，点击重新检测；环境联网状态单独检查。",
+      };
+    }
+    return {
+      label: "延迟不可用",
+      detail: "当前节点测速未成功，点击重试",
+    };
+  } catch {
+    return {
+      label: "延迟不可用",
+      detail: "无法测量当前节点延迟，点击重试",
+    };
+  }
+}
+
+export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyProps) {
+  const client = useQueryClient();
+  const queryKey = [...queryKeys.proxy(), "delay", revision ?? "", selected ?? ""] as const;
+
+  const { data: sample = null, isFetching } = useQuery({
+    queryKey,
+    enabled,
+    queryFn: fetchNetworkLatency,
+    refetchInterval: 30_000,
+    staleTime: 0,
+    retry: false,
+  });
+
+  const displaySample = isFetching && !sample ? null : sample;
+
+  return (
+    <button
+      type="button"
+      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 tabular-nums whitespace-nowrap min-h-[18px] h-[18px] px-[5px] border-0 rounded-xs bg-transparent text-inherit text-xs cursor-[var(--control-cursor,default)] hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45"
+      aria-label={`网络延迟：${enabled ? displaySample?.label || "检测中" : "未连接"}`}
+      title={
+        enabled
+          ? displaySample?.detail || "正在检测当前节点的网络延迟"
+          : "环境启动并连接代理后检测网络延迟"
+      }
+      disabled={!enabled}
+      onClick={() => {
+        void client.resetQueries({ queryKey });
+      }}
+    >
+      <Activity size={12} />
+      <span>{enabled ? displaySample?.label || "测延迟…" : "延迟 —"}</span>
+    </button>
+  );
+}

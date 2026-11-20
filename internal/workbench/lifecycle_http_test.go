@@ -28,13 +28,15 @@ func (b *partialJSONBody) Read(data []byte) (int, error) {
 func TestCloseServiceInterruptsPartialJSONWithUpgradeHeader(t *testing.T) {
 	s := testServer(t)
 	waiting, finished := make(chan struct{}), make(chan struct{})
+	server := httptest.NewUnstartedServer(nil)
+	s.setOrigin("http://" + server.Listener.Addr().String())
 	handler := s.handler()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(finished)
 		r.Body = &partialJSONBody{ReadCloser: r.Body, waiting: waiting}
 		handler.ServeHTTP(w, r)
-	}))
-	s.origin = server.URL
+	})
+	server.Start()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
 	if err != nil {
 		server.Close()
@@ -51,7 +53,7 @@ func TestCloseServiceInterruptsPartialJSONWithUpgradeHeader(t *testing.T) {
 		t.Fatal("ordinary settings handler did not wait for the remaining JSON body")
 	}
 	closed := make(chan error, 1)
-	go func() { closed <- s.closeService() }()
+	go func() { closed <- s.Close() }()
 	select {
 	case err := <-closed:
 		if err != nil {

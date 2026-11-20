@@ -150,7 +150,6 @@ func hops(p string) []string {
 			if rest != "" {
 				cur += "/" + strings.TrimSuffix(rest, "/")
 			}
-			rest = ""
 			break
 		}
 		if fi.Mode()&fs.ModeSymlink == 0 {

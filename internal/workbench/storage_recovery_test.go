@@ -21,13 +21,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/env"
 )
 
 func storageRecoveryServer(t *testing.T) *Server {
 	t.Helper()
 	s := testServer(t)
 	workspace := filepath.Join(t.TempDir(), "workspace")
-	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": workspace}); err != nil {
+	if err := core.WritePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": workspace}); err != nil {
 		t.Fatal(err)
 	}
 	instance := filepath.Join(s.profile, "state", "guest-os", "synthetic-vm")
@@ -42,7 +44,7 @@ func storageRecoveryServer(t *testing.T) *Server {
 	if err := guestos.BindWindowsProfile(s.profile, binding); err != nil {
 		t.Fatal(err)
 	}
-	s.windowsGuest = &binding
+	s.setWindowsGuest(&binding)
 	return s
 }
 
@@ -51,7 +53,7 @@ func storageRecoveryJournal(t *testing.T, s *Server) string {
 	id := strings.Repeat("a", 32)
 	target := filepath.Join(t.TempDir(), "destination")
 	journal := filepath.Join(s.profile, "environment-storage-pending.json")
-	if err := writePrivate(journal, map[string]any{
+	if err := core.WritePrivate(journal, map[string]any{
 		"Next":    map[string]any{"Directory": target, "ID": id},
 		"Runtime": "windows-hyperv",
 		"Transition": map[string]any{
@@ -70,10 +72,11 @@ func storageRecoveryJournal(t *testing.T, s *Server) string {
 
 func TestStorageRecoveryKeepsHostAccessAndBlocksEnvironmentMutations(t *testing.T) {
 	s := storageRecoveryServer(t)
-	s.ready = true
-	s.windowsState.Running = true
-	s.networkIntentError = "synthetic independent network failure"
-	s.failStorageRecovery(errors.New("synthetic system manager unavailable"))
+	s.envSvc.SetReady(true)
+	s.envSvc.SetWindowsRunning(true)
+	const wantNetworkError = "synthetic independent network failure"
+	s.safetySvc.SetNetworkIntentError(wantNetworkError)
+	_ = s.envSvc.FailStorageRecovery(errors.New("synthetic system manager unavailable"))
 	for _, endpoint := range []string{"/api/status", "/api/settings", "/api/environment/storage", "/api/environment/initialization", "/api/diagnostics", "/api/diagnostics/export"} {
 		response := windowsBrowserRequestForTest(s, http.MethodGet, endpoint, nil)
 		if response.Code != http.StatusOK {
@@ -81,14 +84,14 @@ func TestStorageRecoveryKeepsHostAccessAndBlocksEnvironmentMutations(t *testing.
 		}
 		if endpoint == "/api/status" {
 			var view struct {
-				Ready           bool                `json:"ready"`
-				NetworkError    string              `json:"network_error"`
-				StorageRecovery storageRecoveryView `json:"storage_recovery"`
+				Ready           bool                     `json:"ready"`
+				NetworkError    string                   `json:"network_error"`
+				StorageRecovery core.StorageRecoveryView `json:"storage_recovery"`
 			}
 			if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
 				t.Fatal(err)
 			}
-			if view.Ready || !view.StorageRecovery.Required || view.StorageRecovery.Error != "synthetic system manager unavailable" || view.NetworkError != s.networkIntentError {
+			if view.Ready || !view.StorageRecovery.Required || view.StorageRecovery.Error != "synthetic system manager unavailable" || view.NetworkError != wantNetworkError {
 				t.Fatal("recovery did not preserve the independent causes", view)
 			}
 		}
@@ -113,17 +116,17 @@ func TestStorageRecoveryKeepsHostAccessAndBlocksEnvironmentMutations(t *testing.
 			t.Fatalf("guest session %s was admitted: %d", endpoint, response.Code)
 		}
 	}
-	if err := s.attachWindowsGuestContext(context.Background()); err == nil || !strings.Contains(err.Error(), "synthetic system manager unavailable") {
+	if err := s.envSvc.AttachWindowsGuestContext(context.Background()); err == nil || !strings.Contains(err.Error(), "synthetic system manager unavailable") {
 		t.Fatal("periodic attach bypassed recovery", err)
 	}
-	if err := s.startWindowsGuest(); err == nil || !strings.Contains(err.Error(), "synthetic system manager unavailable") {
+	if err := s.envSvc.StartWindowsGuest(); err == nil || !strings.Contains(err.Error(), "synthetic system manager unavailable") {
 		t.Fatal("direct start bypassed recovery", err)
 	}
-	if _, err := s.submitJob("network-recovery", func() error { t.Error("background mutation ran"); return nil }); err == nil {
+	if _, err := s.envSvc.SubmitJob("network-recovery", func() error { t.Error("background mutation ran"); return nil }); err == nil {
 		t.Fatal("background job bypassed recovery")
 	}
-	s.monitorNetworkTick()
-	if s.jobs.snapshot().ID != "" {
+	s.safetySvc.MonitorNetworkTick()
+	if s.envSvc.Snapshot().ID != "" {
 		t.Fatal("recovery gate created an environment job")
 	}
 }
@@ -134,16 +137,16 @@ func TestStorageRecoverySuccessfulRetryPreparesEnvironmentAndPreservesBinding(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.failStorageRecovery(errors.New("previous attempt lost its helper connection"))
+	_ = s.envSvc.FailStorageRecovery(errors.New("previous attempt lost its helper connection"))
 	response := windowsBrowserRequestForTest(s, http.MethodPost, "/api/environment/storage/recover", []byte(`{}`))
 	if response.Code != http.StatusOK {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	job := awaitJobIdle(t, &s.jobs)
-	if job.Error != "" || job.Kind != "storage-recovery" || s.storageRecoveryStatus().Required || s.ready {
-		t.Fatal("successful retry failed to restore admission without starting a VM", job, s.storageRecoveryStatus())
+	job := awaitJobIdle(t, s)
+	if job.Error != "" || job.Kind != "storage-recovery" || s.envSvc.StorageRecoveryStatus().Required || s.envSvc.IsReady() {
+		t.Fatal("successful retry failed to restore admission without starting a VM", job, s.envSvc.StorageRecoveryStatus())
 	}
-	if info, err := os.Stat(s.environmentDir()); err != nil || !info.IsDir() {
+	if info, err := os.Stat(s.envSvc.EnvironmentDir()); err != nil || !info.IsDir() {
 		t.Fatal("normal environment preparation did not run", err)
 	}
 	if current, err := os.ReadFile(guestos.WindowsProfilePath(s.profile)); err != nil || !bytes.Equal(current, original) {
@@ -153,10 +156,10 @@ func TestStorageRecoverySuccessfulRetryPreparesEnvironmentAndPreservesBinding(t 
 		t.Fatal("recovered storage form remained unavailable", response.Code, response.Body.String())
 	}
 	admitted := false
-	if _, err := s.submitJob("start", func() error { admitted = true; return nil }); err != nil {
+	if _, err := s.envSvc.SubmitJob("start", func() error { admitted = true; return nil }); err != nil {
 		t.Fatal("successful recovery kept normal start admission closed", err)
 	}
-	awaitJobIdle(t, &s.jobs)
+	awaitJobIdle(t, s)
 	if !admitted {
 		t.Fatal("normal start was not executed")
 	}
@@ -173,7 +176,7 @@ func TestStorageRecoveryFailureAndReadOnlyLocationPreserveJournal(t *testing.T) 
 		t.Fatal(err)
 	}
 	response := windowsBrowserRequestForTest(s, http.MethodGet, "/api/environment/storage", nil)
-	if response.Code != http.StatusOK || !s.storageRecoveryStatus().Required {
+	if response.Code != http.StatusOK || !s.envSvc.StorageRecoveryStatus().Required {
 		t.Fatal("location did not expose native recovery", response.Code, response.Body.String())
 	}
 	for _, repair := range []bool{false, true} {
@@ -181,9 +184,9 @@ func TestStorageRecoveryFailureAndReadOnlyLocationPreserveJournal(t *testing.T) 
 		if response.Code != http.StatusOK {
 			t.Fatal(response.Code, response.Body.String())
 		}
-		job := awaitJobIdle(t, &s.jobs)
-		state := s.storageRecoveryStatus()
-		if job.Error == "" || !state.Required || state.Error != job.Error || s.ready {
+		job := awaitJobIdle(t, s)
+		state := s.envSvc.StorageRecoveryStatus()
+		if job.Error == "" || !state.Required || state.Error != job.Error || s.envSvc.IsReady() {
 			t.Fatal("failed recovery cleared the cause or resumed writes", repair, job, state)
 		}
 		if current, err := os.ReadFile(journal); err != nil || !bytes.Equal(current, original) {
@@ -194,16 +197,16 @@ func TestStorageRecoveryFailureAndReadOnlyLocationPreserveJournal(t *testing.T) 
 
 func TestStorageRecoveryPreparationFailureKeepsWritesClosed(t *testing.T) {
 	s := storageRecoveryServer(t)
-	if err := os.WriteFile(s.environmentDir(), []byte("synthetic occupied workspace path"), 0600); err != nil {
+	if err := os.WriteFile(s.envSvc.EnvironmentDir(), []byte("synthetic occupied workspace path"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.failStorageRecovery(errors.New("previous native recovery failure"))
+	_ = s.envSvc.FailStorageRecovery(errors.New("previous native recovery failure"))
 	response := windowsBrowserRequestForTest(s, http.MethodPost, "/api/environment/storage/recover", []byte(`{}`))
 	if response.Code != http.StatusOK {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	job := awaitJobIdle(t, &s.jobs)
-	if job.Error == "" || !s.storageRecoveryStatus().Required || s.ready {
+	job := awaitJobIdle(t, s)
+	if job.Error == "" || !s.envSvc.StorageRecoveryStatus().Required || s.envSvc.IsReady() {
 		t.Fatal("failed workspace preparation resumed environment writes", job)
 	}
 	if response := windowsBrowserRequestForTest(s, http.MethodPost, "/api/start", []byte(`{}`)); response.Code != http.StatusConflict {
@@ -213,7 +216,7 @@ func TestStorageRecoveryPreparationFailureKeepsWritesClosed(t *testing.T) {
 
 func TestStorageRecoveryRejectsChangedBindingAndKeepsAuthentication(t *testing.T) {
 	s := storageRecoveryServer(t)
-	s.failStorageRecovery(errors.New("synthetic pending migration"))
+	_ = s.envSvc.FailStorageRecovery(errors.New("synthetic pending migration"))
 	if response := request(s, http.MethodPost, "/api/environment/storage/recover", s.origin, `{}`, false); response.Code != http.StatusUnauthorized {
 		t.Fatal("unauthenticated recovery was admitted", response.Code)
 	}
@@ -222,23 +225,21 @@ func TestStorageRecoveryRejectsChangedBindingAndKeepsAuthentication(t *testing.T
 	}
 	changed := *s.windowsGuest
 	changed.VMID = uuid.New()
-	if err := writePrivate(guestos.WindowsProfilePath(s.profile), changed); err != nil {
+	if err := core.WritePrivate(guestos.WindowsProfilePath(s.profile), changed); err != nil {
 		t.Fatal(err)
 	}
 	if response := windowsBrowserRequestForTest(s, http.MethodPost, "/api/environment/storage/recover", []byte(`{}`)); response.Code != http.StatusOK {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	job := awaitJobIdle(t, &s.jobs)
-	if job.Error == "" || !s.storageRecoveryStatus().Required {
+	job := awaitJobIdle(t, s)
+	if job.Error == "" || !s.envSvc.StorageRecoveryStatus().Required {
 		t.Fatal("recovery switched to an unrelated VM", job)
 	}
-	if _, err := os.Stat(s.environmentDir()); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(s.envSvc.EnvironmentDir()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("identity mismatch reached environment preparation", err)
 	}
 	local := testServer(t)
-	local.remote = newRemoteGateway(local.profile)
-	defer local.remote.manager.Close()
-	local.remote.setRemote(true)
+	local.remoteSvc.SetRemote(true)
 	if response := request(local, http.MethodPost, "/api/environment/storage/recover", local.origin, `{}`, true); response.Code != http.StatusForbidden {
 		t.Fatal("remote connection could dispatch local recovery", response.Code)
 	}
@@ -246,9 +247,10 @@ func TestStorageRecoveryRejectsChangedBindingAndKeepsAuthentication(t *testing.T
 
 func TestStorageRecoveryDoesNotCaptureUnrelatedNetworkFailure(t *testing.T) {
 	s := storageRecoveryServer(t)
-	s.networkIntentError = "synthetic proxy connection failure"
+	const wantNetworkError = "synthetic proxy connection failure"
+	s.safetySvc.SetNetworkIntentError(wantNetworkError)
 	response := windowsBrowserRequestForTest(s, http.MethodGet, "/api/status", nil)
-	if response.Code != http.StatusOK || s.storageRecoveryStatus().Required || !strings.Contains(response.Body.String(), s.networkIntentError) {
+	if response.Code != http.StatusOK || s.envSvc.StorageRecoveryStatus().Required || !strings.Contains(response.Body.String(), wantNetworkError) {
 		t.Fatal("network failure became a storage failure", response.Code, response.Body.String())
 	}
 }
@@ -282,10 +284,10 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	} else if err := os.WriteFile(s.environmentDir(), []byte("synthetic occupied workspace path"), 0600); err != nil {
+	} else if err := os.WriteFile(s.envSvc.EnvironmentDir(), []byte("synthetic occupied workspace path"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePrivate(filepath.Join(s.profile, "initialization.json"), initializationRecord{Version: 1, Started: true}); err != nil {
+	if err := core.WritePrivate(filepath.Join(s.profile, "initialization.json"), map[string]any{"version": 1, "started": true}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -309,7 +311,7 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 			t.Log(output.String())
 		}
 	})
-	var control controlFile
+	var control core.ControlFile
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		data, err := os.ReadFile(filepath.Join(s.profile, "control.json"))
@@ -330,7 +332,7 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 	origin := fmt.Sprintf("http://localhost:%d", control.Port)
 	base, _ := url.Parse(origin)
 	jar, _ := cookiejar.New(nil)
-	jar.SetCookies(base, []*http.Cookie{{Name: cookieName + "_" + base.Port() + "-desktop", Value: trustedViewProof(control.Token), Path: "/"}})
+	jar.SetCookies(base, []*http.Cookie{{Name: core.CookieName + "_" + base.Port() + "-desktop", Value: core.TrustedViewProof(control.Token), Path: "/"}})
 	client := &http.Client{Jar: jar, Timeout: 3 * time.Second}
 	call := func(method, path, body string, expected int) []byte {
 		t.Helper()
@@ -351,7 +353,7 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 		}
 		return data
 	}
-	var launch launchResponse
+	var launch core.LaunchResponse
 	if err := json.Unmarshal(call(http.MethodPost, "/api/launch", fmt.Sprintf(`{"token":%q}`, control.Token), http.StatusOK), &launch); err != nil {
 		t.Fatal(err)
 	}
@@ -361,14 +363,14 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 	}
 	call(http.MethodPost, "/api/session", fmt.Sprintf(`{"token":%q}`, entry.Fragment), http.StatusOK)
 	var status struct {
-		Ready    bool                `json:"ready"`
-		Recovery storageRecoveryView `json:"storage_recovery"`
+		Ready    bool                     `json:"ready"`
+		Recovery core.StorageRecoveryView `json:"storage_recovery"`
 	}
 	if err := json.Unmarshal(call(http.MethodGet, "/api/status", "", http.StatusOK), &status); err != nil || status.Ready || !status.Recovery.Required || status.Recovery.Error == "" || pending && !strings.Contains(status.Recovery.Error, "Hyper-V") {
 		t.Fatal("startup did not retain the actual native failure", status, err)
 	}
 	call(http.MethodGet, "/api/settings", "", http.StatusOK)
-	var initialization initializationView
+	var initialization env.InitializationView
 	if err := json.Unmarshal(call(http.MethodGet, "/api/environment/initialization", "", http.StatusOK), &initialization); err != nil || initialization.Required {
 		t.Fatal("old initialization record hid the storage recovery screen", initialization, err)
 	}
@@ -381,10 +383,10 @@ func testStorageRecoveryProductionStartup(t *testing.T, pending bool) {
 		if current, err := os.ReadFile(journal); err != nil || !bytes.Equal(current, original) {
 			t.Fatal("workbench access changed the pending native transaction", err)
 		}
-		if _, err := os.Stat(s.environmentDir()); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(s.envSvc.EnvironmentDir()); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("pending startup wrote environment data", err)
 		}
-	} else if current, err := os.ReadFile(s.environmentDir()); err != nil || string(current) != "synthetic occupied workspace path" {
+	} else if current, err := os.ReadFile(s.envSvc.EnvironmentDir()); err != nil || string(current) != "synthetic occupied workspace path" {
 		t.Fatal("workspace preparation failure changed the occupied file", err)
 	}
 }

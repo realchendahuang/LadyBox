@@ -13,7 +13,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -244,7 +244,7 @@ func (c *Client) StartUI(assetsDirectory string) (string, error) {
 		return "", err
 	}
 	server := &http.Server{Handler: browser, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+		WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)}
 	c.server, c.listener, c.browser = server, listener, browser
 	go func() { _ = server.Serve(listener) }()
 	return launchURL, nil

@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/mobilelink"
 )
 
@@ -199,7 +200,7 @@ func run(ctx context.Context, args []string, out, errs io.Writer) error {
 		fmt.Fprintln(out, "Private client invitation saved. Waiting for the trusted device.")
 		active, stop := monitorTrust(ctx, func() bool { current, err := trustedPeer(state); return err == nil && current == peer })
 		defer stop()
-		stopAwake := keepHostAwake(active, log.New(errs, "", 0))
+		stopAwake := keepHostAwake(active, slog.New(slog.NewTextHandler(errs, &slog.HandlerOptions{ReplaceAttr: diagnostics.RedactAttr})))
 		defer stopAwake()
 		err = mobilelink.ServeHost(active, base, room.ID, room.HostToken, id, peer, b)
 		if active.Err() != nil {
@@ -256,7 +257,7 @@ func run(ctx context.Context, args []string, out, errs io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "Authenticated. Open the private HTML launch file on this device within two minutes.")
-	server := &http.Server{Handler: browser, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	server := &http.Server{Handler: browser, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)}
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
 	err = server.Serve(listener)

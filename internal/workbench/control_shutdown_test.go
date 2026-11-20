@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 func TestServeShutdownHandoff(t *testing.T) {
@@ -83,7 +85,7 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 	transport := &http.Transport{Proxy: nil}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: time.Second}
-	var record controlFile
+	var record core.ControlFile
 	var origin string
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -130,8 +132,8 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := lockController(lock); err == nil {
-		_ = unlockController(lock)
+	if err := core.LockController(lock); err == nil {
+		_ = core.UnlockController(lock)
 		t.Fatal("live control service did not hold its profile lock")
 	}
 	data, err := json.Marshal(map[string]string{"token": record.Token})
@@ -179,10 +181,10 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 	case <-time.After(5 * time.Second):
 		t.Fatal("handoff did not drain the control service")
 	}
-	if err := lockController(lock); err != nil {
+	if err := core.LockController(lock); err != nil {
 		t.Fatalf("control service did not release its profile lock: %v", err)
 	}
-	defer unlockController(lock)
+	defer core.UnlockController(lock)
 	if _, err := os.Stat(filepath.Join(profile, "state", "lima")); !os.IsNotExist(err) {
 		t.Fatalf("idle control service unexpectedly created VM state: %v", err)
 	}

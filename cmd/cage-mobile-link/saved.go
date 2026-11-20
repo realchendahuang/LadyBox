@@ -8,13 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/mobilelink"
 )
 
@@ -192,7 +193,7 @@ func monitorTrust(parent context.Context, verify func() bool) (context.Context, 
 func savedService(parent context.Context, state string, h savedHost, out io.Writer) error {
 	ctx, stop := monitorTrust(parent, func() bool { return verifySaved(state, h) })
 	defer stop()
-	logger := log.New(out, "", 0)
+	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: diagnostics.RedactAttr}))
 	stopAwake := keepHostAwake(ctx, logger)
 	defer stopAwake()
 	delay := time.Second
@@ -210,7 +211,7 @@ func savedService(parent context.Context, state string, h savedHost, out io.Writ
 		if err == nil {
 			delay = time.Second
 		} else {
-			logger.Println("Room unavailable; retrying the saved connection in", delay.String())
+			logger.Warn("Room unavailable; retrying the saved connection", "delay", delay.String())
 		}
 		timer := time.NewTimer(delay)
 		select {

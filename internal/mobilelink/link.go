@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -225,7 +225,7 @@ func ServeHost(ctx context.Context, base, roomID, hostToken string, identity *re
 	hostHandler := b.handler()
 	server := &http2.Server{MaxConcurrentStreams: 16}
 	server.ServeConn(conn, &http2.ServeConnOpts{Context: ctx, BaseConfig: &http.Server{
-		MaxHeaderBytes: 16 << 10, IdleTimeout: 5 * time.Minute, ErrorLog: log.New(io.Discard, "", 0),
+		ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 5 * time.Minute, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
 	}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "cage-mobile.invalid" {
 			http.Error(w, "invalid mobile authority", http.StatusForbidden)

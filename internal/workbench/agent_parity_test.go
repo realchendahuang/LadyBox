@@ -11,6 +11,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/sylvinus/agent-vm/internal/workbench/accounts"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/env"
 )
 
 func parityJSON(t *testing.T, value any) []byte {
@@ -65,14 +69,14 @@ func parityDecode[T any](t *testing.T, body []byte) T {
 
 func TestAgentParityAppearanceNestedValuesAndFavorites(t *testing.T) {
 	s := agentTestController(t)
-	appearance := defaultAppearance()
+	appearance := env.DefaultAppearance()
 	appearance.Mode = "dark"
 	appearance.UIFontSize = 18
 	appearance.Dark.Colors = map[string]string{"sidebar": "#123456", "focus": "#abcdef"}
 	appearance.Dark.Terminal = map[string]string{"background": "#101010", "brightRed": "#ee1111"}
-	appearance.CustomThemes = []SavedAppearanceTheme{{ID: "parity", Name: "Saved by UI", Light: appearance.Light, Dark: appearance.Dark}}
+	appearance.CustomThemes = []env.SavedAppearanceTheme{{ID: "parity", Name: "Saved by UI", Light: appearance.Light, Dark: appearance.Dark}}
 	parityUI(t, s, "POST", "/api/appearance", appearance, 200)
-	read := parityDecode[Appearance](t, parityAgent(t, s, "GET", "/api/appearance", nil, 200))
+	read := parityDecode[env.Appearance](t, parityAgent(t, s, "GET", "/api/appearance", nil, 200))
 	if !reflect.DeepEqual(appearance, read) {
 		t.Fatalf("Agent lost nested appearance values: %+v", read)
 	}
@@ -83,20 +87,20 @@ func TestAgentParityAppearanceNestedValuesAndFavorites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(read, parityDecode[Appearance](t, data)) {
+	if !reflect.DeepEqual(read, parityDecode[env.Appearance](t, data)) {
 		t.Fatal("Agent appearance confirmation differs")
 	}
-	if !reflect.DeepEqual(read, parityDecode[Appearance](t, parityUI(t, s, "GET", "/api/appearance", nil, 200))) {
+	if !reflect.DeepEqual(read, parityDecode[env.Appearance](t, parityUI(t, s, "GET", "/api/appearance", nil, 200))) {
 		t.Fatal("UI cannot see saved Agent appearance")
 	}
 	file, err := os.ReadFile(filepath.Join(s.profile, "appearance.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(read, parityDecode[Appearance](t, file)) {
+	if !reflect.DeepEqual(read, parityDecode[env.Appearance](t, file)) {
 		t.Fatal("appearance not durable")
 	}
-	folders := parityDecode[Favorites](t, parityUI(t, s, "POST", "/api/favorites", map[string]any{"action": "save_folder", "title": "UI folder"}, 200))
+	folders := parityDecode[core.Favorites](t, parityUI(t, s, "POST", "/api/favorites", map[string]any{"action": "save_folder", "title": "UI folder"}, 200))
 	if len(folders.Folders) != 1 {
 		t.Fatal("missing saved folder")
 	}
@@ -104,12 +108,12 @@ func TestAgentParityAppearanceNestedValuesAndFavorites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	favorites := parityDecode[Favorites](t, data)
+	favorites := parityDecode[core.Favorites](t, data)
 	if len(favorites.Items) != 1 || favorites.Items[0].FolderID != folders.Folders[0].ID {
 		t.Fatal("Agent failed to use UI-created folder")
 	}
 	parityUI(t, s, "POST", "/api/favorites", map[string]any{"action": "save", "id": favorites.Items[0].ID, "title": "UI rename", "url": favorites.Items[0].URL, "folder_id": ""}, 200)
-	favorites = parityDecode[Favorites](t, parityAgent(t, s, "GET", "/api/favorites", nil, 200))
+	favorites = parityDecode[core.Favorites](t, parityAgent(t, s, "GET", "/api/favorites", nil, 200))
 	if favorites.Items[0].Title != "UI rename" || favorites.Items[0].FolderID != "" {
 		t.Fatal("Agent lost latest UI bookmark metadata")
 	}
@@ -117,31 +121,33 @@ func TestAgentParityAppearanceNestedValuesAndFavorites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(favorites, parityDecode[Favorites](t, file)) {
+	if !reflect.DeepEqual(favorites, parityDecode[core.Favorites](t, file)) {
 		t.Fatal("favorites not durable")
 	}
 }
 
 func TestAgentParityBrowserHomeFailureAndLength(t *testing.T) {
 	s := agentTestController(t)
-	s.preferences.BrowserHomeURL = "https://old.example.test/"
-	s.preferences.ClaudeTerminalCommand = "claude --continue"
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), s.preferences); err != nil {
+	prefs := s.envSvc.GetPreferences()
+	prefs.BrowserHomeURL = "https://old.example.test/"
+	prefs.ClaudeTerminalCommand = "claude --continue"
+	s.envSvc.SetPreferences(prefs)
+	if err := core.WritePrivate(filepath.Join(s.profile, "workbench.json"), prefs); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ready = true
+	s.envSvc.SetReady(true)
 	guestCalls := 0
-	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
+	installBrowserTransportForTest(t, s, func(r *http.Request) (*http.Response, error) {
 		guestCalls++
 		if r.URL.Path != "/homepage" {
 			t.Fatal("unexpected guest lifecycle operation", r.URL.Path)
 		}
 		return nil, errors.New("simulated offline guest transport")
-	}))
+	})
 	const replacement = "https://new.example.test/"
 	parityUI(t, s, "POST", "/api/browser/preferences", map[string]any{"browser_home_url": replacement}, 400)
 	_, err = AgentCall(context.Background(), s.configPath, "settings.patch", parityJSON(t, map[string]any{"patch": map[string]any{"browser_home_url": replacement}}))
@@ -152,7 +158,7 @@ func TestAgentParityBrowserHomeFailureAndLength(t *testing.T) {
 		t.Fatal("both entry points must reach the live browser", guestCalls)
 	}
 	after, _ := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
-	if string(before) != string(after) || s.preferences.BrowserHomeURL != "https://old.example.test/" {
+	if string(before) != string(after) || s.envSvc.GetPreferences().BrowserHomeURL != "https://old.example.test/" {
 		t.Fatal("failed update changed persisted or visible homepage")
 	}
 	tooLong := "https://example.test/" + strings.Repeat("a", 8192)
@@ -165,7 +171,7 @@ func TestAgentParityBrowserHomeFailureAndLength(t *testing.T) {
 	if guestCalls != 2 {
 		t.Fatal("invalid homepage reached guest")
 	}
-	s.ready = false
+	s.envSvc.SetReady(false)
 	parityUI(t, s, "POST", "/api/browser/preferences", map[string]any{"browser_home_url": replacement}, 200)
 	data, err := AgentCall(context.Background(), s.configPath, "browser.preferences.get", nil)
 	if err != nil {
@@ -193,11 +199,14 @@ func TestAgentParityBrowserHomeFailureAndLength(t *testing.T) {
 func TestAgentParityClaudeSchedulingPointerValues(t *testing.T) {
 	s := agentTestController(t)
 	firstID, secondID := strings.Repeat("a", 24), strings.Repeat("b", 24)
-	list := claudeAccountList{Accounts: []claudeAccount{
-		{ID: firstID, Source: "default", Email: "first@example.test", Label: "First", Enabled: true, HandoffGroup: "shared"},
-		{ID: secondID, Source: "default", Email: "second@example.test", Label: "Second", Enabled: true, HandoffGroup: "shared"},
-	}, Scheduling: (claudeScheduling{}).defaults()}
-	if err := s.saveClaudeAccounts(list); err != nil {
+	list := accounts.ClaudeAccountList{
+		Accounts: []accounts.ClaudeAccount{
+			{ID: firstID, Source: "default", Email: "first@example.test", Label: "First", Enabled: true, HandoffGroup: "shared"},
+			{ID: secondID, Source: "default", Email: "second@example.test", Label: "Second", Enabled: true, HandoffGroup: "shared"},
+		},
+		Scheduling: accounts.ClaudeScheduling{Mode: "balanced", SwitchPolicy: "ask"},
+	}
+	if err := s.accountsSvc.SaveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
 	// UI input explicitly sets a pointer bool false and clears a pointer string.
@@ -206,15 +215,15 @@ func TestAgentParityClaudeSchedulingPointerValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := parityDecode[claudePanel](t, data)
+	view := parityDecode[accounts.ClaudePanel](t, data)
 	if view.Accounts[0].Enabled || view.Accounts[0].HandoffGroup != "" {
 		t.Fatal("Agent lost explicit false/empty UI fields")
 	}
-	data, err = AgentCall(context.Background(), s.configPath, "claude-accounts.change", parityJSON(t, map[string]any{"action": "update", "id": firstID, "enabled": true, "handoff_group": "from-agent"}))
+	_, err = AgentCall(context.Background(), s.configPath, "claude-accounts.change", parityJSON(t, map[string]any{"action": "update", "id": firstID, "enabled": true, "handoff_group": "from-agent"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	view = parityDecode[claudePanel](t, parityUI(t, s, "GET", "/api/claude-accounts", nil, 200))
+	view = parityDecode[accounts.ClaudePanel](t, parityUI(t, s, "GET", "/api/claude-accounts", nil, 200))
 	if !view.Accounts[0].Enabled || view.Accounts[0].HandoffGroup != "from-agent" {
 		t.Fatal("UI missed Agent pointer-field update")
 	}
@@ -222,12 +231,16 @@ func TestAgentParityClaudeSchedulingPointerValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view = parityDecode[claudePanel](t, parityUI(t, s, "GET", "/api/claude-accounts", nil, 200))
+	view = parityDecode[accounts.ClaudePanel](t, parityUI(t, s, "GET", "/api/claude-accounts", nil, 200))
 	if view.Scheduling.Mode != "sequential" || view.Scheduling.SwitchPolicy != "wait" || view.Accounts[0].ID != secondID {
 		t.Fatal("UI lost nested scheduling or order", view)
 	}
-	stored, err := s.loadClaudeAccounts()
+	rawStored, err := os.ReadFile(filepath.Join(s.profile, "claude-accounts.json"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	var stored accounts.ClaudeAccountList
+	if err := json.Unmarshal(rawStored, &stored); err != nil {
 		t.Fatal(err)
 	}
 	if stored.Scheduling != view.Scheduling || stored.Accounts[0].ID != secondID {

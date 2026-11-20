@@ -53,21 +53,50 @@ jobs:
           node scripts/guest-os/tests/browser-profile.test.mjs
           node internal/cage/device-observation.test.mjs
           node internal/cage/browser-audit.test.mjs
+  lint-and-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: UI lint, typecheck, and tests
+        run: |
+          npm --prefix ui ci --no-audit --no-fund
+          npm run --prefix ui lint
+          npm run --prefix ui typecheck
+          npm test --prefix ui
+          npm run --prefix ui test:scripts
+      - name: Go lint (golangci-lint)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+      - name: Tailnet module tests
+        run: cd tools/tailnet && GOFLAGS='' go test ./...
   macos:
-    needs: workflow-checks
+    needs: [workflow-checks, lint-and-ui]
     uses: ./.github/workflows/macos-build.yml
     with:
       ref: ${{ github.sha }}
       release: false
       artifact_name: cage-macos-arm64-test
   macos-intel:
-    needs: workflow-checks
+    needs: [workflow-checks, lint-and-ui]
     uses: ./.github/workflows/macos-intel-build.yml
     with:
       ref: ${{ github.sha }}
       artifact_name: cage-macos-amd64-test
   windows-updates:
-    needs: workflow-checks
+    needs: [workflow-checks, lint-and-ui]
     strategy:
       fail-fast: false
       matrix:
@@ -112,7 +141,7 @@ jobs:
           path: ${{ runner.temp }}/cage-smoke-update-*.json
           if-no-files-found: ignore
   windows:
-    needs: workflow-checks
+    needs: [workflow-checks, lint-and-ui]
     uses: ./.github/workflows/windows-build.yml
     with:
       ref: ${{ github.sha }}
@@ -120,7 +149,7 @@ jobs:
       artifact_name: cage-windows-amd64-test
       all_windows_versions: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
   linux:
-    needs: workflow-checks
+    needs: [workflow-checks, lint-and-ui]
     uses: ./.github/workflows/linux-build.yml
     with:
       ref: ${{ github.sha }}

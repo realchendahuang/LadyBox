@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/projects"
+	"github.com/sylvinus/agent-vm/internal/workbench/safety"
 )
 
 func TestWindowsGuestPathsMatchVMSharePaths(t *testing.T) {
@@ -13,8 +16,8 @@ func TestWindowsGuestPathsMatchVMSharePaths(t *testing.T) {
 	paths.Windows = func() bool { return true }
 	t.Cleanup(func() { paths.Windows = previous })
 	for _, path := range []string{`C:\Users\甲 用户\project`, "C:/Users/甲 用户/project"} {
-		if got := guestPath(path); got != "/c/Users/甲 用户/project" {
-			t.Fatalf("guestPath(%q) = %q", path, got)
+		if got := core.GuestPath(path); got != "/c/Users/甲 用户/project" {
+			t.Fatalf("GuestPath(%q) = %q", path, got)
 		}
 	}
 }
@@ -33,7 +36,7 @@ func TestBoundaryProbeUsesGuestFilePaths(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths.Windows = func() bool { return tc.windows }
-			wire, err := json.Marshal(boundaryProbeInput(17777, "check-id", tc.private, tc.shared, "challenge"))
+			wire, err := json.Marshal(safety.BoundaryProbeInput(17777, "check-id", tc.private, tc.shared, "challenge"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,17 +73,18 @@ func TestProjectPathsRedactHostIdentityAndDeCage(t *testing.T) {
 		{true, `C:\Users\realhostuser\Documents\repo`},
 	} {
 		paths.Windows = func() bool { return tc.win }
-		got := linuxProjectPath("/home/alex_chen", tc.hostPath)
+		got := projects.LinuxProjectPath("/home/alex_chen", tc.hostPath)
 		if strings.Contains(got, "realhostuser") || !strings.HasPrefix(got, "/home/alex_chen/Projects/") {
-			t.Fatalf("linuxProjectPath(%q) leaked host username or missed Projects prefix: %q", tc.hostPath, got)
+			t.Fatalf("LinuxProjectPath(%q) leaked host username or missed Projects prefix: %q", tc.hostPath, got)
 		}
 	}
-	macPath := macOSProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
+	var projSvc projects.Service
+	macPath := projSvc.MacOSProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
 	if !strings.HasPrefix(macPath, "/Users/alex_chen/Projects/") || strings.Contains(macPath, "/Cage/") || strings.Contains(macPath, "realhostuser") {
-		t.Fatalf("macOSProjectPath leaked Cage or host username: %q", macPath)
+		t.Fatalf("MacOSProjectPath leaked Cage or host username: %q", macPath)
 	}
-	legacyMac := macOSLegacyProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
+	legacyMac := projSvc.MacOSLegacyProjectPath("alex_chen", "/Users/realhostuser/code/LadyBox")
 	if !strings.HasPrefix(legacyMac, "/Users/alex_chen/Cage/Projects/") {
-		t.Fatalf("macOSLegacyProjectPath unexpected: %q", legacyMac)
+		t.Fatalf("MacOSLegacyProjectPath unexpected: %q", legacyMac)
 	}
 }

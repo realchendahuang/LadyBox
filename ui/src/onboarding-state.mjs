@@ -1,4 +1,0 @@
-// Starting always requires a node applied by the Lady Box proxy manager.
-export function needsProxySetup(_settings, _status, proxy) {
-  return !(proxy?.active && proxy?.selected);
-}

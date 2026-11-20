@@ -15,6 +15,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestos"
 	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 // Uses a supplied private QA profile and its actual selected proxy. Every
@@ -28,38 +29,46 @@ func TestWindowsGuestSafetyWorkbench(t *testing.T) {
 	if err != nil || binding == nil || binding.NetworkPairingFile == "" {
 		t.Fatal("paired packet-network profile unavailable")
 	}
-	s := testServer(t)
-	s.profile, s.configPath, s.exe, s.windowsGuest = profile, filepath.Join(profile, "config.json"), executable, binding
-	s.preferences = Preferences{Workspace: s.environmentDir(), Keyboard: "windows"}
-	s.lifetimeContext()
-	defer s.lifeCancel()
-	defer s.closeWindowsBrowser()
-	defer s.closeWindowsNetwork()
-	defer s.closeProjectShares()
-	if err = host.EnsurePrivateDir(s.environmentDir()); err != nil {
+	s := newServer(serverOptions{
+		profile:      profile,
+		configPath:   filepath.Join(profile, "config.json"),
+		exe:          executable,
+		origin:       "http://localhost:17777",
+		token:        strings.Repeat("a", 64),
+		session:      strings.Repeat("b", 64),
+		windowsGuest: binding,
+	})
+	t.Cleanup(func() { _ = s.Close() })
+	s.envSvc.SetPreferences(core.Preferences{Workspace: s.envSvc.EnvironmentDir(), Keyboard: "windows"})
+	s.envSvc.LifetimeContext()
+	defer s.envSvc.LifeCancel()
+	defer s.browserSvc.CloseWindowsBrowser()
+	defer s.safetySvc.CloseWindowsNetwork()
+	defer s.projectsSvc.CloseProjectShares()
+	if err = host.EnsurePrivateDir(s.envSvc.EnvironmentDir()); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := loadConfig(s.configPath)
+	cfg, err := core.LoadConfig(s.configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = cfg.RequireManagedProxy(profile); err != nil {
 		t.Fatal("QA managed proxy configuration is not internally consistent")
 	}
-	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 15*time.Second)
-	err = s.applyWindowsGuestSettings(ctx, cfg)
+	ctx, cancel := context.WithTimeout(s.envSvc.LifetimeContext(), 15*time.Second)
+	err = s.safetySvc.ApplyWindowsGuestSettings(ctx, cfg)
 	cancel()
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(s.handler())
 	defer server.Close()
-	s.origin = server.URL
+	s.setOrigin(server.URL)
 	request, _ := http.NewRequest("POST", server.URL+"/api/safety/check", strings.NewReader("{}"))
 	request.Header.Set("Origin", server.URL)
 	request.Header.Set("Content-Type", "application/json")
 	request.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
-	request.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+	request.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: core.TrustedViewProof(s.token)})
 	response, err := server.Client().Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -71,17 +80,16 @@ func TestWindowsGuestSafetyWorkbench(t *testing.T) {
 		t.Fatal("real safety job was not admitted")
 	}
 	deadline := time.Now().Add(190 * time.Second)
-	for s.jobs.snapshot().Running && time.Now().Before(deadline) {
+	for s.envSvc.Snapshot().Running && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	job = s.jobs.snapshot()
+	job = s.envSvc.Snapshot()
 	if job.Running {
-		s.jobs.cancelRunning()
+		s.envSvc.CancelRunningJob()
 		t.Fatal("real safety job timed out")
 	}
-	s.mu.Lock()
-	report, gate := s.safety.Report, s.safety.Gate
-	s.mu.Unlock()
+	snap := s.safetySvc.SafetySnapshot()
+	report, gate := snap.Report, snap.Gate
 	if report == nil {
 		t.Fatalf("real checks produced no report (job error: %s)", job.Error)
 	}
@@ -101,7 +109,7 @@ func TestWindowsGuestSafetyWorkbench(t *testing.T) {
 		t.Log("Actual gate open; 45-second supervised QA activation window started")
 		until := time.Now().Add(45 * time.Second)
 		for time.Now().Before(until) {
-			s.monitorSafety()
+			s.safetySvc.MonitorSafety()
 			time.Sleep(time.Second)
 		}
 	}

@@ -1,0 +1,490 @@
+@import "tailwindcss";
+@import "../tokens.css";
+
+/*
+ * Tailwind CSS v4 dark variant:
+ * Matches explicit [data-theme="dark"] or OS prefers-color-scheme: dark when not pinned to light.
+ */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
+
+/*
+ * Map LadyBox tokens.css CSS variables into Tailwind v4 design utilities.
+ * Using `@theme inline` prevents self-referential variable cycles for overlapping
+ * keys (--text-*, --radius-*, --shadow-*) and keeps live preset overrides dynamic.
+ */
+@theme inline {
+  /* Typography */
+  --font-sans: var(--ui-font-family);
+  --font-mono: var(--code-font-family);
+
+  --text-2xs: var(--text-2xs);
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-base: var(--text-base);
+  --text-md: var(--text-md);
+  --text-lg: var(--text-lg);
+
+  /* Colors */
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-chrome: var(--chrome);
+  --color-chrome-dark: var(--chrome-dark);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-ink: var(--sidebar-ink);
+  --color-toolbar: var(--toolbar);
+  --color-toolbar-ink: var(--toolbar-ink);
+  --color-ink: var(--ink);
+  --color-strong: var(--strong);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-focus: var(--focus);
+  --color-input: var(--input);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-selection: var(--selection);
+  --color-button: var(--button);
+  --color-button-ink: var(--button-ink);
+  --color-link: var(--link);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-inactive: var(--inactive);
+  --color-ds-card: var(--ds-card);
+  --color-ds-card-border: var(--ds-card-border);
+  --color-ds-hairline: var(--ds-hairline);
+  --color-ds-control-bg: var(--ds-control-bg);
+  --color-ds-brand-soft: var(--ds-brand-soft);
+  --color-scrim: var(--scrim);
+
+  /* Spacing & Workbench Geometry */
+  --spacing-0-5: var(--space-0-5);
+  --spacing-1: var(--space-1);
+  --spacing-1-5: var(--space-1-5);
+  --spacing-2: var(--space-2);
+  --spacing-2-5: var(--space-2-5);
+  --spacing-3: var(--space-3);
+  --spacing-4: var(--space-4);
+  --spacing-5: var(--space-5);
+  --spacing-6: var(--space-6);
+  --spacing-control-xs: var(--control-xs);
+  --spacing-control-sm: var(--control-sm);
+  --spacing-control-md: var(--control-md);
+  --spacing-control-lg: var(--control-lg);
+  --spacing-workbench-header: var(--workbench-header-height);
+  --spacing-browser-nav: var(--browser-nav-height);
+  --spacing-sidebar: var(--sidebar-width);
+  --spacing-sidebar-row: var(--sidebar-row-height);
+  --spacing-statusbar: var(--statusbar-height);
+
+  /* Radii */
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-pill: var(--radius-pill);
+
+  /* Shadows */
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-popover: var(--shadow-popover);
+  --shadow-modal: var(--shadow-modal);
+}
+
+/* Fallback dark palette when [data-theme="dark"] is set before inline preset hydration */
+:root[data-theme="dark"] {
+  --paper: #151517;
+  --surface: #151517;
+  --chrome: #232427;
+  --chrome-dark: #2c2c2e;
+  --sidebar: #1b1b1c;
+  --sidebar-ink: #f9fafb;
+  --toolbar: #151517;
+  --toolbar-ink: #f9fafb;
+  --ink: #f9fafb;
+  --strong: #ffffff;
+  --muted: #92979f;
+  --subtle: #81858c;
+  --line: #2e3035;
+  --border: #2e3035;
+  --accent: #5686fe;
+  --accent-ink: #ffffff;
+  --focus: #5686fe;
+  --input: #1b1b1c;
+  --hover: #2c2c2e;
+  --selected: #353638;
+  --selection: #283142;
+  --button: #4d6bfe;
+  --button-ink: #ffffff;
+  --link: #679efe;
+  --success: #4ed17e;
+  --warning: #f7ad31;
+  --danger: #f25a5a;
+  --inactive: #81858c;
+}
+
+@layer base {
+  :root {
+    font-family: var(--ui-font-family);
+    color: var(--ink);
+    background: var(--paper);
+    font-synthesis: none;
+    font-size: var(--ui-font-size, 13px);
+    line-height: 1.45;
+  }
+
+  ::selection {
+    background: var(--selection);
+  }
+
+  body {
+    margin: 0;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+
+  :root[data-font-smoothing="true"] {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :root[data-font-smoothing="false"] {
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
+  }
+
+  :root[data-translucent="true"],
+  :root[data-translucent="true"] body {
+    background: transparent;
+  }
+
+  :root[data-translucent="true"] .workspace-sidebar,
+  :root[data-translucent="true"] .settings-sidebar,
+  :root[data-translucent="true"] .translucent-sidebar {
+    background: color-mix(in srgb, var(--sidebar) 84%, transparent);
+    backdrop-filter: blur(20px);
+  }
+
+  :root[data-translucent="true"] .settings-page,
+  :root[data-translucent="true"] .translucent-page {
+    background: transparent;
+  }
+
+  /* Native macOS inline titlebar traffic-light drag & safe-area offsets */
+  :root[data-macos-titlebar="inline"] .sidebar-top,
+  :root[data-macos-titlebar="inline"] .content-heading,
+  :root[data-macos-titlebar="inline"] .browser-tab-bar,
+  :root[data-macos-titlebar="inline"] .claude-desktop-toolbar,
+  :root[data-macos-titlebar="inline"] .management-header,
+  :root[data-macos-titlebar="inline"] .initialization-brand,
+  :root[data-macos-titlebar="inline"] .client-toolbar,
+  :root[data-macos-titlebar="inline"] .macos-titlebar-drag {
+    -webkit-app-region: drag;
+  }
+
+  :root[data-macos-titlebar="inline"] button,
+  :root[data-macos-titlebar="inline"] input,
+  :root[data-macos-titlebar="inline"] select,
+  :root[data-macos-titlebar="inline"] a,
+  :root[data-macos-titlebar="inline"] [role="tab"],
+  :root[data-macos-titlebar="inline"] .browser-tabs,
+  :root[data-macos-titlebar="inline"] .macos-titlebar-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  :root[data-macos-titlebar="inline"] .sidebar-top,
+  :root[data-macos-titlebar="inline"] .macos-titlebar-inset-sidebar {
+    padding-left: 80px;
+    min-height: 36px;
+  }
+
+  :root[data-macos-titlebar="inline"] .initialization-brand,
+  :root[data-macos-titlebar="inline"] .client-toolbar,
+  :root[data-macos-titlebar="inline"] .macos-titlebar-inset-brand {
+    padding-left: 78px;
+    min-height: 38px;
+  }
+
+  :root[data-macos-titlebar="inline"] .settings-page .settings-sidebar,
+  :root[data-macos-titlebar="inline"] .macos-titlebar-inset-settings {
+    padding-top: 40px;
+  }
+
+  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .content-heading,
+  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-bar,
+  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-rail-heading,
+  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .claude-desktop-toolbar,
+  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .management-header {
+    padding-left: 74px;
+    min-height: 36px;
+  }
+
+  :root[data-reduced-motion="true"] *,
+  :root[data-reduced-motion="true"] *::before,
+  :root[data-reduced-motion="true"] *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion override must disable all transitions and keyframe animations */
+    animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion override must disable all transitions and keyframe animations */
+    transition: none !important;
+  }
+}
+
+/* Shared Motion Pill Overlays */
+.motion-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--selected);
+  z-index: -1;
+  pointer-events: none;
+}
+
+.motion-pill--surface {
+  background: var(--paper);
+  box-shadow: var(--shadow-xs);
+}
+
+.motion-pill--tab {
+  background: var(--paper);
+  box-shadow:
+    var(--shadow-xs),
+    inset 0 0 0 1px var(--ds-card-border, var(--line));
+}
+
+/* Third-Party Canvas & Terminal Container Overrides */
+.remote-canvas {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.remote-canvas > div {
+  /* biome-ignore lint/complexity/noImportantStyles: Overrides noVNC inline pixel sizing to fill responsive pane */
+  width: 100% !important;
+  /* biome-ignore lint/complexity/noImportantStyles: Overrides noVNC inline pixel sizing to fill responsive pane */
+  height: 100% !important;
+}
+
+.xterm .xterm-viewport {
+  /* biome-ignore lint/complexity/noImportantStyles: Overrides xterm.js default canvas background for theme integration */
+  background: transparent !important;
+}
+
+/* Range & Color Input Pseudo-Element Controls */
+.audio-volume-panel input[type="range"],
+.audio-volume-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 20px;
+  height: 84px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.audio-volume-panel input[type="range"]::-webkit-slider-runnable-track,
+.audio-volume-slider::-webkit-slider-runnable-track {
+  width: 4px;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(
+    to top,
+    var(--accent) var(--volume-level),
+    var(--line) var(--volume-level)
+  );
+}
+
+.audio-volume-panel input[type="range"]::-webkit-slider-thumb,
+.audio-volume-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 8px;
+  margin-left: -6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow: var(--shadow-xs);
+}
+
+.audio-volume-panel input[type="range"]::-moz-range-track,
+.audio-volume-slider::-moz-range-track {
+  width: 4px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.audio-volume-panel input[type="range"]::-moz-range-progress,
+.audio-volume-slider::-moz-range-progress {
+  width: 4px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.audio-volume-panel input[type="range"]::-moz-range-thumb,
+.audio-volume-slider::-moz-range-thumb {
+  width: 16px;
+  height: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow: var(--shadow-xs);
+}
+
+.theme-color-value input[type="color"]::-webkit-color-swatch-wrapper,
+.color-swatch-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.theme-color-value input[type="color"]::-webkit-color-swatch,
+.color-swatch-input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 2px;
+}
+
+/* Shared Progress Line & Animations */
+.progress-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 200% 100%;
+  animation: progress 1.4s linear infinite;
+}
+
+/* Shared Animations & Keyframes */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes progress {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes surface-enter {
+  from {
+    transform: translateY(2px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes app-update-turn {
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@keyframes setup-meter-scan {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(257%);
+  }
+}
+
+@keyframes proxy-hop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes initialization-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes browser-settings-enter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+.setup-meter-active span {
+  width: 28%;
+  animation: setup-meter-scan 1.6s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+  .setup-meter-active {
+    background: repeating-linear-gradient(110deg, var(--chrome-dark) 0 6px, var(--line) 6px 12px);
+  }
+  .setup-meter-active span {
+    display: none;
+  }
+}

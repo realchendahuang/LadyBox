@@ -48,6 +48,15 @@ jobs:
         env:
           CAGE_BUILD_REF: ${{ inputs.ref }}
         run: ./scripts/ci-windows-build.ps1
+      - name: UI lint, typecheck, and tests
+        run: |
+          npm run --prefix ui lint && npm run --prefix ui typecheck && npm test --prefix ui && npm run --prefix ui test:scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Go lint (golangci-lint)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+          args: ./cmd/cage-mobile-link/... ./cmd/cage-relay/... ./cmd/cage-client/... ./internal/diagnostics/... ./internal/mobilelink/...
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}-${{ matrix.os }}

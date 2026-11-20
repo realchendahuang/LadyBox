@@ -5,6 +5,7 @@ package limaembed
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,6 +51,7 @@ func Run(args []string) bool {
 		return false
 	}
 	var diagnosticStream *diagnostics.Stream
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: diagnostics.RedactAttr})).With("source", "vm-hostagent")
 	if path := os.Getenv(cage.ConfigEnv); path != "" {
 		hostagent.ManageResources = func(ctx context.Context, dir string, cfg *limatype.LimaYAML, balloon driver.MemoryBalloon, read func(context.Context, string) ([]byte, error)) func() {
 			maximum, err := units.RAMInBytes(*cfg.Memory)
@@ -58,9 +60,15 @@ func Run(args []string) bool {
 			}
 			return cage.StartResourceManager(ctx, dir, uint64(maximum), *cfg.CPUs, read, balloon.SetMemoryTarget)
 		}
-		diagnosticStream = diagnostics.New(filepath.Dir(path)).Stream("vm-hostagent", "warn")
-		diagnostics.SetDefault(diagnostics.New(filepath.Dir(path)))
+		store := diagnostics.New(filepath.Dir(path))
+		diagnosticStream = store.Stream("vm-hostagent", "warn")
+		diagnostics.SetDefault(store)
+		// third_party/lima libraries log via logrus.StandardLogger(); bridge them into diagnostics.
 		logrus.SetOutput(diagnosticStream)
+		logger = slog.New(slog.NewMultiHandler(
+			store.SlogHandler(&slog.HandlerOptions{Level: slog.LevelInfo}).WithSource("vm-hostagent"),
+			slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: diagnostics.RedactAttr}),
+		))
 		defer diagnosticStream.Close()
 	}
 	if runtime.GOOS == "windows" {
@@ -74,11 +82,11 @@ func Run(args []string) bool {
 	// rather than leave it open.
 	st, err := state.Default()
 	if err != nil {
-		logrus.Fatal(err)
+		fatalError(logger, diagnosticStream, "failed to resolve default state directory", err)
 	}
 	policy, err := netguard.Load(string(st))
 	if err != nil {
-		logrus.Fatal(err)
+		fatalError(logger, diagnosticStream, "failed to load netguard policy", err)
 	}
 	usernet.Outbound = policy.Allows
 	if len(policy.Domains) > 0 {
@@ -90,14 +98,14 @@ func Run(args []string) bool {
 	if path := os.Getenv(cage.ConfigEnv); path != "" {
 		stopJobWatch, err = cage.WatchJobStop(filepath.Dir(path), os.Getenv(cage.JobEnv), notifyHostagentStop)
 		if err != nil {
-			logrus.Fatal(err)
+			fatalError(logger, diagnosticStream, "failed to start job stop watcher", err)
 		}
 		cfg, err := cage.Load(path)
 		if err != nil {
-			logrus.Fatal(err)
+			fatalError(logger, diagnosticStream, "failed to load cage config", err)
 		}
 		if err = cfg.RequireManagedProxy(filepath.Dir(path)); err != nil {
-			logrus.Fatal(err)
+			fatalError(logger, diagnosticStream, "managed proxy requirement failed", err)
 		}
 		usernet.Names, usernet.Answered = nil, nil
 		dns.Names, dns.Answered = nil, nil
@@ -109,30 +117,34 @@ func Run(args []string) bool {
 			exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cfg)
 			cancelProbe()
 			if probeErr != nil {
-				logrus.Fatalf("构建基础镜像前出口检测失败: %v", probeErr)
+				fatalError(logger, diagnosticStream, "构建基础镜像前出口检测失败", probeErr)
 			}
 			if exitState, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); exitState != exitpolicy.Passed {
-				logrus.Fatalf("构建基础镜像前出口被拒绝 (%s): %s", exitIP, msg)
+				logger.Error("构建基础镜像前出口被拒绝", "exit_ip", exitIP, "reason", msg)
+				if diagnosticStream != nil {
+					_ = diagnosticStream.Close()
+				}
+				os.Exit(1)
 			}
 			egress, err := cage.NewEgress(cfg)
 			if err != nil {
-				logrus.Fatal(err)
+				fatalError(logger, diagnosticStream, "failed to initialize egress", err)
 			}
 			usernet.Outbound, usernet.GuestDial = egress.Allows, egress.DialContext
 			usernet.DNSExchange, dns.Exchange = egress.ExchangeDNS, egress.ExchangeDNS
 		} else {
 			gate, err := cage.NewEgressGate(cfg)
 			if err != nil {
-				logrus.Fatal(err)
+				fatalError(logger, diagnosticStream, "failed to initialize egress gate", err)
 			}
 			if stopGateControl, err = cage.StartGateControl(path, filepath.Join(string(st), "lima", name), gate); err != nil {
-				logrus.Fatal(err)
+				fatalError(logger, diagnosticStream, "failed to start gate control", err)
 			}
 			if name == "mac" {
 				// The installed Mac profile binds this exact VZ instance. Other
 				// workloads retain their existing switch behavior.
 				if binding, err := guestos.LoadMacOSProfile(filepath.Dir(path)); err != nil {
-					logrus.Fatal(err)
+					fatalError(logger, diagnosticStream, "failed to load macOS profile", err)
 				} else if binding != nil && binding.Instance == name {
 					usernet.DroppedIPv6 = gate.ObserveDroppedIPv6
 				}
@@ -141,7 +153,7 @@ func Run(args []string) bool {
 			usernet.DNSExchange, dns.Exchange = gate.ExchangeDNS, gate.ExchangeDNS
 		}
 		if err := cfg.RecordRunning(string(st), args[len(args)-1]); err != nil {
-			logrus.Fatal(err)
+			fatalError(logger, diagnosticStream, "failed to record running instance", err)
 		}
 	}
 	// Protect host-executed files (.claude/settings.json, .mcp.json, .git/hooks,
@@ -149,7 +161,7 @@ func Run(args []string) bool {
 	// cannot plant hooks that execute on the host outside the proxy boundary.
 	g, err := guard.Load(string(st), args[len(args)-1])
 	if err != nil {
-		logrus.Fatal(err)
+		fatalError(logger, diagnosticStream, "failed to load file guard", err)
 	}
 	if os.Getenv(cage.ConfigEnv) != "" && os.Getenv("CAGE_INTERACTIVE_GUARD") != "1" {
 		g.Ask = func(context.Context, string, string) (bool, bool) { return false, true }
@@ -161,6 +173,7 @@ func Run(args []string) bool {
 		SilenceErrors: true,
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 			if debug, _ := cmd.Flags().GetBool("debug"); debug {
+				// Bridge debug verbosity to third_party/lima's logrus logger.
 				logrus.SetLevel(logrus.DebugLevel)
 				debugutil.Debug = true
 			}
@@ -186,10 +199,22 @@ func Run(args []string) bool {
 	server.Disconnect()
 	osutil.HandleExitError(err)
 	if err != nil {
-		logrus.Fatal(err)
+		fatalError(logger, diagnosticStream, "hostagent command failed", err)
 	}
 	os.Exit(0)
 	return true
+}
+
+func fatalError(logger *slog.Logger, stream *diagnostics.Stream, msg string, err error) {
+	if err != nil {
+		logger.Error(msg, "error", err)
+	} else {
+		logger.Error(msg)
+	}
+	if stream != nil {
+		_ = stream.Close()
+	}
+	os.Exit(1)
 }
 
 // windowsPath puts QEMU's usual folders on PATH, as limactl's main does.

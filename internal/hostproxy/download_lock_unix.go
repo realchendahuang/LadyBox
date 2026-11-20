@@ -23,7 +23,7 @@ func withDownloadLock(ctx context.Context, dir string, fn func() error) error {
 		}
 		err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
-			defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+			defer func() { _ = unix.Flock(int(file.Fd()), unix.LOCK_UN) }()
 			return fn()
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {

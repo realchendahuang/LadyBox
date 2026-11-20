@@ -1,0 +1,67 @@
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - yq_noxml
+    - yq_nolua
+    - yq_noini
+    - yq_nohcl
+    - yq_notoml
+    - yq_noprops
+    - yq_nocsv
+    - yq_nouri
+    - yq_nobase64
+    - yq_nosh
+    - yq_noshell
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - bodyclose
+    - gosec
+    - nilerr
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    gosec:
+      excludes:
+        - G104 # Covered by errcheck.
+        - G115 # Explicit integer width conversions in frame/resource math.
+        - G117 # Struct field names like Token/ClientToken in protocol payloads.
+        - G122 # Walk callbacks validated at profile/root boundaries.
+        - G124 # Loopback HTTP session cookies cannot set Secure.
+        - G204 # Intentional subprocess invocation in VM/CLI tooling.
+        - G301 # Standard 0755 permissions where public dirs are intentional.
+        - G302 # Standard 0644 permissions where readable files are intentional.
+        - G306 # Standard WriteFile permissions for non-secret files.
+        - G404 # math/rand used for non-cryptographic temp names.
+        - G702 # Taint false positives on trusted CLI invocations.
+        - G703 # Taint false positives on host path helpers.
+        - G704 # Taint false positives on managed proxy/loopback clients.
+    staticcheck:
+      checks:
+        - all
+        - -ST*
+        - -QF*
+        - -SA1019
+  exclusions:
+    generated: lax
+    presets:
+      - common-false-positives
+      - std-error-handling
+    paths:
+      - third_party
+      - internal/limaembed/hostagent\.go$
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+          - bodyclose
+      - path: internal/guestos/windows_.*\.go$
+        linters:
+          - unused

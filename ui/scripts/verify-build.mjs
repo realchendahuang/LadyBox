@@ -12,6 +12,9 @@ export async function verifyBuild(directory = defaultDirectory) {
       const name = [relative, entry.name].filter(Boolean).join("/");
       if (entry.isDirectory()) { await inspect(name); continue; }
       if (name === "README" || name === "build-integrity.json") continue;
+      if (/\.(?:ts|mts|tsx|jsx)$/.test(name)) {
+        throw new Error(`Uncompiled source build resource: ${name}`);
+      }
       const bytes = await readFile(join(directory, name));
       if (bytes.length === 0) throw new Error(`Empty build resource: ${name}`);
       if (/\.(?:js|css|html)$/.test(name)) {

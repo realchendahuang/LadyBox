@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/terminal"
 )
 
 // This opt-in test uses only a deliberately supplied paired QA profile. It
@@ -29,10 +31,12 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 	if err != nil || binding == nil {
 		t.Fatalf("paired QA profile unavailable: %v", err)
 	}
-	s := &Server{profile: profile, configPath: filepath.Join(profile, "env.json"), windowsGuest: binding, ready: true}
-	s.lifetimeContext()
-	defer s.lifeCancel()
-	defer s.closeProjectShares()
+	s := newServer(serverOptions{profile: profile, configPath: filepath.Join(profile, "env.json"), windowsGuest: binding})
+	t.Cleanup(func() { _ = s.Close() })
+	s.envSvc.SetReady(true)
+	s.envSvc.LifetimeContext()
+	defer s.envSvc.LifeCancel()
+	defer s.projectsSvc.CloseProjectShares()
 	project := t.TempDir()
 	outside := t.TempDir()
 	if err = os.WriteFile(filepath.Join(project, "hello.txt"), []byte("first live value"), 0600); err != nil {
@@ -47,19 +51,19 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(outside, "private.txt"), []byte("outside selected project"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(s.envSvc.LifetimeContext(), 60*time.Second)
 	defer cancel()
-	if _, err = s.windowsStatus(ctx); err != nil {
+	if err = s.envSvc.ProbeWindowsStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	owners, err := controllerVMOwners(profile)
+	owners, err := core.ControllerVMOwners(profile)
 	if err != nil || len(owners) != 1 || owners[0] != "windows/"+binding.VMID.String()+"/Running" {
 		t.Fatalf("real desktop controller missed the bound Hyper-V workload: %v %v", owners, err)
 	}
-	if err = s.ensureProjectShare(project); err != nil {
+	if err = s.projectsSvc.EnsureProjectShare(project); err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := s.windowsProjectForHost(project)
+	id, _, grant, err := s.projectsSvc.WindowsProjectForHost(project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,17 +71,17 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	terminal, err := startWindowsGuestTerminalAt(command, 100, 30, mapped)
+	term, err := terminal.StartWindowsGuestTerminalAt(command, 100, 30, id, grant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer terminal.Close()
+	defer term.Close()
 	verify := func(script string) {
 		t.Helper()
-		marker := "CAGE-REAL-" + randomToken()
+		marker := "CAGE-REAL-" + core.RandomToken()
 		encoded := base64.StdEncoding.EncodeToString([]byte(marker))
 		input := `& { $ErrorActionPreference='Stop'; ` + script + `; Write-Output ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` + encoded + `'))) }` + "\r"
-		if _, err := io.WriteString(terminal, input); err != nil {
+		if _, err := io.WriteString(term, input); err != nil {
 			t.Fatal(err)
 		}
 		finished := make(chan error, 1)
@@ -85,7 +89,7 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 			var output strings.Builder
 			buffer := make([]byte, 8192)
 			for output.Len() < 1<<20 {
-				n, err := terminal.Read(buffer)
+				n, err := term.Read(buffer)
 				if n > 0 {
 					output.Write(buffer[:n])
 					if strings.Contains(output.String(), marker) {
@@ -106,7 +110,7 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 				t.Fatal(err)
 			}
 		case <-ctx.Done():
-			terminal.Close()
+			term.Close()
 			t.Fatal("real guest terminal probe timed out")
 		}
 	}
@@ -122,14 +126,14 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(project, ".git", "config")); err != nil || string(data) != "protected" {
 		t.Fatal("real guest changed protected metadata")
 	}
-	terminal.Close()
-	_ = terminal.Wait()
-	s.closeProjectShares()
+	term.Close()
+	_ = term.Wait()
+	s.projectsSvc.CloseProjectShares()
 	command, err = guestos.WindowsRelayCommand(ctx, profile, "terminal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rejected, err := startWindowsGuestTerminalAt(command, 100, 30, mapped); err == nil {
+	if rejected, err := terminal.StartWindowsGuestTerminalAt(command, 100, 30, id, grant); err == nil {
 		rejected.Close()
 		t.Fatal("revoked real project grant still starts a terminal")
 	}
@@ -137,7 +141,7 @@ func TestWindowsGuestProjectAndResourceE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sample, err := s.windowsResourceSample(ctx, state)
+	sample, err := s.envSvc.WindowsResourceSample(ctx, state)
 	if err != nil {
 		t.Fatal(err)
 	}

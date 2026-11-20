@@ -585,7 +585,8 @@ func sharesKept(want []Mount, got []limatype.Mount) error {
 // logMu keeps two calls from taking logrus's output from each other.
 var logMu sync.Mutex
 
-// withLog runs fn with Lima's logrus output going to log.
+// withLog runs fn with third_party/lima's logrus output going to log.
+// third_party/lima writes directly to logrus.StandardLogger().
 // The installer runs with a bounded guest memory so the host keeps its page
 // cache for the disk images; 8 GiB is twice Apple's minimum.
 const macOSInstallerMemoryGiB = 8

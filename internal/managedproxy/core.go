@@ -221,6 +221,7 @@ func Stop(profile string) error {
 	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	if exec.Command("launchctl", "print", domain+"/"+label(profile)).Run() != nil {
+		//nolint:nilerr // Non-zero launchctl print means the service is not loaded.
 		return nil
 	}
 	if exec.Command("launchctl", "bootout", domain, servicePath(profile)).Run() != nil {

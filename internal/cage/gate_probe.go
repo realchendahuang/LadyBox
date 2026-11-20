@@ -83,10 +83,6 @@ func ProbeExitIPWithoutTrace(ctx context.Context, cfg Config) (string, error) {
 	return probeExitIPWithServices(ctx, e, cfg.ExitPolicy, defaultExitProbeServices, nil)
 }
 
-func probeExitIP(ctx context.Context, e *Egress) (string, error) {
-	return probeExitIPWithServices(ctx, e, ExitPolicy{}, defaultExitProbeServices, defaultExitTraceServices)
-}
-
 func probeExitIPWithServices(ctx context.Context, e *Egress, policy ExitPolicy, services, traceServices []exitProbeService) (string, error) {
 	ip, _, err := probeExitWithTrace(ctx, e, policy, services, traceServices)
 	return ip, err

@@ -52,6 +52,7 @@ func HasNativeWorkbenchKit(executable, system string) bool {
 	return true
 }
 
+//nolint:unused // Called by inspect_darwin.go, inspect_windows.go, and hyperv_instance_windows.go.
 func nativeWorkbenchSupport(system string, hostReady bool) string {
 	if !hostReady {
 		return "host-not-ready"

@@ -22,7 +22,8 @@ func NetworkConfined(cfg *limatype.LimaYAML) error {
 	if cfg.VMType != nil && *cfg.VMType != limatype.QEMU && *cfg.VMType != limatype.VZ {
 		return fmt.Errorf("%w: VM driver %q does not use the confined network", ErrNetworkOpen, *cfg.VMType)
 	}
-	for i, n := range cfg.Networks {
+	if len(cfg.Networks) > 0 {
+		n := cfg.Networks[0]
 		what := "a network"
 		switch {
 		case n.Lima != "":
@@ -32,7 +33,7 @@ func NetworkConfined(cfg *limatype.LimaYAML) error {
 		case n.VZNAT != nil && *n.VZNAT:
 			what = "vzNAT"
 		}
-		return fmt.Errorf("%w: networks[%d] is %s", ErrNetworkOpen, i, what)
+		return fmt.Errorf("%w: networks[0] is %s", ErrNetworkOpen, what)
 	}
 	return nil
 }

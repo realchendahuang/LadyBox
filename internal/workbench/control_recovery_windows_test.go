@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 	"golang.org/x/sys/windows"
 )
 
@@ -41,13 +43,13 @@ func TestDesktopLocalAdministratorOwnedLock(t *testing.T) {
 				t.Fatal("fixture is not an old group-owned lock")
 			}
 			if held {
-				if err := lockController(lock); err != nil {
+				if err := core.LockController(lock); err != nil {
 					t.Fatal(err)
 				}
-				defer unlockController(lock)
+				defer core.UnlockController(lock)
 			}
 			exe, _ := os.Executable()
-			st, err := NewDesktopLocalController(filepath.Join(profile, "config.json"), exe).Status(context.Background())
+			st, err := remote.NewDesktopLocalController(filepath.Join(profile, "config.json"), exe).Status(context.Background())
 			if err != nil || st.ServiceRunning != held || st.Known == held {
 				t.Fatalf("lock ownership confused with liveness: %+v %v", st, err)
 			}

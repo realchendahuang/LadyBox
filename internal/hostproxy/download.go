@@ -256,8 +256,7 @@ func copyDownload(ctx context.Context, cancel context.CancelFunc, body io.Reader
 	stopped := false
 	last := time.Now()
 	var timer *time.Timer
-	var check func()
-	check = func() {
+	check := func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if stopped {

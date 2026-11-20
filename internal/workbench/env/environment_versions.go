@@ -1,0 +1,282 @@
+package env
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
+)
+
+const guestConnectionSnapshot = `sudo cat /etc/workbench/browser-control.json; printf '\n'; cat "$HOME/.config/workbench/browser-password"; printf '\n'; if sudo test -f /etc/workbench/components.json; then sudo cat /etc/workbench/components.json; else printf 'null'; fi`
+
+func parseGuestConnection(data []byte) (core.GuestCredentials, *cage.GuestManifest, error) {
+	lines := strings.SplitN(strings.TrimSpace(string(data)), "\n", 3)
+	var credentials core.GuestCredentials
+	if len(lines) != 3 || json.Unmarshal([]byte(lines[0]), &credentials) != nil || credentials.Token == "" || strings.TrimSpace(lines[1]) == "" {
+		return credentials, nil, errors.New("浏览器控制服务尚未安装")
+	}
+	credentials.VNCPassword = strings.TrimSpace(lines[1])
+	var manifest *cage.GuestManifest
+	if json.Unmarshal([]byte(lines[2]), &manifest) != nil || manifest == nil || !manifest.Current() {
+		return credentials, manifest, core.ErrGuestUpdateRequired
+	}
+	return credentials, manifest, nil
+}
+
+// ComponentVersions describes required vs currently installed guest components.
+type ComponentVersions struct {
+	Status         string              `json:"status"`
+	UpdateRequired bool                `json:"update_required"`
+	Required       cage.GuestManifest  `json:"required"`
+	Current        *cage.GuestManifest `json:"current"`
+}
+
+// ToolVersion describes an installed vs required toolchain binary version.
+type ToolVersion struct {
+	Current  string `json:"current"`
+	Required string `json:"required"`
+}
+
+// MaintenanceInfo describes native guest maintenance capabilities and locks.
+type MaintenanceInfo struct {
+	Native                      bool   `json:"native"`
+	GuestSystem                 string `json:"guest_system"`
+	RequiresClosedTerminals     bool   `json:"requires_closed_terminals"`
+	RequiresSystemAuthorization bool   `json:"requires_system_authorization"`
+}
+
+// EnvironmentVersionsResponse represents GET /api/environment/versions.
+type EnvironmentVersionsResponse struct {
+	VMRunning          bool                    `json:"vm_running"`
+	Busy               bool                    `json:"busy"`
+	Components         ComponentVersions       `json:"components"`
+	Controller         core.ControllerIdentity `json:"controller"`
+	Tools              map[string]ToolVersion  `json:"tools"`
+	Installed          *bool                   `json:"installed,omitempty"`
+	ToolsUpdateAllowed bool                    `json:"tools_update_allowed"`
+	Error              string                  `json:"error"`
+	Maintenance        *MaintenanceInfo        `json:"maintenance,omitempty"`
+}
+
+func (s *Service) registerVersionsRoutes(api *openapi.Group) {
+	api.GET("/environment/versions", openapi.Operation{
+		OperationID: "getEnvironmentVersions",
+		Summary:     "Get installed and required component and tool versions",
+		Tags:        []string{"environment"},
+		Response:    EnvironmentVersionsResponse{},
+	}, s.handleEnvironmentVersions)
+	api.POST("/environment/update", openapi.Operation{
+		OperationID: "updateEnvironment",
+		Summary:     "Synchronize guest workbench components",
+		Tags:        []string{"environment"},
+		Response:    core.Job{},
+	}, s.handleUpdateEnvironment)
+	api.POST("/environment/tools", openapi.Operation{
+		OperationID: "updateEnvironmentTools",
+		Summary:     "Upgrade guest development tools and synchronize components",
+		Tags:        []string{"environment"},
+		Response:    core.Job{},
+	}, s.handleUpdateEnvironmentTools)
+}
+
+// Version commands run only for this explicit request, never in status polling.
+func (s *Service) handleEnvironmentVersions(c *gin.Context) {
+	if s.macosGuest != nil || s.windowsGuest != nil {
+		s.handleNativeEnvironmentVersions(c)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	defer cancel()
+	running := s.IsVMRunning()
+	components := ComponentVersions{Status: "stopped", Required: cage.RequiredGuestManifest()}
+	tools := map[string]ToolVersion{}
+	for name, required := range cage.RequiredToolVersions() {
+		tools[name] = ToolVersion{Required: required}
+	}
+	var detail string
+	if running {
+		data, err := s.Guest(ctx, `python3 - <<'CAGE_VERSIONS'
+import json,subprocess,os
+from pathlib import Path
+p=Path('/etc/workbench/components.json')
+try: manifest=json.loads(p.read_text())
+except (OSError,ValueError): manifest=None
+versions={}
+env={**os.environ,'DISABLE_AUTOUPDATER':'1','PATH':str(Path.home()/'.local/bin')+':'+os.environ.get('PATH','')}
+browser='/usr/local/lib/workbench-browser/chromium'
+if not os.path.isfile(browser): browser='/usr/bin/chromium'
+for name,args in {'chromium':[browser,'--version'],'code_server':['code-server','--version'],'claude':['claude','--version'],'gh':['gh','--version'],'git':['git','--version'],'mise':[str(Path.home()/'.local/bin/mise'),'--version']}.items():
+ try:
+  result=subprocess.run(args,env=env,capture_output=True,text=True,timeout=4)
+  versions[name]=result.stdout.strip().splitlines()[0][:200] if result.returncode==0 and result.stdout.strip() else ''
+ except (OSError,subprocess.TimeoutExpired): versions[name]=''
+print(json.dumps({'manifest':manifest,'tools':versions}))
+CAGE_VERSIONS`)
+		var snapshot struct {
+			Manifest *cage.GuestManifest `json:"manifest"`
+			Tools    map[string]string   `json:"tools"`
+		}
+		if err != nil || json.Unmarshal(data, &snapshot) != nil {
+			components.Status = "unknown"
+			detail = "环境版本暂时无法读取，请恢复连接后重试。"
+		} else {
+			components.Current = snapshot.Manifest
+			components.UpdateRequired = snapshot.Manifest == nil || !snapshot.Manifest.Current()
+			components.Status = "current"
+			if components.UpdateRequired {
+				components.Status = "update_required"
+			}
+			for name, current := range snapshot.Tools {
+				entry := tools[name]
+				entry.Current = current
+				tools[name] = entry
+			}
+		}
+	}
+	var proxy struct {
+		Version string `json:"version"`
+	}
+	_ = managedproxy.API(ctx, s.profile, http.MethodGet, "/version", nil, &proxy)
+	requiredProxy := ""
+	if coreBin, err := managedproxy.CorePath(); err == nil {
+		probeCtx, done := context.WithTimeout(ctx, 2*time.Second)
+		cmd := exec.CommandContext(probeCtx, coreBin, "-v")
+		host.HideCommandWindow(cmd)
+		b, e := cmd.Output()
+		done()
+		if e == nil {
+			fields := strings.Fields(strings.SplitN(string(b), "\n", 2)[0])
+			if len(fields) >= 3 && fields[0] == "Mihomo" {
+				requiredProxy = fields[2]
+			}
+		}
+	}
+	tools["proxy"] = ToolVersion{Current: proxy.Version, Required: requiredProxy}
+	s.mu.Lock()
+	busy := s.jobs.snapshot().Running
+	allowed := !s.closing
+	identity := s.identity
+	s.mu.Unlock()
+	c.JSON(http.StatusOK, EnvironmentVersionsResponse{
+		VMRunning:          running,
+		Busy:               busy,
+		Components:         components,
+		Controller:         identity,
+		Tools:              tools,
+		ToolsUpdateAllowed: allowed && components.Status == "current" && !busy,
+		Error:              detail,
+	})
+}
+
+func (s *Service) handleUpdateEnvironment(c *gin.Context) {
+	if err := s.nativeMaintenancePreflight(); err != nil {
+		core.AbortErrorCode(c, http.StatusConflict, "maintenance_preflight_failed", err.Error())
+		return
+	}
+	s.Launch(c, "environment-update", s.synchronizeEnvironment)
+}
+
+func (s *Service) handleUpdateEnvironmentTools(c *gin.Context) {
+	if err := s.nativeMaintenancePreflight(); err != nil {
+		core.AbortErrorCode(c, http.StatusConflict, "maintenance_preflight_failed", err.Error())
+		return
+	}
+	s.Launch(c, "environment-tools", s.upgradeEnvironmentTools)
+}
+
+func (s *Service) synchronizeEnvironment() error {
+	if s.macosGuest != nil || s.windowsGuest != nil {
+		return s.maintainNativeComponents(false)
+	}
+	if !s.IsVMRunning() {
+		return errors.New("请先启动 Cage 环境。")
+	}
+	if err := s.closeProxyGate("正在更新环境组件，外网暂时关闭"); err != nil {
+		return err
+	}
+	// Publish the new guest-only binary before runCage restarts its controller;
+	// otherwise updated JavaScript would keep talking to the old protocol.
+	if s.deps.Tailnet != nil {
+		if err := s.deps.Tailnet.RefreshInstalledTailnet(); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.ready = false
+	s.guestUpdateRequired = true
+	s.guestUpdateError = "环境组件更新尚未完成，请等待结果；失败时可以重试。"
+	s.mu.Unlock()
+	s.publishStatus()
+	s.SetMessage("正在重启浏览器与编辑器组件，工作台终端保持运行…")
+	if err := s.runCage("up"); err != nil {
+		return err
+	}
+	if err := s.Attach(); err != nil {
+		return err
+	}
+	if s.deps.Safety == nil || s.deps.Safety.NetworkPaused() {
+		return nil
+	}
+	return s.deps.Safety.RunSafetyCheck()
+}
+
+func (s *Service) upgradeEnvironmentTools() error {
+	if s.macosGuest != nil || s.windowsGuest != nil {
+		return s.maintainNativeComponents(true)
+	}
+	if !s.IsVMRunning() {
+		return errors.New("请先启动 Cage 环境。")
+	}
+	s.mu.Lock()
+	allowed := !s.closing
+	manifest := s.guestManifest
+	s.mu.Unlock()
+	if !allowed {
+		return errors.New("工作台正在退出，请稍后重试工具更新。")
+	}
+	if manifest == nil || !manifest.Current() {
+		return core.ErrGuestUpdateRequired
+	}
+	monitorContext, stopMonitor := context.WithCancel(s.OperationContext())
+	var monitorGroup errgroup.Group
+	monitorGroup.Go(func() error {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-monitorContext.Done():
+				return nil
+			case <-ticker.C:
+				if s.deps.Safety != nil {
+					s.deps.Safety.MonitorSafety()
+				}
+			}
+		}
+	})
+	finishMonitor := func() {
+		stopMonitor()
+		if s.deps.Safety != nil {
+			s.deps.Safety.CancelMonitor()
+		}
+		_ = monitorGroup.Wait()
+	}
+	s.SetMessage("正在更新 Chromium、编辑器和开发工具，工作台终端与磁盘保持运行…")
+	err := s.runCage("update-tools")
+	finishMonitor()
+	if err != nil {
+		return err
+	}
+	return s.synchronizeEnvironment()
+}

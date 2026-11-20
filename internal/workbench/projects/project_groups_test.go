@@ -1,0 +1,163 @@
+package projects
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/sylvinus/agent-vm/internal/guestos"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+func groupFixture(t *testing.T) (*projectsHarness, string, string) {
+	t.Helper()
+	h := newProjectsHarness(t)
+	h.rt.SetReady(true)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	b, _ := filepath.EvalSymlinks(t.TempDir())
+	h.service.projectShares = map[string]*projectShare{a: {done: make(chan struct{})}, b: {done: make(chan struct{})}}
+	return h, a, b
+}
+
+func saveGroupRequest(t *testing.T, h *projectsHarness, group core.ProjectGroup, code int) {
+	t.Helper()
+	data, _ := json.Marshal(group)
+	w := h.request(http.MethodPost, "/api/projects/save", h.origin, string(data), true)
+	if w.Code != code {
+		t.Fatalf("save status=%d want=%d body=%s", w.Code, code, w.Body.String())
+	}
+}
+
+func TestProjectGroupSaveReloadLegacyAndLaunchDirectories(t *testing.T) {
+	h, a, b := groupFixture(t)
+	h.prefs.prefs.Workspace = a // legacy selection absent from projects.json
+	other := t.TempDir()
+	if err := h.service.rememberSharedProject(other); err != nil {
+		t.Fatal(err)
+	}
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "课程系统", Folders: []string{a, b, b}}, http.StatusOK)
+
+	reloadedRT := newFakeRuntime(h.profile, h.origin)
+	reloaded := New(Deps{
+		Runtime: reloadedRT,
+		Prefs:   &fakePrefs{profile: h.profile, prefs: h.prefs.GetPreferences()},
+		Profile: h.profile,
+	})
+	groups, err := reloaded.ProjectGroups()
+	if err != nil || len(groups) != 2 {
+		t.Fatalf("groups=%+v error=%v", groups, err)
+	}
+	group := groups[0]
+	if group.Workspace != a || group.Name != "课程系统" || !slices.Equal(group.Folders, []string{a, b}) {
+		t.Fatalf("group=%+v", group)
+	}
+	paths, err := reloaded.ProjectPaths()
+	if err != nil || len(paths) != 3 || !slices.Contains(paths, other) {
+		t.Fatal(paths, err)
+	}
+	for _, platform := range []string{"linux", "macos", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			h.rt.mu.Lock()
+			h.rt.macosGuest, h.rt.windowsGuest = nil, nil
+			h.rt.mu.Unlock()
+			expected := h.service.CLIWorkspace(b)
+			if platform == "macos" {
+				h.rt.mu.Lock()
+				h.rt.macosGuest = &guestos.MacOSProfile{User: "developer"}
+				h.rt.mu.Unlock()
+				expected = h.service.MacOSProjectPath("developer", b)
+			}
+			if platform == "windows" {
+				h.rt.mu.Lock()
+				h.rt.windowsGuest = &guestos.WindowsProfile{}
+				h.rt.mu.Unlock()
+				expected = `C:\Users\dev\Projects\backend`
+				h.service.projectShares[b].windowsProject = &windowsProjectBinding{ID: "binding", Grant: "grant", Path: expected}
+			}
+			actual, err := h.service.ProjectAdditionalDirectories(a)
+			if err != nil || !slices.Equal(actual, []string{expected}) {
+				t.Fatalf("directories=%q err=%v", actual, err)
+			}
+		})
+	}
+}
+
+func TestProjectGroupRejectsProtectedMemberBeforeOpeningAnyShare(t *testing.T) {
+	h, a, _ := groupFixture(t)
+	h.service.projectShares = nil
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "rejected", Folders: []string{a, h.profile}}, http.StatusBadRequest)
+	if h.service.ProjectShareCount() != 0 {
+		t.Fatal("opened a share before validating every directory")
+	}
+	if paths, _ := h.service.ProjectPaths(); len(paths) != 0 {
+		t.Fatal("partial grant persisted", paths)
+	}
+}
+
+func TestProjectGroupUnbindChecksDefaultSessionAndPreservesHistory(t *testing.T) {
+	h, a, b := groupFixture(t)
+	h.prefs.prefs.ClaudeTerminalCommand = "claude --continue"
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "app", Folders: []string{a, b}}, http.StatusOK)
+	h.terminal.sessions = []map[string]any{{"id": "live", "workspace": a, "closed": false}}
+	saveGroupRequest(t, h, core.ProjectGroup{Workspace: a, Name: "app", Folders: []string{a}}, http.StatusConflict)
+	if paths, _ := h.service.ProjectPaths(); !slices.Contains(paths, b) {
+		t.Fatal("revoked a directory used by a live default-folder session")
+	}
+	h.terminal.sessions = nil
+	h.browser.action = func(context.Context, string, any) ([]byte, error) {
+		return []byte(`{"tabs":[]}`), nil
+	}
+	done := make(chan struct{})
+	close(done)
+	detached := false
+	h.service.projectShares[b] = &projectShare{done: done, detach: func() { detached = true }}
+	file := filepath.Join(b, "keep.txt")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.prefs.prefs.Workspace = b
+	saveGroupRequest(t, h, core.ProjectGroup{Workspace: a, Name: "renamed", Folders: []string{a}}, http.StatusOK)
+	if paths, _ := h.service.ProjectPaths(); slices.Contains(paths, b) || !slices.Contains(paths, a) {
+		t.Fatal("unbound grant survived", paths)
+	}
+	if h.service.workspace() != a || !detached {
+		t.Fatal("selection or transport not updated")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+		t.Fatal("host files changed")
+	}
+	saveGroupRequest(t, h, core.ProjectGroup{Workspace: a, Name: "bad", Folders: []string{b}}, http.StatusBadRequest)
+}
+
+func TestProjectGroupRemovalRevokesAllMembers(t *testing.T) {
+	h, a, b := groupFixture(t)
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "app", Folders: []string{a, b}}, http.StatusOK)
+	h.rt.SetReady(false)
+	h.prefs.prefs.Workspace = b
+	for _, folder := range []string{a, b} {
+		done := make(chan struct{})
+		close(done)
+		h.service.projectShares[folder] = &projectShare{done: done}
+	}
+	removeProjectRequest(t, h, a, http.StatusOK)
+	if paths, _ := h.service.ProjectPaths(); len(paths) != 0 {
+		t.Fatal("member grant retained", paths)
+	}
+	if groups, _ := h.service.ProjectGroups(); len(groups) != 0 || h.service.ProjectShareCount() != 0 {
+		t.Fatal("group or transport retained", groups)
+	}
+}
+
+func TestProjectGroupsCannotTakeAnotherNamedProjectsFolders(t *testing.T) {
+	h, a, b := groupFixture(t)
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "first", Folders: []string{a}}, http.StatusOK)
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "second", Folders: []string{b, a}}, http.StatusBadRequest)
+	groups, _ := h.service.ProjectGroups()
+	if len(groups) != 1 || groups[0].Name != "first" {
+		t.Fatal("failed save modified groups", groups)
+	}
+}

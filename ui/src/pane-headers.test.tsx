@@ -1,0 +1,141 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { createAppQueryClient } from "./api/query-client";
+import { BrowserHeader, BrowserTabRail, TerminalHeader } from "./pane-headers";
+
+const mockApi = vi.fn(async (..._args: unknown[]) => ({ items: [], folders: [], cookies: [] }));
+
+vi.mock("./api", () => ({
+  ApiError: class ApiError extends Error {},
+  api: (...args: unknown[]) => mockApi(...args),
+  native: vi.fn(async () => undefined),
+  nativeAvailable: () => false,
+}));
+
+const noopSplitDrag = {
+  clear: vi.fn(),
+  hover: vi.fn(() => null),
+  drop: vi.fn(() => false),
+};
+
+describe("PaneHeaders", () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    globalThis.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+
+  it("renders TerminalHeader breadcrumb, archive button for Claude sessions, and busy progress indicator", () => {
+    const onHome = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <TerminalHeader
+        tab={{ id: "t1", kind: "terminal", title: "Claude 对话", cli_session_id: "sess-1" }}
+        contentWorkspace="/projects/alpha"
+        project="alpha"
+        metadata={{}}
+        terminalDetail="账号 1"
+        onHome={onHome}
+        busy
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "alpha" }));
+    expect(onHome).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("账号 1")).toBeInTheDocument();
+
+    const archiveBtn = screen.getByRole("button", { name: "归档当前会话" });
+    expect(archiveBtn).toBeDisabled();
+  });
+
+  it("renders BrowserTabRail vertical tabs and new-tab action", () => {
+    const onNew = vi.fn();
+    render(
+      <BrowserTabRail
+        tabs={[{ id: "b1", kind: "web", title: "Docs", url: "https://example.com" }]}
+        metadata={{}}
+        active="b1"
+        ready
+        splitDrag={noopSplitDrag}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        onRename={vi.fn()}
+        onPin={vi.fn()}
+        onReorder={vi.fn()}
+        onNew={onNew}
+      />,
+    );
+
+    expect(screen.getByRole("complementary", { name: "竖排标签栏" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新建网页" }));
+    expect(onNew).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders BrowserHeader navigation form, incognito badge, and browser tools menu", () => {
+    const onNavigate = vi.fn();
+    const action = vi.fn();
+    const onSettings = vi.fn();
+    const client = createAppQueryClient();
+
+    render(
+      <QueryClientProvider client={client}>
+        <BrowserHeader
+          tab={{
+            id: "b-inc",
+            kind: "web",
+            title: "Private",
+            url: "https://example.org/",
+            incognito: true,
+          }}
+          tabs={[
+            {
+              id: "b-inc",
+              kind: "web",
+              title: "Private",
+              url: "https://example.org/",
+              incognito: true,
+            },
+          ]}
+          metadata={{}}
+          ready
+          back
+          forward={false}
+          splitDrag={noopSplitDrag}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          onRename={vi.fn()}
+          onPin={vi.fn()}
+          onReorder={vi.fn()}
+          onNew={vi.fn()}
+          action={action}
+          onNavigate={onNavigate}
+          onOpen={vi.fn()}
+          onNewPrivate={vi.fn()}
+          onNewRegular={vi.fn()}
+          onSettings={onSettings}
+          onStatus={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("无痕")).toBeInTheDocument();
+    const urlInput = screen.getByLabelText("网页地址或搜索");
+    expect(urlInput).toHaveValue("https://example.org/");
+    fireEvent.change(urlInput, { target: { value: "https://claude.ai" } });
+    fireEvent.submit(urlInput.closest("form") as HTMLFormElement);
+    expect(onNavigate).toHaveBeenCalledWith("https://claude.ai");
+
+    fireEvent.click(screen.getByRole("button", { name: "后退" }));
+    expect(action).toHaveBeenCalledWith("/browser/back", { id: "b-inc" });
+
+    fireEvent.click(screen.getByRole("button", { name: "浏览器菜单" }));
+    expect(screen.getByRole("menu", { name: "浏览器菜单" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "设置" }));
+    expect(onSettings).toHaveBeenCalledWith("general");
+  });
+});

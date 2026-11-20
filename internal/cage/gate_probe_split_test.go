@@ -193,8 +193,7 @@ func TestProbeExitIPDetectsSplitRoutingFraud(t *testing.T) {
 
 			cfg := DefaultConfig()
 			cfg.ProxyURL = proxy.URL
-			e, err := NewEgress(cfg)
-			if err != nil {
+			if _, err := NewEgress(cfg); err != nil {
 				t.Fatal(err)
 			}
 			// Inject test root CA on a dedicated test check via x509 fallback or custom transport test helper:
@@ -222,7 +221,7 @@ func TestProbeExitIPDetectsSplitRoutingFraud(t *testing.T) {
 			defer plainProxy.Close()
 
 			cfg.ProxyURL = plainProxy.URL
-			e, err = NewEgress(cfg)
+			e, err := NewEgress(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}

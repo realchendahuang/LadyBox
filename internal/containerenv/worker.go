@@ -178,10 +178,12 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 			return fmt.Errorf("容器网络服务退出，请查看容器网络日志: %w", err)
 		case <-ctx.Done():
 			_ = command.Process.Kill()
+			//nolint:errcheck // Drain child exit after kill while returning ctx.Err().
 			<-done
 			return ctx.Err()
 		case <-timeout.C:
 			_ = command.Process.Kill()
+			//nolint:errcheck // Drain child exit after kill while returning timeout error.
 			<-done
 			return errors.New("容器连接超时；容器文件保留，请查看网络日志")
 		case <-ticker.C:

@@ -309,6 +309,7 @@ func (g *Guard) holds(root, rel string) (hit, bool) {
 	seen := 0
 	_ = fs.WalkDir(r.FS(), rel, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == rel {
+			//nolint:nilerr // Best-effort walk: unreadable entries do not abort directory scanning.
 			return nil
 		}
 		if seen++; seen > maxScan {

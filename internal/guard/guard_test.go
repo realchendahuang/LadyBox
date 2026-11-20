@@ -59,7 +59,10 @@ func TestAllow(t *testing.T) {
 	if g.Allow("/p", "sub/.ENVRC", false) || len(a.asked) != 1 {
 		t.Error("asked again right after a no")
 	}
-	if !g.Allow("/p", ".vscode/tasks.json", false) || !g.Allow("/p", ".vscode/tasks.json", false) || len(a.asked) != 2 {
+	if !g.Allow("/p", ".vscode/tasks.json", false) {
+		t.Fatal("expected initial approval to allow")
+	}
+	if !g.Allow("/p", ".vscode/tasks.json", false) || len(a.asked) != 2 {
 		t.Errorf("yes, then asked again: %d", len(a.asked))
 	}
 }

@@ -113,6 +113,7 @@ func proxyURL(value string) (*url.URL, error) {
 	}
 }
 
+//nolint:unused // Called from proxy_linux.go and proxy_windows.go.
 func staticProxy(req *http.Request, httpProxy, httpsProxy, bypass string) (*url.URL, error) {
 	selected := httpProxy
 	if req.URL.Scheme == "https" {

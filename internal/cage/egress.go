@@ -243,7 +243,7 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 		}
 	}()
 	if deadline, yes := ctx.Deadline(); yes {
-		conn.SetDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
 	}
 	if e.upstream.Scheme == "https" {
 		t := tls.Client(conn, &tls.Config{ServerName: e.upstream.Hostname(), MinVersion: tls.VersionTLS12})
@@ -265,10 +265,11 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 	if err != nil {
 		return nil, proxyConnectionError(ctx, "读取代理 CONNECT 响应", err)
 	}
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("代理拒绝 CONNECT 请求（HTTP %d）；请求不会改为直连", resp.StatusCode)
 	}
-	conn.SetDeadline(time.Time{})
+	_ = conn.SetDeadline(time.Time{})
 	ok = true
 	return &bufferedConn{Conn: conn, reader: r}, nil
 }
