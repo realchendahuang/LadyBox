@@ -67,7 +67,6 @@ export interface SettingsValues {
   claude_terminal_command?: string;
   clock_12_hour?: boolean;
   balanced_display?: boolean;
-  project_file_cache?: boolean;
   browser_home_url?: string;
   workspace?: string;
   [key: string]: unknown;
@@ -758,22 +757,6 @@ export function SettingsPanel({
                         aria-checked={Boolean(draft.balanced_display)}
                         checked={Boolean(draft.balanced_display)}
                         onChange={(event) => update("balanced_display", event.target.checked)}
-                        className={SWITCH_BASE}
-                      />
-                    </label>
-                  )}
-
-                  {typeof current.project_file_cache === "boolean" && (
-                    <label className={TOGGLE_LABEL_CLASS}>
-                      <span>
-                        <strong>项目文件缓存</strong>
-                      </span>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        aria-checked={Boolean(draft.project_file_cache)}
-                        checked={Boolean(draft.project_file_cache)}
-                        onChange={(event) => update("project_file_cache", event.target.checked)}
                         className={SWITCH_BASE}
                       />
                     </label>

@@ -2,7 +2,6 @@ package projects
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +20,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"golang.org/x/sync/errgroup"
@@ -33,11 +30,9 @@ var _ core.ProjectResolver = (*Service)(nil)
 // ErrJobsClosed matches workbench shutdown error when shares are modified during teardown.
 var ErrJobsClosed = errors.New("后台正在更新，请重新打开 Cage。")
 
-// projectFileCacheSeconds is how long the guest kernel may cache names and
-// attributes of shared Linux project files before checking the host again.
-const projectFileCacheSeconds = 20
-
-var hostUserHomePathRe = regexp.MustCompile(`^/(?:Users|home|[a-z]/Users)/([^/]+)(/.*)?$`)
+// sshfsMetadataCacheSeconds gives confined SFTP fallback shares short metadata caching
+// when a hot-added directory or Windows/non-virtiofsd host cannot use virtiofs yet.
+const sshfsMetadataCacheSeconds = 2
 
 // OpenProjectRequest binds POST /api/projects/open request bodies.
 type OpenProjectRequest struct {
@@ -49,11 +44,6 @@ type OpenProjectRequest struct {
 // OpenProjectResponse returns the opened project workspace.
 type OpenProjectResponse struct {
 	Workspace string `json:"workspace"`
-}
-
-// RefreshProjectFilesResponse reports successful Linux guest dentry/inode cache invalidation.
-type RefreshProjectFilesResponse struct {
-	Refreshed bool `json:"refreshed"`
 }
 
 // Deps supplies external dependencies required by the projects domain service.
@@ -134,13 +124,6 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Response:    RemoveProjectResponse{},
 		Errors:      []int{http.StatusBadRequest, http.StatusConflict},
 	}, s.removeProject)
-	projectsGroup.POST("/refresh", openapi.Operation{
-		OperationID: "refreshProjectFiles",
-		Summary:     "Drop cached Linux guest filesystem metadata for shared project folders",
-		Tags:        []string{"projects"},
-		Response:    RefreshProjectFilesResponse{},
-		Errors:      []int{http.StatusConflict, http.StatusBadGateway},
-	}, s.refreshProjectFiles)
 }
 
 func (s *Service) profile() string {
@@ -216,56 +199,13 @@ func (s *Service) linuxWorkHome() string {
 	return "/home/devuser"
 }
 
-func isHostTempPath(hostPath string) bool {
-	tmp := os.TempDir()
-	if tmp == "" {
-		return false
-	}
-	for _, candidate := range []string{tmp, filepath.ToSlash(tmp)} {
-		if realTmp, err := filepath.EvalSymlinks(candidate); err == nil && realTmp != "" {
-			if _, ok := paths.In(paths.Host(hostPath), paths.Host(realTmp)); ok {
-				return true
-			}
-		}
-		if _, ok := paths.In(paths.Host(hostPath), paths.Host(candidate)); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // LinuxProjectPath maps a host project directory to its redacted guest mount path.
 func LinuxProjectPath(workHome, hostDirectory string) string {
-	return linuxProjectPath(workHome, hostDirectory)
+	return guestprofile.LinuxProjectPath(workHome, hostDirectory)
 }
 
 func linuxProjectPath(workHome, hostDirectory string) string {
-	raw := core.GuestPath(hostDirectory)
-	if !hostUserHomePathRe.MatchString(raw) || isHostTempPath(hostDirectory) {
-		return raw
-	}
-	base := path.Base(strings.TrimRight(raw, "/"))
-	var slug strings.Builder
-	for _, r := range base {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
-			slug.WriteRune(r)
-		} else {
-			slug.WriteByte('-')
-		}
-	}
-	cleanSlug := strings.Trim(slug.String(), "-.")
-	lowerSlug := strings.ToLower(cleanSlug)
-	if cleanSlug == "" || strings.Contains(lowerSlug, "ladybox") || strings.Contains(lowerSlug, "cage") {
-		cleanSlug = "project"
-	}
-	if len(cleanSlug) > 40 {
-		cleanSlug = cleanSlug[:40]
-	}
-	digest := sha256.Sum256([]byte(raw))
-	if workHome == "" {
-		workHome = "/home/devuser"
-	}
-	return path.Join(workHome, "Projects", fmt.Sprintf("%s-%x", cleanSlug, digest[:6]))
+	return guestprofile.LinuxProjectPath(workHome, hostDirectory)
 }
 
 // CLIWorkspace resolves host path raw into the effective guest working directory path.
@@ -274,11 +214,10 @@ func (s *Service) CLIWorkspace(raw string) string {
 		return core.GuestPath(raw)
 	}
 	if raw == s.environmentDir() {
-		guestRaw := core.GuestPath(raw)
-		if hostUserHomePathRe.MatchString(guestRaw) && !isHostTempPath(raw) {
+		if guestprofile.IsRedactedHomePath(raw) {
 			return path.Join(s.linuxWorkHome(), "Workspace")
 		}
-		return guestRaw
+		return core.GuestPath(raw)
 	}
 	return linuxProjectPath(s.linuxWorkHome(), raw)
 }
@@ -371,6 +310,8 @@ type projectShare struct {
 	eg        errgroup.Group
 	once      sync.Once
 	detach    func()
+	virtiofs  bool
+	guestDir  string
 }
 
 func (p *projectShare) stop() {
@@ -466,11 +407,6 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	defer cancel()
 	guestDir := s.CLIWorkspace(path)
 	quoted := shellescape.Quote(guestDir)
-	// Stale FUSE mounts can remain after a control-service restart. Only reconnect
-	// this explicitly authorized path, without changing other projects' mounts.
-	if _, err = s.deps.Guest.Guest(ctx, "if mountpoint -q "+quoted+"; then fusermount3 -uz "+quoted+"; fi; sudo mkdir -p "+quoted+" && sudo chown \"$(id -u):$(id -g)\" "+quoted); err != nil {
-		return errors.New("无法在 Cage 中准备项目目录")
-	}
 	probe, err := os.CreateTemp(path, ".ws-mount-probe-*")
 	if err != nil {
 		return fmt.Errorf("无法验证项目目录的读写权限：%w", err)
@@ -484,16 +420,31 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	if err = probe.Close(); err != nil {
 		return err
 	}
+	probeGuest := strings.TrimRight(guestDir, "/") + "/" + filepath.Base(probe.Name())
+	if virtiofsReady, err := s.verifyVirtioFSProjectMount(ctx, quoted, probeGuest, challenge); err != nil {
+		return err
+	} else if virtiofsReady {
+		s.mu.Lock()
+		if s.projectShares == nil {
+			s.projectShares = map[string]*projectShare{}
+		}
+		s.projectShares[path] = &projectShare{virtiofs: true, guestDir: guestDir, done: make(chan struct{})}
+		s.mu.Unlock()
+		return nil
+	}
+	// Stale FUSE mounts can remain after a control-service restart. Only reconnect
+	// this explicitly authorized path, without changing other projects' mounts.
+	if _, err = s.deps.Guest.Guest(ctx, "if mountpoint -q "+quoted+"; then fusermount3 -uz "+quoted+"; fi; sudo mkdir -p "+quoted+" && sudo chown \"$(id -u):$(id -g)\" "+quoted); err != nil {
+		return errors.New("无法在 Cage 中准备项目目录")
+	}
 	// Present shared files as owned by the guest user. Host UID/GID values differ
 	// across platforms and otherwise make Git reject an explicitly shared repo.
-	cache := s.preferences().ProjectFileCache
-	script := "exec sshfs :/ " + quoted + " -o " + projectShareOptions(cache)
+	script := "exec sshfs :/ " + quoted + " -o " + projectShareOptions()
 	cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-T", s.deps.Guest.SSHTarget(), "--", script)
 	share, err := startProjectTransport(cmd, path)
 	if err != nil {
 		return err
 	}
-	probeGuest := strings.TrimRight(guestDir, "/") + "/" + filepath.Base(probe.Name())
 	for {
 		if _, err = s.deps.Guest.Guest(ctx, "mountpoint -q "+quoted+" && test \"$(cat "+shellescape.Quote(probeGuest)+")\" = "+shellescape.Quote(challenge)); err == nil {
 			break
@@ -517,27 +468,20 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	return nil
 }
 
-func projectShareOptions(cache bool) string {
-	options := `slave,allow_other,cache=no,nodev,nosuid,uid="$(id -u)",gid="$(id -g)"`
-	if cache {
-		options += fmt.Sprintf(",entry_timeout=%d,attr_timeout=%d", projectFileCacheSeconds, projectFileCacheSeconds)
+func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir, probeGuest, challenge string) (bool, error) {
+	if s.deps.Guest == nil {
+		return false, nil
 	}
-	return options
+	checkCmd := "if [ \"$(findmnt -n -o FSTYPE --mountpoint " + quotedGuestDir + " 2>/dev/null)\" = virtiofs ] && [ \"$(cat -- " + shellescape.Quote(probeGuest) + " 2>/dev/null)\" = " + shellescape.Quote(challenge) + " ]; then echo virtiofs; fi"
+	out, err := s.deps.Guest.Guest(ctx, checkCmd)
+	if err != nil {
+		return false, nil
+	}
+	return strings.TrimSpace(string(out)) == "virtiofs", nil
 }
 
-func (s *Service) refreshProjectFiles(c *gin.Context) {
-	if s.closing() || !s.ready() {
-		core.AbortError(c, http.StatusConflict, "环境尚未就绪，请稍后重试")
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
-	defer cancel()
-	// Unused directory entries and inodes of every filesystem; nothing is lost.
-	if _, err := s.deps.Guest.Guest(ctx, "echo 2 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null"); err != nil {
-		core.AbortError(c, http.StatusBadGateway, "项目文件未能刷新，请稍后重试")
-		return
-	}
-	c.JSON(http.StatusOK, RefreshProjectFilesResponse{Refreshed: true})
+func projectShareOptions() string {
+	return fmt.Sprintf(`slave,allow_other,cache=no,nodev,nosuid,uid="$(id -u)",gid="$(id -g)",entry_timeout=%d,attr_timeout=%d`, sshfsMetadataCacheSeconds, sshfsMetadataCacheSeconds)
 }
 
 type sharedProjects struct {

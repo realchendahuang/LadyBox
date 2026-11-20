@@ -3714,57 +3714,6 @@
         }
       }
     },
-    "/api/projects/refresh": {
-      "post": {
-        "operationId": "refreshProjectFiles",
-        "summary": "Drop cached Linux guest filesystem metadata for shared project folders",
-        "tags": [
-          "projects"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshProjectFilesResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Bad Gateway",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/projects/remove": {
       "post": {
         "operationId": "removeProject",
@@ -8692,18 +8641,6 @@
         },
         "additionalProperties": false
       },
-      "RefreshProjectFilesResponse": {
-        "type": "object",
-        "properties": {
-          "refreshed": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "refreshed"
-        ],
-        "additionalProperties": false
-      },
       "RemoteEntry": {
         "type": "object",
         "properties": {
@@ -9225,9 +9162,6 @@
           "locale": {
             "type": "string"
           },
-          "project_file_cache": {
-            "type": "boolean"
-          },
           "timezone": {
             "type": "string"
           },
@@ -9237,7 +9171,6 @@
         },
         "required": [
           "balanced_display",
-          "project_file_cache",
           "workspace",
           "browser_home_url",
           "claude_terminal_command",
@@ -9292,9 +9225,6 @@
           },
           "locale": {
             "type": "string"
-          },
-          "project_file_cache": {
-            "type": "boolean"
           },
           "timezone": {
             "type": "string"

@@ -18,6 +18,11 @@ sudo install -d -m 0755 "$cage_browser_policy_base/recommended"
 cage_browser_policy_json='{"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}'
 printf '%s\n' "$cage_browser_policy_json" | sudo tee "$cage_browser_policy_base/recommended/browser-defaults.json" >/dev/null
 sudo chmod 0644 "$cage_browser_policy_base/recommended/browser-defaults.json"
+if command -v git >/dev/null 2>&1; then
+  if ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF '*'; then
+    sudo git config --system --add safe.directory '*'
+  fi
+fi
 sudo tee /etc/profile.d/workbench-env.sh >/dev/null <<'SCRIPT'
 if [ -f /etc/workbench/environment ]; then
   set -a

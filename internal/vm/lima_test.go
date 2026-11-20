@@ -451,6 +451,9 @@ func TestConfined(t *testing.T) {
 	}{
 		{&Instance{}, true},
 		{&Instance{MountType: ReverseSSHFS, Mounts: []Mount{{Location: "/p", SSHFS: b}}}, true},
+		{&Instance{MountType: VirtioFS, Mounts: []Mount{{Location: "/p", Writable: true}}}, true},
+		{&Instance{MountType: VirtioFS, Mounts: []Mount{{Location: ""}}}, false},
+		{&Instance{MountType: VirtioFS, Mounts: []Mount{{Location: "/p", SSHFS: &SSHFS{ReadonlyNames: []string{".git"}}}}}, false},
 		{&Instance{MountType: ReverseSSHFS, Mounts: []Mount{{Location: "/p", SSHFS: b}, {Location: "/q"}}}, false},
 		{&Instance{MountType: ReverseSSHFS, Mounts: []Mount{{Location: "/p", SSHFS: &SSHFS{SFTPDriver: "openssh-sftp-server"}}}}, false},
 		{&Instance{MountType: "9p", Mounts: []Mount{{Location: "/p", SSHFS: b}}}, false},

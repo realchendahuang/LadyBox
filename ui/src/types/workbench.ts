@@ -17,7 +17,6 @@ export type { TerminalControls };
 
 export interface WorkbenchSettings {
   browser_home_url?: string;
-  project_file_cache?: boolean;
   timezone?: string;
   auto_timezone?: boolean;
   clock_12_hour?: boolean;

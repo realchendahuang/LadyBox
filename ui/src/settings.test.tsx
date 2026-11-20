@@ -43,7 +43,6 @@ function makeCurrentSettings(overrides: Partial<SettingsValues> = {}): SettingsV
     claude_terminal_command: "claude",
     clock_12_hour: false,
     balanced_display: true,
-    project_file_cache: false,
     workspace: "/Users/dev/LadyBox",
     ...overrides,
   };

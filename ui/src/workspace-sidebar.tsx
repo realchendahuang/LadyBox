@@ -64,8 +64,6 @@ export interface WorkspaceSidebarProps {
   sessionError?: string;
   sessionRefreshing?: boolean;
   onSessionRefresh?: () => void;
-  onProjectRefresh?: () => void;
-  projectRefreshing?: boolean;
   onSessionOpen: (session: CLISessionEntry) => void;
   openingSession?: string;
   sessionOpenError?: SessionOpenErrorState | null;
@@ -114,8 +112,6 @@ export function WorkspaceSidebar({
   sessionError,
   sessionRefreshing,
   onSessionRefresh,
-  onProjectRefresh,
-  projectRefreshing,
   onSessionOpen,
   openingSession,
   sessionOpenError,
@@ -291,22 +287,6 @@ export function WorkspaceSidebar({
         <div className="sidebar-section-heading flex justify-between items-center h-6 pr-0.5 pl-2 text-xs font-medium text-muted">
           <span>项目</span>
           <span className="sidebar-section-actions flex items-center gap-px">
-            {onProjectRefresh && (
-              <button
-                type="button"
-                className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}
-                onClick={onProjectRefresh}
-                aria-label="刷新项目文件"
-                title="刷新项目文件"
-                disabled={busy || !running || projectRefreshing}
-              >
-                <RefreshCw
-                  size={13}
-                  className={projectRefreshing ? "spin" : undefined}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
             <button
               type="button"
               className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}

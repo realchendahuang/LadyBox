@@ -77,8 +77,12 @@ type Mount = spec.Mount
 type SSHFS = spec.SSHFS
 
 // ReverseSSHFS is the mount type whose shares the host serves over SFTP,
-// which is where readonlyNames are enforced.
-const ReverseSSHFS = "reverse-sshfs"
+// which is where readonlyNames are enforced. VirtioFS exposes explicit
+// shared folders directly via the hypervisor without an SFTP layer.
+const (
+	ReverseSSHFS = "reverse-sshfs"
+	VirtioFS     = "virtiofs"
+)
 
 // UserDataDiskName is the separate persistent user data disk attached to
 // persistent workspace VMs (/home/<workuser> and /home/<browseruser>) so OS

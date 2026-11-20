@@ -83,7 +83,6 @@ type Job struct {
 // Preferences stores user-configurable workbench behavior outside network config.
 type Preferences struct {
 	BalancedDisplay       bool   `json:"balanced_display"`
-	ProjectFileCache      bool   `json:"project_file_cache"`
 	Workspace             string `json:"workspace"`
 	BrowserHomeURL        string `json:"browser_home_url"`
 	ClaudeTerminalCommand string `json:"claude_terminal_command"`

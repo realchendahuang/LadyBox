@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -163,6 +165,12 @@ func (s *Service) detachProjectFolders(folders []string) {
 		s.mu.Unlock()
 		if share != nil {
 			share.close()
+			if share.virtiofs && share.guestDir != "" && s.ready() && s.deps.Guest != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				quoted := shellescape.Quote(share.guestDir)
+				_, _ = s.deps.Guest.Guest(ctx, "if mountpoint -q "+quoted+"; then sudo -n umount -l "+quoted+" 2>/dev/null || true; fi")
+				cancel()
+			}
 		}
 		s.setProjectError(folder, nil)
 	}

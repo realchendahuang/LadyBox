@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/env"
 	"github.com/sylvinus/agent-vm/internal/guard"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/netguard"
@@ -73,6 +75,157 @@ func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
 	return s.built, s.builtFiles
 }
 
+// desiredMounts builds the VM's mounts along with the resolved mountType.
+// In persistent Cage desktop mode (LADYBOX_CONFIG != "" and !s.protect), when
+// the host supports virtiofs for the share set (macOS VZ always; Linux KVM
+// with Rust virtiofsd when all shares are writable), the workspace and valid
+// authorized projects from projects.json / workbench.json are mounted via
+// virtiofs; otherwise confined builtin reverse-sshfs is used.
+func (s *start) desiredMounts(writable bool) ([]vm.Mount, []mounts.FileMount, string) {
+	ms, files := s.shares(writable)
+	if !cageWritableGit() || s.protect || len(ms) == 0 {
+		return ms, files, vm.ReverseSSHFS
+	}
+	combined := append([]vm.Mount(nil), ms...)
+	if !s.opts.ReadOnly {
+		combined = append(combined, s.cageProjectMounts(ms)...)
+	}
+	if !vm.SupportsVirtioFS(s.ctx, vm.AllWritable(combined)) {
+		return ms, files, vm.ReverseSSHFS
+	}
+	for i := range combined {
+		combined[i].SSHFS = nil
+	}
+	return combined, files, vm.VirtioFS
+}
+
+func (s *start) cageProjectMounts(existing []vm.Mount) []vm.Mount {
+	configPath := os.Getenv(cage.ConfigEnv)
+	if configPath == "" {
+		return nil
+	}
+	profile := filepath.Dir(configPath)
+	var saved struct {
+		Paths []string `json:"paths"`
+	}
+	if b, err := os.ReadFile(filepath.Join(profile, "projects.json")); err == nil {
+		_ = json.Unmarshal(b, &saved)
+	}
+	var prefs struct {
+		Workspace string `json:"workspace"`
+	}
+	if b, err := os.ReadFile(filepath.Join(profile, "workbench.json")); err == nil {
+		_ = json.Unmarshal(b, &prefs)
+	}
+	candidates := append(saved.Paths, prefs.Workspace)
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(profile); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
+	home, _ := os.UserHomeDir()
+	if resolvedHome, err := paths.Resolve(home); err == nil {
+		home = resolvedHome
+	}
+	exe, _ := os.Executable()
+	if resolvedExe, err := paths.Resolve(exe); err == nil {
+		exe = resolvedExe
+	}
+	defaultProfile := ""
+	if home != "" {
+		defaultProfile = filepath.Join(home, ".ladybox")
+	}
+	privateDirs, err := privateProfileDirs(profile)
+	if err != nil {
+		return nil
+	}
+	if defaultProfile != "" && !paths.Equal(profile, defaultProfile) {
+		if extraPrivate, err := privateProfileDirs(defaultProfile); err == nil {
+			privateDirs = append(privateDirs, extraPrivate...)
+		}
+	}
+	refs := mounts.Refs(paths.Host(home), "", paths.Host(defaultProfile))
+
+	seenLoc := map[string]struct{}{}
+	seenMP := map[string]struct{}{}
+	for _, m := range existing {
+		seenLoc[paths.Host(m.Location)] = struct{}{}
+		seenMP[m.MountPoint] = struct{}{}
+	}
+	var out []vm.Mount
+	for _, raw := range candidates {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		abs, err := filepath.Abs(raw)
+		if err != nil {
+			continue
+		}
+		resolved, err := paths.Resolve(abs)
+		if err != nil {
+			continue
+		}
+		fi, err := os.Stat(resolved)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		if exe != "" && cage.StorageContains(resolved, exe) {
+			continue
+		}
+		if mounts.UnderName(filepath.ToSlash(resolved), nil) {
+			continue
+		}
+		if paths.Equal(resolved, home) || filepath.Dir(resolved) == resolved {
+			continue
+		}
+		blocked := false
+		for _, priv := range privateDirs {
+			if cage.StoragePathsOverlap(resolved, priv) {
+				blocked = true
+				break
+			}
+		}
+		if blocked {
+			continue
+		}
+		if _, unsafe := mounts.UnsafeProject(paths.Host(resolved), refs); unsafe {
+			continue
+		}
+		loc := paths.Host(resolved)
+		if _, dup := seenLoc[loc]; dup {
+			continue
+		}
+		mp := guestprofile.LinuxProjectPath(workHome, resolved)
+		if _, dup := seenMP[mp]; dup {
+			continue
+		}
+		seenLoc[loc] = struct{}{}
+		seenMP[mp] = struct{}{}
+		out = append(out, vm.Mount{Location: loc, MountPoint: mp, Writable: true})
+	}
+	return out
+}
+
+func privateProfileDirs(profile string) ([]string, error) {
+	dirs, err := cage.StoragePrivatePaths(profile)
+	if err != nil {
+		return nil, err
+	}
+	dirs = append(dirs, profile)
+	for _, d := range dirs {
+		physical, err := cage.StoragePhysicalPath(d)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !paths.Equal(physical, d) {
+			dirs = append(dirs, physical)
+		}
+	}
+	return dirs, nil
+}
+
 // applyShares gives the stopped VM its shares, and records the single files
 // of the volumes for the bind once it runs.
 func (s *start) applyShares(writable bool) error {
@@ -80,8 +233,7 @@ func (s *start) applyShares(writable bool) error {
 	if err != nil {
 		return err
 	}
-	ms, files := s.shares(writable)
-	mt := vm.ReverseSSHFS
+	ms, files, mt := s.desiredMounts(writable)
 	if err := b.Edit(s.ctx, s.name, vm.Settings{Mounts: &ms, MountType: &mt}); err != nil {
 		s.warnf("Error: could not set the shares of VM '%s':\n%v", s.name, err)
 		return errStop
@@ -249,6 +401,9 @@ func unprotected(inst *vm.Instance, names []string) string {
 	if err := vm.Confined(inst); err != nil {
 		return err.Error()
 	}
+	if inst.MountType != vm.ReverseSSHFS {
+		return fmt.Sprintf("the mount type is %q, which cannot keep names read-only", inst.MountType)
+	}
 	if names == nil {
 		names = mounts.BaseNames
 	}
@@ -273,11 +428,17 @@ func notReadOnly(inst *vm.Instance) string {
 	return ""
 }
 
-// sharesDiffer reports whether inst's shares differ from want, Lima's
-// defaults (sshfs's cache on, no SFTP driver named) filled in on both.
-func sharesDiffer(inst *vm.Instance, want []vm.Mount) bool {
+// sharesDiffer reports whether inst's shares differ from want/wantType,
+// filling in Lima's SFTP defaults when reverse-sshfs is used.
+func sharesDiffer(inst *vm.Instance, want []vm.Mount, wantType string) bool {
 	if len(inst.Mounts) == 0 && len(want) == 0 {
 		return false
+	}
+	if inst.MountType != wantType {
+		return true
+	}
+	if wantType == vm.VirtioFS {
+		return !reflect.DeepEqual(inst.Mounts, want)
 	}
 	norm := func(ms []vm.Mount) []vm.Mount {
 		out := make([]vm.Mount, len(ms))
@@ -298,7 +459,7 @@ func sharesDiffer(inst *vm.Instance, want []vm.Mount) bool {
 		}
 		return out
 	}
-	return !reflect.DeepEqual(norm(inst.Mounts), norm(want)) || inst.MountType != vm.ReverseSSHFS
+	return !reflect.DeepEqual(norm(inst.Mounts), norm(want))
 }
 
 // allReadOnly reports whether every share of inst is read-only.
@@ -534,7 +695,7 @@ func (s *start) ensureRunningLocked() error {
 		s.warnf("Error: could not query Lima: %v", err)
 		return errStop
 	}
-	want, _ := s.shares(wantWritable)
+	want, _, wantType := s.desiredMounts(wantWritable)
 	if cageWritableGit() && wasRunning && !s.opts.Scratch {
 		currentRoot := false
 		for _, mount := range inst.Mounts {
@@ -548,7 +709,7 @@ func (s *start) ensureRunningLocked() error {
 	wasProtected := len(inst.Mounts) > 0 && unprotected(inst, nil) == ""
 	gitStale := !o.Scratch && wasProtected != s.protect
 	namesStale := s.protect && wasProtected && unprotected(inst, s.names) != ""
-	stale := sharesDiffer(inst, want)
+	stale := sharesDiffer(inst, want, wantType)
 	if !o.ReadOnly && wasRunning && s.protect && (gitStale || namesStale) {
 		if gitStale {
 			s.warnf("Warning: VM '%s' is running with .git writable, so the agent can still write .git.", s.name)

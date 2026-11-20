@@ -1061,23 +1061,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Drop cached Linux guest filesystem metadata for shared project folders */
-        post: operations["refreshProjectFiles"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/remove": {
         parameters: {
             query?: never;
@@ -2462,9 +2445,6 @@ export interface components {
         RecoverStorageRequest: {
             repair?: boolean;
         };
-        RefreshProjectFilesResponse: {
-            refreshed: boolean;
-        };
         RemoteEntry: {
             api_protocol: number;
             capabilities: {
@@ -2604,7 +2584,6 @@ export interface components {
             exit_policy: components["schemas"]["Policy"];
             keyboard: string;
             locale: string;
-            project_file_cache: boolean;
             timezone: string;
             workspace: string;
         };
@@ -2621,7 +2600,6 @@ export interface components {
             exit_policy?: components["schemas"]["PolicyRequest"];
             keyboard?: string;
             locale?: string;
-            project_file_cache?: boolean;
             timezone?: string;
             workspace?: string;
         };
@@ -5841,53 +5819,6 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    refreshProjectFiles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RefreshProjectFilesResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };

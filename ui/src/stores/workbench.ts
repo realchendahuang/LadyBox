@@ -44,7 +44,6 @@ export interface WorkbenchStoreState {
   fatal: string;
   connectionError: string;
   browserError: string;
-  projectRefreshing: boolean;
   openingSession: string;
   sessionOpenError: SessionOpenError | null;
   startRequest: StartRequestState | null;
@@ -65,7 +64,6 @@ export interface WorkbenchStoreState {
   setFatal: (message: string) => void;
   setConnectionError: (message: string) => void;
   setBrowserError: (message: string) => void;
-  setProjectRefreshing: (refreshing: boolean) => void;
   setOpeningSession: (sessionId: string) => void;
   setSessionOpenError: (error: SessionOpenError | null) => void;
   setStartRequest: (request: StartRequestState | null) => void;
@@ -86,7 +84,6 @@ const initialState = () => ({
   fatal: "",
   connectionError: "",
   browserError: "",
-  projectRefreshing: false,
   openingSession: "",
   sessionOpenError: null as SessionOpenError | null,
   startRequest: null as StartRequestState | null,
@@ -140,7 +137,6 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   setFatal: (fatal) => set({ fatal }),
   setConnectionError: (connectionError) => set({ connectionError }),
   setBrowserError: (browserError) => set({ browserError }),
-  setProjectRefreshing: (projectRefreshing) => set({ projectRefreshing }),
   setOpeningSession: (openingSession) => set({ openingSession }),
   setSessionOpenError: (sessionOpenError) => set({ sessionOpenError }),
   setStartRequest: (startRequest) => set({ startRequest }),

@@ -123,19 +123,35 @@ func (l *Lima) prepare() (*limaembed.Share, error) {
 	return l.share, nil
 }
 
-// Confined fails unless every share of inst is served by the builtin SFTP
-// server, over reverse-sshfs: the one server confined to its folder. No
+// Confined fails unless every share of inst is confined to its explicit host
+// folder: either served by the builtin SFTP server over reverse-sshfs, or
+// exposed directly via virtiofs without SSHFS readonlyNames expectations. No
 // other way into the host is started.
 func Confined(inst *Instance) error {
-	for _, m := range inst.Mounts {
-		if m.SSHFS == nil || m.SSHFS.SFTPDriver != "builtin" {
-			return fmt.Errorf("%w: the share of %s is not served by the builtin SFTP server", ErrUnconfined, m.Location)
+	if len(inst.Mounts) == 0 {
+		return nil
+	}
+	switch inst.MountType {
+	case ReverseSSHFS:
+		for _, m := range inst.Mounts {
+			if m.SSHFS == nil || m.SSHFS.SFTPDriver != "builtin" {
+				return fmt.Errorf("%w: the share of %s is not served by the builtin SFTP server", ErrUnconfined, m.Location)
+			}
 		}
+		return nil
+	case VirtioFS:
+		for _, m := range inst.Mounts {
+			if strings.TrimSpace(m.Location) == "" {
+				return fmt.Errorf("%w: virtiofs share has an empty host location", ErrUnconfined)
+			}
+			if m.SSHFS != nil && len(m.SSHFS.ReadonlyNames) > 0 {
+				return fmt.Errorf("%w: virtiofs share %s cannot enforce readonlyNames", ErrUnconfined, m.Location)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: the mount type is %q, not %s or %s", ErrUnconfined, inst.MountType, ReverseSSHFS, VirtioFS)
 	}
-	if len(inst.Mounts) > 0 && inst.MountType != ReverseSSHFS {
-		return fmt.Errorf("%w: the mount type is %q, not %s", ErrUnconfined, inst.MountType, ReverseSSHFS)
-	}
-	return nil
 }
 
 // LimaOverrides are the default.yaml and override.yaml found in the Lima

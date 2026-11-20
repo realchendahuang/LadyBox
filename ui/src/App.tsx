@@ -73,7 +73,6 @@ export function AppContent() {
   const fatal = useWorkbenchStore((state) => state.fatal);
   const connectionError = useWorkbenchStore((state) => state.connectionError);
   const browserError = useWorkbenchStore((state) => state.browserError);
-  const projectRefreshing = useWorkbenchStore((state) => state.projectRefreshing);
   const openingSession = useWorkbenchStore((state) => state.openingSession);
   const sessionOpenError = useWorkbenchStore((state) => state.sessionOpenError);
 
@@ -84,7 +83,6 @@ export function AppContent() {
   const closeSettings = useWorkbenchStore((state) => state.closeSettings);
   const setSidebarCollapsed = useWorkbenchStore((state) => state.setSidebarCollapsed);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
-  const setProjectRefreshing = useWorkbenchStore((state) => state.setProjectRefreshing);
   const setOpeningSession = useWorkbenchStore((state) => state.setOpeningSession);
   const setSessionOpenError = useWorkbenchStore((state) => state.setSessionOpenError);
   const setStartRequest = useWorkbenchStore((state) => state.setStartRequest);
@@ -240,20 +238,6 @@ export function AppContent() {
             ? "环境待更新"
             : "浏览器待恢复"
           : "已停止";
-
-  const projectFilesCached = settings?.project_file_cache === true;
-
-  const refreshProjectFiles = async () => {
-    setProjectRefreshing(true);
-    try {
-      await api("/projects/refresh", {});
-      notify("项目文件已刷新");
-    } catch (error) {
-      notify(getErrorMessage(error));
-    } finally {
-      setProjectRefreshing(false);
-    }
-  };
 
   const downloads = useMemo(
     () => (Array.isArray(browser.downloads) ? browser.downloads : []) as DownloadItem[],
@@ -1243,8 +1227,6 @@ export function AppContent() {
               sessionError={cliSessions.error}
               sessionRefreshing={cliSessions.loading}
               onSessionRefresh={cliSessions.refresh}
-              onProjectRefresh={projectFilesCached ? refreshProjectFiles : undefined}
-              projectRefreshing={projectRefreshing}
               onSessionOpen={openSessionTerminal}
               openingSession={openingSession}
               sessionOpenError={sessionOpenError}

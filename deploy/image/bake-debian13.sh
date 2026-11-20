@@ -217,6 +217,9 @@ exec /usr/bin/sshfs "$@"
 EOF
 chmod 0755 /usr/local/bin/sshfs
 
+# Allow virtiofs-shared host repositories whose host UID differs from the guest user.
+git config --system --add safe.directory '*'
+
 # Managed Claude autonomy policy (system-level, highest precedence)
 mkdir -p /etc/claude-code
 cat > /etc/claude-code/managed-settings.json <<'JSON'

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/state"
 	"github.com/sylvinus/agent-vm/internal/vm"
@@ -140,9 +141,11 @@ func TestCageProjectGitWritesAndStoppedMountMigration(t *testing.T) {
 	if len(inst.Mounts) != 1 || !inst.Mounts[0].Writable || vm.Confined(inst) != nil {
 		t.Fatal("Cage lost the writable, confined project mount")
 	}
-	for _, n := range inst.Mounts[0].SSHFS.ReadonlyNames {
-		if n == ".git" {
-			t.Fatal("Cage retained Git write protection")
+	if inst.Mounts[0].SSHFS != nil {
+		for _, n := range inst.Mounts[0].SSHFS.ReadonlyNames {
+			if n == ".git" {
+				t.Fatal("Cage retained Git write protection")
+			}
 		}
 	}
 	if code := se.run("run", "true"); code != 0 {
@@ -554,6 +557,8 @@ func TestShareVerdicts(t *testing.T) {
 		{inst(rs, vm.Mount{Location: "/p", Writable: true, SSHFS: b(".git", ".hg", ".sl", ".jj")}), nil, "", "a writable share of /p"},
 		{inst(rs, vm.Mount{Location: "/p", SSHFS: b("tools")}), nil, "lacks the read-only names", ""},
 		{inst(rs, vm.Mount{Location: "/p", SSHFS: &vm.SSHFS{ReadonlyNames: []string{".git"}}}), nil, "not served by the builtin SFTP server", "not served by the builtin SFTP server"},
+		{inst(vm.VirtioFS, vm.Mount{Location: "/p", Writable: true}), nil, "cannot keep names read-only", "a writable share of /p"},
+		{inst(vm.VirtioFS, vm.Mount{Location: "/p"}), nil, "cannot keep names read-only", ""},
 		{inst("9p", vm.Mount{Location: "/p", SSHFS: b(".git")}), nil, "the mount type", "the mount type"},
 	} {
 		if got := unprotected(c.inst, c.names); c.unprot == "" && got != "" || !strings.Contains(got, c.unprot) {
@@ -965,5 +970,60 @@ func TestCageAttachesUserDataDiskOnlyToPersistentWorkspace(t *testing.T) {
 	}
 	if strings.Contains(se.fake.CallLog(), "edit ") {
 		t.Fatalf("second run unexpectedly edited VM: %s", se.fake.CallLog())
+	}
+}
+
+func TestCagePersistsAuthorizedProjectMountsWhenVirtiofsSupported(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	profileDir := se.home + "/profile"
+	os.MkdirAll(profileDir, 0o700)
+	configPath := filepath.Join(profileDir, "config.json")
+	data, err := json.Marshal(cage.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(configPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validRepo := se.home + "/repo-alpha"
+	missingRepo := se.home + "/repo-missing"
+	secretRepo := se.home + "/repo-git/.git"
+	os.MkdirAll(validRepo, 0o755)
+	os.MkdirAll(secretRepo, 0o755)
+	projectsJSON, _ := json.Marshal(map[string]any{
+		"paths": []string{validRepo, missingRepo, secretRepo},
+	})
+	if err = os.WriteFile(filepath.Join(profileDir, "projects.json"), projectsJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(cage.ConfigEnv, configPath)
+
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("cage persistent run: %d %s", code, se.out())
+	}
+	name := vmname.Name(se.proj)
+	inst := se.fake.VMs[name]
+	wantVirtioFS := vm.SupportsVirtioFS(context.Background(), true)
+	if !wantVirtioFS {
+		if inst.MountType != vm.ReverseSSHFS || len(inst.Mounts) != 1 {
+			t.Fatalf("expected reverse-sshfs fallback on unsupported host, got %+v", inst)
+		}
+		return
+	}
+	if inst.MountType != vm.VirtioFS {
+		t.Fatalf("expected virtiofs mountType, got %q", inst.MountType)
+	}
+	if len(inst.Mounts) != 2 {
+		t.Fatalf("expected root + 1 valid project mount (skipping missing and .git), got %+v", inst.Mounts)
+	}
+	for _, m := range inst.Mounts {
+		if m.SSHFS != nil {
+			t.Fatalf("expected nil SSHFS config for virtiofs mount: %+v", m)
+		}
+	}
+	wantMP := guestprofile.LinuxProjectPath("/home/devuser", validRepo)
+	if inst.Mounts[1].Location != paths.Host(validRepo) || inst.Mounts[1].MountPoint != wantMP || !inst.Mounts[1].Writable {
+		t.Fatalf("unexpected project mount entry: %+v (want loc=%q mp=%q)", inst.Mounts[1], paths.Host(validRepo), wantMP)
 	}
 }

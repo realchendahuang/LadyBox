@@ -222,6 +222,13 @@ exec /usr/bin/sshfs "$@"
 EOF
 sudo chmod 755 /usr/local/bin/sshfs
 
+# Allow virtiofs-shared host repositories whose host UID differs from the guest user.
+if command -v git >/dev/null 2>&1; then
+  if ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF '*'; then
+    sudo git config --system --add safe.directory '*'
+  fi
+fi
+
 if [[ "$INSTALL_PYTHON" == "1" ]]; then
   if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing python3 python3-pip python3-venv python3-dev; then
     echo "Python 3 already present in pre-baked image."

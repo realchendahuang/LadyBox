@@ -202,7 +202,7 @@ func TestPlatformGuardAndRoutePredicates(t *testing.T) {
 	r.GET("/api/status", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
-	r.POST("/api/projects/refresh", func(c *gin.Context) {
+	r.POST("/api/projects/open", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
@@ -213,9 +213,9 @@ func TestPlatformGuardAndRoutePredicates(t *testing.T) {
 		t.Fatalf("expected 200 on /api/status, got %d", w.Code)
 	}
 
-	// /api/projects/refresh is blocked during storage recovery
+	// /api/projects/open is blocked during storage recovery
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/projects/refresh", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/projects/open", nil))
 	if w.Code != http.StatusConflict || recordedStatus != http.StatusConflict {
 		t.Fatalf("expected 409 on blocked storage recovery route, got %d (logged=%d)", w.Code, recordedStatus)
 	}

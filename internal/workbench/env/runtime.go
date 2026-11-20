@@ -149,11 +149,10 @@ func New(deps Deps) *Service {
 		identity:            deps.Identity,
 		shutdown:            deps.Shutdown,
 		preferences: core.Preferences{
-			Keyboard:         defaultKeyboard(),
-			AutoTimezone:     true,
-			AutoLanguage:     true,
-			BalancedDisplay:  true,
-			ProjectFileCache: true,
+			Keyboard:        defaultKeyboard(),
+			AutoTimezone:    true,
+			AutoLanguage:    true,
+			BalancedDisplay: true,
 		},
 	}
 	s.jobs = jobManager{
@@ -179,7 +178,6 @@ func (s *Service) loadInitialPreferences() {
 	saved.AutoTimezone = true
 	saved.BalancedDisplay = false
 	saved.AutoLanguage = false
-	saved.ProjectFileCache = true
 	if json.Unmarshal(data, &saved) == nil {
 		if saved.Keyboard == "" {
 			saved.Keyboard = defaultKeyboard()
