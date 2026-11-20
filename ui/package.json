@@ -13,7 +13,7 @@
     "lint": "biome check src",
     "format": "biome check --write src",
     "test": "vitest run",
-    "test:scripts": "node --test scripts/verify-build.test.mjs",
+    "test:scripts": "node --test scripts/verify-build.test.mjs scripts/kasm-decoders.test.mjs scripts/cursor-fallback.test.mjs",
     "api:gen": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {

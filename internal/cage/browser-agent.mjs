@@ -12,8 +12,8 @@ import { browserCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
 import { BrowserClipboard } from "./browser-clipboard.mjs";
 import { BrowserVisibility } from "./browser-visibility.mjs";
-import { BrowserWheel, createActivitySignal, createPointerProbe } from "./browser-wheel.mjs";
-import { nativeInput } from "./native-input.mjs";
+import { BrowserWheel, createPointerProbe } from "./browser-wheel.mjs";
+import { BrowserInput } from "./browser-input.mjs";
 import { createDisplaySettings, displayDensity } from "./display-density.mjs";
 import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
@@ -136,18 +136,22 @@ const isNativeNewTab = url => /^chrome:\/\/(newtab|new-tab-page|new-tab-page-thi
 // Developer tools share the window with the page they inspect, or cover it.
 const inspectors = new Set();
 const pointerProbe = createPointerProbe();
-const displayActivity = createActivitySignal({ path: "/home/webuser/.cache/ws-display/activity.sock" });
-process.on("exit", () => { pointerProbe.close(); displayActivity.close(); });
+process.on("exit", () => { pointerProbe.close(); });
 // A scrolled distance goes to the one page that fills the window. Two panes,
 // developer tools and a hidden window keep the wheel steps of the display.
 const browserWheel = new BrowserWheel({
   cdp,
   pointer: pointerProbe,
-  activity: displayActivity,
   target: async () => {
     if (!ready || !targets.has(activeId) || splitView || inspectors.size || !visibility.visible) return null;
     return session(activeId).catch(() => null);
   },
+});
+const browserInput = new BrowserInput({
+  cdp,
+  getSession: session,
+  getActiveId: () => activeId,
+  targets,
 });
 let browserVNCViewers = false;
 function canHideBrowser() {
@@ -665,6 +669,11 @@ setInterval(() => {
   for (const stream of events) stream.write(": heartbeat\n\n");
 }, 10000).unref();
 let displaySize = "";
+let displayOutput = "";
+function findConnectedOutput(stdout) {
+  const match = stdout.match(/^([^\s]+)\s+connected\b/m);
+  return match ? match[1] : "VNC-0";
+}
 async function resizeDisplay(width, height, density) {
   // A viewer that names no density sized its display for the configured one.
   const scale = density === undefined || !displaySettings.available ? displayScale : displayDensity(density);
@@ -680,12 +689,13 @@ async function resizeDisplay(width, height, density) {
     throw new Error("Invalid display size");
   const result = { ok: true, ...(displaySettings.available ? { scale: displaySettings.set(scale) } : {}) };
   const name = `mode-${width}x${height}`;
-  if (displaySize === name) {
+  if (displaySize === name && displayOutput) {
     // A viewer attaching at an unchanged size still restores the full rate.
-    await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]).catch(() => {});
+    await runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]).catch(() => {});
     return result;
   }
   const { stdout } = await runFile("/usr/bin/xrandr", ["--query"]);
+  displayOutput = findConnectedOutput(stdout);
   if (!stdout.includes(name)) {
     const rate = (((width + 32) * (height + 8) * 60) / 1000000).toFixed(3);
     await runFile("/usr/bin/xrandr", [
@@ -703,13 +713,13 @@ async function resizeDisplay(width, height, density) {
       "+HSync",
       "-VSync",
     ]);
-    await runFile("/usr/bin/xrandr", ["--addmode", "VNC-0", name]);
+    await runFile("/usr/bin/xrandr", ["--addmode", displayOutput, name]);
   }
-  await runFile("/usr/bin/xrandr", ["--output", "VNC-0", "--mode", name]);
+  await runFile("/usr/bin/xrandr", ["--output", displayOutput, "--mode", name]);
   displaySize = name;
   for (const old of stdout.matchAll(/^\s+((?:mode|ws)-\d+x\d+)/gm))
     if (old[1] !== name) {
-      await runFile("/usr/bin/xrandr", ["--delmode", "VNC-0", old[1]]).catch(
+      await runFile("/usr/bin/xrandr", ["--delmode", displayOutput, old[1]]).catch(
         () => {},
       );
       await runFile("/usr/bin/xrandr", ["--rmmode", old[1]]).catch(() => {});
@@ -895,9 +905,13 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/new") return newTab(input.url || undefined, input.incognito === true);
       if (req.url === "/ime") {
         if (!["browser", "desktop"].includes(input.target)) throw new Error("Input target is invalid");
-        if (input.target === "browser" && input.mode !== "cancel" &&
+        if (input.target === "desktop") {
+          if (input.mode === "status" || input.mode === "cancel") return { available: false };
+          throw new Error("Desktop IME target unavailable");
+        }
+        if (input.mode !== "cancel" &&
             (input.id !== activeId || !targets.has(input.id))) throw new Error("Input target changed");
-        return nativeInput(input);
+        return browserInput.ime(input);
       }
       const id = input.id || activeId;
       if (!targets.has(id)) throw new Error("Tab no longer exists");
@@ -920,16 +934,20 @@ const server = http.createServer(async (req, res) => {
         case "/paste-text": {
           if (input.id !== activeId || typeof input.text !== "string" || Buffer.byteLength(input.text) > 2 * 1024 * 1024)
             throw new Error("Input target or text is invalid");
-          const field = await nativeInput({ target: "browser", mode: "status" });
+          const field = await browserInput.caretStatus(id);
           if (!field.available || field.context !== input.context || input.id !== activeId) throw new Error("Input target changed");
-          await cdp("Input.insertText", { text: input.text }, await session(id));
+          await browserInput.insertText(id, input.text);
           break;
         }
         case "/insert-text":
           if (input.id !== activeId || typeof input.text !== "string" ||
               !input.text || Buffer.byteLength(input.text, "utf8") > 8192)
             throw new Error("Input target or text is invalid");
-          await cdp("Input.insertText", { text: input.text }, await session(id));
+          await browserInput.insertText(id, input.text);
+          break;
+        case "/key":
+          if (input.id !== activeId) throw new Error("Input target changed");
+          await browserInput.dispatchKey(id, input);
           break;
         case "/activate":
           await activate(id);

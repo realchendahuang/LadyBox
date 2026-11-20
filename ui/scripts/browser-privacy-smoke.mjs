@@ -32,11 +32,11 @@ try {
   await page.getByRole('heading', { name: 'Lady Box 环境已就绪', exact: true }).waitFor();
   await page.getByRole('button', { name: '打开浏览器', exact: true }).click();
   await page.getByRole('tab', { name: 'Privacy fixture', exact: true }).waitFor();
-  const menu = page.getByRole('button', { name: '浏览器菜单', exact: true });
-  await menu.focus(); await page.keyboard.press('ArrowDown');
-  await page.getByRole('menuitem', { name: '新建无痕标签', exact: true }).press('Enter');
+  const privateToggle = page.getByRole('button', { name: '新建无痕标签', exact: true });
+  await privateToggle.focus(); await privateToggle.press('Enter');
   await page.getByRole('tab', { name: /无痕 ·/ }).waitFor();
   await page.locator('.browser-private-badge').waitFor();
+  await page.getByRole('button', { name: '新建普通标签', exact: true }).waitFor();
   assert.equal((await controller.api('/tabs')).tabs.filter(tab => tab.incognito).length, 1);
   await page.getByRole('button', { name: '新建网页', exact: true }).click();
   await controller.waitFor(async () => (await controller.api('/tabs')).tabs.filter(tab => tab.incognito).length === 2, 'plus inherits private session');
@@ -57,8 +57,9 @@ try {
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('PRIVATE_TITLE_MUST_NOT_PERSIST')), false);
   checks.push('private rename never persists, including after closing the tab and saving normal tab metadata');
 
-  await menu.click();
-  await page.getByRole('menuitem', { name: '管理 Cookie', exact: true }).click();
+  const urlBar = page.getByLabel('网页地址或搜索', { exact: true });
+  await urlBar.fill('cage://settings#privacy');
+  await urlBar.press('Enter');
   const panel = page.getByRole('region', { name: 'Cookie 管理' });
   await panel.getByText('fixture-session', { exact: true }).waitFor();
   assert.equal(await panel.getByText('unrelated', { exact: true }).count(), 0);

@@ -16,9 +16,9 @@ const settings = page.getByRole("region", { name: "浏览器设置", exact: true
 const rail = page.getByRole("complementary", { name: "竖排标签栏", exact: true });
 const shot = name => page.screenshot({ path: fileURLToPath(new URL(name + ".png", output)) });
 async function openSettings() {
-  await page.getByRole("button", { name: "浏览器菜单", exact: true }).last().click();
-  await page.getByRole("menuitem", { name: "设置", exact: true }).click();
-  await settings.getByRole("navigation", { name: "浏览器设置分类" }).getByRole("button", { name: "外观", exact: true }).click();
+  const address = page.getByLabel("网页地址或搜索", { exact: true });
+  await address.fill("cage://settings#appearance");
+  await address.press("Enter");
 }
 async function closeSettings() {
   await page.getByRole("button", { name: "关闭 设置", exact: true }).click();

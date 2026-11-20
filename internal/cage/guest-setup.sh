@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cage_required_pkgs=(locales tzdata tigervnc-standalone-server openbox xdg-utils x11-xserver-utils tigervnc-tools novnc websockify fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea python3-xlib xsettingsd)
+cage_required_pkgs=(locales tzdata openbox xdg-utils x11-xserver-utils xdotool libgtk-3-0 python3-gi gir1.2-gtk-3.0 fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea xsettingsd)
 cage_missing=0
 for pkg in "${cage_required_pkgs[@]}"; do
   if [ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)" != "install ok installed" ]; then

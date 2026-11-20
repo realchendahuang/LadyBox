@@ -196,18 +196,11 @@ for (const platform of ["darwin", "win32", "linux"]) {
       await page.emulateMedia({ colorScheme: "light" });
       await page.setViewportSize({ width: 1280, height: 850 });
     }
-    await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
-    const menu = page.getByRole("menu", { name: "浏览器菜单", exact: true });
     assert.equal(
-      await menu
-        .getByRole("menuitem", { name: "设置", exact: true })
-        .locator("svg.lucide-settings")
-        .count(),
-      1,
+      await page.getByRole("button", { name: "浏览器菜单", exact: true }).count(),
+      0,
     );
-    await menu
-      .getByRole("menuitem", { name: "浏览器下载", exact: true })
-      .click();
+    await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
     await panel.waitFor();
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "hidden" });

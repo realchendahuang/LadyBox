@@ -35,17 +35,12 @@ try {
   checks.push("bottom-left update affordance", "single install request without a dialog", "inline ring progress", "private source failure visible");
 
   const downloads = [{ id: "qa-download", name: "report.txt", state: "failed", error: "目标目录暂时无法写入", retryable: true }];
-  let retries = 0, editorRestarts = 0, componentUpdates = 0;
+  let retries = 0, componentUpdates = 0;
   await page.route("**/api/browser/tabs", (route) => route.fulfill({ json: { tabs: state.tabs, active: state.active, downloads } }));
   await page.route("**/api/browser/download-retry", (route) => {
     assert.deepEqual(route.request().postDataJSON(), { id: "qa-download" });
     retries++;
     Object.assign(downloads[0], { state: "saved", retryable: false, error: "", path: "/Users/you/Lady Box/Downloads/report.txt" });
-    return route.fulfill({ json: { ok: true } });
-  });
-  await page.route("**/api/browser/editor-restart", (route) => {
-    assert.equal(route.request().postDataJSON().workspace, state.settings.workspace);
-    editorRestarts++;
     return route.fulfill({ json: { ok: true } });
   });
   await page.route("**/api/environment/versions", (route) => route.fulfill({ json: {
@@ -63,14 +58,7 @@ try {
   assert.equal(retries, 1);
   await page.screenshot({ path: join(output, "download-recovery.png") });
   await page.getByRole("dialog", { name: "下载文件" }).getByRole("button", { name: "关闭面板" }).click();
-  await page.getByRole("button", { name: "打开 .ladybox-workspace 的编辑器", exact: true }).click();
-  await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
-  await page.getByRole("menuitem", { name: "恢复编辑器", exact: true }).click();
-  await page.getByRole("dialog", { name: "重启编辑器？" }).getByRole("button", { name: "重启编辑器", exact: true }).click();
-  await page.getByText("编辑器已恢复", { exact: true }).waitFor();
-  assert.equal(editorRestarts, 1);
-  assert.equal(state.status.vm_running, true);
-  checks.push("download retry reports durable save", "editor recovery leaves VM running");
+  checks.push("download retry reports durable save");
   await page.getByRole("button", { name: "设置", exact: false }).first().click();
   await page.getByRole("button", { name: "环境与恢复", exact: true }).click();
   await page.getByRole("region", { name: "环境版本" }).getByText("需要更新", { exact: true }).waitFor();

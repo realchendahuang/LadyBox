@@ -34,7 +34,12 @@ export const encodings = {
     pseudoEncodingCompressLevel9: -247,
     pseudoEncodingCompressLevel0: -256,
     pseudoEncodingVMwareCursor: 0x574d5664,
-    pseudoEncodingExtendedClipboard: 0xc0a1e5ce
+    pseudoEncodingExtendedClipboard: 0xc0a1e5ce,
+    pseudoEncodingWEBP: -1024,
+    pseudoEncodingTreatLosslessLevel9: -994,
+    pseudoEncodingDynamicQualityMinLevel5: -986,
+    pseudoEncodingDynamicQualityMaxLevel9: -972,
+    pseudoEncodingQOI: -1886
 };
 
 export function encodingName(num) {

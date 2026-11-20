@@ -1,14 +1,14 @@
-# Publish browser assets while the web endpoint is stopped, so clients cannot
-# mix old and new noVNC modules during an upgrade.
-if systemctl is-active --quiet ws-webvnc; then
-  sudo systemctl stop ws-webvnc
+# Clean up legacy display governor, standalone websockify, and X11 IME artifacts when upgrading.
+sudo systemctl disable --now ws-webvnc ws-display-governor 2>/dev/null || true
+sudo rm -f /etc/systemd/system/ws-webvnc.service /etc/systemd/system/ws-display-governor.service \
+  /usr/local/bin/ws-display-governor /usr/local/bin/ws-native-input /usr/local/bin/ws-input-session \
+  /usr/local/lib/native-input.mjs /etc/sudoers.d/ws-input /usr/local/share/ws-webvnc
+if ! command -v Xkasmvnc >/dev/null || ! command -v openbox >/dev/null || ! command -v xrandr >/dev/null || ! command -v xdotool >/dev/null || ! command -v xsettingsd >/dev/null || ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
+  if ! command -v Xkasmvnc >/dev/null; then
+    cage_install_tool kasmvnc
+  fi
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends openbox x11-xserver-utils xdotool libgtk-3-0 gir1.2-gtk-3.0 python3-gi xsettingsd
 fi
-if ! command -v Xtigervnc >/dev/null || ! command -v openbox >/dev/null || ! command -v xrandr >/dev/null || ! command -v xdotool >/dev/null || ! command -v ibus-daemon >/dev/null || ! /usr/bin/python3 -c 'import gi; gi.require_version("IBus", "1.0"); gi.require_version("Gtk", "3.0")' 2>/dev/null; then
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-tools openbox x11-xserver-utils xdotool libgtk-3-0 ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-xlib xsettingsd
-fi
-cage_novnc_root=/usr/share/novnc
-sudo install -d -m 0755 /usr/local/share
-sudo ln -sfn "$cage_novnc_root" /usr/local/share/ws-webvnc
 sudo install -d -m 0755 /etc/workbench /usr/local/lib
 # Apply privacy defaults via recommended policy so Chromium does not advertise
 # Enterprise "Managed by your organization" state to web pages or chrome://management.
@@ -51,11 +51,10 @@ fi
 sudo tee /etc/systemd/system/ws-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
-Wants=ws-display-governor.service
 [Service]
 User=webuser
 ExecStartPre=/usr/bin/rm -f /home/webuser/.vnc/display.sock
-ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xtigervnc :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -interface 127.0.0.1 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
 LogNamespace=workbench
 Restart=on-failure
 UNIT
@@ -89,41 +88,13 @@ After=ws-display.service ws-window-manager.service
 User=webuser
 Environment=DISPLAY=:77
 EnvironmentFile=/etc/workbench/environment
-ExecStart=/usr/local/bin/ws-log-run /usr/local/bin/ws-input-session /usr/bin/node /usr/local/lib/ws-browser-agent.mjs
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/node /usr/local/lib/ws-browser-agent.mjs
 LogNamespace=workbench
 # Let the controller close Chromium and flush its tabs and profile before
 # systemd terminates any remaining child processes.
 KillMode=mixed
 Restart=on-failure
 RestartSec=2
-UNIT
-# Starts, restarts and stops with the display it paces. The display only
-# wants it: a guest without python3-xlib keeps its full refresh rate.
-sudo tee /etc/systemd/system/ws-display-governor.service >/dev/null <<'UNIT'
-[Unit]
-Description=Browser display pacing
-PartOf=ws-display.service
-After=ws-display.service
-[Service]
-User=webuser
-Environment=DISPLAY=:77
-# The browser controller reports here the scrolling it delivers to a page.
-Environment=WS_DISPLAY_ACTIVITY=/home/webuser/.cache/ws-display/activity.sock
-ExecStart=/usr/local/bin/ws-log-run /usr/local/bin/ws-display-governor
-LogNamespace=workbench
-Restart=on-failure
-RestartSec=5
-UNIT
-sudo tee /etc/systemd/system/ws-webvnc.service >/dev/null <<'UNIT'
-[Unit]
-Description=Browser web access
-Requires=ws-display.service
-After=ws-display.service
-[Service]
-User=webuser
-ExecStart=/usr/local/bin/ws-log-run /usr/bin/websockify --web=/usr/local/share/ws-webvnc 127.0.0.1:16080 127.0.0.1:15900
-LogNamespace=workbench
-Restart=on-failure
 UNIT
 sudo systemctl daemon-reload
 

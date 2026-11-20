@@ -1,14 +1,20 @@
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 
+def _check_tcp(host, port):
+    with socket.create_connection((host, port), timeout=2):
+        return
+
+
 def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, timeout=60):
     token = json.loads(Path(config_path).read_text())['token']
     endpoints = endpoints or (
-        ('http://127.0.0.1:16080/vnc.html', False),
+        ('tcp://127.0.0.1:15900', False),
         ('http://127.0.0.1:18500/health', True),
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -16,6 +22,10 @@ def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, time
     while time.monotonic() < deadline:
         try:
             for address, browser in endpoints:
+                if address.startswith('tcp://'):
+                    host, port = address[len('tcp://'):].rsplit(':', 1)
+                    _check_tcp(host, int(port))
+                    continue
                 headers = {'Authorization': 'Bearer ' + token} if browser else {}
                 request = urllib.request.Request(address, headers=headers)
                 with opener.open(request, timeout=2) as response:

@@ -4,7 +4,7 @@ if [[ ! -x /usr/bin/chromium ]]; then
   echo 'Missing chromium; run cage setup first.' >&2
   exit 1
 fi
-for app in Xtigervnc openbox websockify; do
+for app in Xkasmvnc openbox; do
   command -v "$app" >/dev/null || { echo "Missing $app; run cage setup first." >&2; exit 1; }
 done
 # Only apply Simplified Chinese fallback for Chinese locales/languages.
@@ -56,7 +56,7 @@ if [ ! -s "$HOME/.config/workbench/browser-password" ]; then
   (umask 077; od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$HOME/.config/workbench/browser-password")
 fi
 sudo install -d -o webuser -g webuser -m 0700 /home/webuser/.vnc
-cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 077; tigervncpasswd -f > "$HOME/.vnc/passwd"'
+cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 077; /usr/bin/python3 /usr/local/lib/ws-vnc-passwd.py > "$HOME/.vnc/passwd"'
 sudo systemctl stop ws-browser || true
 # Existing images may predate the explicit locale dependency. The scoped
 # maintenance channel can install it while business networking stays closed.
@@ -115,9 +115,8 @@ d["credentials_enable_service"] = False
 d.setdefault("profile", {})["password_manager_enabled"] = False
 p.write_text(json.dumps(d))
 PYCODE
-sudo systemctl reset-failed ws-display ws-window-manager ws-browser ws-webvnc 2>/dev/null || true
-sudo systemctl reset-failed ws-display-governor 2>/dev/null || true
+sudo systemctl reset-failed ws-display ws-window-manager ws-browser 2>/dev/null || true
 sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
-sudo systemctl restart ws-display ws-window-manager ws-browser ws-webvnc
+sudo systemctl restart ws-display ws-window-manager ws-browser
 sudo python3 /usr/local/lib/ws-wait-services.py
 printf 'Services ready. Timezone=%s Locale=%s Browser=%s\n' "$CAGE_TZ" "$CAGE_LOCALE" "$WS_LANGUAGE"

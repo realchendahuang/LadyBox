@@ -100,10 +100,10 @@ try {
   checks.push('returns to Claude Desktop after opening existing tabs or asynchronously creating a new page; pending creation preserves the previous view');
 
   await open.click();
-  await page.getByRole('button', { name: '浏览器菜单', exact: true }).click();
-  await page.getByRole('menuitem', { name: '设置', exact: true }).click();
+  const urlBar = page.getByLabel('网页地址或搜索', { exact: true });
+  await urlBar.fill('cage://settings#appearance');
+  await urlBar.press('Enter');
   const settings = page.getByRole('region', { name: '浏览器设置', exact: true });
-  await settings.getByRole('navigation', { name: '浏览器设置分类' }).getByRole('button', { name: '外观', exact: true }).click();
   await chooseInline(page.getByRole('combobox', { name: '标签栏布局' }), 'vertical');
   await page.getByRole('button', { name: '关闭 设置', exact: true }).click();
   await page.setViewportSize({ width: 820, height: 558 });

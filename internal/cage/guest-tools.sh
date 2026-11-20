@@ -156,6 +156,13 @@ cage_install_tool() (
       if [ "$arch" = arm64 ]; then checksum="$CAGE_GH_ARM64_SHA256"; else checksum="$CAGE_GH_AMD64_SHA256"; fi
       artifact=gh.deb
       ;;
+    kasmvnc)
+      wanted="$CAGE_KASMVNC_VERSION"
+      if command -v Xkasmvnc >/dev/null; then current="$(dpkg-query -W -f='${Version}' kasmvncserver 2>/dev/null || true)"; fi
+      url="https://github.com/kasmtech/KasmVNC/releases/download/v$wanted/kasmvncserver_debian_trixie_${wanted}_${arch}.deb"
+      if [ "$arch" = arm64 ]; then checksum="$CAGE_KASMVNC_ARM64_SHA256"; else checksum="$CAGE_KASMVNC_AMD64_SHA256"; fi
+      artifact=kasmvncserver.deb
+      ;;
     mise)
       wanted="$CAGE_MISE_VERSION"
       if [ -x "$HOME/.local/bin/mise" ]; then

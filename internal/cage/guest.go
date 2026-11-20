@@ -47,14 +47,11 @@ sudo chmod 0755 /usr/local/lib/ws-cli-bin/claude
 //go:embed guest-memory.sh
 var guestMemory string
 
-//go:embed novnc-patch.py
-var novncPatch string
-
-//go:embed clipboard.js
-var clipboardJS string
-
 //go:embed browser-agent.mjs
 var browserAgent string
+
+//go:embed browser-input.mjs
+var browserInput string
 
 //go:embed browser-visibility.mjs
 var browserVisibility string
@@ -65,12 +62,8 @@ var browserWheel string
 //go:embed display-density.mjs
 var displayDensity string
 
-//go:embed display-governor.py
-var displayGovernor string
-
-func displayGovernorScript() string {
-	return "sudo tee /usr/local/bin/ws-display-governor >/dev/null <<'CAGE_DISPLAY_GOVERNOR'\n" + displayGovernor + "\nCAGE_DISPLAY_GOVERNOR\nsudo chmod 0755 /usr/local/bin/ws-display-governor\n"
-}
+//go:embed vnc-passwd.py
+var vncPasswd string
 
 //go:embed browser-private.mjs
 var browserPrivate string
@@ -143,22 +136,6 @@ func DesktopFileReceiver() string { return desktopFiles }
 //go:embed desktop-downloads.py
 var desktopDownloads string
 
-//go:embed native-ime.py
-var nativeIME string
-
-//go:embed native-ime-session.sh
-var nativeIMESession string
-
-//go:embed native-input.mjs
-var nativeInputClient string
-
-func nativeInputScript() string {
-	return "\nsudo tee /usr/local/bin/ws-native-input >/dev/null <<'CAGE_NATIVE_INPUT'\n" + nativeIME + "\nCAGE_NATIVE_INPUT\nsudo chmod 0755 /usr/local/bin/ws-native-input\n" +
-		"sudo tee /usr/local/bin/ws-input-session >/dev/null <<'CAGE_INPUT_SESSION'\n" + nativeIMESession + "\nCAGE_INPUT_SESSION\nsudo chmod 0755 /usr/local/bin/ws-input-session\n" +
-		"sudo tee /usr/local/lib/native-input.mjs >/dev/null <<'CAGE_INPUT_CLIENT'\n" + nativeInputClient + "\nCAGE_INPUT_CLIENT\n" +
-		"printf 'webuser ALL=(devuser) NOPASSWD: /usr/local/bin/ws-native-input --request, /usr/local/bin/ws-native-input --relay\\n' | sudo tee /etc/sudoers.d/ws-input >/dev/null\nsudo chmod 0440 /etc/sudoers.d/ws-input\n"
-}
-
 func fileInputScript() string {
 	return "\nsudo tee /usr/local/bin/ws-desktop-files >/dev/null <<'CAGE_DESKTOP_FILES'\n" + desktopFiles + "\nCAGE_DESKTOP_FILES\nsudo chmod 0755 /usr/local/bin/ws-desktop-files\n" +
 		"sudo tee /usr/local/lib/ws-desktop-downloads.py >/dev/null <<'CAGE_DESKTOP_DOWNLOADS'\n" + desktopDownloads + "\nCAGE_DESKTOP_DOWNLOADS\n" +
@@ -166,7 +143,7 @@ func fileInputScript() string {
 }
 
 func imageInputScript() string {
-	return nativeInputScript() + fileInputScript() + "\nsudo tee /usr/local/bin/ws-image-input >/dev/null <<'CAGE_IMAGE_INPUT'\n" + imageInput + "\nCAGE_IMAGE_INPUT\nsudo chmod 0755 /usr/local/bin/ws-image-input\n"
+	return fileInputScript() + "\nsudo tee /usr/local/bin/ws-image-input >/dev/null <<'CAGE_IMAGE_INPUT'\n" + imageInput + "\nCAGE_IMAGE_INPUT\nsudo chmod 0755 /usr/local/bin/ws-image-input\n"
 }
 
 //go:embed guest-open.sh
@@ -181,20 +158,25 @@ func guestOpenScript() string {
 }
 
 func browserServices() string {
-	return deviceObservationScript() + "sudo tee /usr/local/lib/ws-wait-services.py >/dev/null <<'CAGE_WAIT_SERVICES'\n" + guestWaitServices + "\nCAGE_WAIT_SERVICES\n" + toolInstallFunctions() + "\n" + "sudo tee /usr/local/lib/browser-visibility.mjs >/dev/null <<'CAGE_BROWSER_VISIBILITY'\n" + browserVisibility + "\nCAGE_BROWSER_VISIBILITY\nsudo tee /usr/local/lib/browser-wheel.mjs >/dev/null <<'CAGE_BROWSER_WHEEL'\n" + browserWheel + "\nCAGE_BROWSER_WHEEL\nsudo tee /usr/local/lib/display-density.mjs >/dev/null <<'CAGE_DISPLAY_DENSITY'\n" + displayDensity + "\nCAGE_DISPLAY_DENSITY\n" + displayGovernorScript() + "\nsudo tee /usr/local/lib/browser-extensions.mjs >/dev/null <<'CAGE_BROWSER_EXTENSIONS'\n" + browserExtensions + "\nCAGE_BROWSER_EXTENSIONS\n" + "\nsudo tee /usr/local/lib/browser-extension-archive.py >/dev/null <<'CAGE_EXTENSION_ARCHIVE'\n" + browserExtensionArchive + "\nCAGE_EXTENSION_ARCHIVE\n" + "\nsudo tee /usr/local/lib/browser-private.mjs >/dev/null <<'CAGE_BROWSER_PRIVATE'\n" + browserPrivate + "\nCAGE_BROWSER_PRIVATE\n" + "\nsudo tee /usr/local/lib/browser-cookies.mjs >/dev/null <<'CAGE_BROWSER_COOKIES'\n" + browserCookies + "\nCAGE_BROWSER_COOKIES\n" + guestMemory + "\n" + guestDiagnostics() + guestOpenScript() + splitExtensionScript() + browserClipboardScript() + imageInputScript() + "\nsudo tee /usr/local/lib/browser-uploads.mjs >/dev/null <<'CAGE_BROWSER_UPLOADS'\n" + browserUploads + "\nCAGE_BROWSER_UPLOADS\n" + guestServices + "\nsudo tee /usr/local/lib/browser-downloads.mjs >/dev/null <<'CAGE_BROWSER_DOWNLOADS'\n" + browserDownloads + "\nCAGE_BROWSER_DOWNLOADS\n" + "\nsudo tee /usr/local/lib/browser-audit.mjs >/dev/null <<'CAGE_BROWSER_AUDIT'\n" + browserAudit + "\nCAGE_BROWSER_AUDIT\n" + "\nsudo tee /usr/local/lib/ws-browser-agent.mjs >/dev/null <<'CAGE_BROWSER_AGENT'\n" + browserAgent + "\nCAGE_BROWSER_AGENT\n" + "sudo tee /usr/local/bin/ws-save-download >/dev/null <<'CAGE_DOWNLOAD_HELPER'\n" + saveDownload + "\nCAGE_DOWNLOAD_HELPER\nsudo chmod 0755 /usr/local/bin/ws-save-download\nprintf 'webuser ALL=(root) NOPASSWD: /usr/local/bin/ws-save-download *\\n' | sudo tee /etc/sudoers.d/ws-download >/dev/null\nsudo chmod 0440 /etc/sudoers.d/ws-download\n" + "\nsudo python3 - \"$cage_novnc_root\" <<'CAGE_NOVNC_PATCH'\n" + novncPatch + "\nCAGE_NOVNC_PATCH\n" + "\nsudo tee \"$cage_novnc_root/ws-clipboard.js\" >/dev/null <<'CAGE_CLIPBOARD_JS'\n" + clipboardJS + "\nCAGE_CLIPBOARD_JS\n" + `sudo python3 - <<'PYCODE'
-from pathlib import Path
-import re
-p = Path("/usr/share/novnc/vnc.html")
-s = p.read_text()
-tag = '<script type="module" src="ws-clipboard.js?ws=8"></script>'
-pattern = r'<script type="module" src="(?:ws|cage)-clipboard\.js(?:\?(?:ws|cage)=\d+)?"></script>'
-if re.search(pattern, s):
-    s = re.sub(pattern, lambda _: tag, s)
-else:
-    s = s.replace("</body>", tag + "\n</body>")
-p.write_text(s)
-PYCODE
-`
+	return deviceObservationScript() +
+		"sudo tee /usr/local/lib/ws-vnc-passwd.py >/dev/null <<'CAGE_VNC_PASSWD'\n" + vncPasswd + "\nCAGE_VNC_PASSWD\n" +
+		"sudo tee /usr/local/lib/ws-wait-services.py >/dev/null <<'CAGE_WAIT_SERVICES'\n" + guestWaitServices + "\nCAGE_WAIT_SERVICES\n" +
+		toolInstallFunctions() + "\n" +
+		"sudo tee /usr/local/lib/browser-visibility.mjs >/dev/null <<'CAGE_BROWSER_VISIBILITY'\n" + browserVisibility + "\nCAGE_BROWSER_VISIBILITY\n" +
+		"sudo tee /usr/local/lib/browser-input.mjs >/dev/null <<'CAGE_BROWSER_INPUT'\n" + browserInput + "\nCAGE_BROWSER_INPUT\n" +
+		"sudo tee /usr/local/lib/browser-wheel.mjs >/dev/null <<'CAGE_BROWSER_WHEEL'\n" + browserWheel + "\nCAGE_BROWSER_WHEEL\n" +
+		"sudo tee /usr/local/lib/display-density.mjs >/dev/null <<'CAGE_DISPLAY_DENSITY'\n" + displayDensity + "\nCAGE_DISPLAY_DENSITY\n" +
+		"sudo tee /usr/local/lib/browser-extensions.mjs >/dev/null <<'CAGE_BROWSER_EXTENSIONS'\n" + browserExtensions + "\nCAGE_BROWSER_EXTENSIONS\n" +
+		"\nsudo tee /usr/local/lib/browser-extension-archive.py >/dev/null <<'CAGE_EXTENSION_ARCHIVE'\n" + browserExtensionArchive + "\nCAGE_EXTENSION_ARCHIVE\n" +
+		"\nsudo tee /usr/local/lib/browser-private.mjs >/dev/null <<'CAGE_BROWSER_PRIVATE'\n" + browserPrivate + "\nCAGE_BROWSER_PRIVATE\n" +
+		"\nsudo tee /usr/local/lib/browser-cookies.mjs >/dev/null <<'CAGE_BROWSER_COOKIES'\n" + browserCookies + "\nCAGE_BROWSER_COOKIES\n" +
+		guestMemory + "\n" + guestDiagnostics() + guestOpenScript() + splitExtensionScript() + browserClipboardScript() + imageInputScript() +
+		"\nsudo tee /usr/local/lib/browser-uploads.mjs >/dev/null <<'CAGE_BROWSER_UPLOADS'\n" + browserUploads + "\nCAGE_BROWSER_UPLOADS\n" +
+		guestServices +
+		"\nsudo tee /usr/local/lib/browser-downloads.mjs >/dev/null <<'CAGE_BROWSER_DOWNLOADS'\n" + browserDownloads + "\nCAGE_BROWSER_DOWNLOADS\n" +
+		"\nsudo tee /usr/local/lib/browser-audit.mjs >/dev/null <<'CAGE_BROWSER_AUDIT'\n" + browserAudit + "\nCAGE_BROWSER_AUDIT\n" +
+		"\nsudo tee /usr/local/lib/ws-browser-agent.mjs >/dev/null <<'CAGE_BROWSER_AGENT'\n" + browserAgent + "\nCAGE_BROWSER_AGENT\n" +
+		"sudo tee /usr/local/bin/ws-save-download >/dev/null <<'CAGE_DOWNLOAD_HELPER'\n" + saveDownload + "\nCAGE_DOWNLOAD_HELPER\nsudo chmod 0755 /usr/local/bin/ws-save-download\nprintf 'webuser ALL=(root) NOPASSWD: /usr/local/bin/ws-save-download *\\n' | sudo tee /etc/sudoers.d/ws-download >/dev/null\nsudo chmod 0440 /etc/sudoers.d/ws-download\n"
 }
 
 var GuestSetup = APTBootstrapScript + "\n" + guestDependencies + "\n" + browserServices()
@@ -277,7 +259,7 @@ sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null
 ` + APTBootstrapScript + ToolInstallPrelude() + `
 sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get update </dev/null
 cage_install_chromium
-sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends python3-xlib </dev/null || echo 'python3-xlib is unavailable; displays keep their full refresh rate.' >&2
+cage_install_tool kasmvnc
 sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends xsettingsd </dev/null || echo 'xsettingsd is unavailable; displays keep their configured density.' >&2
 cage_install_tool mise
 cage_install_tool gh

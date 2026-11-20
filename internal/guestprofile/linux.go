@@ -39,10 +39,11 @@ func (p *Profile) Linux(script string) string {
 	script = strings.ReplaceAll(script, "ws_audio_out", p.AudioName)
 	script = strings.ReplaceAll(script, "sink_properties=device.description=Audio", `sink_properties="device.description='`+p.AudioDescription+`'"`)
 	script = strings.ReplaceAll(script, "2880x1800", fmt.Sprintf("%dx%d", p.DisplayWidth, p.DisplayHeight))
+	script = strings.ReplaceAll(script, "-geometry 1440x900 ", fmt.Sprintf("-geometry %dx%d ", p.DisplayWidth, p.DisplayHeight))
 	script = strings.ReplaceAll(script, "--window-size=1440,900", fmt.Sprintf("--window-size=%d,%d", p.BrowserWidth, p.BrowserHeight))
 	if p.GPUBackend == "virgl" {
-		script = strings.ReplaceAll(script, "/usr/bin/Xtigervnc :77 -geometry ", "/usr/bin/Xtigervnc :77 -rendernode /dev/dri/renderD128 -geometry ")
-		script = strings.ReplaceAll(script, `Xtigervnc "$DISPLAY" -geometry `, `Xtigervnc "$DISPLAY" -rendernode /dev/dri/renderD128 -geometry `)
+		script = strings.ReplaceAll(script, "/usr/bin/Xkasmvnc :77 -geometry ", "/usr/bin/Xkasmvnc :77 -hw3d -drinode /dev/dri/renderD128 -geometry ")
+		script = strings.ReplaceAll(script, `Xkasmvnc "$DISPLAY" -geometry `, `Xkasmvnc "$DISPLAY" -hw3d -drinode /dev/dri/renderD128 -geometry `)
 		// Dependencies and both accounts must exist before checking DRI3.
 		marker := "# Apply privacy defaults via recommended policy so Chromium does not advertise"
 		if !strings.Contains(script, "# CAGE_VIRGL_SETUP") {
@@ -74,9 +75,9 @@ func (p *Profile) Linux(script string) string {
 
 func (p *Profile) virGLSetup() string {
 	return `# CAGE_VIRGL_SETUP
-cage_vnc_help=$(/usr/bin/Xtigervnc -help 2>&1 || true)
-if ! printf '%s' "$cage_vnc_help" | grep -qi rendernode; then
-  echo 'This guest needs TigerVNC with DRI3 rendernode support; select a newer Linux image.' >&2
+cage_vnc_help=$(/usr/bin/Xkasmvnc -help 2>&1 || true)
+if ! printf '%s' "$cage_vnc_help" | grep -qi drinode; then
+  echo 'This guest needs KasmVNC with DRI3 drinode support; select a newer Linux image.' >&2
   exit 1
 fi
 test -c /dev/dri/renderD128 || { echo 'VirGL render node is unavailable in this guest.' >&2; exit 1; }

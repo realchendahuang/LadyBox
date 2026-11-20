@@ -4,23 +4,17 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
-  Cookie,
   FolderOpen,
   Globe2,
   Maximize2,
-  MoreHorizontal,
   PanelLeftOpen,
   Plus,
-  Puzzle,
   RefreshCw,
   ScanEye,
-  Settings,
   X,
 } from "lucide-react";
-import type { KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { BrowserCookies } from "./browser-cookies";
+import type { ReactNode, RefObject } from "react";
+import { useEffect, useState } from "react";
 import { BrowserDownloads, type DownloadItem } from "./browser-downloads";
 import brandLogo from "./logo.png";
 import { BTN_ICON } from "./panel-ui";
@@ -263,14 +257,10 @@ export interface BrowserHeaderProps {
   onNewPrivate: () => void;
   onNewRegular: () => void;
   onCloseBrowser?: () => void;
-  onSettings: (section?: string) => void;
   onReload?: () => void;
   downloads?: DownloadItem[];
   onStatus: (message: string) => void;
 }
-
-const MENU_ITEM_CLASS =
-  "browser-menu-item flex items-center justify-start w-full min-h-control-md gap-2 px-2 py-1 border-0 rounded-xs bg-transparent text-ink text-sm text-left cursor-[var(--control-cursor,default)] hover:bg-hover hover:text-strong focus-visible:bg-hover focus-visible:text-strong disabled:opacity-45 [&>svg]:flex-none [&>svg]:text-muted";
 
 export function BrowserHeader({
   tab,
@@ -301,18 +291,11 @@ export function BrowserHeader({
   onNewPrivate,
   onNewRegular,
   onCloseBrowser,
-  onSettings,
   onReload,
   downloads,
   onStatus,
 }: BrowserHeaderProps) {
   const [address, setAddress] = useState("");
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const [cookiesOpen, setCookiesOpen] = useState(false);
-  const [cookiesPos, setCookiesPos] = useState({ top: 72, left: 12 });
-  const toolsTrigger = useRef<HTMLButtonElement>(null);
-  const toolsMenu = useRef<HTMLDivElement>(null);
-  const cookiesPopover = useRef<HTMLDivElement>(null);
 
   const url = tab.url === "about:blank" ? "" : tab.url || "";
 
@@ -320,119 +303,6 @@ export function BrowserHeader({
     void tab.id;
     setAddress(url);
   }, [tab.id, url]);
-
-  useEffect(() => {
-    void tab.id;
-    setToolsOpen(false);
-    setCookiesOpen(false);
-  }, [tab.id]);
-
-  useEffect(() => {
-    if (!toolsOpen) return undefined;
-    toolsMenu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target instanceof Node ? event.target : null;
-      if (!toolsMenu.current?.contains(target) && !toolsTrigger.current?.contains(target)) {
-        setToolsOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, [toolsOpen]);
-
-  useLayoutEffect(() => {
-    if (!cookiesOpen) return undefined;
-    const positionCookies = () => {
-      const anchor = toolsTrigger.current;
-      if (!anchor?.isConnected) return;
-      const rect = anchor.getBoundingClientRect();
-      const width = Math.min(440, window.innerWidth - 24);
-      const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
-      const top = Math.min(rect.bottom + 6, window.innerHeight - 120);
-      setCookiesPos({ top, left });
-    };
-    positionCookies();
-    window.addEventListener("resize", positionCookies);
-    return () => window.removeEventListener("resize", positionCookies);
-  }, [cookiesOpen]);
-
-  useEffect(() => {
-    if (!cookiesOpen) return undefined;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setCookiesOpen(false);
-        toolsTrigger.current?.focus();
-      }
-    };
-    const onOutside = (event: PointerEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (
-        cookiesPopover.current?.contains(target) ||
-        toolsTrigger.current?.contains(target) ||
-        target?.closest('[role="listbox"]')
-      ) {
-        return;
-      }
-      setCookiesOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onOutside);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onOutside);
-    };
-  }, [cookiesOpen]);
-
-  const menuKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Tab") {
-      setTimeout(() => {
-        if (
-          !toolsMenu.current?.contains(document.activeElement) &&
-          document.activeElement !== toolsTrigger.current
-        ) {
-          setToolsOpen(false);
-        }
-      }, 0);
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      setToolsOpen(false);
-      toolsTrigger.current?.focus();
-      return;
-    }
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.getAttribute("role") !== "menuitem" || !toolsMenu.current) return;
-    const items = Array.from(
-      toolsMenu.current.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'),
-    );
-    const index = items.indexOf(target as HTMLElement);
-    if (index < 0 || !items.length) return;
-    const next =
-      event.key === "ArrowDown"
-        ? (index + 1) % items.length
-        : event.key === "ArrowUp"
-          ? (index - 1 + items.length) % items.length
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? items.length - 1
-              : -1;
-    if (next >= 0) {
-      event.preventDefault();
-      items[next]?.focus();
-    }
-  };
-
-  const handleMenuClick = (event: MouseEvent<HTMLDivElement>) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('[role="menuitem"]')) {
-      setToolsOpen(false);
-      toolsTrigger.current?.focus();
-    }
-  };
 
   const closeButton = onCloseBrowser && (
     <button
@@ -559,128 +429,21 @@ export function BrowserHeader({
         <BrowserDownloads downloads={downloads} ready={ready && !busy} onStatus={onStatus} />
         <button
           type="button"
-          className={`${BTN_ICON} browser-more-trigger flex-none aria-[expanded='true']:bg-selected`}
-          aria-label="浏览器菜单"
-          title="浏览器菜单"
-          ref={toolsTrigger}
-          aria-haspopup="menu"
-          aria-expanded={toolsOpen}
-          aria-controls={`browser-menu-${tab.id}`}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setToolsOpen(true);
-              if (toolsOpen) {
-                toolsMenu.current
-                  ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
-                  ?.focus();
-              }
-            }
-          }}
-          onClick={() => {
-            setCookiesOpen(false);
-            setToolsOpen(!toolsOpen);
-          }}
+          className={`${BTN_ICON} browser-private-toggle flex-none`}
+          aria-label={tab.incognito ? "新建普通标签" : "新建无痕标签"}
+          title={tab.incognito ? "新建普通标签" : "新建无痕标签"}
+          disabled={!ready || busy}
+          onClick={tab.incognito ? onNewRegular : onNewPrivate}
         >
-          <MoreHorizontal size={15} aria-hidden="true" />
+          {tab.incognito ? (
+            <Globe2 size={15} aria-hidden="true" />
+          ) : (
+            <ScanEye size={15} aria-hidden="true" />
+          )}
         </button>
         {vertical && exitButton}
         {vertical && closeButton}
-        <div
-          className="browser-more-menu absolute top-[calc(100%+4px)] right-2 z-[42] hidden [&:not([hidden])]:grid w-[min(216px,calc(100%-16px))] max-h-[70vh] overflow-y-auto shadow-popover p-1 rounded-md border border-ds-card-border bg-paper"
-          hidden={!toolsOpen}
-          ref={toolsMenu}
-          id={`browser-menu-${tab.id}`}
-          role="menu"
-          aria-label="浏览器菜单"
-          onKeyDown={menuKey}
-          onClick={handleMenuClick}
-        >
-          <div className="browser-more-actions grid gap-px">
-            <button
-              type="button"
-              className={MENU_ITEM_CLASS}
-              role="menuitem"
-              disabled={!ready || busy}
-              onClick={onNewPrivate}
-            >
-              <ScanEye size={14} aria-hidden="true" />
-              新建无痕标签
-            </button>
-            {tab.incognito && (
-              <button
-                type="button"
-                className={MENU_ITEM_CLASS}
-                role="menuitem"
-                disabled={!ready || busy}
-                onClick={onNewRegular}
-              >
-                <Globe2 size={14} aria-hidden="true" />
-                新建普通标签
-              </button>
-            )}
-            {!tab.login && tab.kind !== "browser-settings" && (
-              <button
-                type="button"
-                className={MENU_ITEM_CLASS}
-                role="menuitem"
-                disabled={!ready || busy}
-                onClick={() => setCookiesOpen(true)}
-              >
-                <Cookie size={14} aria-hidden="true" />
-                管理 Cookie
-              </button>
-            )}
-            <button
-              type="button"
-              className={MENU_ITEM_CLASS}
-              role="menuitem"
-              disabled={!ready || busy}
-              onClick={() => onSettings("extensions")}
-            >
-              <Puzzle size={14} aria-hidden="true" />
-              扩展
-            </button>
-            <BrowserDownloads
-              menu
-              anchorRef={toolsTrigger}
-              downloads={downloads}
-              ready={ready && !busy}
-              onStatus={onStatus}
-            />
-          </div>
-          <div className="browser-settings-menu-row border-t border-ds-hairline mt-1 pt-1">
-            <button
-              type="button"
-              className={MENU_ITEM_CLASS}
-              role="menuitem"
-              disabled={!ready || busy}
-              onClick={() => onSettings("general")}
-            >
-              <Settings size={14} aria-hidden="true" />
-              设置
-            </button>
-          </div>
-        </div>
       </div>
-      {cookiesOpen &&
-        createPortal(
-          <div
-            ref={cookiesPopover}
-            className="browser-cookies-popover fixed z-[44] w-[min(440px,calc(100vw-24px))] max-h-[calc(100dvh-96px)] overflow-auto rounded-lg shadow-popover bg-paper"
-            style={{ top: cookiesPos.top, left: cookiesPos.left }}
-          >
-            <BrowserCookies
-              key={`${tab.id}:${tab.url}`}
-              tab={tab}
-              onClose={() => {
-                setCookiesOpen(false);
-                toolsTrigger.current?.focus();
-              }}
-            />
-          </div>,
-          document.body,
-        )}
       {menu}
       {busy && <div className="progress-line" />}
     </header>

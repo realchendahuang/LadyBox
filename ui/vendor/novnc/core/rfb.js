@@ -480,14 +480,29 @@ export default class RFB extends EventTargetMixin {
     // Send a key press. If 'down' is not specified then send a down key
     // followed by an up key.
     sendKey(keysym, code, down) {
+        if (this._cageInputChain) {
+            this._cageQueueInput(() => this._cageSendKey(keysym, code, down));
+            return;
+        }
+        this._cageSendKey(keysym, code, down);
+    }
+
+    _cageSendKey(keysym, code, down) {
         if (this._rfbConnectionState !== 'connected' || this._viewOnly) { return; }
 
         if (down === undefined) {
-            this.sendKey(keysym, code, true);
-            this.sendKey(keysym, code, false);
+            this._cageSendKey(keysym, code, true);
+            this._cageSendKey(keysym, code, false);
             return;
         }
 
+        // Track modifiers when they actually reach the wire, including keys
+        // waiting behind text transfers. Host key state may already be newer.
+        if (keysym >= 0xffe1 && keysym <= 0xffee) {
+            this._cageModifiers ||= new Map();
+            if (down) this._cageModifiers.set(code, keysym);
+            else this._cageModifiers.delete(code);
+        }
         const scancode = XtScancode[code];
 
         if (this._qemuExtKeyEventSupported && scancode) {
@@ -506,12 +521,94 @@ export default class RFB extends EventTargetMixin {
         }
     }
 
+    cageSetKeyboardTarget(target) {
+        this._keyboard.ungrab();
+        this._cageKeyboardTarget = target || this._canvas;
+        this._keyboard = new Keyboard(this._cageKeyboardTarget);
+        this._keyboard.onkeyevent = this._handleKeyEvent.bind(this);
+        if (this._rfbConnectionState === 'connected' && !this._viewOnly) {
+            this._keyboard.grab();
+        }
+    }
+
     focus(options) {
-        this._canvas.focus(options);
+        (this._cageKeyboardTarget || this._canvas).focus(options);
     }
 
     blur() {
-        this._canvas.blur();
+        (this._cageKeyboardTarget || this._canvas).blur();
+    }
+
+    // Cage: serialize the clipboard notification, data transfer and paste.
+    // A server fence confirms it has processed the provided clipboard data.
+    _cageQueueInput(action) {
+        const result = (this._cageInputChain || Promise.resolve()).then(action);
+        this._cageInputChain = result;
+        const clear = () => {
+            if (this._cageInputChain === result) this._cageInputChain = null;
+        };
+        // A failed text transfer also cancels keys/clicks already queued behind
+        // it, so an Enter cannot submit a form with the committed text missing.
+        result.then(clear, clear);
+        return result;
+    }
+
+    cageRunInput(action) {
+        return this._cageQueueInput(() => this._cageRunInput(action));
+    }
+
+    async _cageRunInput(action) {
+        if (this._rfbConnectionState !== 'connected' || this._viewOnly || !this._supportsFence)
+            throw new Error('Input transport is not ready');
+        // Flush preceding VNC clicks/keys before a browser text insertion.
+        await new Promise((resolve, reject) => {
+            const id = 'cage-input-' + (this._cageInputSequence = (this._cageInputSequence || 0) + 1);
+            const timer = setTimeout(() => {
+                this._cageInputFence = null;
+                reject(new Error('Input fence timed out'));
+            }, 4000);
+            this._cageInputFence = { id, timer, resolve };
+            RFB.messages.clientFence(this._sock, (1 << 31) | 1, id);
+        });
+        if (this._rfbConnectionState !== 'connected') throw new Error('Input disconnected');
+        return action((...key) => this._cageSendKey(...key));
+    }
+
+    cagePasteContent(content, pasteImage, valid, pasteText) {
+        // Reserve the queue before asynchronous host clipboard/image decoding.
+        // Keep a rejection handler attached even if an earlier input fails.
+        const pending = Promise.resolve(content).then(value => ({value}), error => ({error}));
+        return this._cageQueueInput(async () => {
+            const {value, error} = await pending;
+            if (error) throw error;
+            if (!valid()) throw new Error('Input target changed');
+            if (value.png || value.files || value.fileSelection) return this._cageRunInput(() => pasteImage(value));
+            if (pasteText) return this._cageRunInput(() => pasteText(value.text || ''));
+            return this._cagePasteText(value.text || '');
+        });
+    }
+
+    cagePasteText(text) {
+        return this._cageQueueInput(() => this._cagePasteText(text));
+    }
+
+    _cagePasteText(text) {
+        return new Promise((resolve, reject) => {
+            if (this._rfbConnectionState !== 'connected' || this._viewOnly ||
+                !this._supportsFence ||
+                !this._clipboardServerCapabilitiesActions[extendedClipboardActionNotify] ||
+                !this._clipboardServerCapabilitiesActions[extendedClipboardActionProvide]) {
+                reject(new Error('Clipboard transport is not ready'));
+                return;
+            }
+            const id = 'cage-paste-' + (this._cagePasteSequence = (this._cagePasteSequence || 0) + 1);
+            const timer = setTimeout(() => {
+                if (this._cagePasteJob?.id === id) this._cagePasteJob = null;
+                reject(new Error('Remote application did not accept the paste'));
+            }, 4000);
+            this._cagePasteJob = {id, timer, resolve, phase: 'data'};
+            this.clipboardPasteFrom(text);
+        });
     }
 
     clipboardPasteFrom(text) {
@@ -1222,6 +1319,14 @@ export default class RFB extends EventTargetMixin {
     }
 
     _sendMouse(x, y, mask) {
+        if (this._cageInputChain) {
+            this._cageQueueInput(() => this._cageSendMouse(x, y, mask));
+            return;
+        }
+        this._cageSendMouse(x, y, mask);
+    }
+
+    _cageSendMouse(x, y, mask) {
         if (this._rfbConnectionState !== 'connected') { return; }
         if (this._viewOnly) { return; } // View only, skip mouse events
 
@@ -2347,6 +2452,13 @@ export default class RFB extends EventTargetMixin {
         // Psuedo-encoding settings
         encs.push(encodings.pseudoEncodingQualityLevel0 + this._qualityLevel);
         encs.push(encodings.pseudoEncodingCompressLevel0 + this._compressionLevel);
+        if (this._fbDepth == 24) {
+            encs.push(encodings.pseudoEncodingQOI);
+            encs.push(encodings.pseudoEncodingWEBP);
+            encs.push(encodings.pseudoEncodingTreatLosslessLevel9);
+            encs.push(encodings.pseudoEncodingDynamicQualityMinLevel5);
+            encs.push(encodings.pseudoEncodingDynamicQualityMaxLevel9);
+        }
 
         encs.push(encodings.pseudoEncodingDesktopSize);
         encs.push(encodings.pseudoEncodingLastRect);
@@ -2501,6 +2613,10 @@ export default class RFB extends EventTargetMixin {
 
                     if (formats & extendedClipboardFormatText) {
                         RFB.messages.extendedClipboardProvide(this._sock, [extendedClipboardFormatText], [this._clipboardText]);
+                        if (this._cagePasteJob?.phase === 'data') {
+                            this._cagePasteJob.phase = 'fence';
+                            RFB.messages.clientFence(this._sock, (1 << 31) | 1, this._cagePasteJob.id);
+                        }
                     }
                 }
 
@@ -2623,6 +2739,38 @@ export default class RFB extends EventTargetMixin {
          */
 
         if (!(flags & (1<<31))) {
+            const input = this._cageInputFence;
+            if (input && payload === input.id) {
+                clearTimeout(input.timer);
+                this._cageInputFence = null;
+                input.resolve();
+                return true;
+            }
+            if (payload.startsWith('cage-input-')) return true;
+            const job = this._cagePasteJob;
+            if (job && job.phase === 'fence' && payload === job.id) {
+                // Punctuation can commit while Shift is still physically held.
+                // Paste with a plain Ctrl+V, then restore the wire modifiers;
+                // queued host key releases will follow in their normal order.
+                const modifiers = [...(this._cageModifiers || [])];
+                for (const [code, sym] of modifiers) this._cageSendKey(sym, code, false);
+                this._cageSendKey(0xffe3, 'ControlLeft', true);
+                this._cageSendKey(0x76, 'KeyV', true);
+                this._cageSendKey(0x76, 'KeyV', false);
+                this._cageSendKey(0xffe3, 'ControlLeft', false);
+                for (const [code, sym] of modifiers) this._cageSendKey(sym, code, true);
+                job.phase = 'keys';
+                RFB.messages.clientFence(this._sock, (1 << 31) | 1, job.id + '-keys');
+                return true;
+            }
+            if (job && job.phase === 'keys' && payload === job.id + '-keys') {
+                clearTimeout(job.timer);
+                this._cagePasteJob = null;
+                job.resolve();
+                return true;
+            }
+            // A late acknowledgement after a timeout must not disconnect.
+            if (payload.startsWith('cage-paste-')) return true;
             return this._fail("Unexpected fence response");
         }
 

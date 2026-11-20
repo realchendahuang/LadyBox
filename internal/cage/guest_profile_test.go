@@ -20,7 +20,7 @@ func TestConfiguredGuestScripts(t *testing.T) {
 				t.Fatalf("%s retains %q", name, bad)
 			}
 		}
-		for _, want := range []string{`"-u", "alex", "/usr/local/bin/ws-native-input"`, "User=web\n", "/home/alex", "--window-size=1280,720", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tab Layout"`, "1920x1080"} {
+		for _, want := range []string{"/usr/local/lib/browser-input.mjs", "User=web\n", "/home/alex", "--window-size=1280,720", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tab Layout"`, "1920x1080"} {
 			if !strings.Contains(script, want) {
 				t.Fatalf("%s misses %q", name, want)
 			}
@@ -44,12 +44,12 @@ func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 		t.Fatal("initial browser account does not use the selected home")
 	}
 	for name, script := range map[string]string{"setup": c.SetupScript(), "start": c.StartScript()} {
-		dependencies := strings.Index(script, "apt-get install -y --no-install-recommends tigervnc")
+		dependencies := strings.Index(script, "apt-get install -y --no-install-recommends openbox")
 		dri := strings.Index(script, "# CAGE_VIRGL_SETUP")
 		if dependencies < 0 || dri <= dependencies {
-			t.Fatalf("%s checks DRI3 before installing TigerVNC", name)
+			t.Fatalf("%s checks DRI3 before installing KasmVNC", name)
 		}
-		for _, want := range []string{"/home/projects", "/home/browsing", "--use-angle=gl", "/usr/bin/Xtigervnc :77 -rendernode /dev/dri/renderD128"} {
+		for _, want := range []string{"/home/projects", "/home/browsing", "--use-angle=gl", "/usr/bin/Xkasmvnc :77 -hw3d -drinode /dev/dri/renderD128"} {
 			if !strings.Contains(script, want) {
 				t.Fatalf("%s misses the configured graphics/home path %q", name, want)
 			}

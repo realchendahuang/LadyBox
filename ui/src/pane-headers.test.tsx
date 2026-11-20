@@ -76,13 +76,14 @@ describe("PaneHeaders", () => {
     expect(onNew).toHaveBeenCalledTimes(1);
   });
 
-  it("renders BrowserHeader navigation form, incognito badge, and browser tools menu", () => {
+  it("renders BrowserHeader navigation form, incognito badge, and incognito toggle", () => {
     const onNavigate = vi.fn();
     const action = vi.fn();
-    const onSettings = vi.fn();
+    const onNewPrivate = vi.fn();
+    const onNewRegular = vi.fn();
     const client = createAppQueryClient();
 
-    render(
+    const { rerender } = render(
       <QueryClientProvider client={client}>
         <BrowserHeader
           tab={{
@@ -115,9 +116,8 @@ describe("PaneHeaders", () => {
           action={action}
           onNavigate={onNavigate}
           onOpen={vi.fn()}
-          onNewPrivate={vi.fn()}
-          onNewRegular={vi.fn()}
-          onSettings={onSettings}
+          onNewPrivate={onNewPrivate}
+          onNewRegular={onNewRegular}
           onStatus={vi.fn()}
         />
       </QueryClientProvider>,
@@ -133,9 +133,51 @@ describe("PaneHeaders", () => {
     fireEvent.click(screen.getByRole("button", { name: "后退" }));
     expect(action).toHaveBeenCalledWith("/browser/back", { id: "b-inc" });
 
-    fireEvent.click(screen.getByRole("button", { name: "浏览器菜单" }));
-    expect(screen.getByRole("menu", { name: "浏览器菜单" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitem", { name: "设置" }));
-    expect(onSettings).toHaveBeenCalledWith("general");
+    expect(screen.queryByRole("button", { name: "浏览器菜单" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新建普通标签" }));
+    expect(onNewRegular).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserHeader
+          tab={{
+            id: "b-reg",
+            kind: "web",
+            title: "Regular",
+            url: "https://example.com/",
+            incognito: false,
+          }}
+          tabs={[
+            {
+              id: "b-reg",
+              kind: "web",
+              title: "Regular",
+              url: "https://example.com/",
+              incognito: false,
+            },
+          ]}
+          metadata={{}}
+          ready
+          back={false}
+          forward={false}
+          splitDrag={noopSplitDrag}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          onRename={vi.fn()}
+          onPin={vi.fn()}
+          onReorder={vi.fn()}
+          onNew={vi.fn()}
+          action={action}
+          onNavigate={onNavigate}
+          onOpen={vi.fn()}
+          onNewPrivate={onNewPrivate}
+          onNewRegular={onNewRegular}
+          onStatus={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "新建无痕标签" }));
+    expect(onNewPrivate).toHaveBeenCalledTimes(1);
   });
 });

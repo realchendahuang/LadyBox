@@ -1111,7 +1111,6 @@ export function AppContent() {
         onOpen={openBrowserPage}
         onNewPrivate={() => void openBrowserPage(undefined, true)}
         onNewRegular={() => void openBrowserPage(undefined, false)}
-        onSettings={openBrowserSettings}
         onReload={() =>
           tab.kind === "browser-settings"
             ? bumpBrowserSettingsRevision()
@@ -1145,7 +1144,6 @@ export function AppContent() {
       newPage,
       navigate,
       openBrowserPage,
-      openBrowserSettings,
       bumpBrowserSettingsRevision,
       dualBrowser,
       rightId,

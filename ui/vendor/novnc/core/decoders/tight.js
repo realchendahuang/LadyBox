@@ -56,6 +56,12 @@ export default class TightDecoder {
         } else if (this._ctl === 0x0A) {
             ret = this._pngRect(x, y, width, height,
                                 sock, display, depth);
+        } else if (this._ctl === 0x0B) {
+            ret = this._webpRect(x, y, width, height,
+                                 sock, display, depth);
+        } else if (this._ctl === 0x0C) {
+            ret = this._qoiRect(x, y, width, height,
+                                sock, display, depth);
         } else if ((this._ctl & 0x08) == 0) {
             ret = this._basicRect(this._ctl, x, y, width, height,
                                   sock, display, depth);
@@ -95,6 +101,33 @@ export default class TightDecoder {
 
     _pngRect(x, y, width, height, sock, display, depth) {
         throw new Error("PNG received in standard Tight rect");
+    }
+
+    _webpRect(x, y, width, height, sock, display, depth) {
+        const data = this._readData(sock);
+        if (data === null) {
+            return false;
+        }
+
+        display.imageRect(x, y, width, height, "image/webp", data);
+
+        return true;
+    }
+
+    _qoiRect(x, y, width, height, sock, display, depth) {
+        const data = this._readData(sock);
+        if (data === null) {
+            return false;
+        }
+
+        const totalBytes = width * height * 4;
+        const dest = totalBytes > 0 ? this._getScratchBuffer(totalBytes) : null;
+        const rgba = decodeQOI(data, dest, width, height);
+        if (totalBytes > 0) {
+            display.blitImage(x, y, width, height, rgba, 0, false);
+        }
+
+        return true;
     }
 
     _basicRect(ctl, x, y, width, height, sock, display, depth) {
@@ -391,3 +424,101 @@ export default class TightDecoder {
         return this._scratchBuffer;
     }
 }
+
+export function decodeQOI(data, dest, expectedWidth, expectedHeight) {
+    if (!data || data.length < 14) {
+        throw new Error("Truncated QOI header");
+    }
+    if (data[0] !== 0x71 || data[1] !== 0x6f || data[2] !== 0x69 || data[3] !== 0x66) {
+        throw new Error("Invalid QOI magic");
+    }
+    const width = ((data[4] << 24) | (data[5] << 16) | (data[6] << 8) | data[7]) >>> 0;
+    const height = ((data[8] << 24) | (data[9] << 16) | (data[10] << 8) | data[11]) >>> 0;
+    if (expectedWidth !== undefined && width !== expectedWidth) {
+        throw new Error(`QOI width mismatch: ${width} != ${expectedWidth}`);
+    }
+    if (expectedHeight !== undefined && height !== expectedHeight) {
+        throw new Error(`QOI height mismatch: ${height} != ${expectedHeight}`);
+    }
+
+    const totalBytes = width * height * 4;
+    if (totalBytes === 0) {
+        return new Uint8Array(0);
+    }
+
+    const out = (dest && dest.byteOffset === 0 && dest.length >= totalBytes)
+        ? dest
+        : new Uint8Array(totalBytes);
+
+    const index = new Uint8Array(64 * 4);
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let a = 255;
+    let run = 0;
+    let pos = 14;
+    const dataLen = data.length;
+
+    for (let pxPos = 0; pxPos < totalBytes; pxPos += 4) {
+        if (run > 0) {
+            run--;
+        } else if (pos < dataLen) {
+            const b1 = data[pos++];
+            if (b1 === 0xFE) {
+                if (pos + 3 > dataLen) {
+                    throw new Error("Truncated QOI RGB chunk");
+                }
+                r = data[pos++];
+                g = data[pos++];
+                b = data[pos++];
+            } else if (b1 === 0xFF) {
+                if (pos + 4 > dataLen) {
+                    throw new Error("Truncated QOI RGBA chunk");
+                }
+                r = data[pos++];
+                g = data[pos++];
+                b = data[pos++];
+                a = data[pos++];
+            } else {
+                const op = b1 & 0xC0;
+                if (op === 0x00) {
+                    const idx = (b1 & 0x3F) * 4;
+                    r = index[idx];
+                    g = index[idx + 1];
+                    b = index[idx + 2];
+                    a = index[idx + 3];
+                } else if (op === 0x40) {
+                    r = (r + ((b1 >> 4) & 0x03) - 2) & 0xFF;
+                    g = (g + ((b1 >> 2) & 0x03) - 2) & 0xFF;
+                    b = (b + (b1 & 0x03) - 2) & 0xFF;
+                } else if (op === 0x80) {
+                    if (pos >= dataLen) {
+                        throw new Error("Truncated QOI LUMA chunk");
+                    }
+                    const b2 = data[pos++];
+                    const vg = (b1 & 0x3F) - 32;
+                    r = (r + vg - 8 + ((b2 >> 4) & 0x0F)) & 0xFF;
+                    g = (g + vg) & 0xFF;
+                    b = (b + vg - 8 + (b2 & 0x0F)) & 0xFF;
+                } else {
+                    run = b1 & 0x3F;
+                }
+            }
+            const idx = ((r * 3 + g * 5 + b * 7 + a * 11) & 63) * 4;
+            index[idx] = r;
+            index[idx + 1] = g;
+            index[idx + 2] = b;
+            index[idx + 3] = a;
+        } else {
+            throw new Error("Truncated QOI stream");
+        }
+
+        out[pxPos] = r;
+        out[pxPos + 1] = g;
+        out[pxPos + 2] = b;
+        out[pxPos + 3] = a;
+    }
+
+    return out.length === totalBytes ? out : out.subarray(0, totalBytes);
+}
+

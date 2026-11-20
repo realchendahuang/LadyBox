@@ -140,9 +140,11 @@ chmod 0755 "${MNT_DIR}/usr/sbin/policy-rc.d"
 if [[ "$ARCH" = "arm64" ]]; then
   GH_SHA256="$CAGE_GH_ARM64_SHA256"
   MISE_SHA256="$CAGE_MISE_ARM64_SHA256"
+  KASMVNC_SHA256="$CAGE_KASMVNC_ARM64_SHA256"
 else
   GH_SHA256="$CAGE_GH_AMD64_SHA256"
   MISE_SHA256="$CAGE_MISE_AMD64_SHA256"
+  KASMVNC_SHA256="$CAGE_KASMVNC_AMD64_SHA256"
 fi
 
 echo "Provisioning pre-baked Debian 13 packages inside chroot..."
@@ -156,6 +158,8 @@ chroot "$MNT_DIR" /usr/bin/env -i \
   MISE_SHA256="$MISE_SHA256" \
   CAGE_GH_VERSION="$CAGE_GH_VERSION" \
   GH_SHA256="$GH_SHA256" \
+  CAGE_KASMVNC_VERSION="$CAGE_KASMVNC_VERSION" \
+  KASMVNC_SHA256="$KASMVNC_SHA256" \
   RELEASE_TAG="$RELEASE_TAG" \
   BASE_BUILD="$BASE_BUILD" \
   /bin/bash -seu <<'CHROOT_SETUP'
@@ -168,8 +172,8 @@ apt-get install -y --no-install-recommends \
   python3 python3-pip python3-venv python3-dev \
   chromium chromium-l10n fonts-noto-cjk fonts-noto-color-emoji \
   fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea \
-  xvfb xauth tigervnc-standalone-server tigervnc-tools openbox x11-xserver-utils xdotool \
-  novnc websockify libgtk-3-0 ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-xlib xsettingsd
+  xvfb xauth openbox x11-xserver-utils xdotool \
+  libgtk-3-0 python3-gi gir1.2-gtk-3.0 xsettingsd
 
 # NodeSource 24 LTS repository
 install -m 0755 -d /etc/apt/keyrings
@@ -194,6 +198,13 @@ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com
 printf '%s  %s\n' "$GH_SHA256" "$tmp_gh" | sha256sum --check --status
 apt-get install -y --no-install-recommends "$tmp_gh"
 rm -f "$tmp_gh"
+
+# KasmVNC pinned .deb (Debian Trixie)
+tmp_kasm="$(mktemp --suffix=.deb)"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com/kasmtech/KasmVNC/releases/download/v${CAGE_KASMVNC_VERSION}/kasmvncserver_debian_trixie_${CAGE_KASMVNC_VERSION}_${ARCH}.deb" -o "$tmp_kasm"
+printf '%s  %s\n' "$KASMVNC_SHA256" "$tmp_kasm" | sha256sum --check --status
+apt-get install -y --no-install-recommends "$tmp_kasm"
+rm -f "$tmp_kasm"
 
 # mise pinned tarball -> /usr/local/bin/mise
 tmp_mise="$(mktemp --suffix=.tar.gz)"

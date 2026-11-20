@@ -23,14 +23,7 @@ ROOT = '/org/freedesktop/portal/desktop'
 
 
 def image_context():
-    result = subprocess.run(['/usr/local/bin/ws-native-input', '--request'],
-                            input=b'{"mode":"status"}\n', stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, check=True, timeout=4)
-    value = json.loads(result.stdout)
-    context = value.get('context', '')
-    if value.get('available') is not True or not re.fullmatch('[a-f0-9]{32}', context):
-        raise ValueError('图片接收位置尚未聚焦，请点击输入框后重试')
-    return context
+    raise ValueError('图片接收位置尚未聚焦，请点击浏览器输入框后重试')
 
 
 class Broker:
