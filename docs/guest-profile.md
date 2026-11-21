@@ -19,7 +19,7 @@
 | WebGL | 保持原生行为 | 运行时统一保留客机原生 WebGL 能力（不再向浏览器注入 `--disable-3d-apis` / `--disable-webgl`）；旧配置记录保留兼容提示，以减少触发 Cloudflare / Stripe 误判 |
 | Canvas 图像读取 | 保持原生行为 | 可选择阻止网页读取 Canvas 图像，覆盖同一浏览器进程的普通窗口和授权窗口 |
 | 浏览器图形后端 | 自动使用客机可用设备 | 按客机系统选择 ANGLE 的 Metal、D3D11、Vulkan、OpenGL，或 SwiftShader 软件兼容模式 |
-| Linux QEMU 虚拟 GPU | 保持现有设备 | Linux 主机可选择实验性的 VirGL + DRI3，需宿主 GPU、支持 OpenGL 的 QEMU 及支持 `-rendernode` 的 TigerVNC；容器不提供此选项 |
+| Linux QEMU 虚拟 GPU | 保持现有设备 | Linux 主机可选择实验性的 VirGL + DRI3，需宿主 GPU、支持 OpenGL 的 QEMU 及支持 `-hw3d -drinode` 的 KasmVNC；容器不提供此选项 |
 
 名称、设备描述和扩展名称不接受控制字符、引号或脚本片段。尺寸有明确上限。不能通过这些设置注入任意浏览器参数、修改代理、关闭沙箱或开放调试端口。
 
@@ -51,7 +51,7 @@ macOS Chrome 和 Windows 浏览器保存本客机用户的公开浏览器创建�
 | Windows | 自动、D3D11、OpenGL、SwiftShader |
 | Linux | 自动、Vulkan、OpenGL、SwiftShader |
 
-Linux 主机的新建 Linux 虚拟机可额外选择 VirGL：使用 QEMU `egl-headless` 和加速版 virtio GPU，客机通过 Mesa、TigerVNC 的 DRI3 render node 提供 OpenGL 渲染。创建前检查当前用户是否可打开宿主 DRM render 节点；置备时检查客机 `/dev/dri/renderD128`、VNC 参数支持和浏览器账户访问权限，缺少条件会明确失败。不会修改宿主驱动、设备权限或防火墙。该路径未接入 Venus/Gfxstream，不能与 Vulkan 选项组合。驱动仍会报告 VirGL；这不是从显卡型号库中任选一款物理 GPU 的实现。
+Linux 主机的新建 Linux 虚拟机可额外选择 VirGL：使用 QEMU `egl-headless` 和加速版 virtio GPU，客机通过 Mesa、KasmVNC（`-hw3d -drinode`）的 DRI3 render node 提供 OpenGL 渲染。创建前检查当前用户是否可打开宿主 DRM render 节点；置备时检查客机 `/dev/dri/renderD128`、VNC 参数支持和浏览器账户访问权限，缺少条件会明确失败。不会修改宿主驱动、设备权限或防火墙。该路径未接入 Venus/Gfxstream，不能与 Vulkan 选项组合。驱动仍会报告 VirGL；这不是从显卡型号库中任选一款物理 GPU 的实现。
 
 浏览器保持实际安装版本的原生 UA 与 Client Hints，不拼接随机浏览器版本、操作系统或显卡型号。桌面浏览器的 UA 通常不包含实体主板型号，修改字符串不能提供与该硬件一致的渲染行为。
 
@@ -73,4 +73,4 @@ Linux 主机的新建 Linux 虚拟机可额外选择 VirGL：使用 QEMU `egl-he
 
 VirGL、macOS Metal 和 Windows D3D11 仍需在对应平台实际启动客机验收；本次 Linux 开发机未完成这些硬件路径的端到端验证。
 
-参考：[QEMU virtio-gpu 后端](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)、[TigerVNC rendernode](https://github.com/TigerVNC/tigervnc/blob/master/unix/xserver/hw/vnc/Xvnc.man)、[Chromium 官方开关定义](https://chromium.googlesource.com/chromium/src/+/HEAD/content/public/common/content_switches.cc)、[Windows ComputerName](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-computername)、[机器身份](guest-identity.md)。
+参考：[QEMU virtio-gpu 后端](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)、[KasmVNC](https://github.com/kasmtech/KasmVNC)、[Chromium 官方开关定义](https://chromium.googlesource.com/chromium/src/+/HEAD/content/public/common/content_switches.cc)、[Windows ComputerName](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-computername)、[机器身份](guest-identity.md)。

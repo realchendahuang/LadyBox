@@ -187,7 +187,7 @@ func (s *Service) synchronizeEnvironment() error {
 	s.guestUpdateError = "环境组件更新尚未完成，请等待结果；失败时可以重试。"
 	s.mu.Unlock()
 	s.publishStatus()
-	s.SetMessage("正在重启浏览器与编辑器组件，工作台终端保持运行…")
+	s.SetMessage("正在重启浏览器组件，工作台终端保持运行…")
 	if err := s.runCage("up"); err != nil {
 		return err
 	}
@@ -237,7 +237,7 @@ func (s *Service) upgradeEnvironmentTools() error {
 		}
 		_ = monitorGroup.Wait()
 	}
-	s.SetMessage("正在更新 Chromium、编辑器和开发工具，工作台终端与磁盘保持运行…")
+	s.SetMessage("正在更新 Chromium 和开发工具，工作台终端与磁盘保持运行…")
 	err := s.runCage("update-tools")
 	finishMonitor()
 	if err != nil {

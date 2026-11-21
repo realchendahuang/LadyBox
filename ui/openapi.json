@@ -9126,9 +9126,6 @@
       "Settings": {
         "type": "object",
         "properties": {
-          "auto_language": {
-            "type": "boolean"
-          },
           "auto_timezone": {
             "type": "boolean"
           },
@@ -9177,7 +9174,6 @@
           "keyboard",
           "clock_12_hour",
           "auto_timezone",
-          "auto_language",
           "block_hosting_asn",
           "dns_url",
           "timezone",
@@ -9190,9 +9186,6 @@
       "SettingsRequest": {
         "type": "object",
         "properties": {
-          "auto_language": {
-            "type": "boolean"
-          },
           "auto_timezone": {
             "type": "boolean"
           },

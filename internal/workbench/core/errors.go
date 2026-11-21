@@ -20,7 +20,7 @@ var (
 	// ErrJobsClosed indicates the workbench server is shutting down/updating and no longer accepts jobs.
 	ErrJobsClosed = errors.New("后台正在更新，请重新打开 Cage。")
 	// ErrGuestUpdateRequired indicates the guest components do not match this controller build.
-	ErrGuestUpdateRequired = errors.New("环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。")
+	ErrGuestUpdateRequired = errors.New("环境组件需要更新，工作台终端与磁盘保留。")
 	// ErrTerminalsClosed indicates the terminal manager is closed during controller shutdown.
 	ErrTerminalsClosed = errors.New("后台正在退出，请重新打开 Cage。")
 	// ErrTerminalBusy indicates the environment is performing a conflicting operation.

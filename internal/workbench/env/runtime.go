@@ -151,7 +151,6 @@ func New(deps Deps) *Service {
 		preferences: core.Preferences{
 			Keyboard:        defaultKeyboard(),
 			AutoTimezone:    true,
-			AutoLanguage:    true,
 			BalancedDisplay: true,
 		},
 	}
@@ -177,7 +176,6 @@ func (s *Service) loadInitialPreferences() {
 	// Preserve newer defaults when reading an older workbench.json missing them.
 	saved.AutoTimezone = true
 	saved.BalancedDisplay = false
-	saved.AutoLanguage = false
 	if json.Unmarshal(data, &saved) == nil {
 		if saved.Keyboard == "" {
 			saved.Keyboard = defaultKeyboard()
@@ -514,12 +512,123 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	if yaml.Unmarshal(data, &spec) != nil {
 		return false, false
 	}
-	shares := len(spec.Mounts) == 1 && spec.MountType == "reverse-sshfs"
-	if shares {
-		m := spec.Mounts[0]
-		shares = paths.Equal(paths.Host(m.Location), paths.Host(workspace)) && m.MountPoint == core.GuestPath(workspace) && m.Writable && m.SSHFS.Driver == "builtin"
+	netConfined := len(spec.Networks) == 0
+	if len(spec.Mounts) == 0 {
+		return false, netConfined
 	}
-	return shares, len(spec.Networks) == 0
+	if spec.MountType == "reverse-sshfs" {
+		m := spec.Mounts[0]
+		shares := len(spec.Mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPathsMatch(m.MountPoint, workspace) && m.Writable && m.SSHFS.Driver == "builtin"
+		return shares, netConfined
+	}
+	if spec.MountType != "virtiofs" {
+		return false, netConfined
+	}
+	primary := spec.Mounts[0]
+	if !hostPathsMatch(primary.Location, workspace) || !guestPathsMatch(primary.MountPoint, workspace) || !primary.Writable {
+		return false, netConfined
+	}
+	allowed := s.authorizedProjectLocations()
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
+	seenLoc := map[string]struct{}{paths.Host(primary.Location): {}}
+	seenMP := map[string]struct{}{primary.MountPoint: {}}
+	for _, m := range spec.Mounts[1:] {
+		if m.Location == "" || m.MountPoint == "" || !m.Writable {
+			return false, netConfined
+		}
+		normLoc := paths.Host(m.Location)
+		if _, dup := seenLoc[normLoc]; dup {
+			return false, netConfined
+		}
+		if _, dup := seenMP[m.MountPoint]; dup {
+			return false, netConfined
+		}
+		if !matchAuthorizedProjectMount(m.Location, m.MountPoint, workHome, allowed) {
+			return false, netConfined
+		}
+		seenLoc[normLoc] = struct{}{}
+		seenMP[m.MountPoint] = struct{}{}
+	}
+	return true, netConfined
+}
+
+func (s *Service) authorizedProjectLocations() []string {
+	if s.deps.Projects != nil {
+		if list, err := s.deps.Projects.ProjectPaths(); err == nil {
+			return list
+		}
+	}
+	var saved struct {
+		Paths []string `json:"paths"`
+	}
+	if b, err := os.ReadFile(filepath.Join(s.profile, "projects.json")); err == nil {
+		_ = json.Unmarshal(b, &saved)
+	}
+	list := append([]string(nil), saved.Paths...)
+	if ws := s.GetPreferences().Workspace; ws != "" {
+		list = append(list, ws)
+	}
+	return list
+}
+
+func resolvePathPair(raw string) (string, string) {
+	norm := paths.Host(raw)
+	if resolved, err := paths.Resolve(raw); err == nil && resolved != "" {
+		return norm, paths.Host(resolved)
+	}
+	return norm, ""
+}
+
+func hostPathsMatch(a, b string) bool {
+	na, ra := resolvePathPair(a)
+	nb, rb := resolvePathPair(b)
+	if paths.Equal(na, nb) {
+		return true
+	}
+	if ra != "" && paths.Equal(ra, nb) {
+		return true
+	}
+	if rb != "" && paths.Equal(na, rb) {
+		return true
+	}
+	return ra != "" && rb != "" && paths.Equal(ra, rb)
+}
+
+func guestPathsMatch(mountPoint, workspace string) bool {
+	if mountPoint == core.GuestPath(workspace) {
+		return true
+	}
+	if resolved, err := paths.Resolve(workspace); err == nil && resolved != "" {
+		return mountPoint == core.GuestPath(resolved)
+	}
+	return false
+}
+
+func matchAuthorizedProjectMount(location, mountPoint, workHome string, allowed []string) bool {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && hostPathsMatch(location, home) {
+		return false
+	}
+	normLoc := paths.Host(location)
+	if filepath.Dir(normLoc) == normLoc {
+		return false
+	}
+	for _, candidate := range allowed {
+		if strings.TrimSpace(candidate) == "" || !hostPathsMatch(location, candidate) {
+			continue
+		}
+		if mountPoint == guestprofile.LinuxProjectPath(workHome, normLoc) {
+			return true
+		}
+		_, rc := resolvePathPair(candidate)
+		if mountPoint == guestprofile.LinuxProjectPath(workHome, paths.Host(candidate)) ||
+			(rc != "" && mountPoint == guestprofile.LinuxProjectPath(workHome, rc)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Attach connects or refreshes host-side credentials, guest browser health, and shares.
@@ -766,7 +875,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 	}
 	s.mu.Lock()
 	preferences := s.preferences
-	auto := preferences.AutoTimezone || preferences.AutoLanguage
+	auto := preferences.AutoTimezone
 	s.mu.Unlock()
 	s.SetMessage("正在验证代理出口…")
 	var loc core.Location
@@ -802,7 +911,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 			updated = s.deps.Proxy.AutoRegionSettings(cfg, preferences, loc)
 		}
 		if updated != cfg {
-			s.SetMessage("正在应用出口所在地的时区与语言建议…")
+			s.SetMessage("正在应用出口所在地的时区建议…")
 			if err = s.StopEnvironment(); err != nil {
 				return err
 			}
@@ -821,10 +930,10 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		if err = s.runCage("setup"); err != nil {
 			return err
 		}
-		job.setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动浏览器和编辑器"})
+		job.setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动浏览器"})
 		defer job.setSetupProgress(nil)
 	}
-	s.SetMessage("正在启动浏览器、编辑器与共享文件…")
+	s.SetMessage("正在启动浏览器与共享文件…")
 	if err = s.runCage("up"); err != nil {
 		return err
 	}
@@ -909,7 +1018,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 	if execution := s.jobs.execution(); execution.id != "" {
 		resumeVersion = execution.pauseVersion
 	}
-	changed := old != v.Config || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone || oldPrefs.AutoLanguage != v.Preferences.AutoLanguage
+	changed := old != v.Config || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone
 	if changed && validate && old.RequireManagedProxy(s.profile) == nil && s.deps.Proxy != nil {
 		s.SetMessage("正在验证新出口，现有环境保持运行…")
 		loc, e := s.deps.Proxy.ProbeLocation(s.OperationContext(), v.Config)
@@ -919,7 +1028,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			}
 		}
 		if e != nil {
-			if v.Preferences.AutoTimezone || v.Preferences.AutoLanguage || loc.IP == "" {
+			if v.Preferences.AutoTimezone || loc.IP == "" {
 				return e
 			}
 		} else {
@@ -928,8 +1037,8 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		v.Config.ExitPolicy = v.Config.ExitPolicy.BindMissing(exitLocation(loc))
 		observed := exitLocation(loc)
 		if result, message := v.Config.ExitPolicy.Evaluate(loc.IP, &observed); result != cage.CheckPassed {
-			if result == cage.CheckUnknown && e != nil && !v.Preferences.AutoTimezone && !v.Preferences.AutoLanguage {
-				return errors.New("时区和语言已选择手动设置，但所有出口仍须确认国家或地区。请重试位置检测或切换节点；静态 IP 和不限地区不能跳过大陆出口检查，原配置保持不变")
+			if result == cage.CheckUnknown && e != nil && !v.Preferences.AutoTimezone {
+				return errors.New("时区已选择手动设置，但所有出口仍须确认国家或地区。请重试位置检测或切换节点；静态 IP 和不限地区不能跳过大陆出口检查，原配置保持不变")
 			}
 			return errors.New(message)
 		}

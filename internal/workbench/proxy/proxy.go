@@ -718,16 +718,16 @@ func (s *Service) applyProxy(p managedproxy.Store, old cage.Config, resumeVersio
 			if s.deps.Prefs != nil {
 				prefs = s.deps.Prefs.GetPreferences()
 			}
-			if prefs.AutoTimezone || prefs.AutoLanguage {
+			if prefs.AutoTimezone {
 				if loc, locErr := ProbeLocation(ctx, cfg); locErr == nil {
 					nextCfg := AutoRegionSettings(cfg, prefs, loc)
-					if nextCfg.Timezone != cfg.Timezone || nextCfg.Locale != cfg.Locale || nextCfg.BrowserLanguage != cfg.BrowserLanguage {
+					if nextCfg.Timezone != cfg.Timezone {
 						if err := core.WritePrivate(configPath, nextCfg); err != nil {
 							return err
 						}
 						cfg = nextCfg
 						if s.deps.Env != nil {
-							s.setMessage("新节点所在时区或语言已变化，正在重启环境以同步客机配置…")
+							s.setMessage("新节点所在时区已变化，正在重启环境以同步客机配置…")
 							if err := s.deps.Env.StopEnvironment(); err != nil {
 								return err
 							}

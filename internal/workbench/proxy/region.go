@@ -82,15 +82,10 @@ func IsChineseLocale(locale, language string) bool {
 	return strings.HasPrefix(l, "zh") || strings.HasPrefix(loc, "zh")
 }
 
-// AutoRegionSettings updates cfg's timezone and language fields according to preferences and location.
+// AutoRegionSettings updates cfg's timezone field according to preferences and location.
 func AutoRegionSettings(cfg cage.Config, preferences core.Preferences, location core.Location) cage.Config {
 	if preferences.AutoTimezone && location.Timezone != "" {
 		cfg.Timezone = location.Timezone
-	}
-	if preferences.AutoLanguage {
-		if locale, browser := LanguageSuggestion(location.CountryCode); locale != "" {
-			cfg.Locale, cfg.BrowserLanguage = locale, browser
-		}
 	}
 	return cfg
 }

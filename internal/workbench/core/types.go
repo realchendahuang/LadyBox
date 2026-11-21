@@ -89,7 +89,6 @@ type Preferences struct {
 	Keyboard              string `json:"keyboard"`
 	Clock12Hour           bool   `json:"clock_12_hour"`
 	AutoTimezone          bool   `json:"auto_timezone"`
-	AutoLanguage          bool   `json:"auto_language"`
 	BlockHostingASN       bool   `json:"block_hosting_asn"`
 }
 

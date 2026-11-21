@@ -249,7 +249,7 @@ func (s *Service) handleSaveSettings(c *gin.Context) {
 	s.mu.Lock()
 	previous := s.preferences
 	s.mu.Unlock()
-	if err == nil && old == v.Config && previous.AutoTimezone == v.Preferences.AutoTimezone && previous.AutoLanguage == v.Preferences.AutoLanguage && previous.Workspace != v.Preferences.Workspace {
+	if err == nil && old == v.Config && previous.AutoTimezone == v.Preferences.AutoTimezone && previous.Workspace != v.Preferences.Workspace {
 		kind = "project"
 	}
 	s.Launch(c, kind, func() error {

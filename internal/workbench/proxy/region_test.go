@@ -15,16 +15,8 @@ func TestAutomaticRegionSettingsPreserveManualOverrides(t *testing.T) {
 		t.Fatal("location changed manually selected settings")
 	}
 	tzOnly := AutoRegionSettings(cfg, core.Preferences{AutoTimezone: true}, loc)
-	if tzOnly.Timezone != "Asia/Tokyo" || tzOnly.Locale != cfg.Locale {
-		t.Fatal("timezone option changed language")
-	}
-	languageOnly := AutoRegionSettings(cfg, core.Preferences{AutoLanguage: true}, loc)
-	if languageOnly.Locale != "ja_JP.UTF-8" || languageOnly.BrowserLanguage != "ja-JP" || languageOnly.Timezone != cfg.Timezone {
-		t.Fatal("language option did not preserve independent timezone")
-	}
-	unknown := AutoRegionSettings(cfg, core.Preferences{AutoLanguage: true}, core.Location{CountryCode: "ZZ"})
-	if unknown != cfg {
-		t.Fatal("unknown region invented a language setting")
+	if tzOnly.Timezone != "Asia/Tokyo" || tzOnly.Locale != cfg.Locale || tzOnly.BrowserLanguage != cfg.BrowserLanguage {
+		t.Fatal("timezone option changed language or failed to update timezone")
 	}
 	if got := AcceptLanguageHeader("en-US"); got != "en-US,en;q=0.9" {
 		t.Fatalf("AcceptLanguageHeader(en-US) = %q", got)

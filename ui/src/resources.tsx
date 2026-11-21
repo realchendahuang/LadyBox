@@ -170,7 +170,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     if (
       !(await onConfirm({
         title: "重启并应用已保存的资源配置？",
-        body: "正在运行的命令会结束，浏览器和编辑器会重启。请先保存内容；项目文件和登录数据保留。手动暂停的网络仍保持暂停。",
+        body: "正在运行的命令会结束，浏览器会重启。请先保存内容；项目文件和登录数据保留。手动暂停的网络仍保持暂停。",
         confirm: "重启并应用",
       }))
     ) {

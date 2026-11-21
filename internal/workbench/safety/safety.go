@@ -1031,32 +1031,21 @@ func safetyCheckSetter(report *cage.SafetyReport, publish func(cage.SafetyReport
 func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg cage.Config, hostIP string) {
 	s.mu.Lock()
 	autoTimezone := false
-	autoLanguage := false
 	blockHostingASN := false
 	if s.deps.Prefs != nil {
 		prefs := s.deps.Prefs.GetPreferences()
 		autoTimezone = prefs.AutoTimezone
-		autoLanguage = prefs.AutoLanguage
 		blockHostingASN = prefs.BlockHostingASN
 	}
 	hostLoc, hasHostLoc := s.locations[hostIP]
-	location := s.location
 	s.mu.Unlock()
 
 	if autoTimezone && hasHostLoc && hostLoc.Timezone != "" && cfg.Timezone != "" && hostLoc.Timezone != cfg.Timezone {
 		for i := range report.Checks {
 			if report.Checks[i].ID == "guest_settings" {
 				report.Checks[i].State = cage.CheckFailed
-				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 所在时区（%s）与客机应用时区（%s）不一致；切换跨时区节点后需同步时区与语言设置", hostLoc.Timezone, cfg.Timezone)
+				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 所在时区（%s）与客机应用时区（%s）不一致；切换跨时区节点后需同步时区设置", hostLoc.Timezone, cfg.Timezone)
 				report.Checks[i].Remedy = "在设置中重新应用自动时区或重启环境使新节点时区生效"
-			}
-		}
-	} else if autoLanguage && hasHostLoc && hostLoc.SuggestedLocale != "" && cfg.Locale != "" && !strings.EqualFold(hostLoc.SuggestedLocale, cfg.Locale) {
-		for i := range report.Checks {
-			if report.Checks[i].ID == "guest_settings" {
-				report.Checks[i].State = cage.CheckFailed
-				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 建议语言（%s）与客机应用语言（%s）不一致；切换节点后请同步地区与语言设置", hostLoc.SuggestedLocale, cfg.Locale)
-				report.Checks[i].Remedy = "在设置中重新应用自动语言或重启环境使新节点语言生效"
 			}
 		}
 	}
@@ -1085,16 +1074,6 @@ func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg 
 	}
 	report.Checks = append(report.Checks, reputationCheck)
 
-	if autoLanguage && (location == nil || location.SuggestedLocale == "") {
-		report.Checks = append(report.Checks, cage.SafetyCheck{
-			ID:        "language_suggestion",
-			Title:     "地区语言建议",
-			State:     cage.CheckUnknown,
-			CheckedAt: time.Now(),
-			Evidence:  "当前地区没有可用的自动语言建议，已保留配置中的语言。",
-			Remedy:    "可在时区与语言设置中关闭自动，并手动选择",
-		})
-	}
 	if s.deps.Accounts != nil {
 		if warning := s.deps.Accounts.EvaluateSharedExitWarningForAccounts(); warning != "" {
 			report.Checks = append(report.Checks, cage.SafetyCheck{

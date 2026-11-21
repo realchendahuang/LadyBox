@@ -2572,7 +2572,6 @@ export interface components {
             token: string;
         };
         Settings: {
-            auto_language: boolean;
             auto_timezone: boolean;
             balanced_display: boolean;
             block_hosting_asn: boolean;
@@ -2588,7 +2587,6 @@ export interface components {
             workspace: string;
         };
         SettingsRequest: {
-            auto_language?: boolean;
             auto_timezone?: boolean;
             balanced_display?: boolean;
             block_hosting_asn?: boolean;

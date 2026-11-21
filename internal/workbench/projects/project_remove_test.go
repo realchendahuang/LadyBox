@@ -30,7 +30,7 @@ func TestProjectRemovalPersistsRevocation(t *testing.T) {
 	if err := os.WriteFile(file, []byte("keep project data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h.prefs.prefs = core.Preferences{Workspace: root, Keyboard: "native", AutoLanguage: true}
+	h.prefs.prefs = core.Preferences{Workspace: root, Keyboard: "native"}
 	before := h.prefs.prefs
 	for _, p := range []string{root, other} {
 		if err := h.service.rememberSharedProject(p); err != nil {

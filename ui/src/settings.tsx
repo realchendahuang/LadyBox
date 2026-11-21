@@ -61,7 +61,6 @@ export interface SettingsValues {
   locale?: string;
   browser_language?: string;
   auto_timezone?: boolean;
-  auto_language?: boolean;
   exit_policy?: ExitPolicy;
   block_hosting_asn?: boolean;
   claude_terminal_command?: string;
@@ -247,15 +246,7 @@ export function SettingsPanel({
     });
 
   const environmentChanged = (
-    [
-      "dns_url",
-      "timezone",
-      "locale",
-      "browser_language",
-      "auto_timezone",
-      "auto_language",
-      "exit_policy",
-    ] as const
+    ["dns_url", "timezone", "locale", "browser_language", "auto_timezone", "exit_policy"] as const
   ).some((key) =>
     key === "exit_policy"
       ? JSON.stringify(canonicalExitPolicy(draft.exit_policy)) !==
@@ -316,13 +307,6 @@ export function SettingsPanel({
       if (draft.auto_timezone) {
         setDraft((prev) => ({ ...prev, timezone: result.timezone }));
       }
-      if (draft.auto_language && result.suggested_locale) {
-        setDraft((prev) => ({
-          ...prev,
-          locale: result.suggested_locale,
-          browser_language: result.suggested_browser_language,
-        }));
-      }
     } catch (err) {
       setError(getErrorMessage(err));
       setProbeFailed(true);
@@ -336,7 +320,7 @@ export function SettingsPanel({
       status.vm_running &&
       !(await onConfirm({
         title: "应用设置并重启环境？",
-        body: "请先保存编辑器中的文件。当前终端会话会结束，浏览器的页面和登录状态将保留。",
+        body: "当前终端会话会结束，浏览器的页面和登录状态将保留。",
         confirm: "保存并重启",
       }))
     ) {
@@ -636,48 +620,12 @@ export function SettingsPanel({
                     </div>
                   )}
 
-                  <label className={TOGGLE_LABEL_CLASS}>
-                    <span>
-                      <strong>跟随出口地区的语言建议</strong>
-                    </span>
-                    <input
-                      role="switch"
-                      aria-checked={Boolean(draft.auto_language)}
-                      type="checkbox"
-                      checked={Boolean(draft.auto_language)}
-                      onChange={(e) => update("auto_language", e.target.checked)}
-                      className={SWITCH_BASE}
-                    />
-                  </label>
-
-                  {draft.auto_language && (
-                    <div
-                      className={`${INLINE_INFO} items-center gap-2 -mt-1 mx-0 mb-3 py-[7px] px-2.5 text-xs leading-[1.45]`}
-                    >
-                      <Globe2 size={14} />
-                      <span>
-                        {currentLoc?.suggested_locale
-                          ? `地区建议：${currentLoc.suggested_locale} / ${currentLoc.suggested_browser_language}`
-                          : "未检测地区建议"}
-                      </span>
-                      <button
-                        type="button"
-                        className={`${BTN_TEXT} text-xs min-h-[22px]`}
-                        onClick={() => void check()}
-                        disabled={busy}
-                      >
-                        现在检测
-                      </button>
-                    </div>
-                  )}
-
                   <div className="field-row">
                     <div className={FIELD_LABEL_CLASS}>
                       <span>系统语言</span>
                       <InlineSelect
                         aria-label="系统语言"
                         value={localeValue}
-                        disabled={Boolean(draft.auto_language)}
                         onValueChange={(next) => update("locale", next)}
                       >
                         {PRESET_LOCALES.map(([value, label]) => (
@@ -696,7 +644,6 @@ export function SettingsPanel({
                       <InlineSelect
                         aria-label="网页首选语言"
                         value={browserLangValue}
-                        disabled={Boolean(draft.auto_language)}
                         onValueChange={(next) => update("browser_language", next)}
                       >
                         {PRESET_BROWSER_LANGUAGES.map(([value, label]) => (
@@ -918,7 +865,7 @@ export function SettingsPanel({
             {error && (
               <div role="alert" className={`${ERROR_BANNER} mt-3 text-sm`}>
                 <SafetyMessage message={error} />
-                {probeFailed && (draft.auto_timezone || draft.auto_language) && (
+                {probeFailed && draft.auto_timezone && (
                   <button
                     type="button"
                     className={`${BTN_TEXT} text-sm mt-1`}
@@ -927,14 +874,13 @@ export function SettingsPanel({
                       setDraft((prev) => ({
                         ...prev,
                         auto_timezone: false,
-                        auto_language: false,
                       }));
                       setProbeFailed(false);
                       setError("");
                       setSection("region");
                     }}
                   >
-                    手动设置时区和语言
+                    手动设置时区
                   </button>
                 )}
               </div>

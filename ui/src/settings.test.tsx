@@ -30,7 +30,6 @@ function makeCurrentSettings(overrides: Partial<SettingsValues> = {}): SettingsV
     locale: "en_US.UTF-8",
     browser_language: "en-US",
     auto_timezone: false,
-    auto_language: false,
     exit_policy: {
       mode: "dynamic",
       scope: "city",
@@ -169,7 +168,7 @@ describe("SettingsPanel", () => {
       <QueryClientProvider client={makeTestClient()}>
         <MotionRoot reducedMotion="always">
           <SettingsPanel
-            current={makeCurrentSettings({ auto_timezone: true, auto_language: true })}
+            current={makeCurrentSettings({ auto_timezone: true })}
             status={{ ready: true, vm_running: false }}
             initialSection="region"
             onClose={vi.fn()}
@@ -186,10 +185,13 @@ describe("SettingsPanel", () => {
     fireEvent.click(firstDetect);
 
     expect(await screen.findByText("出口探测超时")).toBeInTheDocument();
-    const manualFallback = screen.getByRole("button", { name: "手动设置时区和语言" });
+    const manualFallback = screen.getByRole("button", { name: "手动设置时区" });
     fireEvent.click(manualFallback);
 
     expect(screen.getByRole("combobox", { name: "系统语言" })).toBeEnabled();
+    expect(
+      screen.getByRole("switch", { name: /自动根据出口设置时区|跟随出口/i }),
+    ).not.toBeChecked();
   });
 
   it("filters environment & recovery sub-tabs in the project section", async () => {

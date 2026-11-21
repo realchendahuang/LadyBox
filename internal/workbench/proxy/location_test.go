@@ -296,7 +296,7 @@ func TestLocationProvidersLiveIntegration(t *testing.T) {
 		if err != nil || saved.Timezone != after.Timezone || saved.Locale != after.Locale || saved.BrowserLanguage != after.BrowserLanguage || saved.ExitPolicy != before.ExitPolicy {
 			t.Fatal("manual settings were not persisted or exit rule changed")
 		}
-		if nextPrefs.AutoTimezone || nextPrefs.AutoLanguage {
+		if nextPrefs.AutoTimezone {
 			t.Fatal("manual mode was not applied")
 		}
 	})
