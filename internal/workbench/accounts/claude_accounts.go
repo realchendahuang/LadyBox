@@ -169,7 +169,22 @@ func validClaudeLabel(label string) bool {
 	return label != "" && utf8.RuneCountInString(label) <= 64 && strings.IndexFunc(label, unicode.IsControl) < 0
 }
 
-func (list *claudeAccountList) change(input ClaudeAccountInput) error {
+func normalizeBoundExitKey(profileDir, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if profileDir != "" {
+		if p, err := managedproxy.Load(profileDir); err == nil {
+			if node, ok := p.FindByIDOrName(trimmed); ok {
+				return "id:" + node.ID
+			}
+		}
+	}
+	return "raw:" + strings.ToLower(trimmed)
+}
+
+func (list *claudeAccountList) change(input ClaudeAccountInput, profileDir ...string) error {
 	label := strings.TrimSpace(input.Label)
 	if input.Action != "update" {
 		return errors.New("未知 Claude 账号操作")
@@ -178,22 +193,46 @@ func (list *claudeAccountList) change(input ClaudeAccountInput) error {
 	if a == nil {
 		return errors.New("未找到 Claude 账号，请刷新面板")
 	}
+	next := *a
 	if input.Label != "" {
 		if !validClaudeLabel(label) && (label == "" || label != a.Email) {
 			return errors.New("备注最多 64 个字符，不能含控制字符")
 		}
-		a.Label = label
+		next.Label = label
 	}
 	if input.Enabled != nil {
-		a.Enabled = *input.Enabled
+		next.Enabled = *input.Enabled
 	}
 	if input.BoundExitNode != nil {
 		exitNode := strings.TrimSpace(*input.BoundExitNode)
 		if len(exitNode) > 128 || strings.IndexFunc(exitNode, unicode.IsControl) >= 0 {
 			return errors.New("绑定出口节点最多 128 字节，不能含控制字符")
 		}
-		a.BoundExitNode = exitNode
+		next.BoundExitNode = exitNode
 	}
+	if next.Enabled && next.BoundExitNode != "" {
+		var pdir string
+		if len(profileDir) > 0 {
+			pdir = profileDir[0]
+		}
+		targetKey := normalizeBoundExitKey(pdir, next.BoundExitNode)
+		for _, other := range list.Accounts {
+			if other.ID == next.ID || !other.Enabled || strings.TrimSpace(other.BoundExitNode) == "" {
+				continue
+			}
+			if normalizeBoundExitKey(pdir, other.BoundExitNode) == targetKey {
+				otherLabel := other.Label
+				if otherLabel == "" {
+					otherLabel = other.Email
+				}
+				if otherLabel == "" {
+					otherLabel = other.ID[:8]
+				}
+				return fmt.Errorf("出口节点 %q 已绑定到启用中的账号 %q；为防多账号共享同一出口 IP 连坐，请为每个启用账号分配独立出口节点", next.BoundExitNode, otherLabel)
+			}
+		}
+	}
+	*a = next
 	return nil
 }
 
@@ -476,6 +515,15 @@ func (s *Service) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[
 		if s.deps.Guest == nil {
 			return readings, errors.New("客机命令执行器不可用")
 		}
+		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+			var chunkReadings map[string]claudeGuestQuota
+			if err := rpc.CallGuestRPC(ctx, "claude.quotas", map[string]any{"account_ids": chunk}, &chunkReadings); err == nil {
+				for k, v := range chunkReadings {
+					readings[k] = v
+				}
+				continue
+			}
+		}
 		data, err := s.deps.Guest.Guest(ctx, "exec /usr/local/bin/ws-cli-account quotas "+strings.Join(chunk, " "))
 		if err != nil {
 			return readings, err
@@ -570,10 +618,16 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 	// Only a positively verified matching default profile can be admitted, and
 	// accounts bound to another imported proxy node must never launch on this IP.
 	var exitBlocked error
+	currentExitExhausted := false
+	crossExitView := claudeAccountList{
+		Scheduling: list.Scheduling,
+		Accounts:   append([]ClaudeAccount(nil), list.Accounts...),
+	}
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
 		if a.Source == "default" && (defaultSubject == "" || defaultSubject != core.ClaudeIdentityHash(a.Email, a.Organization)) {
 			a.Enabled = false // local selection view, not the persisted preference
+			crossExitView.Accounts[i].Enabled = false
 			continue
 		}
 		if a.Enabled && a.Status == "ready" {
@@ -582,10 +636,54 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 					exitBlocked = bindErr
 				}
 				a.Enabled = false
+				if strings.TrimSpace(a.BoundExitNode) == "" {
+					crossExitView.Accounts[i].Enabled = false
+				}
+			} else {
+				if _, eligible := a.headroom(now); !eligible && !logins[a.ID] {
+					currentExitExhausted = true
+				}
+				crossExitView.Accounts[i].Enabled = false
 			}
 		}
 	}
 	selected := pickClaudeAccount(list, active, logins, m.lastPick, preferred, now)
+	if selected == "" && currentExitExhausted && s.deps.ExitSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsVMRunning() {
+		totalLive := 0
+		for _, count := range active {
+			totalLive += count
+		}
+		if totalLive == 0 && len(logins) == 0 {
+			if nextID := pickClaudeAccount(crossExitView, active, logins, m.lastPick, preferred, now); nextID != "" {
+				if cand := crossExitView.find(nextID); cand != nil && strings.TrimSpace(cand.BoundExitNode) != "" {
+					targetNode := strings.TrimSpace(cand.BoundExitNode)
+					targetLabel := cand.Label
+					if targetLabel == "" {
+						targetLabel = cand.Email
+					}
+					m.mu.Unlock()
+					switchErr := s.deps.ExitSwitcher(epoch, targetNode)
+					m.mu.Lock()
+					if switchErr != nil {
+						return empty, fmt.Errorf("原出口账号额度已用尽，自动切换至账号 %q 的绑定出口 %q 失败：%w", targetLabel, targetNode, switchErr)
+					}
+					reloaded, loadErr := s.loadClaudeAccounts()
+					if loadErr != nil {
+						return empty, loadErr
+					}
+					verified := reloaded.find(nextID)
+					if verified == nil || !verified.Enabled || verified.Status != "ready" {
+						return empty, errors.New("目标接续账号状态已变化，请重试")
+					}
+					if bindErr := s.claudeExitBindingError(verified); bindErr != nil {
+						return empty, bindErr
+					}
+					list = reloaded
+					selected = nextID
+				}
+			}
+		}
+	}
 	if selected == "" {
 		if exitBlocked != nil {
 			return empty, exitBlocked

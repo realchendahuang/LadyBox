@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronLeft, LoaderCircle, ShieldCheck } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
 import { DiagnosticSettings } from "./diagnostic-settings";
@@ -9,7 +9,7 @@ import { type InitializationChecksStatus, InitializationDetails } from "./initia
 import { InitializationStorage, type InitializationStorageValue } from "./initialization-storage";
 import logo from "./logo.png";
 import { Modal } from "./modal";
-import { AnimatedDisclosure, AnimatedPill, AnimatedView, LayoutGroup } from "./motion";
+import { AnimatedView } from "./motion";
 import { needsProxySetup, type ProxySetupState } from "./onboarding-state";
 import { BTN_BASE, BTN_PRIMARY, BTN_TEXT, useActiveQueryClient } from "./panel-helpers";
 import { ProxySettings } from "./proxy-settings";
@@ -29,7 +29,7 @@ type InitStep = "system" | "proxy" | "install";
 const STEPS: ReadonlyArray<readonly [InitStep, string]> = [
   ["system", "存储位置"],
   ["proxy", "网络代理"],
-  ["install", "安装与检查"],
+  ["install", "安装环境"],
 ];
 
 interface InitializationGateState {
@@ -65,7 +65,7 @@ interface PendingDialogState extends ConfirmDialogOptions {
 }
 
 const FRAME_NOTICE_CLASS =
-  "initialization-notice px-4 py-3.5 my-2.5 border border-ds-card-border rounded-lg bg-paper [overflow-wrap:anywhere] text-base [&_h2]:text-md [&_h2]:font-semibold [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:mx-0 [&_h2]:text-strong [&_p]:my-1 [&_p]:mx-0 [&>button]:mt-2 [&>button]:mr-2 [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:text-xs";
+  "initialization-notice px-4 py-3.5 my-2.5 border border-ds-card-border rounded-xl bg-ds-card [overflow-wrap:anywhere] text-base [&_h2]:text-md [&_h2]:font-semibold [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:mx-0 [&_h2]:text-strong [&_p]:my-1 [&_p]:mx-0 [&>button]:mt-2 [&>button]:mr-2 [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:text-xs";
 
 const INIT_BUTTON_EFFECTS =
   "[&_button]:transition-[background-color,transform] [&_button]:duration-120 [&_button:active:not(:disabled)]:translate-y-px [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-focus [&_button:focus-visible]:outline-offset-2 motion-reduce:[&_button]:transition-none";
@@ -80,25 +80,25 @@ export interface InitializationFrameProps {
   extra?: ReactNode;
 }
 
-/** Provides the top brand bar and scrollable canvas for initial onboarding flows. */
-export function InitializationFrame({
-  children,
-  stepLabel = "首次设置",
-  extra,
-}: InitializationFrameProps) {
+/** Provides the top brand bar and spacious centered canvas for initial onboarding flows. */
+export function InitializationFrame({ children, stepLabel, extra }: InitializationFrameProps) {
   return (
     <main
-      className={`initialization h-full min-h-0 overflow-auto bg-paper text-ink text-base ${INIT_BUTTON_EFFECTS} [&_.proxy-manager]:m-0 [&_.settings-group]:mt-3.5 [&_.settings-group]:px-[18px] [&_.settings-group]:py-4 [&_.settings-group]:border [&_.settings-group]:border-ds-card-border [&_.settings-group]:rounded-lg [&_.settings-group]:bg-ds-card [&_.job-log]:whitespace-pre-wrap [&_.job-log]:[overflow-wrap:anywhere] [&_.job-log]:text-xs`}
+      className={`initialization flex-1 w-full min-w-0 h-full min-h-0 flex flex-col overflow-hidden bg-paper text-ink text-base ${INIT_BUTTON_EFFECTS} [&_.proxy-manager]:m-0 [&_.settings-group]:mt-3.5 [&_.settings-group]:px-[18px] [&_.settings-group]:py-4 [&_.settings-group]:border [&_.settings-group]:border-ds-card-border [&_.settings-group]:rounded-xl [&_.settings-group]:bg-ds-card [&_.job-log]:whitespace-pre-wrap [&_.job-log]:[overflow-wrap:anywhere] [&_.job-log]:text-xs`}
     >
-      <header className="initialization-brand flex items-center gap-2 min-h-[46px] px-5 max-[600px]:px-3 border-b border-ds-hairline bg-sidebar">
-        <img src={logo} alt="" className="w-5 h-5 bg-transparent p-0 rounded-none" />
-        <strong className="text-base font-semibold text-strong">LadyBox</strong>
-        <span className="pl-2 border-l border-line text-muted text-sm">{stepLabel}</span>
+      <header className="initialization-brand flex items-center gap-2 h-12 px-5 max-[600px]:px-3 shrink-0 bg-transparent">
+        <img src={logo} alt="" className="w-5 h-5 object-contain flex-none" />
+        <strong className="text-base font-semibold tracking-[-0.015em] text-strong">LadyBox</strong>
+        {stepLabel && (
+          <span className="pl-2 border-l border-line text-muted text-sm">{stepLabel}</span>
+        )}
         {extra && (
           <div className="initialization-brand-extra ml-auto flex items-center gap-3">{extra}</div>
         )}
       </header>
-      {children}
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8 max-[600px]:px-4 flex flex-col items-center">
+        {children}
+      </div>
     </main>
   );
 }
@@ -139,9 +139,9 @@ export function InitializationGate({ children }: InitializationGateProps) {
   if (errorMessage) {
     return (
       <InitializationFrame>
-        <section className="initialization-content w-[min(560px,calc(100%-32px))] max-[600px]:w-[calc(100%-24px)] max-[600px]:mt-4 mt-6 mx-auto mb-10 leading-[1.5] animate-[initialization-enter_140ms_ease-out] motion-reduce:animate-none">
-          <div className="initialization-title mb-4">
-            <h1 className="text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] mt-0 mb-1 mx-0 text-strong">
+        <section className="initialization-content my-auto w-full max-w-[480px] leading-[1.5] animate-[initialization-enter_140ms_ease-out] motion-reduce:animate-none">
+          <div className="initialization-title mb-6">
+            <h1 className="text-[24px] leading-[1.25] font-semibold tracking-[-0.02em] m-0 text-strong">
               继续准备 Lady Box
             </h1>
           </div>
@@ -153,7 +153,6 @@ export function InitializationGate({ children }: InitializationGateProps) {
               重新连接
             </button>
           </div>
-          <DiagnosticSettings />
         </section>
       </InitializationFrame>
     );
@@ -162,18 +161,13 @@ export function InitializationGate({ children }: InitializationGateProps) {
   if (!state) {
     return (
       <InitializationFrame>
-        <section className="initialization-content w-[min(560px,calc(100%-32px))] max-[600px]:w-[calc(100%-24px)] max-[600px]:mt-4 mt-6 mx-auto mb-10 leading-[1.5] animate-[initialization-enter_140ms_ease-out] motion-reduce:animate-none">
-          <div className="initialization-title mb-4">
-            <h1 className="text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] mt-0 mb-1 mx-0 text-strong">
-              正在读取环境状态
-            </h1>
-          </div>
+        <section className="initialization-content my-auto w-full max-w-[480px] leading-[1.5] animate-[initialization-enter_140ms_ease-out] motion-reduce:animate-none">
           <p
-            className="initialization-loading flex items-center gap-2 text-muted text-sm"
+            className="initialization-loading flex items-center justify-center gap-2 text-muted text-sm"
             role="status"
           >
             <LoaderCircle size={15} className="spin" />
-            正在检查已有配置和安装进度…
+            正在读取环境状态…
           </p>
         </section>
       </InitializationFrame>
@@ -209,6 +203,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
   const [error, setError] = useState("");
   const [details, setDetails] = useState(false);
   const [help, setHelp] = useState(false);
+  const [guestOptionsOpen, setGuestOptionsOpen] = useState(false);
   const [dialog, setDialog] = useState<PendingDialogState | null>(null);
   const [proxyDirty, setProxyDirty] = useState(false);
 
@@ -445,18 +440,18 @@ function Initialization({ initial, onComplete }: InitializationProps) {
 
   const title =
     step === "system"
-      ? "为 Lady Box 准备独立环境"
+      ? "选择存储位置"
       : step === "proxy"
-        ? "连接你的网络代理"
+        ? "选择网络代理"
         : ready
-          ? "Lady Box 已准备就绪"
+          ? "已准备就绪"
           : !busy && networkPending
-            ? "环境已启动，等待联网检查"
+            ? "等待联网检查"
             : failed
-              ? "继续完成环境安装"
+              ? "安装未完成"
               : busy
-                ? "正在准备你的环境"
-                : "安装并检查客机环境";
+                ? "正在安装环境"
+                : "安装与检查";
 
   const index = STEPS.findIndex(([key]) => key === step);
   const stepTracker = useRef({ index, direction: 1 });
@@ -475,7 +470,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
         <div className="initialization-top-links ml-auto flex items-center gap-3">
           <button
             type="button"
-            className={`${BTN_TEXT} text-sm min-h-[26px]`}
+            className={`${BTN_TEXT} text-xs text-muted hover:text-ink min-h-[26px]`}
             aria-expanded={help}
             onClick={() => setHelp(!help)}
           >
@@ -484,44 +479,42 @@ function Initialization({ initial, onComplete }: InitializationProps) {
         </div>
       }
     >
-      <section className="initialization-content w-[min(560px,calc(100%-32px))] max-[600px]:w-[calc(100%-24px)] max-[600px]:mt-4 mt-6 mx-auto mb-10 leading-[1.5] animate-[initialization-enter_140ms_ease-out] motion-reduce:animate-none">
-        <LayoutGroup id="initialization-steps">
-          <ol
-            className="initialization-steps flex items-center gap-4 max-[600px]:gap-2.5 max-[600px]:flex-wrap list-none px-3.5 py-2 mt-0 mx-0 mb-[18px] max-[600px]:mb-3.5 bg-ds-card border border-ds-card-border rounded-pill text-muted text-sm"
-            aria-label="初始化步骤"
-          >
+      <section className="initialization-content my-auto w-full max-w-[500px] leading-[1.5] animate-[initialization-enter_140ms_ease-out] motion-reduce:animate-none">
+        <nav aria-label="初始化步骤" className="mb-8">
+          <ol className="initialization-steps flex items-center gap-3 max-[600px]:gap-2 max-[600px]:flex-wrap m-0 p-0 list-none text-xs">
             {STEPS.map(([key, label], position) => {
               const current = step === key;
+              const done = position < index;
               return (
-                <li
-                  key={key}
-                  aria-current={current ? "step" : undefined}
-                  className={`relative isolate flex items-center gap-[6px] py-[3px] pr-2.5 pl-1 rounded-pill ${
-                    current ? "text-strong font-semibold" : ""
-                  }`}
-                >
-                  {current && (
-                    <AnimatedPill
-                      layoutId="init-step-pill"
-                      className="motion-pill init-step-pill bg-paper shadow-xs"
-                    />
-                  )}
-                  <span
-                    className={`grid place-items-center w-5 h-5 border rounded-full text-xs tabular-nums flex-none ${
-                      current ? "bg-focus text-accent-ink border-focus" : "border-line"
+                <Fragment key={key}>
+                  {position > 0 && <li aria-hidden="true" className="w-4 h-px bg-line shrink-0" />}
+                  <li
+                    aria-current={current ? "step" : undefined}
+                    className={`flex items-center gap-1.5 whitespace-nowrap ${
+                      current ? "text-strong font-medium" : done ? "text-ink" : "text-muted"
                     }`}
                   >
-                    {position < index ? <Check size={12} /> : position + 1}
-                  </span>
-                  {label}
-                </li>
+                    <span
+                      className={`grid place-items-center w-[18px] h-[18px] rounded-full border text-2xs tabular-nums flex-none ${
+                        current
+                          ? "bg-button text-button-ink border-button font-semibold"
+                          : done
+                            ? "border-line text-strong"
+                            : "border-line text-muted"
+                      }`}
+                    >
+                      {done ? <Check size={11} /> : position + 1}
+                    </span>
+                    <span>{label}</span>
+                  </li>
+                </Fragment>
               );
             })}
           </ol>
-        </LayoutGroup>
+        </nav>
 
-        <div className="initialization-title mb-4">
-          <h1 className="text-[18px] leading-[1.3] font-semibold tracking-[-0.015em] mt-0 mb-1 mx-0 text-strong">
+        <div className="initialization-title mb-6">
+          <h1 className="text-[24px] leading-[1.25] font-semibold tracking-[-0.02em] m-0 text-strong">
             {title}
           </h1>
         </div>
@@ -539,11 +532,11 @@ function Initialization({ initial, onComplete }: InitializationProps) {
 
         {!status ? (
           <p
-            className="initialization-loading flex items-center gap-2 text-muted text-sm"
+            className="initialization-loading flex items-center gap-2 text-muted text-sm py-4"
             role="status"
           >
             <LoaderCircle size={15} className="spin" />
-            正在读取安装状态…
+            正在读取状态…
           </p>
         ) : (
           <>
@@ -554,19 +547,15 @@ function Initialization({ initial, onComplete }: InitializationProps) {
               className="initialization-stage min-w-0 motion-reduce:animate-none"
             >
               {step === "system" && (
-                <div className="initialization-card grid gap-4 px-5 py-[18px] border border-ds-card-border rounded-lg bg-paper shadow-xs">
+                <div className="initialization-card p-5 border border-ds-card-border rounded-xl bg-ds-card shadow-xs">
                   <InitializationStorage value={storage} onChange={setStorage} disabled={busy} />
-                  <GuestProfileOptions
-                    value={guestProfile}
-                    onChange={setGuestProfile}
-                    disabled={busy}
-                  />
                 </div>
               )}
 
               {step === "proxy" && (
                 <ProxySettings
                   initializing
+                  hideHeading
                   status={status}
                   onConfirm={confirm}
                   onDirty={setProxyDirty}
@@ -581,9 +570,9 @@ function Initialization({ initial, onComplete }: InitializationProps) {
 
               {step === "install" &&
                 (ready ? (
-                  <div className="initialization-ready px-5 py-6 border border-ds-card-border rounded-lg bg-ds-card text-center [&>svg]:mx-auto [&>svg]:text-success">
+                  <div className="initialization-ready px-6 py-8 border border-ds-card-border rounded-xl bg-ds-card text-center [&>svg]:mx-auto [&>svg]:text-success">
                     <ShieldCheck size={28} />
-                    <h2 className="mt-2 mb-1 mx-0 text-lg font-semibold">环境已就绪</h2>
+                    <h2 className="mt-2.5 mb-0 text-md font-semibold text-strong">环境已就绪</h2>
                   </div>
                 ) : (
                   <>
@@ -599,7 +588,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
 
                     {showGenericOperation && (
                       <div
-                        className="initialization-operation px-[18px] py-4 bg-ds-card border border-ds-card-border rounded-lg"
+                        className="initialization-operation p-5 bg-ds-card border border-ds-card-border rounded-xl"
                         role="status"
                       >
                         <div className="initialization-operation-row flex items-center gap-2">
@@ -609,7 +598,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                               (status.vm_running ? "等待网络与连接检查" : "继续未完成的安装")}
                           </p>
                         </div>
-                        <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-2.5">
+                        <div className="initialization-recovery flex gap-2 flex-wrap items-center mt-3">
                           {!busy && !job.error && (
                             <button
                               type="button"
@@ -673,18 +662,18 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                       </section>
                     )}
 
-                    <div className="initialization-sub-actions flex gap-3.5 flex-wrap mt-2.5 text-muted text-sm">
+                    <div className="initialization-sub-actions flex gap-4 flex-wrap mt-3 text-muted text-xs">
                       <button
                         type="button"
                         className={BTN_TEXT}
                         onClick={() => setStep("proxy")}
                         disabled={busy}
                       >
-                        检查 Lady Box 代理配置
+                        检查代理
                       </button>
                       {!progress && (
                         <button type="button" className={BTN_TEXT} onClick={() => setDetails(true)}>
-                          查看操作详情
+                          查看详情
                         </button>
                       )}
                     </div>
@@ -698,11 +687,23 @@ function Initialization({ initial, onComplete }: InitializationProps) {
               </p>
             )}
 
-            <footer className="initialization-actions flex justify-between gap-3 items-center pt-3.5 mt-4 border-t border-line [&_button]:min-h-[32px] [&_button]:px-3.5 [&_button]:text-base">
+            <footer className="initialization-actions flex justify-between gap-3 items-center pt-6 mt-2 [&_button]:min-h-control-lg [&_button]:px-4">
               {step === "system" ? (
-                <span />
+                <button
+                  type="button"
+                  className={`${BTN_TEXT} text-xs text-muted hover:text-ink !px-1`}
+                  disabled={busy}
+                  onClick={() => setGuestOptionsOpen(true)}
+                >
+                  高级选项
+                </button>
               ) : (
-                <button type="button" className={BTN_TEXT} disabled={busy} onClick={back}>
+                <button
+                  type="button"
+                  className={`${BTN_TEXT} !px-1`}
+                  disabled={busy}
+                  onClick={back}
+                >
                   <ChevronLeft size={14} />
                   上一步
                 </button>
@@ -715,7 +716,7 @@ function Initialization({ initial, onComplete }: InitializationProps) {
                   onClick={nextFromSystem}
                 >
                   {submitting && <LoaderCircle size={14} className="spin" />}
-                  下一步：配置代理
+                  下一步
                 </button>
               )}
               {step === "proxy" && (
@@ -747,11 +748,33 @@ function Initialization({ initial, onComplete }: InitializationProps) {
             </footer>
           </>
         )}
-
-        <AnimatedDisclosure open={help}>
-          <DiagnosticSettings />
-        </AnimatedDisclosure>
       </section>
+
+      {guestOptionsOpen && (
+        <Modal
+          title="初始设备配置"
+          onClose={() => setGuestOptionsOpen(false)}
+          footer={
+            <button
+              type="button"
+              className={BTN_PRIMARY}
+              onClick={() => setGuestOptionsOpen(false)}
+            >
+              完成
+            </button>
+          }
+        >
+          <GuestProfileOptions value={guestProfile} onChange={setGuestProfile} disabled={busy} />
+        </Modal>
+      )}
+
+      {help && (
+        <Modal title="日志与诊断" onClose={() => setHelp(false)}>
+          <div className="modal-body">
+            <DiagnosticSettings />
+          </div>
+        </Modal>
+      )}
 
       {details && (
         <Modal title="初始化操作详情" onClose={() => setDetails(false)}>

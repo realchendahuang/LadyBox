@@ -13,15 +13,14 @@
 </div>
 ## 你可以用它做什么
 
-- **在一个窗口里完成工作。** 用终端运行 Claude Code，用编辑器查看改动，用 Lady Box 浏览器预览服务和完成登录。
-- **用熟悉的系统开发。** 选择 macOS、Windows 或 Linux 客机，使用对应平台的工具；也可自动匹配本机系统版本，下载官方镜像并创建独立环境。 [选择客机系统](docs/guide/guest-systems.md)
-- **控制共享范围。** 只共享默认工作区和明确打开的项目文件夹；主机的 Claude 登录、浏览器配置和 SSH 密钥不会自动导入。
-- **看清网络状态。** 内置代理管理支持导入订阅、选择节点和检查出口。关键检查未通过时，环境保持离线；代理不可用时没有直连回退。
-- **下次继续使用。** 工具、文件和登录状态保存在虚拟磁盘里，关闭窗口可以保留后台任务。
+- **在一个窗口里完成工作。** 用终端（基于 `tmux` 持久保持会话）运行 Claude Code，并结合 KasmVNC 隔离浏览器预览服务、自动分栏调试 `localhost` 与完成 OAuth 登录。
+- **开箱即用的 Debian 13 客机环境。** 采用预烘焙 Debian 13（`trixie`）镜像与独立的 `userdata` 持久化磁盘，预装 Node.js 24、Python 3、Docker CE、Chromium、Git、`gh`、`mise` 与 Claude Code，启动即可复用。
+- **控制共享范围。** 通过 `virtiofs`（必要时回退受限 SFTP）只共享默认工作区和明确打开的项目文件夹；主机的 Claude 登录、浏览器配置和 SSH 密钥不会自动导入。
+- **看清网络状态。** 内置 Mihomo 代理核心，支持导入订阅、链式代理、选择节点和检查出口。关键检查未通过时，环境保持离线；代理不可用时没有直连回退。
+- **下次继续使用。** 工具、文件和登录状态保存在虚拟磁盘与 `userdata` 分区里，关闭窗口可保留后台 `tmux` 会话与任务。
 - **管理多个 Claude Code 订阅。** 查看额度、为新会话分配账号，并在明确授权后切换账号接续历史。 [Claude Code](docs/guide/accounts.md)
-- **从手机继续处理任务。** Android / iPhone 配对电脑，接续 Claude Code 对话与工具审批，或操作远程浏览器和 Claude Desktop。[手机连接](docs/guide/mobile.md)
+- **从手机继续处理任务。** Android / iPhone 配对电脑，接续 Claude Code 对话与工具审批，或操作远程浏览器。[手机连接](docs/guide/mobile.md)
 - **把环境放到自己的服务器。** 通过 SSH 部署或连接 Linux VPS，工具、任务和数据留在服务器，无需 KVM。[云端部署与 SSH](docs/guide/cloud.md)
-- **通过私网连接设备。** 在 Lady Box 内登录 Tailscale，查看网络中的设备，使用 SSH、Web 与其他 TCP 服务。 [Tailscale 私网](docs/guide/tailscale.md)
 
 浏览器收藏、无痕会话、Cookie、扩展，以及外观、资源、存储和工具更新，见[完整使用文档](docs/README.md)。
 
@@ -37,17 +36,15 @@
 
 ## 下载与安装
 
-Lady Box 支持 macOS、Windows 和 Linux：macOS 14+ 的 Apple Silicon Mac、Windows 10 22H2 / 11 x64，以及 Debian 12 / Ubuntu 22.04 / 24.04 x86_64。Windows 11 客机需要支持 Hyper-V 的 Windows 11 专业版、企业版或教育版主机；其他受支持的 Windows 主机可使用 Debian 或 Ubuntu 22.04。Intel Mac、Windows ARM64 和 Linux ARM64 暂不支持。 [macOS](docs/getting-started.md) · [Windows](docs/windows.md) · [Linux](docs/linux.md)。
-
-开发构建另提供 Intel Mac 本机 Linux 客机，以及 macOS 15.4+ 主机上的本机 macOS 客机实验路线，使用独立测试包；公开发行版尚未包含此能力。条件、构建方式和验收范围见 [Intel macOS 开发说明](docs/intel-macos-development.md)。
+Lady Box 支持 macOS、Windows 和 Linux：macOS 14+ 的 Apple Silicon Mac、Windows 10 22H2 / 11 x64，以及 Debian 12 / Ubuntu 22.04 / 24.04 x86_64（主机需启用对应虚拟化/KVM 支持），统一运行精简高效的 Debian 13 客机环境。Intel Mac、Windows ARM64 和 Linux ARM64 暂不支持。 [macOS](docs/getting-started.md) · [Windows](docs/windows.md) · [Linux](docs/linux.md)。
 
 1. 从源码构建桌面端或 CLI（`make ladybox` / `bash scripts/build-app.sh`），或在发布页下载对应平台包。
 2. macOS：打开安装包，将 **Lady Box** 拖入 **Applications（应用程序）**，再从“应用程序”启动。Windows：[安装说明](docs/windows.md#安装并开始工作) · Linux：[安装说明](docs/linux.md#安装并开始工作)。
 3. 按应用内引导配置自己的代理，启动环境后打开项目。
 
-安装包随附工作台和代理核心，无需先安装 Go、Node.js、Docker 或 Clash。首次创建环境时选择客机系统与存储位置，再准备对应的官方系统镜像和开发工具。macOS、Windows 系统按各自许可使用；Lady Box 不提供系统授权、代理服务或 Claude 账户。
+安装包随附原生 WebView 桌面壳、工作台后端和 Mihomo 代理核心，无需先安装 Go、Node.js、Docker 或 Clash。首次创建环境时选择存储位置并拉取经过 SHA-512 校验的预烘焙 Debian 13 官方镜像（[镜像构建说明](deploy/image/README.md)）。Lady Box 不提供代理服务或 Claude 账户。
 
-源码与安装包公开，版本说明和校验文件见 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)。系统选择、镜像来源与数据保留方式见[客机系统指南](docs/guide/guest-systems.md)。
+源码与安装包公开，版本说明和校验文件见 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)。
 
 功能以所用构建为准，公开安装包的能力与验证范围以发行说明为准。
 
@@ -61,17 +58,17 @@ macOS 和已签名 Windows 版本支持通过所选代理更新；Windows 未签
 
 ### 2. 启动环境
 
-首次选择客机系统或“自动匹配本机系统版本”，再选择存储位置。点击“安装客户机”或“启动 Lady Box 环境”，按引导完成安装与授权；进度和错误可在“操作详情”查看。以后启动复用原环境。
+首次选择存储位置后点击“安装客户机”或“启动 Lady Box 环境”，按引导等待镜像就绪；进度和错误可在“操作详情”查看。以后启动直接复用原环境与 `userdata` 磁盘。
 
 ### 3. 打开项目，运行 Claude
 
-点击“打开项目”选择本机上的文件夹，再新建终端，输入 `claude`，在 Lady Box 浏览器中完成自己的账户授权。也可以先使用默认工作区，无需提前准备项目。完整步骤见[开始使用](docs/getting-started.md)。
+点击“打开项目”选择本机上的文件夹，再新建终端，输入 `claude`，在 Lady Box 浏览器中完成自己的账户授权（触发 OAuth 登录或本地服务 URL 时工作台会自动分栏预览）。也可以先使用默认工作区，无需提前准备项目。完整步骤见[开始使用](docs/getting-started.md)。
 
 ## 使用前了解这些边界
 
 - 共享项目中的修改和删除直接影响本机原文件，包括 Git 操作。请使用版本控制或备份，并核对提交结果。
-- 同一份 Lady Box 配置中的项目共用所选客机系统、工具、账户与文件系统，项目之间没有独立隔离。更换客机系统需要独立安装，原环境的数据继续保留。
-- 默认公网出站支持 IPv4 TCP，DNS 通过同一代理；公网 UDP、IPv6、ICMP 及主机和局域网直连受限。主动启用 Tailscale 后，可按私网权限连接设备。
+- 同一份 Lady Box 配置中的项目共用 Debian 13 客机环境、工具、账户与文件系统，项目之间没有独立隔离。
+- 默认公网出站支持 IPv4 TCP，DNS 通过同一代理；公网 UDP、IPv6、ICMP 及主机和局域网直连受限。
 - 网络检查展示当前配置和采样证据，无法保证账户不会受到平台限制，也不能代替完整的虚拟化安全审计。
 
 详细机制见[网络与数据边界](docs/getting-started.md#网络与数据边界)。
@@ -84,12 +81,11 @@ macOS 和已签名 Windows 版本支持通过所选代理更新；Windows 未签
 |---|---|
 | 让自己的 Agent 下载、安装、配置和排查 Lady Box | [Agent 使用指南](https://realchendahuang.github.io/docs/agent/) |
 | 第一次安装、配置代理、打开项目 | [安装与首次启动](https://realchendahuang.github.io/docs/installation/) |
-| 选择 macOS、Windows、Debian 或 Ubuntu 22.04 客机，使用原生开发工具 | [选择客机系统](https://realchendahuang.github.io/docs/guest-systems/) |
+| 了解工作区与持久化存储 | [维护、资源与数据](https://realchendahuang.github.io/docs/maintenance/) |
 | 添加多个订阅、查看额度和分配终端 | [多账号与额度](https://realchendahuang.github.io/docs/accounts/) |
 | 手机扫码、工具审批、远程浏览器 | [手机连接与远程会话](https://realchendahuang.github.io/docs/mobile/) |
 | 在自己的 VPS 部署和连接环境 | [云端部署与 SSH](https://realchendahuang.github.io/docs/cloud/) |
 | 了解每一项设置及何时生效 | [设置参考](https://realchendahuang.github.io/docs/settings/) |
-| 维护存储、资源、更新与备份 | [维护、资源与数据](https://realchendahuang.github.io/docs/maintenance/) |
 | 处理下载、启动、联网和登录问题 | [故障排查](https://realchendahuang.github.io/docs/troubleshooting/) |
 | 了解文件、按键和关闭与退出行为 | [项目、终端与文件](https://realchendahuang.github.io/docs/workbench/) |
 | 报告可复现问题 | [GitHub Issues](https://github.com/realchendahuang/LadyBox/issues) |
@@ -119,3 +115,8 @@ Lady Box 是独立社区项目，与 Anthropic 无隶属关系。
 - [AIO Sandbox](https://github.com/agent-infra/sandbox)：工作环境和交互体验参考。
 - [claude-switcher](https://github.com/YOURSJEYO/claude-switcher) 和 [Claude-Guardian](https://github.com/DUNHKpcc/Claude-Guardian)：网络检查和安全诊断方法参考。
 - [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup): 精确盘点、保护用户资料与可恢复缓存清理的流程参考；独立实现。
+
+### 内部命名与依赖边界
+
+- **命名分层**：产品对外统一为 **Lady Box / LadyBox**；内部后台 CLI、原生桥接与兼容包名保留 `cage`；Go Module 路径保留上游基础 `github.com/sylvinus/agent-vm`。
+- **底层保留依赖**：`third_party/sshocker`、`third_party/sftp`、`github.com/digitalocean/go-qemu` 与 `sirupsen/logrus` 桥接仍用于支撑 `third_party/lima`（含 QEMU 驱动与 `hostagent` JSON 事件流）以及非 `virtiofs` 场景的受限 SFTP 共享回退。

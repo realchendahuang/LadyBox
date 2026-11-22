@@ -23,6 +23,9 @@ export interface UseWorkbenchKeyboardOptions {
   closeTab: (tab: WorkspaceTab) => Promise<void>;
   selectTab: (id: string, focusContent?: boolean) => Promise<void>;
   stopAndQuit: () => Promise<void>;
+  claudeWorkspaceActive?: boolean;
+  onNewConversation?: () => void;
+  onToggleIdeMode?: () => void;
 }
 
 /**
@@ -48,6 +51,9 @@ export function useWorkbenchKeyboard({
   closeTab,
   selectTab,
   stopAndQuit,
+  claudeWorkspaceActive = false,
+  onNewConversation,
+  onToggleIdeMode,
 }: UseWorkbenchKeyboardOptions): void {
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const managementPage = useWorkbenchStore((state) => state.managementPage);
@@ -118,29 +124,38 @@ export function useWorkbenchKeyboard({
         if (!busy && running) openProjectDialog("");
         return;
       }
-      if (k === "t" && !event.shiftKey) handle = newPage;
-      if (k === "n" && event.shiftKey) handle = () => openBrowserPage(undefined, true);
-      if (k === "enter" && event.shiftKey) handle = newTerminalHere;
-      if (k === "l") {
-        handle = () => {
-          const tabElement = [...document.querySelectorAll<HTMLElement>("[data-browser-tab]")].find(
-            (node) => node.dataset.browserTab === active,
-          );
-          const input = tabElement?.querySelector<HTMLInputElement>(".address-bar input");
-          input?.focus();
-          input?.select();
-        };
-      }
-      if (k === "w" && current) handle = () => closeTab(current);
-      if (/^[1-9]$/.test(k)) {
-        const tab = k === "9" ? switchTabs.at(-1) : switchTabs[Number(k) - 1];
-        if (tab) handle = () => selectTab(tab.id);
-      }
-      if (event.shiftKey && ["[", "]", "{", "}"].includes(k) && switchTabs.length > 0) {
-        const direction = ["[", "{"].includes(k) ? -1 : 1;
-        const at = switchTabs.findIndex((t) => t.id === active);
-        const tab = switchTabs[(at + direction + switchTabs.length) % switchTabs.length];
-        if (tab) handle = () => selectTab(tab.id);
+      if (claudeWorkspaceActive) {
+        if (k === "n" && !event.shiftKey && onNewConversation) {
+          handle = onNewConversation;
+        }
+        if (k === "e" && event.shiftKey && onToggleIdeMode) {
+          handle = onToggleIdeMode;
+        }
+      } else {
+        if (k === "t" && !event.shiftKey) handle = newPage;
+        if (k === "n" && event.shiftKey) handle = () => openBrowserPage(undefined, true);
+        if (k === "enter" && event.shiftKey) handle = newTerminalHere;
+        if (k === "l") {
+          handle = () => {
+            const tabElement = [
+              ...document.querySelectorAll<HTMLElement>("[data-browser-tab]"),
+            ].find((node) => node.dataset.browserTab === active);
+            const input = tabElement?.querySelector<HTMLInputElement>(".address-bar input");
+            input?.focus();
+            input?.select();
+          };
+        }
+        if (k === "w" && current) handle = () => closeTab(current);
+        if (/^[1-9]$/.test(k)) {
+          const tab = k === "9" ? switchTabs.at(-1) : switchTabs[Number(k) - 1];
+          if (tab) handle = () => selectTab(tab.id);
+        }
+        if (event.shiftKey && ["[", "]", "{", "}"].includes(k) && switchTabs.length > 0) {
+          const direction = ["[", "{"].includes(k) ? -1 : 1;
+          const at = switchTabs.findIndex((t) => t.id === active);
+          const tab = switchTabs[(at + direction + switchTabs.length) % switchTabs.length];
+          if (tab) handle = () => selectTab(tab.id);
+        }
       }
       if (handle) {
         event.preventDefault();
@@ -308,5 +323,8 @@ export function useWorkbenchKeyboard({
     closeTab,
     selectTab,
     stopAndQuit,
+    claudeWorkspaceActive,
+    onNewConversation,
+    onToggleIdeMode,
   ]);
 }

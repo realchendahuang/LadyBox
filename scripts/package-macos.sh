@@ -23,7 +23,7 @@ if [[ "${1:-}" != --from-notarized-app ]]; then
   xcrun notarytool submit "$release/LadyBox-notarization.zip" \
     "${notary_credentials[@]}" --wait --timeout 20m \
     --output-format json > "$release/app-notarization.json"
-  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error(`Apple notarization: ${r.status}; submission ${r.id}`)' "$release/app-notarization.json"
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error("Apple notarization: " + r.status + "; submission " + r.id)' "$release/app-notarization.json"
   xcrun stapler staple "$bundle"
 fi
 actual_version="$(/usr/libexec/PlistBuddy -c 'Print :CageVersion' "$bundle/Contents/Info.plist")"
@@ -65,7 +65,7 @@ hdiutil create -volname "LadyBox" -srcfolder "$stage" -ov -format UDZO "$release
 codesign --force --sign "$CAGE_SIGNING_IDENTITY" --timestamp "$release/$artifact"
 xcrun notarytool submit "$release/$artifact" "${notary_credentials[@]}" \
   --wait --timeout 20m --output-format json > "$release/dmg-notarization.json"
-node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error(`Apple notarization: ${r.status}; submission ${r.id}`)' "$release/dmg-notarization.json"
+node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error("Apple notarization: " + r.status + "; submission " + r.id)' "$release/dmg-notarization.json"
 xcrun stapler staple "$release/$artifact"
 xcrun stapler validate "$release/$artifact"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$release/$artifact"

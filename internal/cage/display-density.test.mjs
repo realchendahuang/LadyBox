@@ -67,7 +67,7 @@ test("xsettingsd publishes each density on a real display", { skip: !tools && "n
   // X socket paths are short; the repository may live in a deep directory.
   const directory = mkdtempSync(join(tmpdir(), "cgd-"));
   const display = `:${180 + process.pid % 400}`;
-  const server = spawn("/usr/bin/Xkasmvnc", [display, "-geometry", "640x480", "-depth", "24", "-rfbport", "-1", "-rfbunixpath", join(directory, "v"), "-noWebsocket", "-nolisten", "tcp", "-SecurityTypes", "None", "-ac"], { stdio: "ignore" });
+  const server = spawn("/usr/bin/Xkasmvnc", [display, "-geometry", "640x480", "-depth", "24", "-rfbport", "-1", "-rfbunixpath", join(directory, "v"), "-noWebsocket", "-publicIP", "127.0.0.1", "-nolisten", "tcp", "-SecurityTypes", "None", "-ac"], { stdio: "ignore" });
   const env = { ...process.env, DISPLAY: display };
   delete env.XAUTHORITY;
   let settings;

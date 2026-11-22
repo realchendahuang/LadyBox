@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # A small compressed swap area absorbs short allocation bursts while the host
 # adjusts the balloon. It consumes RAM only as used and is bounded at 2 GiB.
 # Containers share the host kernel. Their memory and swap limits belong to

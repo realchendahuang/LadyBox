@@ -1086,7 +1086,7 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	if y.GuestIdentity != nil {
 		args = append(args, "-uuid", y.GuestIdentity.UUID)
 		if y.OS == nil || *y.OS != limatype.DARWIN {
-			smbios := guestidentity.SMBIOSProfile(y.GuestIdentity.UUID)
+			smbios := guestidentity.SMBIOSProfileForIdentity(y.GuestIdentity.UUID, y.GuestIdentity.Hostname)
 			type1 := fmt.Sprintf("type=1,manufacturer=%s,product=%s,serial=%s,uuid=%s",
 				smbios.SystemManufacturer, smbios.SystemProduct, smbios.SystemSerial, y.GuestIdentity.UUID)
 			if smbios.SystemVersion != "" {

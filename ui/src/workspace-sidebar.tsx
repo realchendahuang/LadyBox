@@ -1,4 +1,5 @@
 import {
+  Box,
   CircleAlert,
   Folder,
   FolderOpen,
@@ -15,7 +16,8 @@ import {
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { clientStorageKey } from "./client-context";
-import { EnvironmentShield } from "./environment-shield";
+import type { LadyBoxMood } from "./features/box-status/boxStateMachine";
+import { MiniBoxPill } from "./features/box-status/MiniBoxPill";
 import brandLogo from "./logo.png";
 import { AnimatedDisclosure, AnimatedPill, LayoutGroup, MOTION_EASE, m } from "./motion";
 import { BTN_ICON } from "./panel-ui";
@@ -90,7 +92,12 @@ export interface WorkspaceSidebarProps {
   splitDrag: SplitDragController;
   onNewTerminal: (path: string, anchor: HTMLElement) => void;
   terminalMenuAt: (path: string) => ReactNode;
+  ideAvailable?: boolean;
+  onOpenClaudeWorkspace?: () => void;
   onBrowser: () => void;
+  onBoxStatus?: () => void;
+  boxStatusOpen?: boolean;
+  boxMood?: LadyBoxMood;
   onClaudeAccounts?: () => void;
   claudeAccountsOpen?: boolean;
   onClaudeWeb: () => void;
@@ -101,7 +108,7 @@ export interface WorkspaceSidebarProps {
 }
 
 const SIDEBAR_LINK_CLASS =
-  "sidebar-link relative isolate w-full flex items-center min-h-sidebar-row h-sidebar-row px-2.5 justify-start border-0 rounded-[10px] bg-transparent text-sm gap-2 text-inherit hover:bg-hover [&>svg]:text-muted [&.selected]:bg-selected [&.selected]:text-strong [&.selected]:font-medium [&.selected:has(.motion-pill)]:bg-transparent [&.selected>svg]:text-strong";
+  "sidebar-link relative isolate w-full flex items-center min-h-sidebar-row h-sidebar-row px-2.5 justify-start border-0 rounded-md bg-transparent text-sm gap-2 text-inherit hover:bg-hover [&>svg]:text-muted [&.selected]:bg-selected [&.selected]:text-strong [&.selected]:font-medium [&.selected:has(.motion-pill)]:bg-transparent [&.selected>svg]:text-strong";
 
 export function WorkspaceSidebar({
   workspace = "",
@@ -137,7 +144,12 @@ export function WorkspaceSidebar({
   splitDrag,
   onNewTerminal,
   terminalMenuAt,
+  ideAvailable = false,
+  onOpenClaudeWorkspace,
   onBrowser,
+  onBoxStatus,
+  boxStatusOpen = false,
+  boxMood,
   onClaudeAccounts,
   claudeAccountsOpen = false,
   onClaudeWeb,
@@ -181,35 +193,44 @@ export function WorkspaceSidebar({
 
   const browserSelected =
     !home &&
+    !boxStatusOpen &&
     !claudeAccountsOpen &&
     tabs.some((tab) => tab.id === active && tab.kind !== "terminal");
 
   const healthy = ready && network.mode === "open";
-  const statusDotTone =
-    network.mode === "open"
-      ? "bg-success"
+  const resolvedBoxMood: LadyBoxMood =
+    boxMood ??
+    (!running
+      ? "sleeping"
       : network.mode === "checking"
-        ? "bg-warning animate-pulse"
-        : "bg-inactive";
+        ? "checking"
+        : healthy
+          ? "ready_idle"
+          : "locked");
 
   return (
     <m.aside
-      className={`workspace-sidebar relative flex-none flex flex-col px-2.5 bg-sidebar border-r border-ds-hairline select-none w-[var(--sidebar-width-custom,var(--sidebar-width))] ${resizing ? "is-resizing" : ""}`}
+      className={`workspace-sidebar relative flex-none flex flex-col px-2.5 bg-transparent select-none w-[var(--sidebar-width-custom,var(--sidebar-width))] ${resizing ? "is-resizing" : ""}`}
       aria-label="项目与终端"
       style={{ ["--sidebar-width-custom" as string]: `${sidebarWidth}px` }}
       initial={{ opacity: 0, x: -14 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.18, ease: MOTION_EASE }}
     >
-      <div className="sidebar-top min-h-workbench-header border-b border-ds-hairline flex items-center justify-between px-1 flex-none">
-        <span className="sidebar-brand flex items-center gap-[7px] min-w-0 font-semibold text-base tracking-[-0.015em] text-strong">
+      <div className="sidebar-top min-h-[46px] h-[46px] flex items-center justify-between px-1 flex-none">
+        <button
+          type="button"
+          className="sidebar-brand flex items-center gap-2 min-w-0 font-semibold text-base tracking-[-0.015em] text-strong bg-transparent border-0 p-1 -ml-1 rounded-md hover:bg-hover cursor-pointer"
+          onClick={onBoxStatus ?? onHome}
+          title="查看 Lady Box 玻璃保护盒"
+        >
           <img
-            className="brand-logo w-[18px] h-[18px] object-contain rounded-xs"
+            className="brand-logo w-[22px] h-[22px] rounded-[6px] object-cover shadow-xs flex-none"
             src={brandLogo}
             alt=""
           />
           <span className="sidebar-brand-title truncate">LadyBox</span>
-        </span>
+        </button>
         <button
           type="button"
           className={`${BTN_ICON} text-muted`}
@@ -221,10 +242,7 @@ export function WorkspaceSidebar({
         </button>
       </div>
       <LayoutGroup id="sidebar-main-nav">
-        <nav
-          className="sidebar-navigation grid gap-0.5 py-2 border-b border-ds-hairline overflow-y-auto"
-          aria-label="主导航"
-        >
+        <nav className="sidebar-navigation grid gap-0.5 py-2 overflow-y-auto" aria-label="主导航">
           <button
             type="button"
             className={`${SIDEBAR_LINK_CLASS} ${home ? "selected" : ""}`}
@@ -236,8 +254,31 @@ export function WorkspaceSidebar({
             <Home size={14} aria-hidden="true" />
             <span>工作台</span>
           </button>
+          {onBoxStatus && (
+            <button
+              type="button"
+              className={`${SIDEBAR_LINK_CLASS} ${boxStatusOpen ? "selected" : ""}`}
+              onClick={onBoxStatus}
+              aria-current={boxStatusOpen ? "page" : undefined}
+            >
+              {boxStatusOpen && (
+                <AnimatedPill
+                  layoutId="sidebar-nav-pill"
+                  className="motion-pill sidebar-nav-pill"
+                />
+              )}
+              <Box size={14} aria-hidden="true" />
+              <span>盒子状态</span>
+            </button>
+          )}
+          {ideAvailable && onOpenClaudeWorkspace && (
+            <button type="button" className={SIDEBAR_LINK_CLASS} onClick={onOpenClaudeWorkspace}>
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Claude 工作区</span>
+            </button>
+          )}
           <div
-            className={`sidebar-browser-row relative isolate flex items-center rounded-[10px] hover:not-[.selected]:bg-hover [&.selected]:bg-selected [&.selected]:text-strong [&.selected]:font-medium [&.selected:has(.motion-pill)]:bg-transparent [&.selected>.sidebar-link>svg]:text-strong [&>.sidebar-link]:flex-1 [&>.sidebar-link]:min-w-0 [&>.sidebar-link]:w-auto [&>.sidebar-link:hover:not(:disabled)]:bg-transparent ${
+            className={`sidebar-browser-row relative isolate flex items-center rounded-md hover:not-[.selected]:bg-hover [&.selected]:bg-selected [&.selected]:text-strong [&.selected]:font-medium [&.selected:has(.motion-pill)]:bg-transparent [&.selected>.sidebar-link>svg]:text-strong [&>.sidebar-link]:flex-1 [&>.sidebar-link]:min-w-0 [&>.sidebar-link]:w-auto [&>.sidebar-link:hover:not(:disabled)]:bg-transparent ${
               !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal")
                 ? "selected"
                 : ""
@@ -364,11 +405,11 @@ export function WorkspaceSidebar({
               aria-label={`项目 ${project}`}
             >
               <div
-                className={`project-heading group/proj flex items-center relative rounded-[10px] hover:bg-hover ${folders.includes(workspace) ? "current-project" : ""}`}
+                className={`project-heading group/proj flex items-center relative rounded-md hover:bg-hover ${folders.includes(workspace) ? "current-project" : ""}`}
               >
                 <button
                   type="button"
-                  className={`project-disclosure flex-1 min-w-0 min-h-sidebar-row h-sidebar-row flex items-center justify-start gap-[7px] rounded-[10px] bg-transparent border-0 px-2.5 text-sm font-medium hover:not-disabled:bg-transparent [&>span]:truncate [&>svg:first-child]:text-muted ${folders.includes(workspace) ? "text-strong" : ""}`}
+                  className={`project-disclosure flex-1 min-w-0 min-h-sidebar-row h-sidebar-row flex items-center justify-start gap-[7px] rounded-md bg-transparent border-0 px-2.5 text-sm font-medium hover:not-disabled:bg-transparent [&>span]:truncate [&>svg:first-child]:text-muted ${folders.includes(workspace) ? "text-strong" : ""}`}
                   title={folders.join("\n")}
                   aria-expanded={expanded}
                   onClick={() => {
@@ -504,27 +545,32 @@ export function WorkspaceSidebar({
         })}
 
         {!projects.length && (
-          <p className="sidebar-empty text-muted text-xs leading-normal py-[3px] pr-2 pl-5 m-0">
-            暂无项目
-          </p>
+          <button
+            type="button"
+            className="sidebar-empty w-full mt-1.5 px-3 py-2.5 rounded-xl border border-dashed border-ds-card-border bg-ds-card/45 hover:bg-ds-card hover:border-amber-500/45 text-left grid gap-1 cursor-pointer transition-colors disabled:opacity-50"
+            disabled={busy}
+            onClick={() => onOpenProject()}
+          >
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <FolderOpen size={13} className="text-warning flex-none" aria-hidden="true" />
+              <span>暂无项目 · 递进文件夹</span>
+            </span>
+            <span className="text-2xs text-muted leading-snug">
+              把需要协作的项目递进玻璃盒，其余本机目录依然隔绝保护。
+            </span>
+          </button>
         )}
       </div>
 
-      <div className="sidebar-bottom pt-2 pb-2.5 border-t border-ds-hairline grid gap-1">
+      <div className="sidebar-bottom pt-2 pb-2.5 border-t border-ds-hairline/70 grid gap-1">
         <div className="sidebar-utility-row flex items-center gap-0.5">
-          <button
-            type="button"
-            className="sidebar-status flex flex-1 min-w-0 bg-transparent border-0 rounded-[10px] min-h-control-sm h-control-sm px-2 items-center gap-[7px] text-xs text-muted justify-start hover:bg-hover [&>span]:truncate [&>svg]:ml-auto"
-            onClick={onSafety}
-            title="查看网络与隔离检查"
-          >
-            <span
-              className={`status-dot inline-block w-1.5 h-1.5 rounded-full flex-none ${network.mode} ${statusDotTone}`}
-              aria-hidden="true"
-            />
-            <span>{healthy ? "环境运行正常" : runtimeLabel}</span>
-            <EnvironmentShield size={14} healthy={healthy} />
-          </button>
+          <MiniBoxPill
+            mood={resolvedBoxMood}
+            healthy={healthy}
+            runtimeLabel={runtimeLabel}
+            selected={boxStatusOpen}
+            onClick={onBoxStatus ?? onSafety}
+          />
         </div>
         <div className="sidebar-footer-actions flex flex-wrap items-center gap-x-1 gap-y-0.5 [&>.sidebar-link]:flex-1 [&>.sidebar-link]:min-w-0">
           <button

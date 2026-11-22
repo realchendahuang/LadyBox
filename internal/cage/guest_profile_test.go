@@ -15,12 +15,12 @@ func TestConfiguredGuestScripts(t *testing.T) {
 	c := DefaultConfig()
 	c.GuestProfile = p
 	for name, script := range map[string]string{"setup": c.SetupScript(), "start": c.StartScript()} {
-		for _, bad := range []string{"/home/devuser", "/home/webuser", "/home/cage", "User=devuser\n", "User=webuser\n", "User=cage\n", "User=cage-browser\n", "-u webuser ", "-u devuser ", "webuser ALL=", "getpwnam('devuser')", "getpwnam('webuser')", "ws_audio_out", "cage_output", "2880x1800", "--window-size=1440,900", "Browser Workspace Panes", "Cage browser panes", "--disable-webgl", "--disable-3d-apis"} {
+		for _, bad := range []string{"/home/devuser", "/home/webuser", "/home/cage", "User=devuser\n", "User=webuser\n", "User=cage\n", "User=cage-browser\n", "-u webuser ", "-u devuser ", "webuser ALL=", "getpwnam('devuser')", "getpwnam('webuser')", "ws_audio_out", "cage_output", "2880x1800", "--window-size=1440,900", "Browser Workspace Panes", "Cage browser panes", "--disable-webgl", "--disable-3d-apis", "--disable-reading-from-canvas", "ladybox"} {
 			if strings.Contains(script, bad) {
 				t.Fatalf("%s retains %q", name, bad)
 			}
 		}
-		for _, want := range []string{"/usr/local/lib/browser-input.mjs", "User=web\n", "/home/alex", "--window-size=1280,720", "--disable-reading-from-canvas", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tab Layout"`, "1920x1080"} {
+		for _, want := range []string{"/usr/local/lib/browser-input.mjs", "User=web\n", "/home/alex", "--window-size=1280,720", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tab Layout"`, "1920x1080"} {
 			if !strings.Contains(script, want) {
 				t.Fatalf("%s misses %q", name, want)
 			}

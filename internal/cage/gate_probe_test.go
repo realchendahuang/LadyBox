@@ -162,14 +162,14 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 				upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 					requests.Add(1)
 					if request.Host == "claude.ai" {
-						if request.URL.RequestURI() != "/cdn-cgi/trace" || request.Method != "GET" || request.Header.Get("User-Agent") != "Go-http-client/1.1" || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
+						if request.URL.RequestURI() != "/cdn-cgi/trace" || request.Method != "GET" || request.Header.Get("User-Agent") != exitProbeUserAgent || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
 							t.Error("trace probe request changed destination or forwarded guest/proxy data")
 						}
 						w.Header().Set("Content-Type", "text/plain")
 						_, _ = io.WriteString(w, "h=claude.ai\nip="+strings.TrimSpace(tc.body)+"\nloc=US\n")
 						return
 					}
-					if (request.Host != "ipv4.icanhazip.com" && request.Host != "api.ipify.org") || request.URL.RequestURI() != "/" || request.Method != "GET" || request.Header.Get("User-Agent") != "Go-http-client/1.1" || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
+					if (request.Host != "ipv4.icanhazip.com" && request.Host != "api.ipify.org") || request.URL.RequestURI() != "/" || request.Method != "GET" || request.Header.Get("User-Agent") != exitProbeUserAgent || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
 						t.Error("probe request changed destination or forwarded guest/proxy data")
 					}
 					if request.Host == "api.ipify.org" {
@@ -391,5 +391,78 @@ func TestBrowserCheckServesOnlyFixedPage(t *testing.T) {
 		} else if resp.StatusCode != 400 {
 			t.Fatal("browser callback parameters must stay in the client-side fragment")
 		}
+	}
+}
+
+func TestExitProbeUsesChromeUTLSAndNegotiatesH2(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		DNSNames:              []string{"ipv4.icanhazip.com", "claude.ai"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caFile := filepath.Join(t.TempDir(), "ca-h2.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certBytes}), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawGREASE atomic.Bool
+	var sawH2 atomic.Bool
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 2 {
+			sawH2.Store(true)
+		}
+		if r.Host == "claude.ai" {
+			_, _ = io.WriteString(w, "h=claude.ai\nip=8.8.8.8\nloc=US\n")
+			return
+		}
+		_, _ = io.WriteString(w, "8.8.8.8\n")
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.TLS = &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{certBytes}, PrivateKey: key}},
+		NextProtos:   []string{"h2", "http/1.1"},
+		GetConfigForClient: func(chi *tls.ClientHelloInfo) (*tls.Config, error) {
+			for _, cs := range chi.CipherSuites {
+				// RFC 8701 GREASE cipher suites have pattern 0x?a?a where high/low bytes match.
+				if (cs&0x0f0f) == 0x0a0a && (cs>>8) == (cs&0xff) {
+					sawGREASE.Store(true)
+					break
+				}
+			}
+			return nil, nil
+		},
+	}
+	upstream.StartTLS()
+	defer upstream.Close()
+
+	proxyURL, _ := exitProbeProxy(t, "socks5", upstream.Listener.Addr().String())
+	cmd := exec.Command(os.Args[0], "-test.run=^TestExitProbeChild$", "-test.timeout=15s")
+	cmd.Env = append(os.Environ(),
+		"GODEBUG=x509usefallbackroots=1",
+		"CAGE_EXIT_PROBE_TEST_PROXY="+proxyURL,
+		"CAGE_EXIT_PROBE_TEST_CA="+caFile,
+		"CAGE_EXIT_PROBE_TEST_IP=8.8.8.8",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("uTLS H2 probe child failed: %v\n%s", err, out)
+	}
+	if !sawGREASE.Load() {
+		t.Fatal("expected Chrome uTLS GREASE cipher suite in ClientHello, got stdlib Go TLS")
+	}
+	if !sawH2.Load() {
+		t.Fatal("expected exit probe to negotiate HTTP/2 with H2-capable origin")
 	}
 }

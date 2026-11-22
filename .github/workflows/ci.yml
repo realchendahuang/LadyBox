@@ -48,10 +48,18 @@ jobs:
           pwsh -NoProfile -File scripts/test-windows-signing.ps1
       - name: Validate workflow syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 -color
-      - name: Guest creation preference contracts
+      - name: Guest and workbench contract tests
         run: |
-          node internal/cage/device-observation.test.mjs
-          node internal/cage/browser-audit.test.mjs
+          for f in internal/cage/*.test.mjs; do
+            node "$f"
+          done
+          node --test internal/cage/ws-editor-bridge/extension.test.mjs
+          for f in internal/cage/*.test.py internal/workbench/*_test.py; do
+            python3 "$f"
+          done
+          node --test scripts/native-bridge-contract.test.mjs
+      - name: Shell script lint
+        run: shellcheck agent-vm.sh agent-vm.setup.sh internal/cage/*.sh scripts/*.sh deploy/image/bake-debian13.sh
   lint-and-ui:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -75,6 +83,8 @@ jobs:
           npm run --prefix ui typecheck
           npm test --prefix ui
           npm run --prefix ui test:scripts
+      - name: OpenAPI schema drift check
+        run: node scripts/check-openapi.mjs
       - name: Go lint (golangci-lint)
         uses: golangci/golangci-lint-action@v7
         with:

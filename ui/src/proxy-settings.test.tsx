@@ -5,8 +5,30 @@ import { ProxySettings, type ProxyView } from "./proxy-settings";
 
 const mockApi = vi.fn();
 
+function expandPath(url: string, params?: { path?: Record<string, string> }): string {
+  let out = url.replace(/^\/api/, "");
+  for (const [k, v] of Object.entries(params?.path ?? {})) {
+    out = out.replace(`{${k}}`, v);
+  }
+  return out;
+}
+
 vi.mock("./api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
+  apiClient: {
+    GET: async (url: string, options?: { params?: { path?: Record<string, string> } }) => ({
+      data: await mockApi(expandPath(url, options?.params)),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (
+      url: string,
+      options?: { params?: { path?: Record<string, string> }; body?: unknown },
+    ) => ({
+      data: await mockApi(expandPath(url, options?.params), options?.body ?? {}),
+      response: { ok: true, status: 200 },
+    }),
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
 }));
 
 function makeTestClient() {

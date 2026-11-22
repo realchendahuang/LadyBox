@@ -28,6 +28,7 @@ EXE := .exe
 endif
 
 ASSETS := internal/limaembed/assets
+GUESTD_ASSETS := internal/guestd/assets
 LDFLAGS := -s -w \
 	-X github.com/sylvinus/agent-vm/internal/version.Version=$(VERSION) \
 	-X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_VERSION)
@@ -61,11 +62,20 @@ ifeq ($(GOOS),darwin)
 	codesign -f --entitlements third_party/lima/vz.entitlements -s - _output/bin/cage
 endif
 
-cage-ui:
+ui/node_modules/.package-lock.json: ui/package-lock.json
+	npm --prefix ui ci --no-audit --no-fund
+
+cage-ui: ui/node_modules/.package-lock.json
+	npm run --prefix ui build
+
+cage-ui-ci:
 	npm --prefix ui ci --no-audit --no-fund
 	npm run --prefix ui build
 
-.PHONY: ladybox cage cage-ui cage-windows package-windows cage-linux package-linux check-linux
+check-openapi:
+	node scripts/check-openapi.mjs
+
+.PHONY: ladybox cage cage-ui cage-ui-ci check-openapi cage-windows package-windows cage-linux package-linux check-linux
 cage-linux:
 	bash scripts/build-linux.sh
 
@@ -108,19 +118,17 @@ assets:
 		-ldflags "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_VERSION)" \
 		-o $(ASSETS)/lima-guestagent.Linux-$(GUEST_ARCH) github.com/lima-vm/lima/v2/cmd/lima-guestagent
 	gzip -9 -n -f $(ASSETS)/lima-guestagent.Linux-$(GUEST_ARCH)
-ifeq ($(GOOS),darwin)
-	mkdir -p $(ASSETS)/Darwin
-	CGO_ENABLED=0 GOOS=darwin GOARCH=$(GOARCH) $(GO) build -trimpath -tags $(TAGS) \
-		-ldflags "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_VERSION)" \
-		-o $(ASSETS)/Darwin/lima-guestagent.Darwin-$(GUEST_ARCH) github.com/lima-vm/lima/v2/cmd/lima-guestagent
-	gzip -9 -n -f $(ASSETS)/Darwin/lima-guestagent.Darwin-$(GUEST_ARCH)
-endif
+	mkdir -p $(GUESTD_ASSETS)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath \
+		-ldflags "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=$(VERSION)" \
+		-o $(GUESTD_ASSETS)/ws-sessiond.Linux-$(GUEST_ARCH) ./cmd/ws-sessiond
+	gzip -9 -n -f $(GUESTD_ASSETS)/ws-sessiond.Linux-$(GUEST_ARCH)
 	rm -rf $(ASSETS)/templates && cp -R third_party/lima/templates $(ASSETS)/templates
 
 test: test-go
 
 test-go:
-	$(GO) test -tags $(TAGS) . ./cmd/... ./internal/...
+	PYTHONDONTWRITEBYTECODE=1 $(GO) test -tags $(TAGS) . ./cmd/... ./internal/...
 
 # The Windows build and its tests compile and vet, from any OS. The Windows
 # paths' logic is tested everywhere (paths.Windows); the tests themselves
@@ -157,3 +165,4 @@ fuzz:
 clean:
 	rm -rf _output
 	find $(ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +
+	find $(GUESTD_ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +

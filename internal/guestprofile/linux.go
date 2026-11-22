@@ -59,11 +59,9 @@ func (p *Profile) Linux(script string) string {
 		"/var/snap/chromium/common/workbench-extension", "/var/snap/chromium/common/browser-panes-"+p.ExtensionSuffix,
 	).Replace(script)
 	flags := p.GraphicsFlags()
-	// Never pass --disable-3d-apis or --disable-webgl: disabling WebGL entirely is a
-	// high-entropy automation/sandbox signal flagged immediately by anti-bot engines.
-	if p.Canvas == "blocked" {
-		flags = append(flags, "--disable-reading-from-canvas")
-	}
+	// Never pass --disable-3d-apis, --disable-webgl, or --disable-reading-from-canvas:
+	// disabling WebGL or Canvas readback is a high-entropy automation/sandbox signal
+	// flagged immediately by Cloudflare / Stripe anti-bot engines.
 	for _, flag := range flags {
 		if strings.Contains(script, fmt.Sprintf("%q", flag)) {
 			continue

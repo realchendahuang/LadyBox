@@ -1,6 +1,14 @@
 import { Globe2, LoaderCircle } from "lucide-react";
+import { SettingsRow } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
-import { BTN_BASE, INPUT_BASE, SECTION_HEADING, SECTION_TITLE, SWITCH_BASE } from "./panel-helpers";
+import {
+  BTN_BASE,
+  BTN_QUIET,
+  INPUT_BASE,
+  SECTION_HEADING,
+  SECTION_TITLE,
+  SWITCH_BASE,
+} from "./panel-helpers";
 import { canonicalExitPolicy, type ExitPolicy } from "./safety-state";
 
 const COUNTRIES = "US GB CA DE FR NL SE FI IE CH AU NZ JP SG KR TW IN BR".split(" ");
@@ -28,6 +36,7 @@ export interface ExitPolicyFieldsProps {
   onProbe: () => void;
   busy?: boolean;
   probing?: boolean;
+  embedded?: boolean;
 }
 
 /** Form fields for configuring static vs. geographic dynamic exit-IP safety rules. */
@@ -39,6 +48,7 @@ export function ExitPolicyFields({
   onProbe,
   busy = false,
   probing = false,
+  embedded = false,
 }: ExitPolicyFieldsProps) {
   const policy = { ...canonicalExitPolicy(), ...value };
   const update = <K extends keyof ReturnType<typeof canonicalExitPolicy>>(
@@ -64,6 +74,141 @@ export function ExitPolicyFields({
           },
     );
   };
+
+  if (embedded) {
+    const locationSummary = shown
+      ? [shown.country, shown.region, shown.city].filter(Boolean).join(" · ")
+      : "";
+    return (
+      <>
+        <SettingsRow
+          label="出口探测"
+          searchId="network.exitProbe"
+          meta={
+            shown ? (
+              <span className="inline-flex items-center gap-1.5 flex-wrap">
+                {locationSummary && <span>{locationSummary}</span>}
+                {shown.ip && (
+                  <code className="px-1 py-px rounded-xs bg-paper font-mono text-2xs text-ink select-text">
+                    {shown.ip}
+                  </code>
+                )}
+              </span>
+            ) : undefined
+          }
+        >
+          <div className="flex items-center gap-1.5">
+            <button type="button" className={BTN_QUIET} disabled={busy} onClick={onProbe}>
+              {probing ? (
+                <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" />
+              ) : (
+                <Globe2 size={12} />
+              )}
+              检测
+            </button>
+            <button
+              type="button"
+              className={BTN_QUIET}
+              disabled={
+                busy || !observation || (policy.mode === "dynamic" && policy.scope === "any")
+              }
+              onClick={bind}
+            >
+              填入
+            </button>
+          </div>
+        </SettingsRow>
+
+        <SettingsRow label="静态 IP" searchId="network.staticIp">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="静态 IP"
+            aria-checked={policy.mode === "static"}
+            className={SWITCH_BASE}
+            checked={policy.mode === "static"}
+            onChange={(e) => update("mode", e.target.checked ? "static" : "dynamic")}
+          />
+        </SettingsRow>
+
+        {policy.mode === "static" ? (
+          <SettingsRow label="IPv4 地址" htmlFor="exit-static-ip">
+            <input
+              id="exit-static-ip"
+              aria-label="绑定的 IPv4 地址"
+              className={`${INPUT_BASE} w-[220px] h-[30px] px-2.5 text-sm font-mono`}
+              value={policy.ip}
+              placeholder="首次使用自动绑定"
+              spellCheck={false}
+              onChange={(e) => update("ip", e.target.value)}
+            />
+          </SettingsRow>
+        ) : (
+          <>
+            <SettingsRow label="允许范围">
+              <InlineSelect
+                aria-label="动态 IP 的允许范围"
+                value={policy.scope}
+                className="w-[180px] text-sm"
+                onValueChange={(next) => update("scope", next)}
+              >
+                <option value="city">同一城市</option>
+                <option value="region">同一州／省</option>
+                <option value="country">同一国家／地区</option>
+                <option value="any">不限地区</option>
+              </InlineSelect>
+            </SettingsRow>
+
+            {policy.scope !== "any" && (
+              <SettingsRow label="国家／地区">
+                <InlineSelect
+                  editable
+                  aria-label="允许的国家／地区代码"
+                  value={policy.country_code}
+                  className="w-[180px] text-sm"
+                  onValueChange={(next) => update("country_code", next.toUpperCase())}
+                  placeholder="例如 US"
+                  spellCheck={false}
+                >
+                  {COUNTRIES.map((code) => (
+                    <option key={code} value={code}>
+                      {REGION_NAMES.of(code)}
+                    </option>
+                  ))}
+                </InlineSelect>
+              </SettingsRow>
+            )}
+
+            {policy.scope !== "any" && (policy.scope === "city" || policy.scope === "region") && (
+              <SettingsRow label="州／省" htmlFor="exit-region">
+                <input
+                  id="exit-region"
+                  aria-label="所属州／省"
+                  className={`${INPUT_BASE} w-[180px] h-[30px] px-2.5 text-sm`}
+                  value={policy.region}
+                  onChange={(e) => update("region", e.target.value)}
+                  placeholder="California"
+                />
+              </SettingsRow>
+            )}
+
+            {policy.scope === "city" && (
+              <SettingsRow label="城市" htmlFor="exit-city">
+                <input
+                  id="exit-city"
+                  aria-label="允许的城市"
+                  className={`${INPUT_BASE} w-[180px] h-[30px] px-2.5 text-sm`}
+                  value={policy.city}
+                  onChange={(e) => update("city", e.target.value)}
+                  placeholder="Los Angeles"
+                />
+              </SettingsRow>
+            )}
+          </>
+        )}
+      </>
+    );
+  }
 
   return (
     <>

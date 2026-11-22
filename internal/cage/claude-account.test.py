@@ -565,7 +565,9 @@ if args[-2:] == ['auth','status']:
                       'email':email,'orgId':'test-org','subscriptionType':'pro'}))
 elif '-p' in args:
     request = json.loads(sys.stdin.read())
-    assert request == {'type':'control_request','request_id':'quota','request':{'subtype':'get_usage','skip_behaviors':True}}
+    req_id = request.get('request_id', '')
+    assert isinstance(req_id, str) and req_id.startswith('req_') and len(req_id) == 20
+    assert request == {'type':'control_request','request_id':req_id,'request':{'subtype':'get_usage','skip_behaviors':True}}
     assert '--no-session-persistence' in args and '--strict-mcp-config' in args and '--verbose' in args
     assert args[args.index('--output-format') + 1] == 'stream-json'
     assert args[args.index('--input-format') + 1] == 'stream-json'
@@ -578,7 +580,7 @@ elif '-p' in args:
     data = {'rate_limits_available':os.environ.get('AVAILABLE') != 'false',
             'rate_limits':{'limits':json.loads(os.environ['ROWS']), **json.loads(os.environ.get('LEGACY','{}'))},
             'session':{'total_cost_usd':0,'model_usage':{}}, 'private':'private-raw-output'}
-    print(json.dumps({'type':'control_response','response':{'request_id':'quota','subtype':'success','response':data}}))
+    print(json.dumps({'type':'control_response','response':{'request_id':req_id,'subtype':'success','response':data}}))
     if os.environ.get('TURNS'):
         print(json.dumps({'type':'result','num_turns':int(os.environ['TURNS']),'is_error':False}))
     sys.exit(int(os.environ.get('EXIT','0')))

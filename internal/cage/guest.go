@@ -25,6 +25,9 @@ var guestWaitServices string
 //go:embed claude-account.py
 var claudeAccountHelper string
 
+//go:embed ws-account-ns.py
+var accountNamespaceHelper string
+
 //go:embed client_runtime.py
 var ClientRuntimeHelper string
 
@@ -34,6 +37,11 @@ func clientRuntimeScript() string {
 
 func claudeAccountScript() string {
 	return clientRuntimeScript() +
+		"sudo install -d -m 0755 /usr/local/libexec\n" +
+		"sudo tee /usr/local/libexec/ws-account-ns >/dev/null <<'WS_ACCOUNT_NS_SCRIPT'\n" + accountNamespaceHelper + "\nWS_ACCOUNT_NS_SCRIPT\n" +
+		"sudo chown root:root /usr/local/libexec/ws-account-ns\nsudo chmod 0755 /usr/local/libexec/ws-account-ns\n" +
+		"printf '%s ALL=(root) NOPASSWD: SETENV: /usr/local/libexec/ws-account-ns *\\n' \"$(id -un)\" | sudo tee /etc/sudoers.d/ws-account-ns >/dev/null\n" +
+		"sudo chmod 0440 /etc/sudoers.d/ws-account-ns\n" +
 		"sudo tee /usr/local/bin/ws-cli-account >/dev/null <<'WS_CLI_ACCOUNT_SCRIPT'\n" + claudeAccountHelper + "\nWS_CLI_ACCOUNT_SCRIPT\nsudo chmod 0755 /usr/local/bin/ws-cli-account\n" +
 		`sudo install -d -m 0755 /usr/local/lib/ws-cli-bin
 sudo tee /usr/local/lib/ws-cli-bin/claude >/dev/null <<'WS_CLI_SHIM_SCRIPT'
@@ -176,7 +184,8 @@ func browserServices() string {
 		"\nsudo tee /usr/local/lib/browser-downloads.mjs >/dev/null <<'CAGE_BROWSER_DOWNLOADS'\n" + browserDownloads + "\nCAGE_BROWSER_DOWNLOADS\n" +
 		"\nsudo tee /usr/local/lib/browser-audit.mjs >/dev/null <<'CAGE_BROWSER_AUDIT'\n" + browserAudit + "\nCAGE_BROWSER_AUDIT\n" +
 		"\nsudo tee /usr/local/lib/ws-browser-agent.mjs >/dev/null <<'CAGE_BROWSER_AGENT'\n" + browserAgent + "\nCAGE_BROWSER_AGENT\n" +
-		"sudo tee /usr/local/bin/ws-save-download >/dev/null <<'CAGE_DOWNLOAD_HELPER'\n" + saveDownload + "\nCAGE_DOWNLOAD_HELPER\nsudo chmod 0755 /usr/local/bin/ws-save-download\nprintf 'webuser ALL=(root) NOPASSWD: /usr/local/bin/ws-save-download *\\n' | sudo tee /etc/sudoers.d/ws-download >/dev/null\nsudo chmod 0440 /etc/sudoers.d/ws-download\n"
+		"sudo tee /usr/local/bin/ws-save-download >/dev/null <<'CAGE_DOWNLOAD_HELPER'\n" + saveDownload + "\nCAGE_DOWNLOAD_HELPER\nsudo chmod 0755 /usr/local/bin/ws-save-download\nprintf 'webuser ALL=(root) NOPASSWD: /usr/local/bin/ws-save-download *\\n' | sudo tee /etc/sudoers.d/ws-download >/dev/null\nsudo chmod 0440 /etc/sudoers.d/ws-download\n" +
+		ideServices()
 }
 
 var GuestSetup = APTBootstrapScript + "\n" + guestDependencies + "\n" + browserServices()
@@ -232,11 +241,24 @@ CAGE_CHROMIUM_DOWNLOAD
   if (( status >= 128 )); then return "$status"; fi
   if (( status != 0 )); then echo 'Chromium mirror prefetch unavailable; continuing with APT.' >&2; fi
 }
+cage_install_chromium() {
+  if [ -x /opt/google/chrome/google-chrome ] && [ -x /usr/bin/google-chrome-stable ]; then
+    if [ ! -e /usr/bin/chromium ]; then
+      sudo ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium
+    fi
+    return 0
+  fi
+  cage_cache_chromium --no-install-recommends chromium chromium-l10n
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends chromium chromium-l10n </dev/null
+}
 `
 }
 
 func RequiredToolVersions() map[string]string {
-	result := map[string]string{"chromium": "Debian security repository"}
+	result := map[string]string{
+		"chromium": "Debian security repository",
+		"claude":   "官方最新版（下载时解析）",
+	}
 	for _, line := range strings.Split(toolVersions, "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
@@ -247,9 +269,16 @@ func RequiredToolVersions() map[string]string {
 			result["mise"] = value
 		case "CAGE_GH_VERSION":
 			result["gh"] = value
+		case "CAGE_CODE_SERVER_VERSION":
+			result["code-server"] = value
+		case "CAGE_CLAUDE_EXT_VERSION":
+			result["claude-ext"] = value
+		case "CAGE_CLAUDE_CODE_VERSION":
+			if strings.TrimSpace(value) != "" {
+				result["claude"] = ">= " + strings.TrimSpace(value)
+			}
 		}
 	}
-	result["claude"] = "官方最新版（下载时解析）"
 	return result
 }
 
@@ -264,6 +293,8 @@ sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null
 cage_install_tool mise
 cage_install_tool gh
 cage_install_tool claude
+cage_install_tool code-server
+cage_install_tool claude-ext
 printf 'Cage tool packages are ready; applying browser components.\n'
 `
 }
@@ -273,7 +304,15 @@ func (c Config) EnvironmentScript() string {
 }
 
 func (c Config) StartScript() string {
-	body := c.EnvironmentScript() + "\n" + componentStartScript()
+	profileSnippet := ""
+	if c.GuestProfile != nil {
+		if raw, err := c.GuestProfile.RuntimeJSON(); err == nil && len(raw) > 0 {
+			profileSnippet = "sudo install -d -m 0755 /etc/workbench\n" +
+				"sudo tee /etc/workbench/profile.json >/dev/null <<'CAGE_RUNTIME_PROFILE'\n" +
+				string(raw) + "\nCAGE_RUNTIME_PROFILE\nsudo chmod 0644 /etc/workbench/profile.json\n"
+		}
+	}
+	body := c.EnvironmentScript() + "\n" + profileSnippet + componentStartScript()
 	return c.GuestProfile.Linux(markGuestStart(body))
 }
 

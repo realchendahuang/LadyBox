@@ -106,3 +106,91 @@ func TestMonitorTimingAttributesSlowProbeAndRedactsErrors(t *testing.T) {
 		t.Fatalf("unexpected timing error record: %s", msg)
 	}
 }
+
+func TestMonitorNetworkThrottlesEdgeTraceAndRevokesOnHardOrRepeatedFailures(t *testing.T) {
+	h := newSafetyHarness(t)
+	h.rt.vmRunning.Store(true)
+	gate := h.startGate(t)
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := core.LoadConfig(h.configPath)
+	report := newSafetyReport(gate.Status(), cfg)
+	for i := range report.Checks {
+		report.Checks[i].State = cage.CheckPassed
+		report.Checks[i].Evidence = "ok"
+		report.Checks[i].CheckedAt = time.Now()
+	}
+	if err := gate.Grant(report); err != nil {
+		t.Fatal(err)
+	}
+
+	var edgeCalls, fastCalls int
+	prevEdge := probeHostExitIP
+	prevFast := probeHostExitIPFast
+	probeHostExitIP = func(context.Context, cage.Config) (string, error) {
+		edgeCalls++
+		return "8.8.8.8", nil
+	}
+	probeHostExitIPFast = func(context.Context, cage.Config) (string, error) {
+		fastCalls++
+		return "8.8.8.8", nil
+	}
+	t.Cleanup(func() {
+		probeHostExitIP = prevEdge
+		probeHostExitIPFast = prevFast
+	})
+
+	// Seed recent verified trace state -> immediate 5s ticks must not hammer external endpoints.
+	now := time.Now()
+	h.svc.mu.Lock()
+	h.svc.lastTraceVerifiedAt = now
+	h.svc.nextTraceVerifyDelay = 20 * time.Minute
+	h.svc.lastTraceVerifiedIP = "8.8.8.8"
+	h.svc.lastTraceConfig = cfg.Fingerprint()
+	h.svc.lastExitProbeAt = now
+	h.svc.nextExitProbeDelay = 45 * time.Second
+	h.svc.mu.Unlock()
+
+	h.svc.MonitorNetworkTick()
+	h.svc.MonitorNetworkTick()
+	if edgeCalls != 0 || fastCalls != 0 {
+		t.Fatalf("expected 0 external probes inside throttle window, got edge=%d fast=%d", edgeCalls, fastCalls)
+	}
+
+	// Expire lightweight probe window -> must use fast IPv4 echo without hitting claude.ai trace.
+	h.svc.mu.Lock()
+	h.svc.lastExitProbeAt = time.Now().Add(-time.Minute)
+	h.svc.mu.Unlock()
+	h.svc.MonitorNetworkTick()
+	if fastCalls != 1 || edgeCalls != 0 {
+		t.Fatalf("expected lightweight probe only (fast=1, edge=0), got fast=%d edge=%d", fastCalls, edgeCalls)
+	}
+
+	// Simulate IP change observed by fast probe -> must upgrade to full edge trace verification.
+	probeHostExitIPFast = func(context.Context, cage.Config) (string, error) {
+		fastCalls++
+		return "1.1.1.1", nil
+	}
+	h.svc.mu.Lock()
+	h.svc.lastExitProbeAt = time.Now().Add(-time.Minute)
+	h.svc.mu.Unlock()
+	h.svc.MonitorNetworkTick()
+	if edgeCalls != 1 {
+		t.Fatalf("expected full edge trace upgrade on IP change, got edge=%d", edgeCalls)
+	}
+
+	// Simulate 3 consecutive probe errors -> must revoke gate rather than silently renewing.
+	probeHostExitIPFast = func(context.Context, cage.Config) (string, error) {
+		return "", errors.New("proxy timeout")
+	}
+	for i := 0; i < maxConsecutiveExitProbeErrors; i++ {
+		h.svc.mu.Lock()
+		h.svc.lastExitProbeAt = time.Now().Add(-time.Minute)
+		h.svc.mu.Unlock()
+		h.svc.MonitorNetworkTick()
+	}
+	if gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("expected gate to close after %d consecutive exit probe failures, mode=%s", maxConsecutiveExitProbeErrors, gate.Status().Mode)
+	}
+}

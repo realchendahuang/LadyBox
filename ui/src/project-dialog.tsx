@@ -2,26 +2,14 @@ import { useMutation } from "@tanstack/react-query";
 import { FolderMinus, FolderOpen, LoaderCircle, PencilLine, Plus } from "lucide-react";
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { api, native, nativeAvailable } from "./api";
+import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
+import { Modal } from "./modal";
 import { AnimatedDisclosure, AnimatedView } from "./motion";
 import { BTN_BASE, BTN_ICON, BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, INPUT_MD } from "./panel-ui";
 import { isMac, isWindows } from "./platform";
 import { ProjectRecovery } from "./project-recovery";
 import { SafetyMessage } from "./safety-message";
-import { Modal } from "./views";
 import { type ProjectGroup, projectGroups, projectName } from "./workspace-state";
-
-interface ProjectSaveResult {
-  workspace: string;
-}
-
-interface ProjectOpenResult {
-  workspace: string;
-}
-
-interface ProjectRemoveResult {
-  workspace?: string;
-}
 
 export interface ProjectDialogStatus {
   workspace?: string;
@@ -95,17 +83,22 @@ export function ProjectDialog({
   }, [adding]);
 
   const removeMutation = useMutation({
-    mutationFn: (workspace: string) => api<ProjectRemoveResult>("/projects/remove", { workspace }),
+    mutationFn: (workspace: string) =>
+      unwrapApi(
+        apiClient.POST("/api/projects/remove", { body: { workspace } }),
+        "/projects/remove",
+        "POST",
+      ),
   });
 
   const saveMutation = useMutation({
     mutationFn: (payload: { workspace: string; name: string; folders: string[] }) =>
-      api<ProjectSaveResult>("/projects/save", payload),
+      unwrapApi(apiClient.POST("/api/projects/save", { body: payload }), "/projects/save", "POST"),
   });
 
   const openMutation = useMutation({
     mutationFn: (payload: { workspace: string; add: boolean; activate: boolean }) =>
-      api<ProjectOpenResult>("/projects/open", payload),
+      unwrapApi(apiClient.POST("/api/projects/open", { body: payload }), "/projects/open", "POST"),
   });
 
   const projectList = projects.filter((project) => !removed.includes(project));

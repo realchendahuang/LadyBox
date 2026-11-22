@@ -2,13 +2,24 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionRoot } from "./motion";
-import { SettingsPanel, type SettingsValues } from "./settings";
+import { resolveInitialSection, SettingsPanel, type SettingsValues } from "./settings";
 import { useClientContextStore } from "./stores";
 
 const mockApi = vi.fn();
 
 vi.mock("./api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
+  apiClient: {
+    GET: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, "")),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (url: string, options?: { body?: unknown }) => ({
+      data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
+      response: { ok: true, status: 200 },
+    }),
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
   native: vi.fn(async () => ({})),
   nativeAvailable: () => false,
 }));
@@ -70,7 +81,7 @@ describe("SettingsPanel", () => {
     useClientContextStore.getState().reset();
   });
 
-  it("tracks dirty changes, confirms unsaved close, and saves environment updates", async () => {
+  it("shows contextual save bar on edits, supports discard, confirms close, and saves updates", async () => {
     mockApi.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
       if (path === "/settings") {
         expect(body).not.toHaveProperty("browser_home_url");
@@ -109,28 +120,35 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    const saveBtn = screen.getByRole("button", { name: "保存设置" });
-    expect(saveBtn).toBeDisabled();
+    // Save bar is hidden until a setting actually changes.
+    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存并重启" })).toBeNull();
 
-    // Update DNS field -> marks environmentChanged so save becomes "保存并重启".
+    // Update DNS field -> marks environmentChanged so save bar appears with "保存并重启" and "放弃".
     fireEvent.click(screen.getByRole("button", { name: "网络与代理" }));
-    fireEvent.change(await screen.findByLabelText("加密 DNS"), {
+    const dnsInput = await screen.findByLabelText("加密 DNS");
+    fireEvent.change(dnsInput, {
       target: { value: "https://dns.google/dns-query" },
     });
 
     const saveRestartBtn = screen.getByRole("button", { name: "保存并重启" });
     expect(saveRestartBtn).toBeEnabled();
 
-    // First close rejects confirmation -> stays open.
-    const backButtons = screen.getAllByRole("button", { name: "返回工作台" });
-    const sidebarBack = backButtons[0];
-    if (!sidebarBack) throw new Error("expected back button");
-    fireEvent.click(sidebarBack);
+    // Discard restores original value and hides footer cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    expect(screen.queryByRole("button", { name: "保存并重启" })).toBeNull();
+    expect(dnsInput).toHaveValue("https://1.1.1.1/dns-query");
+
+    // Re-apply change and verify unsaved close prompt + submit flow.
+    fireEvent.change(dnsInput, {
+      target: { value: "https://dns.google/dns-query" },
+    });
+    const backBtn = screen.getByRole("button", { name: "返回工作台" });
+    fireEvent.click(backBtn);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();
 
-    // Saving asks to confirm restart, then posts /settings and awaits job completion.
-    fireEvent.click(saveRestartBtn);
+    fireEvent.click(screen.getByRole("button", { name: "保存并重启" }));
     await waitFor(() => {
       expect(mockApi).toHaveBeenCalledWith(
         "/settings",
@@ -179,28 +197,68 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    const detectButtons = screen.getAllByRole("button", { name: "现在检测" });
-    const firstDetect = detectButtons[0];
-    if (!firstDetect) throw new Error("expected detect button");
-    fireEvent.click(firstDetect);
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
 
     expect(await screen.findByText("出口探测超时")).toBeInTheDocument();
-    const manualFallback = screen.getByRole("button", { name: "手动设置时区" });
-    fireEvent.click(manualFallback);
+    fireEvent.click(screen.getByRole("button", { name: "手动设置时区" }));
 
     expect(screen.getByRole("combobox", { name: "系统语言" })).toBeEnabled();
-    expect(
-      screen.getByRole("switch", { name: /自动根据出口设置时区|跟随出口/i }),
-    ).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "自动时区" })).not.toBeChecked();
   });
 
-  it("filters environment & recovery sub-tabs in the project section", async () => {
+  it("maps legacy deep links and renders redesigned resources and maintenance views", async () => {
+    expect(resolveInitialSection("keyboard", {})).toBe("general");
+    expect(resolveInitialSection("project", {})).toBe("resources");
+    expect(resolveInitialSection("project", { environment_update_required: true })).toBe(
+      "maintenance",
+    );
+    expect(
+      resolveInitialSection("project", {
+        environment_update_required: true,
+        storage_recovery: { required: true },
+      }),
+    ).toBe("resources");
+
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/environment/resources") {
-        return { runtime: "lima" };
+        return {
+          runtime: "lima",
+          running: true,
+          automatic: true,
+          memory_gib: 6,
+          cpus: 4,
+          min_memory_gib: 2,
+          max_memory_gib: 24,
+          min_cpus: 1,
+          max_cpus: 7,
+          recommended_memory_bytes: 8 * 1073741824,
+          recommended_cpus: 7,
+          configured_memory_bytes: 6 * 1073741824,
+          configured_cpus: 4,
+        };
+      }
+      if (path === "/environment/storage") {
+        return { directory: "/Users/dev/.ladybox/state", has_environment: true };
       }
       if (path === "/environment/versions") {
-        return { tools: {} };
+        return {
+          controller: { version: "0.1.8" },
+          components: { status: "current" },
+          tools: {
+            chromium: {
+              current: "Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)",
+              required: "Debian security repository",
+            },
+            claude: {
+              current: "2.1.330 (Claude Code)",
+              required: "官方最新版（下载时解析）",
+            },
+            "code-server": {
+              current: "4.146.0 9cc1033c190703416bbd5ec95d8f7db9f3edb63d with Code 1.146.0",
+              required: "4.146.0",
+            },
+          },
+        };
       }
       if (path === "/diagnostics") {
         return { bytes: 2048, files: 2 };
@@ -213,7 +271,7 @@ describe("SettingsPanel", () => {
         <MotionRoot reducedMotion="always">
           <SettingsPanel
             current={makeCurrentSettings()}
-            status={{ ready: true, vm_running: true }}
+            status={{ ready: true, vm_running: true, local_vm_storage: true }}
             initialSection="project"
             onClose={vi.fn()}
             onSaved={vi.fn()}
@@ -223,15 +281,71 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole("heading", { name: "环境与恢复" })).toBeInTheDocument();
-    expect(await screen.findByLabelText("日志与诊断")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "资源与存储" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("内存上限（GiB）")).toHaveValue(6);
+    expect(await screen.findByLabelText("本机环境存储")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "资源与存储" }));
-    await waitFor(() => {
-      expect(screen.queryByLabelText("日志与诊断")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "组件与清理" }));
+    expect(screen.getByRole("heading", { name: "组件与清理" })).toBeInTheDocument();
+    expect(await screen.findByText("156.0.8078.79")).toBeInTheDocument();
+    expect(screen.getByText("4.146.0 · Code 1.146.0")).toBeInTheDocument();
+    expect(screen.getByText("2.1.330")).toBeInTheDocument();
+    expect(screen.getByText("Debian")).toBeInTheDocument();
+    expect(screen.getByText("官方最新")).toBeInTheDocument();
+    expect(await screen.findByLabelText("日志与诊断")).toBeInTheDocument();
+  });
+
+  it("opens SettingsSearch, filters settings, jumps to target row, and highlights it", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, port: 17896, sources: [] };
+      }
+      return {};
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "权限与诊断" }));
-    expect(await screen.findByLabelText("日志与诊断")).toBeInTheDocument();
+    const { container } = render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true }}
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("heading", { name: "通用" })).toBeInTheDocument();
+
+    // Open search dialog via sidebar search button.
+    fireEvent.click(screen.getByTestId("settings-search-open"));
+    const searchInput = await screen.findByTestId("settings-search-input");
+
+    // Empty state on unmatched query, then clear.
+    fireEvent.change(searchInput, { target: { value: "nonexistent-setting-xyz" } });
+    expect(screen.getByTestId("settings-search-empty")).toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "DNS" } });
+    const dnsOption = screen.getByRole("option", { name: /加密 DNS/ });
+    fireEvent.click(dnsOption);
+
+    // Search dialog closes, switches to 网络与代理, and highlights 加密 DNS row.
+    expect(screen.queryByTestId("settings-search-dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
+    await waitFor(() => {
+      const targetRow = container.querySelector('[data-settings-search-id="network.dnsUrl"]');
+      expect(targetRow).not.toBeNull();
+      expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
+    });
+
+    // Cmd/Ctrl+K toggles dialog back open and Escape closes it without closing SettingsPanel.
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(await screen.findByTestId("settings-search-dialog")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId("settings-search-input"), { key: "Escape" });
+    expect(screen.queryByTestId("settings-search-dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
   });
 });

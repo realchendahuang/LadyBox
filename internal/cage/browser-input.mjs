@@ -1,5 +1,5 @@
 // Direct CDP input & caret controller for the guest Chromium instance.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 const utf16Length = (text) => String(text || "").length;
 const contextForTarget = (targetId) =>
@@ -84,6 +84,12 @@ export class BrowserInput {
     this.getActiveId = getActiveId;
     this.targets = targets;
     this.imeSession = null;
+    this.worldName = `input-${randomBytes(8).toString("hex")}`;
+    this.isolatedWorlds = new Map();
+  }
+
+  forget(sid) {
+    if (sid) this.isolatedWorlds.delete(sid);
   }
 
   _requireActiveTarget(id) {
@@ -94,11 +100,53 @@ export class BrowserInput {
     return targetId;
   }
 
+  // Evaluate DOM caret probes strictly inside a CDP isolated world rather than
+  // the page's main JS world so website prototype overrides, CSPs, and main-world
+  // instrumentation never interfere with or observe the probe.
+  async _evaluateIsolated(sid, expression) {
+    const evalInContext = async (contextId) => {
+      if (!Number.isInteger(contextId)) {
+        return { result: { value: { available: false, cursor: "default" } } };
+      }
+      return this.cdp("Runtime.evaluate", { expression, returnByValue: true, contextId }, sid);
+    };
+
+    const cached = this.isolatedWorlds.get(sid);
+    if (cached !== undefined) {
+      try {
+        const res = await evalInContext(cached);
+        if (!res?.exceptionDetails) return res;
+      } catch {
+        // Navigation invalidated the cached isolated world; recreate below.
+      }
+      this.isolatedWorlds.delete(sid);
+    }
+
+    try {
+      const tree = await this.cdp("Page.getFrameTree", {}, sid);
+      const frameId = tree?.frameTree?.frame?.id;
+      if (frameId) {
+        const created = await this.cdp(
+          "Page.createIsolatedWorld",
+          { frameId, worldName: this.worldName },
+          sid,
+        );
+        if (Number.isInteger(created?.executionContextId)) {
+          this.isolatedWorlds.set(sid, created.executionContextId);
+          return evalInContext(created.executionContextId);
+        }
+      }
+    } catch {
+      // Transient frame navigation: never fall back to evaluating in the main world.
+    }
+    return { result: { value: { available: false, cursor: "default" } } };
+  }
+
   async caretStatus(id) {
     const targetId = this._requireActiveTarget(id);
     const sid = await this.getSession(targetId);
     const [probe, metrics] = await Promise.all([
-      this.cdp("Runtime.evaluate", { expression: CARET_PROBE_EXPR, returnByValue: true }, sid),
+      this._evaluateIsolated(sid, CARET_PROBE_EXPR),
       this.cdp("Page.getLayoutMetrics", {}, sid),
     ]);
     const layoutW = metrics?.layoutViewport?.clientWidth || metrics?.cssLayoutViewport?.clientWidth || 1;

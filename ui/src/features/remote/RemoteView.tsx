@@ -1,0 +1,442 @@
+import { RefreshCw } from "lucide-react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import RFB from "../../../.generated/novnc/core/rfb.js";
+import { api } from "../../api";
+import { runtimeSocketURL } from "../../client-context";
+import { sendFiles } from "../../file-transfer";
+import { type GuestKeysController, guestKeys } from "../../guest-keys";
+import {
+  type ClipboardContentPayload,
+  prepareClipboardPaste,
+  sendImage,
+} from "../../image-transfer";
+import { BTN_PRIMARY } from "../../panel-ui";
+import { installLocalCursorFallback } from "../../remote-cursor";
+import {
+  type DisplaySizeSync,
+  displayGeometry,
+  displaySizeSync,
+  watchPixelRatio,
+} from "../../remote-display";
+import {
+  installRemoteInput,
+  type ReceiveCopyPayload,
+  type RemoteInputController,
+  type RemoteInputTransport,
+} from "../../remote-input";
+import { useWindowVisibility } from "../../window-visibility";
+
+export interface RemoteViewHandle {
+  focus: () => void;
+  edit: (action: string) => boolean;
+  copy: () => Promise<void> | undefined;
+  receiveCopy: (value: ReceiveCopyPayload) => Promise<void> | undefined;
+  paste: () => Promise<unknown> | undefined;
+  pasteText: (text: string) => void;
+  transfer: () => void;
+}
+
+export interface RemoteViewProps {
+  visible: boolean;
+  focused?: boolean;
+  keyboard?: "mac" | "native";
+  systemClipboard?: boolean;
+  tabId?: string;
+  copyScope?: string;
+  onStatus: (text: string) => void;
+  onFallback: (text: string, message: string) => void;
+  zoom?: number | "auto";
+}
+
+interface VncCredentialsResponse {
+  password?: string;
+  display_scale?: number;
+  dynamic_scale?: boolean;
+  pixel_wheel?: boolean;
+}
+
+interface InputModeResponse {
+  available?: boolean;
+  context?: string;
+}
+
+interface DisplayResizeHandle {
+  update: () => void;
+  retry: () => void;
+}
+
+interface RFBExtended extends RFB {
+  focus: () => void;
+  disconnect: () => void;
+  addEventListener: EventTarget["addEventListener"];
+  cageWheelSink?: (wheel: unknown) => Promise<boolean>;
+}
+
+/**
+ * Interactive KasmVNC/noVNC viewport hosting the guest Chromium browser display,
+ * synchronized resize observer, clipboard bridge, and IME composition input.
+ */
+export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function RemoteView(
+  {
+    visible,
+    focused = true,
+    keyboard = "mac",
+    systemClipboard = true,
+    tabId,
+    copyScope = tabId,
+    onStatus,
+    onFallback,
+    zoom = 1,
+  },
+  ref,
+) {
+  const windowVisible = useWindowVisibility();
+  const screenVisible = visible && windowVisible;
+  const box = useRef<HTMLDivElement>(null);
+  const rfb = useRef<RFBExtended | null>(null);
+  const input = useRef<RemoteInputController | null>(null);
+  const current = useRef({
+    visible: screenVisible && focused,
+    keyboard,
+    systemClipboard,
+    tabId,
+    onStatus,
+    onFallback,
+    zoom,
+  });
+  const displayResize = useRef<DisplayResizeHandle | null>(null);
+  current.current = {
+    visible: screenVisible && focused,
+    keyboard,
+    systemClipboard,
+    tabId,
+    onStatus,
+    onFallback,
+    zoom,
+  };
+  const failures = useRef(0);
+  const [connection, setConnection] = useState<"connecting" | "connected" | "disconnected">(
+    "connecting",
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [sizeError, setSizeError] = useState(false);
+
+  useEffect(() => {
+    void zoom;
+    displayResize.current?.update();
+  }, [zoom]);
+
+  useEffect(() => {
+    void copyScope;
+    input.current?.cancelCopy();
+  }, [copyScope]);
+
+  useImperativeHandle(ref, () => ({
+    focus: () => rfb.current?.focus(),
+    edit: (action: string) => (input.current?.focused() ? input.current.edit(action) : false),
+    copy: () => input.current?.copy(),
+    receiveCopy: (value: ReceiveCopyPayload) => input.current?.receiveCopy(value),
+    paste: () => input.current?.readAndPaste(),
+    pasteText: (text: string) => input.current?.paste(text),
+    transfer: () => onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
+  }));
+
+  useEffect(() => {
+    void attempt;
+    if (!screenVisible) return undefined;
+    const container = box.current;
+    if (!container) return undefined;
+    let disposed = false;
+    let client: RFBExtended | undefined;
+    let resizeObserver: ResizeObserver | undefined;
+    let unwatchDensity: (() => void) | undefined;
+    let sizeSync: DisplaySizeSync | undefined;
+    let keys: GuestKeysController | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    setConnection("connecting");
+    setSizeError(false);
+
+    const retry = () => {
+      if (disposed) return;
+      setConnection("disconnected");
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(
+        () => setAttempt((value) => value + 1),
+        Math.min(1000 * 2 ** failures.current++, 5000),
+      );
+    };
+
+    api<VncCredentialsResponse>("/vnc-credentials")
+      .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
+        if (disposed) return;
+        // Renders at the density of the screen showing it.
+        let followScreen = dynamic_scale === true;
+        const options = {
+          credentials: { password: password || "" },
+          cageBrowserDisplay: true,
+          cageCursorFallback: false,
+          // The Linux browser scrolls its page by the distance of a trackpad
+          // gesture. A menu or a second pane declines it and gets wheel steps.
+          cageWheelSink:
+            pixel_wheel === true
+              ? (wheel: unknown) =>
+                  api<{ handled?: boolean }>("/browser/wheel", wheel).then(
+                    (reply) => reply?.handled === true,
+                  )
+              : undefined,
+        };
+        client = new RFB(
+          container,
+          runtimeSocketURL("/vnc"),
+          options as ConstructorParameters<typeof RFB>[2],
+        ) as RFBExtended;
+        rfb.current = client;
+        keys = guestKeys(client.sendKey.bind(client));
+        client.sendKey = keys.sendKey;
+        installLocalCursorFallback(client._cursor, false);
+        client.scaleViewport = true;
+        client.resizeSession = false;
+        client.background = "#ffffff";
+        client.qualityLevel = 8;
+        client.compressionLevel = 2;
+
+        client.addEventListener("connect", () => {
+          if (disposed || !client) return;
+          failures.current = 0;
+          setConnection("connected");
+
+          const resize = () => {
+            if (disposed || !sizeSync) return;
+            sizeSync.update(
+              displayGeometry(container.getBoundingClientRect(), {
+                zoom: current.current.zoom,
+                density: display_scale,
+                pixelRatio: followScreen ? window.devicePixelRatio : undefined,
+              }),
+            );
+          };
+
+          sizeSync = displaySizeSync(
+            async (size) => {
+              const reply = await api<{ scale?: number } | null>("/browser/resize", size);
+              // The guest kept its own density: size the display for that one.
+              if (size.scale !== undefined && reply?.scale !== size.scale && followScreen) {
+                followScreen = false;
+                resize();
+              }
+            },
+            { onError: () => setSizeError(true), onSuccess: () => setSizeError(false) },
+          );
+
+          displayResize.current = { update: resize, retry: () => sizeSync?.retry() };
+          resizeObserver = new ResizeObserver(resize);
+          resizeObserver.observe(container);
+          unwatchDensity = watchPixelRatio(resize);
+          resize();
+
+          const preparePaste = () => {
+            const id = current.current.tabId || "";
+            return prepareClipboardPaste("browser", id, {
+              valid: () => !disposed && current.current.visible && current.current.tabId === id,
+            });
+          };
+
+          const transport: RemoteInputTransport = {
+            events: client,
+            setKeyboardTarget: (target) => client?.cageSetKeyboardTarget(target),
+            sendKey: (...key) => client?.sendKey(...key),
+            focus: () => client?.focus(),
+            pasteText: (text) => {
+              if (!client) return Promise.resolve();
+              if (current.current.systemClipboard) return client.cagePasteText(text);
+              const prepared = preparePaste();
+              return client
+                .cageRunInput(() => prepared.send({ text }))
+                .finally(() => prepared.dispose());
+            },
+            runKeyAction: (action) =>
+              client ? client.cageRunInput(action) : Promise.resolve(undefined as never),
+          };
+
+          input.current = installRemoteInput(transport, container, {
+            systemClipboard: () => current.current.systemClipboard,
+            copyText: (_sendCopy, valid, { id, context, key }) => {
+              if (current.current.systemClipboard !== false) return undefined;
+              if (!valid()) throw new Error("复制位置已切换，请重新复制");
+              return api(`/browser/${key === "x" ? "cut" : "copy"}`, { id, context });
+            },
+            setCopyContext: (context, valid) =>
+              client?.cageRunInput(async () => {
+                if (!valid()) return;
+                try {
+                  await api("/browser/copy-context", { id: current.current.tabId, context });
+                } catch {
+                  if (valid()) {
+                    input.current?.cancelCopy();
+                    current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递");
+                  }
+                  // A metadata failure must not cancel the user's queued click.
+                }
+              }),
+            preparePaste,
+            pasteContent: (content, prepared) => {
+              const id = current.current.tabId || "";
+              const valid = () =>
+                !disposed && current.current.visible && current.current.tabId === id;
+              if (!client) return Promise.resolve();
+              return client.cagePasteContent(
+                content,
+                (payload) => {
+                  if (!valid()) throw new Error("输入目标已切换，请重新粘贴图片");
+                  const typedPayload = payload as ClipboardContentPayload & {
+                    files?: readonly File[];
+                  };
+                  return typedPayload.files || typedPayload.fileSelection
+                    ? sendFiles(typedPayload, "browser", id, { valid })
+                    : sendImage(typedPayload, "browser", id, { prepared });
+                },
+                valid,
+                !current.current.systemClipboard ? (text) => prepared?.send({ text }) : undefined,
+              );
+            },
+            insertText: (text) => {
+              if (!client) return Promise.resolve();
+              const id = current.current.tabId;
+              return client.cageRunInput(() => {
+                if (disposed || !current.current.visible || current.current.tabId !== id) {
+                  throw new Error("输入位置已切换，请重新输入");
+                }
+                return api("/browser/insert-text", { id, text });
+              });
+            },
+            insertComposition: (id, value) => {
+              if (!client) return Promise.resolve();
+              return client.cageRunInput(async () => {
+                if (
+                  value.mode !== "cancel" &&
+                  (disposed || !current.current.visible || current.current.tabId !== id)
+                ) {
+                  throw new Error("输入位置已切换，请重新输入");
+                }
+                const result = await api<InputModeResponse>("/input", {
+                  target: "browser",
+                  id,
+                  ...value,
+                });
+                if (value.mode !== "cancel" && !result.available) {
+                  throw new Error("输入位置已失去焦点，请重新输入");
+                }
+                return result;
+              });
+            },
+            tabId: () => current.current.tabId || "",
+            caretRect: async (session) => {
+              const id = current.current.tabId;
+              const value = await api<Record<string, unknown>>("/input", {
+                target: "browser",
+                id,
+                mode: "status",
+                session,
+              });
+              return !disposed && current.current.visible && current.current.tabId === id
+                ? value
+                : null;
+            },
+            mode: () => current.current.keyboard,
+            isActive: () => current.current.visible,
+            onStatus: (text) => current.current.onStatus(text),
+            onFallback: (text, message) => current.current.onFallback(text, message),
+          });
+          if (current.current.visible && !document.activeElement?.closest(".chrome")) {
+            client.focus();
+          }
+        });
+
+        client.addEventListener("disconnect", () => {
+          keys?.stop();
+          if (disposed) return;
+          input.current?.dispose();
+          input.current = null;
+          sizeSync?.dispose();
+          resizeObserver?.disconnect();
+          unwatchDensity?.();
+          displayResize.current = null;
+          retry();
+        });
+        client.addEventListener("securityfailure", () => {
+          retry();
+        });
+      })
+      .catch(() => {
+        retry();
+      });
+
+    return () => {
+      disposed = true;
+      sizeSync?.dispose();
+      displayResize.current = null;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      resizeObserver?.disconnect();
+      unwatchDensity?.();
+      input.current?.dispose();
+      input.current = null;
+      keys?.stop();
+      client?.disconnect();
+      rfb.current = null;
+    };
+  }, [attempt, screenVisible]);
+
+  useEffect(() => {
+    if (focused && screenVisible && connection === "connected") {
+      const timer = setTimeout(() => {
+        if (!document.activeElement?.closest(".chrome")) rfb.current?.focus();
+      }, 80);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [focused, screenVisible, connection]);
+
+  return (
+    <div
+      className={`remote-view absolute inset-0 ${visible ? "" : "concealed invisible pointer-events-none -z-10"}`}
+    >
+      <div className="remote-canvas h-full w-full flex items-center justify-center" ref={box} />
+      {sizeError && connection === "connected" && (
+        <div
+          className="remote-size-warning connection-banner absolute top-0 inset-x-0 z-[2] flex items-center gap-2 px-3 py-1.5 bg-surface border-b border-line text-xs text-ink"
+          role="alert"
+        >
+          画面尺寸未能同步，显示比例可能不准确。
+          <button
+            type="button"
+            className="border-0 bg-transparent text-link text-xs p-0 cursor-[var(--control-cursor,default)] hover:underline"
+            onClick={() => displayResize.current?.retry()}
+          >
+            重试调整
+          </button>
+        </div>
+      )}
+      {connection !== "connected" && (
+        <div className="view-overlay absolute inset-0 flex flex-col items-center justify-center bg-paper text-ink">
+          <RefreshCw
+            size={16}
+            className={connection === "connecting" ? "spin text-muted" : "text-muted"}
+          />
+          <h3 className="text-md font-semibold mt-3 mb-1">
+            {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
+          </h3>
+          {connection === "disconnected" && (
+            <button
+              type="button"
+              className={`${BTN_PRIMARY} mt-2`}
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              重新连接画面
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});

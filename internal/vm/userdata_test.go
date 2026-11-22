@@ -69,6 +69,9 @@ func TestLimaUserDataDisk(t *testing.T) {
 			if !strings.Contains(*step.Script, "/home/alex") || !strings.Contains(*step.Script, "/home/web") {
 				t.Fatalf("userdata script missing custom homes: %s", *step.Script)
 			}
+			if !strings.Contains(*step.Script, "mount -t virtiofs -o rw,relatime") || !strings.Contains(*step.Script, "findmnt -rn -t virtiofs") {
+				t.Fatalf("userdata script must preserve and re-mount virtiofs submounts under $WORK_HOME: %s", *step.Script)
+			}
 		}
 	}
 	if !found {

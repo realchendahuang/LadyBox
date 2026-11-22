@@ -61,6 +61,8 @@ func DesktopEntry(fullConfig string, opts DesktopOptions) (DesktopResult, error)
 				return DesktopResult{
 					Status:     "existing",
 					URL:        c.Launch.URL,
+					IDEPort:    c.Launch.IDEPort,
+					IDEOrigin:  c.Launch.IDEOrigin,
 					Controller: c.Launch.Controller,
 					Legacy:     c.Launch.Controller.Protocol == 0,
 				}, nil

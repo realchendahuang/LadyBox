@@ -115,3 +115,58 @@ func TestDeviceCheckEvaluatorsAndHTTPHandler(t *testing.T) {
 	}
 	_ = filepath.Join
 }
+
+func TestDeviceObservationUnmarshalsNestedBrowserAuditPayload(t *testing.T) {
+	// Matches the exact nested schema emitted by internal/cage/device-observation.mjs.
+	nestedPayload := `{
+		"user_agent": "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/136.0.0.0 Safari/537.36",
+		"platform": "Linux aarch64",
+		"language": "en-US",
+		"timezone": "America/New_York",
+		"hardware_concurrency": 4,
+		"webdriver": false,
+		"webdriver_native": true,
+		"client_hints": {
+			"brands": [{"brand": "Chromium", "version": "136"}, {"brand": "Not.A/Brand", "version": "99"}],
+			"platform": "Linux",
+			"mobile": false
+		},
+		"screen": {"width": 1920, "height": 1080, "avail_width": 1920, "avail_height": 1080, "color_depth": 24, "pixel_ratio": 2},
+		"viewport": {"width": 1920, "height": 1080, "outer_width": 1920, "outer_height": 1080},
+		"worker": {"state": "observed", "timezone": "UTC", "language": "en-US"},
+		"canvas": {"state": "blocked"},
+		"webgl": {"state": "passed", "api": "webgl2", "vendor": "Google Inc. (Google)", "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))"}
+	}`
+	var obs DeviceObservation
+	if err := json.Unmarshal([]byte(nestedPayload), &obs); err != nil {
+		t.Fatalf("unmarshal nested payload failed: %v", err)
+	}
+	if !obs.valid() {
+		t.Fatalf("nested observation rejected as invalid: %+v", obs)
+	}
+	items, class := evaluateDevice(nil, &obs)
+	if class != "software-renderer" {
+		t.Fatalf("expected software-renderer for SwiftShader, got %q", class)
+	}
+	wantStatuses := map[string]string{
+		"browser-webgl":              "warning",
+		"browser-viewport":           "warning",
+		"browser-canvas":             "warning",
+		"browser-worker-consistency": "failed",
+		"browser-brand":              "warning",
+	}
+	for id, want := range wantStatuses {
+		found := false
+		for _, item := range items {
+			if item.ID == id {
+				found = true
+				if item.Status != want {
+					t.Fatalf("check %s status=%q, want %q (evidence=%s)", id, item.Status, want, item.Evidence)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("missing expected check %q in %+v", id, items)
+		}
+	}
+}

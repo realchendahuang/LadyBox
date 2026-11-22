@@ -1,18 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
-import { api } from "./api";
+import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
+import type { components } from "./api/schema";
 
-interface ProxyStatusResponse {
-  active?: boolean;
-  running?: boolean;
-  selected?: string;
+type ProxyStatusResponse = Partial<components["schemas"]["ProxyStatusResponse"]> & {
   revision?: string | number;
-}
+};
 
-interface ProxyDelayResponse {
-  delay?: number;
-}
+type ProxyDelayResponse = components["schemas"]["DelayResponse"];
 
 interface LatencySample {
   label: string;
@@ -27,12 +23,24 @@ export interface NetworkLatencyProps {
 
 async function fetchNetworkLatency(): Promise<LatencySample | null> {
   try {
-    const proxy = await api<ProxyStatusResponse>("/proxy");
+    const proxy = await unwrapApi<ProxyStatusResponse>(
+      apiClient.GET("/api/proxy"),
+      "/proxy",
+      "GET",
+    );
     if (!proxy.active || !proxy.running || !proxy.selected) {
       return { label: "延迟 —", detail: "当前代理未连接" };
     }
-    const result = await api<ProxyDelayResponse>("/proxy/delay", { node_id: proxy.selected });
-    const current = await api<ProxyStatusResponse>("/proxy");
+    const result = await unwrapApi<ProxyDelayResponse>(
+      apiClient.POST("/api/proxy/delay", { body: { node_id: proxy.selected } }),
+      "/proxy/delay",
+      "POST",
+    );
+    const current = await unwrapApi<ProxyStatusResponse>(
+      apiClient.GET("/api/proxy"),
+      "/proxy",
+      "GET",
+    );
     if (
       !current.active ||
       !current.running ||

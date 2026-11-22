@@ -10,9 +10,10 @@ import {
   operationName,
   WorkbenchUnreachable,
 } from "./errors";
+import type { NativeBridgeAction, NativeBridgePayloadMap } from "./native-bridge.gen";
 import type { paths } from "./schema";
 
-export type { paths };
+export type { NativeBridgeAction, NativeBridgePayloadMap, paths };
 export { ApiError, assertConnection, connectionHeaders, reportDiagnostic, WorkbenchUnreachable };
 
 export interface NativeBridge {
@@ -52,9 +53,9 @@ export function nativeAvailable(): boolean {
   return Boolean(nativeBridge());
 }
 
-export async function native<T = unknown>(
-  action: string,
-  extra: Record<string, unknown> = {},
+export async function native<T = unknown, A extends NativeBridgeAction = NativeBridgeAction>(
+  action: A,
+  extra: Partial<NativeBridgePayloadMap[A]> & Record<string, unknown> = {},
 ): Promise<T> {
   const bridge = nativeBridge();
   if (!bridge) {
@@ -133,6 +134,51 @@ function shouldAssertConnection(path: string): boolean {
   return path !== "/session" && !path.startsWith("/client/");
 }
 
+function assertConnectionIfRequired(path: string, connectionId: string): void {
+  if (shouldAssertConnection(path)) {
+    assertConnection(connectionId);
+  }
+}
+
+async function retryAfterSessionRenewal(
+  response: Response,
+  path: string,
+  retry: () => Promise<Response>,
+): Promise<Response> {
+  // Authentication fails before a handler runs, so retrying this rejected
+  // request once does not repeat an accepted mutation.
+  if (response.status === 401 && path !== "/session" && nativeAvailable()) {
+    await renewSession();
+    return retry();
+  }
+  return response;
+}
+
+function mapTransportFailure(
+  error: unknown,
+  path: string,
+  method: string,
+  signal?: AbortSignal | null,
+): unknown {
+  if (signal?.aborted) {
+    return signal.reason;
+  }
+  reportDiagnostic("frontend", error);
+  const message = connectionErrorMessage(path, method);
+  if (error instanceof TypeError) {
+    return new WorkbenchUnreachable(message, { cause: error });
+  }
+  return new Error(message, { cause: error });
+}
+
+function invalidResponseFormatError(path: string, method: string, error: unknown): Error {
+  reportDiagnostic("frontend", error);
+  return new Error(
+    `${operationName(path, method)}失败：后台返回的结果格式无效。请重新连接；仍出现时在设置中导出诊断包。`,
+    { cause: error },
+  );
+}
+
 interface PendingRequestContext {
   path: string;
   connectionId: string;
@@ -165,16 +211,12 @@ export function createCageMiddleware(): Middleware {
       pending.delete(id);
       const path = ctx?.path ?? normalizeApiPath(request.url);
 
-      // Authentication fails before a handler runs, so retrying this rejected
-      // request once does not repeat an accepted mutation.
-      let activeResponse = response;
-      if (activeResponse.status === 401 && path !== "/session" && nativeAvailable()) {
-        await renewSession();
-        activeResponse = await options.fetch(ctx?.retryRequest ?? request);
-      }
+      const activeResponse = await retryAfterSessionRenewal(response, path, () =>
+        options.fetch(ctx?.retryRequest ?? request),
+      );
 
-      if (activeResponse.ok && ctx && shouldAssertConnection(path)) {
-        assertConnection(ctx.connectionId);
+      if (activeResponse.ok && ctx) {
+        assertConnectionIfRequired(path, ctx.connectionId);
       }
 
       return activeResponse;
@@ -183,16 +225,12 @@ export function createCageMiddleware(): Middleware {
     onError({ request, error, id }) {
       const ctx = pending.get(id);
       pending.delete(id);
-      if (request.signal?.aborted) {
-        throw request.signal.reason;
-      }
       const path = ctx?.path ?? normalizeApiPath(request.url);
-      reportDiagnostic("frontend", error);
-      const message = connectionErrorMessage(path, request.method);
-      if (error instanceof TypeError) {
-        return new WorkbenchUnreachable(message, { cause: error });
+      const mapped = mapTransportFailure(error, path, request.method, request.signal);
+      if (request.signal?.aborted) {
+        throw mapped;
       }
-      return new Error(message, { cause: error });
+      return mapped instanceof Error ? mapped : new Error(String(mapped), { cause: error });
     },
   };
 }
@@ -256,24 +294,11 @@ export async function api<T = unknown>(
     try {
       return await globalThis.fetch(`/api${path}`, fetchInit);
     } catch (error) {
-      if (signal?.aborted) throw signal.reason;
-      reportDiagnostic("frontend", error);
-      const message = connectionErrorMessage(path, resolvedMethod);
-      if (error instanceof TypeError) {
-        throw new WorkbenchUnreachable(message, { cause: error });
-      }
-      throw new Error(message, { cause: error });
+      throw mapTransportFailure(error, path, resolvedMethod, signal);
     }
   };
 
-  let response = await send();
-  // Authentication fails before a handler runs, so retrying this rejected
-  // request once does not repeat an accepted mutation.
-  if (response.status === 401 && path !== "/session" && nativeAvailable()) {
-    await renewSession();
-    response = await send();
-  }
-
+  const response = await retryAfterSessionRenewal(await send(), path, send);
   if (!response.ok) {
     throw await responseError(response, path, resolvedMethod);
   }
@@ -282,17 +307,10 @@ export async function api<T = unknown>(
   try {
     value = (await response.json()) as T;
   } catch (error) {
-    reportDiagnostic("frontend", error);
-    throw new Error(
-      `${operationName(path, resolvedMethod)}失败：后台返回的结果格式无效。请重新连接；仍出现时在设置中导出诊断包。`,
-      { cause: error },
-    );
+    throw invalidResponseFormatError(path, resolvedMethod, error);
   }
 
-  if (shouldAssertConnection(path)) {
-    assertConnection(connection);
-  }
-
+  assertConnectionIfRequired(path, connection);
   return value;
 }
 
@@ -310,11 +328,7 @@ export async function unwrapApi<T>(
     result = await promise;
   } catch (error) {
     if (error instanceof SyntaxError) {
-      reportDiagnostic("frontend", error);
-      throw new Error(
-        `${operationName(path, method)}失败：后台返回的结果格式无效。请重新连接；仍出现时在设置中导出诊断包。`,
-        { cause: error },
-      );
+      throw invalidResponseFormatError(path, method, error);
     }
     throw error;
   }

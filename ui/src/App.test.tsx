@@ -37,6 +37,26 @@ let mockControlState: ControlWSState = {
 
 vi.mock("./api", () => ({
   api: (path: string, ...args: unknown[]) => mockApi(path, ...args),
+  apiClient: {
+    GET: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, "")),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (
+      url: string,
+      options?: { params?: { path?: Record<string, string> }; body?: unknown },
+    ) => {
+      let resolved = url.replace(/^\/api/, "");
+      for (const [key, value] of Object.entries(options?.params?.path ?? {})) {
+        resolved = resolved.replace(`{${key}}`, value);
+      }
+      return {
+        data: await mockApi(resolved, options?.body ?? {}),
+        response: { ok: true, status: 200 },
+      };
+    },
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
   native: (action: string, ...args: unknown[]) => mockNative(action, ...args),
   nativeAvailable: () => mockNativeAvailable,
   normalizeURL: (url: string) => url,
@@ -56,10 +76,6 @@ vi.mock("./api/control-ws", async (importOriginal) => {
 vi.mock("./appearance", () => ({
   AppearanceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   useAppearance: () => ({ appearance: { reducedMotion: "off" } }),
-}));
-
-vi.mock("./initialization", () => ({
-  InitializationGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
 vi.mock("./app-updates", () => ({
@@ -182,6 +198,28 @@ vi.mock("./workspace-sidebar", () => ({
       </button>
     </aside>
   ),
+}));
+
+vi.mock("./features/remote/RemoteView", async () => {
+  const React = await import("react");
+  return {
+    RemoteView: React.forwardRef(function MockRemoteView(
+      props: { tabId?: string; visible: boolean },
+      _ref: unknown,
+    ) {
+      return (
+        <div
+          data-testid="remote-view"
+          data-tab-id={props.tabId || ""}
+          data-visible={String(props.visible)}
+        />
+      );
+    }),
+  };
+});
+
+vi.mock("./features/terminal/TerminalView", () => ({
+  TerminalView: () => <div data-testid="terminal-view" />,
 }));
 
 vi.mock("./views", async () => {

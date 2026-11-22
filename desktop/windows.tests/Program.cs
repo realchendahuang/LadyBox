@@ -67,6 +67,13 @@ assertions = 0;
 Check(UpdatePolicy.IsWorkbench("http://localhost:4321/", 4321), "expected local origin rejected");
 foreach (var origin in new[] { "https://localhost:4321/", "http://localhost:4322/", "http://localhost.evil:4321/", "http://user@localhost:4321/", "http://127.0.0.1:4321/", "file:///C:/workbench.html" })
     Check(!UpdatePolicy.IsWorkbench(origin, 4321), "foreign native bridge origin accepted: " + origin);
+Check(UpdatePolicy.IsAllowedSubframe("http://localhost:4321/pane", 4321, 5432), "workbench subframe rejected");
+Check(UpdatePolicy.IsAllowedSubframe("http://localhost:5432/?folder=/workspace/app", 4321, 5432), "IDE subframe rejected");
+Check(UpdatePolicy.IsAllowedSubframe("about:blank", 4321, 5432), "about:blank subframe rejected");
+Check(UpdatePolicy.IsAllowedSubframe("blob:http://localhost:5432/1234-5678", 4321, 5432), "IDE blob subframe rejected");
+foreach (var badSubframe in new[] { "http://localhost:9999/", "https://localhost:5432/", "http://127.0.0.1:5432/", "http://localhost.evil:5432/", "http://user@localhost:5432/", "file:///etc/passwd", "javascript:alert(1)", "blob:http://localhost:9999/uuid" })
+    Check(!UpdatePolicy.IsAllowedSubframe(badSubframe, 4321, 5432), "forbidden subframe origin accepted: " + badSubframe);
+Check(!UpdatePolicy.IsAllowedSubframe("http://localhost:5432/", 4321, 0), "IDE subframe accepted without ide_port");
 Check(UpdatePolicy.Entry("http://localhost:4321/#token").Port == 4321, "entry URL rejected");
 Reject(() => UpdatePolicy.Entry("http://localhost:4321/"), "entry without token accepted");
 Check(UpdatePolicy.IsNewer("0.1.0-alpha.10", "0.1.0-alpha.9"), "numeric prerelease ordering");

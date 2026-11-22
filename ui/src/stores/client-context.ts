@@ -24,6 +24,8 @@ export interface ClientContext {
   name?: string;
   client_platform?: string;
   desktop_gateway?: boolean;
+  ide_port?: number;
+  ide_origin?: string;
   connection?: ClientConnection | null;
   candidate?: ClientCandidate | null;
 }

@@ -2,6 +2,7 @@
 # Run as root before any dependency transaction. Keep the bootstrap independent
 # of python3/curl and of archive mirrors that may have triggered APT's retry bug.
 set -eu
+# shellcheck source=/dev/null
 . /etc/os-release
 if [ "$ID" != debian ] || [ "${VERSION_ID:-}" != 13 ]; then
   exit 0
@@ -26,12 +27,12 @@ apt_bootstrap_get() {
     -o Dir::State::lists="$stage/lists" "$@" </dev/null
 }
 apt_bootstrap_get update
-packages='apt libapt-pkg7.0'
+set -- apt libapt-pkg7.0
 if [ "$(dpkg-query -W -f='${Status}' apt-utils 2>/dev/null || true)" = 'install ok installed' ]; then
-  packages="$packages apt-utils"
+  set -- "$@" apt-utils
 fi
 # The package names above are fixed, and --only-upgrade preserves optional tools.
-apt_bootstrap_get install -y --only-upgrade --no-install-recommends $packages
+apt_bootstrap_get install -y --only-upgrade --no-install-recommends "$@"
 version=$(dpkg-query -W -f='${Version}' apt)
 if ! dpkg --compare-versions "$version" ge 3.0.4; then
   printf 'APT is still %s; dependency installation stopped. Check the Debian security source and retry.\n' "$version" >&2

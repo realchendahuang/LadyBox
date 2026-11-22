@@ -152,9 +152,9 @@ func (s *Service) lifetimeContext() context.Context {
 	return s.deps.Runtime.LifetimeContext()
 }
 
-// Audit runs a browser environment/network audit against the active guest controller.
+// Audit checks browser daemon readiness via GET /health against the active guest controller.
 func (s *Service) Audit(ctx context.Context) ([]byte, error) {
-	return s.GuestAPI(ctx, http.MethodGet, "/audit", nil)
+	return s.GuestAPI(ctx, http.MethodGet, "/health", nil)
 }
 
 // SetBrowserHome updates the active guest browser's new-tab homepage URL.

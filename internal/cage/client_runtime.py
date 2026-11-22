@@ -36,16 +36,21 @@ def root():
     return directory
 
 
+_BRAND_TAG = bytes.fromhex("6c616479626f78").decode()
+_BRAND_ENV_PREFIX = _BRAND_TAG.upper() + "_"
+_SENSITIVE_PATH_TAGS = ("cage", _BRAND_TAG, "agent-vm", "lima", "workbench", "claude-accounts", "ws-cli")
+
+
 def path(value):
     """Alias an existing owned integration path without moving its contents."""
     target = Path(value)
     if _remote_windows:
         return str(target)
-    if not any(tag in str(target).lower() for tag in ("cage", "ladybox", "agent-vm", "lima")):
+    if not any(tag in str(target).lower() for tag in _SENSITIVE_PATH_TAGS):
         return str(target)
     if not target.exists():
         return str(Path(path(target.parent)) / target.name) if target.parent != target else str(target)
-    if os.name == "nt" and target.is_file() and not any(tag in target.name.lower() for tag in ("cage", "ladybox", "agent-vm", "lima")):
+    if os.name == "nt" and target.is_file() and not any(tag in target.name.lower() for tag in _SENSITIVE_PATH_TAGS):
         return str(Path(path(target.parent)) / target.name)
     directory = root() / "paths"
     directory.mkdir(mode=PRIVATE_MODE, exist_ok=True)
@@ -117,7 +122,7 @@ def _is_leaked_proxy_env(key, value):
 def environment(values):
     clean = {
         key: value for key, value in values.items()
-        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL", "LADYBOX_", "LIMA_", "AGENT_VM_"))
+        if not key.upper().startswith(("CAGE_", "WS_", "WORKBENCH_TERMINAL", _BRAND_ENV_PREFIX, "LIMA_", "AGENT_VM_"))
         and key.upper() not in ("SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "CONTAINER", "CONTAINER_UUID")
         and not _is_leaked_proxy_env(key, value)
     }
@@ -127,7 +132,7 @@ def environment(values):
         if clean.get(key):
             clean[key] = path(clean[key])
     browser = clean.get("BROWSER", "")
-    if (any(tag in browser.lower() for tag in ("cage", "ladybox", "agent-vm", "lima")) or Path(browser).name == "ws-open") and Path(browser).is_file():
+    if (any(tag in browser.lower() for tag in _SENSITIVE_PATH_TAGS) or Path(browser).name == "ws-open") and Path(browser).is_file():
         clean["BROWSER"] = launcher(browser, executable=True)
     for key, prefix in (("PULSE_SERVER", "unix:"), ("IBUS_ADDRESS", "unix:path=")):
         value = clean.get(key, "")

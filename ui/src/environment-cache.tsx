@@ -1,14 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "./api";
-import {
-  BTN_BASE,
-  CARD_SURFACE,
-  ERROR_BANNER,
-  FIELD_HELP,
-  SUMMARY_ROW,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { apiClient, unwrapApi } from "./api";
+import { SettingsGroup, SettingsRow } from "./features/settings/SettingsPrimitives";
+import { BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
 function formatCacheSize(bytes: number): string {
@@ -79,7 +73,12 @@ export function EnvironmentCache({ status, onConfirm }: EnvironmentCacheProps) {
 
   const inspectMutation = useMutation<CacheInventory, Error, void>(
     {
-      mutationFn: () => api<CacheInventory>("/environment/cache/inventory", {}),
+      mutationFn: async () =>
+        (await unwrapApi(
+          apiClient.POST("/api/environment/cache/inventory", { body: {} }),
+          "/environment/cache/inventory",
+          "POST",
+        )) as CacheInventory,
       onMutate: () => {
         setError("");
         setResult(null);
@@ -110,11 +109,20 @@ export function EnvironmentCache({ status, onConfirm }: EnvironmentCacheProps) {
     {
       mutationFn: async ({ action, batch, snapshot, selectedIds }) => {
         const cleaning = action === "clean";
-        const outcome = await api<CacheMutationOutcome>(
+        const outcome = (await unwrapApi(
+          cleaning
+            ? apiClient.POST("/api/environment/cache/clean", {
+                body: { plan_id: snapshot.plan_id, items: selectedIds },
+              })
+            : apiClient.POST("/api/environment/cache/restore", { body: { batch } }),
           `/environment/cache/${action}`,
-          cleaning ? { plan_id: snapshot.plan_id, items: selectedIds } : { batch },
-        );
-        const nextInventory = await api<CacheInventory>("/environment/cache/inventory", {});
+          "POST",
+        )) as CacheMutationOutcome;
+        const nextInventory = (await unwrapApi(
+          apiClient.POST("/api/environment/cache/inventory", { body: {} }),
+          "/environment/cache/inventory",
+          "POST",
+        )) as CacheInventory;
         return {
           outcome,
           action,
@@ -149,148 +157,131 @@ export function EnvironmentCache({ status, onConfirm }: EnvironmentCacheProps) {
       body: cleaning
         ? `将移动 ${choices.length} 项缓存（${formatCacheSize(
             choices.reduce((total, item) => total + item.bytes, 0),
-          )}）到恢复批次。\n${choices
-            .map((item) => item.title)
-            .join(
-              "、",
-            )}。\n账户、登录、会话、项目和持久磁盘保留。恢复副本仍占用空间，客户端下次使用时可能重新生成缓存。`
-        : "只恢复这批缓存。正在使用的缓存和原位置新生成的数据都会保留，恢复不会覆盖它们。",
+          )}）到恢复批次，账户与项目文件保留。`
+        : "仅恢复此批缓存，现有数据不会被覆盖。",
       confirm: cleaning ? "清理缓存" : "恢复缓存",
     });
     if (!confirmed) return;
     actionMutation.mutate({ action, batch, snapshot: inventory, selectedIds: selected });
   };
 
+  const visibleItems = inventory?.items.filter((item) => item.state !== "absent") ?? [];
+
   return (
-    <section
-      className={`environment-cache mt-3 ${CARD_SURFACE}`}
-      aria-label="环境清理"
-      aria-busy={working}
-    >
-      <h4 className="mt-0 mb-2 text-md font-semibold text-strong">环境清理</h4>
-      <div className="environment-version-actions flex flex-wrap items-center gap-2 my-2">
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={disabled}
-          onClick={() => inspectMutation.mutate()}
-        >
-          {working ? "正在处理…" : inventory ? "重新盘点" : "只读盘点"}
-        </button>
-        {inventory && (
-          <button
-            type="button"
-            className={BTN_BASE}
-            disabled={disabled || !selected.length}
-            onClick={() => mutate("clean")}
-          >
-            清理所选缓存{selected.length ? `（${selected.length}）` : ""}
-          </button>
+    <div className="environment-cache space-y-3" aria-busy={working}>
+      <SettingsGroup title="缓存清理" ariaLabel="环境清理" searchId="maintenance.cache">
+        <SettingsRow label="环境缓存" meta={inventory?.notice}>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={BTN_QUIET}
+              disabled={disabled}
+              onClick={() => inspectMutation.mutate()}
+            >
+              {working ? "处理中" : inventory ? "重新扫描" : "扫描"}
+            </button>
+            {inventory && (
+              <button
+                type="button"
+                className={BTN_QUIET}
+                disabled={disabled || !selected.length}
+                onClick={() => mutate("clean")}
+              >
+                清理所选{selected.length ? `（${selected.length}）` : ""}
+              </button>
+            )}
+          </div>
+        </SettingsRow>
+
+        {inventory && !visibleItems.length && (
+          <div className="px-4 py-2.5 text-xs text-muted">无可清理缓存</div>
         )}
-      </div>
+
+        {visibleItems.map((item) => (
+          <label
+            key={item.id}
+            className="check-line cache-item flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer hover:bg-hover/40"
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <input
+                type="checkbox"
+                aria-label={item.title}
+                className="flex-none w-3.5 h-3.5 mt-0.5 accent-accent"
+                checked={selected.includes(item.id)}
+                disabled={disabled || item.state !== "ready"}
+                onChange={(event) =>
+                  setSelected((previous) =>
+                    event.target.checked
+                      ? [...previous, item.id]
+                      : previous.filter((id) => id !== item.id),
+                  )
+                }
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-strong truncate">{item.title}</div>
+                <div className="text-xs text-muted truncate" title={item.location}>
+                  {item.location}
+                </div>
+              </div>
+            </div>
+            <div className="text-right whitespace-nowrap text-xs font-mono tabular-nums text-strong">
+              {formatCacheSize(item.bytes)}
+              <span className="block text-2xs text-muted font-normal">{item.files} 项</span>
+            </div>
+          </label>
+        ))}
+
+        {inventory && inventory.protected.length > 0 && (
+          <SettingsRow label="自动保留" aria-label="受保护资料">
+            <span className="text-xs text-muted text-right">
+              {inventory.protected.map((item) => `${item.title} ${item.present}`).join(" · ")}
+            </span>
+          </SettingsRow>
+        )}
+
+        {inventory?.batches.map((batch) => (
+          <SettingsRow
+            key={batch.id}
+            label="恢复批次"
+            meta={`${new Date(batch.created_at * 1000).toLocaleString()} · ${batch.count} 项`}
+          >
+            <button
+              type="button"
+              className={BTN_QUIET}
+              disabled={disabled}
+              onClick={() => mutate("restore", batch.id)}
+            >
+              恢复
+            </button>
+          </SettingsRow>
+        ))}
+      </SettingsGroup>
+
+      {result && (
+        <div
+          role="status"
+          className="cache-result px-4 py-2.5 border border-ds-card-border rounded-xl bg-ds-card text-xs text-strong space-y-1"
+        >
+          <div className="font-medium">
+            {result.status === "partial"
+              ? "部分项目未完成"
+              : result.action === "clean"
+                ? "清理完成"
+                : "恢复完成"}
+          </div>
+          {result.outcomes.map((item) => (
+            <div key={item.id} className="text-muted">
+              {result.titles[item.id] || item.id}：{item.reason}
+            </div>
+          ))}
+        </div>
+      )}
+
       {error && (
         <p role="alert" className={ERROR_BANNER}>
           {error}
         </p>
       )}
-      {result && (
-        <div
-          role="status"
-          className="cache-result px-3 py-2.5 border border-ds-card-border rounded-md mt-2 bg-paper text-sm"
-        >
-          <strong className="text-strong font-semibold">
-            {result.status === "partial"
-              ? "部分项目未完成，请查看原因"
-              : result.action === "clean"
-                ? "缓存清理完成，恢复副本已保留"
-                : "缓存恢复完成"}
-          </strong>
-          {result.outcomes.map((item) => (
-            <p key={item.id} className="mt-1 mb-0 text-xs text-muted">
-              {result.titles[item.id] || item.id}：{item.reason}
-            </p>
-          ))}
-        </div>
-      )}
-      {inventory && (
-        <>
-          {inventory.notice && <p className={FIELD_HELP}>{inventory.notice}</p>}
-          <div className="cache-items grid gap-2 my-3">
-            {inventory.items
-              .filter((item) => item.state !== "absent")
-              .map((item) => (
-                <label
-                  className="check-line cache-item flex flex-row flex-wrap sm:flex-nowrap items-start gap-2.5 px-3.5 py-3 border border-ds-card-border rounded-md bg-paper text-sm text-ink"
-                  key={item.id}
-                >
-                  <input
-                    type="checkbox"
-                    aria-label={item.title}
-                    className="flex-none w-3.5 h-3.5 mt-0.5 accent-accent"
-                    checked={selected.includes(item.id)}
-                    disabled={disabled || item.state !== "ready"}
-                    onChange={(event) =>
-                      setSelected((previous) =>
-                        event.target.checked
-                          ? [...previous, item.id]
-                          : previous.filter((id) => id !== item.id),
-                      )
-                    }
-                  />
-                  <span className="flex-1 min-w-0">
-                    <strong className="text-base font-medium text-strong">{item.title}</strong>
-                    <small className="block text-muted text-xs mt-0.5 break-words">
-                      {item.location}
-                    </small>
-                    <small className="block text-muted text-xs mt-0.5 break-words">
-                      {item.reason}
-                    </small>
-                  </span>
-                  <span className="cache-size w-full sm:w-auto text-left sm:text-right pl-[22px] sm:pl-0 whitespace-nowrap text-sm tabular-nums text-strong">
-                    {formatCacheSize(item.bytes)}
-                    <small className="block text-muted text-xs font-normal">
-                      {item.files} 个文件
-                    </small>
-                  </span>
-                </label>
-              ))}
-          </div>
-          {!inventory.items.some((item) => item.state !== "absent") && (
-            <p className={FIELD_HELP}>未发现允许清单中的缓存。</p>
-          )}
-          <section
-            className="cache-protected px-3 py-2.5 border border-ds-card-border rounded-md mt-2 bg-paper text-sm"
-            aria-label="受保护资料"
-          >
-            <strong className="text-strong font-semibold">受保护资料（自动保留）</strong>
-            {inventory.protected.map((item) => (
-              <p key={item.title} className="mt-1 mb-0 text-xs text-muted">
-                {item.title}：发现 {item.present} 处
-                {item.unknown ? `，${item.unknown} 处无法确认` : ""}
-              </p>
-            ))}
-          </section>
-          <section className="cache-recovery mt-3" aria-label="缓存恢复批次">
-            <h4 className="m-0 mb-2 text-md font-semibold text-strong">缓存恢复批次</h4>
-            {!inventory.batches.length && <p className={FIELD_HELP}>暂无可恢复批次。</p>}
-            {inventory.batches.map((batch) => (
-              <div className={SUMMARY_ROW} key={batch.id}>
-                <span>
-                  {new Date(batch.created_at * 1000).toLocaleString()} · {batch.count} 项缓存
-                </span>
-                <button
-                  type="button"
-                  className={BTN_BASE}
-                  disabled={disabled}
-                  onClick={() => mutate("restore", batch.id)}
-                >
-                  恢复此批缓存
-                </button>
-              </div>
-            ))}
-          </section>
-        </>
-      )}
-    </section>
+    </div>
   );
 }

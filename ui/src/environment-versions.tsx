@@ -1,28 +1,28 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import {
-  BTN_BASE,
-  BTN_PRIMARY,
-  CARD_SURFACE,
-  ERROR_BANNER,
-  SUMMARY_ROW,
-  useActiveQueryClient,
-} from "./panel-helpers";
+  formatShortRequired,
+  formatShortVersion,
+  SettingsGroup,
+} from "./features/settings/SettingsPrimitives";
+import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
 const COMPONENT_LABELS: Record<string, string> = {
   current: "已同步",
-  update_required: "需要更新",
-  stopped: "环境已停止",
-  unknown: "暂时无法确认",
+  update_required: "需更新",
+  stopped: "已停止",
+  unknown: "未确认",
 };
 
 const TOOL_NAMES: ReadonlyArray<readonly [string, string]> = [
   ["chromium", "浏览器"],
   ["claude", "Claude Code"],
+  ["code-server", "Claude IDE 引擎"],
+  ["claude-ext", "Claude IDE 扩展"],
   ["mise", "工具版本管理器"],
   ["node", "Node.js"],
   ["python", "Python"],
@@ -65,7 +65,11 @@ export function EnvironmentVersions({ status, onConfirm }: EnvironmentVersionsPr
     {
       queryKey: queryKeys.environment.versions(),
       queryFn: ({ signal }) =>
-        api<EnvironmentVersionsData>("/environment/versions", undefined, undefined, {}, { signal }),
+        unwrapApi(
+          apiClient.GET("/api/environment/versions", { signal }),
+          "/environment/versions",
+          "GET",
+        ),
     },
     activeQueryClient,
   );
@@ -88,7 +92,10 @@ export function EnvironmentVersions({ status, onConfirm }: EnvironmentVersionsPr
 
   const updateMutation = useMutation<unknown, Error, boolean>(
     {
-      mutationFn: (tools) => api(tools ? "/environment/tools" : "/environment/update", {}),
+      mutationFn: (tools) =>
+        tools
+          ? unwrapApi(apiClient.POST("/api/environment/tools"), "/environment/tools", "POST")
+          : unwrapApi(apiClient.POST("/api/environment/update"), "/environment/update", "POST"),
       onMutate: () => setActionError(""),
       onError: (failure) => setActionError(getErrorMessage(failure)),
     },
@@ -104,7 +111,7 @@ export function EnvironmentVersions({ status, onConfirm }: EnvironmentVersionsPr
     if (
       !(await onConfirm({
         title: tools ? "更新环境工具？" : "更新环境组件？",
-        body: "请先保存浏览器中的内容。浏览器会短暂重启；工作台终端、项目文件和登录状态会保留。",
+        body: "浏览器会短暂重启；终端、项目文件和登录状态保留。",
         confirm: tools ? "更新工具" : "更新组件",
       }))
     ) {
@@ -114,92 +121,110 @@ export function EnvironmentVersions({ status, onConfirm }: EnvironmentVersionsPr
   };
 
   const componentStatus = data?.components?.status;
+  const statusLabel =
+    (componentStatus && COMPONENT_LABELS[componentStatus]) || (loading ? "读取中" : "未确认");
+
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span
+        className={`px-2 py-0.5 rounded-md text-2xs font-medium ${
+          componentStatus === "current"
+            ? "text-success bg-[color-mix(in_srgb,var(--success)_12%,transparent)]"
+            : componentStatus === "update_required"
+              ? "text-warning bg-[color-mix(in_srgb,var(--warning)_14%,transparent)]"
+              : "text-muted bg-ds-control-bg"
+        }`}
+      >
+        {statusLabel}
+      </span>
+      <button
+        type="button"
+        className={BTN_QUIET}
+        disabled={loading || busy}
+        onClick={() => {
+          setActionError("");
+          void versionsQuery.refetch();
+        }}
+      >
+        {loading ? "读取中" : "刷新"}
+      </button>
+      {data?.components?.update_required && (
+        <button
+          type="button"
+          className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 py-1 text-xs`}
+          disabled={busy || !status.vm_running}
+          onClick={() => update(false)}
+        >
+          更新组件
+        </button>
+      )}
+      <button
+        type="button"
+        className={BTN_QUIET}
+        disabled={busy || !data?.tools_update_allowed}
+        onClick={() => update(true)}
+      >
+        更新工具
+      </button>
+    </div>
+  );
 
   return (
-    <section className={`environment-versions mt-3 ${CARD_SURFACE}`} aria-label="环境版本">
-      <h4 className="mt-0 mb-2 text-md font-semibold text-strong">版本与组件</h4>
-      <div className={SUMMARY_ROW}>
-        <span>控制服务</span>
-        <strong className="font-semibold text-strong">{data?.controller?.version || "—"}</strong>
-      </div>
-      <div className={SUMMARY_ROW}>
-        <span>环境组件</span>
-        <strong className="font-semibold text-strong">
-          {(componentStatus && COMPONENT_LABELS[componentStatus]) ||
-            (loading ? "正在读取…" : "暂时无法确认")}
-        </strong>
-      </div>
-      {data?.tools && (
-        <table className="environment-tool-table w-full my-2 border-collapse text-sm">
+    <div className="environment-versions space-y-3">
+      <SettingsGroup
+        title="环境组件"
+        ariaLabel="环境版本"
+        searchId="maintenance.versions"
+        action={headerActions}
+      >
+        <table className="environment-tool-table w-full border-collapse text-xs">
           <thead>
-            <tr>
-              <th className="py-1.5 pr-2 pl-0 border-b border-line text-xs font-medium text-muted text-left">
-                工具
-              </th>
-              <th className="py-1.5 pr-2 pl-0 border-b border-line text-xs font-medium text-muted text-left">
-                当前版本
-              </th>
-              <th className="py-1.5 pr-2 pl-0 border-b border-line text-xs font-medium text-muted text-left">
-                受管版本
-              </th>
+            <tr className="border-b border-ds-hairline bg-chrome-dark/45 text-muted">
+              <th className="py-2 px-4 font-medium text-left">组件</th>
+              <th className="py-2 px-4 font-medium text-left">当前</th>
+              <th className="py-2 px-4 font-medium text-right">受管</th>
             </tr>
           </thead>
-          <tbody>
-            {TOOL_NAMES.filter(([key]) => data.tools?.[key]).map(([key, name]) => {
-              const entry = data.tools?.[key];
-              return (
-                <tr key={key}>
-                  <td className="py-1.5 pr-2 pl-0 border-b border-line align-middle text-strong font-medium whitespace-nowrap">
-                    {name}
-                  </td>
-                  <td className="py-1.5 pr-2 pl-0 border-b border-line align-middle break-words">
-                    {entry?.current || "—"}
-                  </td>
-                  <td className="py-1.5 pr-2 pl-0 border-b border-line align-middle break-words">
-                    {entry?.required || "—"}
-                  </td>
-                </tr>
-              );
-            })}
+          <tbody className="divide-y divide-ds-hairline">
+            <tr>
+              <td className="py-2 px-4 font-medium text-strong whitespace-nowrap">控制服务</td>
+              <td className="py-2 px-4 font-mono tabular-nums text-ink">
+                {data?.controller?.version || "—"}
+              </td>
+              <td className="py-2 px-4 font-mono tabular-nums text-muted text-right">—</td>
+            </tr>
+            {data?.tools &&
+              TOOL_NAMES.filter(([key]) => data.tools?.[key]).map(([key, name]) => {
+                const entry = data.tools?.[key];
+                const currentText = formatShortVersion(key, entry?.current);
+                const requiredText = formatShortRequired(entry?.required);
+                return (
+                  <tr key={key}>
+                    <td className="py-2 px-4 font-medium text-strong whitespace-nowrap">{name}</td>
+                    <td
+                      className="py-2 px-4 font-mono tabular-nums text-ink break-words"
+                      title={entry?.current || undefined}
+                    >
+                      {currentText}
+                    </td>
+                    <td
+                      className="py-2 px-4 font-mono tabular-nums text-muted text-right break-words"
+                      title={entry?.required || undefined}
+                    >
+                      {requiredText}
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
-      )}
+      </SettingsGroup>
+
       {(error || data?.error) && (
         <p role="alert" className={ERROR_BANNER}>
           <SafetyMessage message={error || data?.error} />
         </p>
       )}
-      <div className="environment-version-actions flex flex-wrap items-center gap-2 my-2.5">
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={loading || busy}
-          onClick={() => {
-            setActionError("");
-            void versionsQuery.refetch();
-          }}
-        >
-          {loading ? "正在读取…" : "刷新版本"}
-        </button>
-        {data?.components?.update_required && (
-          <button
-            type="button"
-            className={BTN_PRIMARY}
-            disabled={busy || !status.vm_running}
-            onClick={() => update(false)}
-          >
-            更新环境组件
-          </button>
-        )}
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={busy || !data?.tools_update_allowed}
-          onClick={() => update(true)}
-        >
-          更新环境工具
-        </button>
-      </div>
-    </section>
+    </div>
   );
 }

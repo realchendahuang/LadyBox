@@ -44,6 +44,7 @@ type DeviceSystemObservation struct {
 }
 
 // DeviceObservation captures public navigator, screen, and WebGL properties reported by the browser.
+// Its UnmarshalJSON accepts both flat payloads and the nested structure emitted by device-observation.mjs.
 type DeviceObservation struct {
 	UserAgent           string  `json:"user_agent"`
 	Language            string  `json:"language"`
@@ -53,18 +54,112 @@ type DeviceObservation struct {
 	ScreenHeight        int     `json:"screen_height"`
 	InnerWidth          int     `json:"inner_width"`
 	InnerHeight         int     `json:"inner_height"`
+	OuterWidth          int     `json:"outer_width,omitempty"`
+	OuterHeight         int     `json:"outer_height,omitempty"`
 	DevicePixelRatio    float64 `json:"device_pixel_ratio"`
 	HardwareConcurrency int     `json:"hardware_concurrency"`
 	WebGLVendor         string  `json:"webgl_vendor"`
 	WebGLRenderer       string  `json:"webgl_renderer"`
 	WebDriver           bool    `json:"webdriver"`
+	WebDriverNative     *bool   `json:"webdriver_native,omitempty"`
+	CanvasState         string  `json:"canvas_state,omitempty"`
+	WorkerTimezone      string  `json:"worker_timezone,omitempty"`
+	WorkerLanguage      string  `json:"worker_language,omitempty"`
+	ClientHintBrands    []string `json:"client_hint_brands,omitempty"`
+}
+
+func (d *DeviceObservation) UnmarshalJSON(data []byte) error {
+	type flatAlias DeviceObservation
+	var flat flatAlias
+	if err := json.Unmarshal(data, &flat); err != nil {
+		return err
+	}
+	var nested struct {
+		Screen *struct {
+			Width      int     `json:"width"`
+			Height     int     `json:"height"`
+			PixelRatio float64 `json:"pixel_ratio"`
+		} `json:"screen"`
+		Viewport *struct {
+			Width       int `json:"width"`
+			Height      int `json:"height"`
+			OuterWidth  int `json:"outer_width"`
+			OuterHeight int `json:"outer_height"`
+		} `json:"viewport"`
+		WebGL *struct {
+			Vendor   string `json:"vendor"`
+			Renderer string `json:"renderer"`
+		} `json:"webgl"`
+		Canvas *struct {
+			State string `json:"state"`
+		} `json:"canvas"`
+		Worker *struct {
+			State    string `json:"state"`
+			Timezone string `json:"timezone"`
+			Language string `json:"language"`
+		} `json:"worker"`
+		ClientHints *struct {
+			Brands []struct {
+				Brand string `json:"brand"`
+			} `json:"brands"`
+		} `json:"client_hints"`
+	}
+	if err := json.Unmarshal(data, &nested); err == nil {
+		if flat.ScreenWidth == 0 && nested.Screen != nil {
+			flat.ScreenWidth = nested.Screen.Width
+		}
+		if flat.ScreenHeight == 0 && nested.Screen != nil {
+			flat.ScreenHeight = nested.Screen.Height
+		}
+		if flat.DevicePixelRatio == 0 && nested.Screen != nil {
+			flat.DevicePixelRatio = nested.Screen.PixelRatio
+		}
+		if flat.InnerWidth == 0 && nested.Viewport != nil {
+			flat.InnerWidth = nested.Viewport.Width
+		}
+		if flat.InnerHeight == 0 && nested.Viewport != nil {
+			flat.InnerHeight = nested.Viewport.Height
+		}
+		if flat.OuterWidth == 0 && nested.Viewport != nil {
+			flat.OuterWidth = nested.Viewport.OuterWidth
+		}
+		if flat.OuterHeight == 0 && nested.Viewport != nil {
+			flat.OuterHeight = nested.Viewport.OuterHeight
+		}
+		if flat.WebGLVendor == "" && nested.WebGL != nil {
+			flat.WebGLVendor = nested.WebGL.Vendor
+		}
+		if flat.WebGLRenderer == "" && nested.WebGL != nil {
+			flat.WebGLRenderer = nested.WebGL.Renderer
+		}
+		if flat.CanvasState == "" && nested.Canvas != nil {
+			flat.CanvasState = nested.Canvas.State
+		}
+		if nested.Worker != nil && nested.Worker.State == "observed" {
+			if flat.WorkerTimezone == "" {
+				flat.WorkerTimezone = nested.Worker.Timezone
+			}
+			if flat.WorkerLanguage == "" {
+				flat.WorkerLanguage = nested.Worker.Language
+			}
+		}
+		if len(flat.ClientHintBrands) == 0 && nested.ClientHints != nil {
+			for _, item := range nested.ClientHints.Brands {
+				if b := strings.TrimSpace(item.Brand); b != "" {
+					flat.ClientHintBrands = append(flat.ClientHintBrands, b)
+				}
+			}
+		}
+	}
+	*d = DeviceObservation(flat)
+	return nil
 }
 
 func (d *DeviceObservation) valid() bool {
 	if d == nil || !publicDeviceText(d.UserAgent, 512) || !publicDeviceText(d.Platform, 64) || !publicDeviceText(d.Language, 32) || !publicDeviceText(d.Timezone, 64) {
 		return false
 	}
-	if d.ScreenWidth <= 0 || d.ScreenHeight <= 0 || d.InnerWidth <= 0 || d.InnerHeight <= 0 || d.DevicePixelRatio <= 0 || d.HardwareConcurrency <= 0 {
+	if d.ScreenWidth <= 0 || d.ScreenHeight <= 0 || d.InnerWidth <= 0 || d.InnerHeight <= 0 || d.DevicePixelRatio <= 0 || d.HardwareConcurrency < 0 {
 		return false
 	}
 	return (d.WebGLVendor == "" || publicDeviceText(d.WebGLVendor, 256)) && (d.WebGLRenderer == "" || publicDeviceText(d.WebGLRenderer, 256))
@@ -122,6 +217,9 @@ func evaluateDevice(profile *guestprofile.Profile, obs *DeviceObservation) ([]De
 	if obs.WebDriver {
 		wdState = "failed"
 		wdEvidence = "navigator.webdriver 为 true，存在自动化标记风险"
+	} else if obs.WebDriverNative != nil && !*obs.WebDriverNative {
+		wdState = "warning"
+		wdEvidence = "navigator.webdriver getter 非原生实现，可能被反机器人脚本识别"
 	}
 	items = append(items, DeviceCheckItem{ID: "browser-webdriver", Title: "自动化标记检查", Status: wdState, Evidence: wdEvidence})
 
@@ -137,15 +235,53 @@ func evaluateDevice(profile *guestprofile.Profile, obs *DeviceObservation) ([]De
 	})
 
 	hwState := "passed"
+	hwEvidence := fmt.Sprintf("screen=%dx%d inner=%dx%d dpr=%.2f concurrency=%d", obs.ScreenWidth, obs.ScreenHeight, obs.InnerWidth, obs.InnerHeight, obs.DevicePixelRatio, obs.HardwareConcurrency)
 	if obs.ScreenWidth < obs.InnerWidth || obs.ScreenHeight < obs.InnerHeight || obs.DevicePixelRatio <= 0 {
 		hwState = "failed"
+	} else if obs.OuterWidth > 0 && obs.OuterHeight > 0 && obs.OuterWidth == obs.ScreenWidth && obs.OuterHeight == obs.ScreenHeight && obs.InnerHeight == obs.ScreenHeight {
+		hwState = "warning"
+		hwEvidence += "（全屏零边框模式，可能被部分反机器人脚本视为 kiosk/自动化特征）"
 	}
 	items = append(items, DeviceCheckItem{
 		ID:       "browser-viewport",
 		Title:    "屏幕分辨率与缩放一致",
 		Status:   hwState,
-		Evidence: fmt.Sprintf("screen=%dx%d inner=%dx%d dpr=%.2f concurrency=%d", obs.ScreenWidth, obs.ScreenHeight, obs.InnerWidth, obs.InnerHeight, obs.DevicePixelRatio, obs.HardwareConcurrency),
+		Evidence: hwEvidence,
 	})
+
+	if obs.CanvasState == "blocked" {
+		items = append(items, DeviceCheckItem{
+			ID:       "browser-canvas",
+			Title:    "Canvas 读取能力",
+			Status:   "warning",
+			Evidence: "Canvas 图像读取已被阻止，容易触发 Cloudflare / Stripe 风控拦截",
+		})
+	}
+	if obs.WorkerTimezone != "" && obs.WorkerTimezone != obs.Timezone {
+		items = append(items, DeviceCheckItem{
+			ID:       "browser-worker-consistency",
+			Title:    "Worker 与主线程环境一致性",
+			Status:   "failed",
+			Evidence: fmt.Sprintf("Worker 时区（%s）与页面主线程时区（%s）不一致", obs.WorkerTimezone, obs.Timezone),
+		})
+	}
+	if len(obs.ClientHintBrands) > 0 {
+		hasChromeBrand := false
+		for _, brand := range obs.ClientHintBrands {
+			if strings.EqualFold(brand, "Google Chrome") {
+				hasChromeBrand = true
+				break
+			}
+		}
+		if !hasChromeBrand {
+			items = append(items, DeviceCheckItem{
+				ID:       "browser-brand",
+				Title:    "浏览器品牌特征（Client Hints）",
+				Status:   "warning",
+				Evidence: fmt.Sprintf("当前为开源 Chromium（brands=%s），缺少 Google Chrome 品牌与专有媒体编解码器，高敏绑卡/过盾场景建议注意风控", strings.Join(obs.ClientHintBrands, ", ")),
+			})
+		}
+	}
 	return items, class
 }
 
@@ -245,14 +381,23 @@ func (s *Service) deviceCheck(c *gin.Context) {
 	}
 	report := DeviceCheckReport{Target: in.Target, CheckedAt: time.Now(), Checks: []DeviceCheckItem{}}
 	if s.deps.Guest != nil {
-		if data, e := s.deps.Guest.Guest(ctx, deviceSystemProbe); e == nil {
-			var machine DeviceSystemObservation
-			if json.Unmarshal(data, &machine) == nil &&
-				publicDeviceText(machine.Hostname, 255) &&
-				publicDeviceText(machine.Username, 64) &&
-				publicDeviceText(machine.Home, 128) {
-				report.System = &machine
+		var machine DeviceSystemObservation
+		rpcOK := false
+		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+			if err := rpc.CallGuestRPC(ctx, "device.system", nil, &machine); err == nil {
+				rpcOK = true
 			}
+		}
+		if !rpcOK {
+			if data, e := s.deps.Guest.Guest(ctx, deviceSystemProbe); e == nil && json.Unmarshal(data, &machine) == nil {
+				rpcOK = true
+			}
+		}
+		if rpcOK &&
+			publicDeviceText(machine.Hostname, 255) &&
+			publicDeviceText(machine.Username, 64) &&
+			publicDeviceText(machine.Home, 128) {
+			report.System = &machine
 		}
 	}
 	if report.System != nil && p != nil {

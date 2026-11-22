@@ -46,6 +46,7 @@ type Service struct {
 	cliBundleOnce    sync.Once
 	cliChannelSum    [32]byte
 	cliChannelPacked string
+	cliChannelGzip   []byte
 }
 
 // New constructs a CLI session domain Service.

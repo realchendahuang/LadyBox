@@ -6,16 +6,24 @@ import (
 	"io"
 	"net"
 	"sync"
+
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 // Browser control goes through this instance's authenticated SSH connection.
-// It never relies on a host port that another application or VM can occupy.
+// It prefers the shared multiplexed Go SSH transport and falls back to an
+// explicit `ssh -W` subprocess only when native dialing is unavailable.
 func (s *Service) dialGuestBrowser(ctx context.Context, lifetime context.Context) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if s.deps.Guest == nil {
 		return nil, errors.New("工作区命令执行器不可用")
+	}
+	if dialer, ok := s.deps.Guest.(core.GuestTCPDialer); ok {
+		if conn, err := dialer.DialGuestTCP(ctx, "127.0.0.1:18500"); err == nil {
+			return conn, nil
+		}
 	}
 	processContext, cancel := context.WithCancel(lifetime)
 	cmd := s.deps.Guest.SSHCommand(processContext, "-T", "-W", "127.0.0.1:18500", s.deps.Guest.SSHTarget())

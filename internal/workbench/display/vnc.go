@@ -43,7 +43,13 @@ func (s *Service) vnc(c *gin.Context) {
 	defer release()
 
 	address := "127.0.0.1:15900"
-	remote, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(c.Request.Context(), "tcp", address)
+	var remote net.Conn
+	if dialer, ok := s.deps.Guest.(core.GuestTCPDialer); ok {
+		remote, err = dialer.DialGuestTCP(c.Request.Context(), address)
+	}
+	if remote == nil {
+		remote, err = (&net.Dialer{Timeout: 3 * time.Second}).DialContext(c.Request.Context(), "tcp", address)
+	}
 	if err != nil {
 		core.AbortError(c, http.StatusBadGateway, "画面连接暂时不可用")
 		return

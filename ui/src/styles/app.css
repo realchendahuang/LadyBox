@@ -95,6 +95,7 @@
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
   --radius-xl: var(--radius-xl);
+  --radius-2xl: var(--radius-2xl);
   --radius-pill: var(--radius-pill);
 
   /* Shadows */
@@ -106,34 +107,34 @@
 
 /* Fallback dark palette when [data-theme="dark"] is set before inline preset hydration */
 :root[data-theme="dark"] {
-  --paper: #151517;
-  --surface: #151517;
-  --chrome: #232427;
-  --chrome-dark: #2c2c2e;
-  --sidebar: #1b1b1c;
-  --sidebar-ink: #f9fafb;
-  --toolbar: #151517;
-  --toolbar-ink: #f9fafb;
-  --ink: #f9fafb;
+  --paper: #161616;
+  --surface: #161616;
+  --chrome: #202020;
+  --chrome-dark: #2b2b2b;
+  --sidebar: #202020;
+  --sidebar-ink: #f5f5f5;
+  --toolbar: #161616;
+  --toolbar-ink: #f5f5f5;
+  --ink: #f5f5f5;
   --strong: #ffffff;
-  --muted: #92979f;
-  --subtle: #81858c;
-  --line: #2e3035;
-  --border: #2e3035;
-  --accent: #5686fe;
+  --muted: #9a9a9a;
+  --subtle: #707070;
+  --line: #2e2e2e;
+  --border: #2e2e2e;
+  --accent: #4099ff;
   --accent-ink: #ffffff;
-  --focus: #5686fe;
-  --input: #1b1b1c;
-  --hover: #2c2c2e;
-  --selected: #353638;
-  --selection: #283142;
-  --button: #4d6bfe;
-  --button-ink: #ffffff;
-  --link: #679efe;
-  --success: #4ed17e;
-  --warning: #f7ad31;
-  --danger: #f25a5a;
-  --inactive: #81858c;
+  --focus: #666666;
+  --input: #2a2a2a;
+  --hover: #2a2a2a;
+  --selected: #343434;
+  --selection: #264f78;
+  --button: #ffffff;
+  --button-ink: #0d0d0d;
+  --link: #4099ff;
+  --success: #46bf72;
+  --warning: #ff8a30;
+  --danger: #ff5c5c;
+  --inactive: #737373;
 }
 
 @layer base {
@@ -174,65 +175,52 @@
   }
 
   :root[data-translucent="true"],
-  :root[data-translucent="true"] body {
+  :root[data-translucent="true"] body,
+  :root[data-translucent="true"] .app {
     background: transparent;
   }
 
-  :root[data-translucent="true"] .workspace-sidebar,
-  :root[data-translucent="true"] .settings-sidebar,
-  :root[data-translucent="true"] .translucent-sidebar {
-    background: color-mix(in srgb, var(--sidebar) 84%, transparent);
+  :root[data-translucent="true"] .workbench-shell:not(.settings-open),
+  :root[data-translucent="true"] .settings-page,
+  :root[data-translucent="true"] .translucent-page {
+    background: color-mix(in srgb, var(--sidebar) 78%, transparent);
     backdrop-filter: blur(20px);
   }
 
-  :root[data-translucent="true"] .settings-page,
-  :root[data-translucent="true"] .translucent-page {
+  :root[data-translucent="true"] .workbench-shell.settings-open,
+  :root[data-translucent="true"] .workspace-sidebar,
+  :root[data-translucent="true"] .ide-sidebar,
+  :root[data-translucent="true"] .ide-workspace-shell,
+  :root[data-translucent="true"] .settings-sidebar,
+  :root[data-translucent="true"] .translucent-sidebar {
     background: transparent;
   }
 
-  /* Native macOS inline titlebar traffic-light drag & safe-area offsets */
-  :root[data-macos-titlebar="inline"] .sidebar-top,
-  :root[data-macos-titlebar="inline"] .content-heading,
-  :root[data-macos-titlebar="inline"] .browser-tab-bar,
-  :root[data-macos-titlebar="inline"] .management-header,
-  :root[data-macos-titlebar="inline"] .initialization-brand,
-  :root[data-macos-titlebar="inline"] .macos-titlebar-drag {
-    -webkit-app-region: drag;
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: var(--line) transparent;
   }
 
-  :root[data-macos-titlebar="inline"] button,
-  :root[data-macos-titlebar="inline"] input,
-  :root[data-macos-titlebar="inline"] select,
-  :root[data-macos-titlebar="inline"] a,
-  :root[data-macos-titlebar="inline"] [role="tab"],
-  :root[data-macos-titlebar="inline"] .browser-tabs,
-  :root[data-macos-titlebar="inline"] .macos-titlebar-no-drag {
-    -webkit-app-region: no-drag;
+  *::-webkit-scrollbar {
+    width: 14px;
+    height: 14px;
   }
 
-  :root[data-macos-titlebar="inline"] .sidebar-top,
-  :root[data-macos-titlebar="inline"] .macos-titlebar-inset-sidebar {
-    padding-left: 80px;
-    min-height: 36px;
+  *::-webkit-scrollbar-track {
+    background: transparent;
   }
 
-  :root[data-macos-titlebar="inline"] .initialization-brand,
-  :root[data-macos-titlebar="inline"] .macos-titlebar-inset-brand {
-    padding-left: 78px;
-    min-height: 38px;
+  *::-webkit-scrollbar-thumb {
+    min-height: 32px;
+    min-width: 32px;
+    border: 3px solid transparent;
+    border-radius: 9999px;
+    background: var(--line);
+    background-clip: padding-box;
   }
 
-  :root[data-macos-titlebar="inline"] .settings-page .settings-sidebar,
-  :root[data-macos-titlebar="inline"] .macos-titlebar-inset-settings {
-    padding-top: 40px;
-  }
-
-  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .content-heading,
-  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-bar,
-  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-rail-heading,
-  :root[data-macos-titlebar="inline"] .app.sidebar-collapsed .management-header {
-    padding-left: 74px;
-    min-height: 36px;
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   :root[data-reduced-motion="true"] *,
@@ -243,6 +231,57 @@
     /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion override must disable all transitions and keyframe animations */
     transition: none !important;
   }
+}
+
+/* Native macOS inline titlebar traffic-light drag & safe-area offsets (unlayered to beat Tailwind utilities like px-1/px-3) */
+:root[data-macos-titlebar="inline"] .sidebar-top,
+:root[data-macos-titlebar="inline"] .content-heading,
+:root[data-macos-titlebar="inline"] .browser-tab-bar,
+:root[data-macos-titlebar="inline"] .management-header,
+:root[data-macos-titlebar="inline"] .initialization-brand,
+:root[data-macos-titlebar="inline"] .ide-header,
+:root[data-macos-titlebar="inline"] .macos-titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+:root[data-macos-titlebar="inline"] button,
+:root[data-macos-titlebar="inline"] input,
+:root[data-macos-titlebar="inline"] select,
+:root[data-macos-titlebar="inline"] a,
+:root[data-macos-titlebar="inline"] [role="tab"],
+:root[data-macos-titlebar="inline"] .browser-tabs,
+:root[data-macos-titlebar="inline"] .macos-titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+:root[data-macos-titlebar="inline"] .sidebar-top,
+:root[data-macos-titlebar="inline"] .macos-titlebar-inset-sidebar {
+  padding-left: 80px;
+  min-height: 36px;
+}
+
+:root[data-macos-titlebar="inline"] .initialization-brand,
+:root[data-macos-titlebar="inline"] .macos-titlebar-inset-brand {
+  padding-left: 78px;
+  min-height: 38px;
+}
+
+:root[data-macos-titlebar="inline"] .settings-page .settings-sidebar,
+:root[data-macos-titlebar="inline"] .macos-titlebar-inset-settings {
+  padding-top: 44px;
+}
+
+:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .content-heading,
+:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-bar,
+:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-rail-heading,
+:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .management-header {
+  padding-left: 74px;
+  min-height: 36px;
+}
+
+:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .ide-header {
+  padding-left: 80px;
+  min-height: 42px;
 }
 
 /* Shared Motion Pill Overlays */
@@ -286,6 +325,13 @@
 .xterm .xterm-viewport {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides xterm.js default canvas background for theme integration */
   background: transparent !important;
+  scrollbar-width: none;
+}
+
+.xterm .xterm-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .theme-color-value input[type="color"]::-webkit-color-swatch-wrapper,
@@ -398,8 +444,18 @@
   }
 }
 
+@keyframes ladybox-pipe-dash {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
 .spin {
   animation: spin 1s linear infinite;
+}
+
+.ladybox-pipe-flow {
+  animation: ladybox-pipe-dash 1.25s linear infinite;
 }
 
 .setup-meter-active span {
@@ -408,7 +464,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spin {
+  .spin,
+  .ladybox-pipe-flow {
     animation: none;
   }
   .setup-meter-active {

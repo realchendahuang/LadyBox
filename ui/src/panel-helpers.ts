@@ -13,15 +13,15 @@ export function useActiveQueryClient() {
 }
 
 export const INPUT_BASE =
-  "border border-ds-card-border rounded-sm bg-input text-ink focus-visible:outline-none focus-visible:border-focus focus-visible:shadow-[0_0_0_2px_color-mix(in_srgb,var(--focus)_16%,transparent)] disabled:bg-chrome disabled:text-muted";
+  "border border-ds-card-border rounded-md bg-input text-ink focus-visible:outline-none focus-visible:border-strong/35 disabled:bg-chrome disabled:text-muted";
 
 export const TEXTAREA_BASE =
-  "border border-ds-card-border rounded-sm bg-input text-ink focus-visible:outline-none focus-visible:border-focus focus-visible:shadow-[0_0_0_2px_color-mix(in_srgb,var(--focus)_16%,transparent)] disabled:opacity-60";
+  "border border-ds-card-border rounded-md bg-input text-ink focus-visible:outline-none focus-visible:border-strong/35 disabled:opacity-60";
 
 export const SWITCH_BASE =
-  "appearance-none relative flex-none w-8 h-[18px] p-0 m-0 border-0 rounded-pill bg-line cursor-[var(--control-cursor,pointer)] transition-colors duration-150 motion-reduce:transition-none after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-3.5 after:h-3.5 after:rounded-full after:bg-paper after:shadow-xs after:transition-transform after:duration-150 motion-reduce:after:transition-none checked:bg-accent checked:after:translate-x-3.5 disabled:opacity-45 disabled:cursor-default";
+  "appearance-none relative flex-none w-8 h-[18px] p-0 m-0 border-0 rounded-pill bg-[color-mix(in_srgb,var(--ink)_24%,transparent)] cursor-[var(--control-cursor,pointer)] transition-colors duration-150 motion-reduce:transition-none after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-3.5 after:h-3.5 after:rounded-full after:bg-white after:shadow-xs after:transition-transform after:duration-150 motion-reduce:after:transition-none checked:bg-button checked:after:bg-button-ink checked:after:translate-x-3.5 disabled:opacity-45 disabled:cursor-default";
 
-export const CARD_SURFACE = "border border-ds-card-border rounded-lg bg-ds-card";
+export const CARD_SURFACE = "border border-ds-card-border rounded-xl bg-ds-card";
 
 export const FOOTNOTE_TEXT = "footnote text-xs leading-[1.5] text-muted mt-1.5 mb-3 mx-0";
 

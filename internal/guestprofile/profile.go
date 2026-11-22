@@ -4,8 +4,10 @@ package guestprofile
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"os"
@@ -339,4 +341,93 @@ func CreateForPlatform(directory string, o Options, platform string) (*Profile, 
 		return nil, err
 	}
 	return p, nil
+}
+
+// RuntimeConfig is the structured JSON schema written to /etc/workbench/profile.json
+// inside the Linux guest so daemons (browser-agent, ws-sessiond, ws-ide, etc.) read typed
+// fields directly instead of relying on fragile source-code string rewriting.
+type RuntimeConfig struct {
+	Version              int      `json:"version"`
+	Hostname             string   `json:"hostname"`
+	Username             string   `json:"username"`
+	BrowserUsername      string   `json:"browser_username"`
+	WorkHome             string   `json:"work_home"`
+	BrowserHome          string   `json:"browser_home"`
+	DisplayWidth         int      `json:"display_width"`
+	DisplayHeight        int      `json:"display_height"`
+	BrowserWidth         int      `json:"browser_width"`
+	BrowserHeight        int      `json:"browser_height"`
+	ExtensionName        string   `json:"extension_name"`
+	ExtensionSuffix      string   `json:"extension_suffix"`
+	CompanionPublisher   string   `json:"companion_publisher"`
+	CompanionName        string   `json:"companion_name"`
+	CompanionDisplayName string   `json:"companion_display_name"`
+	CompanionVersion     string   `json:"companion_version"`
+	AudioName            string   `json:"audio_name"`
+	AudioDescription     string   `json:"audio_description"`
+	GraphicsBackend      string   `json:"graphics_backend,omitempty"`
+	GraphicsFlags        []string `json:"graphics_flags,omitempty"`
+	GPUBackend           string   `json:"gpu_backend,omitempty"`
+	Canvas               string   `json:"canvas"`
+}
+
+// CompanionIdentity derives a stable, per-profile local helper extension identity
+// from the profile's random entropy so every guest avoids a uniform cohort extension ID.
+func (p *Profile) CompanionIdentity() (publisher, name, displayName, version string) {
+	publishers := []string{"dev-local", "user-local", "env-prefs", "work-tools", "ide-local", "desk-prefs", "code-prefs", "proj-local"}
+	entries := [][2]string{
+		{"panel-presets", "Panel Layout Presets"},
+		{"keybind-helper", "Keybinding & View Helper"},
+		{"editor-groups", "Editor Group Organizer"},
+		{"window-focus", "Window Focus Utilities"},
+		{"sidebar-toggle", "Sidebar Quick Toggle"},
+		{"tab-navigation", "Tab Navigation Helper"},
+		{"view-restore", "Workspace View Restore"},
+		{"split-manager", "Split Editor Manager"},
+	}
+	seed := "default"
+	if p != nil {
+		seed = p.ExtensionSuffix + ":" + p.Hostname + ":" + p.Username
+	}
+	sum := sha256.Sum256([]byte("ws-companion-v1:" + seed))
+	pub := publishers[int(sum[0])%len(publishers)]
+	pair := entries[int(sum[1])%len(entries)]
+	ver := fmt.Sprintf("%d.%d.%d", int(sum[2]%2), int(sum[3]%9)+1, int(sum[4]%12))
+	return pub, pair[0], pair[1], ver
+}
+
+// RuntimeJSON marshals the structured guest runtime configuration for /etc/workbench/profile.json.
+func (p *Profile) RuntimeJSON() ([]byte, error) {
+	if p == nil {
+		return nil, nil
+	}
+	// Never pass --disable-reading-from-canvas: blocking Canvas readback throws in
+	// getImageData() and immediately trips Cloudflare / Stripe bot heuristics.
+	flags := p.GraphicsFlags()
+	compPub, compName, compDisplay, compVer := p.CompanionIdentity()
+	rc := RuntimeConfig{
+		Version:              p.Version,
+		Hostname:             p.Hostname,
+		Username:             p.Username,
+		BrowserUsername:      p.BrowserUsername,
+		WorkHome:             p.WorkHomePath(),
+		BrowserHome:          p.BrowserHomePath(),
+		DisplayWidth:         p.DisplayWidth,
+		DisplayHeight:        p.DisplayHeight,
+		BrowserWidth:         p.BrowserWidth,
+		BrowserHeight:        p.BrowserHeight,
+		ExtensionName:        p.ExtensionName,
+		ExtensionSuffix:      p.ExtensionSuffix,
+		CompanionPublisher:   compPub,
+		CompanionName:        compName,
+		CompanionDisplayName: compDisplay,
+		CompanionVersion:     compVer,
+		AudioName:            p.AudioName,
+		AudioDescription:     p.AudioDescription,
+		GraphicsBackend:      p.GraphicsBackend,
+		GraphicsFlags:        flags,
+		GPUBackend:           p.GPUBackend,
+		Canvas:               p.Canvas,
+	}
+	return json.Marshal(rc)
 }

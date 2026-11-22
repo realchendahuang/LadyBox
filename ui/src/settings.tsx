@@ -3,56 +3,91 @@ import {
   Archive,
   ArrowLeft,
   Check,
-  Clock3,
+  Cpu,
+  Globe,
   Globe2,
   Info,
   LoaderCircle,
   type LucideIcon,
+  Package,
   Palette,
   RotateCcw,
-  Settings,
+  Shield,
+  SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AboutSettings } from "./about-settings";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import { AppearanceSettings } from "./appearance-settings";
-import { ArchivedSessions } from "./cli-sessions";
-import { DiagnosticSettings } from "./diagnostic-settings";
-import { EnvironmentCache } from "./environment-cache";
-import { EnvironmentStorage, type EnvironmentStorageStatus } from "./environment-storage";
-import { EnvironmentVersions } from "./environment-versions";
+import type { EnvironmentStorageStatus } from "./environment-storage";
 import { type ExitLocationObservation, type ExitPolicy, ExitPolicyFields } from "./exit-policy";
-import { InlineSelect } from "./inline-select";
-import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motion";
 import {
-  BTN_BASE,
+  SettingsCollapsible,
+  SettingsGroup,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsSearchTargetProvider,
+  SettingsSegmented,
+  useSettingsSearchTarget,
+} from "./features/settings/SettingsPrimitives";
+import { SettingsSearch, type SettingsSearchSelection } from "./features/settings/SettingsSearch";
+import { InlineSelect } from "./inline-select";
+import {
   BTN_PRIMARY,
+  BTN_QUIET,
   BTN_TEXT,
-  CARD_SURFACE,
   ERROR_BANNER,
-  FIELD_HELP,
-  INLINE_INFO,
   INPUT_BASE,
   SWITCH_BASE,
   useActiveQueryClient,
 } from "./panel-helpers";
 import { shortcut } from "./platform";
-import { ProxySettings, type ProxySettingsStatus } from "./proxy-settings";
-import { ResourceSettings } from "./resources";
+import type { ProxySettingsStatus } from "./proxy-settings";
 import { SafetyMessage } from "./safety-message";
 import { canonicalExitPolicy } from "./safety-state";
-import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
+import {
+  type ConfirmDialogOptions,
+  type ConfirmDialogResult,
+  type IdeLruLimit,
+  useIdeStore,
+  type WorkspaceMode,
+} from "./stores";
+
+const AboutSettings = lazy(() =>
+  import("./about-settings").then((mod) => ({ default: mod.AboutSettings })),
+);
+const AppearanceSettings = lazy(() =>
+  import("./appearance-settings").then((mod) => ({ default: mod.AppearanceSettings })),
+);
+const ArchivedSessions = lazy(() =>
+  import("./cli-sessions").then((mod) => ({ default: mod.ArchivedSessions })),
+);
+const DiagnosticSettings = lazy(() =>
+  import("./diagnostic-settings").then((mod) => ({ default: mod.DiagnosticSettings })),
+);
+const EnvironmentCache = lazy(() =>
+  import("./environment-cache").then((mod) => ({ default: mod.EnvironmentCache })),
+);
+const EnvironmentStorage = lazy(() =>
+  import("./environment-storage").then((mod) => ({ default: mod.EnvironmentStorage })),
+);
+const EnvironmentVersions = lazy(() =>
+  import("./environment-versions").then((mod) => ({ default: mod.EnvironmentVersions })),
+);
+const ProxySettings = lazy(() =>
+  import("./proxy-settings").then((mod) => ({ default: mod.ProxySettings })),
+);
+const ResourceSettings = lazy(() =>
+  import("./resources").then((mod) => ({ default: mod.ResourceSettings })),
+);
 
 export type SettingsSectionId =
-  | "keyboard"
+  | "general"
   | "appearance"
-  | "archived-sessions"
-  | "network"
   | "region"
-  | "project"
+  | "network"
+  | "resources"
+  | "maintenance"
+  | "archived-sessions"
   | "about";
-
-type EnvFilterId = "all" | "resources" | "components" | "diagnostics";
 
 export interface SettingsValues {
   keyboard?: string;
@@ -82,6 +117,7 @@ export interface SettingsStatus extends EnvironmentStorageStatus, ProxySettingsS
   vm_running?: boolean;
   can_restore?: boolean;
   local_vm_storage?: boolean;
+  environment_update_required?: boolean;
   location?: ExitLocationObservation;
   job?: {
     id?: string;
@@ -103,38 +139,55 @@ export interface SettingsPanelProps {
   initialSection?: SettingsSectionId | (string & {});
 }
 
-const SECTION_GROUPS: ReadonlyArray<
-  readonly [string, ReadonlyArray<readonly [SettingsSectionId, string, LucideIcon]>]
-> = [
-  [
-    "工作区",
-    [
-      ["keyboard", "通用", Settings],
+const SECTION_GROUPS: ReadonlyArray<{
+  id: string;
+  label: string;
+  items: ReadonlyArray<readonly [SettingsSectionId, string, LucideIcon]>;
+}> = [
+  {
+    id: "basics",
+    label: "基础设置",
+    items: [
+      ["general", "通用", SlidersHorizontal],
       ["appearance", "外观", Palette],
-      ["archived-sessions", "已归档会话", Archive],
+      ["region", "时区与语言", Globe],
     ],
-  ],
-  [
-    "网络与远程",
-    [
-      ["network", "网络与代理", Globe2],
-      ["region", "时区与语言", Clock3],
+  },
+  {
+    id: "network",
+    label: "网络与安全",
+    items: [["network", "网络与代理", Shield]],
+  },
+  {
+    id: "data",
+    label: "环境与数据",
+    items: [
+      ["resources", "资源与存储", Cpu],
+      ["maintenance", "组件与清理", Package],
+      ["archived-sessions", "归档会话", Archive],
     ],
-  ],
-  [
-    "系统与维护",
-    [
-      ["project", "环境与恢复", RotateCcw],
-      ["about", "关于", Info],
-    ],
-  ],
+  },
 ];
 
-const ENV_SUB_TABS: ReadonlyArray<readonly [EnvFilterId, string]> = [
-  ["all", "全部"],
-  ["resources", "资源与存储"],
-  ["components", "版本与缓存"],
-  ["diagnostics", "权限与诊断"],
+const WORKSPACE_MODE_OPTIONS: ReadonlyArray<{ value: WorkspaceMode; label: string }> = [
+  { value: "claude", label: "Claude 纯净" },
+  { value: "classic", label: "经典终端" },
+];
+
+const LRU_LIMIT_OPTIONS: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }> = [
+  { value: "1", label: "1 个" },
+  { value: "2", label: "2 个" },
+  { value: "3", label: "3 个" },
+];
+
+const KEYBOARD_OPTIONS: ReadonlyArray<{ value: "mac" | "native"; label: string }> = [
+  { value: "mac", label: "Mac" },
+  { value: "native", label: "客机原生" },
+];
+
+const CLOCK_FORMAT_OPTIONS: ReadonlyArray<{ value: "24" | "12"; label: string }> = [
+  { value: "24", label: "24 小时" },
+  { value: "12", label: "12 小时" },
 ];
 
 const PRESET_LOCALES: ReadonlyArray<readonly [string, string]> = [
@@ -155,55 +208,82 @@ const PRESET_BROWSER_LANGUAGES: ReadonlyArray<readonly [string, string]> = [
   ["fr-FR", "Français"],
 ];
 
-const KEYBOARD_CHOICES: ReadonlyArray<readonly ["mac" | "native", string]> = [
-  ["mac", "Mac 快捷键"],
-  ["native", "客机原生快捷键"],
-];
-
 const WORKBENCH_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
+  ["新建对话", "⌘N"],
+  ["切换 IDE", "⌘⇧E"],
   ["打开项目", "⌘O"],
-  ["新建网页", "⌘T"],
-  ["新建终端", "⌘⇧↵"],
-  ["地址栏", "⌘L"],
-  ["关闭当前标签", "⌘W"],
-  ["切换标签", "⌘1–9"],
   ["设置", "⌘,"],
+  ["新建终端", "⌘⇧↵"],
+  ["新建网页", "⌘T"],
+  ["关闭标签", "⌘W"],
+  ["切换标签", "⌘1–9"],
 ];
 
-const FOOTER_HIDDEN_SECTIONS = new Set<string>([
-  "appearance",
-  "browser",
-  "archived-sessions",
-  "project",
-  "about",
-]);
-
-const FIELD_LABEL_CLASS = "flex flex-col gap-[5px] text-sm font-semibold mb-3 text-strong";
-
-const SETTINGS_INPUT_CLASS = `${INPUT_BASE} w-full h-[var(--s-control)] min-h-[var(--s-control)] px-[11px] text-base font-normal text-strong transition-[border-color,box-shadow] duration-120 ease-out focus-visible:outline-none focus-visible:border-focus focus-visible:shadow-[0_0_0_2px_color-mix(in_srgb,var(--focus)_16%,transparent)] placeholder:text-[color-mix(in_srgb,var(--muted)_75%,transparent)]`;
-
-const TOGGLE_LABEL_CLASS =
-  "toggle-row flex items-center justify-between gap-4 mt-0 mx-0 mb-2.5 pt-1 px-0 pb-2.5 [&>span]:flex [&>span]:flex-col [&_strong]:text-base [&_strong]:font-medium [&_strong]:text-strong [&_small]:mt-0.5 [&_small]:text-xs [&_small]:leading-[1.45] [&_small]:text-muted";
+/** Resolves legacy and deep-linked settings section identifiers into active sections. */
+export function resolveInitialSection(
+  initial: string | undefined,
+  status: Pick<SettingsStatus, "storage_recovery" | "environment_update_required">,
+): SettingsSectionId {
+  switch (initial) {
+    case "keyboard":
+    case "general":
+      return "general";
+    case "project":
+      if (status.storage_recovery?.required) return "resources";
+      if (status.environment_update_required) return "maintenance";
+      return "resources";
+    case "appearance":
+    case "region":
+    case "network":
+    case "resources":
+    case "maintenance":
+    case "archived-sessions":
+    case "about":
+      return initial;
+    default:
+      return "general";
+  }
+}
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Full-screen workspace, network, region, environment, and recovery settings overlay. */
+function ProxySearchTargetBlock({ children }: { children: React.ReactNode }) {
+  const { ref, highlighted } = useSettingsSearchTarget<HTMLDivElement>("network.proxy");
+  return (
+    <div
+      ref={ref}
+      data-settings-search-id="network.proxy"
+      data-settings-search-highlighted={highlighted ? "true" : undefined}
+      className={highlighted ? "rounded-xl ring-1 ring-strong/20" : undefined}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Full-screen workspace, appearance, region, network, resources, and maintenance settings overlay. */
 export function SettingsPanel({
   current,
   status,
   onClose,
   onSaved,
   onConfirm,
-  initialSection = "keyboard",
+  initialSection = "general",
 }: SettingsPanelProps) {
   const activeQueryClient = useActiveQueryClient();
+  const workspaceMode = useIdeStore((state) => state.workspaceMode);
+  const lruLimit = useIdeStore((state) => state.lruLimit);
+  const setWorkspaceMode = useIdeStore((state) => state.setWorkspaceMode);
+  const setLruLimit = useIdeStore((state) => state.setLruLimit);
+
   const [proxyDirty, setProxyDirty] = useState(false);
   const [resourceDirty, setResourceDirty] = useState(false);
-  const [envFilter, setEnvFilter] = useState<EnvFilterId>("all");
   const [draft, setDraft] = useState<SettingsValues>({ ...current });
-  const [section, setSection] = useState<string>(initialSection);
+  const [section, setSection] = useState<SettingsSectionId>(() =>
+    resolveInitialSection(initialSection, status),
+  );
   const [probe, setProbe] = useState<SettingsProbeResult | null>(null);
   const [probeFailed, setProbeFailed] = useState(false);
   const [error, setError] = useState("");
@@ -267,6 +347,13 @@ export function SettingsPanel({
     setError("");
   };
 
+  const resetDraft = () => {
+    setDraft({ ...current });
+    setProbe(null);
+    setProbeFailed(false);
+    setError("");
+  };
+
   const close = async () => {
     if (submitting) return;
     if (status.job?.running && jobId) {
@@ -277,12 +364,28 @@ export function SettingsPanel({
       (!changed && !proxyDirty && !resourceDirty) ||
       (await onConfirm({
         title: "放弃尚未保存的修改？",
-        body: "当前环境不会改变。关闭后会丢弃这次表单修改。",
+        body: "当前环境不会改变，关闭后将丢弃未保存修改。",
         confirm: "放弃修改",
       }))
     ) {
       onClose();
     }
+  };
+
+  const selectSection = async (nextId: SettingsSectionId): Promise<boolean> => {
+    if (
+      nextId !== section &&
+      proxyDirty &&
+      !(await onConfirm({
+        title: "放弃尚未应用的代理修改？",
+        body: "当前代理仍按已应用的链路运行，离开将丢弃这次选择。",
+        confirm: "放弃修改",
+      }))
+    ) {
+      return false;
+    }
+    setSection(nextId);
+    return true;
   };
 
   useEffect(() => {
@@ -293,10 +396,10 @@ export function SettingsPanel({
         setError(status.job.error || status.job.message || "");
       } else {
         void onSaved();
-        if (!proxyDirty && section !== "mobile") onClose();
+        if (!proxyDirty) onClose();
       }
     }
-  }, [status.job, jobId, onSaved, onClose, proxyDirty, section]);
+  }, [status.job, jobId, onSaved, onClose, proxyDirty]);
 
   const check = async () => {
     setProbeFailed(false);
@@ -337,6 +440,25 @@ export function SettingsPanel({
     }
   };
 
+  const restoreConfig = async () => {
+    if (
+      busy ||
+      !(await onConfirm({
+        title: "恢复上一份配置？",
+        body: "会停止当前环境并恢复上次应用前的设置。",
+        confirm: "恢复并重启",
+      }))
+    ) {
+      return;
+    }
+    try {
+      const result = await restoreMutation.mutateAsync();
+      if (result.id) setJobId(result.id);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
   const zones = useMemo(
     () => [
       ...new Set(
@@ -349,9 +471,44 @@ export function SettingsPanel({
   );
 
   const contentRef = useRef<HTMLDivElement>(null);
+  const skipScrollTopRef = useRef(false);
+  const [searchTarget, setSearchTarget] = useState<string | null>(null);
+  const searchTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
+    },
+    [],
+  );
+
   useEffect(() => {
-    if (section) contentRef.current?.scrollTo?.(0, 0);
+    if (!section) return;
+    if (skipScrollTopRef.current) {
+      skipScrollTopRef.current = false;
+      return;
+    }
+    contentRef.current?.scrollTo?.(0, 0);
   }, [section]);
+
+  const handleSearchSelect = async (selection: SettingsSearchSelection) => {
+    const nextSection = resolveInitialSection(selection.section, status);
+    skipScrollTopRef.current = Boolean(selection.setting);
+    const moved = await selectSection(nextSection);
+    if (!moved) {
+      skipScrollTopRef.current = false;
+      return;
+    }
+    if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
+    if (selection.setting) {
+      setSearchTarget(selection.setting);
+      searchTimerRef.current = window.setTimeout(() => {
+        setSearchTarget(null);
+      }, 2200);
+    } else {
+      setSearchTarget(null);
+    }
+  };
 
   const currentLoc = probe ?? status.location ?? null;
   const closeRef = useRef(close);
@@ -379,556 +536,511 @@ export function SettingsPanel({
     };
   }, []);
 
-  const showEnvPart = (part: EnvFilterId) => envFilter === "all" || envFilter === part;
   const localeValue = draft.locale ?? "en_US.UTF-8";
   const browserLangValue = draft.browser_language ?? "en-US";
-  const activeKeyboard = draft.keyboard;
-  const showFooter = !FOOTER_HIDDEN_SECTIONS.has(section) || (changed && section !== "mobile");
+  const activeKeyboard = draft.keyboard === "native" ? "native" : "mac";
+  const showFooter = changed || proxyDirty || Boolean(status.job?.running);
+
+  const renderNavItem = (id: SettingsSectionId, label: string, Icon: LucideIcon) => {
+    const selected = section === id;
+    return (
+      <button
+        type="button"
+        key={id}
+        className={`flex items-center justify-start w-full h-8 px-2.5 gap-2 border-0 rounded-md text-sm cursor-[var(--control-cursor,pointer)] [&_svg]:flex-none ${
+          selected
+            ? "selected bg-selected text-strong font-medium [&_svg]:text-strong"
+            : "bg-transparent text-muted hover:not-disabled:bg-hover hover:not-disabled:text-strong [&_svg]:text-muted"
+        }`}
+        aria-current={selected ? "page" : undefined}
+        onClick={() => {
+          setSearchTarget(null);
+          void selectSection(id);
+        }}
+      >
+        <Icon size={15} />
+        <span className="truncate">{label}</span>
+      </button>
+    );
+  };
 
   return (
-    <m.section
-      className="settings-page fixed inset-0 z-20 flex bg-paper leading-[1.5] text-base [--s-radius:var(--radius-lg)] [--s-control:32px] [--s-gutter:max(32px,calc((100%-700px)/2))] max-[960px]:[--s-gutter:20px] max-[680px]:[--s-gutter:14px]"
-      aria-label="设置"
-      initial={{ opacity: 0, y: 10, scale: 0.992 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.2, ease: MOTION_EASE }}
-    >
-      <aside className="settings-sidebar w-[204px] flex-[0_0_204px] max-[960px]:w-[172px] max-[960px]:basis-[172px] max-[680px]:w-[148px] max-[680px]:basis-[148px] max-[680px]:py-2.5 max-[680px]:px-1.5 max-[520px]:w-[136px] max-[520px]:basis-[136px] bg-sidebar border-r border-ds-hairline flex flex-col py-3.5 px-2.5 overflow-y-auto">
-        <button
-          id="settings-back"
-          type="button"
-          className="back-to-workspace inline-flex items-center self-start min-h-[28px] py-1 px-2.5 gap-1.5 rounded-[10px] border-0 bg-transparent text-sm text-muted cursor-pointer hover:not-disabled:bg-hover hover:not-disabled:text-strong"
-          onClick={() => void close()}
-        >
-          <ArrowLeft size={14} />
-          返回工作台
-        </button>
-        <h2 className="mt-3 mx-2.5 mb-2 max-[520px]:mx-1.5 text-base font-semibold text-strong">
-          设置
-        </h2>
-        <LayoutGroup id="settings-sidebar-nav">
-          <nav aria-label="设置分组" className="flex flex-col gap-2.5">
-            {SECTION_GROUPS.map(([groupTitle, items]) => (
-              <div className="settings-nav-section flex flex-col gap-0.5" key={groupTitle}>
-                <span
-                  className="settings-nav-group pt-1 px-2.5 pb-0.5 text-xs font-semibold tracking-[0.02em] text-muted"
-                  aria-hidden="true"
-                >
-                  {groupTitle}
-                </span>
-                {items.map(([id, label, Icon]) => {
-                  const selected = section === id;
-                  return (
-                    <button
-                      type="button"
-                      key={id}
-                      className={`relative isolate flex items-center justify-start min-h-[30px] py-[5px] px-2.5 max-[520px]:py-1 max-[520px]:px-1.5 gap-2 max-[520px]:gap-1.5 border-0 rounded-[10px] text-base max-[520px]:text-xs cursor-pointer [&_svg]:flex-none ${
-                        selected
-                          ? "selected font-medium text-strong bg-selected has-[.motion-pill]:bg-transparent [&_svg]:text-strong"
-                          : "bg-transparent text-ink hover:not-disabled:bg-hover [&_svg]:text-muted"
-                      }`}
-                      aria-current={selected ? "page" : undefined}
-                      onClick={async () => {
-                        if (
-                          id !== section &&
-                          proxyDirty &&
-                          !(await onConfirm({
-                            title: "放弃尚未应用的代理修改？",
-                            body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。",
-                            confirm: "放弃修改",
-                          }))
-                        ) {
-                          return;
-                        }
-                        setSection(id);
-                      }}
-                    >
-                      {selected && (
-                        <AnimatedPill
-                          layoutId="settings-nav-pill"
-                          className="motion-pill settings-nav-pill"
-                        />
-                      )}
-                      <Icon size={14} />
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
-        </LayoutGroup>
-      </aside>
+    <SettingsSearchTargetProvider value={searchTarget}>
+      <section
+        className="settings-page fixed inset-0 z-20 flex bg-sidebar text-base"
+        aria-label="设置"
+      >
+        <aside className="settings-sidebar w-[244px] flex-[0_0_244px] max-[760px]:w-[192px] max-[760px]:basis-[192px] flex flex-col px-2.5 pb-3 pt-3 select-none overflow-y-auto">
+          <button
+            id="settings-back"
+            type="button"
+            aria-label="返回工作台"
+            className="back-to-workspace flex items-center justify-between w-full h-8 px-2.5 mb-2 border-0 rounded-md bg-hover/70 hover:bg-selected text-xs font-medium text-muted hover:text-strong cursor-[var(--control-cursor,pointer)]"
+            onClick={() => void close()}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <ArrowLeft size={14} />
+              返回工作台
+            </span>
+            <kbd className="text-2xs px-1.5 py-0.5 rounded-xs border border-ds-card-border bg-paper/70 text-subtle font-sans">
+              Esc
+            </kbd>
+          </button>
 
-      <div className="settings-main flex-1 min-w-0 flex flex-col">
-        <div
-          className={`settings-content flex-1 min-w-0 min-h-0 overflow-auto text-base pt-6 pb-12 max-[680px]:pt-4 [&_.field-row]:grid [&_.field-row]:grid-cols-2 [&_.field-row]:gap-2.5 max-[640px]:[&_.field-row]:grid-cols-1 [&_.inline-select-trigger]:h-[var(--s-control)] [&_.inline-select-trigger]:min-h-[var(--s-control)] [&_.inline-select-trigger]:px-[11px] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-sm [&_.inline-select-trigger]:text-base [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-strong [&_.section-title]:mt-0 [&_.section-title]:mx-0 [&_.section-title]:mb-[18px] [&_.section-title]:pb-3 [&_.section-title]:border-b [&_.section-title]:border-ds-hairline [&_.section-title_h3]:m-0 [&_.section-title_h3]:text-lg [&_.section-title_h3]:font-semibold [&_.section-title_h3]:tracking-[-0.015em] [&_.section-title_h3]:leading-[1.3] [&_.section-title_h3]:text-strong ${
-            section === "archived-sessions"
-              ? "settings-content--archives px-[var(--s-gutter)] max-[720px]:px-[18px] max-[520px]:px-3"
-              : section === "mobile"
-                ? "settings-content--remote px-[clamp(16px,3vw,40px)]"
-                : "px-[var(--s-gutter)] max-[720px]:px-[18px] max-[520px]:px-3"
-          }`}
-          ref={contentRef}
-        >
-          <AnimatedView viewKey={section} variant="rise" className="settings-section-stage">
-            {section === "appearance" && <AppearanceSettings />}
-            {section === "about" && <AboutSettings />}
-            {section === "archived-sessions" && (
-              <ArchivedSessions ready={Boolean(status.ready && !busy)} />
-            )}
+          <div className="mb-3">
+            <SettingsSearch onSelect={(selection) => void handleSearchSelect(selection)} />
+          </div>
 
-            <fieldset
-              className="settings-fields border-0 p-0 m-0 min-w-0 [&_h4]:mt-[18px] [&_h4]:mx-0 [&_h4]:mb-2 [&_h4]:text-md [&_h4]:font-semibold [&_h4]:leading-[1.35] [&_h4]:text-strong"
-              disabled={busy && !(section === "project" && status.storage_recovery?.required)}
-            >
-              {section === "network" && (
-                <>
-                  <ProxySettings
-                    onDirty={setProxyDirty}
-                    status={status}
-                    onConfirm={onConfirm}
-                    onApplied={async () => {
-                      setProbe(null);
-                      const applied = await api<SettingsValues>("/settings");
-                      if (
-                        JSON.stringify(canonicalExitPolicy(applied.exit_policy)) !==
-                        JSON.stringify(canonicalExitPolicy(current.exit_policy))
-                      ) {
-                        setDraft((prev) => ({
-                          ...prev,
-                          exit_policy: applied.exit_policy,
-                        }));
-                      }
-                      await onSaved();
-                    }}
-                  />
-
-                  <div className={`network-dns-block ${CARD_SURFACE} mt-3.5 px-[18px] py-4`}>
-                    <label
-                      htmlFor="settings-dns-url"
-                      className="block mb-1.5 text-sm font-semibold text-strong"
-                    >
-                      加密 DNS
-                    </label>
-                    <div className="dns-inline-row flex items-center gap-2">
-                      <input
-                        id="settings-dns-url"
-                        value={draft.dns_url ?? ""}
-                        onChange={(e) => update("dns_url", e.target.value)}
-                        spellCheck="false"
-                        className={`${SETTINGS_INPUT_CLASS} flex-1 min-w-0`}
-                      />
-                      <button
-                        type="button"
-                        className={BTN_BASE}
-                        disabled={busy}
-                        onClick={() => void check()}
-                      >
-                        {probing ? (
-                          <LoaderCircle size={13} className="spin" />
-                        ) : (
-                          <Globe2 size={13} />
-                        )}
-                        验证出口
-                      </button>
-                    </div>
-                  </div>
-
-                  <section
-                    className={`network-exit-policy ${CARD_SURFACE} mt-3.5 px-[18px] py-4 [&_.section-title]:mb-3 [&_.section-title]:pb-2 [&_.section-title_h3]:text-md [&_.section-title_h3]:font-semibold`}
-                    aria-label="IP 变化规则"
-                  >
-                    <ExitPolicyFields
-                      value={draft.exit_policy}
-                      onChange={(value) => update("exit_policy", value)}
-                      observation={probe}
-                      currentLocation={currentLoc}
-                      onProbe={() => void check()}
-                      busy={busy}
-                      probing={probing}
-                    />
-                    <label className={TOGGLE_LABEL_CLASS}>
-                      <span>
-                        <strong>将机房 / VPN 出口视为阻断项</strong>
-                        <small className={FIELD_HELP}>
-                          开启后，当出口 IP 命中已知云厂商或机房/VPN ASN 时拒绝放行外网
-                        </small>
-                      </span>
-                      <input
-                        role="switch"
-                        aria-checked={Boolean(draft.block_hosting_asn)}
-                        type="checkbox"
-                        checked={Boolean(draft.block_hosting_asn)}
-                        onChange={(e) => update("block_hosting_asn", e.target.checked)}
-                        className={SWITCH_BASE}
-                      />
-                    </label>
-                  </section>
-                </>
-              )}
-
-              {section === "region" && (
-                <>
-                  <div className="section-title">
-                    <h3>时区与语言</h3>
-                  </div>
-
-                  <label className={TOGGLE_LABEL_CLASS}>
-                    <span>
-                      <strong>跟随出口 IP 的时区</strong>
-                    </span>
-                    <input
-                      role="switch"
-                      aria-checked={Boolean(draft.auto_timezone)}
-                      type="checkbox"
-                      checked={Boolean(draft.auto_timezone)}
-                      onChange={(e) => update("auto_timezone", e.target.checked)}
-                      className={SWITCH_BASE}
-                    />
-                  </label>
-
-                  <div className={FIELD_LABEL_CLASS}>
-                    <span>{draft.auto_timezone ? "将应用的时区" : "系统时区"}</span>
-                    <InlineSelect
-                      editable
-                      aria-label={draft.auto_timezone ? "将应用的时区" : "系统时区"}
-                      value={draft.timezone ?? "Etc/UTC"}
-                      disabled={Boolean(draft.auto_timezone)}
-                      onValueChange={(next) => update("timezone", next)}
-                    >
-                      {zones.map((zone) => (
-                        <option key={zone} value={zone} />
-                      ))}
-                    </InlineSelect>
-                  </div>
-
-                  {draft.auto_timezone && (
-                    <div
-                      className={`${INLINE_INFO} items-center gap-2 -mt-1 mx-0 mb-3 py-[7px] px-2.5 text-xs leading-[1.45]`}
-                    >
-                      <Clock3 size={14} />
-                      <span>{probe ? `出口建议时区：${probe.timezone}` : "未检测出口时区"}</span>
-                      <button
-                        type="button"
-                        className={`${BTN_TEXT} text-xs min-h-[22px]`}
-                        onClick={() => void check()}
-                        disabled={busy}
-                      >
-                        现在检测
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="field-row">
-                    <div className={FIELD_LABEL_CLASS}>
-                      <span>系统语言</span>
-                      <InlineSelect
-                        aria-label="系统语言"
-                        value={localeValue}
-                        onValueChange={(next) => update("locale", next)}
-                      >
-                        {PRESET_LOCALES.map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                        {!PRESET_LOCALES.some(([value]) => value === localeValue) && (
-                          <option value={localeValue}>{localeValue}</option>
-                        )}
-                      </InlineSelect>
-                    </div>
-
-                    <div className={FIELD_LABEL_CLASS}>
-                      <span>网页首选语言</span>
-                      <InlineSelect
-                        aria-label="网页首选语言"
-                        value={browserLangValue}
-                        onValueChange={(next) => update("browser_language", next)}
-                      >
-                        {PRESET_BROWSER_LANGUAGES.map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                        {!PRESET_BROWSER_LANGUAGES.some(
-                          ([value]) => value === browserLangValue,
-                        ) && <option value={browserLangValue}>{browserLangValue}</option>}
-                      </InlineSelect>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {section === "keyboard" && (
-                <>
-                  <div className="section-title">
-                    <h3>通用</h3>
-                  </div>
-
-                  <div className="field-row">
-                    <label className={FIELD_LABEL_CLASS}>
-                      Claude 终端启动命令
-                      <input
-                        value={draft.claude_terminal_command ?? "claude"}
-                        onChange={(e) => update("claude_terminal_command", e.target.value)}
-                        placeholder="claude"
-                        maxLength={4096}
-                        spellCheck="false"
-                        autoComplete="off"
-                        className={SETTINGS_INPUT_CLASS}
-                      />
-                    </label>
-
-                    <div className={FIELD_LABEL_CLASS}>
-                      <span>时间显示格式</span>
-                      <InlineSelect
-                        aria-label="时间显示格式"
-                        value={draft.clock_12_hour ? "12" : "24"}
-                        onValueChange={(next) => update("clock_12_hour", next === "12")}
-                      >
-                        <option value="24">24 小时制</option>
-                        <option value="12">12 小时制（AM/PM）</option>
-                      </InlineSelect>
-                    </div>
-                  </div>
-
-                  {typeof current.balanced_display === "boolean" && (
-                    <label className={TOGGLE_LABEL_CLASS}>
-                      <span>
-                        <strong>优先流畅</strong>
-                      </span>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        aria-checked={Boolean(draft.balanced_display)}
-                        checked={Boolean(draft.balanced_display)}
-                        onChange={(event) => update("balanced_display", event.target.checked)}
-                        className={SWITCH_BASE}
-                      />
-                    </label>
-                  )}
-
-                  <h4>键盘习惯</h4>
-                  <div className="choice-list grid grid-cols-2 gap-2 mb-2.5 max-[640px]:grid-cols-1">
-                    {KEYBOARD_CHOICES.map(([value, title]) => {
-                      const isChecked = activeKeyboard === value;
-                      return (
-                        <label
-                          className={`choice flex items-start gap-2.5 py-3 px-3.5 border rounded-lg cursor-pointer transition-[border-color,background-color] duration-120 ease-out ${
-                            isChecked
-                              ? "checked border-focus bg-ds-brand-soft shadow-[inset_0_0_0_1px_var(--focus)]"
-                              : "border-ds-card-border bg-paper hover:bg-hover"
-                          }`}
-                          key={value}
-                        >
-                          <input
-                            type="radio"
-                            name="keyboard"
-                            value={value}
-                            checked={isChecked}
-                            onChange={() => update("keyboard", value)}
-                            className="w-3.5 h-3.5 mt-0.5 flex-none accent-accent"
-                          />
-                          <span>
-                            <strong className="block text-base font-semibold text-strong mb-0.5">
-                              {title}
-                            </strong>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <h4>工作台快捷键</h4>
-                  <div className="shortcut-list border border-ds-card-border rounded-lg bg-ds-card overflow-hidden">
-                    {WORKBENCH_SHORTCUTS.map(([label, key]) => (
-                      <div
-                        key={label}
-                        className="flex justify-between items-center min-h-[34px] py-1.5 px-3.5 border-b border-ds-hairline last:border-b-0 text-sm text-ink"
-                      >
-                        <span>{label}</span>
-                        <kbd className="py-0.5 px-2 border border-ds-card-border rounded-xs bg-paper text-xs tabular-nums text-strong">
-                          {shortcut(key)}
-                        </kbd>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-
-              {section === "project" && (
-                <>
-                  <div className="section-title section-title--with-bar flex items-start justify-between flex-wrap gap-2.5">
-                    <div>
-                      <h3>环境与恢复</h3>
-                    </div>
-                    <LayoutGroup id="env-filter-pills">
-                      <fieldset
-                        className="env-filter-pills inline-flex min-w-0 m-0 gap-0.5 p-[3px] border border-ds-card-border rounded-pill bg-ds-control-bg"
-                        aria-label="环境设置筛选"
-                      >
-                        {ENV_SUB_TABS.map(([id, label]) => {
-                          const pressed = envFilter === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              aria-pressed={pressed}
-                              onClick={() => setEnvFilter(id)}
-                              className={`relative isolate min-h-[24px] py-0.5 px-[11px] border-0 rounded-pill text-xs cursor-pointer ${
-                                pressed
-                                  ? "bg-paper text-strong font-semibold shadow-xs has-[.motion-pill]:bg-transparent has-[.motion-pill]:shadow-none"
-                                  : "bg-transparent text-muted"
-                              }`}
-                            >
-                              {pressed && (
-                                <AnimatedPill
-                                  layoutId="env-filter-pill"
-                                  className="motion-pill motion-pill--surface"
-                                />
-                              )}
-                              {label}
-                            </button>
-                          );
-                        })}
-                      </fieldset>
-                    </LayoutGroup>
-                  </div>
-
+          <nav aria-label="设置导航" className="flex flex-col flex-1 min-h-0">
+            <div className="space-y-4">
+              {SECTION_GROUPS.map((group) => (
+                <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
                   <div
-                    className={`env-workspace-strip ${CARD_SURFACE} flex items-center justify-between flex-wrap gap-2 py-2.5 px-3.5 mb-3.5 text-sm`}
+                    id={`settings-nav-group-${group.id}`}
+                    className="px-2.5 pb-1 text-xs font-medium text-muted"
                   >
-                    <span>
-                      当前项目：
-                      <strong className="text-strong font-semibold [overflow-wrap:anywhere]">
-                        {current.workspace || "尚未选择项目"}
-                      </strong>
-                    </span>
-                    {status.can_restore && (
+                    {group.label}
+                  </div>
+                  <div className="space-y-0.5">
+                    {group.items.map(([id, label, Icon]) => renderNavItem(id, label, Icon))}
+                  </div>
+                </section>
+              ))}
+            </div>
+
+            <div className="mt-auto pt-2 border-t border-ds-hairline/70">
+              {renderNavItem("about", "关于", Info)}
+            </div>
+          </nav>
+        </aside>
+
+        <div className="settings-main flex-1 min-w-0 min-h-0 flex flex-col pt-1.5 pr-1.5 pb-1.5 pl-0">
+          <div className="settings-panel-frame relative flex-1 min-h-0 flex flex-col rounded-xl border border-ds-card-border bg-paper overflow-hidden">
+            <div className="h-8 flex-none macos-titlebar-drag" />
+            <div
+              className="settings-content flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-8 pb-10 pt-0 max-[760px]:px-5 max-[760px]:pb-7"
+              ref={contentRef}
+            >
+              <div
+                key={section}
+                className="settings-section-stage mx-auto w-full max-w-[780px] space-y-7"
+              >
+                {section === "general" && (
+                  <>
+                    <SettingsPageHeader title="通用" />
+
+                    <SettingsGroup title="Claude 工作区">
+                      <SettingsRow label="默认模式" searchId="general.workspaceMode">
+                        <SettingsSegmented
+                          ariaLabel="默认工作区模式"
+                          value={workspaceMode}
+                          options={WORKSPACE_MODE_OPTIONS}
+                          onChange={(next) => setWorkspaceMode(next, true)}
+                        />
+                      </SettingsRow>
+                      <SettingsRow label="项目保活" searchId="general.lruLimit">
+                        <SettingsSegmented
+                          ariaLabel="多项目内存保活上限"
+                          value={String(lruLimit) as "1" | "2" | "3"}
+                          options={LRU_LIMIT_OPTIONS}
+                          onChange={(next) => setLruLimit(Number(next) as IdeLruLimit)}
+                        />
+                      </SettingsRow>
+                    </SettingsGroup>
+
+                    <SettingsGroup title="交互与终端">
+                      <SettingsRow
+                        label="启动命令"
+                        htmlFor="settings-claude-command"
+                        searchId="general.claudeCommand"
+                      >
+                        <input
+                          id="settings-claude-command"
+                          aria-label="Claude 终端启动命令"
+                          value={draft.claude_terminal_command ?? "claude"}
+                          onChange={(e) => update("claude_terminal_command", e.target.value)}
+                          placeholder="claude"
+                          maxLength={4096}
+                          spellCheck={false}
+                          autoComplete="off"
+                          disabled={busy}
+                          className={`${INPUT_BASE} w-[220px] max-w-full h-[30px] px-2.5 text-xs font-mono`}
+                        />
+                      </SettingsRow>
+
+                      <SettingsRow label="键盘映射" searchId="general.keyboard">
+                        <SettingsSegmented
+                          ariaLabel="键盘映射"
+                          value={activeKeyboard}
+                          options={KEYBOARD_OPTIONS}
+                          disabled={busy}
+                          onChange={(next) => update("keyboard", next)}
+                        />
+                      </SettingsRow>
+
+                      <SettingsRow label="时间格式" searchId="general.clockFormat">
+                        <SettingsSegmented
+                          ariaLabel="时间显示格式"
+                          value={draft.clock_12_hour ? "12" : "24"}
+                          options={CLOCK_FORMAT_OPTIONS}
+                          disabled={busy}
+                          onChange={(next) => update("clock_12_hour", next === "12")}
+                        />
+                      </SettingsRow>
+
+                      {typeof current.balanced_display === "boolean" && (
+                        <SettingsRow label="优先流畅" searchId="general.balancedDisplay">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label="优先流畅"
+                            aria-checked={Boolean(draft.balanced_display)}
+                            checked={Boolean(draft.balanced_display)}
+                            disabled={busy}
+                            onChange={(event) => update("balanced_display", event.target.checked)}
+                            className={SWITCH_BASE}
+                          />
+                        </SettingsRow>
+                      )}
+                    </SettingsGroup>
+
+                    <SettingsCollapsible title="快捷键" searchId="general.shortcuts">
+                      <div className="grid grid-cols-2 max-[560px]:grid-cols-1 gap-x-6 gap-y-2 text-xs">
+                        {WORKBENCH_SHORTCUTS.map(([label, key]) => (
+                          <div
+                            key={label}
+                            className="flex items-center justify-between gap-2 py-1 text-ink"
+                          >
+                            <span className="text-muted">{label}</span>
+                            <kbd className="px-1.5 py-0.5 border border-ds-card-border rounded-xs bg-paper text-2xs font-mono tabular-nums text-strong">
+                              {shortcut(key)}
+                            </kbd>
+                          </div>
+                        ))}
+                      </div>
+                    </SettingsCollapsible>
+                  </>
+                )}
+
+                {section === "appearance" && (
+                  <Suspense fallback={null}>
+                    <AppearanceSettings />
+                  </Suspense>
+                )}
+
+                {section === "region" && (
+                  <>
+                    <SettingsPageHeader title="时区与语言" />
+
+                    <SettingsGroup ariaLabel="时区与语言">
+                      <SettingsRow label="自动时区" searchId="region.autoTimezone">
+                        <div className="flex items-center gap-2.5">
+                          {draft.auto_timezone && (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                              <span className="tabular-nums">
+                                {probe ? probe.timezone : "未检测"}
+                              </span>
+                              <button
+                                type="button"
+                                className={BTN_QUIET}
+                                onClick={() => void check()}
+                                disabled={busy}
+                              >
+                                检测
+                              </button>
+                            </span>
+                          )}
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label="自动时区"
+                            aria-checked={Boolean(draft.auto_timezone)}
+                            checked={Boolean(draft.auto_timezone)}
+                            disabled={busy}
+                            onChange={(e) => update("auto_timezone", e.target.checked)}
+                            className={SWITCH_BASE}
+                          />
+                        </div>
+                      </SettingsRow>
+
+                      <SettingsRow label="系统时区" searchId="region.timezone">
+                        <InlineSelect
+                          editable
+                          aria-label={draft.auto_timezone ? "将应用的时区" : "系统时区"}
+                          value={draft.timezone ?? "Etc/UTC"}
+                          disabled={busy || Boolean(draft.auto_timezone)}
+                          className="w-[220px] max-w-full text-sm"
+                          onValueChange={(next) => update("timezone", next)}
+                        >
+                          {zones.map((zone) => (
+                            <option key={zone} value={zone} />
+                          ))}
+                        </InlineSelect>
+                      </SettingsRow>
+
+                      <SettingsRow label="系统语言" searchId="region.locale">
+                        <InlineSelect
+                          aria-label="系统语言"
+                          value={localeValue}
+                          disabled={busy}
+                          className="w-[220px] max-w-full text-sm"
+                          onValueChange={(next) => update("locale", next)}
+                        >
+                          {PRESET_LOCALES.map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                          {!PRESET_LOCALES.some(([value]) => value === localeValue) && (
+                            <option value={localeValue}>{localeValue}</option>
+                          )}
+                        </InlineSelect>
+                      </SettingsRow>
+
+                      <SettingsRow label="网页语言" searchId="region.browserLanguage">
+                        <InlineSelect
+                          aria-label="网页首选语言"
+                          value={browserLangValue}
+                          disabled={busy}
+                          className="w-[220px] max-w-full text-sm"
+                          onValueChange={(next) => update("browser_language", next)}
+                        >
+                          {PRESET_BROWSER_LANGUAGES.map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                          {!PRESET_BROWSER_LANGUAGES.some(
+                            ([value]) => value === browserLangValue,
+                          ) && <option value={browserLangValue}>{browserLangValue}</option>}
+                        </InlineSelect>
+                      </SettingsRow>
+                    </SettingsGroup>
+                  </>
+                )}
+
+                {section === "network" && (
+                  <>
+                    <SettingsPageHeader title="网络与代理" />
+
+                    <Suspense fallback={null}>
+                      <ProxySearchTargetBlock>
+                        <ProxySettings
+                          hideHeading
+                          onDirty={setProxyDirty}
+                          status={status}
+                          onConfirm={onConfirm}
+                          onApplied={async () => {
+                            setProbe(null);
+                            const applied = await api<SettingsValues>("/settings");
+                            if (
+                              JSON.stringify(canonicalExitPolicy(applied.exit_policy)) !==
+                              JSON.stringify(canonicalExitPolicy(current.exit_policy))
+                            ) {
+                              setDraft((prev) => ({
+                                ...prev,
+                                exit_policy: applied.exit_policy,
+                              }));
+                            }
+                            await onSaved();
+                          }}
+                        />
+                      </ProxySearchTargetBlock>
+                    </Suspense>
+
+                    <fieldset disabled={busy} className="m-0 p-0 border-0 min-w-0">
+                      <SettingsGroup title="DNS 与出口" ariaLabel="IP 变化规则">
+                        <SettingsRow
+                          label="加密 DNS"
+                          htmlFor="settings-dns-url"
+                          searchId="network.dnsUrl"
+                        >
+                          <div className="flex items-center gap-1.5 w-[340px] max-w-full">
+                            <input
+                              id="settings-dns-url"
+                              aria-label="加密 DNS"
+                              value={draft.dns_url ?? ""}
+                              onChange={(e) => update("dns_url", e.target.value)}
+                              spellCheck="false"
+                              className={`${INPUT_BASE} flex-1 min-w-0 h-[30px] px-2.5 text-xs font-mono`}
+                            />
+                            <button
+                              type="button"
+                              className={BTN_QUIET}
+                              disabled={busy}
+                              onClick={() => void check()}
+                            >
+                              {probing ? (
+                                <LoaderCircle size={12} className="spin" />
+                              ) : (
+                                <Globe2 size={12} />
+                              )}
+                              验证
+                            </button>
+                          </div>
+                        </SettingsRow>
+
+                        <ExitPolicyFields
+                          embedded
+                          value={draft.exit_policy}
+                          onChange={(value) => update("exit_policy", value)}
+                          observation={probe}
+                          currentLocation={currentLoc}
+                          onProbe={() => void check()}
+                          busy={busy}
+                          probing={probing}
+                        />
+
+                        <SettingsRow label="拦截机房 / VPN" searchId="network.blockHostingAsn">
+                          <input
+                            role="switch"
+                            aria-label="拦截机房 / VPN"
+                            aria-checked={Boolean(draft.block_hosting_asn)}
+                            type="checkbox"
+                            checked={Boolean(draft.block_hosting_asn)}
+                            onChange={(e) => update("block_hosting_asn", e.target.checked)}
+                            className={SWITCH_BASE}
+                          />
+                        </SettingsRow>
+                      </SettingsGroup>
+                    </fieldset>
+                  </>
+                )}
+
+                {section === "resources" && (
+                  <>
+                    <SettingsPageHeader
+                      title="资源与存储"
+                      actions={
+                        status.can_restore ? (
+                          <button
+                            type="button"
+                            className={BTN_QUIET}
+                            disabled={busy}
+                            onClick={() => void restoreConfig()}
+                          >
+                            <RotateCcw size={12} />
+                            恢复上一配置
+                          </button>
+                        ) : null
+                      }
+                    />
+
+                    <Suspense fallback={null}>
+                      <ResourceSettings
+                        status={status}
+                        onConfirm={onConfirm}
+                        onDirtyChange={setResourceDirty}
+                      />
+                      {(status.local_vm_storage || status.storage_recovery?.required) && (
+                        <EnvironmentStorage status={status} onConfirm={onConfirm} />
+                      )}
+                    </Suspense>
+                  </>
+                )}
+
+                {section === "maintenance" && (
+                  <>
+                    <SettingsPageHeader title="组件与清理" />
+
+                    <Suspense fallback={null}>
+                      {!status.storage_recovery?.required && (
+                        <>
+                          <EnvironmentVersions status={status} onConfirm={onConfirm} />
+                          <EnvironmentCache status={status} onConfirm={onConfirm} />
+                        </>
+                      )}
+                      <DiagnosticSettings />
+                    </Suspense>
+                  </>
+                )}
+
+                {section === "archived-sessions" && (
+                  <Suspense fallback={null}>
+                    <ArchivedSessions ready={Boolean(status.ready && !busy)} />
+                  </Suspense>
+                )}
+
+                {section === "about" && (
+                  <Suspense fallback={null}>
+                    <AboutSettings />
+                  </Suspense>
+                )}
+
+                {error && (
+                  <div role="alert" className={ERROR_BANNER}>
+                    <SafetyMessage message={error} />
+                    {probeFailed && draft.auto_timezone && (
                       <button
                         type="button"
-                        className={`${BTN_TEXT} text-sm`}
+                        className={`${BTN_TEXT} text-xs mt-1`}
                         disabled={busy}
-                        onClick={async () => {
-                          if (
-                            await onConfirm({
-                              title: "恢复上一份配置？",
-                              body: "会停止当前环境并恢复上次应用前的设置。已经结束的终端进程无法恢复。",
-                              confirm: "恢复并重启",
-                            })
-                          ) {
-                            try {
-                              const result = await restoreMutation.mutateAsync();
-                              if (result.id) setJobId(result.id);
-                            } catch (err) {
-                              setError(getErrorMessage(err));
-                            }
-                          }
+                        onClick={() => {
+                          setDraft((prev) => ({
+                            ...prev,
+                            auto_timezone: false,
+                          }));
+                          setProbeFailed(false);
+                          setError("");
+                          setSection("region");
                         }}
                       >
-                        <RotateCcw size={13} />
-                        恢复上一份配置
+                        手动设置时区
                       </button>
                     )}
                   </div>
-
-                  <AnimatedView viewKey={envFilter} variant="rise" className="env-filter-stage">
-                    {showEnvPart("resources") && (
-                      <>
-                        {!status.storage_recovery?.required && (
-                          <ResourceSettings
-                            status={status}
-                            onConfirm={onConfirm}
-                            onDirtyChange={setResourceDirty}
-                          />
-                        )}
-                        {status.local_vm_storage && (
-                          <EnvironmentStorage status={status} onConfirm={onConfirm} />
-                        )}
-                      </>
-                    )}
-
-                    {showEnvPart("components") && !status.storage_recovery?.required && (
-                      <>
-                        <EnvironmentVersions status={status} onConfirm={onConfirm} />
-                        <EnvironmentCache status={status} onConfirm={onConfirm} />
-                      </>
-                    )}
-
-                    {showEnvPart("diagnostics") && <DiagnosticSettings />}
-                  </AnimatedView>
-                </>
-              )}
-            </fieldset>
-
-            {error && (
-              <div role="alert" className={`${ERROR_BANNER} mt-3 text-sm`}>
-                <SafetyMessage message={error} />
-                {probeFailed && draft.auto_timezone && (
-                  <button
-                    type="button"
-                    className={`${BTN_TEXT} text-sm mt-1`}
-                    disabled={busy}
-                    onClick={() => {
-                      setDraft((prev) => ({
-                        ...prev,
-                        auto_timezone: false,
-                      }));
-                      setProbeFailed(false);
-                      setError("");
-                      setSection("region");
-                    }}
-                  >
-                    手动设置时区
-                  </button>
                 )}
               </div>
-            )}
-          </AnimatedView>
-        </div>
+            </div>
 
-        {showFooter && (
-          <footer className="settings-footer border-t border-line py-2.5 px-[var(--s-gutter)] max-[720px]:px-4 max-[720px]:flex-wrap max-[520px]:py-2 max-[520px]:px-3 max-[520px]:gap-1.5 flex items-center gap-2 bg-[color-mix(in_srgb,var(--paper)_94%,transparent)] backdrop-blur-sm flex-none">
-            {(status.job?.running ||
-              proxyDirty ||
-              (changed && environmentChanged && status.vm_running)) && (
-              <span className="save-note mr-auto text-sm text-muted max-[720px]:max-w-full max-[720px]:basis-full">
-                {status.job?.running
-                  ? status.job.message
-                  : proxyDirty
-                    ? "代理修改待应用，请点击「应用代理」"
-                    : "网络和系统设置需要重启"}
-              </span>
+            {showFooter && (
+              <footer className="settings-footer border-t border-ds-hairline py-2.5 px-8 max-[760px]:px-5 flex items-center gap-2.5 bg-paper/95 backdrop-blur-sm flex-none">
+                <span className="mr-auto text-xs text-muted truncate">
+                  {status.job?.running
+                    ? status.job.message
+                    : proxyDirty
+                      ? "代理修改待应用"
+                      : environmentChanged && status.vm_running
+                        ? "需重启环境以生效"
+                        : "有未保存修改"}
+                </span>
+
+                {proxyDirty && !changed && (
+                  <button
+                    type="button"
+                    className={BTN_TEXT}
+                    onClick={() =>
+                      contentRef.current
+                        ?.querySelector(".proxy-route")
+                        ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                    }
+                  >
+                    定位到代理
+                  </button>
+                )}
+
+                {changed && !busy && (
+                  <button type="button" className={BTN_QUIET} onClick={resetDraft}>
+                    放弃
+                  </button>
+                )}
+
+                {changed && (
+                  <button
+                    type="button"
+                    className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 py-1 text-xs font-medium`}
+                    disabled={busy}
+                    onClick={() => void save()}
+                  >
+                    {busy ? <LoaderCircle size={12} className="spin" /> : <Check size={12} />}
+                    {environmentChanged && status.vm_running ? "保存并重启" : "保存设置"}
+                  </button>
+                )}
+              </footer>
             )}
-            {proxyDirty && !changed && (
-              <button
-                type="button"
-                className={`${BTN_TEXT} text-sm`}
-                onClick={() =>
-                  contentRef.current
-                    ?.querySelector(".proxy-route")
-                    ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-                }
-              >
-                定位到代理
-              </button>
-            )}
-            <button type="button" className={BTN_BASE} onClick={() => void close()}>
-              返回工作台
-            </button>
-            <button
-              type="button"
-              className={`${BTN_PRIMARY} font-medium`}
-              disabled={!changed || busy}
-              onClick={() => void save()}
-            >
-              {busy ? <LoaderCircle size={13} className="spin" /> : <Check size={13} />}{" "}
-              {environmentChanged && status.vm_running ? "保存并重启" : "保存设置"}
-            </button>
-          </footer>
-        )}
-      </div>
-    </m.section>
+          </div>
+        </div>
+      </section>
+    </SettingsSearchTargetProvider>
   );
 }

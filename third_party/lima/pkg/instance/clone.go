@@ -71,7 +71,11 @@ func cloneOrRename(ctx context.Context, oldInst *limatype.Instance, newInstName 
 	var clonedConfig []byte
 	if !rename {
 		if identity == nil {
-			identity, err = guestidentity.New()
+			osName := "linux"
+			if oldInst != nil && oldInst.Config != nil && oldInst.Config.OS != nil && *oldInst.Config.OS != "" {
+				osName = string(*oldInst.Config.OS)
+			}
+			identity, err = guestidentity.NewForOS(osName)
 			if err != nil {
 				return nil, err
 			}

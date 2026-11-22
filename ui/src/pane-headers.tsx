@@ -37,7 +37,7 @@ export function ExpandSidebar({ onClick }: ExpandButtonProps) {
       onClick={onClick}
     >
       <img
-        className="sidebar-expand-logo w-[18px] h-[18px] object-contain rounded-xs group-hover/expand:hidden group-focus-visible/expand:hidden"
+        className="sidebar-expand-logo w-[18px] h-[18px] object-contain group-hover/expand:hidden group-focus-visible/expand:hidden"
         src={brandLogo}
         alt=""
       />

@@ -9,6 +9,7 @@ fi
 printf 'TZ=%s\nLANG=%s\nLC_ALL=%s\nWS_LANGUAGE=%s\nBROWSER=/usr/local/bin/ws-open\n' "$CAGE_TZ" "$CAGE_LOCALE" "$CAGE_LOCALE" "$WS_LANGUAGE" | sudo tee /etc/workbench/environment >/dev/null
 sudo update-locale "LANG=$CAGE_LOCALE" "LC_ALL=$CAGE_LOCALE"
 set -a
+# shellcheck source=/dev/null
 . /etc/workbench/environment
 set +a
 sudo rm -f /etc/sudoers.d/10-agent-vm-proxy

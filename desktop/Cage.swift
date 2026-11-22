@@ -19,6 +19,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var webView: WKWebView!
     private var nativeInput: CageNativeInput!
     private var expectedPort = 0
+    private var expectedIdePort = 0
     private var allowQuit = false
     private var nativeFilePanelOpen = false
     private var fileSelections: [String: (paths: [String], expires: Date)] = [:]
@@ -41,6 +42,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private struct DesktopEntry {
         let status: String
         let url: URL?
+        let idePort: Int
         let message: String
     }
 
@@ -230,12 +232,14 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 let result = try JSONSerialization.jsonObject(with: data) as? [String:Any]
                 let message = result?["message"] as? String ?? "工作台未能启动，请重试连接。"
                 guard process.terminationStatus == 0, let status = result?["status"] as? String else { throw NSError(domain:"Cage", code:1, userInfo:[NSLocalizedDescriptionKey:message]) }
+                let rawIdePort = result?["ide_port"] as? Int ?? 0
+                let idePort = (1024...65535).contains(rawIdePort) ? rawIdePort : 0
                 if status == "upgrade_pending" {
-                    DispatchQueue.main.async { completion(.success(DesktopEntry(status:status, url:nil, message:message))) }
+                    DispatchQueue.main.async { completion(.success(DesktopEntry(status:status, url:nil, idePort:0, message:message))) }
                     return
                 }
                 guard let raw = result?["url"] as? String, let url = URL(string: raw), url.scheme == "http", url.host == "localhost", url.port != nil, url.fragment?.isEmpty == false else { throw NSError(domain:"Cage", code:1, userInfo:[NSLocalizedDescriptionKey:message]) }
-                DispatchQueue.main.async { completion(.success(DesktopEntry(status:status, url:url, message:""))) }
+                DispatchQueue.main.async { completion(.success(DesktopEntry(status:status, url:url, idePort:idePort, message:""))) }
             } catch { DispatchQueue.main.async { completion(.failure(error)) } }
         }
     }
@@ -249,7 +253,11 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 self.controllerNeedsUpdate = entry.status != "ready"
                 self.completeUpdateMenu.isHidden = !self.controllerNeedsUpdate
                 self.window.title = self.controllerNeedsUpdate ? "LadyBox（更新待完成）" : "LadyBox"
-                if let url = entry.url { self.expectedPort = url.port!; self.webView.load(URLRequest(url: url)) }
+                if let url = entry.url {
+                    self.expectedPort = url.port!
+                    self.expectedIdePort = entry.idePort != self.expectedPort ? entry.idePort : 0
+                    self.webView.load(URLRequest(url: url))
+                }
                 else { self.showError(entry.message); self.completeUpdateButton.isHidden = false; self.existingEnvironmentButton.isHidden = false }
             case .failure(let error):
                 CageDiagnostics.record("Workbench startup failed: \(error)")
@@ -369,8 +377,26 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         CageDiagnostics.record("WebKit content process terminated"); bootstrap()
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url, url.scheme == "http", url.host == "localhost", url.port == expectedPort else { decisionHandler(.cancel); return }
-        decisionHandler(.allow)
+        let isMain = navigationAction.targetFrame?.isMainFrame ?? true
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if isMain {
+            guard url.scheme == "http", url.host == "localhost", url.user == nil, url.password == nil, url.port == expectedPort else {
+                decisionHandler(.cancel); return
+            }
+            decisionHandler(.allow)
+            return
+        }
+        if url.absoluteString == "about:blank" {
+            decisionHandler(.allow); return
+        }
+        if url.scheme == "blob", expectedIdePort > 0, url.absoluteString.hasPrefix("blob:http://localhost:\(expectedIdePort)/") {
+            decisionHandler(.allow); return
+        }
+        if url.scheme == "http", url.host == "localhost", url.user == nil, url.password == nil,
+           let port = url.port, port == expectedPort || (expectedIdePort > 0 && port == expectedIdePort) {
+            decisionHandler(.allow); return
+        }
+        decisionHandler(.cancel)
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         let origin = message.frameInfo.securityOrigin

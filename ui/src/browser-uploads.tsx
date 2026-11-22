@@ -48,7 +48,8 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
 
   if (!request) return null;
 
-  const target = request.target || "browser";
+  const target: "browser" | "desktop" | "terminal" =
+    request.target === "desktop" || request.target === "terminal" ? request.target : "browser";
   const action = (name: string) =>
     target === "browser" ? `/browser/upload-${name}` : `/input/files/${name}`;
   const body = { id: request.id, ...(target === "browser" ? {} : { target }) };
@@ -105,11 +106,11 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
   const choose = async () => {
     setError("");
     try {
-      const selection = await native<{ canceled?: boolean; fileSelection?: unknown }>(
+      const selection = await native<{ canceled?: boolean; fileSelection?: string }>(
         "chooseUploadFiles",
         { multiple: request.multiple },
       );
-      if (selection.canceled) {
+      if (selection.canceled || !selection.fileSelection) {
         cancel();
         return;
       }

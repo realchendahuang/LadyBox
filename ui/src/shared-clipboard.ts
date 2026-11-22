@@ -1,3 +1,5 @@
+import type { NativeBridgeAction, NativeBridgePayloadMap } from "./api/native-bridge.gen";
+
 export interface CopyGuestTextPrepareRequest {
   phase: "prepare";
 }
@@ -66,7 +68,10 @@ export interface ClipboardSocketLike {
 
 export interface ShareClipboardOptions {
   connect: () => ClipboardSocketLike;
-  native: <T = unknown>(action: string, extra?: Record<string, unknown>) => Promise<T>;
+  native: <T = unknown, A extends NativeBridgeAction = NativeBridgeAction>(
+    action: A,
+    extra?: Partial<NativeBridgePayloadMap[A]> & Record<string, unknown>,
+  ) => Promise<T>;
   onStatus: (message: string) => void;
   setActive: (active: boolean) => void;
   interval?: number;

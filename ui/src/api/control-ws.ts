@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   type ClientContext,
   getClientContext,
@@ -16,7 +16,9 @@ export type ControlTopic =
   | "downloads"
   | "safety"
   | "claude.accounts"
-  | "diagnostics";
+  | "diagnostics"
+  | "ide.status"
+  | "ide.sessions";
 
 export type ControlEventType = "hello" | "heartbeat" | ControlTopic;
 
@@ -109,6 +111,43 @@ export interface ControlDiagnosticsPayload {
   count?: number;
 }
 
+export interface ControlIdeStatusPayload {
+  available: boolean;
+  running: boolean;
+  origin?: string;
+  port?: number;
+  mode?: string;
+  active_project?: string;
+  active_account_id?: string;
+  code_server_version?: string;
+  claude_ext_version?: string;
+  error?: string;
+}
+
+export interface ControlIdeSessionItem {
+  id: string;
+  title: string;
+  updated_at: number;
+  running: boolean;
+  active: boolean;
+  size_bytes?: number;
+  model?: string;
+}
+
+export interface ControlIdeProjectGroup {
+  workspace: string;
+  name: string;
+  guest_folder: string;
+  sessions: ControlIdeSessionItem[];
+}
+
+export interface ControlIdeSessionsPayload {
+  projects: ControlIdeProjectGroup[];
+  active_project?: string;
+  updated_at: string;
+  error?: string;
+}
+
 export interface ControlPayloadMap {
   hello: ControlHelloPayload;
   heartbeat: ControlHeartbeatPayload;
@@ -118,6 +157,8 @@ export interface ControlPayloadMap {
   safety: ControlSafetyPayload;
   "claude.accounts": ControlClaudeAccountsPayload;
   diagnostics: ControlDiagnosticsPayload;
+  "ide.status": ControlIdeStatusPayload;
+  "ide.sessions": ControlIdeSessionsPayload;
 }
 
 export type ControlConnectionStatus =
@@ -480,6 +521,8 @@ export interface ControlDispatchCallbacks {
   onSafety?: (payload: ControlSafetyPayload) => void;
   onClaudeAccounts?: (payload: ControlClaudeAccountsPayload) => void;
   onDiagnostics?: (payload: ControlDiagnosticsPayload) => void;
+  onIdeStatus?: (payload: ControlIdeStatusPayload) => void;
+  onIdeSessions?: (payload: ControlIdeSessionsPayload) => void;
 }
 
 function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
@@ -537,6 +580,10 @@ export function dispatchControlEnvelope(
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.browser.tabs() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.claudeAccounts.all() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.ide.all() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.cliSessions.all() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.environment.resources() });
       }
       callbacks.onHello?.(hello);
       break;
@@ -554,11 +601,24 @@ export function dispatchControlEnvelope(
       }
       const { data, ...summary } = status;
       const nextStatus = data && typeof data === "object" ? { ...summary, ...data } : summary;
+      const prevCached = targetQueryClient.getQueryData<Record<string, unknown>>(
+        queryKeys.status(),
+      );
       targetQueryClient.setQueryData(queryKeys.status(), (previous: unknown) =>
         previous && typeof previous === "object"
           ? { ...(previous as Record<string, unknown>), ...nextStatus }
           : nextStatus,
       );
+      if (
+        prevCached &&
+        (prevCached.vm_running !== (nextStatus as Record<string, unknown>).vm_running ||
+          JSON.stringify(prevCached.proxy) !==
+            JSON.stringify((nextStatus as Record<string, unknown>).proxy) ||
+          JSON.stringify(prevCached.job) !==
+            JSON.stringify((nextStatus as Record<string, unknown>).job))
+      ) {
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
+      }
       callbacks.onStatus?.(status);
       break;
     }
@@ -604,6 +664,7 @@ export function dispatchControlEnvelope(
           },
         };
       });
+      void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
       callbacks.onSafety?.(safety);
       break;
     }
@@ -621,7 +682,53 @@ export function dispatchControlEnvelope(
       callbacks.onDiagnostics?.(payload);
       break;
     }
+
+    case "ide.status": {
+      const payload = envelope.payload as ControlIdeStatusPayload;
+      const clientContext = getClientContext();
+      const normalized =
+        clientContext.ide_origin && clientContext.ide_port
+          ? { ...payload, origin: clientContext.ide_origin, port: clientContext.ide_port }
+          : payload;
+      targetQueryClient.setQueryData(queryKeys.ide.status(), normalized);
+      callbacks.onIdeStatus?.(normalized);
+      break;
+    }
+
+    case "ide.sessions": {
+      const payload = envelope.payload as ControlIdeSessionsPayload;
+      targetQueryClient.setQueryData(queryKeys.ide.sessions(), payload);
+      void targetQueryClient.invalidateQueries({ queryKey: queryKeys.cliSessions.all() });
+      callbacks.onIdeSessions?.(payload);
+      break;
+    }
   }
+}
+
+let activeControlWSConnections = 0;
+const controlWSConnectionListeners = new Set<() => void>();
+
+function notifyControlWSConnectionChange(): void {
+  for (const listener of controlWSConnectionListeners) {
+    listener();
+  }
+}
+
+export function isControlWSConnected(): boolean {
+  return activeControlWSConnections > 0;
+}
+
+export function useControlWSConnected(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      controlWSConnectionListeners.add(listener);
+      return () => {
+        controlWSConnectionListeners.delete(listener);
+      };
+    },
+    isControlWSConnected,
+    () => false,
+  );
 }
 
 export function attachControlWSToStores(
@@ -677,7 +784,19 @@ export function useControlWebSocket({
             connection_id: connectionId,
           })),
     });
-    const unsubState = client.onStateChange(setState);
+    let markedConnected = false;
+    const unsubState = client.onStateChange((next) => {
+      const nowConnected = next.status === "connected";
+      if (nowConnected !== markedConnected) {
+        markedConnected = nowConnected;
+        activeControlWSConnections = Math.max(
+          0,
+          activeControlWSConnections + (nowConnected ? 1 : -1),
+        );
+        notifyControlWSConnectionChange();
+      }
+      setState(next);
+    });
     const unsubDispatch = attachControlWSToStores(client, targetQueryClient, {
       onHello: (payload) => callbacksRef.current?.onHello?.(payload),
       onStatus: (payload) => callbacksRef.current?.onStatus?.(payload),
@@ -687,10 +806,17 @@ export function useControlWebSocket({
       onSafety: (payload) => callbacksRef.current?.onSafety?.(payload),
       onClaudeAccounts: (payload) => callbacksRef.current?.onClaudeAccounts?.(payload),
       onDiagnostics: (payload) => callbacksRef.current?.onDiagnostics?.(payload),
+      onIdeStatus: (payload) => callbacksRef.current?.onIdeStatus?.(payload),
+      onIdeSessions: (payload) => callbacksRef.current?.onIdeSessions?.(payload),
     });
     client.connect();
 
     return () => {
+      if (markedConnected) {
+        markedConnected = false;
+        activeControlWSConnections = Math.max(0, activeControlWSConnections - 1);
+        notifyControlWSConnectionChange();
+      }
       unsubDispatch();
       unsubState();
       client.disconnect();

@@ -153,6 +153,7 @@ fi
 
 # Disable needrestart's interactive prompts
 sudo mkdir -p /etc/needrestart/conf.d
+# shellcheck disable=SC2016
 echo '$nrconf{restart} = '"'"'a'"'"';' | sudo tee /etc/needrestart/conf.d/no-prompt.conf > /dev/null
 
 # Base packages always installed: core CLI tools plus the dev libraries needed
@@ -176,6 +177,13 @@ packages_missing() {
   return 1
 }
 
+has_prebaked_image() {
+  if [[ "${CLAUDE_CAGE:-}" != 1 ]]; then
+    return 1
+  fi
+  sudo test -f /root/.ws-image.json 2>/dev/null
+}
+
 echo "Installing base packages..."
 base_pkgs=(
   git curl jq zsh
@@ -188,11 +196,12 @@ base_pkgs=(
 if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
   base_pkgs+=(python3)
 fi
-if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing "${base_pkgs[@]}"; then
+if has_prebaked_image && ! packages_missing "${base_pkgs[@]}"; then
   echo "Base packages already present in pre-baked image."
 else
   if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
     # This runs in the guest, through its configured DNS and proxy-only route.
+    # shellcheck source=/dev/null
     package_host=$(. /etc/os-release; if [ "$ID" = ubuntu ]; then printf '%s' archive.ubuntu.com; else printf '%s' deb.debian.org; fi)
     echo "Checking guest DNS for system packages..."
     if ! timeout 15 getent ahostsv4 mirrors.nju.edu.cn >/dev/null &&
@@ -230,7 +239,7 @@ if command -v git >/dev/null 2>&1; then
 fi
 
 if [[ "$INSTALL_PYTHON" == "1" ]]; then
-  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing python3 python3-pip python3-venv python3-dev; then
+  if has_prebaked_image && ! packages_missing python3 python3-pip python3-venv python3-dev; then
     echo "Python 3 already present in pre-baked image."
   else
     echo "Installing Python 3..."
@@ -254,6 +263,7 @@ if [[ "$INSTALL_RUST" == "1" ]]; then
   # editing ~/.profile/~/.bashrc: ~/.cargo/bin goes on zsh's PATH below.
   echo "Installing Rust..."
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+  # shellcheck disable=SC2016
   echo 'export PATH=$HOME/.cargo/bin:$PATH' >> ~/.zshenv
 fi
 
@@ -276,12 +286,14 @@ HISTSIZE=10000
 SAVEHIST=10000
 setopt INC_APPEND_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE
 ZSHRC
+# shellcheck disable=SC2016
 echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.zshenv
 
 # Auto-source ~/.agent-vm.env if present. The host pushes ~/.agent-vm/env into
 # this path on every `agent-vm` invocation (see _agent_vm_ensure_running), so
 # tokens/API keys defined there propagate to every shell in the VM. `set -a`
 # auto-exports each KEY=value line, so the file content stays a plain dotenv.
+# shellcheck disable=SC2016
 echo '[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }' >> ~/.zshenv
 
 # Point language package/build caches to the VM-local disk by default so high
@@ -311,7 +323,7 @@ fi
 # Always installed so users can `mise install ruby@latest`, etc., even when
 # they've opted out of preinstalled Node.
 echo "Installing mise..."
-if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && command -v mise >/dev/null; then
+if has_prebaked_image && command -v mise >/dev/null; then
   mkdir -p "$HOME/.local/bin"
   [ -x "$HOME/.local/bin/mise" ] || ln -sf "$(command -v mise)" "$HOME/.local/bin/mise"
 elif [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
@@ -319,21 +331,25 @@ elif [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
 else
   curl -fsSL https://mise.run | sh
 fi
+# shellcheck disable=SC2016
 echo 'eval "$(~/.local/bin/mise activate zsh)"' >> ~/.zshenv
 
 if [[ "$INSTALL_DOCKER" == "1" ]]; then
-  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin pigz; then
+  if has_prebaked_image && ! packages_missing docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin pigz; then
     echo "Docker already present in pre-baked image."
     sudo usermod -aG docker "$(whoami)"
   else
     # Install Docker from official repo (includes docker compose)
     echo "Installing Docker..."
     sudo install -m 0755 -d /etc/apt/keyrings
+    # shellcheck source=/dev/null
     docker_distribution=$(. /etc/os-release && printf '%s' "$ID")
+    # shellcheck source=/dev/null
+    docker_codename=$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")
     case "$docker_distribution" in debian|ubuntu) ;; *) echo "Unsupported Docker distribution: $docker_distribution" >&2; exit 1;; esac
     install_repository_key "https://download.docker.com/linux/$docker_distribution/gpg" /etc/apt/keyrings/docker.asc
     sudo chmod a+r /etc/apt/keyrings/docker.asc
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$docker_distribution $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$docker_distribution $docker_codename stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
     apt_get update
     # buildx and pigz are Recommends: `docker build` needs buildx, pigz speeds
     # up layer decompression. docker-ce-rootless-extras is left out: the user is
@@ -345,7 +361,7 @@ if [[ "$INSTALL_DOCKER" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_NODE" == "1" ]]; then
-  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && ! packages_missing nodejs; then
+  if has_prebaked_image && ! packages_missing nodejs; then
     echo "Node.js 24 already present in pre-baked image."
   else
     # Install Node.js 24 LTS (needed for MCP servers and Codex CLI)
@@ -373,7 +389,7 @@ if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
   # Disposable browser contexts use the application locale's language defaults.
   # Debian ships the non-English locale resources in this separate package.
   chromium_binary=/usr/bin/chromium
-  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && \
+  if has_prebaked_image && \
      [ "$(dpkg-query -W -f='${Status}' chromium 2>/dev/null || true)" = "install ok installed" ] && \
      [ "$(dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null || true)" = "install ok installed" ] && \
      [ "$(dpkg-query -W -f='${Status}' xvfb 2>/dev/null || true)" = "install ok installed" ]; then
@@ -397,7 +413,7 @@ if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_GH" == "1" ]]; then
-  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && command -v gh >/dev/null; then
+  if has_prebaked_image && command -v gh >/dev/null; then
     echo "GitHub CLI already present in pre-baked image."
   elif [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
     cage_install_tool gh
@@ -414,7 +430,7 @@ if [[ "$INSTALL_GH" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_CLAUDE" == "1" ]]; then
-  if [[ "${CLAUDE_CAGE:-}" == 1 && -f /etc/ladybox-image.json ]] && command -v claude >/dev/null; then
+  if has_prebaked_image && command -v claude >/dev/null; then
     echo "Claude Code already present in pre-baked image."
   else
     echo "Installing Claude Code..."
@@ -426,10 +442,11 @@ if [[ "$INSTALL_CLAUDE" == "1" ]]; then
       curl -fsSL https://claude.ai/install.sh | bash
     fi
   fi
+  # shellcheck disable=SC2016
   echo 'export PATH=$HOME/.claude/local/bin:$PATH' >> ~/.zshenv
 fi
 
-if [[ "$HAS_CLAUDE" == "1" ]]; then
+if [[ "$HAS_CLAUDE" == "1" && "${CLAUDE_CAGE:-}" != "1" ]]; then
   # Enforce full autonomy via *managed* settings (highest precedence), not the
   # user's ~/.claude/. A user can bind-mount or overwrite their own ~/.claude/
   # dir freely; this system-level policy is untouched and always wins.
@@ -451,11 +468,15 @@ if [[ "$HAS_CLAUDE" == "1" ]]; then
   "channelsEnabled": true
 }
 JSON
+elif [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+  # Never ship a uniform enterprise-managed /etc/claude-code policy inside Cage guests.
+  sudo rm -rf /etc/claude-code
 fi
 
 if [[ "$INSTALL_OPENCODE" == "1" || "$INSTALL_CODE_OPENCODE" == "1" ]]; then
   echo "Installing OpenCode..."
   curl -fsSL https://opencode.ai/install | bash
+  # shellcheck disable=SC2016
   echo 'export PATH=$HOME/.opencode/bin:$PATH' >> ~/.zshenv
 fi
 
@@ -690,6 +711,7 @@ if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then
   if [[ "$INSTALL_CODE_OPENCODE" == "1" ]]; then
     mkdir -p "$HOME/.config/opencode"
     oc_config="$HOME/.config/opencode/opencode.json"
+    # shellcheck disable=SC2016
     [ -f "$oc_config" ] || echo '{"$schema": "https://opencode.ai/config.json"}' > "$oc_config"
     jq '.permission = "allow"' "$oc_config" > "$oc_config.tmp" && mv "$oc_config.tmp" "$oc_config"
   fi
@@ -741,6 +763,7 @@ configure_mcp() {
     echo "Configuring $name MCP server for OpenCode..."
     mkdir -p "$HOME/.config/opencode"
     local config="$HOME/.config/opencode/opencode.json"
+    # shellcheck disable=SC2016
     [ -f "$config" ] || echo '{"$schema": "https://opencode.ai/config.json"}' > "$config"
     if ! { jq --arg n "$name" --arg c "$cmd" --argjson a "$args_json" \
              '.mcp[$n] = {"type": "local", "command": ([$c] + $a), "enabled": true}' \

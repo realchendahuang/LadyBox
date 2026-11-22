@@ -332,8 +332,8 @@ type fakeBrowser struct{}
 func (f *fakeBrowser) Audit(context.Context) ([]byte, error)                      { return nil, nil }
 func (f *fakeBrowser) BrowserAction(context.Context, string, any) ([]byte, error) { return nil, nil }
 func (f *fakeBrowser) SetBrowserHome(context.Context, string) error               { return nil }
-func (f *fakeBrowser) Close()                                     {}
-func (f *fakeBrowser) BrowserStateForHost([]byte) ([]byte, error) { return nil, nil }
+func (f *fakeBrowser) Close()                                                     {}
+func (f *fakeBrowser) BrowserStateForHost([]byte) ([]byte, error)                 { return nil, nil }
 
 type fakeProjects struct {
 	paths          []string

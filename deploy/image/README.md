@@ -6,7 +6,7 @@ This directory contains the reproducible CI image baking pipeline for LadyBox's 
 
 - **Pinned Base**: Builds directly on Debian's pinned `debian-13-genericcloud` qcow2 release (`SHA-512` verified before mounting).
 - **Zero Nested KVM Required**: Uses `qemu-nbd` + `chroot` on native `amd64` (`ubuntu-24.04`) and `arm64` (`ubuntu-24.04-arm`) GitHub Actions runners.
-- **Preinstalled Stack**: OS packages, Python 3, Node.js 24 LTS, Docker CE, Chromium (+ `chromium-l10n` and CJK fonts), `gh`, `mise`, `@anthropic-ai/claude-code`, `tmux`, `/usr/local/bin/sshfs` symlink wrapper, `/etc/claude-code/managed-settings.json`, VM-local cache env defaults (`/etc/profile.d/agent-vm-cache.sh`), and `/etc/ladybox-image.json`.
+- **Preinstalled Stack**: OS packages, Python 3, Node.js 24 LTS, Docker CE, Chromium (+ `chromium-l10n` and CJK fonts), `gh`, `mise`, `@anthropic-ai/claude-code`, `tmux`, `/usr/local/bin/sshfs` symlink wrapper, VM-local cache env defaults (`/etc/profile.d/agent-vm-cache.sh`), and root-private `/root/.ws-image.json`.
 - **Clean Per-VM Identity**: `/etc/machine-id` is truncated, SSH host keys are removed and regenerated via `ssh.service.d/10-hostkeys.conf`, and `cloud-init clean --logs` is run before compression.
 
 ## Local Build

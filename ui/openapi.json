@@ -1883,7 +1883,7 @@
       "get": {
         "operationId": "connectControlWS",
         "summary": "Sequence-numbered control-plane WebSocket event stream",
-        "description": "Multiplexes status, browser.event, downloads, safety, claude.accounts, and diagnostics updates with ?since=\u003cseq\u003e ring-buffer replay.",
+        "description": "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, and ide.sessions updates with ?since=\u003cseq\u003e ring-buffer replay.",
         "tags": [
           "control"
         ],
@@ -1900,7 +1900,7 @@
           {
             "name": "topics",
             "in": "query",
-            "description": "Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics)",
+            "description": "Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions)",
             "required": false,
             "schema": {
               "type": "string"
@@ -2887,6 +2887,392 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/account": {
+      "post": {
+        "operationId": "switchIdeAccount",
+        "summary": "Switch the Claude account config used by guest ws-ide and restart code-server",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDEAccountRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEAccountResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/command": {
+      "post": {
+        "operationId": "runIdeCommand",
+        "summary": "Send a command to the in-guest ladybox-companion VS Code extension",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDECommandRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDECommandResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/mode": {
+      "post": {
+        "operationId": "setIdeMode",
+        "summary": "Toggle pure Claude panel mode vs full VS Code IDE chrome",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDEModeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEModeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/projects/sessions": {
+      "get": {
+        "operationId": "listIdeProjectSessions",
+        "summary": "List authorized projects and indexed guest Claude Code conversations",
+        "tags": [
+          "ide"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEProjectsSessionsResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/status": {
+      "get": {
+        "operationId": "getIdeStatus",
+        "summary": "Check code-server availability, active project, layout mode, and account state",
+        "tags": [
+          "ide"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/ticket": {
+      "post": {
+        "operationId": "issueIdeTicket",
+        "summary": "Issue a short-lived single-use URL ticket for embedding an authorized project IDE frame",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDETicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDETicketResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -6040,6 +6426,12 @@
           "desktop_gateway": {
             "type": "boolean"
           },
+          "ide_origin": {
+            "type": "string"
+          },
+          "ide_port": {
+            "type": "integer"
+          },
           "instance_id": {
             "type": "string"
           },
@@ -6385,6 +6777,66 @@
           "head_seq",
           "oldest_seq",
           "replay_truncated"
+        ],
+        "additionalProperties": false
+      },
+      "ControlWsIdeSessionsPayload": {
+        "type": "object",
+        "properties": {
+          "active_project": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "projects": {},
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projects",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "ControlWsIdeStatusPayload": {
+        "type": "object",
+        "properties": {
+          "active_account_id": {
+            "type": "string"
+          },
+          "active_project": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "claude_ext_version": {
+            "type": "string"
+          },
+          "code_server_version": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "running"
         ],
         "additionalProperties": false
       },
@@ -6844,6 +7296,15 @@
       "DeviceObservation": {
         "type": "object",
         "properties": {
+          "canvas_state": {
+            "type": "string"
+          },
+          "client_hint_brands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "device_pixel_ratio": {
             "type": "number"
           },
@@ -6858,6 +7319,12 @@
           },
           "language": {
             "type": "string"
+          },
+          "outer_height": {
+            "type": "integer"
+          },
+          "outer_width": {
+            "type": "integer"
           },
           "platform": {
             "type": "string"
@@ -6877,10 +7344,22 @@
           "webdriver": {
             "type": "boolean"
           },
+          "webdriver_native": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "webgl_renderer": {
             "type": "string"
           },
           "webgl_vendor": {
+            "type": "string"
+          },
+          "worker_language": {
+            "type": "string"
+          },
+          "worker_timezone": {
             "type": "string"
           }
         },
@@ -7359,6 +7838,296 @@
         ],
         "additionalProperties": false
       },
+      "IDEAccountRequest": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "IDEAccountResponse": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "restarted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account_id",
+          "restarted",
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "IDECommandRequest": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "ping",
+              "openSession",
+              "newSession",
+              "setLayoutMode",
+              "syncTheme",
+              "getActiveContext"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "additionalProperties": false
+      },
+      "IDECommandResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "result": {}
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "IDEModeRequest": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "pure",
+              "ide"
+            ]
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "IDEModeResponse": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "IDEProjectSessions": {
+        "type": "object",
+        "properties": {
+          "guest_folder": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IDESessionSummary"
+            }
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "name",
+          "guest_folder",
+          "sessions"
+        ],
+        "additionalProperties": false
+      },
+      "IDEProjectsSessionsResponse": {
+        "type": "object",
+        "properties": {
+          "active_project": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IDEProjectSessions"
+            }
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projects",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "IDESessionSummary": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "updated_at",
+          "running",
+          "active"
+        ],
+        "additionalProperties": false
+      },
+      "IDEStatusResponse": {
+        "type": "object",
+        "properties": {
+          "active_account_id": {
+            "type": "string"
+          },
+          "active_project": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "claude_ext_version": {
+            "type": "string"
+          },
+          "code_server_version": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "running",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "IDETicketRequest": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "pure",
+              "ide"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "IDETicketResponse": {
+        "type": "object",
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "guest_folder": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "origin",
+          "port",
+          "project",
+          "guest_folder",
+          "mode",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
       "ImageInputRequest": {
         "type": "object",
         "properties": {
@@ -7519,6 +8288,12 @@
           },
           "desktop_gateway": {
             "type": "boolean"
+          },
+          "ide_origin": {
+            "type": "string"
+          },
+          "ide_port": {
+            "type": "integer"
           },
           "url": {
             "type": "string"

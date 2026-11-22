@@ -95,7 +95,7 @@ func cliTransport85(data []byte) string {
 	return out.String()
 }
 
-func packCLIChannelAssets(assets core.EmbeddedAssets) ([32]byte, string) {
+func packCLIChannelAssets(assets core.EmbeddedAssets) ([32]byte, string, []byte) {
 	var helper strings.Builder
 	inTriple := false
 	for _, line := range strings.Split(assets.CLIChannelPy, "\n") {
@@ -127,7 +127,8 @@ func packCLIChannelAssets(assets core.EmbeddedAssets) ([32]byte, string) {
 	_, _ = writer.Write(bundle)
 	_ = writer.Close()
 	sum := sha256.Sum256([]byte(assets.CLIChannelPy + assets.CLIChannelResumeMD + assets.ClaudeAccountResumeMD))
-	return sum, cliTransport85(compressed.Bytes())
+	gzBytes := append([]byte(nil), compressed.Bytes()...)
+	return sum, cliTransport85(gzBytes), gzBytes
 }
 
 type terminalConversation struct {
@@ -159,12 +160,16 @@ func (s *Service) cliHelperCommand(mode, argument string) string {
 	return s.cliChannelCommand(mode, argument)
 }
 
+func (s *Service) ensureCLIChannelBundle() {
+	s.cliBundleOnce.Do(func() {
+		s.cliChannelSum, s.cliChannelPacked, s.cliChannelGzip = packCLIChannelAssets(s.deps.Assets)
+	})
+}
+
 func (s *Service) cliChannelCommand(mode, argument string) string {
 	// Versioned helpers let an open terminal keep its original protocol while a
 	// rebuilt host begins new sessions. No account configuration is overwritten.
-	s.cliBundleOnce.Do(func() {
-		s.cliChannelSum, s.cliChannelPacked = packCLIChannelAssets(s.deps.Assets)
-	})
+	s.ensureCLIChannelBundle()
 	bootstrap := fmt.Sprintf(`import base64,gzip,os,pathlib,sys,tempfile
 d=pathlib.Path.home()/".local/share/workbench/cli-channel-code"
 d.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -198,6 +203,23 @@ func (s *Service) runCLIChannel(ctx context.Context, mode string, input any, out
 	data, err := json.Marshal(input)
 	if err != nil {
 		return err
+	}
+	if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+		s.ensureCLIChannelBundle()
+		hashHex := fmt.Sprintf("%x", s.cliChannelSum)
+		rpcParams := map[string]any{
+			"version_hash": hashHex,
+			"mode":         mode,
+			"input":        json.RawMessage(data),
+		}
+		rpcErr := rpc.CallGuestRPC(ctx, "cli.channel", rpcParams, output)
+		if rpcErr != nil && strings.Contains(rpcErr.Error(), "bundle_missing") {
+			rpcParams["bundle_gzip"] = s.cliChannelGzip
+			rpcErr = rpc.CallGuestRPC(ctx, "cli.channel", rpcParams, output)
+		}
+		if rpcErr == nil {
+			return nil
+		}
 	}
 	command := "exec /bin/bash -c " + shellescape.Quote("exec 3>&1 1>&2; exec /bin/bash -lc "+shellescape.Quote("exec 1>&3 3>&-; exec "+s.cliHelperCommand(mode, "-")))
 	cmd := s.deps.Guest.SSHCommand(ctx, "-T", s.deps.Guest.SSHTarget(), "--", command)

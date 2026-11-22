@@ -158,7 +158,9 @@ func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
 	}
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "71-english-cjk-fallback.conf")
+	rejectConf := filepath.Join(dir, "71-reject-cjk-fonts.conf")
 	snippet := strings.ReplaceAll(guestStart[start:start+end+5], "/etc/fonts/conf.d/71-english-cjk-fallback.conf", conf)
+	snippet = strings.ReplaceAll(snippet, "/etc/fonts/conf.d/71-reject-cjk-fonts.conf", rejectConf)
 	snippet = "set -euo pipefail\nsudo() { \"$@\"; }\n" + snippet
 
 	run := func(lang, locale string) {
@@ -173,6 +175,9 @@ func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "Noto Sans CJK SC") {
 		t.Fatalf("expected SC fallback in zh-CN: %v %s", err, data)
 	}
+	if _, err := os.Stat(rejectConf); !os.IsNotExist(err) {
+		t.Fatal("zh-CN locale should not retain CJK rejection fontconfig")
+	}
 	run("zh-TW", "zh_TW.UTF-8")
 	data, err = os.ReadFile(conf)
 	if err != nil || !strings.Contains(string(data), "Noto Sans CJK TC") {
@@ -181,5 +186,16 @@ func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
 	run("en-US", "en_US.UTF-8")
 	if _, err := os.Stat(conf); !os.IsNotExist(err) {
 		t.Fatal("non-Chinese locale retained CJK fallback fontconfig")
+	}
+	rejectData, err := os.ReadFile(rejectConf)
+	if err != nil || !strings.Contains(string(rejectData), "<rejectfont>") {
+		t.Fatalf("expected CJK font rejection in en-US: %v %s", err, rejectData)
+	}
+	run("ja-JP", "ja_JP.UTF-8")
+	if _, err := os.Stat(conf); !os.IsNotExist(err) {
+		t.Fatal("ja-JP locale retained Chinese fallback fontconfig")
+	}
+	if _, err := os.Stat(rejectConf); !os.IsNotExist(err) {
+		t.Fatal("ja-JP locale retained CJK rejection fontconfig")
 	}
 }

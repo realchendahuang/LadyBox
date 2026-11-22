@@ -37,6 +37,7 @@ else:
 SHIM = "/usr/local/lib/ws-cli-bin"
 OPEN = "/usr/local/libexec/ws-cli/bin/ws-open" if sys.platform == "darwin" else "/usr/local/bin/ws-open"
 HELPER = "/usr/local/bin/ws-cli-account"
+NS_RUNNER = "/usr/local/libexec/ws-account-ns"
 DEFAULT = "default"
 
 
@@ -63,8 +64,19 @@ def profile(account_id):
     return root / account_id
 
 
+def in_account_namespace(base):
+    if base.name == DEFAULT:
+        return False
+    home_claude = Path.home() / ".claude"
+    acct_cfg = base / "config"
+    try:
+        return home_claude.exists() and acct_cfg.exists() and os.path.samefile(home_claude, acct_cfg)
+    except OSError:
+        return False
+
+
 def config_directory(base):
-    return Path.home() / ".claude" if base.name == DEFAULT else base / "config"
+    return Path.home() / ".claude" if (base.name == DEFAULT or in_account_namespace(base)) else base / "config"
 
 
 def resources_shared_enabled(base):
@@ -105,10 +117,17 @@ def cli_environment(base):
         # Preserve provider variables: an API-authenticated shell is not a
         # signed-in default subscription, even if a previous login exists.
         return _runtime["environment"](env)
-    env["CLAUDE_CONFIG_DIR"] = str(config_directory(base))
     gitconfig = ensure_account_persona(base)
-    if gitconfig is not None and not env.get("GIT_CONFIG_GLOBAL"):
-        env["GIT_CONFIG_GLOBAL"] = _runtime["path"](gitconfig)
+    if in_account_namespace(base):
+        # Inside the per-account Mount+UTS namespace, ~/.claude and ~/.gitconfig
+        # are already bind-mounted to this account's private storage. Keep the
+        # child environment completely free of CLAUDE_CONFIG_DIR overrides.
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        env.pop("GIT_CONFIG_GLOBAL", None)
+    else:
+        env["CLAUDE_CONFIG_DIR"] = str(config_directory(base))
+        if gitconfig is not None and not env.get("GIT_CONFIG_GLOBAL"):
+            env["GIT_CONFIG_GLOBAL"] = _runtime["path"](gitconfig)
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
                  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                  "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY"):
@@ -289,7 +308,7 @@ def reported_window(percent, stamp, now):
     return valid_window({"used_percentage": percent, "resets_at": reset}, now)
 
 
-def usage_windows(raw, now):
+def usage_windows(raw, now, expected_request_id="quota"):
     # SDKControlGetUsageResponse is the structured /usage report. The input
     # contains one control request and no user prompt or generate request.
     report = None
@@ -301,7 +320,7 @@ def usage_windows(raw, now):
             raise ValueError("unexpected inference result")
         if message.get("type") == "control_response":
             response = message.get("response") or {}
-            if response.get("request_id") == "quota":
+            if response.get("request_id") == expected_request_id:
                 if report is not None or response.get("subtype") != "success":
                     raise ValueError("failed usage response")
                 report = response.get("response")
@@ -345,14 +364,15 @@ def changed_identity():
 
 
 def invoke_usage(binary, env, cwd, options, timeout):
+    req_id = "req_" + os.urandom(8).hex()
     command = [_runtime["path"](binary), *options, "-p", "--input-format", "stream-json", "--verbose", "--output-format", "stream-json",
                "--no-session-persistence", "--strict-mcp-config", "--tools", ""]
-    request = {"type": "control_request", "request_id": "quota", "request": {"subtype": "get_usage", "skip_behaviors": True}}
+    request = {"type": "control_request", "request_id": req_id, "request": {"subtype": "get_usage", "skip_behaviors": True}}
     result = subprocess.run(command, cwd=cwd, env=env, timeout=timeout, input=(json.dumps(request) + "\n").encode(),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if result.returncode != 0 or len(result.stdout) > (2 << 20):
         raise ValueError("usage command failed")
-    return usage_windows(result.stdout, int(time.time()))
+    return usage_windows(result.stdout, int(time.time()), req_id)
 
 
 def profile_auth_fingerprint(base):
@@ -710,6 +730,48 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
     base = profile(account_id)
     if account_id == DEFAULT and mode == "login":
         raise ValueError("new logins require a private profile")
+    if (
+        mobile_settings_fd is None
+        and account_id != DEFAULT
+        and mode in ("run", "login", "usage", "snapshot")
+        and sys.platform.startswith("linux")
+        and not resources_shared_enabled(base)
+        and not in_account_namespace(base)
+        and os.environ.get("_WS_NS_ENTERED") != "1"
+        and Path(NS_RUNNER).is_file()
+    ):
+        probe = subprocess.run(
+            ["sudo", "-n", NS_RUNNER, "--probe"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+        if probe.returncode == 0:
+            os.environ["_WS_NS_ENTERED"] = "1"
+            keep = [
+                k
+                for k in (
+                    "_WS_NS_ENTERED",
+                    "WS_CLI_SUBJECT",
+                    "WS_CLI_ACCOUNT_ID",
+                    "TERM",
+                    "COLORTERM",
+                    "WORKBENCH_TERMINAL",
+                    "LANG",
+                    "LC_ALL",
+                    "TZ",
+                    "PATH",
+                )
+                if k in os.environ
+            ]
+            sudo_args = ["sudo", "-n"]
+            if keep:
+                sudo_args.append("--preserve-env=" + ",".join(keep))
+            sudo_args.extend([NS_RUNNER, account_id, "--", sys.executable, str(Path(__file__).resolve()), *args])
+            os.execvp("sudo", sudo_args)
+    os.environ.pop("_WS_NS_ENTERED", None)
     if mode in ("usage", "snapshot") and account_id == DEFAULT and not config_directory(base).is_dir():
         print(json.dumps(changed_identity() if mode == "usage" else {"logged_in": False}))
         return 0

@@ -15,7 +15,7 @@ internal sealed class MainWindow : Form
     private readonly Button complete = new() { Text = "保存后停止环境并完成更新", AutoSize = true, Visible = false };
     private readonly NotifyIcon tray;
     private readonly AppUpdater updater;
-    private int expectedPort;
+    private int expectedPort, expectedIdePort;
     private bool controllerNeedsUpdate, allowQuit, bootstrapping, webFailed;
     private bool completingSmoke;
     private string smokePhase = "starting";
@@ -176,6 +176,7 @@ internal sealed class MainWindow : Form
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false; core.Settings.IsGeneralAutofillEnabled = false;
             core.NavigationStarting += (_, e) => { if (!UpdatePolicy.IsWorkbench(e.Uri, expectedPort)) e.Cancel = true; };
+            core.FrameNavigationStarting += (_, e) => { if (!UpdatePolicy.IsAllowedSubframe(e.Uri, expectedPort, expectedIdePort)) e.Cancel = true; };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
@@ -307,6 +308,7 @@ internal sealed class MainWindow : Form
                 message.Text = data.Text("message"); existing.Show(); complete.Show(); return;
             }
             var entry = UpdatePolicy.Entry(data.Text("url")); expectedPort = entry.Port;
+            expectedIdePort = data.TryGetProperty("ide_port", out var ideProp) && ideProp.ValueKind == JsonValueKind.Number && ideProp.TryGetInt32(out var parsedIdePort) && parsedIdePort is >= 1024 and <= 65535 && parsedIdePort != expectedPort ? parsedIdePort : 0;
             smokePhase = "loading_workbench";
             Text = controllerNeedsUpdate ? "LadyBox（更新待完成）" : "LadyBox";
             web.CoreWebView2.Navigate(entry.AbsoluteUri);

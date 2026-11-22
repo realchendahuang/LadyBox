@@ -60,8 +60,8 @@ type Appearance struct {
 func DefaultAppearance() Appearance {
 	return Appearance{
 		Mode:          "system",
-		Light:         AppearanceTheme{Preset: "codex", Accent: "#339cff", Surface: "#ffffff", Ink: "#0f1115", Contrast: 45},
-		Dark:          AppearanceTheme{Preset: "codex", Accent: "#5686fe", Surface: "#151517", Ink: "#f9fafb", Contrast: 60},
+		Light:         AppearanceTheme{Preset: "codex", Accent: "#0b7fff", Surface: "#f8f8f8", Ink: "#0d0d0d", Contrast: 45},
+		Dark:          AppearanceTheme{Preset: "codex", Accent: "#4099ff", Surface: "#161616", Ink: "#f5f5f5", Contrast: 60},
 		UIFontSize:    13,
 		CodeFontSize:  12,
 		FontSmoothing: true,

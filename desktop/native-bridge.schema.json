@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ladybox.local/schemas/native-bridge.schema.json",
+  "title": "LadyBox Desktop Native Bridge Contract",
+  "description": "Shared request contract between ui/src/ native() callers and the macOS (WKWebView), Windows (WebView2), and Linux (WebKitGTK) desktop shells.",
+  "x-platforms": ["macos", "windows", "linux"],
+  "type": "object",
+  "required": ["action"],
+  "oneOf": [
+    { "$ref": "#/$defs/remoteInput" },
+    { "$ref": "#/$defs/exportDiagnostics" },
+    { "$ref": "#/$defs/workbenchReady" },
+    { "$ref": "#/$defs/appReference" },
+    { "$ref": "#/$defs/appUpdate" },
+    { "$ref": "#/$defs/appearance" },
+    { "$ref": "#/$defs/clipboardRead" },
+    { "$ref": "#/$defs/clipboardRevision" },
+    { "$ref": "#/$defs/clipboardSyncCancel" },
+    { "$ref": "#/$defs/clipboardSyncRelease" },
+    { "$ref": "#/$defs/clipboardSyncRead" },
+    { "$ref": "#/$defs/clipboardSyncWrite" },
+    { "$ref": "#/$defs/clipboardReadContent" },
+    { "$ref": "#/$defs/chooseUploadFiles" },
+    { "$ref": "#/$defs/uploadHostFiles" },
+    { "$ref": "#/$defs/clipboardWrite" },
+    { "$ref": "#/$defs/saveBrowserDownload" },
+    { "$ref": "#/$defs/desktopFileAction" },
+    { "$ref": "#/$defs/browserDownloadAction" },
+    { "$ref": "#/$defs/importTheme" },
+    { "$ref": "#/$defs/exportTheme" },
+    { "$ref": "#/$defs/shareLocalProject" },
+    { "$ref": "#/$defs/chooseFolder" },
+    { "$ref": "#/$defs/refreshSession" },
+    { "$ref": "#/$defs/reconnect" },
+    { "$ref": "#/$defs/quitNow" },
+    { "$ref": "#/$defs/chooseGuestMedia" },
+    { "$ref": "#/$defs/guestInstallReference" }
+  ],
+  "$defs": {
+    "connectionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "remoteInput": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "operation", "owner"],
+      "properties": {
+        "action": { "const": "remoteInput" },
+        "operation": { "enum": ["activate", "caret", "cancel", "deactivate"] },
+        "owner": { "type": "string", "format": "uuid" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "height": { "type": "number", "exclusiveMinimum": 0 },
+        "returnFocus": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "exportDiagnostics": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "exportDiagnostics" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "workbenchReady": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "workbenchReady" }
+      },
+      "additionalProperties": false
+    },
+    "appReference": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "kind"],
+      "properties": {
+        "action": { "const": "appReference" },
+        "kind": { "enum": ["source", "releases"] }
+      },
+      "additionalProperties": false
+    },
+    "appUpdate": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "operation"],
+      "properties": {
+        "action": { "const": "appUpdate" },
+        "operation": { "enum": ["status", "check", "install", "cancel"] }
+      },
+      "additionalProperties": false
+    },
+    "appearance": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "mode", "background"],
+      "properties": {
+        "action": { "const": "appearance" },
+        "mode": { "enum": ["system", "light", "dark"] },
+        "background": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "foreground": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "variant": { "enum": ["light", "dark"] },
+        "translucent": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "clipboardRead": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "clipboardRead" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardRevision": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "clipboardRevision" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardSyncCancel": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "clipboardSyncCancel" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardSyncRelease": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "files"],
+      "properties": {
+        "action": { "const": "clipboardSyncRelease" },
+        "files": { "type": "string", "format": "uuid" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardSyncRead": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "clipboardSyncRead" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardSyncWrite": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "clipboardSyncWrite" },
+        "revision": { "type": "integer", "minimum": 0 },
+        "files": { "type": "string", "format": "uuid" },
+        "png": { "type": "string" },
+        "text": { "type": "string" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardReadContent": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "clipboardReadContent" }
+      },
+      "additionalProperties": false
+    },
+    "chooseUploadFiles": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "chooseUploadFiles" },
+        "multiple": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "uploadHostFiles": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "target", "id", "selection"],
+      "properties": {
+        "action": { "const": "uploadHostFiles" },
+        "target": { "enum": ["browser", "desktop", "terminal"] },
+        "id": { "type": "string", "minLength": 1 },
+        "selection": { "type": "string", "minLength": 1 },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "clipboardWrite": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "text"],
+      "properties": {
+        "action": { "const": "clipboardWrite" },
+        "text": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "saveBrowserDownload": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "id"],
+      "properties": {
+        "action": { "const": "saveBrowserDownload" },
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "desktopFileAction": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "id"],
+      "properties": {
+        "action": { "const": "desktopFileAction" },
+        "id": { "type": "string", "format": "uuid" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "browserDownloadAction": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "id", "operation"],
+      "properties": {
+        "action": { "const": "browserDownloadAction" },
+        "id": { "type": "string", "format": "uuid" },
+        "operation": { "enum": ["save", "open", "reveal"] },
+        "name": { "type": "string" },
+        "connection_id": { "$ref": "#/$defs/connectionId" }
+      },
+      "additionalProperties": false
+    },
+    "importTheme": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "importTheme" }
+      },
+      "additionalProperties": false
+    },
+    "exportTheme": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "text"],
+      "properties": {
+        "action": { "const": "exportTheme" },
+        "text": { "type": "string" },
+        "filename": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "shareLocalProject": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action", "connection_id", "mode"],
+      "properties": {
+        "action": { "const": "shareLocalProject" },
+        "connection_id": { "$ref": "#/$defs/connectionId" },
+        "mode": { "enum": ["read", "write"] }
+      },
+      "additionalProperties": false
+    },
+    "chooseFolder": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "chooseFolder" },
+        "purpose": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "refreshSession": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "refreshSession" }
+      },
+      "additionalProperties": false
+    },
+    "reconnect": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "reconnect" }
+      },
+      "additionalProperties": false
+    },
+    "quitNow": {
+      "x-platforms": ["macos", "windows", "linux"],
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "quitNow" }
+      },
+      "additionalProperties": false
+    },
+    "chooseGuestMedia": {
+      "x-platforms": ["macos", "windows"],
+      "description": "Platform-specific host installer ISO/IPSW picker.",
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "const": "chooseGuestMedia" }
+      },
+      "additionalProperties": false
+    },
+    "guestInstallReference": {
+      "x-platforms": ["windows"],
+      "description": "Windows shell link helper for guest installation docs.",
+      "type": "object",
+      "required": ["action", "kind"],
+      "properties": {
+        "action": { "const": "guestInstallReference" },
+        "kind": { "enum": ["windows-media", "editor-license"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

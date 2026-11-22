@@ -26,9 +26,11 @@ func Download(ctx context.Context, address, target, name, accept, cache, digest 
 	defer tr.CloseIdleConnections()
 	var configuredProxy *url.URL
 	if raw := strings.TrimSpace(os.Getenv("CAGE_MANAGED_DOWNLOAD_PROXY")); raw != "" {
-		if u, err := proxyURL(raw); err == nil {
-			configuredProxy = u
+		u, err := proxyURL(raw)
+		if err != nil {
+			return errors.New("配置的下载出口代理地址无效；已拒绝退回直连")
 		}
+		configuredProxy = u
 	}
 	resolve := tr.Proxy
 	tr.Proxy = downloadProxyResolver(name, configuredProxy, resolve, out)
@@ -83,7 +85,8 @@ func downloadProxyResolver(name string, configuredProxy *url.URL, resolve func(*
 		}
 		fmt.Fprintf(out, "%s：%s\n", name, route)
 		if err == nil && proxy == nil && isAnthropicDownloadHost(req.URL.Hostname()) {
-			fmt.Fprintf(out, "%s：警告：当前通过主机直连访问 %s（未配置代理）\n", name, req.URL.Hostname())
+			fmt.Fprintf(out, "%s：已拒绝通过主机直连访问 %s（未配置代理）\n", name, req.URL.Hostname())
+			return nil, fmt.Errorf("未配置代理，已阻断通过主机真实 IP 直连访问 %s；请先启用代理后重试", req.URL.Hostname())
 		}
 		return proxy, err
 	}

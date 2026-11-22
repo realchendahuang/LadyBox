@@ -37,6 +37,9 @@ type Deps struct {
 	Identity                       core.ControllerIdentity
 	Profile                        string
 	Origin                         string
+	IDEPort                        int
+	IDEOrigin                      string
+	HandleIDEGateway               func(*gin.Context, *Session) bool
 	InstanceID                     string
 	Local                          DesktopLocalController
 	DiagnosticMu                   core.TryLocker
@@ -100,6 +103,14 @@ func New(deps Deps) *Service {
 func (s *Service) SetIdentity(id core.ControllerIdentity) {
 	s.mu.Lock()
 	s.identity = id
+	s.mu.Unlock()
+}
+
+// SetIDEOrigin updates the desktop gateway's secondary IDE listener port and origin.
+func (s *Service) SetIDEOrigin(port int, origin string) {
+	s.mu.Lock()
+	s.deps.IDEPort = port
+	s.deps.IDEOrigin = origin
 	s.mu.Unlock()
 }
 
@@ -178,16 +189,23 @@ func (s *Service) ConnectionID() string {
 
 // Context builds the current ClientContext describing local connection state and active desktop candidate.
 func (s *Service) Context() core.ClientContext {
+	var ctx core.ClientContext
 	if s.desktop != nil {
-		return s.desktop.Context()
+		ctx = s.desktop.Context()
+	} else {
+		ctx = core.ClientContext{
+			Mode:           "local",
+			ConnectionID:   "local",
+			ClientPlatform: runtime.GOOS,
+			ServerPlatform: runtime.GOOS,
+			State:          core.ConnectionState{State: "disconnected"},
+		}
 	}
-	return core.ClientContext{
-		Mode:           "local",
-		ConnectionID:   "local",
-		ClientPlatform: runtime.GOOS,
-		ServerPlatform: runtime.GOOS,
-		State:          core.ConnectionState{State: "disconnected"},
-	}
+	s.mu.Lock()
+	ctx.IDEPort = s.deps.IDEPort
+	ctx.IDEOrigin = s.deps.IDEOrigin
+	s.mu.Unlock()
+	return ctx
 }
 
 // RegisterRoutes mounts desktop-gateway, desktop-owner, manifest, and desktop-local endpoints onto OpenAPI/Gin.
@@ -335,6 +353,11 @@ func (s *Service) RouteRemote(c *gin.Context) bool {
 	if err != nil {
 		core.AbortError(c, http.StatusConflict, "连接不可用或已切换，请重新选择工作环境")
 		return true
+	}
+	if strings.HasPrefix(path, "/api/ide/") && s.deps.HandleIDEGateway != nil {
+		if s.deps.HandleIDEGateway(c, session) {
+			return true
+		}
 	}
 	if path == "/api/diagnostics/export" {
 		mu := s.diagnosticLock()

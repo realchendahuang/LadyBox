@@ -80,7 +80,7 @@ export function SetupProgress({
 
   return (
     <section
-      className={`setup-progress mt-3 mx-auto px-4 py-3.5 sm:px-5 sm:py-4 bg-ds-card border border-ds-card-border rounded-lg text-left min-w-0${failed ? " setup-progress-failed" : ""}`}
+      className={`setup-progress mt-3 mx-auto px-5 py-4 bg-ds-card border border-ds-card-border rounded-xl text-left min-w-0${failed ? " setup-progress-failed" : ""}`}
       aria-label="环境安装进度"
     >
       <ol className="setup-stages grid grid-cols-4 gap-2 m-0 p-0 list-none" aria-label="安装阶段">
@@ -89,7 +89,7 @@ export function SetupProgress({
             key={key}
             aria-current={key === phase ? "step" : undefined}
             className={`border-t-2 pt-1.5 text-xs leading-[1.35] ${
-              key === phase ? "text-strong font-semibold border-focus" : "text-muted border-line"
+              key === phase ? "text-strong font-semibold border-button" : "text-muted border-line"
             }`}
           >
             {name}
@@ -98,7 +98,7 @@ export function SetupProgress({
       </ol>
       <div className="setup-transfer mt-4 mb-3.5">
         <div className="setup-transfer-heading flex items-center gap-2.5">
-          <span className="setup-transfer-icon w-[30px] h-[30px] grid place-items-center flex-none rounded-sm text-focus bg-ds-brand-soft">
+          <span className="setup-transfer-icon w-[30px] h-[30px] grid place-items-center flex-none rounded-md text-strong bg-ds-brand-soft">
             <Icon size={16} aria-hidden="true" />
           </span>
           <div className="setup-transfer-description flex-1 min-w-0">

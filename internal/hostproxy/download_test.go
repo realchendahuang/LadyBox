@@ -163,7 +163,7 @@ func TestInterruptedHostDownloadKeepsPartialForNextAttempt(t *testing.T) {
 	}
 }
 
-func TestHostDownloadUsesManagedDownloadProxyAndWarnsOnDirectAnthropic(t *testing.T) {
+func TestHostDownloadUsesManagedDownloadProxyAndBlocksDirectAnthropic(t *testing.T) {
 	var proxyHit atomic.Bool
 	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyHit.Store(true)
@@ -180,13 +180,26 @@ func TestHostDownloadUsesManagedDownloadProxyAndWarnsOnDirectAnthropic(t *testin
 		t.Fatalf("expected CAGE_MANAGED_DOWNLOAD_PROXY routing, hit=%t out=%q", proxyHit.Load(), out.String())
 	}
 
-	var warnOut bytes.Buffer
-	resolver := downloadProxyResolver("claude-cli", nil, func(*http.Request) (*url.URL, error) { return nil, nil }, &warnOut)
-	req, _ := http.NewRequest("GET", "https://downloads.claude.ai/claude.dmg", nil)
-	if proxy, err := resolver(req); err != nil || proxy != nil {
-		t.Fatalf("unexpected resolver output: proxy=%v err=%v", proxy, err)
+	// Invalid CAGE_MANAGED_DOWNLOAD_PROXY must fail closed rather than silently falling back to direct!
+	t.Setenv("CAGE_MANAGED_DOWNLOAD_PROXY", "://bad-proxy")
+	if err := Download(ctx, "https://downloads.claude.ai/example", filepath.Join(t.TempDir(), "out2"), "claude-cli", "", "", "", io.Discard); err == nil {
+		t.Fatal("invalid CAGE_MANAGED_DOWNLOAD_PROXY silently fell back instead of failing closed")
 	}
-	if !strings.Contains(warnOut.String(), "警告：当前通过主机直连访问 downloads.claude.ai") {
-		t.Fatalf("missing direct Anthropic warning: %q", warnOut.String())
+	t.Setenv("CAGE_MANAGED_DOWNLOAD_PROXY", "")
+
+	var blockOut bytes.Buffer
+	resolver := downloadProxyResolver("claude-cli", nil, func(*http.Request) (*url.URL, error) { return nil, nil }, &blockOut)
+	req, _ := http.NewRequest("GET", "https://downloads.claude.ai/claude.dmg", nil)
+	if proxy, err := resolver(req); err == nil || proxy != nil {
+		t.Fatalf("expected direct Anthropic download to be blocked fail-closed, got proxy=%v err=%v", proxy, err)
+	}
+	if !strings.Contains(blockOut.String(), "已拒绝通过主机直连访问 downloads.claude.ai") {
+		t.Fatalf("missing direct Anthropic block message: %q", blockOut.String())
+	}
+
+	// Non-Anthropic OS/mirror downloads continue to follow normal host network rules.
+	otherReq, _ := http.NewRequest("GET", "https://cloud.debian.org/images/cloud/test.qcow2", nil)
+	if proxy, err := resolver(otherReq); err != nil || proxy != nil {
+		t.Fatalf("unexpected block on neutral OS mirror: proxy=%v err=%v", proxy, err)
 	}
 }

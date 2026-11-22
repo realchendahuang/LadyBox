@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": true,
+  "singleQuote": false,
+  "tabWidth": 2,
+  "trailingComma": "all",
+  "printWidth": 100,
+  "sortImports": {
+    "newlinesBetween": false
+  },
+  "sortTailwindcss": {
+    "stylesheet": "./src/styles/app.css",
+    "functions": ["cn", "cva", "clsx"]
+  },
+  "ignorePatterns": [
+    "dist/**",
+    ".generated/**",
+    "vendor/**",
+    "_output/**",
+    "src/api/schema.d.ts",
+    "openapi.json",
+    "docs/**",
+    "README.md",
+    "package-lock.json"
+  ]
+}

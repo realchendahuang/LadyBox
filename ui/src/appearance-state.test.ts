@@ -130,7 +130,7 @@ describe("appearance-state", () => {
     reject((data) => {
       data.mode = "dark";
     });
-    expect(defaultAppearance.lightTheme.accent).toBe("#339cff");
+    expect(defaultAppearance.lightTheme.accent).toBe("#0b7fff");
   });
 
   it("all built-in palettes produce valid, independently editable theme documents", () => {

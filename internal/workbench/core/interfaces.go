@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"io"
+	"net"
 	"os/exec"
 	"sync"
 
@@ -28,6 +29,24 @@ type TerminalPTY interface {
 // EventPublisher emits real-time control-plane events onto the Control WebSocket hub.
 type EventPublisher interface {
 	Publish(eventType string, payload any) uint64
+}
+
+// EventSubscriberCounter is an optional interface implemented by EventPublisher
+// hubs so background pollers can stay idle when zero UI clients are connected.
+type EventSubscriberCounter interface {
+	ClientCount() int
+}
+
+// GuestTCPDialer is an optional interface implemented by GuestExecutor backends
+// supporting persistent multiplexed SSH direct-tcpip forwarding without per-dial subprocesses.
+type GuestTCPDialer interface {
+	DialGuestTCP(ctx context.Context, addr string) (net.Conn, error)
+}
+
+// GuestRPCClient is an optional interface implemented by GuestExecutor backends
+// supporting strongly-typed NDJSON RPC calls to the in-guest ladybox-guestd daemon.
+type GuestRPCClient interface {
+	CallGuestRPC(ctx context.Context, method string, params any, out any) error
 }
 
 // JobLauncher manages single-flight asynchronous workbench operations.

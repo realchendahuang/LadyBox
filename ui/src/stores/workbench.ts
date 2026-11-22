@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { clientStorageKey } from "./client-context";
 
-export type ManagementPage = "" | "claude-accounts";
+export type ManagementPage = "" | "box-status" | "claude-accounts";
 export type BrowserTabLayout = "horizontal" | "vertical";
 
 export interface SessionOpenError {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
-import { api } from "./api";
+import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import { InlineSelect } from "./inline-select";
 import {
@@ -13,12 +13,12 @@ import {
 import { SafetyMessage } from "./safety-message";
 
 const TEXT_FIELDS = [
-  ["hostname", "主机名", "留空使用随机 PC 名称", 15],
-  ["username", "Linux 工作账户", "留空随机生成", 24],
-  ["work_home", "工作账户主目录", "留空使用 /home/<工作账户>", 69],
-  ["browser_username", "Linux 浏览器账户", "留空随机生成", 24],
-  ["browser_home", "浏览器账户主目录", "留空使用 /home/<浏览器账户>", 69],
-  ["extension_name", "Linux 控制扩展名称", "留空随机选择", 64],
+  ["hostname", "主机名", "随机", 15],
+  ["username", "Linux 工作账户", "随机", 24],
+  ["work_home", "工作账户主目录", "/home/<工作账户>", 69],
+  ["browser_username", "Linux 浏览器账户", "随机", 24],
+  ["browser_home", "浏览器账户主目录", "/home/<浏览器账户>", 69],
+  ["extension_name", "控制扩展名称", "随机", 64],
 ] as const;
 
 const DIMENSIONS = [
@@ -74,14 +74,12 @@ export function GuestProfileOptions({
   const profileQuery = useQuery<GuestProfileResponse>(
     {
       queryKey: guestProfileQueryKey,
-      queryFn: ({ signal }) =>
-        api<GuestProfileResponse>(
+      queryFn: async ({ signal }) =>
+        (await unwrapApi(
+          apiClient.GET("/api/environment/guest-profile", { signal }),
           "/environment/guest-profile",
-          undefined,
-          undefined,
-          {},
-          { signal },
-        ),
+          "GET",
+        )) as GuestProfileResponse,
     },
     activeQueryClient,
   );
@@ -98,7 +96,12 @@ export function GuestProfileOptions({
     { webgl: string; canvas: string; graphics_backend: string; gpu_backend: string }
   >(
     {
-      mutationFn: (payload) => api<GuestProfileData>("/environment/guest-profile/preview", payload),
+      mutationFn: async (payload) =>
+        (await unwrapApi(
+          apiClient.POST("/api/environment/guest-profile/preview", { body: payload }),
+          "/environment/guest-profile/preview",
+          "POST",
+        )) as GuestProfileData,
       onMutate: () => setActionError(""),
       onSuccess: (preview) => onChange(preview),
       onError: (failure) => setActionError(getErrorMessage(failure)),
@@ -125,26 +128,23 @@ export function GuestProfileOptions({
   };
 
   return (
-    <details className="guest-profile-options pt-2.5 border-t border-line text-sm">
-      <summary className="cursor-pointer text-muted font-medium select-none hover:text-strong">
-        高级：客机名称与初始设备配置
-      </summary>
+    <div className="modal-body guest-profile-options space-y-3 text-sm">
       {error && (
         <p role="alert" className={ERROR_BANNER}>
           <SafetyMessage message={error} />
         </p>
       )}
-      {loaded && !editable && <p className="my-1.5 mb-2.5 text-muted text-xs">已锁定为已有配置</p>}
+      {loaded && !editable && <p className="m-0 text-muted text-xs">已锁定为已有配置</p>}
       {loaded && (editable || saved) && (
         <fieldset
           disabled={locked}
-          className="border-0 p-0 mt-2 mb-0 grid grid-cols-1 min-[521px]:grid-cols-2 gap-x-3 gap-y-2.5"
+          className="border-0 p-0 m-0 grid grid-cols-1 min-[521px]:grid-cols-2 gap-x-3 gap-y-2.5"
         >
           {TEXT_FIELDS.map(([key, label, placeholder, maxLength]) => (
             <label key={key} className="grid gap-1 min-w-0 text-xs text-strong font-medium">
               {label}
               <input
-                className={`${INPUT_BASE} text-sm`}
+                className={`${INPUT_BASE} h-control-md px-2.5 text-sm`}
                 value={String(options[key] ?? "")}
                 maxLength={maxLength}
                 placeholder={placeholder}
@@ -165,7 +165,7 @@ export function GuestProfileOptions({
                       type="number"
                       min={i ? 600 : 800}
                       max={i ? 2160 : 3840}
-                      className={`${INPUT_BASE} min-w-0 w-1/2 text-sm`}
+                      className={`${INPUT_BASE} min-w-0 w-1/2 h-control-md px-2.5 text-sm`}
                       placeholder={i ? "高（随机）" : "宽（随机）"}
                       value={options[`${key}_${axis}`] || ""}
                       onChange={(event) =>
@@ -182,7 +182,7 @@ export function GuestProfileOptions({
           ))}
           <label className="grid gap-1 min-w-0 text-xs text-strong font-medium">
             浏览器身份
-            <output className="flex items-center min-h-control-md px-2.5 border border-dashed border-ds-card-border rounded-sm text-muted text-xs font-normal">
+            <output className="flex items-center min-h-control-md px-2.5 border border-dashed border-ds-card-border rounded-md text-muted text-xs font-normal">
               跟随内置浏览器 UA / Client Hints
             </output>
           </label>
@@ -261,6 +261,6 @@ export function GuestProfileOptions({
           </button>
         </fieldset>
       )}
-    </details>
+    </div>
   );
 }

@@ -1,0 +1,317 @@
+package safety
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"al.essio.dev/pkg/shellescape"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+const (
+	maxGuestClockSkew = 30 * time.Second
+	browserRetryDelay = time.Second
+)
+
+func (s *Service) guestObservation(ctx context.Context, input map[string]any) (guestObservation, error) {
+	if s.deps.Guest == nil {
+		return guestObservation{}, errors.New("客机执行服务尚未就绪")
+	}
+	var observation guestObservation
+	if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+		if err := rpc.CallGuestRPC(ctx, "safety.probe", input, &observation); err == nil {
+			return observation, nil
+		}
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return observation, err
+	}
+	command := "python3 -c " + shellescape.Quote(s.deps.Assets.SafetyProbePy) + " " + shellescape.Quote(base64.StdEncoding.EncodeToString(data))
+	output, err := s.deps.Guest.GuestControl(ctx, "exec bash -lc "+shellescape.Quote(command), "safety-probe")
+	if err != nil {
+		return observation, fmt.Errorf("客机检测未返回完整结果: %w", err)
+	}
+	if err = json.Unmarshal(output, &observation); err != nil {
+		return observation, errors.New("客机检测返回格式无效")
+	}
+	return observation, nil
+}
+
+func (s *Service) browserObservation(ctx context.Context, cfg cage.Config, network bool) (browserObservation, error) {
+	if s.deps.GuestAPI == nil || s.deps.Runtime == nil {
+		return browserObservation{}, errors.New("浏览器检测通道尚未就绪")
+	}
+	var observation browserObservation
+	token := s.deps.Runtime.GuestCredentials().Token
+	body, _ := json.Marshal(map[string]any{"network": network, "timezone": cfg.Timezone})
+	data, err := s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/audit", body)
+	if err != nil || json.Unmarshal(data, &observation) != nil {
+		return observation, errors.New("浏览器检测未返回完整结果，请更新或重启环境")
+	}
+	return observation, nil
+}
+
+func (s *Service) browserExitObservation(ctx context.Context, cfg cage.Config) (browserObservation, error) {
+	observation, err := s.browserObservation(ctx, cfg, true)
+	if err != nil || browserSettingsMismatch(observation, cfg) != "" ||
+		(observation.Network.Status != 0 && observation.Network.Status != http.StatusServiceUnavailable) {
+		return observation, err
+	}
+	s.logger.Warn("transient browser exit probe failed, retrying",
+		slog.String("source", "safety-probe"),
+		slog.String("stage", "browser"),
+		slog.Int("retry", 1),
+		slog.Int("status", observation.Network.Status),
+	)
+	s.setMessage("浏览器出口检测暂时未成功，正在重试一次；外网保持关闭…")
+	timer := time.NewTimer(browserRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return observation, ctx.Err()
+	case <-timer.C:
+		return s.browserObservation(ctx, cfg, true)
+	}
+}
+
+func guestClockSkewIssue(v guestObservation, hostNow time.Time) string {
+	if v.UnixTimeMs == nil {
+		return ""
+	}
+	delta := time.Duration(*v.UnixTimeMs-hostNow.UnixMilli()) * time.Millisecond
+	if delta > maxGuestClockSkew || delta < -maxGuestClockSkew {
+		return fmt.Sprintf("客机系统时钟与标准时间偏差过大（偏差 %.1f 秒，允许上限 30 秒）", delta.Seconds())
+	}
+	return ""
+}
+
+func guestSettingsMatch(v guestObservation, cfg cage.Config) bool {
+	return linuxGuestSettingsMismatch(v, cfg) == ""
+}
+
+func effectiveTimezoneIssue(v guestObservation, cfg cage.Config) string {
+	loc, err := time.LoadLocation(cfg.Timezone)
+	if err != nil || loc == nil {
+		return fmt.Sprintf("无法识别配置时区 %q", cfg.Timezone)
+	}
+	expected := 0
+	if v.UTCOffsetExpected != nil {
+		expected = *v.UTCOffsetExpected
+	} else if cfg.Timezone != "" {
+		_, off := time.Now().In(loc).Zone()
+		expected = off
+	}
+	if v.UTCOffsetActual == nil || v.UTCOffsetSystem == nil {
+		if v.LocaltimeTarget != "" && cfg.Timezone != "" && !strings.HasSuffix(v.LocaltimeTarget, "/"+cfg.Timezone) {
+			return fmt.Sprintf("/etc/localtime 指向不一致（期望 %q，实际 %q）", cfg.Timezone, v.LocaltimeTarget)
+		}
+		return ""
+	}
+	if *v.UTCOffsetActual != expected || *v.UTCOffsetSystem != expected {
+		return fmt.Sprintf("进程实际 UTC 偏移不一致（期望 %d，TZ=%d，系统=%d）", expected, *v.UTCOffsetActual, *v.UTCOffsetSystem)
+	}
+	return ""
+}
+
+func linuxGuestSettingsMismatch(v guestObservation, cfg cage.Config) string {
+	var mismatches []string
+	if !v.LocaleValid {
+		mismatches = append(mismatches, "系统语言环境无法加载")
+	}
+	if v.TZ != cfg.Timezone {
+		mismatches = append(mismatches, fmt.Sprintf("TZ 变量不一致（期望 %q，实际 %q）", cfg.Timezone, v.TZ))
+	}
+	if v.SystemTimezone != cfg.Timezone {
+		mismatches = append(mismatches, fmt.Sprintf("系统时区文件不一致（期望 %q，实际 %q）", cfg.Timezone, v.SystemTimezone))
+	}
+	if v.Lang != cfg.Locale {
+		mismatches = append(mismatches, fmt.Sprintf("LANG 不一致（期望 %q，实际 %q）", cfg.Locale, v.Lang))
+	}
+	if v.LCAll != cfg.Locale {
+		mismatches = append(mismatches, fmt.Sprintf("LC_ALL 不一致（期望 %q，实际 %q）", cfg.Locale, v.LCAll))
+	}
+	if issue := effectiveTimezoneIssue(v, cfg); issue != "" {
+		mismatches = append(mismatches, issue)
+	}
+	if skew := guestClockSkewIssue(v, time.Now()); skew != "" {
+		mismatches = append(mismatches, skew)
+	}
+	return strings.Join(mismatches, "；")
+}
+
+func browserSettingsMismatch(v browserObservation, cfg cage.Config) string {
+	var mismatches []string
+	if v.Timezone == "" || v.Timezone != v.ExpectedTimezone {
+		mismatches = append(mismatches, fmt.Sprintf("时区不一致（期望 %q，实际 %q）", cfg.Timezone, v.Timezone))
+	}
+	japanese := strings.EqualFold(cfg.BrowserLanguage, "ja-JP") && strings.EqualFold(v.Language, "ja")
+	if !strings.EqualFold(v.Language, cfg.BrowserLanguage) && !japanese {
+		mismatches = append(mismatches, fmt.Sprintf("语言不一致（期望 %q，实际 %q）", cfg.BrowserLanguage, v.Language))
+	}
+	if !strings.HasPrefix(v.Platform, "Linux") {
+		mismatches = append(mismatches, fmt.Sprintf("系统标识不一致（期望 Linux，实际 %q）", v.Platform))
+	}
+	return strings.Join(mismatches, "；")
+}
+
+// BoundaryProbeInput builds the JSON request payload sent to guest boundary probes.
+func BoundaryProbeInput(port int, nonce, privateFile, sharedFile, challenge string) map[string]any {
+	return boundaryProbeInput(port, nonce, privateFile, sharedFile, challenge)
+}
+
+func boundaryProbeInput(port int, nonce, privateFile, sharedFile, challenge string) map[string]any {
+	return map[string]any{
+		"stage":           "boundary",
+		"control_port":    port,
+		"nonce":           nonce,
+		"management_host": "192.168.5.2",
+		"private_file":    core.GuestPath(privateFile),
+		"shared_file":     core.GuestPath(sharedFile),
+		"challenge":       challenge,
+	}
+}
+
+func filesystemBoundaryVerified(layout bool, boundary guestObservation, data, challenge string, noHostProjects bool) bool {
+	if !layout || boundary.PrivateFile != "unreachable" {
+		return false
+	}
+	if noHostProjects {
+		return !boundary.SharedFile && data == challenge
+	}
+	return boundary.SharedFile && data == challenge+":guest"
+}
+
+func guestProxyEndpoint(cfg cage.Config, managementHost string) (string, int) {
+	u, err := url.Parse(cfg.ProxyURL)
+	if err != nil {
+		return "", 0
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 {
+		return "", 0
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); strings.EqualFold(host, "localhost") || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified())) {
+		host = managementHost
+	}
+	return host, port
+}
+
+func hostReachIssue(v guestObservation, linux, proxyExpected bool) (issue string, confirmed bool) {
+	switch {
+	case v.LinkLocalConnected != nil && *v.LinkLocalConnected:
+		return "客机直接连通了链路本地元数据地址（169.254.169.254）", true
+	case v.ProxyEndpointConnected != nil && *v.ProxyEndpointConnected:
+		return "客机绕过环境外网络层直接连通了用户代理端口", true
+	case linux && v.LinkLocalConnected == nil:
+		return "未读到链路本地元数据地址的直连结果", false
+	case linux && proxyExpected && v.ProxyEndpointConnected == nil:
+		return "未读到用户代理端口的直连结果", false
+	}
+	return "", false
+}
+
+func dnsBypassIssue(v guestObservation, linux bool) (issue string, confirmed bool) {
+	switch {
+	case v.DNSTCPConnected != nil && *v.DNSTCPConnected:
+		return "客机直接连通了公共 DNS 的 TCP/53", true
+	case v.DoTConnected != nil && *v.DoTConnected:
+		return "客机直接连通了公共 DNS 的 DoT/853", true
+	case !linux:
+		return "", false
+	case !v.DNSUDPAttempted:
+		return "客机的 UDP/53 直连探针没有发出", false
+	case v.DNSTCPConnected == nil || v.DoTConnected == nil:
+		return "未读到公共 DNS 的 TCP/53 或 DoT/853 直连结果", false
+	case v.Resolvers.Count == nil || *v.Resolvers.Count < 0 || v.Resolvers.Confined == nil:
+		return "未能读取客机的解析器配置", false
+	case *v.Resolvers.Count == 0:
+		return "客机没有配置任何解析器", false
+	case !*v.Resolvers.Confined:
+		return "客机解析器指向环境外的地址，查询可能绕过加密 DNS", true
+	}
+	return "", false
+}
+
+func (s *Service) ipv6PolicyVerified(v guestObservation, before, after cage.GateStatus, networkLayout bool) bool {
+	if v.IPv6Connected || !after.PolicyVerified {
+		return false
+	}
+	if v.IPv6GlobalAddresses == nil || *v.IPv6GlobalAddresses != 0 {
+		return false
+	}
+	return v.IPv6DefaultRoutes == 0 || after.Counters.IPv6Denied > before.Counters.IPv6Denied
+}
+
+func (s *Service) inspectVMLayout() (bool, bool) {
+	if s.deps.Guest != nil {
+		return s.deps.Guest.InspectVMLayout()
+	}
+	return false, false
+}
+
+func exitLocation(l core.Location) cage.ExitLocation {
+	return cage.ExitLocation{
+		IP:          l.IP,
+		CountryCode: l.CountryCode,
+		Country:     l.Country,
+		Region:      l.Region,
+		RegionCode:  l.RegionCode,
+		City:        l.City,
+		Timezone:    l.Timezone,
+		ASN:         l.ASN,
+	}
+}
+
+// CheckExitPolicy verifies an observed exit IP against geolocation rules and cfg.ExitPolicy.
+func (s *Service) CheckExitPolicy(ctx context.Context, cfg cage.Config, ip string) (cage.CheckState, string) {
+	return s.checkExitPolicy(ctx, cfg, ip)
+}
+
+func (s *Service) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string) (cage.CheckState, string) {
+	if ip == "" {
+		return cage.CheckUnknown, "出口 IP 未知"
+	}
+	s.mu.Lock()
+	cached, ok := s.locations[ip]
+	s.mu.Unlock()
+	if !ok && s.deps.Proxy != nil {
+		if probed, err := s.deps.Proxy.ProbeLocationForIP(ctx, cfg, ip); err == nil {
+			cached = probed
+			ok = true
+			s.mu.Lock()
+			s.locations[ip] = probed
+			copied := probed
+			s.location = &copied
+			s.mu.Unlock()
+		}
+	}
+	var locPtr *cage.ExitLocation
+	if ok {
+		loc := exitLocation(cached)
+		locPtr = &loc
+	}
+	state, reason := cfg.ExitPolicy.Evaluate(ip, locPtr)
+	if state == cage.CheckPassed && ok && cached.ASN != "" {
+		if s.deps.Prefs != nil && s.deps.Prefs.GetPreferences().BlockHostingASN {
+			if provider, hosting := exitpolicy.ClassifyHostingASN(cached.ASN); hosting {
+				return cage.CheckFailed, fmt.Sprintf("出口属于数据中心或云厂商 ASN（%s · %s），已按规则拦截", cached.ASN, provider)
+			}
+		}
+	}
+	return state, reason
+}

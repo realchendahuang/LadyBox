@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, native, nativeAvailable } from "./api";
+import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import type { EnvironmentStorageLocation } from "./environment-storage";
 import { BTN_BASE, INPUT_BASE, useActiveQueryClient } from "./panel-helpers";
@@ -36,14 +36,12 @@ export function InitializationStorage({
     {
       queryKey: initStorageQueryKey,
       enabled: !value,
-      queryFn: ({ signal }) =>
-        api<EnvironmentStorageLocation>(
+      queryFn: async ({ signal }) =>
+        (await unwrapApi(
+          apiClient.GET("/api/environment/storage", { signal }),
           "/environment/storage",
-          undefined,
-          undefined,
-          {},
-          { signal },
-        ),
+          "GET",
+        )) as EnvironmentStorageLocation,
     },
     activeQueryClient,
   );
@@ -77,30 +75,24 @@ export function InitializationStorage({
   }
 
   return (
-    <section
-      className="initialization-storage pt-3 border-t border-line grid gap-1.5"
-      aria-label="环境存储目录"
-    >
-      <div className="initialization-storage-head flex items-baseline justify-between gap-2">
-        <label htmlFor="initialization-directory" className="text-base font-semibold text-strong">
-          存储目录
-        </label>
-        <span className="text-muted text-xs leading-[1.45]">保存系统镜像与持久虚拟磁盘</span>
-      </div>
-      <div className="initialization-directory-control flex flex-wrap min-[501px]:flex-nowrap gap-1.5">
+    <section className="initialization-storage grid gap-2" aria-label="环境存储目录">
+      <label htmlFor="initialization-directory" className="text-sm font-medium text-strong">
+        存储目录
+      </label>
+      <div className="initialization-directory-control flex flex-wrap min-[501px]:flex-nowrap gap-2">
         <input
           id="initialization-directory"
-          className={`${INPUT_BASE} basis-full min-[501px]:basis-auto flex-1 min-w-0 text-sm`}
+          className={`${INPUT_BASE} basis-full min-[501px]:basis-auto flex-1 min-w-0 h-control-lg px-3 text-sm`}
           value={value?.directory || ""}
           disabled={locked}
           spellCheck={false}
-          placeholder={value ? "请输入存储目录的完整路径" : "正在读取默认目录…"}
+          placeholder={value ? "请输入目录路径" : "正在读取…"}
           onChange={(event) => value && onChange({ ...value, directory: event.target.value })}
         />
         {nativeAvailable() && (
           <button
             type="button"
-            className={`${BTN_BASE} flex-none min-h-control-md px-2.5 text-sm`}
+            className={`${BTN_BASE} flex-none h-control-lg px-3 text-sm`}
             disabled={locked}
             onClick={choose}
           >
@@ -111,7 +103,7 @@ export function InitializationStorage({
       </div>
       {value?.location.has_environment && (
         <small className="initialization-storage-note text-muted text-xs leading-[1.45]">
-          已有虚拟磁盘，将继续使用原目录
+          已有环境，将沿用此目录
         </small>
       )}
       {error && (

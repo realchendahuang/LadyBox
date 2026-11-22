@@ -51,6 +51,7 @@ type Store struct {
 	Chain        []string                     `json:"chain,omitempty"`
 	Sources      []Source                     `json:"sources"`
 	ExitPolicies map[string]exitpolicy.Policy `json:"exit_policies,omitempty"`
+	Listeners    []DedicatedListener          `json:"listeners,omitempty"`
 }
 
 func Token() string {
@@ -183,9 +184,12 @@ func (s *Store) Import(name, rawURL string, data []byte, id string, interval int
 			for _, n := range nodes {
 				available[n.ID] = true
 			}
-			required := make(map[string]bool, len(route))
+			required := make(map[string]bool, len(route)+len(s.Listeners))
 			for _, hop := range route {
 				required[hop] = true
+			}
+			for _, l := range s.Listeners {
+				required[l.NodeID] = true
 			}
 			for _, old := range s.Sources[i].Nodes {
 				if required[old.ID] && !available[old.ID] {
@@ -330,7 +334,14 @@ func (s Store) Runtime(profile string) ([]byte, error) {
 			"TLS":  map[string]any{"ports": []int{443, 8443}},
 		},
 	}
+	listeners, err := s.runtimeListeners()
+	if err != nil {
+		return nil, err
+	}
 	config := map[string]any{"mixed-port": s.Port, "bind-address": "127.0.0.1", "allow-lan": false, "authentication": []string{"cage:" + s.Auth}, "skip-auth-prefixes": []string{}, "mode": "rule", "ipv6": false, "log-level": "warning", "find-process-mode": "off", "external-controller-unix": Socket(profile), "secret": s.Auth, "sniffer": sniffer, "tun": map[string]any{"enable": false}, "dns": dns, "geo-auto-update": false, "profile": map[string]any{"store-selected": false}, "proxies": proxies, "proxy-groups": []any{map[string]any{"name": Group, "type": "select", "proxies": []string{s.Selected}}}, "rules": []string{"MATCH," + Group}}
+	if len(listeners) > 0 {
+		config["listeners"] = listeners
+	}
 	// Measure a request on the established connection rather than folding
 	// protocol and TLS setup into the node's displayed HTTP latency.
 	config["unified-delay"] = true

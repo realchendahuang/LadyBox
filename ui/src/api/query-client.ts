@@ -32,6 +32,11 @@ export const queryKeys = {
   claudeAccounts: {
     all: () => [...queryKeys.all, "claude-accounts"] as const,
   },
+  ide: {
+    all: () => [...queryKeys.all, "ide"] as const,
+    status: () => [...queryKeys.ide.all(), "status"] as const,
+    sessions: () => [...queryKeys.ide.all(), "sessions"] as const,
+  },
   safety: {
     all: () => [...queryKeys.all, "safety"] as const,
   },

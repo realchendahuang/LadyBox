@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -29,6 +30,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/display"
 	"github.com/sylvinus/agent-vm/internal/workbench/env"
 	"github.com/sylvinus/agent-vm/internal/workbench/files"
+	"github.com/sylvinus/agent-vm/internal/workbench/ide"
 	"github.com/sylvinus/agent-vm/internal/workbench/mobile"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"github.com/sylvinus/agent-vm/internal/workbench/projects"
@@ -47,6 +49,8 @@ type Server struct {
 	appUpdateConfigPath string
 	exe                 string
 	origin              string
+	idePort             int
+	ideOrigin           string
 	instanceID          string
 	token               string
 	session             string
@@ -70,6 +74,7 @@ type Server struct {
 	mobileSvc    *mobile.Service
 	remoteSvc    *remote.Service
 	projectsSvc  *projects.Service
+	ideSvc       *ide.Service
 
 	bgCancel context.CancelFunc
 	bgGroup  errgroup.Group
@@ -86,6 +91,8 @@ type serverOptions struct {
 	appUpdateConfigPath string
 	exe                 string
 	origin              string
+	idePort             int
+	ideOrigin           string
 	instanceID          string
 	token               string
 	session             string
@@ -112,6 +119,8 @@ func newServer(opts serverOptions) *Server {
 		appUpdateConfigPath: opts.appUpdateConfigPath,
 		exe:                 opts.exe,
 		origin:              opts.origin,
+		idePort:             opts.idePort,
+		ideOrigin:           opts.ideOrigin,
 		instanceID:          opts.instanceID,
 		token:               opts.token,
 		session:             opts.session,
@@ -173,6 +182,9 @@ func newServer(opts serverOptions) *Server {
 			if s.safetySvc != nil {
 				s.safetySvc.SetProxyNetworkLost(lost)
 			}
+		},
+		OnExitNodeChanged: func(ctx context.Context, prevNode, nextNode string) {
+			s.quiesceMismatchedAccountSessions(ctx, prevNode, nextNode)
 		},
 	})
 	s.safetySvc = safety.New(safety.Deps{
@@ -242,16 +254,17 @@ func newServer(opts serverOptions) *Server {
 		Logger:   domainLogger("terminal"),
 	})
 	s.accountsSvc = accounts.New(accounts.Deps{
-		Runtime:   s.envSvc,
-		Prefs:     s.envSvc,
-		Guest:     s.envSvc,
-		Jobs:      s.envSvc,
-		Safety:    s.safetySvc,
-		Terminals: s.terminalSvc,
-		Mobile:    &mobileBridge{s},
-		Events:    s.hub,
-		Assets:    assets,
-		Logger:    domainLogger("accounts"),
+		Runtime:      s.envSvc,
+		Prefs:        s.envSvc,
+		Guest:        s.envSvc,
+		Jobs:         s.envSvc,
+		Safety:       s.safetySvc,
+		Terminals:    s.terminalSvc,
+		Mobile:       &mobileBridge{s},
+		Events:       s.hub,
+		Assets:       assets,
+		ExitSwitcher: s.proxySvc.SelectExitNode,
+		Logger:       domainLogger("accounts"),
 	})
 	s.mobileSvc = mobile.New(mobile.Deps{
 		Runtime:      s.envSvc,
@@ -279,6 +292,9 @@ func newServer(opts serverOptions) *Server {
 		Mobile:                         s.mobileSvc,
 		Identity:                       opts.identity,
 		InstanceID:                     opts.instanceID,
+		IDEPort:                        opts.idePort,
+		IDEOrigin:                      opts.ideOrigin,
+		HandleIDEGateway:               s.handleIDEGateway,
 		Local:                          opts.localDesktop,
 		DiagnosticMu:                   s.envSvc.OpLocker(),
 		MergeDesktopDiagnosticResponse: s.envSvc.AddDesktopDiagnosticResponse,
@@ -298,7 +314,62 @@ func newServer(opts serverOptions) *Server {
 		Assets:   assets,
 		Logger:   domainLogger("projects"),
 	})
+	s.ideSvc = ide.New(ide.Deps{
+		Runtime:         s.envSvc,
+		Guest:           s.envSvc,
+		Projects:        &projectBridge{s},
+		Accounts:        &accountBridge{s},
+		Events:          s.hub,
+		Logger:          domainLogger("ide"),
+		IDEPort:         opts.idePort,
+		IDEOrigin:       opts.ideOrigin,
+		WorkbenchOrigin: opts.origin,
+		DesktopEntry:    opts.desktopEntry,
+	})
 	return s
+}
+
+func (s *Server) handleIDEGateway(c *gin.Context, session *remote.Session) bool {
+	return s.ideSvc != nil && session != nil && s.ideSvc.HandleGatewayRoute(c, session.Origin, session.Client)
+}
+
+// quiesceMismatchedAccountSessions closes live Claude terminals and stops guest
+// ws-ide if their bound exit node no longer matches the newly selected proxy,
+// preventing cross-account IP correlation once the egress gate reopens.
+func (s *Server) quiesceMismatchedAccountSessions(ctx context.Context, prevNode, nextNode string) {
+	if s.accountsSvc == nil {
+		return
+	}
+	stoppedTerms := 0
+	if s.terminalSvc != nil {
+		for _, snap := range s.terminalSvc.TerminalSnapshots() {
+			if closed, _ := snap["closed"].(bool); closed {
+				continue
+			}
+			termID, _ := snap["id"].(string)
+			accountID, _ := snap["claude_account_id"].(string)
+			if termID == "" || accountID == "" {
+				continue
+			}
+			if s.accountsSvc.ClaudeExitBindingErrorByID(accountID) != nil {
+				s.terminalSvc.Remove(termID)
+				stoppedTerms++
+			}
+		}
+	}
+	stoppedIDE := false
+	if s.ideSvc != nil {
+		stoppedIDE = s.ideSvc.StopIfAccountMismatched(ctx)
+	}
+	if stoppedTerms > 0 || stoppedIDE {
+		s.logger.Info("quiesced exit-mismatched Claude sessions on proxy node switch",
+			slog.String("source", "anti-ban"),
+			slog.String("prev_node", prevNode),
+			slog.String("next_node", nextNode),
+			slog.Int("stopped_terminals", stoppedTerms),
+			slog.Bool("stopped_ide", stoppedIDE),
+		)
+	}
 }
 
 func (s *Server) triggerShutdown() {
@@ -335,6 +406,12 @@ func (s *Server) startControlPushLoops() {
 		_ = s.filesSvc.RunDesktopPollLoop(ctx)
 		return nil
 	})
+	if s.ideSvc != nil {
+		s.bgGroup.Go(func() error {
+			_ = s.ideSvc.RunSessionPollLoop(ctx)
+			return nil
+		})
+	}
 }
 
 // Close shuts down background push loops, Control WS hub, and all domain services.
@@ -381,6 +458,9 @@ func (s *Server) Close() error {
 		if s.terminalSvc != nil {
 			errs = append(errs, s.terminalSvc.Close())
 		}
+		if s.ideSvc != nil {
+			errs = append(errs, s.ideSvc.Close())
+		}
 		s.closeErr = errors.Join(errs...)
 	})
 	return s.closeErr
@@ -399,6 +479,9 @@ func (s *Server) setOrigin(origin string) {
 	}
 	if s.envSvc != nil {
 		s.envSvc.SetOrigin(origin)
+	}
+	if s.ideSvc != nil {
+		s.ideSvc.SetOrigin(origin)
 	}
 }
 
@@ -465,6 +548,8 @@ func (s *Server) registry() *openapi.Registry {
 			ConfigPath:     s.configPath,
 			DesktopGateway: s.desktopEntry,
 			URL:            s.origin + "/?launch=" + core.RandomToken()[:8] + "#" + s.auth.IssueTicket(),
+			IDEPort:        s.idePort,
+			IDEOrigin:      s.ideOrigin,
 			Controller:     s.identity,
 		})
 	})
@@ -521,6 +606,9 @@ func (s *Server) registry() *openapi.Registry {
 	s.mobileSvc.RegisterRoutes(reg)
 	s.projectsSvc.RegisterRoutes(reg)
 	s.remoteSvc.RegisterRoutes(reg)
+	if s.ideSvc != nil {
+		s.ideSvc.RegisterRoutes(reg)
+	}
 
 	return reg
 }
@@ -530,7 +618,7 @@ func (s *Server) handler() http.Handler {
 	r := gin.New()
 	r.Use(
 		core.HostCheck(s.origin),
-		core.SecurityHeaders(s.origin),
+		core.SecurityHeaders(s.origin, s.ideOrigin),
 		core.OriginCheck(s.origin),
 		core.SlogRecovery(s.logger),
 		core.SlogLogger(s.logger, func(status int, method, route, path string) {
@@ -663,6 +751,15 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 	}
 	defer listener.Close()
 
+	ideListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		logger.Error("ide listen failed", slog.Any("error", err))
+		return err
+	}
+	defer ideListener.Close()
+	idePort := ideListener.Addr().(*net.TCPAddr).Port
+	ideOrigin := fmt.Sprintf("http://localhost:%d", idePort)
+
 	desktopEntry := fullConfigPath != ""
 	appUpdateConfigPath := configPath
 	if fullConfigPath != "" {
@@ -695,6 +792,8 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 		appUpdateConfigPath: appUpdateConfigPath,
 		exe:                 exe,
 		origin:              origin,
+		idePort:             idePort,
+		ideOrigin:           ideOrigin,
 		instanceID:          instanceID,
 		token:               core.RandomToken(),
 		session:             core.RandomToken(),
@@ -734,6 +833,8 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 
 	if err = core.WritePrivate(filepath.Join(profile, "control.json"), core.ControlFile{
 		Port:       port,
+		IDEPort:    idePort,
+		IDEOrigin:  ideOrigin,
 		Token:      s.token,
 		PID:        os.Getpid(),
 		Controller: s.identity,
@@ -755,6 +856,17 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 	}
 	defer httpSrv.Close()
 
+	ideErrors := store.Stream("ide-http", "error")
+	defer ideErrors.Close()
+	ideHTTPSrv := &http.Server{
+		ErrorLog:          slog.NewLogLogger(slog.NewTextHandler(ideErrors, nil), slog.LevelError),
+		Handler:           s.ideSvc.ProxyHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+	defer ideHTTPSrv.Close()
+
 	shutdownDone := make(chan struct{})
 	var shutdownOnce sync.Once
 	s.setShutdownFn(func() {
@@ -765,6 +877,8 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 			defer cancel()
 			_ = httpSrv.Shutdown(ctx)
 			_ = httpSrv.Close()
+			_ = ideHTTPSrv.Shutdown(ctx)
+			_ = ideHTTPSrv.Close()
 		})
 	})
 
@@ -777,6 +891,12 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 		case <-signals.Done():
 			s.triggerShutdown()
 		case <-serveDone:
+		}
+	}()
+
+	go func() {
+		if ideErr := ideHTTPSrv.Serve(ideListener); ideErr != nil && !errors.Is(ideErr, http.ErrServerClosed) {
+			logger.Error("ide http server exited unexpectedly", slog.Any("error", ideErr))
 		}
 	}()
 

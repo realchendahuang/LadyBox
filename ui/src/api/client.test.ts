@@ -281,6 +281,29 @@ describe("api & native client", () => {
     expect(apiClient).toBeDefined();
   });
 
+  it("maps structured API errors and network TypeError through openapi-fetch middleware", async () => {
+    const client = createLadyBoxClient();
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ code: "busy", error: "后台正忙", recovery: "wait_job" }, 409),
+    );
+    await expect(unwrapApi(client.POST("/api/stop"), "/stop", "POST")).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.recovery === "wait_job" &&
+        error.message === "后台正忙",
+    );
+
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : "";
+      if (url.endsWith("/api/diagnostics/events")) return jsonResponse({});
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(unwrapApi(client.GET("/api/status"), "/status", "GET")).rejects.toBeInstanceOf(
+      WorkbenchUnreachable,
+    );
+  });
+
   it("routes readClipboard and writeClipboard through native bridge when available", async () => {
     const calls: unknown[] = [];
     window.cageNativeBridge = {

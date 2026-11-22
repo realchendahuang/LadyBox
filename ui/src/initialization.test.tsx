@@ -10,6 +10,17 @@ const mockNative = vi.fn();
 
 vi.mock("./api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
+  apiClient: {
+    GET: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, "")),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (url: string, options?: { body?: unknown }) => ({
+      data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
+      response: { ok: true, status: 200 },
+    }),
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
   native: (...args: unknown[]) => mockNative(...args),
   nativeAvailable: () => false,
 }));
@@ -102,9 +113,13 @@ describe("InitializationGate & InitializationDetails", () => {
       </QueryClientProvider>,
     );
 
-    expect(
-      await screen.findByRole("heading", { name: "为 Lady Box 准备独立环境" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "选择存储位置" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("主机名")).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "高级选项" }));
+    expect(await screen.findByRole("dialog", { name: "初始设备配置" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("主机名")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "完成" }));
 
     render(
       <InitializationDetails

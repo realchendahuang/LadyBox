@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -170,13 +171,18 @@ var linuxHostnameStems = []string{
 	"framework", "zenbook", "elitebook", "workstation", "devbox",
 }
 
+var linuxArmHostnameStems = []string{
+	"debian", "ubuntu", "workstation", "devbox", "linuxbox", "studio", "node", "thinkpad",
+}
+
 // GenerateHostnameForOS generates an OS-coherent RFC-1123 hostname (<= 15 chars).
 func GenerateHostnameForOS(osName string) (string, error) {
 	return generateHostnameForOS(rand.Reader, osName)
 }
 
 func generateHostnameForOS(random io.Reader, osName string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(osName)) {
+	normalized := strings.ToLower(strings.TrimSpace(osName))
+	switch normalized {
 	case "darwin", "macos":
 		idx, err := randomIndex(random, len(darwinHostnameStems))
 		if err != nil {
@@ -193,7 +199,26 @@ func generateHostnameForOS(random io.Reader, osName string) (string, error) {
 			return "", fmt.Errorf("generated hostname exceeds portable naming rules")
 		}
 		return hostname, nil
-	case "linux":
+	case "linux", "linux/arm64", "linux-arm64", "linux/aarch64", "linux/amd64", "linux-amd64":
+		isArm64 := strings.Contains(normalized, "arm64") || strings.Contains(normalized, "aarch64") ||
+			(normalized == "linux" && runtime.GOARCH == "arm64")
+		if isArm64 {
+			idx, err := randomIndex(random, len(linuxArmHostnameStems))
+			if err != nil {
+				return "", err
+			}
+			stem := linuxArmHostnameStems[idx]
+			maxSuffix := min(5, 14-len(stem))
+			suffix, err := randomHostnameSuffix(random, max(3, maxSuffix))
+			if err != nil {
+				return "", err
+			}
+			hostname := stem + "-" + strings.ToLower(suffix)
+			if !hostnamePattern.MatchString(hostname) {
+				return "", fmt.Errorf("generated hostname exceeds portable naming rules")
+			}
+			return hostname, nil
+		}
 		catalog, err := loadHardwareCatalog()
 		if err != nil {
 			return "", err

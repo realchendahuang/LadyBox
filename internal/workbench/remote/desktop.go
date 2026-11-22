@@ -22,6 +22,8 @@ type DesktopOptions struct {
 type DesktopResult struct {
 	Status     string                  `json:"status"`
 	URL        string                  `json:"url,omitempty"`
+	IDEPort    int                     `json:"ide_port,omitempty"`
+	IDEOrigin  string                  `json:"ide_origin,omitempty"`
 	Message    string                  `json:"message,omitempty"`
 	Legacy     bool                    `json:"legacy,omitempty"`
 	Controller core.ControllerIdentity `json:"controller"`
@@ -84,6 +86,8 @@ func desktopLaunch(profile string, gateway bool, options DesktopOptions, start f
 			return DesktopResult{
 				Status:     status,
 				URL:        current.Launch.URL,
+				IDEPort:    current.Launch.IDEPort,
+				IDEOrigin:  current.Launch.IDEOrigin,
 				Controller: current.Launch.Controller,
 				Legacy:     current.Launch.Controller.Protocol == 0,
 			}, nil
@@ -116,7 +120,13 @@ func desktopLaunch(profile string, gateway bool, options DesktopOptions, start f
 				return DesktopResult{}, errors.New("打开期间控制服务身份发生变化，请重新选择")
 			}
 			if want.Matches(c.Launch.Controller) {
-				return DesktopResult{Status: "ready", URL: c.Launch.URL, Controller: c.Launch.Controller}, nil
+				return DesktopResult{
+					Status:     "ready",
+					URL:        c.Launch.URL,
+					IDEPort:    c.Launch.IDEPort,
+					IDEOrigin:  c.Launch.IDEOrigin,
+					Controller: c.Launch.Controller,
+				}, nil
 			}
 			return pendingUpdate(c), nil
 		}

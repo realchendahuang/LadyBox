@@ -28,7 +28,10 @@ type Config struct {
 	Timezone        string                `json:"timezone"`
 	Locale          string                `json:"locale"`
 	BrowserLanguage string                `json:"browser_language"`
-	ExitPolicy      ExitPolicy            `json:"exit_policy"`
+	// Deprecated: retained so DisallowUnknownFields accepts legacy config.json files.
+	// Guest DNS now returns real public A records and disambiguates Anycast via SNI/Host peeking.
+	FakeIP     bool       `json:"fake_ip,omitempty"`
+	ExitPolicy ExitPolicy `json:"exit_policy"`
 }
 
 func DefaultConfig() Config {

@@ -51,7 +51,9 @@ func HostCheck(origin string) gin.HandlerFunc {
 }
 
 // SecurityHeaders attaches strict anti-framing, no-store, and CSP response headers.
-func SecurityHeaders(origin string) gin.HandlerFunc {
+// Optional frameOrigins allow embedding scoped first-party loopback subframes (e.g. ideOrigin);
+// when omitted or empty, frame-src remains 'none'.
+func SecurityHeaders(origin string, frameOrigins ...string) gin.HandlerFunc {
 	parsed, _ := url.Parse(origin)
 	wsScheme := "ws://"
 	if parsed != nil && parsed.Scheme == "https" {
@@ -61,9 +63,19 @@ func SecurityHeaders(origin string) gin.HandlerFunc {
 	if parsed != nil {
 		host = parsed.Host
 	}
+	var frames []string
+	for _, fo := range frameOrigins {
+		if fo = strings.TrimSpace(fo); fo != "" {
+			frames = append(frames, fo)
+		}
+	}
+	frameSrc := "'none'"
+	if len(frames) > 0 {
+		frameSrc = strings.Join(frames, " ")
+	}
 	csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' " +
 		wsScheme + host +
-		"; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		"; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; object-src 'none'; frame-src " + frameSrc + "; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 	return func(c *gin.Context) {
 		h := c.Writer.Header()

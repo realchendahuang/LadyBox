@@ -25,7 +25,7 @@ func TestGuestScriptsSetLocalCacheDefaultsAndUserDataHook(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(setup, "dpkg-query -W -f=") || !strings.Contains(setup, "/usr/local/sbin/ladybox-bind-userdata") {
+	if !strings.Contains(setup, "dpkg-query -W -f=") || !strings.Contains(setup, "/usr/local/sbin/ws-bind-userdata") {
 		t.Fatal("SetupScript missing idempotent package check or userdata bind hook")
 	}
 

@@ -67,18 +67,18 @@ export const systemCodeFont =
   '"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, ui-monospace, monospace';
 
 const fallbackLightCodex: ThemePresetDefinition = presets.light.codex ?? {
-  accent: "#339cff",
-  surface: "#ffffff",
-  ink: "#0f1115",
+  accent: "#0b7fff",
+  surface: "#f8f8f8",
+  ink: "#0d0d0d",
   contrast: 45,
   colors: {},
   terminal: {},
 };
 
 const fallbackDarkCodex: ThemePresetDefinition = presets.dark.codex ?? {
-  accent: "#5686fe",
-  surface: "#151517",
-  ink: "#f9fafb",
+  accent: "#4099ff",
+  surface: "#161616",
+  ink: "#f5f5f5",
   contrast: 60,
   colors: {},
   terminal: {},

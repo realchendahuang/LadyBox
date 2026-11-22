@@ -63,6 +63,17 @@ try {
         try { $inputStream.CopyTo($gzip) } finally { $gzip.Dispose() }
     } finally { $inputStream.Dispose(); $outputStream.Dispose() }
     Remove-Item -LiteralPath $guest
+    $guestdAssets = Join-Path $repository 'internal/guestd/assets'
+    New-Item -ItemType Directory -Path $guestdAssets -Force | Out-Null
+    $guestd = Join-Path $guestdAssets 'ws-sessiond.Linux-x86_64'
+    Invoke-BuildTool $go @('build', '-trimpath', '-ldflags', "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=$version", '-o', $guestd, './cmd/ws-sessiond')
+    $guestdIn = [IO.File]::OpenRead($guestd)
+    $guestdOut = [IO.File]::Create("$guestd.gz")
+    try {
+        $guestdGz = [IO.Compression.GZipStream]::new($guestdOut, [IO.Compression.CompressionLevel]::SmallestSize, $true)
+        try { $guestdIn.CopyTo($guestdGz) } finally { $guestdGz.Dispose() }
+    } finally { $guestdIn.Dispose(); $guestdOut.Dispose() }
+    Remove-Item -LiteralPath $guestd
     New-Item -ItemType Directory -Path (Join-Path $assets 'templates') -Force | Out-Null
     Copy-Item 'third_party/lima/templates/*' (Join-Path $assets 'templates') -Recurse -Force
     $app = Join-Path $stage 'app'

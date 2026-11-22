@@ -11,6 +11,13 @@ internal static partial class UpdatePolicy
         url.Scheme == "http" && url.Host == "localhost" && url.Port == port &&
         url.UserInfo.Length == 0;
 
+    public static bool IsAllowedSubframe(string? raw, int workbenchPort, int idePort) =>
+        string.Equals(raw, "about:blank", StringComparison.Ordinal) ||
+        IsWorkbench(raw, workbenchPort) ||
+        (idePort is >= 1024 and <= 65535 && idePort != workbenchPort &&
+            (IsWorkbench(raw, idePort) ||
+             (raw != null && raw.StartsWith($"blob:http://localhost:{idePort}/", StringComparison.Ordinal))));
+
     public static Uri Entry(string raw)
     {
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var url) ||

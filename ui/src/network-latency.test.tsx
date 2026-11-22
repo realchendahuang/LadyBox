@@ -8,6 +8,21 @@ const mockApi = vi.fn();
 
 vi.mock("./api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
+  apiClient: {
+    GET: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, "")),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (url: string, options?: { body?: unknown }) => ({
+      data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
+      response: { ok: true, status: 200 },
+    }),
+    DELETE: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, "")),
+      response: { ok: true, status: 200 },
+    }),
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
 }));
 
 describe("NetworkLatency", () => {

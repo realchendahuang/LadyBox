@@ -1,17 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, LoaderCircle } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode, useState } from "react";
-import { api, native, nativeAvailable } from "./api";
+import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { reportDiagnostic } from "./api/diagnostics";
 import { queryKeys } from "./api/query-client";
-import {
-  BTN_BASE,
-  BTN_PRIMARY,
-  CARD_SURFACE,
-  ERROR_BANNER,
-  FIELD_HELP,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { SettingsGroup, SettingsRow } from "./features/settings/SettingsPrimitives";
+import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import { runtimeURL } from "./stores";
 
 export interface DiagnosticsInfo {
@@ -33,7 +27,7 @@ export function DiagnosticSettings() {
     {
       queryKey: queryKeys.diagnostics.all(),
       queryFn: ({ signal }) =>
-        api<DiagnosticsInfo>("/diagnostics", undefined, undefined, {}, { signal }),
+        unwrapApi(apiClient.GET("/api/diagnostics", { signal }), "/diagnostics", "GET"),
     },
     activeQueryClient,
   );
@@ -79,46 +73,41 @@ export function DiagnosticSettings() {
   const error =
     exportError || (diagnosticsQuery.error ? getErrorMessage(diagnosticsQuery.error) : "");
 
+  const meta =
+    info && Number.isFinite(info.bytes) && Number.isFinite(info.files)
+      ? `${((info.bytes ?? 0) / 1024 / 1024).toFixed(1)} MiB · ${info.files} 个文件`
+      : undefined;
+
   return (
-    <section
-      className={`settings-group diagnostics-group mt-3 ${CARD_SURFACE}`}
-      aria-label="日志与诊断"
-    >
-      <h3 className="m-0 mb-1.5 text-md font-semibold text-strong">日志与诊断</h3>
-      {info && Number.isFinite(info.bytes) && Number.isFinite(info.files) && (
-        <div className="setting-summary-row flex flex-row items-center justify-between gap-2.5 py-2 mb-3 border-y border-ds-hairline text-sm text-ink">
-          <span>本机日志占用</span>
-          <strong className="m-0 text-strong font-medium">
-            {((info.bytes ?? 0) / 1024 / 1024).toFixed(1)} MiB · {info.files} 个文件
-          </strong>
-        </div>
-      )}
-      <div className="storage-actions flex flex-wrap items-center gap-2 mt-2">
-        <button
-          type="button"
-          className={BTN_BASE}
-          disabled={busy}
-          onClick={() => exportMutation.mutate()}
-        >
-          {busy ? (
-            <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
-          ) : (
-            <ArrowDownToLine size={14} />
-          )}
-          {busy ? "正在导出…" : "导出诊断包"}
-        </button>
-      </div>
-      {notice && (
-        <p role="status" className={`${FIELD_HELP} mt-2 mb-0`}>
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className={`${ERROR_BANNER} mt-2 mb-0`}>
-          {error}
-        </p>
-      )}
-    </section>
+    <div className="diagnostics-group space-y-3">
+      <SettingsGroup title="日志与诊断" ariaLabel="日志与诊断" searchId="maintenance.diagnostics">
+        <SettingsRow label="本机日志" meta={meta}>
+          <button
+            type="button"
+            className={BTN_QUIET}
+            disabled={busy}
+            onClick={() => exportMutation.mutate()}
+          >
+            {busy ? (
+              <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <ArrowDownToLine size={13} />
+            )}
+            {busy ? "导出中" : "导出诊断包"}
+          </button>
+        </SettingsRow>
+        {notice && (
+          <p role="status" className="m-0 px-4 py-2 text-xs text-muted">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className={`${ERROR_BANNER} m-2`}>
+            {error}
+          </p>
+        )}
+      </SettingsGroup>
+    </div>
   );
 }
 

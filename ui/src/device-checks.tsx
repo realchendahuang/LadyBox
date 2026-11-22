@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "./api";
+import { apiClient, unwrapApi } from "./api";
 import { Modal } from "./modal";
 import { BTN_BASE, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
@@ -54,8 +54,12 @@ export function DeviceChecks({ target, disabled = false, compact = false }: Devi
 
   const checkMutation = useMutation<DeviceCheckReport, Error, "browser" | "desktop">(
     {
-      mutationFn: (selected) =>
-        api<DeviceCheckReport>("/environment/device-check", { target: selected }),
+      mutationFn: async (selected) =>
+        (await unwrapApi(
+          apiClient.POST("/api/environment/device-check", { body: { target: selected } }),
+          "/environment/device-check",
+          "POST",
+        )) as unknown as DeviceCheckReport,
       onMutate: () => {
         setError("");
         setReport(null);

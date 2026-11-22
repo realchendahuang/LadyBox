@@ -15,6 +15,7 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -265,9 +266,22 @@ func (s *Service) GuestShared(ctx context.Context, script string) (reply core.Gu
 	return s.controlSession.run(ctx, s.LifetimeContext(), s.guestSessionCommand, script)
 }
 
-// GuestQuick executes an idempotent guest control script on the shared connection
-// when available, falling back to an isolated SSH control command.
+// GuestQuick executes an idempotent guest control script, preferring the
+// unified ladybox-guestd Go daemon over the shared multiplexed SSH transport
+// before falling back to the legacy Python session or isolated SSH command.
 func (s *Service) GuestQuick(ctx context.Context, script string) ([]byte, error) {
+	if s.sshPool != nil {
+		var res guestd.ExecResult
+		if err := s.CallGuestRPC(ctx, "exec", guestd.ExecRequest{Script: script, MaxStdout: 64 << 10}, &res); err == nil {
+			if len(res.Stdout) > 64<<10 {
+				return nil, errors.New("guest control response exceeded its limit")
+			}
+			if res.Code != 0 {
+				return nil, fmt.Errorf("guest control script: exit status %d", res.Code)
+			}
+			return res.Stdout, nil
+		}
+	}
 	reply, ok, err := s.GuestShared(ctx, script)
 	if !ok {
 		return s.Guest(ctx, script)

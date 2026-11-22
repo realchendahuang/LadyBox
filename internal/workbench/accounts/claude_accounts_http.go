@@ -106,7 +106,7 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 				}
 			}
 		} else if err == nil {
-			err = list.change(input)
+			err = list.change(input, s.profileDir())
 		}
 		if err == nil {
 			err = s.saveClaudeAccounts(list)

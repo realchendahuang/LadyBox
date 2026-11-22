@@ -129,6 +129,13 @@ func (h *Hub) SetOrigin(origin string) {
 	h.cfg.Origin = origin
 }
 
+// ClientCount returns the number of currently connected Control WS subscribers.
+func (h *Hub) ClientCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients)
+}
+
 // Close shuts down the hub and disconnects all subscribed WebSocket clients.
 func (h *Hub) Close() {
 	h.mu.Lock()
@@ -237,7 +244,7 @@ func (h *Hub) Latest(eventType EventType) (Envelope, bool) {
 
 type controlWSQuery struct {
 	Since  uint64 `query:"since" description:"Last sequence number processed by the client; missed events after since are replayed"`
-	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics)"`
+	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions)"`
 }
 
 // RegisterRoutes mounts GET /api/control/ws and registers all ControlWS payload
@@ -253,11 +260,13 @@ func (h *Hub) RegisterRoutes(reg *openapi.Registry) {
 	reg.RegisterSchema("ControlWsSafetyPayload", SafetyPayload{})
 	reg.RegisterSchema("ControlWsClaudeAccountsPayload", ClaudeAccountsPayload{})
 	reg.RegisterSchema("ControlWsDiagnosticsPayload", DiagnosticsPayload{})
+	reg.RegisterSchema("ControlWsIdeStatusPayload", IDEStatusPayload{})
+	reg.RegisterSchema("ControlWsIdeSessionsPayload", IDESessionsPayload{})
 
 	reg.GET("/api/control/ws", openapi.Operation{
 		OperationID: "connectControlWS",
 		Summary:     "Sequence-numbered control-plane WebSocket event stream",
-		Description: "Multiplexes status, browser.event, downloads, safety, claude.accounts, and diagnostics updates with ?since=<seq> ring-buffer replay.",
+		Description: "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, and ide.sessions updates with ?since=<seq> ring-buffer replay.",
 		Tags:        []string{"control"},
 		Query:       controlWSQuery{},
 		WebSocket:   true,

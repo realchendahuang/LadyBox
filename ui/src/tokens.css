@@ -36,93 +36,96 @@
   --browser-nav-height: 34px;
   --sidebar-width: 232px;
   --sidebar-row-height: 30px;
-  --statusbar-height: 24px;
+  --statusbar-height: 28px;
 
-  /* DeepSeek Soft Modern Radii */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
+  /* ZCode Crisp Radii Hierarchy (dialog 16px → frame/card 12px → control/menu 8px → item/badge 6px → kbd 4px) */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
   --radius-pill: 9999px;
 
-  /* Subtle Layered Elevation (aligned with DeepSeek --dsw-shadow-lv3) */
-  --shadow-xs: 0 1px 2px rgba(15, 17, 21, 0.04);
-  --shadow-sm: 0 2px 8px rgba(15, 17, 21, 0.05);
+  /* Subtle Layered Elevation */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
   --shadow-popover:
-    0 0 1px 0 rgba(0, 0, 0, 0.18), 0 0 4px 0 rgba(0, 0, 0, 0.03), 0 12px 32px 0 rgba(0, 0, 0, 0.08);
+    0 0 1px 0 rgba(0, 0, 0, 0.14), 0 4px 12px 0 rgba(0, 0, 0, 0.08),
+    0 12px 32px 0 rgba(0, 0, 0, 0.06);
   --shadow-modal:
-    0 0 1px 0 rgba(0, 0, 0, 0.2), 0 0 4px 0 rgba(0, 0, 0, 0.03), 0 16px 40px 0 rgba(0, 0, 0, 0.12);
+    0 0 1px 0 rgba(0, 0, 0, 0.18), 0 8px 24px 0 rgba(0, 0, 0, 0.1),
+    0 20px 48px 0 rgba(0, 0, 0, 0.08);
 
-  /* Initial Palette (aligned with DeepSeek neutral-bluish system) */
-  --paper: #ffffff;
-  --surface: #ffffff;
-  --chrome: #f5f6f7;
-  --chrome-dark: #ebeef2;
-  --sidebar: #f9fafb;
-  --sidebar-ink: #0f1115;
-  --toolbar: #ffffff;
-  --toolbar-ink: #0f1115;
-  --ink: #0f1115;
-  --strong: #0f1115;
-  --muted: #61666b;
-  --subtle: #81858c;
-  --line: #e1e5ee;
-  --border: #e1e5ee;
-  --accent: #339cff;
+  /* Initial Palette (aligned with ZCode Zai Light neutral system) */
+  --paper: #f8f8f8;
+  --surface: #f8f8f8;
+  --chrome: #ffffff;
+  --chrome-dark: #efefef;
+  --sidebar: #ececee;
+  --sidebar-ink: #0d0d0d;
+  --toolbar: #f8f8f8;
+  --toolbar-ink: #0d0d0d;
+  --ink: #0d0d0d;
+  --strong: #0d0d0d;
+  --muted: #666666;
+  --subtle: #8c8c8c;
+  --line: #e2e2e4;
+  --border: #e2e2e4;
+  --accent: #0b7fff;
   --accent-ink: #ffffff;
-  --focus: #3964fe;
+  --focus: #999999;
   --input: #ffffff;
-  --hover: #f1f3f5;
-  --selected: #ebeef2;
-  --selection: #d3e2ff;
-  --button: #3964fe;
+  --hover: #eaeaea;
+  --selected: #e2e2e5;
+  --selection: #d6e9ff;
+  --button: #0d0d0d;
   --button-ink: #ffffff;
-  --link: #3964fe;
-  --success: #168a44;
-  --warning: #d97706;
-  --danger: #dc2626;
-  --inactive: #81858c;
+  --link: #0b7fff;
+  --success: #1e8a3e;
+  --warning: #e07b00;
+  --danger: #e03131;
+  --inactive: #8c8c8c;
 
-  /* Derived DeepSeek Surface & Hairline Helpers */
+  /* Derived Surface & Hairline Helpers */
   --ds-card: var(--chrome);
-  --ds-card-border: color-mix(in srgb, var(--line) 85%, transparent);
-  --ds-hairline: color-mix(in srgb, var(--line) 85%, transparent);
-  --ds-control-bg: color-mix(in srgb, var(--chrome) 75%, var(--hover));
-  --ds-brand-soft: color-mix(in srgb, var(--focus) 10%, var(--paper));
-  --scrim: rgba(15, 17, 21, 0.34);
+  --ds-card-border: var(--line);
+  --ds-hairline: var(--line);
+  --ds-control-bg: var(--chrome-dark);
+  --ds-brand-soft: color-mix(in srgb, var(--ink) 7%, transparent);
+  --scrim: rgba(0, 0, 0, 0.34);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #151517;
-    --surface: #151517;
-    --chrome: #232427;
-    --chrome-dark: #2c2c2e;
-    --sidebar: #1b1b1c;
-    --sidebar-ink: #f9fafb;
-    --toolbar: #151517;
-    --toolbar-ink: #f9fafb;
-    --ink: #f9fafb;
+    --paper: #161616;
+    --surface: #161616;
+    --chrome: #202020;
+    --chrome-dark: #2b2b2b;
+    --sidebar: #202020;
+    --sidebar-ink: #f5f5f5;
+    --toolbar: #161616;
+    --toolbar-ink: #f5f5f5;
+    --ink: #f5f5f5;
     --strong: #ffffff;
-    --muted: #92979f;
-    --subtle: #81858c;
-    --line: #2e3035;
-    --border: #2e3035;
-    --accent: #5686fe;
+    --muted: #9a9a9a;
+    --subtle: #707070;
+    --line: #2e2e2e;
+    --border: #2e2e2e;
+    --accent: #4099ff;
     --accent-ink: #ffffff;
-    --focus: #5686fe;
-    --input: #1b1b1c;
-    --hover: #2c2c2e;
-    --selected: #353638;
-    --selection: #283142;
-    --button: #4d6bfe;
-    --button-ink: #ffffff;
-    --link: #679efe;
-    --success: #4ed17e;
-    --warning: #f7ad31;
-    --danger: #f25a5a;
-    --inactive: #81858c;
+    --focus: #666666;
+    --input: #2a2a2a;
+    --hover: #2a2a2a;
+    --selected: #343434;
+    --selection: #264f78;
+    --button: #ffffff;
+    --button-ink: #0d0d0d;
+    --link: #4099ff;
+    --success: #46bf72;
+    --warning: #ff8a30;
+    --danger: #ff5c5c;
+    --inactive: #737373;
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
     --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.48);

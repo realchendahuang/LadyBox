@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
-import { api, native, nativeAvailable } from "./api";
+import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import type { AppearanceConfig, ThemeConfig, ThemeVariant } from "./appearance-state";
 import { useActiveQueryClient } from "./panel-helpers";
@@ -25,7 +25,8 @@ export interface AppearanceContextValue {
 
 const AppearanceContext = createContext<AppearanceContextValue | null>(null);
 
-const saveAppearance = async (next: AppearanceConfig): Promise<unknown> => api("/appearance", next);
+const saveAppearance = async (next: AppearanceConfig): Promise<unknown> =>
+  unwrapApi(apiClient.POST("/api/appearance", { body: next as never }), "/appearance", "POST");
 
 function useAppearanceState(): AppearanceContextValue {
   const activeQueryClient = useActiveQueryClient();
@@ -95,8 +96,12 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
     {
       queryKey: queryKeys.appearance(),
       enabled: sessionReady,
-      queryFn: ({ signal }) =>
-        api<Partial<AppearanceConfig>>("/appearance", undefined, undefined, {}, { signal }),
+      queryFn: async ({ signal }) =>
+        (await unwrapApi(
+          apiClient.GET("/api/appearance", { signal }),
+          "/appearance",
+          "GET",
+        )) as Partial<AppearanceConfig>,
       staleTime: 60_000,
     },
     activeQueryClient,

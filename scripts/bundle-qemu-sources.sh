@@ -65,7 +65,7 @@ done < "$runtime/build-source-packages.txt"
 # commands travel beside them. The manifest covers every distributed source.
 find "$stage/source" -name .git -type d -prune -exec rm -rf {} +
 find "$stage/source" -name .git -type f -delete
-(cd "$stage/source" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+(cd "$stage/source" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > "$stage/SHA256SUMS.tmp" && mv "$stage/SHA256SUMS.tmp" SHA256SUMS)
 mkdir -p "$(dirname "$archive")"
 tar -czf "$archive.partial" -C "$stage" source
 mv "$archive.partial" "$archive"

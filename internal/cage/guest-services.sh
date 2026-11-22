@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Clean up legacy display governor, standalone websockify, and X11 IME artifacts when upgrading.
 sudo systemctl disable --now ws-webvnc ws-display-governor 2>/dev/null || true
 sudo rm -f /etc/systemd/system/ws-webvnc.service /etc/systemd/system/ws-display-governor.service \
@@ -12,12 +13,13 @@ fi
 sudo install -d -m 0755 /etc/workbench /usr/local/lib
 # Apply privacy defaults via recommended policy so Chromium does not advertise
 # Enterprise "Managed by your organization" state to web pages or chrome://management.
-cage_browser_policy_base=/etc/chromium/policies
-sudo rm -f "$cage_browser_policy_base/managed/password-vault.json"
-sudo install -d -m 0755 "$cage_browser_policy_base/recommended"
 cage_browser_policy_json='{"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}'
-printf '%s\n' "$cage_browser_policy_json" | sudo tee "$cage_browser_policy_base/recommended/browser-defaults.json" >/dev/null
-sudo chmod 0644 "$cage_browser_policy_base/recommended/browser-defaults.json"
+for cage_browser_policy_base in /etc/chromium/policies /etc/opt/chrome/policies; do
+  sudo rm -f "$cage_browser_policy_base/managed/password-vault.json"
+  sudo install -d -m 0755 "$cage_browser_policy_base/recommended"
+  printf '%s\n' "$cage_browser_policy_json" | sudo tee "$cage_browser_policy_base/recommended/browser-defaults.json" >/dev/null
+  sudo chmod 0644 "$cage_browser_policy_base/recommended/browser-defaults.json"
+done
 if command -v git >/dev/null 2>&1; then
   if ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF '*'; then
     sudo git config --system --add safe.directory '*'
@@ -54,7 +56,7 @@ Description=Virtual browser display
 [Service]
 User=webuser
 ExecStartPre=/usr/bin/rm -f /home/webuser/.vnc/display.sock
-ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -interface 127.0.0.1 -localhost -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
 LogNamespace=workbench
 Restart=on-failure
 UNIT
@@ -93,6 +95,23 @@ LogNamespace=workbench
 # Let the controller close Chromium and flush its tabs and profile before
 # systemd terminates any remaining child processes.
 KillMode=mixed
+Restart=on-failure
+RestartSec=2
+UNIT
+sudo tee /etc/systemd/system/ws-ide.service >/dev/null <<'UNIT'
+[Unit]
+Description=Workspace editor service
+After=network.target
+[Service]
+User=devuser
+RuntimeDirectory=workbench-ide
+RuntimeDirectoryMode=0700
+EnvironmentFile=-/etc/workbench/environment
+EnvironmentFile=-/etc/workbench/ide-account.env
+Environment=BROWSER=/usr/local/bin/ws-open
+Environment=VSCODE_PROXY_URI=
+ExecStart=/usr/local/bin/ws-log-run /usr/local/bin/ws-ide-start
+LogNamespace=workbench
 Restart=on-failure
 RestartSec=2
 UNIT

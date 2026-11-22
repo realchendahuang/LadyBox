@@ -22,6 +22,10 @@ import { createHash, timingSafeEqual } from "node:crypto";
 const config = JSON.parse(
   readFileSync("/etc/workbench/browser-control.json", "utf8"),
 );
+let runtimeProfile = null;
+try {
+  runtimeProfile = JSON.parse(readFileSync("/etc/workbench/profile.json", "utf8"));
+} catch {}
 const displayScale = config.display_scale === 1.5 ? 1.5 : 2;
 // Started before Chromium, which then opens at this density.
 const displaySettings = createDisplaySettings({ file: "/home/webuser/.cache/ws-display/xsettings.conf", initial: displayScale });
@@ -49,7 +53,8 @@ const downloadPath = "/home/webuser/Downloads";
 mkdirSync(downloadPath, { recursive: true });
 const snapLauncher = "/usr/local/lib/workbench-browser/chromium";
 const snapBrowser = existsSync(snapLauncher);
-const browserBinary = snapBrowser ? snapLauncher : "/usr/bin/chromium";
+const googleChromeInstalled = existsSync("/opt/google/chrome/google-chrome");
+const browserBinary = snapBrowser ? snapLauncher : (googleChromeInstalled ? "/usr/bin/google-chrome-stable" : "/usr/bin/chromium");
 const splitDirectory = snapBrowser ? "/var/snap/chromium/common/workbench-extension" : "/usr/local/lib/ws-panes";
 const extensionId = createHash("sha256").update(splitDirectory).digest("hex").slice(0, 32)
   .replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
@@ -87,6 +92,15 @@ function expandAcceptLanguages(language = "en-US") {
 const primaryBrowserLanguage = (process.env.WS_LANGUAGE || "en-US").split(",")[0].trim() || "en-US";
 const acceptBrowserLanguages = expandAcceptLanguages(process.env.WS_LANGUAGE || "en-US");
 
+const defaultWindowSizeFlag = "--window-size=1440,900";
+const windowSizeFlag = Number.isInteger(runtimeProfile?.browser_width) && runtimeProfile.browser_width >= 800 &&
+  Number.isInteger(runtimeProfile?.browser_height) && runtimeProfile.browser_height >= 600
+  ? `--window-size=${runtimeProfile.browser_width},${runtimeProfile.browser_height}`
+  : defaultWindowSizeFlag;
+const extraProfileFlags = Array.isArray(runtimeProfile?.graphics_flags)
+  ? runtimeProfile.graphics_flags.filter(f => typeof f === "string" && f.startsWith("--"))
+  : [];
+
 const flags = [
   `--load-extension=${splitDirectory}`,
   "--user-data-dir=/home/webuser/profile",
@@ -104,11 +118,14 @@ const flags = [
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--enforce-webrtc-ip-permission-check",
   "--disable-session-crashed-bubble",
-  "--window-size=1440,900",
+  windowSizeFlag,
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
   `--lang=${primaryBrowserLanguage}`,
   `--accept-lang=${acceptBrowserLanguages}`,
 ];
+for (const f of extraProfileFlags) {
+  if (!flags.includes(f)) flags.push(f);
+}
 const freshProfile = !existsSync("/home/webuser/profile/Default/Sessions");
 if (freshProfile) flags.push("about:blank");
 const chrome = spawn(browserBinary, flags, {
@@ -357,7 +374,7 @@ chrome.stdio[4].on("data", (chunk) => {
       if (splitView && [splitView.left, splitView.right].includes(p.targetId)) splitView = null;
       uploads.cancelTab(p.targetId);
       for (const [sid, tab] of uploadSessions) if (tab === p.targetId) uploadSessions.delete(sid);
-      sessions.get(p.targetId)?.then(sid => browserWheel.forget(sid), () => {});
+      sessions.get(p.targetId)?.then(sid => { browserWheel.forget(sid); browserInput.forget(sid); }, () => {});
       sessions.delete(p.targetId);
       if (wasPrivate) void mutate(() => privateBrowser.prune()).catch(() => {});
       if (activeId === p.targetId) {

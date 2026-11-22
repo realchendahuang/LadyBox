@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
-import { api, native, nativeAvailable } from "../api";
+import { apiClient, native, nativeAvailable, unwrapApi } from "../api";
 import { type ControlWSState, useControlWebSocket } from "../api/control-ws";
 import { queryKeys } from "../api/query-client";
 import type { ReceiveCopyPayload } from "../remote-input";
@@ -106,13 +106,17 @@ export function useWorkbenchSession({
       try {
         const token = globalThis.location?.hash?.slice(1) || "";
         if (token) {
-          await api("/session", { token });
+          await unwrapApi(apiClient.POST("/api/session", { body: { token } }), "/session", "POST");
           history.replaceState(null, "", location.pathname);
         }
         await queryClient.fetchQuery({
           queryKey: queryKeys.settings(),
-          queryFn: ({ signal }) =>
-            api<WorkbenchSettings>("/settings", undefined, undefined, {}, { signal }),
+          queryFn: async ({ signal }) =>
+            (await unwrapApi(
+              apiClient.GET("/api/settings", { signal }),
+              "/settings",
+              "GET",
+            )) as WorkbenchSettings,
           staleTime: 0,
         });
         window.dispatchEvent(new Event("cage-session-ready"));
@@ -121,8 +125,12 @@ export function useWorkbenchSession({
         void queryClient
           .fetchQuery({
             queryKey: queryKeys.proxy(),
-            queryFn: ({ signal }) =>
-              api<ProxyState>("/proxy", undefined, undefined, {}, { signal }),
+            queryFn: async ({ signal }) =>
+              (await unwrapApi(
+                apiClient.GET("/api/proxy", { signal }),
+                "/proxy",
+                "GET",
+              )) as ProxyState,
             staleTime: 0,
           })
           .catch(() => {
@@ -140,8 +148,12 @@ export function useWorkbenchSession({
   const settingsQuery = useQuery<WorkbenchSettings>({
     queryKey: queryKeys.settings(),
     enabled: sessionReady && !fatal,
-    queryFn: ({ signal }) =>
-      api<WorkbenchSettings>("/settings", undefined, undefined, {}, { signal }),
+    queryFn: async ({ signal }) =>
+      (await unwrapApi(
+        apiClient.GET("/api/settings", { signal }),
+        "/settings",
+        "GET",
+      )) as WorkbenchSettings,
     staleTime: 30_000,
     retry: false,
   });
@@ -151,7 +163,11 @@ export function useWorkbenchSession({
     enabled: sessionReady && !fatal,
     queryFn: async ({ signal }) => {
       try {
-        return await api<ProxyState>("/proxy", undefined, undefined, {}, { signal });
+        return (await unwrapApi(
+          apiClient.GET("/api/proxy", { signal }),
+          "/proxy",
+          "GET",
+        )) as ProxyState;
       } catch {
         return null;
       }
@@ -164,13 +180,18 @@ export function useWorkbenchSession({
     const results = await Promise.allSettled([
       queryClient.fetchQuery({
         queryKey: queryKeys.settings(),
-        queryFn: ({ signal }) =>
-          api<WorkbenchSettings>("/settings", undefined, undefined, {}, { signal }),
+        queryFn: async ({ signal }) =>
+          (await unwrapApi(
+            apiClient.GET("/api/settings", { signal }),
+            "/settings",
+            "GET",
+          )) as WorkbenchSettings,
         staleTime: 0,
       }),
       queryClient.fetchQuery({
         queryKey: queryKeys.proxy(),
-        queryFn: ({ signal }) => api<ProxyState>("/proxy", undefined, undefined, {}, { signal }),
+        queryFn: async ({ signal }) =>
+          (await unwrapApi(apiClient.GET("/api/proxy", { signal }), "/proxy", "GET")) as ProxyState,
         staleTime: 0,
       }),
     ]);
@@ -211,7 +232,12 @@ export function useWorkbenchSession({
   const statusQuery = useQuery<WorkbenchStatus>({
     queryKey: queryKeys.status(),
     enabled: sessionReady && !fatal,
-    queryFn: ({ signal }) => api<WorkbenchStatus>("/status", undefined, undefined, {}, { signal }),
+    queryFn: async ({ signal }) =>
+      (await unwrapApi(
+        apiClient.GET("/api/status", { signal }),
+        "/status",
+        "GET",
+      )) as WorkbenchStatus,
     retry: false,
     staleTime: 0,
     refetchInterval: () => {
@@ -313,8 +339,12 @@ export function useWorkbenchSession({
     enabled: Boolean(status?.ready && !status?.environment_update_required),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
-    queryFn: ({ signal }) =>
-      api<typeof browser>("/browser/tabs", undefined, undefined, {}, { signal }),
+    queryFn: async ({ signal }) =>
+      (await unwrapApi(
+        apiClient.GET("/api/browser/tabs", { signal }),
+        "/browser/tabs",
+        "GET",
+      )) as Partial<typeof browser>,
   });
 
   useEffect(() => {
@@ -340,7 +370,11 @@ export function useWorkbenchSession({
     retry: false,
     refetchInterval: windowVisible ? 3000 : 15000,
     queryFn: async ({ signal }) => {
-      const list = await api<TerminalApiItem[]>("/terminals", undefined, undefined, {}, { signal });
+      const list = (await unwrapApi(
+        apiClient.GET("/api/terminals", { signal }),
+        "/terminals",
+        "GET",
+      )) as TerminalApiItem[];
       const legacyMetadata =
         readLocal<Record<string, Record<string, { title?: string; pinned?: boolean }>>>(
           clientStorageKey("cage-tab-layout"),
@@ -357,10 +391,17 @@ export function useWorkbenchSession({
           continue;
         }
         try {
-          const updated = await api<TerminalApiItem>(`/terminals/${item.id}/metadata`, {
-            ...(saved.title ? { title: saved.title } : {}),
-            pinned: Boolean(saved.pinned),
-          });
+          const updated = (await unwrapApi(
+            apiClient.POST("/api/terminals/{id}/metadata", {
+              params: { path: { id: item.id } },
+              body: {
+                ...(saved.title ? { title: saved.title } : {}),
+                pinned: Boolean(saved.pinned),
+              },
+            }),
+            `/terminals/${item.id}/metadata`,
+            "POST",
+          )) as TerminalApiItem;
           Object.assign(item, {
             title: updated.title,
             custom_title: updated.custom_title,
@@ -446,9 +487,14 @@ export function useWorkbenchSession({
       const survivor = currentTab || otherTab;
       setLayout({ active: survivor?.id || "" });
       if (!currentTab && survivor && survivor.kind !== "terminal" && status?.ready) {
-        api("/browser/activate", { id: survivor.id }).catch((error: unknown) =>
-          notify(getErrorMessage(error)),
-        );
+        unwrapApi(
+          apiClient.POST("/api/browser/{action}", {
+            params: { path: { action: "activate" } },
+            body: { id: survivor.id },
+          }),
+          "/browser/activate",
+          "POST",
+        ).catch((error: unknown) => notify(getErrorMessage(error)));
       }
     }
   }, [layout, tabs, status?.vm_running, status?.ready, setLayout, notify]);

@@ -221,6 +221,30 @@ func TestHostManagementBoundary(t *testing.T) {
 	}
 }
 
+func TestServerWithIDESetsScopedFrameSrc(t *testing.T) {
+	profile := t.TempDir()
+	path := filepath.Join(profile, "config.json")
+	_ = core.WritePrivate(path, cage.DefaultConfig())
+	s := newServer(serverOptions{
+		profile:    profile,
+		configPath: path,
+		origin:     "http://localhost:17777",
+		idePort:    18999,
+		ideOrigin:  "http://localhost:18999",
+		token:      strings.Repeat("a", 64),
+		session:    strings.Repeat("b", 64),
+	})
+	defer func() { _ = s.Close() }()
+	w := request(s, "GET", "/api/settings", "", "", true)
+	if w.Code != 200 {
+		t.Fatalf("settings got %d: %s", w.Code, w.Body.String())
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-src http://localhost:18999") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("expected scoped frame-src in CSP, got: %s", csp)
+	}
+}
+
 func TestBootstrapRequiresSecretAndIssuesHostOnlyCookie(t *testing.T) {
 	s := testServer(t)
 	if w := request(s, "POST", "/api/session", s.origin, `{"token":"wrong"}`, false); w.Code != 401 {
@@ -483,6 +507,12 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 		"/api/claude-accounts",
 		"/api/terminals/{id}/stream",
 		"/api/cli/sessions",
+		"/api/ide/status",
+		"/api/ide/projects/sessions",
+		"/api/ide/ticket",
+		"/api/ide/command",
+		"/api/ide/mode",
+		"/api/ide/account",
 	} {
 		if _, ok := spec.Paths[required]; !ok {
 			t.Fatalf("OpenAPI spec missing required path %q", required)
@@ -496,6 +526,8 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 		"ControlWsSafetyPayload",
 		"ControlWsClaudeAccountsPayload",
 		"ControlWsDiagnosticsPayload",
+		"ControlWsIdeStatusPayload",
+		"ControlWsIdeSessionsPayload",
 	} {
 		if _, ok := spec.Components.Schemas[schemaName]; !ok {
 			t.Fatalf("OpenAPI spec missing Control WS component schema %q", schemaName)

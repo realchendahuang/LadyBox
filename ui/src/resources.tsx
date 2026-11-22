@@ -1,15 +1,19 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { apiClient, unwrapApi } from "./api";
+import { useControlWSConnected } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
 import {
+  SettingsGroup,
+  SettingsMetricGrid,
+  SettingsRow,
+} from "./features/settings/SettingsPrimitives";
+import {
   BTN_PRIMARY,
+  BTN_QUIET,
   BTN_TEXT,
-  CARD_SURFACE,
   ERROR_BANNER,
-  FIELD_HELP,
   INPUT_BASE,
-  SUMMARY_ROW,
   useActiveQueryClient,
 } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
@@ -88,12 +92,18 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   const [draft, setDraft] = useState<ResourceAllocationDraft | null>(null);
   const [saved, setSaved] = useState(false);
 
+  const wsConnected = useControlWSConnected();
+
   const resourcesQuery = useQuery<EnvironmentResources>(
     {
       queryKey: queryKeys.environment.resources(),
-      queryFn: ({ signal }) =>
-        api<EnvironmentResources>("/environment/resources", undefined, undefined, {}, { signal }),
-      refetchInterval: 4000,
+      queryFn: async ({ signal }) =>
+        (await unwrapApi(
+          apiClient.GET("/api/environment/resources", { signal }),
+          "/environment/resources",
+          "GET",
+        )) as EnvironmentResources,
+      refetchInterval: status.vm_running ? (wsConnected ? 10_000 : 5000) : false,
     },
     activeQueryClient,
   );
@@ -132,8 +142,24 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   const saveMutation = useMutation<EnvironmentResources, Error, ResourceAllocationDraft>(
     {
       mutationFn: async (allocation) => {
-        await api("/environment/resources", { allocation });
-        return api<EnvironmentResources>("/environment/resources");
+        await unwrapApi(
+          apiClient.POST("/api/environment/resources", {
+            body: {
+              allocation: {
+                automatic: allocation.automatic,
+                memory_gib: allocation.memory_gib === "" ? undefined : allocation.memory_gib,
+                cpus: allocation.cpus === "" ? undefined : allocation.cpus,
+              },
+            },
+          }),
+          "/environment/resources",
+          "POST",
+        );
+        return (await unwrapApi(
+          apiClient.GET("/api/environment/resources"),
+          "/environment/resources",
+          "GET",
+        )) as EnvironmentResources;
       },
       onSuccess: (next) => {
         activeQueryClient.setQueryData(queryKeys.environment.resources(), next);
@@ -152,7 +178,12 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
 
   const applyMutation = useMutation<unknown, Error, void>(
     {
-      mutationFn: () => api("/environment/resources", {}),
+      mutationFn: () =>
+        unwrapApi(
+          apiClient.POST("/api/environment/resources", { body: {} }),
+          "/environment/resources",
+          "POST",
+        ),
       onSuccess: () => setActionError(""),
       onError: (failure) => setActionError(getErrorMessage(failure)),
     },
@@ -220,183 +251,148 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   };
 
   return (
-    <section
-      className={`environment-versions resource-settings mt-3 ${CARD_SURFACE}`}
-      aria-label="计算资源"
-    >
-      <h4 className="mt-0 mb-2 text-md font-semibold text-strong">计算资源</h4>
-      {ready && draft && data ? (
-        <form className="resource-allocation m-0" onSubmit={save}>
-          <fieldset
-            disabled={busy}
-            className="resource-fields grid grid-cols-1 sm:grid-cols-2 gap-3 border-0 p-0 mt-2 min-w-0"
-          >
-            <legend className="sr-only">资源配置</legend>
-            <label className="flex flex-col gap-[5px] m-0 min-w-0 text-sm font-semibold text-strong">
-              <span>内存上限</span>
-              <span className="resource-input relative flex items-center gap-1.5">
+    <div className="resource-settings space-y-5">
+      <SettingsGroup
+        title="计算资源"
+        ariaLabel="计算资源"
+        action={
+          data?.running && data.restart_required ? (
+            <button type="button" className={BTN_TEXT} disabled={busy} onClick={apply}>
+              重启生效
+            </button>
+          ) : null
+        }
+      >
+        {ready && draft && data ? (
+          <form className="resource-allocation m-0 divide-y divide-ds-hairline" onSubmit={save}>
+            <SettingsRow
+              label="内存上限"
+              htmlFor="resource-memory-input"
+              searchId="resources.memory"
+              meta={`${data.min_memory_gib || 2}–${data.max_memory_gib ?? "—"} GiB · 默认 ${gib(data.recommended_memory_bytes)}`}
+            >
+              <div className="flex items-center gap-1.5">
                 <input
+                  id="resource-memory-input"
                   aria-label="内存上限（GiB）"
-                  aria-describedby="resource-memory-help"
-                  className={`${INPUT_BASE} pr-[68px] text-base tabular-nums`}
+                  className={`${INPUT_BASE} w-20 h-[30px] px-2 text-right text-sm tabular-nums`}
                   type="number"
                   min={data.min_memory_gib || 2}
                   max={data.max_memory_gib}
                   step="1"
                   required
+                  disabled={busy}
                   value={draft.memory_gib}
                   onChange={(e) => edit("memory_gib", e.target.value)}
                 />
-                <span
-                  aria-hidden="true"
-                  className="absolute right-[26px] text-muted text-xs pointer-events-none font-normal"
-                >
-                  GiB
-                </span>
-              </span>
-              <small
-                id="resource-memory-help"
-                className="text-muted text-xs font-normal leading-[1.45]"
-              >
-                默认 {gib(data.recommended_memory_bytes)}
-                {Number.isFinite(data.max_memory_gib)
-                  ? ` · 可调 ${data.min_memory_gib || 2}–${data.max_memory_gib} GiB`
-                  : ""}
-              </small>
-            </label>
-            <label className="flex flex-col gap-[5px] m-0 min-w-0 text-sm font-semibold text-strong">
-              <span>CPU 上限</span>
-              <span className="resource-input relative flex items-center gap-1.5">
+                <span className="text-xs text-muted w-7">GiB</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              label="CPU 核心"
+              htmlFor="resource-cpu-input"
+              searchId="resources.cpus"
+              meta={`${data.min_cpus || 1}–${data.max_cpus ?? "—"} 核 · 默认 ${data.recommended_cpus} 核`}
+            >
+              <div className="flex items-center gap-1.5">
                 <input
+                  id="resource-cpu-input"
                   aria-label="CPU 逻辑核心数"
-                  aria-describedby="resource-cpu-help"
-                  className={`${INPUT_BASE} pr-[68px] text-base tabular-nums`}
+                  className={`${INPUT_BASE} w-20 h-[30px] px-2 text-right text-sm tabular-nums`}
                   type="number"
                   min={data.min_cpus || 1}
                   max={data.max_cpus}
                   step="1"
                   required
+                  disabled={busy}
                   value={draft.cpus}
                   onChange={(e) => edit("cpus", e.target.value)}
                 />
-                <span
-                  aria-hidden="true"
-                  className="absolute right-[26px] text-muted text-xs pointer-events-none font-normal"
-                >
-                  逻辑核心
-                </span>
+                <span className="text-xs text-muted w-7">核</span>
+              </div>
+            </SettingsRow>
+
+            <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-chrome-dark/45 text-xs">
+              <span className="text-muted" role={saved ? "status" : undefined}>
+                {saved
+                  ? data.running
+                    ? "已保存 · 重启生效"
+                    : "已保存 · 下次启动生效"
+                  : `${draft.automatic ? "默认" : "自定义"}${dirty ? " · 未保存" : ""}`}
               </span>
-              <small
-                id="resource-cpu-help"
-                className="text-muted text-xs font-normal leading-[1.45]"
-              >
-                默认 {data.recommended_cpus} 个
-                {Number.isFinite(data.max_cpus)
-                  ? ` · 可调 ${data.min_cpus || 1}–${data.max_cpus} 个`
-                  : ""}
-              </small>
-            </label>
-          </fieldset>
-          <div className="resource-actions flex items-center flex-wrap gap-x-3 gap-y-2 mt-3">
-            <span className="resource-mode mr-auto text-muted text-xs">
-              {draft.automatic ? "默认配置" : "自定义配置"}
-              {dirty ? " · 未保存" : ""}
-            </span>
-            <button
-              className={`${BTN_TEXT} m-0 text-sm`}
-              type="button"
-              disabled={busy || draft.automatic}
-              onClick={reset}
-            >
-              恢复默认
-            </button>
-            <button className={BTN_PRIMARY} type="submit" disabled={busy || !dirty}>
-              {starting ? "正在保存…" : "保存资源配置"}
-            </button>
+              <div className="flex items-center gap-2">
+                <button
+                  className={BTN_QUIET}
+                  type="button"
+                  disabled={busy || draft.automatic}
+                  onClick={reset}
+                >
+                  恢复默认
+                </button>
+                <button
+                  className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 py-1 text-xs`}
+                  type="submit"
+                  disabled={busy || !dirty}
+                >
+                  {starting ? "保存中" : "保存"}
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : (
+          <div className="px-4 py-3 text-xs text-muted" role="status">
+            {resourceError ? "读取失败" : "读取中…"}
           </div>
-          {(saved || dirty) && (
-            <p
-              role={saved ? "status" : undefined}
-              className={`${FIELD_HELP} resource-save-note mt-1.5 mb-0`}
-            >
-              {saved ? "已保存，" : "保存后，"}
-              {data.running ? "重启环境后生效。" : "下次启动环境时生效。"}
-            </p>
-          )}
-        </form>
-      ) : (
-        !resourceError && (
-          <p role="status" className={FIELD_HELP}>
-            正在读取资源配置…
-          </p>
-        )
-      )}
+        )}
+      </SettingsGroup>
+
       {data?.running && (
-        <div className="resource-runtime mt-4 pt-3 border-t border-line">
-          <div className="resource-runtime-heading flex items-center justify-between flex-wrap gap-1.5 mb-1.5">
-            <h5 className="text-sm font-semibold text-strong m-0">当前运行</h5>
-            {data.restart_required && (
-              <button type="button" className={BTN_TEXT} disabled={busy} onClick={apply}>
-                重启并应用已保存配置
-              </button>
-            )}
-          </div>
-          <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>本次启动的内存上限</span>
-            <strong className="font-medium text-strong tabular-nums">
-              {gib(data.configured_memory_bytes)}
-            </strong>
-          </div>
-          <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>本次启动的 CPU 上限</span>
-            <strong className="font-medium text-strong tabular-nums">
-              {Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 个逻辑核心` : "—"}
-            </strong>
-          </div>
-          <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>环境内存用量</span>
-            <strong className="font-medium text-strong tabular-nums">
-              {fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
-                ? gib(guest.total_bytes - guest.available_bytes)
-                : "等待采样"}
-            </strong>
-          </div>
-          <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>环境当前可用内存总量</span>
-            <strong className="font-medium text-strong tabular-nums">
-              {fresh && guest ? gib(guest.total_bytes) : "—"}
-            </strong>
-          </div>
-          <div className={`${SUMMARY_ROW} py-1.5`}>
-            <span>CPU 使用率</span>
-            <strong className="font-medium text-strong tabular-nums">
-              {fresh &&
-              observation &&
-              typeof observation.cpu_percent === "number" &&
-              Number.isFinite(observation.cpu_percent)
-                ? `${observation.cpu_percent.toFixed(0)}% / ${observation.cpus} 个核心`
-                : "等待采样"}
-            </strong>
-          </div>
+        <SettingsGroup title="运行状态" ariaLabel="运行状态">
+          <SettingsMetricGrid
+            items={[
+              {
+                label: "内存用量",
+                value:
+                  fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
+                    ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}`
+                    : "采样中…",
+              },
+              {
+                label: "CPU",
+                value:
+                  fresh &&
+                  observation &&
+                  typeof observation.cpu_percent === "number" &&
+                  Number.isFinite(observation.cpu_percent)
+                    ? `${observation.cpu_percent.toFixed(0)}%`
+                    : "采样中…",
+                meta: observation?.cpus ? `${observation.cpus} 核` : undefined,
+              },
+              {
+                label: "当前配额",
+                value: `${gib(data.configured_memory_bytes)} · ${Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "—"}`,
+              },
+            ]}
+          />
           {fresh && (guest?.oom_kills ?? 0) > 0 && (
-            <p className={`${FIELD_HELP} mt-2 mb-0`} role="status">
-              启动后因内存不足终止过 {guest?.oom_kills} 个进程，请减少并行重任务或上调内存上限。
+            <p className="m-0 px-4 py-2 text-xs text-warning" role="status">
+              累计 OOM 终止 {guest?.oom_kills} 次
             </p>
           )}
           {(observation?.pressure || observation?.host_pressure) && (
-            <p className={`${FIELD_HELP} mt-2 mb-0`} role="status">
-              {observation.host_pressure
-                ? "主机内存紧张，暂缓扩大分配。"
-                : "环境内存紧张，正在上限内扩容。"}
+            <p className="m-0 px-4 py-2 text-xs text-muted" role="status">
+              {observation.host_pressure ? "宿主机内存紧张" : "客机内存紧张"}
             </p>
           )}
-        </div>
+        </SettingsGroup>
       )}
+
       {(resourceError || observation?.error) && (
         <p role="alert" className={ERROR_BANNER}>
           <SafetyMessage message={resourceError || observation?.error} />
         </p>
       )}
-    </section>
+    </div>
   );
 }

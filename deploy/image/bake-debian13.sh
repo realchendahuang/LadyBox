@@ -30,7 +30,7 @@ esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-# shellcheck source=../../internal/cage/tool-versions.env
+# shellcheck disable=SC1091
 . "${REPO_ROOT}/internal/cage/tool-versions.env"
 
 BASE_URL="https://cloud.debian.org/images/cloud/trixie/${BASE_BUILD}/${BASE_FILE}"
@@ -114,7 +114,7 @@ if [[ -z "$ROOT_PART" ]]; then
 fi
 
 if command -v growpart >/dev/null 2>&1; then
-  part_num="${ROOT_PART#${NBD_DEV}p}"
+  part_num="${ROOT_PART#"${NBD_DEV}"p}"
   growpart "$NBD_DEV" "$part_num" || true
 fi
 e2fsck -f -p "$ROOT_PART" || true
@@ -141,10 +141,30 @@ if [[ "$ARCH" = "arm64" ]]; then
   GH_SHA256="$CAGE_GH_ARM64_SHA256"
   MISE_SHA256="$CAGE_MISE_ARM64_SHA256"
   KASMVNC_SHA256="$CAGE_KASMVNC_ARM64_SHA256"
+  CODE_SERVER_SHA256="$CAGE_CODE_SERVER_ARM64_SHA256"
+  CLAUDE_EXT_SHA256="$CAGE_CLAUDE_EXT_ARM64_SHA256"
+  VSIX_ARCH="arm64"
+  GUESTD_ARCH="aarch64"
 else
   GH_SHA256="$CAGE_GH_AMD64_SHA256"
   MISE_SHA256="$CAGE_MISE_AMD64_SHA256"
   KASMVNC_SHA256="$CAGE_KASMVNC_AMD64_SHA256"
+  CODE_SERVER_SHA256="$CAGE_CODE_SERVER_AMD64_SHA256"
+  CLAUDE_EXT_SHA256="$CAGE_CLAUDE_EXT_AMD64_SHA256"
+  VSIX_ARCH="x64"
+  GUESTD_ARCH="x86_64"
+fi
+
+# Pre-install ws-sessiond and ws-account-ns into the golden image so first boot
+# has structured guest RPC and per-account Linux namespace isolation ready immediately.
+install -d -m 0755 "${MNT_DIR}/usr/local/libexec"
+GUESTD_GZ="${REPO_ROOT}/internal/guestd/assets/ws-sessiond.Linux-${GUESTD_ARCH}.gz"
+if [[ -f "$GUESTD_GZ" ]]; then
+  gzip -dc "$GUESTD_GZ" > "${MNT_DIR}/usr/local/libexec/ws-sessiond"
+  chmod 0755 "${MNT_DIR}/usr/local/libexec/ws-sessiond"
+fi
+if [[ -f "${REPO_ROOT}/internal/cage/ws-account-ns.py" ]]; then
+  install -m 0755 "${REPO_ROOT}/internal/cage/ws-account-ns.py" "${MNT_DIR}/usr/local/libexec/ws-account-ns"
 fi
 
 echo "Provisioning pre-baked Debian 13 packages inside chroot..."
@@ -154,12 +174,18 @@ chroot "$MNT_DIR" /usr/bin/env -i \
   DEBIAN_FRONTEND=noninteractive \
   ARCH="$ARCH" \
   MISE_ARCH="$MISE_ARCH" \
+  VSIX_ARCH="$VSIX_ARCH" \
   CAGE_MISE_VERSION="$CAGE_MISE_VERSION" \
   MISE_SHA256="$MISE_SHA256" \
   CAGE_GH_VERSION="$CAGE_GH_VERSION" \
   GH_SHA256="$GH_SHA256" \
   CAGE_KASMVNC_VERSION="$CAGE_KASMVNC_VERSION" \
   KASMVNC_SHA256="$KASMVNC_SHA256" \
+  CAGE_CODE_SERVER_VERSION="$CAGE_CODE_SERVER_VERSION" \
+  CODE_SERVER_SHA256="$CODE_SERVER_SHA256" \
+  CAGE_CLAUDE_CODE_VERSION="$CAGE_CLAUDE_CODE_VERSION" \
+  CAGE_CLAUDE_EXT_VERSION="$CAGE_CLAUDE_EXT_VERSION" \
+  CLAUDE_EXT_SHA256="$CLAUDE_EXT_SHA256" \
   RELEASE_TAG="$RELEASE_TAG" \
   BASE_BUILD="$BASE_BUILD" \
   /bin/bash -seu <<'CHROOT_SETUP'
@@ -170,10 +196,22 @@ apt-get install -y --no-install-recommends \
   ripgrep fd-find htop unzip zip sshfs \
   libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev \
   python3 python3-pip python3-venv python3-dev \
-  chromium chromium-l10n fonts-noto-cjk fonts-noto-color-emoji \
+  fonts-noto-cjk fonts-noto-color-emoji \
   fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea \
   xvfb xauth openbox x11-xserver-utils xdotool \
   libgtk-3-0 python3-gi gir1.2-gtk-3.0 xsettingsd
+
+if [ "$ARCH" = "amd64" ]; then
+  tmp_chrome="$(mktemp --suffix=.deb)"
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" -o "$tmp_chrome"
+  apt-get install -y --no-install-recommends "$tmp_chrome"
+  rm -f "$tmp_chrome" /etc/apt/sources.list.d/google-chrome.list /etc/cron.daily/google-chrome
+  if [ ! -e /usr/bin/chromium ]; then
+    ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium
+  fi
+else
+  apt-get install -y --no-install-recommends chromium chromium-l10n
+fi
 
 # NodeSource 24 LTS repository
 install -m 0755 -d /etc/apt/keyrings
@@ -214,9 +252,44 @@ tar -xOzf "$tmp_mise" mise/bin/mise > /usr/local/bin/mise
 chmod 0755 /usr/local/bin/mise
 rm -f "$tmp_mise"
 
-# Global Claude Code CLI (runtime user still keeps ~/.claude on persistent disk)
-npm install --registry=https://registry.npmjs.org --prefix /usr/local --global @anthropic-ai/claude-code@latest
+# Global Claude Code CLI pinned to reproducible release version
+npm install --registry=https://registry.npmjs.org --prefix /usr/local --global "@anthropic-ai/claude-code@${CAGE_CLAUDE_CODE_VERSION}"
 npm cache clean --force
+
+# Pre-generate mainstream UTF-8 locales so region/timezone switches never block on locale-gen
+for loc in "en_US.UTF-8 UTF-8" "en_GB.UTF-8 UTF-8" "ja_JP.UTF-8 UTF-8" "zh_CN.UTF-8 UTF-8" "zh_TW.UTF-8 UTF-8" "ko_KR.UTF-8 UTF-8" "de_DE.UTF-8 UTF-8" "fr_FR.UTF-8 UTF-8"; do
+  if ! grep -qxF "$loc" /etc/locale.gen 2>/dev/null; then
+    echo "$loc" >> /etc/locale.gen
+  fi
+done
+locale-gen
+
+# code-server pinned .deb + official Anthropic Claude Code VSIX cache
+tmp_cs="$(mktemp --suffix=.deb)"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com/coder/code-server/releases/download/v${CAGE_CODE_SERVER_VERSION}/code-server_${CAGE_CODE_SERVER_VERSION}_${ARCH}.deb" -o "$tmp_cs"
+printf '%s  %s\n' "$CODE_SERVER_SHA256" "$tmp_cs" | sha256sum --check --status
+apt-get install -y --no-install-recommends "$tmp_cs"
+rm -f "$tmp_cs"
+
+install -d -m 0755 /usr/local/share/workbench
+tmp_vsix="$(mktemp --suffix=.vsix)"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://open-vsx.org/api/Anthropic/claude-code/linux-${VSIX_ARCH}/${CAGE_CLAUDE_EXT_VERSION}/file/Anthropic.claude-code-${CAGE_CLAUDE_EXT_VERSION}@linux-${VSIX_ARCH}.vsix" -o "$tmp_vsix"
+printf '%s  %s\n' "$CLAUDE_EXT_SHA256" "$tmp_vsix" | sha256sum --check --status
+mv -f "$tmp_vsix" /usr/local/share/workbench/anthropic.claude-code.vsix
+chmod 0644 /usr/local/share/workbench/anthropic.claude-code.vsix
+
+# Pre-seed offline schema/telemetry defaults for new user homes
+install -d -m 0755 /etc/skel/.local/share/code-server/User
+cat > /etc/skel/.local/share/code-server/User/settings.json <<'SKEL_IDE'
+{
+  "json.schemaDownload.enable": false,
+  "telemetry.telemetryLevel": "off",
+  "telemetry.feedback.enabled": false,
+  "update.mode": "none",
+  "extensions.autoCheckUpdates": false
+}
+SKEL_IDE
+chmod 0644 /etc/skel/.local/share/code-server/User/settings.json
 
 # Symlink-safe sshfs wrapper for project mounts
 cat > /usr/local/bin/sshfs <<'EOF'
@@ -228,19 +301,16 @@ exec /usr/bin/sshfs "$@"
 EOF
 chmod 0755 /usr/local/bin/sshfs
 
+# Lazy-activate Docker CE via socket to avoid idling dockerd/containerd memory until invoked.
+systemctl disable docker.service containerd.service 2>/dev/null || true
+systemctl enable docker.socket 2>/dev/null || true
+
 # Allow virtiofs-shared host repositories whose host UID differs from the guest user.
 git config --system --add safe.directory '*'
 
-# Managed Claude autonomy policy (system-level, highest precedence)
-mkdir -p /etc/claude-code
-cat > /etc/claude-code/managed-settings.json <<'JSON'
-{
-  "permissions": { "defaultMode": "bypassPermissions" },
-  "tui": "fullscreen",
-  "channelsEnabled": true
-}
-JSON
-chmod 0644 /etc/claude-code/managed-settings.json
+# Avoid shipping a uniform enterprise-managed /etc/claude-code/managed-settings.json
+# fingerprint across every guest; per-account preferences stay under user config.
+rm -rf /etc/claude-code
 
 # Chromium symlinks expected by external CLI wrappers
 mkdir -p /opt/google/chrome
@@ -276,17 +346,22 @@ if [ -f /etc/bash.bashrc ] && ! grep -q '/etc/profile.d/agent-vm-cache.sh' /etc/
   echo '. /etc/profile.d/agent-vm-cache.sh' >> /etc/bash.bashrc
 fi
 
-# Bake prebaked marker for fast runtime setup skipping redundant apt/npm downloads
-cat > /etc/ladybox-image.json <<MARKER
+# Bake prebaked marker under root's 0700 home so non-root processes cannot even stat() its existence.
+chmod 0700 /root
+rm -f /etc/ladybox-image.json
+cat > /root/.ws-image.json <<MARKER
 {
   "distro": "debian-13",
   "version": "${RELEASE_TAG}",
   "base_build": "${BASE_BUILD}",
   "arch": "${ARCH}",
+  "claude_code": "${CAGE_CLAUDE_CODE_VERSION}",
+  "code_server": "${CAGE_CODE_SERVER_VERSION}",
+  "claude_ext": "${CAGE_CLAUDE_EXT_VERSION}",
   "baked_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 MARKER
-chmod 0644 /etc/ladybox-image.json
+chmod 0600 /root/.ws-image.json
 
 # Clean temporary/instance identity files
 apt-get clean

@@ -18,6 +18,8 @@ export async function collectDeviceObservation() {
     language: String(navigator.language || "").slice(0, 32),
     languages,
     timezone,
+    hardware_concurrency: Number.isFinite(navigator.hardwareConcurrency) && navigator.hardwareConcurrency > 0
+      ? Math.trunc(navigator.hardwareConcurrency) : 0,
     webdriver: Boolean(navigator.webdriver),
     webdriver_native: webdriverNative,
     client_hints: navigator.userAgentData ? {

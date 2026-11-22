@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Folder, ListFilter, RefreshCw, Search, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, apiClient, unwrapApi } from "./api";
+import { useControlWSConnected } from "./api/control-ws";
 import { queryClient as appQueryClient, queryKeys } from "./api/query-client";
 import { InlineSelect } from "./inline-select";
 
@@ -28,8 +29,23 @@ export type DesktopSessionRequestFn = (
   options?: { body?: unknown },
 ) => Promise<CLISessionsResponse>;
 
-export const desktopSessionRequest: DesktopSessionRequestFn = (path, options = {}) =>
-  api<CLISessionsResponse>(`/cli${path}`, options.body);
+export const desktopSessionRequest: DesktopSessionRequestFn = async (path, options = {}) => {
+  if (path === "/sessions" && options.body === undefined) {
+    return (await unwrapApi(
+      apiClient.GET("/api/cli/sessions"),
+      "/cli/sessions",
+      "GET",
+    )) as CLISessionsResponse;
+  }
+  if (path === "/sessions?archived=true" && options.body === undefined) {
+    return (await unwrapApi(
+      apiClient.GET("/api/cli/sessions", { params: { query: { archived: "true" } } }),
+      "/cli/sessions?archived=true",
+      "GET",
+    )) as CLISessionsResponse;
+  }
+  return api<CLISessionsResponse>(`/cli${path}`, options.body);
+};
 
 export function sessionsChanged(): void {
   void appQueryClient.invalidateQueries({ queryKey: queryKeys.cliSessions.all() });
@@ -57,7 +73,7 @@ const archiveFilters: Record<string, string> = {
 };
 
 const ARCHIVE_BTN_CLASS =
-  "archive-button inline-flex items-center justify-center gap-[5px] min-h-control-sm [.phone-workspace_&]:min-h-[40px] px-3 py-[3px] bg-paper text-inherit border border-ds-card-border rounded-pill text-xs font-[450] whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1";
+  "archive-button inline-flex items-center justify-center gap-[5px] min-h-control-sm h-7 [.phone-workspace_&]:min-h-[40px] px-2.5 py-1 bg-transparent text-inherit border border-ds-card-border rounded-md text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-strong/35";
 
 interface ArchiveSelectionProps {
   items: CLISession[];
@@ -114,13 +130,14 @@ export function useCLISessions(enabled: boolean, visible: boolean): UseCLISessio
   const [error, setError] = useState("");
   const active = Boolean(enabled && visible);
 
+  const wsConnected = useControlWSConnected();
   const queryKey = queryKeys.cliSessions.list();
   const { isFetching, refetch } = useQuery({
     queryKey,
     enabled: active,
     staleTime: 0,
     retry: false,
-    refetchInterval: 5000,
+    refetchInterval: wsConnected ? false : 10_000,
     queryFn: async () => {
       try {
         const result = await desktopSessionRequest("/sessions");
@@ -186,6 +203,7 @@ export function ArchivedSessions({
   const requestRef = useRef(request);
   requestRef.current = request;
 
+  const wsConnected = useControlWSConnected();
   const archivedKey = [
     ...queryKeys.cliSessions.archived(),
     request === desktopSessionRequest ? "desktop" : "custom",
@@ -196,7 +214,7 @@ export function ArchivedSessions({
     enabled: !busy,
     staleTime: 0,
     retry: false,
-    refetchInterval: !busy ? 5000 : false,
+    refetchInterval: !busy && !wsConnected ? 10_000 : false,
     queryFn: async () => {
       try {
         const result = await requestRef.current("/sessions?archived=true");
@@ -335,11 +353,11 @@ export function ArchivedSessions({
       className="archived-sessions grid gap-3 min-w-0 w-full max-w-[920px] mx-auto [&_:is(h2,h3,h4,p)]:m-0"
       aria-label="已归档会话"
     >
-      <h2 className="archive-page-title hidden [.mobile-session-settings_&]:block [.mobile-session-settings_&]:text-[16px]">
-        已归档会话
+      <h2 className="archive-page-title mb-2 text-[24px] leading-[1.25] font-semibold tracking-[-0.02em] text-strong [.mobile-session-settings_&]:text-[18px]">
+        归档会话
       </h2>
       <div className="archive-toolbar grid grid-cols-[minmax(160px,2fr)_minmax(110px,1fr)_minmax(120px,1.1fr)] max-[650px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 items-start [&_.inline-select]:flex [&_.inline-select]:w-full [&_.inline-select]:text-sm [&_.inline-select-trigger]:flex [&_.inline-select-trigger]:items-center [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:h-control-md [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger[aria-expanded=true]_.archive-filter-label_svg]:rotate-0">
-        <div className="archive-search flex items-center gap-2 min-w-0 max-[650px]:col-span-full border border-ds-card-border rounded-pill px-3 bg-ds-control-bg text-muted focus-within:border-focus">
+        <div className="archive-search flex items-center gap-2 min-w-0 max-[650px]:col-span-full border border-ds-card-border rounded-md px-2.5 bg-input text-muted focus-within:border-strong/35">
           <Search size={14} className="flex-none" aria-hidden="true" />
           <input
             type="search"
@@ -421,7 +439,7 @@ export function ArchivedSessions({
             </button>
             <button
               type="button"
-              className="archive-restore inline-flex items-center justify-center min-h-control-sm px-3 py-[3px] border border-ds-card-border rounded-pill bg-paper text-ink text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default"
+              className="archive-restore inline-flex items-center justify-center min-h-control-sm h-7 px-2.5 py-1 border border-ds-card-border rounded-md bg-transparent text-ink text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default"
               disabled={busy || !selectedItems.length || hasDeleting}
               onClick={() => change(selectedItems, "restore")}
             >
@@ -531,7 +549,7 @@ export function ArchivedSessions({
             </h3>
             <span className="text-xs whitespace-nowrap">{items.length} 个会话</span>
           </header>
-          <div className="archive-project-list border border-ds-card-border rounded-lg px-4 bg-ds-card">
+          <div className="archive-project-list border border-ds-card-border rounded-xl px-4 bg-ds-card">
             {items.map((session) => {
               const date = session.updated_at ? new Date(session.updated_at) : null;
               return (
@@ -577,7 +595,7 @@ export function ArchivedSessions({
                       </button>
                       <button
                         type="button"
-                        className="archive-restore inline-flex items-center justify-center min-h-control-sm px-3 py-[3px] border border-ds-card-border rounded-pill bg-paper text-ink text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default"
+                        className="archive-restore inline-flex items-center justify-center min-h-control-sm h-7 px-2.5 py-1 border border-ds-card-border rounded-md bg-transparent text-ink text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default"
                         disabled={busy || session.deleting}
                         onClick={() => change([session], "restore")}
                       >

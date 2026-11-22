@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -308,4 +309,84 @@ func TestClaudeBoundExitNodeSharedExitWarning(t *testing.T) {
 	if err != nil || panel.SharedExitWarning != "" {
 		t.Fatalf("expected no shared exit warning with distinct exit nodes, got %q (%v)", panel.SharedExitWarning, err)
 	}
+}
+
+func TestExclusiveBoundExitNodeAndAutoSwitchOnQuotaExhaustion(t *testing.T) {
+	h := newTestHarness(t)
+	h.runtime.SetReady(true)
+
+	p, err := managedproxy.Load(h.runtime.Profile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlNodes := `proxies:
+  - {name: us-res-1, type: socks5, server: 127.0.0.1, port: 1081}
+  - {name: us-res-2, type: socks5, server: 127.0.0.1, port: 1082}
+`
+	if err := p.Import("residential", "", []byte(yamlNodes), "res", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	node1 := p.Sources[0].Nodes[0]
+	node2 := p.Sources[0].Nodes[1]
+	p.Selected = node1.ID
+	if err := p.Save(h.runtime.Profile()); err != nil {
+		t.Fatal(err)
+	}
+
+	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	now := time.Now()
+	list := claudeAccountList{
+		Accounts: []ClaudeAccount{
+			{ID: aID, Label: "Acct1", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, BoundExitNode: "us-res-1"},
+			{ID: bID, Label: "Acct2", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, BoundExitNode: "us-res-2"},
+		},
+	}
+	if err := h.svc.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+
+	// Binding two enabled accounts to the same exit node (even by ID vs Name) must be rejected (HTTP 409).
+	w := h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"update","id":"`+bID+`","bound_exit_node":"`+node1.ID+`"}`, true)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 when binding two enabled accounts to same exit node, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Mark Acct1 (on active us-res-1) as 100% quota exhausted, while Acct2 (on us-res-2) has headroom.
+	list.Accounts[0].Quota = &core.ClaudeQuota{
+		ObservedAt: now.Unix(),
+		FiveHour:   &core.ClaudeWindow{UsedPercentage: 100, ResetsAt: now.Add(2 * time.Hour).Unix(), ObservedAt: now.Unix()},
+	}
+	list.Accounts[1].Quota = &core.ClaudeQuota{
+		ObservedAt: now.Unix(),
+		FiveHour:   &core.ClaudeWindow{UsedPercentage: 15, ResetsAt: now.Add(2 * time.Hour).Unix(), ObservedAt: now.Unix()},
+	}
+	if err := h.svc.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+
+	var switchedTo string
+	h.svc.deps.ExitSwitcher = func(_ context.Context, nodeIDOrName string) error {
+		switchedTo = nodeIDOrName
+		loaded, loadErr := managedproxy.Load(h.runtime.Profile())
+		if loadErr != nil {
+			return loadErr
+		}
+		target, ok := loaded.FindByIDOrName(nodeIDOrName)
+		if !ok {
+			return errors.New("unknown node")
+		}
+		loaded.Selected = target.ID
+		return loaded.Save(h.runtime.Profile())
+	}
+
+	sel, err := h.svc.allocateClaudeAccount(list, "", func(context.Context, []string) (map[string]claudeGuestQuota, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatalf("expected automatic serial exit switch on quota exhaustion, got error: %v", err)
+	}
+	if sel.ID != bID || switchedTo != "us-res-2" {
+		t.Fatalf("expected Acct2 (%s) after switching to us-res-2, got sel=%+v switchedTo=%q", bID, sel, switchedTo)
+	}
+	_ = node2
 }

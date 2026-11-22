@@ -79,6 +79,12 @@ func vendorSerial(vendor string, digest [32]byte, salt int) string {
 // SMBIOSProfile deterministically selects a realistic OEM Type 1/2/3 SMBIOS
 // profile from the embedded hardware catalog for the given environment UUID.
 func SMBIOSProfile(seed string) SMBIOS {
+	return SMBIOSProfileForIdentity(seed, "")
+}
+
+// SMBIOSProfileForIdentity selects a realistic OEM Type 1/2/3 SMBIOS profile
+// that stays vendor/model-coherent with hostname when hostname carries an OEM stem.
+func SMBIOSProfileForIdentity(seed, hostname string) SMBIOS {
 	digest := sha256.Sum256([]byte("smbios:" + seed))
 	catalog, err := loadHardwareCatalog()
 	if err != nil || len(catalog.computers) == 0 {
@@ -96,8 +102,9 @@ func SMBIOSProfile(seed string) SMBIOS {
 		}
 	}
 
-	idx := int(binary.BigEndian.Uint32(digest[:4]) % uint32(len(catalog.computers)))
-	comp := catalog.computers[idx]
+	candidates := filterComputersForHostname(catalog.computers, hostname)
+	idx := int(binary.BigEndian.Uint32(digest[:4]) % uint32(len(candidates)))
+	comp := candidates[idx]
 	mfg := smbiosVendorName(comp.vendor)
 	model := sanitizeSMBIOSToken(comp.model)
 	sysSerial := vendorSerial(comp.vendor, digest, 4)
@@ -147,4 +154,44 @@ func SMBIOSProfile(seed string) SMBIOS {
 		ChassisManufacturer:   mfg,
 		ChassisSerial:         vendorSerial(comp.vendor, digest, 20),
 	}
+}
+
+func filterComputersForHostname(computers []hardwareProfile, hostname string) []hardwareProfile {
+	stem, _, _ := strings.Cut(strings.TrimSpace(hostname), "-")
+	if stem == "" {
+		return computers
+	}
+	upperStem := strings.ToUpper(stem)
+	lowerStem := strings.ToLower(stem)
+	var byPrefix []hardwareProfile
+	for _, c := range computers {
+		if c.prefix == upperStem {
+			byPrefix = append(byPrefix, c)
+		}
+	}
+	if len(byPrefix) > 0 {
+		return byPrefix
+	}
+	var wantVendor, wantSubstr string
+	switch lowerStem {
+	case "thinkpad":
+		wantVendor, wantSubstr = "Lenovo", "thinkpad"
+	case "xps", "latitude", "precision":
+		wantVendor, wantSubstr = "Dell", lowerStem
+	case "elitebook":
+		wantVendor, wantSubstr = "HP", "elitebook"
+	}
+	if wantVendor == "" {
+		return computers
+	}
+	var matched []hardwareProfile
+	for _, c := range computers {
+		if c.vendor == wantVendor && strings.Contains(strings.ToLower(c.model), wantSubstr) {
+			matched = append(matched, c)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return computers
 }

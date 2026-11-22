@@ -472,7 +472,7 @@ func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir
 	if s.deps.Guest == nil {
 		return false, nil
 	}
-	checkCmd := "if [ \"$(findmnt -n -o FSTYPE --mountpoint " + quotedGuestDir + " 2>/dev/null)\" = virtiofs ] && [ \"$(cat -- " + shellescape.Quote(probeGuest) + " 2>/dev/null)\" = " + shellescape.Quote(challenge) + " ]; then echo virtiofs; fi"
+	checkCmd := "if [ \"$(findmnt -n -o FSTYPE --mountpoint " + quotedGuestDir + " 2>/dev/null | tail -n 1)\" = virtiofs ] && [ \"$(cat -- " + shellescape.Quote(probeGuest) + " 2>/dev/null)\" = " + shellescape.Quote(challenge) + " ]; then echo virtiofs; fi"
 	out, err := s.deps.Guest.Guest(ctx, checkCmd)
 	if err != nil {
 		return false, nil

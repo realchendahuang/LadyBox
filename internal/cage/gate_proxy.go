@@ -71,9 +71,9 @@ func GateProxyWithPeerCheck(gate *EgressGate, token string, peerCheck func(remot
 		}
 		return gate.dialDNS(ctx, "tcp", net.JoinHostPort(strings.TrimSuffix(host, "."), port))
 	}
-	transport := &http.Transport{Proxy: nil, DialContext: dial, DisableKeepAlives: true,
+	transport := &http.Transport{Proxy: nil, DialContext: dial, MaxIdleConns: 64, MaxIdleConnsPerHost: 16, IdleConnTimeout: 30 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
-	slots := make(chan struct{}, 64)
+	slots := make(chan struct{}, 256)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provided := []byte(r.Header.Get("Proxy-Authorization"))
 		authenticated := false

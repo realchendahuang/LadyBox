@@ -37,6 +37,8 @@ var ErrControllerUnavailable = errors.New("control service is unavailable")
 // ControlFile describes the on-disk control.json record written by a running workbench server.
 type ControlFile struct {
 	Port       int                `json:"port"`
+	IDEPort    int                `json:"ide_port,omitempty"`
+	IDEOrigin  string             `json:"ide_origin,omitempty"`
 	Token      string             `json:"token"`
 	PID        int                `json:"pid"`
 	Controller ControllerIdentity `json:"controller"`
@@ -68,6 +70,8 @@ type LaunchResponse struct {
 	ConfigPath     string             `json:"config_path,omitempty"`
 	DesktopGateway bool               `json:"desktop_gateway,omitempty"`
 	URL            string             `json:"url"`
+	IDEPort        int                `json:"ide_port,omitempty"`
+	IDEOrigin      string             `json:"ide_origin,omitempty"`
 	Controller     ControllerIdentity `json:"controller"`
 }
 
@@ -89,6 +93,8 @@ type ClientContext struct {
 	InstanceID     string            `json:"instance_id,omitempty"`
 	ServerPlatform string            `json:"server_platform"`
 	Name           string            `json:"name,omitempty"`
+	IDEPort        int               `json:"ide_port,omitempty"`
+	IDEOrigin      string            `json:"ide_origin,omitempty"`
 }
 
 // DesktopConfigPath returns the desktop-entry profile's config.json path for fullConfig.

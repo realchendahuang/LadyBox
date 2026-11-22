@@ -72,6 +72,18 @@ func TestSecurityAndAuthMiddlewares(t *testing.T) {
 		t.Fatalf("missing security headers: %+v", w.Header())
 	}
 
+	// 2b. Scoped frame-src allows explicitly passed loopback IDE origin while keeping frame-ancestors 'none'.
+	scopedRouter := gin.New()
+	scopedRouter.Use(HostCheck(origin), SecurityHeaders(origin, "http://localhost:19999"))
+	scopedRouter.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ready": true}) })
+	req = httptest.NewRequest(http.MethodGet, origin+"/healthz", nil)
+	w = httptest.NewRecorder()
+	scopedRouter.ServeHTTP(w, req)
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-src http://localhost:19999") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("unexpected scoped CSP: %s", csp)
+	}
+
 	// 3. Session auth blocks unauthenticated /api/status.
 	req = httptest.NewRequest(http.MethodGet, origin+"/api/status", nil)
 	w = httptest.NewRecorder()

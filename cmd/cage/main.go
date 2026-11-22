@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/cli"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
@@ -48,6 +50,7 @@ ladybox claude        Run Claude Code in the shared environment
 ladybox stop          Stop the shared Lady Box environment and its proxy core
                       --keep-proxy keeps the core running for an environment restart
 ladybox list          List this profile's VMs
+ladybox isolate-profile  Provision a per-account CoW isolated profile with dedicated proxy port
 ladybox doctor        Diagnose the VM
 ladybox diagnostics --json PATH.zip   Export a redacted diagnostic bundle
 ladybox version       Print this build's version. --min VERSION fails if older
@@ -117,6 +120,13 @@ func run() int {
 		if _, err := limaembed.WriteShare(dir); err != nil {
 			return fail(err)
 		}
+		guestdBin, err := guestd.Binary(runtime.GOARCH)
+		if err != nil {
+			return fail(err)
+		}
+		if !bytes.HasPrefix(guestdBin, []byte("\x7fELF")) {
+			return fail(errors.New("embedded ws-sessiond asset is not a Linux ELF binary"))
+		}
 		return 0
 	}
 	if err := host.ConfigureWindowsRuntime(); err != nil {
@@ -148,6 +158,9 @@ func run() int {
 			return 1
 		}
 		return 0
+	}
+	if args[0] == "isolate-profile" {
+		return runIsolateProfile(filepath.Dir(path), args[1:])
 	}
 	if args[0] == "diagnostics" {
 		connection := ""
@@ -388,7 +401,7 @@ func run() int {
 	}
 	// Every Cage operation targets this profile's one persistent environment.
 	switch args[0] {
-	case "up", "login", "shell", "run", "claude", "stop", "doctor", "access", "name":
+	case "up", "login", "shell", "run", "claude", "stop", "doctor", "access", "name", "update-tools":
 		directory := cage.EnvironmentDir(filepath.Dir(path))
 		if err := os.MkdirAll(directory, 0700); err != nil {
 			return fail(err)

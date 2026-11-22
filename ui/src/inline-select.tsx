@@ -202,7 +202,7 @@ export function InlineSelect({
       role="listbox"
       tabIndex={-1}
       aria-label={`${props["aria-label"] || ""}选项`}
-      className="inline-select-list fixed z-[10000] grid gap-0.5 box-border m-0 p-1.5 max-h-[min(15rem,36vh)] overflow-auto border border-ds-card-border rounded-md bg-paper text-ink text-sm font-normal leading-[1.4] text-start shadow-popover overscroll-contain"
+      className="inline-select-list fixed z-[10000] grid gap-0.5 box-border m-0 p-1 max-h-[min(15rem,36vh)] overflow-auto border border-ds-card-border rounded-md bg-chrome text-ink text-sm font-normal leading-[1.4] text-start shadow-popover overscroll-contain"
       style={position}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => event.preventDefault()}
@@ -227,7 +227,7 @@ export function InlineSelect({
             data-active={index === active || undefined}
             aria-disabled={item.disabled}
             aria-selected={item === selected}
-            className="flex items-center justify-between gap-2 min-h-[30px] px-2.5 py-[5px] rounded-sm break-words cursor-[var(--control-cursor,default)] transition-colors duration-100 motion-reduce:transition-none aria-[selected=true]:font-[550] aria-[selected=true]:text-link aria-[selected=true]:bg-ds-brand-soft data-[active]:bg-hover aria-[disabled=true]:text-muted aria-[disabled=true]:opacity-60"
+            className="flex items-center justify-between gap-2 min-h-[28px] px-2 py-1 rounded-sm break-words cursor-[var(--control-cursor,default)] aria-[selected=true]:font-medium aria-[selected=true]:text-strong data-[active]:bg-hover aria-[disabled=true]:text-muted aria-[disabled=true]:opacity-60"
             onPointerMove={() => {
               if (!item.disabled && cursor !== item.value) setCursor(item.value);
             }}
@@ -269,7 +269,7 @@ export function InlineSelect({
           aria-autocomplete="list"
           autoComplete="off"
           value={stringValue}
-          className="w-full min-w-0 h-control-md px-2.5 border border-ds-card-border rounded-sm bg-input text-strong text-base font-normal focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 disabled:opacity-45"
+          className="w-full min-w-0 h-control-md px-2.5 border border-ds-card-border rounded-md bg-input text-strong text-base font-normal focus-visible:outline-none focus-visible:border-strong/35 disabled:opacity-45"
           onKeyDown={keydown}
           onClick={show}
           onChange={(event) => {
@@ -291,7 +291,7 @@ export function InlineSelect({
           aria-expanded={visible}
           aria-controls={visible ? id : undefined}
           aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
-          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md px-2.5 border border-ds-card-border rounded-sm bg-input text-strong text-base font-[450] leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color,box-shadow] duration-150 hover:enabled:bg-hover hover:enabled:border-line aria-[expanded=true]:border-focus aria-[expanded=true]:shadow-[0_0_0_2px_color-mix(in_srgb,var(--focus)_16%,transparent)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-muted [&>svg]:transition-transform [&>svg]:duration-150 aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
+          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md h-control-md px-2.5 border border-ds-card-border rounded-md bg-input text-strong text-sm font-normal leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color] duration-150 hover:enabled:bg-hover hover:enabled:border-strong/25 aria-[expanded=true]:border-strong/35 disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-strong/35 [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-muted [&>svg]:transition-transform [&>svg]:duration-150 aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
           onKeyDown={keydown}
           onClick={() => {
             control.current?.focus();

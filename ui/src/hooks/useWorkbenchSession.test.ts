@@ -27,6 +27,26 @@ const wsState: ControlWSState = {
 
 vi.mock("../api", () => ({
   api: (path: string, body?: unknown, ...args: unknown[]) => mockApi(path, body, ...args),
+  apiClient: {
+    GET: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, "")),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (
+      url: string,
+      options?: { params?: { path?: Record<string, string> }; body?: unknown },
+    ) => {
+      let resolved = url.replace(/^\/api/, "");
+      for (const [key, value] of Object.entries(options?.params?.path ?? {})) {
+        resolved = resolved.replace(`{${key}}`, value);
+      }
+      return {
+        data: await mockApi(resolved, options?.body ?? {}),
+        response: { ok: true, status: 200 },
+      };
+    },
+  },
+  unwrapApi: async <T>(promise: Promise<{ data?: T }>) => (await promise).data as T,
   native: (action: string, ...args: unknown[]) => mockNative(action, ...args),
   nativeAvailable: () => mockNativeAvailable,
 }));

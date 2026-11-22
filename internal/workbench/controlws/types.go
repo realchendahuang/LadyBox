@@ -20,9 +20,11 @@ const (
 	EventSafety         EventType = "safety"
 	EventClaudeAccounts EventType = "claude.accounts"
 	EventDiagnostics    EventType = "diagnostics"
+	EventIDEStatus      EventType = "ide.status"
+	EventIDESessions    EventType = "ide.sessions"
 )
 
-// AllTopics lists the six domain event streams multiplexed over /api/control/ws.
+// AllTopics lists the domain event streams multiplexed over /api/control/ws.
 var AllTopics = []EventType{
 	EventStatus,
 	EventBrowserEvent,
@@ -30,6 +32,8 @@ var AllTopics = []EventType{
 	EventSafety,
 	EventClaudeAccounts,
 	EventDiagnostics,
+	EventIDEStatus,
+	EventIDESessions,
 }
 
 // Envelope is the sequence-numbered JSON frame emitted on /api/control/ws.
@@ -121,4 +125,26 @@ type DiagnosticsPayload struct {
 	Message   string `json:"message,omitempty"`
 	SizeBytes int64  `json:"size_bytes,omitempty"`
 	Count     int    `json:"count,omitempty"`
+}
+
+// IDEStatusPayload pushes availability, layout mode, active project, and account updates for code-server.
+type IDEStatusPayload struct {
+	Available         bool   `json:"available"`
+	Running           bool   `json:"running"`
+	Origin            string `json:"origin,omitempty"`
+	Port              int    `json:"port,omitempty"`
+	Mode              string `json:"mode,omitempty"`
+	ActiveProject     string `json:"active_project,omitempty"`
+	ActiveAccountID   string `json:"active_account_id,omitempty"`
+	CodeServerVersion string `json:"code_server_version,omitempty"`
+	ClaudeExtVersion  string `json:"claude_ext_version,omitempty"`
+	Error             string `json:"error,omitempty"`
+}
+
+// IDESessionsPayload pushes incremental guest Claude session index updates grouped by project.
+type IDESessionsPayload struct {
+	Projects      json.RawMessage `json:"projects"`
+	ActiveProject string          `json:"active_project,omitempty"`
+	UpdatedAt     string          `json:"updated_at"`
+	Error         string          `json:"error,omitempty"`
 }

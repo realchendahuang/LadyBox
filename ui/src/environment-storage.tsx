@@ -1,17 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, native, nativeAvailable } from "./api";
+import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
-import {
-  BTN_BASE,
-  CARD_SURFACE,
-  ERROR_BANNER,
-  FIELD_HELP,
-  INPUT_BASE,
-  SUMMARY_ROW,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { SettingsGroup, SettingsRow } from "./features/settings/SettingsPrimitives";
+import { BTN_QUIET, ERROR_BANNER, INPUT_BASE, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
@@ -75,14 +68,12 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
     {
       queryKey: storageQueryKey,
       enabled: !skipRead,
-      queryFn: ({ signal }) =>
-        api<EnvironmentStorageLocation>(
+      queryFn: async ({ signal }) =>
+        (await unwrapApi(
+          apiClient.GET("/api/environment/storage", { signal }),
           "/environment/storage",
-          undefined,
-          undefined,
-          {},
-          { signal },
-        ),
+          "GET",
+        )) as EnvironmentStorageLocation,
     },
     activeQueryClient,
   );
@@ -125,7 +116,13 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
   >(
     {
       mutationFn: ({ path, previous, migrate }) =>
-        api<{ id: string }>("/environment/storage", { directory: path, previous, migrate }),
+        unwrapApi(
+          apiClient.POST("/api/environment/storage", {
+            body: { directory: path, previous, migrate },
+          }),
+          "/environment/storage",
+          "POST",
+        ),
       onMutate: () => setActionError(""),
       onSuccess: (accepted, vars) => {
         setPending({ id: accepted.id, previousJob: job?.id, path: vars.path });
@@ -137,7 +134,12 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
 
   const recoverMutation = useMutation<{ id: string }, Error, boolean>(
     {
-      mutationFn: (repair) => api<{ id: string }>("/environment/storage/recover", { repair }),
+      mutationFn: (repair) =>
+        unwrapApi(
+          apiClient.POST("/api/environment/storage/recover", { body: { repair } }),
+          "/environment/storage/recover",
+          "POST",
+        ),
       onMutate: () => setActionError(""),
       onSuccess: (accepted) => {
         setPending({ id: accepted.id, previousJob: job?.id });
@@ -168,7 +170,7 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
       location.has_environment &&
       !(await onConfirm({
         title: "迁移本机环境？",
-        body: `请先保存文件。Lady Box 会停止环境和终端，将虚拟磁盘复制到 ${path}，校验后再切换位置。原数据保留为备份，迁移完成后可手动启动环境。`,
+        body: `将停止当前环境并把虚拟磁盘复制到 ${path}，完成后原数据保留为备份。`,
         confirm: "迁移环境",
       }))
     ) {
@@ -187,109 +189,104 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
   };
 
   return (
-    <section
-      className={`environment-versions environment-storage mt-3 ${CARD_SURFACE}`}
-      aria-label="本机环境存储"
-    >
-      <h4 className="mt-0 mb-2 text-md font-semibold text-strong">本机环境存储</h4>
-      {recovery?.required ? (
-        <>
-          <p className={FIELD_HELP}>请连接迁移使用的磁盘后重试恢复。</p>
-          <p role="alert" className={ERROR_BANNER}>
-            <SafetyMessage message={recovery.error} />
-          </p>
-          <div className="storage-actions flex flex-wrap items-center gap-1.5 my-2">
-            <button
-              type="button"
-              className={BTN_BASE}
-              disabled={busy}
-              onClick={() => recover(false)}
-            >
-              重试恢复
-            </button>
-            {recovery.repair_allowed && (
-              <button
-                type="button"
-                className={BTN_BASE}
-                disabled={busy}
-                onClick={() => recover(true)}
-              >
-                修复系统助手并恢复
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className={SUMMARY_ROW}>
-            <span>当前环境目录</span>
-            <strong className="font-semibold text-strong break-words">
-              {location?.directory || "正在读取…"}
-            </strong>
-          </div>
-          {status.environment_identity_directory &&
-            status.environment_identity_directory !== status.environment_directory && (
-              <p className={FIELD_HELP}>
-                原工作目录保留在{" "}
-                <code className="break-words font-mono text-xs px-1 py-0.5 rounded-xs bg-paper">
-                  {status.environment_identity_directory}
-                </code>
-                ，可从工作台添加为项目目录。
-              </p>
-            )}
-          {location?.backup && (
-            <p className={FIELD_HELP}>
-              迁移备份位于{" "}
-              <code className="break-words font-mono text-xs px-1 py-0.5 rounded-xs bg-paper">
-                {location.backup}
-              </code>
-              ，确认新环境正常后可自行清理。
+    <div className="environment-storage space-y-3">
+      <SettingsGroup title="环境存储" ariaLabel="本机环境存储" searchId="resources.storage">
+        {recovery?.required ? (
+          <div className="p-4 space-y-2.5">
+            <p role="alert" className={`${ERROR_BANNER} mt-0`}>
+              <SafetyMessage message={recovery.error} />
             </p>
-          )}
-          <label className="flex flex-col gap-[5px] text-sm font-semibold text-strong mb-3">
-            新存储位置
-            <input
-              className={INPUT_BASE}
-              value={directory}
-              onChange={(e) => {
-                setDirectory(e.target.value);
-                setActionError("");
-              }}
-              spellCheck={false}
-              disabled={busy || !location?.directory}
-              placeholder="本地磁盘上专用空文件夹的完整路径"
-            />
-          </label>
-          <div className="storage-actions flex flex-wrap items-center gap-2 my-2">
-            {nativeAvailable() && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className={BTN_BASE}
-                disabled={busy || !location?.directory}
-                onClick={choose}
+                className={BTN_QUIET}
+                disabled={busy}
+                onClick={() => recover(false)}
               >
-                <FolderOpen size={14} />
-                选择文件夹
+                重试恢复
               </button>
-            )}
-            <button
-              type="button"
-              className={`${BTN_BASE} disabled:opacity-100 disabled:text-muted disabled:bg-chrome`}
-              disabled={
-                busy ||
-                !location?.directory ||
-                !directory.trim() ||
-                directory.trim() === location.directory
-              }
-              onClick={apply}
-            >
-              {location?.has_environment ? "迁移到此位置" : "使用此位置"}
-            </button>
+              {recovery.repair_allowed && (
+                <button
+                  type="button"
+                  className={BTN_QUIET}
+                  disabled={busy}
+                  onClick={() => recover(true)}
+                >
+                  修复并恢复
+                </button>
+              )}
+            </div>
           </div>
-        </>
-      )}
+        ) : (
+          <>
+            <SettingsRow label="当前目录">
+              <code className="font-mono text-xs text-ink break-all">
+                {location?.directory || "读取中…"}
+              </code>
+            </SettingsRow>
+
+            <SettingsRow label="迁移位置" htmlFor="storage-target-input">
+              <div className="flex items-center gap-1.5 w-[360px] max-w-full">
+                <input
+                  id="storage-target-input"
+                  aria-label="新存储位置"
+                  className={`${INPUT_BASE} flex-1 min-w-0 h-[30px] px-2.5 text-xs`}
+                  value={directory}
+                  onChange={(e) => {
+                    setDirectory(e.target.value);
+                    setActionError("");
+                  }}
+                  spellCheck={false}
+                  disabled={busy || !location?.directory}
+                  placeholder="输入空目录路径"
+                />
+                {nativeAvailable() && (
+                  <button
+                    type="button"
+                    className={BTN_QUIET}
+                    disabled={busy || !location?.directory}
+                    onClick={choose}
+                  >
+                    <FolderOpen size={13} />
+                    选择
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={BTN_QUIET}
+                  disabled={
+                    busy ||
+                    !location?.directory ||
+                    !directory.trim() ||
+                    directory.trim() === location.directory
+                  }
+                  onClick={apply}
+                >
+                  {location?.has_environment ? "迁移" : "应用"}
+                </button>
+              </div>
+            </SettingsRow>
+
+            {status.environment_identity_directory &&
+              status.environment_identity_directory !== status.environment_directory && (
+                <SettingsRow label="原工作目录">
+                  <code className="font-mono text-xs text-muted break-all">
+                    {status.environment_identity_directory}
+                  </code>
+                </SettingsRow>
+              )}
+
+            {location?.backup && (
+              <SettingsRow label="迁移备份">
+                <code className="font-mono text-xs text-muted break-all">{location.backup}</code>
+              </SettingsRow>
+            )}
+          </>
+        )}
+      </SettingsGroup>
+
       {storageJob && job?.running && (
-        <p role="status" className={`${FIELD_HELP} my-2 mb-3.5 break-words`}>
+        <p role="status" className="text-xs text-muted m-0 break-words">
           {job.message}
         </p>
       )}
@@ -298,6 +295,6 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
           <SafetyMessage message={error} />
         </p>
       )}
-    </section>
+    </div>
   );
 }

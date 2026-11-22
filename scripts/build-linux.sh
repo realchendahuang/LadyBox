@@ -22,9 +22,15 @@ stage=$(mktemp -d "$PWD/_output/linux-amd64/build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/app"
 mkdir -p "$app/licenses/mihomo"
+read -r -a pkg_flags < <(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 json-glib-1.0)
 cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
-  "-DCAGE_VERSION=\"$version\"" desktop/linux/cage-desktop.c \
-  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 json-glib-1.0) \
+  "-DCAGE_VERSION=\"$version\"" \
+  desktop/linux/cage-desktop.c \
+  desktop/linux/cage-json.c \
+  desktop/linux/cage-backend.c \
+  desktop/linux/cage-clipboard.c \
+  desktop/linux/cage-bridge.c \
+  "${pkg_flags[@]}" \
   -o "$app/cage-desktop"
 install -m 755 _output/bin/cage "$app/cage"
 install -m 755 _output/linux-deps/mihomo "$app/mihomo"

@@ -136,14 +136,14 @@ func (e *Egress) recordDNSHost(qname string, answers []dns.RR) {
 	}
 }
 
-func (e *Egress) restoreDestinationHost(addr string) string {
-	host, port, err := net.SplitHostPort(addr)
+func (e *Egress) restoreDestinationHost(addr string) (target string, ambiguous bool, port string) {
+	host, p, err := net.SplitHostPort(addr)
 	if err != nil {
-		return addr
+		return addr, false, ""
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil || !ip.Is4() || ip == e.dnsHostIP {
-		return addr
+		return addr, false, p
 	}
 	now := time.Now()
 	e.dnsMu.Lock()
@@ -153,15 +153,28 @@ func (e *Egress) restoreDestinationHost(addr string) string {
 		ok = false
 	}
 	e.dnsMu.Unlock()
-	if !ok || entry.ambiguous || entry.host == "" {
-		return addr
+	if !ok {
+		return addr, false, p
 	}
-	return net.JoinHostPort(entry.host, port)
+	if entry.ambiguous {
+		return addr, true, p
+	}
+	if entry.host == "" {
+		return addr, false, p
+	}
+	return net.JoinHostPort(entry.host, p), false, p
 }
 
 func (e *Egress) Allows(network string, dst netip.AddrPort) bool {
 	// UDP and ICMP have no fallback. Guest DNS uses the dedicated DoH path.
-	return network == "tcp" && dst.Addr().Unmap().Is4() && e.public.Allows(network, dst)
+	if network != "tcp" {
+		return false
+	}
+	addr := dst.Addr().Unmap()
+	if !addr.Is4() {
+		return false
+	}
+	return e.public.Allows(network, dst)
 }
 
 type bufferedConn struct {
@@ -195,14 +208,62 @@ func proxyConnectionError(ctx context.Context, action string, err error) error {
 }
 
 // DialContext is used for all guest TCP connections and DoH. DNS names are
-// passed to the proxy without resolving them on the host.
+// passed to the proxy without resolving them on the host; when multiple domains
+// share one Anycast IPv4 address, initial TLS SNI / HTTP Host bytes disambiguate
+// the exact target domain without exposing synthetic Fake-IPs to the guest.
 func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, errors.New("cage permits TCP only")
 	}
-	addr = e.restoreDestinationHost(addr)
+	restored, ambiguous, port := e.restoreDestinationHost(addr)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	rawConn, err := e.openUpstreamConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ambiguous && port != "" {
+		return newSniffConn(e, rawConn, restored, port), nil
+	}
+	tun, err := e.negotiateUpstream(ctx, rawConn, restored)
+	if err != nil {
+		_ = rawConn.Close()
+		return nil, err
+	}
+	return tun, nil
+}
+
+func (e *Egress) openUpstreamConn(ctx context.Context) (net.Conn, error) {
+	if strings.HasPrefix(e.upstream.Scheme, "socks5") {
+		c, err := e.connect.DialContext(ctx, "tcp", e.upstream.Host)
+		if err != nil {
+			return nil, proxyConnectionError(ctx, "连接指定 SOCKS5 代理", err)
+		}
+		return c, nil
+	}
+	conn, err := e.connect.DialContext(ctx, "tcp", e.upstream.Host)
+	if err != nil {
+		return nil, proxyConnectionError(ctx, "连接指定代理", err)
+	}
+	if e.upstream.Scheme == "https" {
+		upstreamConn := conn
+		stopCancel := context.AfterFunc(ctx, func() { _ = upstreamConn.Close() })
+		defer stopCancel()
+		if deadline, yes := ctx.Deadline(); yes {
+			_ = conn.SetDeadline(deadline)
+		}
+		t := tls.Client(conn, &tls.Config{ServerName: e.upstream.Hostname(), MinVersion: tls.VersionTLS12})
+		if err = t.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, proxyConnectionError(ctx, "验证 HTTPS 代理的加密连接", err)
+		}
+		_ = t.SetDeadline(time.Time{})
+		return t, nil
+	}
+	return conn, nil
+}
+
+func (e *Egress) negotiateUpstream(ctx context.Context, conn net.Conn, addr string) (net.Conn, error) {
 	if strings.HasPrefix(e.upstream.Scheme, "socks5") {
 		var auth *proxy.Auth
 		if e.upstream.User != nil {
@@ -217,47 +278,25 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 		if !ok {
 			return nil, errors.New("SOCKS5 dialer cannot negotiate on an existing connection")
 		}
-		c, err := e.connect.DialContext(ctx, "tcp", e.upstream.Host)
-		if err != nil {
+		if _, err := handshake.DialWithConn(ctx, conn, "tcp", addr); err != nil {
 			return nil, proxyConnectionError(ctx, "连接指定 SOCKS5 代理", err)
 		}
-		if _, err := handshake.DialWithConn(ctx, c, "tcp", addr); err != nil {
-			_ = c.Close()
-			return nil, proxyConnectionError(ctx, "连接指定 SOCKS5 代理", err)
-		}
-		return c, nil
-	}
-	conn, err := e.connect.DialContext(ctx, "tcp", e.upstream.Host)
-	if err != nil {
-		return nil, proxyConnectionError(ctx, "连接指定代理", err)
+		return conn, nil
 	}
 	// Cancellation must interrupt a stalled CONNECT response, not only the
 	// initial TCP connect. Stop the callback before returning a live tunnel.
 	upstreamConn := conn
 	stopCancel := context.AfterFunc(ctx, func() { _ = upstreamConn.Close() })
 	defer stopCancel()
-	ok := false
-	defer func() {
-		if !ok {
-			conn.Close()
-		}
-	}()
 	if deadline, yes := ctx.Deadline(); yes {
 		_ = conn.SetDeadline(deadline)
-	}
-	if e.upstream.Scheme == "https" {
-		t := tls.Client(conn, &tls.Config{ServerName: e.upstream.Hostname(), MinVersion: tls.VersionTLS12})
-		if err = t.HandshakeContext(ctx); err != nil {
-			return nil, proxyConnectionError(ctx, "验证 HTTPS 代理的加密连接", err)
-		}
-		conn = t
 	}
 	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: make(http.Header)}
 	if e.upstream.User != nil {
 		p, _ := e.upstream.User.Password()
 		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(e.upstream.User.Username()+":"+p)))
 	}
-	if err = req.Write(conn); err != nil {
+	if err := req.Write(conn); err != nil {
 		return nil, proxyConnectionError(ctx, "发送代理 CONNECT 请求", err)
 	}
 	r := bufio.NewReader(conn)
@@ -270,7 +309,6 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 		return nil, fmt.Errorf("代理拒绝 CONNECT 请求（HTTP %d）；请求不会改为直连", resp.StatusCode)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	ok = true
 	return &bufferedConn{Conn: conn, reader: r}, nil
 }
 
@@ -318,7 +356,8 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 		done()
 		if err == nil || !retry {
 			if err == nil && answer != nil && answer.Rcode == dns.RcodeSuccess && len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
-				e.recordDNSHost(strings.ToLower(strings.TrimSuffix(q.Question[0].Name, ".")), answer.Answer)
+				qname := strings.ToLower(strings.TrimSuffix(q.Question[0].Name, "."))
+				e.recordDNSHost(qname, answer.Answer)
 			}
 			return answer, err
 		}

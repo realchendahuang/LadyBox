@@ -13,6 +13,12 @@ function makeHarness({ active = "tab-1", editable = true, cssRect = [20, 40, 2, 
   const input = new BrowserInput({
     cdp: async (method, params, sessionId) => {
       calls.push({ method, params, sessionId });
+      if (method === "Page.getFrameTree") {
+        return { frameTree: { frame: { id: "frame-root" } } };
+      }
+      if (method === "Page.createIsolatedWorld") {
+        return { executionContextId: 42 };
+      }
       if (method === "Runtime.evaluate") {
         return {
           result: {
@@ -40,6 +46,8 @@ function makeHarness({ active = "tab-1", editable = true, cssRect = [20, 40, 2, 
 test("caretStatus reports scaled framebuffer coordinates for editable targets and pointer for non-editable", async () => {
   const h = makeHarness();
   const status = await h.input.caretStatus("tab-1");
+  const evalCall = h.calls.find((c) => c.method === "Runtime.evaluate");
+  assert.equal(evalCall?.params?.contextId, 42, "caret probe must run inside a CDP isolated world");
   assert.deepEqual(status, {
     available: true,
     context: expectedContext("tab-1"),
@@ -96,4 +104,27 @@ test("ime rejects stale sequence numbers and supports cancel + dispatchKey", asy
     () => h.input.dispatchKey("tab-1", { type: "bogus" }),
     /Invalid key event type/,
   );
+});
+
+test("caretStatus never falls back to evaluating in the page main world when isolated world creation fails", async () => {
+  const calls = [];
+  const targets = new Map([["tab-1", { targetId: "tab-1", type: "page" }]]);
+  const input = new BrowserInput({
+    cdp: async (method, params) => {
+      calls.push({ method, params });
+      if (method === "Page.getFrameTree") {
+        throw new Error("Frame navigating");
+      }
+      if (method === "Page.getLayoutMetrics") {
+        return { layoutViewport: { clientWidth: 1440, clientHeight: 900 }, cssLayoutViewport: { clientWidth: 1440, clientHeight: 900 } };
+      }
+      return {};
+    },
+    getSession: async () => "sid-tab-1",
+    getActiveId: () => "tab-1",
+    targets,
+  });
+  const status = await input.caretStatus("tab-1");
+  assert.equal(status.available, false);
+  assert.equal(calls.some((c) => c.method === "Runtime.evaluate"), false);
 });

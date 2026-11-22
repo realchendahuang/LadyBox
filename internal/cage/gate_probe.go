@@ -14,12 +14,15 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
+	utls "github.com/refraction-networking/utls"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 	"github.com/sylvinus/agent-vm/internal/usererror"
+	"golang.org/x/net/http2"
 )
 
 //go:embed browser-check.html
@@ -52,6 +55,18 @@ type errTraceBlocked struct {
 
 func (e errTraceBlocked) Error() string {
 	return fmt.Sprintf("目标边缘一致性探针返回 HTTP %d（可能触发 WAF/风控拦截），拒绝回退；外网保持关闭", e.status)
+}
+
+// IsHardExitProbeFailure reports whether err indicates an explicit anti-ban
+// violation (split-routing, per-connection rotating pool, unsupported edge
+// region, IPv6 leak, or WAF/bot block) that must revoke outbound access immediately.
+func IsHardExitProbeFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var split errSplitRouting
+	var blocked errTraceBlocked
+	return errors.As(err, &split) || errors.As(err, &blocked)
 }
 
 // ProbeExitIP sends a fixed request through the configured proxy. It does not
@@ -89,7 +104,7 @@ func probeExitIPWithServices(ctx context.Context, e *Egress, policy ExitPolicy, 
 }
 
 func probeExitWithTrace(ctx context.Context, e *Egress, policy ExitPolicy, services, traceServices []exitProbeService) (string, string, error) {
-	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, DisableKeepAlives: true}
+	transport := newExitProbeTransport(e)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("probe redirect refused") }}
 	// The proxy resolves this name remotely. An IPv4-only service measures the
@@ -179,8 +194,129 @@ func verifyExitTrace(ctx context.Context, client *http.Client, primaryIP string,
 	return "", errors.New("校验目标服务边缘出口一致性失败：" + strings.Join(failures, "；") + "。未能排除代理二次分流时，外网保持关闭。")
 }
 
-func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (netip.Addr, string, error) {
+var exitProbeUserAgent = buildExitProbeUserAgent()
+
+func buildExitProbeUserAgent() string {
+	ver := strings.TrimSpace(utls.HelloChrome_Auto.Version)
+	if idx := strings.IndexByte(ver, '_'); idx > 0 {
+		ver = ver[:idx]
+	}
+	if ver == "" {
+		ver = "133"
+	}
+	return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ver + ".0.0.0 Safari/537.36"
+}
+
+type exitProbeRoundTripper struct {
+	egress *Egress
+	plain  *http.Transport
+}
+
+func newExitProbeTransport(e *Egress) *exitProbeRoundTripper {
+	return &exitProbeRoundTripper{
+		egress: e,
+		plain:  &http.Transport{Proxy: nil, DialContext: e.DialContext, DisableKeepAlives: true},
+	}
+}
+
+func (rt *exitProbeRoundTripper) CloseIdleConnections() {
+	rt.plain.CloseIdleConnections()
+}
+
+type onCloseReadCloser struct {
+	io.ReadCloser
+	once    sync.Once
+	onClose func()
+}
+
+func (r *onCloseReadCloser) Close() error {
+	err := r.ReadCloser.Close()
+	r.once.Do(r.onClose)
+	return err
+}
+
+func (rt *exitProbeRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") {
+		return rt.plain.RoundTrip(req)
+	}
+	ctx := req.Context()
+	host := req.URL.Hostname()
+	port := req.URL.Port()
+	if port == "" {
+		port = "443"
+	}
+	rawConn, err := rt.egress.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return nil, err
+	}
+	uconn := utls.UClient(rawConn, &utls.Config{
+		ServerName: host,
+		MinVersion: utls.VersionTLS12,
+	}, utls.HelloChrome_Auto)
+	stopHandshake := context.AfterFunc(ctx, func() { _ = uconn.Close() })
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = uconn.SetDeadline(deadline)
+	}
+	if err := uconn.HandshakeContext(ctx); err != nil {
+		stopHandshake()
+		_ = uconn.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	stopHandshake()
+	_ = uconn.SetDeadline(time.Time{})
+
+	if uconn.ConnectionState().NegotiatedProtocol == "h2" {
+		stopBody := context.AfterFunc(ctx, func() { _ = uconn.Close() })
+		h2t := &http2.Transport{}
+		cc, err := h2t.NewClientConn(uconn)
+		if err != nil {
+			stopBody()
+			_ = uconn.Close()
+			return nil, err
+		}
+		resp, err := cc.RoundTrip(req)
+		if err != nil {
+			stopBody()
+			_ = cc.Close()
+			_ = uconn.Close()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, err
+		}
+		resp.Body = &onCloseReadCloser{
+			ReadCloser: resp.Body,
+			onClose: func() {
+				stopBody()
+				_ = cc.Close()
+				_ = uconn.Close()
+			},
+		}
+		return resp, nil
+	}
+
+	h1 := &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return uconn, nil
+		},
+	}
+	return h1.RoundTrip(req)
+}
+
+func newExitProbeRequest(ctx context.Context, endpoint string) *http.Request {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req.Header.Set("User-Agent", exitProbeUserAgent)
+	req.Header.Set("Accept", "text/plain,*/*;q=0.8")
+	return req
+}
+
+func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (netip.Addr, string, error) {
+	req := newExitProbeRequest(ctx, endpoint)
 	resp, err := client.Do(req)
 	if err != nil {
 		var requestError *url.Error
@@ -243,7 +379,7 @@ func compareExitTrace(primaryIP string, traceAddr netip.Addr, traceLoc string, p
 }
 
 func queryExitIP(ctx context.Context, client *http.Client, endpoint string) (string, error) {
-	req, _ := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	req := newExitProbeRequest(ctx, endpoint)
 	resp, err := client.Do(req)
 	if err != nil {
 		var requestError *url.Error

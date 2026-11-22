@@ -174,15 +174,41 @@ cage_install_tool() (
       url="https://github.com/jdx/mise/releases/download/v$wanted/mise-v$wanted-linux-$(if [ "$arch" = arm64 ]; then echo arm64; else echo x64; fi).tar.gz"
       artifact=mise.tar.gz
       ;;
+    code-server)
+      wanted="$CAGE_CODE_SERVER_VERSION"
+      if command -v code-server >/dev/null; then current="$(code-server --version 2>/dev/null | cage_tool_version)" || current=''; fi
+      if [ "$arch" = arm64 ]; then checksum="$CAGE_CODE_SERVER_ARM64_SHA256"; else checksum="$CAGE_CODE_SERVER_AMD64_SHA256"; fi
+      url="https://github.com/coder/code-server/releases/download/v$wanted/code-server_${wanted}_${arch}.deb"
+      artifact=code-server.deb
+      ;;
+    claude-ext)
+      wanted="$CAGE_CLAUDE_EXT_VERSION"
+      if command -v code-server >/dev/null; then
+        current="$(code-server --list-extensions --show-versions 2>/dev/null | awk -F@ 'tolower($1)=="anthropic.claude-code"{print $2}' | cage_tool_version)" || current=''
+      fi
+      if [ "$arch" = arm64 ]; then
+        checksum="$CAGE_CLAUDE_EXT_ARM64_SHA256"
+        url="https://open-vsx.org/api/Anthropic/claude-code/linux-arm64/$wanted/file/Anthropic.claude-code-${wanted}@linux-arm64.vsix"
+      else
+        checksum="$CAGE_CLAUDE_EXT_AMD64_SHA256"
+        url="https://open-vsx.org/api/Anthropic/claude-code/linux-x64/$wanted/file/Anthropic.claude-code-${wanted}@linux-x64.vsix"
+      fi
+      artifact=anthropic-claude-code.vsix
+      ;;
     claude)
       if [ "$arch" = amd64 ] && [ -r /proc/cpuinfo ] && ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]sse4_2([[:space:]]|$)' /proc/cpuinfo; then
         echo 'Claude Code 需要 SSE4.2 指令。当前 x86_64 客机未提供该指令，请检查宿主 CPU、虚拟化平台和虚拟 CPU 配置后重启环境。' >&2
         exit 1
       fi
-      # Resolve at installation/update time, then keep that exact version for
-      # both the integrity-checked native cache and the npm installation.
+      # When CAGE_CLAUDE_PINNED=1 (image baking / reproducible bootstrap), use the
+      # pinned baseline; otherwise resolve latest at update time and keep that exact
+      # version for both the integrity-checked native cache and npm installation.
       export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
-      wanted="$(npm view --registry=https://registry.npmjs.org @anthropic-ai/claude-code@latest version --json </dev/null | jq -er 'select(type == "string") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
+      if [ "${CAGE_CLAUDE_PINNED:-}" = 1 ] && [ -n "${CAGE_CLAUDE_CODE_VERSION:-}" ]; then
+        wanted="$CAGE_CLAUDE_CODE_VERSION"
+      else
+        wanted="$(npm view --registry=https://registry.npmjs.org @anthropic-ai/claude-code@latest version --json </dev/null | jq -er 'select(type == "string") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
+      fi
       if command -v claude >/dev/null; then current="$(DISABLE_AUTOUPDATER=1 claude --version | cage_tool_version)" || current=''; fi
       ;;
     *) echo 'Unknown Cage tool.' >&2; exit 2 ;;
@@ -212,6 +238,17 @@ cage_install_tool() (
   flock -w 60 9
   if [ "$tool" = mise ]; then
     cage_install_mise "$wanted" "$arch" "$url" "$checksum" "$cache"
+    exit $?
+  fi
+  if [ "$tool" = claude-ext ]; then
+    local baked_vsix=/usr/local/share/workbench/anthropic.claude-code.vsix
+    if [ -f "$baked_vsix" ] && printf '%s  %s\n' "$checksum" "$baked_vsix" | sha256sum --check --status; then
+      cp -f "$baked_vsix" "$cache/$artifact"
+    else
+      cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"
+    fi
+    if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo 'Installing Claude Code IDE extension...'; fi
+    code-server --install-extension "$cache/$artifact" --force </dev/null
     exit $?
   fi
   cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"

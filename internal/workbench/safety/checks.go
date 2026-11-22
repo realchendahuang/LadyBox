@@ -1,0 +1,727 @@
+package safety
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/usererror"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+const (
+	networkMonitorInterval        = 5 * time.Second
+	exitProbeMinInterval          = 45 * time.Second
+	exitProbeJitterWindow         = 15 * time.Second
+	edgeTraceMinInterval          = 20 * time.Minute
+	edgeTraceJitterWindow         = 10 * time.Minute
+	maxConsecutiveExitProbeErrors = 3
+	guestClockMonitorInterval     = 10 * time.Minute
+	guestClockMonitorDriftLimit   = 5 * time.Second
+)
+
+func newSafetyReport(state cage.GateStatus, cfg cage.Config) cage.SafetyReport {
+	now := time.Now()
+	id := core.RandomToken()
+	if len(id) > 32 {
+		id = id[:32]
+	}
+	report := cage.SafetyReport{
+		Policy:        cage.SafetyPolicyVersion,
+		ID:            id,
+		RunID:         state.RunID,
+		CheckID:       state.CheckID,
+		Configuration: cfg.Fingerprint(),
+		CreatedAt:     now,
+	}
+	for _, item := range [][2]string{
+		{"egress_policy", "环境外出站约束"},
+		{"proxy_transport", "终端检测通道"},
+		{"dns_transport", "DNS 与解析约束"},
+		{"guest_settings", "系统时区与语言"},
+		{"browser_settings", "浏览器时区与语言"},
+		{"filesystem_boundary", "共享文件与宿主私有目录"},
+		{"management_boundary", "宿主管理接口"},
+		{"fail_closed", "代理故障关闭"},
+		{"udp_policy", "UDP 出站约束"},
+		{"ipv6_policy", "IPv6 出站约束"},
+		{"exit_consistency", "出口符合已保存规则"},
+	} {
+		report.Checks = append(report.Checks, cage.SafetyCheck{
+			ID:        item[0],
+			Title:     item[1],
+			Critical:  true,
+			State:     cage.CheckUnknown,
+			Evidence:  "尚未取得证据",
+			Remedy:    "完成检测后查看结果；未知项目不会自动通过",
+			CheckedAt: now,
+		})
+	}
+	return report
+}
+
+func safetyCheckSetter(report *cage.SafetyReport, publish func(cage.SafetyReport)) func(id string, result cage.CheckState, evidence, remedy string) {
+	return func(id string, result cage.CheckState, evidence, remedy string) {
+		for i := range report.Checks {
+			if report.Checks[i].ID == id {
+				report.Checks[i].State = result
+				report.Checks[i].Evidence = evidence
+				report.Checks[i].Remedy = remedy
+				report.Checks[i].CheckedAt = time.Now()
+			}
+		}
+		if publish != nil {
+			publish(*report)
+		}
+	}
+}
+
+func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg cage.Config, hostIP string) {
+	s.mu.Lock()
+	autoTimezone := false
+	blockHostingASN := false
+	if s.deps.Prefs != nil {
+		prefs := s.deps.Prefs.GetPreferences()
+		autoTimezone = prefs.AutoTimezone
+		blockHostingASN = prefs.BlockHostingASN
+	}
+	hostLoc, hasHostLoc := s.locations[hostIP]
+	s.mu.Unlock()
+
+	if autoTimezone && hasHostLoc && hostLoc.Timezone != "" && cfg.Timezone != "" && hostLoc.Timezone != cfg.Timezone {
+		for i := range report.Checks {
+			if report.Checks[i].ID == "guest_settings" {
+				report.Checks[i].State = cage.CheckFailed
+				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 所在时区（%s）与客机应用时区（%s）不一致；切换跨时区节点后需同步时区设置", hostLoc.Timezone, cfg.Timezone)
+				report.Checks[i].Remedy = "在设置中重新应用自动时区或重启环境使新节点时区生效"
+			}
+		}
+	}
+
+	reputationCheck := cage.SafetyCheck{
+		ID:        "third_party_reputation",
+		Title:     "第三方 IP 信誉与运营商类型",
+		State:     cage.CheckUnknown,
+		CheckedAt: time.Now(),
+		Evidence:  "未自动获取社区欺诈评分。可在隔离浏览器中打开补充检查；结果不替代底层隔离证据。",
+	}
+	if hasHostLoc && hostLoc.ASN != "" {
+		if provider, hosting := exitpolicy.ClassifyHostingASN(hostLoc.ASN); hosting {
+			reputationCheck.State = cage.CheckFailed
+			reputationCheck.Critical = blockHostingASN
+			reputationCheck.Evidence = fmt.Sprintf("检测到当前出口属于数据中心/云主机运营商（%s · %s），运行消费级 Claude 订阅极易触发跳盾验证、绑卡拒付或新号封禁。", hostLoc.ASN, provider)
+			if blockHostingASN {
+				reputationCheck.Remedy = "已开启「严格拦截机房 ASN」且当前命中云服务器运营商，外网保持关闭；请更换住宅出口节点或在安全设置中关闭拦截"
+			} else {
+				reputationCheck.Remedy = "建议更换为独享静态住宅（ISP/Residential）出口节点，或在设置中开启「严格拦截机房 ASN」"
+			}
+		} else {
+			reputationCheck.State = cage.CheckUnknown
+			reputationCheck.Evidence = fmt.Sprintf("当前出口运营商 %s 未命中内置常见机房 ASN 名单，但不能证明为独享住宅 IP（请结合第三方纯净度检测确认）。", hostLoc.ASN)
+		}
+	}
+	report.Checks = append(report.Checks, reputationCheck)
+
+	if s.deps.Accounts != nil {
+		if warning := s.deps.Accounts.EvaluateSharedExitWarningForAccounts(); warning != "" {
+			report.Checks = append(report.Checks, cage.SafetyCheck{
+				ID:        "account_shared_exit",
+				Title:     "多账号共享出口风险提示",
+				State:     cage.CheckUnknown,
+				CheckedAt: time.Now(),
+				Evidence:  warning,
+			})
+		}
+	}
+}
+
+func (s *Service) finalizeSafetyReport(report *cage.SafetyReport) {
+	if report == nil {
+		return
+	}
+	s.publishReport(*report)
+	if s.profile() != "" {
+		if err := core.WritePrivate(filepath.Join(s.profile(), "last-safety-report.json"), *report); err != nil {
+			s.logger.Warn("save safety report failed", slog.String("source", "safety"), slog.Any("err", err))
+		}
+	}
+}
+
+func reportHasUnknown(report cage.SafetyReport) bool {
+	for _, c := range report.Checks {
+		if c.Critical && c.State == cage.CheckUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// RunSafetyCheck runs the full verification suite for Linux guests and opens the egress gate on pass.
+func (s *Service) RunSafetyCheck() error {
+	if !s.vmRunning() {
+		return errors.New("请先启动环境再进行网络检测")
+	}
+	if s.deps.Proxy == nil {
+		return errors.New("代理服务尚未就绪")
+	}
+
+	ctx, cancel := context.WithCancel(s.operationContext())
+	defer cancel()
+	s.mu.Lock()
+	s.checkCancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.checkCancel = nil
+		s.mu.Unlock()
+	}()
+
+	cfg, err := core.LoadConfig(s.configPath())
+	if err != nil {
+		return err
+	}
+	if err := cfg.RequireManagedProxy(s.profile()); err != nil {
+		return err
+	}
+	if err := s.SaveNetworkIntent(false); err != nil {
+		_ = s.RevokeNetworkNow("网络开关意图无法保存到本地，外网保持关闭", true)
+		return err
+	}
+	s.mu.Lock()
+	s.networkPaused = false
+	s.mu.Unlock()
+
+	if nextCfg, err := s.deps.Proxy.EnsureProxyActive(ctx, cfg); err != nil {
+		return err
+	} else {
+		cfg = nextCfg
+	}
+
+	client, err := s.GateClient()
+	if err != nil {
+		return err
+	}
+	state, err := client.BeginCheck(ctx)
+	if err != nil {
+		return err
+	}
+	s.PublishGate(state)
+
+	report := newSafetyReport(state, cfg)
+	set := safetyCheckSetter(&report, s.publishReport)
+	s.publishReport(report)
+	defer func() {
+		s.finalizeSafetyReport(&report)
+	}()
+
+	s.setMessage("正在验证离线约束、共享文件与系统配置…")
+
+	var boundary guestObservation
+	var boundaryErr error
+	var afterGate cage.GateStatus
+	var gateErr error
+
+	privateFile, err := os.CreateTemp(s.profile(), ".ws-private-probe-*")
+	if err != nil {
+		return usererror.Wrap("创建宿主私有隔离检查文件", err, "请确认环境配置目录存在且可写")
+	}
+	defer os.Remove(privateFile.Name())
+	defer privateFile.Close()
+
+	shareRoot := s.envDir()
+	sharedFile, err := os.CreateTemp(shareRoot, ".ws-share-probe-*")
+	if err != nil {
+		return usererror.Wrap("创建项目共享检查文件", err, "请确认环境目录仍存在且可写")
+	}
+	defer os.Remove(sharedFile.Name())
+	defer sharedFile.Close()
+	challenge := core.RandomToken()
+	if _, err = sharedFile.WriteString(challenge); err != nil {
+		return err
+	}
+	_ = sharedFile.Sync()
+
+	boundaryInput := boundaryProbeInput(originPortFromURL(s.origin()), report.ID, privateFile.Name(), sharedFile.Name(), challenge)
+	boundaryInput["timezone"] = cfg.Timezone
+	if host, port := guestProxyEndpoint(cfg, boundaryInput["management_host"].(string)); port != 0 {
+		boundaryInput["proxy_host"], boundaryInput["proxy_port"] = host, port
+	}
+
+	boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
+	if boundaryErr == nil && guestClockSkewIssue(boundary, time.Now()) != "" && s.deps.Guest != nil {
+		if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+			if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
+				boundary.UnixTimeMs = refreshed.UnixTimeMs
+				boundary.UTCOffsetActual = refreshed.UTCOffsetActual
+				boundary.UTCOffsetSystem = refreshed.UTCOffsetSystem
+				boundary.UTCOffsetExpected = refreshed.UTCOffsetExpected
+			}
+		}
+	}
+
+	sharesOK, netLayoutOK := s.inspectVMLayout()
+	sharedData, _ := os.ReadFile(sharedFile.Name())
+	if boundaryErr != nil {
+		set("filesystem_boundary", cage.CheckUnknown, boundaryErr.Error(), "确认环境就绪后重新检测")
+		set("management_boundary", cage.CheckUnknown, boundaryErr.Error(), "重新检测")
+		set("guest_settings", cage.CheckUnknown, boundaryErr.Error(), "重新检测")
+	} else {
+		if filesystemBoundaryVerified(sharesOK, boundary, string(sharedData), challenge, false) {
+			set("filesystem_boundary", cage.CheckPassed, "私有目录不可读取，项目工作区读写正常", "")
+		} else {
+			set("filesystem_boundary", cage.CheckFailed, fmt.Sprintf("shares=%t private=%s shared=%t", sharesOK, boundary.PrivateFile, boundary.SharedFile), "请重启环境使磁盘隔离和目录授权生效")
+		}
+		hostIssue, hostConfirmed := hostReachIssue(boundary, true, cfg.ProxyURL != "")
+		if !boundary.ManagementConnected && !hostConfirmed && hostIssue == "" {
+			set("management_boundary", cage.CheckPassed, "客机无法直连宿主管理端口与代理端口", "")
+		} else if boundary.ManagementConnected || hostConfirmed {
+			set("management_boundary", cage.CheckFailed, firstNonEmpty(hostIssue, "客机可直接访问宿主管理服务"), "检查环境网络隔离策略")
+		} else {
+			set("management_boundary", cage.CheckUnknown, hostIssue, "重试网络检测")
+		}
+		if guestSettingsMatch(boundary, cfg) {
+			set("guest_settings", cage.CheckPassed, fmt.Sprintf("timezone=%s locale=%s", cfg.Timezone, cfg.Locale), "")
+		} else {
+			mismatch := linuxGuestSettingsMismatch(boundary, cfg)
+			if mismatch == "" {
+				mismatch = fmt.Sprintf("时区或语言不匹配: tz=%s system=%s locale=%s/%s", boundary.TZ, boundary.SystemTimezone, boundary.ProcessLocale, boundary.SystemLocale)
+			}
+			set("guest_settings", cage.CheckFailed, mismatch, "重新保存设置或重启环境同步时区/语言")
+		}
+	}
+
+	afterGate, gateErr = client.Status(ctx)
+	if gateErr == nil {
+		s.PublishGate(afterGate)
+	}
+	if boundaryErr == nil && gateErr == nil && netLayoutOK && afterGate.PolicyVerified && !boundary.PublicConnected {
+		set("egress_policy", cage.CheckPassed, "无直连网卡及有效策略验证通过", "")
+	} else if boundaryErr != nil || gateErr != nil {
+		set("egress_policy", cage.CheckUnknown, firstNonEmpty(errString(boundaryErr), errString(gateErr)), "重新检测")
+	} else {
+		set("egress_policy", cage.CheckFailed, "环境存在未隔离网络路径或策略校验未通过", "重启环境并确保受控代理生效")
+	}
+	if boundaryErr == nil && !boundary.PublicConnected {
+		set("udp_policy", cage.CheckPassed, "UDP 出站已禁用", "")
+	} else if boundaryErr != nil {
+		set("udp_policy", cage.CheckUnknown, boundaryErr.Error(), "重试网络检测")
+	} else {
+		set("udp_policy", cage.CheckFailed, "检测到直连 UDP 出站", "确认 UDP 出站阻断策略")
+	}
+	if boundaryErr == nil && gateErr == nil && s.ipv6PolicyVerified(boundary, state, afterGate, netLayoutOK) {
+		set("ipv6_policy", cage.CheckPassed, "未发现未受控 IPv6 公网通路", "")
+	} else if boundaryErr != nil || gateErr != nil {
+		set("ipv6_policy", cage.CheckUnknown, "IPv6 状态尚不明确", "重试网络检测")
+	} else {
+		set("ipv6_policy", cage.CheckFailed, "检测到未受控 IPv6 路由或地址", "关闭 IPv6 或重启环境")
+	}
+
+	hostIP, hostErr := probeHostExitIP(ctx, cfg)
+	network, networkErr := s.guestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
+	if networkErr == nil && network.PublicConnected {
+		set("egress_policy", cage.CheckFailed, "网络探测阶段检测到未隔离公网连接", "重启环境并确保受控代理生效")
+	}
+
+	if networkErr == nil && network.Egress.Status == 200 && network.Egress.IP != "" {
+		set("proxy_transport", cage.CheckPassed, "出口 IP "+network.Egress.IP, "")
+	} else {
+		set("proxy_transport", cage.CheckUnknown, fmt.Sprintf("status=%d err=%v", network.Egress.Status, networkErr), "检查代理连接与环境网络状态")
+	}
+
+	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary, true)
+	if networkErr == nil && network.DNS.Status == 200 && !boundary.PublicDNSAnswered && dnsIssue == "" {
+		set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
+	} else if dnsConfirmed || (boundaryErr == nil && boundary.PublicDNSAnswered) {
+		set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "客机可直连公共 DNS"), "关闭非受控 DNS 通路")
+	} else {
+		set("dns_transport", cage.CheckUnknown, firstNonEmpty(dnsIssue, "DNS 探测未完成"), "重试网络检测")
+	}
+
+	browser, browserErr := s.browserExitObservation(ctx, cfg)
+	if browserErr == nil {
+		if issue := browserSettingsMismatch(browser, cfg); issue == "" {
+			set("browser_settings", cage.CheckPassed, "浏览器诊断页面读到客机平台；实际时区与首选语言符合已应用配置", "")
+		} else {
+			set("browser_settings", cage.CheckFailed, issue, "更新环境组件以补齐浏览器语言包并应用已保存设置；仍失败时查看各字段的期望值与实际值")
+		}
+	} else {
+		set("browser_settings", cage.CheckUnknown, browserErr.Error(), "停止并重启环境以加载最新浏览器组件，再重新检测")
+	}
+
+	faultStart, faultErr := client.SetFault(ctx, true)
+	faultTerm, faultTermErr := s.guestObservation(ctx, map[string]any{"stage": "network", "timezone": cfg.Timezone})
+	faultBrowser, faultBrowserErr := s.browserObservation(ctx, cfg, true)
+	_, _ = client.SetFault(ctx, false)
+	faultEnd, faultEndErr := client.Status(ctx)
+	if faultErr == nil && faultEndErr == nil && faultTermErr == nil && faultBrowserErr == nil &&
+		faultTerm.Egress.Status == 503 && faultTerm.DNS.Status == 503 && faultBrowser.Network.Status == 503 &&
+		faultEnd.Counters.FaultTCP >= faultStart.Counters.FaultTCP+2 && faultEnd.Counters.FaultDNS > faultStart.Counters.FaultDNS {
+		set("fail_closed", cage.CheckPassed, "在检测专用连接中注入代理不可用：终端、浏览器和 DNS 均失败，未改为直连；未停止用户的代理进程", "")
+	} else {
+		set("fail_closed", cage.CheckUnknown, "故障演练探测不完整", "重试安全检测")
+	}
+
+	exitIP := ""
+	missing := s.deps.Proxy.IncompleteExitSamples(hostIP, hostErr, network.Egress, networkErr, browser.Network, browserErr)
+	if missing != "" {
+		set("exit_consistency", cage.CheckUnknown, missing, "请确认代理和环境联网正常后重试")
+	} else if hostIP != network.Egress.IP || hostIP != browser.Network.IP {
+		set("exit_consistency", cage.CheckFailed,
+			fmt.Sprintf("宿主（%s）、客机终端（%s）与隔离浏览器（%s）采样到的公网出口 IP 不一致，疑似按请求轮换的动态池或代理分流异常；为防同会话跳 IP 封号，外网保持关闭", hostIP, network.Egress.IP, browser.Network.IP),
+			"核对代理链与分流策略或切换独享静态节点")
+	} else {
+		exitIP = hostIP
+		exitState, exitReason := s.checkExitPolicy(ctx, cfg, exitIP)
+		set("exit_consistency", exitState, exitReason, "更换合规节点或调整出口策略")
+	}
+
+	s.appendSafetySupplementalChecks(&report, cfg, hostIP)
+	s.publishReport(report)
+	s.mu.Lock()
+	if exitIP != "" {
+		s.exitIP = exitIP
+	}
+	s.mu.Unlock()
+
+	if authErr := report.Authorizes(state.RunID, cfg.Fingerprint(), time.Now()); authErr != nil {
+		reason := firstFailedCheckReason(report)
+		closed, closeErr := client.Close(ctx, reason)
+		if closeErr == nil {
+			s.PublishGate(closed)
+		}
+		s.mu.Lock()
+		s.safetyError = reason
+		s.mu.Unlock()
+		if reportHasUnknown(report) {
+			s.scheduleNetworkRecovery(closed)
+		}
+		s.publishSafety()
+		return authErr
+	}
+
+	grantState, grantErr := client.Grant(ctx, report)
+	if grantErr != nil {
+		s.mu.Lock()
+		s.safetyError = grantErr.Error()
+		s.clearNetworkRecoveryLocked()
+		s.mu.Unlock()
+		s.publishSafety()
+		return grantErr
+	}
+	now := time.Now()
+	s.mu.Lock()
+	s.exitIP = exitIP
+	s.verifiedAt = now
+	s.lastExitProbeAt = now
+	s.nextExitProbeDelay = nextJitteredInterval(exitProbeMinInterval, exitProbeJitterWindow)
+	s.lastTraceVerifiedAt = now
+	s.nextTraceVerifyDelay = nextJitteredInterval(edgeTraceMinInterval, edgeTraceJitterWindow)
+	s.lastTraceVerifiedIP = exitIP
+	s.lastTraceConfig = cfg.Fingerprint()
+	s.consecutiveExitProbeFailures = 0
+	s.lastClockSyncAt = now
+	s.clearNetworkRecoveryLocked()
+	s.mu.Unlock()
+	s.PublishGate(grantState)
+	return nil
+}
+
+var (
+	probeHostExitIP     = cage.ProbeExitIP
+	probeHostExitIPFast = cage.ProbeExitIPWithoutTrace
+)
+
+func nextJitteredInterval(base, jitter time.Duration) time.Duration {
+	if jitter <= 0 {
+		return base
+	}
+	return base + time.Duration(rand.Int64N(int64(jitter)))
+}
+
+func (s *Service) shouldProbeExitIPLocked(now time.Time, cfgFP string) (due bool, needEdgeTrace bool) {
+	if s.lastTraceVerifiedAt.IsZero() || s.lastTraceConfig != cfgFP {
+		return true, true
+	}
+	traceDelay := s.nextTraceVerifyDelay
+	if traceDelay <= 0 {
+		traceDelay = edgeTraceMinInterval
+	}
+	if now.Sub(s.lastTraceVerifiedAt) >= traceDelay {
+		return true, true
+	}
+	if s.lastExitProbeAt.IsZero() {
+		return true, false
+	}
+	probeDelay := s.nextExitProbeDelay
+	if probeDelay <= 0 {
+		probeDelay = exitProbeMinInterval
+	}
+	return now.Sub(s.lastExitProbeAt) >= probeDelay, false
+}
+
+func (s *Service) monitorGuestClockDrift(ctx context.Context, cfg cage.Config) {
+	if s.deps.Guest == nil {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	if !s.lastClockSyncAt.IsZero() && now.Sub(s.lastClockSyncAt) < guestClockMonitorInterval {
+		s.mu.Unlock()
+		return
+	}
+	s.lastClockSyncAt = now
+	s.mu.Unlock()
+
+	obs, err := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone})
+	if err != nil || obs.UnixTimeMs == nil {
+		return
+	}
+	delta := time.Duration(*obs.UnixTimeMs-time.Now().UnixMilli()) * time.Millisecond
+	if delta > guestClockMonitorDriftLimit || delta < -guestClockMonitorDriftLimit {
+		_, _ = s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync")
+	}
+}
+
+// MonitorSafety starts the periodic background network monitor inside Service's errgroup.
+func (s *Service) MonitorSafety() {
+	s.bgGroup.Go(func() error {
+		s.MonitorNetwork(s.bgCtx)
+		return nil
+	})
+}
+
+// CancelMonitor cancels an in-flight monitor tick probe so foreground jobs acquire locks quickly.
+func (s *Service) CancelMonitor() {
+	s.mu.Lock()
+	cancel := s.monitorCancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// MonitorNetwork runs periodic network safety verification ticks until ctx is canceled.
+func (s *Service) MonitorNetwork(ctx context.Context) {
+	doneCh := s.deps.Runtime != nil
+	_ = doneCh
+	ticker := time.NewTicker(networkMonitorInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.MonitorNetworkTick()
+		}
+	}
+}
+
+// MonitorNetworkTick performs one background monitor iteration verifying physical uplink,
+// gate grant renewal, guest/browser settings consistency, exit policy, and subscription refreshes.
+func (s *Service) MonitorNetworkTick() {
+	if s.deps.Runtime == nil {
+		return
+	}
+	if !s.deps.Runtime.OpTryLock() {
+		s.mu.Lock()
+		s.consecutiveLockSkips++
+		s.mu.Unlock()
+		return
+	}
+	defer s.deps.Runtime.OpUnlock()
+
+	s.mu.Lock()
+	skips := s.consecutiveLockSkips
+	s.consecutiveLockSkips = 0
+	paused := s.networkPaused
+	lastVerified := s.verifiedAt
+	s.mu.Unlock()
+
+	if s.closing() || paused || (s.deps.Jobs != nil && s.deps.Jobs.Busy()) {
+		return
+	}
+	if s.deps.Proxy != nil {
+		s.deps.Proxy.MonitorProxyInterface()
+	}
+	if !s.vmRunning() {
+		return
+	}
+
+	tickCtx, cancel := context.WithCancel(s.lifetimeContext())
+	s.mu.Lock()
+	s.monitorCancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.monitorCancel = nil
+		s.mu.Unlock()
+	}()
+
+	timing := newMonitorTiming(s.logger, "full")
+	if !lastVerified.IsZero() {
+		timing.setVerifiedAge(time.Since(lastVerified))
+	}
+
+	cfg, err := core.LoadConfig(s.configPath())
+	if err != nil {
+		timing.record("config_error", skips, err)
+		return
+	}
+	if s.deps.Proxy != nil {
+		if healthErr := s.deps.Proxy.CheckProxyHealth(tickCtx); healthErr != nil {
+			s.SetMonitorError(healthErr.Error())
+		}
+		timing.stage("proxy_health")
+	}
+
+	client, err := s.GateClient()
+	if err != nil {
+		timing.record("gate_error", skips, err)
+		return
+	}
+	gate, err := client.Status(tickCtx)
+	if err != nil {
+		timing.record("gate_status_error", skips, err)
+		return
+	}
+	s.PublishGate(gate)
+
+	if gate.Mode == cage.GateOpen && gate.Report != nil {
+		renewed, renewErr := client.Renew(tickCtx, gate.Report.ID)
+		timing.stage("gate_renew")
+		if renewErr != nil {
+			s.SetMonitorError(renewErr.Error())
+			s.scheduleNetworkRecovery(gate)
+			timing.record("renew_error", skips, renewErr)
+			return
+		}
+		s.PublishGate(renewed)
+
+		now := time.Now()
+		cfgFP := cfg.Fingerprint()
+		s.mu.Lock()
+		probeDue, needEdgeTrace := s.shouldProbeExitIPLocked(now, cfgFP)
+		lastTraceIP := s.lastTraceVerifiedIP
+		s.mu.Unlock()
+
+		if probeDue {
+			var hostIP string
+			var hostErr error
+			usedEdgeTrace := needEdgeTrace
+			if needEdgeTrace {
+				hostIP, hostErr = probeHostExitIP(tickCtx, cfg)
+			} else {
+				hostIP, hostErr = probeHostExitIPFast(tickCtx, cfg)
+				if hostErr == nil && hostIP != "" && hostIP != lastTraceIP {
+					// Exit IP changed during runtime: immediately upgrade to full edge/split-routing verification.
+					usedEdgeTrace = true
+					hostIP, hostErr = probeHostExitIP(tickCtx, cfg)
+				}
+			}
+			timing.stage("exit_ip")
+
+			if hostErr == nil {
+				probeDoneAt := time.Now()
+				s.mu.Lock()
+				s.exitIP = hostIP
+				s.lastExitProbeAt = probeDoneAt
+				s.nextExitProbeDelay = nextJitteredInterval(exitProbeMinInterval, exitProbeJitterWindow)
+				s.consecutiveExitProbeFailures = 0
+				if usedEdgeTrace {
+					s.lastTraceVerifiedAt = probeDoneAt
+					s.nextTraceVerifyDelay = nextJitteredInterval(edgeTraceMinInterval, edgeTraceJitterWindow)
+					s.lastTraceVerifiedIP = hostIP
+					s.lastTraceConfig = cfgFP
+				}
+				s.mu.Unlock()
+
+				state, reason := s.checkExitPolicy(tickCtx, cfg, hostIP)
+				if state != cage.CheckPassed {
+					_ = s.RevokeNetworkNow(reason, false)
+					s.SetMonitorError(reason)
+					if state == cage.CheckUnknown {
+						s.scheduleNetworkRecovery(renewed)
+					}
+					timing.record("exit_revoked", skips, errors.New(reason))
+					return
+				}
+			} else {
+				if cage.IsHardExitProbeFailure(hostErr) {
+					reason := hostErr.Error()
+					_ = s.RevokeNetworkNow(reason, false)
+					s.SetMonitorError(reason)
+					timing.record("exit_hard_revoked", skips, hostErr)
+					return
+				}
+				s.mu.Lock()
+				s.consecutiveExitProbeFailures++
+				failures := s.consecutiveExitProbeFailures
+				s.mu.Unlock()
+				if failures >= maxConsecutiveExitProbeErrors {
+					reason := fmt.Sprintf("后台连续 %d 次未能验证代理出口（%s）；为防静默断连或异常出口，外网已关闭", failures, hostErr.Error())
+					_ = s.RevokeNetworkNow(reason, false)
+					s.SetMonitorError(reason)
+					s.scheduleNetworkRecovery(renewed)
+					timing.record("exit_probe_revoked", skips, hostErr)
+					return
+				}
+			}
+		}
+		s.monitorGuestClockDrift(tickCtx, cfg)
+	} else {
+		s.RecoverNetwork()
+		timing.stage("recovery")
+	}
+
+	if s.deps.Proxy != nil {
+		s.deps.Proxy.RefreshProxySubscriptions(tickCtx)
+		timing.stage("subscriptions")
+	}
+	timing.record("ok", skips, nil)
+}
+
+// CheckNetworkIfWanted runs a safety check when the VM is running and not manually paused.
+func (s *Service) CheckNetworkIfWanted() error {
+	if s.NetworkPaused() {
+		return nil
+	}
+	return s.RunSafetyCheck()
+}
+
+func firstFailedCheckReason(report cage.SafetyReport) string {
+	for _, c := range report.Checks {
+		if c.State == cage.CheckFailed && c.Evidence != "" {
+			return c.Title + "：" + c.Evidence
+		}
+	}
+	for _, c := range report.Checks {
+		if c.State == cage.CheckUnknown && c.Evidence != "" {
+			return c.Title + "：" + c.Evidence
+		}
+	}
+	return "网络与隔离安全检查未通过，外网保持关闭"
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

@@ -14,8 +14,8 @@ fi
 if ! id webuser >/dev/null 2>&1; then
   sudo useradd --create-home --shell /bin/bash webuser
 fi
-if [ -x /usr/local/sbin/ladybox-bind-userdata ]; then
-  sudo /usr/local/sbin/ladybox-bind-userdata
+if [ -x /usr/local/sbin/ws-bind-userdata ]; then
+  sudo /usr/local/sbin/ws-bind-userdata
 fi
 python3 - <<'CAGE_BROWSER_ACCOUNT'
 import os, pwd

@@ -49,3 +49,26 @@ func TestSMBIOSProfileDeterministicAndVaried(t *testing.T) {
 		t.Fatalf("expected high SMBIOS entropy across UUIDs, got %d unique profiles", len(seen))
 	}
 }
+
+func TestLinuxArmHostnameAndSMBIOSCoherence(t *testing.T) {
+	for range 64 {
+		host, err := GenerateHostnameForOS("linux/arm64")
+		if err != nil {
+			t.Fatal(err)
+		}
+		upper := strings.ToUpper(host)
+		for _, forbidden := range []string{"DESKTOP-", "LAPTOP-", "OP70", "EL80", "B860"} {
+			if strings.HasPrefix(upper, forbidden) {
+				t.Fatalf("linux/arm64 generated Windows/x86 hostname %q", host)
+			}
+		}
+	}
+	tp := SMBIOSProfileForIdentity("12345678-1234-4123-8123-0000000000aa", "thinkpad-7a9b2")
+	if tp.SystemManufacturer != "LENOVO" || !strings.Contains(strings.ToLower(tp.SystemProduct), "thinkpad") {
+		t.Fatalf("expected LENOVO ThinkPad SMBIOS for thinkpad hostname, got %+v", tp)
+	}
+	dell := SMBIOSProfileForIdentity("12345678-1234-4123-8123-0000000000bb", "op7020-a1b2c3")
+	if dell.SystemManufacturer != "Dell Inc." || !strings.Contains(dell.SystemProduct, "7020") {
+		t.Fatalf("expected Dell 7020 SMBIOS for op7020 hostname, got %+v", dell)
+	}
+}

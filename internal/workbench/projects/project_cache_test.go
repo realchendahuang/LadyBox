@@ -25,7 +25,7 @@ func TestEnsureProjectShareReusesVerifiedVirtioFSWithoutSSHFS(t *testing.T) {
 
 	probePattern := regexp.MustCompile(`cat -- ([^ ]+) 2>/dev/null`)
 	h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
-		if !strings.Contains(cmd, "findmnt -n -o FSTYPE --mountpoint") {
+		if !strings.Contains(cmd, "findmnt -n -o FSTYPE --mountpoint") || !strings.Contains(cmd, "| tail -n 1") {
 			t.Fatalf("unexpected guest command before virtiofs probe: %s", cmd)
 		}
 		m := probePattern.FindStringSubmatch(cmd)

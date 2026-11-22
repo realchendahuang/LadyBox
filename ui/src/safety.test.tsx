@@ -9,6 +9,13 @@ const mockWriteClipboard = vi.fn();
 
 vi.mock("./api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
+  apiClient: {
+    POST: async (url: string, options?: { body?: unknown }) => ({
+      data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
+      response: { ok: true, status: 200 },
+    }),
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
   writeClipboard: (...args: unknown[]) => mockWriteClipboard(...args),
 }));
 

@@ -1,7 +1,15 @@
 import { RefreshCw } from "lucide-react";
-import { type CSSProperties, type MutableRefObject, type ReactNode, useCallback } from "react";
-import { BrowserSettingsPage } from "../browser-settings";
-import { ClaudeAccountsPanel, type UseClaudeAccountsResult } from "../claude-accounts";
+import {
+  type CSSProperties,
+  lazy,
+  type MutableRefObject,
+  type ReactNode,
+  Suspense,
+  useCallback,
+} from "react";
+import type { UseClaudeAccountsResult } from "../claude-accounts";
+import type { BoxStatusPageProps } from "../features/box-status/BoxStatusPage";
+import type { RemoteViewHandle } from "../features/remote/RemoteView";
 import { AnimatePresence, MOTION_EASE, m, SPRING_SNAPPY } from "../motion";
 import { BrowserTabRail } from "../pane-headers";
 import { BTN_BASE, BTN_PRIMARY } from "../panel-ui";
@@ -19,9 +27,24 @@ import type {
   WorkbenchSettings,
   WorkbenchStatus,
 } from "../types/workbench";
-import { RemoteView, type RemoteViewHandle, TerminalView } from "../views";
 import type { SplitDragController } from "../workspace-tabs";
 import { WorkbenchWelcome, type WorkbenchWelcomeProps } from "./WorkbenchWelcome";
+
+const BoxStatusPage = lazy(() =>
+  import("../features/box-status/BoxStatusPage").then((mod) => ({ default: mod.BoxStatusPage })),
+);
+const BrowserSettingsPage = lazy(() =>
+  import("../browser-settings").then((mod) => ({ default: mod.BrowserSettingsPage })),
+);
+const ClaudeAccountsPanel = lazy(() =>
+  import("../claude-accounts").then((mod) => ({ default: mod.ClaudeAccountsPanel })),
+);
+const RemoteView = lazy(() =>
+  import("../features/remote/RemoteView").then((mod) => ({ default: mod.RemoteView })),
+);
+const TerminalView = lazy(() =>
+  import("../features/terminal/TerminalView").then((mod) => ({ default: mod.TerminalView })),
+);
 
 const WORKSPACE_SPLIT_STYLE_CLASSES = [
   "workspace flex-1 min-h-0 relative overflow-hidden bg-paper",
@@ -100,6 +123,7 @@ export interface WorkbenchWorkspaceProps {
   onLocalURL?: (terminalTabId: string, target: { url: string; label: string }) => void;
   onFocusHeader: (tab?: WorkspaceTab) => void;
   welcomeProps: WorkbenchWelcomeProps;
+  boxStatusProps?: BoxStatusPageProps;
 }
 
 /**
@@ -148,6 +172,7 @@ export function WorkbenchWorkspace({
   onLocalURL,
   onFocusHeader,
   welcomeProps,
+  boxStatusProps,
 }: WorkbenchWorkspaceProps) {
   const managementPage = useWorkbenchStore((state) => state.managementPage);
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
@@ -194,18 +219,24 @@ export function WorkbenchWorkspace({
                 tabIndex={-1}
                 className="m-0 text-md font-semibold text-strong focus:outline-none"
               >
-                Claude 账号管理
+                {managementPage === "box-status" ? "Lady Box 盒子状态" : "Claude 账号管理"}
               </h1>
             </header>
             <div className="management-content flex flex-col flex-1 min-h-0 px-[18px] py-3.5 overflow-y-auto">
-              <ClaudeAccountsPanel
-                store={claudeProfiles}
-                tabs={tabs}
-                onConfirm={confirm}
-                running={status.vm_running}
-                environmentBusy={busy || storageRecovery}
-                login={(id) => onCreateTerminal(workspace, "claude-login", id)}
-              />
+              <Suspense fallback={null}>
+                {managementPage === "box-status" && boxStatusProps ? (
+                  <BoxStatusPage {...boxStatusProps} />
+                ) : (
+                  <ClaudeAccountsPanel
+                    store={claudeProfiles}
+                    tabs={tabs}
+                    onConfirm={confirm}
+                    running={status.vm_running}
+                    environmentBusy={busy || storageRecovery}
+                    login={(id) => onCreateTerminal(workspace, "claude-login", id)}
+                  />
+                )}
+              </Suspense>
             </div>
           </m.main>
         )}
@@ -298,38 +329,44 @@ export function WorkbenchWorkspace({
                   }}
                 >
                   {status.ready && liveBrowser?.kind === "browser-settings" && (
-                    <BrowserSettingsPage
-                      key={`${liveBrowser.id}:${browserSettingsRevision}`}
-                      tab={liveBrowser}
-                      tabs={tabs}
-                      currentHome={settings.browser_home_url}
-                      layout={browserTabLayout}
-                      onLayoutChange={(value) => setBrowserTabLayout(value)}
-                      onSectionChange={onOpenBrowserSettings}
-                      onSaved={(next) =>
-                        onSaveSettings({ browser_home_url: next.browser_home_url })
-                      }
-                      onInternal={onOpenInternalPage}
-                      onOpenPage={onOpenSettingsPageResult}
-                      onConfirm={(options) => confirm(options).then((result) => Boolean(result))}
-                    />
+                    <Suspense fallback={null}>
+                      <BrowserSettingsPage
+                        key={`${liveBrowser.id}:${browserSettingsRevision}`}
+                        tab={liveBrowser}
+                        tabs={tabs}
+                        currentHome={settings.browser_home_url}
+                        layout={browserTabLayout}
+                        onLayoutChange={(value) => setBrowserTabLayout(value)}
+                        onSectionChange={onOpenBrowserSettings}
+                        onSaved={(next) =>
+                          onSaveSettings({ browser_home_url: next.browser_home_url })
+                        }
+                        onInternal={onOpenInternalPage}
+                        onOpenPage={onOpenSettingsPageResult}
+                        onConfirm={(options) => confirm(options).then((result) => Boolean(result))}
+                      />
+                    </Suspense>
                   )}
                   {status.ready && (
-                    <RemoteView
-                      ref={setVncRemoteRef}
-                      visible={Boolean(
-                        liveBrowserVisible &&
-                          !settingsOpen &&
-                          liveBrowser?.kind !== "browser-settings",
-                      )}
-                      copyScope={webPanes.map((tab) => `${tab.id}:${tab.document || ""}`).join("|")}
-                      focused={dualBrowser || liveBrowser?.id === active}
-                      keyboard={status.keyboard}
-                      systemClipboard={browser.capabilities?.systemClipboard !== false}
-                      tabId={liveBrowser?.id}
-                      onStatus={notify}
-                      onFallback={(text, message) => openTransfer({ text, message })}
-                    />
+                    <Suspense fallback={null}>
+                      <RemoteView
+                        ref={setVncRemoteRef}
+                        visible={Boolean(
+                          liveBrowserVisible &&
+                            !settingsOpen &&
+                            liveBrowser?.kind !== "browser-settings",
+                        )}
+                        copyScope={webPanes
+                          .map((tab) => `${tab.id}:${tab.document || ""}`)
+                          .join("|")}
+                        focused={dualBrowser || liveBrowser?.id === active}
+                        keyboard={status.keyboard}
+                        systemClipboard={browser.capabilities?.systemClipboard !== false}
+                        tabId={liveBrowser?.id}
+                        onStatus={notify}
+                        onFallback={(text, message) => openTransfer({ text, message })}
+                      />
+                    </Suspense>
                   )}
                   {!status.ready && (
                     <div className="view-overlay absolute inset-0 flex flex-col items-center justify-center bg-paper text-ink text-sm">
@@ -369,34 +406,36 @@ export function WorkbenchWorkspace({
                   >
                     {visible && renderTerminalHeader(tab)}
                     <div className="pane-body relative flex-1 min-h-0 overflow-hidden">
-                      <TerminalView
-                        session={{ ...tab, id: tab.sessionId || tab.id }}
-                        onLocalURL={(target) => onLocalURL?.(tab.id, target)}
-                        onLoginTab={(loginTab) => {
-                          const typed = loginTab as { id?: string } | null;
-                          if (typed?.id) {
-                            const next = {
-                              id: typed.id,
-                              kind: "web",
-                              login: true,
-                              incognito: true,
-                              title: "账号授权",
-                            };
-                            if (onTerminalLoginTab) onTerminalLoginTab(tab.id, next);
-                            else onShowBrowserResult(next);
-                          }
-                        }}
-                        onControls={(control) => {
-                          if (control) {
-                            terminalControlsRef.current.set(tab.id, control);
-                          } else {
-                            terminalControlsRef.current.delete(tab.id);
-                          }
-                        }}
-                        visible={visible && !settingsOpen && !managementPage}
-                        focused={active === tab.id}
-                        onStatus={notify}
-                      />
+                      <Suspense fallback={null}>
+                        <TerminalView
+                          session={{ ...tab, id: tab.sessionId || tab.id }}
+                          onLocalURL={(target) => onLocalURL?.(tab.id, target)}
+                          onLoginTab={(loginTab) => {
+                            const typed = loginTab as { id?: string } | null;
+                            if (typed?.id) {
+                              const next = {
+                                id: typed.id,
+                                kind: "web",
+                                login: true,
+                                incognito: true,
+                                title: "账号授权",
+                              };
+                              if (onTerminalLoginTab) onTerminalLoginTab(tab.id, next);
+                              else onShowBrowserResult(next);
+                            }
+                          }}
+                          onControls={(control) => {
+                            if (control) {
+                              terminalControlsRef.current.set(tab.id, control);
+                            } else {
+                              terminalControlsRef.current.delete(tab.id);
+                            }
+                          }}
+                          visible={visible && !settingsOpen && !managementPage}
+                          focused={active === tab.id}
+                          onStatus={notify}
+                        />
+                      </Suspense>
                     </div>
                   </section>
                 );

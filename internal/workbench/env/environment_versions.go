@@ -93,7 +93,15 @@ func (s *Service) handleEnvironmentVersions(c *gin.Context) {
 	}
 	var detail string
 	if running {
-		data, err := s.Guest(ctx, `python3 - <<'CAGE_VERSIONS'
+		var snapshot struct {
+			Manifest *cage.GuestManifest `json:"manifest"`
+			Tools    map[string]string   `json:"tools"`
+		}
+		rpcErr := s.CallGuestRPC(ctx, "env.versions", nil, &snapshot)
+		var err error
+		if rpcErr != nil {
+			var data []byte
+			data, err = s.Guest(ctx, `python3 - <<'CAGE_VERSIONS'
 import json,subprocess,os
 from pathlib import Path
 p=Path('/etc/workbench/components.json')
@@ -102,19 +110,30 @@ except (OSError,ValueError): manifest=None
 versions={}
 env={**os.environ,'DISABLE_AUTOUPDATER':'1','PATH':str(Path.home()/'.local/bin')+':'+os.environ.get('PATH','')}
 browser='/usr/local/lib/workbench-browser/chromium'
-if not os.path.isfile(browser): browser='/usr/bin/chromium'
-for name,args in {'chromium':[browser,'--version'],'claude':['claude','--version'],'gh':['gh','--version'],'git':['git','--version'],'mise':[str(Path.home()/'.local/bin/mise'),'--version']}.items():
+if not os.path.isfile(browser):
+ browser='/usr/bin/google-chrome-stable' if os.path.isfile('/opt/google/chrome/google-chrome') else '/usr/bin/chromium'
+for name,args in {'chromium':[browser,'--version'],'claude':['claude','--version'],'gh':['gh','--version'],'git':['git','--version'],'mise':[str(Path.home()/'.local/bin/mise'),'--version'],'code-server':['code-server','--version']}.items():
  try:
   result=subprocess.run(args,env=env,capture_output=True,text=True,timeout=4)
   versions[name]=result.stdout.strip().splitlines()[0][:200] if result.returncode==0 and result.stdout.strip() else ''
  except (OSError,subprocess.TimeoutExpired): versions[name]=''
+try:
+ exts=subprocess.run(['code-server','--list-extensions','--show-versions'],env=env,capture_output=True,text=True,timeout=4)
+ ext_ver=''
+ if exts.returncode==0:
+  for line in exts.stdout.splitlines():
+   if line.lower().startswith('anthropic.claude-code@'):
+    ext_ver=line.split('@',1)[1].strip()[:200]
+    break
+ versions['claude-ext']=ext_ver
+except (OSError,subprocess.TimeoutExpired): versions['claude-ext']=''
 print(json.dumps({'manifest':manifest,'tools':versions}))
 CAGE_VERSIONS`)
-		var snapshot struct {
-			Manifest *cage.GuestManifest `json:"manifest"`
-			Tools    map[string]string   `json:"tools"`
+			if err == nil {
+				err = json.Unmarshal(data, &snapshot)
+			}
 		}
-		if err != nil || json.Unmarshal(data, &snapshot) != nil {
+		if err != nil {
 			components.Status = "unknown"
 			detail = "环境版本暂时无法读取，请恢复连接后重试。"
 		} else {

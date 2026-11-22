@@ -181,6 +181,10 @@ func (s *Service) Close() error {
 			s.deps.Browser.Close()
 		}
 		s.controlSession.close()
+		s.guestdRPC.close()
+		if s.sshPool != nil {
+			_ = s.sshPool.Close()
+		}
 		s.closeErr = errors.Join(s.closeErr, s.closeProxyGate("控制服务正在退出，外网保持关闭"))
 		s.closeErr = errors.Join(s.closeErr, managedproxy.Stop(s.profile))
 		if s.controlPublished {

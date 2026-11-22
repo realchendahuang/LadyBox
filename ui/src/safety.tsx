@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { api, writeClipboard } from "./api";
+import { apiClient, unwrapApi, writeClipboard } from "./api";
 import { queryKeys } from "./api/query-client";
 import { DeviceChecks } from "./device-checks";
 import { Modal } from "./modal";
@@ -95,7 +95,10 @@ export function SafetyPanel({
 
   const runMutation = useMutation<unknown, Error, void>(
     {
-      mutationFn: () => api(status.ready && safety.gate ? "/safety/check" : "/start", {}),
+      mutationFn: () =>
+        status.ready && safety.gate
+          ? unwrapApi(apiClient.POST("/api/safety/check"), "/safety/check", "POST")
+          : unwrapApi(apiClient.POST("/api/start", { body: {} }), "/start", "POST"),
       onSuccess: () => {
         void activeQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
         void activeQueryClient.invalidateQueries({ queryKey: queryKeys.status() });
@@ -107,7 +110,7 @@ export function SafetyPanel({
 
   const pauseMutation = useMutation<unknown, Error, void>(
     {
-      mutationFn: () => api("/safety/close", {}),
+      mutationFn: () => unwrapApi(apiClient.POST("/api/safety/close"), "/safety/close", "POST"),
       onSuccess: () => {
         void activeQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
         void activeQueryClient.invalidateQueries({ queryKey: queryKeys.status() });

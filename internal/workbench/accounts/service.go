@@ -15,16 +15,17 @@ import (
 
 // Deps supplies all cross-domain dependencies needed by the Claude accounts manager.
 type Deps struct {
-	Runtime   core.RuntimeContext
-	Prefs     core.PreferencesProvider
-	Guest     core.GuestExecutor
-	Jobs      core.JobLauncher
-	Safety    core.SafetyController
-	Terminals core.TerminalInspector
-	Mobile    core.MobileCoordinator
-	Events    core.EventPublisher
-	Assets    core.EmbeddedAssets
-	Logger    *slog.Logger
+	Runtime      core.RuntimeContext
+	Prefs        core.PreferencesProvider
+	Guest        core.GuestExecutor
+	Jobs         core.JobLauncher
+	Safety       core.SafetyController
+	Terminals    core.TerminalInspector
+	Mobile       core.MobileCoordinator
+	Events       core.EventPublisher
+	Assets       core.EmbeddedAssets
+	ExitSwitcher func(ctx context.Context, nodeIDOrName string) error
+	Logger       *slog.Logger
 }
 
 // Service manages Claude subscription accounts, quotas, discovery, and session handoffs.

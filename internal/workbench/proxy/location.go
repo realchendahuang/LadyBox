@@ -24,9 +24,8 @@ func ExitLocation(l core.Location) cage.ExitLocation {
 	}
 }
 
-// LookupLocation queries the ordered geolocation providers using client for address.
-func LookupLocation(ctx context.Context, client *http.Client, address net.IP) (core.Location, error) {
-	loc, err := exitpolicy.Lookup(ctx, client, address)
+func lookupLocationWith(ctx context.Context, address net.IP, fn func(context.Context, net.IP) (exitpolicy.Location, error)) (core.Location, error) {
+	loc, err := fn(ctx, address)
 	if err != nil {
 		return core.Location{}, err
 	}
@@ -44,6 +43,13 @@ func LookupLocation(ctx context.Context, client *http.Client, address net.IP) (c
 		SuggestedLocale:          locale,
 		SuggestedBrowserLanguage: browser,
 	}, nil
+}
+
+// LookupLocation queries the ordered geolocation providers using client for address.
+func LookupLocation(ctx context.Context, client *http.Client, address net.IP) (core.Location, error) {
+	return lookupLocationWith(ctx, address, func(ctx context.Context, addr net.IP) (exitpolicy.Location, error) {
+		return exitpolicy.Lookup(ctx, client, addr)
+	})
 }
 
 // ProbeLocation uses the same fail-closed transport as the VM. No host resolver,
@@ -91,5 +97,8 @@ func ProbeLocationForIP(ctx context.Context, c cage.Config, ip string) (core.Loc
 			return errors.New("redirect refused")
 		},
 	}
-	return LookupLocation(ctx, client, address)
+	scopeKey := c.ProxyURL + "|" + c.ProxyRevision
+	return lookupLocationWith(ctx, address, func(ctx context.Context, addr net.IP) (exitpolicy.Location, error) {
+		return exitpolicy.LookupCached(ctx, scopeKey, client, addr)
+	})
 }

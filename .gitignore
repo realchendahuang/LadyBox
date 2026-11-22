@@ -11,6 +11,8 @@ dist
 # Built by the Makefile, embedded in the binary.
 /internal/limaembed/assets/*
 !/internal/limaembed/assets/README
+/internal/guestd/assets/*
+!/internal/guestd/assets/README
 /ui/.generated/
 /internal/workbench/web/*
 !/internal/workbench/web/README
