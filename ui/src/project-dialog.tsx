@@ -1,15 +1,27 @@
 import { useMutation } from "@tanstack/react-query";
-import { FolderMinus, FolderOpen, LoaderCircle, PencilLine, Plus } from "lucide-react";
+import {
+  FolderMinus,
+  FolderOpen,
+  LoaderCircle,
+  PencilLine,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
+import type { components } from "./api/schema";
 import { Modal } from "./modal";
 import { AnimatedDisclosure, AnimatedView } from "./motion";
 import { BTN_BASE, BTN_ICON, BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, INPUT_MD } from "./panel-ui";
 import { isMac, isWindows } from "./platform";
 import { ProjectRecovery } from "./project-recovery";
 import { SafetyMessage } from "./safety-message";
+import { useOverlayStore } from "./stores";
 import { type ProjectGroup, projectGroups, projectName } from "./workspace-state";
+
+type GitScanResponse = components["schemas"]["GitScanResponse"];
 
 export interface ProjectDialogStatus {
   workspace?: string;
@@ -73,8 +85,50 @@ export function ProjectDialog({
   const [submitting, setSubmitting] = useState(false);
   const [removeTarget, setRemoveTarget] = useState("");
   const [removed, setRemoved] = useState<string[]>([]);
+  const notify = useOverlayStore((s) => s.notify);
   const [browsing, setBrowsing] = useState(false);
+  const [gitScans, setGitScans] = useState<Record<string, GitScanResponse>>({});
+  const [scanningGit, setScanningGit] = useState(false);
+  const [virtualGitName, setVirtualGitName] = useState("Developer");
+  const [virtualGitEmail, setVirtualGitEmail] = useState("developer@users.noreply.github.com");
+  const [gitOverrideDone, setGitOverrideDone] = useState("");
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const runGitScan = async (folderPath: string) => {
+    const trimmed = folderPath.trim();
+    if (!trimmed) return;
+    setScanningGit(true);
+    try {
+      const res = await unwrapApi(
+        apiClient.POST("/api/projects/git-scan", { body: { path: trimmed } }),
+        "/projects/git-scan",
+        "POST",
+      );
+      setGitScans((prev) => ({ ...prev, [trimmed]: res }));
+    } catch {
+      // Non-blocking scan: validation errors surface on submit
+    } finally {
+      setScanningGit(false);
+    }
+  };
+
+  const applyGitOverride = async () => {
+    try {
+      const res = await unwrapApi(
+        apiClient.POST("/api/projects/git-override", {
+          body: { name: virtualGitName.trim(), email: virtualGitEmail.trim() },
+        }),
+        "/projects/git-override",
+        "POST",
+      );
+      setGitOverrideDone(
+        `已在盒内写入虚拟 Git 身份：${res.name} <${res.email}>（不修改宿主机仓库）`,
+      );
+      notify("已写入盒内虚拟 Git 身份");
+    } catch (caught) {
+      setError(errorMessage(caught));
+    }
+  };
 
   useEffect(() => {
     if (adding) {
@@ -114,6 +168,7 @@ export function ProjectDialog({
     setName((previous) => previous || projectName(folder));
     setPath("");
     setError("");
+    void runGitScan(folder);
   };
 
   const edit = () => {
@@ -134,6 +189,9 @@ export function ProjectDialog({
     setError("");
     try {
       const result = await removeMutation.mutateAsync(removeTarget);
+      if (result.pending_revoke) {
+        notify("已在客机卸载该项目；重启环境后将彻底释放 Hypervisor 共享授权（当前网络不受影响）");
+      }
       setRemoved((previous) => [...previous, removeTarget]);
       setPath(result.workspace || "");
       if (!result.workspace) setAdding(true);
@@ -504,6 +562,95 @@ export function ProjectDialog({
                   </button>
                 )}
               </div>
+
+              {/* Pre-Authorization Git Guard Identity & Secret Scan */}
+              {draftFolders.length > 0 &&
+                (() => {
+                  const scanned = draftFolders
+                    .map((f) => gitScans[f])
+                    .filter((s): s is GitScanResponse => Boolean(s));
+                  const allLeaks = scanned.flatMap((s) =>
+                    (s.leaks || []).map((l) => ({ folder: s.path, ...l })),
+                  );
+                  const hasGit = scanned.some((s) => s.has_git_dir);
+                  return (
+                    <div className="rounded-[10px] border border-ds-card-border bg-paper p-2.5 flex flex-col gap-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-strong">
+                          {allLeaks.length > 0 ? (
+                            <ShieldAlert size={14} className="text-warning" />
+                          ) : (
+                            <ShieldCheck size={14} className="text-success" />
+                          )}
+                          Git 身份与密钥防穿透体检
+                        </span>
+                        <button
+                          type="button"
+                          className={BTN_QUIET}
+                          disabled={scanningGit}
+                          onClick={() => {
+                            for (const f of draftFolders) void runGitScan(f);
+                          }}
+                        >
+                          {scanningGit ? "扫描中…" : "重新扫描"}
+                        </button>
+                      </div>
+                      {allLeaks.length === 0 ? (
+                        <p className="m-0 text-muted leading-normal">
+                          {scanned.length === 0
+                            ? "点击「重新扫描」可检查宿主机 .git/config 邮箱与 .env 密钥泄露风险。"
+                            : hasGit
+                              ? "未发现宿主机邮箱或 .env 敏感密钥泄露；挂载后客机将自动对 .git/hooks 与 .git/config 启用只读保护。"
+                              : "未发现敏感凭据泄露风险。"}
+                        </p>
+                      ) : (
+                        <>
+                          <ul className="m-0 pl-4 text-warning flex flex-col gap-1">
+                            {allLeaks.slice(0, 6).map((leak) => (
+                              <li key={`${leak.folder}-${leak.key}-${leak.kind}`}>
+                                <span className="font-mono">{leak.key}</span>：{leak.detail}
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="pt-1.5 border-t border-ds-hairline flex flex-col gap-1.5">
+                            <span className="text-muted">
+                              一键在盒内覆写虚拟 Git 提交身份（绝不修改宿主机仓库文件）：
+                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <input
+                                type="text"
+                                aria-label="盒内虚拟 Git 姓名"
+                                className={`${INPUT_MD} h-7 text-xs flex-1 min-w-[110px]`}
+                                value={virtualGitName}
+                                onChange={(e) => setVirtualGitName(e.target.value)}
+                                placeholder="虚拟姓名"
+                              />
+                              <input
+                                type="email"
+                                aria-label="盒内虚拟 Git 邮箱"
+                                className={`${INPUT_MD} h-7 text-xs flex-1 min-w-[160px]`}
+                                value={virtualGitEmail}
+                                onChange={(e) => setVirtualGitEmail(e.target.value)}
+                                placeholder="developer@users.noreply.github.com"
+                              />
+                              <button
+                                type="button"
+                                className={`${BTN_BASE} h-7 px-2.5 text-xs`}
+                                disabled={!status.ready}
+                                onClick={() => void applyGitOverride()}
+                              >
+                                写入盒内虚拟身份
+                              </button>
+                            </div>
+                            {gitOverrideDone && (
+                              <p className="m-0 text-success text-[11px]">{gitOverrideDone}</p>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
             </>
           )}
         </AnimatedView>

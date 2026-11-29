@@ -9,7 +9,14 @@ import {
   type Transition,
   type Variants,
 } from "motion/react";
-import { type CSSProperties, type ReactNode, useEffect } from "react";
+import {
+  type CSSProperties,
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
 import type { ReducedMotionPreference } from "./appearance-state";
 
 export { AnimatePresence, LayoutGroup, m };
@@ -91,6 +98,45 @@ function clearPressedTransform(element: HTMLElement, previousTransform: string):
   else element.style.removeProperty("transform");
 }
 
+const ReducedMotionContext = createContext<ReducedMotionMode>("user");
+
+function subscribeSystemReducedMotion(onStoreChange: () => void): () => void {
+  if (typeof matchMedia !== "function") return () => {};
+  const query = matchMedia("(prefers-reduced-motion: reduce)");
+  const handler = () => onStoreChange();
+  if (typeof query.addEventListener === "function") {
+    query.addEventListener("change", handler);
+    return () => query.removeEventListener("change", handler);
+  }
+  if (typeof query.addListener === "function") {
+    query.addListener(handler);
+    return () => query.removeListener(handler);
+  }
+  return () => {};
+}
+
+function getSystemReducedMotionSnapshot(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function useSystemReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeSystemReducedMotion,
+    getSystemReducedMotionSnapshot,
+    () => false,
+  );
+}
+
+export function useReducedMotionActive(mode?: ReducedMotionMode): boolean {
+  const contextMode = useContext(ReducedMotionContext);
+  const osReduced = useSystemReducedMotion();
+  const effectiveMode: ReducedMotionMode =
+    mode === "always" || mode === "never" ? mode : contextMode;
+  if (effectiveMode === "always") return true;
+  if (effectiveMode === "never") return false;
+  return osReduced;
+}
+
 export interface MotionRootProps {
   reducedMotion?: ReducedMotionMode;
   children: ReactNode;
@@ -169,11 +215,13 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
   }, [reducedMotion]);
 
   return (
-    <LazyMotion features={domMax}>
-      <MotionConfig reducedMotion={reducedMotion} transition={TRANSITION_PAGE}>
-        {children}
-      </MotionConfig>
-    </LazyMotion>
+    <ReducedMotionContext.Provider value={reducedMotion}>
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion={reducedMotion} transition={TRANSITION_PAGE}>
+          {children}
+        </MotionConfig>
+      </LazyMotion>
+    </ReducedMotionContext.Provider>
   );
 }
 
@@ -297,11 +345,13 @@ export function AnimatedPill({
 }: AnimatedPillProps) {
   const base =
     "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] " +
-    (className.includes("motion-pill--tab")
-      ? "bg-paper shadow-[var(--shadow-xs),inset_0_0_0_1px_var(--ds-card-border,var(--line))]"
-      : className.includes("motion-pill--surface")
-        ? "bg-paper shadow-xs"
-        : "bg-selected");
+    (className.includes("motion-pill--elevated")
+      ? "bg-[var(--claude-bg-elevated)] shadow-xs ring-1 ring-inset ring-ds-card-border/75"
+      : className.includes("motion-pill--tab")
+        ? "bg-paper shadow-[var(--shadow-xs),inset_0_0_0_1px_var(--ds-card-border,var(--line))]"
+        : className.includes("motion-pill--surface")
+          ? "bg-paper shadow-xs"
+          : "bg-selected");
   return (
     <m.span
       layoutId={layoutId}

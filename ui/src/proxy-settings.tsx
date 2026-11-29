@@ -6,7 +6,11 @@ import { useControlWSConnected } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
 import { ProxyConnectionsTab } from "./features/proxy/ProxyConnectionsTab";
 import { ProxyDiagnosticsTab } from "./features/proxy/ProxyDiagnosticsTab";
-import { ProxyNodesTab } from "./features/proxy/ProxyNodesTab";
+import {
+  type ProxyNodeSortMode,
+  ProxyNodesTab,
+  type ProxyPurityReport,
+} from "./features/proxy/ProxyNodesTab";
 import { ProxySourcesTab } from "./features/proxy/ProxySourcesTab";
 import {
   buildManualImportPayload,
@@ -65,6 +69,10 @@ export function ProxySettings({
   const [pending, setPending] = useState("");
   const [notice, setNotice] = useState("");
   const [delays, setDelays] = useState<Record<string, string>>({});
+  const [purities, setPurities] = useState<Record<string, ProxyPurityReport>>({});
+  const [probingPurityId, setProbingPurityId] = useState("");
+  const [measuringState, setMeasuringState] = useState(false);
+  const [sortMode, setSortMode] = useState<ProxyNodeSortMode>("default");
   const [port, setPort] = useState("17896");
   const [rates, setRates] = useState<{ up: number; down: number }>({
     up: 0,
@@ -83,12 +91,14 @@ export function ProxySettings({
     updatedAt: number;
   } | null>(null);
   const measuring = useRef(false);
+  const measureAbort = useRef<AbortController | null>(null);
   const portDirty = useRef(false);
 
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      measureAbort.current?.abort();
     };
   }, []);
 
@@ -231,7 +241,15 @@ export function ProxySettings({
             ? `已导入 ${importedSource.nodes.length} 个节点，跳过 ${importedSource.skipped?.length || 0} 个${importedSource.skipped?.length ? "；可在来源下查看跳过原因" : ""}`
             : jobMessage || "已完成",
         );
-        setDelays({});
+        if (action === "delete" || action === "refresh") {
+          const validIds = new Set(updated.sources.flatMap((s) => s.nodes.map((n) => n.id)));
+          setDelays((prev) =>
+            Object.fromEntries(Object.entries(prev).filter(([id]) => validIds.has(id))),
+          );
+          setPurities((prev) =>
+            Object.fromEntries(Object.entries(prev).filter(([id]) => validIds.has(id))),
+          );
+        }
       },
       onError: (failure) => {
         if (alive.current) setError(getErrorMessage(failure));
@@ -265,29 +283,41 @@ export function ProxySettings({
     mutate("route", { node_ids: nodeIDs, port: Number(port) });
   };
 
+  const cancelMeasure = () => {
+    measureAbort.current?.abort();
+    measureAbort.current = null;
+    measuring.current = false;
+    setMeasuringState(false);
+  };
+
   const measure = async (ids: string[]) => {
     if (measuring.current || ids.length === 0) return;
     measuring.current = true;
-    setPending("delay");
+    setMeasuringState(true);
+    const controller = new AbortController();
+    measureAbort.current = controller;
     setError("");
     try {
       let index = 0;
       await Promise.all(
         Array.from({ length: Math.min(4, ids.length) }, async () => {
-          while (index < ids.length && alive.current) {
+          while (index < ids.length && alive.current && !controller.signal.aborted) {
             const id = ids[index++];
             if (!id) continue;
             try {
               const result = await unwrapApi(
-                apiClient.POST("/api/proxy/delay", { body: { node_id: id } }),
+                apiClient.POST("/api/proxy/delay", {
+                  body: { node_id: id },
+                  signal: controller.signal,
+                }),
                 "/proxy/delay",
                 "POST",
               );
-              if (alive.current) {
+              if (alive.current && !controller.signal.aborted) {
                 setDelays((old) => ({ ...old, [id]: `${result.delay} ms` }));
               }
             } catch {
-              if (alive.current) {
+              if (alive.current && !controller.signal.aborted) {
                 setDelays((old) => ({ ...old, [id]: "不可用" }));
               }
             }
@@ -296,7 +326,31 @@ export function ProxySettings({
       );
     } finally {
       measuring.current = false;
-      if (alive.current) setPending("");
+      measureAbort.current = null;
+      if (alive.current) setMeasuringState(false);
+    }
+  };
+
+  const probePurity = async (nodeId: string) => {
+    if (!nodeId || probingPurityId) return;
+    setProbingPurityId(nodeId);
+    setError("");
+    try {
+      const report = await unwrapApi(
+        apiClient.POST("/api/proxy/purity", { body: { node_id: nodeId } }),
+        "/proxy/purity",
+        "POST",
+      );
+      if (alive.current) {
+        setPurities((prev) => ({ ...prev, [nodeId]: report }));
+        if (report.general_latency_ms > 0) {
+          setDelays((prev) => ({ ...prev, [nodeId]: `${report.general_latency_ms} ms` }));
+        }
+      }
+    } catch (err) {
+      if (alive.current) setError(getErrorMessage(err));
+    } finally {
+      if (alive.current) setProbingPurityId("");
     }
   };
 
@@ -352,11 +406,24 @@ export function ProxySettings({
   const routeValid =
     route.every((id) => allNodes.some((n) => n.id === id)) && new Set(route).size === route.length;
   const routeName = (id: string) => allNodes.find((n) => n.id === id)?.name || "待选择";
-  const nodes = allNodes.filter(
+  const filteredNodes = allNodes.filter(
     (n) =>
       (!source || n.sourceID === source) &&
       `${n.name} ${n.source} ${n.type}`.toLowerCase().includes(search.toLowerCase()),
   );
+  const parseDelayNum = (raw?: string) => {
+    if (!raw) return Number.POSITIVE_INFINITY;
+    const m = /^(\d+)\s*ms$/.exec(raw);
+    return m ? Number(m[1]) : Number.POSITIVE_INFINITY;
+  };
+  const nodes =
+    sortMode === "delay"
+      ? [...filteredNodes].sort((a, b) => parseDelayNum(delays[a.id]) - parseDelayNum(delays[b.id]))
+      : sortMode === "purity"
+        ? [...filteredNodes].sort(
+            (a, b) => (purities[b.id]?.purity_score ?? -1) - (purities[a.id]?.purity_score ?? -1),
+          )
+        : filteredNodes;
 
   const visibleTabs = initializing
     ? TABS.filter(([id]) => id === "nodes" || id === "sources")
@@ -370,10 +437,10 @@ export function ProxySettings({
         </div>
       )}
 
-      <div className="proxy-summary flex items-center gap-2.5 px-4 py-3 border border-ds-card-border rounded-xl bg-ds-card my-2 [&>svg]:flex-none [&>svg]:text-muted">
-        <Server size={15} />
+      <div className="proxy-summary flex items-center gap-3.5 px-5 py-4 border border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)] shadow-xs my-2 [&>svg]:flex-none [&>svg]:text-accent">
+        <Server size={16} strokeWidth={1.55} />
         <div className="proxy-summary-main flex-1 min-w-0 flex items-baseline flex-wrap gap-x-2.5 gap-y-1">
-          <strong className="text-base font-semibold text-strong [overflow-wrap:anywhere]">
+          <strong className="text-[14.5px] font-medium text-strong [overflow-wrap:anywhere]">
             {selected ? `出口 · ${selected.name}` : "尚未配置代理节点"}
           </strong>
           {savedRoute.length > 1 && (
@@ -392,10 +459,10 @@ export function ProxySettings({
           )}
         </div>
         <span
-          className={`proxy-badge px-2 py-0.5 rounded-md text-2xs font-medium whitespace-nowrap ${
+          className={`proxy-badge px-2.5 py-0.5 rounded-pill text-[11px] font-medium whitespace-nowrap border ${
             proxy.network_open
-              ? "online text-success bg-[color-mix(in_srgb,var(--success)_12%,transparent)]"
-              : "bg-chrome-dark text-muted"
+              ? "online text-success bg-[color-mix(in_srgb,var(--success)_12%,transparent)] border-[color-mix(in_srgb,var(--success)_25%,transparent)]"
+              : "bg-chrome-dark/70 text-muted border-ds-hairline"
           }`}
         >
           {proxy.state_label}
@@ -435,15 +502,22 @@ export function ProxySettings({
           search={search}
           source={source}
           delays={delays}
+          purities={purities}
+          probingPurityId={probingPurityId}
+          measuring={measuringState}
+          sortMode={sortMode}
           busy={busy}
           pending={pending}
           activeError={activeError}
           initializing={initializing}
           onSearchChange={setSearch}
           onSourceChange={setSource}
+          onSortModeChange={setSortMode}
           onRouteDraftChange={setRouteDraft}
           onApplyRoute={applyRoute}
           onMeasure={measure}
+          onCancelMeasure={cancelMeasure}
+          onProbePurity={probePurity}
           onOpenAddSource={() => {
             setTab("sources");
             setForm({ ...EMPTY_FORM });
@@ -473,7 +547,9 @@ export function ProxySettings({
         />
       )}
 
-      {tab === "connections" && <ProxyConnectionsTab connections={connections} rates={rates} />}
+      {tab === "connections" && (
+        <ProxyConnectionsTab connections={connections} rates={rates} status={status} />
+      )}
 
       {tab === "diagnostics" && (
         <ProxyDiagnosticsTab

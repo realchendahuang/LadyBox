@@ -105,14 +105,14 @@ func TestBrowserLanguagePreferencesReplaceStaleSelection(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("guest Python interpreter unavailable")
 	}
-	start := strings.Index(guestStart, "import json, os\nfrom pathlib import Path\np = Path.home()")
+	start := strings.Index(guestStart, "import json, os, re\nfrom pathlib import Path\nacct = \"default\"")
 	if start < 0 {
 		t.Fatal("browser preference writer not found")
 	}
 	end := strings.Index(guestStart[start:], "\nPYCODE")
-	script := strings.Replace(guestStart[start:start+end], "Path.home()", `Path(os.environ["FIXTURE"])`, 1)
+	script := strings.ReplaceAll(guestStart[start:start+end], "Path.home()", `Path(os.environ["FIXTURE"])`)
 	dir := t.TempDir()
-	profile := filepath.Join(dir, "profile", "Default")
+	profile := filepath.Join(dir, "profiles", "default", "Default")
 	if err := os.MkdirAll(profile, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +187,8 @@ func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
 	if _, err := os.Stat(conf); !os.IsNotExist(err) {
 		t.Fatal("non-Chinese locale retained CJK fallback fontconfig")
 	}
-	rejectData, err := os.ReadFile(rejectConf)
-	if err != nil || !strings.Contains(string(rejectData), "<rejectfont>") {
-		t.Fatalf("expected CJK font rejection in en-US: %v %s", err, rejectData)
+	if _, err := os.Stat(rejectConf); !os.IsNotExist(err) {
+		t.Fatal("en-US locale should not reject installed multi-language CJK fonts")
 	}
 	run("ja-JP", "ja_JP.UTF-8")
 	if _, err := os.Stat(conf); !os.IsNotExist(err) {

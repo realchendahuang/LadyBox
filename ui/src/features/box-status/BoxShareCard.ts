@@ -1,8 +1,9 @@
-import { LADY_BOX_ASSETS } from "./boxAssets";
-import type { DerivedBoxState } from "./boxStateMachine";
+import { LADY_BOX_ALL_ASSETS } from "./boxAssets";
+import type { DerivedBoxState, LadyBoxSpriteId } from "./boxStateMachine";
 
 export interface BoxShareCardInput {
   derived: DerivedBoxState;
+  spriteId?: LadyBoxSpriteId;
   runtimeLabel: string;
   projectCount: number;
   terminalCount: number;
@@ -40,7 +41,8 @@ function drawRoundedRect(
 }
 
 /**
- * Renders a privacy-redacted, social-ready PNG status card (1200x630 OG aspect ratio).
+ * Renders a privacy-redacted, social-ready PNG status card (1200x630 OG aspect ratio)
+ * in Claude's warm charcoal Product Dark register (#141413 canvas, #1f1e1d cards, #d97757 clay).
  * Intentionally omits absolute host paths, raw exit IP addresses, and account emails.
  */
 export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<Blob> {
@@ -54,91 +56,77 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
-  // 1. Deep dark studio backdrop with subtle ambient glow matching current mood
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, "#10151f");
-  bgGrad.addColorStop(0.55, "#151b28");
-  bgGrad.addColorStop(1, "#1c1816");
-  ctx.fillStyle = bgGrad;
+  // 1. Warm charcoal Product Dark backdrop (#141413)
+  ctx.fillStyle = "#141413";
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle ambient mood orb behind glass box
-  const orb = ctx.createRadialGradient(340, 315, 24, 340, 315, 290);
-  orb.addColorStop(0, `${derived.meta.auraColor}44`);
-  orb.addColorStop(0.6, `${derived.meta.accentColor}16`);
-  orb.addColorStop(1, "rgba(0,0,0,0)");
+  // Subtle restrained warm mood wash behind the glass capsule
+  const orb = ctx.createRadialGradient(310, 315, 24, 310, 315, 280);
+  orb.addColorStop(0, `${derived.meta.auraColor}28`);
+  orb.addColorStop(1, "rgba(20,20,19,0)");
   ctx.fillStyle = orb;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle dot matrix grid
-  ctx.fillStyle = "rgba(255,255,255,0.04)";
-  for (let gx = 40; gx < W; gx += 32) {
-    for (let gy = 40; gy < H; gy += 32) {
-      ctx.beginPath();
-      ctx.arc(gx, gy, 1.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Outer refined frame
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 28);
-  ctx.strokeStyle = "rgba(255,255,255,0.10)";
+  // Outer warm hairline frame
+  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 24);
+  ctx.strokeStyle = "#30302e";
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 2. Left Glass Capsule Showcase (matching LadyBox logo silhouette)
+  // 2. Left Glass Display Frame (flat warm charcoal stepping, no heavy dark pedestal or band)
   const capX = 112;
   const capY = 98;
   const capW = 396;
   const capH = 434;
 
-  // Capsule inner glass fill
-  drawRoundedRect(ctx, capX, capY, capW, capH, 108);
-  const glassFill = ctx.createLinearGradient(capX, capY, capX + capW, capY + capH);
-  glassFill.addColorStop(0, "rgba(186, 212, 242, 0.14)");
-  glassFill.addColorStop(0.5, "rgba(255, 255, 255, 0.05)");
-  glassFill.addColorStop(1, "rgba(245, 158, 11, 0.12)");
-  ctx.fillStyle = glassFill;
+  drawRoundedRect(ctx, capX, capY, capW, capH, 40);
+  ctx.fillStyle = "#1f1e1d";
   ctx.fill();
 
-  // Warm gold/orange base pedestal at bottom of capsule
   ctx.save();
-  drawRoundedRect(ctx, capX, capY, capW, capH, 108);
+  drawRoundedRect(ctx, capX, capY, capW, capH, 40);
   ctx.clip();
-  const baseGrad = ctx.createLinearGradient(capX, capY + capH - 54, capX + capW, capY + capH);
-  baseGrad.addColorStop(0, "#d97706");
-  baseGrad.addColorStop(0.5, "#f59e0b");
-  baseGrad.addColorStop(1, "#ea580c");
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(capX, capY + capH - 38, capW, 44);
 
-  // Top gold rim band
-  const rimGrad = ctx.createLinearGradient(capX, capY + 42, capX + capW, capY + 42);
-  rimGrad.addColorStop(0, "#d97706");
-  rimGrad.addColorStop(0.5, "#fbbf24");
-  rimGrad.addColorStop(1, "#b45309");
-  ctx.fillStyle = rimGrad;
-  ctx.fillRect(capX, capY + 44, capW, 14);
+  // Whisper-quiet mood radial glow behind the sprite
+  const frameGlow = ctx.createRadialGradient(
+    capX + capW / 2,
+    capY + capH * 0.52,
+    18,
+    capX + capW / 2,
+    capY + capH * 0.52,
+    210,
+  );
+  frameGlow.addColorStop(0, `${derived.meta.auraColor}24`);
+  frameGlow.addColorStop(1, "rgba(31, 30, 29, 0)");
+  ctx.fillStyle = frameGlow;
+  ctx.fillRect(capX, capY, capW, capH);
 
-  // Diagonal specular glass reflection bars
-  ctx.fillStyle = "rgba(255,255,255,0.12)";
-  ctx.beginPath();
-  ctx.moveTo(capX + 26, capY + 180);
-  ctx.lineTo(capX + 150, capY + 60);
-  ctx.lineTo(capX + 180, capY + 60);
-  ctx.lineTo(capX + 26, capY + 214);
-  ctx.closePath();
-  ctx.fill();
+  // Soft natural grounding contact shadow beneath the character
+  const contact = ctx.createRadialGradient(
+    capX + capW / 2,
+    capY + capH - 54,
+    8,
+    capX + capW / 2,
+    capY + capH - 54,
+    118,
+  );
+  contact.addColorStop(0, "rgba(0, 0, 0, 0.28)");
+  contact.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = contact;
+  ctx.fillRect(capX + 60, capY + capH - 86, capW - 120, 64);
   ctx.restore();
 
-  // Character sprite inside the glass capsule
+  // Character sprite inside the glass frame
   try {
-    const sprite = await loadImage(LADY_BOX_ASSETS[derived.mood].poster);
-    const drawSize = 312;
+    const activeSprite = input.spriteId ?? derived.mood;
+    const sprite = await loadImage(
+      (LADY_BOX_ALL_ASSETS[activeSprite] ?? LADY_BOX_ALL_ASSETS[derived.mood]).poster,
+    );
+    const drawSize = 328;
     ctx.drawImage(
       sprite,
       capX + (capW - drawSize) / 2,
-      capY + capH - 36 - drawSize + 10,
+      capY + (capH - drawSize) / 2,
       drawSize,
       drawSize,
     );
@@ -146,47 +134,46 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
     // Keep capsule clean if image fails to decode in headless tests
   }
 
-  // Crisp outer glass stroke
-  drawRoundedRect(ctx, capX, capY, capW, capH, 108);
-  ctx.strokeStyle = "rgba(226, 232, 240, 0.35)";
-  ctx.lineWidth = 3;
+  // Outer warm stone hairline stroke
+  drawRoundedRect(ctx, capX, capY, capW, capH, 40);
+  ctx.strokeStyle = "#3d3d3a";
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
   // 3. Right Content Panel
   const rx = 568;
   const maxW = 568;
 
-  // Brand pill + status badge
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
+  ctx.fillStyle = "#faf9f5";
+  ctx.font = '500 22px "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif';
   ctx.fillText("Lady Box", rx, 128);
 
   const badgeText = derived.meta.label;
-  ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
-  const badgeW = ctx.measureText(badgeText).width + 38;
-  drawRoundedRect(ctx, rx + 116, 103, badgeW, 32, 16);
-  ctx.fillStyle = `${derived.meta.auraColor}2b`;
+  ctx.font = '500 15px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  const badgeW = ctx.measureText(badgeText).width + 36;
+  drawRoundedRect(ctx, rx + 114, 104, badgeW, 30, 15);
+  ctx.fillStyle = "#1f1e1d";
   ctx.fill();
-  ctx.strokeStyle = `${derived.meta.auraColor}88`;
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = "#3d3d3a";
+  ctx.lineWidth = 1;
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(rx + 132, 119, 4.5, 0, Math.PI * 2);
+  ctx.arc(rx + 129, 119, 4, 0, Math.PI * 2);
   ctx.fillStyle = derived.meta.auraColor;
   ctx.fill();
 
-  ctx.fillStyle = "#f8fafc";
-  ctx.fillText(badgeText, rx + 144, 124.5);
+  ctx.fillStyle = "#faf9f5";
+  ctx.fillText(badgeText, rx + 141, 124);
 
-  // Main headline
-  ctx.fillStyle = "#ffffff";
-  ctx.font = '700 34px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
+  // Upright 500-weight serif display headline
+  ctx.fillStyle = "#faf9f5";
+  ctx.font = '500 32px "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif';
   ctx.fillText(derived.meta.headline, rx, 194, maxW);
 
-  // Slogan
-  ctx.fillStyle = "rgba(226, 232, 240, 0.72)";
-  ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
+  // Calm subtitle
+  ctx.fillStyle = "#9c9a92";
+  ctx.font = '400 17px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   ctx.fillText("把 Claude 大小姐装进盒子，为了更好地保护我们的相遇", rx, 234, maxW);
 
   // 2x2 Privacy-safe Telemetry Bento Cards
@@ -198,13 +185,13 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
         derived.criticalChecksTotal > 0
           ? `关键隔离检查 ${derived.criticalChecksPassed}/${derived.criticalChecksTotal} 通过`
           : "无直连回退保护",
-      dot: derived.meta.valveOpen ? "#22c55e" : "#f59e0b",
+      dot: derived.meta.valveOpen ? "#629987" : "#d97757",
     },
     {
       label: "代理出口区域（已脱敏）",
       value: derived.exitRegionLabel,
       sub: latencyLabel ? `当前节点延迟 ${latencyLabel}` : "Mihomo 强制隧道",
-      dot: "#38bdf8",
+      dot: "#6a9bcc",
     },
     {
       label: "盒内算力引擎",
@@ -213,13 +200,13 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
           ? `CPU ${derived.cpuPercent}%`
           : runtimeLabel || "Debian 13 客机",
       sub: derived.memorySummary !== "—" ? `内存 ${derived.memorySummary}` : "独立虚拟化沙箱",
-      dot: "#f97316",
+      dot: "#d97757",
     },
     {
       label: "递信口与工作现场",
       value: `${projectCount} 个授权项目`,
       sub: `${terminalCount} 活跃终端 · ${browserTabCount} 隔离网页 · 宿主机密钥已隔绝`,
-      dot: "#a78bfa",
+      dot: "#827dbd",
     },
   ];
 
@@ -232,36 +219,36 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
     const cx = rx + col * (cardW + gap);
     const cy = 274 + row * (cardH + gap);
 
-    drawRoundedRect(ctx, cx, cy, cardW, cardH, 16);
-    ctx.fillStyle = "rgba(255,255,255,0.055)";
+    drawRoundedRect(ctx, cx, cy, cardW, cardH, 12);
+    ctx.fillStyle = "#1f1e1d";
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.strokeStyle = "#30302e";
     ctx.lineWidth = 1;
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(cx + 20, cy + 28, 4, 0, Math.PI * 2);
+    ctx.arc(cx + 20, cy + 28, 3.8, 0, Math.PI * 2);
     ctx.fillStyle = card.dot;
     ctx.fill();
 
-    ctx.fillStyle = "rgba(203, 213, 225, 0.72)";
-    ctx.font = '500 13px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
+    ctx.fillStyle = "#9c9a92";
+    ctx.font = '500 13px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillText(card.label, cx + 32, cy + 32, cardW - 48);
 
-    ctx.fillStyle = "#ffffff";
-    ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
+    ctx.fillStyle = "#faf9f5";
+    ctx.font = '500 20px "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif';
     ctx.fillText(card.value, cx + 18, cy + 66, cardW - 34);
 
-    ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
-    ctx.font = '400 12.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif';
+    ctx.fillStyle = "#87867f";
+    ctx.font = '400 12.5px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillText(card.sub, cx + 18, cy + 91, cardW - 34);
   });
 
   // Footer attribution + privacy guarantee
-  ctx.fillStyle = "rgba(148, 163, 184, 0.75)";
-  ctx.font = '500 13px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = "#87867f";
+  ctx.font = '400 13px "JetBrains Mono", ui-monospace, monospace';
   ctx.fillText(
-    "github.com/realchendahuang/LadyBox  ·  自动脱敏（隐藏本机路径 / IP / 账号）",
+    "github.com/realchendahuang/LadyBox  /  自动脱敏（隐藏本机路径、IP 与账号）",
     rx,
     560,
     maxW,

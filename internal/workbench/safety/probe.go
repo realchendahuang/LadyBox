@@ -248,13 +248,25 @@ func dnsBypassIssue(v guestObservation, linux bool) (issue string, confirmed boo
 }
 
 func (s *Service) ipv6PolicyVerified(v guestObservation, before, after cage.GateStatus, networkLayout bool) bool {
-	if v.IPv6Connected || !after.PolicyVerified {
+	if v.IPv6Connected || !after.PolicyVerified || !networkLayout {
 		return false
 	}
 	if v.IPv6GlobalAddresses == nil || *v.IPv6GlobalAddresses != 0 {
 		return false
 	}
-	return v.IPv6DefaultRoutes == 0 || after.Counters.IPv6Denied > before.Counters.IPv6Denied
+	if v.IPv6DefaultRoutes < 0 {
+		return false
+	}
+	if v.IPv6DefaultRoutes > 0 {
+		return after.Counters.IPv6Denied > before.Counters.IPv6Denied
+	}
+	// When the guest kernel has a link-local IPv6 stack and emitted the signed
+	// link-layer probe, require cryptographic attestation that the VM switch
+	// actually dropped it (confirming IPv6 is unplumbed in gvproxy).
+	if v.IPv6LinkProbeAttempted {
+		return after.IPv6LinkProbeCheck != "" && after.IPv6LinkProbeCheck == after.CheckID
+	}
+	return true
 }
 
 func (s *Service) inspectVMLayout() (bool, bool) {

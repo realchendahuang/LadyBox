@@ -422,7 +422,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	resume := false
 	if os.Getenv("LADYBOX_CONFIG") != "" {
 		previous, err := b.Get(ctx, building)
-		resume = err == nil && previous != nil
+		resume = err == nil && previous != nil && previous.Status != vm.Broken && previous.ConfigErr == nil && !previous.Orphaned
 	}
 	if !resume && !e.deleteVM(ctx, building) {
 		return 1

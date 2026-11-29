@@ -1,0 +1,273 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+// PurityRequest asks the proxy service to probe Claude-friendliness and exit purity.
+type PurityRequest struct {
+	NodeID string `json:"node_id,omitempty"`
+}
+
+// PurityReport describes a node's Claude reachability, exit consistency, and IP class.
+type PurityReport struct {
+	NodeID             string    `json:"node_id"`
+	NodeName           string    `json:"node_name"`
+	ActiveNode         bool      `json:"active_node"`
+	ExitIP             string    `json:"exit_ip,omitempty"`
+	CloudflareIP       string    `json:"cloudflare_ip,omitempty"`
+	ConsistentExit     *bool     `json:"consistent_exit,omitempty"`
+	CountryCode        string    `json:"country_code,omitempty"`
+	Country            string    `json:"country,omitempty"`
+	ASN                string    `json:"asn,omitempty"`
+	ExitClass          string    `json:"exit_class"` // "residential" | "clean" | "hosting" | "unknown"
+	HostingProvider    string    `json:"hosting_provider,omitempty"`
+	IsTor              bool      `json:"is_tor,omitempty"`
+	SupportedRegion    *bool     `json:"supported_region,omitempty"`
+	GeneralLatencyMs   int       `json:"general_latency_ms"`
+	ClaudeLatencyMs    int       `json:"claude_latency_ms"`
+	AnthropicLatencyMs int       `json:"anthropic_latency_ms"`
+	PurityScore        int       `json:"purity_score"` // 0-100
+	Verdict            string    `json:"verdict"`      // "recommended" | "acceptable" | "caution" | "blocked"
+	Summary            string    `json:"summary"`
+	CheckedAt          time.Time `json:"checked_at"`
+}
+
+var residentialKeywords = []string{
+	"comcast", "xfinity", "at&t", "verizon", "charter", "spectrum", "cox", "t-mobile", "frontier",
+	"ntt", "kddi", "softbank", "sony network", "ocn", "nifty", "biglobe", "rakuten",
+	"singtel", "starhub", "m1 limited", "myrepublic", "viewqwest",
+	"chunghwa", "hinet", "taiwan mobile", "far eastone", "kbro",
+	"bt ", "british telecom", "virgin media", "sky uk", "vodafone", "talktalk",
+	"deutsche telekom", "orange", "free sas", "sfr", "bouygues", "swisscom", "kpn",
+	"rogers", "bell canada", "telus", "shaw", "telstra", "optus", "tpg", "spark nz",
+	"sk broadband", "kt corp", "lg uplus", "residential", "broadband", "telecom", "fiber", "cable",
+}
+
+func classifyPurityExitClass(asn string) (class string, provider string) {
+	trimmed := strings.TrimSpace(asn)
+	if trimmed == "" {
+		return "unknown", ""
+	}
+	if p, ok := exitpolicy.ClassifyHostingASN(trimmed); ok {
+		return "hosting", p
+	}
+	if p, ok := exitpolicy.ClassifyHostingOrg(trimmed); ok {
+		return "hosting", p
+	}
+	lower := strings.ToLower(trimmed)
+	for _, kw := range residentialKeywords {
+		if strings.Contains(lower, kw) {
+			return "residential", ""
+		}
+	}
+	return "clean", ""
+}
+
+func probeNodeURLDelay(ctx context.Context, profile, nodeID, targetURL string) int {
+	var resp DelayResponse
+	probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	path := "/proxies/" + url.PathEscape(nodeID) + "/delay?timeout=5000&url=" + url.QueryEscape(targetURL)
+	if err := managedproxy.API(probeCtx, profile, "GET", path, nil, &resp); err != nil {
+		return 0
+	}
+	return resp.Delay
+}
+
+func probeCloudflareTrace(ctx context.Context, cfg cage.Config) (ip, loc string, isTor bool) {
+	e, err := cage.NewEgress(cfg)
+	if err != nil {
+		return "", "", false
+	}
+	tr := &http.Transport{Proxy: nil, DialContext: e.DialContext, ForceAttemptHTTP2: true}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   6 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("redirect refused")
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.cloudflare.com/cdn-cgi/trace", nil)
+	if err != nil {
+		return "", "", false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", false
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	for _, line := range strings.Split(string(raw), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "ip":
+			ip = strings.TrimSpace(v)
+		case "loc":
+			loc = strings.ToUpper(strings.TrimSpace(v))
+		}
+	}
+	return ip, loc, loc == "T1"
+}
+
+func (s *Service) proxyPurity(c *gin.Context) {
+	var in PurityRequest
+	if !core.ReadJSON(c, &in) {
+		return
+	}
+	profile := s.profile()
+	p, err := managedproxy.Load(profile)
+	if err != nil {
+		core.RequestError(c, s.logger, err)
+		return
+	}
+	nodeID := strings.TrimSpace(in.NodeID)
+	if nodeID == "" {
+		nodeID = p.Selected
+	}
+	node, ok := p.Find(nodeID)
+	if !ok {
+		core.RequestError(c, s.logger, errors.New("节点不存在或尚未选择有效出口"))
+		return
+	}
+
+	ctx := c.Request.Context()
+	report := PurityReport{
+		NodeID:     node.ID,
+		NodeName:   node.Name,
+		ActiveNode: node.ID == p.Selected,
+		ExitClass:  "unknown",
+		CheckedAt:  time.Now(),
+	}
+
+	// Measure per-node latencies directly via Mihomo core API (works for any loaded node without switching active exit).
+	report.GeneralLatencyMs = probeNodeURLDelay(ctx, profile, node.ID, "https://www.gstatic.com/generate_204")
+	report.ClaudeLatencyMs = probeNodeURLDelay(ctx, profile, node.ID, "https://claude.ai/cdn-cgi/trace")
+	report.AnthropicLatencyMs = probeNodeURLDelay(ctx, profile, node.ID, "https://api.anthropic.com/")
+
+	score := 0
+	if report.GeneralLatencyMs > 0 {
+		score += 15
+	}
+	if report.ClaudeLatencyMs > 0 {
+		score += 20
+		if report.ClaudeLatencyMs <= 350 {
+			score += 5
+		}
+	}
+	if report.AnthropicLatencyMs > 0 {
+		score += 15
+		if report.AnthropicLatencyMs <= 350 {
+			score += 5
+		}
+	}
+
+	// For the active exit node, perform full exit IP consistency, Cloudflare trace, Tor, and ASN classification.
+	// Use ProbeExitIPWithoutTrace first so split-routing or Tor exits are still reported explicitly instead of short-circuiting.
+	if report.ActiveNode {
+		cfg, cfgErr := core.LoadConfig(s.configPath())
+		if cfgErr == nil && cfg.ProxyURL != "" {
+			exitIP, ipErr := cage.ProbeExitIPWithoutTrace(ctx, cfg)
+			if ipErr == nil && exitIP != "" {
+				report.ExitIP = exitIP
+				cfIP, cfLoc, isTor := probeCloudflareTrace(ctx, cfg)
+				report.CloudflareIP = cfIP
+				report.IsTor = isTor
+				if cfIP != "" {
+					consistent := cfIP == exitIP
+					report.ConsistentExit = &consistent
+					if consistent {
+						score += 10
+					}
+				}
+				if loc, locErr := ProbeLocationForIP(ctx, cfg, exitIP); locErr == nil {
+					report.CountryCode = strings.ToUpper(strings.TrimSpace(loc.CountryCode))
+					report.Country = loc.Country
+					report.ASN = loc.ASN
+					report.ExitClass, report.HostingProvider = classifyPurityExitClass(loc.ASN)
+				} else if cfLoc != "" && cfLoc != "T1" {
+					report.CountryCode = cfLoc
+				}
+			}
+		}
+	}
+
+	// Evaluate region support and IP purity contribution.
+	if report.CountryCode != "" {
+		_, unsupported := exitpolicy.UnsupportedCountryReason(report.CountryCode)
+		supported := !unsupported && !report.IsTor
+		report.SupportedRegion = &supported
+		if supported {
+			score += 10
+		} else {
+			score = min(score, 20)
+		}
+	}
+	switch report.ExitClass {
+	case "residential":
+		score += 20
+	case "clean":
+		score += 14
+	case "hosting":
+		score += 6
+	}
+	if score > 100 {
+		score = 100
+	}
+	report.PurityScore = score
+
+	switch {
+	case report.IsTor || (report.SupportedRegion != nil && !*report.SupportedRegion):
+		report.Verdict = "blocked"
+		if report.IsTor {
+			report.Summary = "检测到 Tor 出口（T1），Claude 高概率直接拦截"
+		} else {
+			report.Summary = "出口地区（" + report.CountryCode + "）不在 Anthropic 支持范围内"
+		}
+	case report.ClaudeLatencyMs == 0 && report.AnthropicLatencyMs == 0:
+		report.Verdict = "blocked"
+		report.Summary = "节点无法连通 claude.ai 或 api.anthropic.com，请更换节点或先应用节点列表"
+	case report.ConsistentExit != nil && !*report.ConsistentExit:
+		report.Verdict = "caution"
+		report.Summary = "检测到出口分流（常规 IP 与 Cloudflare 边缘 IP 不一致），可能触发风控校验"
+	case report.ExitClass == "residential" && score >= 85:
+		report.Verdict = "recommended"
+		report.Summary = "住宅/ISP 级纯净出口，Claude 与 API 连通良好，强烈推荐"
+	case report.ExitClass == "clean" && score >= 75:
+		report.Verdict = "recommended"
+		report.Summary = "干净原生非机房出口，Claude 友好度优秀"
+	case report.ExitClass == "hosting":
+		report.Verdict = "acceptable"
+		report.Summary = "机房/云主机出口（" + report.HostingProvider + "），日常可用；追求高分可升级原生/住宅出口"
+	case report.ActiveNode:
+		report.Verdict = "acceptable"
+		report.Summary = "节点已连通 Claude 边缘，基础可用"
+	default:
+		if report.ClaudeLatencyMs > 0 && report.AnthropicLatencyMs > 0 {
+			report.Verdict = "acceptable"
+			report.Summary = "Claude 与 API 均可达（切换为当前出口后可进一步检验三路一致与住宅/机房属性）"
+		} else {
+			report.Verdict = "caution"
+			report.Summary = "部分 Claude 域名不可达，建议复测或更换节点"
+		}
+	}
+
+	c.JSON(http.StatusOK, report)
+}

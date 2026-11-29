@@ -2,7 +2,7 @@
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 const runFile = promisify(execFile);
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, constants } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, rmSync, constants } from "node:fs";
 import { open } from "node:fs/promises";
 import http from "node:http";
 import { auditBrowser } from "./browser-audit.mjs";
@@ -53,8 +53,11 @@ const downloadPath = "/home/webuser/Downloads";
 mkdirSync(downloadPath, { recursive: true });
 const snapLauncher = "/usr/local/lib/workbench-browser/chromium";
 const snapBrowser = existsSync(snapLauncher);
+const debianChromiumInstalled = existsSync("/usr/bin/chromium");
 const googleChromeInstalled = existsSync("/opt/google/chrome/google-chrome");
-const browserBinary = snapBrowser ? snapLauncher : (googleChromeInstalled ? "/usr/bin/google-chrome-stable" : "/usr/bin/chromium");
+const browserBinary = snapBrowser
+  ? snapLauncher
+  : (debianChromiumInstalled ? "/usr/bin/chromium" : (googleChromeInstalled ? "/usr/bin/google-chrome-stable" : "/usr/bin/chromium"));
 const splitDirectory = snapBrowser ? "/var/snap/chromium/common/workbench-extension" : "/usr/local/lib/ws-panes";
 const extensionId = createHash("sha256").update(splitDirectory).digest("hex").slice(0, 32)
   .replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
@@ -93,24 +96,44 @@ const primaryBrowserLanguage = (process.env.WS_LANGUAGE || "en-US").split(",")[0
 const acceptBrowserLanguages = expandAcceptLanguages(process.env.WS_LANGUAGE || "en-US");
 
 const defaultWindowSizeFlag = "--window-size=1440,900";
-const windowSizeFlag = Number.isInteger(runtimeProfile?.browser_width) && runtimeProfile.browser_width >= 800 &&
-  Number.isInteger(runtimeProfile?.browser_height) && runtimeProfile.browser_height >= 600
-  ? `--window-size=${runtimeProfile.browser_width},${runtimeProfile.browser_height}`
-  : defaultWindowSizeFlag;
+const lockStandardRes = process.env.CAGE_LOCK_STANDARD_RESOLUTION === "1";
+const windowSizeFlag = lockStandardRes
+  ? "--window-size=1920,1040"
+  : Number.isInteger(runtimeProfile?.browser_width) && runtimeProfile.browser_width >= 800 &&
+    Number.isInteger(runtimeProfile?.browser_height) && runtimeProfile.browser_height >= 600
+    ? `--window-size=${runtimeProfile.browser_width},${runtimeProfile.browser_height}`
+    : defaultWindowSizeFlag;
 const extraProfileFlags = Array.isArray(runtimeProfile?.graphics_flags)
   ? runtimeProfile.graphics_flags.filter(f => typeof f === "string" && f.startsWith("--"))
   : [];
 
+let activeProfileAccount = "default";
+try {
+  const rawAcct = readFileSync("/etc/workbench/browser-account", "utf8").trim();
+  if (rawAcct === "default" || /^[0-9a-f]{24}$/.test(rawAcct)) {
+    activeProfileAccount = rawAcct;
+  }
+} catch {}
+const profilesRoot = "/home/webuser/profiles";
+const profileDir = `${profilesRoot}/${activeProfileAccount}`;
+try {
+  mkdirSync(profilesRoot, { recursive: true, mode: 0o700 });
+  // Seamless one-time migration of legacy /home/webuser/profile -> /home/webuser/profiles/default
+  if (activeProfileAccount === "default" && !existsSync(profileDir) && existsSync("/home/webuser/profile")) {
+    renameSync("/home/webuser/profile", profileDir);
+  }
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+} catch {}
+
 const flags = [
   `--load-extension=${splitDirectory}`,
-  "--user-data-dir=/home/webuser/profile",
+  `--user-data-dir=${profileDir}`,
   "--remote-debugging-pipe",
   // The pipe carries user interaction. Set this before any document is created
   // so normal pages, login popups and private contexts share the native getter.
   "--disable-blink-features=AutomationControlled",
-  // Kiosk mode blocks Chromium's DevTools UI, including F12. Ordinary
-  // fullscreen keeps the guest browser chrome hidden while allowing inspection.
-  "--start-fullscreen",
+  // Run in a standard desktop window (never --start-fullscreen Kiosk) so
+  // outerHeight/innerHeight/availHeight match real desktop browsers.
   "--no-first-run",
   "--restore-last-session",
   "--no-default-browser-check",
@@ -121,12 +144,11 @@ const flags = [
   windowSizeFlag,
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
   `--lang=${primaryBrowserLanguage}`,
-  `--accept-lang=${acceptBrowserLanguages}`,
 ];
 for (const f of extraProfileFlags) {
   if (!flags.includes(f)) flags.push(f);
 }
-const freshProfile = !existsSync("/home/webuser/profile/Default/Sessions");
+const freshProfile = !existsSync(`${profileDir}/Default/Sessions`);
 if (freshProfile) flags.push("about:blank");
 const chrome = spawn(browserBinary, flags, {
   stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"],
@@ -692,6 +714,9 @@ function findConnectedOutput(stdout) {
   return match ? match[1] : "VNC-0";
 }
 async function resizeDisplay(width, height, density) {
+  if (lockStandardRes) {
+    return { ok: true, locked: true };
+  }
   // A viewer that names no density sized its display for the configured one.
   const scale = density === undefined || !displaySettings.available ? displayScale : displayDensity(density);
   if (
@@ -713,7 +738,8 @@ async function resizeDisplay(width, height, density) {
   }
   const { stdout } = await runFile("/usr/bin/xrandr", ["--query"]);
   displayOutput = findConnectedOutput(stdout);
-  if (!stdout.includes(name)) {
+  const modePattern = new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}(?:\\s|$)`, "m");
+  if (!modePattern.test(stdout)) {
     const rate = (((width + 32) * (height + 8) * 60) / 1000000).toFixed(3);
     await runFile("/usr/bin/xrandr", [
       "--newmode",

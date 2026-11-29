@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -23,10 +22,11 @@ func (s *Service) vncCredentials(c *gin.Context) {
 	}
 	creds := s.deps.Runtime.GuestCredentials()
 	c.JSON(http.StatusOK, VNCCredentialsResponse{
-		Password:     creds.VNCPassword,
-		DisplayScale: creds.DisplayScale,
-		DynamicScale: creds.DynamicScale,
-		PixelWheel:   true,
+		Password:               creds.VNCPassword,
+		DisplayScale:           creds.DisplayScale,
+		DynamicScale:           creds.DynamicScale,
+		PixelWheel:             true,
+		LockStandardResolution: creds.LockStandardResolution,
 	})
 }
 
@@ -43,14 +43,13 @@ func (s *Service) vnc(c *gin.Context) {
 	defer release()
 
 	address := "127.0.0.1:15900"
-	var remote net.Conn
-	if dialer, ok := s.deps.Guest.(core.GuestTCPDialer); ok {
-		remote, err = dialer.DialGuestTCP(c.Request.Context(), address)
+	dialer, ok := s.deps.Guest.(core.GuestTCPDialer)
+	if !ok {
+		core.AbortError(c, http.StatusBadGateway, "客机画面通道未就绪")
+		return
 	}
-	if remote == nil {
-		remote, err = (&net.Dialer{Timeout: 3 * time.Second}).DialContext(c.Request.Context(), "tcp", address)
-	}
-	if err != nil {
+	remote, err := dialer.DialGuestTCP(c.Request.Context(), address)
+	if err != nil || remote == nil {
 		core.AbortError(c, http.StatusBadGateway, "画面连接暂时不可用")
 		return
 	}

@@ -285,8 +285,8 @@ describe("SettingsPanel", () => {
     expect(await screen.findByLabelText("内存上限（GiB）")).toHaveValue(6);
     expect(await screen.findByLabelText("本机环境存储")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "组件与清理" }));
-    expect(screen.getByRole("heading", { name: "组件与清理" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "维护与诊断" }));
+    expect(screen.getByRole("heading", { name: "维护与诊断" })).toBeInTheDocument();
     expect(await screen.findByText("156.0.8078.79")).toBeInTheDocument();
     expect(screen.getByText("4.146.0 · Code 1.146.0")).toBeInTheDocument();
     expect(screen.getByText("2.1.330")).toBeInTheDocument();
@@ -347,5 +347,191 @@ describe("SettingsPanel", () => {
     fireEvent.keyDown(screen.getByTestId("settings-search-input"), { key: "Escape" });
     expect(screen.queryByTestId("settings-search-dialog")).toBeNull();
     expect(screen.getByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
+  });
+
+  it("interacts with visual resource equipment controls, syncs inputs, and respects reduced-motion posters", async () => {
+    mockApi.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
+      if (path === "/environment/resources" && body) {
+        return {};
+      }
+      if (path === "/environment/resources") {
+        return {
+          runtime: "lima",
+          running: false,
+          automatic: true,
+          memory_gib: 8,
+          cpus: 4,
+          min_memory_gib: 2,
+          max_memory_gib: 24,
+          min_cpus: 1,
+          max_cpus: 7,
+          recommended_memory_bytes: 8 * 1073741824,
+          recommended_cpus: 7,
+          configured_memory_bytes: 8 * 1073741824,
+          configured_cpus: 4,
+        };
+      }
+      if (path === "/environment/storage") {
+        return { directory: "/Users/dev/.ladybox/state", has_environment: true };
+      }
+      return {};
+    });
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: false, local_vm_storage: true }}
+            initialSection="resources"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    const memInput = await screen.findByLabelText("内存上限（GiB）");
+    const cpuInput = screen.getByLabelText("CPU 逻辑核心数");
+    expect(memInput).toHaveValue(8);
+    expect(cpuInput).toHaveValue(4);
+
+    // Reduced-motion mode must render static poster equipment images rather than animated loops.
+    const memoryImg = screen.getByAltText("内存能量瓶") as HTMLImageElement;
+    const cpuImg = screen.getByAltText("算力水晶核") as HTMLImageElement;
+    const vaultImg = await screen.findByAltText("环境存储宝库");
+    expect(memoryImg.src).toContain("memory_vessel-poster");
+    expect(cpuImg.src).toContain("cpu_core-poster");
+    expect((vaultImg as HTMLImageElement).src).toContain("storage_vault-poster");
+
+    // Clicking a memory preset chip and CPU crystal core pip updates inputs and enables Save.
+    fireEvent.click(screen.getByRole("button", { name: "16G" }));
+    expect(memInput).toHaveValue(16);
+
+    fireEvent.click(screen.getByRole("button", { name: "设为 6 核" }));
+    expect(cpuInput).toHaveValue(6);
+
+    const saveBtn = screen.getByRole("button", { name: "保存" });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith(
+        "/environment/resources",
+        expect.objectContaining({
+          allocation: expect.objectContaining({
+            automatic: false,
+            memory_gib: 16,
+            cpus: 6,
+          }),
+        }),
+      );
+    });
+  });
+
+  it("exposes Claude 账号 section in 隔离环境 and resolves claude-accounts deep links", () => {
+    expect(resolveInitialSection("claude-accounts", {})).toBe("claude-accounts");
+    expect(resolveInitialSection("accounts", {})).toBe("claude-accounts");
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: false, vm_running: false }}
+            initialSection="claude-accounts"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Claude 账号" })).toBeInTheDocument();
+  });
+
+  it("guards switching away from unsaved resources edits, syncs draft with current, and clears error on East-8 shortcut", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/environment/resources") {
+        return {
+          runtime: "lima",
+          running: false,
+          automatic: true,
+          memory_gib: 8,
+          cpus: 4,
+          min_memory_gib: 2,
+          max_memory_gib: 24,
+          min_cpus: 1,
+          max_cpus: 7,
+          recommended_memory_bytes: 8 * 1073741824,
+          recommended_cpus: 7,
+          configured_memory_bytes: 8 * 1073741824,
+          configured_cpus: 4,
+        };
+      }
+      if (path === "/settings/probe") {
+        throw new Error("探测失败");
+      }
+      return {};
+    });
+
+    const onConfirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const client = makeTestClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings({ auto_timezone: true })}
+            status={{ ready: true, vm_running: false, local_vm_storage: false }}
+            initialSection="resources"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    const memInput = await screen.findByLabelText("内存上限（GiB）");
+    expect(memInput).toHaveValue(8);
+    fireEvent.click(screen.getByRole("button", { name: "16G" }));
+    expect(memInput).toHaveValue(16);
+
+    // Declining confirmation keeps user on resources section
+    fireEvent.click(screen.getByRole("button", { name: "语言与时区" }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("heading", { name: "资源与存储" })).toBeInTheDocument();
+
+    // Confirming discard switches to region section
+    fireEvent.click(screen.getByRole("button", { name: "语言与时区" }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("heading", { name: "语言与时区" })).toBeInTheDocument();
+
+    // External current update syncs cleanly into clean draft (no false dirty bar)
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings({ auto_timezone: true, timezone: "Asia/Tokyo" })}
+            status={{ ready: true, vm_running: false, local_vm_storage: false }}
+            initialSection="region"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("combobox", { name: "将应用的时区" })).toHaveValue("Asia/Tokyo");
+    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+
+    // Probe error is cleared when clicking East-8 shortcut button
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
+    expect(await screen.findByText("探测失败")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "安全东八区 · 新加坡" }));
+    expect(screen.queryByText("探测失败")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "系统时区" })).toHaveValue("Asia/Singapore");
   });
 });

@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { MotionConfig } from "motion/react";
 import {
   lazy,
   type ReactNode,
@@ -12,7 +11,7 @@ import {
 } from "react";
 import { native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
-import { AppUpdateButton, type UseAppUpdatesResult, useAppUpdates } from "./app-updates";
+import { useAppUpdates } from "./app-updates";
 import { AppearanceProvider, useAppearance } from "./appearance";
 import { type DownloadItem, useDownloadNotifications } from "./browser-downloads";
 import { BrowserUploads, type UploadRequestItem } from "./browser-uploads";
@@ -20,7 +19,8 @@ import { useClaudeAccounts } from "./claude-accounts";
 import { useCLISessions } from "./cli-sessions";
 import { ConnectingBootScreen, FatalBootScreen } from "./components/WorkbenchBootScreens";
 import { WorkbenchDialogs } from "./components/WorkbenchDialogs";
-import { WorkbenchStatusBar } from "./components/WorkbenchStatusBar";
+import { WorkbenchToast } from "./components/WorkbenchToast";
+import { WorkbenchTopBar } from "./components/WorkbenchTopBar";
 import { WorkbenchWorkspace } from "./components/WorkbenchWorkspace";
 import { deriveBoxState } from "./features/box-status/boxStateMachine";
 import { useIdeStatus } from "./features/ide/useIdeWorkspace";
@@ -30,7 +30,7 @@ import { useTerminalActions } from "./hooks/useTerminalActions";
 import { useWorkbenchHeaders } from "./hooks/useWorkbenchHeaders";
 import { useWorkbenchKeyboard } from "./hooks/useWorkbenchKeyboard";
 import { useWorkbenchSession } from "./hooks/useWorkbenchSession";
-import { MOTION_EASE, reducedMotionMode } from "./motion";
+import { MotionRoot, reducedMotionMode } from "./motion";
 import { needsProxySetup } from "./onboarding-state";
 import { BTN_BASE, CONNECTION_BANNER } from "./panel-ui";
 import { SafetyChecklistContext } from "./safety-message";
@@ -86,7 +86,6 @@ export function AppContent() {
   const sessionOpenError = useWorkbenchStore((state) => state.sessionOpenError);
 
   const setManagementPage = useWorkbenchStore((state) => state.setManagementPage);
-  const openManagementPage = useWorkbenchStore((state) => state.openManagementPage);
   const setHome = useWorkbenchStore((state) => state.setHome);
   const openSettingsState = useWorkbenchStore((state) => state.openSettings);
   const closeSettings = useWorkbenchStore((state) => state.closeSettings);
@@ -95,7 +94,9 @@ export function AppContent() {
 
   const workspaceMode = useIdeStore((state) => state.workspaceMode);
   const workspaceModeExplicit = useIdeStore((state) => state.workspaceModeExplicit);
+  const browserDrawerOpen = useIdeStore((state) => state.browserDrawerOpen);
   const setWorkspaceMode = useIdeStore((state) => state.setWorkspaceMode);
+  const setBrowserDrawerOpen = useIdeStore((state) => state.setBrowserDrawerOpen);
 
   // Workspace tabs & split layout store
   const tabs = useWorkspaceStore((state) => state.tabs);
@@ -537,45 +538,45 @@ export function AppContent() {
     [select],
   );
 
-  const {
-    collapseSidebar,
-    sidebarButton,
-    terminalMenuAt,
-    renderTerminalHeader,
-    renderBrowserHeader,
-  } = useWorkbenchHeaders({
-    workspace,
-    groups,
-    metadata,
-    tabs,
-    browserTabs,
-    active,
-    split,
-    dualBrowser,
-    leftId,
-    rightId,
-    busy,
-    ready: Boolean(status?.ready),
-    browserTabLayout,
-    splitDrag,
-    downloads,
-    localPreviews,
-    terminalTriggerRef,
-    paneSide,
-    terminalAccountName,
-    action,
-    select,
-    closeTab,
-    renameTab,
-    pinTab,
-    reorder,
-    newPage,
-    navigate,
-    openBrowserPage,
-    closeBrowser,
-    previewLocalURL,
-    createTerminal,
-  });
+  const [browserZoom, setBrowserZoom] = useState(1);
+
+  const { sidebarButton, terminalMenuAt, renderTerminalHeader, renderBrowserHeader } =
+    useWorkbenchHeaders({
+      workspace,
+      groups,
+      metadata,
+      tabs,
+      browserTabs,
+      active,
+      split,
+      dualBrowser,
+      leftId,
+      rightId,
+      busy,
+      ready: Boolean(status?.ready),
+      browserTabLayout,
+      splitDrag,
+      downloads,
+      localPreviews,
+      terminalTriggerRef,
+      paneSide,
+      terminalAccountName,
+      action,
+      select,
+      closeTab,
+      renameTab,
+      pinTab,
+      reorder,
+      newPage,
+      navigate,
+      openBrowserPage,
+      openBrowserSettings: () => openBrowserSettings("general"),
+      browserZoom,
+      onBrowserZoomChange: setBrowserZoom,
+      closeBrowser,
+      previewLocalURL,
+      createTerminal,
+    });
 
   const updateSettingsCache = useCallback(
     (next: Partial<WorkbenchSettings>) => {
@@ -586,6 +587,66 @@ export function AppContent() {
     },
     [queryClient],
   );
+
+  const toggleSidebar = useCallback(() => {
+    if (!setSidebarCollapsed(!sidebarCollapsed, true)) {
+      notify("未能保存界面偏好，请检查本地存储空间。");
+    }
+  }, [setSidebarCollapsed, sidebarCollapsed, notify]);
+
+  const handleBrandClick = useCallback(() => {
+    setManagementPage("");
+    if (showClaudeWorkspace) {
+      setWorkspaceMode("classic", true);
+    }
+    setHome(true);
+  }, [setManagementPage, showClaudeWorkspace, setWorkspaceMode, setHome]);
+
+  const handleToggleBrowser = useCallback(() => {
+    if (showClaudeWorkspace) {
+      setBrowserDrawerOpen(!browserDrawerOpen);
+      return;
+    }
+    void openBrowser();
+  }, [showClaudeWorkspace, setBrowserDrawerOpen, browserDrawerOpen, openBrowser]);
+
+  const handleOpenBrowserFromControlCenter = useCallback(() => {
+    if (showClaudeWorkspace) {
+      setBrowserDrawerOpen(true);
+      return;
+    }
+    void openBrowser();
+  }, [showClaudeWorkspace, setBrowserDrawerOpen, openBrowser]);
+
+  const handleOpenClaudeWeb = useCallback(() => {
+    if (showClaudeWorkspace) {
+      setBrowserDrawerOpen(true);
+    }
+    void openBrowserPage("https://claude.ai/");
+  }, [showClaudeWorkspace, setBrowserDrawerOpen, openBrowserPage]);
+
+  const handleOpenAccounts = useCallback(() => {
+    openSettings("claude-accounts");
+  }, [openSettings]);
+
+  const handleLoginClaudeAccount = useCallback(
+    (id?: string) => {
+      closeSettings();
+      if (showClaudeWorkspace) {
+        setWorkspaceMode("classic", true);
+      }
+      return createTerminal(workspace, "claude-login", id);
+    },
+    [closeSettings, showClaudeWorkspace, setWorkspaceMode, createTerminal, workspace],
+  );
+
+  const browserActive = showClaudeWorkspace
+    ? browserDrawerOpen
+    : Boolean(
+        !managementPage &&
+          !showHome &&
+          tabs.some((tab) => tab.id === active && tab.kind !== "terminal"),
+      );
 
   const dialogs = (
     <WorkbenchDialogs
@@ -624,293 +685,298 @@ export function AppContent() {
         className={`app flex-1 min-w-0 w-full h-dvh flex flex-col overflow-hidden bg-sidebar ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       >
         <div
-          className={`workbench-shell flex h-full min-h-0 ${
+          className={`workbench-shell flex flex-col h-full min-h-0 ${
             settingsOpen
-              ? "settings-open [&_.workspace-sidebar]:invisible [&_.workspace-sidebar]:pointer-events-none [&_.ide-workspace-shell]:invisible [&_.ide-workspace-shell]:pointer-events-none [&_.status-bar]:invisible [&_.status-bar]:pointer-events-none [&_.workbench-main]:invisible [&_.workbench-main]:pointer-events-none"
+              ? "settings-open [&_.workbench-topbar]:invisible [&_.workbench-topbar]:pointer-events-none [&_.workspace-sidebar]:invisible [&_.workspace-sidebar]:pointer-events-none [&_.ide-workspace-shell]:invisible [&_.ide-workspace-shell]:pointer-events-none [&_.workbench-main]:invisible [&_.workbench-main]:pointer-events-none"
               : ""
           }`}
           inert={settingsOpen || undefined}
         >
-          {showClaudeWorkspace ? (
-            <div className="workbench-main flex flex-col flex-1 min-w-0">
-              {connectionError && (
-                <div className={CONNECTION_BANNER} role="alert">
-                  工作台连接中断，后台状态暂时未知。
-                  <button
-                    type="button"
-                    className={BTN_BASE}
-                    onClick={() =>
-                      nativeAvailable() ? void native("reconnect") : location.reload()
-                    }
-                  >
-                    重新连接工作台
-                  </button>
-                </div>
-              )}
-              <Suspense fallback={<ConnectingBootScreen />}>
-                <IdeWorkspaceView
-                  ideStatus={ideStatus}
-                  selectedProject={selectedProject || status.workspace || ""}
-                  sidebarCollapsed={sidebarCollapsed}
-                  settingsOpen={settingsOpen}
-                  ready={Boolean(status.ready)}
-                  healthy={Boolean(status.ready && network.mode === "open")}
-                  runtimeLabel={runtimeLabel}
-                  boxMood={sidebarBoxMood}
-                  busy={busy}
-                  keyboard={status.keyboard}
-                  systemClipboard={browser.capabilities?.systemClipboard !== false}
-                  accounts={claudeProfiles.accounts ?? []}
-                  browserTabs={browserTabs}
-                  activeBrowserTabId={browser.active}
-                  onExpandSidebar={() => setSidebarCollapsed(false, true)}
-                  onCollapseSidebar={() => setSidebarCollapsed(true, true)}
-                  onOpenProject={() => openProjectDialog("")}
-                  onManageAccounts={() => openManagementPage("claude-accounts")}
-                  onOpenBoxStatus={() => openManagementPage("box-status")}
-                  onOpenSettings={() => openSettings("keyboard")}
-                  onOpenSafety={() => setSafetyOpen(true)}
-                  onNotify={notify}
-                  onFallbackClipboard={(text, message) => openTransfer({ text, message })}
-                  onRegisterActions={(actions) => {
-                    ideActionsRef.current = actions;
-                  }}
-                  updateAction={<SidebarAppUpdateButton appUpdates={appUpdates} />}
-                />
-              </Suspense>
-            </div>
-          ) : (
-            <>
-              {!sidebarCollapsed && (
-                <WorkspaceSidebar
-                  onBoxStatus={() => openManagementPage("box-status")}
-                  boxStatusOpen={managementPage === "box-status"}
-                  boxMood={sidebarBoxMood}
-                  onClaudeAccounts={() => openManagementPage("claude-accounts")}
-                  claudeAccountsOpen={managementPage === "claude-accounts"}
-                  updateAction={<SidebarAppUpdateButton appUpdates={appUpdates} />}
-                  workspace={selectedProject || status.workspace || ""}
-                  projects={projects}
-                  projectGroups={groups}
-                  tabs={displayTabs}
-                  sessions={cliSessions.sessions.map((session) => ({
-                    ...session,
-                    claudeAccountNumber: session.account_id
-                      ? claudeNumbers.get(session.account_id)
-                      : undefined,
-                  }))}
-                  sessionError={cliSessions.error}
-                  sessionRefreshing={cliSessions.loading}
-                  onSessionRefresh={cliSessions.refresh}
-                  onSessionOpen={openSessionTerminal}
-                  openingSession={openingSession}
-                  sessionOpenError={sessionOpenError}
-                  onSessionArchive={(session: CLISessionEntry, anchor?: HTMLElement | null) =>
-                    void archiveSession(session, anchor)
-                  }
-                  onSessionPin={(session: CLISessionEntry) => void pinSession(session)}
-                  onSessionRename={(session: CLISessionEntry) =>
-                    openRename({ id: session.id, title: session.title || "", session: true })
-                  }
-                  saved={metadata}
-                  active={managementPage ? "" : active}
-                  home={!managementPage && showHome}
-                  busy={busy || storageRecovery}
-                  ready={status.ready}
-                  running={running}
-                  runtimeLabel={runtimeLabel}
-                  network={network}
-                  ideAvailable={ideAvailable}
-                  onOpenClaudeWorkspace={() => setWorkspaceMode("claude", true)}
-                  onHome={() => {
-                    setManagementPage("");
-                    setHome(true);
-                  }}
-                  onOpenProject={(path = "") => openProjectDialog(path)}
-                  onSelect={select}
-                  onClose={closeTab}
-                  onRename={renameTab}
-                  onPin={pinTab}
-                  splitDrag={splitDrag}
-                  onReorder={reorder}
-                  onSessionReorder={(path: string, order: string[]) =>
-                    changeTabMetadata({
-                      ...metadata,
-                      sessionOrder: { ...metadata.sessionOrder, [path]: order },
-                    })
-                  }
-                  onProjectSelect={setSelectedProject}
-                  onNewTerminal={newTerminal}
-                  terminalMenuAt={terminalMenuAt}
-                  onBrowser={openBrowser}
-                  onClaudeWeb={() => void openBrowserPage("https://claude.ai/")}
-                  onSettings={openSettings}
-                  onSafety={() => setSafetyOpen(true)}
-                  onCollapse={collapseSidebar}
-                />
-              )}
+          <WorkbenchTopBar
+            status={status}
+            settings={settings}
+            proxy={proxy}
+            running={running}
+            busy={busy}
+            runtimeLabel={runtimeLabel}
+            network={network}
+            boxMood={sidebarBoxMood}
+            setupProxy={setupProxy}
+            sidebarCollapsed={sidebarCollapsed}
+            appUpdates={appUpdates}
+            browserTabCount={browserTabs.length}
+            browserActive={browserActive}
+            claudeAccounts={claudeProfiles.accounts ?? []}
+            onToggleSidebar={toggleSidebar}
+            onBrandClick={handleBrandClick}
+            onToggleBrowser={handleToggleBrowser}
+            onOpenBrowser={handleOpenBrowserFromControlCenter}
+            onOpenClaudeWeb={handleOpenClaudeWeb}
+            onOpenAccounts={handleOpenAccounts}
+            onStart={() => startEnvironment({})}
+            onStop={stop}
+          />
 
-              <div
-                className={`workbench-main flex flex-col flex-1 min-w-0 min-h-0 pt-1.5 pr-1.5 pb-1.5 ${
-                  sidebarCollapsed ? "pl-1.5" : "pl-0"
-                }`}
-              >
-                <div className="workbench-main-frame flex flex-col flex-1 min-w-0 min-h-0 rounded-xl border border-ds-card-border bg-paper overflow-hidden">
-                  {!managementPage && showHome && renderTerminalHeader(null)}
-
-                  {browserError && running && !connectionError && (
-                    <div className={CONNECTION_BANNER} role="status">
-                      <span>客机浏览器暂时无法连接。{browserError}</span>
-                      <button
-                        type="button"
-                        className={BTN_BASE}
-                        onClick={() => void refreshStatus()}
-                      >
-                        重试
-                      </button>
-                    </div>
-                  )}
-
-                  {connectionError && (
-                    <div className={CONNECTION_BANNER} role="alert">
-                      工作台连接中断，后台状态暂时未知。
-                      <button
-                        type="button"
-                        className={BTN_BASE}
-                        onClick={() =>
-                          nativeAvailable() ? void native("reconnect") : location.reload()
-                        }
-                      >
-                        重新连接工作台
-                      </button>
-                    </div>
-                  )}
-
-                  <WorkbenchWorkspace
-                    status={status}
-                    settings={settings}
-                    tabs={tabs}
+          <div className="workbench-body flex flex-1 min-h-0 min-w-0">
+            {showClaudeWorkspace ? (
+              <div className="workbench-main flex flex-col flex-1 min-w-0 min-h-0">
+                {connectionError && (
+                  <div className={CONNECTION_BANNER} role="alert">
+                    工作台连接中断，后台状态暂时未知。
+                    <button
+                      type="button"
+                      className={BTN_BASE}
+                      onClick={() =>
+                        nativeAvailable() ? void native("reconnect") : location.reload()
+                      }
+                    >
+                      重新连接工作台
+                    </button>
+                  </div>
+                )}
+                <Suspense fallback={<ConnectingBootScreen />}>
+                  <IdeWorkspaceView
+                    ideStatus={ideStatus}
+                    selectedProject={selectedProject || status.workspace || ""}
+                    sidebarCollapsed={sidebarCollapsed}
+                    settingsOpen={settingsOpen}
+                    ready={Boolean(status.ready)}
+                    busy={busy}
+                    keyboard={status.keyboard}
+                    systemClipboard={browser.capabilities?.systemClipboard !== false}
+                    accounts={claudeProfiles.accounts ?? []}
                     browserTabs={browserTabs}
-                    panes={panes}
-                    webPanes={webPanes}
-                    liveBrowser={liveBrowser}
-                    dualBrowser={dualBrowser}
-                    split={split}
-                    splitReady={splitReady}
-                    liveBrowserVisible={liveBrowserVisible}
-                    showHome={showHome}
-                    busy={busy}
-                    storageRecovery={storageRecovery}
-                    workspace={workspace}
-                    metadata={metadata}
-                    claudeProfiles={claudeProfiles}
-                    workspaceBoxRef={workspaceBoxRef}
+                    activeBrowserTabId={browser.active}
+                    browserBack={Boolean(browser.back)}
+                    browserForward={Boolean(browser.forward)}
                     remoteRef={remoteRef}
-                    terminalControlsRef={terminalControlsRef}
-                    splitDrag={splitDrag}
-                    paneSide={paneSide}
-                    sidebarButton={sidebarButton}
-                    renderTerminalHeader={renderTerminalHeader}
-                    renderBrowserHeader={renderBrowserHeader}
-                    onCreateTerminal={createTerminal}
-                    onSelectTab={select}
-                    onCloseTab={closeTab}
-                    onRenameTab={renameTab}
-                    onPinTab={pinTab}
-                    onReorderTabs={reorder}
-                    onNewPage={newPage}
-                    onOpenBrowserSettings={openBrowserSettings}
-                    onOpenInternalPage={openInternalPage}
-                    onOpenSettingsPageResult={openSettingsPageResult}
-                    onSaveSettings={updateSettingsCache}
-                    onShowBrowserResult={showBrowserResult}
-                    onTerminalLoginTab={splitBrowserBesideTerminal}
-                    onLocalURL={(terminalTabId, target) =>
-                      setLocalPreviews((previous) =>
-                        previous[terminalTabId]?.url === target.url
-                          ? previous
-                          : { ...previous, [terminalTabId]: target },
-                      )
-                    }
-                    onFocusHeader={focusHeader}
-                    welcomeProps={{
-                      status,
-                      running,
-                      busy,
-                      storageRecovery,
-                      setupProgress,
-                      setupProxy,
-                      network,
-                      runtimeLabel,
-                      workspace,
-                      contentWorkspace,
-                      projects,
-                      groups,
-                      displayTabs,
-                      browserTabs,
-                      cliSessions: cliSessions.sessions,
-                      metadata,
-                      terminalMenuAt,
-                      onStartEnvironment: startEnvironment,
-                      onStop: stop,
-                      onNewTerminal: newTerminal,
-                      onNewTerminalHere: () => newTerminalHere(),
-                      onOpenBrowser: openBrowser,
-                      onSelectTab: select,
-                      onOpenSessionTerminal: openSessionTerminal,
+                    onBrowserAction={action}
+                    onNavigateBrowser={(tabId, address) => void navigate(tabId, address)}
+                    onSelectBrowserTab={(tabId) => void select(tabId)}
+                    onOpenBrowserSettings={() => {
+                      setWorkspaceMode("classic", true);
+                      void openBrowserSettings("general");
                     }}
-                    boxStatusProps={{
-                      status,
-                      proxy,
-                      network,
-                      runtimeLabel,
-                      setupProgress,
-                      setupProxy,
-                      projects,
-                      projectGroups: groups,
-                      tabs: displayTabs,
-                      browserTabs,
-                      cliSessions: cliSessions.sessions,
-                      claudeProfiles,
-                      windowVisible,
-                      ideAvailable,
-                      onBackToWorkspace: () => setManagementPage(""),
-                      onOpenClaudeWorkspace: ideAvailable
-                        ? () => {
-                            setManagementPage("");
-                            setWorkspaceMode("claude", true);
-                          }
-                        : undefined,
-                      onStartEnvironment: startEnvironment,
-                      onStopEnvironment: stop,
-                      onOpenProject: (path = "") => openProjectDialog(path),
-                      onNewTerminal: (path) => newTerminal(path),
-                      onOpenBrowser: openBrowser,
-                      onOpenSafety: () => setSafetyOpen(true),
-                      onOpenSettings: openSettings,
-                      onOpenAccounts: () => openManagementPage("claude-accounts"),
-                      onNotify: notify,
+                    onOpenProject={() => openProjectDialog("")}
+                    onManageAccounts={handleOpenAccounts}
+                    onOpenSettings={() => openSettings("keyboard")}
+                    onNotify={notify}
+                    onFallbackClipboard={(text, message) => openTransfer({ text, message })}
+                    onRegisterActions={(actions) => {
+                      ideActionsRef.current = actions;
                     }}
                   />
-
-                  <WorkbenchStatusBar
-                    status={status}
-                    settings={settings}
-                    proxy={proxy}
-                    running={running}
-                    busy={busy}
-                    network={network}
-                    boxMood={sidebarBoxMood}
-                    setupProxy={setupProxy}
-                    appUpdates={appUpdates}
-                    onStart={() => startEnvironment({})}
-                    onStop={stop}
-                  />
-                </div>
+                </Suspense>
               </div>
-            </>
-          )}
+            ) : (
+              <>
+                {!sidebarCollapsed && (
+                  <WorkspaceSidebar
+                    workspace={selectedProject || status.workspace || ""}
+                    projects={projects}
+                    projectGroups={groups}
+                    tabs={displayTabs}
+                    sessions={cliSessions.sessions.map((session) => ({
+                      ...session,
+                      claudeAccountNumber: session.account_id
+                        ? claudeNumbers.get(session.account_id)
+                        : undefined,
+                    }))}
+                    sessionError={cliSessions.error}
+                    sessionRefreshing={cliSessions.loading}
+                    onSessionRefresh={cliSessions.refresh}
+                    onSessionOpen={openSessionTerminal}
+                    openingSession={openingSession}
+                    sessionOpenError={sessionOpenError}
+                    onSessionArchive={(session: CLISessionEntry, anchor?: HTMLElement | null) =>
+                      void archiveSession(session, anchor)
+                    }
+                    onSessionPin={(session: CLISessionEntry) => void pinSession(session)}
+                    onSessionRename={(session: CLISessionEntry) =>
+                      openRename({ id: session.id, title: session.title || "", session: true })
+                    }
+                    saved={metadata}
+                    active={managementPage ? "" : active}
+                    home={!managementPage && showHome}
+                    busy={busy || storageRecovery}
+                    ready={status.ready}
+                    running={running}
+                    ideAvailable={ideAvailable}
+                    onOpenClaudeWorkspace={() => setWorkspaceMode("claude", true)}
+                    onHome={() => {
+                      setManagementPage("");
+                      setHome(true);
+                    }}
+                    onOpenProject={(path = "") => openProjectDialog(path)}
+                    onSelect={select}
+                    onClose={closeTab}
+                    onRename={renameTab}
+                    onPin={pinTab}
+                    splitDrag={splitDrag}
+                    onReorder={reorder}
+                    onSessionReorder={(path: string, order: string[]) =>
+                      changeTabMetadata({
+                        ...metadata,
+                        sessionOrder: { ...metadata.sessionOrder, [path]: order },
+                      })
+                    }
+                    onProjectSelect={setSelectedProject}
+                    onNewTerminal={newTerminal}
+                    terminalMenuAt={terminalMenuAt}
+                    onSettings={openSettings}
+                  />
+                )}
+
+                <div
+                  className={`workbench-main flex flex-col flex-1 min-w-0 min-h-0 pt-0 pr-1.5 pb-1.5 ${
+                    sidebarCollapsed ? "pl-1.5" : "pl-0"
+                  }`}
+                >
+                  <div className="workbench-main-frame flex flex-col flex-1 min-w-0 min-h-0 rounded-xl border border-ds-card-border bg-paper overflow-hidden">
+                    {browserError && running && !connectionError && (
+                      <div className={CONNECTION_BANNER} role="status">
+                        <span>客机浏览器暂时无法连接。{browserError}</span>
+                        <button
+                          type="button"
+                          className={BTN_BASE}
+                          onClick={() => void refreshStatus()}
+                        >
+                          重试
+                        </button>
+                      </div>
+                    )}
+
+                    {connectionError && (
+                      <div className={CONNECTION_BANNER} role="alert">
+                        工作台连接中断，后台状态暂时未知。
+                        <button
+                          type="button"
+                          className={BTN_BASE}
+                          onClick={() =>
+                            nativeAvailable() ? void native("reconnect") : location.reload()
+                          }
+                        >
+                          重新连接工作台
+                        </button>
+                      </div>
+                    )}
+
+                    <WorkbenchWorkspace
+                      status={status}
+                      settings={settings}
+                      tabs={tabs}
+                      browserTabs={browserTabs}
+                      panes={panes}
+                      webPanes={webPanes}
+                      liveBrowser={liveBrowser}
+                      dualBrowser={dualBrowser}
+                      split={split}
+                      splitReady={splitReady}
+                      liveBrowserVisible={liveBrowserVisible}
+                      showHome={showHome}
+                      busy={busy}
+                      storageRecovery={storageRecovery}
+                      workspace={workspace}
+                      metadata={metadata}
+                      claudeProfiles={claudeProfiles}
+                      workspaceBoxRef={workspaceBoxRef}
+                      remoteRef={remoteRef}
+                      terminalControlsRef={terminalControlsRef}
+                      splitDrag={splitDrag}
+                      paneSide={paneSide}
+                      sidebarButton={sidebarButton}
+                      renderTerminalHeader={renderTerminalHeader}
+                      renderBrowserHeader={renderBrowserHeader}
+                      onCreateTerminal={createTerminal}
+                      onSelectTab={select}
+                      onCloseTab={closeTab}
+                      onRenameTab={renameTab}
+                      onPinTab={pinTab}
+                      onReorderTabs={reorder}
+                      onNewPage={newPage}
+                      onOpenBrowserSettings={openBrowserSettings}
+                      browserZoom={browserZoom}
+                      onOpenInternalPage={openInternalPage}
+                      onOpenSettingsPageResult={openSettingsPageResult}
+                      onSaveSettings={updateSettingsCache}
+                      onShowBrowserResult={showBrowserResult}
+                      onTerminalLoginTab={splitBrowserBesideTerminal}
+                      onLocalURL={(terminalTabId, target) =>
+                        setLocalPreviews((previous) =>
+                          previous[terminalTabId]?.url === target.url
+                            ? previous
+                            : { ...previous, [terminalTabId]: target },
+                        )
+                      }
+                      onFocusHeader={focusHeader}
+                      welcomeProps={{
+                        status,
+                        running,
+                        busy,
+                        storageRecovery,
+                        setupProgress,
+                        setupProxy,
+                        network,
+                        runtimeLabel,
+                        workspace,
+                        contentWorkspace,
+                        projects,
+                        groups,
+                        displayTabs,
+                        browserTabs,
+                        cliSessions: cliSessions.sessions,
+                        metadata,
+                        terminalTriggerRef,
+                        terminalMenuAt,
+                        onStartEnvironment: startEnvironment,
+                        onStop: stop,
+                        onNewTerminal: newTerminal,
+                        onNewTerminalHere: () => newTerminalHere(),
+                        onOpenBrowser: openBrowser,
+                        onSelectTab: select,
+                        onOpenSessionTerminal: openSessionTerminal,
+                      }}
+                      boxStatusProps={{
+                        status,
+                        proxy,
+                        network,
+                        runtimeLabel,
+                        setupProgress,
+                        setupProxy,
+                        projects,
+                        projectGroups: groups,
+                        tabs: displayTabs,
+                        browserTabs,
+                        cliSessions: cliSessions.sessions,
+                        claudeProfiles,
+                        windowVisible,
+                        ideAvailable,
+                        onBackToWorkspace: () => setManagementPage(""),
+                        onOpenClaudeWorkspace: ideAvailable
+                          ? () => {
+                              setManagementPage("");
+                              setWorkspaceMode("claude", true);
+                            }
+                          : undefined,
+                        onStartEnvironment: startEnvironment,
+                        onStopEnvironment: stop,
+                        onOpenProject: (path = "") => openProjectDialog(path),
+                        onNewTerminal: (path) => newTerminal(path),
+                        onOpenBrowser: openBrowser,
+                        onOpenSafety: () => setSafetyOpen(true),
+                        onOpenSettings: openSettings,
+                        onOpenAccounts: handleOpenAccounts,
+                        onNotify: notify,
+                      }}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
+
+        <WorkbenchToast message={toast} onDismiss={clearToast} />
 
         <BrowserUploads
           requests={
@@ -931,6 +997,9 @@ export function AppContent() {
             <SettingsPanel
               current={settings}
               status={status}
+              claudeProfiles={claudeProfiles}
+              tabs={tabs}
+              onLoginClaudeAccount={handleLoginClaudeAccount}
               initialSection={settingsSection}
               onClose={closeSettings}
               onSaved={refreshSettings}
@@ -993,20 +1062,9 @@ export function AppContent() {
   );
 }
 
-function SidebarAppUpdateButton({ appUpdates }: { appUpdates: UseAppUpdatesResult }) {
-  return <AppUpdateButton updates={appUpdates} />;
-}
-
 function AppearanceMotionBridge({ children }: { children: ReactNode }) {
   const { appearance } = useAppearance();
-  return (
-    <MotionConfig
-      reducedMotion={reducedMotionMode(appearance)}
-      transition={{ duration: 0.2, ease: MOTION_EASE }}
-    >
-      {children}
-    </MotionConfig>
-  );
+  return <MotionRoot reducedMotion={reducedMotionMode(appearance)}>{children}</MotionRoot>;
 }
 
 /** Root workbench shell providing appearance theming and motion config. */

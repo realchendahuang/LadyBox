@@ -44,6 +44,8 @@ export function ClaudeAccountsPanel({
     sharedExitWarning,
     exitNodes,
     activeExitNode,
+    activeBrowserAccount,
+    exitAlerts = [],
     load,
     error,
   } = store;
@@ -154,11 +156,11 @@ export function ClaudeAccountsPanel({
 
   return (
     <section
-      className="claude-profiles @container [--quota-five:var(--focus,#3964fe)] [--quota-seven:color-mix(in_srgb,var(--success,#168a44)_76%,var(--focus,#3964fe))] w-full max-w-[720px] min-w-0 min-h-0 flex-1 flex flex-col mx-auto text-base"
+      className="claude-profiles tn-prose-cjk @container [--quota-five:var(--accent,#c6613f)] [--quota-seven:var(--success,#457a68)] w-full max-w-[720px] min-w-0 min-h-0 flex-1 flex flex-col mx-auto text-base"
       aria-label="Claude 账号管理"
     >
       <div className="claude-toolbar grid gap-2 flex-none">
-        <details className="claude-scheduling border border-ds-card-border rounded-lg bg-ds-card px-3.5 py-0.5 open:max-h-[42vh] open:overflow-y-auto open:pb-3">
+        <details className="claude-scheduling border border-ds-card-border rounded-[12px] bg-ds-card px-4 py-1 open:max-h-[42vh] open:overflow-y-auto open:pb-3.5">
           <summary className="cursor-pointer py-2 text-sm font-medium text-strong select-none">
             调度设置 · {store.scheduling.mode === "sequential" ? "顺序优先" : "均衡分配"}
           </summary>
@@ -221,6 +223,24 @@ export function ClaudeAccountsPanel({
           {actionError || error}
         </p>
       )}
+      {exitAlerts.length > 0 && (
+        <div className="mt-1.5 flex flex-col gap-1.5 flex-none">
+          {exitAlerts.map((alert) => (
+            <div
+              key={`${alert.code}-${alert.account_id || alert.ip || alert.message}`}
+              role="alert"
+              className={`px-2.5 py-1.5 rounded-xs border text-xs leading-[1.45] ${
+                alert.severity === "high"
+                  ? "border-danger/40 bg-danger/8 text-danger"
+                  : "border-warning/40 bg-warning/8 text-strong"
+              }`}
+            >
+              <strong>{alert.message}</strong>
+              {alert.detail && <div className="text-muted mt-0.5">{alert.detail}</div>}
+            </div>
+          ))}
+        </div>
+      )}
       {sharedExitWarning && (
         <p
           className="claude-exit-warning mt-1.5 mb-0 px-2.5 py-1.5 rounded-xs border border-[color-mix(in_srgb,var(--warning)_35%,var(--line))] bg-[color-mix(in_srgb,var(--warning)_8%,var(--paper))] text-strong text-xs leading-[1.45] flex-none"
@@ -252,9 +272,9 @@ export function ClaudeAccountsPanel({
       )}
       <div className="claude-list-heading flex items-center justify-between flex-wrap gap-2 my-2.5 mb-2 flex-none">
         <div className="claude-list-title flex items-center flex-wrap gap-2 min-w-0">
-          <h4 className="flex items-center gap-1.5 m-0 text-base font-semibold text-strong">
+          <h4 className="flex items-center gap-1.5 m-0 text-base font-medium text-strong">
             账号列表{" "}
-            <span className="px-2 py-px rounded-pill bg-ds-control-bg text-muted font-sans text-xs font-medium leading-normal">
+            <span className="px-2 py-px rounded-pill bg-ds-control-bg text-muted font-mono tabular-nums text-xs font-medium leading-normal">
               {visibleProfiles?.length ?? "—"}
             </span>
           </h4>
@@ -265,7 +285,7 @@ export function ClaudeAccountsPanel({
           ) : (
             accounts &&
             accounts.length > 0 && (
-              <small className="text-muted text-xs">
+              <small className="text-muted text-xs tabular-nums">
                 {accounts.filter((a) => a.enabled).length} 个启用调度
               </small>
             )
@@ -278,7 +298,7 @@ export function ClaudeAccountsPanel({
             disabled={busy || environmentBusy || Boolean(environment)}
             onClick={() => perform(() => login())}
           >
-            <Plus size={14} />
+            <Plus size={14} strokeWidth={1.65} />
             登录新账号
           </button>
         </div>
@@ -321,6 +341,7 @@ export function ClaudeAccountsPanel({
               cancelDraft={cancelDraft}
               exitNodes={exitNodes}
               activeExitNode={activeExitNode}
+              activeBrowserAccount={activeBrowserAccount}
               active={activeCounts.get(profile.id)?.all || 0}
               defaultActive={activeCounts.get(profile.id)?.fromDefault || 0}
             />

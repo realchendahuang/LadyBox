@@ -3,6 +3,7 @@ import { Activity } from "lucide-react";
 import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import type { components } from "./api/schema";
+import { useWorkbenchStore } from "./stores";
 
 type ProxyStatusResponse = Partial<components["schemas"]["ProxyStatusResponse"]> & {
   revision?: string | number;
@@ -10,9 +11,10 @@ type ProxyStatusResponse = Partial<components["schemas"]["ProxyStatusResponse"]>
 
 type ProxyDelayResponse = components["schemas"]["DelayResponse"];
 
-interface LatencySample {
+export interface LatencySample {
   label: string;
   detail: string;
+  delayMs?: number;
 }
 
 export interface NetworkLatencyProps {
@@ -50,8 +52,10 @@ async function fetchNetworkLatency(): Promise<LatencySample | null> {
       return null;
     }
     if (typeof result.delay === "number" && Number.isFinite(result.delay) && result.delay > 0) {
+      const delayMs = Math.round(result.delay);
       return {
-        label: `${Math.round(result.delay)} ms`,
+        label: `${delayMs} ms`,
+        delayMs,
         detail:
           "当前节点到 www.gstatic.com 的 HTTP 往返延迟（统一延迟口径），通常不含建连开销，不代表网页首开耗时。每 30 秒更新，点击重新检测；环境联网状态单独检查。",
       };
@@ -68,25 +72,43 @@ async function fetchNetworkLatency(): Promise<LatencySample | null> {
   }
 }
 
-export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyProps) {
+/** Shares the active proxy latency query across the topbar summary pill and popover control. */
+export function useNetworkLatency({ enabled, revision, selected }: NetworkLatencyProps) {
   const client = useQueryClient();
+  const windowVisible = useWorkbenchStore((state) => state.windowVisible);
   const queryKey = [...queryKeys.proxy(), "delay", revision ?? "", selected ?? ""] as const;
 
   const { data: sample = null, isFetching } = useQuery({
     queryKey,
-    enabled,
+    enabled: Boolean(enabled && windowVisible),
     queryFn: fetchNetworkLatency,
-    refetchInterval: 30_000,
+    refetchInterval: windowVisible ? 30_000 : false,
+    refetchIntervalInBackground: false,
     staleTime: 0,
     retry: false,
   });
 
   const displaySample = isFetching && !sample ? null : sample;
+  const refresh = () => {
+    void client.resetQueries({ queryKey });
+  };
+
+  return {
+    sample,
+    displaySample,
+    delayMs: displaySample?.delayMs ?? null,
+    isFetching,
+    refresh,
+  };
+}
+
+export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyProps) {
+  const { displaySample, refresh } = useNetworkLatency({ enabled, revision, selected });
 
   return (
     <button
       type="button"
-      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 tabular-nums whitespace-nowrap min-h-[18px] h-[18px] px-[5px] border-0 rounded-xs bg-transparent text-inherit text-xs cursor-[var(--control-cursor,default)] hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45"
+      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 font-mono tabular-nums whitespace-nowrap min-h-[22px] h-[22px] px-1.5 border-0 rounded-[6px] bg-transparent text-inherit text-2xs cursor-[var(--control-cursor,pointer)] transition-colors duration-[60ms] hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45"
       aria-label={`网络延迟：${enabled ? displaySample?.label || "检测中" : "未连接"}`}
       title={
         enabled
@@ -94,11 +116,9 @@ export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyPr
           : "环境启动并连接代理后检测网络延迟"
       }
       disabled={!enabled}
-      onClick={() => {
-        void client.resetQueries({ queryKey });
-      }}
+      onClick={refresh}
     >
-      <Activity size={12} />
+      <Activity size={12} strokeWidth={1.65} aria-hidden="true" />
       <span>{enabled ? displaySample?.label || "测延迟…" : "延迟 —"}</span>
     </button>
   );

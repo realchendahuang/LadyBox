@@ -53,6 +53,10 @@ func (m *jobManager) emitChange() {
 	}
 }
 
+func isStopJob(kind string) bool {
+	return kind == "stop" || kind == "logout"
+}
+
 // submit admits a single-flight job and runs it on an errgroup worker.
 // Neither prepare nor afterSuccess may call this manager.
 func (m *jobManager) submit(operation sync.Locker, kind string, pauseVersion uint64, prepare func() error, afterSuccess func() error, run func() error) (Job, error) {
@@ -62,9 +66,12 @@ func (m *jobManager) submit(operation sync.Locker, kind string, pauseVersion uin
 		return Job{}, errJobsClosed
 	}
 	if m.state.Running {
-		if kind == "stop" && m.state.Kind == "stop" {
+		if isStopJob(kind) && isStopJob(m.state.Kind) {
 			// Logout can join a pending stop and request account locking once
 			// that same stop succeeds. A plain repeated stop cannot undo it.
+			if kind == "logout" {
+				m.state.Kind = "logout"
+			}
 			if afterSuccess != nil {
 				m.afterSuccess = afterSuccess
 			}
@@ -72,7 +79,7 @@ func (m *jobManager) submit(operation sync.Locker, kind string, pauseVersion uin
 			m.mu.Unlock()
 			return snapshot, nil
 		}
-		if kind != "stop" {
+		if !isStopJob(kind) {
 			runningKind := m.state.Kind
 			m.mu.Unlock()
 			return Job{}, fmt.Errorf("%w：当前正在%s。请等待完成，或先停止当前操作。", errJobBusy, jobName(runningKind))
@@ -215,7 +222,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 
 func jobName(kind string) string {
 	names := map[string]string{
-		"start": "启动环境", "stop": "停止环境", "setup": "准备环境", "settings": "应用设置", "project": "连接项目目录", "storage": "迁移环境目录", "restore": "恢复配置", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具",
+		"start": "启动环境", "stop": "停止环境", "logout": "退出登录", "setup": "准备环境", "settings": "应用设置", "project": "连接项目目录", "storage": "迁移环境目录", "restore": "恢复配置", "snapshot-restore": "恢复时光机快照", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具",
 	}
 	if name := names[kind]; name != "" {
 		return name
@@ -243,7 +250,7 @@ func (m *jobManager) execution() *jobExecution {
 func (m *jobManager) cancelRunning() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state.Kind != "stop" && m.cancel != nil {
+	if !isStopJob(m.state.Kind) && m.cancel != nil {
 		m.cancel()
 	}
 	if m.active != nil {

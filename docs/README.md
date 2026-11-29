@@ -1,16 +1,16 @@
-# Lady Box 文档入口
+# LadyBox 文档入口
 
-首次使用 Lady Box，从安装与代理配置开始；已有环境遇到问题时，直接查故障恢复。公开安装包与版本验收范围见 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)，产品介绍见[项目主页](https://realchendahuang.github.io/)。
+首次使用 LadyBox，从安装与代理配置开始；已有环境遇到问题时，直接查故障恢复。公开安装包与版本验收范围见 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)，产品介绍见[项目主页](https://realchendahuang.github.io/)。
 
 ## 使用与反馈
 
-面向日常使用的[官网使用文档](https://realchendahuang.github.io/docs/)提供分类目录、全文搜索和章节链接。内容源位于 [guide/](guide/index.md)，包括多账号、浏览器、手机、云端、设置与排障；下表保留安装、平台说明与维护资料的直接入口。
+面向日常使用的[官网使用文档](https://realchendahuang.github.io/docs/)提供分类目录、全文搜索和章节链接。内容源位于 [guide/](guide/index.md)，包括防封护甲评分、代理纯净度体检、多账号隔离、浏览器、设置与排障；下表保留安装、平台说明与维护资料的直接入口。
 
 | 你要做什么 | 从这里开始 |
 |---|---|
-| 让自己的 Agent 下载、安装、配置 Lady Box，跟踪任务并排查故障 | [Agent 使用指南](guide/agent.md) |
+| 让自己的 Agent 下载、安装、配置 LadyBox，跟踪任务并排查故障 | [Agent 使用指南](guide/agent.md) |
 | 选择 macOS、Windows、Linux 安装包，配置代理并打开第一个项目 | [开始使用](getting-started.md) |
-| 选择与主机同类的客机系统，了解原生工具、镜像与数据保留 | [选择客机系统](guide/guest-systems.md) |
+| 了解统一 Debian 13 客机环境、隔离浏览器与数据保留 | [客机配置与隔离](guest-profile.md) |
 | 查看快捷键、文件保存、关闭与退出行为 | [日常使用](getting-started.md#日常使用) |
 | 在 Windows 上安装、使用和更新 | [Windows 支持](windows.md) |
 | 在 Linux 上安装、使用和更新 | [Linux 支持](linux.md) |

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -83,6 +84,7 @@ type Service struct {
 	consecutiveLockSkips int
 	checkCancel          context.CancelFunc
 	monitorCancel        context.CancelFunc
+	monitorInFlight      atomic.Bool
 }
 
 var _ core.SafetyController = (*Service)(nil)
@@ -116,9 +118,10 @@ type guestObservation struct {
 	UTCOffsetSystem     *int                    `json:"utc_offset_system,omitempty"`
 	PublicConnected     bool                    `json:"public_connected"`
 	ManagementConnected bool                    `json:"management_connected"`
-	IPv6Connected       bool                    `json:"ipv6_connected"`
-	IPv6DefaultRoutes   int                     `json:"ipv6_default_routes"`
-	UDPAttempted        bool                    `json:"udp_attempted"`
+	IPv6Connected         bool                    `json:"ipv6_connected"`
+	IPv6DefaultRoutes     int                     `json:"ipv6_default_routes"`
+	IPv6LinkProbeAttempted bool                   `json:"ipv6_link_probe_attempted,omitempty"`
+	UDPAttempted          bool                    `json:"udp_attempted"`
 	PublicDNSAnswered   bool                    `json:"public_dns_answered"`
 	PrivateFile         string                  `json:"private_file"`
 	SharedFile          bool                    `json:"shared_file"`
@@ -206,6 +209,22 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 		Response:    SafetyExportResponse{},
 		Errors:      []int{http.StatusNotFound},
 	}, s.safetyExport)
+
+	reg.GET("/api/safety/armor", openapi.Operation{
+		OperationID: "getArmorReport",
+		Summary:     "Compute the positive 0-100 anti-ban armor score and actionable upgrade modules",
+		Tags:        []string{"safety"},
+		Response:    ArmorReport{},
+	}, s.handleGetArmor)
+
+	reg.POST("/api/safety/armor/apply", openapi.Operation{
+		OperationID: "applyArmorUpgrade",
+		Summary:     "Apply a one-click anti-ban armor upgrade and recalculate score",
+		Tags:        []string{"safety"},
+		Request:     ArmorApplyRequest{},
+		Response:    ArmorApplyResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusConflict, http.StatusServiceUnavailable},
+	}, s.handleApplyArmor)
 
 	reg.POST("/api/environment/device-check", openapi.Operation{
 		OperationID: "runDeviceCheck",

@@ -173,12 +173,31 @@ func (g *guestSession) run(ctx context.Context, lifetime context.Context, comman
 			g.mu.Unlock()
 			return reply, false, errGuestSessionEnded
 		}
-		if conn, err = openGuestSession(lifetime, command); err != nil {
+		g.mu.Unlock()
+
+		opened, openErr := openGuestSession(lifetime, command)
+		if openErr != nil {
+			g.mu.Lock()
 			g.retryAt = time.Now().Add(guestSessionRetry)
 			g.mu.Unlock()
-			return reply, false, err
+			return reply, false, openErr
 		}
-		g.conn = conn
+
+		g.mu.Lock()
+		if g.conn != nil && g.conn.alive() {
+			conn = g.conn
+			g.mu.Unlock()
+			opened.close()
+			g.mu.Lock()
+			conn = g.conn
+			if conn == nil || !conn.alive() {
+				g.mu.Unlock()
+				return reply, false, errGuestSessionEnded
+			}
+		} else {
+			g.conn = opened
+			conn = opened
+		}
 	}
 	if g.idle != nil {
 		g.idle.Stop()

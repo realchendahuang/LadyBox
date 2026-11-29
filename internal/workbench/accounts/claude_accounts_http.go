@@ -112,6 +112,10 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 			err = s.saveClaudeAccounts(list)
 		}
 		m.mu.Unlock()
+	case "mark_banned", "unmark_banned", "archive", "restore", "remove":
+		err = s.mutateAccountLifecycle(input.Action, input.ID)
+	case "atomic_switch":
+		err = s.atomicSwitchAccount(c.Request.Context(), input.ID)
 	default:
 		err = errors.New("未知 Claude 账号操作")
 	}
@@ -205,7 +209,7 @@ func (s *Service) pollClaudeAccounts(list claudeAccountList) {
 	for _, a := range list.Accounts {
 		attempt := m.attempted[a.ID]
 		candidate := a
-		if m.usageActive[core.ClaudeIdentityHash(a.Email, a.Organization)] == nil && a.Source != "default" && a.Enabled && s.claudeExitBindingError(&candidate) == nil && now.Sub(attempt) >= claudeUsageIntervalFor(a.ID) && (id == "" || attempt.Before(oldest)) {
+		if m.usageActive[core.ClaudeIdentityHash(a.Email, a.Organization)] == nil && a.Source != "default" && a.Enabled && !a.Banned && !a.Archived && s.claudeExitBindingError(&candidate) == nil && now.Sub(attempt) >= claudeUsageIntervalFor(a.ID) && (id == "" || attempt.Before(oldest)) {
 			id, oldest = a.ID, attempt
 		}
 	}

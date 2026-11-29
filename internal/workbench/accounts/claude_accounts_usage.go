@@ -55,7 +55,7 @@ func panelAutoUsageLimit(list claudeAccountList, hasTestProbe bool) int {
 func (s *Service) defaultAccountBindingError(list claudeAccountList) error {
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
-		if a.Source == "default" {
+		if a.Source == "default" && !a.Banned && !a.Archived {
 			if err := s.claudeExitBindingError(a); err != nil {
 				return err
 			}
@@ -103,7 +103,7 @@ func (s *Service) startClaudePanelUsage(list claudeAccountList, detected *Claude
 		if len(targets) >= limit {
 			break
 		}
-		if a.Status != "ready" || a.Email == "" || !claudeUsageDueFor(a.ID, a.UsageCheckedAt) {
+		if a.Status != "ready" || a.Email == "" || a.Banned || a.Archived || !claudeUsageDueFor(a.ID, a.UsageCheckedAt) {
 			continue
 		}
 		candidate := a
@@ -210,6 +210,12 @@ func (s *Service) refreshClaudeUsage(ctx context.Context, input ClaudeAccountInp
 	a := list.find(input.ID)
 	if a == nil {
 		return errors.New("未找到要检查的账号")
+	}
+	if a.Banned {
+		return errors.New("该账号已标记封禁，已停止额度查询")
+	}
+	if a.Archived {
+		return errors.New("该账号已归档，请先恢复后再查询额度")
 	}
 	if bindErr := s.claudeExitBindingError(a); bindErr != nil {
 		return bindErr

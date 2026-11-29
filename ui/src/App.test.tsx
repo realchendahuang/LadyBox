@@ -147,6 +147,13 @@ vi.mock("./project-recovery", () => ({
 
 vi.mock("./network-latency", () => ({
   NetworkLatency: () => <span data-testid="network-latency" />,
+  useNetworkLatency: () => ({
+    sample: null,
+    displaySample: null,
+    delayMs: null,
+    isFetching: false,
+    refresh: vi.fn(),
+  }),
 }));
 
 vi.mock("./environment-clock", () => ({
@@ -184,20 +191,7 @@ vi.mock("./pane-headers", () => ({
 }));
 
 vi.mock("./workspace-sidebar", () => ({
-  WorkspaceSidebar: ({
-    runtimeLabel,
-    onCollapse,
-  }: {
-    runtimeLabel?: string;
-    onCollapse: () => void;
-  }) => (
-    <aside className="workspace-sidebar" data-testid="workspace-sidebar">
-      <span>{runtimeLabel}</span>
-      <button type="button" onClick={onCollapse}>
-        collapse-sidebar
-      </button>
-    </aside>
-  ),
+  WorkspaceSidebar: () => <aside className="workspace-sidebar" data-testid="workspace-sidebar" />,
 }));
 
 vi.mock("./features/remote/RemoteView", async () => {
@@ -329,6 +323,10 @@ describe("AppContent workbench decomposition", () => {
     await waitFor(() => {
       expect(screen.getByText("先启动 Lady Box 环境")).toBeInTheDocument();
     });
+    const statusPill = screen.getByRole("button", { name: /盒子状态：/ });
+    expect(statusPill).toBeInTheDocument();
+    fireEvent.click(statusPill);
+    expect(screen.getByRole("dialog", { name: "Lady Box 控制中心" })).toBeInTheDocument();
     expect(screen.getByTestId("env-clock")).toHaveTextContent("Asia/Shanghai");
     expect(screen.getByTestId("workspace-sidebar")).toBeInTheDocument();
     expect(eventSourceSpy).not.toHaveBeenCalled();

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./fonts.css";
 @import "../tokens.css";
 
 /*
@@ -23,6 +24,7 @@
  */
 @theme inline {
   /* Typography */
+  --font-serif: var(--claude-font-serif);
   --font-sans: var(--ui-font-family);
   --font-mono: var(--code-font-family);
 
@@ -105,36 +107,36 @@
   --shadow-modal: var(--shadow-modal);
 }
 
-/* Fallback dark palette when [data-theme="dark"] is set before inline preset hydration */
+/* Fallback dark palette when [data-theme="dark"] is set before inline preset hydration (Claude App Dark) */
 :root[data-theme="dark"] {
-  --paper: #161616;
-  --surface: #161616;
-  --chrome: #202020;
-  --chrome-dark: #2b2b2b;
-  --sidebar: #202020;
-  --sidebar-ink: #f5f5f5;
-  --toolbar: #161616;
-  --toolbar-ink: #f5f5f5;
-  --ink: #f5f5f5;
-  --strong: #ffffff;
-  --muted: #9a9a9a;
-  --subtle: #707070;
-  --line: #2e2e2e;
-  --border: #2e2e2e;
-  --accent: #4099ff;
+  --paper: #262624;
+  --surface: #262624;
+  --chrome: #30302e;
+  --chrome-dark: #1f1e1d;
+  --sidebar: #1f1e1d;
+  --sidebar-ink: #faf9f5;
+  --toolbar: #262624;
+  --toolbar-ink: #faf9f5;
+  --ink: #faf9f5;
+  --strong: #faf9f5;
+  --muted: #9c9a92;
+  --subtle: #73726c;
+  --line: #3d3d3a;
+  --border: #3d3d3a;
+  --accent: #d97757;
   --accent-ink: #ffffff;
-  --focus: #666666;
-  --input: #2a2a2a;
-  --hover: #2a2a2a;
-  --selected: #343434;
-  --selection: #264f78;
-  --button: #ffffff;
-  --button-ink: #0d0d0d;
-  --link: #4099ff;
-  --success: #46bf72;
-  --warning: #ff8a30;
-  --danger: #ff5c5c;
-  --inactive: #737373;
+  --focus: #c46849;
+  --input: #1f1e1d;
+  --hover: #30302e;
+  --selected: #3d3d3a;
+  --selection: #4a372f;
+  --button: #faf9f5;
+  --button-ink: #141413;
+  --link: #e28b6d;
+  --success: #629987;
+  --warning: #d98d52;
+  --danger: #d96b62;
+  --inactive: #73726c;
 }
 
 @layer base {
@@ -143,8 +145,29 @@
     color: var(--ink);
     background: var(--paper);
     font-synthesis: none;
+    font-optical-sizing: auto;
+    font-feature-settings:
+      "cv02" 1,
+      "cv03" 1,
+      "cv04" 1,
+      "cv11" 1;
     font-size: var(--ui-font-size, 13px);
-    line-height: 1.45;
+    line-height: 1.5;
+  }
+
+  .font-serif {
+    font-optical-sizing: auto;
+    font-feature-settings:
+      "liga" 1,
+      "kern" 1;
+  }
+
+  .font-mono,
+  code,
+  kbd,
+  pre {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "liga" 0;
   }
 
   ::selection {
@@ -161,7 +184,7 @@
 
   :focus-visible {
     outline: 2px solid var(--focus);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   :root[data-font-smoothing="true"] {
@@ -233,13 +256,9 @@
   }
 }
 
-/* Native macOS inline titlebar traffic-light drag & safe-area offsets (unlayered to beat Tailwind utilities like px-1/px-3) */
-:root[data-macos-titlebar="inline"] .sidebar-top,
-:root[data-macos-titlebar="inline"] .content-heading,
-:root[data-macos-titlebar="inline"] .browser-tab-bar,
-:root[data-macos-titlebar="inline"] .management-header,
+/* Native macOS inline titlebar traffic-light drag & safe-area offsets (unlayered to beat Tailwind utilities like px-2.5) */
+:root[data-macos-titlebar="inline"] .workbench-topbar,
 :root[data-macos-titlebar="inline"] .initialization-brand,
-:root[data-macos-titlebar="inline"] .ide-header,
 :root[data-macos-titlebar="inline"] .macos-titlebar-drag {
   -webkit-app-region: drag;
 }
@@ -254,10 +273,8 @@
   -webkit-app-region: no-drag;
 }
 
-:root[data-macos-titlebar="inline"] .sidebar-top,
-:root[data-macos-titlebar="inline"] .macos-titlebar-inset-sidebar {
-  padding-left: 80px;
-  min-height: 36px;
+:root[data-macos-titlebar="inline"] .workbench-topbar {
+  padding-left: 78px;
 }
 
 :root[data-macos-titlebar="inline"] .initialization-brand,
@@ -268,20 +285,7 @@
 
 :root[data-macos-titlebar="inline"] .settings-page .settings-sidebar,
 :root[data-macos-titlebar="inline"] .macos-titlebar-inset-settings {
-  padding-top: 44px;
-}
-
-:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .content-heading,
-:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-bar,
-:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .browser-tab-rail-heading,
-:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .management-header {
-  padding-left: 74px;
-  min-height: 36px;
-}
-
-:root[data-macos-titlebar="inline"] .app.sidebar-collapsed .ide-header {
-  padding-left: 80px;
-  min-height: 42px;
+  padding-top: 48px;
 }
 
 /* Shared Motion Pill Overlays */
@@ -450,12 +454,247 @@
   }
 }
 
+@keyframes ladybox-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 0.28;
+    transform: scale(1.025);
+  }
+}
+
+@keyframes ladybox-radar-ring {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+@keyframes claude-thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes claude-ray-orbit {
+  0% {
+    transform: rotate(0deg) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: rotate(90deg) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(180deg) scale(1);
+    opacity: 0.85;
+  }
+}
+
+@keyframes claude-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes equipment-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes equipment-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes equipment-shimmer {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+/* Resource Equipment Sliders & Ambient Motion */
+.equipment-float {
+  animation: equipment-float 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.equipment-orbit-ring {
+  transform-origin: 110px 86px;
+  animation: equipment-orbit 28s linear infinite;
+}
+
+.equipment-shimmer {
+  animation: equipment-shimmer 2.6s ease-in-out infinite;
+}
+
+.equipment-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--slider-pct, 50%),
+    var(--chrome-dark) var(--slider-pct, 50%),
+    var(--chrome-dark) 100%
+  );
+  outline: none;
+  cursor: var(--control-cursor, pointer);
+  transition: opacity 120ms ease;
+}
+
+.equipment-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.equipment-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--claude-bg-elevated, var(--paper));
+  border: 2px solid var(--accent);
+  box-shadow: 0 2px 6px rgba(20, 20, 19, 0.14);
+  transition:
+    transform 140ms var(--claude-btn-spring),
+    box-shadow 140ms ease;
+}
+
+.equipment-slider:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 32%, rgba(20, 20, 19, 0.18));
+}
+
+.equipment-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 28%, transparent);
+}
+
+.equipment-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--claude-bg-elevated, var(--paper));
+  border: 2px solid var(--accent);
+  box-shadow: 0 2px 6px rgba(20, 20, 19, 0.14);
+}
+
+/* Claude Tactile & Optical Utilities */
+.claude-spring-press {
+  transition:
+    transform var(--claude-dur-snap) var(--claude-btn-spring),
+    background-color var(--claude-dur-fast) var(--claude-ease-out-quart),
+    border-color var(--claude-dur-fast) var(--claude-ease-out-quart),
+    color var(--claude-dur-fast) var(--claude-ease-out-quart),
+    opacity var(--claude-dur-fast) var(--claude-ease-out-quart);
+}
+
+.claude-spring-press:active:not(:disabled) {
+  transform: scale(0.985) translateY(0.5px);
+}
+
+.claude-accordion-panel {
+  display: grid;
+  transition: grid-template-rows var(--claude-dur-disclosure) var(--claude-ease-out-quart);
+}
+
+.claude-accordion-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.claude-accordion-panel[data-open="false"] {
+  grid-template-rows: 0fr;
+}
+
+.claude-thinking-pulse {
+  animation: claude-thinking-pulse var(--claude-dur-breathe) var(--claude-ease-in-out-power2)
+    infinite;
+}
+
+.claude-ray-orbit {
+  animation: claude-ray-orbit 3200ms var(--claude-ease-in-out-power2) infinite;
+}
+
+.claude-skeleton {
+  background-color: var(--chrome-dark);
+  animation: claude-skeleton-pulse 1800ms var(--claude-ease-in-out-power2) infinite;
+}
+
+.tn-prose-cjk {
+  line-height: 1.72;
+  letter-spacing: 0.012em;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+  word-break: normal;
+  font-synthesis-weight: none;
+}
+
+.tn-prose-cjk :is(p, li, blockquote) {
+  line-height: 1.74;
+  letter-spacing: 0.012em;
+}
+
+.tn-prose-cjk :is(h1, h2, h3, h4) {
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+.tn-prose-cjk :is(code, kbd, pre, .tabular-nums) {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
 .spin {
   animation: spin 1s linear infinite;
 }
 
 .ladybox-pipe-flow {
-  animation: ladybox-pipe-dash 1.25s linear infinite;
+  animation: ladybox-pipe-dash 1.35s linear infinite;
+}
+
+.ladybox-aura-breathe {
+  animation: ladybox-aura-breathe 3.8s ease-in-out infinite;
+}
+
+.ladybox-radar-ring {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: ladybox-radar-ring 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .setup-meter-active span {
@@ -464,14 +703,41 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spin,
-  .ladybox-pipe-flow {
+  :root:not([data-reduced-motion="false"]) .claude-spring-press,
+  :root:not([data-reduced-motion="false"]) .claude-accordion-panel {
+    transition-duration: 1ms;
+  }
+  :root:not([data-reduced-motion="false"]) .claude-spring-press:active:not(:disabled) {
+    transform: none;
+  }
+  :root:not([data-reduced-motion="false"])
+    :is(
+      .spin,
+      .progress-line,
+      .ladybox-pipe-flow,
+      .ladybox-aura-breathe,
+      .ladybox-radar-ring,
+      .claude-thinking-pulse,
+      .claude-ray-orbit,
+      .claude-skeleton,
+      .equipment-float,
+      .equipment-orbit-ring,
+      .equipment-shimmer
+    ) {
     animation: none;
   }
-  .setup-meter-active {
+  :root:not([data-reduced-motion="false"]) .setup-meter-active {
     background: repeating-linear-gradient(110deg, var(--chrome-dark) 0 6px, var(--line) 6px 12px);
   }
-  .setup-meter-active span {
+  :root:not([data-reduced-motion="false"]) .setup-meter-active span {
     display: none;
   }
+}
+
+:root[data-reduced-motion="true"] .setup-meter-active {
+  background: repeating-linear-gradient(110deg, var(--chrome-dark) 0 6px, var(--line) 6px 12px);
+}
+
+:root[data-reduced-motion="true"] .setup-meter-active span {
+  display: none;
 }

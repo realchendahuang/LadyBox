@@ -49,7 +49,7 @@ func ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 4<<20)
+	scanner.Buffer(make([]byte, 64<<10), 8<<20)
 
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -167,6 +167,14 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			UnixTimeMs: time.Now().UnixMilli(),
 			Timezone:   os.Getenv("TZ"),
 		}, nil
+	case "clock.slew":
+		var req ClockSlewRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, errors.New("invalid clock.slew request")
+			}
+		}
+		return handleClockSlew(ctx, req)
 	case "claude.quotas":
 		var req ClaudeQuotasRequest
 		if len(params) > 0 {
@@ -294,6 +302,51 @@ func udpAttempt(addr string, payload []byte) bool {
 	defer c.Close()
 	_, err = c.Write(payload)
 	return err == nil
+}
+
+func ipv6LinkProbeAttempt(runID, checkID string) bool {
+	if runID == "" || checkID == "" {
+		return false
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	payload := []byte("Workbench IPv6 link probe v1 " + runID + " " + checkID)
+	sent := false
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		hasLinkLocal := false
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP != nil && ipNet.IP.To4() == nil && ipNet.IP.IsLinkLocalUnicast() {
+				hasLinkLocal = true
+				break
+			}
+		}
+		if !hasLinkLocal {
+			continue
+		}
+		dst, err := net.ResolveUDPAddr("udp6", "[ff02::2%"+iface.Name+"]:49417")
+		if err != nil {
+			continue
+		}
+		conn, err := net.DialUDP("udp6", nil, dst)
+		if err != nil {
+			continue
+		}
+		_, werr := conn.Write(payload)
+		_ = conn.Close()
+		if werr == nil {
+			sent = true
+		}
+	}
+	return sent
 }
 
 func observeResolvers(managementHost string) ResolverObservation {
@@ -511,9 +564,11 @@ func handleSafetyProbe(ctx context.Context, req SafetyProbeRequest) SafetyProbeR
 					}
 				}
 			}
+			linkAttempted := ipv6LinkProbeAttempt(req.RunID, req.CheckID)
 			mu.Lock()
 			res.IPv6DefaultRoutes = routes
 			res.IPv6GlobalAddresses = &globalAddrs
+			res.IPv6LinkProbeAttempted = linkAttempted
 			mu.Unlock()
 		})
 

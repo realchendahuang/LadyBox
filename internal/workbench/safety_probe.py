@@ -44,6 +44,35 @@ def udp_attempted(address, payload):
         udp.close()
 
 
+def ipv6_link_probe_attempted(run_id, check_id):
+    if not run_id or not check_id:
+        return False
+    payload = ("Workbench IPv6 link probe v1 " + run_id + " " + check_id).encode("utf-8")
+    sent = False
+    try:
+        links = ip_json("-6", "addr", "show", "scope", "link")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    for link in links:
+        ifname = link.get("ifname", "")
+        ifindex = link.get("ifindex", 0)
+        if not ifname or ifname == "lo" or not link.get("addr_info"):
+            continue
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 1)
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, ifindex)
+            sock.sendto(payload, ("ff02::2", 49417, 0, ifindex))
+            sent = True
+        except OSError:
+            pass
+        finally:
+            if sock is not None:
+                sock.close()
+    return sent
+
+
 def ip_json(*arguments):
     output = subprocess.run(["ip", "-j", *arguments], capture_output=True, text=True, timeout=3, check=True)
     return json.loads(output.stdout)
@@ -154,6 +183,7 @@ if args["stage"] == "boundary":
         result["ipv6_global_addresses"] = sum(len(link.get("addr_info", [])) for link in ip_json("-6", "addr", "show", "scope", "global"))
     except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
         result["ipv6_global_addresses"] = -1
+    result["ipv6_link_probe_attempted"] = ipv6_link_probe_attempted(args.get("run_id", ""), args.get("check_id", ""))
     result["udp_attempted"] = udp_attempted(("1.1.1.1", 3478), b"Cage network boundary probe")
     result["dns_udp_attempted"] = udp_attempted(("1.1.1.1", 53), b"Cage DNS boundary probe")
     result["dns_tcp_connected"] = connected(("1.1.1.1", 53))

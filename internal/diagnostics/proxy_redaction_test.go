@@ -32,6 +32,17 @@ func TestRedactProxyAddresses(t *testing.T) {
 		{"Err:1 https://deb.debian.org/debian trixie InRelease", "Err:1 [url] trixie InRelease"},
 		{"E: Unable to locate package ripgrep", "E: Unable to locate package ripgrep"},
 		{"2026-11-14T10:20:30+08:00 v0.1.7 HTTP 502 dns resolve failed: context deadline exceeded", "2026-11-14T10:20:30+08:00 v0.1.7 HTTP 502 dns resolve failed: context deadline exceeded"},
+		{"private-key: supersecretwgkey psk=mypskvalue short-id: 1a2b3c4d", "private-key: [redacted] psk=[redacted] short-id: [redacted]"},
+		{"failed reading config.json in main.go: os.ErrNotExist", "failed reading config.json in main.go: os.ErrNotExist"},
+		{"context.DeadlineExceeded while opening settings.yaml", "context.DeadlineExceeded while opening settings.yaml"},
+		{"Proxy.Corp.Com Example.Com sub.domain.json myproxy.app provider.sh vendor.so node.rs site.md host.py", "[host] [host] [host] [host] [host] [host] [host] [host] [host]"},
+		{"2026-11-29T08:00:00Z warn cookie: sessionKey=abc; cf_clearance=xyz; _cfuvid=123", "2026-11-29T08:00:00Z warn cookie: [redacted]"},
+		{`2026-11-29T08:00:00Z Authorization: Digest username="alice", response="deadbeef"`, "2026-11-29T08:00:00Z Authorization: [redacted]"},
+		{`{"cookie":"a=1; b=2","ok":true}`, `{"cookie":[redacted],"ok":true}`},
+		{"open /Users/alice/secret/file.txt failed with permission denied", "open [home path] failed with permission denied"},
+		{"open /Users/alice/My Drive/Secret Project/key.pem failed with permission denied", "open [home path] failed with permission denied"},
+		{`open "/Users/alice/My Project/secret file.txt": denied`, `open "[home path]": denied`},
+		{`C:\Users\John Doe\My Docs\secret.pem failed with error`, "[home path] failed with error"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			got := Redact(tc.input)
@@ -165,7 +176,7 @@ func TestGuestRunnerRedactsProxyAddresses(t *testing.T) {
 	if err := os.WriteFile(script, []byte(GuestRunner()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	input := proxyFailure + "\n[::ffff:192.0.2.8]:443 fe80::1%en0 0123456789abcdef01234567 token=private-token"
+	input := proxyFailure + "\n[::ffff:192.0.2.8]:443 fe80::1%en0 0123456789abcdef01234567 token=private-token\nProxy.Corp.Com myproxy.app provider.sh config.json os.ErrNotExist\n2026-11-29T08:00:00Z cookie: a=1; b=2\nopen /Users/alice/My Drive/Secret Project/key.pem failed"
 	cmd := exec.Command("uv", "run", "--no-project", "python", script, "/bin/sh", "-c", `printf '%s\n' "$1"`, "sh", input)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -176,5 +187,45 @@ func TestGuestRunnerRedactsProxyAddresses(t *testing.T) {
 	assertProxyFailureRedacted(t, string(out))
 	if want := Redact(input) + "\n"; string(out) != want {
 		t.Fatalf("host and guest redaction differ: got %q, want %q", out, want)
+	}
+}
+
+func TestGuestRunnerDeterministic(t *testing.T) {
+	first := GuestRunner()
+	for i := 0; i < 16; i++ {
+		if got := GuestRunner(); got != first {
+			t.Fatalf("GuestRunner output is non-deterministic on iteration %d", i)
+		}
+	}
+}
+
+func TestStreamPrivateKeyRecoveryOnTimestampAndLineLimit(t *testing.T) {
+	s := New(t.TempDir())
+	w := s.Stream("proxy", "info")
+	// 1. Unterminated BEGIN followed by a timestamped log line recovers immediately.
+	_, _ = w.Write([]byte("-----BEGIN PRIVATE KEY-----\nsecret-line-1\n2026-11-29T08:00:00Z recovered-after-timestamp\n"))
+	// 2. Unterminated BEGIN followed by >maxPrivateKeyLines non-timestamped lines recovers after the cap.
+	var burst strings.Builder
+	burst.WriteString("-----BEGIN PRIVATE KEY-----\n")
+	for i := 0; i < maxPrivateKeyLines+2; i++ {
+		burst.WriteString("payload-line\n")
+	}
+	burst.WriteString("recovered-after-cap\n")
+	_, _ = w.Write([]byte(burst.String()))
+	_ = w.Close()
+
+	var messages []string
+	for _, e := range readEvents(t, s) {
+		messages = append(messages, e.Message)
+	}
+	joined := strings.Join(messages, "\n")
+	if strings.Contains(joined, "secret-line-1") {
+		t.Fatalf("private key payload leaked: %s", joined)
+	}
+	if !strings.Contains(joined, "recovered-after-timestamp") {
+		t.Fatalf("stream did not recover on timestamped log line: %s", joined)
+	}
+	if !strings.Contains(joined, "recovered-after-cap") {
+		t.Fatalf("stream did not recover after maxPrivateKeyLines cap: %s", joined)
 	}
 }

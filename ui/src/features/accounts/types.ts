@@ -11,6 +11,15 @@ export interface ClaudeAccountQuota {
   seven_day?: ClaudeQuotaSnapshot;
 }
 
+export interface ClaudeExitAlert {
+  code: string;
+  severity: string;
+  account_id?: string;
+  ip?: string;
+  message: string;
+  detail?: string;
+}
+
 export interface ClaudeAccountProfile {
   id: string;
   identity?: string;
@@ -21,6 +30,10 @@ export interface ClaudeAccountProfile {
   source?: string;
   status: string;
   enabled: boolean;
+  banned?: boolean;
+  banned_at?: number;
+  archived?: boolean;
+  archived_at?: number;
   quota?: ClaudeAccountQuota;
   usage_status?: string;
   usage_checked_at?: number;
@@ -49,6 +62,8 @@ export interface ClaudeAccountsRegistry {
   shared_exit_warning?: string;
   exit_nodes?: ClaudeExitNode[];
   active_exit_node?: string;
+  active_browser_account?: string;
+  exit_alerts?: ClaudeExitAlert[];
 }
 
 export interface UseClaudeAccountsResult {
@@ -63,6 +78,8 @@ export interface UseClaudeAccountsResult {
   sharedExitWarning: string;
   exitNodes: ClaudeExitNode[];
   activeExitNode: string;
+  activeBrowserAccount?: string;
+  exitAlerts?: ClaudeExitAlert[];
   error: string;
   load: (
     change?: Record<string, unknown>,

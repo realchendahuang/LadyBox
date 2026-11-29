@@ -141,6 +141,7 @@ func Run(args []string) bool {
 			}
 			usernet.Outbound, usernet.GuestDial = gate.Allows, gate.DialContext
 			usernet.DNSExchange, dns.Exchange = gate.ExchangeDNS, gate.ExchangeDNS
+			usernet.DroppedIPv6 = gate.ObserveDroppedIPv6
 		}
 		if err := cfg.RecordRunning(string(st), args[len(args)-1]); err != nil {
 			fatalError(logger, diagnosticStream, "failed to record running instance", err)

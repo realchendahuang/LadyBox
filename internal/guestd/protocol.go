@@ -59,6 +59,8 @@ type SafetyProbeRequest struct {
 	ProxyHost      string `json:"proxy_host,omitempty"`
 	ProxyPort      int    `json:"proxy_port,omitempty"`
 	Nonce          string `json:"nonce,omitempty"`
+	RunID          string `json:"run_id,omitempty"`
+	CheckID        string `json:"check_id,omitempty"`
 	PrivateFile    string `json:"private_file,omitempty"`
 	SharedFile     string `json:"shared_file,omitempty"`
 	Challenge      string `json:"challenge,omitempty"`
@@ -94,6 +96,7 @@ type SafetyProbeResult struct {
 	IPv6Connected          bool                `json:"ipv6_connected,omitempty"`
 	IPv6DefaultRoutes      int                 `json:"ipv6_default_routes,omitempty"`
 	IPv6GlobalAddresses    *int                `json:"ipv6_global_addresses,omitempty"`
+	IPv6LinkProbeAttempted bool                `json:"ipv6_link_probe_attempted,omitempty"`
 	UDPAttempted           bool                `json:"udp_attempted,omitempty"`
 	DNSUDPAttempted        bool                `json:"dns_udp_attempted,omitempty"`
 	DNSTCPConnected        *bool               `json:"dns_tcp_connected,omitempty"`
@@ -138,6 +141,15 @@ type IDESessionsResult struct {
 type ClockCheckResult struct {
 	UnixTimeMs int64  `json:"unix_time_ms"`
 	Timezone   string `json:"timezone"`
+}
+
+type ClockSlewRequest struct {
+	HostUnixMs int64 `json:"host_unix_ms"`
+}
+
+type ClockSlewResult struct {
+	DeltaMs int64  `json:"delta_ms"`
+	Method  string `json:"method"` // "noop" | "slew" | "step"
 }
 
 type ClaudeQuotasRequest struct {

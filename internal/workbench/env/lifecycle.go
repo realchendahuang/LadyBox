@@ -68,23 +68,6 @@ func (s *Service) StartMonitors() {
 		return nil
 	})
 	g.Go(func() error {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		for ctx.Err() == nil {
-			// Long-running maintenance jobs own their own monitor and stop it
-			// before changing guest components. Other jobs cancel observation.
-			if !s.Busy() && s.deps.Safety != nil {
-				s.deps.Safety.MonitorSafety()
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-			}
-		}
-		return nil
-	})
-	g.Go(func() error {
 		if s.deps.Safety != nil {
 			s.monitorNetwork(ctx)
 		}

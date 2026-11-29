@@ -183,13 +183,13 @@ export function BrowserSettingsPage({
 
   return (
     <section
-      className="browser-settings-page @container/browser absolute inset-0 flex flex-col overflow-auto bg-paper text-strong text-base"
+      className="browser-settings-page tn-prose-cjk @container/browser absolute inset-0 flex flex-col overflow-auto bg-paper text-strong text-base"
       aria-label="浏览器设置"
     >
       <header className="browser-settings-top flex flex-none items-center justify-between flex-wrap gap-2.5 px-5 py-2.5 min-h-12 border-b border-ds-hairline max-[1000px]:px-3.5 max-[1000px]:py-2 @max-[760px]/browser:px-3.5 @max-[760px]/browser:py-2 @max-[450px]/browser:gap-2">
-        <h1 className="text-md font-semibold m-0">浏览器设置</h1>
-        <label className="browser-settings-search flex items-center gap-2 w-[min(260px,100%)] h-control-md border border-ds-card-border rounded-pill px-3 text-muted bg-ds-control-bg focus-within:border-focus focus-within:bg-paper @max-[760px]/browser:min-w-0">
-          <Search size={14} />
+        <h1 className="font-serif text-[18px] font-medium tracking-[-0.01em] m-0">浏览器设置</h1>
+        <label className="browser-settings-search flex items-center gap-2 w-[min(260px,100%)] h-control-md border border-[var(--claude-border-strong)] rounded-pill px-3 text-muted bg-input focus-within:border-focus @max-[760px]/browser:min-w-0">
+          <Search size={14} strokeWidth={1.65} />
           <input
             className="w-full min-w-0 border-0 bg-transparent p-0 text-strong text-sm outline-none focus-visible:outline-none"
             aria-label="搜索浏览器设置"
@@ -209,7 +209,7 @@ export function BrowserSettingsPage({
               <button
                 type="button"
                 key={id}
-                className="relative isolate flex items-center justify-start gap-2 min-h-[30px] px-2.5 py-1.5 border-0 bg-transparent text-left text-muted rounded-[10px] text-[12.5px] whitespace-normal transition-[background-color,color] duration-120 motion-reduce:transition-none cursor-[var(--control-cursor,default)] hover:not-[[aria-current=page]]:bg-hover hover:not-[[aria-current=page]]:text-strong aria-[current=page]:bg-selected aria-[current=page]:text-strong aria-[current=page]:font-[550] aria-[current=page]:has-[.motion-pill]:bg-transparent max-[1000px]:px-2 max-[1000px]:py-[5px] max-[1000px]:gap-1.5 @max-[760px]/browser:px-2 @max-[760px]/browser:py-[5px] @max-[760px]/browser:max-w-full [&>svg]:flex-none [&>svg]:w-3.5 [&>svg]:h-3.5"
+                className="relative isolate flex items-center justify-start gap-2 min-h-[30px] px-2.5 py-1.5 border-0 bg-transparent text-left text-muted rounded-[8px] text-[12.5px] whitespace-normal transition-[background-color,color] duration-[60ms] motion-reduce:transition-none cursor-[var(--control-cursor,pointer)] hover:not-[[aria-current=page]]:bg-hover hover:not-[[aria-current=page]]:text-strong aria-[current=page]:bg-selected aria-[current=page]:text-strong aria-[current=page]:font-medium aria-[current=page]:has-[.motion-pill]:bg-transparent max-[1000px]:px-2 max-[1000px]:py-[5px] max-[1000px]:gap-1.5 @max-[760px]/browser:px-2 @max-[760px]/browser:py-[5px] @max-[760px]/browser:max-w-full [&>svg]:flex-none [&>svg]:w-3.5 [&>svg]:h-3.5"
                 aria-label={title}
                 aria-description={
                   id === "general" && home !== savedHome ? "有未保存的更改" : undefined
@@ -250,20 +250,20 @@ export function BrowserSettingsPage({
         >
           {visible.length === 0 && (
             <div className="browser-settings-no-results py-5">
-              <Search size={18} />
-              <h2 className="text-lg font-semibold m-0 mt-1">没有找到相关设置</h2>
+              <Search size={18} strokeWidth={1.5} />
+              <h2 className="font-serif text-lg font-medium m-0 mt-1">没有找到相关设置</h2>
             </div>
           )}
           {visible.map((item) => (
             <section
               key={item.id}
-              className="browser-settings-section min-w-0 mb-[22px] [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h3]:text-base [&_h3]:m-0 [&_h3]:font-[550] [&_p]:mt-1 [&_p]:mb-2.5 [&_p]:text-muted [&_p]:text-sm [&_p]:leading-[1.5] [&_p]:break-words"
+              className="browser-settings-section min-w-0 mb-[22px] [&_h2]:font-serif [&_h2]:text-lg [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h3]:text-base [&_h3]:m-0 [&_h3]:font-medium [&_p]:mt-1 [&_p]:mb-2.5 [&_p]:text-muted [&_p]:text-sm [&_p]:leading-[1.6] [&_p]:break-words"
               aria-label={item.title}
             >
               <h2>{item.title}</h2>
               {item.id === "general" && (
                 <form className="browser-setting-form mt-3 grid gap-2.5" onSubmit={save}>
-                  <label className="browser-setting-field grid gap-[5px] min-w-0 text-sm font-[550]">
+                  <label className="browser-setting-field grid gap-[5px] min-w-0 text-sm font-medium">
                     新标签页地址
                     <input
                       type="url"

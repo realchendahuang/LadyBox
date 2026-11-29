@@ -419,10 +419,12 @@ export function ThemeCard({
             恢复全部自动颜色
           </button>
           <div className="theme-advanced-grid grid grid-cols-1 md:grid-cols-3 gap-2.5 mb-2.5">
-            <label className="flex flex-col gap-1 text-xs font-semibold text-strong">
+            <label className="flex flex-col gap-1 text-xs font-medium text-strong">
               <span className="flex items-center justify-between">
                 <span>对比度</span>
-                <output className="text-muted font-normal">{value.contrast}</output>
+                <output className="text-muted font-mono tabular-nums font-normal">
+                  {value.contrast}
+                </output>
               </span>
               <input
                 aria-label={`${label}对比度`}
@@ -434,28 +436,29 @@ export function ThemeCard({
                 onChange={(e) => patch({ contrast: Number(e.target.value) })}
               />
             </label>
-            <div className="flex flex-col gap-1 text-xs font-semibold text-strong">
+            <div className="flex flex-col gap-1 text-xs font-medium text-strong">
               <span>界面字体</span>
               <InlineSelect
                 editable
                 aria-label={`${label}界面字体`}
                 value={value.fonts.ui}
-                placeholder="系统默认"
+                placeholder="Inter + PingFang SC"
                 onValueChange={(next) => patch({ fonts: { ...value.fonts, ui: next } })}
               >
-                <option value="system-ui" />
+                <option value="Inter" />
+                <option value="Newsreader" />
                 <option value="PingFang SC" />
+                <option value="system-ui" />
                 <option value="Helvetica Neue" />
-                <option value="Arial" />
               </InlineSelect>
             </div>
-            <div className="flex flex-col gap-1 text-xs font-semibold text-strong">
+            <div className="flex flex-col gap-1 text-xs font-medium text-strong">
               <span>代码字体</span>
               <InlineSelect
                 editable
                 aria-label={`${label}代码字体`}
                 value={value.fonts.code}
-                placeholder="系统等宽字体"
+                placeholder="JetBrains Mono"
                 onValueChange={(next) => patch({ fonts: { ...value.fonts, code: next } })}
               >
                 {codeFonts.map((name) => (

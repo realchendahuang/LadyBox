@@ -35,7 +35,6 @@ import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
 const EXTERNAL_TOOLS = [
   { name: "IP 质量诊断 (ip.net.coffee)", url: "https://ip.net.coffee/claude/" },
-  { name: "浏览器信号检测 (fuck-claude)", url: "https://fuck-claude.vercel.app/" },
 ] as const;
 
 export interface SafetyPanelStatus extends SafetyStatusInput {
@@ -172,9 +171,13 @@ export function SafetyPanel({
           )}
           <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={run}>
             {busy ? (
-              <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
+              <LoaderCircle
+                size={14}
+                strokeWidth={1.65}
+                className="spin motion-reduce:animate-none"
+              />
             ) : (
-              <ShieldCheck size={14} />
+              <ShieldCheck size={14} strokeWidth={1.5} />
             )}
             {busy
               ? "检查进行中"
@@ -189,22 +192,25 @@ export function SafetyPanel({
         </>
       }
     >
-      <div className="modal-body safety-body flex flex-col gap-3 [&>*]:shrink-0">
+      <div className="modal-body tn-prose-cjk safety-body flex flex-col gap-3 [&>*]:shrink-0">
         <div
-          className={`safety-summary ${network.mode} flex gap-2.5 items-start px-3.5 py-3 bg-ds-card border border-ds-card-border rounded-lg`}
+          className={`safety-summary ${network.mode} flex gap-3 items-start px-4 py-3.5 bg-ds-card border border-ds-card-border rounded-[12px]`}
         >
           {online ? (
-            <ShieldCheck size={20} className="shrink-0 text-success" />
+            <ShieldCheck size={19} strokeWidth={1.5} className="shrink-0 text-success mt-0.5" />
           ) : network.mode === "checking" ? (
             <LoaderCircle
-              size={20}
-              className="shrink-0 text-accent animate-spin motion-reduce:animate-none"
+              size={19}
+              strokeWidth={1.65}
+              className="shrink-0 text-accent spin mt-0.5"
             />
           ) : (
-            <ShieldAlert size={20} className="shrink-0 text-accent" />
+            <ShieldAlert size={19} strokeWidth={1.5} className="shrink-0 text-accent mt-0.5" />
           )}
           <div className="flex-1 min-w-0">
-            <h3 className="text-strong text-md font-semibold m-0 mb-[3px]">{network.label}</h3>
+            <h3 className="font-serif text-strong text-[16px] font-medium m-0 mb-1">
+              {network.label}
+            </h3>
             <p className="text-sm text-muted m-0 leading-[1.45]">
               {busy
                 ? status.job?.message
@@ -217,7 +223,7 @@ export function SafetyPanel({
             </p>
           </div>
           <button type="button" className={BTN_TEXT} onClick={() => onSettings("network")}>
-            <Settings size={14} />
+            <Settings size={14} strokeWidth={1.65} />
             出口规则
           </button>
         </div>
@@ -227,26 +233,26 @@ export function SafetyPanel({
           </div>
         )}
         <div className="safety-section-heading flex items-center gap-2">
-          <h4 className="m-0 text-strong text-sm font-semibold">关键检查</h4>
-          <span className="text-xs text-muted flex-1">
+          <h4 className="m-0 text-strong text-sm font-medium">关键检查</h4>
+          <span className="text-xs text-muted flex-1 tabular-nums">
             {total ? `${passed} / ${total} 通过` : "尚无检测记录"}
           </span>
           {report && (
             <button type="button" className={BTN_TEXT} onClick={copy}>
-              <Copy size={13} />
+              <Copy size={13} strokeWidth={1.65} />
               复制报告
             </button>
           )}
         </div>
         {report && (
           <>
-            <p className="safety-timestamp text-xs text-muted -mt-1.5 mb-0">
+            <p className="safety-timestamp text-xs text-muted -mt-1.5 mb-0 tabular-nums">
               {report.created_at
                 ? `检测于 ${new Date(report.created_at).toLocaleString("zh-CN")} · `
                 : ""}
               {online ? "当前运行实例" : "未放行"}
             </p>
-            <div className="safety-checks border border-ds-card-border rounded-lg bg-paper overflow-hidden divide-y divide-ds-hairline">
+            <div className="safety-checks border border-ds-card-border rounded-[10px] bg-paper overflow-hidden divide-y divide-ds-hairline">
               {criticalChecks.map((check) => {
                 const Icon =
                   check.state === "passed" ? Check : check.state === "failed" ? X : CircleHelp;
@@ -257,9 +263,13 @@ export function SafetyPanel({
                       ? "text-danger"
                       : "text-accent";
                 return (
-                  <details className={`safety-check group ${check.state}`} key={check.id}>
-                    <summary className="grid grid-cols-[16px_1fr_auto_14px] items-center gap-2 px-2.5 py-[7px] cursor-[var(--control-cursor,default)] list-none hover:bg-hover [&::-webkit-details-marker]:hidden">
-                      <Icon size={14} className={iconColor} />
+                  <details
+                    className={`safety-check group ${check.state}`}
+                    key={check.id}
+                    open={check.state === "failed"}
+                  >
+                    <summary className="grid grid-cols-[16px_1fr_auto_14px] items-center gap-2 px-3 py-2 cursor-[var(--control-cursor,pointer)] list-none hover:bg-hover transition-colors duration-[60ms] [&::-webkit-details-marker]:hidden">
+                      <Icon size={14} strokeWidth={1.65} className={iconColor} />
                       <strong className="text-strong text-sm font-medium">{check.title}</strong>
                       <span className="text-xs text-muted">
                         {check.state === "passed"
@@ -272,6 +282,7 @@ export function SafetyPanel({
                       </span>
                       <ChevronDown
                         size={13}
+                        strokeWidth={1.65}
                         className="text-muted transition-transform group-open:rotate-180"
                       />
                     </summary>

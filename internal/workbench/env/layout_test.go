@@ -152,4 +152,33 @@ networks: []
 	if shares, _ := svc.InspectVMLayout(); shares {
 		t.Fatal("unsupported 9p mountType unexpectedly accepted")
 	}
+
+	// 7. Redacted primary mountPoint (/home/devuser/Workspace) and pending_revoke virtiofs mounts remain accepted without cutting network.
+	revokedDir := filepath.Join(base, "project-removed")
+	if err := os.MkdirAll(revokedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	projectsWithPending := fmt.Sprintf(`{"paths":[%q],"pending_revoke":[%q]}`, projectDir, revokedDir)
+	if err := os.WriteFile(filepath.Join(profile, "projects.json"), []byte(projectsWithPending), 0600); err != nil {
+		t.Fatal(err)
+	}
+	redactedYAML := fmt.Sprintf(`mountType: virtiofs
+mounts:
+  - location: %s
+    mountPoint: /home/devuser/Workspace
+    writable: true
+  - location: %s
+    mountPoint: %s
+    writable: true
+  - location: %s
+    mountPoint: %s
+    writable: true
+networks: []
+`, workspace, projectDir, guestProjectMP, revokedDir, guestprofile.LinuxProjectPath("/home/devuser", paths.Host(revokedDir)))
+	if err := os.WriteFile(yamlPath, []byte(redactedYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if shares, netOK := svc.InspectVMLayout(); !shares || !netOK {
+		t.Fatalf("redacted primary mount + pending_revoke failed: shares=%t netOK=%t", shares, netOK)
+	}
 }

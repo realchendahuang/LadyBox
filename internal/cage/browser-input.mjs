@@ -227,9 +227,12 @@ export class BrowserInput {
     }
     if (mode === "commit") {
       this.imeSession = null;
-      await this.cdp("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 }, sid).catch(() => {});
       if (text) {
+        // Input.insertText commits/replaces the active IME composition cleanly in a
+        // single browser event sequence without emitting a spurious empty-string commit first.
         await this.cdp("Input.insertText", { text }, sid);
+      } else {
+        await this.cdp("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 }, sid).catch(() => {});
       }
       return { available: true, context: targetId };
     }

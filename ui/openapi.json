@@ -607,7 +607,7 @@
       },
       "post": {
         "operationId": "mutateClaudeAccounts",
-        "summary": "Join default account, update metadata/scheduling, or refresh usage",
+        "summary": "Join default account, update metadata/scheduling, lifecycle, atomic switch, or refresh usage",
         "tags": [
           "accounts"
         ],
@@ -648,6 +648,37 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/claude-accounts/exit-ledger": {
+      "get": {
+        "operationId": "getClaudeExitLedger",
+        "summary": "Inspect persisted per-account exit IP ledger and anti-ban alerts",
+        "tags": [
+          "accounts"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExitLedgerView"
                 }
               }
             }
@@ -2633,6 +2664,238 @@
         }
       }
     },
+    "/api/environment/snapshots": {
+      "get": {
+        "operationId": "listEnvironmentSnapshots",
+        "summary": "List Time Machine CoW snapshots of the persistent guest userdata disk",
+        "tags": [
+          "storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createEnvironmentSnapshot",
+        "summary": "Create a CoW snapshot of the persistent guest userdata disk",
+        "tags": [
+          "storage"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/environment/snapshots/{id}": {
+      "delete": {
+        "operationId": "deleteEnvironmentSnapshot",
+        "summary": "Delete a Time Machine CoW snapshot",
+        "tags": [
+          "storage"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/environment/snapshots/{id}/restore": {
+      "post": {
+        "operationId": "restoreEnvironmentSnapshot",
+        "summary": "Restore a Time Machine CoW snapshot onto the persistent guest userdata disk",
+        "tags": [
+          "storage"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/environment/storage": {
       "get": {
         "operationId": "getEnvironmentStorage",
@@ -4039,6 +4302,128 @@
         }
       }
     },
+    "/api/projects/git-override": {
+      "post": {
+        "operationId": "overrideGuestGitIdentity",
+        "summary": "Configure a guest-only virtual Git author name/email without modifying host repository files",
+        "tags": [
+          "projects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitOverrideRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOverrideResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/git-scan": {
+      "post": {
+        "operationId": "scanProjectGitGuard",
+        "summary": "Scan a candidate host project directory for Git identity and .env secret leaks before authorizing",
+        "tags": [
+          "projects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitScanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitScanResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/open": {
       "post": {
         "operationId": "openProject",
@@ -4396,6 +4781,67 @@
         }
       }
     },
+    "/api/proxy/purity": {
+      "post": {
+        "operationId": "probeProxyPurity",
+        "summary": "Probe Claude reachability, exit consistency, and residential/hosting IP purity for a proxy node",
+        "tags": [
+          "proxy"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurityReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/proxy/{action}": {
       "post": {
         "operationId": "mutateProxy",
@@ -4552,6 +4998,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/safety/armor": {
+      "get": {
+        "operationId": "getArmorReport",
+        "summary": "Compute the positive 0-100 anti-ban armor score and actionable upgrade modules",
+        "tags": [
+          "safety"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArmorReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/safety/armor/apply": {
+      "post": {
+        "operationId": "applyArmorUpgrade",
+        "summary": "Apply a one-click anti-ban armor upgrade and recalculate score",
+        "tags": [
+          "safety"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArmorApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArmorApplyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
                 }
               }
             }
@@ -5726,6 +6274,206 @@
         },
         "additionalProperties": false
       },
+      "ArmorAlert": {
+        "type": "object",
+        "properties": {
+          "action_route": {
+            "type": "string"
+          },
+          "apply_action": {
+            "type": "string"
+          },
+          "apply_label": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "detail"
+        ],
+        "additionalProperties": false
+      },
+      "ArmorApplyRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "enable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArmorApplyResponse": {
+        "type": "object",
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ArmorReport"
+          }
+        },
+        "required": [
+          "applied",
+          "message",
+          "report"
+        ],
+        "additionalProperties": false
+      },
+      "ArmorModule": {
+        "type": "object",
+        "properties": {
+          "action_route": {
+            "type": "string"
+          },
+          "apply_action": {
+            "type": "string"
+          },
+          "apply_label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "earned_points": {
+            "type": "integer"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "max_points": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "layer",
+          "title",
+          "description",
+          "earned_points",
+          "max_points",
+          "status",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "ArmorReport": {
+        "type": "object",
+        "properties": {
+          "active_alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArmorAlert"
+            }
+          },
+          "base_modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArmorModule"
+            }
+          },
+          "base_score": {
+            "type": "integer"
+          },
+          "browser_language": {
+            "type": "string"
+          },
+          "concurrent_sessions": {
+            "type": "integer"
+          },
+          "exit_asn": {
+            "type": "string"
+          },
+          "exit_class": {
+            "type": "string"
+          },
+          "exit_country": {
+            "type": "string"
+          },
+          "exit_ip": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "max_achievable_score": {
+            "type": "integer"
+          },
+          "platform_note": {
+            "type": "string"
+          },
+          "summary_tag": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "total_score": {
+            "type": "integer"
+          },
+          "upgrade_modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArmorModule"
+            }
+          },
+          "upgrade_score": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_score",
+          "max_achievable_score",
+          "base_score",
+          "upgrade_score",
+          "tier",
+          "summary_tag",
+          "concurrent_sessions",
+          "generated_at",
+          "base_modules",
+          "upgrade_modules",
+          "active_alerts"
+        ],
+        "additionalProperties": false
+      },
       "AudioModel": {
         "type": "object",
         "properties": {
@@ -6099,6 +6847,18 @@
       "ClaudeAccount": {
         "type": "object",
         "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "archived_at": {
+            "type": "integer"
+          },
+          "banned": {
+            "type": "boolean"
+          },
+          "banned_at": {
+            "type": "integer"
+          },
           "bound_exit_node": {
             "type": "string"
           },
@@ -6277,6 +7037,9 @@
               "$ref": "#/components/schemas/ClaudeAccount"
             }
           },
+          "active_browser_account": {
+            "type": "string"
+          },
           "active_exit_node": {
             "type": "string"
           },
@@ -6295,6 +7058,12 @@
           },
           "detection_status": {
             "type": "string"
+          },
+          "exit_alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExitLedgerAlert"
+            }
           },
           "exit_nodes": {
             "type": "array",
@@ -7541,6 +8310,114 @@
         ],
         "additionalProperties": false
       },
+      "ExitLedgerAlert": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "ExitLedgerObservation": {
+        "type": "object",
+        "properties": {
+          "asn": {
+            "type": "string"
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hits": {
+            "type": "integer"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "is_hosting": {
+            "type": "boolean"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "ip",
+          "first_seen",
+          "last_seen",
+          "hits"
+        ],
+        "additionalProperties": false
+      },
+      "ExitLedgerView": {
+        "type": "object",
+        "properties": {
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExitLedgerAlert"
+            }
+          },
+          "asn": {
+            "type": "string"
+          },
+          "banned_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "by_account": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ExitLedgerObservation"
+              }
+            }
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "current_ip": {
+            "type": "string"
+          },
+          "is_hosting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "by_account",
+          "banned_ips",
+          "alerts"
+        ],
+        "additionalProperties": false
+      },
       "FileInputActionRequest": {
         "type": "object",
         "properties": {
@@ -7687,6 +8564,81 @@
           "until",
           "counters",
           "connections"
+        ],
+        "additionalProperties": false
+      },
+      "GitOverrideRequest": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitOverrideResponse": {
+        "type": "object",
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "applied",
+          "name",
+          "email",
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "GitScanRequest": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitScanResponse": {
+        "type": "object",
+        "properties": {
+          "has_git_dir": {
+            "type": "boolean"
+          },
+          "leaks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityLeak"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "protected_on_mount": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "has_git_dir",
+          "protected_on_mount",
+          "leaks"
         ],
         "additionalProperties": false
       },
@@ -8125,6 +9077,26 @@
           "guest_folder",
           "mode",
           "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "IdentityLeak": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "detail"
         ],
         "additionalProperties": false
       },
@@ -9407,6 +10379,101 @@
         },
         "additionalProperties": false
       },
+      "PurityReport": {
+        "type": "object",
+        "properties": {
+          "active_node": {
+            "type": "boolean"
+          },
+          "anthropic_latency_ms": {
+            "type": "integer"
+          },
+          "asn": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claude_latency_ms": {
+            "type": "integer"
+          },
+          "cloudflare_ip": {
+            "type": "string"
+          },
+          "consistent_exit": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "country": {
+            "type": "string"
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "exit_class": {
+            "type": "string"
+          },
+          "exit_ip": {
+            "type": "string"
+          },
+          "general_latency_ms": {
+            "type": "integer"
+          },
+          "hosting_provider": {
+            "type": "string"
+          },
+          "is_tor": {
+            "type": "boolean"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "purity_score": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "supported_region": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "active_node",
+          "exit_class",
+          "general_latency_ms",
+          "claude_latency_ms",
+          "anthropic_latency_ms",
+          "purity_score",
+          "verdict",
+          "summary",
+          "checked_at"
+        ],
+        "additionalProperties": false
+      },
+      "PurityRequest": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "RecoverStorageRequest": {
         "type": "object",
         "properties": {
@@ -9473,6 +10540,15 @@
       "RemoveProjectResponse": {
         "type": "object",
         "properties": {
+          "pending_restart_revoke": {
+            "type": "boolean"
+          },
+          "pending_revoke": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "workspace": {
             "type": "string"
           }
@@ -9934,6 +11010,9 @@
           "locale": {
             "type": "string"
           },
+          "lock_standard_resolution": {
+            "type": "boolean"
+          },
           "timezone": {
             "type": "string"
           },
@@ -9943,6 +11022,7 @@
         },
         "required": [
           "balanced_display",
+          "lock_standard_resolution",
           "workspace",
           "browser_home_url",
           "claude_terminal_command",
@@ -9994,6 +11074,9 @@
           "locale": {
             "type": "string"
           },
+          "lock_standard_resolution": {
+            "type": "boolean"
+          },
           "timezone": {
             "type": "string"
           },
@@ -10034,6 +11117,86 @@
         "required": [
           "phase",
           "label"
+        ],
+        "additionalProperties": false
+      },
+      "SnapshotCreateRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "SnapshotItem": {
+        "type": "object",
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disk_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "disk_name",
+          "method",
+          "size_bytes",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "SnapshotListResponse": {
+        "type": "object",
+        "properties": {
+          "disk_name": {
+            "type": "string"
+          },
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotItem"
+            }
+          },
+          "supported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "supported",
+          "snapshots"
         ],
         "additionalProperties": false
       },
@@ -10361,6 +11524,9 @@
             "type": "number"
           },
           "dynamic_scale": {
+            "type": "boolean"
+          },
+          "lock_standard_resolution": {
             "type": "boolean"
           },
           "password": {

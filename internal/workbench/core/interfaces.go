@@ -296,6 +296,11 @@ type AccountInspector interface {
 	EvaluateSharedExitWarningForAccounts() string
 }
 
+// ExitLedgerInspector is an optional interface exposed by accounts.Service for armor scoring.
+type ExitLedgerInspector interface {
+	ExitLedgerAlerts() []ExitLedgerAlert
+}
+
 // AccountManager exposes full Claude account selection, switching, and guest probing across domains.
 type AccountManager interface {
 	AccountInspector
@@ -306,6 +311,7 @@ type AccountManager interface {
 	NoteClaudeSelection(id, workspace string)
 	ConfirmClaudeLogin(ctx context.Context, id string) error
 	ClaudeExitBindingErrorByID(id string) error
+	ResolveActiveGuestAccount(id string) (guestID string, err error)
 	DiscoverableGuestIDs() ([]string, error)
 	MatchGuestConfigAccount(configPath string, windows bool) (selection ClaudeSelection, label string, ok bool)
 	AccountLabel(id string) string

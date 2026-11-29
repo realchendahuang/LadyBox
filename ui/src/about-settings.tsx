@@ -80,7 +80,7 @@ function RepositoryLink({ kind, onError, children }: RepositoryLinkProps) {
       }}
     >
       {children}
-      <ExternalLink size={11} aria-hidden="true" />
+      <ExternalLink size={11} strokeWidth={1.65} aria-hidden="true" />
     </a>
   );
 }
@@ -145,46 +145,57 @@ export function AboutSettings() {
   };
 
   return (
-    <section className="about-settings space-y-5" aria-label="关于 Lady Box">
-      <SettingsPageHeader title="关于" />
+    <section className="about-settings space-y-8" aria-label="关于 Lady Box">
+      <SettingsPageHeader
+        title="关于"
+        subtitle="查看当前桌面端构建版本并检查上游源码与发行版更新"
+      />
 
       <SettingsGroup ariaLabel="版本信息" searchId="about.updates">
-        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-          <div className="flex items-center gap-3 min-w-0">
-            <img src={logo} alt="" className="w-9 h-9 object-contain flex-none" />
+        <div className="flex items-center justify-between gap-5 px-5 py-5">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex-none w-12 h-12 rounded-[13px] border border-ds-hairline/80 bg-chrome/60 p-1 shadow-xs flex items-center justify-center">
+              <img src={logo} alt="" className="w-10 h-10 object-contain rounded-[9px]" />
+            </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <strong className="text-base font-semibold text-strong">LadyBox</strong>
-                <span className="text-xs font-mono tabular-nums text-muted">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <strong className="font-serif text-[18px] font-medium tracking-[-0.012em] text-strong">
+                  LadyBox
+                </strong>
+                <span className="px-2 py-0.5 rounded-pill border border-ds-hairline bg-chrome/70 text-xs font-mono tabular-nums text-muted">
                   {loading ? "读取中" : build?.version ? `v${build.version}` : "—"}
                 </span>
                 {build?.commit && (
                   <code
-                    className="select-text text-2xs px-1.5 py-0.5 rounded-xs bg-chrome-dark border border-ds-hairline font-mono text-muted"
+                    className="select-text text-2xs px-1.5 py-0.5 rounded-[5px] bg-chrome-dark/70 border border-ds-hairline font-mono text-muted"
                     title={build.commit}
                   >
                     {build.commit.slice(0, 12)}
                   </code>
                 )}
               </div>
-              {result?.checkedAt && (
-                <div className="text-2xs text-muted mt-0.5">
-                  检查于 {new Date(result.checkedAt).toLocaleTimeString()}
-                </div>
-              )}
+              <div className="text-xs text-muted mt-1 tabular-nums">
+                {result?.checkedAt
+                  ? `上次检查于 ${new Date(result.checkedAt).toLocaleTimeString()}`
+                  : "独立隔离的 Claude 桌面工作台"}
+              </div>
             </div>
           </div>
 
           <button
             type="button"
-            className={BTN_QUIET}
+            className={`${BTN_QUIET} h-8 px-3`}
             onClick={check}
             disabled={busy || coolingDown}
           >
             {busy ? (
-              <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />
+              <LoaderCircle
+                size={13}
+                strokeWidth={1.65}
+                className="spin motion-reduce:animate-none"
+              />
             ) : (
-              <RefreshCw size={13} />
+              <RefreshCw size={13} strokeWidth={1.65} />
             )}
             {busy ? "检查中" : coolingDown ? "等待重试" : "检查更新"}
           </button>

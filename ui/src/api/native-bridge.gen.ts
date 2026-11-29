@@ -22,13 +22,10 @@ export type NativeBridgeAction =
   | "browserDownloadAction"
   | "importTheme"
   | "exportTheme"
-  | "shareLocalProject"
   | "chooseFolder"
   | "refreshSession"
   | "reconnect"
-  | "quitNow"
-  | "chooseGuestMedia"
-  | "guestInstallReference";
+  | "quitNow";
 
 export interface NativeBridgePayloadMap {
   remoteInput: {
@@ -108,18 +105,10 @@ export interface NativeBridgePayloadMap {
     text: string;
     filename?: string;
   };
-  shareLocalProject: {
-    connection_id?: string;
-    mode: "read" | "write";
-  };
   chooseFolder: {
     purpose?: string;
   };
   refreshSession: Record<string, never>;
   reconnect: Record<string, never>;
   quitNow: Record<string, never>;
-  chooseGuestMedia: Record<string, never>;
-  guestInstallReference: {
-    kind: "windows-media" | "editor-license";
-  };
 }

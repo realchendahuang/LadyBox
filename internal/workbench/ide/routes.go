@@ -109,12 +109,25 @@ func (s *Service) handleTicket(c *gin.Context) {
 		return
 	}
 	if s.deps.Projects != nil {
-		if err := s.deps.Projects.EnsureProjectShare(ws); err != nil {
+		var shareErr error
+		if s.deps.Runtime != nil {
+			if !s.deps.Runtime.LockProjectOperation(c.Request.Context()) {
+				core.AbortError(c, http.StatusConflict, core.ErrJobBusy.Error())
+				return
+			}
+			shareErr = func() error {
+				defer s.deps.Runtime.OpUnlock()
+				return s.deps.Projects.EnsureProjectShare(ws)
+			}()
+		} else {
+			shareErr = s.deps.Projects.EnsureProjectShare(ws)
+		}
+		if shareErr != nil {
 			var httpErr core.HTTPStatusError
-			if errors.As(err, &httpErr) {
-				writeDomainError(c, err)
+			if errors.As(shareErr, &httpErr) {
+				writeDomainError(c, shareErr)
 			} else {
-				writeDomainError(c, httpError{status: http.StatusBadGateway, message: err.Error()})
+				writeDomainError(c, httpError{status: http.StatusBadGateway, message: shareErr.Error()})
 			}
 			return
 		}

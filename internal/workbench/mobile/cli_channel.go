@@ -153,6 +153,9 @@ type terminalConversation struct {
 }
 
 func (s *Service) cliWorkspace(ws string) string {
+	if s.deps.Projects != nil {
+		return s.deps.Projects.CLIWorkspace(ws)
+	}
 	return core.GuestPath(ws)
 }
 

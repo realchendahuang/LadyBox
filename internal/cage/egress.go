@@ -23,8 +23,11 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+const maxDNSHostsPerIP = 32
+
 type dnsHostEntry struct {
 	host      string
+	hosts     map[string]time.Time
 	ambiguous bool
 	expires   time.Time
 }
@@ -68,8 +71,18 @@ func NewEgress(c Config) (*Egress, error) {
 	return e, nil
 }
 
+func isBlockedLocalDomain(name string) bool {
+	n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	return n == "" || !strings.Contains(n, ".") ||
+		n == "localhost" || strings.HasSuffix(n, ".localhost") ||
+		strings.HasSuffix(n, ".internal") || strings.HasSuffix(n, ".local") ||
+		n == "in-addr.arpa" || strings.HasSuffix(n, ".in-addr.arpa") ||
+		n == "ip6.arpa" || strings.HasSuffix(n, ".ip6.arpa") ||
+		n == "home.arpa" || strings.HasSuffix(n, ".home.arpa")
+}
+
 func validProxyDomain(name string) bool {
-	if len(name) == 0 || len(name) > 253 || !strings.Contains(name, ".") {
+	if len(name) == 0 || len(name) > 253 || isBlockedLocalDomain(name) {
 		return false
 	}
 	if _, err := netip.ParseAddr(name); err == nil {
@@ -112,10 +125,36 @@ func (e *Egress) recordDNSHost(qname string, answers []dns.RR) {
 		expires := now.Add(ttl)
 		if existing, found := e.dnsHosts[ip]; found && now.Before(existing.expires) {
 			if existing.ambiguous || existing.host != qname {
+				hosts := existing.hosts
+				if hosts == nil {
+					hosts = make(map[string]time.Time, 2)
+					if existing.host != "" {
+						hosts[existing.host] = existing.expires
+					}
+				}
+				for h, exp := range hosts {
+					if !now.Before(exp) {
+						delete(hosts, h)
+					}
+				}
+				if _, exists := hosts[qname]; !exists && len(hosts) >= maxDNSHostsPerIP {
+					var oldestHost string
+					var oldestExp time.Time
+					for h, exp := range hosts {
+						if oldestHost == "" || exp.Before(oldestExp) {
+							oldestHost = h
+							oldestExp = exp
+						}
+					}
+					if oldestHost != "" {
+						delete(hosts, oldestHost)
+					}
+				}
+				hosts[qname] = expires
 				if existing.expires.After(expires) {
 					expires = existing.expires
 				}
-				e.dnsHosts[ip] = dnsHostEntry{ambiguous: true, expires: expires}
+				e.dnsHosts[ip] = dnsHostEntry{hosts: hosts, ambiguous: true, expires: expires}
 				continue
 			}
 		}
@@ -136,14 +175,14 @@ func (e *Egress) recordDNSHost(qname string, answers []dns.RR) {
 	}
 }
 
-func (e *Egress) restoreDestinationHost(addr string) (target string, ambiguous bool, port string) {
+func (e *Egress) restoreDestinationHost(addr string) (target string, allowedHosts map[string]struct{}, ambiguous bool, port string) {
 	host, p, err := net.SplitHostPort(addr)
 	if err != nil {
-		return addr, false, ""
+		return addr, nil, false, ""
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil || !ip.Is4() || ip == e.dnsHostIP {
-		return addr, false, p
+		return addr, nil, false, p
 	}
 	now := time.Now()
 	e.dnsMu.Lock()
@@ -152,17 +191,28 @@ func (e *Egress) restoreDestinationHost(addr string) (target string, ambiguous b
 		delete(e.dnsHosts, ip)
 		ok = false
 	}
+	var allowed map[string]struct{}
+	if ok && entry.ambiguous {
+		allowed = make(map[string]struct{}, len(entry.hosts))
+		for h, exp := range entry.hosts {
+			if now.Before(exp) {
+				allowed[h] = struct{}{}
+			} else {
+				delete(entry.hosts, h)
+			}
+		}
+	}
 	e.dnsMu.Unlock()
 	if !ok {
-		return addr, false, p
+		return addr, nil, false, p
 	}
 	if entry.ambiguous {
-		return addr, true, p
+		return addr, allowed, true, p
 	}
 	if entry.host == "" {
-		return addr, false, p
+		return addr, nil, false, p
 	}
-	return net.JoinHostPort(entry.host, p), false, p
+	return net.JoinHostPort(entry.host, p), nil, false, p
 }
 
 func (e *Egress) Allows(network string, dst netip.AddrPort) bool {
@@ -207,23 +257,36 @@ func proxyConnectionError(ctx context.Context, action string, err error) error {
 	return usererror.Wrap(action, err, "请检查代理；请求不会改为直连。")
 }
 
+// ClearDNSCache drops all cached IP->domain mappings (called on exit node switch).
+func (e *Egress) ClearDNSCache() {
+	e.dnsMu.Lock()
+	clear(e.dnsHosts)
+	e.dnsMu.Unlock()
+}
+
 // DialContext is used for all guest TCP connections and DoH. DNS names are
 // passed to the proxy without resolving them on the host; when multiple domains
 // share one Anycast IPv4 address, initial TLS SNI / HTTP Host bytes disambiguate
 // the exact target domain without exposing synthetic Fake-IPs to the guest.
 func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return e.DialContextWithLifetime(ctx, context.Background(), network, addr)
+}
+
+// DialContextWithLifetime dials using dialCtx for the initial proxy TCP connect
+// while binding any deferred SNI negotiation to connCtx (such as EgressGate's epoch).
+func (e *Egress) DialContextWithLifetime(dialCtx, connCtx context.Context, network, addr string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, errors.New("cage permits TCP only")
 	}
-	restored, ambiguous, port := e.restoreDestinationHost(addr)
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	restored, allowedHosts, ambiguous, port := e.restoreDestinationHost(addr)
+	ctx, cancel := context.WithTimeout(dialCtx, 20*time.Second)
 	defer cancel()
 	rawConn, err := e.openUpstreamConn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if ambiguous && port != "" {
-		return newSniffConn(e, rawConn, restored, port), nil
+		return newSniffConn(connCtx, e, rawConn, restored, port, allowedHosts), nil
 	}
 	tun, err := e.negotiateUpstream(ctx, rawConn, restored)
 	if err != nil {
@@ -324,13 +387,7 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 			r.SetReply(q)
 			return r, nil
 		}
-		n := strings.ToLower(strings.TrimSuffix(question.Name, "."))
-		if n == "" || !strings.Contains(n, ".") ||
-			n == "localhost" || strings.HasSuffix(n, ".localhost") ||
-			strings.HasSuffix(n, ".internal") || strings.HasSuffix(n, ".local") ||
-			n == "in-addr.arpa" || strings.HasSuffix(n, ".in-addr.arpa") ||
-			n == "ip6.arpa" || strings.HasSuffix(n, ".ip6.arpa") ||
-			n == "home.arpa" || strings.HasSuffix(n, ".home.arpa") {
+		if isBlockedLocalDomain(question.Name) {
 			r := new(dns.Msg)
 			r.SetRcode(q, dns.RcodeNameError)
 			return r, nil

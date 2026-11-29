@@ -23,12 +23,10 @@ enum NativeBridgeAction: String, CaseIterable {
     case browserDownloadAction = "browserDownloadAction"
     case importTheme = "importTheme"
     case exportTheme = "exportTheme"
-    case shareLocalProject = "shareLocalProject"
     case chooseFolder = "chooseFolder"
     case refreshSession = "refreshSession"
     case reconnect = "reconnect"
     case quitNow = "quitNow"
-    case chooseGuestMedia = "chooseGuestMedia"
 
     static func hasRequiredFields(action: String, body: [String: Any]) -> Bool {
         switch action {
@@ -53,12 +51,10 @@ enum NativeBridgeAction: String, CaseIterable {
         case "browserDownloadAction": return body["id"] != nil && body["operation"] != nil
         case "importTheme": return true
         case "exportTheme": return body["text"] != nil
-        case "shareLocalProject": return body["connection_id"] != nil && body["mode"] != nil
         case "chooseFolder": return true
         case "refreshSession": return true
         case "reconnect": return true
         case "quitNow": return true
-        case "chooseGuestMedia": return true
         default: return false
         }
     }

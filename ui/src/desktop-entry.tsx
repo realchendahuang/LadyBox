@@ -6,7 +6,6 @@ import { queryClient } from "./api/query-client";
 import { DiagnosticBoundary } from "./diagnostic-settings";
 import { installDiagnostics } from "./diagnostics";
 import { IconHints } from "./icon-hints";
-import { MotionRoot } from "./motion";
 import { ClientRoot } from "./remote-hosts";
 import "./styles/app.css";
 
@@ -28,23 +27,21 @@ export function mountDesktopApp(container: HTMLElement | null): void {
   createRoot(container).render(
     <QueryClientProvider client={queryClient}>
       <DiagnosticBoundary>
-        <MotionRoot>
-          <IconHints />
-          <ClientRoot>
-            <Suspense
-              fallback={
-                <div
-                  className="client-loading h-dvh grid place-items-center text-muted text-sm"
-                  role="status"
-                >
-                  正在打开工作台…
-                </div>
-              }
-            >
-              <Workbench />
-            </Suspense>
-          </ClientRoot>
-        </MotionRoot>
+        <IconHints />
+        <ClientRoot>
+          <Suspense
+            fallback={
+              <div
+                className="client-loading h-dvh grid place-items-center text-muted text-sm"
+                role="status"
+              >
+                正在打开工作台…
+              </div>
+            }
+          >
+            <Workbench />
+          </Suspense>
+        </ClientRoot>
       </DiagnosticBoundary>
     </QueryClientProvider>,
   );

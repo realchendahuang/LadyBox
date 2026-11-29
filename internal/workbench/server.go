@@ -264,7 +264,13 @@ func newServer(opts serverOptions) *Server {
 		Events:       s.hub,
 		Assets:       assets,
 		ExitSwitcher: s.proxySvc.SelectExitNode,
-		Logger:       domainLogger("accounts"),
+		IDEAccountSwitcher: func(ctx context.Context, accountID string) error {
+			if s.ideSvc == nil {
+				return nil
+			}
+			return s.ideSvc.SwitchAccount(ctx, accountID)
+		},
+		Logger: domainLogger("accounts"),
 	})
 	s.mobileSvc = mobile.New(mobile.Deps{
 		Runtime:      s.envSvc,
@@ -333,9 +339,9 @@ func (s *Server) handleIDEGateway(c *gin.Context, session *remote.Session) bool 
 	return s.ideSvc != nil && session != nil && s.ideSvc.HandleGatewayRoute(c, session.Origin, session.Client)
 }
 
-// quiesceMismatchedAccountSessions closes live Claude terminals and stops guest
-// ws-ide if their bound exit node no longer matches the newly selected proxy,
-// preventing cross-account IP correlation once the egress gate reopens.
+// quiesceMismatchedAccountSessions closes live Claude terminals, managed shells,
+// ws-ide, and refreshes the isolated browser + guest DNS cache whenever the exit
+// node changes, preventing cross-account IP correlation once the egress gate reopens.
 func (s *Server) quiesceMismatchedAccountSessions(ctx context.Context, prevNode, nextNode string) {
 	if s.accountsSvc == nil {
 		return
@@ -347,11 +353,25 @@ func (s *Server) quiesceMismatchedAccountSessions(ctx context.Context, prevNode,
 				continue
 			}
 			termID, _ := snap["id"].(string)
-			accountID, _ := snap["claude_account_id"].(string)
-			if termID == "" || accountID == "" {
+			if termID == "" {
 				continue
 			}
-			if s.accountsSvc.ClaudeExitBindingErrorByID(accountID) != nil {
+			accountID, _ := snap["claude_account_id"].(string)
+			source, _ := snap["claude_account_source"].(string)
+			ws, _ := snap["workspace"].(string)
+			var mismatch error
+			if accountID != "" {
+				mismatch = s.accountsSvc.ClaudeExitBindingErrorByID(accountID)
+			} else if source == "default" {
+				mismatch = s.accountsSvc.DefaultAccountBindingError()
+			} else if ws != "" {
+				if shellSel := s.accountsSvc.DefaultManagedShellAccount(ws); shellSel.ID != "" {
+					mismatch = s.accountsSvc.ClaudeExitBindingErrorByID(shellSel.ID)
+				} else if shellSel.GuestID == "default" {
+					mismatch = s.accountsSvc.DefaultAccountBindingError()
+				}
+			}
+			if mismatch != nil {
 				s.terminalSvc.Remove(termID)
 				stoppedTerms++
 			}
@@ -361,13 +381,27 @@ func (s *Server) quiesceMismatchedAccountSessions(ctx context.Context, prevNode,
 	if s.ideSvc != nil {
 		stoppedIDE = s.ideSvc.StopIfAccountMismatched(ctx)
 	}
-	if stoppedTerms > 0 || stoppedIDE {
+	quiescedBrowser := false
+	if s.envSvc != nil && s.envSvc.IsReady() {
+		qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		// Flush guest systemd-resolved cache and recycle ws-browser only when it is
+		// currently active so old HTTP/TLS connection pools, HSTS, and background
+		// claude.ai tabs never bleed across exit IPs without prematurely starting a
+		// browser stopped by an in-flight atomic account switch.
+		_, _ = s.envSvc.GuestQuick(qCtx, "sudo -n resolvectl flush-caches 2>/dev/null || true")
+		if out, err := s.envSvc.GuestQuick(qCtx, "if sudo -n systemctl is-active --quiet ws-browser; then sudo -n systemctl restart ws-browser >/dev/null 2>&1 && printf restarted; fi"); err == nil && strings.Contains(string(out), "restarted") {
+			quiescedBrowser = true
+		}
+		cancel()
+	}
+	if stoppedTerms > 0 || stoppedIDE || quiescedBrowser {
 		s.logger.Info("quiesced exit-mismatched Claude sessions on proxy node switch",
 			slog.String("source", "anti-ban"),
 			slog.String("prev_node", prevNode),
 			slog.String("next_node", nextNode),
 			slog.Int("stopped_terminals", stoppedTerms),
 			slog.Bool("stopped_ide", stoppedIDE),
+			slog.Bool("quiesced_browser", quiescedBrowser),
 		)
 	}
 }

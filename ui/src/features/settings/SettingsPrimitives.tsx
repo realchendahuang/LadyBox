@@ -1,5 +1,14 @@
 import { ChevronDown } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { AnimatedPill, LayoutGroup } from "../../motion";
 
 const SettingsSearchTargetContext = createContext<string | null>(null);
 
@@ -21,17 +30,23 @@ export function useSettingsSearchTarget<T extends HTMLElement = HTMLDivElement>(
 
 export interface SettingsPageHeaderProps {
   title: string;
+  subtitle?: string;
   actions?: ReactNode;
 }
 
-/** Top-level heading row matching ZCode's operational settings hierarchy. */
-export function SettingsPageHeader({ title, actions }: SettingsPageHeaderProps) {
+/** Top-level editorial heading row aligned with Claude's upright 500-weight Newsreader hierarchy. */
+export function SettingsPageHeader({ title, subtitle, actions }: SettingsPageHeaderProps) {
   return (
-    <header className="flex items-center justify-between gap-3 mb-6">
-      <h2 className="m-0 text-[24px] leading-[1.25] font-semibold tracking-[-0.02em] text-strong">
-        {title}
-      </h2>
-      {actions && <div className="flex items-center gap-2 flex-none">{actions}</div>}
+    <header className="flex items-end justify-between gap-4 pb-5 border-b border-ds-hairline/75">
+      <div className="min-w-0">
+        <h2 className="font-serif m-0 text-[28px] leading-[1.2] font-medium tracking-[-0.014em] text-strong">
+          {title}
+        </h2>
+        {subtitle && (
+          <p className="m-0 mt-1.5 text-[13.5px] leading-[1.55] text-muted">{subtitle}</p>
+        )}
+      </div>
+      {actions && <div className="flex items-center gap-2 flex-none pb-0.5">{actions}</div>}
     </header>
   );
 }
@@ -45,7 +60,7 @@ export interface SettingsGroupProps {
   children: ReactNode;
 }
 
-/** Grouped card container with crisp ZCode 12px radius and hairline dividers. */
+/** Elevated warm card container with generous 14px radius and calm hairline dividers. */
 export function SettingsGroup({
   title,
   action,
@@ -64,9 +79,9 @@ export function SettingsGroup({
       aria-label={ariaLabel || title || undefined}
     >
       {(title || action) && (
-        <div className="flex items-center justify-between gap-2 px-0.5 mb-2.5 min-h-[22px]">
+        <div className="flex items-center justify-between gap-3 px-1 mb-3 min-h-[22px]">
           {title ? (
-            <h3 className="m-0 text-[15px] leading-[1.35] font-semibold text-strong">{title}</h3>
+            <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">{title}</h3>
           ) : (
             <span />
           )}
@@ -74,8 +89,8 @@ export function SettingsGroup({
         </div>
       )}
       <div
-        className={`rounded-xl border border-ds-card-border bg-ds-card divide-y divide-ds-hairline overflow-hidden ${
-          highlighted ? "ring-1 ring-inset ring-strong/25" : ""
+        className={`rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs divide-y divide-ds-hairline/80 overflow-hidden ${
+          highlighted ? "ring-2 ring-inset ring-focus/45" : ""
         }`}
       >
         {children}
@@ -94,7 +109,7 @@ export interface SettingsRowProps {
   children: ReactNode;
 }
 
-/** Single two-column setting row pairing a concise label with an inline control. */
+/** Single spacious two-column setting row pairing a label + hint with an inline control. */
 export function SettingsRow({
   label,
   meta,
@@ -108,11 +123,11 @@ export function SettingsRow({
   const highlighted = Boolean(highlightedProp ?? contextHighlighted);
 
   const labelNode = htmlFor ? (
-    <label htmlFor={htmlFor} className="block text-sm font-medium text-strong leading-[1.35]">
+    <label htmlFor={htmlFor} className="block text-[13.5px] font-medium text-strong leading-[1.4]">
       {label}
     </label>
   ) : (
-    <span className="block text-sm font-medium text-strong leading-[1.35]">{label}</span>
+    <span className="block text-[13.5px] font-medium text-strong leading-[1.4]">{label}</span>
   );
 
   return (
@@ -121,13 +136,13 @@ export function SettingsRow({
       tabIndex={searchId ? -1 : undefined}
       data-settings-search-id={searchId}
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={`settings-row flex items-center justify-between gap-4 min-h-[48px] px-4 py-3 text-sm max-[560px]:flex-wrap max-[560px]:gap-2 ${
-        highlighted ? "bg-hover ring-1 ring-inset ring-strong/20" : ""
+      className={`settings-row flex items-center justify-between gap-6 min-h-[58px] px-5 py-3.5 text-sm max-[560px]:flex-wrap max-[560px]:gap-2.5 ${
+        highlighted ? "bg-hover/65 ring-1 ring-inset ring-focus/35" : ""
       } ${className}`.trim()}
     >
       <div className="min-w-0 flex-1">
         {labelNode}
-        {meta && <div className="mt-0.5 text-xs text-muted leading-[1.35] break-words">{meta}</div>}
+        {meta && <div className="mt-0.5 text-xs text-muted leading-[1.5] break-words">{meta}</div>}
       </div>
       <div className="flex items-center justify-end gap-2 flex-none min-w-0 max-w-full">
         {children}
@@ -150,7 +165,7 @@ export interface SettingsSegmentedProps<T extends string> {
   className?: string;
 }
 
-/** Compact ZCode segmented switcher for mutually exclusive options. */
+/** Claude segmented switcher with warm stone track and spring-gliding elevated pill. */
 export function SettingsSegmented<T extends string>({
   ariaLabel,
   value,
@@ -159,31 +174,40 @@ export function SettingsSegmented<T extends string>({
   disabled = false,
   className = "",
 }: SettingsSegmentedProps<T>) {
+  const pillGroupId = useId();
   return (
-    <fieldset
-      aria-label={ariaLabel}
-      className={`inline-flex items-center m-0 p-0.5 min-w-0 rounded-md bg-ds-control-bg border border-ds-card-border gap-0.5 ${className}`.trim()}
-    >
-      {options.map((option) => {
-        const selected = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={selected}
-            disabled={disabled}
-            onClick={() => onChange(option.value)}
-            className={`min-h-[24px] px-2.5 py-0.5 border-0 rounded-sm text-xs leading-[1.25] whitespace-nowrap cursor-[var(--control-cursor,pointer)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-strong/30 disabled:opacity-45 disabled:cursor-default ${
-              selected
-                ? "bg-paper text-strong font-medium shadow-xs"
-                : "bg-transparent text-muted hover:not-disabled:text-strong"
-            }`}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </fieldset>
+    <LayoutGroup id={pillGroupId}>
+      <fieldset
+        aria-label={ariaLabel}
+        className={`inline-flex items-center m-0 p-1 min-w-0 rounded-[10px] bg-[var(--claude-tab-track-bg)] border border-ds-card-border/80 gap-0.5 ${className}`.trim()}
+      >
+        {options.map((option) => {
+          const selected = option.value === value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={selected}
+              disabled={disabled}
+              onClick={() => onChange(option.value)}
+              className={`claude-spring-press relative z-0 min-h-[26px] px-3 py-0.5 border-0 rounded-[7px] text-xs leading-[1.25] whitespace-nowrap cursor-[var(--control-cursor,pointer)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 disabled:opacity-45 disabled:cursor-default ${
+                selected
+                  ? "text-[var(--claude-tab-active-fg)] font-medium"
+                  : "bg-transparent text-muted hover:not-disabled:text-strong"
+              }`}
+            >
+              {selected && (
+                <AnimatedPill
+                  layoutId={`segmented-${pillGroupId}`}
+                  className="motion-pill--elevated"
+                />
+              )}
+              <span className="relative z-10">{option.label}</span>
+            </button>
+          );
+        })}
+      </fieldset>
+    </LayoutGroup>
   );
 }
 
@@ -196,7 +220,7 @@ export interface SettingsCollapsibleProps {
   children: ReactNode;
 }
 
-/** Rounded 12px disclosure card for secondary configuration groups. */
+/** Rounded 14px elevated disclosure card for secondary configuration groups. */
 export function SettingsCollapsible({
   title,
   badge,
@@ -217,8 +241,8 @@ export function SettingsCollapsible({
       ref={ref}
       data-settings-search-id={searchId}
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={`rounded-xl border border-ds-card-border bg-ds-card overflow-hidden ${
-        highlighted ? "ring-1 ring-inset ring-strong/20" : ""
+      className={`rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
+        highlighted ? "ring-2 ring-inset ring-focus/40" : ""
       } ${className}`.trim()}
       aria-label={title}
     >
@@ -226,19 +250,20 @@ export function SettingsCollapsible({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className="w-full flex items-center justify-between gap-3 px-4 min-h-[44px] py-2 border-0 bg-transparent text-sm font-medium text-strong text-left cursor-[var(--control-cursor,pointer)] hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong/25"
+        className="w-full flex items-center justify-between gap-3 px-5 min-h-[52px] py-3 border-0 bg-transparent text-[13.5px] font-medium text-strong text-left cursor-[var(--control-cursor,pointer)] hover:bg-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus/40 transition-colors duration-[60ms]"
       >
         <span>{title}</span>
         <span className="flex items-center gap-2 text-xs text-muted flex-none">
           {badge}
           <ChevronDown
-            size={14}
+            size={15}
+            strokeWidth={1.65}
             className={`transition-transform duration-150 ${open ? "rotate-180" : ""}`}
             aria-hidden="true"
           />
         </span>
       </button>
-      {open && <div className="border-t border-ds-hairline p-4">{children}</div>}
+      {open && <div className="border-t border-ds-hairline/80 p-5">{children}</div>}
     </section>
   );
 }
@@ -256,11 +281,11 @@ export interface SettingsMetricGridProps {
 /** Three-column live telemetry metric strip designed to sit inside a SettingsGroup. */
 export function SettingsMetricGrid({ items }: SettingsMetricGridProps) {
   return (
-    <div className="grid grid-cols-3 max-[560px]:grid-cols-1 divide-x max-[560px]:divide-x-0 max-[560px]:divide-y divide-ds-hairline">
+    <div className="grid grid-cols-3 max-[560px]:grid-cols-1 divide-x max-[560px]:divide-x-0 max-[560px]:divide-y divide-ds-hairline/80">
       {items.map((item) => (
-        <div key={item.label} className="px-4 py-3 min-w-0">
+        <div key={item.label} className="px-5 py-4 min-w-0">
           <div className="text-xs text-muted">{item.label}</div>
-          <div className="mt-1 text-base font-semibold text-strong tabular-nums truncate">
+          <div className="mt-1 font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
             {item.value}
           </div>
           {item.meta && <div className="mt-0.5 text-2xs text-muted truncate">{item.meta}</div>}

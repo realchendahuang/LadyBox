@@ -88,9 +88,12 @@ func TestWrapTmuxTerminalScriptSyntaxAndFallback(t *testing.T) {
 		t.Skip("unix shell syntax check")
 	}
 	inner := terminalScript("/home/devuser/project", "claude", "claude --continue")
-	wrapped := wrapTmuxTerminalScript("lb-deadbeef00112233", inner)
-	if !strings.Contains(wrapped, "tmux -L ladybox") || !strings.Contains(wrapped, "lb-deadbeef00112233") {
+	wrapped := wrapTmuxTerminalScript("ws-deadbeef00112233", inner)
+	if !strings.Contains(wrapped, "tmux -L ws-term") || !strings.Contains(wrapped, "ws-deadbeef00112233") {
 		t.Fatalf("expected wrapped tmux script, got %q", wrapped)
+	}
+	if strings.Contains(strings.ToLower(wrapped), "ladybox") {
+		t.Fatalf("wrapped tmux script must not leak ladybox brand name: %q", wrapped)
 	}
 	cmd := exec.Command("/bin/bash", "-n", "-c", wrapped)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -199,5 +202,85 @@ func TestPersistedTerminalsSurviveRestartAndPruneOnRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(profile, persistedTerminalsFile)); !os.IsNotExist(err) {
 		t.Fatalf("expected persisted file removed after deleting last terminal, got err=%v", err)
+	}
+}
+
+type restoreFakeAccounts struct {
+	core.AccountManager
+	resolveFn func(id string) (string, error)
+}
+
+func (a *restoreFakeAccounts) ResolveActiveGuestAccount(id string) (string, error) {
+	return a.resolveFn(id)
+}
+
+func (a *restoreFakeAccounts) DefaultAccountBindingError() error { return nil }
+
+func TestRestorePersistedTerminalsKillsBannedAndArchivedAccountSessions(t *testing.T) {
+	profile := t.TempDir()
+	const (
+		bannedID   = "aaaaaaaaaaaaaaaaaaaaaaaa"
+		archivedID = "bbbbbbbbbbbbbbbbbbbbbbbb"
+		activeID   = "cccccccccccccccccccccccc"
+	)
+
+	guest := &tmuxFakeGuest{
+		listOut: "ws-ban1\nws-arch1\nws-ok1\n",
+		alive: map[string]bool{
+			"ws-ban1":  true,
+			"ws-arch1": true,
+			"ws-ok1":   true,
+		},
+	}
+	accounts := &restoreFakeAccounts{
+		resolveFn: func(id string) (string, error) {
+			switch id {
+			case bannedID:
+				return "", os.ErrPermission
+			case archivedID:
+				return "", os.ErrPermission
+			case activeID:
+				return activeID, nil
+			default:
+				return "", core.ErrClaudeAccountNotFound
+			}
+		},
+	}
+	svc := New(Deps{Profile: profile, Guest: guest, Accounts: accounts})
+	t.Cleanup(func() { _ = svc.Close() })
+
+	for _, rec := range []persistedTerminal{
+		{ID: "ban1", Title: "Banned", Workspace: "/p", Kind: "claude", ClaudeAccountID: bannedID, TmuxSession: "ws-ban1"},
+		{ID: "arch1", Title: "Archived", Workspace: "/p", Kind: "claude", ClaudeAccountID: archivedID, TmuxSession: "ws-arch1"},
+		{ID: "ok1", Title: "Active", Workspace: "/p", Kind: "claude", ClaudeAccountID: activeID, TmuxSession: "ws-ok1"},
+	} {
+		svc.upsertPersistedTerminal(rec)
+	}
+
+	svc.RestorePersistedTerminals(context.Background())
+
+	guest.mu.Lock()
+	calls := strings.Join(guest.guestCalls, "\n")
+	sshCount := len(guest.sshArgs)
+	var attachedCmd string
+	if sshCount > 0 {
+		attachedCmd = strings.Join(guest.sshArgs[0], " ")
+	}
+	guest.mu.Unlock()
+
+	if !strings.Contains(calls, "kill-session -t ws-ban1") || !strings.Contains(calls, "kill-session -t ws-arch1") {
+		t.Fatalf("expected banned and archived tmux sessions killed, got guest calls:\n%s", calls)
+	}
+	if sshCount != 1 || !strings.Contains(attachedCmd, "attach-session -t ws-ok1") {
+		t.Fatalf("expected only active account session attached, got count=%d cmd=%q", sshCount, attachedCmd)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(profile, persistedTerminalsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []persistedTerminal
+	if err := json.Unmarshal(raw, &kept); err != nil || len(kept) != 1 || kept[0].ID != "ok1" {
+		t.Fatalf("expected only ok1 retained after pruning banned/archived sessions, got %s (%v)", raw, err)
 	}
 }

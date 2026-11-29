@@ -8,13 +8,18 @@ import {
   RefreshCw,
   Route,
   Search,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { Fragment } from "react";
+import type { components } from "../../api/schema";
 import { InlineSelect } from "../../inline-select";
 import { BTN_BASE, BTN_ICON, BTN_PRIMARY, ERROR_BANNER, FIELD_HELP } from "../../panel-helpers";
 import { SafetyMessage } from "../../safety-message";
 import type { FlatProxyNode, ProxyView } from "./types";
+
+export type ProxyPurityReport = components["schemas"]["PurityReport"];
+export type ProxyNodeSortMode = "default" | "delay" | "purity";
 
 export interface ProxyNodesTabProps {
   proxy: ProxyView;
@@ -28,15 +33,22 @@ export interface ProxyNodesTabProps {
   search: string;
   source: string;
   delays: Record<string, string>;
+  purities?: Record<string, ProxyPurityReport>;
+  probingPurityId?: string;
+  measuring?: boolean;
+  sortMode?: ProxyNodeSortMode;
   busy: boolean;
   pending: string;
   activeError: string;
   initializing?: boolean;
   onSearchChange: (value: string) => void;
   onSourceChange: (value: string) => void;
+  onSortModeChange?: (mode: ProxyNodeSortMode) => void;
   onRouteDraftChange: (next: string[] | null) => void;
   onApplyRoute: (nodeIDs: string[]) => Promise<void>;
   onMeasure: (ids: string[]) => Promise<void>;
+  onCancelMeasure?: () => void;
+  onProbePurity?: (nodeId: string) => Promise<void>;
   onOpenAddSource: () => void;
 }
 
@@ -53,15 +65,22 @@ export function ProxyNodesTab({
   search,
   source,
   delays,
+  purities = {},
+  probingPurityId = "",
+  measuring = false,
+  sortMode = "default",
   busy,
   pending,
   activeError,
   initializing = false,
   onSearchChange,
   onSourceChange,
+  onSortModeChange,
   onRouteDraftChange,
   onApplyRoute,
   onMeasure,
+  onCancelMeasure,
+  onProbePurity,
   onOpenAddSource,
 }: ProxyNodesTabProps) {
   const exitHopId = route.at(-1) ?? "";
@@ -76,11 +95,11 @@ export function ProxyNodesTab({
     <>
       {showRouteCard && (
         <section
-          className="proxy-route border border-ds-card-border rounded-xl px-4 py-3.5 mb-3 bg-ds-card"
+          className="proxy-route border border-ds-card-border rounded-[14px] px-5 py-4 mb-3.5 bg-[var(--claude-bg-elevated)] shadow-xs"
           aria-labelledby="proxy-route-title"
         >
           <div className="proxy-route-heading flex justify-between items-center gap-2 max-[640px]:items-start max-[640px]:flex-col">
-            <h4 id="proxy-route-title" className="m-0 text-base font-semibold text-strong">
+            <h4 id="proxy-route-title" className="m-0 text-base font-medium text-strong">
               连接链路
             </h4>
             <fieldset
@@ -300,16 +319,52 @@ export function ProxyNodesTab({
               ))}
             </InlineSelect>
           )}
-          <button
-            type="button"
-            className={BTN_BASE}
-            disabled={busy || !proxy.running || !nodes.length}
-            title="检测 HTTP 往返延迟"
-            onClick={() => void onMeasure(nodes.map((n) => n.id))}
-          >
-            <Activity size={13} />
-            测速
-          </button>
+          {onSortModeChange && (
+            <InlineSelect
+              aria-label="节点排序"
+              value={sortMode}
+              onValueChange={(next) => onSortModeChange(next as ProxyNodeSortMode)}
+            >
+              <option value="default">默认排序</option>
+              <option value="delay">延迟从低到高</option>
+              <option value="purity">纯净度从高到低</option>
+            </InlineSelect>
+          )}
+          {measuring && onCancelMeasure ? (
+            <button type="button" className={BTN_BASE} onClick={onCancelMeasure}>
+              <X size={13} />
+              取消测速
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={BTN_BASE}
+              disabled={busy || !proxy.running || !nodes.length}
+              title="检测 HTTP 往返延迟（不阻塞页面操作）"
+              onClick={() => void onMeasure(nodes.map((n) => n.id))}
+            >
+              <Activity size={13} />
+              测速
+            </button>
+          )}
+          {onProbePurity && proxy.selected && (
+            <button
+              type="button"
+              className={BTN_BASE}
+              disabled={busy || !proxy.running || Boolean(probingPurityId)}
+              title="体检当前出口的 Claude 友好度、三路一致与住宅/机房属性"
+              onClick={() => {
+                if (proxy.selected) void onProbePurity(proxy.selected);
+              }}
+            >
+              {probingPurityId === proxy.selected ? (
+                <LoaderCircle size={13} className="spin" />
+              ) : (
+                <ShieldCheck size={13} />
+              )}
+              纯净度体检
+            </button>
+          )}
           <button type="button" className={BTN_BASE} disabled={busy} onClick={onOpenAddSource}>
             <Plus size={13} />
             添加来源
@@ -317,8 +372,51 @@ export function ProxyNodesTab({
         </div>
       )}
 
+      {(() => {
+        const selectedPurity = proxy.selected ? purities[proxy.selected] : undefined;
+        if (!selectedPurity) return null;
+        return (
+          <div className="mb-2 rounded-[10px] border border-ds-card-border bg-paper px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <span
+                className={`px-1.5 py-0.5 rounded-full font-mono text-[11px] ${
+                  selectedPurity.verdict === "recommended"
+                    ? "bg-success/15 text-success"
+                    : selectedPurity.verdict === "blocked"
+                      ? "bg-danger/15 text-danger"
+                      : "bg-warning/15 text-warning"
+                }`}
+              >
+                纯净度 {selectedPurity.purity_score} 分
+              </span>
+              {selectedPurity.country_code && (
+                <span className="text-strong font-medium">
+                  {selectedPurity.country_code}
+                  {selectedPurity.exit_class === "residential"
+                    ? " · 住宅ISP"
+                    : selectedPurity.exit_class === "clean"
+                      ? " · 干净原生"
+                      : selectedPurity.exit_class === "hosting"
+                        ? ` · 机房${selectedPurity.hosting_provider ? `(${selectedPurity.hosting_provider})` : ""}`
+                        : ""}
+                </span>
+              )}
+              <span className="text-muted truncate">{selectedPurity.summary}</span>
+            </div>
+            <span className="text-[11px] text-muted tabular-nums shrink-0">
+              Claude{" "}
+              {selectedPurity.claude_latency_ms > 0 ? `${selectedPurity.claude_latency_ms}ms` : "—"}{" "}
+              · API{" "}
+              {selectedPurity.anthropic_latency_ms > 0
+                ? `${selectedPurity.anthropic_latency_ms}ms`
+                : "—"}
+            </span>
+          </div>
+        );
+      })()}
+
       {!allNodes.length ? (
-        <div className="proxy-empty flex flex-col items-center justify-center py-5 px-3.5 gap-1.5 border border-dashed border-ds-card-border rounded-xl text-center [&_p]:text-xs [&_p]:text-muted [&_p]:m-0">
+        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-2 border border-dashed border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)]/60 text-center [&_p]:text-xs [&_p]:text-muted [&_p]:m-0">
           <Download size={20} />
           <strong>添加第一份节点来源</strong>
           <button type="button" className={BTN_PRIMARY} onClick={onOpenAddSource}>
@@ -327,7 +425,7 @@ export function ProxyNodesTab({
           </button>
         </div>
       ) : (
-        <div className="proxy-node-list max-h-[280px] overflow-y-auto border border-ds-card-border rounded-xl bg-ds-card">
+        <div className="proxy-node-list max-h-[280px] overflow-y-auto border border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)] shadow-xs">
           {nodes.map((n) => {
             const isSelectedExit = n.id === exitHopId;
             const isTransit = transitHopIds.includes(n.id);
@@ -368,9 +466,50 @@ export function ProxyNodesTab({
                     {n.id === proxy.selected ? "出口" : "中转"}
                   </span>
                 )}
+                {(() => {
+                  const nodePurity = purities[n.id];
+                  if (!nodePurity) return null;
+                  return (
+                    <span
+                      className={`py-px px-1.5 rounded-md text-[10px] font-mono tabular-nums whitespace-nowrap ${
+                        nodePurity.verdict === "recommended"
+                          ? "bg-success/15 text-success"
+                          : nodePurity.verdict === "blocked"
+                            ? "bg-danger/15 text-danger"
+                            : "bg-chrome-dark text-muted"
+                      }`}
+                      title={nodePurity.summary}
+                    >
+                      {nodePurity.exit_class === "residential"
+                        ? "住宅 "
+                        : nodePurity.exit_class === "clean"
+                          ? "原生 "
+                          : nodePurity.exit_class === "hosting"
+                            ? "机房 "
+                            : ""}
+                      {nodePurity.purity_score}分
+                    </span>
+                  );
+                })()}
                 <span className="proxy-delay text-xs text-muted tabular-nums whitespace-nowrap min-w-[38px] text-right">
                   {delays[n.id] || "—"}
                 </span>
+                {onProbePurity && (
+                  <button
+                    type="button"
+                    className={`${BTN_ICON} w-6 h-6 flex-none`}
+                    aria-label={`体检纯净度 ${n.name}`}
+                    title="检测此节点的 Claude 友好度与纯净度"
+                    disabled={busy || !proxy.running || Boolean(probingPurityId)}
+                    onClick={() => void onProbePurity(n.id)}
+                  >
+                    {probingPurityId === n.id ? (
+                      <LoaderCircle size={12} className="spin" />
+                    ) : (
+                      <ShieldCheck size={13} />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`${BTN_ICON} proxy-speed-btn w-6 h-6 flex-none`}

@@ -382,7 +382,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       )}
       {(failure || startupFailure) && (
         <div
-          className="app-update-error fixed left-3.5 bottom-[34px] z-50 max-w-[min(340px,calc(100vw-28px))] px-3 py-2 border border-line rounded-md bg-paper text-ink shadow-popover text-sm leading-[1.45]"
+          className="app-update-error fixed left-3.5 bottom-3.5 z-50 max-w-[min(340px,calc(100vw-28px))] px-3 py-2 border border-line rounded-md bg-paper text-ink shadow-popover text-sm leading-[1.45]"
           role="alert"
         >
           {failure || startupFailure}

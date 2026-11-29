@@ -125,15 +125,15 @@ export function Modal({
     : "modal-scrim fixed inset-0 z-30 flex items-center justify-center p-4 max-[520px]:p-2.5 bg-scrim backdrop-blur-[2px]";
 
   const panelClasses = [
-    "modal flex flex-col border border-ds-card-border bg-chrome text-ink overflow-hidden",
+    "modal flex flex-col border border-[var(--claude-border-strong)] bg-paper dark:bg-chrome text-ink overflow-hidden",
     wide ? "wide w-[min(580px,100%)]" : "w-[min(440px,100%)]",
     compact ? "compact" : "",
     anchor
-      ? "fixed w-[min(296px,calc(100vw-16px))] max-h-[calc(100dvh-16px)] rounded-xl shadow-popover"
-      : "max-h-[calc(100dvh-32px)] rounded-2xl shadow-modal",
-    "[&_.modal-body]:px-5 [&_.modal-body]:py-[18px] [&_.modal-body]:overflow-auto [&_.modal-body>p]:leading-[1.55] [&_.modal-body>p]:text-base [&_.modal-body>p]:text-ink [&_.modal-body>p]:m-0",
+      ? "fixed w-[min(296px,calc(100vw-16px))] max-h-[calc(100dvh-16px)] rounded-[12px] shadow-popover"
+      : "max-h-[calc(100dvh-32px)] rounded-[16px] shadow-modal",
+    "[&_.modal-body]:px-5 [&_.modal-body]:py-[18px] [&_.modal-body]:overflow-auto [&_.modal-body>p]:leading-[1.6] [&_.modal-body>p]:text-base [&_.modal-body>p]:text-ink [&_.modal-body>p]:m-0",
     anchor
-      ? "[&_.modal-body]:px-3 [&_.modal-body]:pt-0 [&_.modal-body]:pb-2.5 [&_.modal-body>p]:text-xs [&_.modal-body>p]:leading-[1.5] [&_.modal-body>p]:text-muted"
+      ? "[&_.modal-body]:px-3 [&_.modal-body]:pt-0 [&_.modal-body]:pb-2.5 [&_.modal-body>p]:text-xs [&_.modal-body>p]:leading-[1.55] [&_.modal-body>p]:text-muted"
       : "",
   ]
     .filter(Boolean)
@@ -163,14 +163,14 @@ export function Modal({
           className={
             anchor
               ? "modal-head flex items-center justify-between min-h-[36px] px-3 pt-2 pb-1 flex-none"
-              : "modal-head h-12 flex items-center justify-between px-5 border-b border-ds-hairline flex-none"
+              : "modal-head h-[52px] flex items-center justify-between px-5 border-b border-ds-hairline flex-none"
           }
         >
           <h2
             className={
               anchor
-                ? "text-base font-semibold text-strong m-0"
-                : "text-md font-semibold text-strong m-0"
+                ? "text-sm font-medium text-strong m-0"
+                : "font-serif text-[17px] font-medium tracking-[-0.01em] text-strong m-0"
             }
           >
             {title}
@@ -182,7 +182,7 @@ export function Modal({
               aria-label="关闭面板"
               onClick={onClose}
             >
-              <X size={15} aria-hidden="true" />
+              <X size={15} strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
         </header>
@@ -191,8 +191,8 @@ export function Modal({
           <footer
             className={
               anchor
-                ? "modal-footer flex items-center justify-end gap-2 px-3 py-2 border-t border-ds-hairline bg-chrome flex-none [&_button]:text-sm"
-                : "modal-footer flex items-center justify-end gap-2 px-5 py-3 max-[520px]:px-3 max-[520px]:py-2 max-[520px]:flex-wrap border-t border-ds-hairline bg-chrome flex-none [&_button]:text-sm [&_.save-note]:text-xs [&_.save-note]:text-muted [&_.save-note]:flex-1 [&_.save-note]:max-w-[58%] max-[520px]:[&_.save-note]:basis-full max-[520px]:[&_.save-note]:max-w-full"
+                ? "modal-footer flex items-center justify-end gap-2 px-3 py-2 border-t border-ds-hairline bg-paper dark:bg-chrome flex-none [&_button]:text-sm"
+                : "modal-footer flex items-center justify-end gap-2 px-5 py-3.5 max-[520px]:px-3 max-[520px]:py-2 max-[520px]:flex-wrap border-t border-ds-hairline bg-ds-card dark:bg-chrome-dark flex-none [&_button]:text-sm [&_.save-note]:text-xs [&_.save-note]:text-muted [&_.save-note]:flex-1 [&_.save-note]:max-w-[58%] max-[520px]:[&_.save-note]:basis-full max-[520px]:[&_.save-note]:max-w-full"
             }
           >
             {footer}

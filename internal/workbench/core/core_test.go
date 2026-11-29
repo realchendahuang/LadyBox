@@ -374,3 +374,106 @@ func TestDomainBridgeHelpers(t *testing.T) {
 		t.Fatalf("MaybeSanitizeUpload failed: sz=%d err=%v", sz, err)
 	}
 }
+
+func TestValidGuestDownloadPath(t *testing.T) {
+	envDir := "/Users/tester/Library/Application Support/LadyBox/env"
+	cases := []struct {
+		name      string
+		guestPath string
+		envDir    string
+		fileName  string
+		want      bool
+	}{
+		{
+			name:      "redacted workspace layout",
+			guestPath: "/home/devuser/Workspace/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      true,
+		},
+		{
+			name:      "redacted workspace layout unicode name",
+			guestPath: "/home/ladybox/Workspace/Downloads/报告 2026.mp4",
+			envDir:    envDir,
+			fileName:  "报告 2026.mp4",
+			want:      true,
+		},
+		{
+			name:      "legacy layout",
+			guestPath: GuestPath(envDir) + "/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      true,
+		},
+		{
+			name:      "reject traversal in user segment",
+			guestPath: "/home/../Workspace/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      false,
+		},
+		{
+			name:      "reject nested user segment traversal",
+			guestPath: "/home/a/../b/Workspace/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      false,
+		},
+		{
+			name:      "reject extra slash in user segment",
+			guestPath: "/home/devuser/sub/Workspace/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      false,
+		},
+		{
+			name:      "reject empty user segment",
+			guestPath: "/home//Workspace/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      false,
+		},
+		{
+			name:      "reject dot user segment",
+			guestPath: "/home/./Workspace/Downloads/report.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      false,
+		},
+		{
+			name:      "reject filename mismatch",
+			guestPath: "/home/devuser/Workspace/Downloads/other.pdf",
+			envDir:    envDir,
+			fileName:  "report.pdf",
+			want:      false,
+		},
+		{
+			name:      "reject traversal in filename",
+			guestPath: "/home/devuser/Workspace/Downloads/../secret",
+			envDir:    envDir,
+			fileName:  "../secret",
+			want:      false,
+		},
+		{
+			name:      "reject arbitrary host path",
+			guestPath: "/etc/passwd",
+			envDir:    envDir,
+			fileName:  "passwd",
+			want:      false,
+		},
+		{
+			name:      "reject root downloads when envDir empty",
+			guestPath: "/Downloads/report.pdf",
+			envDir:    "",
+			fileName:  "report.pdf",
+			want:      false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ValidGuestDownloadPath(tc.guestPath, tc.envDir, tc.fileName); got != tc.want {
+				t.Fatalf("ValidGuestDownloadPath(%q, %q, %q) = %v, want %v", tc.guestPath, tc.envDir, tc.fileName, got, tc.want)
+			}
+		})
+	}
+}

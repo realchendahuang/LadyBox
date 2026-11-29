@@ -229,7 +229,7 @@ func (s *start) ensureRunningLocked() error {
 				s.warnf("Warning: could not record the base VM '%s' was cloned from: %v. Every start will say that the base has been updated.", s.name, err)
 			}
 		}
-	} else if ((o.Disk > 0 || o.Memory > 0 || o.CPUs > 0) && s.resourcesDiffer(inst)) || (o.SSHPort >= 0 && o.SSHPort != inst.SSHPortConfig) || (s.wantsUserDataDisk() && inst.Status != vm.Running && !slices.Contains(inst.AdditionalDisks, vm.UserDataDiskName)) {
+	} else if ((o.Disk > 0 || o.Memory > 0 || o.CPUs > 0) && s.resourcesDiffer(inst)) || (o.SSHPort >= 0 && o.SSHPort != inst.SSHPortConfig) || (s.wantsUserDataDisk() && inst.Status != vm.Running && !slices.Contains(inst.AdditionalDisks, s.desiredUserDataDisk(inst))) {
 		// Only when the request differs: a caller passing its defaults every
 		// time would otherwise be asked every time. Declined, the VM keeps
 		// its settings and everything below still applies.
@@ -267,9 +267,11 @@ func (s *start) ensureRunningLocked() error {
 	}
 	want, _, wantType := s.desiredMounts(wantWritable)
 	if cageWritableGit() && wasRunning && !s.opts.Scratch {
+		wantPrimaryMP := s.cagePrimaryMountPoint()
 		currentRoot := false
 		for _, mount := range inst.Mounts {
-			currentRoot = currentRoot || paths.Equal(paths.Host(mount.Location), paths.Host(s.dir)) && mount.MountPoint == paths.Guest(s.dir)
+			mpOK := mount.MountPoint == wantPrimaryMP || mount.MountPoint == paths.Guest(s.dir)
+			currentRoot = currentRoot || (paths.Equal(paths.Host(mount.Location), paths.Host(s.dir)) && mpOK)
 		}
 		if !currentRoot {
 			s.warnf("下载目录与运行中的文件共享不一致。请先保存工作，运行 cage stop 后重新启动；项目文件、会话和登录状态会保留。")
@@ -369,8 +371,10 @@ func (s *start) boot() error {
 // the terminal's terminfo, runs the runtime scripts and binds single files.
 func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 	o := s.opts
-	guest := paths.Guest(s.dir)
+	inst, _ := s.get(s.name)
+	guest := s.primaryGuestDir(inst)
 	var guestEnv, guestRuntime, projectRuntime, payload string
+	var envRel, runtimeRel string
 	if o.Scratch {
 		if code, err := s.shellRun(nil, "", "sh", "-c", `sudo install -d -o "$(id -u)" -g "$(id -g)" "$1"`, "sh", guest); err != nil || code != 0 {
 			s.warnf("Error: could not make %s in VM '%s'.", s.dir, s.name)
@@ -386,19 +390,20 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		projectRuntime = runscript.ProjectPath(s.dir)
 		// By their path in the project, the one the VM has.
 		if rel, ok := env.ProjectRel(s.dir, pe); ok {
+			envRel = rel
 			guestEnv = guest + "/" + rel
 		}
 		if rel, ok := env.ProjectRel(s.dir, projectRuntime); ok {
+			runtimeRel = rel
 			guestRuntime = guest + "/" + rel
 		}
 		payload = strings.TrimRight(env.Payload(s.state.Path("env"), s.dir), "\n")
 	}
-	probe := s.probe(payload, guestEnv, guestRuntime)
+	probe := s.probe(guest, payload, guestEnv, guestRuntime)
 	if o.Scratch && probe.writable != "true" {
 		s.warnf("Error: %s is not writable in VM '%s'.", s.dir, s.name)
 		return errStop
 	}
-	inst, _ := s.get(s.name)
 	want := fmt.Sprint(wantWritable)
 	if !o.Scratch && (probe.writable != want || !wantWritable && inst != nil && !allReadOnly(inst)) {
 		switch {
@@ -439,7 +444,15 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 			return errStop
 		}
 		s.recordPolicy()
-		if probe = s.probe(payload, guestEnv, guestRuntime); probe.writable != want {
+		inst, _ = s.get(s.name)
+		guest = s.primaryGuestDir(inst)
+		if envRel != "" {
+			guestEnv = guest + "/" + envRel
+		}
+		if runtimeRel != "" {
+			guestRuntime = guest + "/" + runtimeRel
+		}
+		if probe = s.probe(guest, payload, guestEnv, guestRuntime); probe.writable != want {
 			switch {
 			case probe.writable == "lost":
 				s.warnf("Error: the project share did not mount in VM '%s':\n  %s\nLima's log: %s", s.name, s.dir, filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
@@ -473,7 +486,7 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 	s.terminfo()
 	if _, err := os.Stat(s.state.Path("runtime.sh")); err == nil {
 		fmt.Fprintln(s.io.Stdout, "Running user runtime setup...")
-		s.runHostScript(s.state.Path("runtime.sh"))
+		s.runHostScript(s.state.Path("runtime.sh"), guest)
 	}
 	switch {
 	case guestRuntime != "":
@@ -484,7 +497,7 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		}
 	case projectRuntime != "" && isFile(projectRuntime):
 		fmt.Fprintln(s.io.Stdout, "Running project runtime setup...")
-		s.runHostScript(projectRuntime)
+		s.runHostScript(projectRuntime, guest)
 	}
 	s.bindFiles(isNew)
 	if path := os.Getenv(cage.ConfigEnv); path != "" {
@@ -492,7 +505,7 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		if err != nil {
 			return err
 		}
-		code, err := s.shellRun(strings.NewReader(cfg.EnvironmentScript()), paths.Guest(s.dir), "bash", "-s")
+		code, err := s.shellRun(strings.NewReader(cfg.EnvironmentScript()), guest, "bash", "-s")
 		if err != nil || code != 0 {
 			return fmt.Errorf("cage environment could not be applied (exit %d): %w", code, err)
 		}
@@ -503,14 +516,14 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 // runHostScript runs a runtime script the host reads in the VM, piped in,
 // CRs dropped, under the shell it declares, from a login zsh: the VM's PATH
 // and ~/.agent-vm.env apply.
-func (s *start) runHostScript(path string) {
+func (s *start) runHostScript(path, workdir string) {
 	b, ok := readRegular(path)
 	if !ok {
 		s.warnf("Warning: could not read %s (not a regular file, or unreadable): not run.", path)
 		return
 	}
 	interp := runscript.Interpreter(b)
-	_, _ = s.shellRun(strings.NewReader(env.StripCR(b)), paths.Guest(s.dir), "zsh", "-lc", "exec "+interp+" -s")
+	_, _ = s.shellRun(strings.NewReader(env.StripCR(b)), workdir, "zsh", "-lc", "exec "+interp+" -s")
 }
 
 // shellRun runs args in the VM, its output on the command's, and returns

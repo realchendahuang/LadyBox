@@ -28,13 +28,10 @@
     { "$ref": "#/$defs/browserDownloadAction" },
     { "$ref": "#/$defs/importTheme" },
     { "$ref": "#/$defs/exportTheme" },
-    { "$ref": "#/$defs/shareLocalProject" },
     { "$ref": "#/$defs/chooseFolder" },
     { "$ref": "#/$defs/refreshSession" },
     { "$ref": "#/$defs/reconnect" },
-    { "$ref": "#/$defs/quitNow" },
-    { "$ref": "#/$defs/chooseGuestMedia" },
-    { "$ref": "#/$defs/guestInstallReference" }
+    { "$ref": "#/$defs/quitNow" }
   ],
   "$defs": {
     "connectionId": {
@@ -269,17 +266,6 @@
       },
       "additionalProperties": false
     },
-    "shareLocalProject": {
-      "x-platforms": ["macos", "windows", "linux"],
-      "type": "object",
-      "required": ["action", "connection_id", "mode"],
-      "properties": {
-        "action": { "const": "shareLocalProject" },
-        "connection_id": { "$ref": "#/$defs/connectionId" },
-        "mode": { "enum": ["read", "write"] }
-      },
-      "additionalProperties": false
-    },
     "chooseFolder": {
       "x-platforms": ["macos", "windows", "linux"],
       "type": "object",
@@ -314,27 +300,6 @@
       "required": ["action"],
       "properties": {
         "action": { "const": "quitNow" }
-      },
-      "additionalProperties": false
-    },
-    "chooseGuestMedia": {
-      "x-platforms": ["macos", "windows"],
-      "description": "Platform-specific host installer ISO/IPSW picker.",
-      "type": "object",
-      "required": ["action"],
-      "properties": {
-        "action": { "const": "chooseGuestMedia" }
-      },
-      "additionalProperties": false
-    },
-    "guestInstallReference": {
-      "x-platforms": ["windows"],
-      "description": "Windows shell link helper for guest installation docs.",
-      "type": "object",
-      "required": ["action", "kind"],
-      "properties": {
-        "action": { "const": "guestInstallReference" },
-        "kind": { "enum": ["windows-media", "editor-license"] }
       },
       "additionalProperties": false
     }

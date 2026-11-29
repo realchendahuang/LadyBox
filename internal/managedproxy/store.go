@@ -84,7 +84,7 @@ func Load(profile string) (Store, error) {
 		return s, err
 	}
 	if len(b) > maxStoreSize || json.Unmarshal(b, &s) != nil || s.Version != 1 || s.Port < 1024 || s.Port > 65535 || len(s.Auth) != 48 {
-		return s, errors.New("Cage 代理配置无效，请恢复私有配置备份")
+		return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
 	}
 	return s, nil
 }
@@ -237,8 +237,46 @@ func unsafeOption(v any) bool {
 	return false
 }
 
+func unsafeHeaderField(key string, value any) bool {
+	key = optionKey(key)
+	switch key {
+	case "ca", "certificate", "private-key", "interface-name", "routing-mark",
+		"ca-path", "cert-path", "certificate-path", "key-path", "private-key-path",
+		"file-path", "config-path", "plugin-path":
+		return true
+	}
+	return unsafeOption(value)
+}
+
+func unsafeHeadersMap(value any) bool {
+	switch x := value.(type) {
+	case map[string]any:
+		for k, v := range x {
+			if unsafeHeaderField(k, v) {
+				return true
+			}
+		}
+		return false
+	case map[any]any:
+		for k, v := range x {
+			key, _ := k.(string)
+			if unsafeHeaderField(key, v) {
+				return true
+			}
+		}
+		return false
+	default:
+		return unsafeOption(value)
+	}
+}
+
 func unsafeField(key string, value any) bool {
 	key = optionKey(key)
+	// Allow ws-opts/h2-opts headers map to carry legitimate HTTP header names
+	// (including custom headers containing "path") while still rejecting TLS/file keys.
+	if key == "headers" || key == "ws-headers" {
+		return unsafeHeadersMap(value)
+	}
 	if strings.Contains(key, "path") && key != "path" {
 		return true
 	}
@@ -321,9 +359,20 @@ func (s Store) Runtime(profile string) ([]byte, error) {
 			proxies = append(proxies, config)
 		}
 	}
-	// Infrastructure DNS bootstraps only the core's server domains. Guest DNS
-	// remains behind Cage Egress, and there is no host-system resolver fallback.
-	dns := map[string]any{"enable": true, "ipv6": false, "use-hosts": false, "use-system-hosts": false, "default-nameserver": BootstrapDNSURLs(), "proxy-server-nameserver": BootstrapDNSURLs(), "nameserver": []string{"https://1.1.1.1/dns-query#" + Group}}
+	// Infrastructure DNS bootstraps only the core's server domains using primary
+	// international DoH endpoints (never racing mainland DoH in parallel).
+	// Guest business DNS remains behind Cage Egress, with layered proxied fallback.
+	dns := map[string]any{
+		"enable":                  true,
+		"ipv6":                    false,
+		"use-hosts":               false,
+		"use-system-hosts":        false,
+		"default-nameserver":      BootstrapDNSURLs(),
+		"proxy-server-nameserver": BootstrapDNSURLs(),
+		"nameserver":              []string{"https://1.1.1.1/dns-query#" + Group},
+		"fallback":                []string{"https://8.8.8.8/dns-query#" + Group},
+		"fallback-filter":         map[string]any{"geoip": false},
+	}
 	sniffer := map[string]any{
 		"enable":               true,
 		"force-dns-mapping":    true,

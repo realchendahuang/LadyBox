@@ -65,6 +65,13 @@ def profile(account_id):
 
 
 def in_account_namespace(base):
+    mid = base / "machine-id"
+    etc_mid = Path("/etc/machine-id")
+    try:
+        if mid.is_file() and etc_mid.is_file() and os.path.samefile(etc_mid, mid):
+            return True
+    except OSError:
+        pass
     if base.name == DEFAULT:
         return False
     home_claude = Path.home() / ".claude"
@@ -378,13 +385,17 @@ def invoke_usage(binary, env, cwd, options, timeout):
 def profile_auth_fingerprint(base):
     cfg = config_directory(base)
     marks = []
-    for name in (".credentials.json", ".claude.json"):
-        target = cfg / name
+    targets = [
+        ("cfg/.credentials.json", cfg / ".credentials.json"),
+        ("cfg/.claude.json", cfg / ".claude.json"),
+        ("home/.claude.json", Path.home() / ".claude.json"),
+    ]
+    for label, target in targets:
         try:
             st = target.lstat()
-            marks.append((name, st.st_mtime_ns, st.st_size, st.st_ino))
+            marks.append((label, st.st_mtime_ns, st.st_size, st.st_ino))
         except OSError:
-            marks.append((name, None))
+            marks.append((label, None))
     return tuple(marks)
 
 
@@ -732,10 +743,8 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         raise ValueError("new logins require a private profile")
     if (
         mobile_settings_fd is None
-        and account_id != DEFAULT
         and mode in ("run", "login", "usage", "snapshot")
         and sys.platform.startswith("linux")
-        and not resources_shared_enabled(base)
         and not in_account_namespace(base)
         and os.environ.get("_WS_NS_ENTERED") != "1"
         and Path(NS_RUNNER).is_file()
@@ -750,22 +759,35 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         )
         if probe.returncode == 0:
             os.environ["_WS_NS_ENTERED"] = "1"
-            keep = [
-                k
-                for k in (
-                    "_WS_NS_ENTERED",
-                    "WS_CLI_SUBJECT",
-                    "WS_CLI_ACCOUNT_ID",
-                    "TERM",
-                    "COLORTERM",
-                    "WORKBENCH_TERMINAL",
-                    "LANG",
-                    "LC_ALL",
-                    "TZ",
-                    "PATH",
-                )
-                if k in os.environ
-            ]
+            base_keep = (
+                "_WS_NS_ENTERED",
+                "WS_CLI_SUBJECT",
+                "WS_CLI_ACCOUNT_ID",
+                "WS_CLI_LOGIN",
+                "BROWSER",
+                "GIT_AUTHOR_NAME",
+                "GIT_AUTHOR_EMAIL",
+                "GIT_COMMITTER_NAME",
+                "GIT_COMMITTER_EMAIL",
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "NO_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "no_proxy",
+                "TERM",
+                "COLORTERM",
+                "WORKBENCH_TERMINAL",
+                "LANG",
+                "LC_ALL",
+                "TZ",
+                "PATH",
+            )
+            keep = [k for k in base_keep if k in os.environ]
+            if account_id == DEFAULT:
+                for k in os.environ:
+                    if k not in keep and (k.startswith("ANTHROPIC_") or k.startswith("CLAUDE_")):
+                        keep.append(k)
             sudo_args = ["sudo", "-n"]
             if keep:
                 sudo_args.append("--preserve-env=" + ",".join(keep))

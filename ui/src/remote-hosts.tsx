@@ -52,12 +52,14 @@ export function ClientRoot({ children }: ClientRootProps) {
   const mounted = useRef(true);
   const serial = useRef(0);
 
+  const lastContextJsonRef = useRef("");
+
   const fetchAndSyncContext = useCallback(async (): Promise<ClientContext> => {
     const query = ++serial.current;
     const value = await api<ClientContext>("/client/context");
     if (!mounted.current || query !== serial.current) return value;
     if (value.mode !== "none" && value.mode !== "local") {
-      throw new Error("客户端未返回有效的工作环境，请更新 Lady Box。");
+      throw new Error("客户端未返回有效的工作环境，请更新 LadyBox。");
     }
     const next = identity(value);
     if (
@@ -69,8 +71,12 @@ export function ClientRoot({ children }: ClientRootProps) {
       return value;
     }
     currentIdentity.current = next;
-    setClientContext(value);
-    setContext(value);
+    const serialized = JSON.stringify(value);
+    if (serialized !== lastContextJsonRef.current) {
+      lastContextJsonRef.current = serialized;
+      setClientContext(value);
+      setContext(value);
+    }
     setError("");
     return value;
   }, []);
@@ -115,8 +121,8 @@ export function ClientRoot({ children }: ClientRootProps) {
         throw caught;
       }
     },
-    refetchInterval: 2000,
-    refetchIntervalInBackground: true,
+    refetchInterval: 4000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
@@ -124,7 +130,7 @@ export function ClientRoot({ children }: ClientRootProps) {
     <div className="client-shell h-screen flex flex-col min-w-0">
       {error && (
         <div
-          className={`${ERROR_BANNER} client-error flex items-center gap-2.5 justify-between m-2.5 text-sm`}
+          className={`${ERROR_BANNER} client-error flex items-center gap-2.5 justify-between m-2.5 [:root[data-macos-titlebar='inline']_&]:mt-11 text-sm`}
           role="alert"
         >
           {error}
@@ -141,7 +147,7 @@ export function ClientRoot({ children }: ClientRootProps) {
         !error && (
           <div className="client-loading flex-1 flex items-center justify-center gap-2.5 text-muted text-base">
             <LoaderCircle className="spin" size={18} aria-hidden="true" />
-            正在连接 Lady Box…
+            正在连接 LadyBox…
           </div>
         )
       )}
@@ -305,16 +311,16 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
         role="status"
       >
         <LoaderCircle className="spin" size={18} aria-hidden="true" />
-        正在打开 Lady Box 工作台…
+        正在打开 LadyBox 工作台…
       </div>
     );
   }
 
   return (
-    <main className="environment-picker flex-1 min-w-0 overflow-auto grid place-items-center py-6 px-5 bg-paper">
-      <div className="w-[min(100%,460px)] px-7 py-[26px] border border-ds-card-border rounded-xl bg-paper shadow-modal">
+    <main className="environment-picker tn-prose-cjk flex-1 min-w-0 overflow-auto grid place-items-center py-6 px-5 bg-paper">
+      <div className="w-[min(100%,460px)] px-7 py-[26px] border border-[var(--claude-border-strong)] rounded-xl bg-paper shadow-modal">
         <img className="environment-logo w-8 h-8 object-contain mb-3" src={logo} alt="" />
-        <h1 className="text-lg font-semibold mt-0 mb-1.5 text-strong">
+        <h1 className="font-serif text-[20px] font-medium tracking-[-0.01em] mt-0 mb-1.5 text-strong">
           {localLost ? "重新连接本机工作台" : "本机工作台连接未完成"}
         </h1>
         {localStatus?.known && localStatus.available === false && !localStatus.service_running && (

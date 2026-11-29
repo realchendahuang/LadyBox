@@ -143,9 +143,13 @@ func TestRuntimeUsesRedundantBootstrapWithoutChangingBusinessDNS(t *testing.T) {
 	}
 	var config struct {
 		DNS struct {
-			Default []string `yaml:"default-nameserver"`
-			Proxy   []string `yaml:"proxy-server-nameserver"`
-			Names   []string `yaml:"nameserver"`
+			Default        []string `yaml:"default-nameserver"`
+			Proxy          []string `yaml:"proxy-server-nameserver"`
+			Names          []string `yaml:"nameserver"`
+			Fallback       []string `yaml:"fallback"`
+			FallbackFilter struct {
+				GeoIP *bool `yaml:"geoip"`
+			} `yaml:"fallback-filter"`
 		} `yaml:"dns"`
 		Rules []string `yaml:"rules"`
 	}
@@ -153,10 +157,18 @@ func TestRuntimeUsesRedundantBootstrapWithoutChangingBusinessDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := BootstrapDNSURLs()
-	if len(want) < 2 || !reflect.DeepEqual(config.DNS.Default, want) || !reflect.DeepEqual(config.DNS.Proxy, want) {
-		t.Fatal("node bootstrap did not receive both DNS services", config.DNS)
+	if len(want) != 2 || !reflect.DeepEqual(config.DNS.Default, want) || !reflect.DeepEqual(config.DNS.Proxy, want) {
+		t.Fatal("node bootstrap did not receive only primary international DNS services", config.DNS)
 	}
-	if !reflect.DeepEqual(config.DNS.Names, []string{"https://1.1.1.1/dns-query#" + Group}) || !reflect.DeepEqual(config.Rules, []string{"MATCH," + Group}) {
+	for _, ep := range append(append([]string(nil), config.DNS.Default...), config.DNS.Proxy...) {
+		if strings.Contains(ep, "223.5.5.5") || strings.Contains(ep, "1.12.12.12") {
+			t.Fatalf("mainland fallback DoH must not race in primary/default nameserver: %v", config.DNS)
+		}
+	}
+	if !reflect.DeepEqual(config.DNS.Names, []string{"https://1.1.1.1/dns-query#" + Group}) ||
+		!reflect.DeepEqual(config.DNS.Fallback, []string{"https://8.8.8.8/dns-query#" + Group}) ||
+		config.DNS.FallbackFilter.GeoIP == nil || *config.DNS.FallbackFilter.GeoIP ||
+		!reflect.DeepEqual(config.Rules, []string{"MATCH," + Group}) {
 		t.Fatal("bootstrap fallback changed business routing", config)
 	}
 }
@@ -243,7 +255,7 @@ func TestHostSubscriptionUsesChosenProxyAndPinnedPublicIP(t *testing.T) {
 		host := origin.Client().Transport.(*http.Transport).Clone()
 		host.ForceAttemptHTTP2 = true
 		host.Proxy = http.ProxyURL(addr)
-		client := &http.Client{Transport: subscriptionHostTransport{host, []string{resolver.URL}}}
+		client := &http.Client{Transport: subscriptionHostTransport{host: host, resolvers: []string{resolver.URL}, fallbacks: []string{resolver.URL + "/unused-fallback"}}}
 		data, _, err := Fetch(t.Context(), client, "https://example.com/test-token")
 		if err != nil || string(data) != "proxies: []" || dnsCalls.Load() != 1 || sourceCalls.Load() != 1 {
 			t.Fatalf("encrypted=%v data=%q err=%v dns=%d source=%d", encrypted, data, err, dnsCalls.Load(), sourceCalls.Load())
@@ -252,4 +264,121 @@ func TestHostSubscriptionUsesChosenProxyAndPinnedPublicIP(t *testing.T) {
 			t.Fatal("private destination accepted")
 		}
 	}
+}
+
+func TestInfrastructureDNSTieredFallbackAndProxyNoMainland(t *testing.T) {
+	// 1. Primary succeeds -> fallback is never contacted.
+	t.Run("primary_succeeds_without_touching_fallback", func(t *testing.T) {
+		var fallbackCalls atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/fallback" {
+				fallbackCalls.Add(1)
+			}
+			writeDNSAnswer(t, w, r, nil)
+		}))
+		defer srv.Close()
+		ip, err := resolveInfrastructureTiered(context.Background(), "example.com", srv.Client(), []string{srv.URL + "/primary"}, []string{srv.URL + "/fallback"}, time.Second)
+		if err != nil || ip.String() != "8.8.8.8" {
+			t.Fatalf("unexpected result: ip=%v err=%v", ip, err)
+		}
+		if fallbackCalls.Load() != 0 {
+			t.Fatalf("fallback resolver must not be queried when primary succeeds, got %d calls", fallbackCalls.Load())
+		}
+	})
+
+	// 2. Primary fails immediately -> fallback triggers immediately without waiting for stagger delay.
+	t.Run("primary_error_triggers_immediate_fallback", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/primary" {
+				w.WriteHeader(503)
+				return
+			}
+			writeDNSAnswer(t, w, r, nil)
+		}))
+		defer srv.Close()
+		started := time.Now()
+		ip, err := resolveInfrastructureTiered(context.Background(), "example.com", srv.Client(), []string{srv.URL + "/primary"}, []string{srv.URL + "/fallback"}, 3*time.Second)
+		if err != nil || ip.String() != "8.8.8.8" {
+			t.Fatalf("fallback did not recover after primary failure: ip=%v err=%v", ip, err)
+		}
+		if elapsed := time.Since(started); elapsed > time.Second {
+			t.Fatalf("fallback waited %v instead of firing immediately after primary errors", elapsed)
+		}
+	})
+
+	// 3. Primary stalls past stagger window -> fallback activates and cancels stalled primary.
+	t.Run("primary_stall_triggers_staggered_fallback", func(t *testing.T) {
+		stalledCanceled := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/primary" {
+				_, _ = io.Copy(io.Discard, r.Body)
+				select {
+				case <-r.Context().Done():
+					close(stalledCanceled)
+				case <-release:
+				}
+				return
+			}
+			writeDNSAnswer(t, w, r, nil)
+		}))
+		defer srv.Close()
+		ip, err := resolveInfrastructureTiered(context.Background(), "example.com", srv.Client(), []string{srv.URL + "/primary"}, []string{srv.URL + "/fallback"}, 40*time.Millisecond)
+		if err != nil || ip.String() != "8.8.8.8" {
+			t.Fatalf("staggered fallback failed: ip=%v err=%v", ip, err)
+		}
+		select {
+		case <-stalledCanceled:
+		case <-time.After(time.Second):
+			t.Fatal("stalled primary query was not canceled after fallback succeeded")
+		}
+	})
+
+	// 4. Proxied host subscription fetch (route != nil) never falls back to mainland DoH.
+	t.Run("proxied_fetch_forbids_fallback_doh", func(t *testing.T) {
+		var fallbackCalls atomic.Int32
+		primaryFail := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(503)
+		}))
+		defer primaryFail.Close()
+		fallbackSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fallbackCalls.Add(1)
+			writeDNSAnswer(t, w, r, nil)
+		}))
+		defer fallbackSrv.Close()
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			target, err := net.DialTimeout("tcp", r.Host, time.Second)
+			if err != nil {
+				http.Error(w, "bad", 502)
+				return
+			}
+			defer target.Close()
+			down, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			defer down.Close()
+			_, _ = buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+			_ = buf.Flush()
+			go io.Copy(target, buf)
+			_, _ = io.Copy(down, target)
+		}))
+		defer proxy.Close()
+
+		proxyURL, _ := url.Parse(proxy.URL)
+		baseTr := primaryFail.Client().Transport.(*http.Transport).Clone()
+		baseTr.Proxy = http.ProxyURL(proxyURL)
+		client := &http.Client{Transport: subscriptionHostTransport{
+			host:      baseTr,
+			resolvers: []string{primaryFail.URL},
+			fallbacks: []string{fallbackSrv.URL},
+		}}
+		if _, _, err := Fetch(context.Background(), client, "https://example.com/sub"); err == nil {
+			t.Fatal("expected proxied fetch to fail when primary DoH fails")
+		}
+		if fallbackCalls.Load() != 0 {
+			t.Fatalf("proxied subscription fetch must never contact fallback DoH, got %d calls", fallbackCalls.Load())
+		}
+	})
 }

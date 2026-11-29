@@ -335,6 +335,15 @@ func (h *Handler) handleQuery(ctx context.Context, w dns.ResponseWriter, req *dn
 }
 
 func (h *Handler) handleDefault(w dns.ResponseWriter, req *dns.Msg) {
+	if Exchange != nil {
+		var reply dns.Msg
+		reply.SetRcode(req, dns.RcodeRefused)
+		if h.truncate {
+			reply.Truncate(truncateSize)
+		}
+		_ = w.WriteMsg(&reply)
+		return
+	}
 	logrus.Tracef("handleDefault for %v", req)
 	for _, client := range h.clients {
 		for _, srv := range h.clientConfig.Servers {
@@ -370,6 +379,17 @@ func (h *Handler) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	case dns.OpcodeQuery:
 		h.handleQuery(context.Background(), w, req)
 	default:
+		// When an isolated upstream Exchange is installed (e.g., LadyBox EgressGate),
+		// never fall back to host /etc/resolv.conf for non-query opcodes (Update/Notify/Status).
+		if Exchange != nil {
+			var reply dns.Msg
+			reply.SetRcode(req, dns.RcodeRefused)
+			if h.truncate {
+				reply.Truncate(truncateSize)
+			}
+			_ = w.WriteMsg(&reply)
+			return
+		}
 		h.handleDefault(w, req)
 	}
 }

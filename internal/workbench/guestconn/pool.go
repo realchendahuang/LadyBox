@@ -424,10 +424,11 @@ func buildHostKeyCallback(ep Endpoint) (ssh.HostKeyCallback, error) {
 			return cb, nil
 		}
 	}
-	if ep.StrictHostKey == "no" || ep.StrictHostKey == "accept-new" || len(existing) == 0 {
+	if ep.StrictHostKey == "no" || ep.StrictHostKey == "accept-new" || (ep.StrictHostKey == "" && len(existing) == 0) {
 		// Lima's loopback ssh.config explicitly disables strict host key checks
 		// on freshly generated ephemeral VM host keys; safe because dialEndpoint
 		// restricts connections strictly to loopback + key-only auth.
+		// When StrictHostKey == "yes", missing/empty known_hosts fails closed below.
 		return ssh.InsecureIgnoreHostKey(), nil //nolint:gosec // loopback-only Lima VM transport
 	}
 	return nil, errors.New("known_hosts verification unavailable")

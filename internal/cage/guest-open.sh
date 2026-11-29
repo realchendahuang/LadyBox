@@ -14,17 +14,24 @@ case "${1:-}" in
     set -- /login-finish "" "$login"
     ;;
   claude://*)
-    sudo -u devuser /usr/local/bin/ws-cli-open "$1"
-    # Publish focus only after the running application accepted the handoff.
-    # The browser service never receives the login URL or its credentials.
-    set -- /desktop-focus
+    # Never pass claude:// OAuth callback URLs as sudo CLI arguments (sudo logs
+    # argv to systemd journal / auth.log). Deliver via stdin if the legacy
+    # desktop handoff helper exists; otherwise fail without invoking sudo.
+    if [ -x /usr/local/bin/ws-cli-open ]; then
+      printf '%s\n' "$1" | sudo -n -u devuser /usr/local/bin/ws-cli-open
+      # Publish focus only after the running application accepted the handoff.
+      # The browser service never receives the login URL or its credentials.
+      set -- /desktop-focus
+    else
+      exit 1
+    fi
     ;;
   http://*|https://*|about:blank)
     if [ -n "$login" ]; then
       set -- /login-open "$1" "$login"
     else
       case "$1" in
-        https://claude.ai/oauth/*|https://claude.com/oauth/*|https://console.anthropic.com/oauth/*|https://platform.claude.com/oauth/*|https://platform.anthropic.com/oauth/*|https://claude.ai/login*)
+        https://claude.ai/oauth/*|https://claude.com/oauth/*|https://claude.com/cai/oauth/*|https://console.anthropic.com/oauth/*|https://platform.claude.com/oauth/*|https://platform.anthropic.com/oauth/*|https://claude.ai/login*)
           # Route Claude Desktop OAuth through an isolated ephemeral login
           # BrowserContext instead of polluting the main persistent browser profile.
           set -- /login-open "$1" "${WS_DESKTOP_LOGIN_ID:-d35c70900000000000000001}"

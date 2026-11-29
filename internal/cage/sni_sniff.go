@@ -193,41 +193,76 @@ type sniffConn struct {
 	rawConn      net.Conn
 	fallbackAddr string
 	port         string
+	allowedHosts map[string]struct{}
+	ctx          context.Context
+	cancel       context.CancelFunc
 
-	mu        sync.Mutex
-	pending   []byte
-	tunnel    net.Conn
-	negErr    error
-	doneOnce  sync.Once
-	ready     chan struct{}
-	waitTimer *time.Timer
-	deadlineR time.Time
-	deadlineW time.Time
+	mu          sync.Mutex
+	closed      bool
+	negotiating bool
+	target      string
+	pending     []byte
+	tunnel      net.Conn
+	negErr      error
+	doneOnce    sync.Once
+	ready       chan struct{}
+	waitTimer   *time.Timer
+	deadlineR   time.Time
+	deadlineW   time.Time
 }
 
-func newSniffConn(e *Egress, rawConn net.Conn, fallbackAddr, port string) *sniffConn {
+func newSniffConn(parent context.Context, e *Egress, rawConn net.Conn, fallbackAddr, port string, allowedHosts map[string]struct{}) *sniffConn {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	return &sniffConn{
 		egress:       e,
 		rawConn:      rawConn,
 		fallbackAddr: fallbackAddr,
 		port:         port,
+		allowedHosts: allowedHosts,
+		ctx:          ctx,
+		cancel:       cancel,
 		ready:        make(chan struct{}),
 	}
+}
+
+func (s *sniffConn) selectTarget(host string) string {
+	if host == "" || !validProxyDomain(host) {
+		return s.fallbackAddr
+	}
+	if _, ok := s.allowedHosts[host]; !ok {
+		return s.fallbackAddr
+	}
+	return net.JoinHostPort(host, s.port)
 }
 
 func (s *sniffConn) ensureNegotiated(targetAddr string) (net.Conn, error) {
 	s.doneOnce.Do(func() {
 		s.mu.Lock()
+		s.negotiating = true
 		if s.waitTimer != nil {
 			s.waitTimer.Stop()
 			s.waitTimer = nil
 		}
+		if s.closed {
+			s.pending = nil
+			s.mu.Unlock()
+			_ = s.rawConn.Close()
+			s.negErr = net.ErrClosed
+			close(s.ready)
+			return
+		}
 		buffered := s.pending
 		s.pending = nil
+		if s.target != "" {
+			targetAddr = s.target
+		}
 		dlR, dlW := s.deadlineR, s.deadlineW
 		s.mu.Unlock()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		defer cancel()
 		tun, err := s.egress.negotiateUpstream(ctx, s.rawConn, targetAddr)
 		if err != nil {
@@ -250,7 +285,22 @@ func (s *sniffConn) ensureNegotiated(targetAddr string) (net.Conn, error) {
 				return
 			}
 		}
+		s.mu.Lock()
+		alreadyClosed := s.closed
+		latestR, latestW := s.deadlineR, s.deadlineW
 		s.tunnel = tun
+		s.mu.Unlock()
+		if alreadyClosed {
+			_ = tun.Close()
+			s.negErr = net.ErrClosed
+		} else {
+			if latestR != dlR {
+				_ = tun.SetReadDeadline(latestR)
+			}
+			if latestW != dlW {
+				_ = tun.SetWriteDeadline(latestW)
+			}
+		}
 		close(s.ready)
 	})
 	<-s.ready
@@ -268,6 +318,20 @@ func (s *sniffConn) Write(p []byte) (int, error) {
 	}
 
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return 0, net.ErrClosed
+	}
+	if s.negotiating {
+		// Upstream negotiation has already frozen s.pending; wait for the tunnel
+		// to finish establishing and write p directly so bytes are never lost.
+		s.mu.Unlock()
+		<-s.ready
+		if s.negErr != nil {
+			return 0, s.negErr
+		}
+		return s.tunnel.Write(p)
+	}
 	select {
 	case <-s.ready:
 		s.mu.Unlock()
@@ -290,10 +354,13 @@ func (s *sniffConn) Write(p []byte) (int, error) {
 		s.mu.Unlock()
 		return n, nil
 	}
-	target := s.fallbackAddr
-	if host != "" {
-		target = net.JoinHostPort(host, s.port)
+	s.negotiating = true
+	if s.waitTimer != nil {
+		s.waitTimer.Stop()
+		s.waitTimer = nil
 	}
+	target := s.selectTarget(host)
+	s.target = target
 	s.mu.Unlock()
 
 	if _, err := s.ensureNegotiated(target); err != nil {
@@ -334,13 +401,29 @@ func (s *sniffConn) CloseWrite() error {
 }
 
 func (s *sniffConn) Close() error {
-	// Ensure an un-written connection still completes or cleanly closes its
-	// fallback negotiation when expected by callers inspecting raw-IP fallback.
-	tun, err := s.ensureNegotiated(s.fallbackAddr)
-	if err != nil {
-		return nil
+	s.mu.Lock()
+	s.closed = true
+	if s.waitTimer != nil {
+		s.waitTimer.Stop()
+		s.waitTimer = nil
 	}
-	return tun.Close()
+	s.pending = nil
+	tun := s.tunnel
+	s.mu.Unlock()
+
+	// Cancel any in-flight upstream negotiation immediately and close rawConn
+	// before doneOnce.Do so a concurrent ensureNegotiated blocked on rawConn
+	// unblocks instead of deadlocking.
+	s.cancel()
+	rawErr := s.rawConn.Close()
+	if tun != nil {
+		_ = tun.Close()
+	}
+	s.doneOnce.Do(func() {
+		s.negErr = net.ErrClosed
+		close(s.ready)
+	})
+	return rawErr
 }
 
 func (s *sniffConn) LocalAddr() net.Addr {
@@ -359,13 +442,10 @@ func (s *sniffConn) SetDeadline(t time.Time) error {
 func (s *sniffConn) SetReadDeadline(t time.Time) error {
 	s.mu.Lock()
 	s.deadlineR = t
+	tun := s.tunnel
 	s.mu.Unlock()
-	select {
-	case <-s.ready:
-		if s.tunnel != nil {
-			return s.tunnel.SetReadDeadline(t)
-		}
-	default:
+	if tun != nil {
+		return tun.SetReadDeadline(t)
 	}
 	return nil
 }
@@ -373,13 +453,10 @@ func (s *sniffConn) SetReadDeadline(t time.Time) error {
 func (s *sniffConn) SetWriteDeadline(t time.Time) error {
 	s.mu.Lock()
 	s.deadlineW = t
+	tun := s.tunnel
 	s.mu.Unlock()
-	select {
-	case <-s.ready:
-		if s.tunnel != nil {
-			return s.tunnel.SetWriteDeadline(t)
-		}
-	default:
+	if tun != nil {
+		return tun.SetWriteDeadline(t)
 	}
 	return nil
 }

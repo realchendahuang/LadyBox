@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vm"
 )
 
@@ -39,7 +38,7 @@ p="$1/.agent-vm-write-probe.$$"; touch "$p" 2>/dev/null || exit 1; rm -f "$p"`
 //     where the VM writes on its own disk: the guest does not see the file
 //     put in the project just before. Not for a scratch VM, which shares
 //     nothing.
-func (s *start) probe(payload, guestEnv, guestRuntime string) probeResult {
+func (s *start) probe(guestDir, payload, guestEnv, guestRuntime string) probeResult {
 	token := ""
 	if !s.opts.Scratch {
 		t := fmt.Sprintf(".agent-vm-probe.%d.%d", os.Getpid(), rand.IntN(1e9))
@@ -59,7 +58,7 @@ func (s *start) probe(payload, guestEnv, guestRuntime string) probeResult {
 	code := 1
 	if err == nil {
 		code, err = b.Shell(s.ctx, s.name, vm.ShellOpts{
-			Args:  []string{"sh", "-c", probeScript, "sh", paths.Guest(s.dir), guestEnv, guestRuntime, token},
+			Args:  []string{"sh", "-c", probeScript, "sh", guestDir, guestEnv, guestRuntime, token},
 			Stdin: strings.NewReader(in), Stdout: &out, Stderr: io.Discard,
 		})
 	}

@@ -350,15 +350,20 @@ export function ArchivedSessions({
 
   return (
     <section
-      className="archived-sessions grid gap-3 min-w-0 w-full max-w-[920px] mx-auto [&_:is(h2,h3,h4,p)]:m-0"
+      className="archived-sessions grid gap-5 min-w-0 w-full max-w-[920px] mx-auto [&_:is(h2,h3,h4,p)]:m-0"
       aria-label="已归档会话"
     >
-      <h2 className="archive-page-title mb-2 text-[24px] leading-[1.25] font-semibold tracking-[-0.02em] text-strong [.mobile-session-settings_&]:text-[18px]">
-        归档会话
-      </h2>
-      <div className="archive-toolbar grid grid-cols-[minmax(160px,2fr)_minmax(110px,1fr)_minmax(120px,1.1fr)] max-[650px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 items-start [&_.inline-select]:flex [&_.inline-select]:w-full [&_.inline-select]:text-sm [&_.inline-select-trigger]:flex [&_.inline-select-trigger]:items-center [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:h-control-md [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger[aria-expanded=true]_.archive-filter-label_svg]:rotate-0">
-        <div className="archive-search flex items-center gap-2 min-w-0 max-[650px]:col-span-full border border-ds-card-border rounded-md px-2.5 bg-input text-muted focus-within:border-strong/35">
-          <Search size={14} className="flex-none" aria-hidden="true" />
+      <header className="pb-5 border-b border-ds-hairline/75">
+        <h2 className="archive-page-title font-serif text-[28px] leading-[1.2] font-medium tracking-[-0.014em] text-strong [.mobile-session-settings_&]:text-[20px]">
+          归档会话
+        </h2>
+        <p className="mt-1.5 text-[13.5px] leading-[1.55] text-muted">
+          搜索、按项目筛选、恢复或批量彻底清理历史对话记录
+        </p>
+      </header>
+      <div className="archive-toolbar grid grid-cols-[minmax(160px,2fr)_minmax(110px,1fr)_minmax(120px,1.1fr)] max-[650px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2.5 items-start [&_.inline-select]:flex [&_.inline-select]:w-full [&_.inline-select]:text-sm [&_.inline-select-trigger]:flex [&_.inline-select-trigger]:items-center [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:h-control-md [&_.inline-select-trigger]:px-3 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger[aria-expanded=true]_.archive-filter-label_svg]:rotate-0">
+        <div className="archive-search flex items-center gap-2 min-w-0 max-[650px]:col-span-full border border-[var(--claude-border-strong)] rounded-[8px] px-2.5 bg-input text-muted focus-within:border-focus">
+          <Search size={14} strokeWidth={1.65} className="flex-none" aria-hidden="true" />
           <input
             type="search"
             className="w-full min-w-0 h-control-md p-0 m-0 border-0 rounded-none bg-transparent text-ink text-sm shadow-none focus-visible:outline-none placeholder:text-muted/75"
@@ -543,18 +548,18 @@ export function ArchivedSessions({
               disabled={busy}
               label={`全选项目 ${path} 的当前筛选结果`}
             />
-            <Folder size={14} className="flex-none" />
-            <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-strong" title={path}>
+            <Folder size={14} strokeWidth={1.65} className="flex-none" />
+            <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-strong" title={path}>
               {projectLabel(path)}
             </h3>
-            <span className="text-xs whitespace-nowrap">{items.length} 个会话</span>
+            <span className="text-xs tabular-nums whitespace-nowrap">{items.length} 个会话</span>
           </header>
-          <div className="archive-project-list border border-ds-card-border rounded-xl px-4 bg-ds-card">
+          <div className="archive-project-list border border-ds-card-border rounded-[14px] px-5 bg-[var(--claude-bg-elevated)] shadow-xs">
             {items.map((session) => {
               const date = session.updated_at ? new Date(session.updated_at) : null;
               return (
                 <article
-                  className="archived-session grid gap-1.5 py-2 border-t border-line first:border-t-0 has-[.archive-selection_input:checked]:[&_.archived-session-title_h4]:text-accent"
+                  className="archived-session grid gap-1.5 py-3 border-t border-ds-hairline/80 first:border-t-0 has-[.archive-selection_input:checked]:[&_.archived-session-title_h4]:text-accent"
                   key={session.id}
                 >
                   <div className="archived-session-row flex items-center gap-2.5 max-[650px]:gap-2 min-h-[30px]">

@@ -59,6 +59,38 @@ func BrowserDownloadName(name string) bool {
 // ValidBrowserDownloadName is an alias for BrowserDownloadName.
 func ValidBrowserDownloadName(name string) bool { return BrowserDownloadName(name) }
 
+// ValidGuestDownloadPath reports whether guestPath refers to an authorized
+// guest download file inside the environment's shared Downloads directory,
+// accepting both the redacted /home/<workuser>/Workspace/Downloads/<name>
+// layout and the legacy <GuestPath(envDir)>/Downloads/<name> layout while
+// rejecting traversal segments and invalid filenames.
+func ValidGuestDownloadPath(guestPath, envDir, name string) bool {
+	if guestPath == "" || !BrowserDownloadName(name) || strings.ContainsAny(guestPath, "\\\x00\r\n") {
+		return false
+	}
+	for _, seg := range strings.Split(guestPath, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	if envDir != "" {
+		expectedLegacy := strings.TrimRight(GuestPath(envDir), "/") + "/Downloads/" + name
+		if guestPath == expectedLegacy {
+			return true
+		}
+	}
+	const workspacePrefix = "/home/"
+	workspaceSuffix := "/Workspace/Downloads/" + name
+	if !strings.HasPrefix(guestPath, workspacePrefix) || !strings.HasSuffix(guestPath, workspaceSuffix) {
+		return false
+	}
+	if len(guestPath) <= len(workspacePrefix)+len(workspaceSuffix) {
+		return false
+	}
+	user := guestPath[len(workspacePrefix) : len(guestPath)-len(workspaceSuffix)]
+	return user != "" && user != "." && user != ".." && !strings.Contains(user, "/")
+}
+
 // ValidInputToken checks that value is a 32-char lowercase hex token used for paste/transfer bindings.
 func ValidInputToken(value string) bool {
 	if len(value) != 32 {

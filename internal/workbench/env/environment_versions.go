@@ -221,7 +221,7 @@ func (s *Service) synchronizeEnvironment() error {
 
 func (s *Service) upgradeEnvironmentTools() error {
 	if !s.IsVMRunning() {
-		return errors.New("请先启动 Cage 环境。")
+		return errors.New("请先启动 LadyBox 环境。")
 	}
 	s.mu.Lock()
 	allowed := !s.closing

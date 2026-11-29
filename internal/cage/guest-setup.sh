@@ -9,7 +9,12 @@ for pkg in "${cage_required_pkgs[@]}"; do
   fi
 done
 if [ "$cage_missing" = 1 ]; then
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends "${cage_required_pkgs[@]}"
+  if ! find /var/lib/apt/lists -maxdepth 1 -type f -name '*_Packages*' -size +0c -print -quit 2>/dev/null | grep -q .; then
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
+      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
+      -o APT::Update::Error-Mode=any update </dev/null
+  fi
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends "${cage_required_pkgs[@]}" </dev/null
 fi
 if ! id webuser >/dev/null 2>&1; then
   sudo useradd --create-home --shell /bin/bash webuser

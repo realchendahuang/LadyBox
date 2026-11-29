@@ -55,7 +55,8 @@ func stopOrphanedInstance(_ context.Context, inst *limatype.Instance) error {
 	if err := windows.QueryFullProcessImageName(handle, 0, &image[0], &size); err != nil {
 		return err
 	}
-	if !strings.EqualFold(filepath.Base(windows.UTF16ToString(image[:size])), "qemu-system-x86_64.exe") || !isQEMU(inst.DriverPID, inst.Dir, inst.Name) {
+	baseName := filepath.Base(windows.UTF16ToString(image[:size]))
+	if (!strings.EqualFold(baseName, "qemu-system-x86_64.exe") && !strings.EqualFold(baseName, "qemu-system-aarch64.exe")) || !isQEMU(inst.DriverPID, inst.Dir, inst.Name) {
 		return fmt.Errorf("orphaned VM process identity changed; no process was stopped")
 	}
 	if err := windows.TerminateProcess(handle, 1); err != nil {

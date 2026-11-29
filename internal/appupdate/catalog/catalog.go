@@ -48,7 +48,7 @@ func archiveName(version, goos, goarch string) (string, error) {
 	case goos == "android" && goarch == "arm64":
 		return "LadyBox-" + version + "-android-arm64.apk", nil
 	default:
-		return "", errors.New("此平台尚无 Lady Box 应用内更新发行包")
+		return "", errors.New("此平台尚无 LadyBox 应用内更新发行包")
 	}
 }
 

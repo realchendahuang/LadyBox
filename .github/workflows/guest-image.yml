@@ -1,5 +1,8 @@
 name: Build pre-baked Debian 13 guest images
 on:
+  push:
+    tags:
+      - "guest-image-v*"
   workflow_dispatch:
     inputs:
       version:
@@ -34,10 +37,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Install image baking tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-utils cloud-guest-utils e2fsprogs util-linux curl
+      - name: Build ws-sessiond (${{ matrix.arch }})
+        env:
+          LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
+        run: |
+          version="${LADYBOX_IMAGE_VERSION:-$(tr -d ' \r\n' < VERSION)}"
+          mkdir -p internal/guestd/assets
+          CGO_ENABLED=0 GOOS=linux GOARCH="${{ matrix.arch }}" go build -trimpath \
+            -ldflags "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=${version}" \
+            -o "internal/guestd/assets/ws-sessiond.Linux-${{ matrix.lima_arch }}" ./cmd/ws-sessiond
+          gzip -9 -n -f "internal/guestd/assets/ws-sessiond.Linux-${{ matrix.lima_arch }}"
       - name: Bake Debian 13 (${{ matrix.arch }}) image
         env:
           LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
@@ -58,7 +74,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: ${{ inputs.publish_release && inputs.version != '' && 'write' || 'read' }}
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -88,13 +104,13 @@ jobs:
           const sha256Lines = [];
           const sha512Lines = [];
           const entries = [];
-          for (const [arch, limaArch] of [['amd64', 'x86_64'], ['arm64', 'aarch64']]) {
+          for (const [arch, limaArch] of [['arm64', 'aarch64'], ['amd64', 'x86_64']]) {
             const name = `ladybox-debian-13-${arch}.qcow2`;
             const s256 = fs.readFileSync(path.join(dir, `${name}.sha256`), 'utf8').trim();
             const s512 = fs.readFileSync(path.join(dir, `${name}.sha512`), 'utf8').trim();
             sha256Lines.push(s256);
             sha512Lines.push(s512);
-            const hex512 = s512.split(/\s+/)[0];
+            const hex512 = s512.split(/\s+/)[0].toLowerCase();
             entries.push({
               arch: limaArch,
               location: `https://github.com/${repo}/releases/download/${tag}/${name}`,
@@ -102,6 +118,7 @@ jobs:
               variant: 'ladybox-prebaked',
             });
           }
+          entries.sort((a, b) => a.arch.localeCompare(b.arch));
           fs.writeFileSync(path.join(dir, 'SHA256SUMS'), sha256Lines.join('\n') + '\n');
           fs.writeFileSync(path.join(dir, 'SHA512SUMS'), sha512Lines.join('\n') + '\n');
           fs.writeFileSync(path.join(dir, 'prebaked-debian-13.json'), JSON.stringify({
@@ -112,6 +129,7 @@ jobs:
             images: entries,
           }, null, 2) + '\n');
           EOF
+          node scripts/update-prebaked-manifest.mjs --check --require-images --manifest dist/guest-image/prebaked-debian-13.json
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -127,8 +145,21 @@ jobs:
             dist/guest-image/SHA256SUMS
             dist/guest-image/SHA512SUMS
             dist/guest-image/prebaked-debian-13.json
+
+  publish:
+    needs: [build, manifest]
+    if: ${{ inputs.publish_release && inputs.version != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: guest-image-*
+          path: dist/guest-image
+          merge-multiple: true
       - name: Upload to release when explicitly requested
-        if: ${{ inputs.publish_release && inputs.version != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_VERSION: ${{ inputs.version }}

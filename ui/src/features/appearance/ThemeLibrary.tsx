@@ -153,7 +153,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
     <section className={`theme-library mt-3 ${CARD_SURFACE}`} aria-label="我的主题">
       <div className="theme-library-heading flex justify-between items-center gap-3 flex-wrap mb-2">
         <div>
-          <h4 className="m-0 text-base font-semibold text-strong">我的主题</h4>
+          <h4 className="m-0 text-base font-medium text-strong">我的主题</h4>
         </div>
         <div className="theme-file-actions flex gap-1.5">
           <button
@@ -162,7 +162,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
             disabled={busy || saving}
             onClick={importFile}
           >
-            <Upload size={13} />
+            <Upload size={13} strokeWidth={1.65} />
             导入主题
           </button>
           <button

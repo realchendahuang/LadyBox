@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { armorQueryKey } from "../features/safety/useArmorReport";
 import { setClientContext } from "../stores/client-context";
 import { useWorkbenchStore } from "../stores/workbench";
 import { useWorkspaceStore } from "../stores/workspace";
@@ -261,6 +262,39 @@ describe("ControlWSClient & dispatch", () => {
     expect(
       qc.getQueryData<{ safety?: { exit_ip?: string } }>(queryKeys.status())?.safety?.exit_ip,
     ).toBe("1.2.3.4");
+    expect(armorQueryKey).toEqual(queryKeys.safety.armor());
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.safety.armor() });
+
+    invalidateSpy.mockClear();
+    dispatchControlEnvelope(
+      {
+        seq: 17,
+        type: "status",
+        timestamp: "2026-11-19T10:00:07Z",
+        payload: {
+          ready: true,
+          vm_running: true,
+          job: { id: "armor-job-2", running: true, kind: "armor", message: "正在应用护甲…" },
+        },
+      },
+      qc,
+    );
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: queryKeys.safety.armor() });
+
+    dispatchControlEnvelope(
+      {
+        seq: 18,
+        type: "status",
+        timestamp: "2026-11-19T10:00:08Z",
+        payload: {
+          ready: true,
+          vm_running: true,
+          job: { id: "armor-job-2", running: false, kind: "armor", message: "已完成" },
+        },
+      },
+      qc,
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.safety.armor() });
 
     dispatchControlEnvelope(
       {

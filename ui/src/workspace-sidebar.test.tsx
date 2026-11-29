@@ -33,8 +33,6 @@ function buildSidebarProps(overrides: Partial<WorkspaceSidebarProps> = {}): Work
     busy: false,
     ready: true,
     running: true,
-    runtimeLabel: "运行中",
-    network: { mode: "open" },
     onHome: vi.fn(),
     onOpenProject: vi.fn(),
     onProjectSelect: vi.fn(),
@@ -54,12 +52,7 @@ function buildSidebarProps(overrides: Partial<WorkspaceSidebarProps> = {}): Work
     },
     onNewTerminal: vi.fn(),
     terminalMenuAt: () => null,
-    onBrowser: vi.fn(),
-    onClaudeAccounts: vi.fn(),
-    onClaudeWeb: vi.fn(),
     onSettings: vi.fn(),
-    onSafety: vi.fn(),
-    onCollapse: vi.fn(),
     ...overrides,
   };
 }
@@ -78,7 +71,7 @@ describe("WorkspaceSidebar", () => {
     localStorage.clear();
   });
 
-  it("renders navigation items, health shield, and project session list", () => {
+  it("renders streamlined workspace navigation, settings entry, and project session list", () => {
     const props = buildSidebarProps();
     const client = createAppQueryClient();
     render(
@@ -88,15 +81,14 @@ describe("WorkspaceSidebar", () => {
     );
 
     expect(screen.getByRole("button", { name: "工作台" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "打开浏览器" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Claude 账号管理" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "环境运行正常，网络检查通过" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "打开浏览器" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claude 账号管理" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Claude 账号管理" }));
-    expect(props.onClaudeAccounts).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "工作台" }));
+    expect(props.onHome).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
-    expect(props.onCollapse).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    expect(props.onSettings).toHaveBeenCalledWith("keyboard");
   });
 
   it("shows preview limit for long session lists and expands on toggle", () => {

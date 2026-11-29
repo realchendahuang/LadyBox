@@ -98,6 +98,8 @@ export function useClaudeAccounts(): UseClaudeAccountsResult {
     sharedExitWarning: registry?.shared_exit_warning || "",
     exitNodes: registry?.exit_nodes || [],
     activeExitNode: registry?.active_exit_node || "",
+    activeBrowserAccount: registry?.active_browser_account || "default",
+    exitAlerts: registry?.exit_alerts || [],
     error: error || queryError,
     load,
   };

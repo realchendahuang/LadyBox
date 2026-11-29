@@ -28,7 +28,14 @@ type Store struct {
 	maxBytes, fileBytes int64
 	retention           time.Duration
 	now                 func() time.Time
+
+	stateKnown  bool
+	totalBytes  int64
+	lastCleanAt time.Time
+	rotateSeq   uint64
 }
+
+const periodicCleanInterval = 5 * time.Minute
 
 type Event struct {
 	Time    string `json:"time"`
@@ -157,6 +164,9 @@ func (s *Store) cleanLocked(reserve int64) error {
 		}
 		size -= f.Size()
 	}
+	s.totalBytes = size
+	s.lastCleanAt = s.now()
+	s.stateKnown = true
 	return nil
 }
 func (s *Store) Clean() error { return s.withLock(func() error { return s.cleanLocked(0) }) }
@@ -218,8 +228,12 @@ func (s *Store) appendEvents(events []Event) error {
 	return s.withLock(func() error {
 		// Oversized batches are split by Stream; cap reserve for small test stores.
 		reserve := min(size, s.fileBytes, s.maxBytes)
-		if err := s.cleanLocked(reserve); err != nil {
-			return err
+		now := s.now()
+		needClean := !s.stateKnown || now.Sub(s.lastCleanAt) >= periodicCleanInterval || s.totalBytes+reserve > s.maxBytes
+		if needClean {
+			if err := s.cleanLocked(reserve); err != nil {
+				return err
+			}
 		}
 		path := filepath.Join(s.dir, "events.jsonl")
 		var f *os.File
@@ -240,7 +254,8 @@ func (s *Store) appendEvents(events []Event) error {
 					return err
 				}
 			}
-			_, err := f.Write(buffered)
+			n, err := f.Write(buffered)
+			s.totalBytes += int64(n)
 			buffered = buffered[:0]
 			return err
 		}
@@ -250,7 +265,7 @@ func (s *Store) appendEvents(events []Event) error {
 				return errors.New("diagnostic file is not regular")
 			}
 			activeSize = st.Size()
-			if st.ModTime().UTC().Format("2006-01-02") != s.now().UTC().Format("2006-01-02") {
+			if st.ModTime().UTC().Format("2006-01-02") != now.UTC().Format("2006-01-02") {
 				activeSize = s.fileBytes // Rotate before the first new record.
 			}
 		} else if !os.IsNotExist(err) {
@@ -267,7 +282,8 @@ func (s *Store) appendEvents(events []Event) error {
 					}
 					f = nil
 				}
-				next := filepath.Join(s.dir, fmt.Sprintf("events-%d-%d.jsonl", s.now().UnixNano(), os.Getpid()))
+				s.rotateSeq++
+				next := filepath.Join(s.dir, fmt.Sprintf("events-%d-%d-%d.jsonl", s.now().UnixNano(), os.Getpid(), s.rotateSeq))
 				if err := os.Rename(path, next); err != nil {
 					return err
 				}

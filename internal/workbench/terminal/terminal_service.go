@@ -225,13 +225,15 @@ func (s *Service) startSessionWithID(id, title string, cmd *exec.Cmd, workspace,
 	}
 	s.sessions[session.id] = session
 	rec := persistedTerminal{
-		ID:                  session.id,
-		Title:               session.title,
-		Workspace:           session.workspace,
-		Kind:                session.kind,
-		ClaudeAccountID:     session.claudeAccountID,
-		ClaudeAccountSource: session.claudeAccountSource,
-		TmuxSession:         tmuxSession,
+		ID:                   session.id,
+		Title:                session.title,
+		Workspace:            session.workspace,
+		Kind:                 session.kind,
+		ClaudeAccountID:      session.claudeAccountID,
+		ClaudeAccountGuestID: selection.GuestID,
+		ClaudeAccountSubject: selection.Subject,
+		ClaudeAccountSource:  session.claudeAccountSource,
+		TmuxSession:          tmuxSession,
 	}
 	s.workers.Go(func() error {
 		session.run()
@@ -522,20 +524,21 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 			launchCommand += " --add-dir " + shellescape.Quote(directory)
 		}
 	}
+	var selection core.ClaudeSelection
 	script := terminalScript(s.cliWorkspace(workspace), input.Kind, launchCommand)
 	if !managed && s.deps.Accounts != nil {
 		if shellSel := s.deps.Accounts.DefaultManagedShellAccount(workspace); shellSel.GuestID != "" && shellSel.GuestID != "default" {
+			selection = shellSel
 			script = managedShellTerminalScript(s.cliWorkspace(workspace), shellSel.GuestID, shellSel.Subject)
 		}
 	}
-	var selection core.ClaudeSelection
 	var finished func()
 	if managed && s.deps.Accounts != nil {
 		login := input.Kind == "claude-login"
 		if sharedRecord != nil && sharedRecord.Terminal {
 			selection = sharedRecord.Account
 			if selection.ID != "" {
-				if bindErr := s.deps.Accounts.ClaudeExitBindingErrorByID(selection.ID); bindErr != nil {
+				if _, bindErr := s.deps.Accounts.ResolveActiveGuestAccount(selection.ID); bindErr != nil {
 					return nil, bindErr
 				}
 			} else if selection.GuestID == "default" {
@@ -587,7 +590,7 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	}
 	sessionID := ""
 	tmuxSession := ""
-	if input.Kind != "claude-login" && conversation == nil {
+	if input.Kind != "claude-login" {
 		sessionID = core.RandomToken()[:16]
 		tmuxSession = tmuxSessionName(sessionID)
 		script = wrapTmuxTerminalScript(tmuxSession, script)

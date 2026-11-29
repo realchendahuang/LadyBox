@@ -195,6 +195,8 @@ func (s *Service) proposedSettings(c *gin.Context) (core.SavedProfile, bool) {
 	// Older clients omit preferences introduced after their release.
 	s.mu.Lock()
 	input.BalancedDisplay = s.preferences.BalancedDisplay
+	input.LockStandardResolution = s.preferences.LockStandardResolution
+	input.BlockHostingASN = s.preferences.BlockHostingASN
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = s.preferences.EffectiveBrowserHomeURL()
 	s.mu.Unlock()

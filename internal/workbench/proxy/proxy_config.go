@@ -111,6 +111,17 @@ func (s *Service) changeProxy(action string, in ProxyInput, resumeVersion *uint6
 			p.Selected = ""
 			p.Chain = nil
 		}
+		// Prune orphaned dedicated listeners referencing removed source nodes so
+		// Mihomo config rendering never breaks permanently after source deletion.
+		if len(p.Listeners) > 0 {
+			kept := p.Listeners[:0]
+			for _, l := range p.Listeners {
+				if _, ok := p.Find(l.NodeID); ok {
+					kept = append(kept, l)
+				}
+			}
+			p.Listeners = kept
+		}
 	} else if action == "edit" {
 		if index < 0 {
 			return errors.New("订阅来源不存在")
@@ -176,6 +187,15 @@ func (s *Service) changeProxy(action string, in ProxyInput, resumeVersion *uint6
 		}
 		if _, ok := p.Find(p.Selected); !ok {
 			p.Selected = ""
+		}
+		if len(p.Listeners) > 0 {
+			kept := p.Listeners[:0]
+			for _, l := range p.Listeners {
+				if _, ok := p.Find(l.NodeID); ok {
+					kept = append(kept, l)
+				}
+			}
+			p.Listeners = kept
 		}
 	}
 	if cfg.ProxyRevision != "" && cfg.ProxyURL == p.Endpoint() {
@@ -308,6 +328,9 @@ func (s *Service) applyProxy(p managedproxy.Store, old cage.Config, resumeVersio
 	// Changing the endpoint requires an environment restart; node-only switches
 	// keep its SSH sessions and VM alive and revoke the gate synchronously.
 	restartVM := s.vmRunning() && old.ProxyURL != p.Endpoint()
+	if s.deps.Safety != nil {
+		s.deps.Safety.CancelMonitor()
+	}
 	if err := s.CloseProxyGate("代理节点切换中，旧连接及检测授权已关闭"); err != nil {
 		return err
 	}
@@ -328,6 +351,15 @@ func (s *Service) applyProxy(p managedproxy.Store, old cage.Config, resumeVersio
 		if returned != nil && !committed {
 			_ = previous.Save(profile)
 			_ = core.WritePrivate(configPath, old)
+			// Restore previous working proxy core so a failed node/core switch
+			// does not leave the user completely offline.
+			if previous.Selected != "" {
+				if _, ok := previous.Find(previous.Selected); ok {
+					restoreCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					_ = startProxyCore(restoreCtx, profile, previous)
+					cancel()
+				}
+			}
 		}
 	}()
 	p.Revision = managedproxy.Token()

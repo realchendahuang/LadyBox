@@ -19,7 +19,7 @@ export function EnvironmentShield({
       className={`environment-shield shrink-0 ${healthy ? "healthy text-success" : ""} ${className}`.trim()}
       role="img"
       aria-label={healthy ? "环境运行正常，网络检查通过" : "Lady Box 环境"}
-      strokeWidth={1.8}
+      strokeWidth={1.65}
     />
   );
 }

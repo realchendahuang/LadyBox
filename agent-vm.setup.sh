@@ -186,7 +186,7 @@ has_prebaked_image() {
 
 echo "Installing base packages..."
 base_pkgs=(
-  git curl jq zsh
+  git curl jq zsh tmux
   wget build-essential pkgconf patch
   ripgrep fd-find htop
   unzip zip
@@ -287,14 +287,19 @@ SAVEHIST=10000
 setopt INC_APPEND_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE
 ZSHRC
 # shellcheck disable=SC2016
-echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.zshenv
-
-# Auto-source ~/.agent-vm.env if present. The host pushes ~/.agent-vm/env into
-# this path on every `agent-vm` invocation (see _agent_vm_ensure_running), so
-# tokens/API keys defined there propagate to every shell in the VM. `set -a`
-# auto-exports each KEY=value line, so the file content stays a plain dotenv.
+echo 'export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH' >> ~/.zshenv
 # shellcheck disable=SC2016
 echo '[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }' >> ~/.zshenv
+# Mirror PATH and ~/.agent-vm.env into bash login/interactive profiles so bash-launched
+# terminals (used by workbench shells & Claude CLI wrappers) see identical tooling as zsh.
+cat >> ~/.bashrc <<'BASHRC'
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }
+BASHRC
+if [ ! -f ~/.bash_profile ] || ! grep -q '\.bashrc' ~/.bash_profile 2>/dev/null; then
+  # shellcheck disable=SC2016
+  printf '\n[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >> ~/.bash_profile
+fi
 
 # Point language package/build caches to the VM-local disk by default so high
 # small-file I/O never crosses host/guest file shares unless overridden.
@@ -333,6 +338,8 @@ else
 fi
 # shellcheck disable=SC2016
 echo 'eval "$(~/.local/bin/mise activate zsh)"' >> ~/.zshenv
+# shellcheck disable=SC2016
+echo '[ -x "$HOME/.local/bin/mise" ] && eval "$("$HOME/.local/bin/mise" activate bash)"' >> ~/.bashrc
 
 if [[ "$INSTALL_DOCKER" == "1" ]]; then
   if has_prebaked_image && ! packages_missing docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin pigz; then
@@ -398,7 +405,13 @@ if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
     cage_install_chromium
     chromium_binary=/usr/local/lib/workbench-browser/chromium
   else
-    chromium_packages=(chromium chromium-l10n fonts-liberation fonts-dejavu-core xvfb xauth)
+    chromium_packages=(
+      chromium chromium-l10n
+      fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+      fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea
+      pulseaudio pulseaudio-utils
+      xvfb xauth
+    )
     if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
       cage_cache_chromium --no-install-recommends "${chromium_packages[@]}"
     fi

@@ -4,11 +4,13 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 func TestBrowserEventsAndLoopPublishControlWS(t *testing.T) {
@@ -72,5 +74,34 @@ func TestBrowserEventsAndLoopPublishControlWS(t *testing.T) {
 	}
 	if got[2].Payload.EventID != "8" || got[3].Payload.EventID != "9" {
 		t.Fatalf("unexpected event IDs: %+v %+v", got[2].Payload, got[3].Payload)
+	}
+}
+
+func TestBrowserStateForHostAcceptsRedactedWorkspaceDownloads(t *testing.T) {
+	env := newTestEnv(t)
+	envDir := t.TempDir()
+	env.guest.envDir = envDir
+
+	const id = "550e8400-e29b-41d4-a716-446655440000"
+	const badID = "550e8400-e29b-41d4-a716-446655440001"
+	payload := []byte(`{"tabs":[],"downloads":[` +
+		`{"id":"` + id + `","name":"report.pdf","state":"saved","path":"/home/devuser/Workspace/Downloads/report.pdf"},` +
+		`{"id":"` + badID + `","name":"escape.pdf","state":"saved","path":"/home/../Workspace/Downloads/escape.pdf"}` +
+		`]}`)
+
+	out, err := env.svc.BrowserStateForHost(payload)
+	if err != nil {
+		t.Fatalf("BrowserStateForHost failed: %v", err)
+	}
+	saved, err := core.ReadSavedDownload(env.rt.Profile(), id)
+	wantHostPath := filepath.Join(envDir, "Downloads", "report.pdf")
+	if err != nil || saved.Path != wantHostPath {
+		t.Fatalf("expected persisted download at %q, got %+v (%v)", wantHostPath, saved, err)
+	}
+	if _, err := core.ReadSavedDownload(env.rt.Profile(), badID); err == nil {
+		t.Fatal("traversal guest path was persisted")
+	}
+	if !strings.Contains(string(out), wantHostPath) {
+		t.Fatalf("expected rewritten host path %q in response, got %s", wantHostPath, string(out))
 	}
 }

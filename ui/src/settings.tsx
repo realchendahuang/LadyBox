@@ -9,14 +9,16 @@ import {
   Info,
   LoaderCircle,
   type LucideIcon,
-  Package,
   Palette,
   RotateCcw,
   Shield,
   SlidersHorizontal,
+  UsersRound,
+  Wrench,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import type { ClaudeAccountsTabLike, UseClaudeAccountsResult } from "./claude-accounts";
 import type { EnvironmentStorageStatus } from "./environment-storage";
 import { type ExitLocationObservation, type ExitPolicy, ExitPolicyFields } from "./exit-policy";
 import {
@@ -30,6 +32,7 @@ import {
 } from "./features/settings/SettingsPrimitives";
 import { SettingsSearch, type SettingsSearchSelection } from "./features/settings/SettingsSearch";
 import { InlineSelect } from "./inline-select";
+import { AnimatedPill, LayoutGroup } from "./motion";
 import {
   BTN_PRIMARY,
   BTN_QUIET,
@@ -60,6 +63,9 @@ const AppearanceSettings = lazy(() =>
 const ArchivedSessions = lazy(() =>
   import("./cli-sessions").then((mod) => ({ default: mod.ArchivedSessions })),
 );
+const ClaudeAccountsPanel = lazy(() =>
+  import("./claude-accounts").then((mod) => ({ default: mod.ClaudeAccountsPanel })),
+);
 const DiagnosticSettings = lazy(() =>
   import("./diagnostic-settings").then((mod) => ({ default: mod.DiagnosticSettings })),
 );
@@ -83,6 +89,7 @@ export type SettingsSectionId =
   | "general"
   | "appearance"
   | "region"
+  | "claude-accounts"
   | "network"
   | "resources"
   | "maintenance"
@@ -101,6 +108,7 @@ export interface SettingsValues {
   claude_terminal_command?: string;
   clock_12_hour?: boolean;
   balanced_display?: boolean;
+  lock_standard_resolution?: boolean;
   browser_home_url?: string;
   workspace?: string;
   [key: string]: unknown;
@@ -133,6 +141,9 @@ export interface SettingsStatus extends EnvironmentStorageStatus, ProxySettingsS
 export interface SettingsPanelProps {
   current: SettingsValues;
   status: SettingsStatus;
+  claudeProfiles?: UseClaudeAccountsResult;
+  tabs?: ClaudeAccountsTabLike[];
+  onLoginClaudeAccount?: (id?: string) => Promise<unknown>;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
@@ -145,26 +156,23 @@ const SECTION_GROUPS: ReadonlyArray<{
   items: ReadonlyArray<readonly [SettingsSectionId, string, LucideIcon]>;
 }> = [
   {
-    id: "basics",
-    label: "基础设置",
+    id: "preferences",
+    label: "偏好设置",
     items: [
       ["general", "通用", SlidersHorizontal],
       ["appearance", "外观", Palette],
-      ["region", "时区与语言", Globe],
+      ["region", "语言与时区", Globe],
     ],
   },
   {
-    id: "network",
-    label: "网络与安全",
-    items: [["network", "网络与代理", Shield]],
-  },
-  {
-    id: "data",
-    label: "环境与数据",
+    id: "environment",
+    label: "隔离环境",
     items: [
+      ["claude-accounts", "Claude 账号", UsersRound],
+      ["network", "网络与代理", Shield],
       ["resources", "资源与存储", Cpu],
-      ["maintenance", "组件与清理", Package],
       ["archived-sessions", "归档会话", Archive],
+      ["maintenance", "维护与诊断", Wrench],
     ],
   },
 ];
@@ -232,6 +240,9 @@ export function resolveInitialSection(
       if (status.storage_recovery?.required) return "resources";
       if (status.environment_update_required) return "maintenance";
       return "resources";
+    case "accounts":
+    case "claude-accounts":
+      return "claude-accounts";
     case "appearance":
     case "region":
     case "network":
@@ -247,6 +258,14 @@ export function resolveInitialSection(
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function serializeSettingsValues(values: SettingsValues): string {
+  return JSON.stringify({
+    ...values,
+    browser_home_url: undefined,
+    exit_policy: canonicalExitPolicy(values.exit_policy),
+  });
 }
 
 function ProxySearchTargetBlock({ children }: { children: React.ReactNode }) {
@@ -267,6 +286,9 @@ function ProxySearchTargetBlock({ children }: { children: React.ReactNode }) {
 export function SettingsPanel({
   current,
   status,
+  claudeProfiles,
+  tabs = [],
+  onLoginClaudeAccount,
   onClose,
   onSaved,
   onConfirm,
@@ -280,6 +302,7 @@ export function SettingsPanel({
 
   const [proxyDirty, setProxyDirty] = useState(false);
   const [resourceDirty, setResourceDirty] = useState(false);
+  const [cacheExpanded, setCacheExpanded] = useState(false);
   const [draft, setDraft] = useState<SettingsValues>({ ...current });
   const [section, setSection] = useState<SettingsSectionId>(() =>
     resolveInitialSection(initialSection, status),
@@ -313,17 +336,21 @@ export function SettingsPanel({
   const probing = probeMutation.isPending;
   const submitting = saveMutation.isPending || restoreMutation.isPending;
 
-  const changed =
-    JSON.stringify({
-      ...draft,
-      browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(draft.exit_policy),
-    }) !==
-    JSON.stringify({
-      ...current,
-      browser_home_url: undefined,
-      exit_policy: canonicalExitPolicy(current.exit_policy),
-    });
+  const currentSnapshot = useMemo(() => serializeSettingsValues(current), [current]);
+  const draftSnapshot = useMemo(() => serializeSettingsValues(draft), [draft]);
+  const changed = draftSnapshot !== currentSnapshot;
+  const lastSyncedSnapshotRef = useRef(currentSnapshot);
+  const syncOnNextCurrentRef = useRef(false);
+
+  useEffect(() => {
+    if (currentSnapshot === lastSyncedSnapshotRef.current) return;
+    const isDraftClean = draftSnapshot === lastSyncedSnapshotRef.current;
+    if (isDraftClean || syncOnNextCurrentRef.current) {
+      syncOnNextCurrentRef.current = false;
+      lastSyncedSnapshotRef.current = currentSnapshot;
+      setDraft({ ...current });
+    }
+  }, [current, currentSnapshot, draftSnapshot]);
 
   const environmentChanged = (
     ["dns_url", "timezone", "locale", "browser_language", "auto_timezone", "exit_policy"] as const
@@ -348,6 +375,8 @@ export function SettingsPanel({
   };
 
   const resetDraft = () => {
+    lastSyncedSnapshotRef.current = currentSnapshot;
+    syncOnNextCurrentRef.current = false;
     setDraft({ ...current });
     setProbe(null);
     setProbeFailed(false);
@@ -384,6 +413,17 @@ export function SettingsPanel({
     ) {
       return false;
     }
+    if (
+      nextId !== section &&
+      resourceDirty &&
+      !(await onConfirm({
+        title: "放弃尚未保存的资源配额修改？",
+        body: "离开当前分栏将丢弃未保存的内存与 CPU 配额调整。",
+        confirm: "放弃修改",
+      }))
+    ) {
+      return false;
+    }
     setSection(nextId);
     return true;
   };
@@ -392,9 +432,13 @@ export function SettingsPanel({
     if (jobId && status.job?.id === jobId && !status.job.running) {
       setJobId("");
       if (status.job.error || status.job.canceled) {
-        if (status.job.settings_saved) void onSaved();
+        if (status.job.settings_saved) {
+          syncOnNextCurrentRef.current = true;
+          void onSaved();
+        }
         setError(status.job.error || status.job.message || "");
       } else {
+        syncOnNextCurrentRef.current = true;
         void onSaved();
         if (!proxyDirty) onClose();
       }
@@ -547,10 +591,10 @@ export function SettingsPanel({
       <button
         type="button"
         key={id}
-        className={`flex items-center justify-start w-full h-8 px-2.5 gap-2 border-0 rounded-md text-sm cursor-[var(--control-cursor,pointer)] [&_svg]:flex-none ${
+        className={`relative z-0 flex items-center justify-start w-full h-9 px-3 gap-2.5 border-0 rounded-[10px] text-[13.5px] cursor-[var(--control-cursor,pointer)] transition-colors duration-[80ms] [&_svg]:flex-none ${
           selected
-            ? "selected bg-selected text-strong font-medium [&_svg]:text-strong"
-            : "bg-transparent text-muted hover:not-disabled:bg-hover hover:not-disabled:text-strong [&_svg]:text-muted"
+            ? "selected text-strong font-medium [&_svg]:text-accent"
+            : "bg-transparent text-muted hover:not-disabled:bg-hover/70 hover:not-disabled:text-strong [&_svg]:text-subtle hover:not-disabled:[&_svg]:text-muted"
         }`}
         aria-current={selected ? "page" : undefined}
         onClick={() => {
@@ -558,8 +602,11 @@ export function SettingsPanel({
           void selectSection(id);
         }}
       >
-        <Icon size={15} />
-        <span className="truncate">{label}</span>
+        {selected && (
+          <AnimatedPill layoutId="settings-sidebar-active" className="motion-pill--elevated" />
+        )}
+        <Icon size={15} strokeWidth={1.55} className="relative z-10" aria-hidden="true" />
+        <span className="relative z-10 truncate">{label}</span>
       </button>
     );
   };
@@ -570,67 +617,82 @@ export function SettingsPanel({
         className="settings-page fixed inset-0 z-20 flex bg-sidebar text-base"
         aria-label="设置"
       >
-        <aside className="settings-sidebar w-[244px] flex-[0_0_244px] max-[760px]:w-[192px] max-[760px]:basis-[192px] flex flex-col px-2.5 pb-3 pt-3 select-none overflow-y-auto">
+        <aside className="settings-sidebar w-[264px] flex-[0_0_264px] max-[800px]:w-[216px] max-[800px]:basis-[216px] flex flex-col px-3.5 pb-4 pt-4 select-none overflow-y-auto">
           <button
             id="settings-back"
             type="button"
             aria-label="返回工作台"
-            className="back-to-workspace flex items-center justify-between w-full h-8 px-2.5 mb-2 border-0 rounded-md bg-hover/70 hover:bg-selected text-xs font-medium text-muted hover:text-strong cursor-[var(--control-cursor,pointer)]"
+            className="back-to-workspace claude-spring-press flex items-center justify-between w-full h-8 px-3 rounded-[9px] border-0 bg-transparent hover:bg-hover/75 text-xs font-medium text-muted hover:text-strong cursor-[var(--control-cursor,pointer)]"
             onClick={() => void close()}
           >
-            <span className="inline-flex items-center gap-1.5">
-              <ArrowLeft size={14} />
+            <span className="inline-flex items-center gap-2">
+              <ArrowLeft size={14} strokeWidth={1.6} aria-hidden="true" />
               返回工作台
             </span>
-            <kbd className="text-2xs px-1.5 py-0.5 rounded-xs border border-ds-card-border bg-paper/70 text-subtle font-sans">
+            <kbd className="text-[10.5px] px-1.5 py-0.5 rounded-[5px] bg-chrome-dark/70 text-subtle font-mono tabular-nums">
               Esc
             </kbd>
           </button>
 
-          <div className="mb-3">
+          <div className="px-3 mt-3.5 mb-3">
+            <h1 className="font-serif m-0 text-[21px] leading-[1.2] font-medium tracking-[-0.015em] text-strong">
+              设置
+            </h1>
+          </div>
+
+          <div className="mb-5">
             <SettingsSearch onSelect={(selection) => void handleSearchSelect(selection)} />
           </div>
 
-          <nav aria-label="设置导航" className="flex flex-col flex-1 min-h-0">
-            <div className="space-y-4">
-              {SECTION_GROUPS.map((group) => (
-                <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
-                  <div
-                    id={`settings-nav-group-${group.id}`}
-                    className="px-2.5 pb-1 text-xs font-medium text-muted"
-                  >
-                    {group.label}
-                  </div>
-                  <div className="space-y-0.5">
-                    {group.items.map(([id, label, Icon]) => renderNavItem(id, label, Icon))}
-                  </div>
-                </section>
-              ))}
-            </div>
+          <LayoutGroup id="settings-sidebar-nav">
+            <nav aria-label="设置导航" className="flex flex-col flex-1 min-h-0">
+              <div className="space-y-6">
+                {SECTION_GROUPS.map((group) => (
+                  <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
+                    <div
+                      id={`settings-nav-group-${group.id}`}
+                      className="px-3 pb-1.5 text-[11.5px] font-medium tracking-[0.02em] text-subtle"
+                    >
+                      {group.label}
+                    </div>
+                    <div className="space-y-1">
+                      {group.items.map(([id, label, Icon]) => renderNavItem(id, label, Icon))}
+                    </div>
+                  </section>
+                ))}
+              </div>
 
-            <div className="mt-auto pt-2 border-t border-ds-hairline/70">
-              {renderNavItem("about", "关于", Info)}
-            </div>
-          </nav>
+              <div className="mt-auto pt-4 border-t border-ds-hairline/75">
+                {renderNavItem("about", "关于", Info)}
+              </div>
+            </nav>
+          </LayoutGroup>
         </aside>
 
-        <div className="settings-main flex-1 min-w-0 min-h-0 flex flex-col pt-1.5 pr-1.5 pb-1.5 pl-0">
-          <div className="settings-panel-frame relative flex-1 min-h-0 flex flex-col rounded-xl border border-ds-card-border bg-paper overflow-hidden">
-            <div className="h-8 flex-none macos-titlebar-drag" />
+        <div className="settings-main flex-1 min-w-0 min-h-0 flex flex-col pt-2 pr-2 pb-2 pl-0">
+          <div className="settings-panel-frame relative flex-1 min-h-0 flex flex-col rounded-[16px] border border-ds-card-border bg-paper shadow-xs overflow-hidden">
+            <div className="h-9 flex-none macos-titlebar-drag" />
             <div
-              className="settings-content flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-8 pb-10 pt-0 max-[760px]:px-5 max-[760px]:pb-7"
+              className="settings-content tn-prose-cjk flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-12 pb-16 pt-1 max-[920px]:px-8 max-[640px]:px-5 max-[640px]:pb-10"
               ref={contentRef}
             >
               <div
                 key={section}
-                className="settings-section-stage mx-auto w-full max-w-[780px] space-y-7"
+                className="settings-section-stage mx-auto w-full max-w-[820px] space-y-8"
               >
                 {section === "general" && (
                   <>
-                    <SettingsPageHeader title="通用" />
+                    <SettingsPageHeader
+                      title="通用"
+                      subtitle="调整工作区默认形态、终端交互方式与常用快捷键"
+                    />
 
                     <SettingsGroup title="Claude 工作区">
-                      <SettingsRow label="默认模式" searchId="general.workspaceMode">
+                      <SettingsRow
+                        label="默认模式"
+                        meta="打开项目时默认进入的工作台布局形态"
+                        searchId="general.workspaceMode"
+                      >
                         <SettingsSegmented
                           ariaLabel="默认工作区模式"
                           value={workspaceMode}
@@ -638,7 +700,11 @@ export function SettingsPanel({
                           onChange={(next) => setWorkspaceMode(next, true)}
                         />
                       </SettingsRow>
-                      <SettingsRow label="项目保活" searchId="general.lruLimit">
+                      <SettingsRow
+                        label="项目保活"
+                        meta="切换项目时后台驻留的 IDE 实例数量上限"
+                        searchId="general.lruLimit"
+                      >
                         <SettingsSegmented
                           ariaLabel="多项目内存保活上限"
                           value={String(lruLimit) as "1" | "2" | "3"}
@@ -651,6 +717,7 @@ export function SettingsPanel({
                     <SettingsGroup title="交互与终端">
                       <SettingsRow
                         label="启动命令"
+                        meta="新建终端标签页时默认执行的 CLI 命令"
                         htmlFor="settings-claude-command"
                         searchId="general.claudeCommand"
                       >
@@ -664,11 +731,15 @@ export function SettingsPanel({
                           spellCheck={false}
                           autoComplete="off"
                           disabled={busy}
-                          className={`${INPUT_BASE} w-[220px] max-w-full h-[30px] px-2.5 text-xs font-mono`}
+                          className={`${INPUT_BASE} w-[228px] max-w-full h-8 px-3 text-xs font-mono`}
                         />
                       </SettingsRow>
 
-                      <SettingsRow label="键盘映射" searchId="general.keyboard">
+                      <SettingsRow
+                        label="键盘映射"
+                        meta="在隔离客机内优先遵循 macOS 或 Linux 原生快捷键"
+                        searchId="general.keyboard"
+                      >
                         <SettingsSegmented
                           ariaLabel="键盘映射"
                           value={activeKeyboard}
@@ -678,7 +749,11 @@ export function SettingsPanel({
                         />
                       </SettingsRow>
 
-                      <SettingsRow label="时间格式" searchId="general.clockFormat">
+                      <SettingsRow
+                        label="时间格式"
+                        meta="状态栏与环境时钟采用 24 小时制或 12 小时制"
+                        searchId="general.clockFormat"
+                      >
                         <SettingsSegmented
                           ariaLabel="时间显示格式"
                           value={draft.clock_12_hour ? "12" : "24"}
@@ -689,7 +764,11 @@ export function SettingsPanel({
                       </SettingsRow>
 
                       {typeof current.balanced_display === "boolean" && (
-                        <SettingsRow label="优先流畅" searchId="general.balancedDisplay">
+                        <SettingsRow
+                          label="优先流畅"
+                          meta="动态平衡远程桌面画面帧率与渲染清晰度"
+                          searchId="general.balancedDisplay"
+                        >
                           <input
                             type="checkbox"
                             role="switch"
@@ -702,17 +781,36 @@ export function SettingsPanel({
                           />
                         </SettingsRow>
                       )}
+
+                      <SettingsRow
+                        label="锁定标准显示器分辨率（1920×1080）"
+                        meta="防封加分项（+4分）：固定标准 1920×1080 桌面与正常窗框，停止实时 xrandr 分辨率抖动并由前端缩放适配"
+                        searchId="general.lockStandardResolution"
+                      >
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-label="锁定标准显示器分辨率"
+                          aria-checked={Boolean(draft.lock_standard_resolution)}
+                          checked={Boolean(draft.lock_standard_resolution)}
+                          disabled={busy}
+                          onChange={(event) =>
+                            update("lock_standard_resolution", event.target.checked)
+                          }
+                          className={SWITCH_BASE}
+                        />
+                      </SettingsRow>
                     </SettingsGroup>
 
                     <SettingsCollapsible title="快捷键" searchId="general.shortcuts">
-                      <div className="grid grid-cols-2 max-[560px]:grid-cols-1 gap-x-6 gap-y-2 text-xs">
+                      <div className="grid grid-cols-2 max-[560px]:grid-cols-1 gap-2.5 text-xs">
                         {WORKBENCH_SHORTCUTS.map(([label, key]) => (
                           <div
                             key={label}
-                            className="flex items-center justify-between gap-2 py-1 text-ink"
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-[9px] bg-chrome/55 dark:bg-chrome-dark/55 border border-ds-hairline/65 text-ink"
                           >
                             <span className="text-muted">{label}</span>
-                            <kbd className="px-1.5 py-0.5 border border-ds-card-border rounded-xs bg-paper text-2xs font-mono tabular-nums text-strong">
+                            <kbd className="px-2 py-0.5 border border-ds-card-border rounded-[5px] bg-[var(--claude-bg-elevated)] text-[11px] font-mono tabular-nums text-strong shadow-xs">
                               {shortcut(key)}
                             </kbd>
                           </div>
@@ -730,14 +828,21 @@ export function SettingsPanel({
 
                 {section === "region" && (
                   <>
-                    <SettingsPageHeader title="时区与语言" />
+                    <SettingsPageHeader
+                      title="语言与时区"
+                      subtitle="保持隔离客机时区、系统区域与浏览器语言和出口地区一致"
+                    />
 
-                    <SettingsGroup ariaLabel="时区与语言">
-                      <SettingsRow label="自动时区" searchId="region.autoTimezone">
+                    <SettingsGroup ariaLabel="语言与时区">
+                      <SettingsRow
+                        label="自动时区"
+                        meta="根据当前代理出口位置自动探测并匹配客机时区"
+                        searchId="region.autoTimezone"
+                      >
                         <div className="flex items-center gap-2.5">
                           {draft.auto_timezone && (
-                            <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-                              <span className="tabular-nums">
+                            <span className="inline-flex items-center gap-2 text-xs text-muted">
+                              <span className="tabular-nums font-mono">
                                 {probe ? probe.timezone : "未检测"}
                               </span>
                               <button
@@ -763,27 +868,71 @@ export function SettingsPanel({
                         </div>
                       </SettingsRow>
 
-                      <SettingsRow label="系统时区" searchId="region.timezone">
-                        <InlineSelect
-                          editable
-                          aria-label={draft.auto_timezone ? "将应用的时区" : "系统时区"}
-                          value={draft.timezone ?? "Etc/UTC"}
-                          disabled={busy || Boolean(draft.auto_timezone)}
-                          className="w-[220px] max-w-full text-sm"
-                          onValueChange={(next) => update("timezone", next)}
-                        >
-                          {zones.map((zone) => (
-                            <option key={zone} value={zone} />
-                          ))}
-                        </InlineSelect>
+                      <SettingsRow
+                        label="系统时区"
+                        meta="隔离环境内的系统时钟与终端日志时区；习惯北京时间可一键选安全东八区（与北京时间分秒一致，防封 +4 分）"
+                        searchId="region.timezone"
+                      >
+                        <div className="flex flex-col items-end gap-1.5">
+                          <InlineSelect
+                            editable
+                            aria-label={draft.auto_timezone ? "将应用的时区" : "系统时区"}
+                            value={draft.timezone ?? "Etc/UTC"}
+                            disabled={busy || Boolean(draft.auto_timezone)}
+                            className="w-[228px] max-w-full text-sm"
+                            onValueChange={(next) => update("timezone", next)}
+                          >
+                            {zones.map((zone) => (
+                              <option key={zone} value={zone} />
+                            ))}
+                          </InlineSelect>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              className={BTN_QUIET}
+                              disabled={busy}
+                              onClick={() => {
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  auto_timezone: false,
+                                  timezone: "Asia/Singapore",
+                                }));
+                                setProbeFailed(false);
+                                setError("");
+                              }}
+                            >
+                              安全东八区 · 新加坡
+                            </button>
+                            <button
+                              type="button"
+                              className={BTN_QUIET}
+                              disabled={busy}
+                              onClick={() => {
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  auto_timezone: false,
+                                  timezone: "Asia/Taipei",
+                                }));
+                                setProbeFailed(false);
+                                setError("");
+                              }}
+                            >
+                              安全东八区 · 台北
+                            </button>
+                          </div>
+                        </div>
                       </SettingsRow>
 
-                      <SettingsRow label="系统语言" searchId="region.locale">
+                      <SettingsRow
+                        label="系统语言"
+                        meta="客机终端与底层命令行工具使用的默认区域设置"
+                        searchId="region.locale"
+                      >
                         <InlineSelect
                           aria-label="系统语言"
                           value={localeValue}
                           disabled={busy}
-                          className="w-[220px] max-w-full text-sm"
+                          className="w-[228px] max-w-full text-sm"
                           onValueChange={(next) => update("locale", next)}
                         >
                           {PRESET_LOCALES.map(([value, label]) => (
@@ -797,12 +946,16 @@ export function SettingsPanel({
                         </InlineSelect>
                       </SettingsRow>
 
-                      <SettingsRow label="网页语言" searchId="region.browserLanguage">
+                      <SettingsRow
+                        label="网页语言"
+                        meta="内置浏览器向站点发送的首选语言标头"
+                        searchId="region.browserLanguage"
+                      >
                         <InlineSelect
                           aria-label="网页首选语言"
                           value={browserLangValue}
                           disabled={busy}
-                          className="w-[220px] max-w-full text-sm"
+                          className="w-[228px] max-w-full text-sm"
                           onValueChange={(next) => update("browser_language", next)}
                         >
                           {PRESET_BROWSER_LANGUAGES.map(([value, label]) => (
@@ -819,9 +972,38 @@ export function SettingsPanel({
                   </>
                 )}
 
+                {section === "claude-accounts" && (
+                  <>
+                    <SettingsPageHeader
+                      title="Claude 账号"
+                      subtitle="在隔离环境内维护多账号登录态、配额用量与新会话调度策略"
+                    />
+                    {claudeProfiles ? (
+                      <Suspense fallback={null}>
+                        <ClaudeAccountsPanel
+                          store={claudeProfiles}
+                          tabs={tabs}
+                          onConfirm={onConfirm}
+                          running={Boolean(status.vm_running)}
+                          environmentBusy={busy}
+                          login={async (id) => {
+                            onClose();
+                            return onLoginClaudeAccount?.(id);
+                          }}
+                        />
+                      </Suspense>
+                    ) : (
+                      <p className="text-sm text-muted m-0">当前上下文未连接账号管理服务。</p>
+                    )}
+                  </>
+                )}
+
                 {section === "network" && (
                   <>
-                    <SettingsPageHeader title="网络与代理" />
+                    <SettingsPageHeader
+                      title="网络与代理"
+                      subtitle="管理内置代理链路、加密 DNS 与防泄漏出口守卫"
+                    />
 
                     <Suspense fallback={null}>
                       <ProxySearchTargetBlock>
@@ -852,28 +1034,29 @@ export function SettingsPanel({
                       <SettingsGroup title="DNS 与出口" ariaLabel="IP 变化规则">
                         <SettingsRow
                           label="加密 DNS"
+                          meta="通过 DoH 加密解析域名，避免本地 DNS 泄漏"
                           htmlFor="settings-dns-url"
                           searchId="network.dnsUrl"
                         >
-                          <div className="flex items-center gap-1.5 w-[340px] max-w-full">
+                          <div className="flex items-center gap-2 w-[356px] max-w-full">
                             <input
                               id="settings-dns-url"
                               aria-label="加密 DNS"
                               value={draft.dns_url ?? ""}
                               onChange={(e) => update("dns_url", e.target.value)}
                               spellCheck="false"
-                              className={`${INPUT_BASE} flex-1 min-w-0 h-[30px] px-2.5 text-xs font-mono`}
+                              className={`${INPUT_BASE} flex-1 min-w-0 h-8 px-3 text-xs font-mono`}
                             />
                             <button
                               type="button"
-                              className={BTN_QUIET}
+                              className={`${BTN_QUIET} h-8 px-3`}
                               disabled={busy}
                               onClick={() => void check()}
                             >
                               {probing ? (
                                 <LoaderCircle size={12} className="spin" />
                               ) : (
-                                <Globe2 size={12} />
+                                <Globe2 size={12} strokeWidth={1.65} />
                               )}
                               验证
                             </button>
@@ -891,7 +1074,11 @@ export function SettingsPanel({
                           probing={probing}
                         />
 
-                        <SettingsRow label="拦截机房 / VPN" searchId="network.blockHostingAsn">
+                        <SettingsRow
+                          label="拦截机房 / VPN"
+                          meta="检测到数据中心或常见 VPN ASN 出口时自动阻断放行"
+                          searchId="network.blockHostingAsn"
+                        >
                           <input
                             role="switch"
                             aria-label="拦截机房 / VPN"
@@ -911,6 +1098,7 @@ export function SettingsPanel({
                   <>
                     <SettingsPageHeader
                       title="资源与存储"
+                      subtitle="以可视化装备调校客机内存能量、算力核心与本地存储位置"
                       actions={
                         status.can_restore ? (
                           <button
@@ -919,7 +1107,7 @@ export function SettingsPanel({
                             disabled={busy}
                             onClick={() => void restoreConfig()}
                           >
-                            <RotateCcw size={12} />
+                            <RotateCcw size={12} strokeWidth={1.65} />
                             恢复上一配置
                           </button>
                         ) : null
@@ -941,16 +1129,47 @@ export function SettingsPanel({
 
                 {section === "maintenance" && (
                   <>
-                    <SettingsPageHeader title="组件与清理" />
+                    <SettingsPageHeader
+                      title="维护与诊断"
+                      subtitle="管理隔离环境运行时工具链，安全清理客机缓存并导出脱敏诊断日志"
+                    />
 
                     <Suspense fallback={null}>
                       {!status.storage_recovery?.required && (
-                        <>
-                          <EnvironmentVersions status={status} onConfirm={onConfirm} />
-                          <EnvironmentCache status={status} onConfirm={onConfirm} />
-                        </>
+                        <EnvironmentVersions status={status} onConfirm={onConfirm} />
                       )}
-                      <DiagnosticSettings />
+
+                      <section className="settings-group" aria-label="维护与排障工具">
+                        <div className="flex items-center justify-between gap-3 px-1 mb-3 min-h-[22px]">
+                          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">
+                            清理与诊断
+                          </h3>
+                        </div>
+                        <div className="grid grid-cols-2 max-[680px]:grid-cols-1 gap-4 items-stretch">
+                          {!status.storage_recovery?.required && (
+                            <div
+                              className={
+                                cacheExpanded ? "col-span-2 max-[680px]:col-span-1" : "min-w-0"
+                              }
+                            >
+                              <EnvironmentCache
+                                status={status}
+                                onConfirm={onConfirm}
+                                onExpandedChange={setCacheExpanded}
+                              />
+                            </div>
+                          )}
+                          <div
+                            className={
+                              status.storage_recovery?.required || cacheExpanded
+                                ? "col-span-2 max-[680px]:col-span-1"
+                                : "min-w-0"
+                            }
+                          >
+                            <DiagnosticSettings />
+                          </div>
+                        </div>
+                      </section>
                     </Suspense>
                   </>
                 )}
@@ -994,7 +1213,7 @@ export function SettingsPanel({
             </div>
 
             {showFooter && (
-              <footer className="settings-footer border-t border-ds-hairline py-2.5 px-8 max-[760px]:px-5 flex items-center gap-2.5 bg-paper/95 backdrop-blur-sm flex-none">
+              <footer className="settings-footer border-t border-ds-hairline py-3 px-12 max-[920px]:px-8 max-[640px]:px-5 flex items-center gap-2.5 bg-[var(--claude-bg-elevated)]/95 backdrop-blur-sm flex-none">
                 <span className="mr-auto text-xs text-muted truncate">
                   {status.job?.running
                     ? status.job.message
@@ -1028,11 +1247,15 @@ export function SettingsPanel({
                 {changed && (
                   <button
                     type="button"
-                    className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 py-1 text-xs font-medium`}
+                    className={`${BTN_PRIMARY} min-h-control-sm h-8 px-3.5 py-1 text-xs font-medium`}
                     disabled={busy}
                     onClick={() => void save()}
                   >
-                    {busy ? <LoaderCircle size={12} className="spin" /> : <Check size={12} />}
+                    {busy ? (
+                      <LoaderCircle size={12} className="spin" />
+                    ) : (
+                      <Check size={12} strokeWidth={1.8} />
+                    )}
                     {environmentChanged && status.vm_running ? "保存并重启" : "保存设置"}
                   </button>
                 )}

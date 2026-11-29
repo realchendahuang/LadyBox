@@ -82,14 +82,15 @@ type Job struct {
 
 // Preferences stores user-configurable workbench behavior outside network config.
 type Preferences struct {
-	BalancedDisplay       bool   `json:"balanced_display"`
-	Workspace             string `json:"workspace"`
-	BrowserHomeURL        string `json:"browser_home_url"`
-	ClaudeTerminalCommand string `json:"claude_terminal_command"`
-	Keyboard              string `json:"keyboard"`
-	Clock12Hour           bool   `json:"clock_12_hour"`
-	AutoTimezone          bool   `json:"auto_timezone"`
-	BlockHostingASN       bool   `json:"block_hosting_asn"`
+	BalancedDisplay        bool   `json:"balanced_display"`
+	LockStandardResolution bool   `json:"lock_standard_resolution"`
+	Workspace              string `json:"workspace"`
+	BrowserHomeURL         string `json:"browser_home_url"`
+	ClaudeTerminalCommand  string `json:"claude_terminal_command"`
+	Keyboard               string `json:"keyboard"`
+	Clock12Hour            bool   `json:"clock_12_hour"`
+	AutoTimezone           bool   `json:"auto_timezone"`
+	BlockHostingASN        bool   `json:"block_hosting_asn"`
 }
 
 // EffectiveClaudeTerminalCommand returns the trimmed launcher command, defaulting to "claude".
@@ -141,10 +142,11 @@ type SavedProfile struct {
 
 // GuestCredentials stores the active guest control token and display scaling metadata.
 type GuestCredentials struct {
-	Token        string  `json:"token"`
-	VNCPassword  string  `json:"-"`
-	DisplayScale float64 `json:"display_scale"`
-	DynamicScale bool    `json:"dynamic_scale"`
+	Token                  string  `json:"token"`
+	VNCPassword            string  `json:"-"`
+	DisplayScale           float64 `json:"display_scale"`
+	DynamicScale           bool    `json:"dynamic_scale"`
+	LockStandardResolution bool    `json:"lock_standard_resolution,omitempty"`
 }
 
 // StorageRecoveryView describes whether environment storage recovery is required.
@@ -198,6 +200,18 @@ type AccountIsolationSummary struct {
 	BoundExitNode string `json:"bound_exit_node,omitempty"`
 	Status        string `json:"status"`
 	Enabled       bool   `json:"enabled"`
+	Banned        bool   `json:"banned,omitempty"`
+	Archived      bool   `json:"archived,omitempty"`
+}
+
+// ExitLedgerAlert describes a high-signal anti-ban risk detected from persisted account exit IP history.
+type ExitLedgerAlert struct {
+	Code      string `json:"code"`
+	Severity  string `json:"severity"`
+	AccountID string `json:"account_id,omitempty"`
+	IP        string `json:"ip,omitempty"`
+	Message   string `json:"message"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 // SafetySnapshot captures the public network safety report, gate state, and verified exit IP.

@@ -376,15 +376,26 @@ func TestEgressRestoresDomainFromDoHForGuestRawIPFlows(t *testing.T) {
 	_ = conn.Close()
 
 	// 2. Shared Anycast IP across two distinct domains avoids wrong-host rewrite.
+	// Closing an unused sniffConn must not initiate an upstream dial; writing
+	// non-SNI bytes dials the raw IP as fallback.
 	for _, domain := range []string{"alpha.example.com.", "beta.example.org."} {
 		if _, err := e.ExchangeDNS(context.Background(), new(dns.Msg).SetQuestion(domain, dns.TypeA)); err != nil {
 			t.Fatal(err)
 		}
 	}
+	unusedConn, err := e.DialContext(context.Background(), "tcp", "104.18.1.2:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unusedConn.Close()
+	if len(observedHosts) != 1 {
+		t.Fatalf("closing an unused sniffConn must not dial upstream: %v", observedHosts)
+	}
 	conn, err = e.DialContext(context.Background(), "tcp", "104.18.1.2:443")
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = conn.Write([]byte("GET / HTTP/1.0\r\n\r\n"))
 	_ = conn.Close()
 
 	if len(observedHosts) != 2 || observedHosts[0] != "claude.ai:443" || observedHosts[1] != "104.18.1.2:443" {

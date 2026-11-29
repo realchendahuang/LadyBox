@@ -39,6 +39,7 @@ export const queryKeys = {
   },
   safety: {
     all: () => [...queryKeys.all, "safety"] as const,
+    armor: () => [...queryKeys.safety.all(), "armor"] as const,
   },
   environment: {
     all: () => [...queryKeys.all, "environment"] as const,

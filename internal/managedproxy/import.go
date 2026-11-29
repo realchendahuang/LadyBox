@@ -116,7 +116,9 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		p["name"], p["udp"], p["ip-version"] = n.ID, false, "ipv4"
 		if v, exists := p["dialer-proxy"]; exists {
 			target, ok := v.(string)
-			if !ok || names[target] == "" {
+			if ok && strings.TrimSpace(target) == "" {
+				delete(p, "dialer-proxy")
+			} else if !ok || names[target] == "" {
 				issues[indexes[n.ID]].Reason = "代理链必须引用同一来源中成功导入的具体节点，不能引用 DIRECT 或选择分组"
 			} else {
 				p["dialer-proxy"] = names[target]

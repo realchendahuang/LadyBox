@@ -102,7 +102,7 @@ gboolean cage_bridge_received(WebKitUserContentManager *manager, JSCValue *value
     } else if (!strcmp(name, "exportDiagnostics")) {
         if (app.picker_open) cage_reply_error(reply, "请先完成当前文件窗口。");
         else {
-            char *path = cage_choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "导出诊断包", "cage-diagnostics.zip");
+            char *path = cage_choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "导出诊断包", "ladybox-diagnostics.zip");
             if (!path) cage_reply_json(reply, context, "{\"canceled\":true}");
             else {
                 const char *connection = cage_text_member(request, "connection_id");
@@ -143,24 +143,11 @@ gboolean cage_bridge_received(WebKitUserContentManager *manager, JSCValue *value
         }
     } else if (!strcmp(name, "saveBrowserDownload") || !strcmp(name, "browserDownloadAction")) {
         handle_download_action(name, request, reply, context);
-    } else if (!strcmp(name, "shareLocalProject")) {
-        const char *connection = cage_text_member(request, "connection_id"), *mode = cage_text_member(request, "mode");
-        if (app.picker_open || !*connection || (strcmp(mode, "read") && strcmp(mode, "write"))) {
-            cage_reply_error(reply, "请在云端工作台重新选择项目。");
-        } else {
-            const char *prompt = !strcmp(mode, "write") ? "云端 Lady Box 可以读取、修改和删除所选项目中的文件。" : "云端 Lady Box 可以读取所选项目中的文件。";
-            char *path = cage_choose_file(GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, prompt, NULL);
-            if (path) {
-                const char *args[] = {app.backend, "share-project", "--json", "--connection", connection, mode, path, NULL};
-                cage_backend_arguments(args, 90, cage_backend_reply_finished, cage_pending_reply(reply, context));
-            } else cage_reply_json(reply, context, "{\"canceled\":true}");
-            g_free(path);
-        }
     } else if (!strcmp(name, "chooseFolder")) {
         if (app.picker_open) cage_reply_error(reply, "请先完成当前文件选择。");
         else {
             const char *prompt = !strcmp(cage_text_member(request, "purpose"), "environmentStorage")
-                ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 Lady Box 共享。请选择具体项目。";
+                ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 LadyBox 共享。请选择具体项目。";
             char *path = cage_choose_file(GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, prompt, NULL);
             cage_reply_string(reply, context, path ? path : "");
             g_free(path);

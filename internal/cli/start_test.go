@@ -27,22 +27,37 @@ type guest struct {
 	fake     *vmtest.Fake
 	lost     bool
 	payloads []string
+	probed   []string
 	ran      [][]string
 }
 
 func (g *guest) shell(name string, o vm.ShellOpts) int {
+	v := g.fake.VMs[name]
+	primaryMP := ""
+	if v != nil && len(v.Mounts) > 0 {
+		primaryMP = v.Mounts[0].MountPoint
+		if primaryMP == "" {
+			primaryMP = paths.Guest(v.Mounts[0].Location)
+		}
+	}
 	if len(o.Args) > 2 && o.Args[0] == "sh" && o.Args[2] == probeScript {
 		b, _ := io.ReadAll(o.Stdin)
 		g.payloads = append(g.payloads, string(b))
+		if len(o.Args) > 4 {
+			g.probed = append(g.probed, o.Args[4])
+		}
 		fmt.Fprintln(o.Stdout, "env-ok")
-		if o.Args[6] != "" && !g.lost {
+		mountMatches := strings.Contains(name, "scratch") || (primaryMP != "" && len(o.Args) > 4 && o.Args[4] == primaryMP)
+		if o.Args[6] != "" && !g.lost && mountMatches {
 			fmt.Fprintln(o.Stdout, "share-ok")
 		}
-		v := g.fake.VMs[name]
-		if g.lost || v == nil || len(v.Mounts) == 0 && !strings.Contains(name, "scratch") || len(v.Mounts) > 0 && !v.Mounts[0].Writable {
+		if g.lost || v == nil || !mountMatches || len(v.Mounts) == 0 && !strings.Contains(name, "scratch") || len(v.Mounts) > 0 && !v.Mounts[0].Writable {
 			return 1
 		}
 		return 0
+	}
+	if o.Workdir != "" && primaryMP != "" && !strings.Contains(name, "scratch") && o.Workdir != primaryMP {
+		return 1
 	}
 	g.ran = append(g.ran, append([]string{o.Workdir}, o.Args...))
 	return 0
@@ -957,9 +972,13 @@ func TestCageAttachesUserDataDiskOnlyToPersistentWorkspace(t *testing.T) {
 		t.Fatalf("cage persistent run: %d %s", code, se.out())
 	}
 	name := vmname.Name(se.proj)
+	wantDisk := vm.UserDataDiskNameFor(name)
 	inst := se.fake.VMs[name]
-	if inst == nil || len(inst.AdditionalDisks) != 1 || inst.AdditionalDisks[0] != vm.UserDataDiskName {
-		t.Fatalf("expected userdata disk attached on persistent VM, got %+v", inst)
+	if inst == nil || len(inst.AdditionalDisks) != 1 || inst.AdditionalDisks[0] != wantDisk {
+		t.Fatalf("expected namespaced userdata disk %q attached on persistent VM, got %+v", wantDisk, inst)
+	}
+	if vm.UserDataDiskNameFor("other-instance") == wantDisk {
+		t.Fatalf("expected distinct userdata disk names per instance, got collision on %q", wantDisk)
 	}
 	if len(se.fake.VMs[vmname.Template].AdditionalDisks) != 0 {
 		t.Fatalf("base template must not attach userdata disk: %+v", se.fake.VMs[vmname.Template].AdditionalDisks)
@@ -1025,5 +1044,62 @@ func TestCagePersistsAuthorizedProjectMountsWhenVirtiofsSupported(t *testing.T) 
 	wantMP := guestprofile.LinuxProjectPath("/home/devuser", validRepo)
 	if inst.Mounts[1].Location != paths.Host(validRepo) || inst.Mounts[1].MountPoint != wantMP || !inst.Mounts[1].Writable {
 		t.Fatalf("unexpected project mount entry: %+v (want loc=%q mp=%q)", inst.Mounts[1], paths.Host(validRepo), wantMP)
+	}
+}
+
+func TestCagePrimaryMountPointRedactionEndToEnd(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	profileDir := filepath.Join(se.home, "profile")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(profileDir, "config.json")
+	data, err := json.Marshal(cage.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(cage.ConfigEnv, configPath)
+
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("cage run failed: %d %s", code, se.out())
+	}
+	if code := se.run("shell", "-c", "true"); code != 0 {
+		t.Fatalf("cage shell failed: %d %s", code, se.out())
+	}
+	const wantMP = "/home/devuser/Workspace"
+	if len(se.g.probed) < 2 {
+		t.Fatalf("expected at least 2 probes, got %v", se.g.probed)
+	}
+	for _, p := range se.g.probed {
+		if p != wantMP {
+			t.Fatalf("probe used %q, want redacted primary mountpoint %q", p, wantMP)
+		}
+	}
+	for _, call := range se.g.ran {
+		if call[0] != "" && call[0] != wantMP {
+			t.Fatalf("guest command used workdir %q, want %q (call=%v)", call[0], wantMP, call)
+		}
+	}
+
+	// Legacy already-running Cage VM mounted at raw paths.Guest(se.proj) stays usable.
+	name := vmname.Name(se.proj)
+	legacyMP := paths.Guest(se.proj)
+	se.fake.VMs[name].Mounts[0].MountPoint = legacyMP
+	se.g.probed = nil
+	se.g.ran = nil
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatalf("legacy running cage VM failed: %d %s", code, se.out())
+	}
+	if len(se.g.probed) != 1 || se.g.probed[0] != legacyMP {
+		t.Fatalf("legacy running VM probed %v, want [%q]", se.g.probed, legacyMP)
+	}
+	for _, call := range se.g.ran {
+		if call[0] != "" && call[0] != legacyMP {
+			t.Fatalf("legacy running VM used workdir %q, want %q (call=%v)", call[0], legacyMP, call)
+		}
 	}
 }

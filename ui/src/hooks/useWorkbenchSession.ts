@@ -241,7 +241,15 @@ export function useWorkbenchSession({
     retry: false,
     staleTime: 0,
     refetchInterval: () => {
-      if (wsState.status === "connected" || !wsConnectedOnceRef.current) return false;
+      if (wsState.status === "connected") return false;
+      // Only wait silently during the very first connection handshake; if WS fails
+      // to connect or drops into reconnecting/closed, activate HTTP fallback polling.
+      if (
+        !wsConnectedOnceRef.current &&
+        (wsState.status === "idle" || wsState.status === "connecting")
+      ) {
+        return false;
+      }
       return cachedStatus?.job?.running ? 1200 : windowVisible ? 3000 : 15000;
     },
   });

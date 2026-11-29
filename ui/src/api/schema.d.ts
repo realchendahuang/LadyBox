@@ -182,8 +182,25 @@ export interface paths {
         /** List registered Claude accounts, scheduling settings, and usage state */
         get: operations["listClaudeAccounts"];
         put?: never;
-        /** Join default account, update metadata/scheduling, or refresh usage */
+        /** Join default account, update metadata/scheduling, lifecycle, atomic switch, or refresh usage */
         post: operations["mutateClaudeAccounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/claude-accounts/exit-ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect persisted per-account exit IP ledger and anti-ban alerts */
+        get: operations["getClaudeExitLedger"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -738,6 +755,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/environment/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Time Machine CoW snapshots of the persistent guest userdata disk */
+        get: operations["listEnvironmentSnapshots"];
+        put?: never;
+        /** Create a CoW snapshot of the persistent guest userdata disk */
+        post: operations["createEnvironmentSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/environment/snapshots/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Time Machine CoW snapshot */
+        delete: operations["deleteEnvironmentSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/environment/snapshots/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a Time Machine CoW snapshot onto the persistent guest userdata disk */
+        post: operations["restoreEnvironmentSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/environment/storage": {
         parameters: {
             query?: never;
@@ -1146,6 +1215,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/git-override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Configure a guest-only virtual Git author name/email without modifying host repository files */
+        post: operations["overrideGuestGitIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/git-scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan a candidate host project directory for Git identity and .env secret leaks before authorizing */
+        post: operations["scanProjectGitGuard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/open": {
         parameters: {
             query?: never;
@@ -1265,6 +1368,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proxy/purity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe Claude reachability, exit consistency, and residential/hosting IP purity for a proxy node */
+        post: operations["probeProxyPurity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proxy/{action}": {
         parameters: {
             query?: never;
@@ -1310,6 +1430,40 @@ export interface paths {
         put?: never;
         /** Restore previous settings profile and start environment */
         post: operations["restoreSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/safety/armor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compute the positive 0-100 anti-ban armor score and actionable upgrade modules */
+        get: operations["getArmorReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/safety/armor/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply a one-click anti-ban armor upgrade and recalculate score */
+        post: operations["applyArmorUpgrade"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1684,6 +1838,58 @@ export interface components {
         ApplyResourcesRequest: {
             allocation?: components["schemas"]["ResourceAllocation"] | null;
         };
+        ArmorAlert: {
+            action_route?: string;
+            apply_action?: string;
+            apply_label?: string;
+            code: string;
+            detail: string;
+            severity: string;
+            title: string;
+        };
+        ArmorApplyRequest: {
+            action?: string;
+            enable?: boolean | null;
+        };
+        ArmorApplyResponse: {
+            applied: boolean;
+            message: string;
+            report: components["schemas"]["ArmorReport"];
+        };
+        ArmorModule: {
+            action_route?: string;
+            apply_action?: string;
+            apply_label?: string;
+            description: string;
+            earned_points: number;
+            evidence: string;
+            id: string;
+            layer: string;
+            max_points: number;
+            status: string;
+            title: string;
+        };
+        ArmorReport: {
+            active_alerts: components["schemas"]["ArmorAlert"][];
+            base_modules: components["schemas"]["ArmorModule"][];
+            base_score: number;
+            browser_language?: string;
+            concurrent_sessions: number;
+            exit_asn?: string;
+            exit_class?: string;
+            exit_country?: string;
+            exit_ip?: string;
+            /** Format: date-time */
+            generated_at: string;
+            max_achievable_score: number;
+            platform_note?: string;
+            summary_tag: string;
+            tier: string;
+            timezone?: string;
+            total_score: number;
+            upgrade_modules: components["schemas"]["ArmorModule"][];
+            upgrade_score: number;
+        };
         AudioModel: {
             id: string;
             label: string;
@@ -1787,6 +1993,10 @@ export interface components {
             version?: string;
         };
         ClaudeAccount: {
+            archived?: boolean;
+            archived_at?: number;
+            banned?: boolean;
+            banned_at?: number;
             bound_exit_node?: string;
             checked_at?: number;
             email?: string;
@@ -1830,10 +2040,12 @@ export interface components {
         };
         ClaudePanel: {
             accounts: components["schemas"]["ClaudeAccount"][];
+            active_browser_account?: string;
             active_exit_node?: string;
             detected?: components["schemas"]["ClaudeDetected"] | null;
             detection_error?: string;
             detection_status: string;
+            exit_alerts?: components["schemas"]["ExitLedgerAlert"][];
             exit_nodes?: components["schemas"]["ClaudeExitNodeOption"][];
             login_notice?: string;
             pending_login?: string;
@@ -2163,6 +2375,36 @@ export interface components {
             tools_update_allowed: boolean;
             vm_running: boolean;
         };
+        ExitLedgerAlert: {
+            account_id?: string;
+            code: string;
+            detail?: string;
+            ip?: string;
+            message: string;
+            severity: string;
+        };
+        ExitLedgerObservation: {
+            asn?: string;
+            country_code?: string;
+            /** Format: date-time */
+            first_seen: string;
+            hits: number;
+            ip: string;
+            is_hosting?: boolean;
+            /** Format: date-time */
+            last_seen: string;
+        };
+        ExitLedgerView: {
+            alerts: components["schemas"]["ExitLedgerAlert"][];
+            asn?: string;
+            banned_ips: string[];
+            by_account: {
+                [key: string]: components["schemas"]["ExitLedgerObservation"][];
+            };
+            country_code?: string;
+            current_ip?: string;
+            is_hosting?: boolean;
+        };
         FileInputActionRequest: {
             id?: string;
             kind?: string;
@@ -2203,6 +2445,26 @@ export interface components {
             run_id: string;
             /** Format: date-time */
             until: string;
+        };
+        GitOverrideRequest: {
+            account_id?: string;
+            email?: string;
+            name?: string;
+        };
+        GitOverrideResponse: {
+            applied: boolean;
+            email: string;
+            name: string;
+            target: string;
+        };
+        GitScanRequest: {
+            path?: string;
+        };
+        GitScanResponse: {
+            has_git_dir: boolean;
+            leaks: components["schemas"]["IdentityLeak"][];
+            path: string;
+            protected_on_mount: boolean;
         };
         GuestManifest: {
             app_version: string;
@@ -2317,6 +2579,11 @@ export interface components {
             port: number;
             project: string;
             url: string;
+        };
+        IdentityLeak: {
+            detail: string;
+            key: string;
+            kind: string;
         };
         ImageInputRequest: {
             context?: string;
@@ -2651,6 +2918,32 @@ export interface components {
         PurgeSessionRequest: {
             confirm?: boolean;
         };
+        PurityReport: {
+            active_node: boolean;
+            anthropic_latency_ms: number;
+            asn?: string;
+            /** Format: date-time */
+            checked_at: string;
+            claude_latency_ms: number;
+            cloudflare_ip?: string;
+            consistent_exit?: boolean | null;
+            country?: string;
+            country_code?: string;
+            exit_class: string;
+            exit_ip?: string;
+            general_latency_ms: number;
+            hosting_provider?: string;
+            is_tor?: boolean;
+            node_id: string;
+            node_name: string;
+            purity_score: number;
+            summary: string;
+            supported_region?: boolean | null;
+            verdict: string;
+        };
+        PurityRequest: {
+            node_id?: string;
+        };
         RecoverStorageRequest: {
             repair?: boolean;
         };
@@ -2671,6 +2964,8 @@ export interface components {
             workspace?: string;
         };
         RemoveProjectResponse: {
+            pending_restart_revoke?: boolean;
+            pending_revoke?: string[];
             workspace: string;
         };
         RequestBody: {
@@ -2792,6 +3087,7 @@ export interface components {
             exit_policy: components["schemas"]["Policy"];
             keyboard: string;
             locale: string;
+            lock_standard_resolution: boolean;
             timezone: string;
             workspace: string;
         };
@@ -2807,6 +3103,7 @@ export interface components {
             exit_policy?: components["schemas"]["PolicyRequest"];
             keyboard?: string;
             locale?: string;
+            lock_standard_resolution?: boolean;
             timezone?: string;
             workspace?: string;
         };
@@ -2818,6 +3115,27 @@ export interface components {
             received?: number | null;
             system?: string;
             total?: number;
+        };
+        SnapshotCreateRequest: {
+            label?: string;
+        };
+        SnapshotDeleteResponse: {
+            deleted: boolean;
+            id: string;
+        };
+        SnapshotItem: {
+            /** Format: date-time */
+            created_at: string;
+            disk_name: string;
+            id: string;
+            label: string;
+            method: string;
+            size_bytes: number;
+        };
+        SnapshotListResponse: {
+            disk_name?: string;
+            snapshots: components["schemas"]["SnapshotItem"][];
+            supported: boolean;
         };
         SourceSummary: {
             error: string;
@@ -2899,6 +3217,7 @@ export interface components {
         VNCCredentialsResponse: {
             display_scale: number;
             dynamic_scale: boolean;
+            lock_standard_resolution?: boolean;
             password: string;
             pixel_wheel: boolean;
         };
@@ -3475,6 +3794,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getClaudeExitLedger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExitLedgerView"];
                 };
             };
             /** @description Error response */
@@ -5133,6 +5481,202 @@ export interface operations {
             };
         };
     };
+    listEnvironmentSnapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotListResponse"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createEnvironmentSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteEnvironmentSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotDeleteResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    restoreEnvironmentSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getEnvironmentStorage: {
         parameters: {
             query?: never;
@@ -6327,6 +6871,108 @@ export interface operations {
             };
         };
     };
+    overrideGuestGitIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitOverrideRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOverrideResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    scanProjectGitGuard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitScanRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitScanResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     openProject: {
         parameters: {
             query?: never;
@@ -6636,6 +7282,57 @@ export interface operations {
             };
         };
     };
+    probeProxyPurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurityRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurityReport"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     mutateProxy: {
         parameters: {
             query?: never;
@@ -6770,6 +7467,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getArmorReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArmorReport"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    applyArmorUpgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArmorApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArmorApplyResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Error response */

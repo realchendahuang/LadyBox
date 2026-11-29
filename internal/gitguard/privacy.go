@@ -150,11 +150,48 @@ func ScanIdentityLeaks(ctx context.Context, project string) []IdentityLeak {
 				if idx := strings.LastIndexByte(rawBase, '.'); idx > 0 && hasEmbeddedURLCredentials(rawBase[:idx]) {
 					add(key, "url_rewrite_credentials", "Git URL 重写规则内嵌了访问凭据或令牌")
 				}
+			case lk == "include.path" || (strings.HasPrefix(lk, "includeif.") && strings.HasSuffix(lk, ".path")):
+				if val != "" {
+					add(key, "include_path", "仓库本地 Git 配置包含 include.path 外部引用，可能暴露宿主机路径或引入个人身份配置")
+				}
 			case strings.HasPrefix(lk, "http.") && strings.HasSuffix(lk, ".extraheader") && val != "":
 				lv := strings.ToLower(val)
 				if strings.Contains(lv, "authorization") || strings.Contains(lv, "bearer ") || strings.Contains(lv, "basic ") || strings.Contains(lv, "token") {
 					add(key, "http_extraheader", "仓库本地 Git 配置包含 HTTP 认证头凭据")
 				}
+			}
+		}
+	}
+
+	// Scan common root .env files for sensitive credentials without leaking their values.
+	for _, envName := range []string{".env", ".env.local", ".env.production", ".env.development"} {
+		envPath := filepath.Join(realProject, envName)
+		st, err := os.Lstat(envPath)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > 64*1024 {
+			continue
+		}
+		raw, err := os.ReadFile(envPath)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(trimmed, "=")
+			if !ok {
+				continue
+			}
+			ku := strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(k, "export ")))
+			vu := strings.Trim(strings.TrimSpace(v), `"'`)
+			if vu == "" || strings.HasPrefix(vu, "${") || strings.EqualFold(vu, "changeme") || strings.EqualFold(vu, "example") || strings.HasPrefix(strings.ToLower(vu), "your_") {
+				continue
+			}
+			if strings.HasPrefix(vu, "sk-ant-") || strings.HasPrefix(vu, "ghp_") || strings.HasPrefix(vu, "github_pat_") ||
+				ku == "ANTHROPIC_API_KEY" || ku == "ANTHROPIC_AUTH_TOKEN" || ku == "OPENAI_API_KEY" ||
+				ku == "GITHUB_TOKEN" || ku == "GH_TOKEN" || ku == "AWS_SECRET_ACCESS_KEY" {
+				add(envName+":"+ku, "env_secret", envName+" 包含敏感密钥字段 "+ku+"，挂载进客机后可被 Claude 读取")
 			}
 		}
 	}

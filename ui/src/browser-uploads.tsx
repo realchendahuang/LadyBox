@@ -26,7 +26,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
 
   const [hidden, setHidden] = useState("");
   const request = activeRequests.find(
-    (item) => !item.directory && item.id !== hidden && (!item.kind || item.kind === "chooser"),
+    (item) => item.id !== hidden && (!item.kind || item.kind === "chooser"),
   );
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -131,6 +131,30 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
       onStatus(`${message}；请重新点击上传按钮`);
     }
   };
+
+  if (request.directory) {
+    return (
+      <Modal
+        title="暂不支持网页直接上传整个本机文件夹"
+        onClose={cancel}
+        footer={
+          <button type="button" className={BTN_PRIMARY} onClick={cancel}>
+            我知道了并关闭网页弹窗
+          </button>
+        }
+      >
+        <div className="modal-body flex flex-col gap-2.5">
+          <p className={ERROR_BANNER} role="alert">
+            为防止网页意外遍历宿主机目录与隐藏凭证，盒内隔离浏览器禁止网页直接读取本机整个文件夹。
+          </p>
+          <p className={FIELD_HELP}>
+            如需上传多份文件，请在网页改用单文件/多文件选择，或将目标目录打包为 zip
+            后上传，也可以通过工作台「项目授权」安全挂载指定项目目录。
+          </p>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
     <Modal

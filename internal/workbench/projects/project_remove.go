@@ -22,7 +22,9 @@ type RemoveProjectRequest struct {
 
 // RemoveProjectResponse returns the fallback active workspace after removing a project.
 type RemoveProjectResponse struct {
-	Workspace string `json:"workspace"`
+	Workspace            string   `json:"workspace"`
+	PendingRestartRevoke bool     `json:"pending_restart_revoke,omitempty"`
+	PendingRevoke        []string `json:"pending_revoke,omitempty"`
 }
 
 func (s *Service) removeProject(c *gin.Context) {
@@ -108,12 +110,23 @@ func (s *Service) removeProject(c *gin.Context) {
 	deleteProject := func(value string) bool { return slices.Contains(folders, value) }
 	saved.Paths = slices.DeleteFunc(saved.Paths, deleteProject)
 	saved.Groups = slices.DeleteFunc(saved.Groups, func(g core.ProjectGroup) bool { return slices.Contains(folders, g.Workspace) })
+	virtioDetached := s.detachProjectFolders(folders)
+	if len(virtioDetached) > 0 {
+		for _, folder := range virtioDetached {
+			if !slices.Contains(saved.PendingRevoke, folder) {
+				saved.PendingRevoke = append(saved.PendingRevoke, folder)
+			}
+		}
+	}
 	if err = core.WritePrivate(filename, saved); err != nil {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	s.detachProjectFolders(folders)
-	c.JSON(http.StatusOK, RemoveProjectResponse{Workspace: s.workspace()})
+	c.JSON(http.StatusOK, RemoveProjectResponse{
+		Workspace:            s.workspace(),
+		PendingRestartRevoke: len(saved.PendingRevoke) > 0,
+		PendingRevoke:        saved.PendingRevoke,
+	})
 }
 
 func (s *Service) checkProjectFoldersIdle(ctx context.Context, folders []string, ready bool) error {
@@ -157,7 +170,8 @@ func (s *Service) checkProjectFoldersIdle(ctx context.Context, folders []string,
 	return nil
 }
 
-func (s *Service) detachProjectFolders(folders []string) {
+func (s *Service) detachProjectFolders(folders []string) []string {
+	var virtioDetached []string
 	for _, folder := range folders {
 		s.mu.Lock()
 		share := s.projectShares[folder]
@@ -165,15 +179,23 @@ func (s *Service) detachProjectFolders(folders []string) {
 		s.mu.Unlock()
 		if share != nil {
 			share.close()
-			if share.virtiofs && share.guestDir != "" && s.ready() && s.deps.Guest != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				quoted := shellescape.Quote(share.guestDir)
-				_, _ = s.deps.Guest.Guest(ctx, "if mountpoint -q "+quoted+"; then sudo -n umount -l "+quoted+" 2>/dev/null || true; fi")
-				cancel()
+			if share.virtiofs {
+				virtioDetached = append(virtioDetached, folder)
+				if share.guestDir != "" && s.ready() && s.deps.Guest != nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					quoted := shellescape.Quote(share.guestDir)
+					hooks := shellescape.Quote(share.guestDir + "/.git/hooks")
+					cfg := shellescape.Quote(share.guestDir + "/.git/config")
+					cmd := "for p in " + hooks + " " + cfg + `; do if findmnt -n --mountpoint "$p" >/dev/null 2>&1; then sudo -n umount -l "$p" 2>/dev/null || true; fi; done; ` +
+						"if findmnt -n --mountpoint " + quoted + " >/dev/null 2>&1; then sudo -n umount -l " + quoted + " 2>/dev/null || true; fi"
+					_, _ = s.deps.Guest.Guest(ctx, cmd)
+					cancel()
+				}
 			}
 		}
 		s.setProjectError(folder, nil)
 	}
+	return virtioDetached
 }
 
 func (s *Service) replaceRemovedWorkspace(removed []string, replacement string) error {

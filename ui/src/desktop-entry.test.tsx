@@ -19,10 +19,6 @@ vi.mock("./diagnostic-settings", () => ({
   DiagnosticBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("./motion", () => ({
-  MotionRoot: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
-
 vi.mock("./icon-hints", () => ({
   IconHints: () => null,
 }));

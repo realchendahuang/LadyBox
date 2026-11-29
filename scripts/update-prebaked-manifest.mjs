@@ -9,6 +9,8 @@ const ARCH_MAP = {
   aarch64: "aarch64",
 };
 
+const VALID_LIMA_ARCHES = new Set(["aarch64", "x86_64"]);
+
 export function parseSha512File(raw) {
   const token = String(raw || "").trim().split(/\s+/)[0] || "";
   const hex = token.startsWith("sha512:") ? token.slice(7) : token;
@@ -16,6 +18,60 @@ export function parseSha512File(raw) {
     throw new Error(`Invalid SHA-512 digest: ${token}`);
   }
   return `sha512:${hex.toLowerCase()}`;
+}
+
+export function validateManifest(manifest, { requireImages = false } = {}) {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error("Manifest must be a JSON object");
+  }
+  if (manifest.schema_version !== 1) {
+    throw new Error(`Unsupported schema_version: ${manifest.schema_version}`);
+  }
+  for (const field of ["distro", "version", "base_build"]) {
+    if (typeof manifest[field] !== "string" || !manifest[field].trim()) {
+      throw new Error(`Manifest missing required string field: ${field}`);
+    }
+  }
+  if (!Array.isArray(manifest.images)) {
+    throw new Error("Manifest images must be an array");
+  }
+  if (requireImages && manifest.images.length === 0) {
+    throw new Error("Manifest must contain at least one image entry");
+  }
+  const seen = new Set();
+  for (let i = 0; i < manifest.images.length; i++) {
+    const entry = manifest.images[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Manifest image entry at index ${i} must be an object`);
+    }
+    if (!VALID_LIMA_ARCHES.has(entry.arch)) {
+      throw new Error(`Unsupported manifest image arch: ${entry.arch}`);
+    }
+    if (seen.has(entry.arch)) {
+      throw new Error(`Duplicate manifest image arch: ${entry.arch}`);
+    }
+    seen.add(entry.arch);
+    if (typeof entry.location !== "string" || !entry.location.startsWith("https://")) {
+      throw new Error(`Prebaked image location must use https://: ${entry.location}`);
+    }
+    if (
+      entry.mirror_url !== undefined &&
+      (typeof entry.mirror_url !== "string" || !entry.mirror_url.startsWith("https://"))
+    ) {
+      throw new Error(`Prebaked mirror URL must use https://: ${entry.mirror_url}`);
+    }
+    const normalizedDigest = parseSha512File(entry.digest);
+    if (entry.digest !== normalizedDigest) {
+      throw new Error(`Manifest digest must be canonical lowercase sha512:<hex>: ${entry.digest}`);
+    }
+    if (typeof entry.variant !== "string" || !entry.variant.trim()) {
+      throw new Error(`Manifest image entry for ${entry.arch} missing variant`);
+    }
+    if (i > 0 && manifest.images[i - 1].arch.localeCompare(entry.arch) > 0) {
+      throw new Error("Manifest images must be sorted by arch");
+    }
+  }
+  return true;
 }
 
 export function buildUpdatedManifest(existing, options) {
@@ -57,11 +113,31 @@ export function buildUpdatedManifest(existing, options) {
   return next;
 }
 
+export function checkManifestContent(rawText, options = {}) {
+  const normalizedRaw = String(rawText || "").replace(/\r\n/g, "\n");
+  const current = JSON.parse(normalizedRaw);
+  validateManifest(current, { requireImages: Boolean(options.requireImages) });
+  const expected = buildUpdatedManifest(current, options);
+  validateManifest(expected, { requireImages: Boolean(options.requireImages) });
+  const expectedText = JSON.stringify(expected, null, 2) + "\n";
+  if (normalizedRaw !== expectedText) {
+    throw new Error("Prebaked manifest is out of sync with expected canonical content");
+  }
+  return expected;
+}
+
 function parseCliArgs(argv) {
-  const out = { manifest: "internal/vm/prebaked-debian-13.json", entries: [] };
+  const out = {
+    manifest: "internal/vm/prebaked-debian-13.json",
+    entries: [],
+    check: false,
+    requireImages: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--manifest") out.manifest = argv[++i];
+    if (arg === "--check") out.check = true;
+    else if (arg === "--require-images") out.requireImages = true;
+    else if (arg === "--manifest") out.manifest = argv[++i];
     else if (arg === "--version") out.version = argv[++i];
     else if (arg === "--base-build") out.baseBuild = argv[++i];
     else if (arg === "--entry") {
@@ -85,7 +161,13 @@ function parseCliArgs(argv) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const opts = parseCliArgs(process.argv.slice(2));
   const manifestPath = resolve(opts.manifest);
-  const current = JSON.parse(readFileSync(manifestPath, "utf8"));
-  const updated = buildUpdatedManifest(current, opts);
-  writeFileSync(manifestPath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  const raw = readFileSync(manifestPath, "utf8");
+  if (opts.check) {
+    checkManifestContent(raw, opts);
+  } else {
+    const current = JSON.parse(raw);
+    const updated = buildUpdatedManifest(current, opts);
+    validateManifest(updated, { requireImages: opts.requireImages });
+    writeFileSync(manifestPath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  }
 }

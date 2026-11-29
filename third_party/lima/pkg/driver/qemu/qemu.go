@@ -704,6 +704,15 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 
 	args = append(args, "-device", "qemu-xhci,id=usb-bus")
 
+	var bootDiskSerial string
+	if y.GuestIdentity != nil {
+		archStr := ""
+		if y.Arch != nil {
+			archStr = string(*y.Arch)
+		}
+		bootDiskSerial = guestidentity.SMBIOSProfileForIdentityAndArch(y.GuestIdentity.UUID, y.GuestIdentity.Hostname, archStr).DiskSerial
+	}
+
 	isoPresent := osutil.FileExists(isoPath)
 	if osutil.FileExists(diskPath) {
 		if isoPresent {
@@ -711,7 +720,11 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 		} else {
 			// bootindex=1 fixes non-deterministic boot order when extra disks are present (#4936)
 			args = append(args, "-drive", fmt.Sprintf("file=%s,if=none,discard=on,id=boot-disk", diskPath))
-			args = append(args, "-device", fmt.Sprintf("%s,drive=boot-disk,bootindex=1", virtioBlk))
+			devOpt := fmt.Sprintf("%s,drive=boot-disk,bootindex=1", virtioBlk)
+			if bootDiskSerial != "" {
+				devOpt += ",serial=" + bootDiskSerial
+			}
+			args = append(args, "-device", devOpt)
 		}
 	}
 	if isoPresent {
@@ -1086,18 +1099,26 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	if y.GuestIdentity != nil {
 		args = append(args, "-uuid", y.GuestIdentity.UUID)
 		if y.OS == nil || *y.OS != limatype.DARWIN {
-			smbios := guestidentity.SMBIOSProfileForIdentity(y.GuestIdentity.UUID, y.GuestIdentity.Hostname)
+			archStr := ""
+			if y.Arch != nil {
+				archStr = string(*y.Arch)
+			}
+			smbios := guestidentity.SMBIOSProfileForIdentityAndArch(y.GuestIdentity.UUID, y.GuestIdentity.Hostname, archStr)
 			type1 := fmt.Sprintf("type=1,manufacturer=%s,product=%s,serial=%s,uuid=%s",
 				smbios.SystemManufacturer, smbios.SystemProduct, smbios.SystemSerial, y.GuestIdentity.UUID)
 			if smbios.SystemVersion != "" {
 				type1 += ",version=" + smbios.SystemVersion
 			}
 			args = append(args,
+				"-smbios", fmt.Sprintf("type=0,vendor=%s,version=%s,date=%s",
+					smbios.BIOSVendor, smbios.BIOSVersion, smbios.BIOSDate),
 				"-smbios", type1,
 				"-smbios", fmt.Sprintf("type=2,manufacturer=%s,product=%s,serial=%s",
 					smbios.BaseboardManufacturer, smbios.BaseboardProduct, smbios.BaseboardSerial),
 				"-smbios", fmt.Sprintf("type=3,manufacturer=%s,serial=%s",
 					smbios.ChassisManufacturer, smbios.ChassisSerial),
+				"-smbios", fmt.Sprintf("type=4,manufacturer=%s,version=%s",
+					smbios.CPUManufacturer, smbios.CPUVersion),
 			)
 		}
 	}

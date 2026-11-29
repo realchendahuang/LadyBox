@@ -96,7 +96,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         nativeInput.configure(web: webView)
         content.addSubview(nativeInput)
         NSLayoutConstraint.activate([webView.leadingAnchor.constraint(equalTo: content.leadingAnchor), webView.trailingAnchor.constraint(equalTo: content.trailingAnchor), webView.topAnchor.constraint(equalTo: content.topAnchor), webView.bottomAnchor.constraint(equalTo: content.bottomAnchor)])
-        loading = NSTextField(labelWithString: "正在启动 Lady Box 工作台…")
+        loading = NSTextField(labelWithString: "正在启动 LadyBox 工作台…")
         loading.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         loading.textColor = .secondaryLabelColor
         loading.alignment = .center
@@ -244,7 +244,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         }
     }
     private func bootstrap(options: [String] = []) {
-        loading.stringValue = options.contains("--complete-update") ? "正在停止环境并切换到新版后台…" : "正在启动 Lady Box 工作台…"
+        loading.stringValue = options.contains("--complete-update") ? "正在停止环境并切换到新版后台…" : "正在启动 LadyBox 工作台…"
         loading.isHidden = false; retry.isHidden = true; webView.isHidden = true
         completeUpdateButton.isHidden = true; existingEnvironmentButton.isHidden = true
         requestEntry(options: options) { result in
@@ -276,9 +276,10 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
               let request = String(data: data, encoding: .utf8) else { reply(nil,"剪贴板缓存请求无效"); return }
         fileCommand(["clipboard-files", "--json", "cache", request], replyLimit: 30 << 20, seconds: 10, reply: reply)
     }
+    private var lastPasteboardChangeCount: Int = -1
     private func watchClipboardCaches() {
         guard clipboardCacheTimer == nil else { return }
-        clipboardCacheTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.collectClipboardCaches() }
+        clipboardCacheTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.collectClipboardCaches() }
         restoreClipboardCaches()
     }
     private func restoreClipboardCaches() {
@@ -302,7 +303,11 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         }
     }
     private func collectClipboardCaches() {
-        guard clipboardCacheLoaded else { return }
+        guard clipboardCacheLoaded, !clipboardCopies.isEmpty else { return }
+        if NSApp.isHidden || !(window?.isVisible ?? true) { return }
+        let changeCount = NSPasteboard.general.changeCount
+        if changeCount == lastPasteboardChangeCount && clipboardReaders.isEmpty { return }
+        lastPasteboardChangeCount = changeCount
         let selected = (NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly:true]) as? [URL] ?? []).map(\.path)
         let readers = clipboardReaders.values.flatMap { $0 }
         for (id, paths) in clipboardCopies {
@@ -354,9 +359,9 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let translucent = value["translucent"] as? Bool ?? false
         backdrop.isHidden = !translucent
         window.isOpaque = !translucent
-        let defaultBg = (NSApp.appearance ?? NSApp.effectiveAppearance).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "#16171a" : "#f6f7f9"
+        let defaultBg = (NSApp.appearance ?? NSApp.effectiveAppearance).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "#1f1e1d" : "#f5f4ed"
         let background = value["background"] as? String ?? defaultBg
-        let hex = UInt32(background.dropFirst(), radix: 16) ?? 0xf6f7f9
+        let hex = UInt32(background.dropFirst(), radix: 16) ?? 0xf5f4ed
         window.backgroundColor = NSColor(srgbRed: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255, alpha: 1)
         loading.textColor = .labelColor
     }
@@ -406,7 +411,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             replyHandler(nativeInput.handle(body), nil)
         case "exportDiagnostics":
             guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
-            let panel = NSSavePanel(); panel.title = "导出诊断包"; panel.nameFieldStringValue = "cage-diagnostics.zip"
+            let panel = NSSavePanel(); panel.title = "导出诊断包"; panel.nameFieldStringValue = "ladybox-diagnostics.zip"
             panel.allowedContentTypes = [.zip]; nativeFilePanelOpen = true
             panel.beginSheetModal(for: window) { response in
                 self.nativeFilePanelOpen = false
@@ -511,16 +516,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 }
                 replyHandler(["png":png.base64EncodedString()],nil)
             } else { replyHandler(["text":board.string(forType:.string) ?? ""],nil) }
-        case "chooseGuestMedia":
-            guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.allowsMultipleSelection = false
-            panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]
-            panel.title = "选择 Apple 恢复镜像"; nativeFilePanelOpen = true
-            panel.beginSheetModal(for: window) { response in
-                self.nativeFilePanelOpen = false
-                replyHandler(response == .OK ? (panel.url?.path ?? "") : "", nil)
-            }
         case "chooseUploadFiles":
             guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             let panel = NSOpenPanel()
@@ -563,6 +558,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             guard let id = body["id"] as? String, let operation = body["operation"] as? String, ["open","reveal"].contains(operation) else { replyHandler(nil,"下载操作无效"); return }
             browserFile(operation,id:id,connection:body["connection_id"] as? String ?? "local",reply:replyHandler)
         case "importTheme":
+            guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = false
             panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.prompt = "导入主题"
@@ -578,6 +574,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 } catch { replyHandler(nil, "无法读取主题文件，请检查文件权限") }
             }
         case "exportTheme":
+            guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             guard let text = body["text"] as? String, let data = text.data(using: .utf8), data.count <= 256 * 1024,
                   let document = try? JSONSerialization.jsonObject(with: data) as? [String: Any], document["format"] as? String == "cage-theme", document["version"] as? Int == 1 else { replyHandler(nil, "主题文件格式无效"); return }
             let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.canCreateDirectories = true
@@ -590,26 +587,12 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 do { try data.write(to: url, options: .atomic); replyHandler(true, nil) }
                 catch { replyHandler(nil, "主题未能导出，请检查保存位置的权限") }
             }
-        case "shareLocalProject":
-            guard !nativeFilePanelOpen, let connection = body["connection_id"] as? String,
-                  !connection.isEmpty, let mode = body["mode"] as? String, ["read","write"].contains(mode)
-            else { replyHandler(nil,"请在云端工作台重新选择项目"); return }
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true; panel.canChooseFiles = false
-            panel.canCreateDirectories = false; panel.allowsMultipleSelection = false
-            panel.prompt = mode == "write" ? "允许云端读写" : "允许云端读取"
-            panel.message = mode == "write" ? "云端 Lady Box 可以读取、修改和删除所选项目中的文件。" : "云端 Lady Box 可以读取所选项目中的文件。"
-            nativeFilePanelOpen = true
-            panel.beginSheetModal(for: window) { response in
-                self.nativeFilePanelOpen = false
-                guard response == .OK, let url = panel.url else { replyHandler(["canceled":true],nil); return }
-                self.fileCommand(["share-project", "--json", "--connection", connection, mode, url.path], reply: replyHandler)
-            }
         case "chooseFolder":
+            guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
             let storage = (body["purpose"] as? String) == "environmentStorage"
             panel.prompt = storage ? "选择文件夹" : "共享此项目"
-            panel.message = storage ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 Lady Box 共享。请选择具体项目。"
+            panel.message = storage ? "请选择用于保存镜像和虚拟磁盘的空文件夹。" : "仅此文件夹会与 LadyBox 共享。请选择具体项目。"
             nativeFilePanelOpen = true
             panel.beginSheetModal(for:window) { response in self.nativeFilePanelOpen = false; replyHandler(response == .OK ? panel.url?.path : "",nil) }
         case "refreshSession":

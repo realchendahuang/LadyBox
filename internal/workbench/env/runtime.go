@@ -235,6 +235,7 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 	s.registerGuestProfileRoutes(api)
 	s.registerCacheMaintenanceRoutes(api)
 	s.registerStorageRoutes(api)
+	s.registerSnapshotRoutes(api)
 	s.registerResourceRoutes(api)
 }
 
@@ -533,23 +534,23 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	if len(spec.Mounts) == 0 {
 		return false, netConfined
 	}
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
 	if spec.MountType == "reverse-sshfs" {
 		m := spec.Mounts[0]
-		shares := len(spec.Mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPathsMatch(m.MountPoint, workspace) && m.Writable && m.SSHFS.Driver == "builtin"
+		shares := len(spec.Mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPrimaryPathsMatch(m.MountPoint, workspace, workHome) && m.Writable && m.SSHFS.Driver == "builtin"
 		return shares, netConfined
 	}
 	if spec.MountType != "virtiofs" {
 		return false, netConfined
 	}
 	primary := spec.Mounts[0]
-	if !hostPathsMatch(primary.Location, workspace) || !guestPathsMatch(primary.MountPoint, workspace) || !primary.Writable {
+	if !hostPathsMatch(primary.Location, workspace) || !guestPrimaryPathsMatch(primary.MountPoint, workspace, workHome) || !primary.Writable {
 		return false, netConfined
 	}
 	allowed := s.authorizedProjectLocations()
-	workHome := "/home/devuser"
-	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
-		workHome = gp.WorkHomePath()
-	}
 	seenLoc := map[string]struct{}{paths.Host(primary.Location): {}}
 	seenMP := map[string]struct{}{primary.MountPoint: {}}
 	for _, m := range spec.Mounts[1:] {
@@ -572,23 +573,69 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	return true, netConfined
 }
 
+// GuestWorkspaceDir returns the primary workspace path inside the guest VM.
+// New VMs mount it at <workHome>/Workspace; existing legacy VMs fall back to their recorded lima.yaml mountPoint.
+func (s *Service) GuestWorkspaceDir() string {
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
+	redacted := strings.TrimRight(workHome, "/") + "/Workspace"
+	if data, err := os.ReadFile(filepath.Join(s.InstanceDir(), "lima.yaml")); err == nil {
+		var spec struct {
+			Mounts []struct {
+				MountPoint string `yaml:"mountPoint"`
+			} `yaml:"mounts"`
+		}
+		if yaml.Unmarshal(data, &spec) == nil && len(spec.Mounts) > 0 && spec.Mounts[0].MountPoint != "" {
+			return spec.Mounts[0].MountPoint
+		}
+	}
+	return redacted
+}
+
 func (s *Service) authorizedProjectLocations() []string {
+	var list []string
 	if s.deps.Projects != nil {
-		if list, err := s.deps.Projects.ProjectPaths(); err == nil {
-			return list
+		if active, err := s.deps.Projects.ProjectPaths(); err == nil {
+			list = append(list, active...)
 		}
 	}
 	var saved struct {
-		Paths []string `json:"paths"`
+		Paths         []string `json:"paths"`
+		PendingRevoke []string `json:"pending_revoke"`
 	}
 	if b, err := os.ReadFile(filepath.Join(s.profile, "projects.json")); err == nil {
 		_ = json.Unmarshal(b, &saved)
 	}
-	list := append([]string(nil), saved.Paths...)
-	if ws := s.GetPreferences().Workspace; ws != "" {
-		list = append(list, ws)
+	if len(list) == 0 {
+		list = append(list, saved.Paths...)
+		if ws := s.GetPreferences().Workspace; ws != "" {
+			list = append(list, ws)
+		}
 	}
+	// VirtioFS shares removed while the VM is running remain listed in lima.yaml
+	// until the next VM restart; accept pending_revoke entries here so removing a
+	// project does not immediately trip InspectVMLayout and sever networking.
+	list = append(list, saved.PendingRevoke...)
 	return list
+}
+
+func (s *Service) clearPendingRevokedProjects() {
+	filename := filepath.Join(s.profile, "projects.json")
+	b, err := os.ReadFile(filename)
+	if err != nil {
+		return
+	}
+	var saved map[string]any
+	if json.Unmarshal(b, &saved) != nil {
+		return
+	}
+	if _, ok := saved["pending_revoke"]; !ok {
+		return
+	}
+	delete(saved, "pending_revoke")
+	_ = core.WritePrivate(filename, saved)
 }
 
 func resolvePathPair(raw string) (string, string) {
@@ -612,6 +659,13 @@ func hostPathsMatch(a, b string) bool {
 		return true
 	}
 	return ra != "" && rb != "" && paths.Equal(ra, rb)
+}
+
+func guestPrimaryPathsMatch(mountPoint, workspace, workHome string) bool {
+	if workHome != "" && mountPoint == strings.TrimRight(workHome, "/")+"/Workspace" {
+		return true
+	}
+	return guestPathsMatch(mountPoint, workspace)
 }
 
 func guestPathsMatch(mountPoint, workspace string) bool {
@@ -711,7 +765,9 @@ func (s *Service) Attach() error {
 		s.deps.Projects.RestoreProjectShares()
 	}
 	if s.deps.Terminals != nil {
-		s.deps.Terminals.RestorePersistedTerminals(ctx)
+		restoreCtx, restoreCancel := context.WithTimeout(s.LifetimeContext(), 10*time.Second)
+		s.deps.Terminals.RestorePersistedTerminals(restoreCtx)
+		restoreCancel()
 	}
 	if s.deps.Display != nil {
 		s.deps.Display.BackgroundBrowserViews()

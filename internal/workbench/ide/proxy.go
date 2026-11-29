@@ -225,7 +225,7 @@ func (s *Service) handleTicketRedemption(w http.ResponseWriter, r *http.Request,
 		q.Set("folder", ticket.GuestFolder)
 	}
 	cleanPath := r.URL.Path
-	if cleanPath == "" {
+	if cleanPath == "" || !strings.HasPrefix(cleanPath, "/") || strings.HasPrefix(cleanPath, "//") || strings.Contains(cleanPath, "\\") {
 		cleanPath = "/"
 	}
 	targetURL := cleanPath

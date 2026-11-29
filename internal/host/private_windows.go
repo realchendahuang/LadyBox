@@ -29,6 +29,7 @@ func protectPrivate(path string, dir bool) error {
 	if err != nil {
 		return err
 	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(sd)))
 	acl, _, err := sd.DACL()
 	if err != nil {
 		return err
@@ -39,6 +40,7 @@ func protectPrivate(path string, dir bool) error {
 	if err != nil {
 		return err
 	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(current)))
 	owner, _, err := current.Owner()
 	if err != nil {
 		return err
@@ -63,6 +65,7 @@ func checkPrivate(path string, _ os.FileInfo) error {
 	if err != nil {
 		return err
 	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(sd)))
 	owner, _, err := sd.Owner()
 	if err != nil || owner == nil || !windows.EqualSid(owner, sid) {
 		return errors.New("private record is not owned by the current user")

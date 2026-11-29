@@ -1,6 +1,6 @@
 import { type MutableRefObject, useCallback } from "react";
 import type { DownloadItem } from "../browser-downloads";
-import { BrowserHeader, ExpandPane, ExpandSidebar, TerminalHeader } from "../pane-headers";
+import { BrowserHeader, ExpandPane, TerminalHeader } from "../pane-headers";
 import {
   type PaneSide,
   type ProjectGroup,
@@ -49,6 +49,9 @@ export interface UseWorkbenchHeadersOptions {
   newPage: () => Promise<BrowserActionResult | null>;
   navigate: (id: string, address: string) => Promise<void>;
   openBrowserPage: (url?: string, incognito?: boolean) => Promise<BrowserActionResult | null>;
+  openBrowserSettings?: () => Promise<void> | void;
+  browserZoom?: number;
+  onBrowserZoomChange?: (nextZoom: number) => void;
   closeBrowser: () => Promise<void> | void;
   previewLocalURL: (terminalTabId: string, url: string) => Promise<void>;
   createTerminal: (path: string, kind: string, loginAccountId?: string) => Promise<void>;
@@ -83,13 +86,14 @@ export function useWorkbenchHeaders({
   newPage,
   navigate,
   openBrowserPage,
+  openBrowserSettings,
+  browserZoom = 1,
+  onBrowserZoomChange,
   closeBrowser,
   previewLocalURL,
   createTerminal,
 }: UseWorkbenchHeadersOptions) {
-  const sidebarCollapsed = useWorkbenchStore((state) => state.sidebarCollapsed);
   const setHome = useWorkbenchStore((state) => state.setHome);
-  const setSidebarCollapsed = useWorkbenchStore((state) => state.setSidebarCollapsed);
 
   const browser = useWorkspaceStore((state) => state.browser);
   const setLayout = useWorkspaceStore((state) => state.setLayout);
@@ -101,23 +105,8 @@ export function useWorkbenchHeaders({
   const setTerminalChoice = useOverlayStore((state) => state.setTerminalChoice);
   const notify = useOverlayStore((state) => state.notify);
 
-  const expandSidebar = useCallback(() => {
-    if (!setSidebarCollapsed(false)) {
-      notify("未能保存界面偏好，请检查本地存储空间。");
-    }
-  }, [setSidebarCollapsed, notify]);
-
-  const collapseSidebar = useCallback(() => {
-    if (!setSidebarCollapsed(true)) {
-      notify("未能保存界面偏好，请检查本地存储空间。");
-    }
-  }, [setSidebarCollapsed, notify]);
-
-  const sidebarButton = useCallback(
-    (side: PaneSide | "" = "") =>
-      sidebarCollapsed && side !== "right" ? <ExpandSidebar onClick={expandSidebar} /> : null,
-    [sidebarCollapsed, expandSidebar],
-  );
+  // Sidebar collapse/expand is owned globally by WorkbenchTopBar.
+  const sidebarButton = useCallback((_side: PaneSide | "" = "") => null, []);
 
   const expandButton = useCallback(
     (tab?: WorkspaceTab | null) =>
@@ -260,6 +249,9 @@ export function useWorkbenchHeaders({
             : void action("/browser/reload", { id: tab.id })
         }
         onCloseBrowser={!dualBrowser || tab.id === rightId ? closeBrowser : undefined}
+        onOpenBrowserSettings={openBrowserSettings ? () => void openBrowserSettings() : undefined}
+        zoom={browserZoom}
+        onZoomChange={onBrowserZoomChange}
         downloads={downloads}
         onStatus={notify}
       />
@@ -288,6 +280,9 @@ export function useWorkbenchHeaders({
       newPage,
       navigate,
       openBrowserPage,
+      openBrowserSettings,
+      browserZoom,
+      onBrowserZoomChange,
       bumpBrowserSettingsRevision,
       dualBrowser,
       rightId,
@@ -298,7 +293,6 @@ export function useWorkbenchHeaders({
   );
 
   return {
-    collapseSidebar,
     sidebarButton,
     terminalMenuAt,
     renderTerminalHeader,

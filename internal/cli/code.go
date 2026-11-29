@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/ui"
 	"github.com/sylvinus/agent-vm/internal/vm"
 )
@@ -228,5 +227,5 @@ func (s *start) codeSession() int {
 		"--link-protection-trusted-domains", "https://platform.claude.com/oauth",
 		"--vscode-option", "disable-experiments",
 		"--vscode-option", "disable-extension=GitHub.copilot-chat",
-		paths.Guest(s.dir))
+		s.primaryGuestDir(nil))
 }

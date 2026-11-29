@@ -186,7 +186,7 @@ export function ProxySourcesTab({
       })}
 
       {form && (
-        <div className="proxy-import mt-2.5 px-4 py-3.5 border border-ds-card-border rounded-lg bg-ds-card [&_.proxy-tabs]:mt-0 [&_.inline-select-trigger]:h-[30px] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-sm [&_.inline-select-trigger]:bg-input [&_.inline-select-trigger]:text-ink [&_.inline-select-trigger]:px-2 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal">
+        <div className="proxy-import mt-3 px-5 py-4 border border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)] shadow-xs [&_.proxy-tabs]:mt-0 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-md [&_.inline-select-trigger]:bg-input [&_.inline-select-trigger]:text-ink [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal">
           <h4 className="mt-0 mx-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
           {!form.id && (
             <div className={TAB_BAR_CLASS}>

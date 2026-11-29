@@ -246,6 +246,15 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 		Errors:      []int{http.StatusBadRequest, http.StatusUnsupportedMediaType},
 	}, s.proxyDelay)
 
+	grp.POST("/purity", openapi.Operation{
+		OperationID: "probeProxyPurity",
+		Summary:     "Probe Claude reachability, exit consistency, and residential/hosting IP purity for a proxy node",
+		Tags:        []string{"proxy"},
+		Request:     PurityRequest{},
+		Response:    PurityReport{},
+		Errors:      []int{http.StatusBadRequest, http.StatusUnsupportedMediaType},
+	}, s.proxyPurity)
+
 	grp.GET("/connections", openapi.Operation{
 		OperationID: "listProxyConnections",
 		Summary:     "Inspect live connections in the proxy core",

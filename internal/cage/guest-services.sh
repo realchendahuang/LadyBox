@@ -1,19 +1,24 @@
 # shellcheck shell=bash
 # Clean up legacy display governor, standalone websockify, and X11 IME artifacts when upgrading.
 sudo systemctl disable --now ws-webvnc ws-display-governor 2>/dev/null || true
-sudo rm -f /etc/systemd/system/ws-webvnc.service /etc/systemd/system/ws-display-governor.service \
+sudo rm -rf /etc/systemd/system/ws-webvnc.service /etc/systemd/system/ws-display-governor.service \
   /usr/local/bin/ws-display-governor /usr/local/bin/ws-native-input /usr/local/bin/ws-input-session \
   /usr/local/lib/native-input.mjs /etc/sudoers.d/ws-input /usr/local/share/ws-webvnc
 if ! command -v Xkasmvnc >/dev/null || ! command -v openbox >/dev/null || ! command -v xrandr >/dev/null || ! command -v xdotool >/dev/null || ! command -v xsettingsd >/dev/null || ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
   if ! command -v Xkasmvnc >/dev/null; then
     cage_install_tool kasmvnc
   fi
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends openbox x11-xserver-utils xdotool libgtk-3-0 gir1.2-gtk-3.0 python3-gi xsettingsd
+  if ! find /var/lib/apt/lists -maxdepth 1 -type f -name '*_Packages*' -size +0c -print -quit 2>/dev/null | grep -q .; then
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
+      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
+      -o APT::Update::Error-Mode=any update </dev/null
+  fi
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends openbox x11-xserver-utils xdotool libgtk-3-0 gir1.2-gtk-3.0 python3-gi xsettingsd </dev/null
 fi
 sudo install -d -m 0755 /etc/workbench /usr/local/lib
 # Apply privacy defaults via recommended policy so Chromium does not advertise
 # Enterprise "Managed by your organization" state to web pages or chrome://management.
-cage_browser_policy_json='{"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}'
+cage_browser_policy_json='{"QuicAllowed":false,"WebRtcIPHandling":"disable_non_proxied_udp","BuiltInDnsClientEnabled":false,"DnsOverHttpsMode":"off","MetricsReportingEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false,"FeedbackSurveysEnabled":false,"CloudReportingEnabled":false}'
 for cage_browser_policy_base in /etc/chromium/policies /etc/opt/chrome/policies; do
   sudo rm -f "$cage_browser_policy_base/managed/password-vault.json"
   sudo install -d -m 0755 "$cage_browser_policy_base/recommended"
@@ -50,6 +55,38 @@ fi
 if [ -f /etc/bash.bashrc ] && ! grep -q '/etc/profile.d/workbench-env.sh' /etc/bash.bashrc; then
   echo '. /etc/profile.d/workbench-env.sh' | sudo tee -a /etc/bash.bashrc >/dev/null
 fi
+# Disable mDNS/LLMNR broadcasts and UDP/123 systemd-timesyncd (UDP is blocked by EgressGate;
+# host-pushed smooth adjtimex clock sync keeps guest time accurate without leap jumps).
+sudo install -d -m 0755 /etc/systemd/resolved.conf.d
+sudo tee /etc/systemd/resolved.conf.d/00-workbench-no-mdns.conf >/dev/null <<'RESOLVED'
+[Resolve]
+MulticastDNS=no
+LLMNR=no
+RESOLVED
+sudo rm -f /etc/systemd/resolved.conf.d/00-lima-enable-mdns.conf 2>/dev/null || true
+sudo systemctl restart systemd-resolved 2>/dev/null || true
+sudo systemctl disable --now systemd-timesyncd 2>/dev/null || true
+if command -v pulseaudio >/dev/null 2>&1; then
+  sudo tee /etc/workbench/pulse-audio.pa >/dev/null <<'PULSEPA'
+load-module module-null-sink sink_name=ws_audio_out sink_properties="device.description='Built-in Audio Analog Stereo'"
+load-module module-native-protocol-unix socket=/run/user/webuser-audio/pulse.sock
+PULSEPA
+  sudo chmod 0644 /etc/workbench/pulse-audio.pa
+  sudo tee /etc/systemd/system/ws-audio.service >/dev/null <<'AUDIOUNIT'
+[Unit]
+Description=Virtual desktop audio sink
+[Service]
+User=webuser
+Environment=XDG_RUNTIME_DIR=/run/user/webuser-audio
+ExecStartPre=+/bin/sh -c 'mkdir -p /run/user/webuser-audio && chown webuser:webuser /run/user/webuser-audio && chmod 700 /run/user/webuser-audio'
+ExecStart=/usr/bin/pulseaudio -n -F /etc/workbench/pulse-audio.pa --daemonize=no --exit-idle-time=-1 --disallow-exit
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+AUDIOUNIT
+  sudo systemctl daemon-reload 2>/dev/null || true
+  sudo systemctl enable --now ws-audio 2>/dev/null || true
+fi
 sudo tee /etc/systemd/system/ws-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
@@ -85,11 +122,14 @@ sudo tee /etc/systemd/system/ws-browser.service >/dev/null <<'UNIT'
 [Unit]
 Description=Persistent workspace browser
 Requires=ws-display.service ws-window-manager.service
-After=ws-display.service ws-window-manager.service
+Wants=ws-audio.service
+After=ws-display.service ws-window-manager.service ws-audio.service
 [Service]
 User=webuser
 Environment=DISPLAY=:77
+Environment=PULSE_SERVER=unix:/run/user/webuser-audio/pulse.sock
 EnvironmentFile=/etc/workbench/environment
+EnvironmentFile=-/etc/workbench/browser.env
 ExecStart=/usr/local/bin/ws-log-run /usr/bin/node /usr/local/lib/ws-browser-agent.mjs
 LogNamespace=workbench
 # Let the controller close Chromium and flush its tabs and profile before

@@ -283,6 +283,9 @@ func (b *accountBridge) ConfirmClaudeLogin(ctx context.Context, id string) error
 func (b *accountBridge) ClaudeExitBindingErrorByID(id string) error {
 	return b.s.accountsSvc.ClaudeExitBindingErrorByID(id)
 }
+func (b *accountBridge) ResolveActiveGuestAccount(id string) (string, error) {
+	return b.s.accountsSvc.ResolveActiveGuestAccount(id)
+}
 func (b *accountBridge) DiscoverableGuestIDs() ([]string, error) {
 	return b.s.accountsSvc.DiscoverableGuestIDs()
 }
@@ -295,6 +298,12 @@ func (b *accountBridge) DefaultClaudeSubject(ctx context.Context) string {
 }
 func (b *accountBridge) ValidateClaudeSelection(selection core.ClaudeSelection) error {
 	return b.s.accountsSvc.ValidateClaudeSelection(selection)
+}
+func (b *accountBridge) ExitLedgerAlerts() []core.ExitLedgerAlert {
+	if b.s.accountsSvc == nil {
+		return nil
+	}
+	return b.s.accountsSvc.ExitLedgerAlerts()
 }
 
 type mobileBridge struct{ s *Server }

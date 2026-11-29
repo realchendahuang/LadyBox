@@ -100,12 +100,14 @@ export interface WorkbenchWorkspaceProps {
   onReorderTabs: (id: string, targetId: string | null, order?: readonly string[]) => void;
   onNewPage: () => Promise<unknown>;
   onOpenBrowserSettings: (section?: string) => Promise<void>;
+  browserZoom?: number;
   onOpenInternalPage: (mode: string, id?: string) => Promise<void>;
   onOpenSettingsPageResult: (result: { id?: string; url?: string }) => Promise<unknown>;
   onSaveSettings: (next: Partial<WorkbenchSettings>) => void;
   onShowBrowserResult: (result: {
     id: string;
     kind: string;
+    url?: string;
     login?: boolean;
     incognito?: boolean;
     title?: string;
@@ -164,6 +166,7 @@ export function WorkbenchWorkspace({
   onReorderTabs,
   onNewPage,
   onOpenBrowserSettings,
+  browserZoom = 1,
   onOpenInternalPage,
   onOpenSettingsPageResult,
   onSaveSettings,
@@ -212,17 +215,17 @@ export function WorkbenchWorkspace({
             exit={{ opacity: 0, y: -5 }}
             transition={{ duration: 0.18, ease: MOTION_EASE }}
           >
-            <header className="chrome management-header min-h-workbench-header flex items-center gap-2 px-[18px] border-b border-ds-hairline bg-paper relative z-[5] flex-none">
+            <header className="chrome management-header min-h-workbench-header flex items-center gap-2 px-5 border-b border-ds-hairline bg-paper relative z-[5] flex-none">
               {sidebarButton()}
               <h1
                 id={`${managementPage}-title`}
                 tabIndex={-1}
-                className="m-0 text-md font-semibold text-strong focus:outline-none"
+                className="font-serif m-0 text-[16px] font-medium tracking-[-0.01em] text-strong focus:outline-none"
               >
                 {managementPage === "box-status" ? "Lady Box 盒子状态" : "Claude 账号管理"}
               </h1>
             </header>
-            <div className="management-content flex flex-col flex-1 min-h-0 px-[18px] py-3.5 overflow-y-auto">
+            <div className="management-content flex flex-col flex-1 min-h-0 px-6 py-5 overflow-y-auto">
               <Suspense fallback={null}>
                 {managementPage === "box-status" && boxStatusProps ? (
                   <BoxStatusPage {...boxStatusProps} />
@@ -362,6 +365,7 @@ export function WorkbenchWorkspace({
                         focused={dualBrowser || liveBrowser?.id === active}
                         keyboard={status.keyboard}
                         systemClipboard={browser.capabilities?.systemClipboard !== false}
+                        zoom={browserZoom}
                         tabId={liveBrowser?.id}
                         onStatus={notify}
                         onFallback={(text, message) => openTransfer({ text, message })}
@@ -369,9 +373,11 @@ export function WorkbenchWorkspace({
                     </Suspense>
                   )}
                   {!status.ready && (
-                    <div className="view-overlay absolute inset-0 flex flex-col items-center justify-center bg-paper text-ink text-sm">
-                      <RefreshCw />
-                      <h3 className="text-md font-semibold mt-3 mb-1">浏览器连接暂时不可用</h3>
+                    <div className="view-overlay tn-prose-cjk absolute inset-0 flex flex-col items-center justify-center bg-paper text-ink text-sm">
+                      <RefreshCw size={20} strokeWidth={1.5} className="text-muted" />
+                      <h3 className="font-serif text-md font-medium text-strong mt-3 mb-2">
+                        浏览器连接暂时不可用
+                      </h3>
                       <button
                         type="button"
                         className={BTN_PRIMARY}
@@ -422,6 +428,17 @@ export function WorkbenchWorkspace({
                               };
                               if (onTerminalLoginTab) onTerminalLoginTab(tab.id, next);
                               else onShowBrowserResult(next);
+                            }
+                          }}
+                          onOpenBrowserTab={(browserTab) => {
+                            if (browserTab?.id) {
+                              onShowBrowserResult({
+                                id: browserTab.id,
+                                kind: browserTab.kind || "web",
+                                url: browserTab.url,
+                                incognito: Boolean(browserTab.incognito),
+                                title: browserTab.title || "新标签页",
+                              });
                             }
                           }}
                           onControls={(control) => {

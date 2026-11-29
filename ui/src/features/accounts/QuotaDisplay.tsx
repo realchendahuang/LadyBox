@@ -167,6 +167,29 @@ export function useUsageCheck(
   return { state, check };
 }
 
+function burnDepletionHint(
+  label: string,
+  usedPct: number | undefined,
+  remainingSec: number | null,
+): string {
+  if (typeof usedPct !== "number" || !Number.isFinite(usedPct) || usedPct < 20 || usedPct >= 100) {
+    return "";
+  }
+  if (remainingSec === null || remainingSec <= 120) return "";
+  const windowSec = label === "5h" ? 5 * 3600 : label === "7d" ? 7 * 86400 : 0;
+  if (windowSec <= 0 || remainingSec >= windowSec) return "";
+  const elapsedSec = windowSec - remainingSec;
+  if (elapsedSec < 600) return "";
+  const ratePerSec = usedPct / elapsedSec;
+  if (ratePerSec <= 0) return "";
+  const etaSec = Math.round((100 - usedPct) / ratePerSec);
+  if (etaSec >= remainingSec) return "";
+  if (etaSec < 3600) {
+    return `按当前速率约 ${Math.max(1, Math.round(etaSec / 60))} 分钟耗尽`;
+  }
+  return `按当前速率约 ${(etaSec / 3600).toFixed(1)} 小时耗尽`;
+}
+
 function QuotaWindow({
   label,
   snapshot,
@@ -197,13 +220,14 @@ function QuotaWindow({
         : state === "checking"
           ? "查询中"
           : "暂无读数";
+  const burnHint = known ? burnDepletionHint(label, usedPercentage, remaining) : "";
   return (
     <fieldset
       className="claude-quota-row grid col-span-full grid-cols-subgrid items-center border-0 p-0 m-0 min-w-0"
       aria-label={`${label} 额度`}
       style={{ "--fill": fillVar } as CSSProperties}
     >
-      <span className="claude-quota-period text-ink font-mono font-semibold text-xs leading-[1.35]">
+      <span className="claude-quota-period text-ink font-mono font-medium text-xs leading-[1.35]">
         {label}
       </span>
       {known ? (
@@ -230,7 +254,7 @@ function QuotaWindow({
         )}
         {known && (
           <strong
-            className="font-semibold text-strong"
+            className="font-mono font-medium text-strong tabular-nums"
             title={lastSeen ? `已用额度 · 读取于 ${timeLabel(lastSeen)}` : "已用额度"}
           >
             {usedPercentage}%
@@ -241,11 +265,21 @@ function QuotaWindow({
           title={reset ? `${timeLabel(reset)} 重置` : "尚无重置时间"}
         >
           {remaining !== null && remaining > 0 && (
-            <Timer size={11} className="hidden @[301px]:inline" aria-hidden="true" />
+            <Timer
+              size={11}
+              strokeWidth={1.65}
+              className="hidden @[301px]:inline"
+              aria-hidden="true"
+            />
           )}
           {countdown}
         </span>
       </div>
+      {burnHint && (
+        <small className="col-start-2 col-end-[-1] min-w-0 text-warning text-2xs">
+          {burnHint} · 可提前准备切号接力
+        </small>
+      )}
       {hasReading && (expired || ((stale || state === "partial") && Boolean(lastSeen))) && (
         <small className="claude-quota-history col-start-2 col-end-[-1] min-w-0 text-muted text-2xs break-words">
           {expired && `上次 ${usedPercentage}% · `}

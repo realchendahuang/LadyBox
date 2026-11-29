@@ -159,11 +159,12 @@ func (j *fakeJobs) OperationContext() context.Context                { return co
 func (j *fakeJobs) ExecutionWriter() io.Writer                       { return io.Discard }
 
 type fakeGuest struct {
-	rt          *fakeRuntime
-	profile     string
-	sharesOK    bool
-	inspectHook func() (bool, bool)
-	guestFn     func(context.Context, string) ([]byte, error)
+	rt             *fakeRuntime
+	profile        string
+	sharesOK       bool
+	inspectHook    func() (bool, bool)
+	guestFn        func(context.Context, string) ([]byte, error)
+	guestControlFn func(context.Context, string, string) ([]byte, error)
 }
 
 func (g *fakeGuest) Guest(ctx context.Context, command string) ([]byte, error) {
@@ -175,7 +176,10 @@ func (g *fakeGuest) Guest(ctx context.Context, command string) ([]byte, error) {
 func (g *fakeGuest) GuestQuick(ctx context.Context, command string) ([]byte, error) {
 	return g.Guest(ctx, command)
 }
-func (g *fakeGuest) GuestControl(ctx context.Context, script, _ string) ([]byte, error) {
+func (g *fakeGuest) GuestControl(ctx context.Context, script, domain string) ([]byte, error) {
+	if g.guestControlFn != nil {
+		return g.guestControlFn(ctx, script, domain)
+	}
 	command := "exec /bin/bash --noprofile --norc -c " + shellescape.Quote(script)
 	cmd := g.SSHCommand(ctx, "-T", g.SSHTarget(), "--", command)
 	return cmd.Output()

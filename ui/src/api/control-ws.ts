@@ -447,7 +447,9 @@ export class ControlWSClient {
       if (envelope.seq <= this.state.lastSeq) {
         return;
       }
-      this.updateState({ lastSeq: envelope.seq });
+      // Track monotonic sequence internally without broadcasting a React state
+      // change on every single event frame (which would re-render AppContent).
+      this.state = { ...this.state, lastSeq: envelope.seq };
     }
 
     const bucket = this.eventListeners.get(envelope.type);
@@ -609,6 +611,15 @@ export function dispatchControlEnvelope(
           ? { ...(previous as Record<string, unknown>), ...nextStatus }
           : nextStatus,
       );
+      const prevJob = prevCached?.job as { id?: string; running?: boolean } | undefined;
+      const nextJob = (nextStatus as Record<string, unknown>).job as
+        | { id?: string; running?: boolean }
+        | undefined;
+      const jobFinished = Boolean(
+        nextJob &&
+          !nextJob.running &&
+          (prevJob?.running || (nextJob.id && nextJob.id !== prevJob?.id)),
+      );
       if (
         prevCached &&
         (prevCached.vm_running !== (nextStatus as Record<string, unknown>).vm_running ||
@@ -618,6 +629,13 @@ export function dispatchControlEnvelope(
             JSON.stringify((nextStatus as Record<string, unknown>).job))
       ) {
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
+      }
+      if (
+        prevCached &&
+        (prevCached.vm_running !== (nextStatus as Record<string, unknown>).vm_running ||
+          jobFinished)
+      ) {
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() });
       }
       callbacks.onStatus?.(status);
       break;
@@ -665,6 +683,7 @@ export function dispatchControlEnvelope(
         };
       });
       void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
+      void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() });
       callbacks.onSafety?.(safety);
       break;
     }
@@ -761,8 +780,7 @@ export function useControlWebSocket({
     lastHello: null,
   });
 
-  const context = useClientContextStore((store) => store.context);
-  const connectionId = context.connection_id;
+  const connectionId = useClientContextStore((store) => store.context.connection_id);
   const topicsKey = topics?.join(",") ?? "";
   const clientOptionsRef = useRef(clientOptions);
   clientOptionsRef.current = clientOptions;

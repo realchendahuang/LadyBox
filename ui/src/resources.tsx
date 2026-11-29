@@ -1,23 +1,15 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Activity } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { useControlWSConnected } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
-import {
-  SettingsGroup,
-  SettingsMetricGrid,
-  SettingsRow,
-} from "./features/settings/SettingsPrimitives";
-import {
-  BTN_PRIMARY,
-  BTN_QUIET,
-  BTN_TEXT,
-  ERROR_BANNER,
-  INPUT_BASE,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { ResourceEquipmentBay } from "./features/resources/ResourceEquipmentBay";
+import { SettingsGroup } from "./features/settings/SettingsPrimitives";
+import { m, SPRING_SNAPPY } from "./motion";
+import { ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
-import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
+import { type ConfirmDialogOptions, type ConfirmDialogResult, useWorkbenchStore } from "./stores";
 
 function gib(bytes?: number): string {
   return typeof bytes === "number" && Number.isFinite(bytes)
@@ -85,7 +77,7 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Configures guest VM memory/CPU limits and displays live resource utilization. */
+/** Configures guest VM memory/CPU limits via interactive equipment cards and displays live telemetry. */
 export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceSettingsProps) {
   const activeQueryClient = useActiveQueryClient();
   const [actionError, setActionError] = useState("");
@@ -93,6 +85,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   const [saved, setSaved] = useState(false);
 
   const wsConnected = useControlWSConnected();
+  const windowVisible = useWorkbenchStore((state) => state.windowVisible);
 
   const resourcesQuery = useQuery<EnvironmentResources>(
     {
@@ -103,7 +96,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
           "/environment/resources",
           "GET",
         )) as EnvironmentResources,
-      refetchInterval: status.vm_running ? (wsConnected ? 10_000 : 5000) : false,
+      refetchInterval: status.vm_running && windowVisible ? (wsConnected ? 7_500 : 5_000) : false,
     },
     activeQueryClient,
   );
@@ -250,138 +243,130 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     setActionError("");
   };
 
+  const usedMemBytes =
+    fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
+      ? Math.max(0, guest.total_bytes - guest.available_bytes)
+      : null;
+  const memPct =
+    usedMemBytes !== null && guest && guest.total_bytes > 0
+      ? Math.min(100, Math.max(0, Math.round((usedMemBytes / guest.total_bytes) * 100)))
+      : null;
+  const cpuPct =
+    fresh &&
+    observation &&
+    typeof observation.cpu_percent === "number" &&
+    Number.isFinite(observation.cpu_percent)
+      ? Math.min(100, Math.max(0, Math.round(observation.cpu_percent)))
+      : null;
+
   return (
-    <div className="resource-settings space-y-5">
-      <SettingsGroup
-        title="计算资源"
-        ariaLabel="计算资源"
-        action={
-          data?.running && data.restart_required ? (
-            <button type="button" className={BTN_TEXT} disabled={busy} onClick={apply}>
-              重启生效
-            </button>
-          ) : null
-        }
-      >
+    <div className="resource-settings space-y-7">
+      <section className="settings-group" aria-label="计算资源">
+        <div className="flex items-center justify-between gap-2 px-1 mb-3 min-h-[22px]">
+          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">计算装备</h3>
+          {data?.runtime && (
+            <span className="text-[11px] font-mono uppercase tracking-[0.04em] text-subtle">
+              {data.runtime}
+            </span>
+          )}
+        </div>
+
         {ready && draft && data ? (
-          <form className="resource-allocation m-0 divide-y divide-ds-hairline" onSubmit={save}>
-            <SettingsRow
-              label="内存上限"
-              htmlFor="resource-memory-input"
-              searchId="resources.memory"
-              meta={`${data.min_memory_gib || 2}–${data.max_memory_gib ?? "—"} GiB · 默认 ${gib(data.recommended_memory_bytes)}`}
-            >
-              <div className="flex items-center gap-1.5">
-                <input
-                  id="resource-memory-input"
-                  aria-label="内存上限（GiB）"
-                  className={`${INPUT_BASE} w-20 h-[30px] px-2 text-right text-sm tabular-nums`}
-                  type="number"
-                  min={data.min_memory_gib || 2}
-                  max={data.max_memory_gib}
-                  step="1"
-                  required
-                  disabled={busy}
-                  value={draft.memory_gib}
-                  onChange={(e) => edit("memory_gib", e.target.value)}
-                />
-                <span className="text-xs text-muted w-7">GiB</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              label="CPU 核心"
-              htmlFor="resource-cpu-input"
-              searchId="resources.cpus"
-              meta={`${data.min_cpus || 1}–${data.max_cpus ?? "—"} 核 · 默认 ${data.recommended_cpus} 核`}
-            >
-              <div className="flex items-center gap-1.5">
-                <input
-                  id="resource-cpu-input"
-                  aria-label="CPU 逻辑核心数"
-                  className={`${INPUT_BASE} w-20 h-[30px] px-2 text-right text-sm tabular-nums`}
-                  type="number"
-                  min={data.min_cpus || 1}
-                  max={data.max_cpus}
-                  step="1"
-                  required
-                  disabled={busy}
-                  value={draft.cpus}
-                  onChange={(e) => edit("cpus", e.target.value)}
-                />
-                <span className="text-xs text-muted w-7">核</span>
-              </div>
-            </SettingsRow>
-
-            <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-chrome-dark/45 text-xs">
-              <span className="text-muted" role={saved ? "status" : undefined}>
-                {saved
-                  ? data.running
-                    ? "已保存 · 重启生效"
-                    : "已保存 · 下次启动生效"
-                  : `${draft.automatic ? "默认" : "自定义"}${dirty ? " · 未保存" : ""}`}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  className={BTN_QUIET}
-                  type="button"
-                  disabled={busy || draft.automatic}
-                  onClick={reset}
-                >
-                  恢复默认
-                </button>
-                <button
-                  className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 py-1 text-xs`}
-                  type="submit"
-                  disabled={busy || !dirty}
-                >
-                  {starting ? "保存中" : "保存"}
-                </button>
-              </div>
-            </div>
+          <form className="resource-allocation m-0" onSubmit={save}>
+            <ResourceEquipmentBay
+              data={data}
+              draft={draft}
+              busy={busy}
+              starting={starting}
+              dirty={dirty}
+              saved={saved}
+              onEdit={edit}
+              onReset={reset}
+              onApplyRestart={() => void apply()}
+            />
           </form>
         ) : (
-          <div className="px-4 py-3 text-xs text-muted" role="status">
-            {resourceError ? "读取失败" : "读取中…"}
+          <div
+            className="rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] px-5 py-6 text-xs text-muted"
+            role="status"
+          >
+            {resourceError ? "读取失败" : "读取资源装备中…"}
           </div>
         )}
-      </SettingsGroup>
+      </section>
 
       {data?.running && (
-        <SettingsGroup title="运行状态" ariaLabel="运行状态">
-          <SettingsMetricGrid
-            items={[
-              {
-                label: "内存用量",
-                value:
-                  fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
-                    ? `${gib(guest.total_bytes - guest.available_bytes)} / ${gib(guest.total_bytes)}`
-                    : "采样中…",
-              },
-              {
-                label: "CPU",
-                value:
-                  fresh &&
-                  observation &&
-                  typeof observation.cpu_percent === "number" &&
-                  Number.isFinite(observation.cpu_percent)
-                    ? `${observation.cpu_percent.toFixed(0)}%`
-                    : "采样中…",
-                meta: observation?.cpus ? `${observation.cpus} 核` : undefined,
-              },
-              {
-                label: "当前配额",
-                value: `${gib(data.configured_memory_bytes)} · ${Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "—"}`,
-              },
-            ]}
-          />
+        <SettingsGroup
+          title="实时负载"
+          ariaLabel="运行状态"
+          action={
+            <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-success">
+              <Activity size={12} strokeWidth={1.65} aria-hidden="true" />
+              运行中
+            </span>
+          }
+        >
+          <div className="grid grid-cols-3 max-[640px]:grid-cols-1 divide-x max-[640px]:divide-x-0 max-[640px]:divide-y divide-ds-hairline">
+            <div className="px-5 py-4 min-w-0 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                <span>内存用量</span>
+                {memPct !== null && (
+                  <span className="font-mono tabular-nums text-subtle">{memPct}%</span>
+                )}
+              </div>
+              <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+                {usedMemBytes !== null && guest
+                  ? `${gib(usedMemBytes)} / ${gib(guest.total_bytes)}`
+                  : "采样中…"}
+              </div>
+              <div className="h-1.5 w-full rounded-pill bg-chrome-dark overflow-hidden">
+                <m.div
+                  className="h-full rounded-pill bg-[linear-gradient(90deg,var(--claude-mineral),var(--claude-clay))]"
+                  animate={{ width: `${memPct ?? 0}%` }}
+                  transition={SPRING_SNAPPY}
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-4 min-w-0 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                <span>CPU 负载</span>
+                {observation?.cpus && (
+                  <span className="font-mono tabular-nums text-subtle">{observation.cpus} 核</span>
+                )}
+              </div>
+              <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+                {cpuPct !== null ? `${cpuPct}%` : "采样中…"}
+              </div>
+              <div className="h-1.5 w-full rounded-pill bg-chrome-dark overflow-hidden">
+                <m.div
+                  className="h-full rounded-pill bg-[var(--claude-clay)]"
+                  animate={{ width: `${cpuPct ?? 0}%` }}
+                  transition={SPRING_SNAPPY}
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-4 min-w-0 space-y-2">
+              <div className="text-xs text-muted">当前生效配额</div>
+              <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+                {`${gib(data.configured_memory_bytes)} · ${
+                  Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "—"
+                }`}
+              </div>
+              <div className="text-2xs text-subtle">
+                {data.restart_required ? "存在待重启生效的变更" : "与当前配置同步"}
+              </div>
+            </div>
+          </div>
+
           {fresh && (guest?.oom_kills ?? 0) > 0 && (
-            <p className="m-0 px-4 py-2 text-xs text-warning" role="status">
+            <p className="m-0 px-5 py-2.5 text-xs text-warning" role="status">
               累计 OOM 终止 {guest?.oom_kills} 次
             </p>
           )}
           {(observation?.pressure || observation?.host_pressure) && (
-            <p className="m-0 px-4 py-2 text-xs text-muted" role="status">
+            <p className="m-0 px-5 py-2.5 text-xs text-muted" role="status">
               {observation.host_pressure ? "宿主机内存紧张" : "客机内存紧张"}
             </p>
           )}

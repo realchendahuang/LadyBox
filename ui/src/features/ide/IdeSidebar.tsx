@@ -4,22 +4,18 @@ import {
   Folder,
   FolderOpen,
   MessageSquarePlus,
-  PanelLeftClose,
   Plus,
   RefreshCw,
   Settings,
   SquareTerminal,
   UsersRound,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ClaudeAccountProfile } from "../../claude-accounts";
-import brandLogo from "../../logo.png";
 import { BTN_ICON } from "../../panel-ui";
 import { shortcut } from "../../platform";
 import { useIdeStore } from "../../stores/ide";
 import { projectName } from "../../workspace-state";
-import type { LadyBoxMood } from "../box-status/boxStateMachine";
-import { MiniBoxPill } from "../box-status/MiniBoxPill";
 import type { IdeProjectSessions, IdeStatus } from "./useIdeWorkspace";
 
 const SESSION_PREVIEW_LIMIT = 6;
@@ -46,9 +42,6 @@ export interface IdeSidebarProps {
   accounts: readonly ClaudeAccountProfile[];
   sessionsLoading?: boolean;
   sessionsError?: string;
-  healthy: boolean;
-  runtimeLabel: string;
-  boxMood?: LadyBoxMood;
   busy?: boolean;
   onNewConversation: (project?: string) => void;
   onSelectProject: (project: string) => void;
@@ -57,12 +50,8 @@ export interface IdeSidebarProps {
   onOpenProject: () => void;
   onSwitchAccount: (accountId: string) => void;
   onManageAccounts: () => void;
-  onOpenBoxStatus?: () => void;
   onSwitchToClassic: () => void;
   onOpenSettings: () => void;
-  onOpenSafety: () => void;
-  onCollapse: () => void;
-  updateAction?: React.ReactNode;
 }
 
 export function IdeSidebar({
@@ -73,9 +62,6 @@ export function IdeSidebar({
   accounts,
   sessionsLoading = false,
   sessionsError = "",
-  healthy,
-  runtimeLabel,
-  boxMood,
   busy = false,
   onNewConversation,
   onSelectProject,
@@ -84,17 +70,36 @@ export function IdeSidebar({
   onOpenProject,
   onSwitchAccount,
   onManageAccounts,
-  onOpenBoxStatus,
   onSwitchToClassic,
   onOpenSettings,
-  onOpenSafety,
-  onCollapse,
-  updateAction,
 }: IdeSidebarProps) {
   const collapsedProjects = useIdeStore((state) => state.collapsedProjects);
   const toggleProjectCollapsed = useIdeStore((state) => state.toggleProjectCollapsed);
   const [expandedAll, setExpandedAll] = useState<Record<string, boolean>>({});
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasDefaultAccountEntry = accounts.some((item) => item.source === "default");
+
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAccountMenuOpen(false);
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        accountMenuContainerRef.current &&
+        !accountMenuContainerRef.current.contains(event.target as Node)
+      ) {
+        setAccountMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [accountMenuOpen]);
 
   const activeAccountId = ideStatus?.active_account_id || "default";
   const activeAccount = accounts.find((item) =>
@@ -111,44 +116,24 @@ export function IdeSidebar({
       className="ide-sidebar w-[248px] flex-none flex flex-col bg-transparent select-none px-2.5"
       aria-label="Claude 项目与对话"
     >
-      <div className="sidebar-top min-h-[46px] h-[46px] flex items-center justify-between px-1 flex-none">
+      <div className="pt-0.5 pb-2.5 flex-none">
         <button
           type="button"
-          className="flex items-center gap-2 min-w-0 font-semibold text-base tracking-[-0.015em] text-strong bg-transparent border-0 p-1 -ml-1 rounded-md hover:bg-hover cursor-pointer"
-          onClick={onOpenBoxStatus ?? onOpenSafety}
-          title="查看 Lady Box 玻璃保护盒"
-        >
-          <img
-            className="w-[22px] h-[22px] rounded-[6px] object-cover shadow-xs flex-none"
-            src={brandLogo}
-            alt=""
-          />
-          <span className="truncate">LadyBox</span>
-        </button>
-        <button
-          type="button"
-          className={`${BTN_ICON} text-muted`}
-          onClick={onCollapse}
-          aria-label="收起侧栏"
-          title="收起侧栏"
-        >
-          <PanelLeftClose size={15} aria-hidden="true" />
-        </button>
-      </div>
-
-      <div className="pt-1 pb-2.5 flex-none">
-        <button
-          type="button"
-          className="w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-md border-0 bg-transparent text-strong text-sm font-medium hover:bg-hover disabled:opacity-45 cursor-[var(--control-cursor,pointer)]"
+          className="claude-spring-press w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome text-strong text-sm font-medium hover:bg-hover disabled:opacity-45 cursor-[var(--control-cursor,pointer)]"
           disabled={busy}
           onClick={() => onNewConversation()}
           title={shortcut("新建对话 ⌘N")}
         >
           <span className="flex items-center gap-2 min-w-0">
-            <MessageSquarePlus size={15} className="flex-none text-strong" aria-hidden="true" />
+            <MessageSquarePlus
+              size={15}
+              strokeWidth={1.5}
+              className="flex-none text-accent"
+              aria-hidden="true"
+            />
             <span className="truncate">New Conversation</span>
           </span>
-          <kbd className="text-2xs text-subtle font-sans font-normal shrink-0">
+          <kbd className="text-2xs text-subtle font-mono tabular-nums font-normal shrink-0">
             {shortcut("⌘N").split(" ").at(-1)}
           </kbd>
         </button>
@@ -168,7 +153,8 @@ export function IdeSidebar({
             >
               <RefreshCw
                 size={12}
-                className={sessionsLoading ? "animate-spin" : ""}
+                strokeWidth={1.65}
+                className={sessionsLoading ? "spin" : ""}
                 aria-hidden="true"
               />
             </button>
@@ -180,7 +166,7 @@ export function IdeSidebar({
               aria-label="添加项目"
               title="添加项目"
             >
-              <Plus size={13} aria-hidden="true" />
+              <Plus size={13} strokeWidth={1.65} aria-hidden="true" />
             </button>
           </span>
         </div>
@@ -219,9 +205,9 @@ export function IdeSidebar({
                     onClick={() => toggleProjectCollapsed(proj.workspace)}
                   >
                     {collapsed ? (
-                      <ChevronRight size={13} aria-hidden="true" />
+                      <ChevronRight size={13} strokeWidth={1.65} aria-hidden="true" />
                     ) : (
-                      <ChevronDown size={13} aria-hidden="true" />
+                      <ChevronDown size={13} strokeWidth={1.65} aria-hidden="true" />
                     )}
                   </button>
                   <button
@@ -231,9 +217,19 @@ export function IdeSidebar({
                     onClick={() => onSelectProject(proj.workspace)}
                   >
                     {!collapsed ? (
-                      <FolderOpen size={14} className="flex-none text-muted" aria-hidden="true" />
+                      <FolderOpen
+                        size={14}
+                        strokeWidth={1.65}
+                        className="flex-none text-muted"
+                        aria-hidden="true"
+                      />
                     ) : (
-                      <Folder size={14} className="flex-none text-muted" aria-hidden="true" />
+                      <Folder
+                        size={14}
+                        strokeWidth={1.65}
+                        className="flex-none text-muted"
+                        aria-hidden="true"
+                      />
                     )}
                     <span className="truncate">{displayName}</span>
                   </button>
@@ -244,7 +240,7 @@ export function IdeSidebar({
                     title="在此项目新建对话"
                     onClick={() => onNewConversation(proj.workspace)}
                   >
-                    <Plus size={13} aria-hidden="true" />
+                    <Plus size={13} strokeWidth={1.65} aria-hidden="true" />
                   </button>
                 </div>
 
@@ -257,7 +253,7 @@ export function IdeSidebar({
                         <button
                           key={sess.id}
                           type="button"
-                          className={`w-full flex items-center gap-2 min-h-[28px] px-2 py-1 rounded-md border-0 text-left text-xs ${
+                          className={`w-full flex items-center gap-2 min-h-[28px] px-2 py-1 rounded-[8px] border-0 text-left text-xs transition-colors duration-[60ms] ${
                             isCurrent
                               ? "bg-selected text-strong font-medium"
                               : "bg-transparent text-ink hover:bg-hover"
@@ -268,7 +264,7 @@ export function IdeSidebar({
                           <span className="flex-1 min-w-0 truncate">{sess.title}</span>
                           {sess.active && (
                             <span
-                              className="w-1.5 h-1.5 rounded-full bg-success animate-pulse flex-none"
+                              className="w-1.5 h-1.5 rounded-full bg-success claude-thinking-pulse flex-none"
                               role="status"
                               aria-label="运行中"
                               title="对话活跃中"
@@ -313,15 +309,20 @@ export function IdeSidebar({
           {projects.length === 0 && (
             <button
               type="button"
-              className="w-full mt-1.5 px-3 py-2.5 rounded-xl border border-dashed border-ds-card-border bg-ds-card/45 hover:bg-ds-card hover:border-amber-500/45 text-left grid gap-1 cursor-pointer transition-colors disabled:opacity-50"
+              className="claude-spring-press w-full mt-1.5 px-3 py-2.5 rounded-[12px] border border-dashed border-[var(--claude-border-strong)] bg-paper/75 dark:bg-chrome/55 hover:bg-paper dark:hover:bg-chrome hover:border-accent/55 text-left grid gap-1 cursor-pointer disabled:opacity-50"
               disabled={busy}
               onClick={onOpenProject}
             >
-              <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-                <FolderOpen size={13} className="text-warning flex-none" aria-hidden="true" />
+              <span className="flex items-center gap-1.5 text-xs font-medium text-strong">
+                <FolderOpen
+                  size={13}
+                  strokeWidth={1.65}
+                  className="text-accent flex-none"
+                  aria-hidden="true"
+                />
                 <span>递进第一个项目文件夹</span>
               </span>
-              <span className="text-2xs text-muted leading-snug">
+              <span className="text-2xs text-muted leading-[1.5] text-pretty">
                 授权后即可在盒内开启 Claude 对话，其余本机文件保持隔离。
               </span>
             </button>
@@ -329,30 +330,35 @@ export function IdeSidebar({
         </div>
       </div>
 
-      <div className="pt-2 pb-2.5 border-t border-ds-hairline/70 space-y-0.5 relative flex-none">
+      <div
+        ref={accountMenuContainerRef}
+        className="pt-2 pb-2.5 border-t border-ds-hairline/70 space-y-0.5 relative flex-none"
+      >
         {accountMenuOpen && (
           <div
             className="absolute bottom-full left-0 right-0 mb-1.5 p-1 rounded-md bg-chrome border border-ds-card-border shadow-popover z-20 space-y-0.5"
             role="menu"
             aria-label="切换 Claude 账号"
           >
-            <button
-              type="button"
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-sm text-xs border-0 text-left ${
-                activeAccountId === "default"
-                  ? "bg-selected text-strong font-medium"
-                  : "bg-transparent text-ink hover:bg-hover"
-              }`}
-              onClick={() => {
-                setAccountMenuOpen(false);
-                onSwitchAccount("default");
-              }}
-            >
-              <span>默认账号</span>
-              {activeAccountId === "default" && (
-                <span className="text-strong font-medium">当前</span>
-              )}
-            </button>
+            {!hasDefaultAccountEntry && (
+              <button
+                type="button"
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-sm text-xs border-0 text-left ${
+                  activeAccountId === "default"
+                    ? "bg-selected text-strong font-medium"
+                    : "bg-transparent text-ink hover:bg-hover"
+                }`}
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onSwitchAccount("default");
+                }}
+              >
+                <span>默认账号</span>
+                {activeAccountId === "default" && (
+                  <span className="text-strong font-medium">当前</span>
+                )}
+              </button>
+            )}
             {accounts.map((acc) => {
               const targetGuestId = acc.source === "default" ? "default" : acc.id;
               const selected = activeAccountId === targetGuestId;
@@ -370,7 +376,14 @@ export function IdeSidebar({
                     onSwitchAccount(targetGuestId);
                   }}
                 >
-                  <span className="truncate">{acc.label || acc.email}</span>
+                  <span className="min-w-0 flex-1 flex flex-col">
+                    <span className="truncate">{acc.label || acc.email || "默认账号"}</span>
+                    {acc.bound_exit_node && (
+                      <span className="truncate text-[10px] text-muted">
+                        绑定节点：{acc.bound_exit_node}
+                      </span>
+                    )}
+                  </span>
                   {selected && <span className="text-strong font-medium flex-none">当前</span>}
                 </button>
               );
@@ -389,33 +402,34 @@ export function IdeSidebar({
           </div>
         )}
 
-        <div className="flex items-center gap-0.5">
-          <MiniBoxPill
-            mood={boxMood ?? (healthy ? "working" : "locked")}
-            healthy={healthy}
-            runtimeLabel={runtimeLabel}
-            onClick={onOpenBoxStatus ?? onOpenSafety}
-          />
-        </div>
-
         <button
           type="button"
-          className="w-full flex items-center min-h-control-sm h-control-sm px-2 gap-2 border-0 rounded-md bg-transparent text-xs text-ink hover:bg-hover"
+          className="w-full flex items-center min-h-control-sm h-control-sm px-2 gap-2 border-0 rounded-[8px] bg-transparent text-xs text-ink transition-colors duration-[60ms] hover:bg-hover"
           onClick={() => setAccountMenuOpen((open) => !open)}
           aria-expanded={accountMenuOpen}
         >
-          <UsersRound size={14} className="text-muted flex-none" aria-hidden="true" />
+          <UsersRound
+            size={14}
+            strokeWidth={1.65}
+            className="text-muted flex-none"
+            aria-hidden="true"
+          />
           <span className="truncate flex-1 text-left">{activeAccountLabel}</span>
         </button>
 
         <div className="flex items-center gap-1">
           <button
             type="button"
-            className="flex-1 min-w-0 flex items-center min-h-control-sm h-control-sm px-2 gap-1.5 border-0 rounded-md bg-transparent text-xs text-ink hover:bg-hover"
+            className="flex-1 min-w-0 flex items-center min-h-control-sm h-control-sm px-2 gap-1.5 border-0 rounded-[8px] bg-transparent text-xs text-ink transition-colors duration-[60ms] hover:bg-hover"
             onClick={onSwitchToClassic}
             title="切回传统多标签终端与完整浏览器界面"
           >
-            <SquareTerminal size={14} className="text-muted flex-none" aria-hidden="true" />
+            <SquareTerminal
+              size={14}
+              strokeWidth={1.65}
+              className="text-muted flex-none"
+              aria-hidden="true"
+            />
             <span className="truncate">经典终端</span>
           </button>
           <button
@@ -425,9 +439,8 @@ export function IdeSidebar({
             aria-label="设置"
             title={shortcut("设置 ⌘,")}
           >
-            <Settings size={14} aria-hidden="true" />
+            <Settings size={14} strokeWidth={1.65} aria-hidden="true" />
           </button>
-          {updateAction}
         </div>
       </div>
     </aside>

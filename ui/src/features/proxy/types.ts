@@ -162,7 +162,7 @@ export const SOURCE_MODES: ReadonlyArray<readonly [SourceMode, string]> = [
 ];
 
 export const TAB_BAR_CLASS =
-  "proxy-tabs inline-flex h-8 items-center rounded-pill bg-ds-control-bg border border-ds-card-border p-0.5 my-3 gap-0.5 [&_button]:h-7 [&_button]:flex-none [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-muted [&_button]:px-3 [&_button]:text-xs [&_button]:font-medium [&_button]:rounded-pill [&_button]:cursor-pointer [&_button:hover:not(:disabled)]:text-strong [&_button[aria-selected='true']]:bg-paper [&_button[aria-selected='true']]:text-strong [&_button[aria-selected='true']]:shadow-xs [&_button.selected]:bg-paper [&_button.selected]:text-strong [&_button.selected]:shadow-xs";
+  "proxy-tabs inline-flex h-9 items-center rounded-[10px] bg-[var(--claude-tab-track-bg)] border border-ds-card-border/80 p-1 my-4 gap-0.5 [&_button]:h-7 [&_button]:flex-none [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-muted [&_button]:px-3.5 [&_button]:text-xs [&_button]:font-medium [&_button]:rounded-[7px] [&_button]:cursor-pointer [&_button]:transition-colors [&_button]:duration-[60ms] [&_button:hover:not(:disabled)]:text-strong [&_button[aria-selected='true']]:bg-[var(--claude-bg-elevated)] [&_button[aria-selected='true']]:text-strong [&_button[aria-selected='true']]:shadow-xs [&_button.selected]:bg-[var(--claude-bg-elevated)] [&_button.selected]:text-strong [&_button.selected]:shadow-xs";
 
 export const IMPORT_LABEL_CLASS = "flex flex-col gap-[5px] text-sm font-medium mb-3 text-ink";
 

@@ -18,6 +18,7 @@ import {
   transferFiles,
 } from "../../image-transfer";
 import { isMac, terminalModifier } from "../../platform";
+import { useWorkbenchStore } from "../../stores";
 import { terminalClipboardText } from "../../terminal-clipboard";
 import { claudeLoginLink, isClaudeLoginLink } from "../../terminal-login-link";
 import {
@@ -39,6 +40,14 @@ export interface TerminalControls {
   edit: (action: string) => boolean;
 }
 
+export interface TerminalBrowserTabResult {
+  id?: string;
+  kind?: string;
+  url?: string;
+  title?: string;
+  incognito?: boolean;
+}
+
 export interface TerminalViewProps {
   session: TerminalSessionInfo;
   visible: boolean;
@@ -46,8 +55,16 @@ export interface TerminalViewProps {
   onStatus: (text: string) => void;
   onControls?: (controls: TerminalControls | null) => void;
   onLoginTab?: (tab: unknown) => void;
+  onOpenBrowserTab?: (tab: TerminalBrowserTabResult) => void;
   onLocalURL?: (target: LocalPreviewTarget) => void;
 }
+
+// Single combined regex: matches Claude OAuth links first (preserving full query/escaping fidelity),
+// then any standard HTTP(S) URL up to whitespace/delimiters or terminal ESC (\x1b).
+const TERMINAL_WEB_LINK_REGEX = new RegExp(
+  `${claudeLoginLink.source}|(?:https?:\\/\\/[^\\s"'!*(){}|\\\\^<>\\x1b\`]*[^\\s"':,.!?{}|\\\\^~\\[\\]\`()<>\\x1b])`,
+  "i",
+);
 
 type TerminalClipboardInput =
   | ClipboardContentPayload
@@ -65,30 +82,33 @@ export function TerminalView({
   onStatus,
   onControls,
   onLoginTab,
+  onOpenBrowserTab,
   onLocalURL,
 }: TerminalViewProps) {
   const { appearance, theme, variant } = useAppearance();
+  const windowVisible = useWorkbenchStore((state) => state.windowVisible);
   const box = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const socket = useRef<WebSocket | null>(null);
+  const reconnectNowRef = useRef<(() => void) | null>(null);
   const [connected, setConnected] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed));
   const revealStartup = useRef<(() => void) | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  const windowVisibleRef = useRef(windowVisible);
+  windowVisibleRef.current = windowVisible;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const appearanceRef = useRef({ appearance, theme, variant });
   appearanceRef.current = { appearance, theme, variant };
-  const callbacksRef = useRef({ onStatus, onControls, onLoginTab, onLocalURL });
-  callbacksRef.current = { onStatus, onControls, onLoginTab, onLocalURL };
+  const callbacksRef = useRef({ onStatus, onControls, onLoginTab, onOpenBrowserTab, onLocalURL });
+  callbacksRef.current = { onStatus, onControls, onLoginTab, onOpenBrowserTab, onLocalURL };
 
   useEffect(() => {
-    void attempt;
     const host = box.current;
     if (!host) return undefined;
     let disposed = false;
@@ -125,15 +145,37 @@ export function TerminalView({
       }
     };
 
+    const openInIsolatedBrowser = async (uri: string) => {
+      if (disposed) return;
+      try {
+        const tab = await api<TerminalBrowserTabResult>("/browser/new", { url: uri });
+        if (!disposed) {
+          callbacksRef.current.onOpenBrowserTab?.({
+            ...(tab && typeof tab === "object" ? tab : {}),
+            url: tab?.url || uri,
+            incognito: Boolean(tab?.incognito),
+          });
+          callbacksRef.current.onStatus("已在隔离浏览器中打开链接");
+        }
+      } catch (error) {
+        if (!disposed) {
+          callbacksRef.current.onStatus(error instanceof Error ? error.message : String(error));
+        }
+      }
+    };
+
+    const activateTerminalLink = (event: unknown, uri: string) => {
+      if (isClaudeLoginLink(uri)) return void activateLogin(event, uri);
+      // Route all terminal HTTP(S) links strictly into the isolated guest browser
+      // so clicked URLs never leak to the host browser outside the proxy boundary.
+      if (/^https?:\/\//i.test(uri)) {
+        void openInIsolatedBrowser(uri);
+      }
+    };
+
     const terminal = new Terminal({
       linkHandler: {
-        activate(event, uri) {
-          if (isClaudeLoginLink(uri)) return void activateLogin(event, uri);
-          // Keep xterm's user confirmation for other explicit HTTP(S) links.
-          if (window.confirm(`打开此终端链接？\n${uri}`)) {
-            window.open(uri, "_blank", "noopener,noreferrer");
-          }
-        },
+        activate: activateTerminalLink,
       },
       fontFamily: initialTheme.fonts.code || systemCodeFont,
       fontSize: initialAppearance.codeFontSize,
@@ -147,14 +189,12 @@ export function TerminalView({
 
     const fitter = new FitAddon();
     terminal.loadAddon(fitter);
-    terminal.loadAddon(new WebLinksAddon(activateLogin, { urlRegex: claudeLoginLink }));
+    terminal.loadAddon(
+      new WebLinksAddon(activateTerminalLink, { urlRegex: TERMINAL_WEB_LINK_REGEX }),
+    );
     terminal.open(host);
     instance.current = terminal;
     fit.current = fitter;
-
-    const ws = new WebSocket(runtimeSocketURL(`/terminals/${session.id}/stream`));
-    ws.binaryType = "arraybuffer";
-    socket.current = ws;
 
     let startupPending = Boolean(activeSession.cli_session_id && !activeSession.closed);
     let startupVisible = !startupPending;
@@ -194,8 +234,9 @@ export function TerminalView({
       if (!visibleRef.current) return;
       try {
         fitter.fit();
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(
+        const activeSocket = socket.current;
+        if (activeSocket?.readyState === WebSocket.OPEN) {
+          activeSocket.send(
             JSON.stringify({
               type: "resize",
               cols: terminal.cols,
@@ -207,23 +248,14 @@ export function TerminalView({
     };
 
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
     const streamDecoder = new TextDecoder();
     let scanBuffer = "";
     let lastLocalURL = "";
     let lastAutoLoginURL = "";
-
-    ws.onopen = () => {
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      setConnected(true);
-      resize();
-      if (startupVisible && visibleRef.current && focusedRef.current) terminal.focus();
-    };
-
     let historyFrame = false;
     let replayingHistory = false;
+
     const clipboardHandler = terminal.parser.registerOscHandler(52, async (data) => {
       if (
         disposed ||
@@ -245,67 +277,118 @@ export function TerminalView({
       return true;
     });
 
-    ws.onmessage = (event) => {
-      if (typeof event.data === "string") {
-        let state: { type?: string; pending?: boolean };
+    const scanChunk = (decoded: string, fromHistory: boolean) => {
+      if (!decoded) return;
+      scanBuffer = (scanBuffer + decoded).slice(-8192);
+      const local = detectLocalPreviewURL(scanBuffer);
+      if (local && local.url !== lastLocalURL) {
+        lastLocalURL = local.url;
+        callbacksRef.current.onLocalURL?.(local);
+      }
+      // Support OAuth auto-split both for dedicated claude-login sessions and for
+      // regular interactive terminals running `/login` (never re-trigger on history replay).
+      if (!fromHistory) {
+        const authURL = detectClaudeLoginURL(scanBuffer);
+        if (authURL && authURL !== lastAutoLoginURL) {
+          lastAutoLoginURL = authURL;
+          void activateLogin(null, authURL);
+        }
+      }
+    };
+
+    const connectSocket = () => {
+      if (disposed) return;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      const previous = socket.current;
+      if (
+        previous &&
+        (previous.readyState === WebSocket.OPEN || previous.readyState === WebSocket.CONNECTING)
+      ) {
         try {
-          state = JSON.parse(event.data) as { type?: string; pending?: boolean };
-        } catch {
+          previous.close();
+        } catch {}
+      }
+      const ws = new WebSocket(runtimeSocketURL(`/terminals/${session.id}/stream`));
+      ws.binaryType = "arraybuffer";
+      socket.current = ws;
+
+      ws.onopen = () => {
+        if (disposed || socket.current !== ws) return;
+        retryAttempt = 0;
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        setConnected(true);
+        resize();
+        if (startupVisible && visibleRef.current && focusedRef.current) terminal.focus();
+      };
+
+      ws.onmessage = (event) => {
+        if (disposed || socket.current !== ws) return;
+        if (typeof event.data === "string") {
+          let state: { type?: string; pending?: boolean };
+          try {
+            state = JSON.parse(event.data) as { type?: string; pending?: boolean };
+          } catch {
+            return;
+          }
+          if (state.type === "cli-startup") {
+            startupPending = Boolean(state.pending);
+            terminal.refresh(0, terminal.rows - 1);
+          }
+          if (state.type === "history") historyFrame = true;
           return;
         }
-        if (state.type === "cli-startup") {
-          startupPending = Boolean(state.pending);
-          terminal.refresh(0, terminal.rows - 1);
+        if (historyFrame) {
+          historyFrame = false;
+          replayingHistory = true;
+          const historyBytes = new Uint8Array(event.data as ArrayBuffer);
+          const decodedHistory = new TextDecoder().decode(historyBytes);
+          scanChunk(decodedHistory, true);
+          terminal.write(historyBytes, () => {
+            replayingHistory = false;
+          });
+        } else {
+          const chunk = new Uint8Array(event.data as ArrayBuffer);
+          terminal.write(chunk);
+          scanChunk(streamDecoder.decode(chunk, { stream: true }), false);
         }
-        if (state.type === "history") historyFrame = true;
-        return;
-      }
-      if (historyFrame) {
-        historyFrame = false;
-        replayingHistory = true;
-        terminal.write(new Uint8Array(event.data as ArrayBuffer), () => {
-          replayingHistory = false;
-        });
-      } else {
-        const chunk = new Uint8Array(event.data as ArrayBuffer);
-        terminal.write(chunk);
-        const decoded = streamDecoder.decode(chunk, { stream: true });
-        if (decoded) {
-          scanBuffer = (scanBuffer + decoded).slice(-4096);
-          const local = detectLocalPreviewURL(scanBuffer);
-          if (local && local.url !== lastLocalURL) {
-            lastLocalURL = local.url;
-            callbacksRef.current.onLocalURL?.(local);
-          }
-          if ((sessionRef.current.terminalKind || sessionRef.current.kind) === "claude-login") {
-            const authURL = detectClaudeLoginURL(scanBuffer);
-            if (authURL && authURL !== lastAutoLoginURL) {
-              lastAutoLoginURL = authURL;
-              void activateLogin(null, authURL);
+      };
+
+      ws.onclose = () => {
+        if (disposed || socket.current !== ws) return;
+        setConnected(false);
+        reveal();
+        if (!sessionRef.current.closed && !reconnectTimer && windowVisibleRef.current) {
+          const delay = Math.min(15_000, Math.round(1200 * 2 ** retryAttempt));
+          retryAttempt = Math.min(retryAttempt + 1, 5);
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            if (!disposed && !sessionRef.current.closed && windowVisibleRef.current) {
+              connectSocket();
             }
-          }
+          }, delay);
         }
-      }
+      };
     };
 
-    ws.onclose = () => {
-      setConnected(false);
-      reveal();
-      if (!disposed && !sessionRef.current.closed && !reconnectTimer) {
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          if (!disposed && !sessionRef.current.closed) {
-            setAttempt((value) => value + 1);
-          }
-        }, 1200);
-      }
+    reconnectNowRef.current = () => {
+      if (disposed || sessionRef.current.closed) return;
+      retryAttempt = 0;
+      connectSocket();
     };
+    connectSocket();
 
     const send = (data: string) => {
-      if (disposed || ws.readyState !== WebSocket.OPEN) {
+      const activeSocket = socket.current;
+      if (disposed || !activeSocket || activeSocket.readyState !== WebSocket.OPEN) {
         throw new Error("终端已断开，请重新连接后重试");
       }
-      ws.send(JSON.stringify({ type: "input", data }));
+      activeSocket.send(JSON.stringify({ type: "input", data }));
     };
 
     terminal.onData((data) => {
@@ -327,7 +410,7 @@ export function TerminalView({
           disposed ||
           !visibleRef.current ||
           !focusedRef.current ||
-          ws.readyState !== WebSocket.OPEN
+          socket.current?.readyState !== WebSocket.OPEN
         ) {
           throw new Error("终端已切换或断开，请重新粘贴");
         }
@@ -339,7 +422,7 @@ export function TerminalView({
               !disposed &&
               visibleRef.current &&
               focusedRef.current &&
-              ws.readyState === WebSocket.OPEN,
+              socket.current?.readyState === WebSocket.OPEN,
           });
           text = shellFilePaths(result.paths);
         }
@@ -349,7 +432,7 @@ export function TerminalView({
               !disposed &&
               visibleRef.current &&
               focusedRef.current &&
-              ws.readyState === WebSocket.OPEN,
+              socket.current?.readyState === WebSocket.OPEN,
           })) as { path: string };
           text = shellFilePaths([result.path]);
         }
@@ -530,6 +613,7 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      reconnectNowRef.current = null;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (startupTimer) clearTimeout(startupTimer);
       revealStartup.current = null;
@@ -541,11 +625,24 @@ export function TerminalView({
       host.removeEventListener("drop", onDrop);
       callbacksRef.current.onControls?.(null);
       observer.disconnect();
-      ws.close();
+      socket.current?.close();
+      socket.current = null;
       terminal.dispose();
       instance.current = null;
     };
-  }, [session.id, attempt]);
+  }, [session.id]);
+
+  // Resume WebSocket connection automatically when the window becomes visible again.
+  useEffect(() => {
+    if (
+      windowVisible &&
+      !connected &&
+      !session.closed &&
+      (!socket.current || socket.current.readyState === WebSocket.CLOSED)
+    ) {
+      reconnectNowRef.current?.();
+    }
+  }, [windowVisible, connected, session.closed]);
 
   useEffect(() => {
     if (visible) {
@@ -606,7 +703,7 @@ export function TerminalView({
             <button
               type="button"
               className="inline-flex items-center gap-1 bg-transparent border-0 text-link p-0 min-h-5 text-xs cursor-[var(--control-cursor,default)] hover:underline"
-              onClick={() => setAttempt((value) => value + 1)}
+              onClick={() => reconnectNowRef.current?.()}
             >
               <RefreshCw size={13} />
               重新连接

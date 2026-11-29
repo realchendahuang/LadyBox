@@ -83,12 +83,31 @@ func TestDesktopDownloadsRegisterOnlyCompletedFilesInSharedDownloadDirectory(t *
 	if err := os.Remove(core.SavedDownloadPath(rt.Profile(), testBrowserFileID)); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"/etc/passwd", strings.TrimRight(core.GuestPath(envDir), "/") + "/Downloads/../secret"} {
+	for _, p := range []string{
+		"/etc/passwd",
+		strings.TrimRight(core.GuestPath(envDir), "/") + "/Downloads/../secret",
+		"/home/../Workspace/Downloads/" + name,
+		"/home/a/../b/Workspace/Downloads/" + name,
+	} {
 		item["path"], item["state"] = p, "saved"
 		svc.RememberDesktopDownloads(result)
 		if item["state"] != "failed" || item["path"] != nil {
 			t.Fatal("untrusted path accepted", item)
 		}
+	}
+	// Redacted /home/<workuser>/Workspace/Downloads/<name> layout must be accepted.
+	item["path"], item["state"] = "/home/devuser/Workspace/Downloads/"+name, "saved"
+	delete(item, "error")
+	svc.RememberDesktopDownloads(result)
+	if item["state"] != "saved" || item["path"] != filepath.Join(envDir, "Downloads", name) {
+		t.Fatalf("redacted workspace download rejected: %+v", item)
+	}
+	savedRedacted, err := core.ReadSavedDownload(rt.Profile(), testBrowserFileID)
+	if err != nil || savedRedacted.Path != filepath.Join(envDir, "Downloads", name) {
+		t.Fatalf("redacted workspace download not persisted: %+v (%v)", savedRedacted, err)
+	}
+	if err := os.Remove(core.SavedDownloadPath(rt.Profile(), testBrowserFileID)); err != nil {
+		t.Fatal(err)
 	}
 	item["name"] = "../secret"
 	svc.RememberDesktopDownloads(result)

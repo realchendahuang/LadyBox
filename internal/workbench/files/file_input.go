@@ -276,7 +276,7 @@ func (s *Service) resolveSharedDesktopDownload(item map[string]any, id, name str
 		return
 	}
 	root := s.deps.Guest.EnvironmentDir()
-	if path != strings.TrimRight(core.GuestPath(root), "/")+"/Downloads/"+name {
+	if root == "" || !core.ValidGuestDownloadPath(path, root, name) {
 		item["state"], item["retryable"], item["error"] = "failed", false, "无法确认这条下载记录的本机保存位置。"
 		return
 	}

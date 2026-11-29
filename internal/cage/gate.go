@@ -149,6 +149,7 @@ func (g *EgressGate) SyncProxyRevision(cfg Config) error {
 	g.state.Configuration = cfg.Fingerprint()
 	g.state.Report = nil
 	g.mu.Unlock()
+	g.raw.ClearDNSCache()
 	closeGateConnections(connections)
 	return nil
 }
@@ -417,20 +418,21 @@ func (g *EgressGate) Allows(network string, dst netip.AddrPort) bool {
 	return false
 }
 
-func (g *EgressGate) operation(ctx context.Context, diagnostic bool) (context.Context, func(), uint64, error) {
+func (g *EgressGate) operation(ctx context.Context, diagnostic bool) (context.Context, context.Context, func(), uint64, error) {
 	g.mu.Lock()
 	expired := g.checkClockLocked()
 	if !g.validLocked(g.epoch) || (!diagnostic && g.state.Mode != GateOpen) || (diagnostic && g.state.Mode != GateChecking) {
 		g.mu.Unlock()
 		closeGateConnections(expired)
-		return nil, nil, 0, ErrGateClosed
+		return nil, nil, nil, 0, ErrGateClosed
 	}
+	epochCtx := g.epochContext
 	child, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(g.epochContext, cancel)
+	stop := context.AfterFunc(epochCtx, cancel)
 	epoch := g.epoch
 	g.mu.Unlock()
 	closeGateConnections(expired)
-	return child, func() { stop(); cancel() }, epoch, nil
+	return child, epochCtx, func() { stop(); cancel() }, epoch, nil
 }
 
 func (g *EgressGate) track(c net.Conn, epoch uint64) (net.Conn, error) {
@@ -466,12 +468,12 @@ func (g *EgressGate) DialContext(ctx context.Context, network, addr string) (net
 
 // Shared guarded dial; the resolver is the only caller allowed to supply names.
 func (g *EgressGate) dialDNS(ctx context.Context, network, addr string) (net.Conn, error) {
-	ctx, done, epoch, err := g.operation(ctx, false)
+	dialCtx, epochCtx, done, epoch, err := g.operation(ctx, false)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	c, err := g.raw.DialContext(ctx, network, addr)
+	c, err := g.raw.DialContextWithLifetime(dialCtx, epochCtx, network, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +481,7 @@ func (g *EgressGate) dialDNS(ctx context.Context, network, addr string) (net.Con
 }
 
 func (g *EgressGate) ExchangeDNS(ctx context.Context, query *dns.Msg) (*dns.Msg, error) {
-	ctx, done, epoch, err := g.operation(ctx, false)
+	ctx, _, done, epoch, err := g.operation(ctx, false)
 	if err != nil {
 		g.mu.Lock()
 		g.state.Counters.DNSDenied++

@@ -231,6 +231,7 @@ func (s *Service) saveProject(c *gin.Context) {
 		return
 	}
 	saved.Paths = slices.DeleteFunc(paths, func(p string) bool { return slices.Contains(removed, p) })
+	saved.PendingRevoke = slices.DeleteFunc(saved.PendingRevoke, func(p string) bool { return slices.Contains(folders, p) })
 	for _, folder := range folders {
 		if !slices.Contains(saved.Paths, folder) {
 			saved.Paths = append(saved.Paths, folder)
@@ -248,11 +249,16 @@ func (s *Service) saveProject(c *gin.Context) {
 		core.RequestError(c, s.logger, err)
 		return
 	}
+	virtioDetached := s.detachProjectFolders(removed)
+	for _, folder := range virtioDetached {
+		if !slices.Contains(saved.PendingRevoke, folder) {
+			saved.PendingRevoke = append(saved.PendingRevoke, folder)
+		}
+	}
 	if err := core.WritePrivate(filepath.Join(s.profile(), "projects.json"), saved); err != nil {
 		core.RequestError(c, s.logger, err)
 		return
 	}
 	committed = true
-	s.detachProjectFolders(removed)
 	c.JSON(http.StatusOK, input)
 }

@@ -1,5 +1,12 @@
 import type { ControlStatusPayload } from "../api/control-ws";
 import type { ProxySetupState } from "../onboarding-state";
+
+declare global {
+  interface Window {
+    cageWorkbenchAction?: (action: string) => Promise<void> | void;
+  }
+}
+
 import type { ReceiveCopyPayload } from "../remote-input";
 import type { SafetyPanelStatus } from "../safety";
 import type { SetupProgressDetails } from "../setup-progress";
@@ -21,6 +28,8 @@ export interface WorkbenchSettings {
   auto_timezone?: boolean;
   clock_12_hour?: boolean;
   keyboard?: string;
+  lock_standard_resolution?: boolean;
+  block_hosting_asn?: boolean;
   [key: string]: unknown;
 }
 

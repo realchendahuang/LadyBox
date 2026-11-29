@@ -100,18 +100,6 @@ EOF
       return 1
     fi
   done < "$list"
-  tailnet_version="$(awk '$1 == "tailscale.com" { sub(/^v/, "", $2); print $2 }' tools/tailnet/go.mod)"
-  cat <<EOF
-
-Cage guest Tailscale component
------------------------------
-Tailscale $tailnet_version (https://github.com/tailscale/tailscale), BSD-3-Clause.
-The guest-only executable also uses gliderlabs/ssh (BSD-3-Clause), pkg/sftp
-(BSD-2-Clause), creack/pty (MIT), UserExistsError/conpty (MIT), and the
-transitive modules pinned in tools/tailnet/go.mod and tools/tailnet/go.sum.
-Full license notices for the modules linked on Linux, macOS and Windows
-are distributed in the application licenses/tailnet-go directory.
-EOF
 }
 
 tmp="$(mktemp)"

@@ -123,7 +123,7 @@ char *cage_choose_file(GtkFileChooserAction kind, const char *title, const char 
     if (kind != GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER) {
         GtkFileFilter *filter = gtk_file_filter_new();
         gboolean diagnostic = filename && g_str_has_suffix(filename, ".zip");
-        gtk_file_filter_set_name(filter, diagnostic ? "诊断包 (*.zip)" : "Lady Box 主题 (*.json)");
+        gtk_file_filter_set_name(filter, diagnostic ? "诊断包 (*.zip)" : "LadyBox 主题 (*.json)");
         gtk_file_filter_add_pattern(filter, diagnostic ? "*.zip" : "*.json");
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
     }
@@ -290,7 +290,7 @@ static void bootstrapped(JsonObject *object, const GError *error, gpointer data)
 void cage_bootstrap(const char *option) {
     if (app.bootstrapping) return;
     app.bootstrapping = TRUE;
-    gtk_label_set_text(GTK_LABEL(app.status), "正在连接 Lady Box 工作台…");
+    gtk_label_set_text(GTK_LABEL(app.status), "正在连接 LadyBox 工作台…");
     gtk_stack_set_visible_child_name(GTK_STACK(app.stack), "status");
     gtk_widget_hide(app.retry); gtk_widget_hide(app.existing); gtk_widget_hide(app.complete);
     cage_backend("desktop", option, bootstrapped, NULL);
@@ -302,7 +302,7 @@ static void existing_clicked(GtkButton *button, gpointer data) { (void)button; (
 static void complete_clicked(GtkButton *button, gpointer data) {
     (void)button; (void)data;
     GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(app.window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
-        "请先保存文件。继续后将停止 Lady Box 环境并完成后台更新，终端任务会结束，项目和登录状态会保留。");
+        "请先保存文件。继续后将停止 LadyBox 环境并完成后台更新，终端任务会结束，项目和登录状态会保留。");
     gboolean accepted = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(dialog);
     if (accepted) cage_bootstrap("--complete-update");
@@ -312,13 +312,20 @@ static gboolean decide_policy(WebKitWebView *web, WebKitPolicyDecision *decision
     (void)web; (void)data;
     if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) { webkit_policy_decision_ignore(decision); return TRUE; }
     if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
-        WebKitNavigationAction *navigation = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+        WebKitNavigationPolicyDecision *nav_decision = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+        WebKitNavigationAction *navigation = webkit_navigation_policy_decision_get_navigation_action(nav_decision);
         const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(navigation));
-        if (!cage_valid_workbench(uri, app.port, FALSE) &&
-            !cage_valid_subframe(uri, app.port, app.ide_port, webkit_web_view_get_uri(web))) {
-            webkit_policy_decision_ignore(decision);
-            return TRUE;
+        if (cage_valid_workbench(uri, app.port, FALSE)) {
+            return FALSE;
         }
+        /* Only permit non-top-level IDE iframe loads while the top document is already the verified workbench. */
+        const char *current_uri = webkit_web_view_get_uri(web);
+        gboolean user_link_click = webkit_navigation_action_get_navigation_type(navigation) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED;
+        if (!user_link_click && cage_valid_subframe(uri, app.port, app.ide_port, current_uri)) {
+            return FALSE;
+        }
+        webkit_policy_decision_ignore(decision);
+        return TRUE;
     }
     return FALSE;
 }
@@ -383,7 +390,7 @@ static void menu_action(GSimpleAction *simple, GVariant *parameter, gpointer dat
         else g_application_quit(G_APPLICATION(app.application));
     } else if (!strcmp(name, "updates")) {
         GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(app.window), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
-            "Linux 版本通过安装包更新。请保存文件、停止环境并退出 Lady Box，再安装已核对摘要的官方新版本。");
+            "Linux 版本通过安装包更新。请保存文件、停止环境并退出 LadyBox，再安装已核对摘要的官方新版本。");
         gtk_dialog_run(GTK_DIALOG(dialog)); gtk_widget_destroy(dialog);
     } else if (!strcmp(name, "about")) {
         gtk_show_about_dialog(GTK_WINDOW(app.window), "program-name", "LadyBox", "version", CAGE_VERSION,
@@ -409,7 +416,7 @@ static void create_window(void) {
     gtk_window_set_title(GTK_WINDOW(app.window), "LadyBox");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1200, 780);
     gtk_widget_set_size_request(app.window, 900, 560);
-    gtk_window_set_icon_name(GTK_WINDOW(app.window), "io.github.lee_xeo.Cage");
+    gtk_window_set_icon_name(GTK_WINDOW(app.window), "io.github.realchendahuang.ladybox");
     g_signal_connect(app.window, "delete-event", G_CALLBACK(close_window), NULL);
     g_signal_connect(app.window, "window-state-event", G_CALLBACK(visibility_changed), NULL);
     g_signal_connect(app.window, "map-event", G_CALLBACK(visibility_changed), NULL);
@@ -432,7 +439,7 @@ static void create_window(void) {
     GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
     gtk_widget_set_margin_start(status_box, 48); gtk_widget_set_margin_end(status_box, 48);
     gtk_widget_set_margin_top(status_box, 48); gtk_widget_set_valign(status_box, GTK_ALIGN_START);
-    app.status = gtk_label_new("正在启动 Lady Box 工作台…");
+    app.status = gtk_label_new("正在启动 LadyBox 工作台…");
     gtk_label_set_line_wrap(GTK_LABEL(app.status), TRUE);
     gtk_label_set_xalign(GTK_LABEL(app.status), 0);
     gtk_box_pack_start(GTK_BOX(status_box), app.status, FALSE, FALSE, 0);
@@ -542,7 +549,7 @@ static int self_test(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--self-test")) return self_test();
-    if (argc == 2 && !strcmp(argv[1], "--version")) { g_print("Lady Box %s\n", CAGE_VERSION); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--version")) { g_print("LadyBox %s\n", CAGE_VERSION); return 0; }
     if (argc == 3 && !strcmp(argv[1], "--smoke-test") && g_path_is_absolute(argv[2]) && g_getenv("LADYBOX_CONFIG")) {
         app.smoke_output = g_strdup(argv[2]); app.result = 1;
         app.storage_phase = g_getenv("CAGE_SMOKE_STORAGE_PHASE");
@@ -553,21 +560,20 @@ int main(int argc, char **argv) {
         g_printerr("Usage: cage-desktop [--version | --self-test | --smoke-test /absolute/report.json]\nSmoke tests require an isolated LADYBOX_CONFIG.\n");
         return 2;
     }
-    if (geteuid() == 0) { g_printerr("Lady Box 桌面需要以普通用户运行，请勿使用 sudo 启动。\n"); return 1; }
+    if (geteuid() == 0) { g_printerr("LadyBox 桌面需要以普通用户运行，请勿使用 sudo 启动。\n"); return 1; }
     char *executable = g_file_read_link("/proc/self/exe", NULL);
-    if (!executable) { g_printerr("无法定位 Lady Box 安装目录。\n"); return 1; }
+    if (!executable) { g_printerr("无法定位 LadyBox 安装目录。\n"); return 1; }
     char *directory = g_path_get_dirname(executable);
     app.backend = g_build_filename(directory, "cage", NULL);
     g_free(directory); g_free(executable);
-    if (!g_file_test(app.backend, G_FILE_TEST_IS_EXECUTABLE)) { g_printerr("安装目录缺少 Lady Box 后台，请重新安装。\n"); return 1; }
+    if (!g_file_test(app.backend, G_FILE_TEST_IS_EXECUTABLE)) { g_printerr("安装目录缺少 LadyBox 后台，请重新安装。\n"); return 1; }
     const char *configured = g_getenv("LADYBOX_CONFIG");
     app.profile = configured && *configured ? g_canonicalize_filename(configured, NULL)
-        : CAGE_CLIENT_ONLY ? g_build_filename(g_get_home_dir(), ".ladybox", "client", "config.json", NULL)
         : g_build_filename(g_get_home_dir(), ".ladybox", "config.json", NULL);
     g_setenv("LADYBOX_CONFIG", app.profile, TRUE);
     g_log_set_default_handler(cage_diagnostic_glib, NULL);
     if (!prepare_web_storage()) {
-        g_printerr("无法创建 Lady Box 私有界面数据目录，请检查配置目录的所有者、权限或符号链接。\n");
+        g_printerr("无法创建 LadyBox 私有界面数据目录，请检查配置目录的所有者、权限或符号链接。\n");
         return 1;
     }
     char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, app.profile, -1);

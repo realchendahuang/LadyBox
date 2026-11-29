@@ -159,13 +159,17 @@ fi
 # has structured guest RPC and per-account Linux namespace isolation ready immediately.
 install -d -m 0755 "${MNT_DIR}/usr/local/libexec"
 GUESTD_GZ="${REPO_ROOT}/internal/guestd/assets/ws-sessiond.Linux-${GUESTD_ARCH}.gz"
-if [[ -f "$GUESTD_GZ" ]]; then
-  gzip -dc "$GUESTD_GZ" > "${MNT_DIR}/usr/local/libexec/ws-sessiond"
-  chmod 0755 "${MNT_DIR}/usr/local/libexec/ws-sessiond"
+if [[ ! -f "$GUESTD_GZ" ]]; then
+  echo "Missing required prebuilt ws-sessiond asset: $GUESTD_GZ (build ./cmd/ws-sessiond first)" >&2
+  exit 1
 fi
-if [[ -f "${REPO_ROOT}/internal/cage/ws-account-ns.py" ]]; then
-  install -m 0755 "${REPO_ROOT}/internal/cage/ws-account-ns.py" "${MNT_DIR}/usr/local/libexec/ws-account-ns"
+gzip -dc "$GUESTD_GZ" > "${MNT_DIR}/usr/local/libexec/ws-sessiond"
+chmod 0755 "${MNT_DIR}/usr/local/libexec/ws-sessiond"
+if [[ ! -f "${REPO_ROOT}/internal/cage/ws-account-ns.py" ]]; then
+  echo "Missing required ws-account-ns helper: ${REPO_ROOT}/internal/cage/ws-account-ns.py" >&2
+  exit 1
 fi
+install -m 0755 "${REPO_ROOT}/internal/cage/ws-account-ns.py" "${MNT_DIR}/usr/local/libexec/ws-account-ns"
 
 echo "Provisioning pre-baked Debian 13 packages inside chroot..."
 chroot "$MNT_DIR" /usr/bin/env -i \
@@ -196,22 +200,15 @@ apt-get install -y --no-install-recommends \
   ripgrep fd-find htop unzip zip sshfs \
   libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev \
   python3 python3-pip python3-venv python3-dev \
-  fonts-noto-cjk fonts-noto-color-emoji \
+  fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
   fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea \
-  xvfb xauth openbox x11-xserver-utils xdotool \
-  libgtk-3-0 python3-gi gir1.2-gtk-3.0 xsettingsd
+  xvfb xauth openbox xdg-utils x11-xserver-utils xdotool \
+  libgtk-3-0 python3-gi gir1.2-gtk-3.0 xsettingsd \
+  pulseaudio pulseaudio-utils
 
-if [ "$ARCH" = "amd64" ]; then
-  tmp_chrome="$(mktemp --suffix=.deb)"
-  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" -o "$tmp_chrome"
-  apt-get install -y --no-install-recommends "$tmp_chrome"
-  rm -f "$tmp_chrome" /etc/apt/sources.list.d/google-chrome.list /etc/cron.daily/google-chrome
-  if [ ! -e /usr/bin/chromium ]; then
-    ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium
-  fi
-else
-  apt-get install -y --no-install-recommends chromium chromium-l10n
-fi
+# Unify both arm64 and amd64 on Debian Chromium + chromium-l10n so --load-extension
+# and locale bundles remain consistent across architectures without Chrome 137+ breakage.
+apt-get install -y --no-install-recommends chromium chromium-l10n
 
 # NodeSource 24 LTS repository
 install -m 0755 -d /etc/apt/keyrings

@@ -38,26 +38,25 @@ ladybox desktop       Open the unified Lady Box workbench (desktop launcher)
 ladybox serve         Run its private localhost control service
 ladybox init          Create a private profile; add and select nodes in Lady Box settings
 ladybox check         Verify proxy transport (no VM required)
-ladybox proxy-start   Start Lady Box's bundled proxy core with the applied node
-ladybox proxy-stop    Stop Lady Box's core and close external networking
+ladybox proxy-start   Start LadyBox's bundled proxy core with the applied node
+ladybox proxy-stop    Stop LadyBox's core and close external networking
 ladybox setup         Build the isolated base VM through the specified proxy
-ladybox up            Start the shared Lady Box environment, editor and browser
+ladybox up            Start the shared LadyBox environment, editor and browser
 ladybox login         Start services, then Claude's login flow inside the VM
 ladybox access        Inspect legacy viewer credentials (diagnostics only)
 ladybox shell         Open a shell in the shared environment
 ladybox run COMMAND   Execute a command in the shared environment
 ladybox claude        Run Claude Code in the shared environment
-ladybox stop          Stop the shared Lady Box environment and its proxy core
+ladybox stop          Stop the shared LadyBox environment and its proxy core
                       --keep-proxy keeps the core running for an environment restart
 ladybox list          List this profile's VMs
-ladybox isolate-profile  Provision a per-account CoW isolated profile with dedicated proxy port
 ladybox doctor        Diagnose the VM
 ladybox diagnostics --json PATH.zip   Export a redacted diagnostic bundle
 ladybox version       Print this build's version. --min VERSION fails if older
 ladybox licenses      Print third-party license notices
 
 Configuration: ~/.ladybox/config.json (override LADYBOX_CONFIG).
-Each configuration directory is an independent Lady Box profile.
+Each configuration directory is an independent LadyBox profile.
 Only explicitly opened project folders are shared. No host Claude credentials are imported.
 `
 

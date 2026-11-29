@@ -220,11 +220,15 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if prefs.BalancedDisplay {
 		scale = "1.5"
 	}
+	lockStd := "0"
+	if prefs.LockStandardResolution {
+		lockStd = "1"
+	}
 	cfg, err := cage.Load(configPath)
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, "export CAGE_DISPLAY_SCALE="+scale+"\n"+cfg.StartScript(), stdout, stderr)
+	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, "export CAGE_DISPLAY_SCALE="+scale+" CAGE_LOCK_STANDARD_RESOLUTION="+lockStd+"\n"+cfg.StartScript(), stdout, stderr)
 }
 
 // RunMaintenanceScript runs a Linux guest maintenance script using the profile's exit policy.
@@ -286,7 +290,7 @@ func runMaintenanceScriptWithConfig(ctx context.Context, configPath string, cfg 
 	s := &Service{profile: profile, configPath: configPath}
 	forward := fmt.Sprintf("127.0.0.1:%d:%s", maintenancePort, listener.Addr().String())
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=ws-maint-op --property=User=devuser --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/devuser "
-	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(core.GuestPath(s.EnvironmentDir())) + " /bin/bash -se"
+	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(s.GuestWorkspaceDir()) + " /bin/bash -se"
 	cmd := s.SSHCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.SSHTarget(), "--", command)
 	cmd.Stdin = strings.NewReader(maintenanceScript(cage.DebianPrepareScript+"\n"+script, proxy.token))
 	var output FailureOutput

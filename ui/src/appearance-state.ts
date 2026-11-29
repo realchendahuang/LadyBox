@@ -62,27 +62,98 @@ export interface ThemeGroupEntry {
 }
 
 export const systemUIFont =
-  '"Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif';
+  '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif';
 export const systemCodeFont =
-  '"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, ui-monospace, monospace';
+  '"JetBrains Mono", "SF Mono", Menlo, ui-monospace, SFMono-Regular, Consolas, monospace';
 
 const fallbackLightCodex: ThemePresetDefinition = presets.light.codex ?? {
-  accent: "#0b7fff",
-  surface: "#f8f8f8",
-  ink: "#0d0d0d",
+  accent: "#c6613f",
+  surface: "#faf9f5",
+  ink: "#141413",
   contrast: 45,
   colors: {},
   terminal: {},
 };
 
 const fallbackDarkCodex: ThemePresetDefinition = presets.dark.codex ?? {
-  accent: "#4099ff",
-  surface: "#161616",
-  ink: "#f5f5f5",
+  accent: "#d97757",
+  surface: "#262624",
+  ink: "#faf9f5",
   contrast: 60,
   colors: {},
   terminal: {},
 };
+
+const legacyZaiLightColors: Readonly<Record<string, string>> = {
+  chrome: "#ffffff",
+  chromeDark: "#efefef",
+  sidebar: "#ececee",
+  sidebarInk: "#0d0d0d",
+  toolbar: "#f8f8f8",
+  toolbarInk: "#0d0d0d",
+  strong: "#0d0d0d",
+  muted: "#666666",
+  line: "#e2e2e4",
+  input: "#ffffff",
+  hover: "#eaeaea",
+  selected: "#e2e2e5",
+  selection: "#d6e9ff",
+  button: "#0d0d0d",
+  buttonInk: "#ffffff",
+  link: "#0b7fff",
+  focus: "#999999",
+  success: "#1e8a3e",
+  warning: "#e07b00",
+  danger: "#e03131",
+  inactive: "#8c8c8c",
+};
+
+const legacyZaiDarkColors: Readonly<Record<string, string>> = {
+  chrome: "#202020",
+  chromeDark: "#2b2b2b",
+  sidebar: "#202020",
+  sidebarInk: "#f5f5f5",
+  toolbar: "#161616",
+  toolbarInk: "#f5f5f5",
+  strong: "#ffffff",
+  muted: "#9a9a9a",
+  line: "#2e2e2e",
+  input: "#2a2a2a",
+  hover: "#2a2a2a",
+  selected: "#343434",
+  selection: "#264f78",
+  button: "#ffffff",
+  buttonInk: "#0d0d0d",
+  link: "#4099ff",
+  focus: "#666666",
+  success: "#46bf72",
+  warning: "#ff8a30",
+  danger: "#ff5c5c",
+  inactive: "#737373",
+};
+
+function isLegacyDefaultTheme(
+  theme: Partial<ThemeConfig> | undefined,
+  variant: ThemeVariant,
+): boolean {
+  if (!theme || (theme.preset && theme.preset !== "codex")) return false;
+  const isLight = variant === "light";
+  const expectedAccent = isLight ? "#0b7fff" : "#4099ff";
+  const expectedSurface = isLight ? "#f8f8f8" : "#161616";
+  const expectedInk = isLight ? "#0d0d0d" : "#f5f5f5";
+  if (
+    theme.accent?.toLowerCase() !== expectedAccent ||
+    theme.surface?.toLowerCase() !== expectedSurface ||
+    theme.ink?.toLowerCase() !== expectedInk
+  ) {
+    return false;
+  }
+  const legacyMap = isLight ? legacyZaiLightColors : legacyZaiDarkColors;
+  const colors = theme.colors ?? {};
+  return Object.entries(colors).every(
+    ([key, value]) => !value || legacyMap[key]?.toLowerCase() === value.toLowerCase(),
+  );
+}
 
 export const defaultAppearance: AppearanceConfig = {
   customThemes: [],
@@ -112,40 +183,66 @@ export function normalizeAppearance(
   const input: Partial<AppearanceConfig> = value && typeof value === "object" ? value : {};
   const lightPreset = input.lightTheme?.preset || defaultAppearance.lightTheme.preset;
   const darkPreset = input.darkTheme?.preset || defaultAppearance.darkTheme.preset;
+  const migrateLight = isLegacyDefaultTheme(input.lightTheme, "light");
+  const migrateDark = isLegacyDefaultTheme(input.darkTheme, "dark");
   return {
     ...defaultAppearance,
     ...input,
     customThemes: Array.isArray(input.customThemes) ? input.customThemes : [],
-    lightTheme: {
-      ...defaultAppearance.lightTheme,
-      ...input.lightTheme,
-      colors:
-        input.lightTheme?.colors !== undefined
-          ? { ...input.lightTheme.colors }
-          : lightPreset === "codex"
-            ? { ...defaultAppearance.lightTheme.colors }
-            : {},
-      terminal: { ...input.lightTheme?.terminal },
-      fonts: {
-        ...defaultAppearance.lightTheme.fonts,
-        ...input.lightTheme?.fonts,
-      },
-    },
-    darkTheme: {
-      ...defaultAppearance.darkTheme,
-      ...input.darkTheme,
-      colors:
-        input.darkTheme?.colors !== undefined
-          ? { ...input.darkTheme.colors }
-          : darkPreset === "codex"
-            ? { ...defaultAppearance.darkTheme.colors }
-            : {},
-      terminal: { ...input.darkTheme?.terminal },
-      fonts: {
-        ...defaultAppearance.darkTheme.fonts,
-        ...input.darkTheme?.fonts,
-      },
-    },
+    lightTheme: migrateLight
+      ? {
+          ...defaultAppearance.lightTheme,
+          opaqueWindows:
+            input.lightTheme?.opaqueWindows ?? defaultAppearance.lightTheme.opaqueWindows,
+          colors: { ...defaultAppearance.lightTheme.colors },
+          terminal: { ...defaultAppearance.lightTheme.terminal, ...input.lightTheme?.terminal },
+          fonts: {
+            ...defaultAppearance.lightTheme.fonts,
+            ...input.lightTheme?.fonts,
+          },
+        }
+      : {
+          ...defaultAppearance.lightTheme,
+          ...input.lightTheme,
+          colors:
+            input.lightTheme?.colors !== undefined
+              ? { ...input.lightTheme.colors }
+              : lightPreset === "codex"
+                ? { ...defaultAppearance.lightTheme.colors }
+                : {},
+          terminal: { ...input.lightTheme?.terminal },
+          fonts: {
+            ...defaultAppearance.lightTheme.fonts,
+            ...input.lightTheme?.fonts,
+          },
+        },
+    darkTheme: migrateDark
+      ? {
+          ...defaultAppearance.darkTheme,
+          opaqueWindows:
+            input.darkTheme?.opaqueWindows ?? defaultAppearance.darkTheme.opaqueWindows,
+          colors: { ...defaultAppearance.darkTheme.colors },
+          terminal: { ...defaultAppearance.darkTheme.terminal, ...input.darkTheme?.terminal },
+          fonts: {
+            ...defaultAppearance.darkTheme.fonts,
+            ...input.darkTheme?.fonts,
+          },
+        }
+      : {
+          ...defaultAppearance.darkTheme,
+          ...input.darkTheme,
+          colors:
+            input.darkTheme?.colors !== undefined
+              ? { ...input.darkTheme.colors }
+              : darkPreset === "codex"
+                ? { ...defaultAppearance.darkTheme.colors }
+                : {},
+          terminal: { ...input.darkTheme?.terminal },
+          fonts: {
+            ...defaultAppearance.darkTheme.fonts,
+            ...input.darkTheme?.fonts,
+          },
+        },
   };
 }
 
@@ -265,6 +362,8 @@ export function themeVariables(theme: ThemeConfig, variant: ThemeVariant): Recor
     "--paper": surface,
     "--chrome": chrome,
     "--chrome-dark": mix(surface, ink, 0.075),
+    "--claude-bg-elevated":
+      variant === "light" ? mix(surface, "#ffffff", 0.72) : mix(surface, "#ffffff", 0.045),
     "--ink": ink,
     "--strong": mix(ink, variant === "light" ? "#000000" : "#ffffff", 0.16),
     "--muted": mix(ink, surface, 0.46),

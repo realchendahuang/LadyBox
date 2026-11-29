@@ -390,3 +390,132 @@ func TestExclusiveBoundExitNodeAndAutoSwitchOnQuotaExhaustion(t *testing.T) {
 	}
 	_ = node2
 }
+
+func TestBannedAndArchivedAccountStateMachineGuards(t *testing.T) {
+	h := newTestHarness(t)
+	h.runtime.SetReady(true)
+
+	p, err := managedproxy.Load(h.runtime.Profile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlNodes := "proxies:\n  - {name: us-1, type: socks5, server: 127.0.0.1, port: 1081}\n  - {name: jp-2, type: socks5, server: 127.0.0.1, port: 1082}\n"
+	if err := p.Import("residential", "", []byte(yamlNodes), "res", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	nodeA := p.Sources[0].Nodes[0]
+	nodeB := p.Sources[0].Nodes[1]
+	p.Selected = nodeA.ID
+	if err := p.Save(h.runtime.Profile()); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		bannedID       = "aaaaaaaaaaaaaaaaaaaaaaaa"
+		archivedID     = "bbbbbbbbbbbbbbbbbbbbbbbb"
+		adoptedID      = "cccccccccccccccccccccccc"
+		adoptedProfile = "dddddddddddddddddddddddd"
+		bannedDefID    = "eeeeeeeeeeeeeeeeeeeeeeee"
+		unknownID      = "ffffffffffffffffffffffff"
+	)
+	list := claudeAccountList{
+		Accounts: []ClaudeAccount{
+			{ID: bannedID, Label: "Banned", Source: "managed", Enabled: true, Banned: true, Status: "ready", Email: "ban@example.com"},
+			{ID: archivedID, Label: "Archived", Source: "managed", Enabled: true, Archived: true, Status: "ready", Email: "arch@example.com"},
+			{ID: adoptedID, ProfileID: adoptedProfile, Label: "Adopted", Source: "managed", Enabled: true, Status: "ready", Email: "adopt@example.com", BoundExitNode: "jp-2"},
+			{ID: bannedDefID, Label: "OldDefault", Source: "default", Enabled: false, Banned: true, Status: "ready", Email: "olddef@example.com", BoundExitNode: "jp-2"},
+		},
+	}
+	if err := h.svc.SaveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. list.change refuses enabling banned or archived accounts.
+	tr := true
+	if err := list.change(ClaudeAccountInput{Action: "update", ID: bannedID, Enabled: &tr}, h.runtime.Profile()); err == nil {
+		t.Fatal("expected list.change to reject enabling banned account")
+	}
+	if err := list.change(ClaudeAccountInput{Action: "update", ID: archivedID, Enabled: &tr}, h.runtime.Profile()); err == nil {
+		t.Fatal("expected list.change to reject enabling archived account")
+	}
+
+	// 2. DefaultManagedShellAccount ignores banned/archived accounts (and exit-mismatched adopted).
+	if sel := h.svc.DefaultManagedShellAccount("/ws"); sel.ID != "" {
+		t.Fatalf("expected no eligible managed shell account, got %+v", sel)
+	}
+
+	// 3. defaultAccountBindingError ignores banned/archived default records.
+	if err := h.svc.DefaultAccountBindingError(); err != nil {
+		t.Fatalf("expected banned default account record ignored, got %v", err)
+	}
+
+	// 4. refreshClaudeUsage rejects banned and archived accounts without probing.
+	probed := false
+	h.svc.state.usageProbe = func(context.Context, string, string) (core.ClaudeGuestSnapshot, error) {
+		probed = true
+		return core.ClaudeGuestSnapshot{}, nil
+	}
+	if err := h.svc.refreshClaudeUsage(context.Background(), ClaudeAccountInput{Action: "refresh", ID: bannedID}); err == nil {
+		t.Fatal("expected refreshClaudeUsage to reject banned account")
+	}
+	if err := h.svc.refreshClaudeUsage(context.Background(), ClaudeAccountInput{Action: "refresh", ID: archivedID}); err == nil {
+		t.Fatal("expected refreshClaudeUsage to reject archived account")
+	}
+	h.svc.startClaudePanelUsage(list, nil)
+	if probed {
+		t.Fatal("expected banned/archived/mismatched accounts skipped by startClaudePanelUsage")
+	}
+
+	// 5. ClaudeExitBindingErrorByID and ResolveActiveGuestAccount unify ID and ProfileID,
+	// enforce exit-node binding on both, reject banned/archived, and return ErrClaudeAccountNotFound.
+	if err := h.svc.ClaudeExitBindingErrorByID(adoptedID); err == nil {
+		t.Fatal("expected exit-binding error when queried by adopted account ID")
+	}
+	if err := h.svc.ClaudeExitBindingErrorByID(adoptedProfile); err == nil {
+		t.Fatal("expected exit-binding error when queried by adopted account ProfileID")
+	}
+	if _, err := h.svc.ResolveActiveGuestAccount(bannedID); err == nil {
+		t.Fatal("expected ResolveActiveGuestAccount to reject banned account")
+	}
+	if _, err := h.svc.ResolveActiveGuestAccount(archivedID); err == nil {
+		t.Fatal("expected ResolveActiveGuestAccount to reject archived account")
+	}
+	if _, err := h.svc.ResolveActiveGuestAccount(adoptedProfile); err == nil {
+		t.Fatal("expected ResolveActiveGuestAccount to enforce exit binding via ProfileID")
+	}
+	if _, err := h.svc.ResolveActiveGuestAccount(unknownID); !errors.Is(err, core.ErrClaudeAccountNotFound) {
+		t.Fatalf("expected ErrClaudeAccountNotFound for unknown account, got %v", err)
+	}
+
+	// Switching proxy to nodeB satisfies binding: both ID and ProfileID resolve to adoptedProfile.
+	p.Selected = nodeB.ID
+	if err := p.Save(h.runtime.Profile()); err != nil {
+		t.Fatal(err)
+	}
+	for _, queryID := range []string{adoptedID, adoptedProfile} {
+		gid, err := h.svc.ResolveActiveGuestAccount(queryID)
+		if err != nil || gid != adoptedProfile {
+			t.Fatalf("ResolveActiveGuestAccount(%q) = (%q, %v), want (%q, nil)", queryID, gid, err, adoptedProfile)
+		}
+	}
+
+	// 6. allocateClaudeAccount skips Banned/Archived accounts (even with stale Enabled=true)
+	// when probing guest quotas, and succeeds without self-deadlocking when the caller
+	// holds Runtime.OpLocker() (as terminal.CreateTerminal / mobile.promoteMobileConversation do).
+	var probedIDs []string
+	h.runtime.OpLocker().Lock()
+	defer h.runtime.OpLocker().Unlock()
+	sel, err := h.svc.allocateClaudeAccount(list, "", func(_ context.Context, ids []string) (map[string]claudeGuestQuota, error) {
+		probedIDs = append([]string(nil), ids...)
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatalf("allocateClaudeAccount under caller OpLocker failed: %v", err)
+	}
+	if sel.ID != adoptedID || sel.GuestID != adoptedProfile {
+		t.Fatalf("unexpected allocation result: %+v", sel)
+	}
+	if len(probedIDs) != 1 || probedIDs[0] != adoptedProfile {
+		t.Fatalf("expected only active adopted profile probed (excluding banned/archived), got %v", probedIDs)
+	}
+}

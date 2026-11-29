@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildUpdatedManifest, parseSha512File } from "./update-prebaked-manifest.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  buildUpdatedManifest,
+  checkManifestContent,
+  parseSha512File,
+  validateManifest,
+} from "./update-prebaked-manifest.mjs";
+
+const scriptPath = fileURLToPath(new URL("./update-prebaked-manifest.mjs", import.meta.url));
 
 test("parseSha512File normalizes sha512sum output lines and rejects invalid hashes", () => {
   const hex = "a".repeat(128);
@@ -44,4 +56,112 @@ test("buildUpdatedManifest upserts amd64 and arm64 HTTPS entries sorted by arch"
       }),
     /must use https/,
   );
+});
+
+test("checkManifestContent validates canonical manifest and rejects drift or invalid entries", () => {
+  const validObj = {
+    schema_version: 1,
+    distro: "debian-13",
+    version: "0.2.0",
+    base_build: "20260712-2537",
+    images: [
+      {
+        arch: "aarch64",
+        location: "https://github.com/example/releases/download/v0.2.0/debian-arm64.qcow2",
+        digest: `sha512:${"c".repeat(128)}`,
+        variant: "ladybox-prebaked",
+      },
+      {
+        arch: "x86_64",
+        location: "https://github.com/example/releases/download/v0.2.0/debian-amd64.qcow2",
+        digest: `sha512:${"b".repeat(128)}`,
+        variant: "ladybox-prebaked",
+      },
+    ],
+  };
+  const canonical = JSON.stringify(validObj, null, 2) + "\n";
+  assert.deepEqual(checkManifestContent(canonical, { requireImages: true }), validObj);
+
+  // Version drift must fail
+  assert.throws(() => checkManifestContent(canonical, { version: "0.2.1" }), /out of sync/);
+
+  // Unsorted images must fail
+  const unsorted = JSON.stringify({ ...validObj, images: [...validObj.images].reverse() }, null, 2) + "\n";
+  assert.throws(() => checkManifestContent(unsorted), /sorted by arch/);
+
+  // Empty images fails when requireImages is set, succeeds otherwise
+  const emptyObj = { ...validObj, images: [] };
+  const emptyCanonical = JSON.stringify(emptyObj, null, 2) + "\n";
+  assert.equal(validateManifest(emptyObj), true);
+  assert.throws(() => checkManifestContent(emptyCanonical, { requireImages: true }), /at least one image/);
+  assert.deepEqual(checkManifestContent(emptyCanonical), emptyObj);
+
+  // Non-HTTPS URL or invalid digest fails
+  assert.throws(
+    () =>
+      validateManifest({
+        ...validObj,
+        images: [{ ...validObj.images[0], location: "http://example.com/a.qcow2" }],
+      }),
+    /must use https/,
+  );
+  assert.throws(
+    () =>
+      validateManifest({
+        ...validObj,
+        images: [{ ...validObj.images[0], digest: "sha512:not-hex" }],
+      }),
+    /Invalid SHA-512/,
+  );
+});
+
+test("CLI --check exits 0 when manifest matches and exits non-zero without mutating on drift", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ladybox-manifest-test-"));
+  try {
+    const manifestPath = join(dir, "prebaked-debian-13.json");
+    const valid = {
+      schema_version: 1,
+      distro: "debian-13",
+      version: "0.1.8",
+      base_build: "20260712-2537",
+      images: [
+        {
+          arch: "aarch64",
+          location: "https://github.com/example/releases/download/v0.1.8/ladybox-debian-13-arm64.qcow2",
+          digest: `sha512:${"a".repeat(128)}`,
+          variant: "ladybox-prebaked",
+        },
+        {
+          arch: "x86_64",
+          location: "https://github.com/example/releases/download/v0.1.8/ladybox-debian-13-amd64.qcow2",
+          digest: `sha512:${"b".repeat(128)}`,
+          variant: "ladybox-prebaked",
+        },
+      ],
+    };
+    const originalText = JSON.stringify(valid, null, 2) + "\n";
+    writeFileSync(manifestPath, originalText, "utf8");
+
+    execFileSync(process.execPath, [scriptPath, "--check", "--require-images", "--manifest", manifestPath], {
+      stdio: "pipe",
+    });
+
+    assert.throws(() => {
+      execFileSync(
+        process.execPath,
+        [scriptPath, "--check", "--manifest", manifestPath, "--version", "9.9.9"],
+        { stdio: "pipe" },
+      );
+    });
+    // Ensure --check never modified the file on disk
+    assert.equal(readFileSync(manifestPath, "utf8"), originalText);
+
+    // Also verify the repository's committed manifest passes --check
+    const repoManifest = resolve(scriptPath, "../../internal/vm/prebaked-debian-13.json");
+    execFileSync(process.execPath, [scriptPath, "--check", "--manifest", repoManifest], {
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

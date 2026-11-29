@@ -195,6 +195,21 @@ export function useBrowserActions({
 
   const previewLocalURL = useCallback(
     async (terminalTabId: string, url: string) => {
+      const normalized = url.replace(/\/+$/, "");
+      const existing = useWorkspaceStore
+        .getState()
+        .tabs.find(
+          (tab) =>
+            tab.kind !== "terminal" &&
+            !tab.incognito &&
+            typeof tab.url === "string" &&
+            tab.url.replace(/\/+$/, "") === normalized,
+        );
+      if (existing?.id) {
+        await action("/browser/activate", { id: existing.id });
+        splitBrowserBesideTerminal(terminalTabId, existing);
+        return;
+      }
       const result = await action<BrowserActionResult>("/browser/new", { url, incognito: false });
       if (result?.id) {
         splitBrowserBesideTerminal(terminalTabId, {
@@ -243,7 +258,7 @@ export function useBrowserActions({
     async (id: string, address: string) => {
       try {
         const internal =
-          /^cage:\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/.exec(
+          /^(?:cage|ladybox):\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/.exec(
             address.trim(),
           );
         if (internal) {

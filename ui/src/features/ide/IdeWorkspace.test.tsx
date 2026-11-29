@@ -43,17 +43,12 @@ function buildWorkspaceElement(settingsOpen = false) {
       sidebarCollapsed={false}
       settingsOpen={settingsOpen}
       ready
-      healthy
-      runtimeLabel="运行中"
       busy={false}
       accounts={[]}
       browserTabs={[]}
-      onExpandSidebar={vi.fn()}
-      onCollapseSidebar={vi.fn()}
       onOpenProject={vi.fn()}
       onManageAccounts={vi.fn()}
       onOpenSettings={vi.fn()}
-      onOpenSafety={vi.fn()}
       onNotify={vi.fn()}
       onFallbackClipboard={vi.fn()}
     />

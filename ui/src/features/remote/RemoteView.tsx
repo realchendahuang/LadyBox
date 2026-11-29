@@ -46,6 +46,7 @@ export interface RemoteViewProps {
   onStatus: (text: string) => void;
   onFallback: (text: string, message: string) => void;
   zoom?: number | "auto";
+  fixedResolution?: boolean;
 }
 
 interface VncCredentialsResponse {
@@ -53,6 +54,7 @@ interface VncCredentialsResponse {
   display_scale?: number;
   dynamic_scale?: boolean;
   pixel_wheel?: boolean;
+  lock_standard_resolution?: boolean;
 }
 
 interface InputModeResponse {
@@ -73,6 +75,30 @@ interface RFBExtended extends RFB {
 }
 
 /**
+ * Resolves the canvas background fill for KasmVNC/noVNC without relying on `.dark` classes.
+ * Reads container background -> root `--paper` token -> `[data-theme]` / OS color-scheme fallback.
+ */
+export function resolveRemoteCanvasBackground(
+  container: HTMLElement,
+  doc: Document = document,
+): string {
+  const resolvedBg = getComputedStyle(container).backgroundColor;
+  if (resolvedBg && resolvedBg !== "rgba(0, 0, 0, 0)" && resolvedBg !== "transparent") {
+    return resolvedBg;
+  }
+  const root = doc.documentElement;
+  const paper = getComputedStyle(root).getPropertyValue("--paper").trim();
+  if (paper) return paper;
+  const theme = root.dataset.theme;
+  const isDark =
+    theme === "dark" ||
+    (theme !== "light" &&
+      typeof matchMedia === "function" &&
+      matchMedia("(prefers-color-scheme: dark)").matches);
+  return isDark ? "#262624" : "#faf9f5";
+}
+
+/**
  * Interactive KasmVNC/noVNC viewport hosting the guest Chromium browser display,
  * synchronized resize observer, clipboard bridge, and IME composition input.
  */
@@ -87,11 +113,27 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
     onStatus,
     onFallback,
     zoom = 1,
+    fixedResolution,
   },
   ref,
 ) {
   const windowVisible = useWindowVisibility();
-  const screenVisible = visible && windowVisible;
+  const lockResolution = Boolean(fixedResolution);
+  const [keepAliveVisible, setKeepAliveVisible] = useState(visible);
+  useEffect(() => {
+    if (!windowVisible) {
+      setKeepAliveVisible(false);
+      return undefined;
+    }
+    if (visible) {
+      setKeepAliveVisible(true);
+      return undefined;
+    }
+    // Brief 2.5s keepalive during quick tab switches inside a visible window to avoid KasmVNC re-handshake flicker.
+    const timer = setTimeout(() => setKeepAliveVisible(false), 2500);
+    return () => clearTimeout(timer);
+  }, [visible, windowVisible]);
+  const screenVisible = keepAliveVisible && windowVisible;
   const box = useRef<HTMLDivElement>(null);
   const rfb = useRef<RFBExtended | null>(null);
   const input = useRef<RemoteInputController | null>(null);
@@ -168,10 +210,11 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
     };
 
     api<VncCredentialsResponse>("/vnc-credentials")
-      .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
+      .then(({ password, display_scale, dynamic_scale, pixel_wheel, lock_standard_resolution }) => {
         if (disposed) return;
+        const standardResLocked = lockResolution || lock_standard_resolution === true;
         // Renders at the density of the screen showing it.
-        let followScreen = dynamic_scale === true;
+        let followScreen = !standardResLocked && dynamic_scale === true;
         const options = {
           credentials: { password: password || "" },
           cageBrowserDisplay: true,
@@ -197,7 +240,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         installLocalCursorFallback(client._cursor, false);
         client.scaleViewport = true;
         client.resizeSession = false;
-        client.background = "#ffffff";
+        client.background = resolveRemoteCanvasBackground(container);
         client.qualityLevel = 8;
         client.compressionLevel = 2;
 
@@ -207,7 +250,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
           setConnection("connected");
 
           const resize = () => {
-            if (disposed || !sizeSync) return;
+            if (disposed || !sizeSync || standardResLocked) return;
             sizeSync.update(
               displayGeometry(container.getBoundingClientRect(), {
                 zoom: current.current.zoom,
@@ -217,23 +260,25 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
             );
           };
 
-          sizeSync = displaySizeSync(
-            async (size) => {
-              const reply = await api<{ scale?: number } | null>("/browser/resize", size);
-              // The guest kept its own density: size the display for that one.
-              if (size.scale !== undefined && reply?.scale !== size.scale && followScreen) {
-                followScreen = false;
-                resize();
-              }
-            },
-            { onError: () => setSizeError(true), onSuccess: () => setSizeError(false) },
-          );
+          if (!standardResLocked) {
+            sizeSync = displaySizeSync(
+              async (size) => {
+                const reply = await api<{ scale?: number } | null>("/browser/resize", size);
+                // The guest kept its own density: size the display for that one.
+                if (size.scale !== undefined && reply?.scale !== size.scale && followScreen) {
+                  followScreen = false;
+                  resize();
+                }
+              },
+              { onError: () => setSizeError(true), onSuccess: () => setSizeError(false) },
+            );
 
-          displayResize.current = { update: resize, retry: () => sizeSync?.retry() };
-          resizeObserver = new ResizeObserver(resize);
-          resizeObserver.observe(container);
-          unwatchDensity = watchPixelRatio(resize);
-          resize();
+            displayResize.current = { update: resize, retry: () => sizeSync?.retry() };
+            resizeObserver = new ResizeObserver(resize);
+            resizeObserver.observe(container);
+            unwatchDensity = watchPixelRatio(resize);
+            resize();
+          }
 
           const preparePaste = () => {
             const id = current.current.tabId || "";
@@ -385,7 +430,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       client?.disconnect();
       rfb.current = null;
     };
-  }, [attempt, screenVisible]);
+  }, [attempt, screenVisible, lockResolution]);
 
   useEffect(() => {
     if (focused && screenVisible && connection === "connected") {
@@ -420,10 +465,11 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       {connection !== "connected" && (
         <div className="view-overlay absolute inset-0 flex flex-col items-center justify-center bg-paper text-ink">
           <RefreshCw
-            size={16}
+            size={18}
+            strokeWidth={1.5}
             className={connection === "connecting" ? "spin text-muted" : "text-muted"}
           />
-          <h3 className="text-md font-semibold mt-3 mb-1">
+          <h3 className="font-serif text-md font-medium text-strong mt-3 mb-1">
             {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
           </h3>
           {connection === "disconnected" && (

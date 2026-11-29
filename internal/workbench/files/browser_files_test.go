@@ -248,3 +248,43 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 		t.Fatal("chosen path not persisted", err)
 	}
 }
+
+func TestDownloadInfoAcceptsRedactedWorkspaceAndRejectsTraversal(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	envDir := t.TempDir()
+
+	for _, tc := range []struct {
+		name      string
+		guestPath string
+		wantErr   bool
+	}{
+		{name: "redacted workspace", guestPath: "/home/devuser/Workspace/Downloads/doc.pdf", wantErr: false},
+		{name: "traversal user", guestPath: "/home/../Workspace/Downloads/doc.pdf", wantErr: true},
+		{name: "nested user traversal", guestPath: "/home/a/../b/Workspace/Downloads/doc.pdf", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			subRT := newFakeRuntime(t)
+			subRT.SetReady(true)
+			snapshot, _ := json.Marshal(map[string]any{
+				"tabs":      []any{},
+				"downloads": []core.BrowserDownloadInfo{{ID: testBrowserFileID, Name: "doc.pdf", State: "saved", Path: tc.guestPath}},
+			})
+			svc := New(Deps{
+				Runtime:  subRT,
+				Guest:    &fakeGuestExecutor{envDir: envDir},
+				GuestAPI: &fakeGuestAPI{fn: func(context.Context, string, string, string, []byte) ([]byte, error) { return snapshot, nil }},
+			})
+			info, err := svc.DownloadInfo(t.Context(), testBrowserFileID)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got %+v", tc.guestPath, info)
+				}
+				return
+			}
+			if err != nil || info.Path != filepath.Join(envDir, "Downloads", "doc.pdf") {
+				t.Fatalf("unexpected result for %q: info=%+v err=%v", tc.guestPath, info, err)
+			}
+		})
+	}
+}

@@ -13,10 +13,11 @@ var _ core.DisplayViewController = (*Service)(nil)
 
 // VNCCredentialsResponse describes VNC viewer authentication and scaling settings.
 type VNCCredentialsResponse struct {
-	Password     string  `json:"password"`
-	DisplayScale float64 `json:"display_scale"`
-	DynamicScale bool    `json:"dynamic_scale"`
-	PixelWheel   bool    `json:"pixel_wheel"`
+	Password               string  `json:"password"`
+	DisplayScale           float64 `json:"display_scale"`
+	DynamicScale           bool    `json:"dynamic_scale"`
+	PixelWheel             bool    `json:"pixel_wheel"`
+	LockStandardResolution bool    `json:"lock_standard_resolution,omitempty"`
 }
 
 // Deps supplies external dependencies required by the display domain service.

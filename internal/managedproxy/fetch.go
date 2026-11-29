@@ -20,7 +20,11 @@ import (
 
 // BootstrapClient serves only explicitly host-routed subscription requests.
 func BootstrapClient() *http.Client {
-	return &http.Client{Transport: subscriptionHostTransport{hostproxy.NewTransport(), BootstrapDNSURLs()}, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: subscriptionHostTransport{
+		host:      hostproxy.NewTransport(),
+		resolvers: BootstrapDNSURLs(),
+		fallbacks: FallbackBootstrapDNSURLs(),
+	}, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 3 || r.URL.Scheme != "https" || r.URL.User != nil {
 			return errors.New("订阅重定向被拒绝")
 		}
@@ -31,6 +35,7 @@ func BootstrapClient() *http.Client {
 type subscriptionHostTransport struct {
 	host      *http.Transport
 	resolvers []string
+	fallbacks []string
 }
 
 func (t subscriptionHostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -49,7 +54,14 @@ func (t subscriptionHostTransport) RoundTrip(req *http.Request) (*http.Response,
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		dnsClient := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") }}
-		ip, err = resolveInfrastructureWith(req.Context(), host, dnsClient, t.resolvers)
+		// When host proxy routing is active, never send subscription domain lookups
+		// to mainland DoH fallbacks. Only direct host connections fall back after
+		// primary international DoH resolvers fail or exceed the stagger window.
+		var fallbacks []string
+		if route == nil {
+			fallbacks = t.fallbacks
+		}
+		ip, err = resolveInfrastructureTiered(req.Context(), host, dnsClient, t.resolvers, fallbacks, infrastructureFallbackDelay)
 		if err != nil {
 			return nil, err
 		}
@@ -102,13 +114,32 @@ func publicIP(ip netip.Addr) bool {
 	return ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
 }
 
-// BootstrapDNSURLs is shared by host downloads and the core's node resolver.
-// Numeric HTTPS endpoints need neither the host resolver nor a working proxy.
+const infrastructureFallbackDelay = 1500 * time.Millisecond
+
+// BootstrapDNSURLs returns the primary international numeric DoH resolvers
+// shared by host downloads and the core's node resolver.
 func BootstrapDNSURLs() []string {
-	return []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
+	return []string{
+		"https://1.1.1.1/dns-query",
+		"https://8.8.8.8/dns-query",
+	}
+}
+
+// FallbackBootstrapDNSURLs returns China-reachable encrypted DoH resolvers used
+// strictly as a second-stage fallback for direct host connections when all
+// primary resolvers fail or stall past infrastructureFallbackDelay.
+func FallbackBootstrapDNSURLs() []string {
+	return []string{
+		"https://223.5.5.5/dns-query",
+		"https://1.12.12.12/dns-query",
+	}
 }
 
 func resolveInfrastructureWith(ctx context.Context, host string, client *http.Client, servers []string) (netip.Addr, error) {
+	return resolveInfrastructureTiered(ctx, host, client, servers, nil, 0)
+}
+
+func resolveInfrastructureTiered(ctx context.Context, host string, client *http.Client, primary, fallback []string, stagger time.Duration) (netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	q := new(dns.Msg)
@@ -121,22 +152,64 @@ func resolveInfrastructureWith(ctx context.Context, host string, client *http.Cl
 		ip  netip.Addr
 		err error
 	}
-	results := make(chan result, len(servers))
-	// A blocked resolver must not delay a reachable one. Cancel the remaining
-	// HTTPS requests once a usable public answer is available.
-	for _, server := range servers {
-		go func() {
-			ip, err := queryInfrastructureDNS(ctx, client, server, q, wire)
-			results <- result{ip, err}
-		}()
+	total := len(primary) + len(fallback)
+	if total == 0 {
+		return netip.Addr{}, errors.New("代理基础设施 DNS 均不可用或未返回公网 IPv4；请检查主机网络后重试，未使用系统 DNS 回退")
 	}
-	for range servers {
+	results := make(chan result, total)
+	launch := func(servers []string) {
+		for _, srv := range servers {
+			server := srv
+			go func() {
+				ip, err := queryInfrastructureDNS(ctx, client, server, q, wire)
+				results <- result{ip, err}
+			}()
+		}
+	}
+
+	// Stage 1: query only the primary international resolvers first so mainland
+	// DoH endpoints are never contacted when primary DoH is reachable.
+	launch(primary)
+	remaining := len(primary)
+	fallbackStarted := len(fallback) == 0
+
+	var staggerTimer *time.Timer
+	var staggerC <-chan time.Time
+	startFallback := func() {
+		if fallbackStarted {
+			return
+		}
+		fallbackStarted = true
+		if staggerTimer != nil {
+			staggerTimer.Stop()
+		}
+		staggerC = nil
+		launch(fallback)
+		remaining += len(fallback)
+	}
+	if !fallbackStarted {
+		if len(primary) == 0 || stagger <= 0 {
+			startFallback()
+		} else {
+			staggerTimer = time.NewTimer(stagger)
+			defer staggerTimer.Stop()
+			staggerC = staggerTimer.C
+		}
+	}
+
+	for remaining > 0 || !fallbackStarted {
+		if remaining == 0 && !fallbackStarted {
+			startFallback()
+		}
 		select {
 		case <-ctx.Done():
 			return netip.Addr{}, ctx.Err()
-		case result := <-results:
-			if result.err == nil {
-				return result.ip, nil
+		case <-staggerC:
+			startFallback()
+		case res := <-results:
+			remaining--
+			if res.err == nil {
+				return res.ip, nil
 			}
 		}
 	}

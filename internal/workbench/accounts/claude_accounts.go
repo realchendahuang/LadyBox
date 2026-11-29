@@ -33,6 +33,10 @@ type ClaudeAccount struct {
 	Organization   string            `json:"organization,omitempty"`
 	Plan           string            `json:"plan,omitempty"`
 	BoundExitNode  string            `json:"bound_exit_node,omitempty"`
+	Banned         bool              `json:"banned,omitempty"`
+	BannedAt       int64             `json:"banned_at,omitempty"`
+	Archived       bool              `json:"archived,omitempty"`
+	ArchivedAt     int64             `json:"archived_at,omitempty"`
 	Quota          *core.ClaudeQuota `json:"quota,omitempty"`
 	CheckedAt      int64             `json:"checked_at,omitempty"`
 	UsageStatus    string            `json:"usage_status,omitempty"`
@@ -78,12 +82,13 @@ type claudeAccountManager struct {
 	defaultError   error
 	probe          func(context.Context, string) (core.ClaudeGuestSnapshot, error)
 	recoverLogin   func(context.Context, string, string, string) (core.ClaudeGuestSnapshot, error)
-	mu             sync.Mutex
-	lastPick       string
-	accountExitIP  map[string]string
-	recent         map[string]claudeProjectPick
-	refreshing     map[string]*claudeRefresh
-	attempted      map[string]time.Time
+	mu                   sync.Mutex
+	lastPick             string
+	activeBrowserAccount string
+	accountExitIP        map[string]string
+	recent               map[string]claudeProjectPick
+	refreshing           map[string]*claudeRefresh
+	attempted            map[string]time.Time
 }
 
 type claudeRefresh struct {
@@ -165,6 +170,21 @@ func (list claudeAccountList) find(id string) *ClaudeAccount {
 	return nil
 }
 
+func (list claudeAccountList) findByIDOrGuestID(id string) *ClaudeAccount {
+	if a := list.find(id); a != nil {
+		return a
+	}
+	if id == "" || id == "default" {
+		return nil
+	}
+	for i := range list.Accounts {
+		if list.Accounts[i].guestID() == id {
+			return &list.Accounts[i]
+		}
+	}
+	return nil
+}
+
 func validClaudeLabel(label string) bool {
 	return label != "" && utf8.RuneCountInString(label) <= 64 && strings.IndexFunc(label, unicode.IsControl) < 0
 }
@@ -201,6 +221,12 @@ func (list *claudeAccountList) change(input ClaudeAccountInput, profileDir ...st
 		next.Label = label
 	}
 	if input.Enabled != nil {
+		if *input.Enabled && next.Banned {
+			return errors.New("该账号已标记封禁，请先解除封禁状态后再启用")
+		}
+		if *input.Enabled && next.Archived {
+			return errors.New("该账号已归档，请先恢复后再启用")
+		}
 		next.Enabled = *input.Enabled
 	}
 	if input.BoundExitNode != nil {
@@ -217,7 +243,7 @@ func (list *claudeAccountList) change(input ClaudeAccountInput, profileDir ...st
 		}
 		targetKey := normalizeBoundExitKey(pdir, next.BoundExitNode)
 		for _, other := range list.Accounts {
-			if other.ID == next.ID || !other.Enabled || strings.TrimSpace(other.BoundExitNode) == "" {
+			if other.ID == next.ID || !other.Enabled || other.Banned || other.Archived || strings.TrimSpace(other.BoundExitNode) == "" {
 				continue
 			}
 			if normalizeBoundExitKey(pdir, other.BoundExitNode) == targetKey {
@@ -345,6 +371,9 @@ func (a ClaudeAccount) headroom(now time.Time) (float64, bool) {
 }
 
 // SelectClaudeAccount chooses an eligible subscription or reserves a login profile.
+// Callers must hold Runtime.OpLocker() across the call (e.g. terminal.CreateTerminal,
+// mobile.promoteMobileConversation) because quota-exhaustion auto-failover may invoke
+// ExitSwitcher, browser profile switching, and IDE sync under that operation lock.
 func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace string) (core.ClaudeSelection, error) {
 	var empty core.ClaudeSelection
 	if !login && requestedID != "" && requestedID != "auto" {
@@ -382,6 +411,12 @@ func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace 
 	if login {
 		guestID := requestedID
 		if a := list.find(requestedID); a != nil {
+			if a.Banned {
+				return empty, errors.New("该账号已标记封禁，请先解除封禁状态后再重新登录")
+			}
+			if a.Archived {
+				return empty, errors.New("该账号已归档，请先恢复后再重新登录")
+			}
 			if bindErr := s.claudeExitBindingError(a); bindErr != nil {
 				return empty, bindErr
 			}
@@ -396,6 +431,7 @@ func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace 
 }
 
 // SelectTerminalClaudeAccount selects the Claude account binding for a terminal launch.
+// Callers must hold Runtime.OpLocker() across the call.
 func (s *Service) SelectTerminalClaudeAccount(command, requested string, login bool, workspace string) (core.ClaudeSelection, error) {
 	parts, valid := core.MobileLaunchArgs(command, core.ClaudeSelection{})
 	if !login && valid == nil && len(parts) == 2 && parts[0] == "ccs" {
@@ -416,22 +452,25 @@ func (s *Service) DefaultManagedShellAccount(workspace string) core.ClaudeSelect
 	if err != nil || len(list.Accounts) == 0 {
 		return core.ClaudeSelection{}
 	}
+	eligible := func(a *ClaudeAccount) bool {
+		return a != nil && a.Source == "managed" && a.Enabled && !a.Banned && !a.Archived && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil
+	}
 	if workspace != "" {
 		if recent, ok := m.recent[workspace]; ok {
-			if a := list.find(recent.id); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil {
+			if a := list.find(recent.id); eligible(a) {
 				return core.ClaudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}
 			}
 		}
 	}
 	if m.lastPick != "" {
-		if a := list.find(m.lastPick); a != nil && a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(a) == nil {
+		if a := list.find(m.lastPick); eligible(a) {
 			return core.ClaudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}
 		}
 	}
-	for _, a := range list.Accounts {
-		candidate := a
-		if a.Source == "managed" && a.Enabled && a.Status == "ready" && a.Email != "" && s.claudeExitBindingError(&candidate) == nil {
-			return core.ClaudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}
+	for i := range list.Accounts {
+		candidate := &list.Accounts[i]
+		if eligible(candidate) {
+			return core.ClaudeSelection{ID: candidate.ID, GuestID: candidate.guestID(), Subject: core.ClaudeIdentityHash(candidate.Email, candidate.Organization)}
 		}
 	}
 	return core.ClaudeSelection{}
@@ -470,7 +509,8 @@ func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
 	return nil
 }
 
-// ClaudeExitBindingErrorByID checks whether account id can launch on the active exit node.
+// ClaudeExitBindingErrorByID checks whether account id (matching either account ID
+// or guest ProfileID) can launch on the active exit node.
 func (s *Service) ClaudeExitBindingErrorByID(id string) error {
 	if s == nil || id == "" {
 		return nil
@@ -481,7 +521,40 @@ func (s *Service) ClaudeExitBindingErrorByID(id string) error {
 	if err != nil {
 		return err
 	}
-	return s.claudeExitBindingError(list.find(id))
+	return s.claudeExitBindingError(list.findByIDOrGuestID(id))
+}
+
+// ResolveActiveGuestAccount resolves id (either "default", account ID, or adopted guest ProfileID)
+// to its canonical guest profile ID, verifying the account exists, is neither banned nor archived,
+// and satisfies its bound exit-node policy.
+func (s *Service) ResolveActiveGuestAccount(id string) (string, error) {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" || trimmed == "default" {
+		if err := s.DefaultAccountBindingError(); err != nil {
+			return "", err
+		}
+		return "default", nil
+	}
+	s.state.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.state.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	a := list.findByIDOrGuestID(trimmed)
+	if a == nil {
+		return "", core.ErrClaudeAccountNotFound
+	}
+	if a.Banned {
+		return "", errors.New("该账号已标记封禁，无法使用或切换")
+	}
+	if a.Archived {
+		return "", errors.New("该账号已归档，请先恢复后再使用或切换")
+	}
+	if bindErr := s.claudeExitBindingError(a); bindErr != nil {
+		return "", bindErr
+	}
+	return a.guestID(), nil
 }
 
 type claudeGuestQuota struct {
@@ -537,6 +610,8 @@ func (s *Service) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[
 
 // The status line may have written a newer reading while the account panel
 // was closed. Fetch only its small local files in one SSH command.
+// Runs under the caller's Runtime.OpLocker() (acquired by CreateTerminal / promoteMobileConversation);
+// do not re-acquire OpLocker here because sync.Mutex is non-reentrant.
 func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace string, read func(context.Context, []string) (map[string]claudeGuestQuota, error)) (core.ClaudeSelection, error) {
 	var empty core.ClaudeSelection
 	epoch := s.lifetimeContext()
@@ -546,6 +621,9 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 	var ids []string
 	checkDefault := false
 	for _, a := range previous.Accounts {
+		if a.Banned || a.Archived {
+			continue
+		}
 		if a.Source == "default" {
 			checkDefault = checkDefault || a.Enabled
 		} else if a.Enabled && a.Status == "ready" {
@@ -579,7 +657,7 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
 		q, ok := readings[a.guestID()]
-		if a.Enabled && a.Status == "ready" && ok && q.Identity == core.ClaudeIdentityHash(a.Email, a.Organization) {
+		if a.Enabled && !a.Banned && !a.Archived && a.Status == "ready" && ok && q.Identity == core.ClaudeIdentityHash(a.Email, a.Organization) {
 			if a.mergeQuota(&q.ClaudeQuota, now) {
 				updated = true
 			}
@@ -630,7 +708,7 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 			crossExitView.Accounts[i].Enabled = false
 			continue
 		}
-		if a.Enabled && a.Status == "ready" {
+		if a.Enabled && !a.Banned && !a.Archived && a.Status == "ready" {
 			if bindErr := s.claudeExitBindingError(a); bindErr != nil {
 				if exitBlocked == nil {
 					exitBlocked = bindErr
@@ -657,22 +735,60 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 			if nextID := pickClaudeAccount(crossExitView, active, logins, m.lastPick, preferred, now); nextID != "" {
 				if cand := crossExitView.find(nextID); cand != nil && strings.TrimSpace(cand.BoundExitNode) != "" {
 					targetNode := strings.TrimSpace(cand.BoundExitNode)
+					targetGuestID := cand.guestID()
+					previousBrowserAccount := m.activeBrowserAccount
+					if previousBrowserAccount == "" {
+						previousBrowserAccount = "default"
+					}
 					targetLabel := cand.Label
 					if targetLabel == "" {
 						targetLabel = cand.Email
 					}
 					m.mu.Unlock()
+					stoppedBrowser := false
+					if s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+						stopCtx, cancel := context.WithTimeout(epoch, 8*time.Second)
+						_, stopErr := s.deps.Guest.GuestControl(stopCtx, "sudo systemctl stop ws-browser 2>/dev/null || true", "accounts")
+						cancel()
+						if stopErr != nil {
+							m.mu.Lock()
+							return empty, fmt.Errorf("自动切换出口前停止隔离浏览器失败：%w", stopErr)
+						}
+						stoppedBrowser = true
+						if err := s.writeBrowserAccountFile(epoch, targetGuestID); err != nil {
+							_ = s.SwitchBrowserAccountProfile(epoch, previousBrowserAccount)
+							m.mu.Lock()
+							return empty, err
+						}
+					}
 					switchErr := s.deps.ExitSwitcher(epoch, targetNode)
-					m.mu.Lock()
 					if switchErr != nil {
+						if stoppedBrowser {
+							_ = s.SwitchBrowserAccountProfile(epoch, previousBrowserAccount)
+						}
+						m.mu.Lock()
 						return empty, fmt.Errorf("原出口账号额度已用尽，自动切换至账号 %q 的绑定出口 %q 失败：%w", targetLabel, targetNode, switchErr)
+					}
+					if stoppedBrowser {
+						if err := s.SwitchBrowserAccountProfile(epoch, targetGuestID); err != nil {
+							s.logger.Warn("auto exit switch browser profile sync failed", "account_id", targetGuestID, "err", err)
+						}
+					}
+					if s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+						if err := s.deps.IDEAccountSwitcher(epoch, targetGuestID); err != nil {
+							s.logger.Warn("auto exit switch IDE account sync skipped", "account_id", targetGuestID, "err", err)
+						}
+					}
+					m.mu.Lock()
+					if stoppedBrowser {
+						m.activeBrowserAccount = targetGuestID
 					}
 					reloaded, loadErr := s.loadClaudeAccounts()
 					if loadErr != nil {
 						return empty, loadErr
 					}
 					verified := reloaded.find(nextID)
-					if verified == nil || !verified.Enabled || verified.Status != "ready" {
+					if verified == nil || !verified.Enabled || verified.Banned || verified.Archived || verified.Status != "ready" {
 						return empty, errors.New("目标接续账号状态已变化，请重试")
 					}
 					if bindErr := s.claudeExitBindingError(verified); bindErr != nil {
@@ -691,13 +807,12 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 		return empty, errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
 	}
 	a := list.find(selected)
-	if s.deps.Safety != nil {
-		if liveIP := s.deps.Safety.CurrentExitIP(); liveIP != "" {
-			if m.accountExitIP == nil {
-				m.accountExitIP = make(map[string]string)
-			}
-			m.accountExitIP[selected] = liveIP
+	if curIP, curCountry, curASN, curHosting := s.currentExitMeta(); curIP != "" {
+		if m.accountExitIP == nil {
+			m.accountExitIP = make(map[string]string)
 		}
+		m.accountExitIP[selected] = curIP
+		s.recordAccountExitIPLocked(selected, curIP, curCountry, curASN, curHosting, now)
 	}
 	return core.ClaudeSelection{ID: selected, GuestID: a.guestID(), Subject: core.ClaudeIdentityHash(a.Email, a.Organization)}, nil
 }
@@ -707,7 +822,7 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 func pickClaudeAccount(list claudeAccountList, active map[string]int, logins map[string]bool, last, preferred string, now time.Time) string {
 	if list.Scheduling.Mode == "sequential" {
 		for _, a := range list.Accounts {
-			if _, eligible := a.headroom(now); a.Enabled && a.Status == "ready" && !logins[a.ID] && eligible {
+			if _, eligible := a.headroom(now); a.Enabled && !a.Banned && !a.Archived && a.Status == "ready" && !logins[a.ID] && eligible {
 				return a.ID
 			}
 		}
@@ -719,7 +834,7 @@ func pickClaudeAccount(list claudeAccountList, active map[string]int, logins map
 	var bestRoom float64
 	for offset := range list.Accounts {
 		a := list.Accounts[(start+offset)%len(list.Accounts)]
-		if !a.Enabled || a.Status != "ready" || logins[a.ID] {
+		if !a.Enabled || a.Banned || a.Archived || a.Status != "ready" || logins[a.ID] {
 			continue
 		}
 		room, eligible := a.headroom(now)
@@ -729,7 +844,7 @@ func pickClaudeAccount(list claudeAccountList, active map[string]int, logins map
 	}
 	// Keep a recent project's profile only when it has the same load and
 	// comparable headroom (both unknown, or within five percentage points).
-	if a := list.find(preferred); a != nil && a.Enabled && a.Status == "ready" && !logins[a.ID] && active[a.ID] == bestActive {
+	if a := list.find(preferred); a != nil && a.Enabled && !a.Banned && !a.Archived && a.Status == "ready" && !logins[a.ID] && active[a.ID] == bestActive {
 		room, ok := a.headroom(now)
 		if ok && (room == bestRoom || room >= 0 && bestRoom-room <= min(5, bestRoom*0.1)) {
 			return a.ID
@@ -747,10 +862,7 @@ const claudeProjectAffinity = 5 * time.Minute
 
 // NoteClaudeSelection records recent workspace affinity and observed public IP for an account.
 func (s *Service) NoteClaudeSelection(id, workspace string) {
-	liveIP := ""
-	if s.deps.Safety != nil {
-		liveIP = s.deps.Safety.CurrentExitIP()
-	}
+	liveIP, curCountry, curASN, curHosting := s.currentExitMeta()
 	m := &s.state
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -760,6 +872,7 @@ func (s *Service) NoteClaudeSelection(id, workspace string) {
 			m.accountExitIP = make(map[string]string)
 		}
 		m.accountExitIP[id] = liveIP
+		s.recordAccountExitIPLocked(id, liveIP, curCountry, curASN, curHosting, time.Now())
 	}
 	if workspace == "" {
 		return
@@ -792,7 +905,7 @@ func (s *Service) ActiveAccounts() []string {
 	}
 	var ids []string
 	for _, a := range list.Accounts {
-		if a.Enabled && a.Status == "ready" {
+		if a.Enabled && !a.Banned && !a.Archived && a.Status == "ready" {
 			ids = append(ids, a.ID)
 		}
 	}
@@ -818,6 +931,8 @@ func (s *Service) LoadClaudeAccountsForDeviceCheck() ([]core.AccountIsolationSum
 			BoundExitNode: a.BoundExitNode,
 			Status:        a.Status,
 			Enabled:       a.Enabled,
+			Banned:        a.Banned,
+			Archived:      a.Archived,
 		})
 	}
 	return out, nil
@@ -911,7 +1026,7 @@ func (s *Service) ValidateClaudeSelection(selection core.ClaudeSelection) error 
 		return err
 	}
 	account := list.find(selection.ID)
-	if account == nil || !account.Enabled || account.Status != "ready" || account.guestID() != selection.GuestID || core.ClaudeIdentityHash(account.Email, account.Organization) != selection.Subject {
+	if account == nil || !account.Enabled || account.Banned || account.Archived || account.Status != "ready" || account.guestID() != selection.GuestID || core.ClaudeIdentityHash(account.Email, account.Organization) != selection.Subject {
 		return errors.New("原会话的 Claude 账号已停用或发生变化")
 	}
 	return s.claudeExitBindingError(account)

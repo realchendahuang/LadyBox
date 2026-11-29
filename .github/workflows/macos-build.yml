@@ -1,4 +1,4 @@
-name: Build Lady Box for Apple Silicon
+name: Build LadyBox for Apple Silicon
 on:
   workflow_call:
     inputs:
@@ -82,30 +82,30 @@ jobs:
       - name: Native application updater
         run: bash scripts/test-app-updates.sh
       - name: External Agent CLI with an isolated profile
-        run: node scripts/agent-cli-smoke.mjs "$PWD/_output/Lady Box.app/Contents/Resources/cage"
+        run: node scripts/agent-cli-smoke.mjs "$PWD/_output/LadyBox.app/Contents/Resources/cage"
       - name: Patched networking and shared files
         run: go test github.com/containers/gvisor-tap-vsock/pkg/services/dns github.com/lima-vm/lima/v2/pkg/hostagent/dns github.com/lima-vm/lima/v2/pkg/networks/usernet github.com/lima-vm/sshocker/pkg/reversesshfs
       - name: Dependency licenses
         run: bash scripts/licenses --check
       - name: Verify the application bundle
         run: |
-          codesign --verify --deep --strict "_output/Lady Box.app"
-          "_output/Lady Box.app/Contents/Resources/cage" --help
-          "_output/Lady Box.app/Contents/Resources/mihomo" -v
-          [[ "$(lipo -archs "_output/Lady Box.app/Contents/MacOS/Cage")" == arm64 ]]
+          codesign --verify --deep --strict "_output/LadyBox.app"
+          "_output/LadyBox.app/Contents/Resources/cage" --help
+          "_output/LadyBox.app/Contents/Resources/mihomo" -v
+          [[ "$(lipo -archs "_output/LadyBox.app/Contents/MacOS/Cage")" == arm64 ]]
       - name: Archive a complete development App with executable permissions
         if: ${{ !inputs.release }}
         run: |
           version=$(tr -d '\r\n' < VERSION)
           mkdir -p _output/ci-macos-test
           archive="$PWD/_output/ci-macos-test/LadyBox-$version-macos-arm64-test.tar.gz"
-          tar -czf "$archive" -C _output "Lady Box.app"
+          tar -czf "$archive" -C _output "LadyBox.app"
           check=$(mktemp -d "$RUNNER_TEMP/cage-app-archive.XXXXXX")
           trap 'rm -rf "$check"' EXIT
           tar -xzf "$archive" -C "$check"
-          codesign --verify --deep --strict "$check/Lady Box.app"
+          codesign --verify --deep --strict "$check/LadyBox.app"
           for executable in Contents/MacOS/Cage Contents/Resources/cage Contents/Resources/mihomo Contents/Resources/CageUpdateInstaller; do
-            test -x "$check/Lady Box.app/$executable"
+            test -x "$check/LadyBox.app/$executable"
           done
           (cd _output/ci-macos-test && shasum -a 256 "${archive##*/}" > SHA256SUMS)
       - uses: actions/upload-artifact@v4

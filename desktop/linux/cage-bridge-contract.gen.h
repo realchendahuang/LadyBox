@@ -27,7 +27,6 @@
 #define CAGE_BRIDGE_ACTION_BROWSER_DOWNLOAD_ACTION "browserDownloadAction"
 #define CAGE_BRIDGE_ACTION_IMPORT_THEME "importTheme"
 #define CAGE_BRIDGE_ACTION_EXPORT_THEME "exportTheme"
-#define CAGE_BRIDGE_ACTION_SHARE_LOCAL_PROJECT "shareLocalProject"
 #define CAGE_BRIDGE_ACTION_CHOOSE_FOLDER "chooseFolder"
 #define CAGE_BRIDGE_ACTION_REFRESH_SESSION "refreshSession"
 #define CAGE_BRIDGE_ACTION_RECONNECT "reconnect"
@@ -56,7 +55,6 @@ static inline gboolean cage_bridge_has_required_fields(const char *action, JsonO
     if (!strcmp(action, "browserDownloadAction")) return json_object_has_member(obj, "id") && json_object_has_member(obj, "operation");
     if (!strcmp(action, "importTheme")) return TRUE;
     if (!strcmp(action, "exportTheme")) return json_object_has_member(obj, "text");
-    if (!strcmp(action, "shareLocalProject")) return json_object_has_member(obj, "connection_id") && json_object_has_member(obj, "mode");
     if (!strcmp(action, "chooseFolder")) return TRUE;
     if (!strcmp(action, "refreshSession")) return TRUE;
     if (!strcmp(action, "reconnect")) return TRUE;

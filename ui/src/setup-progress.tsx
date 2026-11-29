@@ -89,7 +89,7 @@ export function SetupProgress({
             key={key}
             aria-current={key === phase ? "step" : undefined}
             className={`border-t-2 pt-1.5 text-xs leading-[1.35] ${
-              key === phase ? "text-strong font-semibold border-button" : "text-muted border-line"
+              key === phase ? "text-strong font-medium border-button" : "text-muted border-line"
             }`}
           >
             {name}
@@ -99,10 +99,10 @@ export function SetupProgress({
       <div className="setup-transfer mt-4 mb-3.5">
         <div className="setup-transfer-heading flex items-center gap-2.5">
           <span className="setup-transfer-icon w-[30px] h-[30px] grid place-items-center flex-none rounded-md text-strong bg-ds-brand-soft">
-            <Icon size={16} aria-hidden="true" />
+            <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
           </span>
           <div className="setup-transfer-description flex-1 min-w-0">
-            <h2 className="text-base font-semibold leading-[1.4] text-strong m-0 break-words">
+            <h2 className="text-base font-medium leading-[1.4] text-strong m-0 break-words">
               {label || stage?.[1] || "正在准备环境"}
             </h2>
             {meter && (
@@ -120,9 +120,9 @@ export function SetupProgress({
               )}
           </div>
           {knownSize && (
-            <strong className="setup-transfer-number text-[16px] font-semibold text-strong tabular-nums">
+            <strong className="setup-transfer-number font-serif text-[18px] font-medium text-strong tabular-nums">
               {percent}
-              <small className="text-xs pl-px">%</small>
+              <small className="font-sans text-xs pl-px">%</small>
             </strong>
           )}
         </div>

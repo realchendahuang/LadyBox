@@ -140,3 +140,52 @@ func TestProjectGroupsCannotTakeAnotherNamedProjectsFolders(t *testing.T) {
 		t.Fatal("failed save modified groups", groups)
 	}
 }
+
+func TestProjectGroupEditPersistsVirtioFSPendingRevoke(t *testing.T) {
+	h, a, b := groupFixture(t)
+	saveGroupRequest(t, h, core.ProjectGroup{Name: "app", Folders: []string{a, b}}, http.StatusOK)
+
+	h.browser.action = func(context.Context, string, any) ([]byte, error) {
+		return []byte(`{"tabs":[]}`), nil
+	}
+	h.guest.guestFn = func(context.Context, string) ([]byte, error) {
+		return nil, nil
+	}
+	done := make(chan struct{})
+	close(done)
+	h.service.projectShares[b] = &projectShare{
+		done:     done,
+		virtiofs: true,
+		guestDir: "/home/devuser/Workspace/Projects/b",
+	}
+
+	// Remove virtiofs folder b from group.
+	saveGroupRequest(t, h, core.ProjectGroup{Workspace: a, Name: "app", Folders: []string{a}}, http.StatusOK)
+
+	raw, err := os.ReadFile(filepath.Join(h.profile, "projects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved sharedProjects
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(saved.PendingRevoke, b) {
+		t.Fatalf("expected %q in pending_revoke after removing virtiofs folder from group, got %+v", b, saved.PendingRevoke)
+	}
+
+	// Re-adding b clears it from pending_revoke.
+	h.service.projectShares[b] = &projectShare{done: make(chan struct{})}
+	saveGroupRequest(t, h, core.ProjectGroup{Workspace: a, Name: "app", Folders: []string{a, b}}, http.StatusOK)
+	raw, err = os.ReadFile(filepath.Join(h.profile, "projects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = sharedProjects{}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(saved.PendingRevoke, b) {
+		t.Fatalf("expected %q removed from pending_revoke after re-adding folder, got %+v", b, saved.PendingRevoke)
+	}
+}

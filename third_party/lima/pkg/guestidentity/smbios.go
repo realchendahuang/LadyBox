@@ -8,9 +8,12 @@ import (
 	"strings"
 )
 
-// SMBIOS holds QEMU-safe Type 1/2/3 hardware identity strings derived from an
+// SMBIOS holds QEMU-safe Type 0/1/2/3/4 hardware identity strings derived from an
 // environment UUID. None of the fields contain commas or QEMU option separators.
 type SMBIOS struct {
+	BIOSVendor            string
+	BIOSVersion           string
+	BIOSDate              string
 	SystemManufacturer    string
 	SystemProduct         string
 	SystemVersion         string
@@ -20,6 +23,9 @@ type SMBIOS struct {
 	BaseboardSerial       string
 	ChassisManufacturer   string
 	ChassisSerial         string
+	CPUManufacturer       string
+	CPUVersion            string
+	DiskSerial            string
 }
 
 func smbiosVendorName(vendor string) string {
@@ -82,14 +88,47 @@ func SMBIOSProfile(seed string) SMBIOS {
 	return SMBIOSProfileForIdentity(seed, "")
 }
 
-// SMBIOSProfileForIdentity selects a realistic OEM Type 1/2/3 SMBIOS profile
+// SMBIOSProfileForIdentity selects a realistic OEM Type 0/1/2/3/4 SMBIOS profile
 // that stays vendor/model-coherent with hostname when hostname carries an OEM stem.
 func SMBIOSProfileForIdentity(seed, hostname string) SMBIOS {
+	return SMBIOSProfileForIdentityAndArch(seed, hostname, "x86_64")
+}
+
+// SMBIOSProfileForIdentityAndArch selects an architecture-aware OEM SMBIOS profile
+// (distinct x86_64 vs aarch64 CPU/BIOS identity + deterministic disk serial).
+func SMBIOSProfileForIdentityAndArch(seed, hostname, arch string) SMBIOS {
 	digest := sha256.Sum256([]byte("smbios:" + seed))
+	isArm := strings.EqualFold(arch, "aarch64") || strings.EqualFold(arch, "arm64")
+	cpuVendor := "Intel(R) Corporation"
+	cpuVersions := []string{
+		"13th Gen Intel(R) Core(TM) i7-1365U",
+		"13th Gen Intel(R) Core(TM) i5-1345U",
+		"Intel(R) Core(TM) Ultra 7 155H",
+		"AMD Ryzen 7 PRO 7840U",
+	}
+	if isArm {
+		cpuVendor = "Qualcomm Technologies Inc."
+		cpuVersions = []string{
+			"Snapdragon(R) X Elite - X1E80100",
+			"Snapdragon(R) X Plus - X1P64100",
+			"ARM Neoverse-N2",
+		}
+	}
+	cpuVersion := cpuVersions[int(digest[28])%len(cpuVersions)]
+	if strings.HasPrefix(cpuVersion, "AMD") {
+		cpuVendor = "Advanced Micro Devices Inc."
+	}
+	biosDates := []string{"04/18/2024", "07/12/2024", "10/03/2024", "01/22/2025"}
+	biosDate := biosDates[int(digest[29])%len(biosDates)]
+	diskSerial := "S6" + deterministicAlnum(digest, 22, 12)
+
 	catalog, err := loadHardwareCatalog()
 	if err != nil || len(catalog.computers) == 0 {
 		mfg := "Dell Inc."
 		return SMBIOS{
+			BIOSVendor:            mfg,
+			BIOSVersion:           "1.14.0",
+			BIOSDate:              biosDate,
 			SystemManufacturer:    mfg,
 			SystemProduct:         "Latitude 7440",
 			SystemVersion:         "A01",
@@ -99,6 +138,9 @@ func SMBIOSProfileForIdentity(seed, hostname string) SMBIOS {
 			BaseboardSerial:       "CN0" + deterministicAlnum(digest, 8, 11),
 			ChassisManufacturer:   mfg,
 			ChassisSerial:         vendorSerial("Dell", digest, 16),
+			CPUManufacturer:       cpuVendor,
+			CPUVersion:            cpuVersion,
+			DiskSerial:            diskSerial,
 		}
 	}
 
@@ -143,7 +185,21 @@ func SMBIOSProfileForIdentity(seed, hostname string) SMBIOS {
 		version = versions[int(digest[8])%len(versions)]
 	}
 
+	biosVendor := mfg
+	biosVersion := "1." + deterministicAlnum(digest, 24, 2) + ".0"
+	switch comp.vendor {
+	case "Lenovo":
+		biosVersion = "N3QET" + deterministicAlnum(digest, 24, 2) + "W"
+	case "HP":
+		biosVersion = "U70 Ver. 01." + deterministicAlnum(digest, 24, 2)
+	case "ASRock", "ASUS", "MSI", "Gigabyte":
+		biosVendor = "American Megatrends International LLC."
+	}
+
 	return SMBIOS{
+		BIOSVendor:            biosVendor,
+		BIOSVersion:           biosVersion,
+		BIOSDate:              biosDate,
 		SystemManufacturer:    mfg,
 		SystemProduct:         model,
 		SystemVersion:         version,
@@ -153,6 +209,9 @@ func SMBIOSProfileForIdentity(seed, hostname string) SMBIOS {
 		BaseboardSerial:       deterministicAlnum(digest, 10, 12),
 		ChassisManufacturer:   mfg,
 		ChassisSerial:         vendorSerial(comp.vendor, digest, 20),
+		CPUManufacturer:       cpuVendor,
+		CPUVersion:            cpuVersion,
+		DiskSerial:            diskSerial,
 	}
 }
 

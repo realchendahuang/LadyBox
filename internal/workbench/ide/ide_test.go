@@ -3,6 +3,7 @@ package ide
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -30,10 +31,12 @@ func init() {
 }
 
 type mockRuntime struct {
-	profile string
-	origin  string
-	ready   bool
-	running bool
+	profile          string
+	origin           string
+	ready            bool
+	running          bool
+	lockProjectOpFn  func(context.Context) bool
+	opUnlockFn       func()
 }
 
 func (m *mockRuntime) Profile() string                                        { return m.profile }
@@ -55,7 +58,11 @@ func (m *mockRuntime) ToolsNetworkAllowed() bool                              { 
 func (m *mockRuntime) DesktopKey() ([]byte, error)                            { return nil, nil }
 func (m *mockRuntime) OpLocker() core.TryLocker                               { return nil }
 func (m *mockRuntime) OpTryLock() bool                                        { return true }
-func (m *mockRuntime) OpUnlock()                                              {}
+func (m *mockRuntime) OpUnlock() {
+	if m.opUnlockFn != nil {
+		m.opUnlockFn()
+	}
+}
 func (m *mockRuntime) SafetyLocker() sync.Locker                              { return &sync.Mutex{} }
 func (m *mockRuntime) LifetimeContext() context.Context                       { return context.Background() }
 func (m *mockRuntime) ControlContext() (context.Context, context.CancelFunc)  { return context.WithCancel(context.Background()) }
@@ -65,12 +72,18 @@ func (m *mockRuntime) BeginActivity(p context.Context) (context.Context, func(),
 func (m *mockRuntime) NetworkMonitorDone() <-chan struct{}         { return make(chan struct{}) }
 func (m *mockRuntime) IncProjectOperationWaiters()                 {}
 func (m *mockRuntime) DecProjectOperationWaiters()                 {}
-func (m *mockRuntime) LockProjectOperation(context.Context) bool   { return true }
+func (m *mockRuntime) LockProjectOperation(ctx context.Context) bool {
+	if m.lockProjectOpFn != nil {
+		return m.lockProjectOpFn(ctx)
+	}
+	return true
+}
 func (m *mockRuntime) Shutdown()                                   {}
 
 type mockProjects struct {
 	authorized     []string
 	ensureShareErr error
+	ensureShareFn  func(path string) error
 	ensuredPaths   []string
 }
 
@@ -96,6 +109,9 @@ func (m *mockProjects) CLIWorkspace(raw string) string                          
 func (m *mockProjects) ConnectProject(w string, _ bool) (string, error)         { return w, nil }
 func (m *mockProjects) EnsureProjectShare(path string) error {
 	m.ensuredPaths = append(m.ensuredPaths, path)
+	if m.ensureShareFn != nil {
+		return m.ensureShareFn(path)
+	}
 	return m.ensureShareErr
 }
 func (m *mockProjects) RestoreProjectShares()                                   {}
@@ -678,4 +694,187 @@ func jsonString(t *testing.T, v string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestIssueTicketLocksProjectOperationAroundEnsureProjectShare(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "gamma")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var opMu sync.Mutex
+	var lockCount, unlockCount int
+	var countMu sync.Mutex
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	rt := &mockRuntime{
+		profile: t.TempDir(),
+		origin:  "http://localhost:17777",
+		ready:   true,
+		running: true,
+		lockProjectOpFn: func(context.Context) bool {
+			if !opMu.TryLock() {
+				return false
+			}
+			countMu.Lock()
+			lockCount++
+			countMu.Unlock()
+			return true
+		},
+		opUnlockFn: func() {
+			countMu.Lock()
+			unlockCount++
+			countMu.Unlock()
+			opMu.Unlock()
+		},
+	}
+
+	var inShare int32
+	projects := &mockProjects{
+		authorized: []string{proj},
+		ensureShareFn: func(string) error {
+			countMu.Lock()
+			inShare++
+			overlap := inShare > 1
+			first := lockCount == 1
+			countMu.Unlock()
+			if overlap {
+				t.Error("concurrent EnsureProjectShare overlap detected")
+			}
+			if first {
+				close(entered)
+				<-release
+			}
+			countMu.Lock()
+			inShare--
+			countMu.Unlock()
+			return fmt.Errorf("mount failed after lock test")
+		},
+	}
+
+	svc := New(Deps{
+		Runtime:         rt,
+		Projects:        projects,
+		Guest:           &mockGuest{workspace: proj},
+		WorkbenchOrigin: "http://localhost:17777",
+	})
+	defer svc.Close()
+
+	apiRouter := newTestAPIRouter(svc)
+	done1 := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost:17777/api/ide/ticket", strings.NewReader(`{"project":`+jsonString(t, proj)+`}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		apiRouter.ServeHTTP(w, req)
+		done1 <- w
+	}()
+
+	<-entered
+	// Second concurrent ticket request while first holds project op lock gets 409 immediately.
+	req2 := httptest.NewRequest(http.MethodPost, "http://localhost:17777/api/ide/ticket", strings.NewReader(`{"project":`+jsonString(t, proj)+`}`))
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	apiRouter.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusConflict {
+		t.Fatalf("expected 409 while EnsureProjectShare holds project lock, got %d %s", w2.Code, w2.Body.String())
+	}
+
+	close(release)
+	w1 := <-done1
+	if w1.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 from first request, got %d %s", w1.Code, w1.Body.String())
+	}
+	countMu.Lock()
+	defer countMu.Unlock()
+	if lockCount != 1 || unlockCount != 1 {
+		t.Fatalf("expected balanced lock/unlock (1/1), got %d/%d", lockCount, unlockCount)
+	}
+}
+
+type fakeIDEAccounts struct {
+	core.AccountManager
+	resolveFn func(id string) (string, error)
+}
+
+func (a *fakeIDEAccounts) ResolveActiveGuestAccount(id string) (string, error) {
+	return a.resolveFn(id)
+}
+
+func TestSwitchAccountResolvesAdoptedProfileAndRejectsIneligible(t *testing.T) {
+	const (
+		adoptedID      = "111111111111111111111111"
+		adoptedProfile = "222222222222222222222222"
+		bannedID       = "333333333333333333333333"
+		missingID      = "444444444444444444444444"
+	)
+
+	var lastScript string
+	guest := &mockGuest{
+		quickFn: func(_ context.Context, script string) ([]byte, error) {
+			lastScript = script
+			return nil, nil
+		},
+	}
+	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer healthSrv.Close()
+
+	accounts := &fakeIDEAccounts{
+		resolveFn: func(id string) (string, error) {
+			switch id {
+			case adoptedID, adoptedProfile:
+				return adoptedProfile, nil
+			case bannedID:
+				return "", fmt.Errorf("该账号已标记封禁，无法使用或切换")
+			default:
+				return "", core.ErrClaudeAccountNotFound
+			}
+		},
+	}
+
+	svc := New(Deps{
+		Runtime:         &mockRuntime{profile: t.TempDir(), origin: "http://localhost:17777", ready: true, running: true},
+		Guest:           guest,
+		Accounts:        accounts,
+		WorkbenchOrigin: "http://localhost:17777",
+		DialGuestIDE: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", healthSrv.Listener.Addr().String())
+		},
+	})
+	defer svc.Close()
+
+	// 1. Adopted account requested by ID resolves to canonical ProfileID in guest script & state.
+	if err := svc.SwitchAccount(context.Background(), adoptedID); err != nil {
+		t.Fatalf("expected adopted account switch to succeed, got %v", err)
+	}
+	if !strings.Contains(lastScript, adoptedProfile) {
+		t.Fatalf("expected guest script to target canonical ProfileID %q, got:\n%s", adoptedProfile, lastScript)
+	}
+	if svc.state.ActiveAccountID != adoptedProfile {
+		t.Fatalf("expected ActiveAccountID=%q, got %q", adoptedProfile, svc.state.ActiveAccountID)
+	}
+
+	// 2. Banned account returns 409 Conflict.
+	if err := svc.SwitchAccount(context.Background(), bannedID); err == nil {
+		t.Fatal("expected banned account switch to fail")
+	} else {
+		var he core.HTTPStatusError
+		if !errors.As(err, &he) || he.HTTPStatus() != http.StatusConflict {
+			t.Fatalf("expected 409 Conflict for banned account, got %v", err)
+		}
+	}
+
+	// 3. Unknown account returns 404 NotFound.
+	if err := svc.SwitchAccount(context.Background(), missingID); err == nil {
+		t.Fatal("expected unknown account switch to fail")
+	} else {
+		var he core.HTTPStatusError
+		if !errors.As(err, &he) || he.HTTPStatus() != http.StatusNotFound {
+			t.Fatalf("expected 404 NotFound for unknown account, got %v", err)
+		}
+	}
 }

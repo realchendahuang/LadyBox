@@ -1,0 +1,58 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiClient, unwrapApi } from "../../api";
+import { queryKeys } from "../../api/query-client";
+import type { components } from "../../api/schema";
+
+export type ArmorReport = components["schemas"]["ArmorReport"];
+export type ArmorModule = components["schemas"]["ArmorModule"];
+export type ArmorAlert = components["schemas"]["ArmorAlert"];
+export type ArmorApplyRequest = components["schemas"]["ArmorApplyRequest"];
+export type ArmorApplyResponse = components["schemas"]["ArmorApplyResponse"];
+
+export const armorQueryKey = queryKeys.safety.armor();
+
+export function useArmorReport(enabled: boolean) {
+  return useQuery<ArmorReport | null>({
+    queryKey: armorQueryKey,
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: enabled ? 30_000 : false,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      try {
+        return await unwrapApi(
+          apiClient.GET("/api/safety/armor", { signal }),
+          "/safety/armor",
+          "GET",
+        );
+      } catch {
+        return null;
+      }
+    },
+  });
+}
+
+export function useApplyArmorUpgrade() {
+  const queryClient = useQueryClient();
+  return useMutation<ArmorApplyResponse, Error, ArmorApplyRequest>({
+    mutationFn: async (body) =>
+      unwrapApi(
+        apiClient.POST("/api/safety/armor/apply", {
+          body,
+        }),
+        "/safety/armor/apply",
+        "POST",
+      ),
+    onSuccess: (res) => {
+      if (res?.report) {
+        queryClient.setQueryData(armorQueryKey, res.report);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: armorQueryKey });
+      }
+      // Refresh status & settings so any async restart job launched by armor/apply
+      // surfaces immediately in the TopBar progress bar and settles into a fresh report.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.status() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings() });
+    },
+  });
+}

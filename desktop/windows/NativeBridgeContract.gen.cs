@@ -25,13 +25,10 @@ internal static class NativeBridgeContract
     public const string BrowserDownloadAction = "browserDownloadAction";
     public const string ImportTheme = "importTheme";
     public const string ExportTheme = "exportTheme";
-    public const string ShareLocalProject = "shareLocalProject";
     public const string ChooseFolder = "chooseFolder";
     public const string RefreshSession = "refreshSession";
     public const string Reconnect = "reconnect";
     public const string QuitNow = "quitNow";
-    public const string ChooseGuestMedia = "chooseGuestMedia";
-    public const string GuestInstallReference = "guestInstallReference";
 
     public static readonly HashSet<string> AllowedActions = new()
     {
@@ -56,13 +53,10 @@ internal static class NativeBridgeContract
         BrowserDownloadAction,
         ImportTheme,
         ExportTheme,
-        ShareLocalProject,
         ChooseFolder,
         RefreshSession,
         Reconnect,
         QuitNow,
-        ChooseGuestMedia,
-        GuestInstallReference,
     };
 
     public static bool HasRequiredFields(string action, JsonElement request)
@@ -90,13 +84,10 @@ internal static class NativeBridgeContract
             BrowserDownloadAction => request.TryGetProperty("id", out _) && request.TryGetProperty("operation", out _),
             ImportTheme => true,
             ExportTheme => request.TryGetProperty("text", out _),
-            ShareLocalProject => request.TryGetProperty("connection_id", out _) && request.TryGetProperty("mode", out _),
             ChooseFolder => true,
             RefreshSession => true,
             Reconnect => true,
             QuitNow => true,
-            ChooseGuestMedia => true,
-            GuestInstallReference => request.TryGetProperty("kind", out _),
             _ => false,
         };
     }

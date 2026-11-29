@@ -125,8 +125,7 @@ func (s *Service) DownloadInfo(ctx context.Context, id string) (core.BrowserDown
 			return core.BrowserDownloadInfo{}, errors.New("工作区目录不可用")
 		}
 		root := s.deps.Guest.EnvironmentDir()
-		expected := strings.TrimRight(core.GuestPath(root), "/") + "/Downloads/" + item.Name
-		if item.Path != expected {
+		if root == "" || !core.ValidGuestDownloadPath(item.Path, root, item.Name) {
 			return core.BrowserDownloadInfo{}, errors.New("下载保存位置无效")
 		}
 		item.Path = filepath.Join(root, "Downloads", item.Name)
@@ -203,7 +202,11 @@ func (s *Service) browserDownload(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": item.Name}))
 	if item.Path != "" {
-		file, err := openDownloadedFile(item.Path)
+		allowedRoot := ""
+		if s.deps.Guest != nil {
+			allowedRoot = s.deps.Guest.EnvironmentDir()
+		}
+		file, err := openDownloadedFileInRoot(item.Path, allowedRoot)
 		if err != nil {
 			core.AbortError(c, http.StatusNotFound, "文件已移动、删除或暂时无法读取")
 			return
@@ -238,18 +241,36 @@ func (reader cancelableDownload) Read(buffer []byte) (int, error) {
 }
 
 // A file replaced by a symlink must not turn a download action into an arbitrary
-// host read. The selected file is checked again after opening it.
+// host read. The selected file and its immediate directory are checked against
+// the resolved download root so symlinked parent storage volumes remain supported
+// while refusing any symlink swap inside Downloads.
 func openDownloadedFile(path string) (*os.File, error) {
+	return openDownloadedFileInRoot(path, "")
+}
+
+func openDownloadedFileInRoot(path, allowedRoot string) (*os.File, error) {
 	before, err := os.Lstat(path)
 	if err != nil || !before.Mode().IsRegular() {
 		return nil, errors.New("下载文件不可用")
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	dirInfo, err := os.Lstat(dir)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("下载目录已被替换")
+	}
+	resolvedParent, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, err
 	}
-	if filepath.Clean(parent) != filepath.Clean(filepath.Dir(path)) {
-		return nil, errors.New("下载目录已被替换")
+	if allowedRoot != "" {
+		resolvedRoot, err := filepath.EvalSymlinks(allowedRoot)
+		if err != nil {
+			return nil, errors.New("下载目录不可用")
+		}
+		rel, err := filepath.Rel(filepath.Clean(resolvedRoot), filepath.Clean(resolvedParent))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, errors.New("下载目录已被替换")
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {

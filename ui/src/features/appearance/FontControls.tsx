@@ -71,7 +71,7 @@ export function FontSizeInput({ label, value, min, max = 20, onChange }: FontSiz
         min={min}
         max={max}
         step={1}
-        className={`${INPUT_BASE} w-full h-[30px] pl-2.5 pr-7 text-right text-sm tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+        className={`${INPUT_BASE} w-full h-8 pl-2.5 pr-7 text-right text-sm tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
         value={text}
         onChange={(event) => {
           setText(event.target.value);

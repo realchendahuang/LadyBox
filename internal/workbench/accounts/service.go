@@ -24,8 +24,9 @@ type Deps struct {
 	Mobile       core.MobileCoordinator
 	Events       core.EventPublisher
 	Assets       core.EmbeddedAssets
-	ExitSwitcher func(ctx context.Context, nodeIDOrName string) error
-	Logger       *slog.Logger
+	ExitSwitcher       func(ctx context.Context, nodeIDOrName string) error
+	IDEAccountSwitcher func(ctx context.Context, accountID string) error
+	Logger             *slog.Logger
 }
 
 // Service manages Claude subscription accounts, quotas, discovery, and session handoffs.
@@ -161,10 +162,17 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 
 	reg.POST("/api/claude-accounts", openapi.Operation{
 		OperationID: "mutateClaudeAccounts",
-		Summary:     "Join default account, update metadata/scheduling, or refresh usage",
+		Summary:     "Join default account, update metadata/scheduling, lifecycle, atomic switch, or refresh usage",
 		Tags:        []string{"accounts"},
 		Request:     ClaudeAccountInput{},
 		Response:    ClaudePanel{},
 		Errors:      []int{http.StatusBadRequest, http.StatusConflict},
 	}, s.mutateClaudeAccounts)
+
+	reg.GET("/api/claude-accounts/exit-ledger", openapi.Operation{
+		OperationID: "getClaudeExitLedger",
+		Summary:     "Inspect persisted per-account exit IP ledger and anti-ban alerts",
+		Tags:        []string{"accounts"},
+		Response:    ExitLedgerView{},
+	}, s.handleGetExitLedger)
 }

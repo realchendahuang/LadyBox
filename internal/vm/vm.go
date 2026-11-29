@@ -5,8 +5,11 @@ package vm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/sylvinus/agent-vm/internal/mounts/spec"
 )
@@ -91,6 +94,18 @@ const (
 	UserDataDiskName       = "userdata"
 	DefaultUserDataDiskGiB = 32
 )
+
+// UserDataDiskNameFor returns a per-instance persistent userdata disk name
+// so multiple Lima instances under one LIMA_HOME never collide on the global
+// "userdata" disk lock.
+func UserDataDiskNameFor(instanceName string) string {
+	trimmed := strings.TrimSpace(instanceName)
+	if trimmed == "" {
+		return UserDataDiskName
+	}
+	sum := sha256.Sum256([]byte(trimmed))
+	return UserDataDiskName + "-" + hex.EncodeToString(sum[:4])
+}
 
 // Settings change a VM. A zero field is left as it is.
 type Settings struct {

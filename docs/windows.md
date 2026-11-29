@@ -1,14 +1,10 @@
 # Windows 安装、更新与发布
 
-Lady Box 的 Windows 版本面向 Windows 10 22H2（内部版本 19045）和 Windows 11 的 x64 电脑。安装后从开始菜单打开 Lady Box，选择客机系统、导入自己的代理，再进入工作台。具备完整 Hyper-V 的 Windows 11 专业版、企业版或教育版可运行 Windows 11 客机，使用 PowerShell、Windows 原生工具和官方 Claude Desktop；其他受支持的 Windows 主机可使用 Debian 13。具体组合见[选择客机系统](guide/guest-systems.md)。
+LadyBox 的 Windows 版本面向 Windows 10 22H2（内部版本 19045）和 Windows 11 的 x64 电脑。安装后从开始菜单打开 LadyBox，导入自己的代理，即可启动统一精简的 Debian 13 隔离工作台（含独立 Chromium、终端、IDE、防封护甲评分与时光机快照）。
 
 ## 安装前准备
 
-下表和 WHPX 配置适用于 Debian 客机。Windows 11 客机需要完整的 Hyper-V 平台与管理工具，以及支持第二代虚拟机、安全启动和 vTPM 的主机。首次创建通过系统提权安装专用管理助手，日常 Lady Box 仍以普通用户运行，助手仅管理已登记客机。Windows 家庭版使用 Debian 路线。克隆入口匹配 Microsoft 官方 ESD，手动安装可选官方 ISO，均按相应许可使用。
-
-“自动匹配本机系统版本”匹配 Windows 发行版本、版本类型和语言，展示主机与客机补丁构建差异；安装中断后继续原记录与系统盘。当前已实测建机、首次启动与冷启动，修复后的最终工作台登记仍待复验。完整条件和流程见[客机系统指南](guide/guest-systems.md#自动匹配本机系统版本)。
-
-使用本机 ISO 时，安装窗口会先收集客机本地管理员账户，用安装应答完成离线账户创建。进入客机桌面后回 Lady Box 继续安装，组件置备期间保持 PowerShell 安装窗口开启。具体步骤及旧安装接续见[使用 Windows 本机 ISO](guide/guest-systems.md#使用-windows-本机-iso)。
+Windows 端统一通过 QEMU + Windows Hypervisor Platform（WHPX）运行 Debian 13 客机（并补全 QEMU SMBIOS Type 0~4 与 Virtio 磁盘序列号拟真）。日常 LadyBox 全程以普通用户运行。
 
 | 项目 | 要求 |
 |---|---|

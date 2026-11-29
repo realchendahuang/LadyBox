@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
 """Run a guest account process inside an isolated Mount + UTS Linux namespace."""
 import ctypes
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import pwd
 import re
+import stat
 import sys
 import tempfile
 
@@ -19,32 +21,30 @@ MNT_DETACH = 0x2
 
 HOSTNAME_STEMS = (
     "debian",
-    "ubuntu",
-    "thinkpad",
     "workstation",
-    "devbox",
     "linuxbox",
     "studio",
     "node",
+    "desktop",
+    "host",
+    "office",
 )
 
+# Keep per-account .ssh, .config (git/gh), .cache, and .local/share/code-server
+# isolated inside each account namespace instead of sharing them across accounts.
 SHARED_HOME_DIRS = (
     "Workspace",
     "Projects",
     "Downloads",
-    ".cache",
     ".cargo",
     ".rustup",
     ".npm",
     ".nvm",
     ".bun",
     ".pnpm-store",
-    ".ssh",
-    ".config",
     ".vscode-server",
     ".local/bin",
     ".local/lib",
-    ".local/share/code-server",
     ".local/share/mise",
     ".local/share/pnpm",
     ".local/share/uv",
@@ -77,17 +77,81 @@ def derive_account_hostname(seed: str, account_id: str) -> str:
     return f"{stem}-{suffix}"
 
 
+def refuse_symlink(path: Path) -> None:
+    if path.is_symlink():
+        raise RuntimeError(f"symlink refused: {path.name}")
+
+
+def safe_fchown(path: Path, uid: int, gid: int, *, expect_dir: bool | None = None, mode: int | None = None) -> None:
+    refuse_symlink(path)
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    if expect_dir is True:
+        flags |= getattr(os, "O_DIRECTORY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP or path.is_symlink():
+            raise RuntimeError(f"symlink refused: {path.name}") from exc
+        raise
+    try:
+        st = os.fstat(fd)
+        if expect_dir is True and not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError(f"expected directory: {path.name}")
+        if expect_dir is False and not stat.S_ISREG(st.st_mode):
+            raise RuntimeError(f"expected regular file: {path.name}")
+        if mode is not None:
+            os.fchmod(fd, mode)
+        os.fchown(fd, uid, gid)
+    finally:
+        os.close(fd)
+
+
+def verify_no_symlink_ancestors(root: Path, target: Path) -> None:
+    refuse_symlink(root)
+    rel = target.relative_to(root)
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        refuse_symlink(cur)
+
+
+def ensure_dir_chain(root: Path, target: Path, uid: int, gid: int, mode: int = 0o700) -> None:
+    refuse_symlink(root)
+    rel = target.relative_to(root)
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        refuse_symlink(cur)
+        try:
+            os.mkdir(cur, mode)
+        except FileExistsError:
+            pass
+        safe_fchown(cur, uid, gid, expect_dir=True)
+
+
+def safe_mkdir_owned(path: Path, uid: int, gid: int, mode: int = 0o700) -> None:
+    refuse_symlink(path)
+    try:
+        os.mkdir(path, mode)
+    except FileExistsError:
+        pass
+    safe_fchown(path, uid, gid, expect_dir=True)
+
+
 def write_owned_atomic(path: Path, content: str, mode: int, uid: int, gid: int) -> None:
+    refuse_symlink(path.parent)
+    refuse_symlink(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chown(path.parent, uid, gid)
+    safe_fchown(path.parent, uid, gid, expect_dir=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(tmp_name, mode)
-        os.chown(tmp_name, uid, gid)
+            os.fchmod(handle.fileno(), mode)
+            os.fchown(handle.fileno(), uid, gid)
+        refuse_symlink(path)
         os.replace(tmp_name, path)
     except Exception:
         try:
@@ -97,16 +161,27 @@ def write_owned_atomic(path: Path, content: str, mode: int, uid: int, gid: int) 
         raise
 
 
-def ensure_account_identity_files(base: Path, account_id: str, uid: int, gid: int) -> tuple[str, Path, Path, Path]:
-    if base.exists() and base.is_symlink():
-        raise RuntimeError("symlinked account base refused")
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chown(base, uid, gid)
-    os.chown(base.parent, uid, gid)
+def ensure_account_identity_files(
+    base: Path,
+    account_id: str,
+    uid: int,
+    gid: int,
+    *,
+    root: Path | None = None,
+) -> tuple[str, Path, Path, Path]:
+    if root is not None:
+        ensure_dir_chain(root, base, uid, gid, mode=0o700)
+    else:
+        refuse_symlink(base.parent)
+        refuse_symlink(base)
+        base.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        safe_fchown(base.parent, uid, gid, expect_dir=True)
+        safe_mkdir_owned(base, uid, gid, mode=0o700)
 
     persona_path = base / "persona.json"
+    refuse_symlink(persona_path)
     seed = ""
-    if persona_path.is_file() and not persona_path.is_symlink():
+    if persona_path.is_file():
         try:
             loaded = json.loads(persona_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict) and isinstance(loaded.get("seed"), str):
@@ -118,8 +193,9 @@ def ensure_account_identity_files(base: Path, account_id: str, uid: int, gid: in
         write_owned_atomic(persona_path, json.dumps({"version": 1, "seed": seed}, separators=(",", ":")), 0o600, uid, gid)
 
     machine_id_path = base / "machine-id"
+    refuse_symlink(machine_id_path)
     valid_mid = False
-    if machine_id_path.is_file() and not machine_id_path.is_symlink():
+    if machine_id_path.is_file():
         try:
             existing_mid = machine_id_path.read_text(encoding="utf-8").strip()
             valid_mid = bool(re.fullmatch(r"[0-9a-f]{32}", existing_mid))
@@ -129,8 +205,9 @@ def ensure_account_identity_files(base: Path, account_id: str, uid: int, gid: in
         write_owned_atomic(machine_id_path, derive_account_machine_id(seed, account_id) + "\n", 0o644, uid, gid)
 
     hostname_path = base / "hostname"
+    refuse_symlink(hostname_path)
     acct_hostname = ""
-    if hostname_path.is_file() and not hostname_path.is_symlink():
+    if hostname_path.is_file():
         try:
             candidate = hostname_path.read_text(encoding="utf-8").strip()
             if re.fullmatch(r"[a-z][a-z0-9-]{1,13}[a-z0-9]", candidate):
@@ -142,6 +219,7 @@ def ensure_account_identity_files(base: Path, account_id: str, uid: int, gid: in
         write_owned_atomic(hostname_path, acct_hostname + "\n", 0o644, uid, gid)
 
     hosts_path = base / "hosts"
+    refuse_symlink(hosts_path)
     hosts_content = (
         "127.0.0.1\tlocalhost\n"
         f"127.0.1.1\t{acct_hostname}\n"
@@ -150,23 +228,30 @@ def ensure_account_identity_files(base: Path, account_id: str, uid: int, gid: in
     write_owned_atomic(hosts_path, hosts_content, 0o644, uid, gid)
 
     cfg_dir = base / "config"
-    cfg_dir.mkdir(mode=0o700, exist_ok=True)
-    os.chown(cfg_dir, uid, gid)
+    safe_mkdir_owned(cfg_dir, uid, gid, mode=0o700)
 
     gitcfg = base / "gitconfig"
+    refuse_symlink(gitcfg)
     if not gitcfg.exists():
         write_owned_atomic(gitcfg, "", 0o600, uid, gid)
 
     home_overlay = base / "home"
-    home_overlay.mkdir(mode=0o700, exist_ok=True)
-    os.chown(home_overlay, uid, gid)
+    safe_mkdir_owned(home_overlay, uid, gid, mode=0o700)
 
-    # Preserve existing .claude.json state across CLAUDE_CONFIG_DIR -> native $HOME migration.
+    # Preserve existing .claude.json state across CLAUDE_CONFIG_DIR -> native $HOME migration
+    # using an atomic owned copy instead of a fragile hardlink.
     old_claude_json = cfg_dir / ".claude.json"
     new_claude_json = home_overlay / ".claude.json"
+    refuse_symlink(new_claude_json)
     if old_claude_json.is_file() and not old_claude_json.is_symlink() and not new_claude_json.exists():
         try:
-            os.link(old_claude_json, new_claude_json)
+            write_owned_atomic(
+                new_claude_json,
+                old_claude_json.read_text(encoding="utf-8", errors="replace"),
+                0o600,
+                uid,
+                gid,
+            )
         except OSError:
             pass
 
@@ -192,27 +277,189 @@ def check_call(rc: int, label: str) -> None:
         raise OSError(err, f"{label}: {os.strerror(err)}")
 
 
-def bind_mount(libc, src: Path, dst: Path, *, recursive: bool, uid: int, gid: int) -> None:
+def bind_mount(
+    libc,
+    src: Path,
+    dst: Path,
+    *,
+    recursive: bool,
+    uid: int,
+    gid: int,
+    dst_root: Path | None = None,
+) -> None:
     if src.is_symlink():
         return
+    if dst_root is not None:
+        verify_no_symlink_ancestors(dst_root, dst)
+    else:
+        refuse_symlink(dst.parent)
+        refuse_symlink(dst)
     if src.is_dir():
-        dst.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            os.chown(dst, uid, gid)
-        except OSError:
-            pass
+        if dst_root is not None:
+            ensure_dir_chain(dst_root, dst, uid, gid, mode=0o700)
+        else:
+            dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            safe_mkdir_owned(dst, uid, gid, mode=0o700)
     elif src.is_file():
-        dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if dst_root is not None:
+            ensure_dir_chain(dst_root, dst.parent, uid, gid, mode=0o700)
+        else:
+            dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            safe_fchown(dst.parent, uid, gid, expect_dir=True)
         if not dst.exists():
-            dst.touch(mode=0o600)
+            fd = os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
             try:
-                os.chown(dst, uid, gid)
-            except OSError:
-                pass
+                os.fchown(fd, uid, gid)
+            finally:
+                os.close(fd)
+        else:
+            safe_fchown(dst, uid, gid, expect_dir=False)
     else:
         return
     flags = MS_BIND | (MS_REC if recursive else 0)
-    check_call(libc.mount(os.fsencode(src), os.fsencode(dst), None, flags, None), f"bind {dst}")
+    check_call(libc.mount(os.fsencode(src), os.fsencode(dst), None, flags, None), f"bind {dst.name}")
+
+
+def preserved_tmp_dirs(tmp_root: Path, target_uid: int) -> list[tuple[Path, int, int, int]]:
+    preserved: list[tuple[Path, int, int, int]] = []
+    candidates = (
+        (tmp_root / ".X11-unix", (0, target_uid)),
+        (tmp_root / f"tmux-{target_uid}", (target_uid,)),
+    )
+    for path, allowed_uids in candidates:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            continue
+        if st.st_uid not in allowed_uids:
+            continue
+        preserved.append((path, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)))
+    return preserved
+
+
+def mount_private_tmp(
+    libc,
+    target_uid: int,
+    target_gid: int,
+    *,
+    tmp_root: Path = Path("/tmp"),
+    stage_parent: Path = Path("/run"),
+) -> None:
+    """Give each account namespace an isolated tmpfs /tmp while preserving X11 and tmux sockets."""
+    preserved = preserved_tmp_dirs(tmp_root, target_uid)
+    stage_base = stage_parent if (stage_parent.is_dir() and not stage_parent.is_symlink()) else tmp_root
+    tmp_stage = Path(tempfile.mkdtemp(prefix=".ws-tmp-", dir=str(stage_base)))
+    mounted_stage = False
+    try:
+        check_call(libc.mount(b"tmpfs", os.fsencode(tmp_stage), b"tmpfs", 0, b"mode=1777,size=256m"), "stage-tmp")
+        mounted_stage = True
+        for src, owner_uid, owner_gid, mode in preserved:
+            dst = tmp_stage / src.name
+            safe_mkdir_owned(dst, owner_uid, owner_gid, mode=mode)
+            check_call(libc.mount(os.fsencode(src), os.fsencode(dst), None, MS_BIND, None), f"preserve-tmp {src.name}")
+        check_call(
+            libc.mount(os.fsencode(tmp_stage), os.fsencode(tmp_root), None, MS_BIND | MS_REC, None),
+            "private-tmp",
+        )
+    finally:
+        if mounted_stage:
+            libc.umount2(os.fsencode(tmp_stage), MNT_DETACH)
+        try:
+            tmp_stage.rmdir()
+        except OSError:
+            pass
+
+
+def mount_home_isolation(
+    libc,
+    account_id: str,
+    real_home: Path,
+    base: Path,
+    target_uid: int,
+    target_gid: int,
+    *,
+    stage_parent: Path = Path("/tmp"),
+) -> None:
+    stage = Path(tempfile.mkdtemp(prefix=".ws-ns-", dir=str(stage_parent)))
+    mounted_stage = False
+    try:
+        if account_id == "default":
+            # Keep default's real $HOME intact so ~/.claude and atomic ~/.claude.json
+            # renames never break hardlinks or desynchronize. Overlay only the accounts
+            # registry directory so sibling accounts remain invisible in this namespace.
+            real_claude_dir = real_home / ".claude"
+            refuse_symlink(real_claude_dir)
+            if not real_claude_dir.exists():
+                safe_mkdir_owned(real_claude_dir, target_uid, target_gid, mode=0o700)
+            real_claude_json = real_home / ".claude.json"
+            legacy_stage_json = base / "home" / ".claude.json"
+            if (
+                not real_claude_json.exists()
+                and not real_claude_json.is_symlink()
+                and legacy_stage_json.is_file()
+                and not legacy_stage_json.is_symlink()
+            ):
+                try:
+                    write_owned_atomic(
+                        real_claude_json,
+                        legacy_stage_json.read_text(encoding="utf-8", errors="replace"),
+                        0o600,
+                        target_uid,
+                        target_gid,
+                    )
+                except OSError:
+                    pass
+
+            accts_root = real_home / ".local/share/workbench/claude-accounts"
+            verify_no_symlink_ancestors(real_home, accts_root)
+            check_call(libc.mount(b"tmpfs", os.fsencode(stage), b"tmpfs", 0, b"mode=0700,size=1m"), "stage-accounts")
+            mounted_stage = True
+            safe_fchown(stage, target_uid, target_gid, expect_dir=True)
+            bind_mount(libc, base, stage / "default", recursive=False, uid=target_uid, gid=target_gid, dst_root=stage)
+            check_call(
+                libc.mount(os.fsencode(stage), os.fsencode(accts_root), None, MS_BIND | MS_REC, None),
+                "overlay-accounts",
+            )
+            return
+
+        check_call(libc.mount(os.fsencode(base / "home"), os.fsencode(stage), None, MS_BIND, None), "stage-home")
+        mounted_stage = True
+        for rel in SHARED_HOME_DIRS:
+            src = real_home / rel
+            try:
+                verify_no_symlink_ancestors(real_home, src)
+            except RuntimeError:
+                continue
+            if src.is_dir():
+                bind_mount(libc, src, stage / rel, recursive=True, uid=target_uid, gid=target_gid, dst_root=stage)
+        for rel in SHARED_HOME_FILES:
+            src = real_home / rel
+            try:
+                verify_no_symlink_ancestors(real_home, src)
+            except RuntimeError:
+                continue
+            if src.is_file():
+                bind_mount(libc, src, stage / rel, recursive=False, uid=target_uid, gid=target_gid, dst_root=stage)
+
+        bind_mount(libc, base / "config", stage / ".claude", recursive=False, uid=target_uid, gid=target_gid, dst_root=stage)
+        bind_mount(libc, base / "gitconfig", stage / ".gitconfig", recursive=False, uid=target_uid, gid=target_gid, dst_root=stage)
+
+        acct_slot_parent = stage / ".local/share/workbench/claude-accounts"
+        ensure_dir_chain(stage, acct_slot_parent, target_uid, target_gid, mode=0o700)
+        # Non-recursive bind exposes only this account's metadata file slot (e.g. quota.json)
+        # while hiding every other registered account directory from the mount namespace.
+        bind_mount(libc, base, acct_slot_parent / account_id, recursive=False, uid=target_uid, gid=target_gid, dst_root=stage)
+
+        check_call(libc.mount(os.fsencode(stage), os.fsencode(real_home), None, MS_BIND | MS_REC, None), "overlay-home")
+    finally:
+        if mounted_stage:
+            libc.umount2(os.fsencode(stage), MNT_DETACH)
+        try:
+            stage.rmdir()
+        except OSError:
+            pass
 
 
 def probe_namespace_support() -> int:
@@ -228,7 +475,7 @@ def probe_namespace_support() -> int:
 
 
 def run_in_namespace(account_id: str, command: list[str]) -> int:
-    if not re.fullmatch(r"[0-9a-f]{24}", account_id) or not command:
+    if (account_id != "default" and not re.fullmatch(r"[0-9a-f]{24}", account_id)) or not command:
         raise ValueError("invalid arguments")
     if not sys.platform.startswith("linux") or os.geteuid() != 0:
         raise PermissionError("linux root required")
@@ -248,7 +495,7 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
     orig_cwd = os.getcwd()
     base = real_home / ".local/share/workbench/claude-accounts" / account_id
     acct_hostname, machine_id_path, hostname_path, hosts_path = ensure_account_identity_files(
-        base, account_id, target_uid, target_gid
+        base, account_id, target_uid, target_gid, root=real_home
     )
 
     libc = load_libc()
@@ -268,42 +515,12 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
     if Path("/etc/hosts").is_file():
         check_call(libc.mount(os.fsencode(hosts_path), b"/etc/hosts", None, MS_BIND, None), "hosts")
 
-    stage = Path(tempfile.mkdtemp(prefix=".ws-ns-", dir="/tmp"))
+    mount_home_isolation(libc, account_id, real_home, base, target_uid, target_gid)
+
     try:
-        check_call(libc.mount(os.fsencode(base / "home"), os.fsencode(stage), None, MS_BIND, None), "stage-home")
-        for rel in SHARED_HOME_DIRS:
-            src = real_home / rel
-            if src.is_dir() and not src.is_symlink():
-                for parent_rel in reversed((stage / rel).parents):
-                    if str(parent_rel).startswith(str(stage)) and parent_rel != stage:
-                        parent_rel.mkdir(mode=0o700, exist_ok=True)
-                        try:
-                            os.chown(parent_rel, target_uid, target_gid)
-                        except OSError:
-                            pass
-                bind_mount(libc, src, stage / rel, recursive=True, uid=target_uid, gid=target_gid)
-        for rel in SHARED_HOME_FILES:
-            src = real_home / rel
-            if src.is_file() and not src.is_symlink():
-                bind_mount(libc, src, stage / rel, recursive=False, uid=target_uid, gid=target_gid)
-
-        bind_mount(libc, base / "config", stage / ".claude", recursive=False, uid=target_uid, gid=target_gid)
-        bind_mount(libc, base / "gitconfig", stage / ".gitconfig", recursive=False, uid=target_uid, gid=target_gid)
-        acct_slot_parent = stage / ".local/share/workbench/claude-accounts"
-        for anc in (stage / ".local", stage / ".local/share", stage / ".local/share/workbench", acct_slot_parent):
-            anc.mkdir(mode=0o700, exist_ok=True)
-            os.chown(anc, target_uid, target_gid)
-        # Non-recursive bind exposes only this account's metadata file slot (e.g. quota.json)
-        # while hiding every other registered account directory from the mount namespace.
-        bind_mount(libc, base, acct_slot_parent / account_id, recursive=False, uid=target_uid, gid=target_gid)
-
-        check_call(libc.mount(os.fsencode(stage), os.fsencode(real_home), None, MS_BIND | MS_REC, None), "overlay-home")
-        libc.umount2(os.fsencode(stage), MNT_DETACH)
-    finally:
-        try:
-            stage.rmdir()
-        except OSError:
-            pass
+        mount_private_tmp(libc, target_uid, target_gid)
+    except Exception as exc:
+        print(format_sanitized_error(exc), file=sys.stderr)
 
     os.initgroups(pw.pw_name, target_gid)
     os.setresgid(target_gid, target_gid, target_gid)
@@ -315,13 +532,28 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
         os.chdir(real_home)
 
     env = os.environ.copy()
-    for drop in ("SUDO_COMMAND", "SUDO_USER", "SUDO_UID", "SUDO_GID", "CLAUDE_CONFIG_DIR", "GIT_CONFIG_GLOBAL"):
+    drops = ("SUDO_COMMAND", "SUDO_USER", "SUDO_UID", "SUDO_GID", "GIT_CONFIG_GLOBAL")
+    if account_id != "default":
+        drops = (*drops, "CLAUDE_CONFIG_DIR")
+    for drop in drops:
         env.pop(drop, None)
     env["HOME"] = str(real_home)
     env["USER"] = pw.pw_name
     env["LOGNAME"] = pw.pw_name
     os.execvpe(command[0], command, env)
     return 1
+
+
+def format_sanitized_error(exc: Exception) -> str:
+    if isinstance(exc, OSError):
+        detail = exc.strerror or str(exc)
+    else:
+        detail = str(exc)
+    detail = re.sub(r"/(?:home|Users)/[^\s:/]+", "<home>", detail)
+    detail = re.sub(r"[\r\n\t]+", " ", detail).strip()
+    if len(detail) > 200:
+        detail = detail[:197] + "..."
+    return f"ws-account-ns: {type(exc).__name__}: {detail}" if detail else f"ws-account-ns: {type(exc).__name__}"
 
 
 def main(argv: list[str]) -> int:
@@ -332,7 +564,8 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         return run_in_namespace(argv[0], argv[2:])
-    except Exception:
+    except Exception as exc:
+        print(format_sanitized_error(exc), file=sys.stderr)
         return 1
 
 

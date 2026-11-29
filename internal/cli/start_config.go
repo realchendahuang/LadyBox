@@ -54,8 +54,47 @@ func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
 // with Rust virtiofsd when all shares are writable), the workspace and valid
 // authorized projects from projects.json / workbench.json are mounted via
 // virtiofs; otherwise confined builtin reverse-sshfs is used.
+func (s *start) cagePrimaryMountPoint() string {
+	configPath := os.Getenv(cage.ConfigEnv)
+	if configPath == "" {
+		return paths.Guest(s.dir)
+	}
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(filepath.Dir(configPath)); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
+	return strings.TrimRight(workHome, "/") + "/Workspace"
+}
+
+// primaryGuestDir returns the actual guest directory corresponding to s.dir.
+// Scratch VMs keep paths.Guest(s.dir). For persistent VMs it prefers the
+// instance's configured primary mountpoint (preserving already-running legacy
+// VMs mounted at the raw host spelling), otherwise falling back to
+// cagePrimaryMountPoint() in Cage mode or paths.Guest(s.dir) in standalone mode.
+func (s *start) primaryGuestDir(inst *vm.Instance) string {
+	if s.opts.Scratch {
+		return paths.Guest(s.dir)
+	}
+	if inst == nil {
+		inst, _ = s.get(s.name)
+	}
+	if inst != nil && len(inst.Mounts) > 0 && inst.Mounts[0].MountPoint != "" {
+		return inst.Mounts[0].MountPoint
+	}
+	if os.Getenv(cage.ConfigEnv) != "" {
+		return s.cagePrimaryMountPoint()
+	}
+	return paths.Guest(s.dir)
+}
+
 func (s *start) desiredMounts(writable bool) ([]vm.Mount, []mounts.FileMount, string) {
 	ms, files := s.shares(writable)
+	if os.Getenv(cage.ConfigEnv) != "" && len(ms) > 0 {
+		// Redact the primary transfer workspace mountpoint inside Cage VMs so the
+		// host username and .ladybox-downloads path never enter the guest.
+		ms = append([]vm.Mount(nil), ms...)
+		ms[0].MountPoint = s.cagePrimaryMountPoint()
+	}
 	if !cageWritableGit() || s.protect || len(ms) == 0 {
 		return ms, files, vm.ReverseSSHFS
 	}
@@ -233,6 +272,14 @@ func (s *start) wantsUserDataDisk() bool {
 	return !s.opts.Scratch && os.Getenv(cage.ConfigEnv) != ""
 }
 
+func (s *start) desiredUserDataDisk(inst *vm.Instance) string {
+	// Preserve legacy shared "userdata" disk when an existing instance already has it attached.
+	if inst != nil && slices.Contains(inst.AdditionalDisks, vm.UserDataDiskName) {
+		return vm.UserDataDiskName
+	}
+	return vm.UserDataDiskNameFor(s.name)
+}
+
 // applyResources gives the stopped VM the memory, CPUs and SSH port asked
 // for. For persistent Cage workspace VMs it also ensures the separate user data
 // disk is attached. The disk apart, with a warning only: it can grow, not shrink.
@@ -241,9 +288,13 @@ func (s *start) applyResources() error {
 	if err != nil {
 		return err
 	}
+	var existing *vm.Instance
+	if inst, getErr := b.Get(s.ctx, s.name); getErr == nil {
+		existing = inst
+	}
 	set := vm.Settings{CPUs: s.opts.CPUs, MemoryGiB: s.opts.Memory}
 	if s.wantsUserDataDisk() {
-		disk := vm.UserDataDiskName
+		disk := s.desiredUserDataDisk(existing)
 		set.UserDataDisk = &disk
 	}
 	if s.opts.SSHPort >= 0 {

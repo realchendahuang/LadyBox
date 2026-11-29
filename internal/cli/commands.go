@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/state"
 	"github.com/sylvinus/agent-vm/internal/ui"
 	"github.com/sylvinus/agent-vm/internal/vm"
@@ -127,7 +126,7 @@ func (s *start) lima(tty bool, args ...string) int {
 		return 1
 	}
 	code, err := b.Shell(s.ctx, s.name, vm.ShellOpts{
-		Workdir: paths.Guest(s.dir),
+		Workdir: s.primaryGuestDir(nil),
 		Args: append([]string{"zsh", "-l", "-c",
 			`case "$1" in *=*|*/*) ;; *) command -v -- "$1" >/dev/null || { print -r -- "agent-vm: $1 is not installed in this VM." >&2; exit 127; } ;; esac; exec env -- "$@"`,
 			"agent-vm"}, args...),
@@ -229,7 +228,7 @@ func (s *start) shellTo(tty bool, args ...string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	return b.Shell(s.ctx, s.name, vm.ShellOpts{Workdir: paths.Guest(s.dir), Args: args,
+	return b.Shell(s.ctx, s.name, vm.ShellOpts{Workdir: s.primaryGuestDir(nil), Args: args,
 		Stdin: s.io.Stdin, Stdout: s.io.Stdout, Stderr: s.io.Stderr, Interactive: tty})
 }
 

@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+const maxPrivateKeyLines = 64
+
+var newLogLinePattern = regexp.MustCompile(`^(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}|time=|(?:\{"(?:time|ts|level)":))`)
+
 // Stream frames arbitrary stdout/stderr writes before redacting. It never
 // writes a partial overlong line, so split credentials cannot leak at a bound.
 type Stream struct {
@@ -21,6 +25,7 @@ type Stream struct {
 	consume              func(string) bool
 	line                 []byte
 	dropping, privateKey bool
+	privateKeyLines      int
 	last                 string
 	lastLevel            string
 	repeated             uint64
@@ -94,14 +99,26 @@ func (s *Stream) output(level, line string) {
 }
 func (s *Stream) emit() {
 	line := string(s.line)
-	if bytes.Contains(s.line, []byte("-----BEGIN ")) {
-		s.privateKey = true
-	}
+	suppress := false
 	if s.privateKey {
 		if bytes.Contains(s.line, []byte("-----END ")) {
 			s.privateKey = false
+			s.privateKeyLines = 0
+			suppress = true
+		} else if s.privateKeyLines >= maxPrivateKeyLines || (newLogLinePattern.Match(s.line) && !bytes.Contains(s.line, []byte("-----BEGIN "))) {
+			s.privateKey = false
+			s.privateKeyLines = 0
+		} else {
+			s.privateKeyLines++
+			suppress = true
 		}
-	} else if !s.dropping && len(s.line) > 0 {
+	}
+	if !suppress && bytes.Contains(s.line, []byte("-----BEGIN ")) && !bytes.Contains(s.line, []byte("-----END ")) {
+		s.privateKey = true
+		s.privateKeyLines = 1
+		suppress = true
+	}
+	if !suppress && !s.dropping && len(s.line) > 0 {
 		s.output(s.outputLevel(line), line)
 	}
 	if s.dropping {

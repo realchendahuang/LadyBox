@@ -333,7 +333,7 @@ final class CageAppUpdater {
             try CageUpdateFiles.privateDirectory(root)
             try CageUpdateFiles.write(data, to: root.appendingPathComponent("launch-\(token).json"))
             launchAcknowledged = true
-            change(["phase": "current", "message": "Lady Box 已更新至 \(state["currentVersion"] as? String ?? "")"])
+            change(["phase": "current", "message": "LadyBox 已更新至 \(state["currentVersion"] as? String ?? "")"])
         } catch { failure("更新已安装，但启动确认未能保存") }
     }
     private func change(_ values: [String: Any]) {
@@ -344,6 +344,16 @@ final class CageAppUpdater {
     private func failure(_ message: String, retryAt: String = "") { change(["phase": "failed", "message": message, "retryable": true, "retryAt": retryAt]) }
     private var cage: URL { bundleURL.appendingPathComponent("Contents/Resources/cage") }
     private func startDownload(checkOnly: Bool) {
+        if !checkOnly {
+            // Verify Developer ID signature of the running bundle BEFORE downloading
+            // a multi-hundred-MB DMG so unsigned/ad-hoc/tampered bundles fail fast.
+            do {
+                _ = try CageUpdateFiles.signingInfo(self.bundleURL, bundle: true)
+            } catch {
+                failure(error.localizedDescription)
+                return
+            }
+        }
         generation += 1; let operation = generation
         change(["phase": "checking", "message": "正在检查更新，优先使用主机网络", "receivedBytes": 0, "totalBytes": 0, "retryable": false, "retryAt": ""])
         let process = Process(); process.executableURL = cage; process.arguments = ["app-update", checkOnly ? "check" : "download"]
@@ -424,7 +434,7 @@ final class CageAppUpdater {
                 DispatchQueue.main.async { if self.validationTask === task { self.validationTask = nil } }
             }
             do {
-                guard !self.bundleURL.path.hasPrefix("/Volumes/"), self.bundleURL.pathExtension == "app" else { throw CageUpdateError("请先将 Lady Box 安装到应用程序目录，再自动更新") }
+                guard !self.bundleURL.path.hasPrefix("/Volumes/"), self.bundleURL.pathExtension == "app" else { throw CageUpdateError("请先将 LadyBox 安装到应用程序目录，再自动更新") }
                 try CageUpdateFiles.verifyApp(prepared.app, version: prepared.version, team: prepared.team, validation: task)
                 let helper = prepared.directory.appendingPathComponent("CageUpdateInstaller")
                 let originalHelper = self.bundleURL.appendingPathComponent("Contents/Resources/CageUpdateInstaller")
@@ -492,7 +502,7 @@ final class CageAppUpdater {
                             try self.installerInput?.fileHandleForWriting.write(contentsOf: Data("COMMIT\n".utf8))
                             try self.installerInput?.fileHandleForWriting.close()
                             self.installationCommitted = true
-                            self.change(["phase": "installing", "message": "正在安装并重启 Lady Box"])
+                            self.change(["phase": "installing", "message": "正在安装并重启 LadyBox"])
                             self.quit()
                         } catch { self.abortInstaller(); self.failure("无法开始安装，原应用已保留"); self.reconnect() }
                     case "stop_required" where !stop:

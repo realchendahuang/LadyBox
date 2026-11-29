@@ -1,4 +1,15 @@
-import { Check, Pencil, Plus, RefreshCw, TerminalSquare } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowRightLeft,
+  Ban,
+  Check,
+  Pencil,
+  Plus,
+  RefreshCw,
+  TerminalSquare,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import crabIcon from "../../claude-account-crab.svg";
 import { InlineSelect } from "../../inline-select";
@@ -57,7 +68,7 @@ export function DetectedProfile({
         <div className="claude-profile-identity min-w-0">
           <div className="claude-profile-name flex items-center gap-[5px] min-w-0">
             <h4
-              className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap m-0 text-base font-semibold text-strong tracking-normal"
+              className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap m-0 text-base font-medium text-strong tracking-normal"
               title={profile.email}
             >
               {profile.email}
@@ -118,13 +129,14 @@ export interface ProfileCardProps {
   defaultActive: number;
   exitNodes?: ClaudeExitNode[];
   activeExitNode?: string;
+  activeBrowserAccount?: string;
   perform: (operation: () => Promise<unknown>) => Promise<void>;
   change: UseClaudeAccountsResult["load"];
   login: (id?: string) => Promise<unknown>;
   cancelDraft: (profile: ClaudeAccountProfile) => Promise<void>;
 }
 
-/** Card for a managed Claude account profile with rename, toggle, exit binding, and quota display. */
+/** Card for a managed Claude account profile with rename, toggle, exit binding, atomic switch, lifecycle, and quota display. */
 export function ProfileCard({
   profile,
   environment,
@@ -134,6 +146,7 @@ export function ProfileCard({
   defaultActive,
   exitNodes = [],
   activeExitNode = "",
+  activeBrowserAccount = "",
   perform,
   change,
   login,
@@ -240,7 +253,7 @@ export function ProfileCard({
                 className="claude-profile-name col-[2/-1] row-start-1 @[301px]:col-auto @[301px]:row-auto flex items-center gap-1 @[301px]:gap-[5px] min-w-0"
               >
                 <h4
-                  className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap m-0 text-base font-semibold text-strong tracking-normal"
+                  className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap m-0 text-base font-medium text-strong tracking-normal"
                   title={displayName}
                 >
                   {displayName}
@@ -250,6 +263,25 @@ export function ProfileCard({
                     {profile.plan}
                   </span>
                 )}
+                {profile.banned && (
+                  <span className="border border-danger/35 rounded-pill px-[7px] py-px bg-danger/10 text-danger text-2xs font-medium whitespace-nowrap">
+                    已封禁
+                  </span>
+                )}
+                {profile.archived && (
+                  <span className="border border-ds-card-border rounded-pill px-[7px] py-px bg-chrome text-muted text-2xs font-medium whitespace-nowrap">
+                    已归档
+                  </span>
+                )}
+                {!profile.banned &&
+                  !profile.archived &&
+                  activeBrowserAccount &&
+                  (profile.id === activeBrowserAccount ||
+                    (fromTerminal && activeBrowserAccount === "default")) && (
+                    <span className="border border-success/30 rounded-pill px-[7px] py-px bg-success/10 text-success text-2xs font-medium whitespace-nowrap">
+                      当前浏览器
+                    </span>
+                  )}
                 <button
                   type="button"
                   className={`${BTN_ICON} w-5 h-5 min-h-5 p-0 flex-none text-muted`}
@@ -260,7 +292,7 @@ export function ProfileCard({
                     setRenaming(true);
                   }}
                 >
-                  <Pencil size={13} />
+                  <Pencil size={13} strokeWidth={1.65} />
                 </button>
               </m.div>
             )}
@@ -304,7 +336,7 @@ export function ProfileCard({
             }}
           />
           <span
-            className="claude-switch-track w-[26px] h-[15px] rounded-[9px] bg-muted p-0.5 peer-checked:bg-[var(--quota-seven)] peer-focus-visible:outline-2 peer-focus-visible:outline-focus peer-focus-visible:outline-offset-2 before:content-[''] before:block before:w-[11px] before:h-[11px] before:rounded-full before:bg-paper before:transition-transform before:duration-150 peer-checked:before:translate-x-[11px]"
+            className="claude-switch-track w-[28px] h-[16px] rounded-pill bg-[var(--claude-switch-bg)] p-0.5 peer-checked:bg-[var(--claude-switch-primary-on)] peer-focus-visible:outline-2 peer-focus-visible:outline-focus peer-focus-visible:outline-offset-2 before:content-[''] before:block before:w-3 before:h-3 before:rounded-full before:bg-[var(--claude-switch-thumb)] before:shadow-xs before:transition-transform before:duration-[180ms] before:ease-[var(--claude-btn-spring)] peer-checked:before:translate-x-3"
             aria-hidden="true"
           />
           <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
@@ -375,6 +407,75 @@ export function ProfileCard({
           <RefreshCw size={13} />
           检查状态
         </button>
+        {!profile.banned && !profile.archived && profile.status === "ready" && (
+          <button
+            type="button"
+            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-accent gap-1`}
+            disabled={busy || Boolean(environment)}
+            title="原子切换至该账号的绑定出口节点、独立 Chromium Profile 与 IDE 会话"
+            onClick={() =>
+              void perform(() =>
+                change({ action: "atomic_switch", id: fromTerminal ? "default" : profile.id }),
+              )
+            }
+          >
+            <ArrowRightLeft size={13} />
+            原子切号
+          </button>
+        )}
+        {!profile.banned ? (
+          <button
+            type="button"
+            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-muted hover:text-danger gap-1`}
+            disabled={busy}
+            title="标记封禁后将停止分配，并在其他账号命中其历史出口 IP 时触发连坐预警"
+            onClick={() => void perform(() => change({ action: "mark_banned", id: profile.id }))}
+          >
+            <Ban size={12} />
+            标记封禁
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-muted gap-1`}
+            disabled={busy}
+            onClick={() => void perform(() => change({ action: "unmark_banned", id: profile.id }))}
+          >
+            解除封禁标记
+          </button>
+        )}
+        {!profile.archived ? (
+          <button
+            type="button"
+            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-muted gap-1`}
+            disabled={busy || active > 0}
+            onClick={() => void perform(() => change({ action: "archive", id: profile.id }))}
+          >
+            <Archive size={12} />
+            归档
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-muted gap-1`}
+            disabled={busy}
+            onClick={() => void perform(() => change({ action: "restore", id: profile.id }))}
+          >
+            <ArchiveRestore size={12} />
+            恢复
+          </button>
+        )}
+        {(profile.archived || profile.banned) && active === 0 && (
+          <button
+            type="button"
+            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-danger gap-1`}
+            disabled={busy}
+            onClick={() => void perform(() => change({ action: "remove", id: profile.id }))}
+          >
+            <Trash2 size={12} />
+            移除
+          </button>
+        )}
         {!fromTerminal &&
           !profile.email &&
           !active &&

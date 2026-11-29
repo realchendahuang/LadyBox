@@ -45,6 +45,8 @@ type ClaudePanel struct {
 	SharedExitWarning      string                 `json:"shared_exit_warning,omitempty"`
 	ExitNodes              []ClaudeExitNodeOption `json:"exit_nodes,omitempty"`
 	ActiveExitNode         string                 `json:"active_exit_node,omitempty"`
+	ActiveBrowserAccount   string                 `json:"active_browser_account,omitempty"`
+	ExitAlerts             []core.ExitLedgerAlert `json:"exit_alerts,omitempty"`
 }
 
 func (s *Service) probeClaude(ctx context.Context, guestID string) (core.ClaudeGuestSnapshot, error) {
@@ -279,6 +281,15 @@ func (s *Service) buildPanelFromState(list claudeAccountList, reading core.Claud
 		a.UsageChecking = m.usageActive[core.ClaudeIdentityHash(a.Email, a.Organization)] != nil
 	}
 	view.SharedExitWarning = evaluateSharedExitWarning(view.Accounts)
+	if m.activeBrowserAccount != "" {
+		view.ActiveBrowserAccount = m.activeBrowserAccount
+	} else {
+		view.ActiveBrowserAccount = "default"
+	}
+	ledgerView := s.buildExitLedgerViewLocked(list, time.Now())
+	if len(ledgerView.Alerts) > 0 {
+		view.ExitAlerts = ledgerView.Alerts
+	}
 	if profile := s.profileDir(); profile != "" {
 		if proxyStore, proxyErr := managedproxy.Load(profile); proxyErr == nil {
 			view.ActiveExitNode = proxyStore.Selected
@@ -303,7 +314,7 @@ func evaluateSharedExitWarning(accounts []ClaudeAccount) string {
 	unboundCount := 0
 	seenExit := map[string]int{}
 	for _, a := range accounts {
-		if !a.Enabled || a.Status != "ready" {
+		if !a.Enabled || a.Banned || a.Archived || a.Status != "ready" {
 			continue
 		}
 		readyCount++

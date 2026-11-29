@@ -119,7 +119,11 @@ export function ExitPolicyFields({
           </div>
         </SettingsRow>
 
-        <SettingsRow label="静态 IP" searchId="network.staticIp">
+        <SettingsRow
+          label="静态 IP"
+          meta="锁定单一固定出口 IPv4，防止会话中途漂移"
+          searchId="network.staticIp"
+        >
           <input
             type="checkbox"
             role="switch"
@@ -136,7 +140,7 @@ export function ExitPolicyFields({
             <input
               id="exit-static-ip"
               aria-label="绑定的 IPv4 地址"
-              className={`${INPUT_BASE} w-[220px] h-[30px] px-2.5 text-sm font-mono`}
+              className={`${INPUT_BASE} w-[228px] h-8 px-3 text-sm font-mono`}
               value={policy.ip}
               placeholder="首次使用自动绑定"
               spellCheck={false}
@@ -149,7 +153,7 @@ export function ExitPolicyFields({
               <InlineSelect
                 aria-label="动态 IP 的允许范围"
                 value={policy.scope}
-                className="w-[180px] text-sm"
+                className="w-[196px] text-sm"
                 onValueChange={(next) => update("scope", next)}
               >
                 <option value="city">同一城市</option>
@@ -165,7 +169,7 @@ export function ExitPolicyFields({
                   editable
                   aria-label="允许的国家／地区代码"
                   value={policy.country_code}
-                  className="w-[180px] text-sm"
+                  className="w-[196px] text-sm"
                   onValueChange={(next) => update("country_code", next.toUpperCase())}
                   placeholder="例如 US"
                   spellCheck={false}
@@ -184,7 +188,7 @@ export function ExitPolicyFields({
                 <input
                   id="exit-region"
                   aria-label="所属州／省"
-                  className={`${INPUT_BASE} w-[180px] h-[30px] px-2.5 text-sm`}
+                  className={`${INPUT_BASE} w-[196px] h-8 px-3 text-sm`}
                   value={policy.region}
                   onChange={(e) => update("region", e.target.value)}
                   placeholder="California"
@@ -197,7 +201,7 @@ export function ExitPolicyFields({
                 <input
                   id="exit-city"
                   aria-label="允许的城市"
-                  className={`${INPUT_BASE} w-[180px] h-[30px] px-2.5 text-sm`}
+                  className={`${INPUT_BASE} w-[196px] h-8 px-3 text-sm`}
                   value={policy.city}
                   onChange={(e) => update("city", e.target.value)}
                   placeholder="Los Angeles"
@@ -213,14 +217,18 @@ export function ExitPolicyFields({
   return (
     <>
       <div className={`${SECTION_TITLE} mb-3 pb-2`}>
-        <h3 className={`${SECTION_HEADING} text-md font-semibold`}>IP 变化规则</h3>
+        <h3 className={`${SECTION_HEADING} text-md font-medium`}>IP 变化规则</h3>
       </div>
       <div className="probe-line flex items-center flex-wrap gap-2 mt-1.5 mb-2.5">
         <button type="button" className={BTN_BASE} disabled={busy} onClick={onProbe}>
           {probing ? (
-            <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />
+            <LoaderCircle
+              size={13}
+              strokeWidth={1.65}
+              className="spin motion-reduce:animate-none"
+            />
           ) : (
-            <Globe2 size={13} />
+            <Globe2 size={13} strokeWidth={1.65} />
           )}
           检测当前出口
         </button>
@@ -267,7 +275,7 @@ export function ExitPolicyFields({
         />
       </label>
       {policy.mode === "static" ? (
-        <label className="flex flex-col gap-[5px] mb-3 text-sm font-semibold text-strong">
+        <label className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
           绑定的 IPv4 地址
           <input
             className={INPUT_BASE}
@@ -280,7 +288,7 @@ export function ExitPolicyFields({
       ) : (
         <>
           <div className="field-row grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="flex flex-col gap-[5px] mb-3 text-sm font-semibold text-strong">
+            <div className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
               <span>动态 IP 的允许范围</span>
               <InlineSelect
                 aria-label="动态 IP 的允许范围"
@@ -294,7 +302,7 @@ export function ExitPolicyFields({
               </InlineSelect>
             </div>
             {policy.scope !== "any" && (
-              <div className="flex flex-col gap-[5px] mb-3 text-sm font-semibold text-strong">
+              <div className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
                 <span>允许的国家／地区代码</span>
                 <InlineSelect
                   editable
@@ -315,7 +323,7 @@ export function ExitPolicyFields({
           </div>
           {policy.scope !== "any" && (policy.scope === "city" || policy.scope === "region") && (
             <div className="field-row grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label className="flex flex-col gap-[5px] mb-3 text-sm font-semibold text-strong">
+              <label className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
                 所属州／省
                 <input
                   className={INPUT_BASE}
@@ -325,7 +333,7 @@ export function ExitPolicyFields({
                 />
               </label>
               {policy.scope === "city" && (
-                <label className="flex flex-col gap-[5px] mb-3 text-sm font-semibold text-strong">
+                <label className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
                   允许的城市
                   <input
                     className={INPUT_BASE}

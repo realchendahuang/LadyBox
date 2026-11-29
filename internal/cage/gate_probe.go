@@ -38,8 +38,10 @@ var (
 		{"ipify", "备用检测服务", "https://api.ipify.org/"},
 	}
 	defaultExitTraceServices = []exitProbeService{
-		{"claude-trace", "目标边缘一致性探针", "https://claude.ai/cdn-cgi/trace"},
-		{"cloudflare-trace", "边缘回退一致性探针", "https://www.cloudflare.com/cdn-cgi/trace"},
+		// Use neutral Cloudflare edge endpoints for automated Go background probes
+		// so non-browser TLS/H2 fingerprints never hammer claude.ai directly.
+		{"cloudflare-trace", "边缘一致性探针", "https://www.cloudflare.com/cdn-cgi/trace"},
+		{"cf-dns-trace", "备用边缘一致性探针", "https://one.one.one.one/cdn-cgi/trace"},
 	}
 )
 
@@ -360,6 +362,9 @@ func queryExitTrace(ctx context.Context, client *http.Client, endpoint string) (
 }
 
 func compareExitTrace(primaryIP string, traceAddr netip.Addr, traceLoc string, policy ExitPolicy) error {
+	if strings.EqualFold(strings.TrimSpace(traceLoc), "T1") {
+		return errSplitRouting{msg: "检测到代理节点出口为 Tor 匿名出口（T1），Anthropic 禁止 Tor 流量访问；为防封号，外网保持关闭"}
+	}
 	if name, unsupported := exitpolicy.UnsupportedCountryReason(traceLoc); unsupported {
 		if strings.EqualFold(strings.TrimSpace(traceLoc), "CN") {
 			return errSplitRouting{msg: "检测到代理节点访问目标服务的边缘出口位于中国大陆；为防封号，外网保持关闭"}
@@ -372,7 +377,7 @@ func compareExitTrace(primaryIP string, traceAddr netip.Addr, traceLoc string, p
 	if traceAddr.String() != primaryIP {
 		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点对目标服务存在二次分流（常规出口 %s 与目标边缘出口 %s 不一致）；为防风控封号，外网保持关闭", primaryIP, traceAddr.String())}
 	}
-	if traceLoc != "" && traceLoc != "XX" && traceLoc != "T1" && policy.CountryCode != "" && !strings.EqualFold(policy.CountryCode, traceLoc) {
+	if traceLoc != "" && traceLoc != "XX" && policy.CountryCode != "" && !strings.EqualFold(policy.CountryCode, traceLoc) {
 		return errSplitRouting{msg: fmt.Sprintf("检测到代理节点访问目标服务的出口地区（%s）与绑定地区（%s）不一致；外网保持关闭", traceLoc, policy.CountryCode)}
 	}
 	return nil
@@ -425,7 +430,7 @@ func probeDNS(ctx context.Context, e *Egress) error {
 }
 
 func (g *EgressGate) dialDiagnostic(ctx context.Context) (net.Conn, error) {
-	_, done, epoch, err := g.operation(ctx, true)
+	_, _, done, epoch, err := g.operation(ctx, true)
 	if err != nil {
 		return nil, err
 	}

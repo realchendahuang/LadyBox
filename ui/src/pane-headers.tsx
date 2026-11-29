@@ -8,10 +8,12 @@ import {
   FolderOpen,
   Globe2,
   Maximize2,
+  Minus,
   PanelLeftOpen,
   Plus,
   RefreshCw,
   ScanEye,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
@@ -44,6 +46,7 @@ export function ExpandSidebar({ onClick }: ExpandButtonProps) {
       <PanelLeftOpen
         className="sidebar-expand-icon hidden group-hover/expand:block group-focus-visible/expand:block"
         size={15}
+        strokeWidth={1.5}
         aria-hidden="true"
       />
     </button>
@@ -59,7 +62,7 @@ export function ExpandPane({ onClick }: ExpandButtonProps) {
       title="在整个工作区显示此页"
       onClick={onClick}
     >
-      <Maximize2 size={13} aria-hidden="true" />
+      <Maximize2 size={13} strokeWidth={1.65} aria-hidden="true" />
     </button>
   );
 }
@@ -110,18 +113,18 @@ export function TerminalHeader({
         <div className="content-breadcrumb flex items-center min-w-0 gap-[5px] flex-1 text-sm [&_span]:truncate [&>svg]:text-muted">
           <button
             type="button"
-            className="inline-flex items-center justify-start bg-transparent border-0 min-h-control-xs px-1.5 py-0.5 rounded-xs gap-1.5 min-w-0 text-inherit hover:not-disabled:bg-hover"
+            className="inline-flex items-center justify-start bg-transparent border-0 min-h-control-xs px-2 py-0.5 rounded-[6px] gap-1.5 min-w-0 text-inherit transition-colors duration-[60ms] hover:not-disabled:bg-hover"
             onClick={onHome}
             title={contentWorkspace}
             data-terminal-location={location}
             ref={triggerRef}
           >
-            <FolderOpen size={14} aria-hidden="true" />
+            <FolderOpen size={14} strokeWidth={1.5} aria-hidden="true" />
             <span>{project}</span>
           </button>
           {tab && (
             <>
-              <ChevronRight size={12} aria-hidden="true" />
+              <ChevronRight size={12} strokeWidth={1.65} aria-hidden="true" />
               <span className="current-title font-medium text-strong" title={title}>
                 {title}
               </span>
@@ -146,7 +149,7 @@ export function TerminalHeader({
               disabled={busy}
               onClick={() => onPreviewURL(previewURL.url)}
             >
-              <ExternalLink size={12} aria-hidden="true" />
+              <ExternalLink size={12} strokeWidth={1.65} aria-hidden="true" />
               <span>预览 {previewURL.label}</span>
             </button>
           )}
@@ -160,9 +163,9 @@ export function TerminalHeader({
               disabled={busy || !onClose}
             >
               {tab.cli_session_id ? (
-                <Archive size={14} aria-hidden="true" />
+                <Archive size={14} strokeWidth={1.65} aria-hidden="true" />
               ) : (
-                <X size={14} aria-hidden="true" />
+                <X size={14} strokeWidth={1.65} aria-hidden="true" />
               )}
             </button>
           )}
@@ -276,6 +279,9 @@ export interface BrowserHeaderProps {
   onNewRegular: () => void;
   onCloseBrowser?: () => void;
   onReload?: () => void;
+  onOpenBrowserSettings?: () => void;
+  zoom?: number;
+  onZoomChange?: (nextZoom: number) => void;
   downloads?: DownloadItem[];
   onStatus: (message: string) => void;
 }
@@ -310,6 +316,9 @@ export function BrowserHeader({
   onNewRegular,
   onCloseBrowser,
   onReload,
+  onOpenBrowserSettings,
+  zoom = 1,
+  onZoomChange,
   downloads,
   onStatus,
 }: BrowserHeaderProps) {
@@ -367,7 +376,7 @@ export function BrowserHeader({
             disabled={!ready || busy}
             onClick={onNew}
           >
-            <Plus size={15} aria-hidden="true" />
+            <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
           </button>
           {(exitButton || closeButton) && (
             <div className="browser-window-actions flex flex-none items-center gap-0.5 order-3">
@@ -386,7 +395,7 @@ export function BrowserHeader({
             disabled={!ready || !back}
             onClick={() => action("/browser/back", { id: tab.id })}
           >
-            <ArrowLeft size={14} aria-hidden="true" />
+            <ArrowLeft size={14} strokeWidth={1.65} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -395,7 +404,7 @@ export function BrowserHeader({
             disabled={!ready || !forward}
             onClick={() => action("/browser/forward", { id: tab.id })}
           >
-            <ArrowRight size={14} aria-hidden="true" />
+            <ArrowRight size={14} strokeWidth={1.65} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -404,11 +413,11 @@ export function BrowserHeader({
             disabled={!ready}
             onClick={onReload || (() => action("/browser/reload", { id: tab.id }))}
           >
-            <RefreshCw size={13} aria-hidden="true" />
+            <RefreshCw size={13} strokeWidth={1.65} aria-hidden="true" />
           </button>
         </div>
         <form
-          className="address-bar flex items-center gap-1.5 min-w-[60px] flex-1 border border-ds-card-border rounded-pill bg-ds-control-bg text-ink h-[26px] px-2.5 focus-within:border-focus focus-within:bg-paper focus-within:shadow-[0_0_0_2px_color-mix(in_srgb,var(--focus)_14%,transparent)]"
+          className="address-bar flex items-center gap-1.5 min-w-[60px] flex-1 border border-[var(--claude-border-strong)] rounded-[8px] bg-input text-ink h-[28px] px-2.5 transition-colors duration-[60ms] focus-within:border-focus focus-within:bg-input"
           onSubmit={(event) => {
             event.preventDefault();
             onNavigate(address);
@@ -419,11 +428,16 @@ export function BrowserHeader({
               className="browser-private-badge inline-flex items-center gap-[3px] flex-none px-[5px] py-px rounded-xs bg-selected text-strong text-xs font-medium"
               title="无痕会话"
             >
-              <ScanEye size={12} aria-hidden="true" />
+              <ScanEye size={12} strokeWidth={1.65} aria-hidden="true" />
               无痕
             </span>
           ) : (
-            <Globe2 size={12} className="address-globe text-muted shrink-0" aria-hidden="true" />
+            <Globe2
+              size={12}
+              strokeWidth={1.65}
+              className="address-globe text-muted shrink-0"
+              aria-hidden="true"
+            />
           )}
           <input
             className="w-full min-w-0 text-ink bg-transparent border-0 outline-none text-sm py-0.5 text-ellipsis placeholder:text-muted focus-visible:outline-none"
@@ -441,10 +455,43 @@ export function BrowserHeader({
             aria-label="打开地址"
             disabled={!ready}
           >
-            <ArrowUpRight size={13} aria-hidden="true" />
+            <ArrowUpRight size={13} strokeWidth={1.65} aria-hidden="true" />
           </button>
         </form>
         <BrowserDownloads downloads={downloads} ready={ready && !busy} onStatus={onStatus} />
+        {onZoomChange && !compact && (
+          <div className="browser-zoom-controls inline-flex items-center gap-0.5 flex-none">
+            <button
+              type="button"
+              className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px]`}
+              aria-label="缩小页面"
+              title="缩小页面"
+              disabled={!ready || zoom <= 0.75}
+              onClick={() => onZoomChange(Math.max(0.75, Math.round((zoom - 0.1) * 100) / 100))}
+            >
+              <Minus size={12} strokeWidth={1.65} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="px-1 h-[24px] text-[11px] tabular-nums text-muted hover:text-strong bg-transparent border-0 rounded cursor-pointer"
+              title="重置缩放至 100%"
+              disabled={!ready}
+              onClick={() => onZoomChange(1)}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px]`}
+              aria-label="放大页面"
+              title="放大页面"
+              disabled={!ready || zoom >= 1.5}
+              onClick={() => onZoomChange(Math.min(1.5, Math.round((zoom + 0.1) * 100) / 100))}
+            >
+              <Plus size={12} strokeWidth={1.65} aria-hidden="true" />
+            </button>
+          </div>
+        )}
         <button
           type="button"
           className={`${BTN_ICON} browser-private-toggle flex-none`}
@@ -454,11 +501,23 @@ export function BrowserHeader({
           onClick={tab.incognito ? onNewRegular : onNewPrivate}
         >
           {tab.incognito ? (
-            <Globe2 size={15} aria-hidden="true" />
+            <Globe2 size={15} strokeWidth={1.5} aria-hidden="true" />
           ) : (
-            <ScanEye size={15} aria-hidden="true" />
+            <ScanEye size={15} strokeWidth={1.5} aria-hidden="true" />
           )}
         </button>
+        {onOpenBrowserSettings && (
+          <button
+            type="button"
+            className={`${BTN_ICON} browser-settings-toggle flex-none`}
+            aria-label="浏览器设置"
+            title="浏览器设置（Cookie、扩展、主页与标签布局）"
+            disabled={!ready || busy}
+            onClick={onOpenBrowserSettings}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.55} aria-hidden="true" />
+          </button>
+        )}
         {vertical && exitButton}
         {vertical && closeButton}
       </div>

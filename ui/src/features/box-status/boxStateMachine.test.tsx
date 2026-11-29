@@ -4,8 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "../../api/query-client";
 import { AppearanceProvider } from "../../appearance";
 import type { WorkbenchStatus } from "../../types/workbench";
-import { LADY_BOX_ASSETS, selectMoodImage } from "./boxAssets";
-import { deriveBoxState, pickTapQuote } from "./boxStateMachine";
+import {
+  LADY_BOX_ALL_ASSETS,
+  LADY_BOX_ASSETS,
+  LADY_BOX_PLAYFUL_ASSETS,
+  selectMoodImage,
+  selectSpriteImage,
+} from "./boxAssets";
+import {
+  deriveBoxState,
+  LADY_BOX_PLAYFUL_ORDER,
+  pickTapPose,
+  pickTapQuote,
+} from "./boxStateMachine";
 import { LadyBoxTerrarium } from "./LadyBoxTerrarium";
 
 function makeStatus(overrides: Partial<WorkbenchStatus> = {}): WorkbenchStatus {
@@ -110,9 +121,20 @@ describe("deriveBoxState", () => {
     expect(idle.criticalChecksTotal).toBe(2);
   });
 
-  it("selects animated webp or static poster cleanly and produces contextual tap quotes", () => {
+  it("selects animated webp or static poster cleanly and produces contextual tap quotes and playful poses", () => {
     expect(selectMoodImage("working", { animated: true })).toBe(LADY_BOX_ASSETS.working.animated);
     expect(selectMoodImage("working", { animated: false })).toBe(LADY_BOX_ASSETS.working.poster);
+    expect(LADY_BOX_PLAYFUL_ORDER).toHaveLength(6);
+    expect(Object.keys(LADY_BOX_ALL_ASSETS)).toHaveLength(15);
+    expect(selectSpriteImage("peeking", { animated: true })).toBe(
+      LADY_BOX_PLAYFUL_ASSETS.peeking.animated,
+    );
+    expect(selectSpriteImage("celebrating", { animated: false })).toBe(
+      LADY_BOX_PLAYFUL_ASSETS.celebrating.poster,
+    );
+    expect(pickTapPose(1)).toBe("peeking");
+    expect(pickTapPose(2)).toBe("greeting");
+    expect(pickTapPose(5)).toBe("celebrating");
 
     const quote = pickTapQuote("ready_idle", 0, {
       exitRegion: "Japan · Tokyo",
@@ -125,7 +147,7 @@ describe("deriveBoxState", () => {
 });
 
 describe("LadyBoxTerrarium", () => {
-  it("renders mental-model sections and reveals a speech bubble when tapping the glass capsule", () => {
+  it("renders mental-model sections, reveals speech bubble and interactive pose on tap, and supports pose cycling", () => {
     const onOpenSafety = vi.fn();
     const derived = deriveBoxState({
       status: makeStatus(),
@@ -154,6 +176,13 @@ describe("LadyBoxTerrarium", () => {
     const glassBtn = screen.getByRole("button", { name: /轻敲玻璃盒与大小姐互动/ });
     fireEvent.click(glassBtn);
     expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Lady Box 玻璃保护盒实时状态视窗" })).toHaveAttribute(
+      "data-box-sprite",
+      "peeking",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "换个动图" }));
+    expect(screen.getByRole("button", { name: "实时" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "安检" }));
     expect(onOpenSafety).toHaveBeenCalledTimes(1);

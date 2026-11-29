@@ -138,7 +138,7 @@ export function WorkbenchDialogs({
             )}
             {!quitting.error && (
               <p className="leading-[1.55] text-base text-ink m-0 flex items-center gap-1.5">
-                <LoaderCircle size={16} className="spin" />
+                <LoaderCircle size={16} strokeWidth={1.5} className="spin" />
                 <span>{status?.job?.running ? status.job.message : "正在确认环境已停止…"}</span>
               </p>
             )}
@@ -246,7 +246,7 @@ export function WorkbenchDialogs({
             <p className="leading-[1.55] text-base text-ink m-0">{transfer.message}</p>
             <textarea
               aria-label="待传递文本"
-              className="transfer-text block w-full min-h-[140px] resize-y mt-2.5 border border-line rounded-sm px-2.5 py-2 bg-paper text-ink text-sm leading-[1.5]"
+              className="transfer-text block w-full min-h-[140px] resize-y mt-2.5 border border-[var(--claude-border-strong)] rounded-[8px] px-3 py-2 bg-input text-ink text-sm leading-[1.55] transition-colors duration-[60ms] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 focus-visible:border-focus"
               value={transfer.text}
               onChange={(event) => updateTransferText(event.target.value)}
             />

@@ -40,6 +40,23 @@ var unsupportedExitCountries = map[string]string{
 	"IR": "伊朗",
 	"SY": "叙利亚",
 	"CU": "古巴",
+	"VE": "委内瑞拉",
+	"AF": "阿富汗",
+	"MM": "缅甸",
+	"SD": "苏丹",
+	"SS": "南苏丹",
+	"SO": "索马里",
+	"YE": "也门",
+	"LY": "利比亚",
+	"NI": "尼加拉瓜",
+	"ZW": "津巴布韦",
+	"CF": "中非共和国",
+	"CD": "刚果民主共和国",
+	"ER": "厄立特里亚",
+	"ET": "埃塞俄比亚",
+	"ML": "马里",
+	"NE": "尼日尔",
+	"BF": "布基纳法索",
 }
 
 // UnsupportedCountryReason returns the localized region name and true when
@@ -63,7 +80,7 @@ func CheckExitCountry(ip string, location *Location) (State, string) {
 	}
 	for _, prefix := range mainlandPrefixes {
 		if prefix.Contains(address) {
-			return Failed, "检测出口命中中国大陆 IP 网段，Cage 禁止使用大陆出口，外网保持关闭"
+			return Failed, "检测出口命中中国大陆 IP 网段，LadyBox 禁止使用大陆出口，外网保持关闭"
 		}
 	}
 	if location == nil || location.IP != address.String() {
@@ -75,7 +92,7 @@ func CheckExitCountry(ip string, location *Location) (State, string) {
 	}
 	if name, unsupported := UnsupportedCountryReason(country); unsupported {
 		if country == "CN" {
-			return Failed, "检测出口位于中国大陆，Cage 禁止使用大陆出口，外网保持关闭"
+			return Failed, "检测出口位于中国大陆，LadyBox 禁止使用大陆出口，外网保持关闭"
 		}
 		return Failed, fmt.Sprintf("检测出口位于 Anthropic 不支持地区（%s / %s），外网保持关闭", name, country)
 	}

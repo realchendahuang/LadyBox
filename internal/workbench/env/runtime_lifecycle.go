@@ -150,6 +150,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 	if err = s.runCage("up"); err != nil {
 		return err
 	}
+	s.clearPendingRevokedProjects()
 	for range 8 {
 		if s.OperationContext().Err() != nil {
 			return s.OperationContext().Err()
@@ -298,6 +299,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 	}
 	s.mu.Lock()
 	s.preferences = v.Preferences
+	s.credentials.LockStandardResolution = v.Preferences.LockStandardResolution
 	ready := s.ready
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
@@ -306,6 +308,44 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		defer cancel()
 		if err = s.deps.Browser.SetBrowserHome(ctx, v.Preferences.EffectiveBrowserHomeURL()); err != nil {
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
+		}
+	}
+	if !changed && ready && oldPrefs.LockStandardResolution != v.Preferences.LockStandardResolution {
+		ctx, cancel := s.ControlContext()
+		defer cancel()
+		lockVal := "0"
+		decor := "no"
+		maximized := "yes"
+		dropinCmd := "sudo rm -f /etc/systemd/system/ws-display.service.d/10-standard-res.conf"
+		if v.Preferences.LockStandardResolution {
+			lockVal = "1"
+			decor = "yes"
+			maximized = "no"
+			dropinCmd = `sudo tee /etc/systemd/system/ws-display.service.d/10-standard-res.conf >/dev/null <<'DROPIN'
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
+DROPIN`
+		}
+		script := fmt.Sprintf(`set -euo pipefail
+sudo install -d -m 0755 /etc/workbench /etc/systemd/system/ws-display.service.d
+printf 'CAGE_LOCK_STANDARD_RESOLUTION=%s\n' | sudo tee /etc/workbench/browser.env >/dev/null
+sudo chmod 0644 /etc/workbench/browser.env
+%s
+sudo systemctl daemon-reload 2>/dev/null || true
+sudo tee /etc/workbench/openbox.xml >/dev/null <<'OBXML'
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+<focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
+<desktops><number>1</number></desktops>
+<keyboard></keyboard><mouse></mouse>
+<applications><application type="normal"><decor>%s</decor><maximized>%s</maximized></application></applications>
+</openbox_config>
+OBXML
+sudo systemctl restart ws-display ws-window-manager ws-browser 2>/dev/null || true
+`, lockVal, dropinCmd, decor, maximized)
+		if _, err := s.GuestControl(ctx, script, "display"); err != nil {
+			s.log.Warn("apply lock standard resolution live failed", "err", err)
 		}
 	}
 	if !changed && ready && oldPrefs.BlockHostingASN != v.Preferences.BlockHostingASN && s.deps.Safety != nil {

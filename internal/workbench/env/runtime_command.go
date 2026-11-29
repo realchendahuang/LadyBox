@@ -6,14 +6,13 @@ import (
 	"path/filepath"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 // RunEnvironmentCommand shares the real SSH transport used by the workbench.
 // Arguments are explicitly supplied by a local CLI user, never by a web page.
 func RunEnvironmentCommand(ctx context.Context, configPath string, args []string, stdin io.Reader, stdout, stderr io.Writer, interactive bool) error {
 	s := &Service{profile: filepath.Dir(configPath), configPath: configPath}
-	command := "cd -- " + shellescape.Quote(core.GuestPath(s.EnvironmentDir())) + " && exec " + shellescape.QuoteCommand(args)
+	command := "cd -- " + shellescape.Quote(s.GuestWorkspaceDir()) + " && exec " + shellescape.QuoteCommand(args)
 	terminal := "-T"
 	if interactive {
 		terminal = "-tt"

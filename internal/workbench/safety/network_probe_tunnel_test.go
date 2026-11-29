@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,9 @@ func fullPassSafetyHarness(t *testing.T, gateFn func() *cage.EgressGate, ip stri
 				sharedPath := filepath.Join(h.envDir, filepath.Base(in["shared_file"].(string)))
 				challenge, _ := in["challenge"].(string)
 				_ = os.WriteFile(sharedPath, []byte(challenge+":guest"), 0600)
+				if gate != nil {
+					_ = gate.Allows("udp", netip.MustParseAddrPort("1.1.1.1:3478"))
+				}
 				return json.Marshal(guestObservation{
 					TZ:                     cfg.Timezone,
 					SystemTimezone:         cfg.Timezone,
@@ -85,6 +89,7 @@ func fullPassSafetyHarness(t *testing.T, gateFn func() *cage.EgressGate, ip stri
 					SharedFile:             true,
 					LinkLocalConnected:     boolPtr(false),
 					ProxyEndpointConnected: boolPtr(false),
+					UDPAttempted:           true,
 					DNSUDPAttempted:        true,
 					DNSTCPConnected:        boolPtr(false),
 					DoTConnected:           boolPtr(false),

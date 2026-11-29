@@ -125,7 +125,7 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"ipv4.icanhazip.com", "api.ipify.org", "claude.ai", "www.cloudflare.com"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"ipv4.icanhazip.com", "api.ipify.org", "claude.ai", "www.cloudflare.com", "one.one.one.one"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	certificate, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
@@ -161,12 +161,12 @@ func TestExitProbeUsesIPv4ServiceThroughProxy(t *testing.T) {
 				var requests atomic.Int32
 				upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 					requests.Add(1)
-					if request.Host == "claude.ai" {
+					if request.Host == "www.cloudflare.com" || request.Host == "one.one.one.one" || request.Host == "claude.ai" {
 						if request.URL.RequestURI() != "/cdn-cgi/trace" || request.Method != "GET" || request.Header.Get("User-Agent") != exitProbeUserAgent || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
 							t.Error("trace probe request changed destination or forwarded guest/proxy data")
 						}
 						w.Header().Set("Content-Type", "text/plain")
-						_, _ = io.WriteString(w, "h=claude.ai\nip="+strings.TrimSpace(tc.body)+"\nloc=US\n")
+						_, _ = io.WriteString(w, "h="+request.Host+"\nip="+strings.TrimSpace(tc.body)+"\nloc=US\n")
 						return
 					}
 					if (request.Host != "ipv4.icanhazip.com" && request.Host != "api.ipify.org") || request.URL.RequestURI() != "/" || request.Method != "GET" || request.Header.Get("User-Agent") != exitProbeUserAgent || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
@@ -401,7 +401,7 @@ func TestExitProbeUsesChromeUTLSAndNegotiatesH2(t *testing.T) {
 	}
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(2),
-		DNSNames:              []string{"ipv4.icanhazip.com", "claude.ai"},
+		DNSNames:              []string{"ipv4.icanhazip.com", "www.cloudflare.com", "one.one.one.one", "claude.ai"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
 		IsCA:                  true,
@@ -424,8 +424,8 @@ func TestExitProbeUsesChromeUTLSAndNegotiatesH2(t *testing.T) {
 		if r.ProtoMajor == 2 {
 			sawH2.Store(true)
 		}
-		if r.Host == "claude.ai" {
-			_, _ = io.WriteString(w, "h=claude.ai\nip=8.8.8.8\nloc=US\n")
+		if r.Host == "www.cloudflare.com" || r.Host == "one.one.one.one" || r.Host == "claude.ai" {
+			_, _ = io.WriteString(w, "h="+r.Host+"\nip=8.8.8.8\nloc=US\n")
 			return
 		}
 		_, _ = io.WriteString(w, "8.8.8.8\n")

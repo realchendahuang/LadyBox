@@ -18,6 +18,111 @@ export type LadyBoxMood =
   | "working"
   | "ready_idle";
 
+/** Interactive & everyday animated poses showcased when tapping or auditioning the glass capsule. */
+export type LadyBoxPlayfulPose =
+  | "peeking"
+  | "greeting"
+  | "thinking"
+  | "tea_break"
+  | "reading"
+  | "celebrating";
+
+/** Unified sprite identifier spanning all 9 live moods and 6 interactive poses. */
+export type LadyBoxSpriteId = LadyBoxMood | LadyBoxPlayfulPose;
+
+export interface LadyBoxPlayfulMeta {
+  id: LadyBoxPlayfulPose;
+  label: string;
+  shortLabel: string;
+  headline: string;
+  caption: string;
+  auraColor: string;
+  quote: string;
+}
+
+export const LADY_BOX_PLAYFUL_ORDER: readonly LadyBoxPlayfulPose[] = [
+  "peeking",
+  "greeting",
+  "thinking",
+  "tea_break",
+  "reading",
+  "celebrating",
+] as const;
+
+export const LADY_BOX_PLAYFUL_META: Record<LadyBoxPlayfulPose, LadyBoxPlayfulMeta> = {
+  peeking: {
+    id: "peeking",
+    label: "贴玻璃探头",
+    shortLabel: "探头",
+    headline: "大小姐正贴着玻璃好奇地看着你",
+    caption: "透明玻璃墙既隔绝本机隐私，又让每一次互动都清澈安心。",
+    auraColor: "#d97757",
+    quote: "贴近玻璃看看你～今天的灵感准备好递进来了吗？",
+  },
+  greeting: {
+    id: "greeting",
+    label: "元气打招呼",
+    shortLabel: "打招呼",
+    headline: "大小姐向你元气挥手问好",
+    caption: "蜡封信件已经握在手里，随时陪你开始下一段编码旅程。",
+    auraColor: "#d97757",
+    quote: "嗨！我在这里安安稳稳等着呢，随时可以开工～",
+  },
+  thinking: {
+    id: "thinking",
+    label: "托腮灵光",
+    shortLabel: "思考",
+    headline: "大小姐正在托腮推演思路",
+    caption: "先把复杂系统的边界理清，再落笔写下克制优雅的方案。",
+    auraColor: "#6a9bcc",
+    quote: "嗯……让我想想最优解，灵光马上就亮起来啦！",
+  },
+  tea_break: {
+    id: "tea_break",
+    label: "午后红茶",
+    shortLabel: "喝茶",
+    headline: "盒内茶香袅袅，小憩片刻",
+    caption: "工作间隙喝口热茶、吃块马卡龙，让节奏保持从容稳健。",
+    auraColor: "#c6613f",
+    quote: "呼——先喝口小雏菊热茶歇一歇，代码跑不掉的～",
+  },
+  reading: {
+    id: "reading",
+    label: "抱书研读",
+    shortLabel: "读书",
+    headline: "大小姐正翻阅案头典籍",
+    caption: "安静查阅架构笔记与规范文档，随时为你梳理上下文。",
+    auraColor: "#629987",
+    quote: "沙沙翻过一页笔记，有什么想一起研究的都可以问我。",
+  },
+  celebrating: {
+    id: "celebrating",
+    label: "开心欢呼",
+    shortLabel: "欢呼",
+    headline: "太棒啦！大小姐为你举信欢呼",
+    caption: "每一次绿灯验收与稳妥交付，都值得撒一把暖色小花瓣。",
+    auraColor: "#d97757",
+    quote: "叮咚——达成小成就！大小姐心情值 +100，给你撒花～",
+  },
+};
+
+export function isPlayfulPose(id: LadyBoxSpriteId): id is LadyBoxPlayfulPose {
+  return id in LADY_BOX_PLAYFUL_META;
+}
+
+/** Pick an interactive animated pose sequence when tapping the glass dome. */
+export function pickTapPose(tapNumber: number): LadyBoxPlayfulPose {
+  if (tapNumber > 0 && tapNumber % 5 === 0) return "celebrating";
+  const cycle: readonly LadyBoxPlayfulPose[] = [
+    "peeking",
+    "greeting",
+    "thinking",
+    "tea_break",
+    "reading",
+  ];
+  return cycle[Math.max(0, tapNumber - 1) % cycle.length] ?? "greeting";
+}
+
 export type BoxMoodTone = "neutral" | "warm" | "success" | "warning" | "danger" | "accent";
 
 export interface LadyBoxMoodMeta {
@@ -62,8 +167,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "盒子底座需要检修",
     caption: "你的 userdata 磁盘与项目数据仍在原地，修复或切换目录后即可继续。",
     companionWhisper: "信件都在，帮我修修底座吧…",
-    auraColor: "#ef4444",
-    accentColor: "#f97316",
+    auraColor: "#bf4d43",
+    accentColor: "#d97757",
     valveOpen: false,
     scanning: false,
     tapQuotes: [
@@ -80,8 +185,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "正在组装专属 Debian 13 保护盒",
     caption: "正在拉取并校验官方镜像、准备独立 userdata 持久化磁盘与工具链。",
     companionWhisper: "正在叮叮当当拼装玻璃盒…",
-    auraColor: "#3b82f6",
-    accentColor: "#f59e0b",
+    auraColor: "#6a9bcc",
+    accentColor: "#d97757",
     valveOpen: false,
     scanning: true,
     tapQuotes: [
@@ -98,8 +203,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "正在切换盒子运行状态",
     caption: "客机内核、代理通道与桌面服务正在同步就绪。",
     companionWhisper: "伸个懒腰，小台灯马上亮啦～",
-    auraColor: "#f59e0b",
-    accentColor: "#fb923c",
+    auraColor: "#d97757",
+    accentColor: "#c6613f",
     valveOpen: false,
     scanning: true,
     tapQuotes: [
@@ -116,8 +221,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "大小姐在盒子里安稳休眠",
     caption: "环境已停止，不占用本机 CPU 与内存；所有登录态与工具保留在 userdata 磁盘中。",
     companionWhisper: "Zzz… 点一下叫醒我吧",
-    auraColor: "#94a3b8",
-    accentColor: "#f59e0b",
+    auraColor: "#9c9a92",
+    accentColor: "#d97757",
     valveOpen: false,
     scanning: false,
     tapQuotes: [
@@ -134,8 +239,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "正在核验代理出口与防泄漏门禁",
     caption: "Safety Gate 正在逐项检查 DNS、代理出口与隔离边界，通过前外网保持锁闭。",
     companionWhisper: "绿色扫描中，守好安全门禁…",
-    auraColor: "#10b981",
-    accentColor: "#f59e0b",
+    auraColor: "#629987",
+    accentColor: "#d97757",
     valveOpen: false,
     scanning: true,
     tapQuotes: [
@@ -152,8 +257,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "外网气闸已锁闭 · 绝对离线保护中",
     caption: "关键安检未通过或你手动暂停了外网；盒内绝不会回退到宿主机直连。",
     companionWhisper: "喝口热茶等你，绝不偷偷直连～",
-    auraColor: "#f59e0b",
-    accentColor: "#ef4444",
+    auraColor: "#c6613f",
+    accentColor: "#bf4d43",
     valveOpen: false,
     scanning: false,
     tapQuotes: [
@@ -170,8 +275,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "算力拉满！大小姐正在全力赶工",
     caption: "检测到客机或宿主机 CPU / 内存压力较高，必要时可在底座调整分配上限。",
     companionWhisper: "扇风赶工中！火力全开啦～",
-    auraColor: "#f97316",
-    accentColor: "#ef4444",
+    auraColor: "#c6613f",
+    accentColor: "#bf4d43",
     valveOpen: true,
     scanning: false,
     tapQuotes: [
@@ -188,8 +293,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "大小姐正在盒内专注编写代码",
     caption: "仅能访问左侧递信口授权的项目目录，宿主机密钥与隐私文件被玻璃墙隔绝。",
     companionWhisper: "戴上耳机，认真帮你写代码中～",
-    auraColor: "#f97316",
-    accentColor: "#38bdf8",
+    auraColor: "#d97757",
+    accentColor: "#6a9bcc",
     valveOpen: true,
     scanning: false,
     tapQuotes: [
@@ -206,8 +311,8 @@ export const LADY_BOX_MOODS: Record<LadyBoxMood, LadyBoxMoodMeta> = {
     headline: "玻璃盒一切安好，等你下达指令",
     caption: "隔离客机、代理出口与安全门禁全部绿灯就绪，随时可开启新对话或终端。",
     companionWhisper: "盒子暖烘烘的，随时等你开工～",
-    auraColor: "#f59e0b",
-    accentColor: "#22c55e",
+    auraColor: "#629987",
+    accentColor: "#d97757",
     valveOpen: true,
     scanning: false,
     tapQuotes: [
@@ -372,6 +477,12 @@ export function deriveBoxState({
   };
 }
 
+const COMBO_TAP_QUOTES: readonly string[] = [
+  "哎呀，再敲玻璃罩都要留下指印啦～快带我一起写代码嘛 ✨",
+  "好啦好啦知道你在看我！今天的灵感火花就交给我吧～",
+  "叮咚叮咚——连敲成就解锁！大小姐心情值 +100 🌼",
+];
+
 /** Pick a contextual speech bubble quote when the user taps the glass capsule. */
 export function pickTapQuote(
   mood: LadyBoxMood,
@@ -382,6 +493,11 @@ export function pickTapQuote(
     latencyLabel?: string;
   } = {},
 ): string {
+  // Playful easter egg every 5th consecutive tap
+  if (tapCount > 0 && (tapCount + 1) % 5 === 0) {
+    const comboIndex = (Math.floor((tapCount + 1) / 5) - 1) % COMBO_TAP_QUOTES.length;
+    return COMBO_TAP_QUOTES[comboIndex] ?? COMBO_TAP_QUOTES[0] ?? "";
+  }
   const quotes = LADY_BOX_MOODS[mood].tapQuotes;
   if (mood === "ready_idle" || mood === "working") {
     const dynamicQuotes: string[] = [];

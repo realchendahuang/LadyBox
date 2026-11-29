@@ -5,19 +5,19 @@ import {
   Globe2,
   LoaderCircle,
   Plus,
+  Power,
   RefreshCw,
-  Sparkles,
   TerminalSquare,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useMemo } from "react";
 import { useAppearance } from "../appearance";
 import type { CLISession } from "../cli-sessions";
 import { deriveBoxState } from "../features/box-status/boxStateMachine";
 import { LadyBoxTerrarium } from "../features/box-status/LadyBoxTerrarium";
 import { useBoxResources } from "../features/box-status/useBoxResources";
-import { AnimatedView, isReducedMotionActive, MOTION_EASE, m, reducedMotionMode } from "../motion";
-import { BTN_PRIMARY, BTN_TEXT } from "../panel-ui";
+import { AnimatedView, MOTION_EASE, m, reducedMotionMode, useReducedMotionActive } from "../motion";
+import { BTN_BASE, BTN_PRIMARY, BTN_STONE, BTN_TEXT } from "../panel-ui";
 import { ProjectRecovery } from "../project-recovery";
 import { SafetyMessage } from "../safety-message";
 import type { NetworkStateResult } from "../safety-state";
@@ -32,12 +32,6 @@ import {
   type WorkspaceTab,
 } from "../stores";
 import type { WorkbenchStatus } from "../types/workbench";
-
-const WARM_PRIMARY_BTN =
-  "inline-flex items-center justify-center gap-1.5 min-h-[36px] px-5 py-1.5 rounded-pill border border-amber-400/45 bg-[linear-gradient(135deg,#f59e0b_0%,#ea580c_100%)] text-white text-sm font-medium whitespace-nowrap cursor-pointer shadow-[0_8px_20px_-8px_rgba(234,88,12,0.55)] hover:enabled:brightness-105 disabled:opacity-45 disabled:cursor-default transition-all";
-
-const SUBTLE_PILL_BTN =
-  "inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3.5 py-1 rounded-pill border border-ds-card-border bg-ds-card text-ink text-xs font-medium whitespace-nowrap cursor-pointer hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45 disabled:cursor-default transition-colors";
 
 export interface WorkbenchWelcomeProps {
   status: WorkbenchStatus;
@@ -56,6 +50,7 @@ export interface WorkbenchWelcomeProps {
   browserTabs: WorkspaceTab[];
   cliSessions: CLISession[];
   metadata: WorkspaceMetadata;
+  terminalTriggerRef?: RefObject<HTMLButtonElement | null>;
   terminalMenuAt: (location: string) => ReactNode;
   onStartEnvironment: (options?: Record<string, unknown>) => Promise<void>;
   onStop: () => Promise<void>;
@@ -67,8 +62,8 @@ export interface WorkbenchWelcomeProps {
 }
 
 /**
- * Single-focus home dashboard built around the Glass Box Terrarium:
- * Clean header -> Glass Box mental model -> Single primary CTA -> Active projects/sessions when running.
+ * Centered single-focus home workbench anchored on Claude's warm parchment/charcoal grammar:
+ * Centered status & serif heading -> Symmetric Glass Box stage -> Clean ink/stone CTA row.
  */
 export function WorkbenchWelcome({
   status,
@@ -87,6 +82,7 @@ export function WorkbenchWelcome({
   browserTabs,
   cliSessions,
   metadata,
+  terminalTriggerRef,
   terminalMenuAt,
   onStartEnvironment,
   onStop,
@@ -147,7 +143,8 @@ export function WorkbenchWelcome({
       setupProxy,
     ],
   );
-  const animateSprites = windowVisible && !isReducedMotionActive(reducedMotionMode(appearance));
+  const reducedMotion = useReducedMotionActive(reducedMotionMode(appearance));
+  const animateSprites = windowVisible && !reducedMotion;
 
   const viewKey = storageRecovery
     ? "recovery"
@@ -188,7 +185,7 @@ export function WorkbenchWelcome({
 
   return (
     <m.div
-      className="welcome absolute inset-0 flex flex-col items-center justify-start px-7 pt-[clamp(24px,5.5vh,48px)] pb-8 max-[720px]:p-[18px_16px] overflow-auto bg-paper"
+      className="welcome tn-prose-cjk absolute inset-0 overflow-y-auto bg-paper flex flex-col items-center px-8 pt-6 pb-8 max-[720px]:px-4 max-[720px]:py-5"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.18, ease: MOTION_EASE }}
@@ -196,56 +193,44 @@ export function WorkbenchWelcome({
       <AnimatedView
         viewKey={viewKey}
         variant="rise"
-        className="welcome-content w-[min(100%,780px)] flex flex-col gap-4"
+        className="welcome-content my-auto w-full max-w-[820px] flex flex-col items-center gap-6"
       >
-        {/* 1. Clean Top Header (Single Status Source) */}
-        <header className="welcome-header flex items-center justify-between gap-3 text-left px-1">
-          <div className="min-w-0 flex items-center flex-wrap gap-2.5">
-            <h1 className="text-[clamp(18px,2vw,21px)] font-semibold tracking-[-0.02em] m-0 text-strong [overflow-wrap:anywhere]">
-              {pageTitle}
-            </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-pill border border-ds-card-border bg-ds-card text-2xs font-medium text-muted">
-              <span
-                className={`inline-block w-1.5 h-1.5 rounded-full ${
-                  derivedBox.meta.scanning || derivedBox.mood === "working"
-                    ? "animate-pulse motion-reduce:animate-none"
-                    : ""
-                }`}
-                style={{ backgroundColor: derivedBox.meta.auraColor }}
-                aria-hidden="true"
-              />
-              {derivedBox.meta.label}
-            </span>
-          </div>
+        {/* 1. Centered Editorial Header (Single Status Source, Upright 500 Serif) */}
+        <header className="welcome-header flex flex-col items-center text-center gap-2.5 max-w-[60ch]">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-pill border border-ds-card-border bg-ds-card text-xs font-medium text-muted">
+            <span
+              className={`inline-block w-1.5 h-1.5 rounded-full ${
+                derivedBox.meta.scanning || derivedBox.mood === "working"
+                  ? "claude-thinking-pulse"
+                  : ""
+              }`}
+              style={{ backgroundColor: derivedBox.meta.auraColor }}
+              aria-hidden="true"
+            />
+            <span>{derivedBox.meta.label}</span>
+          </span>
 
-          <button
-            type="button"
-            className={SUBTLE_PILL_BTN}
-            onClick={() => openManagementPage("box-status")}
-            title="打开完整盒子状态页、演示动画或导出分享名片"
-          >
-            <Box size={13} aria-hidden="true" />
-            <span>状态与分享</span>
-          </button>
+          <h1 className="font-serif text-[clamp(24px,2.7vw,31px)] leading-[1.28] font-medium tracking-[-0.01em] m-0 text-strong text-balance [overflow-wrap:anywhere]">
+            {pageTitle}
+          </h1>
+
+          {(busy || (running && (!status.ready || network.mode !== "open"))) && !setupProgress && (
+            <p className="welcome-subtitle text-sm leading-[1.6] m-0 text-muted text-pretty">
+              <SafetyMessage
+                message={
+                  busy
+                    ? status.job?.message
+                    : !status.ready
+                      ? status.environment_update_error ||
+                        "浏览器连接尚未就绪，可恢复连接或继续使用终端。"
+                      : network.label
+                }
+              />
+            </p>
+          )}
         </header>
 
-        {/* Optional single-line warning/progress subtitle only when active */}
-        {(busy || (running && (!status.ready || network.mode !== "open"))) && !setupProgress && (
-          <p className="welcome-subtitle text-xs leading-[1.5] -mt-2 mb-0 px-1 text-muted">
-            <SafetyMessage
-              message={
-                busy
-                  ? status.job?.message
-                  : !status.ready
-                    ? status.environment_update_error ||
-                      "浏览器连接尚未就绪，可恢复连接或继续使用终端。"
-                    : network.label
-              }
-            />
-          </p>
-        )}
-
-        {/* 2. Center Hero: Minimal Glass Box Terrarium */}
+        {/* 2. Center Hero: Symmetric Architectural Glass Box Terrarium */}
         <LadyBoxTerrarium
           derived={derivedBox}
           runtimeLabel={runtimeLabel}
@@ -266,10 +251,10 @@ export function WorkbenchWelcome({
           onOpenBrowser={() => void onOpenBrowser()}
         />
 
-        {/* 3. Contextual Action Bar (One clean action, zero duplicate cards) */}
+        {/* 3. Centered Contextual Action Row (Ink Primary + Stone / Outline Secondary) */}
         {storageRecovery ? (
-          <div className="welcome-recovery-card border border-ds-card-border rounded-xl px-5 py-4 bg-ds-card flex flex-wrap items-center justify-between gap-3">
-            <p className="m-0 text-sm text-muted flex-1 min-w-[200px]">
+          <div className="welcome-recovery-card w-full border border-ds-card-border rounded-[12px] px-5 py-4 bg-ds-card flex flex-wrap items-center justify-between gap-3">
+            <p className="m-0 text-sm text-muted flex-1 min-w-[200px] leading-[1.6]">
               <SafetyMessage message={status.storage_recovery?.error} />
             </p>
             <button type="button" className={BTN_PRIMARY} onClick={() => openSettings("project")}>
@@ -277,7 +262,7 @@ export function WorkbenchWelcome({
             </button>
           </div>
         ) : setupProgress ? (
-          <div className="welcome-setup-card border border-ds-card-border rounded-xl px-5 py-4 bg-ds-card grid gap-3">
+          <div className="welcome-setup-card w-full border border-ds-card-border rounded-[12px] px-5 py-4 bg-ds-card grid gap-3">
             <SetupProgress
               job={{
                 kind: status.job.kind,
@@ -292,13 +277,15 @@ export function WorkbenchWelcome({
             />
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-2 pt-0.5">
+          <div className="flex flex-col items-center gap-2">
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
+                ref={terminalTriggerRef}
                 type="button"
-                className={!running ? WARM_PRIMARY_BTN : BTN_PRIMARY}
+                className={`${BTN_PRIMARY} min-h-[38px] px-5 text-sm`}
                 data-terminal-location="start"
                 disabled={startButtonDisabled}
+                aria-busy={busy || undefined}
                 onClick={(event) => {
                   if (!running && setupProxy) {
                     openSettings("network");
@@ -312,41 +299,53 @@ export function WorkbenchWelcome({
                 }}
               >
                 {busy ? (
-                  <LoaderCircle size={14} className="spin" />
+                  <LoaderCircle size={15} strokeWidth={1.65} className="spin" aria-hidden="true" />
                 ) : !running && setupProxy ? (
-                  <Globe2 size={14} />
+                  <Globe2 size={15} strokeWidth={1.5} aria-hidden="true" />
                 ) : !running ? (
-                  <Sparkles size={14} />
+                  <Power size={15} strokeWidth={1.5} aria-hidden="true" />
                 ) : !status.ready ? (
-                  <RefreshCw size={14} />
+                  <RefreshCw size={15} strokeWidth={1.5} aria-hidden="true" />
                 ) : !workspace ? (
-                  <FolderOpen size={14} />
+                  <FolderOpen size={15} strokeWidth={1.5} aria-hidden="true" />
                 ) : (
-                  <TerminalSquare size={14} />
+                  <TerminalSquare size={15} strokeWidth={1.5} aria-hidden="true" />
                 )}
-                {busy
-                  ? "正在处理…"
-                  : !running
-                    ? setupProxy
-                      ? "配置代理气闸"
-                      : "唤醒玻璃盒"
-                    : !status.ready
-                      ? "恢复浏览器"
-                      : !workspace
-                        ? "授权项目文件夹"
-                        : "新建终端"}
+                <span>
+                  {busy
+                    ? "正在处理…"
+                    : !running
+                      ? setupProxy
+                        ? "配置代理气闸"
+                        : "唤醒玻璃盒"
+                      : !status.ready
+                        ? "恢复浏览器"
+                        : !workspace
+                          ? "授权项目文件夹"
+                          : "新建终端"}
+                </span>
               </button>
 
               {showStorageEntry && (
                 <button
                   type="button"
-                  className={`${SUBTLE_PILL_BTN} storage-entry`}
+                  className={`${BTN_STONE} storage-entry min-h-[38px] px-4 text-sm`}
                   disabled={busy}
                   onClick={() => openSettings("project")}
                 >
                   选择存储位置
                 </button>
               )}
+
+              <button
+                type="button"
+                className={`${BTN_BASE} min-h-[38px] px-4 text-sm`}
+                onClick={() => openManagementPage("box-status")}
+                title="打开完整盒子状态页、演示动画或导出分享名片"
+              >
+                <Box size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>状态与分享</span>
+              </button>
             </div>
             {terminalMenuAt("start")}
           </div>
@@ -354,18 +353,18 @@ export function WorkbenchWelcome({
 
         {/* 4. Running Workspace Overview (Projects & Active Terminals) */}
         {running && !storageRecovery && !setupProgress && (
-          <div className="workbench-overview-grid grid grid-cols-2 max-[720px]:grid-cols-1 gap-3 min-w-0">
-            <section className="overview-card border border-ds-card-border rounded-xl bg-ds-card px-4 py-3.5 flex flex-col gap-2 min-w-0 overflow-hidden">
+          <div className="workbench-overview-grid w-full grid grid-cols-2 max-[720px]:grid-cols-1 gap-3.5 min-w-0">
+            <section className="overview-card border border-ds-card-border rounded-[12px] bg-ds-card px-4 py-3.5 flex flex-col gap-2 min-w-0 overflow-hidden">
               <div className="overview-card-head flex items-center justify-between gap-2">
-                <strong className="text-xs font-semibold text-muted">已连接项目</strong>
+                <strong className="text-xs font-medium text-muted">已连接项目</strong>
                 <button
                   type="button"
                   className={BTN_TEXT}
                   disabled={busy}
                   onClick={() => openProjectDialog("")}
                 >
-                  <Plus size={12} />
-                  添加
+                  <Plus size={12} strokeWidth={1.65} aria-hidden="true" />
+                  <span>添加</span>
                 </button>
               </div>
               {projects.length ? (
@@ -378,11 +377,11 @@ export function WorkbenchWelcome({
                     return (
                       <li
                         key={path}
-                        className="overview-row flex items-center gap-0.5 rounded-md min-w-0 overflow-hidden hover:bg-[color-mix(in_srgb,var(--ink)_5%,transparent)]"
+                        className="overview-row flex items-center gap-0.5 rounded-[8px] min-w-0 overflow-hidden hover:bg-hover transition-colors duration-[60ms]"
                       >
                         <button
                           type="button"
-                          className="overview-row-main flex-1 min-w-0 overflow-hidden min-h-7 h-7 px-2 border-0 rounded-md bg-transparent inline-flex items-center justify-start gap-[7px] text-sm text-ink cursor-[var(--control-cursor,default)] hover:enabled:bg-transparent disabled:opacity-45"
+                          className="overview-row-main flex-1 min-w-0 overflow-hidden min-h-7 h-7 px-2 border-0 rounded-[8px] bg-transparent inline-flex items-center justify-start gap-2 text-sm text-ink cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
                           title={path}
                           disabled={busy}
                           onClick={(event) => {
@@ -390,12 +389,17 @@ export function WorkbenchWelcome({
                             onNewTerminal(path, event.currentTarget);
                           }}
                         >
-                          <Folder size={13} className="shrink-0 text-muted" />
+                          <Folder
+                            size={14}
+                            strokeWidth={1.5}
+                            className="shrink-0 text-muted"
+                            aria-hidden="true"
+                          />
                           <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left">
                             {name}
                           </span>
                           {count > 0 && (
-                            <small className="overview-badge shrink-0 ml-auto text-2xs text-muted whitespace-nowrap px-[7px] py-0.5 rounded-pill border border-ds-card-border bg-paper">
+                            <small className="overview-badge shrink-0 ml-auto text-2xs font-mono tabular-nums text-muted whitespace-nowrap px-2 py-0.5 rounded-pill border border-ds-card-border bg-paper">
                               {count} 终端
                             </small>
                           )}
@@ -405,13 +409,13 @@ export function WorkbenchWelcome({
                   })}
                 </ul>
               ) : (
-                <p className="overview-empty my-1 text-xs text-muted leading-[1.5]">暂无项目</p>
+                <p className="overview-empty my-1 text-xs text-muted leading-[1.6]">暂无项目</p>
               )}
             </section>
 
-            <section className="overview-card border border-ds-card-border rounded-xl bg-ds-card px-4 py-3.5 flex flex-col gap-2 min-w-0 overflow-hidden">
+            <section className="overview-card border border-ds-card-border rounded-[12px] bg-ds-card px-4 py-3.5 flex flex-col gap-2 min-w-0 overflow-hidden">
               <div className="overview-card-head flex items-center justify-between gap-2">
-                <strong className="text-xs font-semibold text-muted">活跃终端与会话</strong>
+                <strong className="text-xs font-medium text-muted">活跃终端与会话</strong>
                 {browserTabs.length > 0 && (
                   <button type="button" className={BTN_TEXT} onClick={() => void onOpenBrowser()}>
                     {browserTabs.length} 个网页
@@ -426,14 +430,19 @@ export function WorkbenchWelcome({
                     .map((tab) => (
                       <li
                         key={tab.id}
-                        className="overview-row flex items-center gap-0.5 rounded-md min-w-0 overflow-hidden hover:bg-[color-mix(in_srgb,var(--ink)_5%,transparent)]"
+                        className="overview-row flex items-center gap-0.5 rounded-[8px] min-w-0 overflow-hidden hover:bg-hover transition-colors duration-[60ms]"
                       >
                         <button
                           type="button"
-                          className="overview-row-main flex-1 min-w-0 overflow-hidden min-h-7 h-7 px-2 border-0 rounded-md bg-transparent inline-flex items-center justify-start gap-[7px] text-sm text-ink cursor-[var(--control-cursor,default)] hover:enabled:bg-transparent disabled:opacity-45"
+                          className="overview-row-main flex-1 min-w-0 overflow-hidden min-h-7 h-7 px-2 border-0 rounded-[8px] bg-transparent inline-flex items-center justify-start gap-2 text-sm text-ink cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
                           onClick={() => void onSelectTab(tab.id)}
                         >
-                          <TerminalSquare size={13} className="shrink-0 text-muted" />
+                          <TerminalSquare
+                            size={14}
+                            strokeWidth={1.5}
+                            className="shrink-0 text-muted"
+                            aria-hidden="true"
+                          />
                           <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left">
                             {tabName(tab, metadata, projectName(tab.workspace, groups))}
                           </span>
@@ -446,15 +455,20 @@ export function WorkbenchWelcome({
                   {visibleSessions.map((session) => (
                     <li
                       key={session.id}
-                      className="overview-row flex items-center gap-0.5 rounded-md min-w-0 overflow-hidden hover:bg-[color-mix(in_srgb,var(--ink)_5%,transparent)]"
+                      className="overview-row flex items-center gap-0.5 rounded-[8px] min-w-0 overflow-hidden hover:bg-hover transition-colors duration-[60ms]"
                     >
                       <button
                         type="button"
-                        className="overview-row-main flex-1 min-w-0 overflow-hidden min-h-7 h-7 px-2 border-0 rounded-md bg-transparent inline-flex items-center justify-start gap-[7px] text-sm text-ink cursor-[var(--control-cursor,default)] hover:enabled:bg-transparent disabled:opacity-45"
+                        className="overview-row-main flex-1 min-w-0 overflow-hidden min-h-7 h-7 px-2 border-0 rounded-[8px] bg-transparent inline-flex items-center justify-start gap-2 text-sm text-ink cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
                         disabled={busy || openingSession === session.id}
                         onClick={() => void onOpenSessionTerminal(session)}
                       >
-                        <TerminalSquare size={13} className="shrink-0 text-muted" />
+                        <TerminalSquare
+                          size={14}
+                          strokeWidth={1.5}
+                          className="shrink-0 text-muted"
+                          aria-hidden="true"
+                        />
                         <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left">
                           {session.title || "Claude 会话"}
                         </span>
@@ -466,7 +480,7 @@ export function WorkbenchWelcome({
                   ))}
                 </ul>
               ) : (
-                <p className="overview-empty my-1 text-xs text-muted leading-[1.5]">
+                <p className="overview-empty my-1 text-xs text-muted leading-[1.6]">
                   暂无打开的终端
                 </p>
               )}
@@ -476,16 +490,18 @@ export function WorkbenchWelcome({
 
         {status.project_error && (
           <div
-            className="start-error bg-[color-mix(in_srgb,var(--danger)_4%,transparent)] border border-[color-mix(in_srgb,var(--danger)_28%,var(--line))] border-l-[3px] border-l-danger rounded-md text-left px-3 py-2.5 text-sm leading-[1.5] [overflow-wrap:anywhere]"
+            className="start-error w-full bg-[color-mix(in_srgb,var(--danger)_6%,var(--paper))] border border-[color-mix(in_srgb,var(--danger)_32%,var(--line))] border-l-[3px] border-l-danger rounded-[8px] text-left px-3.5 py-2.5 text-sm leading-[1.55] [overflow-wrap:anywhere]"
             role="alert"
           >
-            <strong className="text-danger font-[550]">部分项目文件夹尚未连接</strong>
+            <strong className="text-danger font-medium">部分项目文件夹尚未连接</strong>
             {status.project_errors?.length ? (
               <ul className="project-connection-errors list-none p-0 mt-2 mb-0">
                 {status.project_errors.map(({ path, message, recovery }) => (
                   <li key={path} className="[&+&]:border-t [&+&]:border-line [&+&]:mt-2 [&+&]:pt-2">
-                    <strong className="text-danger font-[550]">{projectName(path, groups)}</strong>
-                    <span className="project-error-path block text-muted text-xs">{path}</span>
+                    <strong className="text-danger font-medium">{projectName(path, groups)}</strong>
+                    <span className="project-error-path block text-muted text-xs font-mono">
+                      {path}
+                    </span>
                     <p className="my-1">{message}</p>
                     <ProjectRecovery
                       recovery={recovery}
@@ -504,10 +520,10 @@ export function WorkbenchWelcome({
 
         {!storageRecovery && !setupProgress && status.job?.error && (
           <div
-            className="start-error bg-[color-mix(in_srgb,var(--danger)_4%,transparent)] border border-[color-mix(in_srgb,var(--danger)_28%,var(--line))] border-l-[3px] border-l-danger rounded-md text-left px-3 py-2.5 text-sm leading-[1.5] [overflow-wrap:anywhere]"
+            className="start-error w-full bg-[color-mix(in_srgb,var(--danger)_6%,var(--paper))] border border-[color-mix(in_srgb,var(--danger)_32%,var(--line))] border-l-[3px] border-l-danger rounded-[8px] text-left px-3.5 py-2.5 text-sm leading-[1.55] [overflow-wrap:anywhere]"
             role="alert"
           >
-            <strong className="text-danger font-[550]">
+            <strong className="text-danger font-medium">
               {status.job?.message || "本次操作未完成"}
             </strong>
             <p className="my-1">
@@ -524,7 +540,7 @@ export function WorkbenchWelcome({
         {!setupProgress && status.job?.log && (
           <button
             type="button"
-            className={`${BTN_TEXT} details-link self-start text-xs text-muted`}
+            className={`${BTN_TEXT} details-link text-xs text-muted`}
             onClick={() => setDetails(true)}
           >
             查看操作详情

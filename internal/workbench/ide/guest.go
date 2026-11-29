@@ -192,6 +192,20 @@ func (s *Service) probeGuestIDE(ctx context.Context) (available bool, running bo
 }
 
 func (s *Service) ensureGuestIDERunning(ctx context.Context) error {
+	// Always verify the active IDE account's explicit exit-node binding before
+	// allowing ws-ide to serve or lazily restart on a potentially mismatched exit IP.
+	if s.deps.Accounts != nil {
+		s.mu.Lock()
+		activeID := strings.TrimSpace(s.state.ActiveAccountID)
+		s.mu.Unlock()
+		if activeID == "" {
+			activeID = "default"
+		}
+		if _, bindErr := s.deps.Accounts.ResolveActiveGuestAccount(activeID); bindErr != nil {
+			_ = s.StopIfAccountMismatched(ctx)
+			return httpError{status: http.StatusConflict, message: bindErr.Error()}
+		}
+	}
 	if s.probeHealthz(ctx) {
 		return nil
 	}
@@ -526,6 +540,11 @@ func (s *Service) sendCompanionRPC(ctx context.Context, project string, method s
 	return reply.Result, nil
 }
 
+// SwitchAccount updates the active guest code-server Claude account and restarts ws-ide.
+func (s *Service) SwitchAccount(ctx context.Context, requestedID string) error {
+	return s.switchGuestAccount(ctx, requestedID)
+}
+
 func (s *Service) switchGuestAccount(ctx context.Context, requestedID string) error {
 	accountID := strings.TrimSpace(requestedID)
 	if accountID == "" {
@@ -535,19 +554,14 @@ func (s *Service) switchGuestAccount(ctx context.Context, requestedID string) er
 		return httpError{status: http.StatusBadRequest, message: "Claude 账号标识无效"}
 	}
 	if s.deps.Accounts != nil {
-		if accountID == "default" {
-			if err := s.deps.Accounts.DefaultAccountBindingError(); err != nil {
-				return httpError{status: http.StatusConflict, message: err.Error()}
+		guestID, err := s.deps.Accounts.ResolveActiveGuestAccount(accountID)
+		if err != nil {
+			if errors.Is(err, core.ErrClaudeAccountNotFound) {
+				return httpError{status: http.StatusNotFound, message: err.Error()}
 			}
-		} else {
-			if err := s.deps.Accounts.ClaudeExitBindingErrorByID(accountID); err != nil {
-				return httpError{status: http.StatusConflict, message: err.Error()}
-			}
-			ids, err := s.deps.Accounts.DiscoverableGuestIDs()
-			if err == nil && !slices.Contains(ids, accountID) {
-				return httpError{status: http.StatusNotFound, message: "未找到对应的 Claude 账号配置"}
-			}
+			return httpError{status: http.StatusConflict, message: err.Error()}
 		}
+		accountID = guestID
 	}
 	if s.deps.Guest == nil {
 		return httpError{status: http.StatusServiceUnavailable, message: "工作区命令执行器不可用"}
@@ -610,13 +624,7 @@ func (s *Service) StopIfAccountMismatched(ctx context.Context) bool {
 	if activeAccount == "" {
 		activeAccount = "default"
 	}
-	var bindErr error
-	if activeAccount == "default" {
-		bindErr = s.deps.Accounts.DefaultAccountBindingError()
-	} else {
-		bindErr = s.deps.Accounts.ClaudeExitBindingErrorByID(activeAccount)
-	}
-	if bindErr == nil {
+	if _, bindErr := s.deps.Accounts.ResolveActiveGuestAccount(activeAccount); bindErr == nil {
 		return false
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

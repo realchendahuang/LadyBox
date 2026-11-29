@@ -48,14 +48,16 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 			if json.Unmarshal(encoded, &item) != nil {
 				continue
 			}
-			if item.State != "saved" || !core.IsValidBrowserFileID(item.ID) || !core.BrowserDownloadName(item.Name) || item.Path != core.GuestPath(filepath.Join(root, "Downloads", item.Name)) {
+			if root == "" || item.State != "saved" || !core.IsValidBrowserFileID(item.ID) || !core.ValidGuestDownloadPath(item.Path, root, item.Name) {
 				continue
 			}
 			hostPath := filepath.Join(root, "Downloads", item.Name)
-			if _, err := core.ReadSavedDownload(profile, item.ID); err != nil {
+			if saved, err := core.ReadSavedDownload(profile, item.ID); err == nil {
+				hostPath = saved.Path
+			} else {
 				_ = core.RememberDownload(profile, core.SavedDownload{ID: item.ID, Name: item.Name, Path: hostPath}, true)
 			}
-			if paths.Windows() && hostPath != item.Path {
+			if hostPath != item.Path {
 				record["path"], _ = json.Marshal(hostPath)
 				downloadsChanged = true
 			}
@@ -65,7 +67,11 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 	var tabs []map[string]json.RawMessage
 	if err := json.Unmarshal(state["tabs"], &tabs); err != nil {
 		if !paths.Windows() {
-			return body, nil
+			if !downloadsChanged {
+				return body, nil
+			}
+			state["downloads"], _ = json.Marshal(downloads)
+			return json.Marshal(state)
 		}
 		return nil, errors.New("浏览器标签状态无效")
 	}

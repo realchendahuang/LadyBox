@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -248,8 +249,16 @@ func (s *Service) RunSafetyCheck() error {
 	}
 	_ = sharedFile.Sync()
 
-	boundaryInput := boundaryProbeInput(originPortFromURL(s.origin()), report.ID, privateFile.Name(), sharedFile.Name(), challenge)
+	sharedGuestPath := sharedFile.Name()
+	if s.deps.Projects != nil {
+		if guestRoot := s.deps.Projects.CLIWorkspace(shareRoot); guestRoot != "" {
+			sharedGuestPath = strings.TrimRight(guestRoot, "/") + "/" + filepath.Base(sharedFile.Name())
+		}
+	}
+	boundaryInput := boundaryProbeInput(originPortFromURL(s.origin()), report.ID, privateFile.Name(), sharedGuestPath, challenge)
 	boundaryInput["timezone"] = cfg.Timezone
+	boundaryInput["run_id"] = state.RunID
+	boundaryInput["check_id"] = state.CheckID
 	if host, port := guestProxyEndpoint(cfg, boundaryInput["management_host"].(string)); port != 0 {
 		boundaryInput["proxy_host"], boundaryInput["proxy_port"] = host, port
 	}
@@ -308,19 +317,25 @@ func (s *Service) RunSafetyCheck() error {
 	} else {
 		set("egress_policy", cage.CheckFailed, "环境存在未隔离网络路径或策略校验未通过", "重启环境并确保受控代理生效")
 	}
-	if boundaryErr == nil && !boundary.PublicConnected {
-		set("udp_policy", cage.CheckPassed, "UDP 出站已禁用", "")
-	} else if boundaryErr != nil {
-		set("udp_policy", cage.CheckUnknown, boundaryErr.Error(), "重试网络检测")
+	if boundaryErr == nil && gateErr == nil && boundary.UDPAttempted && !boundary.PublicConnected && afterGate.Counters.UDPDenied > state.Counters.UDPDenied {
+		set("udp_policy", cage.CheckPassed, fmt.Sprintf("UDP 出站探针已被网络气闸实测拦截（UDPDenied +%d）", afterGate.Counters.UDPDenied-state.Counters.UDPDenied), "")
+	} else if boundaryErr != nil || gateErr != nil {
+		set("udp_policy", cage.CheckUnknown, firstNonEmpty(errString(boundaryErr), errString(gateErr)), "重试网络检测")
+	} else if !boundary.UDPAttempted {
+		set("udp_policy", cage.CheckUnknown, "客机 UDP 边界探针未发出，无法证实 UDP 拦截", "重试网络检测")
 	} else {
-		set("udp_policy", cage.CheckFailed, "检测到直连 UDP 出站", "确认 UDP 出站阻断策略")
+		set("udp_policy", cage.CheckFailed, "客机发出 UDP 探针但气闸未观测到拦截计数增量，可能存在未受控 UDP 出站", "确认 UDP 出站阻断策略并重启环境")
 	}
 	if boundaryErr == nil && gateErr == nil && s.ipv6PolicyVerified(boundary, state, afterGate, netLayoutOK) {
-		set("ipv6_policy", cage.CheckPassed, "未发现未受控 IPv6 公网通路", "")
+		evidence := "未发现未受控 IPv6 公网通路"
+		if afterGate.IPv6LinkProbeCheck != "" && afterGate.IPv6LinkProbeCheck == afterGate.CheckID {
+			evidence = "客机 IPv6 链路探针已在虚拟交换机层实测丢弃，无公网 IPv6 地址与路由"
+		}
+		set("ipv6_policy", cage.CheckPassed, evidence, "")
 	} else if boundaryErr != nil || gateErr != nil {
 		set("ipv6_policy", cage.CheckUnknown, "IPv6 状态尚不明确", "重试网络检测")
 	} else {
-		set("ipv6_policy", cage.CheckFailed, "检测到未受控 IPv6 路由或地址", "关闭 IPv6 或重启环境")
+		set("ipv6_policy", cage.CheckFailed, "检测到未受控 IPv6 路由/地址或虚拟交换机层未拦截 IPv6 链路探针", "关闭 IPv6 或重启环境")
 	}
 
 	hostIP, hostErr := probeHostExitIP(ctx, cfg)
@@ -479,22 +494,54 @@ func (s *Service) monitorGuestClockDrift(ctx context.Context, cfg cage.Config) {
 	s.lastClockSyncAt = now
 	s.mu.Unlock()
 
+	if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+		var slewRes struct {
+			DeltaMs int64  `json:"delta_ms"`
+			Method  string `json:"method"`
+		}
+		rpcCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		rpcErr := rpc.CallGuestRPC(rpcCtx, "clock.slew", map[string]any{"host_unix_ms": time.Now().UnixMilli()}, &slewRes)
+		cancel()
+		if rpcErr == nil {
+			return
+		}
+	}
+
 	obs, err := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone})
 	if err != nil || obs.UnixTimeMs == nil {
 		return
 	}
-	delta := time.Duration(*obs.UnixTimeMs-time.Now().UnixMilli()) * time.Millisecond
-	if delta > guestClockMonitorDriftLimit || delta < -guestClockMonitorDriftLimit {
-		_, _ = s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync")
+	deltaMs := time.Now().UnixMilli() - *obs.UnixTimeMs
+	absMs := deltaMs
+	if absMs < 0 {
+		absMs = -absMs
 	}
+	if absMs <= int64(guestClockMonitorDriftLimit/time.Millisecond) {
+		return
+	}
+	if absMs <= 30000 {
+		sec := deltaMs / 1000
+		usec := (deltaMs % 1000) * 1000
+		if usec < 0 {
+			sec--
+			usec += 1000000
+		}
+		slewCmd := fmt.Sprintf(`sudo -n python3 -c 'import ctypes,sys
+class TV(ctypes.Structure): _fields_=[("s",ctypes.c_long),("u",ctypes.c_long)]
+c=ctypes.CDLL("libc.so.6",use_errno=True); tv=TV(%d,%d)
+sys.exit(0 if c.adjtime(ctypes.byref(tv),None)==0 else 1)' 2>/dev/null || sudo -n date -u -s '@%d' >/dev/null`, sec, usec, time.Now().Unix())
+		_, _ = s.deps.Guest.GuestControl(ctx, slewCmd, "clock-sync")
+		return
+	}
+	_, _ = s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync")
 }
 
-// MonitorSafety starts the periodic background network monitor inside Service's errgroup.
+// MonitorSafety runs a single synchronous safety monitoring tick (renewing the
+// egress gate, checking exit IP drift when due, and monitoring guest clock drift).
+// Overlapping invocations are coalesced via an atomic single-flight guard and
+// never spawn unbounded background goroutines.
 func (s *Service) MonitorSafety() {
-	s.bgGroup.Go(func() error {
-		s.MonitorNetwork(s.bgCtx)
-		return nil
-	})
+	s.runMonitorTick(false)
 }
 
 // CancelMonitor cancels an in-flight monitor tick probe so foreground jobs acquire locks quickly.
@@ -509,8 +556,6 @@ func (s *Service) CancelMonitor() {
 
 // MonitorNetwork runs periodic network safety verification ticks until ctx is canceled.
 func (s *Service) MonitorNetwork(ctx context.Context) {
-	doneCh := s.deps.Runtime != nil
-	_ = doneCh
 	ticker := time.NewTicker(networkMonitorInterval)
 	defer ticker.Stop()
 	for {
@@ -526,28 +571,41 @@ func (s *Service) MonitorNetwork(ctx context.Context) {
 // MonitorNetworkTick performs one background monitor iteration verifying physical uplink,
 // gate grant renewal, guest/browser settings consistency, exit policy, and subscription refreshes.
 func (s *Service) MonitorNetworkTick() {
+	s.runMonitorTick(true)
+}
+
+func (s *Service) runMonitorTick(full bool) {
 	if s.deps.Runtime == nil {
 		return
 	}
-	if !s.deps.Runtime.OpTryLock() {
-		s.mu.Lock()
-		s.consecutiveLockSkips++
-		s.mu.Unlock()
+	if !s.monitorInFlight.CompareAndSwap(false, true) {
 		return
 	}
-	defer s.deps.Runtime.OpUnlock()
+	defer s.monitorInFlight.Store(false)
+
+	if full {
+		if !s.deps.Runtime.OpTryLock() {
+			s.mu.Lock()
+			s.consecutiveLockSkips++
+			s.mu.Unlock()
+			return
+		}
+		defer s.deps.Runtime.OpUnlock()
+	}
 
 	s.mu.Lock()
 	skips := s.consecutiveLockSkips
-	s.consecutiveLockSkips = 0
+	if full {
+		s.consecutiveLockSkips = 0
+	}
 	paused := s.networkPaused
 	lastVerified := s.verifiedAt
 	s.mu.Unlock()
 
-	if s.closing() || paused || (s.deps.Jobs != nil && s.deps.Jobs.Busy()) {
+	if s.closing() || paused || (full && s.deps.Jobs != nil && s.deps.Jobs.Busy()) {
 		return
 	}
-	if s.deps.Proxy != nil {
+	if full && s.deps.Proxy != nil {
 		s.deps.Proxy.MonitorProxyInterface()
 	}
 	if !s.vmRunning() {
@@ -565,7 +623,11 @@ func (s *Service) MonitorNetworkTick() {
 		s.mu.Unlock()
 	}()
 
-	timing := newMonitorTiming(s.logger, "full")
+	monitorName := "safety"
+	if full {
+		monitorName = "full"
+	}
+	timing := newMonitorTiming(s.logger, monitorName)
 	if !lastVerified.IsZero() {
 		timing.setVerifiedAge(time.Since(lastVerified))
 	}
@@ -575,7 +637,7 @@ func (s *Service) MonitorNetworkTick() {
 		timing.record("config_error", skips, err)
 		return
 	}
-	if s.deps.Proxy != nil {
+	if full && s.deps.Proxy != nil {
 		if healthErr := s.deps.Proxy.CheckProxyHealth(tickCtx); healthErr != nil {
 			s.SetMonitorError(healthErr.Error())
 		}
@@ -676,12 +738,12 @@ func (s *Service) MonitorNetworkTick() {
 			}
 		}
 		s.monitorGuestClockDrift(tickCtx, cfg)
-	} else {
+	} else if full {
 		s.RecoverNetwork()
 		timing.stage("recovery")
 	}
 
-	if s.deps.Proxy != nil {
+	if full && s.deps.Proxy != nil {
 		s.deps.Proxy.RefreshProxySubscriptions(tickCtx)
 		timing.stage("subscriptions")
 	}

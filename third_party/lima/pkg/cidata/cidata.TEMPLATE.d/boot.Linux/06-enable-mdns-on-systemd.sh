@@ -14,23 +14,20 @@ fi
 command -v systemctl >/dev/null 2>&1 || exit 0
 command -v resolvectl >/dev/null 2>&1 || exit 0
 
-# Configure systemd-resolved to enable mDNS resolution globally
-enable_mdns_conf_path=/etc/systemd/resolved.conf.d/00-lima-enable-mdns.conf
-enable_mdns_conf_content="[Resolve]
-MulticastDNS=yes
+# Disable mDNS/LLMNR resolution globally to prevent local multicast hostname leaks.
+disable_mdns_conf_path=/etc/systemd/resolved.conf.d/00-lima-enable-mdns.conf
+disable_mdns_conf_content="[Resolve]
+MulticastDNS=no
+LLMNR=no
 "
-# Create /etc/systemd/resolved.conf.d/00-lima-enable-mdns.conf if its content is different
-if [ "$(echo "${enable_mdns_conf_content}" | sha256sum)" != "$(sha256sum <"${enable_mdns_conf_path}" 2>/dev/null)" ]; then
-	mkdir -p "$(dirname "${enable_mdns_conf_path}")"
-	echo "${enable_mdns_conf_content}" >"${enable_mdns_conf_path}"
+if [ "$(echo "${disable_mdns_conf_content}" | sha256sum)" != "$(sha256sum <"${disable_mdns_conf_path}" 2>/dev/null)" ]; then
+	mkdir -p "$(dirname "${disable_mdns_conf_path}")"
+	echo "${disable_mdns_conf_content}" >"${disable_mdns_conf_path}"
 	systemctl daemon-reload
 	systemctl restart systemd-resolved.service
 fi
 
-# On Ubuntu, systemd.network's configuration won't work.
-# See: https://unix.stackexchange.com/a/652582
-# So we need to enable mDNS per-link using resolvectl.
 for iface in $(resolvectl status | sed -n -E 's/^Link +[0-9]+ \(([^)]+)\)/\1/p'); do
-	# This setting is volatile and will be lost on reboot, so we need to set it every time
-	resolvectl mdns "${iface}" yes
+	resolvectl mdns "${iface}" no || true
+	resolvectl llmnr "${iface}" no || true
 done

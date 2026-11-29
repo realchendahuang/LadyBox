@@ -130,7 +130,7 @@ describe("appearance-state", () => {
     reject((data) => {
       data.mode = "dark";
     });
-    expect(defaultAppearance.lightTheme.accent).toBe("#0b7fff");
+    expect(defaultAppearance.lightTheme.accent).toBe("#c6613f");
   });
 
   it("all built-in palettes produce valid, independently editable theme documents", () => {
@@ -252,5 +252,39 @@ describe("appearance-state", () => {
         3.6,
       );
     }
+  });
+
+  it("migrates untouched legacy default snapshots to Claude warm parchment and charcoal while keeping custom colors", () => {
+    const legacy = normalizeAppearance({
+      mode: "light",
+      lightTheme: {
+        preset: "codex",
+        accent: "#0b7fff",
+        surface: "#f8f8f8",
+        ink: "#0d0d0d",
+        contrast: 45,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { sidebar: "#ececee", line: "#e2e2e4" },
+        terminal: {},
+      },
+      darkTheme: {
+        preset: "codex",
+        accent: "#4099ff",
+        surface: "#161616",
+        ink: "#f5f5f5",
+        contrast: 60,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { sidebar: "#202020", chrome: "#123456" },
+        terminal: {},
+      },
+    });
+    expect(legacy.mode).toBe("light");
+    expect(legacy.lightTheme.surface).toBe("#faf9f5");
+    expect(legacy.lightTheme.accent).toBe("#c6613f");
+    expect(legacy.lightTheme.colors.sidebar).toBe("#f5f4ed");
+    expect(legacy.darkTheme.surface).toBe("#161616");
+    expect(legacy.darkTheme.colors.chrome).toBe("#123456");
   });
 });

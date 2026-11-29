@@ -37,6 +37,8 @@ var (
 	ErrMobileLocked = errors.New("连接已失效或服务正在退出")
 	// ErrClaudeUsageBusy indicates another account quota refresh is already in progress.
 	ErrClaudeUsageBusy = errors.New("正在检查其他账号的额度，请稍后重试")
+	// ErrClaudeAccountNotFound indicates a requested Claude account ID or guest profile does not exist.
+	ErrClaudeAccountNotFound = errors.New("未找到对应的 Claude 账号配置")
 )
 
 // HTTPStatusError exposes an HTTP status code attached to a typed domain error.

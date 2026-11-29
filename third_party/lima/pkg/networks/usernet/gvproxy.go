@@ -148,7 +148,9 @@ func StartGVisorNetstack(ctx context.Context, gVisorOpts *GVisorNetstackOpts) er
 		DHCPStaticLeases:  leases,
 		Forwards:          map[string]string{},
 		DNS:               []types.Zone{},
-		DNSSearchDomains:  searchDomains(),
+		// Never forward host /etc/resolv.conf search domains (corporate LAN, ISP, *.ts.net)
+		// into the guest DHCP Option 119 response.
+		DNSSearchDomains:  nil,
 		NAT: map[string]string{
 			gatewayIP: "127.0.0.1",
 		},

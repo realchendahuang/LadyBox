@@ -1,20 +1,172 @@
+/* ============================================================================
+ * LadyBox Design Tokens — Claude Agent & Reading Workspace Register
+ * Grounded in the 21-step warm neutral axis (#faf9f5 → #141413) with
+ * Light Parchment (#faf9f5) and Product App Dark (#262624) surface stepping.
+ * Zero cold Tailwind slate/zinc; CJK falls back to modern sans (never Songti).
+ * ============================================================================ */
+
 :root {
-  /* Typography Scale (DeepSeek clean developer UI density) */
-  --ui-font-family:
-    "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  --code-font-family: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, ui-monospace, monospace;
+  /* 1. Exact 21-Step Warm Neutral Scale */
+  --claude-gray-000: #ffffff;
+  --claude-gray-050: #faf9f5;
+  --claude-gray-100: #f5f4ed;
+  --claude-gray-150: #f0eee6;
+  --claude-gray-200: #e8e6dc;
+  --claude-gray-250: #dedcd1;
+  --claude-gray-300: #d1cfc5;
+  --claude-gray-350: #c2c0b6;
+  --claude-gray-400: #b0aea5;
+  --claude-gray-450: #9c9a92;
+  --claude-gray-500: #87867f;
+  --claude-gray-550: #73726c;
+  --claude-gray-600: #5e5d59;
+  --claude-gray-650: #4d4c48;
+  --claude-gray-700: #3d3d3a;
+  --claude-gray-750: #30302e;
+  --claude-gray-800: #262624;
+  --claude-gray-850: #1f1e1d;
+  --claude-gray-900: #1a1918;
+  --claude-gray-950: #141413;
+  --claude-slate-1000: #0f0f0e;
+  --claude-gray-1000: #000000;
+
+  /* 2. Brand & Editorial Swatches */
+  --claude-clay: #d97757;
+  --claude-clay-hover: #c6613f;
+  --claude-clay-dark: #c46849;
+  --claude-clay-emphasized: #b04e2d;
+  --claude-clay-ink: #b04e2d;
+
+  --claude-oat: #e3dacc;
+  --claude-cactus: #bcd1ca;
+  --claude-mineral: #629987;
+  --claude-mineral-deep: #457a68;
+  --claude-heather: #cbcadb;
+  --claude-plum: #827dbd;
+  --claude-peach: #ebc9b7;
+  --claude-sky: #6a9bcc;
+  --claude-sky-interactive: #90c3f6;
+  --claude-olive: #788c5d;
+  --claude-fig: #c46686;
+  --claude-coral: #ebcece;
+  --claude-iris: #dfdbfd;
+  --claude-iris-deep: #4a3aa7;
+  --claude-periwinkle: #cde2fb;
+  --claude-periwinkle-deep: #184f95;
+  --claude-periwinkle-interactive: #154c92;
+
+  --claude-error: #bf4d43;
+  --claude-switch-on: #2c84db;
+  --claude-focus: var(--claude-clay-dark);
+  --claude-focus-editorial: var(--claude-periwinkle-interactive);
+
+  /* Light/Dark Polarity-Aware Pastel Brand Pairs */
+  --claude-brand-heather: var(--claude-heather);
+  --claude-brand-heather-inverse: var(--claude-plum);
+  --claude-brand-cactus: var(--claude-cactus);
+  --claude-brand-cactus-inverse: var(--claude-mineral);
+  --claude-brand-peach: var(--claude-peach);
+  --claude-brand-peach-inverse: var(--claude-clay);
+  --claude-brand-gray: var(--claude-gray-250);
+  --claude-brand-gray-inverse: var(--claude-gray-500);
+
+  /* 3. Semantic Claude Surface, Foreground & Control Tokens (Light Parchment) */
+  --claude-bg: var(--claude-gray-050);
+  --cld-bg-app-dark: var(--claude-gray-800);
+  --claude-bg-band: var(--claude-gray-100);
+  --claude-bg-recessed: var(--claude-gray-100);
+  --claude-bg-card: var(--claude-gray-100);
+  --claude-bg-elevated: var(--claude-gray-000);
+  --claude-bg-subtle: var(--claude-gray-150);
+  --claude-bg-hover: var(--claude-gray-200);
+  --claude-input-bg: var(--claude-gray-000);
+  --claude-code-bg: var(--claude-gray-100);
+  --claude-agent-prompt-bg: color-mix(
+    in srgb,
+    var(--claude-periwinkle) 42%,
+    var(--claude-gray-050)
+  );
+  --claude-agent-prompt-fg: var(--claude-periwinkle-deep);
+
+  --claude-ink: var(--claude-gray-950);
+  --claude-ink-secondary: var(--claude-gray-750);
+  --claude-ink-muted: var(--claude-gray-600);
+  --claude-ink-faint: var(--claude-gray-500);
+
+  --claude-border-primary: var(--claude-gray-400);
+  --claude-border-strong: var(--claude-gray-300);
+  --claude-border: var(--claude-gray-200);
+  --claude-border-subtle: var(--claude-gray-150);
+  --claude-border-hairline: rgba(20, 20, 19, 0.09);
+
+  --claude-btn-primary-bg: var(--claude-gray-950);
+  --claude-btn-primary-fg: var(--claude-gray-050);
+  --claude-btn-primary-weight: 480;
+
+  --claude-btn-secondary-bg: var(--claude-gray-200);
+  --claude-btn-secondary-fg: var(--claude-gray-650);
+  --claude-btn-secondary-fg-hover: var(--claude-gray-950);
+  --claude-btn-secondary-border: var(--claude-gray-200);
+
+  --claude-btn-tertiary-bg: var(--claude-gray-100);
+  --claude-btn-tertiary-fg: var(--claude-gray-700);
+  --claude-btn-tertiary-border: var(--claude-gray-200);
+
+  --claude-btn-clay-bg: var(--claude-clay-emphasized);
+  --claude-btn-clay-fg: var(--claude-gray-000);
+
+  --claude-switch-bg: var(--claude-gray-200);
+  --claude-switch-thumb: var(--claude-gray-000);
+  --claude-switch-primary-on: var(--claude-gray-950);
+  --claude-switch-secondary-on: var(--claude-switch-on);
+  --claude-tab-track-bg: var(--claude-gray-150);
+  --claude-tab-active-bg: var(--claude-gray-000);
+  --claude-tab-active-fg: var(--claude-gray-950);
+
+  /* 4. Typography (Bundled Variable Fonts + Official CJK Modern Sans Fallback) */
+  --claude-font-serif:
+    "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB",
+    serif;
+  --claude-font-sans:
+    "Inter", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+  --claude-font-mono:
+    "JetBrains Mono", "SF Mono", Menlo, ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --claude-font-opsz-display: 48;
+  --claude-font-opsz-text: 16;
+  --claude-small-caps-tracking: 0.05em;
+
+  --claude-display-1: clamp(2.625rem, 2.625rem + 30 * (100vw - 20rem) / 1120, 4.5rem);
+  --claude-display-2: clamp(2.25rem, 2.25rem + 28 * (100vw - 20rem) / 1120, 4rem);
+  --claude-headline-1: clamp(2.125rem, 2.125rem + 18 * (100vw - 20rem) / 1120, 3.25rem);
+  --claude-headline-2: clamp(1.875rem, 1.875rem + 14 * (100vw - 20rem) / 1120, 2.75rem);
+  --claude-headline-3: clamp(1.75rem, 1.75rem + 8 * (100vw - 20rem) / 1120, 2.25rem);
+  --claude-headline-4: clamp(1.4375rem, 1.4375rem + 9 * (100vw - 20rem) / 1120, 2rem);
+  --claude-headline-5: clamp(1.25rem, 1.25rem + 5 * (100vw - 20rem) / 1120, 1.5625rem);
+  --claude-headline-6: clamp(1rem, 1rem + 3 * (100vw - 20rem) / 1120, 1.1875rem);
+  --claude-measure-headline: 30ch;
+  --claude-measure-title: 45ch;
+  --claude-measure-body: 60ch;
+  --claude-measure-wide: 70ch;
+  --claude-icon-xs: 14px;
+  --claude-icon-sm: 16px;
+  --claude-icon-md: 18px;
+  --claude-icon-lg: 20px;
+
+  --ui-font-family: var(--claude-font-sans);
+  --code-font-family: var(--claude-font-mono);
   --ui-font-size: 13px;
   --code-font-size: 12px;
 
-  --text-2xs: calc(var(--ui-font-size, 13px) - 3px);
-  --text-xs: calc(var(--ui-font-size, 13px) - 2px);
-  --text-sm: calc(var(--ui-font-size, 13px) - 1px);
-  --text-base: var(--ui-font-size, 13px);
-  --text-md: calc(var(--ui-font-size, 13px) + 1px);
-  --text-lg: calc(var(--ui-font-size, 13px) + 3px);
+  --text-2xs: calc(var(--ui-font-size, 13px) - 2px);
+  --text-xs: calc(var(--ui-font-size, 13px) - 1px);
+  --text-sm: var(--ui-font-size, 13px);
+  --text-base: calc(var(--ui-font-size, 13px) + 1px);
+  --text-md: calc(var(--ui-font-size, 13px) + 2px);
+  --text-lg: calc(var(--ui-font-size, 13px) + 5px);
 
-  /* 4px / 8px Spacing Grid */
+  /* 5. Spacing & Workbench Geometry */
   --space-0-5: 2px;
   --space-1: 4px;
   --space-1-5: 6px;
@@ -25,20 +177,26 @@
   --space-5: 20px;
   --space-6: 24px;
 
-  /* Compact Control Heights (aligned with DeepSeek density) */
   --control-xs: 24px;
   --control-sm: 28px;
-  --control-md: 30px;
-  --control-lg: 34px;
+  --control-md: 32px;
+  --control-lg: 36px;
 
-  /* Workbench Chrome Geometry */
-  --workbench-header-height: 36px;
-  --browser-nav-height: 34px;
+  --workbench-header-height: 40px;
+  --browser-nav-height: 36px;
   --sidebar-width: 232px;
-  --sidebar-row-height: 30px;
-  --statusbar-height: 28px;
+  --sidebar-row-height: 32px;
+  --statusbar-height: 30px;
 
-  /* ZCode Crisp Radii Hierarchy (dialog 16px → frame/card 12px → control/menu 8px → item/badge 6px → kbd 4px) */
+  /* 6. Claude Radius Hierarchy (media 4px -> sm 6px -> control 8px -> card 12px -> stage/modal 16px) */
+  --claude-radius-media: 4px;
+  --claude-radius-sm: 6px;
+  --claude-radius-md: 8px;
+  --claude-radius-lg: 12px;
+  --claude-radius-xl: 16px;
+  --claude-radius-2xl: 24px;
+  --claude-radius-pill: 9999px;
+
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -47,97 +205,253 @@
   --radius-2xl: 16px;
   --radius-pill: 9999px;
 
-  /* Subtle Layered Elevation */
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
+  /* 7. Restrained Elevation (warm step-shifted flatness; shadows reserved for popovers & modals) */
+  --claude-shadow-sm: 0 2px 8px rgba(20, 20, 19, 0.04);
+  --claude-shadow-md: 0 4px 20px rgba(20, 20, 19, 0.05);
+  --claude-shadow-lg: 0 4px 16px rgba(20, 20, 19, 0.1);
+  --claude-shadow-stage: 0 4px 24px rgba(20, 20, 19, 0.06);
+
+  --shadow-xs: 0 1px 2px rgba(20, 20, 19, 0.04);
+  --shadow-sm: var(--claude-shadow-sm);
   --shadow-popover:
-    0 0 1px 0 rgba(0, 0, 0, 0.14), 0 4px 12px 0 rgba(0, 0, 0, 0.08),
-    0 12px 32px 0 rgba(0, 0, 0, 0.06);
+    0 0 0 1px rgba(20, 20, 19, 0.08), 0 4px 14px rgba(20, 20, 19, 0.07),
+    0 12px 28px rgba(20, 20, 19, 0.05);
   --shadow-modal:
-    0 0 1px 0 rgba(0, 0, 0, 0.18), 0 8px 24px 0 rgba(0, 0, 0, 0.1),
-    0 20px 48px 0 rgba(0, 0, 0, 0.08);
+    0 0 0 1px rgba(20, 20, 19, 0.1), 0 10px 30px rgba(20, 20, 19, 0.1),
+    0 22px 52px rgba(20, 20, 19, 0.08);
 
-  /* Initial Palette (aligned with ZCode Zai Light neutral system) */
-  --paper: #f8f8f8;
-  --surface: #f8f8f8;
-  --chrome: #ffffff;
-  --chrome-dark: #efefef;
-  --sidebar: #ececee;
-  --sidebar-ink: #0d0d0d;
-  --toolbar: #f8f8f8;
-  --toolbar-ink: #0d0d0d;
-  --ink: #0d0d0d;
-  --strong: #0d0d0d;
-  --muted: #666666;
-  --subtle: #8c8c8c;
-  --line: #e2e2e4;
-  --border: #e2e2e4;
-  --accent: #0b7fff;
+  /* 8. Claude Motion & Spring Physics */
+  --claude-ease-out-cubic: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --claude-ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --claude-ease-in-out-power2: cubic-bezier(0.455, 0.03, 0.515, 0.955);
+  --claude-ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+  --claude-dur-fast: 60ms;
+  --claude-dur-snap: 120ms;
+  --claude-dur-base: 200ms;
+  --claude-dur-disclosure: 220ms;
+  --claude-dur-toast: 280ms;
+  --claude-dur-slow: 450ms;
+  --claude-dur-breathe: 2400ms;
+  --claude-btn-spring: linear(
+    0,
+    0.2459,
+    0.6526,
+    0.9468,
+    1.0764,
+    1.0915,
+    1.0585,
+    1.0219,
+    0.9993,
+    0.9914,
+    0.9921,
+    0.9957,
+    0.9988,
+    1.0004,
+    1
+  );
+
+  /* 9. Host Semantic Palette Mapping (Light Parchment Register) */
+  --paper: #faf9f5;
+  --surface: #faf9f5;
+  --chrome: #f5f4ed;
+  --chrome-dark: #f0eee6;
+  --sidebar: #f5f4ed;
+  --sidebar-ink: #141413;
+  --toolbar: #faf9f5;
+  --toolbar-ink: #141413;
+  --ink: #141413;
+  --strong: #141413;
+  --muted: #5e5d59;
+  --subtle: #87867f;
+  --line: #e8e6dc;
+  --border: #e8e6dc;
+  --accent: #c6613f;
   --accent-ink: #ffffff;
-  --focus: #999999;
+  --focus: #c46849;
   --input: #ffffff;
-  --hover: #eaeaea;
-  --selected: #e2e2e5;
-  --selection: #d6e9ff;
-  --button: #0d0d0d;
-  --button-ink: #ffffff;
-  --link: #0b7fff;
-  --success: #1e8a3e;
-  --warning: #e07b00;
-  --danger: #e03131;
-  --inactive: #8c8c8c;
+  --hover: #f0eee6;
+  --selected: #e8e6dc;
+  --selection: #ebc9b7;
+  --button: #141413;
+  --button-ink: #faf9f5;
+  --link: #c6613f;
+  --success: #457a68;
+  --warning: #b86523;
+  --danger: #bf4d43;
+  --inactive: #87867f;
 
-  /* Derived Surface & Hairline Helpers */
+  /* 10. Derived Surface & Hairline Helpers */
   --ds-card: var(--chrome);
   --ds-card-border: var(--line);
   --ds-hairline: var(--line);
   --ds-control-bg: var(--chrome-dark);
-  --ds-brand-soft: color-mix(in srgb, var(--ink) 7%, transparent);
-  --scrim: rgba(0, 0, 0, 0.34);
+  --ds-brand-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --scrim: rgba(20, 20, 19, 0.36);
+
+  /* 11. CJK Mixed Typography Fallbacks */
+  --tn-cjk-sans-fallback:
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --tn-cjk-serif-fallback:
+    "Noto Serif SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #161616;
-    --surface: #161616;
-    --chrome: #202020;
-    --chrome-dark: #2b2b2b;
-    --sidebar: #202020;
-    --sidebar-ink: #f5f5f5;
-    --toolbar: #161616;
-    --toolbar-ink: #f5f5f5;
-    --ink: #f5f5f5;
-    --strong: #ffffff;
-    --muted: #9a9a9a;
-    --subtle: #707070;
-    --line: #2e2e2e;
-    --border: #2e2e2e;
-    --accent: #4099ff;
+    --claude-clay-ink: #e48a6b;
+    --claude-focus-editorial: var(--claude-sky-interactive);
+    --claude-brand-heather: var(--claude-plum);
+    --claude-brand-heather-inverse: var(--claude-heather);
+    --claude-brand-cactus: var(--claude-mineral);
+    --claude-brand-cactus-inverse: var(--claude-cactus);
+    --claude-brand-peach: var(--claude-clay);
+    --claude-brand-peach-inverse: var(--claude-peach);
+    --claude-brand-gray: var(--claude-gray-500);
+    --claude-brand-gray-inverse: var(--claude-gray-250);
+    --claude-bg: var(--claude-gray-800);
+    --claude-bg-band: var(--claude-gray-850);
+    --claude-bg-recessed: var(--claude-gray-850);
+    --claude-bg-card: var(--claude-gray-750);
+    --claude-bg-elevated: var(--claude-gray-750);
+    --claude-bg-subtle: var(--claude-gray-850);
+    --claude-bg-hover: var(--claude-gray-700);
+    --claude-input-bg: var(--claude-gray-850);
+    --claude-code-bg: var(--claude-gray-850);
+    --claude-agent-prompt-bg: #1c2638;
+    --claude-agent-prompt-fg: #9cc2f5;
+
+    --claude-ink: var(--claude-gray-050);
+    --claude-ink-secondary: var(--claude-gray-350);
+    --claude-ink-muted: var(--claude-gray-450);
+    --claude-ink-faint: var(--claude-gray-550);
+
+    --claude-border-primary: var(--claude-gray-550);
+    --claude-border-strong: var(--claude-gray-650);
+    --claude-border: var(--claude-gray-700);
+    --claude-border-subtle: var(--claude-gray-750);
+    --claude-border-hairline: rgba(250, 249, 245, 0.1);
+
+    --claude-btn-primary-bg: var(--claude-gray-050);
+    --claude-btn-primary-fg: var(--claude-gray-950);
+    --claude-btn-primary-weight: 500;
+
+    --claude-btn-secondary-bg: var(--claude-gray-700);
+    --claude-btn-secondary-fg: var(--claude-gray-050);
+    --claude-btn-secondary-fg-hover: var(--claude-gray-050);
+    --claude-btn-secondary-border: var(--claude-gray-700);
+
+    --claude-btn-tertiary-bg: var(--claude-gray-750);
+    --claude-btn-tertiary-fg: var(--claude-gray-050);
+    --claude-btn-tertiary-border: var(--claude-gray-700);
+
+    --claude-switch-bg: var(--claude-gray-700);
+    --claude-switch-primary-on: var(--claude-gray-550);
+    --claude-tab-track-bg: var(--claude-gray-850);
+    --claude-tab-active-bg: var(--claude-gray-750);
+    --claude-tab-active-fg: var(--claude-gray-050);
+
+    --claude-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
+    --claude-shadow-md: 0 6px 24px rgba(0, 0, 0, 0.34);
+    --claude-shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.46);
+    --claude-shadow-stage: 0 10px 36px rgba(0, 0, 0, 0.4);
+
+    --paper: #262624;
+    --surface: #262624;
+    --chrome: #30302e;
+    --chrome-dark: #1f1e1d;
+    --sidebar: #1f1e1d;
+    --sidebar-ink: #faf9f5;
+    --toolbar: #262624;
+    --toolbar-ink: #faf9f5;
+    --ink: #faf9f5;
+    --strong: #faf9f5;
+    --muted: #9c9a92;
+    --subtle: #73726c;
+    --line: #3d3d3a;
+    --border: #3d3d3a;
+    --accent: #d97757;
     --accent-ink: #ffffff;
-    --focus: #666666;
-    --input: #2a2a2a;
-    --hover: #2a2a2a;
-    --selected: #343434;
-    --selection: #264f78;
-    --button: #ffffff;
-    --button-ink: #0d0d0d;
-    --link: #4099ff;
-    --success: #46bf72;
-    --warning: #ff8a30;
-    --danger: #ff5c5c;
-    --inactive: #737373;
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
-    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-    --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.48);
-    --shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 20px 56px rgba(0, 0, 0, 0.58);
-    --scrim: rgba(0, 0, 0, 0.56);
+    --focus: #c46849;
+    --input: #1f1e1d;
+    --hover: #30302e;
+    --selected: #3d3d3a;
+    --selection: #4a372f;
+    --button: #faf9f5;
+    --button-ink: #141413;
+    --link: #e28b6d;
+    --success: #629987;
+    --warning: #d98d52;
+    --danger: #d96b62;
+    --inactive: #73726c;
+
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-sm: var(--claude-shadow-sm);
+    --shadow-popover: 0 0 0 1px rgba(250, 249, 245, 0.08), 0 12px 32px rgba(0, 0, 0, 0.46);
+    --shadow-modal: 0 0 0 1px rgba(250, 249, 245, 0.09), 0 20px 56px rgba(0, 0, 0, 0.54);
+    --scrim: rgba(14, 14, 13, 0.58);
   }
 }
 
 :root[data-theme="dark"] {
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.48);
-  --shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 20px 56px rgba(0, 0, 0, 0.58);
-  --scrim: rgba(0, 0, 0, 0.56);
+  --claude-clay-ink: #e48a6b;
+  --claude-focus-editorial: var(--claude-sky-interactive);
+  --claude-brand-heather: var(--claude-plum);
+  --claude-brand-heather-inverse: var(--claude-heather);
+  --claude-brand-cactus: var(--claude-mineral);
+  --claude-brand-cactus-inverse: var(--claude-cactus);
+  --claude-brand-peach: var(--claude-clay);
+  --claude-brand-peach-inverse: var(--claude-peach);
+  --claude-brand-gray: var(--claude-gray-500);
+  --claude-brand-gray-inverse: var(--claude-gray-250);
+  --claude-bg: var(--claude-gray-800);
+  --claude-bg-band: var(--claude-gray-850);
+  --claude-bg-recessed: var(--claude-gray-850);
+  --claude-bg-card: var(--claude-gray-750);
+  --claude-bg-elevated: var(--claude-gray-750);
+  --claude-bg-subtle: var(--claude-gray-850);
+  --claude-bg-hover: var(--claude-gray-700);
+  --claude-input-bg: var(--claude-gray-850);
+  --claude-code-bg: var(--claude-gray-850);
+  --claude-agent-prompt-bg: #1c2638;
+  --claude-agent-prompt-fg: #9cc2f5;
+
+  --claude-ink: var(--claude-gray-050);
+  --claude-ink-secondary: var(--claude-gray-350);
+  --claude-ink-muted: var(--claude-gray-450);
+  --claude-ink-faint: var(--claude-gray-550);
+
+  --claude-border-primary: var(--claude-gray-550);
+  --claude-border-strong: var(--claude-gray-650);
+  --claude-border: var(--claude-gray-700);
+  --claude-border-subtle: var(--claude-gray-750);
+  --claude-border-hairline: rgba(250, 249, 245, 0.1);
+
+  --claude-btn-primary-bg: var(--claude-gray-050);
+  --claude-btn-primary-fg: var(--claude-gray-950);
+  --claude-btn-primary-weight: 500;
+
+  --claude-btn-secondary-bg: var(--claude-gray-700);
+  --claude-btn-secondary-fg: var(--claude-gray-050);
+  --claude-btn-secondary-fg-hover: var(--claude-gray-050);
+  --claude-btn-secondary-border: var(--claude-gray-700);
+
+  --claude-btn-tertiary-bg: var(--claude-gray-750);
+  --claude-btn-tertiary-fg: var(--claude-gray-050);
+  --claude-btn-tertiary-border: var(--claude-gray-700);
+
+  --claude-switch-bg: var(--claude-gray-700);
+  --claude-switch-primary-on: var(--claude-gray-550);
+  --claude-tab-track-bg: var(--claude-gray-850);
+  --claude-tab-active-bg: var(--claude-gray-750);
+  --claude-tab-active-fg: var(--claude-gray-050);
+
+  --claude-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --claude-shadow-md: 0 6px 24px rgba(0, 0, 0, 0.34);
+  --claude-shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.46);
+  --claude-shadow-stage: 0 10px 36px rgba(0, 0, 0, 0.4);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-sm: var(--claude-shadow-sm);
+  --shadow-popover: 0 0 0 1px rgba(250, 249, 245, 0.08), 0 12px 32px rgba(0, 0, 0, 0.46);
+  --shadow-modal: 0 0 0 1px rgba(250, 249, 245, 0.09), 0 20px 56px rgba(0, 0, 0, 0.54);
+  --scrim: rgba(14, 14, 13, 0.58);
 }

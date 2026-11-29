@@ -124,6 +124,22 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Response:    RemoveProjectResponse{},
 		Errors:      []int{http.StatusBadRequest, http.StatusConflict},
 	}, s.removeProject)
+	projectsGroup.POST("/git-scan", openapi.Operation{
+		OperationID: "scanProjectGitGuard",
+		Summary:     "Scan a candidate host project directory for Git identity and .env secret leaks before authorizing",
+		Tags:        []string{"projects"},
+		Request:     GitScanRequest{},
+		Response:    GitScanResponse{},
+		Errors:      []int{http.StatusBadRequest},
+	}, s.handleGitScan)
+	projectsGroup.POST("/git-override", openapi.Operation{
+		OperationID: "overrideGuestGitIdentity",
+		Summary:     "Configure a guest-only virtual Git author name/email without modifying host repository files",
+		Tags:        []string{"projects"},
+		Request:     GitOverrideRequest{},
+		Response:    GitOverrideResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusServiceUnavailable, http.StatusBadGateway},
+	}, s.handleGitOverride)
 }
 
 func (s *Service) profile() string {
@@ -214,10 +230,7 @@ func (s *Service) CLIWorkspace(raw string) string {
 		return core.GuestPath(raw)
 	}
 	if raw == s.environmentDir() {
-		if guestprofile.IsRedactedHomePath(raw) {
-			return path.Join(s.linuxWorkHome(), "Workspace")
-		}
-		return core.GuestPath(raw)
+		return path.Join(s.linuxWorkHome(), "Workspace")
 	}
 	return linuxProjectPath(s.linuxWorkHome(), raw)
 }
@@ -424,6 +437,7 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	if virtiofsReady, err := s.verifyVirtioFSProjectMount(ctx, quoted, probeGuest, challenge); err != nil {
 		return err
 	} else if virtiofsReady {
+		s.protectGuestGitPaths(ctx, path, guestDir)
 		s.mu.Lock()
 		if s.projectShares == nil {
 			s.projectShares = map[string]*projectShare{}
@@ -459,6 +473,7 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	s.protectGuestGitPaths(ctx, path, guestDir)
 	s.mu.Lock()
 	if s.projectShares == nil {
 		s.projectShares = map[string]*projectShare{}
@@ -466,6 +481,21 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	s.projectShares[path] = share
 	s.mu.Unlock()
 	return nil
+}
+
+// protectGuestGitPaths applies read-only bind masks over .git/hooks and .git/config
+// inside a shared project directory to block guest-to-host hook/config RCE under virtiofs.
+func (s *Service) protectGuestGitPaths(ctx context.Context, hostPath, guestDir string) {
+	if s.deps.Guest == nil || strings.TrimSpace(guestDir) == "" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(hostPath, ".git")); err != nil {
+		return
+	}
+	hooks := shellescape.Quote(strings.TrimRight(guestDir, "/") + "/.git/hooks")
+	cfg := shellescape.Quote(strings.TrimRight(guestDir, "/") + "/.git/config")
+	cmd := "for p in " + hooks + " " + cfg + `; do if [ -e "$p" ] && [ ! -L "$p" ] && ! findmnt -n -o OPTIONS --target "$p" 2>/dev/null | tr ',' '\n' | grep -qx ro; then sudo -n mount --bind "$p" "$p" 2>/dev/null && sudo -n mount -o remount,ro,bind "$p" 2>/dev/null || true; fi; done`
+	_, _ = s.deps.Guest.Guest(ctx, cmd)
 }
 
 func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir, probeGuest, challenge string) (bool, error) {
@@ -485,8 +515,9 @@ func projectShareOptions() string {
 }
 
 type sharedProjects struct {
-	Paths  []string            `json:"paths"`
-	Groups []core.ProjectGroup `json:"groups,omitempty"`
+	Paths         []string            `json:"paths"`
+	Groups        []core.ProjectGroup `json:"groups,omitempty"`
+	PendingRevoke []string            `json:"pending_revoke,omitempty"`
 }
 
 // ProjectErrors returns a snapshot of recorded per-project mount failures.
@@ -573,13 +604,31 @@ func (s *Service) rememberSharedProject(path string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	changed := false
+	if filtered := removeString(saved.PendingRevoke, path); len(filtered) != len(saved.PendingRevoke) {
+		saved.PendingRevoke = filtered
+		changed = true
+	}
 	for _, p := range saved.Paths {
 		if p == path {
+			if changed {
+				return core.WritePrivate(filepath.Join(s.profile(), "projects.json"), saved)
+			}
 			return nil
 		}
 	}
 	saved.Paths = append(saved.Paths, path)
 	return core.WritePrivate(filepath.Join(s.profile(), "projects.json"), saved)
+}
+
+func removeString(list []string, target string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if item != target {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // RestoreProjectShares re-establishes persisted project mounts and records any per-project failures.
