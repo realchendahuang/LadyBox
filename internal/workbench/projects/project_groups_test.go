@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -187,5 +188,76 @@ func TestProjectGroupEditPersistsVirtioFSPendingRevoke(t *testing.T) {
 	}
 	if slices.Contains(saved.PendingRevoke, b) {
 		t.Fatalf("expected %q removed from pending_revoke after re-adding folder, got %+v", b, saved.PendingRevoke)
+	}
+}
+
+func TestProjectGroupsNormalizedCaseInsensitivePathEquality(t *testing.T) {
+	h, a, b := groupFixture(t)
+	prevNoCase := paths.NoCase
+	paths.NoCase = func() bool { return true }
+	t.Cleanup(func() { paths.NoCase = prevNoCase })
+
+	// Persist paths in canonical casing, then query & match with differing case / trailing slash.
+	saved := sharedProjects{
+		Paths: []string{a, b},
+		Groups: []core.ProjectGroup{{
+			Workspace: a + string(filepath.Separator),
+			Name:      "MixedCaseGroup",
+			Folders:   []string{a, b + string(filepath.Separator)},
+		}},
+	}
+	if err := core.WritePrivate(filepath.Join(h.profile, "projects.json"), saved); err != nil {
+		t.Fatal(err)
+	}
+
+	groups, err := h.service.ProjectGroups()
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("ProjectGroups with trailing slash/case mismatch = %+v err=%v", groups, err)
+	}
+	if !equalProjectPath(groups[0].Workspace, a) || len(groups[0].Folders) != 2 {
+		t.Fatalf("unexpected normalized group: %+v", groups[0])
+	}
+
+	folders, err := h.service.ProjectFolders(a + string(filepath.Separator))
+	if err != nil || len(folders) != 2 {
+		t.Fatalf("ProjectFolders failed normalized lookup: %v err=%v", folders, err)
+	}
+
+	extra, err := h.service.ProjectAdditionalDirectories(a + string(filepath.Separator))
+	if err != nil || len(extra) != 1 || extra[0] != h.service.CLIWorkspace(b) {
+		t.Fatalf("ProjectAdditionalDirectories failed normalized exclusion: %v err=%v", extra, err)
+	}
+}
+
+func TestProjectGroupsQuarantinesCorruptAndZeroByteProjectsJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"zero_bytes", ""},
+		{"truncated", `{"paths":["/tmp/a"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newProjectsHarness(t)
+			path := filepath.Join(h.profile, "projects.json")
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			groups, err := h.service.ProjectGroups()
+			if err != nil {
+				t.Fatalf("ProjectGroups on %s projects.json failed: %v", tc.name, err)
+			}
+			if len(groups) != 0 {
+				t.Fatalf("expected empty groups on recovery, got %+v", groups)
+			}
+			matches, _ := filepath.Glob(path + ".corrupt.*")
+			if len(matches) != 1 {
+				t.Fatalf("expected 1 quarantined projects.json backup, got %v", matches)
+			}
+			// Subsequent ProjectPaths also succeeds cleanly once quarantined.
+			if paths, err := h.service.ProjectPaths(); err != nil || len(paths) != 0 {
+				t.Fatalf("ProjectPaths after quarantine = (%v, %v)", paths, err)
+			}
+		})
 	}
 }

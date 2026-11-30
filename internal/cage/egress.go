@@ -102,6 +102,60 @@ func validProxyDomain(name string) bool {
 	return true
 }
 
+func (e *Egress) isAllowedDNSIP(ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	unmapped := ip.Unmap().WithZone("")
+	if !unmapped.IsValid() {
+		return false
+	}
+	return e.public.Allows("tcp", netip.AddrPortFrom(unmapped, 443))
+}
+
+func (e *Egress) filterDNSRecords(records []dns.RR) (filtered []dns.RR, blockedAddr bool) {
+	if len(records) == 0 {
+		return records, false
+	}
+	out := make([]dns.RR, 0, len(records))
+	for _, rr := range records {
+		switch rec := rr.(type) {
+		case *dns.A:
+			ip, ok := netip.AddrFromSlice(rec.A.To4())
+			if !ok || !e.isAllowedDNSIP(ip) {
+				blockedAddr = true
+				continue
+			}
+		case *dns.AAAA:
+			ip, ok := netip.AddrFromSlice(rec.AAAA.To16())
+			if !ok || !e.isAllowedDNSIP(ip) {
+				blockedAddr = true
+				continue
+			}
+		}
+		out = append(out, rr)
+	}
+	return out, blockedAddr
+}
+
+func (e *Egress) filterDNSResponse(q *dns.Msg, answer *dns.Msg) *dns.Msg {
+	if answer == nil {
+		return nil
+	}
+	filteredAns, blockedAns := e.filterDNSRecords(answer.Answer)
+	// Reject any DNS response containing a loopback/private/link-local/reserved
+	// answer record outright (including mixed public+private DNS rebinding replies).
+	if blockedAns {
+		refused := new(dns.Msg)
+		refused.SetRcode(q, dns.RcodeNameError)
+		return refused
+	}
+	answer.Answer = filteredAns
+	answer.Ns, _ = e.filterDNSRecords(answer.Ns)
+	answer.Extra, _ = e.filterDNSRecords(answer.Extra)
+	return answer
+}
+
 func (e *Egress) recordDNSHost(qname string, answers []dns.RR) {
 	if !validProxyDomain(qname) || len(answers) == 0 {
 		return
@@ -118,7 +172,7 @@ func (e *Egress) recordDNSHost(qname string, answers []dns.RR) {
 			continue
 		}
 		ip, ok := netip.AddrFromSlice(a.A.To4())
-		if !ok || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip == e.dnsHostIP {
+		if !ok || !e.isAllowedDNSIP(ip) || ip == e.dnsHostIP {
 			continue
 		}
 		ttl := max(60*time.Second, min(10*time.Minute, time.Duration(a.Hdr.Ttl)*time.Second))
@@ -276,7 +330,7 @@ func (e *Egress) DialContext(ctx context.Context, network, addr string) (net.Con
 // while binding any deferred SNI negotiation to connCtx (such as EgressGate's epoch).
 func (e *Egress) DialContextWithLifetime(dialCtx, connCtx context.Context, network, addr string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
-		return nil, errors.New("cage permits TCP only")
+		return nil, errors.New("LadyBox 仅允许通过 TCP 转发外网请求")
 	}
 	restored, allowedHosts, ambiguous, port := e.restoreDestinationHost(addr)
 	ctx, cancel := context.WithTimeout(dialCtx, 20*time.Second)
@@ -412,9 +466,12 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 		answer, retry, err = e.exchangeDNSOnce(attemptCtx, q, wire)
 		done()
 		if err == nil || !retry {
-			if err == nil && answer != nil && answer.Rcode == dns.RcodeSuccess && len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
-				qname := strings.ToLower(strings.TrimSuffix(q.Question[0].Name, "."))
-				e.recordDNSHost(qname, answer.Answer)
+			if err == nil && answer != nil {
+				answer = e.filterDNSResponse(q, answer)
+				if answer.Rcode == dns.RcodeSuccess && len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
+					qname := strings.ToLower(strings.TrimSuffix(q.Question[0].Name, "."))
+					e.recordDNSHost(qname, answer.Answer)
+				}
 			}
 			return answer, err
 		}
@@ -438,22 +495,22 @@ func (e *Egress) exchangeDNSOnce(ctx context.Context, q *dns.Msg, wire []byte) (
 	req.Header.Set("Accept", "application/dns-message")
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return nil, true, errors.New("cage DNS upstream unavailable; check the configured DoH endpoint through the selected proxy")
+		return nil, true, errors.New("LadyBox 加密 DNS 上游暂不可用，请检查当前所选代理与 DoH 地址配置")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, resp.StatusCode == 429 || resp.StatusCode >= 500, fmt.Errorf("cage DNS upstream returned HTTP %d", resp.StatusCode)
+		return nil, resp.StatusCode == 429 || resp.StatusCode >= 500, fmt.Errorf("LadyBox 加密 DNS 上游返回 HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
 	if err != nil {
-		return nil, true, errors.New("incomplete DNS upstream response")
+		return nil, true, errors.New("加密 DNS 上游响应不完整")
 	}
 	r := new(dns.Msg)
 	if err = r.Unpack(body); err != nil {
-		return nil, false, errors.New("invalid DNS upstream response")
+		return nil, false, errors.New("加密 DNS 上游响应格式无效")
 	}
 	if !r.Response || r.Id != q.Id {
-		return nil, false, errors.New("mismatched DNS upstream response")
+		return nil, false, errors.New("加密 DNS 上游响应与请求不匹配")
 	}
 	return r, false, nil
 }

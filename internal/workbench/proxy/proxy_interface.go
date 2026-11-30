@@ -50,28 +50,47 @@ func (s *Service) MonitorProxyInterface() {
 	}
 	s.setNetworkLost(false)
 	if s.deps.Jobs != nil {
-		_, _ = s.deps.Jobs.SubmitJob("proxy-network", s.rebindProxyInterface)
+		_, _ = s.deps.Jobs.SubmitJob("proxy-network", s.rebindProxyInterfaceAndCheck)
 	}
 }
 
-// RebindProxyInterface rebinds the managed proxy to the current physical interface.
+// RebindProxyInterface rebinds the managed proxy to the current physical interface
+// without running RunSafetyCheck(), because callers such as safety.RecoverNetwork
+// perform their own single safety verification right afterward.
 func (s *Service) RebindProxyInterface() {
-	if err := s.rebindProxyInterface(); err != nil {
+	if err := s.rebindProxyInterface(false); err != nil {
 		s.logger.Warn("proxy interface rebind failed", slog.Any("err", err))
 	}
 }
 
-func (s *Service) rebindProxyInterface() error {
+func (s *Service) rebindProxyInterfaceAndCheck() error {
+	return s.rebindProxyInterface(true)
+}
+
+func (s *Service) rebindProxyInterface(runSafetyCheck bool) error {
 	if s.deps.Jobs != nil {
 		s.deps.Jobs.SetMessage("正在识别物理网卡并重新绑定代理…")
 	}
-	cfg, err := core.LoadConfig(s.configPath())
-	if err != nil {
+	var postAction func() error
+	err := func() error {
+		s.mutateMu.Lock()
+		defer s.mutateMu.Unlock()
+		cfg, err := core.LoadConfig(s.configPath())
+		if err != nil {
+			return err
+		}
+		p, err := managedproxy.Applied(s.profile(), cfg.ProxyURL, cfg.ProxyRevision)
+		if err != nil {
+			return err
+		}
+		postAction, err = s.applyProxyLocked(nil, p, cfg, nil, false, runSafetyCheck, nil)
 		return err
+	}()
+	if postAction != nil {
+		postErr := postAction()
+		if err == nil {
+			return postErr
+		}
 	}
-	p, err := managedproxy.Applied(s.profile(), cfg.ProxyURL, cfg.ProxyRevision)
-	if err != nil {
-		return err
-	}
-	return s.applyProxy(p, cfg, nil, false)
+	return err
 }

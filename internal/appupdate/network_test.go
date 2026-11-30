@@ -176,3 +176,91 @@ func TestLiveAboutWithStoppedCageProxy(t *testing.T) {
 	}
 	t.Logf("Host-only update check succeeded with no Cage profile: source=%s release=%s prerelease=%t", got.Source.Status, got.Release.Version, got.Release.Prerelease)
 }
+
+func TestUpdateTransportRecoversFromTransientManagedErrorAndReusesAcrossRedirects(t *testing.T) {
+	var hostCalls atomic.Int32
+	var openCalls atomic.Int32
+	var managedCalls atomic.Int32
+
+	cdnURL := "https://release-assets.githubusercontent.com/github-production-release-asset/test.dmg"
+	assetURL := "https://github.com/" + repository + "/releases/download/v0.2.0/LadyBox-0.2.0-macos-arm64.dmg"
+
+	tr := &updateTransport{
+		hostTimeout: 40 * time.Millisecond,
+		host: roundTrip(func(r *http.Request) (*http.Response, error) {
+			hostCalls.Add(1)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}),
+		openManaged: func(ctx context.Context) (*http.Client, error) {
+			if openCalls.Add(1) == 1 {
+				return nil, &proxyUnavailableError{"LadyBox 所选代理未运行"}
+			}
+			return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				managedCalls.Add(1)
+				if r.URL.String() == assetURL {
+					return &http.Response{
+						StatusCode: http.StatusFound,
+						Header:     http.Header{"Location": {cdnURL}},
+						Body:       io.NopCloser(strings.NewReader("")),
+						Request:    r,
+					}, nil
+				}
+				if r.URL.String() == cdnURL {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader("payload-ok")),
+						Request:    r,
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Body:       io.NopCloser(strings.NewReader("not found")),
+					Request:    r,
+				}, nil
+			})}, nil
+		},
+	}
+	client := updateHTTPClient(tr)
+	defer client.CloseIdleConnections()
+
+	// 1st attempt: host times out, openManaged returns transient error (must NOT be cached permanently).
+	if resp, err := client.Get(assetURL); err == nil {
+		resp.Body.Close()
+		t.Fatal("expected first attempt to fail when managed proxy is transiently unavailable")
+	}
+	if openCalls.Load() != 1 || hostCalls.Load() != 1 {
+		t.Fatalf("after transient failure: hostCalls=%d openCalls=%d", hostCalls.Load(), openCalls.Load())
+	}
+
+	// 2nd attempt: host times out once, openManaged succeeds, 302 redirect MUST reuse managed directly
+	// without burning another hostTimeout attempt.
+	resp, err := client.Get(assetURL)
+	if err != nil {
+		t.Fatalf("second attempt failed after managed proxy recovered: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(body) != "payload-ok" {
+		t.Fatalf("unexpected redirected body=%q err=%v", string(body), err)
+	}
+	if hostCalls.Load() != 2 {
+		t.Fatalf("redirect hop should have reused managed proxy without hitting host again, hostCalls=%d", hostCalls.Load())
+	}
+	if openCalls.Load() != 2 {
+		t.Fatalf("expected managed proxy opened once after recovery, openCalls=%d", openCalls.Load())
+	}
+	if managedCalls.Load() != 2 {
+		t.Fatalf("expected both initial and redirect hops on managed proxy, managedCalls=%d", managedCalls.Load())
+	}
+
+	// 3rd attempt on the same transport directly reuses cached managed client (zero extra host/open calls).
+	resp2, err := client.Get(assetURL)
+	if err != nil {
+		t.Fatalf("third attempt failed: %v", err)
+	}
+	resp2.Body.Close()
+	if hostCalls.Load() != 2 || openCalls.Load() != 2 {
+		t.Fatalf("cached managed proxy was not reused: hostCalls=%d openCalls=%d", hostCalls.Load(), openCalls.Load())
+	}
+}

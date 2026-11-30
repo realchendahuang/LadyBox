@@ -31,13 +31,14 @@ func ResourceLimits() (memoryGiB, cpus int) {
 	return host.Cap("memory", memoryGiB, io.Discard), host.Cap("cpus", cpus, io.Discard)
 }
 
-const resourceProbe = `LC_ALL=C; export LC_ALL
-awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1,$2}' /proc/meminfo
-awk '/^(oom_kill|balloon_inflate|balloon_deflate) / {print $1,$2}' /proc/vmstat
-printf 'page_size '; getconf PAGESIZE
-cat /proc/pressure/memory
-head -n 1 /proc/stat
-printf 'boot '; cat /proc/sys/kernel/random/boot_id`
+const resourceProbe = `LC_ALL=C awk '
+FILENAME=="/proc/meminfo" { if (/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/) print $1,$2 }
+FILENAME=="/proc/vmstat" { if (/^(oom_kill|balloon_inflate|balloon_deflate) /) print $1,$2 }
+FILENAME=="/proc/pressure/memory" { print }
+FILENAME=="/proc/stat" && FNR==1 { print }
+FILENAME=="/proc/sys/kernel/random/boot_id" && FNR==1 { print "boot",$1 }
+' /proc/meminfo /proc/vmstat /proc/pressure/memory /proc/stat /proc/sys/kernel/random/boot_id
+printf 'page_size '; getconf PAGESIZE`
 
 type ResourceSample struct {
 	Total             uint64  `json:"total_bytes"`
@@ -195,6 +196,41 @@ func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) 
 	return max(desired, p.target-step)
 }
 
+func resourceStatusSignificantlyChanged(prev, next ResourceStatus) bool {
+	if prev.Version == 0 {
+		return true
+	}
+	if prev.Error != next.Error || prev.Target != next.Target || prev.Maximum != next.Maximum ||
+		prev.CPUs != next.CPUs || prev.Pressure != next.Pressure || prev.HostPressure != next.HostPressure {
+		return true
+	}
+	if math.Abs(prev.CPUPercent-next.CPUPercent) >= 1.5 {
+		return true
+	}
+	if (prev.Guest == nil) != (next.Guest == nil) {
+		return true
+	}
+	if prev.Guest != nil && next.Guest != nil {
+		const memDeltaThreshold = uint64(8 << 20) // 8 MiB
+		diffU64 := func(a, b uint64) uint64 {
+			if a >= b {
+				return a - b
+			}
+			return b - a
+		}
+		if prev.Guest.Boot != next.Guest.Boot ||
+			prev.Guest.OOMKills != next.Guest.OOMKills ||
+			diffU64(prev.Guest.Total, next.Guest.Total) >= memDeltaThreshold ||
+			diffU64(prev.Guest.Available, next.Guest.Available) >= memDeltaThreshold ||
+			diffU64(prev.Guest.Balloon, next.Guest.Balloon) >= memDeltaThreshold ||
+			diffU64(prev.Guest.SwapFree, next.Guest.SwapFree) >= memDeltaThreshold ||
+			math.Abs(prev.Guest.Stall-next.Guest.Stall) >= 0.5 {
+			return true
+		}
+	}
+	return false
+}
+
 // StartResourceManager belongs to the VM hostagent, so closing a window cannot
 // strand a small balloon target. stop joins the loop before the driver stops.
 func StartResourceManager(parent context.Context, dir string, maximum uint64, cpus int, read func(context.Context, string) ([]byte, error), set func(context.Context, uint64) error) func() {
@@ -202,18 +238,25 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		const (
+			activeProbeInterval = 2 * time.Second
+			idleProbeInterval   = 5 * time.Second
+			maxWriteSkipAge     = 8 * time.Second
+		)
 		p := memoryPolicy{maximum: maximum, target: maximum}
 		status := ResourceStatus{Version: 1, PID: os.Getpid(), Maximum: maximum, Target: maximum, CPUs: cpus}
 		var previous ResourceSample
 		var bootTotal uint64
 		var lastError string
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
+		var lastWritten ResourceStatus
+		var lastWrittenAt time.Time
+		timer := time.NewTimer(activeProbeInterval)
+		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
 			}
 			probeCtx, finish := context.WithTimeout(ctx, 3*time.Second)
 			data, err := read(probeCtx, resourceProbe)
@@ -278,7 +321,8 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 			if ctx.Err() != nil {
 				return
 			}
-			if target != p.target {
+			targetChanged := target != p.target
+			if targetChanged {
 				changeCtx, finish := context.WithTimeout(ctx, 3*time.Second)
 				e := set(changeCtx, target)
 				finish()
@@ -296,10 +340,33 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 				}
 				lastError = detail
 			}
-			if e := writeResourceStatus(dir, status); e != nil && lastError != "status write failed" {
-				diagnostics.Log("warn", "resources", "resource status write failed")
-				lastError = "status write failed"
+			shouldWrite := lastWrittenAt.IsZero() || now.Sub(lastWrittenAt) >= maxWriteSkipAge || resourceStatusSignificantlyChanged(lastWritten, status)
+			if shouldWrite {
+				if e := writeResourceStatus(dir, status); e != nil {
+					if lastError != "status write failed" {
+						diagnostics.Log("warn", "resources", "resource status write failed")
+						lastError = "status write failed"
+					}
+				} else {
+					lastWritten = status
+					if status.Guest != nil {
+						guestCopy := *status.Guest
+						lastWritten.Guest = &guestCopy
+					}
+					lastWrittenAt = now
+				}
 			}
+			nextInterval := idleProbeInterval
+			if err != nil || status.Pressure || status.HostPressure || targetChanged {
+				nextInterval = activeProbeInterval
+			} else if !lastWrittenAt.IsZero() {
+				// Ensure cage-resources.json stays within ReadResourceStatus's 10s freshness window
+				// even when an unchanged idle probe skips writing.
+				if untilRefresh := maxWriteSkipAge - now.Sub(lastWrittenAt); untilRefresh < nextInterval {
+					nextInterval = max(time.Second, untilRefresh)
+				}
+			}
+			timer.Reset(nextInterval)
 		}
 	}()
 	return func() { cancel(); <-done }

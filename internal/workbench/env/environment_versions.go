@@ -57,7 +57,32 @@ type EnvironmentVersionsResponse struct {
 	Controller         core.ControllerIdentity `json:"controller"`
 	Tools              map[string]ToolVersion  `json:"tools"`
 	ToolsUpdateAllowed bool                    `json:"tools_update_allowed"`
+	ToolsUpdateReason  string                  `json:"tools_update_reason,omitempty"`
 	Error              string                  `json:"error"`
+}
+
+const offlineToolsUpdateReason = "当前为离线或未配置托管代理模式，暂不支持在线更新工具；可直接使用内置工具，或先在设置中配置托管代理。"
+
+func (s *Service) toolsUpdateEligibility(running, busy, open bool, componentStatus string) (bool, string) {
+	if !open {
+		return false, "工作台正在退出，请稍后重试工具更新。"
+	}
+	if !running || componentStatus == "stopped" {
+		return false, "启动隔离环境后可检查并更新环境工具。"
+	}
+	if componentStatus == "update_required" {
+		return false, "请先更新隔离环境组件，再更新环境工具。"
+	}
+	if componentStatus != "current" {
+		return false, "环境版本暂时无法确认，请恢复连接后重试。"
+	}
+	if busy {
+		return false, "当前有环境操作正在进行，请等待完成后更新工具。"
+	}
+	if cfg, err := core.LoadConfig(s.configPath); err != nil || cfg.RequireManagedProxy(s.profile) != nil {
+		return false, offlineToolsUpdateReason
+	}
+	return true, ""
 }
 
 func (s *Service) registerVersionsRoutes(api *openapi.Group) {
@@ -174,13 +199,15 @@ CAGE_VERSIONS`)
 	allowed := !s.closing
 	identity := s.identity
 	s.mu.Unlock()
+	toolsUpdateAllowed, toolsUpdateReason := s.toolsUpdateEligibility(running, busy, allowed, components.Status)
 	c.JSON(http.StatusOK, EnvironmentVersionsResponse{
 		VMRunning:          running,
 		Busy:               busy,
 		Components:         components,
 		Controller:         identity,
 		Tools:              tools,
-		ToolsUpdateAllowed: allowed && components.Status == "current" && !busy,
+		ToolsUpdateAllowed: toolsUpdateAllowed,
+		ToolsUpdateReason:  toolsUpdateReason,
 		Error:              detail,
 	})
 }
@@ -195,7 +222,7 @@ func (s *Service) handleUpdateEnvironmentTools(c *gin.Context) {
 
 func (s *Service) synchronizeEnvironment() error {
 	if !s.IsVMRunning() {
-		return errors.New("请先启动 Cage 环境。")
+		return errors.New("请先启动 LadyBox 环境。")
 	}
 	if err := s.closeProxyGate("正在更新环境组件，外网暂时关闭"); err != nil {
 		return err
@@ -212,6 +239,10 @@ func (s *Service) synchronizeEnvironment() error {
 	}
 	if err := s.Attach(); err != nil {
 		return err
+	}
+	if cfg, err := core.LoadConfig(s.configPath); err != nil || cfg.RequireManagedProxy(s.profile) != nil {
+		s.publishOfflineGate(offlineNoProxyReason)
+		return nil
 	}
 	if s.deps.Safety == nil || s.deps.Safety.NetworkPaused() {
 		return nil
@@ -232,6 +263,9 @@ func (s *Service) upgradeEnvironmentTools() error {
 	}
 	if manifest == nil || !manifest.Current() {
 		return core.ErrGuestUpdateRequired
+	}
+	if cfg, err := core.LoadConfig(s.configPath); err != nil || cfg.RequireManagedProxy(s.profile) != nil {
+		return errors.New(offlineToolsUpdateReason)
 	}
 	monitorContext, stopMonitor := context.WithCancel(s.OperationContext())
 	var monitorGroup errgroup.Group

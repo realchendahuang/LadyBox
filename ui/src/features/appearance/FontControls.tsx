@@ -86,6 +86,7 @@ export function FontSizeInput({ label, value, min, max = 20, onChange }: FontSiz
             event.currentTarget.blur();
           } else if (event.key === "Escape") {
             event.preventDefault();
+            event.stopPropagation();
             setText(String(value));
           }
         }}

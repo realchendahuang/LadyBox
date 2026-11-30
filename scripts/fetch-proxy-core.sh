@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=v1.19.33
+source_checksum=e7c596b37ff27ec487d19b1920f73e0c97a78067ea35766530ee9659ade72711
 case "${CAGE_CORE_ARCH:-$(uname -m)}" in
   arm64) asset="mihomo-darwin-arm64-$version.gz"; checksum=060b64b0f2c9a310831db0fe4adb2878de67bfa606c311813c1f13966aa504b6 ;;
   x86_64|amd64) asset="mihomo-darwin-amd64-compatible-$version.gz"; checksum=eefe967b74312f70b64efa0dfa54929d00c7af8e94416e1b12df09863a40f35b ;;
@@ -24,7 +25,7 @@ if [[ ! -f "$directory/LICENSE" ]]; then
   mv "$directory/LICENSE.part" "$directory/LICENSE"
 fi
 cat > "$directory/NOTICE" <<EOF
-Mihomo $version, distributed as a separate executable by Cage.
+Mihomo $version, distributed as a separate executable by LadyBox.
 Upstream: https://github.com/MetaCubeX/mihomo
 Source for this unmodified binary: https://github.com/MetaCubeX/mihomo/archive/refs/tags/$version.tar.gz
 License: GPL-3.0. See LICENSE.

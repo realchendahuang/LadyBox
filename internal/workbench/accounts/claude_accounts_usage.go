@@ -45,8 +45,8 @@ type claudeUsageTarget struct {
 	id, guest, subject string
 }
 
-func panelAutoUsageLimit(list claudeAccountList, hasTestProbe bool) int {
-	if !hasTestProbe && evaluateSharedExitWarning(list.Accounts) != "" {
+func panelAutoUsageLimit(list claudeAccountList, hasTestProbe bool, profileDir ...string) int {
+	if !hasTestProbe && evaluateSharedExitWarning(list.Accounts, profileDir...) != "" {
 		return 1
 	}
 	return maxPanelAutoUsageTargets
@@ -94,7 +94,7 @@ func (s *Service) startClaudePanelUsage(list claudeAccountList, detected *Claude
 		return
 	}
 	hasTestProbe := m.usageProbe != nil
-	limit := panelAutoUsageLimit(list, hasTestProbe)
+	limit := panelAutoUsageLimit(list, hasTestProbe, s.profileDir())
 	var targets []claudeUsageTarget
 	if detected != nil && claudeUsageDueFor(detected.Identity, detected.UsageCheckedAt) && s.defaultAccountBindingError(list) == nil {
 		targets = append(targets, claudeUsageTarget{guest: "default", subject: detected.Identity})
@@ -172,16 +172,38 @@ func (s *Service) startClaudePanelUsage(list claudeAccountList, detected *Claude
 }
 
 func (s *Service) usageAvailability() error {
+	s.state.mu.Lock()
+	hasTestProbe := s.state.usageProbe != nil
+	s.state.mu.Unlock()
+	return s.checkUsageAvailability(hasTestProbe)
+}
+
+func (s *Service) usageAvailabilityLocked() error {
+	return s.checkUsageAvailability(s.state.usageProbe != nil)
+}
+
+func (s *Service) checkUsageAvailability(hasTestProbe bool) error {
 	if s.deps.Runtime != nil {
 		if s.deps.Runtime.IsGuestUpdateRequired() {
 			return errors.New("请先同步环境组件后再查询额度")
 		}
 		if s.deps.Runtime.IsClosing() || !s.deps.Runtime.IsReady() {
-			return errors.New("请先启动 Cage 环境后再查询额度")
+			return errors.New("请先启动 LadyBox 环境后再查询额度")
 		}
 	}
 	if s.deps.Safety != nil && s.deps.Safety.NetworkPaused() {
 		return errors.New("网络已暂停，恢复连接后可查询订阅额度")
+	}
+	if !hasTestProbe && s.deps.Runtime != nil {
+		configPath := s.deps.Runtime.ConfigPath()
+		profile := s.profileDir()
+		if configPath != "" && profile != "" {
+			if cfg, err := core.LoadConfig(configPath); err == nil {
+				if cfg.RequireManagedProxy(profile) != nil {
+					return errors.New("当前处于离线模式（尚未应用代理节点），配置并启用代理后可查询订阅额度")
+				}
+			}
+		}
 	}
 	return nil
 }

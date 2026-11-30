@@ -6,12 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/appupdate"
@@ -25,35 +33,39 @@ import (
 	"github.com/sylvinus/agent-vm/internal/limaembed"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench"
-	"io"
-	"os/signal"
-	"runtime/debug"
-	"sync"
-	"syscall"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-const help = `Lady Box — local isolated Claude development
+const help = `LadyBox — local isolated Claude development
 
-ladybox desktop       Open the unified Lady Box workbench (desktop launcher)
+ladybox desktop       Open the unified LadyBox workbench (desktop launcher)
 ladybox serve         Run its private localhost control service
-ladybox init          Create a private profile; add and select nodes in Lady Box settings
+ladybox init          Create a private profile (configure providers or proxy nodes in LadyBox settings)
 ladybox check         Verify proxy transport (no VM required)
 ladybox proxy-start   Start LadyBox's bundled proxy core with the applied node
 ladybox proxy-stop    Stop LadyBox's core and close external networking
-ladybox setup         Build the isolated base VM through the specified proxy
+ladybox setup         Build or rebuild the isolated Debian 13 base VM
 ladybox up            Start the shared LadyBox environment, editor and browser
 ladybox login         Start services, then Claude's login flow inside the VM
+ladybox update-tools  Update development tools inside the shared environment
 ladybox access        Inspect legacy viewer credentials (diagnostics only)
 ladybox shell         Open a shell in the shared environment
 ladybox run COMMAND   Execute a command in the shared environment
 ladybox claude        Run Claude Code in the shared environment
 ladybox stop          Stop the shared LadyBox environment and its proxy core
                       --keep-proxy keeps the core running for an environment restart
-ladybox list          List this profile's VMs
-ladybox doctor        Diagnose the VM
+ladybox list | status List this profile's VMs and their running status
+ladybox name          Print the managed VM name for this profile
+ladybox info          Print machine-readable environment metadata and VM status
+ladybox doctor        Diagnose host prerequisites, base template and managed VM
 ladybox diagnostics --json PATH.zip   Export a redacted diagnostic bundle
 ladybox version       Print this build's version. --min VERSION fails if older
 ladybox licenses      Print third-party license notices
+
+Platform CLI binaries:
+  macOS:   /Applications/LadyBox.app/Contents/Resources/cage
+  Windows: D:\LadyBox\resources\cage.exe (or %LOCALAPPDATA%\Programs\LadyBox\resources\cage.exe)
+  Linux:   /usr/bin/ladybox (compatible alias: /usr/bin/claude-cage)
 
 Configuration: ~/.ladybox/config.json (override LADYBOX_CONFIG).
 Each configuration directory is an independent LadyBox profile.
@@ -87,7 +99,7 @@ func run() int {
 	}
 	// The shared commands otherwise name agent-vm and suggest its installer.
 	cli.Command = "ladybox"
-	cli.UpdateHint = "update Lady Box from the app, or with the installer or package that installed it"
+	cli.UpdateHint = "update LadyBox from the app, or with the installer or package that installed it"
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(help)
@@ -162,15 +174,14 @@ func run() int {
 		return runIsolateProfile(filepath.Dir(path), args[1:])
 	}
 	if args[0] == "diagnostics" {
-		connection := ""
-		if len(args) == 5 && args[1] == "--json" && args[2] == "--connection" {
-			connection = args[3]
-			args = []string{args[0], args[1], args[4]}
+		rest, connection, err := extractConnectionFlag(args)
+		if err != nil {
+			return failUsage(err)
 		}
-		if len(args) != 3 || args[1] != "--json" {
-			return fail(fmt.Errorf("diagnostics --json /absolute/path.zip"))
+		if len(rest) != 3 || rest[1] != "--json" {
+			return failUsage(fmt.Errorf("usage: ladybox diagnostics --json [--connection ID] /absolute/path.zip"))
 		}
-		if err := workbench.ExportDiagnosticsForConnection(workbench.DesktopHelperConfig(path, connection), connection, args[2]); err != nil {
+		if err := workbench.ExportDiagnosticsForConnection(workbench.DesktopHelperConfig(path, connection), connection, rest[2]); err != nil {
 			diagnostics.Log("error", "command", err.Error())
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"status": "error", "message": err.Error()})
 			return 1
@@ -184,20 +195,26 @@ func run() int {
 		}
 		return relay(path, args[1])
 	}
+	if args[0] == "cleanup-launch-file" {
+		if len(args) != 2 {
+			return 2
+		}
+		return cleanupLaunchFileCommand(filepath.Dir(path), args[1])
+	}
 	if args[0] == "app-update" {
 		return appupdate.Run(path, args[1:], os.Stdout)
 	}
 	connectionID := ""
-	if (args[0] == "clipboard-files" || args[0] == "upload-files" || args[0] == "browser-file" || args[0] == "desktop-file") && len(args) >= 3 && args[2] == "--connection" {
-		if len(args) < 4 || args[3] == "" {
-			return fail(fmt.Errorf("missing file connection identity"))
+	if args[0] == "clipboard-files" || args[0] == "upload-files" || args[0] == "browser-file" || args[0] == "desktop-file" {
+		var flagErr error
+		args, connectionID, flagErr = extractConnectionFlag(args)
+		if flagErr != nil {
+			return failUsage(flagErr)
 		}
-		connectionID = args[3]
-		args = append(append([]string{}, args[:2]...), args[4:]...)
 	}
 	if args[0] == "clipboard-files" {
 		if len(args) < 4 || args[1] != "--json" {
-			return fail(fmt.Errorf("clipboard-files --json --connection ID send|receive PATH..."))
+			return failUsage(fmt.Errorf("usage: ladybox clipboard-files --json [--connection ID] send|receive|cache|release PATH..."))
 		}
 		result, err := workbench.ClipboardFilesForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2], args[3:])
 		if err != nil {
@@ -209,7 +226,7 @@ func run() int {
 	}
 	if args[0] == "desktop-file" {
 		if len(args) != 3 || args[1] != "--json" {
-			return fail(fmt.Errorf("desktop-file --json --connection ID REQUEST"))
+			return failUsage(fmt.Errorf("usage: ladybox desktop-file --json [--connection ID] REQUEST"))
 		}
 		result, err := workbench.DesktopFileForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2])
 		if err != nil {
@@ -221,7 +238,7 @@ func run() int {
 	}
 	if args[0] == "upload-files" {
 		if len(args) < 5 || args[1] != "--json" {
-			return fail(fmt.Errorf("upload-files --json browser|desktop|terminal ID PATH..."))
+			return failUsage(fmt.Errorf("usage: ladybox upload-files --json [--connection ID] browser|desktop|terminal ID PATH..."))
 		}
 		result, err := workbench.UploadHostFilesForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2], args[3], args[4:])
 		if err != nil {
@@ -234,7 +251,7 @@ func run() int {
 	}
 	if args[0] == "browser-file" {
 		if len(args) < 4 || len(args) > 5 || args[1] != "--json" {
-			return fail(fmt.Errorf("browser-file --json save|open|reveal ID [destination]"))
+			return failUsage(fmt.Errorf("usage: ladybox browser-file --json [--connection ID] save|open|reveal ID [destination]"))
 		}
 		destination := ""
 		if len(args) == 5 {
@@ -273,7 +290,7 @@ func run() int {
 			case "--existing":
 				options.UseExisting = true
 			default:
-				return fail(fmt.Errorf("unknown desktop option: %s", argument))
+				return failUsage(fmt.Errorf("unknown desktop option: %s", argument))
 			}
 		}
 		entry, err := workbench.DesktopEntry(path, options)
@@ -292,10 +309,10 @@ func run() int {
 			if entry.URL == "" {
 				return fail(fmt.Errorf("%s", entry.Message))
 			}
-			if err := openWorkbench(entry.URL); err != nil {
+			if err := openWorkbenchInDir(filepath.Dir(path), entry.URL); err != nil {
 				return fail(err)
 			}
-			fmt.Println("Cage workbench opened.")
+			fmt.Println("LadyBox workbench opened.")
 		}
 		return 0
 	}
@@ -308,7 +325,7 @@ func run() int {
 			case "--json":
 				returnJSON = true
 			default:
-				return fail(fmt.Errorf("unknown prepare-update option: %s", argument))
+				return failUsage(fmt.Errorf("unknown prepare-update option: %s", argument))
 			}
 		}
 		result, err := workbench.PrepareDesktopUpdate(path, stop)
@@ -328,18 +345,10 @@ func run() int {
 		return 0
 	}
 	if args[0] == "init" {
-		if err = host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-			return fail(err)
+		if len(args) != 1 {
+			return failUsage(fmt.Errorf("usage: ladybox init"))
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return fail(err)
-		}
-		enc := json.NewEncoder(f)
-		enc.SetIndent("", "  ")
-		err = enc.Encode(cage.DefaultConfig())
-		f.Close()
-		if err != nil {
+		if err := initConfigFile(path); err != nil {
 			return fail(err)
 		}
 		fmt.Println("Configuration created:", path)
@@ -347,12 +356,22 @@ func run() int {
 	}
 	// The workbench owns the proxy lifetime during internal environment
 	// restarts. A normal CLI stop still shuts down both the guest and core.
-	keepProxy := len(args) > 1 && args[0] == "stop" && args[1] == "--keep-proxy"
-	if keepProxy {
-		args = append([]string{"stop"}, args[2:]...)
+	keepProxy := false
+	if args[0] == "stop" {
+		var stopErr error
+		args, keepProxy, stopErr = parseStopArgs(args)
+		if stopErr != nil {
+			return failUsage(stopErr)
+		}
+	}
+	switch args[0] {
+	case "proxy-start", "proxy-stop", "check", "up", "login", "update-tools", "access":
+		if len(args) != 1 {
+			return failUsage(fmt.Errorf("usage: ladybox %s", args[0]))
+		}
 	}
 	cfg, err := cage.Load(path)
-	management := args[0] == "stop" || args[0] == "list" || args[0] == "info"
+	management := args[0] == "stop" || args[0] == "proxy-stop" || args[0] == "list" || args[0] == "status" || args[0] == "info"
 	if err != nil && !management {
 		return fail(err)
 	}
@@ -392,16 +411,26 @@ func run() int {
 	if limaembed.Run(args) {
 		return 0
 	}
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	switch args[0] {
+	case "proxy-start", "stop", "up", "setup", "update-tools":
+		if err := ensureNoRunningController(profile, args[0]); err != nil {
+			return fail(err)
+		}
+	}
+
 	if args[0] == "proxy-start" || args[0] == "proxy-stop" {
-		if err := proxyCommand(args[0], filepath.Dir(path), cfg); err != nil {
+		if err := proxyCommand(ctx, args[0], profile, cfg); err != nil {
 			return fail(err)
 		}
 		return 0
 	}
 	// Every Cage operation targets this profile's one persistent environment.
 	switch args[0] {
-	case "up", "login", "shell", "run", "claude", "stop", "doctor", "access", "name", "update-tools":
-		directory := cage.EnvironmentDir(filepath.Dir(path))
+	case "up", "login", "shell", "run", "claude", "stop", "doctor", "access", "info", "name", "update-tools":
+		directory := cage.EnvironmentDir(profile)
 		if err := os.MkdirAll(directory, 0700); err != nil {
 			return fail(err)
 		}
@@ -410,16 +439,18 @@ func run() int {
 		}
 	}
 	if management {
-		code := cli.Main(args, cli.Stdio())
+		code := cli.MainContext(ctx, args, cli.Stdio())
 		if code == 0 && args[0] == "stop" && !keepProxy {
-			if err := managedproxy.Stop(filepath.Dir(path)); err != nil {
+			if err := managedproxy.Stop(profile); err != nil {
 				return fail(err)
 			}
 		}
 		return code
 	}
-	if err := cfg.RequireManagedProxy(filepath.Dir(path)); err != nil {
-		return fail(err)
+	if args[0] == "check" {
+		if err := cfg.RequireManagedProxy(profile); err != nil {
+			return fail(err)
+		}
 	}
 	if err := cfg.CheckRunning(state); err != nil {
 		return fail(err)
@@ -431,7 +462,7 @@ func run() int {
 			return fail(err)
 		}
 		client := &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{DialContext: e.DialContext, Proxy: nil}}
-		req, _ := http.NewRequestWithContext(context.Background(), "GET", "https://1.1.1.1/cdn-cgi/trace", nil)
+		req, _ := http.NewRequestWithContext(ctx, "GET", "https://1.1.1.1/cdn-cgi/trace", nil)
 		r, err := client.Do(req)
 		if err != nil {
 			return fail(fmt.Errorf("proxy transport check failed (no direct fallback)"))
@@ -445,12 +476,12 @@ func run() int {
 	}
 	if args[0] == "setup" {
 		if cfg.GuestProfile == nil {
-			loc, e := cage.GetStorageLocation(filepath.Dir(path))
+			loc, e := cage.GetStorageLocation(profile)
 			if e != nil {
 				return fail(e)
 			}
 			if !loc.HasEnvironment {
-				cfg.GuestProfile, e = guestprofile.Create(filepath.Dir(path), guestprofile.Options{})
+				cfg.GuestProfile, e = guestprofile.Create(profile, guestprofile.Options{})
 				if e != nil {
 					return fail(e)
 				}
@@ -466,27 +497,30 @@ func run() int {
 		if resourceErr != nil {
 			return fail(resourceErr)
 		}
-		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", "24", "--preinstall=node,python,chromium,gh,claude"}, args[1:]...)
+		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", "24", "--preinstall=node,python,chromium,gh,claude,code-server,code-claude"}, args[1:]...)
 	}
 	if args[0] == "up" || args[0] == "login" {
-		result := cli.Main([]string{"run", "true"}, cli.Stdio())
+		result := cli.MainContext(ctx, []string{"run", "true"}, cli.Stdio())
 		if result != 0 {
 			return result
 		}
-		if err := workbench.StartGuestServices(context.Background(), path, os.Stdout, os.Stderr); err != nil {
+		if err := workbench.StartGuestServices(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
-		fmt.Println("Lady Box local services are ready. Open Lady Box or run ladybox desktop to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
+		fmt.Println("LadyBox local services are ready. Open LadyBox or run ladybox desktop to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
 		if args[0] == "login" {
-			return cli.Main([]string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
+			return cli.MainContext(ctx, []string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
 		}
 		return 0
 	}
 	if args[0] == "update-tools" {
-		if result := cli.Main([]string{"run", "true"}, cli.Stdio()); result != 0 {
+		if result := cli.MainContext(ctx, []string{"run", "true"}, cli.Stdio()); result != 0 {
 			return result
 		}
-		if err := workbench.RunMaintenanceScript(context.Background(), path, cage.ToolsUpdateScript(), os.Stdout, os.Stderr); err != nil {
+		if err := workbench.RunMaintenanceScript(ctx, path, cage.ToolsUpdateScript(), os.Stdout, os.Stderr); err != nil {
+			return fail(err)
+		}
+		if err := workbench.StartGuestServices(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -494,11 +528,11 @@ func run() int {
 	if args[0] == "access" {
 		args = []string{"run", "bash", "-c", `printf 'Browser password: '; cat "$HOME/.config/workbench/browser-password"; printf '\n'`}
 	}
-	allowed := map[string]bool{"setup": true, "run": true, "shell": true, "claude": true, "stop": true, "list": true, "doctor": true, "info": true, "name": true}
+	allowed := map[string]bool{"setup": true, "run": true, "shell": true, "claude": true, "stop": true, "list": true, "status": true, "doctor": true, "info": true, "name": true}
 	if !allowed[args[0]] {
-		return fail(fmt.Errorf("unknown cage command %q; see cage help", args[0]))
+		return fail(fmt.Errorf("unknown ladybox command %q; see ladybox help", args[0]))
 	}
-	return cli.Main(args, cli.Stdio())
+	return cli.MainContext(ctx, args, cli.Stdio())
 }
 
 // Service assets exceed Windows' command-line limit. Give only this internal
@@ -514,15 +548,492 @@ func fail(err error) int {
 	return 1
 }
 
+func failUsage(err error) int {
+	diagnostics.Log("error", "command", err.Error())
+	fmt.Fprintln(os.Stderr, strings.TrimSpace(err.Error()))
+	return 2
+}
+
+var cliJobIDRe = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+
+func isControllerManagedChild(rec *core.ControlFile) bool {
+	if rec != nil && rec.PID > 0 && os.Getppid() == rec.PID {
+		return true
+	}
+	return cliJobIDRe.MatchString(os.Getenv(cage.JobEnv))
+}
+
+func ensureNoRunningController(profile, command string) error {
+	var rec *core.ControlFile
+	if client, err := core.OpenController(profile); err == nil {
+		copyRec := client.Record
+		rec = &copyRec
+		client.Close()
+	}
+	if isControllerManagedChild(rec) {
+		return nil
+	}
+	running := false
+	lockPath := filepath.Join(profile, "control.lock")
+	free, lockErr := core.ControllerLockStatus(profile)
+	switch {
+	case lockErr == nil && !free:
+		running = true
+	case lockErr != nil:
+		running = rec != nil && rec.PID > 0 && rec.PID != os.Getpid() && core.ProcessExists(rec.PID)
+	default:
+		if _, statErr := os.Lstat(lockPath); os.IsNotExist(statErr) {
+			running = rec != nil && rec.PID > 0 && rec.PID != os.Getpid() && core.ProcessExists(rec.PID)
+		}
+	}
+	if !running {
+		return nil
+	}
+	switch command {
+	case "proxy-start":
+		return errors.New("检测到 LadyBox 桌面端控制服务正在运行。为避免并发覆写代理配置或导致桌面端状态失同步，请在 LadyBox 桌面端中切换/启停代理，或先退出桌面端后再执行 ladybox proxy-start。")
+	case "stop":
+		return errors.New("检测到 LadyBox 桌面端控制服务正在运行。为避免绕过桌面端资源清理（代理桥接、共享目录与终端/IDE 状态），请在 LadyBox 桌面端中停止环境，或先退出桌面端后再执行 ladybox stop。")
+	default:
+		return fmt.Errorf("检测到 LadyBox 桌面端控制服务正在运行。为避免与桌面端并发修改配置或环境状态，请在 LadyBox 桌面端中操作，或先退出桌面端后再执行 ladybox %s。", command)
+	}
+}
+
+// initConfigFile atomically creates path exclusively via a same-directory
+// temporary file, fsync, and os.Link so ENOSPC or interruption never leaves a
+// truncated 0-byte config.json behind.
+func initConfigFile(path string) error {
+	dir := filepath.Dir(path)
+	if err := host.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("configuration already exists: %s: %w", path, os.ErrExist)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(cage.DefaultConfig()); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.json.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := host.ProtectFile(tmpPath); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(tmpPath, path); err != nil {
+		return err
+	}
+	syncDirectory(dir)
+	return nil
+}
+
+func extractConnectionFlag(args []string) ([]string, string, error) {
+	if len(args) == 0 {
+		return args, "", nil
+	}
+	out := make([]string, 0, len(args))
+	out = append(out, args[0])
+	connection := ""
+	seen := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			out = append(out, args[i+1:]...)
+			break
+		}
+		if arg == "--connection" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				return nil, "", errors.New("missing file connection identity")
+			}
+			if seen {
+				return nil, "", errors.New("duplicate --connection option")
+			}
+			connection, seen = args[i+1], true
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--connection=") {
+			val := strings.TrimPrefix(arg, "--connection=")
+			if val == "" {
+				return nil, "", errors.New("missing file connection identity")
+			}
+			if seen {
+				return nil, "", errors.New("duplicate --connection option")
+			}
+			connection, seen = val, true
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out, connection, nil
+}
+
+func parseStopArgs(args []string) ([]string, bool, error) {
+	out := []string{args[0]}
+	keepProxy := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			out = append(out, args[i+1:]...)
+			break
+		}
+		if arg == "--keep-proxy" {
+			keepProxy = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			return nil, false, fmt.Errorf("unknown stop option: %s", arg)
+		}
+		out = append(out, arg)
+	}
+	return out, keepProxy, nil
+}
+
+var (
+	openBrowserGraceTimeout   = 2 * time.Second
+	openDarwinTimeout         = 5 * time.Second
+	launchFileCleanupDelay    = 30 * time.Second
+	launchFileStaleAge        = 2 * time.Minute
+	launchBrowserCommand      = defaultLaunchBrowser
+	scheduleLaunchFileCleanup = defaultScheduleLaunchFileCleanup
+)
+
 func openWorkbench(address string) error {
+	profileDir, err := defaultLaunchProfileDir()
+	if err != nil {
+		return err
+	}
+	return openWorkbenchInDir(profileDir, address)
+}
+
+func defaultLaunchProfileDir() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv(cage.ConfigEnv)); configured != "" {
+		abs, err := filepath.Abs(configured)
+		if err != nil {
+			return "", errors.New("无法解析 LadyBox 私有配置目录")
+		}
+		return filepath.Dir(abs), nil
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".ladybox"), nil
+	}
+	if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+		return filepath.Join(cacheDir, "ladybox"), nil
+	}
+	return "", errors.New("无法定位用户私有目录以创建启动跳转文件")
+}
+
+func openWorkbenchInDir(profileDir, address string) error {
+	htmlPath, fileURL, err := writeWorkbenchRedirectFile(profileDir, address)
+	if err != nil {
+		return err
+	}
+	if err := launchBrowserCommand(fileURL); err != nil {
+		_ = os.Remove(htmlPath)
+		return err
+	}
+	scheduleLaunchFileCleanup(profileDir, htmlPath)
+	return nil
+}
+
+func buildWorkbenchRedirectHTML(address string) ([]byte, error) {
+	jsURL, err := json.Marshal(address)
+	if err != nil {
+		return nil, err
+	}
+	escapedURL := html.EscapeString(address)
+	var buf bytes.Buffer
+	buf.WriteString("<!doctype html>\n")
+	buf.WriteString("<html lang=\"en\">\n<head>\n")
+	buf.WriteString("<meta charset=\"utf-8\">\n")
+	buf.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
+	buf.WriteString("<meta http-equiv=\"Cache-Control\" content=\"no-store\">\n")
+	buf.WriteString("<meta http-equiv=\"refresh\" content=\"0;url=")
+	buf.WriteString(escapedURL)
+	buf.WriteString("\">\n")
+	buf.WriteString("<title>Opening LadyBox</title>\n")
+	buf.WriteString("<script>window.location.replace(")
+	buf.Write(jsURL)
+	buf.WriteString(");</script>\n")
+	buf.WriteString("</head>\n<body>\n")
+	buf.WriteString("<p>Opening LadyBox… <a href=\"")
+	buf.WriteString(escapedURL)
+	buf.WriteString("\" rel=\"noreferrer\">Continue</a></p>\n")
+	buf.WriteString("</body>\n</html>\n")
+	return buf.Bytes(), nil
+}
+
+func localFileURL(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	slashed := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String(), nil
+}
+
+func isManagedLaunchHTMLName(name string) bool {
+	return strings.HasPrefix(name, "workbench-") && strings.HasSuffix(name, ".html")
+}
+
+func cleanupStaleLaunchFiles(launchDir string, maxAge time.Duration) {
+	if maxAge <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(launchDir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !isManagedLaunchHTMLName(name) {
+			continue
+		}
+		candidate := filepath.Join(launchDir, name)
+		st, statErr := os.Lstat(candidate)
+		if statErr != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		if st.ModTime().Before(cutoff) {
+			_ = os.Remove(candidate)
+		}
+	}
+}
+
+func writeWorkbenchRedirectFile(profileDir, address string) (htmlPath, fileURL string, err error) {
+	if strings.ContainsAny(address, "\r\n\x00") {
+		return "", "", errors.New("refusing to open invalid workbench URL")
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", "", errors.New("refusing to open invalid workbench URL")
+	}
+	if strings.TrimSpace(profileDir) == "" {
+		return "", "", errors.New("refusing to write launch redirect outside private profile")
+	}
+	launchDir := filepath.Join(profileDir, "launch")
+	if err := host.EnsurePrivateDir(launchDir); err != nil {
+		return "", "", errors.New("无法创建私有启动目录")
+	}
+	cleanupStaleLaunchFiles(launchDir, launchFileStaleAge)
+
+	content, err := buildWorkbenchRedirectHTML(address)
+	if err != nil {
+		return "", "", errors.New("无法生成启动跳转文件")
+	}
+	tmp, err := os.CreateTemp(launchDir, "workbench-*.html")
+	if err != nil {
+		return "", "", errors.New("无法创建启动跳转文件")
+	}
+	tmpPath := tmp.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return "", "", errors.New("无法保护启动跳转文件权限")
+	}
+	if err := host.ProtectFile(tmpPath); err != nil {
+		_ = tmp.Close()
+		return "", "", errors.New("无法保护启动跳转文件权限")
+	}
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return "", "", errors.New("无法写入启动跳转文件")
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", "", errors.New("无法保存启动跳转文件")
+	}
+	if err := tmp.Close(); err != nil {
+		return "", "", errors.New("无法关闭启动跳转文件")
+	}
+	fileURL, err = localFileURL(tmpPath)
+	if err != nil {
+		return "", "", errors.New("无法构造启动跳转路径")
+	}
+	keep = true
+	return tmpPath, fileURL, nil
+}
+
+func defaultLaunchBrowser(target string) error {
 	if runtime.GOOS == "windows" {
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", address).Start()
+		cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+		if err := cmd.Start(); err != nil {
+			return errors.New("failed to launch browser via rundll32.exe")
+		}
+		_ = cmd.Process.Release()
+		return nil
 	}
-	command := "xdg-open"
 	if runtime.GOOS == "darwin" {
-		command = "open"
+		return runBrowserWithTimeout("open", []string{target}, openDarwinTimeout)
 	}
-	return exec.Command(command, address).Run()
+	return startDetachedBrowser("xdg-open", []string{target}, openBrowserGraceTimeout)
+}
+
+func defaultScheduleLaunchFileCleanup(profileDir, htmlPath string) {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	cmd := exec.Command(exe, "cleanup-launch-file", htmlPath)
+	configureRelayCommand(cmd)
+	cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+filepath.Join(profileDir, "config.json"))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	if err := cmd.Start(); err == nil && cmd.Process != nil {
+		_ = cmd.Process.Release()
+	}
+}
+
+func cleanupLaunchFileCommand(profileDir, targetPath string) int {
+	launchDir, err := filepath.Abs(filepath.Join(profileDir, "launch"))
+	if err != nil {
+		return 1
+	}
+	target, err := filepath.Abs(targetPath)
+	if err != nil {
+		return 1
+	}
+	if filepath.Dir(target) != launchDir || !isManagedLaunchHTMLName(filepath.Base(target)) {
+		return 1
+	}
+	st, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return 1
+	}
+	if launchFileCleanupDelay > 0 {
+		time.Sleep(launchFileCleanupDelay)
+	}
+	st, err = os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return 1
+	}
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 1
+	}
+	return 0
+}
+
+func runBrowserWithTimeout(command string, args []string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("browser launcher %s timed out", command)
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("browser launcher %s exited with status %d", command, exitErr.ExitCode())
+		}
+		return fmt.Errorf("failed to launch browser via %s", command)
+	}
+	return nil
+}
+
+// startDetachedBrowser starts a browser launcher such as xdg-open without
+// blocking indefinitely if the desktop environment keeps xdg-open attached to
+// the spawned browser process. Immediate launch failures within grace are still
+// reported with sanitized errors that never leak URL fragments or tickets.
+func startDetachedBrowser(command string, args []string, grace time.Duration) error {
+	cmd := exec.Command(command, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("failed to launch browser via %s", command)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return fmt.Errorf("browser launcher %s exited with status %d", command, exitErr.ExitCode())
+			}
+			return fmt.Errorf("browser launcher %s failed", command)
+		}
+		return nil
+	case <-timer.C:
+		return nil
+	}
+}
+
+var relayGraceTimeout = 10 * time.Second
+
+func waitRelayCommand(cmd *exec.Cmd, signals <-chan os.Signal, grace time.Duration, source string) (forwarded os.Signal, escalated bool, err error) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case sig := <-signals:
+			forwarded = sig
+			_ = signalRelayProcess(cmd.Process, sig)
+			if grace <= 0 {
+				grace = 10 * time.Second
+			}
+			timer := time.NewTimer(grace)
+			defer timer.Stop()
+			select {
+			case <-done:
+				return
+			case <-signals:
+				escalated = true
+				diagnostics.Log("error", source, "second stop signal received; escalating to SIGKILL")
+				_ = forceKillRelayProcess(cmd.Process)
+			case <-timer.C:
+				escalated = true
+				diagnostics.Log("error", source, "process did not exit within grace period; escalating to SIGKILL")
+				_ = forceKillRelayProcess(cmd.Process)
+			}
+		case <-done:
+		}
+	}()
+	err = cmd.Wait()
+	close(done)
+	wg.Wait()
+	return forwarded, escalated, err
 }
 
 // Relay owns stdout/stderr capture outside the child so a Go runtime panic or
@@ -537,12 +1048,12 @@ func relay(configPath, kind string) int {
 		}
 		cmd = exec.Command(exe, "serve")
 	} else if kind == "proxy" {
-		core, err := managedproxy.CorePath()
+		coreBin, err := managedproxy.CorePath()
 		if err != nil {
 			return fail(err)
 		}
 		profile := filepath.Dir(configPath)
-		cmd = exec.Command(core, "-d", managedproxy.Dir(profile), "-f", filepath.Join(managedproxy.Dir(profile), "config.yaml"))
+		cmd = exec.Command(coreBin, "-d", managedproxy.Dir(profile), "-f", filepath.Join(managedproxy.Dir(profile), "config.yaml"))
 		source = "proxy"
 	} else {
 		return 2
@@ -559,27 +1070,12 @@ func relay(configPath, kind string) int {
 		return fail(err)
 	}
 	diagnostics.Log("info", source, "process started")
-	signals := make(chan os.Signal, 1)
+	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	var forwarded os.Signal
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		select {
-		case sig := <-signals:
-			forwarded = sig
-			_ = cmd.Process.Signal(sig)
-		case <-done:
-		}
-	}()
-	err := cmd.Wait()
-	close(done)
-	wg.Wait()
+	forwarded, escalated, err := waitRelayCommand(cmd, signals, relayGraceTimeout, source)
 	if err != nil {
-		if expectedRelayStop(err, forwarded) {
+		if !escalated && expectedRelayStop(err, forwarded) {
 			diagnostics.Log("info", source, "process stopped on request")
 			return 0
 		}

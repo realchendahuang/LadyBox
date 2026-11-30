@@ -1,18 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
+import { useWindowVisibility } from "./window-visibility";
 
 export interface EnvironmentClockProps {
   timezone?: string;
   clock12Hour?: boolean;
+  active?: boolean;
 }
 
 /** Renders a live-updating status bar clock in the guest environment's timezone. */
-export function EnvironmentClock({ timezone, clock12Hour = false }: EnvironmentClockProps) {
+export function EnvironmentClock({
+  timezone,
+  clock12Hour = false,
+  active = true,
+}: EnvironmentClockProps) {
+  const windowVisible = useWindowVisibility();
+  const effectiveActive = active && windowVisible;
   const [now, setNow] = useState<number>(Date.now);
 
   const formatter = useMemo(() => {
     if (!timezone) return null;
     try {
-      return new Intl.DateTimeFormat("en-GB", {
+      return new Intl.DateTimeFormat("zh-CN", {
         timeZone: timezone,
         weekday: "short",
         hour: "2-digit",
@@ -25,6 +33,7 @@ export function EnvironmentClock({ timezone, clock12Hour = false }: EnvironmentC
   }, [timezone, clock12Hour]);
 
   useEffect(() => {
+    if (!effectiveActive) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
       if (timer !== undefined) clearTimeout(timer);
@@ -34,13 +43,11 @@ export function EnvironmentClock({ timezone, clock12Hour = false }: EnvironmentC
     };
     update();
     window.addEventListener("focus", update);
-    document.addEventListener("visibilitychange", update);
     return () => {
       if (timer !== undefined) clearTimeout(timer);
       window.removeEventListener("focus", update);
-      document.removeEventListener("visibilitychange", update);
     };
-  }, []);
+  }, [effectiveActive]);
 
   const label = formatter ? `当地时间（${timezone}）` : "当地时间：时区不可用";
   return (
@@ -52,8 +59,14 @@ export function EnvironmentClock({ timezone, clock12Hour = false }: EnvironmentC
       {formatter
         ? formatter
             .formatToParts(now)
-            .map(({ type, value }) => (type === "dayPeriod" ? value.toUpperCase() : value))
+            .map(({ type, value }) => {
+              if (type === "weekday") return `${value} `;
+              if (type === "dayPeriod") return value.toUpperCase();
+              return value;
+            })
             .join("")
+            .replace(/\s+/g, " ")
+            .trim()
         : "--:--"}
     </time>
   );

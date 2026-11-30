@@ -6,15 +6,98 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
+
+ATTACHMENTS_MAX_AGE_SECONDS = 7 * 86400
+ATTACHMENTS_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+
+
+def _attachment_size(path):
+    total = 0
+    try:
+        info = path.lstat()
+    except OSError:
+        return 0
+    if info.st_mode & 0o170000 == 0o120000:
+        return 0
+    if path.is_file():
+        return info.st_size
+    if path.is_dir():
+        for root, _, filenames in os.walk(path, followlinks=False):
+            for filename in filenames:
+                try:
+                    st = os.lstat(os.path.join(root, filename))
+                    if st.st_mode & 0o170000 == 0o100000:
+                        total += st.st_size
+                except OSError:
+                    continue
+    return total
+
+
+def prune_attachments(directory, max_age_seconds=ATTACHMENTS_MAX_AGE_SECONDS, max_total_bytes=ATTACHMENTS_MAX_TOTAL_BYTES, now=None):
+    base = Path(directory)
+    if not base.is_dir() or base.is_symlink():
+        return
+    now_ts = time.time() if now is None else float(now)
+    entries = []
+    try:
+        for entry in base.iterdir():
+            if entry.is_symlink():
+                continue
+            if entry.name == 'files' and entry.is_dir():
+                try:
+                    for sub in entry.iterdir():
+                        if sub.is_symlink():
+                            continue
+                        try:
+                            entries.append((sub.lstat().st_mtime, _attachment_size(sub), sub))
+                        except OSError:
+                            continue
+                except OSError:
+                    continue
+            else:
+                try:
+                    entries.append((entry.lstat().st_mtime, _attachment_size(entry), entry))
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+    def remove_entry(target):
+        try:
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    kept = []
+    total_bytes = 0
+    for mtime, size, target in entries:
+        if max_age_seconds > 0 and (now_ts - mtime) > max_age_seconds:
+            remove_entry(target)
+        else:
+            kept.append((mtime, size, target))
+            total_bytes += size
+    if max_total_bytes > 0 and total_bytes > max_total_bytes:
+        kept.sort(key=lambda item: item[0])
+        for _mtime, size, target in kept:
+            if total_bytes <= max_total_bytes:
+                break
+            remove_entry(target)
+            total_bytes -= size
 
 
 def save_image(data):
     directory = Path.home() / '.local/share/workbench/attachments'
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    prune_attachments(directory)
     fd, path = tempfile.mkstemp(prefix='image-', suffix='.png', dir=directory)
     try:
         with os.fdopen(fd, 'wb') as stream:

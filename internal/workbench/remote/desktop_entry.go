@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
+
+var desktopOwnerPollInterval = 250 * time.Millisecond
 
 // DesktopOwnerRequest registers a desktop shell window PID using the controller launcher token.
 type DesktopOwnerRequest struct {
@@ -96,6 +99,9 @@ func DesktopEntry(fullConfig string, opts DesktopOptions) (DesktopResult, error)
 		cmd := exec.Command(exe, "serve-desktop")
 		cmd.Dir = profile
 		cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+fullConfig)
+		if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
+			cmd.Env = append(cmd.Env, "AGENT_VM_NOTIFY=0")
+		}
 		core.DetachController(cmd)
 		if err := cmd.Start(); err != nil {
 			return err
@@ -162,7 +168,7 @@ func (s *Service) watchDesktopOwners(ctx context.Context) error {
 		s.windowOwners[initial] = true
 		s.ownerMu.Unlock()
 	}
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(desktopOwnerPollInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -178,12 +184,36 @@ func (s *Service) watchDesktopOwners(ctx context.Context) error {
 			}
 			exit := hadOwners && len(s.windowOwners) == 0
 			s.ownerMu.Unlock()
-			if exit && s.deps.Runtime != nil {
-				s.deps.Runtime.SetClosing(true)
-				s.deps.Runtime.Shutdown()
+			if exit {
+				if s.deps.Runtime != nil {
+					s.deps.Runtime.SetClosing(true)
+				}
+				s.releaseOwnedIdleLocal()
+				if s.deps.Runtime != nil {
+					s.deps.Runtime.Shutdown()
+				}
 				return nil
 			}
 		}
+	}
+}
+
+func (s *Service) releaseOwnedIdleLocal() {
+	if s.desktop == nil {
+		return
+	}
+	// Close active gateway sessions first so upstream keep-alive connections to the
+	// local controller drop before requesting graceful idle handoff.
+	s.desktop.close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	released, err := s.desktop.ReleaseOwnedIdle(ctx)
+	if err != nil {
+		s.logger.Debug("skipping idle local controller release on desktop exit", slog.Any("error", err))
+		return
+	}
+	if released {
+		s.logger.Info("released idle local controller after desktop windows exited")
 	}
 }
 

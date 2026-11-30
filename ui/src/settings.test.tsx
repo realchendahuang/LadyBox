@@ -1,8 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getPresetDisplayName } from "./appearance-presets";
+import { DiagnosticBoundary, DiagnosticSettings } from "./diagnostic-settings";
+import { EnvironmentCache } from "./environment-cache";
+import { EnvironmentClock } from "./environment-clock";
 import { MotionRoot } from "./motion";
-import { resolveInitialSection, SettingsPanel, type SettingsValues } from "./settings";
+import {
+  getVisibleWorkbenchShortcuts,
+  resolveInitialSection,
+  SettingsPanel,
+  type SettingsValues,
+} from "./settings";
 import { useClientContextStore } from "./stores";
 
 const mockApi = vi.fn();
@@ -56,6 +65,10 @@ function makeCurrentSettings(overrides: Partial<SettingsValues> = {}): SettingsV
     workspace: "/Users/dev/LadyBox",
     ...overrides,
   };
+}
+
+function ExplodingChild(): never {
+  throw new Error("boom");
 }
 
 describe("SettingsPanel", () => {
@@ -282,11 +295,11 @@ describe("SettingsPanel", () => {
     );
 
     expect(screen.getByRole("heading", { name: "资源与存储" })).toBeInTheDocument();
-    expect(await screen.findByLabelText("内存上限（GiB）")).toHaveValue(6);
+    expect(await screen.findByLabelText("内存上限（GB）")).toHaveValue(6);
     expect(await screen.findByLabelText("本机环境存储")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "维护与诊断" }));
-    expect(screen.getByRole("heading", { name: "维护与诊断" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "维护与诊断" })).toBeInTheDocument();
     expect(await screen.findByText("156.0.8078.79")).toBeInTheDocument();
     expect(screen.getByText("4.146.0 · Code 1.146.0")).toBeInTheDocument();
     expect(screen.getByText("2.1.330")).toBeInTheDocument();
@@ -334,7 +347,7 @@ describe("SettingsPanel", () => {
 
     // Search dialog closes, switches to 网络与代理, and highlights 加密 DNS row.
     expect(screen.queryByTestId("settings-search-dialog")).toBeNull();
-    expect(screen.getByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
     await waitFor(() => {
       const targetRow = container.querySelector('[data-settings-search-id="network.dnsUrl"]');
       expect(targetRow).not.toBeNull();
@@ -344,6 +357,8 @@ describe("SettingsPanel", () => {
     // Cmd/Ctrl+K toggles dialog back open and Escape closes it without closing SettingsPanel.
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(await screen.findByTestId("settings-search-dialog")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("settings-search-input"), { target: { value: "Magpie" } });
+    expect(screen.getByRole("option", { name: /添加与切换自定义供应商/ })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByTestId("settings-search-input"), { key: "Escape" });
     expect(screen.queryByTestId("settings-search-dialog")).toBeNull();
     expect(screen.getByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
@@ -392,21 +407,21 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    const memInput = await screen.findByLabelText("内存上限（GiB）");
+    const memInput = await screen.findByLabelText("内存上限（GB）");
     const cpuInput = screen.getByLabelText("CPU 逻辑核心数");
     expect(memInput).toHaveValue(8);
     expect(cpuInput).toHaveValue(4);
 
     // Reduced-motion mode must render static poster equipment images rather than animated loops.
-    const memoryImg = screen.getByAltText("内存能量瓶") as HTMLImageElement;
-    const cpuImg = screen.getByAltText("算力水晶核") as HTMLImageElement;
-    const vaultImg = await screen.findByAltText("环境存储宝库");
+    const memoryImg = screen.getByAltText("内存上限") as HTMLImageElement;
+    const cpuImg = screen.getByAltText("CPU 核心") as HTMLImageElement;
+    const vaultImg = await screen.findByAltText("环境存储");
     expect(memoryImg.src).toContain("memory_vessel-poster");
     expect(cpuImg.src).toContain("cpu_core-poster");
     expect((vaultImg as HTMLImageElement).src).toContain("storage_vault-poster");
 
     // Clicking a memory preset chip and CPU crystal core pip updates inputs and enables Save.
-    fireEvent.click(screen.getByRole("button", { name: "16G" }));
+    fireEvent.click(screen.getByRole("button", { name: "16 GB" }));
     expect(memInput).toHaveValue(16);
 
     fireEvent.click(screen.getByRole("button", { name: "设为 6 核" }));
@@ -494,10 +509,11 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    const memInput = await screen.findByLabelText("内存上限（GiB）");
+    const memInput = await screen.findByLabelText("内存上限（GB）");
     expect(memInput).toHaveValue(8);
-    fireEvent.click(screen.getByRole("button", { name: "16G" }));
+    fireEvent.click(screen.getByRole("button", { name: "16 GB" }));
     expect(memInput).toHaveValue(16);
+    expect(screen.getByText("算力配额修改待保存")).toBeInTheDocument();
 
     // Declining confirmation keeps user on resources section
     fireEvent.click(screen.getByRole("button", { name: "语言与时区" }));
@@ -507,7 +523,7 @@ describe("SettingsPanel", () => {
     // Confirming discard switches to region section
     fireEvent.click(screen.getByRole("button", { name: "语言与时区" }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("heading", { name: "语言与时区" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "语言与时区" })).toBeInTheDocument();
 
     // External current update syncs cleanly into clean draft (no false dirty bar)
     rerender(
@@ -533,5 +549,782 @@ describe("SettingsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "安全东八区 · 新加坡" }));
     expect(screen.queryByText("探测失败")).toBeNull();
     expect(screen.getByRole("combobox", { name: "系统时区" })).toHaveValue("Asia/Singapore");
+  });
+
+  it("shows non-blocking optional proxy banners, offline running banner, and account proxy hint", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, port: 17896, sources: [] };
+      }
+      return {};
+    });
+
+    const onStartEnvironment = vi.fn();
+    const client = makeTestClient();
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: false, vm_running: false, job: { running: false } }}
+            setupProxy={true}
+            autoOpenAddSource={true}
+            onStartEnvironment={onStartEnvironment}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("未配置代理")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "添加节点来源" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "直接启动离线环境" }));
+    expect(onStartEnvironment).toHaveBeenCalledTimes(1);
+
+    // Offline running state hides redundant explanatory banner
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true, job: { running: false } }}
+            setupProxy={true}
+            onStartEnvironment={onStartEnvironment}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText(/当前环境处于离线模式/)).toBeNull();
+
+    // Proxy ready and stopped banner
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: false, vm_running: false, job: { running: false } }}
+            setupProxy={false}
+            onStartEnvironment={onStartEnvironment}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("代理已就绪")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "立即启动环境" }));
+    expect(onStartEnvironment).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows compact proxy status inside Claude accounts section when proxy is not configured", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, port: 17896, sources: [] };
+      }
+      return {};
+    });
+
+    const client = makeTestClient();
+    const claudeProfiles = {
+      accounts: [],
+      detected: null,
+      detectionStatus: "signed_out",
+      detectionError: undefined,
+      usageRunning: false,
+      usageUnavailable: undefined,
+      scheduling: { mode: "balanced" as const },
+      loginNotice: undefined,
+      sharedExitWarning: "",
+      exitNodes: [],
+      activeExitNode: "",
+      error: "",
+      load: vi.fn(async () => []),
+    };
+
+    render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true, job: { running: false } }}
+            setupProxy={true}
+            claudeProfiles={claudeProfiles}
+            initialSection="claude-accounts"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("未配置代理")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
+    expect(await screen.findByRole("heading", { name: "网络与代理" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "添加节点来源" })).toBeInTheDocument();
+  });
+
+  it("clarifies balloon memory pool vs cap, marks recommended allocation as 默认, supports cache purge, and refines zh-CN copy", async () => {
+    expect(getPresetDisplayName("codex", "light")).toBe("默认 · Claude 暖纸");
+    expect(getPresetDisplayName("codex", "dark")).toBe("默认 · Claude 炭灰");
+
+    const clockView = render(<EnvironmentClock timezone="Asia/Singapore" />);
+    expect(clockView.container.querySelector("time")?.textContent).toMatch(
+      /^周[一二三四五六日]\s\d{2}:\d{2}$/,
+    );
+    clockView.unmount();
+
+    const nowIso = new Date().toISOString();
+    let purged = false;
+    mockApi.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
+      if (path === "/environment/resources") {
+        return {
+          runtime: "lima",
+          running: true,
+          automatic: false,
+          memory_gib: 8,
+          cpus: 7,
+          min_memory_gib: 2,
+          max_memory_gib: 24,
+          min_cpus: 1,
+          max_cpus: 8,
+          recommended_memory_bytes: 8 * 1073741824,
+          recommended_cpus: 7,
+          configured_memory_bytes: 8 * 1073741824,
+          configured_cpus: 7,
+          observation: {
+            observed_at: nowIso,
+            cpu_percent: 14,
+            cpus: 7,
+            guest: {
+              total_bytes: Math.round(3.5 * 1073741824),
+              available_bytes: Math.round(1.2 * 1073741824),
+            },
+          },
+        };
+      }
+      if (path === "/environment/storage") {
+        return { directory: "/Users/dev/.ladybox/state", has_environment: true };
+      }
+      if (path === "/environment/versions") {
+        return {
+          controller: { version: "0.1.8" },
+          components: { status: "current" },
+          tools: {
+            proxy: { current: "", required: "v1.19.33" },
+          },
+        };
+      }
+      if (path === "/environment/cache/inventory") {
+        return {
+          plan_id: "plan-1",
+          items: [],
+          protected: [],
+          batches: purged
+            ? []
+            : [
+                {
+                  id: "0123456789abcdef0123456789abcdef",
+                  created_at: 1_760_000_000,
+                  count: 2,
+                  bytes: 10 * 1024 * 1024,
+                },
+              ],
+        };
+      }
+      if (path === "/environment/cache/purge") {
+        expect(body).toEqual({ batch: "0123456789abcdef0123456789abcdef" });
+        purged = true;
+        return {
+          version: 1,
+          status: "complete",
+          freed_bytes: 10 * 1024 * 1024,
+          outcomes: [{ id: "batch", reason: "已释放空间" }],
+        };
+      }
+      if (path === "/diagnostics") return { bytes: 1024, files: 1 };
+      if (path === "/client/about") return { version: "0.1.8", commit: "abcdef123456" };
+      return {};
+    });
+
+    const onConfirm = vi.fn(async () => true);
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings({ auto_timezone: true })}
+            status={{ ready: true, vm_running: true, local_vm_storage: true }}
+            setupProxy={true}
+            initialSection="resources"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    // Balloon memory distinguishes used, current elastic pool, and configured cap
+    expect(await screen.findByText("已用 2.3 GB")).toBeInTheDocument();
+    expect(screen.getByText("当前弹性池 3.5 GB（上限 8.0 GB）")).toBeInTheDocument();
+    // Recommended 8 GB / 7 核 shows 默认 even if backend automatic=false
+    expect(screen.getByText("默认")).toBeInTheDocument();
+    expect(screen.queryByText(/^自定义$/)).toBeNull();
+
+    // Maintenance: offline proxy shows 离线未启用 + cache batch supports permanent purge
+    fireEvent.click(screen.getByRole("button", { name: "维护与诊断" }));
+    expect(await screen.findByText("离线未启用")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "扫描" }));
+    const purgeBtn = await screen.findByRole("button", { name: "永久清理释放空间" });
+    fireEvent.click(purgeBtn);
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "永久清理恢复批次并释放空间？" }),
+      );
+      expect(mockApi).toHaveBeenCalledWith("/environment/cache/purge", {
+        batch: "0123456789abcdef0123456789abcdef",
+      });
+    });
+    expect(await screen.findByText("已永久清理并释放 10.0 MB")).toBeInTheDocument();
+
+    // Region: uses concise English labels without helper prose, and hides horizontal scrollbar in timezone popup
+    fireEvent.click(screen.getByRole("button", { name: "语言与时区" }));
+    expect(screen.getByRole("combobox", { name: "系统语言" })).toHaveTextContent("English (US)");
+    expect(screen.getByRole("combobox", { name: "网页首选语言" })).toHaveTextContent(
+      "English (US)",
+    );
+
+    // Switching to manual timezone and opening listbox must render overflow-x-hidden
+    fireEvent.click(screen.getByRole("button", { name: "安全东八区 · 新加坡" }));
+    const tzCombobox = screen.getByRole("combobox", { name: "系统时区" });
+    fireEvent.click(tzCombobox);
+    const tzListbox = await screen.findByRole("listbox", { name: "系统时区选项" });
+    expect(tzListbox.className).toContain("overflow-x-hidden");
+    expect(tzListbox.className).toContain("timezone-select-popup");
+
+    // Claude 账号 heading uses unified sans typography (no English-serif / Chinese-sans split)
+    fireEvent.click(screen.getByRole("button", { name: "Claude 账号" }));
+    const accountsHeading = await screen.findByRole("heading", { name: "Claude 账号" });
+    expect(accountsHeading.className).toContain("font-sans");
+    expect(accountsHeading.className).not.toContain("font-serif");
+
+    // General & About keep headings clean without explanatory subtitles
+    fireEvent.click(screen.getByRole("button", { name: "通用" }));
+    expect(await screen.findByRole("heading", { name: "通用" })).toBeInTheDocument();
+    expect(screen.queryByText(/并自动适配当前窗口大小/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    expect(await screen.findByRole("heading", { name: "关于" })).toBeInTheDocument();
+    expect(screen.queryByText(/检查 LadyBox 版本更新/)).toBeNull();
+  });
+
+  it("gates programmatic focus in SettingsPanel and SettingsSearch by focusModality", async () => {
+    mockApi.mockResolvedValue({});
+    const launcher = document.createElement("button");
+    launcher.textContent = "打开设置";
+    document.body.appendChild(launcher);
+
+    try {
+      // Pointer modality: opening Settings must NOT focus #settings-back, closing must NOT refocus launcher.
+      document.documentElement.dataset.focusModality = "pointer";
+      launcher.focus();
+      expect(document.activeElement).toBe(launcher);
+
+      const firstRender = render(
+        <QueryClientProvider client={makeTestClient()}>
+          <MotionRoot reducedMotion="always">
+            <SettingsPanel
+              current={makeCurrentSettings()}
+              status={{ ready: true, vm_running: true }}
+              onClose={vi.fn()}
+              onSaved={vi.fn()}
+              onConfirm={vi.fn(async () => true)}
+            />
+          </MotionRoot>
+        </QueryClientProvider>,
+      );
+
+      expect(document.activeElement).not.toBe(document.getElementById("settings-back"));
+
+      // Clicking outside SettingsSearch in pointer modality must NOT refocus search trigger button.
+      const searchBtn = screen.getByTestId("settings-search-open");
+      fireEvent.click(searchBtn);
+      expect(await screen.findByTestId("settings-search-dialog")).toBeInTheDocument();
+      fireEvent.mouseDown(document.body);
+      expect(screen.queryByTestId("settings-search-dialog")).toBeNull();
+      expect(document.activeElement).not.toBe(searchBtn);
+
+      firstRender.unmount();
+      expect(document.activeElement).not.toBe(launcher);
+
+      // Keyboard modality: opening Settings focuses #settings-back, closing restores launcher focus.
+      document.documentElement.dataset.focusModality = "keyboard";
+      launcher.focus();
+      const secondRender = render(
+        <QueryClientProvider client={makeTestClient()}>
+          <MotionRoot reducedMotion="always">
+            <SettingsPanel
+              current={makeCurrentSettings()}
+              status={{ ready: true, vm_running: true }}
+              onClose={vi.fn()}
+              onSaved={vi.fn()}
+              onConfirm={vi.fn(async () => true)}
+            />
+          </MotionRoot>
+        </QueryClientProvider>,
+      );
+
+      expect(document.activeElement).toBe(document.getElementById("settings-back"));
+      secondRender.unmount();
+      expect(document.activeElement).toBe(launcher);
+    } finally {
+      delete document.documentElement.dataset.focusModality;
+      launcher.remove();
+    }
+  });
+
+  it("disables tool updates with friendly Chinese explanation in offline/no-proxy mode and navigates to proxy setup", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/environment/versions") {
+        return {
+          controller: { version: "0.1.9" },
+          components: { status: "current" },
+          tools: {
+            claude: { current: "2.1.330", required: "官方最新" },
+            proxy: { current: "", required: "v1.19.33" },
+          },
+          tools_update_allowed: false,
+          tools_update_reason:
+            "当前为离线模式（未配置托管代理），无法在线更新工具；配置代理后可在线更新，或直接使用环境已内置工具。",
+        };
+      }
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, port: 17896, sources: [] };
+      }
+      if (path === "/diagnostics") return { bytes: 1024, files: 1 };
+      return {};
+    });
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true }}
+            setupProxy={true}
+            initialSection="maintenance"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    const updateToolsBtn = await screen.findByRole("button", { name: "更新工具" });
+    expect(updateToolsBtn).toBeDisabled();
+    expect(screen.queryByText(/当前为离线模式（未配置托管代理），无法在线更新工具/)).toBeNull();
+  });
+
+  it("renders DiagnosticBoundary crash fallback inside a full-screen opaque scrollable container", () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApi.mockResolvedValue({ bytes: 1024, files: 1 });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={makeTestClient()}>
+          <DiagnosticBoundary>
+            <ExplodingChild />
+          </DiagnosticBoundary>
+        </QueryClientProvider>,
+      );
+      const viewport = container.querySelector(".diagnostic-fallback-viewport");
+      expect(viewport).not.toBeNull();
+      expect(viewport?.className).toContain("bg-paper");
+      expect(viewport?.className).toContain("overflow-y-auto");
+      expect(viewport?.className).toContain("fixed");
+      expect(screen.getByRole("heading", { name: "工作台显示遇到异常" })).toBeInTheDocument();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("formats non-native DiagnosticSettings export errors via httpErrorMessage instead of raw HTML/English", async () => {
+    const savedFetch = globalThis.fetch;
+    mockApi.mockResolvedValue({ bytes: 2048, files: 2 });
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response("<html><body>502 Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+    ) as unknown as typeof fetch;
+
+    try {
+      render(
+        <QueryClientProvider client={makeTestClient()}>
+          <DiagnosticSettings />
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "导出诊断包" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("导出诊断日志失败（HTTP 502）");
+      expect(alert.textContent).not.toContain("<html>");
+    } finally {
+      globalThis.fetch = savedFetch;
+    }
+  });
+
+  it("preserves scanned EnvironmentCache inventory when purge fails and uses true-red BTN_QUIET_DANGER with danger confirm", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/environment/cache/inventory") {
+        return {
+          plan_id: "plan-keep",
+          items: [
+            {
+              id: "npm-cache",
+              title: "npm 缓存",
+              location: "/home/devuser/.npm",
+              reason: "可安全清理",
+              bytes: 5 * 1024 * 1024,
+              files: 12,
+              state: "ready",
+            },
+          ],
+          protected: [{ title: "登录凭据", present: 2 }],
+          batches: [
+            {
+              id: "batch-keep-1",
+              created_at: 1_760_000_000,
+              count: 1,
+              bytes: 3 * 1024 * 1024,
+            },
+          ],
+        };
+      }
+      if (path === "/environment/cache/purge") {
+        throw new Error("磁盘忙，请稍后重试");
+      }
+      return {};
+    });
+
+    const onConfirm = vi.fn(async () => true);
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <EnvironmentCache status={{ ready: true, job: { running: false } }} onConfirm={onConfirm} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "扫描" }));
+    expect(await screen.findByText("npm 缓存")).toBeInTheDocument();
+
+    const purgeBtn = screen.getByRole("button", { name: "永久清理释放空间" });
+    expect(purgeBtn.className).toContain("text-danger");
+    expect(purgeBtn.className).not.toContain("text-ink");
+
+    fireEvent.click(purgeBtn);
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "永久清理恢复批次并释放空间？",
+          danger: true,
+        }),
+      );
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("磁盘忙，请稍后重试");
+    // Existing scanned inventory must remain visible instead of forcing a full rescan
+    expect(screen.getByText("npm 缓存")).toBeInTheDocument();
+  });
+
+  it("hot-applies ExitPolicy changes without prompting to restart the running VM", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") {
+        return { active: true, running: true, core_available: true, port: 17896, sources: [] };
+      }
+      if (path === "/settings") {
+        return { id: "settings-exit-policy-hot" };
+      }
+      return {};
+    });
+
+    const onConfirm = vi.fn(async () => true);
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true, job: { running: false } }}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    const staticIpSwitch = await screen.findByRole("switch", { name: "静态 IP" });
+    fireEvent.click(staticIpSwitch);
+
+    expect(screen.getByText("有未保存修改")).toBeInTheDocument();
+    expect(screen.queryByText("需重启环境以生效")).toBeNull();
+    const saveBtn = screen.getByRole("button", { name: "保存设置" });
+    expect(screen.queryByRole("button", { name: "保存并重启" })).toBeNull();
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith(
+        "/settings",
+        expect.objectContaining({
+          exit_policy: expect.objectContaining({ mode: "static" }),
+        }),
+      );
+    });
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("renders scoped workbench shortcuts with complete platform-accurate entries", () => {
+    const macGroups = getVisibleWorkbenchShortcuts(true);
+    const macCommon = macGroups.find((g) => g.scope === "common")?.items ?? [];
+    const macWorkspace = macGroups.find((g) => g.scope === "workspace")?.items ?? [];
+    const macBrowser = macGroups.find((g) => g.scope === "browser")?.items ?? [];
+
+    expect(macCommon).toEqual(
+      expect.arrayContaining([
+        { label: "搜索设置", keyText: "⌘K" },
+        { label: "显示 / 隐藏侧栏", keyText: "⌘B" },
+        { label: "缩放（放大 / 缩小 / 重置）", keyText: "⌘±0" },
+        { label: "关闭窗口（保留环境）", keyText: "⇧⌘W" },
+        { label: "重载应用界面", keyText: "⌥⌘R" },
+      ]),
+    );
+    expect(macWorkspace).toEqual(
+      expect.arrayContaining([
+        { label: "新建对话", keyText: "⌘N" },
+        { label: "切换完整 IDE / 纯净对话", keyText: "⌘⇧E" },
+        { label: "显示 / 隐藏内置终端", keyText: "⌘J" },
+        { label: "新建内置终端", keyText: "⌘⇧↵" },
+      ]),
+    );
+    expect(macBrowser).toEqual(
+      expect.arrayContaining([
+        { label: "新建无痕网页", keyText: "⌘⇧N" },
+        { label: "聚焦地址栏", keyText: "⌘L" },
+        { label: "刷新当前网页", keyText: "⌘R" },
+      ]),
+    );
+
+    const winGroups = getVisibleWorkbenchShortcuts(false);
+    const winCommon = winGroups.find((g) => g.scope === "common")?.items ?? [];
+    const winBrowser = winGroups.find((g) => g.scope === "browser")?.items ?? [];
+    expect(winCommon.some((item) => item.keyText.includes("⌥"))).toBe(false);
+    expect(winCommon.some((item) => item.label === "重载应用界面")).toBe(false);
+    expect(winCommon).toEqual(
+      expect.arrayContaining([
+        { label: "搜索设置", keyText: "Ctrl+K" },
+        { label: "显示 / 隐藏侧栏", keyText: "Ctrl+B" },
+      ]),
+    );
+    expect(winBrowser).toEqual(
+      expect.arrayContaining([{ label: "刷新当前网页", keyText: "Ctrl+R" }]),
+    );
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true }}
+            initialSection="general"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "快捷键" }));
+    expect(screen.getByText("显示 / 隐藏内置终端")).toBeInTheDocument();
+    expect(screen.getByText("工作区与内置终端")).toBeInTheDocument();
+    expect(screen.getByText("隔离浏览器抽屉")).toBeInTheDocument();
+    expect(screen.getByText("新建无痕网页")).toBeInTheDocument();
+    expect(screen.getByText("聚焦地址栏")).toBeInTheDocument();
+    expect(screen.getByText("刷新当前网页")).toBeInTheDocument();
+  });
+
+  it("displays backend blocked reason beneath disabled EnvironmentCache items", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/environment/cache/inventory") {
+        return {
+          plan_id: "plan-blocked",
+          items: [
+            {
+              id: "browser-cache",
+              title: "浏览器 · Cache",
+              location: "~/.cache/chromium/Default/Cache",
+              reason: "相关客户端正在运行，缓存已保留；正常退出后可重新盘点。",
+              bytes: 544_900,
+              files: 18,
+              state: "blocked",
+            },
+            {
+              id: "npm-cache",
+              title: "npm 缓存",
+              location: "~/.npm/_cacache",
+              reason: "可再生成缓存；清理会保留恢复副本。",
+              bytes: 2 * 1024 * 1024,
+              files: 9,
+              state: "ready",
+            },
+          ],
+          protected: [],
+          batches: [],
+        };
+      }
+      return {};
+    });
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <EnvironmentCache
+          status={{ ready: true, job: { running: false } }}
+          onConfirm={vi.fn(async () => true)}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "扫描" }));
+    const blockedCheckbox = await screen.findByRole("checkbox", { name: "浏览器 · Cache" });
+    expect(blockedCheckbox).toBeDisabled();
+    expect(screen.getByText("暂不可清理")).toBeInTheDocument();
+    expect(
+      screen.getByText("相关客户端正在运行，缓存已保留；正常退出后可重新盘点。"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "npm 缓存" })).toBeEnabled();
+    expect(screen.queryByText("可再生成缓存；清理会保留恢复副本。")).toBeNull();
+  });
+
+  it("clears settings jobId deadlock when superseded by another job and re-checks busy after onConfirm", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { id: "settings-job-A" };
+      if (path === "/restore") return { id: "restore-job-1" };
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, port: 17896, sources: [] };
+      }
+      return {};
+    });
+
+    let resolveConfirm!: (value: boolean) => void;
+    const onConfirm = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveConfirm = resolve;
+          }),
+      );
+    const client = makeTestClient();
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{
+              ready: true,
+              vm_running: true,
+              can_restore: true,
+              job: { id: "prev-completed-job", running: false },
+            }}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    const dnsInput = await screen.findByLabelText("加密 DNS");
+    fireEvent.change(dnsInput, { target: { value: "https://dns.google/dns-query" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并重启" }));
+
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith(
+        "/settings",
+        expect.objectContaining({ dns_url: "https://dns.google/dns-query" }),
+      );
+    });
+    // Still holding prior completed job id -> must NOT falsely report superseded
+    expect(screen.queryByText(/已被新操作替代/)).toBeNull();
+
+    // Backend supersedes settings-job-A with stop-job-B -> jobId must clear immediately
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{
+              ready: true,
+              vm_running: true,
+              can_restore: true,
+              job: { id: "stop-job-B", kind: "stop", running: false },
+            }}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("当前配置任务已被新操作替代");
+    // Save button must recover from busy deadlock once stop-job-B is no longer running
+    const saveBtn = screen.getByRole("button", { name: "保存并重启" });
+    expect(saveBtn).toBeEnabled();
+
+    // Trigger save again; while confirm dialog is open, another job starts -> after confirm resolves true, MUST NOT call /settings
+    mockApi.mockClear();
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{
+              ready: true,
+              vm_running: true,
+              can_restore: true,
+              job: { id: "concurrent-job-C", kind: "restart", running: true },
+            }}
+            initialSection="network"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    resolveConfirm(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockApi).not.toHaveBeenCalledWith("/settings", expect.anything());
   });
 });

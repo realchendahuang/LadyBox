@@ -25,16 +25,19 @@ def resolve_socket(folder):
         digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
         candidate = RUNTIME_DIR / f"folder-{digest}.sock"
         if candidate.exists():
-            return candidate
+            return candidate, ""
+        # Never fall back to latest.sock when a specific folder was requested:
+        # doing so would dispatch commands into another open project window.
+        return None, "folder_socket_not_ready"
     default_sock = RUNTIME_DIR / "default.sock"
     latest_sock = RUNTIME_DIR / "latest.sock"
-    if not norm and default_sock.exists():
-        return default_sock
-    if latest_sock.exists():
-        return latest_sock.resolve()
     if default_sock.exists():
-        return default_sock
-    return None
+        return default_sock, ""
+    if latest_sock.exists():
+        resolved = latest_sock.resolve()
+        if resolved.exists():
+            return resolved, ""
+    return None, "ide_not_connected"
 
 
 def main():
@@ -48,9 +51,9 @@ def main():
         print(json.dumps({"ok": False, "error": "invalid_request"}))
         return 0
 
-    sock_path = resolve_socket(req.get("folder", ""))
+    sock_path, err_code = resolve_socket(req.get("folder", ""))
     if sock_path is None:
-        print(json.dumps({"ok": False, "error": "ide_not_connected"}))
+        print(json.dumps({"ok": False, "error": err_code or "ide_not_connected"}))
         return 0
 
     payload = {

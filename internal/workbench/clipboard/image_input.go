@@ -65,7 +65,7 @@ func (s *Service) pasteInputStart(c *gin.Context) {
 		result, err := s.guestFiles(ctx, "desktop", http.MethodPost, "/start", bytes.NewReader(body), "")
 		id, _ := result["id"].(string)
 		if err != nil || !core.IsValidBrowserFileID(id) {
-			core.AbortError(c, http.StatusConflict, "粘贴目标未能绑定，请重新点击输入框。旧客机需要先同步环境组件")
+			core.AbortError(c, http.StatusConflict, "粘贴目标未能绑定，请重新点击输入框。旧隔离环境需要先同步环境组件")
 			return
 		}
 		c.JSON(http.StatusOK, PasteStartResponse{Available: true, Transfer: id})
@@ -129,13 +129,26 @@ func (s *Service) textInput(c *gin.Context) {
 	token := s.deps.Runtime.GuestCredentials().Token
 	_, err = s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/paste-text", body)
 	if err != nil {
-		core.AbortError(c, http.StatusConflict, "文字未能交给原输入位置，请核对页面与客机组件后重试")
+		core.AbortError(c, http.StatusConflict, "文字未能交给原输入位置，请核对页面与隔离环境组件后重试")
 		return
 	}
 	c.JSON(http.StatusOK, OKResponse{OK: true})
 }
 
 func (s *Service) imageInput(c *gin.Context) {
+	sem := s.imageInputSem()
+	waitTimer := time.NewTimer(250 * time.Millisecond)
+	select {
+	case sem <- struct{}{}:
+		waitTimer.Stop()
+		defer func() { <-sem }()
+	case <-waitTimer.C:
+		core.AbortErrorCode(c, http.StatusTooManyRequests, "image_input_busy", "已有图片正在处理，请稍后再粘贴")
+		return
+	case <-c.Request.Context().Done():
+		waitTimer.Stop()
+		return
+	}
 	var input ImageInputRequest
 	if !core.ReadJSON(c, &input, int64(base64.StdEncoding.EncodedLen(core.MaxImageBytes)+4096)) {
 		return
@@ -192,7 +205,7 @@ func (s *Service) imageInput(c *gin.Context) {
 			core.AbortError(c, http.StatusConflict, "图片目标尚未绑定，请重新点击输入框后粘贴")
 			return
 		}
-		if _, err = s.guestFiles(ctx, "desktop", http.MethodPost, "/upload?id="+input.Transfer, bytes.NewReader(data), "image.png"); err == nil {
+		if _, err = s.guestFiles(ctx, "desktop", http.MethodPost, "/upload?id="+input.Transfer+"&name=image.png", bytes.NewReader(data), "image.png"); err == nil {
 			body, _ := json.Marshal(map[string]string{"id": input.Transfer})
 			var result map[string]any
 			result, err = s.guestFiles(ctx, "desktop", http.MethodPost, "/finish-image", bytes.NewReader(body), "")
@@ -201,7 +214,7 @@ func (s *Service) imageInput(c *gin.Context) {
 				return
 			}
 		}
-		core.AbortError(c, http.StatusConflict, "图片未能交给原输入位置，请核对窗口和客机组件后重新粘贴")
+		core.AbortError(c, http.StatusConflict, "图片未能交给原输入位置，请核对窗口和隔离环境组件后重新粘贴")
 		return
 	}
 	result, err := s.guestImage(ctx, input.Target, data)

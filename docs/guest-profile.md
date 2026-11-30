@@ -1,74 +1,52 @@
-# 创建客机时配置名称与设备
+# 隔离环境的设备身份与配置
 
-首次设置的“系统与存储”步骤中，展开“客机名称与初始设备配置”。可以直接填写，也可以留空让 Lady Box 随机生成；“重新随机生成名称和尺寸”用于预览一组新值。预览不会创建磁盘或保存环境身份。
+首次初始化隔离环境时，LadyBox 会自动生成一组随机的隔离设备身份（包含随机主机名、相互独立的 Linux 工作账户与浏览器账户、主目录、屏幕分辨率与初始窗口尺寸、虚拟音频输出描述与随机化控制扩展标识），无需用户在首次初始化界面手动展开或逐项填写。
 
-开始安装时，配置保存到当前独立配置目录的 `guest-profile.json`。继续中断的安装、重启、重连和更新组件都会复用它。安装已经开始后不能通过首次设置替换这些值，以免使账户、文件权限、SSH 和浏览器数据失去对应关系。需要另一组身份时创建独立的新环境。
+开始安装时，自动生成的身份配置会持久化保存到当前配置目录的 `guest-profile.json`。继续中断的安装、重启、重连和更新组件均会复用这份身份，保证账户、文件权限与浏览器资料的一致性。若需全新身份，请使用独立配置目录（通过环境变量 `LADYBOX_CONFIG` 指定）创建新环境。
 
-## 可配置项
+## 自动生成项与字段规范
 
-| 设置 | 默认行为 | 手动填写与适用范围 |
+LadyBox 三端统一运行预烘焙的 Debian 13（`trixie`）Linux 隔离环境，初始化时写入 `guest-profile.json` 的设备与身份字段如下：
+
+| 字段 | 自动生成策略 | 规范与边界说明 |
 | --- | --- | --- |
-| 主机名 | 按目标客机系统（Linux / macOS / Windows）使用对应真实机型或常见命名样式随机生成 | 1–15 位 ASCII 字母、数字、连字符；字母开头，字母或数字结尾。适用于新建 Linux、macOS 和 Windows 客机 |
-| Linux 工作账户 | 常见名字加两位数字，如 `alex73` | 1–24 位小写字母、数字、下划线，以字母开头；不使用系统账户 |
-| Linux 浏览器账户 | 另一独立随机账户 | 同上，必须与工作账户不同，保留两个账户之间的权限边界 |
-| 两个 Linux 主目录 | 分别使用 `/home/<账户>` | 可各自填写 `/home/` 下独立的单层目录；目录名以字母开头，最长 63 位，仅含 ASCII 字母、数字、点、连字符、下划线。不能共用目录或使用基础镜像保留的 `cage`、`cage-browser` 目录 |
-| Linux 音频设备 | 从 12 个真实 USB 音频产品型号中自动选择 | 型号描述与设备名保持对应，设备名加独立随机后缀；首次设置不需要手填。已有自定义音频配置继续保留 |
-| Linux 虚拟显示 | 从 1920×1080、1920×1200、2560×1440、2560×1600、2880×1800、3840×2160 中随机选择 | 宽 800–3840、高 600–2160，宽高一起填写 |
-| 浏览器初始窗口 | 从适合显示尺寸的常见窗口大小中随机选择 | 同上；Linux 初始窗口不能大于虚拟显示。实际工作台视窗、全屏、像素密度和用户后续调整仍会影响最终可见尺寸 |
-| Linux 控制扩展名称 | 从普通标签/窗口管理名称中随机选择 | 1–64 位普通 ASCII 文字；扩展安装路径与由路径派生的扩展 ID 同时按环境随机化 |
-| WebGL | 保持原生行为 | 运行时统一保留客机原生 WebGL 能力（不再向浏览器注入 `--disable-3d-apis` / `--disable-webgl`）；旧配置记录保留兼容提示，以减少触发 Cloudflare / Stripe 误判 |
-| Canvas 图像读取 | 保持原生行为 | 可选择阻止网页读取 Canvas 图像，覆盖同一浏览器进程的普通窗口和授权窗口 |
-| 浏览器图形后端 | 自动使用客机可用设备 | 按客机系统选择 ANGLE 的 Metal、D3D11、Vulkan、OpenGL，或 SwiftShader 软件兼容模式 |
-| Linux QEMU 虚拟 GPU | 保持现有设备 | Linux 主机可选择实验性的 VirGL + DRI3，需宿主 GPU、支持 OpenGL 的 QEMU 及支持 `-hw3d -drinode` 的 KasmVNC；容器不提供此选项 |
+| 主机名 | 从内置硬件型号简称与常见命名样式中随机生成 | 1–15 位 ASCII 字母、数字、连字符；字母开头，字母或数字结尾 |
+| Linux 工作账户 | 常见名字加两位数字（如 `alex73`） | 1–24 位小写字母、数字、下划线，字母开头；避开系统保留账户 |
+| Linux 浏览器账户 | 另一独立随机账户 | 同上，始终与工作账户不同，保留两账户权限边界 |
+| 两个 Linux 主目录 | 分别使用 `/home/<账户>` | `/home/` 下独立的单层目录（最长 63 位，ASCII 字母、数字、点、连字符、下划线）；不共用或占用基础镜像保留目录 |
+| 虚拟音频设备 | 从 12 款真实 USB 音频型号库中自动选择描述名 | 型号描述与设备名保持对应并附独立随机后缀 |
+| 虚拟显示分辨率 | 从 `1920×1080`、`1920×1200`、`2560×1440`、`2560×1600`、`2880×1800`、`3840×2160` 中随机选择 | 宽 `800–3840`、高 `600–2160`；启动后可在安全检查面板按需开启「锁定标准 1920×1080 分辨率」 |
+| 浏览器初始窗口 | 从适配虚拟显示的常见窗口尺寸中随机选择 | 宽 `800–3840`、高 `600–2160` 且不大于虚拟显示；工作台视窗与后续缩放仍会影响可见尺寸 |
+| 控制扩展名称 | 从普通标签 / 窗口管理名称中随机选择 | 1–64 位普通 ASCII 字符；安装路径与扩展 ID 同步按环境随机化 |
+| WebGL | 保持原生行为 | 运行时统一保留原生 WebGL 能力，减少触发 Cloudflare / Stripe 误判 |
+| Canvas 图像读取 | 保持原生行为 | 保留原生 Canvas 渲染与读取行为，降低风控误判 |
+| 浏览器图形后端 | 自动使用环境可用设备 | 底层支持自动、Vulkan、OpenGL 或 SwiftShader 软件兼容模式 |
+| Linux 主机 VirGL 加速 | 默认关闭（保持标准虚拟显示） | 仅 Linux x86_64 主机在配置层面支持实验性 VirGL + DRI3，需宿主 GPU、支持 OpenGL 的 QEMU 与支持 `-hw3d -drinode` 的 KasmVNC |
 
-名称、设备描述和扩展名称不接受控制字符、引号或脚本片段。尺寸有明确上限。不能通过这些设置注入任意浏览器参数、修改代理、关闭沙箱或开放调试端口。
+所有名称、设备描述和扩展名称均拒绝控制字符、引号与脚本片段，不可用于注入任意浏览器启动参数、修改代理或关闭沙箱。账户、设备名称与尺寸一旦确定即随环境持久化，重启或重连后保持稳定。
 
-建议选择自然、易记、与你以往环境身份不同的名称。账户、设备名称和尺寸形成一套持久配置；同一环境重启或重连后不重新抽取。
-
-音频库随程序嵌入，包含 Focusrite Scarlett 第四代、Behringer U-PHORIA UMC202HD、Steinberg UR-C、Yamaha AG MK2 的 12 款产品，来源链接随记录保存在 `internal/guestprofile/audio-models.json`。这些名称是 Linux 虚拟输出的命名素材，不会把空输出设备变成实际 USB 声卡，也不伪造 USB VID/PID 或实体设备序列号。macOS、Windows 原生音频仍使用各自实际驱动报告的设备。
+音频名称库随程序内置（涵盖 Focusrite Scarlett 第四代、Behringer U-PHORIA UMC202HD、Steinberg UR-C 与 Yamaha AG MK2 共 12 款型号，来源记录在 `internal/guestprofile/audio-models.json`），仅用于 Linux 虚拟音频输出命名，不伪造物理 USB 声卡、VID / PID 或硬件序列号。
 
 ## 平台行为
 
-Linux 的账户配置同时应用于 Lima 初始化、容器首次启动、服务运行账户、sudo 规则、浏览器主目录、音频采集和附件路径校验。剪贴板协议中的工作/浏览器角色与内部服务名称继续保持稳定；它们不作为实际 Linux 登录名使用。容器从镜像的初始账户改名时只操作本环境的文件系统，并验证工作账户的 UID 和浏览器账户的独立性。
+账户配置统一应用于 Lima 初始化、隔离环境服务运行身份、sudo 规则、浏览器主目录、音频采集与附件路径校验。工作角色与浏览器角色隔离运行，降低网页进程直接接触开发目录的风险。
 
-Lima 从基础模板派生工作实例时使用本环境已经选定的主机名和账户，UUID 与 MAC 仍独立生成。没有 Lady Box 创建配置的普通 Lima 克隆保留原有的随机主机名行为。
-
-Windows 正式安装会把选定的主机名写入新系统的应答文件。独立运行 `new-windows-test-vm.ps1` 或 `start-windows-evaluation-setup.ps1` 时，可以通过 `-ComputerName MY-PC` 手填；不指定则使用 `*`，由 Windows Setup 生成名称。不会重命名导入的已有 Windows 系统或更改宿主 Windows 的计算机名。
-
-macOS Chrome 和 Windows 浏览器保存本客机用户的公开浏览器创建设置。它们应用于新启动的浏览器进程；已有窗口不会仅因重连而关闭。macOS 的手动主机名仍通过 Lima 的客机初始化配置应用。
-
-没有 `guest-profile.json` 的旧环境沿用已有账户和设备设置。配置文件损坏、不完整或包含未知字段时会报错，不会自动替换已有账户或磁盘。
+从基础模板派生工作实例时，LadyBox 会写入当前选定的主机名与账户，同时独立生成 UUID 与随机本地单播 MAC 地址。缺少 `guest-profile.json` 的旧环境继续沿用原有配置；若配置文件损坏或包含未知字段会明确报错，不会静默覆写已有数据。
 
 ## 图形选项的含义
 
-虚拟 GPU 的 `Apple Paravirtual device` 名称来自实际图形驱动。ANGLE 的 Metal 后端改变浏览器的图形 API 路径，不能移除 Apple Virtualization 的虚拟设备，也不代表物理 GPU 直通。Windows 的 D3D11 和 Linux 的 OpenGL/Vulkan 同样依赖客机实际可用的驱动。SwiftShader 明确作为软件模式提供，检测会区分软件回退和虚拟 GPU。
+选择 Vulkan 或 OpenGL 后端时，内置 Chromium 会请求对应图形 API 并启用零拷贝上传，实际是否启用 GPU 栅格化由驱动能力与 Chromium 兼容列表决定；SwiftShader 明确作为软件回退模式，自检会如实区分软件渲染与虚拟 GPU。
 
-选择 Metal、D3D11、Vulkan 或 OpenGL 时，浏览器请求使用所选后端，并通过 `--enable-zero-copy` 请求零拷贝上传。Chromium 根据驱动能力和兼容性屏蔽列表决定是否使用 GPU 栅格化，Canvas 2D 加速还取决于页面的绘制方式。自动模式和 SwiftShader 沿用各自的默认上传方式。
+Linux 宿主机新建隔离环境时可尝试启用 VirGL：借助 QEMU `egl-headless`、加速版 virtio-gpu、Mesa 与 KasmVNC DRI3 render node 提供 OpenGL 渲染。创建前会校验宿主 DRM render 节点与隔离环境 `/dev/dri/renderD128` 权限，缺少条件会明确失败，不修改宿主驱动或防火墙；该路径暂不支持与 Vulkan 组合。
 
-| 客机 | 可选浏览器后端 |
-| --- | --- |
-| macOS | 自动、Metal、OpenGL、SwiftShader |
-| Windows | 自动、D3D11、OpenGL、SwiftShader |
-| Linux | 自动、Vulkan、OpenGL、SwiftShader |
-
-Linux 主机的新建 Linux 虚拟机可额外选择 VirGL：使用 QEMU `egl-headless` 和加速版 virtio GPU，客机通过 Mesa、KasmVNC（`-hw3d -drinode`）的 DRI3 render node 提供 OpenGL 渲染。创建前检查当前用户是否可打开宿主 DRM render 节点；置备时检查客机 `/dev/dri/renderD128`、VNC 参数支持和浏览器账户访问权限，缺少条件会明确失败。不会修改宿主驱动、设备权限或防火墙。该路径未接入 Venus/Gfxstream，不能与 Vulkan 选项组合。驱动仍会报告 VirGL；这不是从显卡型号库中任选一款物理 GPU 的实现。
-
-浏览器保持实际安装版本的原生 UA 与 Client Hints，不拼接随机浏览器版本、操作系统或显卡型号。桌面浏览器的 UA 通常不包含实体主板型号，修改字符串不能提供与该硬件一致的渲染行为。
-
-阻止 Canvas 读取使用 `--disable-reading-from-canvas`。软件渲染模式（SwiftShader）、旧配置的禁用 WebGL 记录或阻止 Canvas 读取均更容易触发 Cloudflare / Stripe 等风控拦截，界面会给出高风险提示，建议保持客机原生默认能力。这些选项不往图像中添加随机噪声，也不提供匿名性认证。
-
-依赖 3D 渲染、图片编辑、Canvas 导出或验证码的网站可能受到影响，因此这两项默认保留原生行为。关闭功能本身也可被网页观察到。其他浏览器、应用、内核、字体、GPU、软件版本和 Lady Box 内部服务仍可能存在共同特征；这些设置不保证环境无法被识别。
-
-浏览器运行所必需的受控网络、沙箱和管理参数仍由 Lady Box 管理。相关参数的差异来自用户选择的图形能力、窗口尺寸和独立扩展，而非无意义地打乱启动参数顺序。
+内置 Chromium 始终保持实际安装版本的原生 User-Agent 与 Client Hints，不拼接伪造版本号或显卡型号。关闭 WebGL、阻止 Canvas 读取或使用 SwiftShader 软件渲染均更容易触发 Cloudflare / Stripe 等站点风控，界面会给出明确提示，日常建议保留默认原生能力。这些选项不向图像添加随机噪声，也不构成匿名性保证。
 
 ## 检测实际生效情况
 
-环境启动后，在顶栏点击「防封护甲评分胶囊」或安全检查面板的“检测浏览器”，可实时核验隔离浏览器渲染与主机脱敏状态：
+环境启动后，点击顶栏「安全评分」或安全检查面板中的「检测浏览器」，可实时核验隔离浏览器渲染与环境脱敏状态：
 
-- 浏览器在本地诊断文档核对 UA 与 Client Hints 的主版本和平台、显示信息、Canvas 已知颜色与字体样本校验值、WebGL 着色器编译及参考像素，并区分软件渲染、虚拟 GPU 和驱动报告的渲染器。
-- Linux 同时核对实际主机名、工作账户、主目录和 PulseAudio 虚拟声卡输出描述。浏览器音频标签受权限限制；检测不申请麦克风权限，缺少标签时显示“未观测”。
-- 评分中心基于真实工程检查聚合计算 0~100 分（Apple Silicon VZ 平台诚实标注 98 分上限），不提供虚假满分或匿名性保证。
+- 本地诊断页核对 UA 与 Client Hints 的主版本及平台、屏幕分辨率、Canvas 样本校验、WebGL 着色器编译与参考像素，并如实区分软件渲染、虚拟 GPU 与驱动报告的渲染器。
+- 同步核对 Debian 13 隔离环境的实际主机名、工作账户、主目录与虚拟音频输出描述（不申请麦克风权限，缺失音频标签时标注「未观测」）。
+- 安全评分采用动态满分制：基于当前运行模式与宿主机平台下真实观测到的适用检查项聚合计算（离线模式或接入 Magpie 等本机供应商时自动排除不适用的外网代理与官方账号项，Apple Silicon 虚拟化平台亦会如实排除系统底层不开放的硬件标识分项并动态调整满分），不提供虚假满分或免封承诺。
 
-VirGL、macOS Metal 和 Windows D3D11 仍需在对应平台实际启动客机验收；本次 Linux 开发机未完成这些硬件路径的端到端验证。
-
-参考：[QEMU virtio-gpu 后端](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)、[KasmVNC](https://github.com/kasmtech/KasmVNC)、[Chromium 官方开关定义](https://chromium.googlesource.com/chromium/src/+/HEAD/content/public/common/content_switches.cc)、[Windows ComputerName](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-computername)、[机器身份](guest-identity.md)。
+参考：[QEMU virtio-gpu 文档](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)、[KasmVNC](https://github.com/kasmtech/KasmVNC)、[Chromium 官方开关定义](https://chromium.googlesource.com/chromium/src/+/HEAD/content/public/common/content_switches.cc)、[机器身份](guest-identity.md)。

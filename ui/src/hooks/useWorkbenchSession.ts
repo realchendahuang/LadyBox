@@ -6,10 +6,9 @@ import { queryKeys } from "../api/query-client";
 import type { ReceiveCopyPayload } from "../remote-input";
 import { type ClipboardSocketLike, shareClipboard } from "../shared-clipboard";
 import {
-  clientStorageKey,
-  readLocal,
   runtimeSocketURL,
   useClientContextStore,
+  useIdeStore,
   useOverlayStore,
   useWorkbenchStore,
   useWorkspaceStore,
@@ -17,7 +16,6 @@ import {
 } from "../stores";
 import type {
   ProxyState,
-  TerminalApiItem,
   WorkbenchRemoteHandle,
   WorkbenchSettings,
   WorkbenchStatus,
@@ -44,19 +42,9 @@ export interface UseWorkbenchSessionResult {
   refreshStatus: () => Promise<void>;
 }
 
-function mapTerminalTab(item: TerminalApiItem): WorkspaceTab {
-  return {
-    ...item,
-    id: `terminal:${item.id}`,
-    sessionId: item.id,
-    terminalKind: item.kind,
-    kind: "terminal",
-  };
-}
-
 /**
  * Coordinates initial session handshake, Control WebSocket subscriptions,
- * TanStack Query cache hydration, and Zustand workspace synchronization.
+ * TanStack Query cache hydration, and isolated browser tab synchronization.
  */
 export function useWorkbenchSession({
   remoteRef,
@@ -72,15 +60,12 @@ export function useWorkbenchSession({
   const setConnectionError = useWorkbenchStore((state) => state.setConnectionError);
   const setBrowserError = useWorkbenchStore((state) => state.setBrowserError);
   const setStartRequest = useWorkbenchStore((state) => state.setStartRequest);
-  const setHome = useWorkbenchStore((state) => state.setHome);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
   const setWindowVisible = useWorkbenchStore((state) => state.setWindowVisible);
 
   const browser = useWorkspaceStore((state) => state.browser);
-  const layout = useWorkspaceStore((state) => state.layout);
   const setTabs = useWorkspaceStore((state) => state.setTabs);
   const setBrowser = useWorkspaceStore((state) => state.setBrowser);
-  const setLayout = useWorkspaceStore((state) => state.setLayout);
   const setActive = useWorkspaceStore((state) => state.setActive);
   const notify = useOverlayStore((state) => state.notify);
 
@@ -92,11 +77,15 @@ export function useWorkbenchSession({
   const lastJobRef = useRef("");
   const wsConnectedOnceRef = useRef(false);
   const previousWindowVisibleRef = useRef(windowVisible);
+  const startBaselineRef = useRef<{ vmRunning: boolean; jobId: string } | null>(null);
   const browserDismissedHolderRef = useRef(browserDismissedRef);
   browserDismissedHolderRef.current = browserDismissedRef;
 
   useEffect(() => {
     setWindowVisible(windowVisible);
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.windowVisible = String(windowVisible);
+    }
   }, [windowVisible, setWindowVisible]);
 
   // 1. Bootstrap session token and initial settings on mount.
@@ -210,7 +199,7 @@ export function useWorkbenchSession({
     callbacks: {
       onHello: (hello) => {
         if (hello.reset || hello.replay_truncated) {
-          void queryClient.invalidateQueries({ queryKey: queryKeys.terminals.list() });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.browser.tabs() });
         }
       },
       onBrowserClipboard: (clipboard) => {
@@ -227,8 +216,7 @@ export function useWorkbenchSession({
     }
   }, [wsState.status]);
 
-  // 3. Initial & fallback /status query (only polls if WS was connected and is reconnecting).
-  const cachedStatus = queryClient.getQueryData<WorkbenchStatus>(queryKeys.status());
+  // 3. Initial & fallback /status query (only polls if WS was connected and is reconnecting, and window is visible).
   const statusQuery = useQuery<WorkbenchStatus>({
     queryKey: queryKeys.status(),
     enabled: sessionReady && !fatal,
@@ -240,36 +228,61 @@ export function useWorkbenchSession({
       )) as WorkbenchStatus,
     retry: false,
     staleTime: 0,
-    refetchInterval: () => {
+    refetchInterval: (query) => {
+      if (!windowVisible) return false;
       if (wsState.status === "connected") return false;
-      // Only wait silently during the very first connection handshake; if WS fails
-      // to connect or drops into reconnecting/closed, activate HTTP fallback polling.
       if (
         !wsConnectedOnceRef.current &&
         (wsState.status === "idle" || wsState.status === "connecting")
       ) {
         return false;
       }
-      return cachedStatus?.job?.running ? 1200 : windowVisible ? 3000 : 15000;
+      return query.state.data?.job?.running ? 1200 : 3000;
     },
   });
 
   useEffect(() => {
-    if (statusQuery.data) {
-      setConnectionError("");
-    } else if (statusQuery.error) {
+    if (statusQuery.error) {
       setConnectionError(getErrorMessage(statusQuery.error));
+    } else if (statusQuery.data) {
+      setConnectionError("");
     }
   }, [statusQuery.data, statusQuery.error, setConnectionError]);
 
   const serverStatus = statusQuery.data;
 
-  // Clear optimistic startRequest when backend picks up matching job id.
+  // Clear optimistic startRequest when backend picks up matching job id, a new/stop job
+  // supersedes it, or vm_running transitions without an active start job.
   useEffect(() => {
-    if (startRequest?.id && startRequest.id === serverStatus?.job?.id) {
+    if (!startRequest) {
+      startBaselineRef.current = null;
+      return;
+    }
+    if (!startBaselineRef.current) {
+      startBaselineRef.current = {
+        vmRunning: Boolean(serverStatus?.vm_running),
+        jobId: serverStatus?.job?.id ?? "",
+      };
+    }
+    if (!serverStatus) return;
+    const baseline = startBaselineRef.current;
+    const incomingJob = serverStatus.job;
+    const matchedStartJob = Boolean(startRequest.id && incomingJob?.id === startRequest.id);
+    const isNewJobSinceStart = Boolean(incomingJob?.id && incomingJob.id !== baseline.jobId);
+    const supersededByOtherJob = Boolean(
+      incomingJob?.id &&
+        (!startRequest.id || incomingJob.id !== startRequest.id) &&
+        (incomingJob.running || isNewJobSinceStart),
+    );
+    const vmChangedWithoutStart = Boolean(
+      Boolean(serverStatus.vm_running) !== baseline.vmRunning &&
+        !(incomingJob?.running && incomingJob.kind === "start"),
+    );
+    if (matchedStartJob || supersededByOtherJob || vmChangedWithoutStart) {
+      startBaselineRef.current = null;
       setStartRequest(null);
     }
-  }, [startRequest?.id, serverStatus?.job?.id, setStartRequest]);
+  }, [startRequest, serverStatus, setStartRequest]);
 
   // Handle job completion side effects (both HTTP and ControlWS delivered jobs).
   useEffect(() => {
@@ -291,14 +304,19 @@ export function useWorkbenchSession({
         keyboard: (serverStatus.keyboard || "mac") as WorkbenchStatus["keyboard"],
       }
     : undefined;
+  const serverHasActiveOtherJob = Boolean(
+    clientStatus?.job?.running &&
+      clientStatus.job.kind !== "start" &&
+      (!startRequest?.id || clientStatus.job.id !== startRequest.id),
+  );
   const status: WorkbenchStatus | undefined =
-    clientStatus && startRequest
+    clientStatus && startRequest && !serverHasActiveOtherJob
       ? {
           ...clientStatus,
           job: {
             running: true,
             kind: "start",
-            message: "正在启动 Lady Box 环境…",
+            message: "正在启动 LadyBox 环境…",
           },
         }
       : clientStatus;
@@ -313,10 +331,9 @@ export function useWorkbenchSession({
 
   useEffect(() => {
     if (storageRecovery) {
-      setHome(true);
       setStartRequest(null);
     }
-  }, [storageRecovery, setHome, setStartRequest]);
+  }, [storageRecovery, setStartRequest]);
 
   // Acknowledge native launch readiness once startup state settles without error.
   useEffect(() => {
@@ -341,10 +358,24 @@ export function useWorkbenchSession({
     };
   }, [settings, status, fatal, connectionError]);
 
+  // Clear stale browser tab snapshots whenever the VM stops or becomes unready so a
+  // Stop -> Start cycle never rehydrates the first ready frame with pre-stop CDP tab IDs.
+  const runtimeReady = Boolean(status?.vm_running && status?.ready);
+  useEffect(() => {
+    if (!status || runtimeReady) return;
+    initializedRef.current = false;
+    browserIdsRef.current = new Set();
+    queryClient.removeQueries({ queryKey: queryKeys.browser.tabs() });
+    setBrowser((previous) =>
+      previous.tabs.length > 0 || previous.active || previous.split ? { tabs: [] } : previous,
+    );
+    setTabs((previous) => (previous.length > 0 ? [] : previous));
+  }, [status, runtimeReady, queryClient, setBrowser, setTabs]);
+
   // 4. Initial /browser/tabs query when guest becomes ready; live snapshots stream over ControlWS.
   const browserTabsQuery = useQuery({
     queryKey: queryKeys.browser.tabs(),
-    enabled: Boolean(status?.ready && !status?.environment_update_required),
+    enabled: Boolean(runtimeReady && !status?.environment_update_required),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: async ({ signal }) =>
@@ -356,95 +387,42 @@ export function useWorkbenchSession({
   });
 
   useEffect(() => {
-    if (browserTabsQuery.data) {
+    if (browserTabsQuery.error) {
+      setBrowserError(getErrorMessage(browserTabsQuery.error));
+    } else if (browserTabsQuery.data && runtimeReady) {
       setBrowserError("");
       const next = browserTabsQuery.data;
       setBrowser((previous) => ({ ...previous, ...next }));
-    } else if (browserTabsQuery.error) {
-      setBrowserError(getErrorMessage(browserTabsQuery.error));
     }
-  }, [browserTabsQuery.data, browserTabsQuery.error, setBrowser, setBrowserError]);
+  }, [browserTabsQuery.data, browserTabsQuery.error, runtimeReady, setBrowser, setBrowserError]);
 
-  // 5. Terminals query (no dedicated ControlWS topic for shell exit / external terminal changes).
-  const envKey =
-    status?.environment_identity_directory ||
-    status?.environment_directory ||
-    status?.workspace ||
-    "";
-  const terminalsQuery = useQuery<TerminalApiItem[]>({
-    queryKey: queryKeys.terminals.list(),
-    enabled: Boolean(status?.ready),
-    staleTime: 0,
-    retry: false,
-    refetchInterval: windowVisible ? 3000 : 15000,
-    queryFn: async ({ signal }) => {
-      const list = (await unwrapApi(
-        apiClient.GET("/api/terminals", { signal }),
-        "/terminals",
-        "GET",
-      )) as TerminalApiItem[];
-      const legacyMetadata =
-        readLocal<Record<string, Record<string, { title?: string; pinned?: boolean }>>>(
-          clientStorageKey("cage-tab-layout"),
-          {},
-        )[envKey] || {};
-      for (const item of list) {
-        const saved = legacyMetadata[`terminal:${item.id}`];
-        if (
-          !item.cli_session_id ||
-          item.metadata_set ||
-          !saved ||
-          (!saved.title && !saved.pinned)
-        ) {
-          continue;
-        }
-        try {
-          const updated = (await unwrapApi(
-            apiClient.POST("/api/terminals/{id}/metadata", {
-              params: { path: { id: item.id } },
-              body: {
-                ...(saved.title ? { title: saved.title } : {}),
-                pinned: Boolean(saved.pinned),
-              },
-            }),
-            `/terminals/${item.id}/metadata`,
-            "POST",
-          )) as TerminalApiItem;
-          Object.assign(item, {
-            title: updated.title,
-            custom_title: updated.custom_title,
-            pinned: updated.pinned,
-            metadata_set: true,
-          });
-        } catch {
-          // Keep existing local label until host accepts it.
-        }
-      }
-      return list;
-    },
-  });
-
-  // Synchronize combined browser + terminal tabs into WorkspaceStore and reconcile active tab.
+  // Synchronize isolated browser tabs into WorkspaceStore and reveal the browser drawer
+  // whenever guest processes (such as Claude OAuth login) open a brand-new active browser tab.
   useEffect(() => {
-    if (!status?.ready) return;
-    const browserTabs = Array.isArray(browser.tabs) ? browser.tabs : [];
-    const terminalItems = terminalsQuery.data ?? [];
-    if (!terminalsQuery.isFetched && terminalItems.length === 0 && browserTabs.length === 0) {
+    if (!runtimeReady) return;
+    const browserTabs: WorkspaceTab[] = Array.isArray(browser.tabs)
+      ? browser.tabs.filter((item) => item.kind !== "terminal")
+      : [];
+    if (!browserTabsQuery.isFetched && browserTabs.length === 0) {
+      return;
+    }
+    if (
+      !initializedRef.current &&
+      (browserTabsQuery.data?.tabs?.length ?? 0) > 0 &&
+      browserTabs.length === 0
+    ) {
       return;
     }
 
-    const allTabs: WorkspaceTab[] = [...browserTabs, ...terminalItems.map(mapTerminalTab)];
-
     setTabs((previous) => {
-      const map = new Map(allTabs.map((item) => [item.id, item]));
+      const map = new Map(browserTabs.map((item) => [item.id, item]));
       return [
         ...previous.filter((item) => map.has(item.id)).map((item) => map.get(item.id) ?? item),
-        ...allTabs.filter((item) => !previous.some((prev) => prev.id === item.id)),
+        ...browserTabs.filter((item) => !previous.some((prev) => prev.id === item.id)),
       ];
     });
 
-    const currentLayout = useWorkspaceStore.getState().layout;
-    const currentActive = currentLayout.active;
+    const currentActive = useWorkspaceStore.getState().layout.active;
     const activeBrowserId = browser.active;
     const newActiveBrowserIntroduced =
       !browserDismissedHolderRef.current.current &&
@@ -454,96 +432,46 @@ export function useWorkbenchSession({
       !browserIdsRef.current.has(activeBrowserId || "");
 
     if (newActiveBrowserIntroduced) {
-      setHome(false);
+      useIdeStore.getState().setBrowserDrawerOpen(true);
     }
 
     if (
       !currentActive ||
-      !allTabs.some((item) => item.id === currentActive) ||
+      !browserTabs.some((item) => item.id === currentActive) ||
       newActiveBrowserIntroduced
     ) {
-      if (
-        browserDismissedHolderRef.current.current &&
-        !allTabs.some((item) => item.id === currentActive)
-      ) {
-        setHome(true);
-      }
-      if (!currentLayout.other || allTabs.some((item) => item.id === currentActive)) {
-        setActive(activeBrowserId || allTabs[0]?.id || "");
-      }
+      setActive(activeBrowserId || browserTabs[0]?.id || "");
     }
 
     browserIdsRef.current = new Set(browserTabs.map((item) => item.id));
     initializedRef.current = true;
   }, [
-    status?.ready,
+    runtimeReady,
     browser,
-    terminalsQuery.data,
-    terminalsQuery.isFetched,
+    browserTabsQuery.isFetched,
+    browserTabsQuery.data?.tabs?.length,
     setTabs,
-    setHome,
     setActive,
   ]);
 
-  // Reconcile orphaned split pane when VM stops or either split tab disappears.
-  const tabs = useWorkspaceStore((state) => state.tabs);
-  useEffect(() => {
-    if (!layout.other) return;
-    const currentTab = tabs.find((tab) => tab.id === layout.active);
-    const otherTab = tabs.find((tab) => tab.id === layout.other);
-    if (!status?.vm_running || !otherTab || !currentTab) {
-      const survivor = currentTab || otherTab;
-      setLayout({ active: survivor?.id || "" });
-      if (!currentTab && survivor && survivor.kind !== "terminal" && status?.ready) {
-        unwrapApi(
-          apiClient.POST("/api/browser/{action}", {
-            params: { path: { action: "activate" } },
-            body: { id: survivor.id },
-          }),
-          "/browser/activate",
-          "POST",
-        ).catch((error: unknown) => notify(getErrorMessage(error)));
-      }
-    }
-  }, [layout, tabs, status?.vm_running, status?.ready, setLayout, notify]);
+  // Refetch status immediately when window becomes visible again.
+  const refetchStatus = statusQuery.refetch;
+  const refetchBrowserTabs = browserTabsQuery.refetch;
 
-  // Refetch status & terminals immediately when window becomes visible again.
   const refreshStatus = useCallback(async () => {
     await Promise.all([
-      statusQuery.refetch(),
-      ...(status?.ready ? [terminalsQuery.refetch()] : []),
-      ...(status?.ready && !status?.environment_update_required
-        ? [browserTabsQuery.refetch()]
-        : []),
+      refetchStatus(),
+      ...(status?.ready && !status?.environment_update_required ? [refetchBrowserTabs()] : []),
     ]);
-  }, [
-    statusQuery,
-    terminalsQuery,
-    browserTabsQuery,
-    status?.ready,
-    status?.environment_update_required,
-  ]);
+  }, [refetchStatus, refetchBrowserTabs, status?.ready, status?.environment_update_required]);
 
   useEffect(() => {
     const wasVisible = previousWindowVisibleRef.current;
     previousWindowVisibleRef.current = windowVisible;
-    if (!wasVisible && windowVisible && sessionReady && !fatal) {
-      if (wsState.status !== "connected") {
-        void statusQuery.refetch();
-      }
-      if (status?.ready) {
-        void terminalsQuery.refetch();
-      }
+    if (!wasVisible && windowVisible && sessionReady && !fatal && wsState.status !== "connected") {
+      void refetchStatus();
     }
-  }, [
-    windowVisible,
-    sessionReady,
-    fatal,
-    wsState.status,
-    status?.ready,
-    statusQuery,
-    terminalsQuery,
-  ]);
+  }, [windowVisible, sessionReady, fatal, wsState.status, refetchStatus]);
 
   // Clipboard synchronization bridge over /clipboard WebSocket.
   useEffect(() => {

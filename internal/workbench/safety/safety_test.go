@@ -348,6 +348,8 @@ func (f *fakeProjects) ProjectFolders(string) ([]string, error)               { 
 func (f *fakeProjects) ProjectAdditionalDirectories(string) ([]string, error) { return nil, nil }
 func (f *fakeProjects) ProjectErrors() []core.ProjectShareError               { return nil }
 func (f *fakeProjects) ProjectShareCount() int                                { return f.shareCount }
+func (f *fakeProjects) ProjectMountModes() map[string]string                  { return nil }
+func (f *fakeProjects) VirtioFSUpgradeAvailable() bool                        { return false }
 func (f *fakeProjects) ClientWorkspace() string                               { return "" }
 func (f *fakeProjects) CLIWorkspace(raw string) string {
 	if f.cliWorkspaceFn != nil {

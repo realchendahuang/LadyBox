@@ -55,6 +55,21 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Formats remaining update cooldown duration into readable Chinese text. */
+export function formatCooldownRemaining(remainingMs: number): string {
+  const totalSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+  if (totalSeconds >= 3600) {
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    return minutes > 0 ? `${hours} 小时 ${minutes} 分钟` : `${hours} 小时`;
+  }
+  if (totalSeconds >= 60) {
+    const minutes = Math.ceil(totalSeconds / 60);
+    return `${minutes} 分钟`;
+  }
+  return `${totalSeconds} 秒`;
+}
+
 interface RepositoryLinkProps {
   kind: "source" | "releases";
   onError: (message: string) => void;
@@ -131,63 +146,77 @@ export function AboutSettings() {
     Date.parse(result?.source?.retryAt || "") || 0,
     Date.parse(result?.release?.retryAt || "") || 0,
   );
-  const coolingDown = retryAt > clock;
+  const remainingMs = Math.max(0, retryAt - clock);
+  const coolingDown = remainingMs > 0;
 
   useEffect(() => {
     if (!coolingDown) return;
-    const timer = setTimeout(() => setClock(Date.now()), Math.min(60000, retryAt - Date.now()));
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const remaining = retryAt - Date.now();
+      if (remaining <= 0) {
+        setClock(Date.now());
+        return;
+      }
+      const delay = remaining <= 60_000 ? Math.min(1000, remaining) : Math.min(60_000, remaining);
+      timer = setTimeout(() => {
+        setClock(Date.now());
+        if (retryAt > Date.now()) schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [coolingDown, retryAt]);
 
   const check = () => {
-    if (busy || retryAt > Date.now()) return;
+    if (busy) return;
     checkMutation.mutate();
   };
 
+  const sourceError = result?.source?.error?.trim() || "";
+  const releaseError = result?.release?.error?.trim() || "";
+  const sharedCheckError =
+    sourceError && releaseError && sourceError === releaseError ? sourceError : "";
+  const cooldownHint = coolingDown ? `重试冷却：${formatCooldownRemaining(remainingMs)}` : "";
+
   return (
-    <section className="about-settings space-y-8" aria-label="关于 Lady Box">
-      <SettingsPageHeader
-        title="关于"
-        subtitle="查看当前桌面端构建版本并检查上游源码与发行版更新"
-      />
+    <section className="about-settings space-y-8" aria-label="关于 LadyBox">
+      <SettingsPageHeader title="关于" />
 
       <SettingsGroup ariaLabel="版本信息" searchId="about.updates">
         <div className="flex items-center justify-between gap-5 px-5 py-5">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="flex-none w-12 h-12 rounded-[13px] border border-ds-hairline/80 bg-chrome/60 p-1 shadow-xs flex items-center justify-center">
-              <img src={logo} alt="" className="w-10 h-10 object-contain rounded-[9px]" />
+            <div className="flex-none w-12 h-12 rounded-lg border border-ds-hairline/80 bg-chrome/60 p-1 shadow-xs flex items-center justify-center">
+              <img src={logo} alt="" className="w-10 h-10 object-contain rounded-md" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <strong className="font-serif text-[18px] font-medium tracking-[-0.012em] text-strong">
                   LadyBox
                 </strong>
-                <span className="px-2 py-0.5 rounded-pill border border-ds-hairline bg-chrome/70 text-xs font-mono tabular-nums text-muted">
+                <span className="px-2 py-0.5 rounded-full border border-ds-hairline bg-chrome/70 text-xs font-mono tabular-nums text-muted">
                   {loading ? "读取中" : build?.version ? `v${build.version}` : "—"}
                 </span>
                 {build?.commit && (
                   <code
-                    className="select-text text-2xs px-1.5 py-0.5 rounded-[5px] bg-chrome-dark/70 border border-ds-hairline font-mono text-muted"
+                    className="select-text text-2xs px-1.5 py-0.5 rounded-xs bg-chrome-dark/70 border border-ds-hairline font-mono text-muted"
                     title={build.commit}
                   >
                     {build.commit.slice(0, 12)}
                   </code>
                 )}
               </div>
-              <div className="text-xs text-muted mt-1 tabular-nums">
-                {result?.checkedAt
-                  ? `上次检查于 ${new Date(result.checkedAt).toLocaleTimeString()}`
-                  : "独立隔离的 Claude 桌面工作台"}
-              </div>
+              {result?.checkedAt && (
+                <div className="text-xs text-muted mt-1 tabular-nums">
+                  {new Date(result.checkedAt).toLocaleTimeString()}
+                </div>
+              )}
             </div>
           </div>
 
-          <button
-            type="button"
-            className={`${BTN_QUIET} h-8 px-3`}
-            onClick={check}
-            disabled={busy || coolingDown}
-          >
+          <button type="button" className={`${BTN_QUIET} h-8 px-3`} onClick={check} disabled={busy}>
             {busy ? (
               <LoaderCircle
                 size={13}
@@ -197,22 +226,38 @@ export function AboutSettings() {
             ) : (
               <RefreshCw size={13} strokeWidth={1.65} />
             )}
-            {busy ? "检查中" : coolingDown ? "等待重试" : "检查更新"}
+            {busy ? "检查中" : coolingDown ? "重试检查" : "检查更新"}
           </button>
         </div>
+
+        {(sharedCheckError || cooldownHint) && (
+          <div
+            role={sharedCheckError ? "alert" : "status"}
+            className={`px-5 py-3 text-xs leading-[1.55] space-y-1 ${
+              sharedCheckError
+                ? "bg-[color-mix(in_srgb,var(--danger)_6%,var(--paper))] text-danger"
+                : "bg-chrome/50 text-muted"
+            }`}
+          >
+            {sharedCheckError && <p className="m-0">{sharedCheckError}</p>}
+            {cooldownHint && <p className="m-0 text-muted tabular-nums">{cooldownHint}</p>}
+          </div>
+        )}
 
         {result?.source && (
           <SettingsRow
             label="源码"
             meta={
-              result.source.error
-                ? result.source.error
-                : [
-                    SOURCE_MESSAGES[result.source.status] || result.source.status,
-                    result.source.commit ? result.source.commit.slice(0, 12) : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
+              sharedCheckError
+                ? undefined
+                : sourceError
+                  ? sourceError
+                  : [
+                      SOURCE_MESSAGES[result.source.status] || result.source.status,
+                      result.source.commit ? result.source.commit.slice(0, 12) : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
             }
           >
             <RepositoryLink kind="source" onError={setActionError}>
@@ -225,14 +270,16 @@ export function AboutSettings() {
           <SettingsRow
             label="发行版"
             meta={
-              result.release.error
-                ? result.release.error
-                : [
-                    RELEASE_MESSAGES[result.release.status] || result.release.status,
-                    result.release.version,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
+              sharedCheckError
+                ? undefined
+                : releaseError
+                  ? releaseError
+                  : [
+                      RELEASE_MESSAGES[result.release.status] || result.release.status,
+                      result.release.version,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
             }
           >
             <RepositoryLink kind="releases" onError={setActionError}>

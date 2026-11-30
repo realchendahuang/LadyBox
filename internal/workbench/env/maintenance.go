@@ -4,14 +4,12 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -86,13 +84,13 @@ func (p *maintenanceProxy) close() {
 func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	expected := "Basic " + base64.StdEncoding.EncodeToString([]byte("cage-install:"+p.token))
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(expected)) != 1 {
-		w.Header().Set("Proxy-Authenticate", `Basic realm="Cage maintenance"`)
+		w.Header().Set("Proxy-Authenticate", `Basic realm="LadyBox maintenance"`)
 		http.Error(w, "Maintenance authentication required", http.StatusProxyAuthRequired)
 		return
 	}
 	if r.Method == http.MethodConnect {
 		if !maintenanceDestination(r.Host, true) {
-			http.Error(w, "Not a Cage software source", http.StatusForbidden)
+			http.Error(w, "Not a LadyBox software source", http.StatusForbidden)
 			return
 		}
 		remote, err := p.dial(p.ctx, "tcp", r.Host)
@@ -157,7 +155,7 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		address = net.JoinHostPort(r.URL.Hostname(), "80")
 	}
 	if r.URL.Scheme != "http" || r.URL.User != nil || !maintenanceDestination(address, false) {
-		http.Error(w, "Not a Cage software source", http.StatusForbidden)
+		http.Error(w, "Not a LadyBox software source", http.StatusForbidden)
 		return
 	}
 	request := r.Clone(p.ctx)
@@ -204,16 +202,46 @@ umask 022
 `, token, maintenancePort, script)
 }
 
-// StartGuestServices starts guest workbench services via an allowlisted maintenance channel.
-func StartGuestServices(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
-	prefs := core.Preferences{BalancedDisplay: true}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "workbench.json"))
-	if err == nil {
-		prefs.BalancedDisplay = false
-		if err = json.Unmarshal(data, &prefs); err != nil {
-			return fmt.Errorf("读取工作台画质设置失败: %w", err)
+func offlineGuestScript(script string) string {
+	return fmt.Sprintf(`set -euo pipefail
+unset ALL_PROXY all_proxy NO_PROXY no_proxy FTP_PROXY ftp_proxy HTTP_PROXY http_proxy HTTPS_PROXY https_proxy CAGE_INSTALL_PROXY CAGE_APT_CONFIG
+(
+umask 022
+%s
+)
+`, script)
+}
+
+func runOfflineGuestScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
+	profile := filepath.Dir(configPath)
+	s := &Service{profile: profile, configPath: configPath}
+	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=ws-maint-op --property=User=devuser --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/devuser "
+	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(s.GuestWorkspaceDir()) + " /bin/bash -se"
+	cmd := s.SSHCommand(ctx, "-T", s.SSHTarget(), "--", command)
+	cmd.Stdin = strings.NewReader(offlineGuestScript(script))
+	var output FailureOutput
+	cmd.Stdout = output.Writer(stdout)
+	cmd.Stderr = output.Writer(stderr)
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+			defer finish()
+			_, _ = s.Guest(cleanup, "sudo systemctl stop ws-maint-op.service")
+			return ctx.Err()
 		}
-	} else if !os.IsNotExist(err) {
+		core.NewDomainLogger(nil, "maintenance").Error("offline guest service start failed", slog.String("source", "maintenance"), slog.Any("error", err))
+		return core.ExecutionFailure("启动环境本地服务", err, output.String())
+	}
+	return nil
+}
+
+// StartGuestServices starts guest workbench services, using an allowlisted
+// maintenance channel when a validated managed proxy is available and falling
+// back to a strictly offline local start (no port forwarding, no host direct
+// fallback) when running without a proxy.
+func StartGuestServices(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
+	prefs, err := loadPreferencesTolerant(filepath.Dir(configPath))
+	if err != nil {
 		return err
 	}
 	scale := "2"
@@ -228,7 +256,8 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, "export CAGE_DISPLAY_SCALE="+scale+" CAGE_LOCK_STANDARD_RESOLUTION="+lockStd+"\n"+cfg.StartScript(), stdout, stderr)
+	startScript := "export CAGE_DISPLAY_SCALE=" + scale + " CAGE_LOCK_STANDARD_RESOLUTION=" + lockStd + "\n" + cfg.StartScript()
+	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, startScript, stdout, stderr, true)
 }
 
 // RunMaintenanceScript runs a Linux guest maintenance script using the profile's exit policy.
@@ -237,7 +266,7 @@ func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), stdout, stderr)
+	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), stdout, stderr, false)
 }
 
 // RunMaintenanceScript satisfies core.GuestExecutor using this Service's configPath.
@@ -245,18 +274,27 @@ func (s *Service) RunMaintenanceScript(ctx context.Context, script string, stdou
 	return RunMaintenanceScript(ctx, s.configPath, script, stdout, stderr)
 }
 
-func runMaintenanceScriptWithConfig(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
+func runMaintenanceScriptWithConfig(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer, allowOffline bool) error {
 	profile := filepath.Dir(configPath)
 	if err := cfg.RequireManagedProxy(profile); err != nil {
+		if allowOffline {
+			return runOfflineGuestScript(ctx, configPath, cfg, script, stdout, stderr)
+		}
 		return err
 	}
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
 	exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cfg)
 	cancelProbe()
 	if probeErr != nil {
+		if allowOffline {
+			return runOfflineGuestScript(ctx, configPath, cfg, script, stdout, stderr)
+		}
 		return fmt.Errorf("软件维护通道开启前出口校验失败: %w", probeErr)
 	}
 	if state, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); state != exitpolicy.Passed {
+		if allowOffline {
+			return runOfflineGuestScript(ctx, configPath, cfg, script, stdout, stderr)
+		}
 		return fmt.Errorf("软件维护通道拒绝在不合规出口 (%s) 运行: %s", exitIP, msg)
 	}
 	egress, err := cage.NewEgress(cfg)

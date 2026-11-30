@@ -21,7 +21,7 @@ func Lookup(ctx context.Context, client *http.Client, address net.IP) (Location,
 		url            string
 		requireSuccess bool
 	}{
-		{"ipwho.is", "https://ipwho.is/" + address.String() + "?fields=success,ip,country,country_code,region,region_code,city,timezone.id,connection.asn", true},
+		{"ipwho.is", "https://ipwho.is/" + address.String() + "?fields=success,ip,country,country_code,region,region_code,city,timezone.id,connection.asn,connection.isp,connection.org", true},
 		{"IP.SB", "https://api.ip.sb/geoip/" + address.String(), false},
 		{"ipwhois.app", "https://ipwhois.app/json/" + address.String(), true},
 		{"GeoJS", "https://get.geojs.io/v1/ip/geo/" + address.String() + ".json", false},
@@ -62,19 +62,26 @@ func queryLocation(ctx context.Context, client *http.Client, endpoint string, re
 		return Location{}, fmt.Errorf("HTTP %d", r.StatusCode)
 	}
 	var v struct {
-		Success     *bool           `json:"success"`
-		Error       *bool           `json:"error"`
-		IP          string          `json:"ip"`
-		Country     string          `json:"country"`
-		CountryName string          `json:"country_name"`
-		CountryCode string          `json:"country_code"`
-		Region      string          `json:"region"`
-		RegionCode  string          `json:"region_code"`
-		City        string          `json:"city"`
-		Timezone    json.RawMessage `json:"timezone"`
-		ASN         json.RawMessage `json:"asn"`
-		Connection  struct {
+		Success          *bool           `json:"success"`
+		Error            *bool           `json:"error"`
+		IP               string          `json:"ip"`
+		Country          string          `json:"country"`
+		CountryName      string          `json:"country_name"`
+		CountryCode      string          `json:"country_code"`
+		Region           string          `json:"region"`
+		RegionCode       string          `json:"region_code"`
+		City             string          `json:"city"`
+		Timezone         json.RawMessage `json:"timezone"`
+		ASN              json.RawMessage `json:"asn"`
+		ISP              string          `json:"isp"`
+		Org              string          `json:"org"`
+		Organization     string          `json:"organization"`
+		OrganizationName string          `json:"organization_name"`
+		ASNOrganization  string          `json:"asn_organization"`
+		Connection       struct {
 			ASN json.RawMessage `json:"asn"`
+			ISP string          `json:"isp"`
+			Org string          `json:"org"`
 		} `json:"connection"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&v) != nil ||
@@ -108,29 +115,79 @@ func queryLocation(ctx context.Context, client *http.Client, endpoint string, re
 	if countryName == "" {
 		countryName = v.Country
 	}
-	asn := parseJSONASN(v.ASN)
+	asn, asnOrg := parseJSONASNWithOrg(v.ASN)
 	if asn == "" {
-		asn = parseJSONASN(v.Connection.ASN)
+		var connOrg string
+		asn, connOrg = parseJSONASNWithOrg(v.Connection.ASN)
+		if asnOrg == "" {
+			asnOrg = connOrg
+		}
 	}
-	return Location{IP: address.String(), Country: countryName, CountryCode: country, Region: v.Region, RegionCode: v.RegionCode, City: v.City, Timezone: timezone, ASN: asn, CheckedAt: time.Now()}, nil
+	isp := firstNonEmptyTrimmed(v.Connection.ISP, v.ISP)
+	org := firstNonEmptyTrimmed(v.Connection.Org, v.ASNOrganization, v.OrganizationName, v.Org, stripLeadingASN(v.Organization), asnOrg)
+	if isp == "" {
+		isp = org
+	}
+	return Location{
+		IP:          address.String(),
+		Country:     countryName,
+		CountryCode: country,
+		Region:      v.Region,
+		RegionCode:  v.RegionCode,
+		City:        v.City,
+		Timezone:    timezone,
+		ASN:         asn,
+		ISP:         isp,
+		Org:         org,
+		CheckedAt:   time.Now(),
+	}, nil
 }
 
-func parseJSONASN(raw json.RawMessage) string {
-	if len(raw) == 0 {
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func stripLeadingASN(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return ""
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) >= 2 {
+		first := strings.ToUpper(fields[0])
+		if strings.HasPrefix(first, "AS") && isASDigits(first[2:]) {
+			return strings.TrimSpace(strings.Join(fields[1:], " "))
+		}
+	}
+	return trimmed
+}
+
+func parseJSONASNWithOrg(raw json.RawMessage) (string, string) {
+	if len(raw) == 0 {
+		return "", ""
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		// Handle values like "AS15169" or "AS15169 Google LLC".
-		fields := strings.Fields(s)
+		fields := strings.Fields(strings.TrimSpace(s))
 		if len(fields) > 0 {
-			return normalizeASN(fields[0])
+			asn := normalizeASN(fields[0])
+			org := ""
+			if len(fields) > 1 {
+				org = strings.Join(fields[1:], " ")
+			}
+			return asn, org
 		}
-		return ""
+		return "", ""
 	}
 	var n uint64
 	if json.Unmarshal(raw, &n) == nil && n > 0 {
-		return fmt.Sprintf("AS%d", n)
+		return fmt.Sprintf("AS%d", n), ""
 	}
-	return ""
+	return "", ""
 }

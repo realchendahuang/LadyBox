@@ -20,15 +20,40 @@ type DesktopLocal struct {
 	config, profile, executable string
 	mu                          sync.Mutex
 	ownedLaunch                 string
+	cleanupCtx                  context.Context
+	cleanupCancel               context.CancelFunc
 }
 
 // NewDesktopLocalController constructs a local workbench controller adapter for configPath and fullExecutable.
 func NewDesktopLocalController(configPath, fullExecutable string) DesktopLocalController {
+	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
 	return &DesktopLocal{
-		config:     configPath,
-		profile:    filepath.Dir(configPath),
-		executable: fullExecutable,
+		config:        configPath,
+		profile:       filepath.Dir(configPath),
+		executable:    fullExecutable,
+		cleanupCtx:    cleanupCtx,
+		cleanupCancel: cleanupCancel,
 	}
+}
+
+// CancelBackgroundCleanup cancels any in-flight asynchronous failed-launch cleanup loops.
+func (d *DesktopLocal) CancelBackgroundCleanup() {
+	d.mu.Lock()
+	cancel := d.cleanupCancel
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (d *DesktopLocal) cleanupBaseContext() context.Context {
+	d.mu.Lock()
+	ctx := d.cleanupCtx
+	d.mu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
 }
 
 func (d *DesktopLocal) available() bool {
@@ -167,7 +192,7 @@ func (d *DesktopLocal) Connect(ctx context.Context) (_ *Session, returned error)
 		}
 		defer func() {
 			if returned != nil {
-				d.releaseFailedLaunch(launchID)
+				go d.releaseFailedLaunch(launchID)
 			}
 		}()
 	}
@@ -187,10 +212,19 @@ func (d *DesktopLocal) Connect(ctx context.Context) (_ *Session, returned error)
 					life = context.WithValue(ctx, localLaunchKey{}, launchID)
 				}
 				session, err := d.localSession(life, bootstrap, c, view)
-				if err == nil && launchID != "" && view.LaunchID == launchID {
-					d.mu.Lock()
-					d.ownedLaunch = launchID
-					d.mu.Unlock()
+				if err == nil {
+					if launchID != "" && view.LaunchID == launchID {
+						d.mu.Lock()
+						d.ownedLaunch = launchID
+						d.mu.Unlock()
+					} else if launchID == "" && view.LaunchID != "" {
+						// Adopt an existing desktop-launched local controller (e.g. kept
+						// running across a previous "keep running and quit" exit) while
+						// never adopting independently started CLI controllers.
+						d.mu.Lock()
+						d.ownedLaunch = view.LaunchID
+						d.mu.Unlock()
+					}
 				}
 				return session, err
 			}
@@ -211,7 +245,7 @@ func (d *DesktopLocal) Connect(ctx context.Context) (_ *Session, returned error)
 
 type localLaunchKey struct{}
 
-// ReleaseOwnedIdle shuts down an idle local controller only if it was started by this gateway.
+// ReleaseOwnedIdle shuts down an idle local controller only if it was started by a desktop gateway.
 func (d *DesktopLocal) ReleaseOwnedIdle(ctx context.Context, expected DesktopLocalStatus) (bool, error) {
 	d.mu.Lock()
 	id := d.ownedLaunch
@@ -220,6 +254,14 @@ func (d *DesktopLocal) ReleaseOwnedIdle(ctx context.Context, expected DesktopLoc
 		return false, nil
 	}
 	c, err := core.OpenController(d.profile)
+	if errors.Is(err, core.ErrControllerUnavailable) {
+		d.mu.Lock()
+		if d.ownedLaunch == id {
+			d.ownedLaunch = ""
+		}
+		d.mu.Unlock()
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -237,6 +279,11 @@ func (d *DesktopLocal) ReleaseOwnedIdle(ctx context.Context, expected DesktopLoc
 	if err := d.Release(ctx, expected, false); err != nil {
 		return false, err
 	}
+	d.mu.Lock()
+	if d.ownedLaunch == id {
+		d.ownedLaunch = ""
+	}
+	d.mu.Unlock()
 	return true, nil
 }
 
@@ -269,17 +316,28 @@ func (d *DesktopLocal) ReleaseUnused(ctx context.Context, session *Session) erro
 }
 
 // The process started for a cancelled handshake may publish its record after
-// cancellation. Only hand off a controller bearing this launcher's own nonce.
+// cancellation. Only hand off a controller bearing this launcher's own nonce,
+// and run asynchronously bound to the gateway's cleanup lifecycle so Connect()
+// never stalls CancelCandidate/Disconnect/close under DesktopGateway.change.
 func (d *DesktopLocal) releaseFailedLaunch(id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), localBootstrapTimeout)
+	ctx, cancel := context.WithTimeout(d.cleanupBaseContext(), localBootstrapTimeout)
 	defer cancel()
 	for ctx.Err() == nil {
+		d.mu.Lock()
+		adopted := d.ownedLaunch == id
+		d.mu.Unlock()
+		if adopted {
+			return
+		}
 		c, err := core.OpenController(d.profile)
 		if err == nil {
 			view, err := localControl(ctx, c, "status", DesktopLocalRequest{})
 			c.Close()
 			if err == nil {
-				if view.LaunchID == id && view.Known && !view.Busy && !view.Running && view.LiveTerminals == 0 {
+				d.mu.Lock()
+				adopted = d.ownedLaunch == id
+				d.mu.Unlock()
+				if !adopted && view.LaunchID == id && view.Known && !view.Busy && !view.Running && view.LiveTerminals == 0 {
 					_ = d.Release(ctx, view.DesktopLocalStatus, false)
 				}
 				return

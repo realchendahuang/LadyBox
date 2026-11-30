@@ -25,6 +25,10 @@ final class CageUpdateValidation {
     private var process: Process?
 
     init() { completion.enter() }
+    var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled
+    }
     func checkCancellation() throws {
         lock.lock(); defer { lock.unlock() }
         if cancelled { throw CageUpdateError("更新验证已取消") }
@@ -226,6 +230,41 @@ enum CageUpdateFiles {
         try validation?.checkCancellation()
         return try body(mount)
     }
+    static func staleVerifiedDirectories(in updatesRoot: URL, preservingPathHint: String? = nil) -> [URL] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: updatesRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        ) else {
+            return []
+        }
+        let preservedDir: String? = {
+            guard let hint = preservingPathHint,
+                  let range = hint.range(of: "备份位置：") else { return nil }
+            let rawPath = String(hint[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawPath.isEmpty else { return nil }
+            return URL(fileURLWithPath: rawPath).deletingLastPathComponent().standardizedFileURL.path
+        }()
+        var stale: [URL] = []
+        for entry in entries {
+            guard entry.lastPathComponent.hasPrefix("verified-") else { continue }
+            guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true,
+                  values.isSymbolicLink != true else { continue }
+            if let preservedDir, entry.standardizedFileURL.path == preservedDir {
+                continue
+            }
+            stale.append(entry)
+        }
+        return stale
+    }
+
+    static func cleanupStaleVerifiedDirectories(in updatesRoot: URL, preservingPathHint: String? = nil) {
+        for directory in staleVerifiedDirectories(in: updatesRoot, preservingPathHint: preservingPathHint) {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
     static func extract(archive: URL, hash: String, version: String, team: String, directory: URL, validation: CageUpdateValidation? = nil) throws -> URL {
         guard try digest(archive, validation: validation) == hash else { throw CageUpdateError("安装包下载后发生变化，请重新下载") }
         return try withMountedImage(archive: archive, directory: directory, validation: validation) { mount in
@@ -248,30 +287,95 @@ final class CageAppUpdater {
     private let onChange: ([String: Any]) -> Void
     private let quit: () -> Void
     private let reconnect: () -> Void
+    private let confirmStop: (_ version: String, _ message: String, _ decision: @escaping (Bool) -> Void) -> Void
     private var state: [String: Any]
     private var worker: Process?
     private var validationTask: CageUpdateValidation?
     private var installer: Process?
     private var installerInput: Pipe?
+    private var abortedInstallers: [Process] = []
     private var prepared: (directory: URL, app: URL, version: String, team: String)?
     private var generation = 0
     private var launchAcknowledged = false
     private var workbenchInitialized = false
     private var waitingForTermination = false
     private var installationCommitted = false
+    private var awaitingStopConfirmation = false
 
-    init(bundleURL: URL, onChange: @escaping ([String: Any]) -> Void, quit: @escaping () -> Void, reconnect: @escaping () -> Void) {
+    init(
+        bundleURL: URL,
+        onChange: @escaping ([String: Any]) -> Void,
+        quit: @escaping () -> Void,
+        reconnect: @escaping () -> Void,
+        confirmStop: @escaping (_ version: String, _ message: String, _ decision: @escaping (Bool) -> Void) -> Void = { _, _, decision in decision(true) }
+    ) {
         self.bundleURL = bundleURL.resolvingSymlinksInPath()
-        self.onChange = onChange; self.quit = quit; self.reconnect = reconnect
+        self.onChange = onChange; self.quit = quit; self.reconnect = reconnect; self.confirmStop = confirmStop
         root = CageProfile.configURL().deletingLastPathComponent().appendingPathComponent("updates", isDirectory: true)
         let version = Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "CageVersion") as? String ?? "开发版本"
         state = ["phase": "idle", "currentVersion": version, "message": ""]
+        var preservingHint: String?
         if let data = try? Data(contentsOf: root.appendingPathComponent("last-result.json")), data.count < 16384,
            let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            state["message"] = result["message"] as? String ?? ""
-            if result["success"] as? Bool == false { state["phase"] = "failed"; state["retryable"] = true }
+            let resultMessage = result["message"] as? String ?? ""
+            state["message"] = resultMessage
+            if result["success"] as? Bool == false {
+                state["phase"] = "failed"
+                state["retryable"] = true
+                preservingHint = resultMessage
+            }
+        }
+        let staleVerified = CageUpdateFiles.staleVerifiedDirectories(in: root, preservingPathHint: preservingHint)
+        if !staleVerified.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                for dir in staleVerified {
+                    try? FileManager.default.removeItem(at: dir)
+                }
+            }
         }
     }
+
+    var currentState: [String: Any] { state }
+    var isBusy: Bool {
+        ["checking", "downloading", "downloaded", "verifying", "installing"].contains(state["phase"] as? String ?? "")
+    }
+    var hasPreparedUpdate: Bool { prepared != nil }
+
+    internal func setPreparedForTesting(directory: URL, app: URL, version: String, team: String, phase: String = "failed", message: String = "安装未完成") {
+        prepared = (directory, app, version, team)
+        state["phase"] = phase
+        state["message"] = message
+        state["latestVersion"] = version
+        state["retryable"] = true
+    }
+
+    internal var hasActiveInstallerForTesting: Bool { installer != nil }
+    internal var hasActiveWorkerForTesting: Bool { worker != nil }
+
+    internal func seedInstallerForTesting(_ process: Process, input: Pipe? = nil) {
+        installer = process
+        installerInput = input
+    }
+
+    internal func triggerPrepareEnvironmentForTesting(stop: Bool) {
+        prepareEnvironment(stop: stop)
+    }
+
+    internal var verifyArchiveForTesting: ((_ archive: URL, _ hash: String, _ version: String, _ directory: URL, _ validation: CageUpdateValidation) throws -> (app: URL, team: String))?
+
+    internal func triggerVerifyDownloadForTesting(_ result: [String: Any]) {
+        generation += 1
+        verifyDownload(result, operation: generation)
+    }
+
+    private func clearPrepared() {
+        guard let dir = prepared?.directory else { return }
+        prepared = nil
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
     func handle(_ operation: String) -> [String: Any] {
         #if arch(x86_64)
         // The current public desktop update channel supplies ARM64 packages.
@@ -287,35 +391,70 @@ final class CageAppUpdater {
            let date = ISO8601DateFormatter().date(from: value), date > Date() { return state }
         switch operation {
         case "status": break
-        case "check": if !busy && worker == nil && validationTask == nil && installer == nil && prepared == nil { startDownload(checkOnly: true) }
+        case "check":
+            if !busy && !awaitingStopConfirmation && worker == nil && validationTask == nil && installer == nil {
+                if let existing = prepared {
+                    if !FileManager.default.fileExists(atPath: existing.app.path) {
+                        clearPrepared()
+                        startDownload(checkOnly: true)
+                    }
+                } else {
+                    startDownload(checkOnly: true)
+                }
+            }
         case "install":
-            if !busy && worker == nil && validationTask == nil && installer == nil { if prepared != nil { beginInstallation() } else { startDownload(checkOnly: false) } }
+            if !busy && !awaitingStopConfirmation && worker == nil && validationTask == nil && installer == nil {
+                if let existing = prepared {
+                    if FileManager.default.fileExists(atPath: existing.app.path) {
+                        beginInstallation()
+                    } else {
+                        clearPrepared()
+                        startDownload(checkOnly: true)
+                    }
+                } else {
+                    startDownload(checkOnly: false)
+                }
+            }
         case "cancel":
-            if installer == nil && state["phase"] as? String != "installing" { generation += 1; if let worker { CageUpdateFiles.stop(worker) }; validationTask?.cancel(); change(["phase": prepared == nil ? "available" : "ready", "message": "更新已暂停，可稍后继续", "retryable": true]) }
+            if installer == nil && !awaitingStopConfirmation && state["phase"] as? String != "installing" {
+                generation += 1
+                if let worker { CageUpdateFiles.stop(worker) }
+                validationTask?.cancel()
+                let nextPhase = prepared != nil ? "ready" : ((state["latestVersion"] as? String)?.isEmpty == false ? "available" : "idle")
+                change(["phase": nextPhase, "message": "更新已取消，可稍后继续", "retryable": true])
+            }
         default: break
         }
         return state
     }
     func cancelForTermination() {
         generation += 1
+        awaitingStopConfirmation = false
         if let worker { CageUpdateFiles.stop(worker) }
         validationTask?.cancel()
         try? installerInput?.fileHandleForWriting.close()
-        if !installationCommitted, let installer { CageUpdateFiles.stop(installer) }
+        installerInput = nil
+        if !installationCommitted, let helper = installer {
+            installer = nil
+            abortedInstallers.append(helper)
+            CageUpdateFiles.stop(helper)
+        }
     }
     func prepareForTermination(_ completion: @escaping () -> Void) -> Bool {
         if installationCommitted { return false }
         if waitingForTermination { return true }
         let download = worker, validation = validationTask, helper = installer
+        let exitingHelpers = abortedInstallers
         let directory = prepared?.directory
         cancelForTermination()
-        guard download != nil || validation != nil || helper != nil || directory != nil else { return false }
+        guard download != nil || validation != nil || helper != nil || !exitingHelpers.isEmpty || directory != nil else { return false }
         waitingForTermination = true
         change(["message": "正在取消更新并清理临时文件…"])
         DispatchQueue.global(qos: .utility).async {
             download?.waitUntilExit()
             validation?.wait()
             helper?.waitUntilExit()
+            for exiting in exitingHelpers where exiting !== helper { exiting.waitUntilExit() }
             if let directory { try? FileManager.default.removeItem(at: directory) }
             DispatchQueue.main.async { self.waitingForTermination = false; completion() }
         }
@@ -384,6 +523,8 @@ final class CageAppUpdater {
                     self.failure(result?["message"] as? String ?? "更新请求未完成，请重试", retryAt: result?["retryAt"] as? String ?? "")
                 } else if !checkOnly, let result, result["phase"] as? String == "downloaded" {
                     self.verifyDownload(result, operation: operation)
+                } else if checkOnly, self.state["phase"] as? String == "checking" {
+                    self.change(["phase": "current", "message": "当前已是最新版本"])
                 }
             }
         }
@@ -404,26 +545,43 @@ final class CageAppUpdater {
             let directory = self.root.appendingPathComponent("verified-" + UUID().uuidString, isDirectory: true)
             do {
                 try task.checkCancellation()
-                let team = try CageUpdateFiles.signingInfo(self.bundleURL, bundle: true)
-                try CageUpdateFiles.privateDirectory(directory)
-                let app = try CageUpdateFiles.extract(archive: archive, hash: hash, version: version, team: team, directory: directory, validation: task)
+                let app: URL
+                let team: String
+                if let hook = self.verifyArchiveForTesting {
+                    try CageUpdateFiles.privateDirectory(directory)
+                    (app, team) = try hook(archive, hash, version, directory, task)
+                } else {
+                    team = try CageUpdateFiles.signingInfo(self.bundleURL, bundle: true)
+                    try CageUpdateFiles.privateDirectory(directory)
+                    app = try CageUpdateFiles.extract(archive: archive, hash: hash, version: version, team: team, directory: directory, validation: task)
+                }
                 try task.checkCancellation()
-                try? FileManager.default.removeItem(at: archive.deletingLastPathComponent())
                 DispatchQueue.main.async {
-                    if self.generation != operation { try? FileManager.default.removeItem(at: directory); return }
+                    if self.generation != operation || task.isCancelled {
+                        try? FileManager.default.removeItem(at: directory)
+                        return
+                    }
+                    try? FileManager.default.removeItem(at: archive.deletingLastPathComponent())
                     self.prepared = (directory, app, version, team)
                     self.change(["phase": "ready", "message": "更新已下载并验证", "retryable": true])
                     self.beginInstallation()
                 }
             } catch {
                 try? FileManager.default.removeItem(at: directory)
-                try? FileManager.default.removeItem(at: archive.deletingLastPathComponent())
+                if !task.isCancelled {
+                    try? FileManager.default.removeItem(at: archive.deletingLastPathComponent())
+                }
                 DispatchQueue.main.async { if self.generation == operation { self.failure(error.localizedDescription) } }
             }
         }
     }
     private func beginInstallation() {
         guard let prepared, installer == nil else { return }
+        guard FileManager.default.fileExists(atPath: prepared.app.path) else {
+            clearPrepared()
+            startDownload(checkOnly: true)
+            return
+        }
         change(["phase": "installing", "message": "正在准备安装更新", "retryable": false])
         let operation = generation
         let task = CageUpdateValidation()
@@ -433,9 +591,12 @@ final class CageAppUpdater {
                 task.finish()
                 DispatchQueue.main.async { if self.validationTask === task { self.validationTask = nil } }
             }
+            var preparedInvalid = false
             do {
                 guard !self.bundleURL.path.hasPrefix("/Volumes/"), self.bundleURL.pathExtension == "app" else { throw CageUpdateError("请先将 LadyBox 安装到应用程序目录，再自动更新") }
+                preparedInvalid = true
                 try CageUpdateFiles.verifyApp(prepared.app, version: prepared.version, team: prepared.team, validation: task)
+                preparedInvalid = false
                 let helper = prepared.directory.appendingPathComponent("CageUpdateInstaller")
                 let originalHelper = self.bundleURL.appendingPathComponent("Contents/Resources/CageUpdateInstaller")
                 try? FileManager.default.removeItem(at: helper)
@@ -447,7 +608,19 @@ final class CageAppUpdater {
                 try CageUpdateFiles.write(JSONEncoder().encode(plan), to: planURL)
                 try task.checkCancellation()
                 DispatchQueue.main.async { if self.generation == operation { self.launchInstaller(helper: helper, plan: planURL) } }
-            } catch { DispatchQueue.main.async { if self.generation == operation { self.failure(error.localizedDescription) } } }
+            } catch {
+                let shouldInvalidateAndRecheck = preparedInvalid
+                DispatchQueue.main.async {
+                    if self.validationTask === task { self.validationTask = nil }
+                    guard self.generation == operation else { return }
+                    if shouldInvalidateAndRecheck {
+                        self.clearPrepared()
+                        self.startDownload(checkOnly: true)
+                    } else {
+                        self.failure(error.localizedDescription)
+                    }
+                }
+            }
         }
     }
     private func launchInstaller(helper: URL, plan: URL) {
@@ -473,45 +646,111 @@ final class CageAppUpdater {
     private func abortInstaller() {
         try? installerInput?.fileHandleForWriting.close()
         installerInput = nil
-        if let helper = installer {
-            CageUpdateFiles.stop(helper)
-            DispatchQueue.global(qos: .utility).async {
-                helper.waitUntilExit()
-                DispatchQueue.main.async { if self.installer === helper { self.installer = nil } }
+        // Detach self.installer synchronously on main so an immediate retry
+        // (`beginInstallation()` or `handle("install")`) is never dropped while the
+        // old helper process finishes exiting in the background.
+        guard let helper = installer else { return }
+        installer = nil
+        abortedInstallers.append(helper)
+        CageUpdateFiles.stop(helper)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            helper.waitUntilExit()
+            DispatchQueue.main.async {
+                self?.abortedInstallers.removeAll { $0 === helper }
             }
         }
     }
     private func prepareEnvironment(stop: Bool) {
+        guard !waitingForTermination else { return }
+        let operation = generation
         change(["phase": "installing", "message": stop ? "正在停止环境，准备安装" : "正在检查环境是否可安全更新"])
+        if let existing = worker {
+            CageUpdateFiles.stop(existing)
+        }
+        let arguments = ["prepare-update"] + (stop ? ["--stop"] : []) + ["--json"]
+        let process = Process()
+        process.executableURL = cage
+        process.arguments = arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        worker = process
+        do {
+            try process.run()
+        } catch {
+            if worker === process { worker = nil }
+            abortInstaller()
+            failure(error.localizedDescription)
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let arguments = ["prepare-update"] + (stop ? ["--stop"] : []) + ["--json"]
-                let process = Process(); process.executableURL = self.cage; process.arguments = arguments
-                let output = Pipe(); process.standardOutput = output; process.standardError = FileHandle.nullDevice
-                try process.run()
-                let expiration = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180, execute: expiration)
-                let data = output.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit(); expiration.cancel()
-                guard data.count <= 16384, let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CageUpdateError("无法确认环境已停止") }
-                DispatchQueue.main.async {
-                    guard !self.waitingForTermination else { return }
-                    switch result["status"] as? String {
-                    case "prepared" where process.terminationStatus == 0:
-                        guard self.installer?.isRunning == true else { self.failure("安装程序已退出，原应用已保留"); self.reconnect(); return }
-                        do {
-                            try self.installerInput?.fileHandleForWriting.write(contentsOf: Data("COMMIT\n".utf8))
-                            try self.installerInput?.fileHandleForWriting.close()
-                            self.installationCommitted = true
-                            self.change(["phase": "installing", "message": "正在安装并重启 LadyBox"])
-                            self.quit()
-                        } catch { self.abortInstaller(); self.failure("无法开始安装，原应用已保留"); self.reconnect() }
-                    case "stop_required" where !stop:
-                        self.prepareEnvironment(stop: true)
-                    default:
-                        self.abortInstaller(); self.failure(result["message"] as? String ?? "环境未能安全停止，更新未安装")
-                    }
+            let expiration = DispatchWorkItem { CageUpdateFiles.stop(process) }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180, execute: expiration)
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            expiration.cancel()
+            let parsedResult: [String: Any]?
+            let parseError: Error?
+            if data.count <= 16384, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                parsedResult = result
+                parseError = nil
+            } else {
+                parsedResult = nil
+                parseError = CageUpdateError("无法确认环境已停止")
+            }
+            DispatchQueue.main.async {
+                if self.worker === process { self.worker = nil }
+                guard !self.waitingForTermination, self.generation == operation else { return }
+                if let parseError {
+                    self.abortInstaller()
+                    self.failure(parseError.localizedDescription)
+                    return
                 }
-            } catch { DispatchQueue.main.async { self.abortInstaller(); self.failure(error.localizedDescription) } }
+                guard let result = parsedResult else {
+                    self.abortInstaller()
+                    self.failure("无法确认环境已停止")
+                    return
+                }
+                switch result["status"] as? String {
+                case "prepared" where process.terminationStatus == 0:
+                    guard self.installer?.isRunning == true else { self.abortInstaller(); self.failure("安装程序已退出，原应用已保留"); self.reconnect(); return }
+                    do {
+                        try self.installerInput?.fileHandleForWriting.write(contentsOf: Data("COMMIT\n".utf8))
+                        try self.installerInput?.fileHandleForWriting.close()
+                        self.installationCommitted = true
+                        self.change(["phase": "installing", "message": "正在安装并重启 LadyBox"])
+                        self.quit()
+                    } catch { self.abortInstaller(); self.failure("无法开始安装，原应用已保留"); self.reconnect() }
+                case "stop_required" where !stop:
+                    let version = self.prepared?.version ?? (self.state["latestVersion"] as? String ?? "")
+                    let detail = result["message"] as? String ?? "当前隔离环境正在运行，完成安装前需要先停止环境并重启应用。"
+                    self.awaitingStopConfirmation = true
+                    self.change(["phase": "ready", "message": "新版本已验证就绪，等待确认停止隔离环境", "retryable": true])
+                    self.confirmStop(version, detail) { [weak self = self] confirmed in
+                        DispatchQueue.main.async {
+                            guard let self else { return }
+                            self.awaitingStopConfirmation = false
+                            guard !self.waitingForTermination, self.generation == operation else {
+                                self.abortInstaller()
+                                return
+                            }
+                            if confirmed {
+                                if self.installer?.isRunning == true {
+                                    self.prepareEnvironment(stop: true)
+                                } else {
+                                    self.abortInstaller()
+                                    self.beginInstallation()
+                                }
+                            } else {
+                                self.abortInstaller()
+                                self.change(["phase": "ready", "message": "更新已准备就绪，可随时继续安装", "retryable": true])
+                            }
+                        }
+                    }
+                default:
+                    self.abortInstaller(); self.failure(result["message"] as? String ?? "环境未能安全停止，更新未安装")
+                }
+            }
         }
     }
 }

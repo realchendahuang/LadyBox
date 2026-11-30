@@ -66,7 +66,7 @@ func (s *Service) terminalLoginLink(c *gin.Context) {
 		return
 	}
 	if s.deps.GuestAPI == nil {
-		core.AbortError(c, http.StatusBadGateway, "Cage 浏览器未连接")
+		core.AbortError(c, http.StatusBadGateway, "LadyBox 浏览器未连接")
 		return
 	}
 
@@ -104,7 +104,7 @@ func (s *Service) terminalLoginLink(c *gin.Context) {
 	}
 	var tab LoginLinkResponse
 	if err != nil || json.Unmarshal(data, &tab) != nil || tab.ID == "" {
-		core.AbortError(c, http.StatusBadGateway, "Cage 浏览器未能打开授权页，请检查浏览器连接并重试")
+		core.AbortError(c, http.StatusBadGateway, "LadyBox 浏览器未能打开授权页，请检查浏览器连接并重试")
 		return
 	}
 	c.Header("Cache-Control", "no-store")

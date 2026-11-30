@@ -26,7 +26,28 @@ type Location struct {
 	IP, CountryCode, Region, City string
 	Country, RegionCode, Timezone string
 	ASN                           string
+	ISP, Org                      string
 	CheckedAt                     time.Time
+}
+
+// ASNDisplay combines the canonical ASN with ISP/Org text when available so
+// downstream residential/datacenter classifiers see full carrier context.
+func (l Location) ASNDisplay() string {
+	asn := strings.TrimSpace(l.ASN)
+	org := strings.TrimSpace(l.ISP)
+	if org == "" {
+		org = strings.TrimSpace(l.Org)
+	}
+	if asn == "" {
+		return org
+	}
+	if org == "" {
+		return asn
+	}
+	if strings.Contains(strings.ToUpper(asn), strings.ToUpper(org)) {
+		return asn
+	}
+	return asn + " " + org
 }
 
 type State string
@@ -37,18 +58,34 @@ const (
 	Unknown State = "unknown"
 )
 
+func isASDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeASN(raw string) string {
 	s := strings.ToUpper(strings.TrimSpace(raw))
 	if s == "" || s == "0" || s == "AS0" {
 		return ""
 	}
-	if !strings.HasPrefix(s, "AS") {
-		for i := 0; i < len(s); i++ {
-			if s[i] < '0' || s[i] > '9' {
-				return s
-			}
+	if fields := strings.Fields(s); len(fields) > 0 {
+		first := fields[0]
+		if first == "0" || first == "AS0" {
+			return ""
 		}
-		return "AS" + s
+		if strings.HasPrefix(first, "AS") && isASDigits(first[2:]) {
+			return first
+		}
+		if isASDigits(first) {
+			return "AS" + first
+		}
 	}
 	return s
 }

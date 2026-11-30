@@ -7,12 +7,24 @@ cage_tool_version() {
   awk '$1 ~ /^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/ && !found { print $1; found=1 }'
 }
 
+# Normalize a SemVer string for dpkg --compare-versions: drop leading 'v',
+# strip '+build' metadata, and turn the pre-release '-' into '~' so pre-releases
+# sort lower than final releases (e.g. 2.1.0-beta.1 < 2.1.0).
+cage_semver_to_dpkg() {
+  local ver="${1#v}"
+  ver="${ver%%+*}"
+  if [[ "$ver" == *-* ]]; then
+    ver="${ver/-/~}"
+  fi
+  printf '%s' "$ver"
+}
+
 # The caller holds the checksum directory lock. Partial files survive a failed
 # attempt; only a complete checksum-verified artifact is eligible for install.
 cage_download_tool() (
   set -euo pipefail
   local upstream="$1" checksum="$2" artifact="$3" hash="${4:-sha256sum}" mirror="${5:-}"
-  local attempts="${6:-4}" attempt status http url part host
+  local attempts="${6:-4}" attempt status http url part host resumed_from
   if [ -f "$artifact" ]; then
     if printf '%s  %s\n' "$checksum" "$artifact" | "$hash" --check --status; then return 0; fi
     rm -f "$artifact"
@@ -26,8 +38,12 @@ cage_download_tool() (
       url="$mirror"
       part="$artifact.mirror.part"
     fi
+    resumed_from=0
+    if [ -f "$part" ]; then
+      resumed_from="$(wc -c < "$part" | tr -d '[:space:]')"
+    fi
     host="${url#https://}"
-    printf 'Downloading %s from %s (attempt %s/%s; resume from %s bytes).\n' "${artifact##*/}" "${host%%/*}" "$attempt" "$attempts" "$(if [ -f "$part" ]; then wc -c < "$part"; else echo 0; fi)"
+    printf 'Downloading %s from %s (attempt %s/%s; resume from %s bytes).\n' "${artifact##*/}" "${host%%/*}" "$attempt" "$attempts" "$resumed_from"
     if http="$(cage_curl_download "$part" --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location \
       --connect-timeout 15 \
       --continue-at - --write-out '%{http_code}' "$url" -o "$part" </dev/null)"; then
@@ -47,6 +63,10 @@ cage_download_tool() (
       rm -rf "$part.ranges"
       if [ "$url" != "$upstream" ]; then
         echo 'Mirror checksum mismatch; retrying from the official source.' >&2
+        continue
+      fi
+      if [ "$resumed_from" -gt 0 ] && [ "$attempt" -lt "$attempts" ]; then
+        echo 'Resumed partial download failed checksum verification; discarded stale .part and retrying fresh download.' >&2
         continue
       fi
       echo 'Tool checksum mismatch; installation refused. Retry downloads a fresh copy.' >&2
@@ -79,15 +99,24 @@ cage_download_tool() (
 # npm caches verified tarballs by their integrity. Populate it as the same
 # guest user that installs Claude, so a setup retry does not fetch its large
 # optional native package again. npm remains responsible for dependency setup.
+cage_npm_view() {
+  local out
+  if out="$(npm view --registry=https://registry.npmjs.org "$@" </dev/null)"; then
+    printf '%s' "$out"
+    return 0
+  fi
+  npm view --registry=https://registry.npmmirror.com "$@" </dev/null
+}
+
 cage_cache_claude() (
   set -euo pipefail
   local arch="$1" wanted="$2" package metadata integrity checksum url cache
   case "$arch" in arm64) package=claude-code-linux-arm64 ;; amd64) package=claude-code-linux-x64 ;; esac
-  metadata="$(npm view --registry=https://registry.npmjs.org "@anthropic-ai/$package@$wanted" dist --json </dev/null)"
+  metadata="$(cage_npm_view "@anthropic-ai/$package@$wanted" dist --json)"
   integrity="$(printf '%s' "$metadata" | jq -er '.integrity | select(startswith("sha512-"))')"
   checksum="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
   [[ "$checksum" =~ ^[0-9a-f]{128}$ ]]
-  url="$(printf '%s' "$metadata" | jq -er '.tarball | select(startswith("https://registry.npmjs.org/"))')"
+  url="$(printf '%s' "$metadata" | jq -er '.tarball | select(startswith("https://registry.npmjs.org/") or startswith("https://registry.npmmirror.com/") or startswith("https://cdn.npmmirror.com/"))')"
   cache="$HOME/.cache/workbench/downloads/$checksum"
   mkdir -p "$cache"
   exec 9>"$cache/lock"
@@ -207,13 +236,20 @@ cage_install_tool() (
       if [ "${CAGE_CLAUDE_PINNED:-}" = 1 ] && [ -n "${CAGE_CLAUDE_CODE_VERSION:-}" ]; then
         wanted="$CAGE_CLAUDE_CODE_VERSION"
       else
-        wanted="$(npm view --registry=https://registry.npmjs.org @anthropic-ai/claude-code@latest version --json </dev/null | jq -er 'select(type == "string") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
+        local latest_json
+        latest_json="$(cage_npm_view @anthropic-ai/claude-code@latest version --json)"
+        wanted="$(printf '%s' "$latest_json" | jq -er 'select(type == "string") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
       fi
       if command -v claude >/dev/null; then current="$(DISABLE_AUTOUPDATER=1 claude --version | cage_tool_version)" || current=''; fi
       ;;
     *) echo 'Unknown Cage tool.' >&2; exit 2 ;;
   esac
-  if [ -n "$current" ] && dpkg --compare-versions "${current#v}" ge "$wanted"; then
+  local current_cmp="${current#v}" wanted_cmp="${wanted#v}"
+  if [ "$tool" != kasmvnc ]; then
+    current_cmp="$(cage_semver_to_dpkg "$current")"
+    wanted_cmp="$(cage_semver_to_dpkg "$wanted")"
+  fi
+  if [ -n "$current" ] && dpkg --compare-versions "$current_cmp" ge "$wanted_cmp"; then
     # Repair existing Cage npm installs even when no package upgrade is needed.
     local claude_package="$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"
     if [ "$tool" = claude ] && [ -d "$claude_package" ] &&
@@ -227,7 +263,51 @@ cage_install_tool() (
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
     cage_cache_claude "$arch" "$wanted"
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi
-    npm install --registry=https://registry.npmjs.org --prefix "$HOME/.local" --global "@anthropic-ai/claude-code@$wanted" </dev/null
+    if [ -e "$HOME/.local/bin/claude" ] || [ -d "$HOME/.local/lib/node_modules/@anthropic-ai/claude-code" ]; then
+      # Atomic upgrade: install into an isolated prefix, verify the new binary,
+      # then atomically switch ~/.local/bin/claude so an interruption never breaks
+      # the existing working Claude CLI.
+      local releases_root="$HOME/.local/lib/claude-code-releases"
+      local stage_prefix release_dir old_release="" bin_stage=""
+      mkdir -p "$releases_root" "$HOME/.local/bin"
+      stage_prefix="$(mktemp -d "$releases_root/.stage-${wanted}-XXXXXX")"
+      trap 'rm -rf "${stage_prefix:-}" "${bin_stage:-}"' EXIT
+      if ! npm install --registry=https://registry.npmjs.org --prefix "$stage_prefix" --global "@anthropic-ai/claude-code@$wanted" </dev/null; then
+        npm install --registry=https://registry.npmmirror.com --prefix "$stage_prefix" --global "@anthropic-ai/claude-code@$wanted" </dev/null
+      fi
+      if [ ! -x "$stage_prefix/bin/claude" ] || ! DISABLE_AUTOUPDATER=1 "$stage_prefix/bin/claude" --version >/dev/null; then
+        echo 'Staged Claude Code verification failed; keeping existing installation untouched.' >&2
+        exit 1
+      fi
+      release_dir="$releases_root/$wanted"
+      if [ -e "$release_dir" ]; then
+        old_release="${release_dir}.old.$$"
+        mv "$release_dir" "$old_release"
+      fi
+      mv "$stage_prefix" "$release_dir"
+      stage_prefix=""
+      bin_stage="$(mktemp "$HOME/.local/bin/.claude-link-XXXXXX")"
+      ln -sf "$release_dir/bin/claude" "$bin_stage"
+      mv -f "$bin_stage" "$HOME/.local/bin/claude"
+      bin_stage=""
+      [ -z "$old_release" ] || rm -rf "$old_release"
+      local prev
+      for prev in "$releases_root"/*; do
+        [ -e "$prev" ] || continue
+        if [ "$prev" != "$release_dir" ]; then
+          rm -rf "$prev"
+        fi
+      done
+    else
+      # Fresh install into ~/.local: clean up partial files on interruption so a
+      # pre-baked /usr/local/bin/claude fallback is never shadowed by a broken shim.
+      local fresh_cleanup=1
+      trap 'if [ "${fresh_cleanup:-0}" = 1 ]; then rm -rf "$HOME/.local/bin/claude" "$HOME/.local/lib/node_modules/@anthropic-ai/claude-code"; fi' EXIT
+      if ! npm install --registry=https://registry.npmjs.org --prefix "$HOME/.local" --global "@anthropic-ai/claude-code@$wanted" </dev/null; then
+        npm install --registry=https://registry.npmmirror.com --prefix "$HOME/.local" --global "@anthropic-ai/claude-code@$wanted" </dev/null
+      fi
+      fresh_cleanup=0
+    fi
     cage_configure_claude_npm_prefix
     exit 0
   fi
@@ -246,6 +326,10 @@ cage_install_tool() (
       cp -f "$baked_vsix" "$cache/$artifact"
     else
       cage_download_tool "$url" "$checksum" "$cache/$artifact" sha256sum "$mirror"
+      if command -v sudo >/dev/null 2>&1; then
+        sudo install -d -m 0755 /usr/local/share/workbench 2>/dev/null || true
+        sudo install -m 0644 "$cache/$artifact" "$baked_vsix" 2>/dev/null || true
+      fi
     fi
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo 'Installing Claude Code IDE extension...'; fi
     code-server --install-extension "$cache/$artifact" --force </dev/null

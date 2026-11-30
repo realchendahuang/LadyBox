@@ -1,9 +1,11 @@
 package env
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +64,12 @@ func TestCacheHTTPManualPreviewAndOneUseMutation(t *testing.T) {
 		return []byte(`{"version":1,"status":"complete","outcomes":[]}`), nil
 	}
 	invoke := func(action, body string) int {
-		path := map[string]string{"inspect": "/api/environment/cache/inventory", "clean": "/api/environment/cache/clean", "restore": "/api/environment/cache/restore"}[action]
+		path := map[string]string{
+			"inspect": "/api/environment/cache/inventory",
+			"clean":   "/api/environment/cache/clean",
+			"restore": "/api/environment/cache/restore",
+			"purge":   "/api/environment/cache/purge",
+		}[action]
 		return h.req(http.MethodPost, path, h.svc.origin, body, true, false).Code
 	}
 	if len(calls) != 0 {
@@ -92,7 +99,14 @@ func TestCacheHTTPManualPreviewAndOneUseMutation(t *testing.T) {
 	if invoke("restore", `{"batch":"../../project"}`) != 400 {
 		t.Fatal("unsafe restore accepted")
 	}
-	if strings.Join(calls, ",") != "inspect,clean" {
+	if invoke("purge", `{"batch":"../../project"}`) != 400 {
+		t.Fatal("unsafe purge accepted")
+	}
+	validBatch := strings.Repeat("a", 32)
+	if invoke("purge", `{"batch":"`+validBatch+`"}`) != 200 {
+		t.Fatal("valid purge failed")
+	}
+	if strings.Join(calls, ",") != "inspect,clean,purge" {
 		t.Fatalf("unexpected calls: %v", calls)
 	}
 }
@@ -116,5 +130,46 @@ func TestCacheHTTPConsumesPreviewOnUncertainResultAndSerializesEnvironment(t *te
 	code = h.req(http.MethodPost, "/api/environment/cache/clean", h.svc.origin, `{"plan_id":"preview","items":["cli-default"]}`, true, false).Code
 	if code == 200 || h.svc.cache.plan.PlanID != "" {
 		t.Fatal("uncertain mutation retained an executable preview")
+	}
+}
+
+func TestCacheMaintenanceInvocationKeepsCommandShortAndStreamsStdin(t *testing.T) {
+	largeScript := "# " + strings.Repeat("x", 40000) + "\nimport json, sys\nreq = json.loads(sys.stdin.buffer.read())\nprint(json.dumps({'version': 1, 'echo_count': len(req['items'])}))\n"
+	items := make([]map[string]string, 100)
+	for i := range items {
+		items[i] = map[string]string{"id": "browser-item", "fingerprint": strings.Repeat("a", 64)}
+	}
+	cmdStr, stdin, err := buildCacheMaintenanceInvocation(largeScript, map[string]any{
+		"action": "clean",
+		"scope":  strings.Repeat("b", 64),
+		"items":  items,
+	})
+	if err != nil {
+		t.Fatalf("buildCacheMaintenanceInvocation: %v", err)
+	}
+	// Must stay vastly below Windows CreateProcessW 32,767 char command-line limit.
+	if len(cmdStr) >= 1024 {
+		t.Fatalf("command line too long (%d chars): %s", len(cmdStr), cmdStr)
+	}
+	if len(stdin) <= 40000 {
+		t.Fatalf("expected full script+request in stdin envelope, got %d bytes", len(stdin))
+	}
+	if py, err := exec.LookPath("python3"); err == nil {
+		cmd := exec.Command(py, "-I", "-c", cacheMaintenanceBootstrap)
+		cmd.Stdin = bytes.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("bootstrap python execution failed: %v\n%s", err, out)
+		}
+		var resp struct {
+			Version   int `json:"version"`
+			EchoCount int `json:"echo_count"`
+		}
+		if err := json.Unmarshal(bytes.TrimSpace(out), &resp); err != nil {
+			t.Fatalf("unmarshal bootstrap output %q: %v", string(out), err)
+		}
+		if resp.Version != 1 || resp.EchoCount != 100 {
+			t.Fatalf("unexpected bootstrap response: %+v", resp)
+		}
 	}
 }

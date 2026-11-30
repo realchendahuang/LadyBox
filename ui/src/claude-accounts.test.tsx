@@ -9,6 +9,7 @@ import {
   useClaudeAccounts,
 } from "./claude-accounts";
 import { MotionRoot } from "./motion";
+import { type ConfirmDialogOptions, type ConfirmDialogResult, useWorkbenchStore } from "./stores";
 
 const mockApi = vi.fn();
 
@@ -87,10 +88,22 @@ function makeRegistry(overrides: Partial<ClaudeAccountsRegistry> = {}): ClaudeAc
 function AccountsHarness({
   tabs = [{ claude_account_id: "acc-1", closed: false }],
   running = true,
+  setupProxy = false,
+  visible = true,
+  onConfigureProxy,
+  onOpenProviders,
+  onStartEnvironment,
+  onConfirm = vi.fn(async () => true),
   login = vi.fn(async () => {}),
 }: {
   tabs?: ClaudeAccountsTabLike[];
   running?: boolean;
+  setupProxy?: boolean;
+  visible?: boolean;
+  onConfigureProxy?: () => void;
+  onOpenProviders?: () => void;
+  onStartEnvironment?: () => void;
+  onConfirm?: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
   login?: (id?: string) => Promise<unknown>;
 }) {
   const store = useClaudeAccounts();
@@ -99,9 +112,14 @@ function AccountsHarness({
       store={store}
       running={running}
       environmentBusy={false}
+      setupProxy={setupProxy}
+      visible={visible}
+      onConfigureProxy={onConfigureProxy}
+      onOpenProviders={onOpenProviders}
+      onStartEnvironment={onStartEnvironment}
       tabs={tabs}
       login={login}
-      onConfirm={vi.fn(async () => true)}
+      onConfirm={onConfirm}
     />
   );
 }
@@ -125,6 +143,8 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
 
   afterEach(() => {
     mockApi.mockReset();
+    useWorkbenchStore.getState().reset();
+    vi.useRealTimers();
   });
 
   it("renders profiles, quotas, active count, exit mismatch warning, and joins detected account", async () => {
@@ -166,7 +186,7 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
     expect(screen.getByText("25%")).toBeInTheDocument();
     expect(screen.getByText("40%")).toBeInTheDocument();
     expect(
-      screen.getByText(/此账号已绑定「Singapore 01」，与当前活动节点「US West 02」不一致/),
+      screen.getByText(/绑定节点「Singapore 01」与当前「US West 02」不一致/),
     ).toBeInTheDocument();
 
     expect(screen.getByText("普通终端 · 已发现，未加入")).toBeInTheDocument();
@@ -295,5 +315,367 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
         }),
       );
     });
+  });
+
+  it("renders a quiet proxy recommendation banner at the top when setupProxy is true", async () => {
+    mockApi.mockResolvedValue(makeRegistry({ accounts: [], detected: undefined }));
+    const onConfigureProxy = vi.fn();
+    const client = makeTestClient();
+
+    render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness running={true} setupProxy={true} onConfigureProxy={onConfigureProxy} />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("未配置代理")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
+    expect(onConfigureProxy).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles null accounts payload in signed_out state without red error banner", async () => {
+    mockApi.mockResolvedValue({
+      accounts: null,
+      detection_status: "signed_out",
+      scheduling: { mode: "balanced" },
+    });
+    const client = makeTestClient();
+
+    render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness running={true} setupProxy={true} />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("暂无账号")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/claude auth login/)).toBeNull();
+  });
+
+  it("shows loading label instead of offline lie while running, consolidates offline guidance, and aligns full width", async () => {
+    let resolveLoad!: (value: ClaudeAccountsRegistry) => void;
+    mockApi.mockImplementation(
+      () =>
+        new Promise<ClaudeAccountsRegistry>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    const onConfigureProxy = vi.fn();
+    const onOpenProviders = vi.fn();
+    const client = makeTestClient();
+
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness
+            tabs={[]}
+            running={true}
+            setupProxy={true}
+            visible={true}
+            onConfigureProxy={onConfigureProxy}
+            onOpenProviders={onOpenProviders}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    // During initial load while VM is running, button must report loading — never "请先启动隔离环境"
+    const loadingBtn = screen.getByRole("button", { name: "正在加载账号状态…" });
+    expect(loadingBtn).toBeDisabled();
+    expect(loadingBtn).toHaveAttribute("title", "正在加载账号状态…");
+    expect(loadingBtn.getAttribute("title")).not.toContain("请先启动隔离环境");
+
+    // Layout aligns full width with other settings pages and avoids phantom scrollbar-gutter indent
+    const rootSection = container.querySelector(".claude-profiles");
+    expect(rootSection?.className).not.toContain("max-w-[720px]");
+    const listSection = container.querySelector(".claude-profile-list");
+    expect(listSection?.className).not.toContain("scrollbar-gutter");
+
+    // Resolve with offline signed_out state -> single consolidated guidance card, no redundant paragraphs or "点击右侧"
+    await act(async () => {
+      resolveLoad({
+        accounts: [],
+        detection_status: "signed_out",
+        usage_unavailable_reason:
+          "当前处于离线模式（尚未应用代理节点），配置并启用代理后可查询订阅额度",
+        scheduling: { mode: "balanced" },
+      });
+    });
+
+    expect(await screen.findByRole("button", { name: "登录新账号" })).toBeEnabled();
+    expect(screen.getAllByText("未配置代理")).toHaveLength(1);
+    expect(screen.queryByText(/点击右侧/)).toBeNull();
+    expect(screen.queryByText(/当前处于离线模式（尚未应用代理节点）/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "前往模型供应商" }));
+    expect(onOpenProviders).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires danger confirmation for mark_banned and permanent remove, renders red remove button, and shows atomic switch completion", async () => {
+    const registry = makeRegistry({
+      detected: undefined,
+      accounts: [
+        {
+          id: "acc-1",
+          email: "alice@example.com",
+          label: "主力号",
+          status: "ready",
+          enabled: true,
+          source: "isolated",
+        },
+        {
+          id: "acc-2",
+          email: "archived@example.com",
+          label: "已归档号",
+          status: "ready",
+          enabled: false,
+          archived: true,
+          source: "isolated",
+        },
+      ],
+    });
+    mockApi.mockResolvedValue(registry);
+
+    const onConfirm = vi
+      .fn()
+      .mockResolvedValueOnce(false) // decline mark_banned
+      .mockResolvedValueOnce(true) // confirm mark_banned
+      .mockResolvedValueOnce(false) // decline remove
+      .mockResolvedValueOnce(true); // confirm remove
+
+    const { container } = render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness tabs={[]} running={true} onConfirm={onConfirm} />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("主力号")).toBeInTheDocument();
+    // Scroll container no longer forces bright --focus scrollbar color
+    const listEl = container.querySelector(".claude-profile-list");
+    expect(listEl?.className).not.toContain("scrollbar-color:var(--focus)");
+
+    // Mark banned -> requires danger confirm
+    const [firstBan] = screen.getAllByRole("button", { name: "标记封禁" });
+    if (!firstBan) throw new Error("expected mark_banned button");
+    fireEvent.click(firstBan);
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "将「主力号」标记为已封禁？",
+          danger: true,
+        }),
+      ),
+    );
+    expect(mockApi).not.toHaveBeenCalledWith(
+      "/claude-accounts",
+      expect.objectContaining({ action: "mark_banned" }),
+    );
+
+    fireEvent.click(firstBan);
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/claude-accounts",
+        expect.objectContaining({ action: "mark_banned", id: "acc-1" }),
+      ),
+    );
+
+    // Permanent remove -> true-red danger button and danger confirmation
+    const removeBtn = screen.getByRole("button", { name: "移除" });
+    expect(removeBtn.className).toContain("text-danger");
+    expect(removeBtn.className).not.toContain("text-ink");
+
+    fireEvent.click(removeBtn);
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "永久移除账号「已归档号」？",
+          danger: true,
+        }),
+      ),
+    );
+    expect(mockApi).not.toHaveBeenCalledWith(
+      "/claude-accounts",
+      expect.objectContaining({ action: "remove" }),
+    );
+
+    fireEvent.click(removeBtn);
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/claude-accounts",
+        expect.objectContaining({ action: "remove", id: "acc-2" }),
+      ),
+    );
+
+    // Atomic switch surfaces completion feedback
+    fireEvent.click(screen.getByRole("button", { name: "一键切号" }));
+    expect(await screen.findByText("已切换至「主力号」")).toBeInTheDocument();
+  });
+
+  it("matches 当前浏览器 badge via profile_id for accounts upgraded from default", async () => {
+    mockApi.mockResolvedValue(
+      makeRegistry({
+        detected: undefined,
+        active_browser_account: "prof-upgraded-01",
+        accounts: [
+          {
+            id: "acc-legacy-id",
+            profile_id: "prof-upgraded-01",
+            email: "upgraded@example.com",
+            label: "独立升级号",
+            status: "ready",
+            enabled: true,
+            source: "managed",
+          },
+          {
+            id: "acc-other",
+            email: "other@example.com",
+            label: "其他账号",
+            status: "ready",
+            enabled: true,
+            source: "managed",
+          },
+        ],
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness tabs={[]} running={true} />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    const upgradedCard = await screen.findByRole("article", { name: "独立升级号" });
+    const otherCard = screen.getByRole("article", { name: "其他账号" });
+    expect(upgradedCard).toHaveTextContent("当前浏览器");
+    expect(otherCard).not.toHaveTextContent("当前浏览器");
+  });
+
+  it("explains disabled login in sleeping state, guides starting environment, and pauses polling when windowVisible is false", async () => {
+    mockApi.mockResolvedValue(makeRegistry({ accounts: [], detected: undefined }));
+    const onStartEnvironment = vi.fn();
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness tabs={[]} running={false} onStartEnvironment={onStartEnvironment} />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("暂无账号")).toBeInTheDocument();
+    const loginBtn = screen.getByRole("button", { name: "登录新账号" });
+    expect(loginBtn).toBeDisabled();
+    expect(loginBtn).toHaveAttribute("title", "请先启动隔离环境后再登录新账号");
+
+    fireEvent.click(screen.getByRole("button", { name: "立即启动环境" }));
+    expect(onStartEnvironment).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockApi).toHaveBeenCalled());
+
+    // Hide window -> background polling must stop
+    vi.useFakeTimers();
+    await act(async () => {
+      useWorkbenchStore.getState().setWindowVisible(false);
+    });
+    const callsBefore = mockApi.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000);
+    });
+    expect(mockApi.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("gates 2s/12s polling and 1s QuotaClock countdown on native cageWindowVisible, !running, and visible prop", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const baseMs = 1_800_000_000_000;
+    vi.setSystemTime(baseMs);
+    const baseSec = Math.floor(baseMs / 1000);
+    mockApi.mockResolvedValue(
+      makeRegistry({
+        detected: undefined,
+        accounts: [
+          {
+            id: "acc-tick",
+            email: "tick@example.com",
+            label: "倒计时号",
+            status: "ready",
+            enabled: true,
+            source: "isolated",
+            quota: {
+              five_hour: {
+                used_percentage: 30,
+                resets_at: baseSec + 45,
+                observed_at: baseSec,
+              },
+            },
+          },
+        ],
+      }),
+    );
+
+    const prevCageVisible = window.cageWindowVisible;
+    window.cageWindowVisible = true;
+    const client = makeTestClient();
+    try {
+      const { rerender } = render(
+        <QueryClientProvider client={client}>
+          <MotionRoot reducedMotion="always">
+            <AccountsHarness tabs={[]} running={true} visible={true} />
+          </MotionRoot>
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(screen.getByText("倒计时号")).toBeInTheDocument();
+      expect(screen.getByText("45秒后")).toBeInTheDocument();
+
+      // Hide via native cage-window-visibility event -> 1s countdown and 12s polling both pause
+      const callsWhileVisible = mockApi.mock.calls.length;
+      await act(async () => {
+        window.cageWindowVisible = false;
+        window.dispatchEvent(new Event("cage-window-visibility"));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockApi.mock.calls.length).toBe(callsWhileVisible);
+      expect(screen.getByText("45秒后")).toBeInTheDocument();
+
+      // Restore native visibility -> countdown immediately catches up (45 - 15 = 30s)
+      await act(async () => {
+        window.cageWindowVisible = true;
+        window.dispatchEvent(new Event("cage-window-visibility"));
+      });
+      expect(screen.getByText("30秒后")).toBeInTheDocument();
+
+      // Stop VM (running=false) while visible -> 12s polling must NOT fire
+      rerender(
+        <QueryClientProvider client={client}>
+          <MotionRoot reducedMotion="always">
+            <AccountsHarness tabs={[]} running={false} visible={true} />
+          </MotionRoot>
+        </QueryClientProvider>,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      const callsAfterStop = mockApi.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(25_000);
+      });
+      expect(mockApi.mock.calls.length).toBe(callsAfterStop);
+    } finally {
+      window.cageWindowVisible = prevCageVisible;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+    }
   });
 });

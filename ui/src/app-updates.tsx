@@ -37,7 +37,7 @@ export interface AppUpdateState {
 
 export interface UseAppUpdatesResult {
   state: AppUpdateState;
-  run: (operation: "check" | "install" | "status") => Promise<void>;
+  run: (operation: "check" | "install" | "status", options?: { manual?: boolean }) => Promise<void>;
   available: boolean;
   startupFailure: string;
   coolingDown: boolean;
@@ -115,11 +115,12 @@ export function useAppUpdates(): UseAppUpdatesResult {
   mutateRef.current = updateMutation.mutateAsync;
 
   const run = useCallback(
-    async (operation: "check" | "install" | "status") => {
+    async (operation: "check" | "install" | "status", options?: { manual?: boolean }) => {
       if (!available || requestPending.current || ACTIVE_PHASES.has(current.current.phase)) {
         return;
       }
       if (
+        !options?.manual &&
         (operation === "check" || operation === "install") &&
         Date.parse(current.current.retryAt || "") > Date.now()
       ) {
@@ -290,35 +291,43 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
         ? "正在安装更新，完成后自动重启"
         : state.phase === "checking"
           ? "正在准备更新"
-          : coolingDown
-            ? "等待重试更新"
-            : failed
-              ? "重试更新"
-              : manual
-                ? "查看新版本"
-                : "下载更新";
+          : coolingDown || failed
+            ? "重试更新"
+            : manual
+              ? "查看新版本"
+              : "下载更新";
 
   const hint = coolingDown
-    ? `${state.message || "更新源请求受限"}，可于 ${new Date(state.retryAt || "").toLocaleString()} 后重试`
+    ? `${state.message || "更新源请求受限"}（将于 ${new Date(state.retryAt || "").toLocaleString()} 后恢复自动检查，点击可立即手动重试）`
     : failed
       ? `${state.message || "更新未完成"}，点击重试`
       : busy
         ? label
         : manual
-          ? `新版本 ${state.latestVersion} 已发布。${state.message || ""}点击打开发布页面。`
+          ? `新版本 ${state.latestVersion} 已发布。${state.message ? `${state.message.trim().replace(/[。.!！]+$/, "")}。` : ""}点击打开发布页面。`
           : `更新至 ${state.latestVersion}。请先保存工作，点击后将自动停止环境、安装并重启。`;
 
+  const showDownloadPercent = downloading && percent !== null;
   const circumference = 2 * Math.PI * 15;
+  const miniCircumference = 2 * Math.PI * 6;
 
   return (
     <>
       {visible && (
         <button
           type="button"
-          className={`app-update-button relative flex-[0_0_24px] w-6 h-6 min-h-6 p-0 grid place-items-center border-0 rounded-full bg-focus text-accent-ink cursor-pointer hover:enabled:bg-[color-mix(in_srgb,var(--focus)_85%,var(--strong))] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:opacity-100 disabled:cursor-progress${busy ? " busy" : ""}${failed ? " failed" : ""}`}
+          className={`app-update-button relative border-0 rounded-full cursor-[var(--control-cursor,default)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:opacity-100 disabled:cursor-progress ${
+            showDownloadPercent
+              ? "flex-none h-[26px] min-h-[26px] px-2.5 inline-flex items-center justify-center gap-1.5"
+              : "flex-[0_0_24px] w-6 h-6 min-h-6 p-0 grid place-items-center"
+          } ${
+            failed
+              ? "bg-danger text-[var(--danger-ink,#ffffff)] hover:enabled:brightness-95"
+              : "bg-focus text-accent-ink hover:enabled:bg-[color-mix(in_srgb,var(--focus)_85%,var(--strong))]"
+          }${busy ? " busy" : ""}${failed ? " failed" : ""}`}
           aria-label={label}
           title={hint}
-          disabled={busy || coolingDown}
+          disabled={busy}
           onClick={() => {
             setFailure("");
             if (manual) {
@@ -326,67 +335,90 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
                 setFailure(errorMessage(error)),
               );
             } else {
-              void run("install");
+              void run("install", { manual: true });
             }
           }}
         >
-          {busy ? (
+          {showDownloadPercent ? (
             <>
               <svg
-                className={`app-update-ring absolute inset-0 w-full h-full ${
-                  downloading && percent !== null
-                    ? "-rotate-90"
-                    : "indeterminate animate-spin motion-reduce:animate-none"
-                }`}
-                viewBox="0 0 36 36"
+                className="app-update-ring w-3.5 h-3.5 shrink-0 -rotate-90"
+                viewBox="0 0 16 16"
                 role="progressbar"
-                aria-label={downloading ? "更新下载进度" : label}
+                aria-label="更新下载进度"
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={downloading && percent !== null ? percent : undefined}
+                aria-valuenow={percent}
               >
-                <g transform={downloading && percent !== null ? undefined : "rotate(-90 18 18)"}>
-                  <circle
-                    className="app-update-ring-track fill-none stroke-[color-mix(in_srgb,currentColor_28%,transparent)]"
-                    strokeWidth={2}
-                    cx="18"
-                    cy="18"
-                    r="15"
-                  />
-                  <circle
-                    className="app-update-ring-value fill-none stroke-current transition-[stroke-dashoffset] duration-180 linear motion-reduce:transition-none"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    cx="18"
-                    cy="18"
-                    r="15"
-                    strokeDasharray={circumference}
-                    strokeDashoffset={
-                      circumference * (1 - (downloading && percent !== null ? percent / 100 : 0.25))
-                    }
-                  />
-                </g>
+                <circle
+                  className="app-update-ring-track fill-none stroke-[color-mix(in_srgb,currentColor_28%,transparent)]"
+                  strokeWidth={2}
+                  cx="8"
+                  cy="8"
+                  r="6"
+                />
+                <circle
+                  className="app-update-ring-value fill-none stroke-current transition-[stroke-dashoffset] duration-180 linear motion-reduce:transition-none"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  strokeDasharray={miniCircumference}
+                  strokeDashoffset={miniCircumference * (1 - percent / 100)}
+                />
               </svg>
-              {downloading && percent !== null && (
-                <span className="app-update-percent text-[9px] font-semibold tabular-nums leading-none">
-                  {percent}%
-                </span>
-              )}
+              <span className="app-update-percent text-xs font-mono font-medium tabular-nums leading-none">
+                {percent}%
+              </span>
             </>
+          ) : busy ? (
+            <svg
+              className="app-update-ring absolute inset-0 w-full h-full indeterminate animate-spin motion-reduce:animate-none"
+              viewBox="0 0 36 36"
+              role="progressbar"
+              aria-label={label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <g transform="rotate(-90 18 18)">
+                <circle
+                  className="app-update-ring-track fill-none stroke-[color-mix(in_srgb,currentColor_28%,transparent)]"
+                  strokeWidth={2}
+                  cx="18"
+                  cy="18"
+                  r="15"
+                />
+                <circle
+                  className="app-update-ring-value fill-none stroke-current transition-[stroke-dashoffset] duration-180 linear motion-reduce:transition-none"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  cx="18"
+                  cy="18"
+                  r="15"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={circumference * 0.75}
+                />
+              </g>
+            </svg>
           ) : failed ? (
-            <RefreshCw size={20} />
+            <RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
           ) : (
-            <ArrowDownToLine size={20} />
+            <ArrowDownToLine size={13} strokeWidth={1.8} aria-hidden="true" />
           )}
         </button>
       )}
       {(failure || startupFailure) && (
         <div
-          className="app-update-error fixed left-3.5 bottom-3.5 z-50 max-w-[min(340px,calc(100vw-28px))] px-3 py-2 border border-line rounded-md bg-paper text-ink shadow-popover text-sm leading-[1.45]"
+          className="app-update-error fixed left-3.5 bottom-3.5 z-[60] max-w-[min(340px,calc(100vw-28px))] px-3 py-2 border border-line rounded-md bg-paper dark:bg-chrome text-ink shadow-popover text-sm leading-[1.45]"
           role="alert"
         >
-          {failure || startupFailure}
-          {visible ? (coolingDown ? "。请等待更新源恢复后重试。" : "。可点击更新按钮重试。") : ""}
+          {(() => {
+            const rawMessage = (failure || startupFailure).trim();
+            if (!visible) return rawMessage;
+            const trimmed = rawMessage.replace(/[。.!！]+$/, "");
+            return `${trimmed}${coolingDown ? "。自动检查冷却中，可点击更新按钮手动重试。" : "。可点击更新按钮重试。"}`;
+          })()}
         </div>
       )}
     </>

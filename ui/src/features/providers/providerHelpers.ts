@@ -1,0 +1,156 @@
+export type ProviderCategoryKey = "all" | "local" | "cn" | "global" | "custom";
+
+export const PROVIDER_CATEGORY_TABS: ReadonlyArray<{
+  value: ProviderCategoryKey;
+  label: string;
+}> = [
+  { value: "all", label: "全部" },
+  { value: "local", label: "本机网关" },
+  { value: "cn", label: "国内模型" },
+  { value: "global", label: "国际与中转" },
+  { value: "custom", label: "自定义" },
+];
+
+export interface ParsedBaseUrl {
+  valid: boolean;
+  isLoopback: boolean;
+  hostLabel: string;
+  hostname: string;
+  port: string;
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"]);
+
+/** Parses a provider Base URL to detect host loopback targets and produce a clean compact summary. */
+export function parseProviderBaseUrl(raw: string | undefined | null): ParsedBaseUrl {
+  const value = (raw ?? "").trim();
+  if (!value) {
+    return { valid: false, isLoopback: false, hostLabel: "", hostname: "", port: "" };
+  }
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    const isLoopback = LOOPBACK_HOSTS.has(hostname) || hostname.startsWith("127.");
+    const path = url.pathname.replace(/\/+$/, "");
+    const hostLabel = `${url.host}${path}`;
+    return {
+      valid: url.protocol === "http:" || url.protocol === "https:",
+      isLoopback,
+      hostLabel,
+      hostname,
+      port: url.port,
+    };
+  } catch {
+    const stripped = value.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const lower = stripped.toLowerCase();
+    const isLoopback =
+      lower.startsWith("127.") ||
+      lower.startsWith("localhost") ||
+      lower.startsWith("[::1]") ||
+      lower.startsWith("::1");
+    return {
+      valid: false,
+      isLoopback,
+      hostLabel: stripped,
+      hostname: "",
+      port: "",
+    };
+  }
+}
+
+/** Human-readable outbound network routing badge for a provider card. */
+export function formatNetworkModeLabel(
+  networkMode: string | undefined,
+  baseUrl?: string,
+  targetKind?: string,
+): { label: string; isLocal: boolean } {
+  const parsed = parseProviderBaseUrl(baseUrl);
+  if (parsed.isLoopback || targetKind === "host_loopback" || networkMode === "host_loopback") {
+    return { label: "本机桥接", isLocal: true };
+  }
+  switch (networkMode) {
+    case "direct":
+      return { label: "云端直连", isLocal: false };
+    case "proxy":
+      return { label: "经代理", isLocal: false };
+    default:
+      return { label: "自动出站", isLocal: false };
+  }
+}
+
+/** Formats an effective probe route (`host_loopback` / `proxy` / `direct`) for feedback banners. */
+export function formatEffectiveRouteLabel(route: string | undefined): string {
+  switch (route) {
+    case "host_loopback":
+      return "本机桥接";
+    case "proxy":
+      return "经代理";
+    case "direct":
+      return "直连";
+    default:
+      return "";
+  }
+}
+
+/** Formats latency ms into a compact badge string. */
+export function formatLatencyMs(ms: number | undefined | null): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms >= 10_000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.round(ms)} ms`;
+}
+
+/** Formats category tag label. */
+export function formatCategoryLabel(category: string | undefined): string {
+  switch (category) {
+    case "local":
+      return "本机网关";
+    case "cn":
+      return "国内模型";
+    case "global":
+      return "国际与中转";
+    case "custom":
+      return "自定义";
+    default:
+      return "其他";
+  }
+}
+
+/** Formats auth mode label for compact display. */
+export function formatAuthModeLabel(authMode: string | undefined): string {
+  if (authMode === "api_key") return "Anthropic API Key";
+  return "Bearer Auth Token";
+}
+
+/** Warns gently if the user pastes a trailing `/v1` or `/v1/messages` path for an Anthropic endpoint. */
+export function getAnthropicBaseUrlHint(raw: string | undefined | null): string {
+  const value = (raw ?? "").trim().replace(/\/+$/, "");
+  if (!value) return "";
+  try {
+    const pathname = new URL(value).pathname.replace(/\/+$/, "").toLowerCase();
+    if (pathname.endsWith("/v1/messages") || pathname.endsWith("/messages")) {
+      return "填根地址即可，无需包含 /v1/messages，Claude Code 会自动补全请求路径。";
+    }
+    if (pathname === "/v1" || pathname.endsWith("/v1")) {
+      return "提示：多数 Anthropic 兼容接口只需填写到根路径，无需末尾 /v1（如上游明确要求则可保留）。";
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+/** Counts how many tier-specific model overrides (Opus/Sonnet/Haiku/SmallFast) are configured. */
+export function countModelOverrides(models?: {
+  opus_model?: string;
+  sonnet_model?: string;
+  haiku_model?: string;
+  small_fast_model?: string;
+}): number {
+  if (!models) return 0;
+  let count = 0;
+  if (models.opus_model?.trim()) count += 1;
+  if (models.sonnet_model?.trim()) count += 1;
+  if (models.haiku_model?.trim()) count += 1;
+  if (models.small_fast_model?.trim()) count += 1;
+  return count;
+}

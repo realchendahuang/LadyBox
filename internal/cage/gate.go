@@ -34,7 +34,7 @@ func isDiagnosticAddress(addr string) bool {
 	return addr == DiagnosticAddress || addr == legacyDiagnosticAddress
 }
 
-var ErrGateClosed = errors.New("Lady Box 外网未放行，请在工作台完成关键检查")
+var ErrGateClosed = errors.New("LadyBox 外网未放行，请在工作台完成关键检查")
 
 type GateCounters struct {
 	TCPDenied     uint64 `json:"tcp_denied"`
@@ -140,7 +140,7 @@ func (g *EgressGate) SyncProxyRevision(cfg Config) error {
 		before.ExitPolicy, after.ExitPolicy = ExitPolicy{}, ExitPolicy{}
 	}
 	before.ProxyRevision, after.ProxyRevision = "", ""
-	if before != after || cfg.ProxyRevision == "" {
+	if !before.Equal(after) || cfg.ProxyRevision == "" {
 		g.mu.Unlock()
 		return errors.New("出口地址或环境设置变化需要重启环境")
 	}

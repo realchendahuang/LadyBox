@@ -73,9 +73,39 @@ func vmStartError(cause error, instanceDir string, since time.Time) error {
 	if len(messages) == 0 {
 		return cause
 	}
-	summary := strings.Join(messages, "；")
-	if len(summary) > 2048 {
-		summary = strings.ToValidUTF8(summary[:2048], "")
+	readable := summarizeQEMUFailure(messages)
+	excerpt := truncateExcerpt(messages, 2, 220)
+	return fmt.Errorf("QEMU 启动失败：%s（技术摘要：%s）；%w", readable, excerpt, cause)
+}
+
+func summarizeQEMUFailure(messages []string) string {
+	joined := strings.ToLower(strings.Join(messages, "\n"))
+	switch {
+	case strings.Contains(joined, "whpx") || strings.Contains(joined, "hypervisor"):
+		return "Windows 虚拟化引擎初始化失败，请确认已开启「Windows 虚拟机监控程序平台」并重启电脑"
+	case strings.Contains(joined, "kvm"):
+		return "Linux KVM 虚拟化不可用，请确认已开启硬件虚拟化且当前用户拥有 /dev/kvm 访问权限"
+	case strings.Contains(joined, "cannot allocate memory") || strings.Contains(joined, "out of memory"):
+		return "宿主机可用内存不足，请调低隔离环境内存上限或关闭占用内存的应用后重试"
+	case strings.Contains(joined, "failed to get \"write\" lock") || strings.Contains(joined, "lock"):
+		return "隔离环境磁盘文件正被占用，请完全退出已有环境后重试"
+	case strings.Contains(joined, "permission denied") || strings.Contains(joined, "access is denied"):
+		return "访问虚拟化组件或环境目录被系统拒绝，请检查目录权限或安全软件拦截记录"
+	case strings.Contains(joined, "no space left") || strings.Contains(joined, "not enough space"):
+		return "环境所在磁盘空间不足，请释放磁盘空间后重试"
+	default:
+		return "虚拟化引擎未能完成启动，已有项目与个人数据均已保留"
 	}
-	return fmt.Errorf("QEMU 启动失败：%s；%w", summary, cause)
+}
+
+func truncateExcerpt(messages []string, maxLines, maxBytes int) string {
+	if len(messages) > maxLines {
+		messages = messages[:maxLines]
+	}
+	excerpt := strings.Join(messages, "；")
+	if len(excerpt) <= maxBytes {
+		return excerpt
+	}
+	cut := strings.ToValidUTF8(excerpt[:maxBytes], "")
+	return strings.TrimSpace(cut) + "…"
 }

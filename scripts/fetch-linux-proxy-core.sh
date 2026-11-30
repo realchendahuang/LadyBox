@@ -14,13 +14,17 @@ for component in mihomo mihomoSource; do
   actual=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
   [[ "$actual" == "$checksum" ]] || { echo "Checksum mismatch: $file" >&2; exit 1; }
 done
-gzip -dc "$directory/mihomo-linux-amd64-compatible-v1.19.33.gz" > "$directory/mihomo.part"
+IFS=$'\t' read -r mihomo_version mihomo_file mihomo_source_file < <(
+  node -e 'const d=JSON.parse(require("fs").readFileSync("packaging/linux/dependencies.json","utf8")); console.log([d.mihomo.version,d.mihomo.file,d.mihomoSource.file].join("\t"))'
+)
+mihomo_version_bare="${mihomo_version#v}"
+gzip -dc "$directory/$mihomo_file" > "$directory/mihomo.part"
 chmod 755 "$directory/mihomo.part"
 mv "$directory/mihomo.part" "$directory/mihomo"
-tar -xOf "$directory/mihomo-v1.19.33-source.tar.gz" mihomo-1.19.33/LICENSE > "$directory/LICENSE"
-cat > "$directory/NOTICE" <<'EOF'
-Mihomo v1.19.33, unmodified executable distributed under GPL-3.0.
-Source: https://github.com/MetaCubeX/mihomo/tree/v1.19.33
-Corresponding source accompanies the Cage Linux release as mihomo-v1.19.33-source.tar.gz.
-Binary checksum and download URL: packaging/linux/dependencies.json in Cage sources.
+tar -xOf "$directory/$mihomo_source_file" "mihomo-$mihomo_version_bare/LICENSE" > "$directory/LICENSE"
+cat > "$directory/NOTICE" <<EOF
+Mihomo $mihomo_version, unmodified executable distributed under GPL-3.0.
+Source: https://github.com/MetaCubeX/mihomo/tree/$mihomo_version
+Corresponding source accompanies the LadyBox Linux release as $mihomo_source_file.
+Binary checksum and download URL: packaging/linux/dependencies.json in LadyBox sources.
 EOF

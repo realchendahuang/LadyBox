@@ -11,6 +11,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/hostagent/events"
 
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/desktop"
 )
 
@@ -27,9 +28,17 @@ type eventWatch struct {
 	partial []byte
 }
 
+func notificationsDisabled() bool {
+	if value, ok := os.LookupEnv("AGENT_VM_NOTIFY"); ok {
+		return value == "0"
+	}
+	// LadyBox desktop/managed mode suppresses osascript/notify-send popups unless explicitly enabled.
+	return os.Getenv(cage.ConfigEnv) != ""
+}
+
 func newEventWatch(w io.Writer, vm string) *eventWatch {
 	n := desktop.Notify
-	if os.Getenv("AGENT_VM_NOTIFY") == "0" {
+	if notificationsDisabled() {
 		n = func(string, string) {}
 	}
 	return &eventWatch{w: w, vm: vm, notify: n}
@@ -69,10 +78,14 @@ func (e *eventWatch) event(line []byte) {
 	if _, _, err := net.SplitHostPort(pf.HostAddr); err != nil {
 		return
 	}
+	titlePrefix := "agent-vm: "
+	if os.Getenv(cage.ConfigEnv) != "" {
+		titlePrefix = "LadyBox: "
+	}
 	switch pf.Type {
 	case events.PortForwardEventForwarding:
-		e.notify("agent-vm: "+e.vm, fmt.Sprintf("The VM now serves %s on this machine.", pf.HostAddr))
+		e.notify(titlePrefix+e.vm, fmt.Sprintf("The VM now serves %s on this machine.", pf.HostAddr))
 	case events.PortForwardEventFailed:
-		e.notify("agent-vm: "+e.vm, fmt.Sprintf("Not forwarded: %s is in use on this machine.", pf.HostAddr))
+		e.notify(titlePrefix+e.vm, fmt.Sprintf("Not forwarded: %s is in use on this machine.", pf.HostAddr))
 	}
 }

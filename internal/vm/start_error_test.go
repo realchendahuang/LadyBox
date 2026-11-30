@@ -67,3 +67,23 @@ panic: send on closed channel
 		t.Fatal("an earlier attempt's log replaced this failure")
 	}
 }
+
+func TestVMStartErrorSummarizesAndBoundsVerboseStderr(t *testing.T) {
+	dir := t.TempDir()
+	longLine := `{"msg":"[qemu[stderr]] WHPX: ` + strings.Repeat("verbose-qemu-detail ", 80) + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "ha.stderr.log"), []byte(longLine), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("host agent exited")
+	err := vmStartError(cause, dir, time.Time{})
+	if err == nil || !errors.Is(err, cause) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "Windows 虚拟化引擎初始化失败") {
+		t.Fatalf("expected human-readable summary, got: %s", msg)
+	}
+	if len(msg) > 512 {
+		t.Fatalf("expected bounded error message, got length %d: %s", len(msg), msg)
+	}
+}

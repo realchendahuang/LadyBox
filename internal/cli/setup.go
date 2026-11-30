@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -156,7 +158,7 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 				cpus = o.CPUs
 			default:
 				name, _, _ := strings.Cut(args[0], "=")
-				fmt.Fprintf(e.io.Stderr, "Unknown option: %s\n%s\n", name, setupUsage)
+				fmt.Fprintf(e.io.Stderr, "Unknown option: %s\n%s\n", name, strings.ReplaceAll(setupUsage, "agent-vm", Command))
 				return exitUsage
 			}
 			args = args[n:]
@@ -164,7 +166,12 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 		}
 		switch a := args[0]; {
 		case a == "--help" || a == "-h":
-			fmt.Fprint(e.io.Stdout, setupHelp)
+			help := strings.ReplaceAll(setupHelp, "agent-vm", Command)
+			if isLadyBoxMode() {
+				help = strings.ReplaceAll(help, "--disk GB           VM disk size (default: 10)", "--disk GB           VM disk size (default: 24)")
+				help = strings.ReplaceAll(help, "for\n                      '"+Command+" code'", "for the built-in LadyBox editor")
+			}
+			fmt.Fprint(e.io.Stdout, help)
 			return 0
 		case a == "--preinstall":
 			// Only a value that is not an option: a bare --preinstall is the
@@ -178,7 +185,7 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 		case strings.HasPrefix(a, "--preinstall="):
 			preinstall, preinstallSeen, args = strings.TrimPrefix(a, "--preinstall="), true, args[1:]
 		default:
-			fmt.Fprintf(e.io.Stderr, "Unknown option: %s\n%s\n", a, setupUsage)
+			fmt.Fprintf(e.io.Stderr, "Unknown option: %s\n%s\n", a, strings.ReplaceAll(setupUsage, "agent-vm", Command))
 			return exitUsage
 		}
 	}
@@ -212,7 +219,7 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 		}
 	}
 
-	fmt.Fprintln(e.io.Stdout, "Starting agent-vm setup...")
+	fmt.Fprintf(e.io.Stdout, "Starting %s setup...\n", Command)
 	if !skipPrereqs && (!host.LinuxPrereqs(e.io.Stderr) || !host.WindowsPrereqs(e.io.Stdout, e.io.Stderr)) {
 		return 1
 	}
@@ -226,6 +233,55 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 	return e.buildBase(ctx, in, disk, memory, cpus)
 }
 
+var (
+	swapFreeGiB       = host.FreeGiB
+	dirDiskUsageBytes = dirAllocatedBytes
+)
+
+const swapMinMarginBytes int64 = 512 << 20
+
+func dirAllocatedBytes(dir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) {
+				return nil
+			}
+			return walkErr
+		}
+		if d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode().IsRegular() {
+			total += fileAllocatedBytes(info)
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	return total, err
+}
+
+func requiredSwapGiB(buildingBytes int64) int {
+	if buildingBytes <= 0 {
+		return 0
+	}
+	margin := buildingBytes / 10
+	if margin < swapMinMarginBytes {
+		margin = swapMinMarginBytes
+	}
+	need := buildingBytes + margin
+	return int((need + (1 << 30) - 1) >> 30)
+}
+
 // swapBase puts the finished build in the base's place: the old base and its
 // markers go, the build is cloned to the base's name and marked ready, last
 // the build goes. Under the base's lock, so that no start clones the base
@@ -235,10 +291,20 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 	w := e.io.Stderr
 	unlock, err := e.lockVM(ctx, vmname.Template)
 	if err != nil {
-		fmt.Fprintf(w, "Error: could not lock the base template: %v. The new base is VM '%s'; 'agent-vm setup' again builds another.\n", err, building)
+		fmt.Fprintf(w, "Error: could not lock the base template: %v. The new base is VM '%s'; '%s setup' again builds another.\n", err, building, Command)
 		return false
 	}
 	defer unlock()
+	// Pre-check destination volume free space before deleting the existing base
+	// template so ENOSPC during clone cannot leave the user with no base at all.
+	buildingDir := filepath.Join(LimaHome(e.state), building)
+	if usedBytes, err := dirDiskUsageBytes(buildingDir); err == nil && usedBytes > 0 {
+		needGiB := requiredSwapGiB(usedBytes)
+		if freeGiB, ok := swapFreeGiB(LimaHome(e.state)); ok && freeGiB < needGiB {
+			fmt.Fprintf(w, "Error: insufficient free disk space to replace the base VM (~%d GiB free, need at least %d GiB to copy '%s'). The existing base VM was kept intact; free disk space and run '%s setup' again.\n", freeGiB, needGiB, building, Command)
+			return false
+		}
+	}
 	if d := filepath.Join(LimaHome(e.state), vmname.Template); isDirNoYAML(d) {
 		fmt.Fprintf(w, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
 		if err := os.RemoveAll(d); err != nil {
@@ -249,11 +315,11 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 	// Forgets the old base's markers with it: from here on, nothing says a
 	// base is ready.
 	if !e.deleteVM(ctx, vmname.Template) {
-		fmt.Fprintf(w, "Error: could not replace the base VM. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", building)
+		fmt.Fprintf(w, "Error: could not replace the base VM. The new one is VM '%s'; '%s setup' again builds another.\n", building, Command)
 		return false
 	}
 	if err := b.Clone(ctx, building, vmname.Template); err != nil {
-		fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", vmname.Template, err, building)
+		fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; '%s setup' again builds another.\n", vmname.Template, err, building, Command)
 		return false
 	}
 	// The clone copies the build's running record. The base never runs, and a
@@ -263,15 +329,20 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 	}
 	// The version last: it says the base can be cloned.
 	if err := e.state.Write(state.BaseBuiltBy, []byte(version.Version+"\n")); err != nil {
-		fmt.Fprintf(w, "Error: could not record the version that built the base: %v\nThe base VM is not marked ready: 'agent-vm setup' again.\n", err)
+		fmt.Fprintf(w, "Error: could not record the version that built the base: %v\nThe base VM is not marked ready: '%s setup' again.\n", err, Command)
 		return false
 	}
 	if err := e.state.Write(state.BaseVersion, []byte(strconv.FormatInt(time.Now().Unix(), 10)+"\n")); err != nil {
-		fmt.Fprintf(w, "Error: could not record when the base was built: %v\nThe base VM is not marked ready: 'agent-vm setup' again.\n", err)
+		fmt.Fprintf(w, "Error: could not record when the base was built: %v\nThe base VM is not marked ready: '%s setup' again.\n", err, Command)
 		return false
 	}
+	e.clearBuildingReady()
 	if !e.deleteVM(ctx, building) {
-		fmt.Fprintf(w, "Warning: the base is ready, but VM '%s' stays: 'agent-vm rm %s' frees its disk.\n", building, building)
+		if isLadyBoxMode() {
+			fmt.Fprintf(w, "Warning: the base is ready, but temporary VM '%s' could not be removed automatically.\n", building)
+		} else {
+			fmt.Fprintf(w, "Warning: the base is ready, but VM '%s' stays: '%s rm %s' frees its disk.\n", building, Command, building)
+		}
 	}
 	return true
 }
@@ -290,17 +361,16 @@ func (e *app) wizard(in install, disk, memory, cpus int, memorySeen bool) (int, 
 	w := e.io.Stderr
 	u := e.ui
 	yn := func(q string, def bool) bool { return u.AskYN(q, def) }
-	fmt.Fprint(w, "\nagent-vm setup wizard\n─────────────────────\n\n"+
+	fmt.Fprintf(w, "\n%s setup wizard\n─────────────────────\n\n"+
 		"These settings apply to the base VM image. Every per-project VM is\n"+
 		"cloned from it, so anything preinstalled here is available in all\n"+
 		"future agent VMs. You can still install extra tools inside any\n"+
-		"individual VM later (e.g. via `agent-vm shell`).\n\n"+
-		"For more: https://www.agent-vm.org/\n\n"+
+		"individual VM later (e.g. via `%s shell`).\n\n"+
 		"Software\n────────\n"+
 		"  Agents:   Claude Code, OpenCode, Codex CLI, Mistral Vibe\n"+
 		"  Tools:    Python, Node.js, Docker, Chromium, gh,\n"+
 		"            Chrome DevTools MCP\n"+
-		"  Skip:     Pi, Ruby, Rust, Go, Playwright MCP, code-server\n\n")
+		"  Skip:     Pi, Ruby, Rust, Go, Playwright MCP, code-server\n\n", Command, Command)
 	if !yn("Use this default", true) {
 		fmt.Fprint(w, "\nAI coding agents\n────────────────\n")
 		in["claude"] = yn("Claude Code", true)
@@ -309,7 +379,11 @@ func (e *app) wizard(in install, disk, memory, cpus int, memorySeen bool) (int, 
 		in["vibe"] = yn("Mistral Vibe", true)
 		in["pi"] = yn("Pi", false)
 		fmt.Fprint(w, "\nEditor\n──────\n")
-		in["code-server"] = yn("code-server (VS Code in the browser, for 'agent-vm code')", false)
+		codePrompt := fmt.Sprintf("code-server (VS Code in the browser, for '%s code')", Command)
+		if isLadyBoxMode() {
+			codePrompt = "code-server (VS Code in the browser, built into LadyBox)"
+		}
+		in["code-server"] = yn(codePrompt, false)
 		e.askCodeExtensions(in)
 		fmt.Fprint(w, "\nSystem tools\n────────────\n")
 		in["docker"] = yn("Docker", true)
@@ -337,7 +411,7 @@ func (e *app) wizard(in install, disk, memory, cpus int, memorySeen bool) (int, 
 	if in["code-server"] && !memorySeen {
 		memory = 4
 	}
-	fmt.Fprint(w, "\nDefault resources\n─────────────────\n(per-VM override with --disk / --memory / --cpus on any agent-vm command)\n\n")
+	fmt.Fprintf(w, "\nDefault resources\n─────────────────\n(per-VM override with --disk / --memory / --cpus on any %s command)\n\n", Command)
 	fmt.Fprintf(w, "  Disk     %d GB\n  Memory   %d GB\n  CPUs     %d\n\n", disk, memory, cpus)
 	if !yn("Use these defaults", true) {
 		disk = u.AskInt("Disk size in GB", disk, 0)
@@ -372,7 +446,7 @@ func (e *app) askCodeExtensions(in install) {
 	if in["opencode"] {
 		fmt.Fprintln(e.io.Stderr, "  (OpenCode's extension needs its command line: it stays installed.)")
 	}
-	choice := e.ui.AskChoice("Pick one", 1, "Extension and command line (agent-vm claude...)", "Extension only", "Command line only")
+	choice := e.ui.AskChoice("Pick one", 1, fmt.Sprintf("Extension and command line (%s claude...)", Command), "Extension only", "Command line only")
 	if choice == 3 {
 		return
 	}
@@ -384,7 +458,53 @@ func (e *app) askCodeExtensions(in install) {
 
 // building is the VM the new base is built as. The base that is there keeps
 // serving the starts, with its markers, until the new one is complete.
-const building = vmname.Template + "-building"
+const (
+	building            = vmname.Template + "-building"
+	buildingTemplate    = "template:debian-13"
+	buildingReadyMarker = ".agent-vm-base-building-ready"
+)
+
+type buildingSpec struct {
+	Template  string `json:"template"`
+	CPUs      int    `json:"cpus"`
+	MemoryGiB int    `json:"memory_gib"`
+	DiskGiB   int    `json:"disk_gib"`
+}
+
+func (e *app) writeBuildingReady(cpus, memory, disk int) {
+	data, err := json.Marshal(buildingSpec{
+		Template:  buildingTemplate,
+		CPUs:      cpus,
+		MemoryGiB: memory,
+		DiskGiB:   disk,
+	})
+	if err != nil {
+		return
+	}
+	_ = e.state.Write(buildingReadyMarker, append(data, '\n'))
+}
+
+func (e *app) clearBuildingReady() {
+	_ = os.Remove(e.state.Path(buildingReadyMarker))
+}
+
+func (e *app) canResumeBuilding(previous *vm.Instance, cpus, memory, disk int) bool {
+	if previous == nil || previous.Status == vm.Broken || previous.ConfigErr != nil || previous.Orphaned {
+		return false
+	}
+	raw, err := os.ReadFile(e.state.Path(buildingReadyMarker))
+	if err != nil {
+		return false
+	}
+	var spec buildingSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return false
+	}
+	if spec.Template != buildingTemplate || spec.CPUs != cpus || spec.MemoryGiB != memory || spec.DiskGiB != disk {
+		return false
+	}
+	return previous.CPUs == cpus && previous.Memory == int64(memory)<<30 && previous.Disk == int64(disk)<<30
+}
 
 // buildBase makes the base template: built as `building` (created, booted,
 // provisioned by the setup script and the user's, stopped), then swapped in
@@ -411,26 +531,37 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		return 1
 	}
 	warnDomains(e.state, e.io.Stderr)
-	// A build an earlier setup left, finished or not, is not this one's.
+
+	cpus = host.Cap("cpus", cpus, e.io.Stderr)
+	memory = host.Cap("memory", memory, e.io.Stderr)
+	host.WarnDiskSpace(LimaHome(e.state), disk, e.io.Stderr)
+
+	// A build an earlier setup left, finished or not, is not this one's unless
+	// it completed Create+Start cleanly with matching resource specs.
 	if d := filepath.Join(LimaHome(e.state), building); isDirNoYAML(d) {
 		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
+		e.clearBuildingReady()
 		if err := os.RemoveAll(d); err != nil {
 			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", d, err)
 			return 1
 		}
 	}
 	resume := false
-	if os.Getenv("LADYBOX_CONFIG") != "" {
-		previous, err := b.Get(ctx, building)
-		resume = err == nil && previous != nil && previous.Status != vm.Broken && previous.ConfigErr == nil && !previous.Orphaned
+	if isLadyBoxMode() {
+		if previous, err := b.Get(ctx, building); err == nil && e.canResumeBuilding(previous, cpus, memory, disk) {
+			if previous.Status == vm.Running {
+				resume = e.stopVM(ctx, building)
+			} else {
+				resume = previous.Status == vm.Stopped
+			}
+		}
 	}
-	if !resume && !e.deleteVM(ctx, building) {
-		return 1
+	if !resume {
+		e.clearBuildingReady()
+		if !e.deleteVM(ctx, building) {
+			return 1
+		}
 	}
-
-	cpus = host.Cap("cpus", cpus, e.io.Stderr)
-	memory = host.Cap("memory", memory, e.io.Stderr)
-	host.WarnDiskSpace(LimaHome(e.state), disk, e.io.Stderr)
 
 	if err := os.MkdirAll(string(e.state), 0o755); err != nil {
 		fmt.Fprintf(e.io.Stderr, "Error: %v\n", err)
@@ -465,13 +596,18 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		}
 		return true
 	}
-	stopBase := func() { _ = b.Stop(ctx, building) }
+	stopBase := func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = b.Stop(stopCtx, building)
+	}
 
 	fmt.Fprintln(e.io.Stdout, "Creating base VM...")
 	none := []vm.Mount{}
 	if !resume && !windowed(func(w io.Writer) error {
-		return b.Create(ctx, building, "template:debian-13", vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
+		return b.Create(ctx, building, buildingTemplate, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
 	}) {
+		e.clearBuildingReady()
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
 		return 1
 	}
@@ -479,11 +615,16 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 
 	fmt.Fprintln(e.io.Stdout, "Starting the selected base system...")
 	if !windowed(func(w io.Writer) error { return e.startVM(ctx, b, building, w) }) {
+		e.clearBuildingReady()
+		if ctx.Err() != nil {
+			stopBase()
+		}
 		ha := filepath.Join(LimaHome(e.state), building, "ha.stderr.log")
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
 		host.WindowsStartHint(e.io.Stderr, logPath, ha)
 		return 1
 	}
+	e.writeBuildingReady(cpus, memory, disk)
 
 	// The choices as export lines, then the script, on stdin. Without them it
 	// installs the default set.
@@ -520,25 +661,36 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 
 	// Ready only once stopped: Lima clones only a stopped instance.
 	if !e.stopVM(ctx, building) {
-		fmt.Fprintf(e.io.Stderr, "Error: the new base VM is set up but did not stop: 'agent-vm stop %s', then 'agent-vm setup' again. The base from before is untouched.\n", building)
+		fmt.Fprintf(e.io.Stderr, "Error: the new base VM is set up but did not stop: '%s stop %s', then '%s setup' again. The base from before is untouched.\n", Command, building, Command)
 		return 1
 	}
 	if !e.swapBase(ctx, b) {
 		return 1
 	}
 
-	fmt.Fprint(e.io.Stdout, "\nBase VM ready. Try one of these in any project directory:\n  agent-vm shell\n")
-	for _, a := range []string{"claude", "opencode", "codex", "vibe", "pi"} {
-		if in[a] {
-			fmt.Fprintf(e.io.Stdout, "  agent-vm %s\n", a)
+	if isLadyBoxMode() {
+		fmt.Fprintf(e.io.Stdout, "\nBase VM ready. Next steps:\n  %s desktop\n  %s up\n  %s shell\n", Command, Command, Command)
+		if in["claude"] {
+			fmt.Fprintf(e.io.Stdout, "  %s claude\n", Command)
 		}
-	}
-	if in["code-server"] {
-		fmt.Fprintln(e.io.Stdout, "  agent-vm code")
+	} else {
+		fmt.Fprintf(e.io.Stdout, "\nBase VM ready. Try one of these in any project directory:\n  %s shell\n", Command)
+		for _, a := range []string{"claude", "opencode", "codex", "vibe", "pi"} {
+			if in[a] {
+				fmt.Fprintf(e.io.Stdout, "  %s %s\n", Command, a)
+			}
+		}
+		if in["code-server"] {
+			fmt.Fprintf(e.io.Stdout, "  %s code\n", Command)
+		}
 	}
 	// Only worth saying to someone with a VM to re-clone.
 	if vms, err := e.agentVMs(ctx); err == nil && len(vms) > 1 {
-		fmt.Fprint(e.io.Stdout, "\nNote: Existing VMs were not updated. Use --reset to re-clone them from the new base.\n")
+		if isLadyBoxMode() {
+			fmt.Fprint(e.io.Stdout, "\nNote: Existing VMs keep their current disk until recreated from the new base.\n")
+		} else {
+			fmt.Fprint(e.io.Stdout, "\nNote: Existing VMs were not updated. Use --reset to re-clone them from the new base.\n")
+		}
 	}
 	return 0
 }

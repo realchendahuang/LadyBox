@@ -19,6 +19,103 @@ downloads = load('downloads', 'desktop-downloads.py')
 copy = load('copy_download', 'save-download.py')
 
 
+class DesktopDownloadsPortableTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.workspace = self.root / 'shared'
+        self.workspace.mkdir()
+        self.manager = downloads.Downloads(self.root / 'private', str(self.workspace), copy.copy_to_workspace)
+
+    def test_valid_name_rejects_bidi_controls_and_windows_illegal(self):
+        for good in ('视频 #+%.mp4', '报告-2026.pdf', 'console.txt'):
+            self.assertTrue(downloads.valid_name(good), f'rejected valid {good!r}')
+        for bad in (
+            '', '.', '..', '../secret', 'a/b', 'a\\b', 'a\x00b', 'a\nb', 'a\x7fb', 'a\u0085b',
+            'invoice_\u202egpj.exe', 'doc\u2066.pdf', 'doc\u200e.txt', 'zwsp\u200b.txt',
+            'a:b.txt', 'a*b.txt', 'a?b.txt', 'a"b.txt', 'a<b.txt', 'a>b.txt', 'a|b.txt',
+            'trail.', 'trail ', 'CON', 'nul.txt', 'PRN.pdf', 'AUX', 'COM1.log', 'lpt9.png',
+        ):
+            self.assertFalse(downloads.valid_name(bad), f'accepted unsafe {bad!r}')
+
+    def test_persist_prune_removes_evicted_source_directories(self):
+        evicted_dirs = []
+        kept_dirs = []
+        for index in range(55):
+            key = f'{index:08x}-0000-4000-8000-000000000000'
+            folder = self.manager.directory / key
+            folder.mkdir(parents=True)
+            (folder / f'{index}.bin').write_bytes(b'data')
+            self.manager.records[key] = {
+                'id': key,
+                'name': f'{index}.bin',
+                'sourceName': f'{index}.bin',
+                'state': 'saved',
+                'complete': True,
+                'retryable': False,
+            }
+            if index < 5:
+                evicted_dirs.append(folder)
+            else:
+                kept_dirs.append(folder)
+        self.manager.persist()
+        self.assertEqual(len(self.manager.records), 50)
+        for folder in evicted_dirs:
+            self.assertFalse(folder.exists(), f'pruned source dir leaked: {folder}')
+        for folder in kept_dirs:
+            self.assertTrue(folder.exists(), f'retained source dir missing: {folder}')
+
+    def test_cancel_path_wakes_watch_pipe_and_cleans_disk(self):
+        key = '11111111-2222-4333-8444-555555555555'
+        folder = self.manager.directory / key
+        folder.mkdir(parents=True)
+        source = folder / 'report.pdf'
+        source.write_bytes(b'partial')
+        stop_r, stop_w = os.pipe()
+        self.addCleanup(lambda: os.close(stop_r))
+        self.manager.records[key] = {
+            'id': key,
+            'name': 'report.pdf',
+            'sourceName': 'report.pdf',
+            'state': 'downloading',
+            'complete': False,
+            'retryable': False,
+        }
+        self.manager.watches[key] = stop_w
+        self.assertTrue(self.manager.cancel_path(str(source)))
+        self.assertNotIn(key, self.manager.records)
+        self.assertFalse(folder.exists())
+        # Closing stop_w makes stop_r immediately readable with EOF.
+        self.assertEqual(os.read(stop_r, 1), b'')
+
+    def test_failed_cleans_incomplete_source_but_keeps_complete_source(self):
+        incomplete_key = '22222222-2222-4333-8444-555555555555'
+        inc_dir = self.manager.directory / incomplete_key
+        inc_dir.mkdir(parents=True)
+        (inc_dir / 'part.bin').write_bytes(b'partial')
+        inc_item = {
+            'id': incomplete_key, 'name': 'part.bin', 'sourceName': 'part.bin',
+            'state': 'downloading', 'complete': False, 'retryable': False,
+        }
+        self.manager.records[incomplete_key] = inc_item
+        self.manager.failed(inc_item, ValueError('timeout'))
+        self.assertFalse(inc_dir.exists())
+
+        complete_key = '33333333-2222-4333-8444-555555555555'
+        comp_dir = self.manager.directory / complete_key
+        comp_dir.mkdir(parents=True)
+        (comp_dir / 'done.bin').write_bytes(b'complete')
+        comp_item = {
+            'id': complete_key, 'name': 'done.bin', 'sourceName': 'done.bin',
+            'state': 'saving', 'complete': True, 'retryable': False,
+        }
+        self.manager.records[complete_key] = comp_item
+        self.manager.failed(comp_item, OSError('disk full'))
+        self.assertTrue(comp_dir.exists())
+        self.assertTrue(comp_item['retryable'])
+
+
 @unittest.skipUnless(sys.platform == 'linux', 'inotify is supplied by the Linux guest')
 class DesktopDownloadsTests(unittest.TestCase):
     def setUp(self):

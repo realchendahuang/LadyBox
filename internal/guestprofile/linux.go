@@ -37,7 +37,10 @@ func (p *Profile) Linux(script string) string {
 		script = strings.ReplaceAll(script, "pwd.getpwnam("+v+")", "pwd.getpwnam("+roles+".get("+v+", "+v+"))")
 	}
 	script = strings.ReplaceAll(script, "ws_audio_out", p.AudioName)
-	script = strings.ReplaceAll(script, "sink_properties=device.description=Audio", `sink_properties="device.description='`+p.AudioDescription+`'"`)
+	audioDescription := `sink_properties="device.description='` + p.AudioDescription + `'"`
+	script = strings.ReplaceAll(script, `sink_properties="device.description='Built-in Audio Analog Stereo'"`, audioDescription)
+	script = strings.ReplaceAll(script, "sink_properties=device.description=Audio", audioDescription)
+	script = strings.ReplaceAll(script, "/run/user/webuser-audio", "/run/ws-audio")
 	script = strings.ReplaceAll(script, "2880x1800", fmt.Sprintf("%dx%d", p.DisplayWidth, p.DisplayHeight))
 	script = strings.ReplaceAll(script, "-geometry 1440x900 ", fmt.Sprintf("-geometry %dx%d ", p.DisplayWidth, p.DisplayHeight))
 	script = strings.ReplaceAll(script, "--window-size=1440,900", fmt.Sprintf("--window-size=%d,%d", p.BrowserWidth, p.BrowserHeight))
@@ -100,7 +103,7 @@ type accountRule struct {
 var linuxAccountRules = func() []accountRule {
 	var rules []accountRule
 	for _, old := range []string{"webuser", "devuser"} {
-		for _, prefix := range []string{"User=", "Group=", "-u ", `"-u", "`, "-o ", "-g ", "id ", "id -u ", "enable-linger ", "--shell /bin/bash ", "-G ws-audio ", "ALL=(", "getpwnam('", "getgrnam('", `getpwnam("`, `getgrnam("`, "= "} {
+		for _, prefix := range []string{"User=", "Group=", "-u ", `"-u", "`, "-o ", "-g ", "chown ", ":", "id ", "id -u ", "enable-linger ", "--shell /bin/bash ", "-G ws-audio ", "ALL=(", "getpwnam('", "getgrnam('", `getpwnam("`, `getgrnam("`, "= "} {
 			rules = append(rules, accountRule{regexp.MustCompile(regexp.QuoteMeta(prefix+old) + `([^A-Za-z0-9_-]|$)`), prefix, old == "webuser"})
 		}
 	}

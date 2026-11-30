@@ -3,15 +3,102 @@
 package diagnostics
 
 import (
+	"encoding/json"
+	"log/slog"
+	"math"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
 )
+
+var (
+	secretSourcesMu sync.RWMutex
+	secretSources   = map[string][]string{}
+	flatSecrets     []string
+)
+
+func rebuildFlatSecretsLocked() {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, list := range secretSources {
+		for _, raw := range list {
+			s := strings.TrimSpace(raw)
+			if len(s) < 8 {
+				continue
+			}
+			if _, ok := seen[s]; ok {
+				continue
+			}
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	// Scrub longest secrets first so prefix substrings cannot leave suffixes behind.
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i]) != len(out[j]) {
+			return len(out[i]) > len(out[j])
+		}
+		return out[i] < out[j]
+	})
+	flatSecrets = out
+}
+
+// RegisterSecretSource registers active runtime secrets (e.g. saved custom provider API keys)
+// under ownerID so Redact scrubs exact occurrences even when keys do not match standard prefixes.
+func RegisterSecretSource(ownerID string, secrets []string) {
+	if strings.TrimSpace(ownerID) == "" {
+		return
+	}
+	secretSourcesMu.Lock()
+	defer secretSourcesMu.Unlock()
+	if len(secrets) == 0 {
+		delete(secretSources, ownerID)
+	} else {
+		cp := make([]string, len(secrets))
+		copy(cp, secrets)
+		secretSources[ownerID] = cp
+	}
+	rebuildFlatSecretsLocked()
+}
+
+// UnregisterSecretSource removes previously registered secrets for ownerID.
+func UnregisterSecretSource(ownerID string) {
+	if strings.TrimSpace(ownerID) == "" {
+		return
+	}
+	secretSourcesMu.Lock()
+	defer secretSourcesMu.Unlock()
+	if _, ok := secretSources[ownerID]; !ok {
+		return
+	}
+	delete(secretSources, ownerID)
+	rebuildFlatSecretsLocked()
+}
+
+func scrubRegisteredSecrets(s string) string {
+	secretSourcesMu.RLock()
+	list := flatSecrets
+	secretSourcesMu.RUnlock()
+	for _, sec := range list {
+		if strings.Contains(s, sec) {
+			s = strings.ReplaceAll(s, sec, "[redacted token]")
+		}
+	}
+	return s
+}
 
 const ipv4Address = `(?:[0-9]{1,3}\.){3}[0-9]{1,3}`
 
 // Require either eight groups, an embedded IPv4 tail, or "::". Matching any
 // colon-separated hex would also erase timestamps and their diagnostic value.
 const ipv6Address = `(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){6}` + ipv4Address + `|(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{0,4}::[0-9a-f:.]*)`
+
+const (
+	// Common sensitive field/header names aligned with slog.go sensitiveAttrKeys.
+	// Kept compatible with both Go RE2 and Python re (GuestRunner).
+	sensitiveKVFields = `password|passwd|pwd|passphrase|token|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|session[_-]?id|csrf[_-]?token|api[_-]?key|apikey|x[_-]api[_-]key|x[_-]goog[_-]api[_-]key|anthropic[_-]api[_-]key|access[_-]?key|secret[_-]?key|signing[_-]?key|encryption[_-]?key|secret|client[_-]?secret|auth[_-]?header|auth|credential|credentials|subscription[_-]?url|private[_-]?key|preshared[_-]?key|psk|short[_-]?id|public[_-]?key`
+)
 
 var patterns = []struct {
 	re          *regexp.Regexp
@@ -21,9 +108,12 @@ var patterns = []struct {
 	{regexp.MustCompile(`(?im)((?:^|[\s{,])["']?(?:cookie|set-cookie|authorization|proxy-authorization)["']?\s*[:=]\s*)(?:\[redacted\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]*)`), "${1}[redacted]"},
 	{regexp.MustCompile(`(?is)-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]+-----|$)`), "[redacted key]"},
 	{regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `]+`), "[url]"},
+	// Scrub sensitive query parameters even in relative request paths without scheme://.
+	{regexp.MustCompile(`(?i)([?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|csrf[_-]?token|secret)=)[^&\s"'<>]+`), "${1}[redacted]"},
 	{regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[a-z0-9._~+/=-]+`), "[redacted authorization]"},
-	{regexp.MustCompile(`(?i)(["']?(?:password|passwd|pwd|token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|secret|client[_-]?secret|authorization|proxy-authorization|cookie|set-cookie|auth|credential|subscription[_-]?url|private[_-]?key|preshared[_-]?key|psk|short[_-]?id|public[_-]?key)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)`), "${1}[redacted]"},
-	{regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b`), "[redacted token]"},
+	{regexp.MustCompile(`(?im)^([ \t]*(?:-\s*)?["']?(?:` + sensitiveKVFields + `)["']?[ \t]*:[ \t]*)[^=:,\r\n{}\[\]"']+$`), "${1}[redacted]"},
+	{regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])["']?(?:` + sensitiveKVFields + `|authorization|proxy-authorization|cookie|set-cookie)["']?\s*[:=]\s*)(?:\[redacted\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)`), "${1}[redacted]"},
+	{regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[a-fA-F0-9]{24,}\.[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{35,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b`), "[redacted token]"},
 	// Imported proxy names are replaced with 24-character node IDs at runtime.
 	{regexp.MustCompile(`\b(?:[a-fA-F0-9]{24,}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\b`), "[redacted id]"},
 	{regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`), "[email]"},
@@ -42,6 +132,8 @@ var patterns = []struct {
 	{regexp.MustCompile(`\b` + ipv4Address + `\b(?::[0-9]+)?`), "[ip]"},
 	// Older logs already contain masked IPs with their original ports attached.
 	{regexp.MustCompile(`\[ip\]:[0-9]+`), "[ip]"},
+	// Autonomous System Numbers reveal carrier/datacenter identity in exported safety reports.
+	{regexp.MustCompile(`\bAS[1-9][0-9]{0,9}\b`), "[asn]"},
 }
 
 // Core errors contain bare endpoints as well as URLs. Remove hostnames and
@@ -106,6 +198,7 @@ func isPreservedDiagnosticToken(token string) bool {
 }
 
 func Redact(s string) string {
+	s = scrubRegisteredSecrets(s)
 	for _, p := range patterns {
 		s = p.re.ReplaceAllString(s, p.replacement)
 	}
@@ -116,4 +209,88 @@ func Redact(s string) string {
 		return "[host]"
 	})
 	return strings.ToValidUTF8(s, "�")
+}
+
+func jsonValueSlogKind(v any) slog.Kind {
+	switch x := v.(type) {
+	case bool:
+		return slog.KindBool
+	case float64:
+		if !math.IsNaN(x) && !math.IsInf(x, 0) && math.Trunc(x) == x {
+			return slog.KindInt64
+		}
+		return slog.KindFloat64
+	case int, int8, int16, int32, int64:
+		return slog.KindInt64
+	case uint, uint8, uint16, uint32, uint64:
+		return slog.KindUint64
+	case float32:
+		return slog.KindFloat64
+	case string:
+		return slog.KindString
+	default:
+		return slog.KindAny
+	}
+}
+
+func isSafeNumericMetricKey(norm string) bool {
+	return strings.HasSuffix(norm, "_count") ||
+		strings.HasSuffix(norm, "_total") ||
+		strings.HasSuffix(norm, "_limit") ||
+		strings.HasSuffix(norm, "_size") ||
+		strings.HasSuffix(norm, "_bytes") ||
+		strings.HasSuffix(norm, "_ms") ||
+		strings.HasPrefix(norm, "max_") ||
+		strings.HasPrefix(norm, "total_")
+}
+
+func redactJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			kind := jsonValueSlogKind(val)
+			sensitive := isSensitiveAttrKey(k, kind)
+			if sensitive && (kind == slog.KindInt64 || kind == slog.KindUint64 || kind == slog.KindFloat64) {
+				norm := normalizeAttrKey(k)
+				_, exact := sensitiveAttrKeys[norm]
+				keySuffix := strings.HasSuffix(norm, "_api_key") || strings.HasSuffix(norm, "_private_key") ||
+					strings.HasSuffix(norm, "_secret_key") || strings.HasSuffix(norm, "_access_key")
+				if !exact && !keySuffix && isSafeNumericMetricKey(norm) {
+					sensitive = false
+				}
+			}
+			if sensitive {
+				out[k] = "[redacted]"
+				continue
+			}
+			out[k] = redactJSONValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = redactJSONValue(item)
+		}
+		return out
+	case string:
+		return Redact(x)
+	default:
+		return v
+	}
+}
+
+// RedactJSON parses raw JSON, redacts sensitive keys and all string values via
+// Redact, and returns indented JSON. Non-JSON inputs fall back to plain Redact.
+func RedactJSON(raw []byte) []byte {
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return []byte(Redact(string(raw)))
+	}
+	redacted := redactJSONValue(decoded)
+	out, err := json.MarshalIndent(redacted, "", "  ")
+	if err != nil {
+		return []byte(Redact(string(raw)))
+	}
+	return append(out, '\n')
 }

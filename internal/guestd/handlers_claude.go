@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -122,45 +123,62 @@ func handleEnvVersions(ctx context.Context) EnvVersionsResult {
 		"code-server": {"code-server", "--version"},
 	}
 	tools := make(map[string]string, len(specs)+1)
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
 	for name, args := range specs {
-		cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		cmd := exec.CommandContext(cctx, args[0], args[1:]...)
-		cmd.Env = env
-		out, err := cmd.Output()
-		cancel()
-		val := ""
-		if err == nil {
-			trimmed := strings.TrimSpace(string(out))
-			if trimmed != "" {
-				line := strings.SplitN(trimmed, "\n", 2)[0]
-				if len(line) > 200 {
-					line = line[:200]
+		wg.Add(1)
+		go func(toolName string, argv []string) {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
+			cmd.Env = env
+			out, err := cmd.Output()
+			cancel()
+			val := ""
+			if err == nil {
+				trimmed := strings.TrimSpace(string(out))
+				if trimmed != "" {
+					line := strings.SplitN(trimmed, "\n", 2)[0]
+					if len(line) > 200 {
+						line = line[:200]
+					}
+					val = strings.TrimSpace(line)
 				}
-				val = strings.TrimSpace(line)
 			}
-		}
-		tools[name] = val
+			mu.Lock()
+			tools[toolName] = val
+			mu.Unlock()
+		}(name, args)
 	}
 
-	extVer := ""
-	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	extCmd := exec.CommandContext(cctx, "code-server", "--list-extensions", "--show-versions")
-	extCmd.Env = env
-	if extOut, err := extCmd.Output(); err == nil {
-		for _, line := range strings.Split(string(extOut), "\n") {
-			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "anthropic.claude-code@") {
-				if _, after, ok := strings.Cut(line, "@"); ok {
-					extVer = strings.TrimSpace(after)
-					if len(extVer) > 200 {
-						extVer = extVer[:200]
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		extVer := ""
+		cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		extCmd := exec.CommandContext(cctx, "code-server", "--list-extensions", "--show-versions")
+		extCmd.Env = env
+		if extOut, err := extCmd.Output(); err == nil {
+			for _, line := range strings.Split(string(extOut), "\n") {
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "anthropic.claude-code@") {
+					if _, after, ok := strings.Cut(line, "@"); ok {
+						extVer = strings.TrimSpace(after)
+						if len(extVer) > 200 {
+							extVer = extVer[:200]
+						}
+						break
 					}
-					break
 				}
 			}
 		}
-	}
-	cancel()
-	tools["claude-ext"] = extVer
+		cancel()
+		mu.Lock()
+		tools["claude-ext"] = extVer
+		mu.Unlock()
+	}()
+	wg.Wait()
 
 	return EnvVersionsResult{
 		Manifest: manifest,

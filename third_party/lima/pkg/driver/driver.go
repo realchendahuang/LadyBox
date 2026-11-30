@@ -18,6 +18,21 @@ var ErrDriverNotScreenshotter = errors.New("driver does not support screenshots"
 // ErrNoDisplay is returned when the VM has no display configured.
 var ErrNoDisplay = errors.New("no display configured")
 
+// ErrDriverNotVirtioFSHotplugger is returned when the active driver does not support runtime VirtioFS hotplug.
+var ErrDriverNotVirtioFSHotplugger = errors.New("driver does not support virtiofs hotplug")
+
+// ErrVirtioFSNoFreeSlots is returned when all pre-allocated VirtioFS hotplug slots are occupied.
+var ErrVirtioFSNoFreeSlots = errors.New("no free virtiofs hotplug slots available")
+
+// ErrVirtioFSSlotNotFound is returned when an unmount request does not match any hotplug slot.
+var ErrVirtioFSSlotNotFound = errors.New("virtiofs hotplug slot not found")
+
+// ErrVirtioFSVMNotRunning is returned when hotplug is requested while the VM is not running.
+var ErrVirtioFSVMNotRunning = errors.New("virtiofs hotplug requires a running VM")
+
+// ErrVirtioFSInvalidPath is returned when a hotplug request carries an invalid or non-directory host path.
+var ErrVirtioFSInvalidPath = errors.New("invalid virtiofs host path")
+
 // VsockEventEmitter is an optional interface for drivers to emit vsock events.
 type VsockEventEmitter interface {
 	SetVsockEventCallback(callback func(*events.VsockEvent))
@@ -27,6 +42,30 @@ type VsockEventEmitter interface {
 // format is "png" or "bmp"; an empty string defaults to "png".
 type Screenshotter interface {
 	CaptureScreenshot(format string) ([]byte, error)
+}
+
+// VirtioFSSlot describes a single pre-allocated VirtioFS hotplug device slot.
+type VirtioFSSlot struct {
+	Tag      string `json:"tag"`
+	InUse    bool   `json:"in_use"`
+	HostPath string `json:"host_path,omitempty"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// VirtioFSSlotsStatus reports the availability and bindings of VirtioFS hotplug slots.
+type VirtioFSSlotsStatus struct {
+	Supported bool           `json:"supported"`
+	Total     int            `json:"total"`
+	Available int            `json:"available"`
+	Slots     []VirtioFSSlot `json:"slots"`
+}
+
+// VirtioFSHotplugger is an optional interface for drivers that support
+// binding and revoking host directories on pre-allocated VirtioFS devices at runtime.
+type VirtioFSHotplugger interface {
+	VirtioFSSlots(ctx context.Context) (*VirtioFSSlotsStatus, error)
+	MountVirtioFS(ctx context.Context, hostPath string, readOnly bool) (string, error)
+	UnmountVirtioFS(ctx context.Context, tag, hostPath string) error
 }
 
 // Lifecycle defines basic lifecycle operations.

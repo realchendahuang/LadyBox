@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContent } from "./App";
 import type { ControlEnvelope, ControlWSState } from "./api/control-ws";
 import {
   useClientContextStore,
+  useIdeStore,
   useOverlayStore,
   useWorkbenchStore,
   useWorkspaceStore,
@@ -15,6 +16,7 @@ const mockApi = vi.fn<(path: string, ...args: unknown[]) => Promise<unknown>>();
 const mockNative = vi.fn<(action: string, ...args: unknown[]) => Promise<unknown>>(
   async () => undefined,
 );
+const mockClaudeAccountsLoad = vi.fn<(body?: unknown) => Promise<unknown>>(async () => undefined);
 let mockNativeAvailable = false;
 
 type DispatchCallback = {
@@ -90,6 +92,7 @@ vi.mock("./app-updates", () => ({
 }));
 
 vi.mock("./browser-downloads", () => ({
+  BrowserDownloads: () => null,
   useDownloadNotifications: vi.fn(),
 }));
 
@@ -108,15 +111,10 @@ vi.mock("./claude-accounts", () => ({
     sharedExitWarning: undefined,
     exitNodes: [],
     activeExitNode: "",
-    load: vi.fn(),
+    load: mockClaudeAccountsLoad,
     error: "",
   }),
   ClaudeAccountsPanel: () => <div data-testid="claude-accounts-panel" />,
-}));
-
-vi.mock("./cli-sessions", () => ({
-  useCLISessions: () => ({ sessions: [], error: "", loading: false, refresh: vi.fn() }),
-  sessionsChanged: vi.fn(),
 }));
 
 vi.mock("./setup-progress", () => ({
@@ -128,13 +126,50 @@ vi.mock("./browser-settings", () => ({
 }));
 
 vi.mock("./settings", () => ({
-  SettingsPanel: ({ initialSection }: { initialSection: string }) => (
-    <div data-testid="settings-panel" data-section={initialSection} />
+  SettingsPanel: ({
+    initialSection,
+    autoOpenAddSource,
+    onLoginClaudeAccount,
+  }: {
+    initialSection: string;
+    autoOpenAddSource?: boolean;
+    onLoginClaudeAccount?: (id?: string) => Promise<unknown>;
+  }) => (
+    <div
+      data-testid="settings-panel"
+      data-section={initialSection}
+      data-auto-open={String(Boolean(autoOpenAddSource))}
+    >
+      {onLoginClaudeAccount && (
+        <button type="button" onClick={() => void onLoginClaudeAccount()}>
+          mock-login-claude-account
+        </button>
+      )}
+    </div>
   ),
 }));
 
 vi.mock("./project-dialog", () => ({
-  ProjectDialog: () => <div data-testid="project-dialog" />,
+  ProjectDialog: ({
+    onOpened,
+    onRemoved,
+  }: {
+    onOpened?: (path: string) => Promise<void> | void;
+    onRemoved?: (removed: string, nextWorkspace?: string) => Promise<void> | void;
+  }) => (
+    <div data-testid="project-dialog">
+      {onOpened && (
+        <button type="button" onClick={() => void onOpened("/workspace/hot-project")}>
+          mock-open-hot-project
+        </button>
+      )}
+      {onRemoved && (
+        <button type="button" onClick={() => void onRemoved("/workspace/app", "")}>
+          mock-remove-last-project
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 vi.mock("./safety", () => ({
@@ -166,34 +201,6 @@ vi.mock("./environment-shield", () => ({
   EnvironmentShield: () => <span data-testid="env-shield" />,
 }));
 
-vi.mock("./terminal-menu", () => ({
-  TerminalMenu: () => <div data-testid="terminal-menu" />,
-}));
-
-vi.mock("./pane-headers", () => ({
-  ExpandSidebar: ({ onClick }: { onClick: () => void }) => (
-    <button type="button" onClick={onClick}>
-      expand-sidebar
-    </button>
-  ),
-  ExpandPane: ({ onClick }: { onClick: () => void }) => (
-    <button type="button" onClick={onClick}>
-      expand-pane
-    </button>
-  ),
-  TerminalHeader: ({ project }: { project: string }) => (
-    <div data-testid="terminal-header">{project}</div>
-  ),
-  BrowserTabRail: () => <aside data-testid="browser-tab-rail" />,
-  BrowserHeader: ({ tab }: { tab: { title?: string } }) => (
-    <div data-testid="browser-header">{tab.title}</div>
-  ),
-}));
-
-vi.mock("./workspace-sidebar", () => ({
-  WorkspaceSidebar: () => <aside className="workspace-sidebar" data-testid="workspace-sidebar" />,
-}));
-
 vi.mock("./features/remote/RemoteView", async () => {
   const React = await import("react");
   return {
@@ -209,29 +216,6 @@ vi.mock("./features/remote/RemoteView", async () => {
         />
       );
     }),
-  };
-});
-
-vi.mock("./features/terminal/TerminalView", () => ({
-  TerminalView: () => <div data-testid="terminal-view" />,
-}));
-
-vi.mock("./views", async () => {
-  const React = await import("react");
-  return {
-    RemoteView: React.forwardRef(function MockRemoteView(
-      props: { tabId?: string; visible: boolean },
-      _ref: unknown,
-    ) {
-      return (
-        <div
-          data-testid="remote-view"
-          data-tab-id={props.tabId || ""}
-          data-visible={String(props.visible)}
-        />
-      );
-    }),
-    TerminalView: () => <div data-testid="terminal-view" />,
   };
 });
 
@@ -255,12 +239,113 @@ function renderApp(client = makeQueryClient()) {
   };
 }
 
-describe("AppContent workbench decomposition", () => {
+function mockReadyWorkspaceApi(options?: {
+  proxy?: unknown;
+  networkMode?: "open" | "closed";
+  projects?: string[];
+  virtiofsUpgrade?: boolean;
+  mountModes?: Record<string, string>;
+  ideAvailable?: boolean;
+  extra?: (path: string, body?: unknown) => unknown;
+}) {
+  const projects = options?.projects ?? ["/workspace/app"];
+  const ideAvailable = options?.ideAvailable ?? true;
+  const networkMode = options?.networkMode ?? "open";
+
+  mockApi.mockImplementation(async (path: string, body?: unknown) => {
+    if (options?.extra) {
+      const custom = options.extra(path, body);
+      if (custom !== undefined) return custom;
+    }
+    if (path === "/settings") {
+      return { timezone: "Asia/Shanghai", browser_home_url: "https://www.bing.com/" };
+    }
+    if (path === "/proxy") {
+      return options && "proxy" in options ? options.proxy : { active: true, selected: "node-1" };
+    }
+    if (path === "/status") {
+      return {
+        ready: true,
+        vm_running: true,
+        workspace: projects[0] || "",
+        projects,
+        project_groups: projects.map((p) => ({
+          workspace: p,
+          name: p.split("/").pop() || p,
+          folders: [p],
+        })),
+        project_mount_modes: options?.mountModes,
+        virtiofs_upgrade_available: Boolean(options?.virtiofsUpgrade),
+        safety: {
+          gate: {
+            mode: networkMode,
+            until: new Date(Date.now() + 60_000).toISOString(),
+          },
+        },
+        job: { running: false },
+      };
+    }
+    if (path === "/ide/status") {
+      return ideAvailable
+        ? {
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: projects[0] || "",
+            active_account_id: "default",
+          }
+        : { available: false, running: false, error: "请更新环境组件" };
+    }
+    if (path === "/ide/projects/sessions") {
+      return {
+        active_project: projects[0] || "",
+        projects: projects.map((p) => ({
+          workspace: p,
+          name: p.split("/").pop() || p,
+          guest_folder: `/home/dev/Projects/${p.split("/").pop() || "app"}`,
+          sessions: [],
+        })),
+      };
+    }
+    if (path === "/ide/ticket") {
+      return {
+        url: "http://localhost:18444/?ticket=tok-app",
+        origin: "http://localhost:18444",
+        port: 18444,
+        project: projects[0] || "/workspace/app",
+        guest_folder: "/home/dev/Projects/app",
+        mode: "pure",
+        expires_at: "2026-11-29T12:05:00Z",
+      };
+    }
+    if (path === "/providers") {
+      return {
+        active_mode: "subscription",
+        active_provider_id: "",
+        bridge_running: false,
+        providers: [],
+        presets: [],
+      };
+    }
+    if (path === "/browser/tabs") {
+      return {
+        active: "tab-bing",
+        tabs: [{ id: "tab-bing", kind: "web", url: "https://www.bing.com/", title: "Bing" }],
+      };
+    }
+    return {};
+  });
+}
+
+describe("AppContent unified code-server workbench", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
     useWorkbenchStore.getState().reset();
     useWorkspaceStore.getState().reset();
+    useIdeStore.getState().reset();
     useOverlayStore.getState().reset();
     useClientContextStore.setState({
       context: { mode: "local", connection_id: "local" },
@@ -289,7 +374,7 @@ describe("AppContent workbench decomposition", () => {
     renderApp();
 
     await waitFor(() => {
-      expect(screen.getByText("连接 Lady Box 工作台")).toBeInTheDocument();
+      expect(screen.getByText("连接 LadyBox 工作台")).toBeInTheDocument();
     });
     expect(screen.getByText("握手失败")).toBeInTheDocument();
 
@@ -297,7 +382,7 @@ describe("AppContent workbench decomposition", () => {
     expect(mockNative).toHaveBeenCalledWith("reconnect");
   });
 
-  it("boots via QueryClient and Control WS without creating EventSource", async () => {
+  it("boots via QueryClient and Control WS without creating EventSource or classic workspace sidebar", async () => {
     const eventSourceSpy = vi.fn();
     vi.stubGlobal("EventSource", eventSourceSpy);
 
@@ -321,25 +406,103 @@ describe("AppContent workbench decomposition", () => {
     renderApp();
 
     await waitFor(() => {
-      expect(screen.getByText("先启动 Lady Box 环境")).toBeInTheDocument();
+      expect(screen.getByText("启动 LadyBox 隔离环境")).toBeInTheDocument();
     });
-    const statusPill = screen.getByRole("button", { name: /盒子状态：/ });
+    const statusPill = screen.getByRole("button", { name: /环境状态：/ });
     expect(statusPill).toBeInTheDocument();
     fireEvent.click(statusPill);
-    expect(screen.getByRole("dialog", { name: "Lady Box 控制中心" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
     expect(screen.getByTestId("env-clock")).toHaveTextContent("Asia/Shanghai");
-    expect(screen.getByTestId("workspace-sidebar")).toBeInTheDocument();
+    expect(document.querySelector(".workspace-sidebar")).toBeNull();
     expect(eventSourceSpy).not.toHaveBeenCalled();
     expect(latestControlOptions?.enabled).toBe(true);
   });
 
-  it("receives live status & browser snapshot via Control WS dispatchControlEnvelope", async () => {
-    const { dispatchControlEnvelope } = await import("./api/control-ws");
-    const client = makeQueryClient();
-
+  it("allows first-time users to start offline isolated environment directly without proxy gate", async () => {
     mockApi.mockImplementation(async (path: string) => {
-      if (path === "/settings")
-        return { timezone: "UTC", browser_home_url: "https://example.com/" };
+      if (path === "/settings") {
+        return { timezone: "Asia/Shanghai", browser_home_url: "https://www.bing.com/" };
+      }
+      if (path === "/proxy") return { active: false, selected: "" };
+      if (path === "/status") {
+        return {
+          ready: false,
+          vm_running: false,
+          workspace: "",
+          projects: [],
+          job: { running: false },
+        };
+      }
+      if (path === "/start") return { id: "job-start-offline" };
+      return {};
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByText("启动 LadyBox 隔离环境")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "环境状态：未启动" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "启动隔离环境" }));
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/start", {});
+    });
+
+    // Users can still configure proxy voluntarily from the right-hand network proxy card.
+    fireEvent.click(screen.getByRole("button", { name: /未配置代理（离线）/ }));
+    await waitFor(() => {
+      const panel = screen.getByTestId("settings-panel");
+      expect(panel).toHaveAttribute("data-section", "network");
+      expect(panel).toHaveAttribute("data-auto-open", "true");
+    });
+  });
+
+  it("toggles right-side browser drawer in offline mode and guides proxy setup before official Claude login", async () => {
+    mockReadyWorkspaceApi({
+      proxy: { active: false, selected: "" },
+      networkMode: "closed",
+    });
+
+    renderApp();
+
+    const pill = await screen.findByRole("button", { name: "环境状态：离线运行中" });
+    expect(pill).toBeInTheDocument();
+
+    // 1. Topbar browser button toggles right-side isolated browser drawer in-place
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /隔离浏览器/ }));
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+
+    // 2. In offline mode (no proxy), Control Center hides the dead claude.ai shortcut
+    fireEvent.click(pill);
+    expect(screen.queryByRole("button", { name: "claude.ai" })).not.toBeInTheDocument();
+    expect(screen.getByText("未配置")).toBeInTheDocument();
+
+    // 3. Logging in official Claude account without proxy shows prompt and routes to network setup
+    fireEvent.click(screen.getByRole("button", { name: /Claude 账号/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-panel")).toHaveAttribute(
+        "data-section",
+        "claude-accounts",
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "mock-login-claude-account" }));
+    expect(await screen.findByRole("dialog", { name: "请先配置代理" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
+    await waitFor(() => {
+      const panel = screen.getByTestId("settings-panel");
+      expect(panel).toHaveAttribute("data-section", "network");
+      expect(panel).toHaveAttribute("data-auto-open", "true");
+    });
+  });
+
+  it("opens SafetyPanel when network is closed and runs prepare_login directly inside workspace when network is open", async () => {
+    let networkMode: "open" | "closed" = "closed";
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { timezone: "UTC" };
       if (path === "/proxy") return { active: true, selected: "node-1" };
       if (path === "/status") {
         return {
@@ -347,19 +510,113 @@ describe("AppContent workbench decomposition", () => {
           vm_running: true,
           workspace: "/workspace/app",
           projects: ["/workspace/app"],
+          project_groups: [
+            { workspace: "/workspace/app", name: "app", folders: ["/workspace/app"] },
+          ],
+          safety: {
+            gate: {
+              mode: networkMode,
+              until: new Date(Date.now() + 60_000).toISOString(),
+            },
+          },
           job: { running: false },
         };
       }
+      if (path === "/ide/status") {
+        return {
+          available: true,
+          running: true,
+          mode: "pure",
+          origin: "http://localhost:18444",
+          port: 18444,
+          active_project: "/workspace/app",
+          active_account_id: "default",
+        };
+      }
+      if (path === "/ide/projects/sessions") {
+        return {
+          active_project: "/workspace/app",
+          projects: [
+            {
+              workspace: "/workspace/app",
+              name: "app",
+              guest_folder: "/home/dev/Projects/app",
+              sessions: [],
+            },
+          ],
+        };
+      }
+      if (path === "/ide/ticket") {
+        return {
+          url: "http://localhost:18444/?ticket=tok-app",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: "/workspace/app",
+          guest_folder: "/home/dev/Projects/app",
+          mode: "pure",
+          expires_at: "2026-11-29T12:05:00Z",
+        };
+      }
+      if (path === "/providers") {
+        return { active_mode: "subscription", providers: [], presets: [] };
+      }
       if (path === "/browser/tabs") return { tabs: [] };
-      if (path === "/terminals") return [];
       return {};
     });
+
+    const { client } = renderApp();
+
+    // 1. Network closed -> opens SafetyPanel
+    const pill = await screen.findByRole("button", { name: "环境状态：外网已关闭" });
+    fireEvent.click(pill);
+    fireEvent.click(screen.getByRole("button", { name: /Claude 账号/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-panel")).toHaveAttribute(
+        "data-section",
+        "claude-accounts",
+      );
+    });
+    fireEvent.click(screen.getByRole("button", { name: "mock-login-claude-account" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("safety-panel")).toBeInTheDocument();
+    });
+
+    // 2. Network open -> invokes prepare_login, closes Settings, and returns to code-server
+    networkMode = "open";
+    await act(async () => {
+      useOverlayStore.getState().setSafetyOpen(false);
+      client.setQueryData(["ladybox", "status"], {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/app",
+        projects: ["/workspace/app"],
+        project_groups: [{ workspace: "/workspace/app", name: "app", folders: ["/workspace/app"] }],
+        safety: {
+          gate: { mode: "open", until: new Date(Date.now() + 60_000).toISOString() },
+        },
+        job: { running: false },
+      });
+      useWorkbenchStore.getState().openSettings("claude-accounts");
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "mock-login-claude-account" }));
+    await waitFor(() => {
+      expect(mockClaudeAccountsLoad).toHaveBeenCalledWith({ action: "prepare_login" });
+      expect(useWorkbenchStore.getState().settingsOpen).toBe(false);
+    });
+  });
+
+  it("reveals right-side browser drawer automatically on new Control WS browser snapshot while keeping workspace project title", async () => {
+    const { dispatchControlEnvelope } = await import("./api/control-ws");
+    const client = makeQueryClient();
+    mockReadyWorkspaceApi({ projects: ["/workspace/app"] });
 
     renderApp(client);
 
     await waitFor(() => {
-      expect(screen.getByText("Lady Box 环境已就绪")).toBeInTheDocument();
+      expect(document.title).toBe("app · LadyBox");
     });
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
 
     const snapshotEnvelope: ControlEnvelope = {
       seq: 1,
@@ -368,11 +625,12 @@ describe("AppContent workbench decomposition", () => {
       payload: {
         kind: "snapshot",
         state: {
-          active: "tab-1",
+          active: "tab-oauth",
           focus: true,
           tabs: [
+            { id: "tab-bing", kind: "web", title: "Bing", url: "https://www.bing.com/" },
             {
-              id: "tab-1",
+              id: "tab-oauth",
               kind: "web",
               title: "Control WS Docs",
               url: "https://example.com/docs",
@@ -387,13 +645,83 @@ describe("AppContent workbench decomposition", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId("browser-header")).toHaveTextContent("Control WS Docs");
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(screen.getByTestId("remote-view")).toHaveAttribute("data-tab-id", "tab-oauth");
     });
-    expect(screen.getByTestId("remote-view")).toHaveAttribute("data-tab-id", "tab-1");
-    expect(document.title).toBe("Control WS Docs · Lady Box");
+    expect(document.title).toBe("app · LadyBox");
   });
 
-  it("handles environment update banner, quit dialog, and tab rename dialog", async () => {
+  it("renders workspace component recovery card when code-server is unavailable and handles quit confirmation", async () => {
+    mockReadyWorkspaceApi({ ideAvailable: false });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "工作区组件尚未就绪" })).toBeInTheDocument();
+      expect(screen.getByText("请更新环境组件")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "检查并更新组件" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-panel")).toHaveAttribute("data-section", "maintenance");
+    });
+
+    await act(async () => {
+      useWorkbenchStore.getState().closeSettings();
+      await window.cageWorkbenchAction?.("quit");
+    });
+
+    expect(screen.getByText("退出 LadyBox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止环境并退出" })).toBeInTheDocument();
+  });
+
+  it("displays restarting welcome title and topbar status when job kind is restart", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { timezone: "UTC" };
+      if (path === "/proxy") return { active: true, selected: "node-1" };
+      if (path === "/status") {
+        return {
+          ready: false,
+          vm_running: true,
+          workspace: "/workspace/app",
+          projects: ["/workspace/app"],
+          job: { running: true, kind: "restart", message: "正在重启隔离环境以切换原生直通…" },
+        };
+      }
+      return {};
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "正在重启 LadyBox 环境" })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "环境状态：重启中" })).toBeInTheDocument();
+  });
+
+  it("confirms and executes VirtioFS restart upgrade from IdeSidebar", async () => {
+    mockReadyWorkspaceApi({
+      projects: ["/workspace/hot-project"],
+      mountModes: { "/workspace/hot-project": "sshfs" },
+      virtiofsUpgrade: true,
+      extra: (path) => (path === "/restart" ? { id: "job-restart-1" } : undefined),
+    });
+
+    renderApp();
+
+    const restartBtn = await screen.findByRole("button", { name: "重启提速" });
+    fireEvent.click(restartBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "重启隔离环境以切换原生直通挂载？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "立即重启" }));
+
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/restart", {});
+    });
+  });
+
+  it("notifies with gentle toast when a newly opened project uses temporary sshfs mount", async () => {
+    let opened = false;
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/settings") return { timezone: "UTC" };
       if (path === "/proxy") return { active: true, selected: "node-1" };
@@ -401,52 +729,279 @@ describe("AppContent workbench decomposition", () => {
         return {
           ready: true,
           vm_running: true,
-          workspace: "/workspace/app",
-          projects: ["/workspace/app"],
-          environment_update_required: true,
-          environment_update_error: "请更新客机组件",
+          workspace: opened ? "/workspace/hot-project" : "/workspace/app",
+          projects: opened ? ["/workspace/app", "/workspace/hot-project"] : ["/workspace/app"],
+          project_mount_modes: opened
+            ? { "/workspace/app": "virtiofs", "/workspace/hot-project": "sshfs" }
+            : { "/workspace/app": "virtiofs" },
+          virtiofs_upgrade_available: opened,
           job: { running: false },
         };
       }
-      if (path === "/terminals") return [];
+      if (path === "/ide/status") {
+        return {
+          available: true,
+          running: true,
+          mode: "pure",
+          origin: "http://localhost:18444",
+          port: 18444,
+          active_project: opened ? "/workspace/hot-project" : "/workspace/app",
+          active_account_id: "default",
+        };
+      }
+      if (path === "/ide/projects/sessions") {
+        return {
+          active_project: opened ? "/workspace/hot-project" : "/workspace/app",
+          projects: [
+            {
+              workspace: "/workspace/app",
+              name: "app",
+              guest_folder: "/home/dev/Projects/app",
+              sessions: [],
+            },
+          ],
+        };
+      }
+      if (path === "/ide/ticket") {
+        return {
+          url: "http://localhost:18444/?ticket=tok",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: "/workspace/app",
+          guest_folder: "/home/dev/Projects/app",
+          mode: "pure",
+          expires_at: "2026-11-29T12:05:00Z",
+        };
+      }
+      if (path === "/providers") return { active_mode: "subscription", providers: [], presets: [] };
+      if (path === "/browser/tabs") return { tabs: [] };
       return {};
     });
 
     renderApp();
 
     await waitFor(() => {
-      expect(screen.getByText("请更新客机组件")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "查看并更新" }));
-    await waitFor(() => {
-      expect(screen.getByTestId("settings-panel")).toHaveAttribute("data-section", "project");
+      expect(document.title).toBe("app · LadyBox");
     });
 
     await act(async () => {
-      useWorkbenchStore.getState().closeSettings();
-      useWorkspaceStore.setState({
-        tabs: [{ id: "tab-r", kind: "web", title: "Old Title" }],
-        layout: { active: "tab-r" },
+      useOverlayStore.getState().openProjectDialog("");
+    });
+
+    const openBtn = await screen.findByRole("button", { name: "mock-open-hot-project" });
+    opened = true;
+    fireEvent.click(openBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("项目已连接；点击侧栏「重启提速」可切换原生高速直通"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("invalidates IDE viewport pool when VM stops and cleans pool + activeProject when removing last project", async () => {
+    let ready = true;
+    let projects = ["/workspace/app"];
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { timezone: "UTC" };
+      if (path === "/proxy") return { active: true, selected: "node-1" };
+      if (path === "/status") {
+        return {
+          ready,
+          vm_running: ready,
+          workspace: projects[0] || "",
+          projects,
+          project_groups: projects.map((p) => ({ workspace: p, name: "my-app", folders: [p] })),
+          job: { running: false },
+        };
+      }
+      if (path === "/ide/status") {
+        return {
+          available: true,
+          running: true,
+          mode: "pure",
+          origin: "http://localhost:18444",
+          port: 18444,
+          active_project: projects[0] || "",
+          active_account_id: "default",
+        };
+      }
+      if (path === "/ide/projects/sessions") {
+        return {
+          active_project: projects[0] || "",
+          projects: projects.map((p) => ({
+            workspace: p,
+            name: "my-app",
+            guest_folder: "/home/dev/Projects/my-app",
+            sessions: [],
+          })),
+        };
+      }
+      if (path === "/ide/ticket") {
+        return {
+          url: "http://localhost:18444/?ticket=tok-app",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: "/workspace/app",
+          guest_folder: "/home/dev/Projects/my-app",
+          mode: "pure",
+          expires_at: "2026-11-29T12:05:00Z",
+        };
+      }
+      if (path === "/providers") return { active_mode: "subscription", providers: [], presets: [] };
+      if (path === "/browser/tabs") return { tabs: [] };
+      return {};
+    });
+
+    const { client } = renderApp();
+
+    await waitFor(() => {
+      expect(document.title).toBe("my-app · LadyBox");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+
+    await act(async () => {
+      useOverlayStore.getState().openProjectDialog("/workspace/app");
+    });
+    const sessionCallsBeforeRemove = mockApi.mock.calls.filter(
+      ([path]) => path === "/ide/projects/sessions",
+    ).length;
+    projects = [];
+    fireEvent.click(await screen.findByRole("button", { name: "mock-remove-last-project" }));
+    await waitFor(() => {
+      expect(useIdeStore.getState().pool).toHaveLength(0);
+      expect(useIdeStore.getState().activeProject).toBe("");
+      expect(
+        mockApi.mock.calls.filter(([path]) => path === "/ide/projects/sessions").length,
+      ).toBeGreaterThan(sessionCallsBeforeRemove);
+      expect(client.isFetching({ queryKey: ["ladybox", "ide", "sessions"] })).toBe(0);
+    });
+
+    act(() => {
+      useIdeStore
+        .getState()
+        .ensurePoolEntry("/workspace/app", "/home/dev/app", "http://localhost:18444/?ticket=stale");
+    });
+    expect(useIdeStore.getState().pool).toHaveLength(1);
+
+    ready = false;
+    await act(async () => {
+      client.setQueryData(["ladybox", "status"], {
+        ready: false,
+        vm_running: false,
+        workspace: "",
+        projects: [],
+        job: { running: false },
       });
-      useOverlayStore.getState().openRename({ id: "tab-r", title: "Old Title" });
     });
+    await waitFor(() => {
+      expect(useIdeStore.getState().pool).toHaveLength(0);
+    });
+  });
 
-    const input = screen.getByLabelText("标签名称") as HTMLInputElement;
-    expect(document.activeElement).toBe(input);
+  it("navigates between unified code-server workspace, box-status, and standalone browser-settings while keeping warm IDE iframes alive", async () => {
+    mockReadyWorkspaceApi({ projects: ["/workspace/app"] });
 
-    fireEvent.change(input, { target: { value: "Renamed Page" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存名称" }));
+    renderApp();
 
     await waitFor(() => {
-      expect(useOverlayStore.getState().rename).toBeNull();
+      expect(document.title).toBe("app · LadyBox");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
     });
 
-    await act(async () => {
-      await window.cageWorkbenchAction?.("quit");
+    // 1. Clicking LadyBox brand button opens box-status while keeping warm IDE pool alive
+    fireEvent.click(screen.getByRole("button", { name: "LadyBox" }));
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().managementPage).toBe("box-status");
+      expect(document.title).toBe("环境状态 · LadyBox");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
     });
 
-    expect(screen.getByText("退出 Lady Box")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "停止环境并退出" })).toBeInTheDocument();
+    // Clicking "返回工作区" returns straight to code-server
+    fireEvent.click(await screen.findByRole("button", { name: "返回工作区" }));
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().managementPage).toBe("");
+      expect(document.title).toBe("app · LadyBox");
+    });
+
+    // 2. Opening Browser Settings from drawer toolbar renders standalone BrowserSettingsPage without any classic mode
+    act(() => {
+      useIdeStore.getState().setBrowserDrawerOpen(true);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "浏览器设置" }));
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().managementPage).toBe("browser-settings");
+      expect(document.title).toBe("浏览器设置 · LadyBox");
+      expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+
+    // Clicking "返回工作区" restores code-server with browser drawer open
+    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().managementPage).toBe("");
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(document.title).toBe("app · LadyBox");
+    });
+  });
+
+  it("syncs active connection_id to macOS cageConnection bridge, opens ProjectDialog on stopped Terrarium project click, and hides ladybox desktop command on non-Linux FatalBootScreen", async () => {
+    const postMessage = vi.fn();
+    const prevWebkit = (window as unknown as { webkit?: unknown }).webkit;
+    (window as unknown as { webkit?: unknown }).webkit = {
+      messageHandlers: {
+        cageConnection: { postMessage },
+      },
+    };
+
+    try {
+      useClientContextStore.getState().setContext({
+        mode: "local",
+        connection_id: "remote-conn-42",
+      });
+
+      mockApi.mockImplementation(async (path: string) => {
+        if (path === "/settings") return { browser_home_url: "https://example.com" };
+        if (path === "/proxy") return { sources: [], nodes: [], active: false, selected: "" };
+        if (path === "/status") {
+          return {
+            ready: false,
+            vm_running: false,
+            workspace: "/workspace/app",
+            projects: ["/workspace/app"],
+            project_groups: [
+              { workspace: "/workspace/app", name: "app", folders: ["/workspace/app"] },
+            ],
+            job: { running: false },
+          };
+        }
+        if (path === "/ide/status") return { available: true, running: false };
+        if (path === "/providers") {
+          return { active_mode: "subscription", providers: [], presets: [] };
+        }
+        return {};
+      });
+
+      renderApp();
+
+      // 1. Active connection_id is synced to macOS cageConnection bridge
+      await waitFor(() => {
+        expect(postMessage).toHaveBeenCalledWith({ connection_id: "remote-conn-42" });
+      });
+
+      // 2. Clicking a Terrarium project chip while stopped opens ProjectDialog
+      const projectBtn = await screen.findByRole("button", { name: "app" });
+      fireEvent.click(projectBtn);
+      expect(await screen.findByTestId("project-dialog")).toBeInTheDocument();
+
+      // 3. Fatal boot screen renders cleanly without forcing Linux CLI command on macOS/Windows
+      act(() => {
+        useWorkbenchStore.getState().setFatal("连接已断开");
+      });
+      expect(await screen.findByText("连接 LadyBox 工作台")).toBeInTheDocument();
+      expect(screen.queryByText("ladybox desktop")).toBeNull();
+    } finally {
+      (window as unknown as { webkit?: unknown }).webkit = prevWebkit;
+    }
   });
 });

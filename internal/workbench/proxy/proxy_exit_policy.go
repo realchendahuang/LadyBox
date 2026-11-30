@@ -19,6 +19,12 @@ func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store
 		policies[previous.Selected] = active
 	}
 	if !explicit {
+		if previous.Selected != "" && next.Selected != "" && previous.Selected != next.Selected && owned {
+			policies[next.Selected] = active
+			if _, stillExists := next.Find(previous.Selected); !stillExists {
+				delete(policies, previous.Selected)
+			}
+		}
 		return active
 	}
 	if previous.Selected == next.Selected && owned {
@@ -37,6 +43,8 @@ func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store
 // SaveExitPolicyConfig saves a user-confirmed or first-use exit policy binding
 // alongside the applied proxy configuration, rolling back on store write failure.
 func (s *Service) SaveExitPolicyConfig(cfg cage.Config) error {
+	s.mutateMu.Lock()
+	defer s.mutateMu.Unlock()
 	profile := s.profile()
 	configPath := s.configPath()
 	old, err := core.LoadConfig(configPath)

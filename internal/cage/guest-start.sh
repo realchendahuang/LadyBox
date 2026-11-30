@@ -61,62 +61,308 @@ if sudo test -f /root/.ws-image.json 2>/dev/null; then
 fi
 mkdir -p "$HOME/.config/workbench" "$HOME/Workspace"
 chmod 700 "$HOME/.config/workbench"
+# Lock persistent userdata backing mountpoints to 0700 root:root, switch userdata
+# and home mount trees to private propagation (blocking shared peer mirroring of
+# virtiofs/.git mounts), and cleanly detach any previously mirrored submounts
+# under /mnt/lima-userdata* without propagating unmounts back to $HOME.
+if sudo mountpoint -q "$HOME" 2>/dev/null; then
+  sudo mount --make-rprivate "$HOME" 2>/dev/null || sudo mount --make-private "$HOME" 2>/dev/null || true
+fi
+for home_mp in /home/*; do
+  if [ ! -L "$home_mp" ] && [ -d "$home_mp" ] && [ "$home_mp" != "$HOME" ] && sudo mountpoint -q "$home_mp" 2>/dev/null; then
+    sudo mount --make-rprivate "$home_mp" 2>/dev/null || sudo mount --make-private "$home_mp" 2>/dev/null || true
+  fi
+done
+ud_mounts=()
+ud_seen=$'\n'
+add_ud_mount() {
+  local p="${1%/}"
+  [ -n "$p" ] && [ ! -L "$p" ] && [ -d "$p" ] || return 0
+  case "$ud_seen" in
+    *$'\n'"$p"$'\n'*) return 0 ;;
+  esac
+  ud_seen="${ud_seen}${p}"$'\n'
+  ud_mounts+=("$p")
+}
+if [ -r /etc/workbench/userdata-homes.env ]; then
+  while IFS= read -r ud_line; do
+    case "$ud_line" in
+      USERDATA_MOUNT=*|WORK_HOME=*|BROWSER_HOME=*)
+        ud_val="${ud_line#*=}"
+        ud_val="${ud_val#\"}"
+        ud_val="${ud_val%\"}"
+        ud_val="${ud_val#\'}"
+        ud_val="${ud_val%\'}"
+        case "$ud_line" in
+          USERDATA_MOUNT=*) add_ud_mount "$ud_val" ;;
+          WORK_HOME=*|BROWSER_HOME=*)
+            if [ -n "$ud_val" ] && [ ! -L "$ud_val" ] && [ -d "$ud_val" ] && sudo mountpoint -q "$ud_val" 2>/dev/null; then
+              sudo mount --make-rprivate "$ud_val" 2>/dev/null || sudo mount --make-private "$ud_val" 2>/dev/null || true
+            fi
+            ;;
+        esac
+        ;;
+    esac
+  done < /etc/workbench/userdata-homes.env
+fi
+for ud_mp in /mnt/lima-userdata /mnt/lima-userdata-*; do
+  add_ud_mount "$ud_mp"
+done
+for ud_mp in "${ud_mounts[@]+"${ud_mounts[@]}"}"; do
+  sudo chown 0:0 "$ud_mp" 2>/dev/null || true
+  sudo chmod 0700 "$ud_mp" 2>/dev/null || true
+  if sudo mountpoint -q "$ud_mp" 2>/dev/null; then
+    sudo mount --make-rprivate "$ud_mp" 2>/dev/null || sudo mount --make-private "$ud_mp" 2>/dev/null || true
+    sudo /usr/bin/python3 - "$ud_mp" <<'PY_DETACH_UD_MIRRORS'
+import os, re, subprocess, sys
+base = sys.argv[1].rstrip('/')
+if not base or not os.path.isfile('/proc/self/mountinfo'):
+    sys.exit(0)
+prefix = base + '/'
+_MAP = {'040': ' ', '011': '\t', '012': '\n', '134': '\\'}
+def unescape(s):
+    return re.sub(r'\\(040|011|012|134)', lambda m: _MAP[m.group(1)], s)
+counts = {}
+mirrors = []
+with open('/proc/self/mountinfo', 'r', encoding='utf-8', errors='surrogateescape') as f:
+    for line in f:
+        before, sep, _ = line.rstrip('\n').partition(' - ')
+        if not sep:
+            continue
+        pre = before.split(' ')
+        if len(pre) < 5:
+            continue
+        mp = unescape(pre[4])
+        if mp.startswith(prefix):
+            if mp not in counts:
+                mirrors.append(mp)
+                counts[mp] = 1
+            else:
+                counts[mp] += 1
+mirrors.sort(key=len, reverse=True)
+for mp in mirrors:
+    subprocess.run(['mount', '--make-private', mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for mp in mirrors:
+    for idx in range(counts[mp]):
+        if idx > 0:
+            subprocess.run(['mount', '--make-private', mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        res = subprocess.run(['umount', mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode != 0:
+            subprocess.run(['umount', '-l', mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            break
+PY_DETACH_UD_MIRRORS
+  fi
+done
 if [ "$PWD" != "$HOME/Workspace" ] && ! mountpoint -q "$HOME/Workspace" 2>/dev/null; then
-  sudo mount --bind "$PWD" "$HOME/Workspace" 2>/dev/null || true
+  if sudo mount --bind "$PWD" "$HOME/Workspace" 2>/dev/null; then
+    sudo mount --make-private "$HOME/Workspace" 2>/dev/null || true
+  fi
 fi
 # Re-attach fstab virtiofs project submounts when shadowed by the userdata home bind-mount.
 if [ -r /etc/fstab ] && mountpoint -q "$HOME" 2>/dev/null; then
-  home_dev="$(stat -c %d "$HOME" 2>/dev/null || true)"
-  while read -r fstab_src fstab_tgt fstab_type _fstab_rest; do
-    case "$fstab_src" in
-      ''|\#*) continue ;;
-    esac
-    [ "$fstab_type" = virtiofs ] || continue
-    case "$fstab_tgt" in
-      *'\040'*) fstab_tgt="$(printf '%b' "$fstab_tgt")" ;;
-    esac
-    case "$fstab_tgt" in
-      "$HOME"/*)
-        tgt_dev="$(stat -c %d "$fstab_tgt" 2>/dev/null || true)"
-        if [ -n "$home_dev" ] && { [ -z "$tgt_dev" ] || [ "$tgt_dev" = "$home_dev" ]; }; then
-          sudo mkdir -p "$fstab_tgt"
-          if [ "$(dirname "$fstab_tgt")" = "$HOME/Projects" ]; then
-            sudo chown "$(id -u):$(id -g)" "$HOME/Projects" 2>/dev/null || true
-          fi
-          sudo chown "$(id -u):$(id -g)" "$fstab_tgt" 2>/dev/null || true
-          sudo mount -t virtiofs -o rw,relatime "$fstab_src" "$fstab_tgt" 2>/dev/null || true
-        fi
-        ;;
-    esac
-  done < /etc/fstab
+  /usr/bin/python3 - "$HOME" "$(id -u)" "$(id -g)" <<'PY_FSTAB_REMOUNT'
+import os, re, subprocess, sys
+home = sys.argv[1].rstrip('/')
+uid_gid = f"{sys.argv[2]}:{sys.argv[3]}"
+prefix = home + '/'
+projects_dir = home + '/Projects'
+_MAP = {'040': ' ', '011': '\t', '012': '\n', '134': '\\'}
+def unescape(s):
+    return re.sub(r'\\(040|011|012|134)', lambda m: _MAP[m.group(1)], s)
+try:
+    home_dev = os.stat(home).st_dev
+except OSError:
+    sys.exit(0)
+mounted_targets = set()
+if os.path.isfile('/proc/self/mountinfo'):
+    with open('/proc/self/mountinfo', 'r', encoding='utf-8', errors='surrogateescape') as f:
+        for line in f:
+            before, sep, _ = line.rstrip('\n').partition(' - ')
+            if not sep:
+                continue
+            pre = before.split(' ')
+            if len(pre) >= 5:
+                mounted_targets.add(unescape(pre[4]).rstrip('/') or '/')
+entries = []
+seen = set()
+with open('/etc/fstab', 'r', encoding='utf-8', errors='surrogateescape') as f:
+    for raw in f:
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split()
+        if len(fields) < 3 or fields[2] != 'virtiofs':
+            continue
+        src = unescape(fields[0])
+        tgt = unescape(fields[1])
+        if tgt.startswith(prefix) and (src, tgt) not in seen:
+            seen.add((src, tgt))
+            entries.append((src, tgt))
+entries.sort(key=lambda item: (item[1].count('/'), len(item[1])))
+for src, tgt in entries:
+    norm_tgt = tgt.rstrip('/') or '/'
+    if mounted_targets:
+        needs_mount = norm_tgt not in mounted_targets
+    else:
+        try:
+            tgt_dev = os.stat(tgt).st_dev
+        except OSError:
+            tgt_dev = None
+        needs_mount = tgt_dev is None or tgt_dev == home_dev
+    if needs_mount:
+        subprocess.run(['sudo', 'mkdir', '-p', tgt], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.path.dirname(tgt.rstrip('/')) == projects_dir:
+            subprocess.run(['sudo', 'chown', uid_gid, projects_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['sudo', 'chown', uid_gid, tgt], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        res = subprocess.run(['sudo', 'mount', '-t', 'virtiofs', '-o', 'rw,relatime', src, tgt], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode == 0:
+            mounted_targets.add(norm_tgt)
+            subprocess.run(['sudo', 'mount', '--make-private', tgt], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PY_FSTAB_REMOUNT
 fi
 # Always protect shared project .git/hooks & .git/config with read-only bind masks
-# against guest-to-host RCE, across both $HOME/Workspace and $HOME/Projects/*,
-# regardless of whether $HOME itself is a mountpoint.
-protect_git_paths() {
-  local proj_dir="$1" git_priv
-  [ -d "$proj_dir" ] || return 0
-  for git_priv in "$proj_dir/.git/hooks" "$proj_dir/.git/config"; do
-    if [ -e "$git_priv" ] && [ ! -L "$git_priv" ] && ! findmnt -n -o OPTIONS --target "$git_priv" 2>/dev/null | tr ',' '\n' | grep -qx ro; then
-      if sudo mount --bind "$git_priv" "$git_priv"; then
-        if ! sudo mount -o remount,ro,bind "$git_priv"; then
-          printf 'Warning: failed to remount %s read-only; rolling back bind mount.\n' "$git_priv" >&2
-          sudo umount "$git_priv" 2>/dev/null || sudo umount -l "$git_priv" 2>/dev/null || true
-        fi
-      else
-        printf 'Warning: failed to bind-mount %s for read-only protection.\n' "$git_priv" >&2
+# against guest-to-host RCE across ALL non-system virtiofs mountpoints (including
+# paths outside $HOME with spaces/tabs/backslashes) plus $HOME/Workspace & $HOME/Projects/*.
+WS_RO_EMPTY_DIR=/run/ws-ro-empty
+is_ro_mountpoint() {
+  findmnt -n -o OPTIONS --mountpoint "$1" 2>/dev/null | tail -n 1 | tr ',' '\n' | grep -qx ro
+}
+bind_mask_ro() {
+  local src="$1" dst="$2"
+  if [ -L "$dst" ]; then
+    printf 'Warning: refusing symlink at protected git path %s.\n' "$dst" >&2
+    return 1
+  fi
+  if is_ro_mountpoint "$dst"; then
+    return 0
+  fi
+  if sudo mount --bind "$src" "$dst"; then
+    sudo mount --make-private "$dst" 2>/dev/null || true
+    if ! sudo mount -o remount,ro,bind "$dst" || ! is_ro_mountpoint "$dst"; then
+      printf 'Warning: failed to remount %s read-only; rolling back bind mount.\n' "$dst" >&2
+      sudo umount "$dst" 2>/dev/null || sudo umount -l "$dst" 2>/dev/null || true
+      return 1
+    fi
+  else
+    printf 'Warning: failed to bind-mount %s for read-only protection.\n' "$dst" >&2
+    return 1
+  fi
+}
+protect_git_dir() {
+  local gitdir="$1" hooks cfg
+  [ ! -L "$gitdir" ] && [ -d "$gitdir" ] || return 0
+  sudo install -d -m 0555 "$WS_RO_EMPTY_DIR"
+  hooks="$gitdir/hooks"
+  if [ -L "$hooks" ]; then
+    printf 'Warning: refusing symlink at %s.\n' "$hooks" >&2
+  elif [ -e "$hooks" ]; then
+    if [ -d "$hooks" ]; then
+      bind_mask_ro "$hooks" "$hooks" || true
+    fi
+  else
+    if sudo mkdir "$hooks" 2>/dev/null; then
+      if ! bind_mask_ro "$WS_RO_EMPTY_DIR" "$hooks"; then
+        sudo rmdir "$hooks" 2>/dev/null || true
       fi
     fi
-  done
+  fi
+  cfg="$gitdir/config"
+  if [ -L "$cfg" ]; then
+    printf 'Warning: refusing symlink at %s.\n' "$cfg" >&2
+  elif [ -e "$cfg" ]; then
+    bind_mask_ro "$cfg" "$cfg" || true
+  fi
 }
-if [ -d "$HOME/Workspace" ]; then
-  protect_git_paths "$HOME/Workspace"
-fi
-if [ -d "$HOME/Projects" ]; then
-  for proj_dir in "$HOME/Projects"/*; do
-    protect_git_paths "$proj_dir"
-  done
-fi
+protect_git_paths() {
+  local proj_dir="$1" gitdir
+  [ -d "$proj_dir" ] || return 0
+  if findmnt -n --mountpoint "$proj_dir" >/dev/null 2>&1; then
+    sudo mount --make-private "$proj_dir" 2>/dev/null || true
+  fi
+  while IFS= read -r -d '' gitdir; do
+    protect_git_dir "$gitdir"
+  done < <(find "$proj_dir" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git -type d -print0 -prune 2>/dev/null)
+}
+while IFS= read -r -d '' proj_dir; do
+  [ -n "$proj_dir" ] && protect_git_paths "$proj_dir"
+done < <(/usr/bin/python3 - "$HOME" <<'PY_ENUM_VFS'
+import json, os, re, subprocess, sys
+home = sys.argv[1].rstrip('/')
+_MAP = {'040': ' ', '011': '\t', '012': '\n', '134': '\\'}
+def unescape(s):
+    return re.sub(r'\\(040|011|012|134)', lambda m: _MAP[m.group(1)], s)
+system_prefixes = ['/proc', '/sys', '/dev', '/run', '/tmp/lima']
+if os.path.isfile('/etc/workbench/userdata-homes.env'):
+    try:
+        with open('/etc/workbench/userdata-homes.env', 'r', encoding='utf-8', errors='replace') as f:
+            for raw in f:
+                if raw.startswith('USERDATA_MOUNT='):
+                    ud = raw.split('=', 1)[1].strip().strip(chr(34) + chr(39)).rstrip('/')
+                    if ud:
+                        system_prefixes.append(ud)
+    except OSError:
+        pass
+def is_system_or_git_mask(p):
+    if not p or p == '/':
+        return True
+    if p == '/mnt/lima-userdata' or p.startswith('/mnt/lima-userdata/') or p.startswith('/mnt/lima-userdata-'):
+        return True
+    for sp in system_prefixes:
+        if p == sp or p.startswith(sp + '/'):
+            return True
+    if p.endswith('/.git/hooks') or p.endswith('/.git/config'):
+        return True
+    return False
+seen = set()
+targets = []
+def add(p):
+    if not p:
+        return
+    p = p.rstrip('/')
+    if is_system_or_git_mask(p):
+        return
+    if p not in seen and os.path.isdir(p):
+        seen.add(p)
+        targets.append(p)
+# Enumerate all virtiofs mountpoints via findmnt -t virtiofs (JSON avoids \x20 escaping).
+try:
+    res = subprocess.run(['findmnt', '-J', '-t', 'virtiofs', '-o', 'TARGET'], capture_output=True, text=True)
+    if res.returncode == 0 and res.stdout.strip():
+        data = json.loads(res.stdout)
+        def walk(nodes):
+            for n in nodes or []:
+                if isinstance(n, dict):
+                    add(n.get('target', ''))
+                    walk(n.get('children'))
+        walk(data.get('filesystems'))
+except Exception:
+    pass
+# Also inspect /proc/self/mountinfo with strict octal decoding so special characters are never missed.
+if os.path.isfile('/proc/self/mountinfo'):
+    with open('/proc/self/mountinfo', 'r', encoding='utf-8', errors='surrogateescape') as f:
+        for line in f:
+            before, sep, after = line.rstrip('\n').partition(' - ')
+            if not sep:
+                continue
+            pre = before.split(' ')
+            post = after.split(' ')
+            if len(pre) < 5 or len(post) < 1:
+                continue
+            if unescape(post[0]) == 'virtiofs':
+                add(unescape(pre[4]))
+add(home + '/Workspace')
+projects_root = home + '/Projects'
+if os.path.isdir(projects_root):
+    try:
+        for name in sorted(os.listdir(projects_root)):
+            add(os.path.join(projects_root, name))
+    except OSError:
+        pass
+out = sys.stdout.buffer
+for t in targets:
+    out.write(t.encode('utf-8', errors='surrogateescape') + b'\0')
+PY_ENUM_VFS
+)
 if [ ! -s "$HOME/.config/workbench/browser-password" ]; then
   (umask 077; od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$HOME/.config/workbench/browser-password")
 fi
@@ -126,24 +372,189 @@ sudo systemctl stop ws-browser || true
 # Existing images may predate the explicit locale dependency. The scoped
 # maintenance channel can install it while business networking stays closed.
 if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install ok installed'; then
-  # APT can reuse an empty Packages file after an InRelease cache hit. Clear
-  # empty package indexes under APT's lists lock so they are fetched again.
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
-    -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
-    -o APT::Update::Error-Mode=any update </dev/null
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove chromium-l10n </dev/null
+  if [ "${CAGE_OFFLINE:-0}" = "1" ] || [ -z "${CAGE_APT_CONFIG:-}" ]; then
+    printf 'Skipping chromium-l10n install in offline mode.\n' >&2
+  else
+    # APT can reuse an empty Packages file after an InRelease cache hit. Clear
+    # empty package indexes under APT's lists lock so they are fetched again.
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
+      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
+      -o APT::Update::Error-Mode=any update </dev/null
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove chromium-l10n </dev/null
+  fi
 fi
 # Configure display geometry and Openbox window decoration according to LockStandardResolution.
 lock_std="${CAGE_LOCK_STANDARD_RESOLUTION:-0}"
 sudo install -d -m 0755 /etc/workbench /etc/systemd/system/ws-display.service.d
+# KasmVNC 1.5.2 requires -DisableBasicAuth alongside -noWebsocket + VncAuth so
+# VNCSConnST::getPerms grants read/write permissions to authenticated VNC clients.
+# Upgrade existing VMs in place while preserving custom geometry, continuations, and -hw3d flags,
+# and derive the lock-standard-resolution drop-in from the unit so -hw3d is never stripped.
+sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" python3 - <<'PYDISPLAY_UPGRADE'
+import os, shlex, tempfile
+from pathlib import Path
+
+unit_path = Path(os.environ.get("CAGE_DISPLAY_UNIT", "/etc/systemd/system/ws-display.service"))
+dropin_path = Path(os.environ.get("CAGE_DISPLAY_DROPIN", "/etc/systemd/system/ws-display.service.d/10-standard-res.conf"))
+lock_std = os.environ.get("CAGE_LOCK_STANDARD_RESOLUTION", "0") == "1"
+fallback_exec = "/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0"
+
+def atomic_write(path, content, mode):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+def ensure_flags(cmd):
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return cmd
+    if not tokens:
+        return cmd
+    if "-DisableBasicAuth" not in tokens:
+        if "-noWebsocket" in tokens:
+            tokens.insert(tokens.index("-noWebsocket") + 1, "-DisableBasicAuth")
+        else:
+            tokens.append("-DisableBasicAuth")
+    cleaned = []
+    has_sendcut = False
+    for tok in tokens:
+        if tok == "-SendCutText=0":
+            if not has_sendcut:
+                cleaned.append(tok)
+                has_sendcut = True
+        elif tok.startswith("-SendCutText="):
+            if not has_sendcut:
+                cleaned.append("-SendCutText=0")
+                has_sendcut = True
+        else:
+            cleaned.append(tok)
+    if not has_sendcut:
+        if "-DisableBasicAuth" in cleaned:
+            cleaned.insert(cleaned.index("-DisableBasicAuth") + 1, "-SendCutText=0")
+        elif "-noWebsocket" in cleaned:
+            cleaned.insert(cleaned.index("-noWebsocket") + 1, "-SendCutText=0")
+        else:
+            cleaned.append("-SendCutText=0")
+    return shlex.join(cleaned)
+
+def lock_geometry(cmd, geom="1920x1080"):
+    if not cmd:
+        return ""
+    try:
+        tokens = shlex.split(ensure_flags(cmd))
+    except ValueError:
+        return ""
+    if not tokens:
+        return ""
+    out = []
+    replaced = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "-geometry":
+            if i + 1 < len(tokens) and not tokens[i + 1].startswith("-"):
+                i += 2
+            else:
+                i += 1
+            if not replaced:
+                out.extend(["-geometry", geom])
+                replaced = True
+            continue
+        if tok.startswith("-geometry="):
+            i += 1
+            if not replaced:
+                out.extend(["-geometry", geom])
+                replaced = True
+            continue
+        out.append(tok)
+        i += 1
+    if not replaced:
+        insert_at = len(out)
+        for idx, tok in enumerate(out):
+            if tok.endswith("Xkasmvnc") or tok == "Xkasmvnc":
+                insert_at = idx + 1
+                if insert_at < len(out) and out[insert_at].startswith(":"):
+                    insert_at += 1
+                break
+        out[insert_at:insert_at] = ["-geometry", geom]
+    return shlex.join(out)
+
+base_exec = ""
+if unit_path.is_file():
+    raw = unit_path.read_text(encoding="utf-8")
+    lines = raw.splitlines(keepends=True)
+    in_service = False
+    i = 0
+    found = None
+    while i < len(lines):
+        raw_line = lines[i].rstrip("\r\n")
+        stripped = raw_line.lstrip()
+        if stripped.startswith("[") and stripped.rstrip().endswith("]"):
+            in_service = (stripped.rstrip() == "[Service]")
+            i += 1
+            continue
+        if in_service and stripped.startswith("ExecStart="):
+            start = i
+            rhs = stripped[len("ExecStart="):]
+            parts = []
+            cur = rhs
+            while True:
+                if cur.endswith("\\"):
+                    parts.append(cur[:-1])
+                    i += 1
+                    while i < len(lines):
+                        nxt_raw = lines[i].rstrip("\r\n")
+                        nxt_stripped = nxt_raw.lstrip()
+                        if nxt_stripped.startswith("#") or nxt_stripped.startswith(";"):
+                            i += 1
+                            continue
+                        cur = nxt_raw
+                        break
+                    else:
+                        break
+                else:
+                    parts.append(cur)
+                    i += 1
+                    break
+            end = i
+            cmd = " ".join(p.strip() for p in parts if p.strip()).strip()
+            if cmd:
+                found = (start, end, cmd)
+                break
+            continue
+        i += 1
+    if found is not None:
+        start, end, parsed_cmd = found
+        normalized = ensure_flags(parsed_cmd)
+        base_exec = normalized
+        if normalized != parsed_cmd:
+            new_raw = "".join(lines[:start] + [f"ExecStart={normalized}\n"] + lines[end:])
+            if new_raw != raw:
+                atomic_write(unit_path, new_raw, 0o644)
+
+if lock_std:
+    target_exec = lock_geometry(base_exec, "1920x1080") or lock_geometry(fallback_exec, "1920x1080")
+    atomic_write(dropin_path, f"[Service]\nExecStart=\nExecStart={target_exec}\n", 0o644)
+PYDISPLAY_UPGRADE
+if [ -f /etc/systemd/system/ws-audio.service ] && ! grep -q -- '/usr/local/bin/ws-log-run' /etc/systemd/system/ws-audio.service; then
+  sudo sed -i 's|^ExecStart=/usr/bin/pulseaudio |ExecStart=/usr/local/bin/ws-log-run /usr/bin/pulseaudio |g' /etc/systemd/system/ws-audio.service
+fi
 if [ "$lock_std" = "1" ]; then
   ob_decor="yes"
   ob_max="no"
-  sudo tee /etc/systemd/system/ws-display.service.d/10-standard-res.conf >/dev/null <<'DROPIN'
-[Service]
-ExecStart=
-ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
-DROPIN
 else
   ob_decor="no"
   ob_max="yes"
@@ -163,30 +574,63 @@ sudo tee /etc/workbench/openbox.xml >/dev/null <<OBXML
 OBXML
 # Publish per-VM control credentials for the browser process and SSH owner only.
 sudo env CAGE_DISPLAY_SCALE="${CAGE_DISPLAY_SCALE:-2}" CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_WORKSPACE="$HOME/Workspace" CAGE_USER_HOME="$HOME" python3 - <<'PYCONTROL'
-import json, os, secrets, grp
+import json, os, secrets, grp, tempfile
 from pathlib import Path
-p=Path('/etc/workbench/browser-control.json')
-d=json.loads(p.read_text()) if p.exists() else {'token':secrets.token_hex(32)}
+
+def atomic_write(path, content, mode, gid=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        if gid is not None:
+            os.chown(tmp, 0, gid)
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+p = Path(os.environ.get('CAGE_BROWSER_CONTROL_PATH', '/etc/workbench/browser-control.json'))
+d = None
+if p.exists():
+    try:
+        loaded = json.loads(p.read_text(encoding='utf-8'))
+        if isinstance(loaded, dict):
+            d = loaded
+    except (ValueError, OSError):
+        d = None
+if not isinstance(d, dict):
+    d = {'token': secrets.token_hex(32)}
+elif not isinstance(d.get('token'), str) or not d.get('token'):
+    d['token'] = secrets.token_hex(32)
 scale = 1.5 if os.environ['CAGE_DISPLAY_SCALE'] == '1.5' else 2
 d['display_scale'] = scale
 # With a settings manager each viewer chooses the density of its own screen.
 d['dynamic_scale'] = os.path.exists('/usr/bin/xsettingsd')
 d['lock_standard_resolution'] = os.environ.get('CAGE_LOCK_STANDARD_RESOLUTION') == '1'
-scale_file = Path('/etc/workbench/display-scale')
-scale_file.write_text(str(scale) + '\n')
-scale_file.chmod(0o644)
-d['workspace']=os.environ['CAGE_WORKSPACE']
-p.write_text(json.dumps(d))
-p.chmod(0o640)
-os.chown(p,0,grp.getgrnam('webuser').gr_gid)
+scale_file = Path(os.environ.get('CAGE_DISPLAY_SCALE_PATH', '/etc/workbench/display-scale'))
+atomic_write(scale_file, str(scale) + '\n', 0o644)
+d['workspace'] = os.environ['CAGE_WORKSPACE']
+gid = None if os.environ.get('CAGE_SKIP_CHOWN') == '1' else grp.getgrnam('webuser').gr_gid
+atomic_write(p, json.dumps(d), 0o640, gid=gid)
 PYCONTROL
 sudo -u webuser env WS_LANGUAGE="$WS_LANGUAGE" python3 - <<'PYCODE'
 import json, os, re
 from pathlib import Path
 acct = "default"
+import tempfile
 acct_file = Path("/etc/workbench/browser-account")
 if acct_file.exists():
-    raw_acct = acct_file.read_text().strip()
+    try:
+        raw_acct = acct_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        raw_acct = ""
     if raw_acct == "default" or re.fullmatch(r"[0-9a-f]{24}", raw_acct):
         acct = raw_acct
 profile_base = Path.home() / "profiles" / acct
@@ -195,7 +639,14 @@ if acct == "default" and not profile_base.exists() and (Path.home() / "profile")
     (Path.home() / "profile").rename(profile_base)
 p = profile_base / "Default/Preferences"
 p.parent.mkdir(parents=True, exist_ok=True)
-d = json.loads(p.read_text()) if p.exists() else {}
+d = {}
+if p.exists():
+    try:
+        loaded = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            d = loaded
+    except (ValueError, OSError):
+        d = {}
 raw = os.environ["WS_LANGUAGE"].strip()
 tags = [t.split(";", 1)[0].strip() for t in raw.split(",") if t.strip()] or ["en-US"]
 primary = tags[0]
@@ -212,12 +663,30 @@ if base != "en":
     push("en-US")
     push("en")
 expanded = ",".join(chain)
-d.setdefault("intl", {})["accept_languages"] = expanded
+if not isinstance(d.get("intl"), dict):
+    d["intl"] = {}
+d["intl"]["accept_languages"] = expanded
 d["intl"]["selected_languages"] = expanded
-d.setdefault("translate", {})["enabled"] = False
+if not isinstance(d.get("translate"), dict):
+    d["translate"] = {}
+d["translate"]["enabled"] = False
 d["credentials_enable_service"] = False
-d.setdefault("profile", {})["password_manager_enabled"] = False
-p.write_text(json.dumps(d))
+if not isinstance(d.get("profile"), dict):
+    d["profile"] = {}
+d["profile"]["password_manager_enabled"] = False
+fd, tmp = tempfile.mkstemp(prefix=".Preferences.", suffix=".tmp", dir=str(p.parent))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(d))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, str(p))
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 PYCODE
 sudo systemctl reset-failed ws-audio ws-display ws-window-manager ws-browser 2>/dev/null || true
 sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true

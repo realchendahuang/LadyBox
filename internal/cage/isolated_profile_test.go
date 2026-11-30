@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 )
 
@@ -86,5 +87,11 @@ func TestProvisionIsolatedProfileAllocatesIndependentIdentityPortAndCoWImage(t *
 	}
 	if loadedCfg.FakeIP || loadedCfg.ProxyURL != res2.Listener.Endpoint() || loadedCfg.Timezone != "Europe/London" {
 		t.Fatalf("unexpected isolated config: %+v", loadedCfg)
+	}
+	if err := host.CheckPrivateFile(res2.ConfigPath); err != nil {
+		t.Fatalf("isolated profile config.json is not private: %v", err)
+	}
+	if tmps, _ := filepath.Glob(filepath.Join(target2, ".config-*")); len(tmps) != 0 {
+		t.Fatalf("leftover atomic write temp files: %v", tmps)
 	}
 }

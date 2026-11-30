@@ -1,5 +1,5 @@
 import { getKeycode, getKeysym } from "../.generated/novnc/core/input/util";
-import { api, native, nativeAvailable, writeClipboard } from "./api";
+import { native, nativeAvailable, writeClipboard } from "./api";
 import { caretFreshFor, caretPollDelay, caretPollFast } from "./caret-poll";
 import {
   type ClipboardContentPayload,
@@ -58,12 +58,7 @@ export interface CompositionPayload {
 export interface RemoteCopyResult {
   id?: string;
   text?: string;
-  clipboard?: {
-    id: string;
-    mime: string;
-    size: number;
-  };
-  document?: string;
+  png?: string;
   error?: unknown;
 }
 
@@ -149,7 +144,7 @@ export function installRemoteInput<
     insertComposition,
     caretRect,
     surface,
-    inputLabel = "Lady Box 网页输入",
+    inputLabel = "LadyBox 网页输入",
     tabId: getTargetId = () => "",
     pasteContent,
     preparePaste,
@@ -190,8 +185,10 @@ export function installRemoteInput<
   target.setAttribute("autocapitalize", "off");
   target.setAttribute("wrap", "off");
   target.spellcheck = false;
-  target.className = "remote-text-input";
-  target.style.cssText = "position:fixed;left:0;top:0";
+  target.className =
+    "remote-text-input outline-none focus:outline-none focus-visible:outline-none focus:ring-0 border-0";
+  target.style.cssText =
+    "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;outline:none;box-shadow:none;background:transparent;color:transparent;caret-color:transparent;opacity:0;resize:none;overflow:hidden;pointer-events:none;";
   container.append(target);
   transport.setKeyboardTarget(target);
 
@@ -204,6 +201,10 @@ export function installRemoteInput<
     object.addEventListener(type, fn, options);
     listeners.push(() => object.removeEventListener(type, fn, options));
   };
+
+  const isWindowHidden = (): boolean =>
+    document.visibilityState === "hidden" ||
+    (typeof window !== "undefined" && window.cageWindowVisible === false);
 
   const focused = (): boolean =>
     isActive() &&
@@ -274,7 +275,7 @@ export function installRemoteInput<
           isActive() &&
           handoff.tabId === getTargetId() &&
           document.hasFocus() &&
-          document.visibilityState !== "hidden" &&
+          !isWindowHidden() &&
           target.isConnected
         ) {
           target.focus({ preventScroll: true });
@@ -357,18 +358,23 @@ export function installRemoteInput<
   };
 
   const pollCaret = async () => {
-    if (focused()) await syncCaret();
+    if (!isWindowHidden() && focused()) await syncCaret();
     if (disposed) return;
+    if (isWindowHidden()) {
+      caretTimer = undefined;
+      return;
+    }
     caretWait = caretPollDelay(Date.now() - lastAction);
     caretTimer = setTimeout(() => void pollCaret(), caretWait);
   };
-  if (caretRect) caretTimer = setTimeout(() => void pollCaret(), 0);
+  if (caretRect && !isWindowHidden()) caretTimer = setTimeout(() => void pollCaret(), 0);
 
   const acted = () => {
     lastAction = Date.now();
     // A slow wait scheduled while the viewer was quiet must not delay the
     // readings that follow their input.
-    if (!caretRect || disposed || caretWait <= caretPollFast) return;
+    if (!caretRect || disposed || isWindowHidden()) return;
+    if (caretTimer !== undefined && caretWait <= caretPollFast) return;
     clearTimeout(caretTimer);
     caretWait = caretPollFast;
     caretTimer = setTimeout(() => void pollCaret(), caretWait);
@@ -533,12 +539,21 @@ export function installRemoteInput<
     true,
   );
 
-  on(document, "visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
+  const handleWindowVisibility = () => {
+    if (isWindowHidden()) {
       focusHandoff = null;
       cancelCopy();
+      clearTimeout(caretTimer);
+      caretTimer = undefined;
+      return;
     }
-  });
+    if (caretRect && !disposed && caretTimer === undefined) {
+      caretWait = caretPollFast;
+      caretTimer = setTimeout(() => void pollCaret(), 0);
+    }
+  };
+  on(document, "visibilitychange", handleWindowVisibility);
+  on(window, "cage-window-visibility", handleWindowVisibility);
 
   on(window, "cage-native-input", (rawEvent) => {
     const value = (rawEvent as CustomEvent<NativeInputEventDetail | undefined>).detail;
@@ -600,9 +615,8 @@ export function installRemoteInput<
   const receiveCopy = async ({
     id,
     text,
-    clipboard,
+    png,
     context,
-    document: sourceDocument,
     error,
   }: ReceiveCopyPayload): Promise<void> => {
     if (sharedClipboard()) return;
@@ -612,7 +626,7 @@ export function installRemoteInput<
       context === copyContext &&
       id === getTargetId() &&
       focused() &&
-      document.visibilityState !== "hidden" &&
+      !isWindowHidden() &&
       document.hasFocus();
     if (!valid()) return;
     if (error) {
@@ -622,28 +636,13 @@ export function installRemoteInput<
       return;
     }
     const revision = copyRevision;
-    let content: ClipboardContentPayload = { text };
+    const content: ClipboardContentPayload = {
+      ...(typeof text === "string" ? { text } : {}),
+      ...(typeof png === "string" ? { png } : {}),
+    };
     try {
       const expected = await revision;
       if (!valid()) return;
-      if (clipboard) {
-        const limit = clipboard.mime === "image/png" ? 20 * 1024 * 1024 : 2 * 1024 * 1024;
-        if (
-          !["text/plain", "image/png"].includes(clipboard.mime) ||
-          !Number.isInteger(clipboard.size) ||
-          clipboard.size < 0 ||
-          clipboard.size > limit
-        ) {
-          return;
-        }
-        content = await api<ClipboardContentPayload>("/browser/clipboard", {
-          id: clipboard.id,
-          tab: id,
-          context,
-          document: sourceDocument,
-        });
-        if (!valid()) return;
-      }
       if (typeof content.text === "string") {
         if (new TextEncoder().encode(content.text).length > 2 * 1024 * 1024) return;
         lastText = content.text;
@@ -659,7 +658,7 @@ export function installRemoteInput<
           { ...content, revision: expected },
         );
         if (result?.superseded) {
-          if (valid()) say("本机剪贴板已更新，请重新复制客机内容。");
+          if (valid()) say("本机剪贴板已更新，请重新复制隔离环境内容。");
           return;
         }
       } else if (typeof content.png === "string") {
@@ -692,7 +691,7 @@ export function installRemoteInput<
     clearTimeout(copyTimer);
     copyTimer = setTimeout(() => {
       copyRequested = false;
-      onFallback(lastText, "未收到新的选中文本，可在这里复制 Lady Box 剪贴板。");
+      onFallback(lastText, "未收到新的选中文本，可在这里复制 LadyBox 剪贴板。");
     }, 1600);
   };
 
@@ -715,7 +714,7 @@ export function installRemoteInput<
         isActive() &&
         context === copyContext &&
         id === getTargetId() &&
-        document.visibilityState !== "hidden" &&
+        !isWindowHidden() &&
         document.hasFocus();
       return transport
         .runKeyAction(async (sendKey) => {
@@ -1081,11 +1080,24 @@ export function installRemoteInput<
     event.stopPropagation();
     const targetSurface = surface?.() || container.querySelector("canvas") || container;
     const rect = targetSurface.getBoundingClientRect();
+    const hasValidRect =
+      Number.isFinite(rect.width) &&
+      Number.isFinite(rect.height) &&
+      rect.width > 0 &&
+      rect.height > 0;
+    const x =
+      hasValidRect && Number.isFinite(event.clientX) && Number.isFinite(rect.left)
+        ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+        : 0.5;
+    const y =
+      hasValidRect && Number.isFinite(event.clientY) && Number.isFinite(rect.top)
+        ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+        : 0.5;
     void receive({
       files: transferFiles(event.dataTransfer),
       kind: "drop",
-      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+      x,
+      y,
     });
   });
 

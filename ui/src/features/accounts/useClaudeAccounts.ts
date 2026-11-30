@@ -17,6 +17,17 @@ const DEFAULT_SCHEDULING: ClaudeSchedulingConfig = { mode: "balanced" };
 /** Mirrors `POST /api/claude-accounts`: join, metadata/scheduling updates, and usage refresh. */
 type ClaudeAccountInput = components["schemas"]["ClaudeAccountInput"];
 
+function normalizeClaudeAccountsRegistry(raw: unknown): ClaudeAccountsRegistry {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("无法读取 Claude 账号列表");
+  }
+  const value = raw as Partial<ClaudeAccountsRegistry>;
+  return {
+    ...value,
+    accounts: Array.isArray(value.accounts) ? value.accounts : [],
+  } as ClaudeAccountsRegistry;
+}
+
 /** Subscribes to `/claude-accounts` (and Control WS `claude.accounts` pushes) and exposes mutation helpers. */
 export function useClaudeAccounts(): UseClaudeAccountsResult {
   const activeQueryClient = useActiveQueryClient();
@@ -29,13 +40,12 @@ export function useClaudeAccounts(): UseClaudeAccountsResult {
     {
       queryKey: queryKeys.claudeAccounts.all(),
       queryFn: async ({ signal }) => {
-        const value = (await unwrapApi(
+        const raw = await unwrapApi(
           apiClient.GET("/api/claude-accounts", { signal }),
           "/claude-accounts",
           "GET",
-        )) as ClaudeAccountsRegistry;
-        if (!Array.isArray(value?.accounts)) throw new Error("无法读取 Claude 账号列表");
-        return value;
+        );
+        return normalizeClaudeAccountsRegistry(raw);
       },
     },
     activeQueryClient,
@@ -53,7 +63,7 @@ export function useClaudeAccounts(): UseClaudeAccountsResult {
       if (change) pendingMutation.current++;
       else if (visiblePanel) polling.current = true;
       try {
-        const value = (await unwrapApi(
+        const raw = await unwrapApi(
           change
             ? apiClient.POST("/api/claude-accounts", {
                 body: change as ClaudeAccountInput,
@@ -64,8 +74,8 @@ export function useClaudeAccounts(): UseClaudeAccountsResult {
               ),
           "/claude-accounts",
           change ? "POST" : "GET",
-        )) as ClaudeAccountsRegistry;
-        if (!Array.isArray(value?.accounts)) throw new Error("无法读取 Claude 账号列表");
+        );
+        const value = normalizeClaudeAccountsRegistry(raw);
         if (generation.current === request) {
           activeQueryClient.setQueryData(queryKeys.claudeAccounts.all(), value);
           setError("");
@@ -87,7 +97,7 @@ export function useClaudeAccounts(): UseClaudeAccountsResult {
   const queryError = registryQuery.error ? getErrorMessage(registryQuery.error) : "";
 
   return {
-    accounts: Array.isArray(registry?.accounts) ? registry.accounts : null,
+    accounts: registry ? (Array.isArray(registry.accounts) ? registry.accounts : []) : null,
     detected: registry?.detected,
     detectionStatus: registry?.detection_status,
     detectionError: registry?.detection_error,

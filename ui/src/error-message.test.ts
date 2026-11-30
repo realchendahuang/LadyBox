@@ -30,6 +30,35 @@ describe("error-message", () => {
     expect(httpErrorMessage("/settings", 503, "", "", "POST")).toMatch(
       /无法确认设置是否已保存.*核对设置/,
     );
+    expect(httpErrorMessage("/environment/snapshots", 507, "", "", "POST")).toMatch(
+      /创建环境快照失败（HTTP 507）：.*磁盘可用空间不足/,
+    );
+    expect(httpErrorMessage("/environment/snapshots/s1", 500, "", "", "DELETE")).toContain(
+      "删除环境快照失败",
+    );
+    expect(httpErrorMessage("/environment/storage", 500, "", "", "POST")).toContain(
+      "调整环境存储失败",
+    );
+    expect(httpErrorMessage("/providers/p1/test", 502, "", "", "POST")).toContain(
+      "测试模型供应商连接失败",
+    );
+    expect(httpErrorMessage("/claude-accounts", 500, "", "", "POST")).toContain(
+      "管理 Claude 账号失败",
+    );
+    expect(httpErrorMessage("/ide/ticket", 502, "", "", "POST")).toContain(
+      "操作 Claude 工作区失败",
+    );
+    expect(httpErrorMessage("/cli/sessions", 500, "", "", "GET")).toContain("读取历史会话失败");
+    expect(httpErrorMessage("/restore", 500, "", "", "POST")).toContain("恢复隔离环境失败");
+    expect(httpErrorMessage("/appearance", 500, "", "", "POST")).toContain("保存外观设置失败");
+    expect(httpErrorMessage("/projects/remove", 500, "", "", "POST")).toContain("移除项目失败");
+    expect(httpErrorMessage("/projects/save", 500, "", "", "POST")).toContain("保存项目配置失败");
+    expect(httpErrorMessage("/projects/git-scan", 500, "", "", "POST")).toContain(
+      "扫描项目 Git 安全风险失败",
+    );
+    expect(httpErrorMessage("/safety/armor/apply", 500, "", "", "POST")).toContain(
+      "应用安全防护加固失败",
+    );
   });
 
   it("native errors retain precise rules and explain opaque failures in context", () => {

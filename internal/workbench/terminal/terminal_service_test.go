@@ -295,12 +295,22 @@ func readTerminalUntil(t *testing.T, sub *terminalSubscription, needle string) s
 	sub.History = nil
 	deadline := time.After(10 * time.Second)
 	for !strings.Contains(text, needle) {
+		chunk, open := sub.Pop()
+		if len(chunk) > 0 {
+			text += string(chunk)
+			continue
+		}
+		if !open {
+			t.Fatalf("terminal ended before %q: %q", needle, text)
+		}
 		select {
-		case chunk, ok := <-sub.Output:
-			if !ok {
+		case _, ok := <-sub.Notify():
+			chunk, open = sub.Pop()
+			if len(chunk) > 0 {
+				text += string(chunk)
+			} else if !open || !ok {
 				t.Fatalf("terminal ended before %q: %q", needle, text)
 			}
-			text += string(chunk)
 		case <-deadline:
 			t.Fatalf("terminal did not produce %q: %q", needle, text)
 		}
@@ -475,7 +485,7 @@ func TestTerminalEOFReapsProcessBeforeSessionCompletes(t *testing.T) {
 	}
 	close(file.waitRelease)
 	awaitTerminalSignal(t, closed)
-	if _, ok := <-sub.Output; ok {
+	if chunk, open := sub.Pop(); open || len(chunk) != 0 {
 		t.Fatal("session completion did not close subscription")
 	}
 }
@@ -486,19 +496,40 @@ func TestTerminalSlowSubscriberDoesNotBlockOutput(t *testing.T) {
 	slow := session.subscribe()
 	fast := session.subscribe()
 	defer fast.Close()
-	for i := 0; i < 66; i++ {
-		chunk := fmt.Sprintf("output-%02d\n", i)
+
+	// 1. Burst of 128 small chunks well below 512 KiB must coalesce cleanly without disconnecting.
+	for i := 0; i < 128; i++ {
+		chunk := fmt.Sprintf("output-%03d\n", i)
 		if _, err := io.WriteString(file.writer, chunk); err != nil {
 			t.Fatal(err)
 		}
 		readTerminalUntil(t, fast, chunk)
 	}
-	count := 0
-	for range slow.Output {
-		count++
+	coalesced, open := slow.Pop()
+	if !open || !strings.Contains(string(coalesced), "output-000") || !strings.Contains(string(coalesced), "output-127") {
+		t.Fatalf("expected coalesced burst without eviction: open=%t len=%d", open, len(coalesced))
 	}
-	if count != 64 {
-		t.Fatalf("slow subscriber retained %d chunks", count)
+
+	// 2. Exceeding maxSubscriberBufferBytes (>512 KiB) must evict the stalled slow subscriber
+	// without blocking the fast subscriber or dropping history.
+	bigBlock := strings.Repeat("Z", 16<<10)
+	for i := 0; i < 40; i++ {
+		if _, err := io.WriteString(file.writer, bigBlock); err != nil {
+			t.Fatal(err)
+		}
+		readTerminalUntil(t, fast, "ZZZZ")
+	}
+	if _, err := io.WriteString(file.writer, "final-marker\n"); err != nil {
+		t.Fatal(err)
+	}
+	readTerminalUntil(t, fast, "final-marker\n")
+
+	// Drain any retained bytes then confirm slow subscriber was closed.
+	for {
+		_, stillOpen := slow.Pop()
+		if !stillOpen {
+			break
+		}
 	}
 	fast.Close()
 	if session.Summary()["closed"].(bool) {
@@ -506,7 +537,7 @@ func TestTerminalSlowSubscriberDoesNotBlockOutput(t *testing.T) {
 	}
 	reconnected := session.subscribe()
 	defer reconnected.Close()
-	if !strings.Contains(string(reconnected.History), "output-65") {
+	if !strings.Contains(string(reconnected.History), "final-marker") {
 		t.Fatal("slow client prevented recording terminal history")
 	}
 }

@@ -14,9 +14,12 @@ import (
 )
 
 func TestStreamPreservesManagedProducerSeverity(t *testing.T) {
+	t.Setenv("LADYBOX_DEBUG", "")
+	t.Setenv("CAGE_DEBUG", "")
 	store := New(t.TempDir())
 	stream := store.Stream("vm-hostagent", "warn")
-	// Framing must still join structured records split across writes.
+	// Framing must still join structured records split across writes; debug records
+	// are dropped in non-debug mode to prevent idle log churn.
 	stream.Write([]byte(`{"level":"de`))
 	stream.Write([]byte("bug\",\"msg\":\"clock in sync\"}\n"))
 	stream.Write([]byte("{\"level\":\"info\",\"msg\":\"ready\"}\n"))
@@ -32,7 +35,7 @@ func TestStreamPreservesManagedProducerSeverity(t *testing.T) {
 	ordinary.Write([]byte("{\"level\":\"debug\",\"msg\":\"not a managed log producer\"}\n"))
 	ordinary.Close()
 	events := readEvents(t, store)
-	want := []string{"debug", "info", "error", "error", "warn", "info", "error"}
+	want := []string{"info", "error", "error", "warn", "info", "error"}
 	if len(events) != len(want) {
 		t.Fatalf("unexpected records: %+v", events)
 	}
@@ -40,6 +43,18 @@ func TestStreamPreservesManagedProducerSeverity(t *testing.T) {
 		if event.Level != want[i] {
 			t.Fatalf("record %d: level %s, want %s", i, event.Level, want[i])
 		}
+	}
+
+	// Debug mode retains debug-level structured records.
+	t.Setenv("LADYBOX_DEBUG", "1")
+	debugStore := New(t.TempDir())
+	debugStream := debugStore.Stream("vm-hostagent", "warn")
+	debugStream.Write([]byte(`{"level":"de`))
+	debugStream.Write([]byte("bug\",\"msg\":\"clock in sync\"}\n"))
+	debugStream.Close()
+	debugEvents := readEvents(t, debugStore)
+	if len(debugEvents) != 1 || debugEvents[0].Level != "debug" {
+		t.Fatalf("expected debug record in debug mode, got: %+v", debugEvents)
 	}
 }
 

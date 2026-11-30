@@ -24,7 +24,6 @@ $requiredTools = [ordered]@{
 }
 if (-not $SkipUI) {
     $requiredTools['npm'] = @('npm.cmd', 'npm')
-    $requiredTools['uv'] = @('uv')
 }
 $tools = @{}
 $missing = foreach ($name in $requiredTools.Keys) {
@@ -53,6 +52,7 @@ try {
     }
     $limaVersion = (Get-Content 'internal/limaembed/lima-version' -Raw).Trim()
     $assets = Join-Path $repository 'internal/limaembed/assets'
+    Get-ChildItem -LiteralPath $assets -Filter '*.gz' -File -ErrorAction SilentlyContinue | Remove-Item -Force
     $guest = Join-Path $assets 'lima-guestagent.Linux-x86_64'
     $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
     Invoke-BuildTool $go @('build', '-trimpath', '-ldflags', "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$limaVersion", '-o', $guest, 'github.com/lima-vm/lima/v2/cmd/lima-guestagent')
@@ -65,6 +65,7 @@ try {
     Remove-Item -LiteralPath $guest
     $guestdAssets = Join-Path $repository 'internal/guestd/assets'
     New-Item -ItemType Directory -Path $guestdAssets -Force | Out-Null
+    Get-ChildItem -LiteralPath $guestdAssets -Filter '*.gz' -File -ErrorAction SilentlyContinue | Remove-Item -Force
     $guestd = Join-Path $guestdAssets 'ws-sessiond.Linux-x86_64'
     Invoke-BuildTool $go @('build', '-trimpath', '-ldflags', "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=$version", '-o', $guestd, './cmd/ws-sessiond')
     $guestdIn = [IO.File]::OpenRead($guestd)
@@ -74,8 +75,12 @@ try {
         try { $guestdIn.CopyTo($guestdGz) } finally { $guestdGz.Dispose() }
     } finally { $guestdIn.Dispose(); $guestdOut.Dispose() }
     Remove-Item -LiteralPath $guestd
-    New-Item -ItemType Directory -Path (Join-Path $assets 'templates') -Force | Out-Null
-    Copy-Item 'third_party/lima/templates/*' (Join-Path $assets 'templates') -Recurse -Force
+    $templatesDir = Join-Path $assets 'templates'
+    if (Test-Path -LiteralPath $templatesDir) {
+        Remove-Item -LiteralPath $templatesDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $templatesDir -Force | Out-Null
+    Copy-Item 'third_party/lima/templates/*' $templatesDir -Recurse -Force
     $app = Join-Path $stage 'app'
     $resources = Join-Path $app 'resources'
     New-Item -ItemType Directory -Path $resources -Force | Out-Null

@@ -7,15 +7,33 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import stat
 import struct
 import threading
+import unicodedata
 import uuid
+
+WINDOWS_RESERVED_NAMES = frozenset(
+    {'con', 'prn', 'aux', 'nul'}
+    | {f'com{i}' for i in range(1, 10)}
+    | {f'lpt{i}' for i in range(1, 10)}
+)
+WINDOWS_FORBIDDEN_CHARS = frozenset('/\\:*?"<>|')
 
 
 def valid_name(name):
-    return (isinstance(name, str) and bool(name) and len(name.encode()) <= 255
-            and name not in ('.', '..') and not re.search(r'[/\\\x00-\x1f]', name))
+    if not isinstance(name, str) or not name or len(name.encode('utf-8')) > 255:
+        return False
+    if name in ('.', '..') or name.endswith(('.', ' ')):
+        return False
+    for ch in name:
+        code = ord(ch)
+        if (code < 0x20 or code == 0x7F or (0x80 <= code <= 0x9F)
+                or ch in WINDOWS_FORBIDDEN_CHARS or unicodedata.category(ch) == 'Cf'):
+            return False
+    stem = name.split('.', 1)[0].rstrip(' .').lower()
+    return stem not in WINDOWS_RESERVED_NAMES
 
 
 class Downloads:
@@ -26,6 +44,7 @@ class Downloads:
         self.lock = threading.RLock()
         self.copy_lock = threading.Lock()
         self.records = {}
+        self.watches = {}
         try:
             if self.manifest.stat().st_size > 1024 * 1024:
                 raise ValueError('下载记录过大')
@@ -38,6 +57,8 @@ class Downloads:
                     item.update(state='failed', error='下载或保存被中断；已完整写入的文件可重试保存。')
                 item['retryable'] = bool(item.get('complete') and self.source(item).is_file()
                                          and item['state'] == 'failed')
+                if not item.get('complete') and item['state'] in ('failed', 'canceled'):
+                    shutil.rmtree(self.directory / item['id'], ignore_errors=True)
                 self.records[item['id']] = item
         except (OSError, ValueError, TypeError, KeyError):
             self.records = {}
@@ -45,10 +66,20 @@ class Downloads:
     def source(self, item):
         return self.directory / item['id'] / item['sourceName']
 
+    def _close_watch_pipe(self, key):
+        stop_w = self.watches.pop(key, None)
+        if stop_w is not None:
+            try:
+                os.close(stop_w)
+            except OSError:
+                pass
+
     def persist(self):
         finished = [key for key, item in self.records.items() if item['state'] in ('saved', 'failed', 'canceled')]
         for key in finished[:-50]:
             del self.records[key]
+            self._close_watch_pipe(key)
+            shutil.rmtree(self.directory / key, ignore_errors=True)
         temporary = self.manifest.with_suffix('.tmp')
         with temporary.open('w') as output:
             os.chmod(temporary, 0o600)
@@ -56,6 +87,29 @@ class Downloads:
             output.flush()
             os.fsync(output.fileno())
         temporary.replace(self.manifest)
+
+    def cancel(self, key):
+        with self.lock:
+            item = self.records.pop(key, None)
+            self._close_watch_pipe(key)
+            if item is not None:
+                try:
+                    self.persist()
+                except OSError:
+                    pass
+        shutil.rmtree(self.directory / key, ignore_errors=True)
+        return item is not None
+
+    def cancel_path(self, path):
+        target_key = None
+        with self.lock:
+            for key, item in self.records.items():
+                if str(self.source(item)) == path:
+                    target_key = key
+                    break
+        if target_key is not None:
+            return self.cancel(target_key)
+        return False
 
     def snapshot(self):
         with self.lock:
@@ -90,25 +144,35 @@ class Downloads:
             watch = libc.inotify_add_watch(fd, os.fsencode(folder), 0x2 | 0x8 | 0x80 | 0x200)
             if watch < 0:
                 os.close(fd)
+                shutil.rmtree(folder, ignore_errors=True)
                 raise OSError(C.get_errno(), '无法监听下载目录')
+            stop_r, stop_w = os.pipe()
             item = dict(id=key, name=name, sourceName=name, state='downloading', target='desktop',
                         startedAt=datetime.now(timezone.utc).isoformat(), complete=False, retryable=False)
             self.records[key] = item
+            self.watches[key] = stop_w
             try:
                 self.persist()
             except Exception:
-                del self.records[key]
+                self.records.pop(key, None)
+                self._close_watch_pipe(key)
+                os.close(stop_r)
                 os.close(fd)
+                shutil.rmtree(folder, ignore_errors=True)
                 raise
-            threading.Thread(target=self.watch, args=(item, fd), daemon=True).start()
+            threading.Thread(target=self.watch, args=(item, fd, stop_r), daemon=True).start()
             return str(self.source(item))
 
-    def watch(self, item, fd):
+    def watch(self, item, fd, stop_r=None):
         wrote_target = False
+        wait_fds = [fd] if stop_r is None else [fd, stop_r]
         try:
             while True:
-                if not select.select([fd], [], [], 1800)[0]:
+                ready, _, _ = select.select(wait_fds, [], [], 1800)
+                if not ready:
                     raise ValueError('长时间未收到完整文件，请从原应用重新下载')
+                if stop_r is not None and stop_r in ready:
+                    return
                 data = os.read(fd, 65536)
                 offset = 0
                 while offset + 16 <= len(data):
@@ -121,6 +185,7 @@ class Downloads:
                         with self.lock:
                             item.update(state='canceled', retryable=False)
                             self.persist()
+                        shutil.rmtree(self.directory / item['id'], ignore_errors=True)
                         return
                     if name == item['sourceName'] and mask & 0x2:
                         wrote_target = True
@@ -136,12 +201,21 @@ class Downloads:
         except Exception as error:
             self.failed(item, error)
         finally:
+            with self.lock:
+                self._close_watch_pipe(item['id'])
+            if stop_r is not None:
+                try:
+                    os.close(stop_r)
+                except OSError:
+                    pass
             os.close(fd)
 
     def failed(self, item, error):
         with self.lock:
             item.update(state='failed', error=str(error)[:300],
                         retryable=bool(item['complete'] and self.source(item).is_file()))
+            if not item.get('complete'):
+                shutil.rmtree(self.directory / item['id'], ignore_errors=True)
             try:
                 self.persist()
             except OSError:

@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -208,7 +209,7 @@ func (s *Service) joinClaudeDefault(ctx context.Context, expected string) error 
 func (s *Service) claudePanelView(ctx context.Context) (ClaudePanel, claudeAccountList, error) {
 	ready := s.deps.Runtime != nil && s.deps.Runtime.IsReady()
 	update := s.deps.Runtime != nil && s.deps.Runtime.IsGuestUpdateRequired()
-	view := ClaudePanel{DetectionStatus: "offline"}
+	view := ClaudePanel{Accounts: []ClaudeAccount{}, DetectionStatus: "offline"}
 	if unavailable := s.usageAvailability(); unavailable != nil {
 		view.UsageUnavailableReason = unavailable.Error()
 	}
@@ -238,6 +239,9 @@ func (s *Service) claudePanelView(ctx context.Context) (ClaudePanel, claudeAccou
 		view.DetectionStatus, view.DetectionError = detectionStatus, detectionError
 		return view, list, err
 	}
+	if ready && !update && len(list.PendingGuestRemovals) > 0 {
+		_ = s.FlushPendingGuestRemovals(ctx)
+	}
 	if ready && !update && list.PendingLogin != "" && !s.claudeLoginActive(list.PendingLogin) {
 		_ = s.recoverClaudePending(ctx, list.PendingLogin, false)
 	}
@@ -254,8 +258,10 @@ func (s *Service) claudePanelView(ctx context.Context) (ClaudePanel, claudeAccou
 
 func (s *Service) buildPanelFromState(list claudeAccountList, reading core.ClaudeGuestSnapshot, checkedUnix int64, detectionStatus, detectionError, notice string, panelRunning bool) ClaudePanel {
 	m := &s.state
+	accounts := make([]ClaudeAccount, len(list.Accounts))
+	copy(accounts, list.Accounts)
 	view := ClaudePanel{
-		Accounts:          append([]ClaudeAccount(nil), list.Accounts...),
+		Accounts:          accounts,
 		PendingLogin:      list.PendingLogin,
 		Scheduling:        list.Scheduling,
 		UsagePanelRunning: panelRunning,
@@ -263,7 +269,7 @@ func (s *Service) buildPanelFromState(list claudeAccountList, reading core.Claud
 		DetectionError:    detectionError,
 		LoginNotice:       notice,
 	}
-	if unavailable := s.usageAvailability(); unavailable != nil {
+	if unavailable := s.usageAvailabilityLocked(); unavailable != nil {
 		view.UsageUnavailableReason = unavailable.Error()
 	}
 	if subject := snapshotSubject(reading); view.DetectionStatus == "ready" && list.bySubject(subject) == nil {
@@ -280,7 +286,7 @@ func (s *Service) buildPanelFromState(list claudeAccountList, reading core.Claud
 		a := &view.Accounts[i]
 		a.UsageChecking = m.usageActive[core.ClaudeIdentityHash(a.Email, a.Organization)] != nil
 	}
-	view.SharedExitWarning = evaluateSharedExitWarning(view.Accounts)
+	view.SharedExitWarning = evaluateSharedExitWarning(view.Accounts, s.profileDir())
 	if m.activeBrowserAccount != "" {
 		view.ActiveBrowserAccount = m.activeBrowserAccount
 	} else {
@@ -309,29 +315,59 @@ func (s *Service) buildPanelFromState(list claudeAccountList, reading core.Claud
 	return view
 }
 
-func evaluateSharedExitWarning(accounts []ClaudeAccount) string {
+func resolveBoundExitDisplay(profileDir, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if profileDir != "" {
+		if p, err := managedproxy.Load(profileDir); err == nil {
+			if node, ok := p.FindByIDOrName(trimmed); ok && strings.TrimSpace(node.Name) != "" {
+				return node.Name
+			}
+		}
+	}
+	return trimmed
+}
+
+func evaluateSharedExitWarning(accounts []ClaudeAccount, profileDir ...string) string {
+	var pdir string
+	if len(profileDir) > 0 {
+		pdir = profileDir[0]
+	}
 	readyCount := 0
 	unboundCount := 0
 	seenExit := map[string]int{}
+	displayByKey := map[string]string{}
 	for _, a := range accounts {
 		if !a.Enabled || a.Banned || a.Archived || a.Status != "ready" {
 			continue
 		}
 		readyCount++
-		if a.BoundExitNode == "" {
+		key := normalizeBoundExitKey(pdir, a.BoundExitNode)
+		if key == "" {
 			unboundCount++
 		} else {
-			seenExit[a.BoundExitNode]++
+			seenExit[key]++
+			if displayByKey[key] == "" {
+				displayByKey[key] = resolveBoundExitDisplay(pdir, a.BoundExitNode)
+			}
 		}
 	}
 	if readyCount < 2 {
 		return ""
 	}
 	if unboundCount > 0 {
-		return "当前有多个启用的 Claude 账号未绑定独立出口节点，共用同一客机出口 IP 与设备环境存在连坐风控风险。"
+		return "当前有多个启用的 Claude 账号未绑定独立出口节点，共用同一隔离环境出口 IP 与设备环境存在跨账号关联风险。"
 	}
-	for node, count := range seenExit {
-		if count > 1 {
+	keys := make([]string, 0, len(seenExit))
+	for k := range seenExit {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if seenExit[key] > 1 {
+			node := displayByKey[key]
 			return "多个启用的 Claude 账号绑定了同一出口节点（" + node + "），共用出口 IP 存在跨账号关联风险。"
 		}
 	}

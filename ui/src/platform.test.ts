@@ -34,11 +34,14 @@ describe("platform", () => {
 
   it("Windows shortcuts reserve Ctrl+C for terminal interruption and ignore AltGr", () => {
     const ctrl = { ctrlKey: true, altKey: false, metaKey: false, shiftKey: false };
+    const meta = { ctrlKey: false, altKey: false, metaKey: true, shiftKey: false };
     expect(primaryModifier(ctrl, true)).toBe(true);
     expect(terminalModifier(ctrl, true)).toBe(false);
     expect(terminalModifier({ ...ctrl, shiftKey: true }, true)).toBe(true);
     expect(primaryModifier({ ...ctrl, altKey: true }, true)).toBe(false);
-    expect(primaryModifier({ ...ctrl, metaKey: true }, false)).toBe(true);
+    expect(primaryModifier(meta, false)).toBe(true);
+    expect(primaryModifier({ ...meta, altKey: true }, false)).toBe(false);
+    expect(primaryModifier({ ...meta, ctrlKey: true }, false)).toBe(false);
     expect(shortcut("⌘⇧↵", true)).toBe("Ctrl+Shift+Enter");
     expect(shortcut("⌘W", false)).toBe("⌘W");
   });

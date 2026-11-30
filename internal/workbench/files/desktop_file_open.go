@@ -42,15 +42,15 @@ func resolveProjectFilePath(guest string, projects []string) (string, error) {
 		}
 		relative, err := filepath.Rel(hostRoot, target)
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
-			return "", errors.New("文件指向 Cage 项目目录之外，无法打开")
+			return "", errors.New("文件指向 LadyBox 项目目录之外，无法打开")
 		}
 		info, err := os.Stat(target)
 		if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
-			return "", errors.New("请选择 Cage 项目中的普通文件或文件夹")
+			return "", errors.New("请选择 LadyBox 项目中的普通文件或文件夹")
 		}
 		return target, nil
 	}
-	return "", errors.New("只能打开 Cage 项目目录中的文件和文件夹")
+	return "", errors.New("只能打开 LadyBox 项目目录中的文件和文件夹")
 }
 
 func (s *Service) resolveDesktopProjectFile(guest string, projects []string) (string, error) {
@@ -208,6 +208,14 @@ func desktopOpenCall(client *core.ControllerClient, input map[string]string, out
 	return nil
 }
 
+func windowsExplorerSelectCmdLine(path string) string {
+	// explorer.exe parses /select,"<path>" correctly even when <path> contains
+	// spaces or commas, whereas passing "/select,"+path as one argv element causes
+	// Go to quote the entire argument ("/select,C:\My Docs\a.txt") which explorer ignores.
+	clean := strings.ReplaceAll(path, `"`, `\"`)
+	return `explorer.exe /select,"` + clean + `"`
+}
+
 func hostFileCommand(platform, path, action string, directory bool) *exec.Cmd {
 	switch platform {
 	case "darwin":
@@ -217,7 +225,9 @@ func hostFileCommand(platform, path, action string, directory bool) *exec.Cmd {
 		return exec.Command("/usr/bin/open", "--", path)
 	case "windows":
 		if action == "reveal" {
-			return exec.Command("explorer.exe", "/select,"+path)
+			cmd := exec.Command("explorer.exe", "/select,", path)
+			applyWindowsRevealCmdLine(cmd, windowsExplorerSelectCmdLine(path))
+			return cmd
 		}
 		if directory {
 			return exec.Command("explorer.exe", path)
@@ -232,17 +242,64 @@ func hostFileCommand(platform, path, action string, directory bool) *exec.Cmd {
 	}
 }
 
-func openHostFile(path, action string) error {
-	info, err := os.Stat(path)
-	if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
-		return errors.New("文件已移动、删除或无法访问")
+var (
+	// Executable, script, installer, and OS launcher extensions must never be
+	// directly executed via action="open"; downgrade safely to "reveal".
+	blockedOpenFileExtensions = map[string]struct{}{
+		".command": {}, ".terminal": {}, ".tool": {}, ".webloc": {}, ".inetloc": {}, ".fileloc": {},
+		".app": {}, ".pkg": {}, ".mpkg": {}, ".dmg": {}, ".iso": {}, ".sparseimage": {}, ".sparsebundle": {},
+		".workflow": {}, ".action": {}, ".scpt": {}, ".scptd": {}, ".applescript": {}, ".osax": {},
+		".prefpane": {}, ".qlgenerator": {}, ".kext": {}, ".mobileconfig": {},
+		".sh": {}, ".bash": {}, ".zsh": {}, ".csh": {}, ".ksh": {}, ".fish": {}, ".dash": {},
+		".desktop": {}, ".run": {}, ".bin": {}, ".elf": {}, ".out": {}, ".appimage": {},
+		".deb": {}, ".rpm": {}, ".flatpak": {}, ".flatpakref": {}, ".snap": {},
+		".bat": {}, ".cmd": {}, ".ps1": {}, ".psm1": {}, ".psd1": {}, ".ps1xml": {},
+		".vbs": {}, ".vbe": {}, ".vb": {}, ".vba": {},
+		".js": {}, ".jse": {}, ".ws": {}, ".wsc": {}, ".wsf": {}, ".wsh": {}, ".hta": {},
+		".lnk": {}, ".url": {}, ".scf": {}, ".pif": {}, ".cpl": {},
+		".exe": {}, ".com": {}, ".msi": {}, ".msp": {}, ".mst": {}, ".msix": {}, ".appx": {},
+		".scr": {}, ".dll": {}, ".ocx": {}, ".sys": {}, ".reg": {}, ".inf": {}, ".chm": {},
+		".jar": {}, ".jnlp": {}, ".ade": {}, ".adp": {}, ".mde": {}, ".msc": {},
+		".application": {}, ".gadget": {}, ".settingcontent-ms": {}, ".library-ms": {},
 	}
+	blockedOpenDirExtensions = map[string]struct{}{
+		".app": {}, ".pkg": {}, ".mpkg": {}, ".workflow": {}, ".action": {}, ".scptd": {},
+		".prefpane": {}, ".kext": {}, ".bundle": {}, ".framework": {}, ".plugin": {},
+		".appex": {}, ".xpc": {}, ".qlgenerator": {}, ".mdimporter": {}, ".saver": {}, ".wdgt": {},
+	}
+	execHostFileCommand = defaultExecHostFileCommand
+)
+
+func effectiveHostFileAction(path, action string, info os.FileInfo) string {
+	if action != "open" || info == nil {
+		return action
+	}
+	ext := strings.ToLower(filepath.Ext(strings.TrimRight(path, "/\\")))
+	if info.IsDir() {
+		if _, blocked := blockedOpenDirExtensions[ext]; blocked {
+			return "reveal"
+		}
+		return "open"
+	}
+	if _, blocked := blockedOpenFileExtensions[ext]; blocked {
+		return "reveal"
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		return "reveal"
+	}
+	return "open"
+}
+
+func defaultExecHostFileCommand(path, action string, directory bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	command := hostFileCommand(runtime.GOOS, path, action, info.IsDir())
+	command := hostFileCommand(runtime.GOOS, path, action, directory)
 	cmd := exec.CommandContext(ctx, command.Path, command.Args[1:]...)
+	if runtime.GOOS == "windows" && action == "reveal" {
+		applyWindowsRevealCmdLine(cmd, windowsExplorerSelectCmdLine(path))
+	}
 	host.HideCommandWindow(cmd)
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		if runtime.GOOS != "linux" || action != "reveal" {
 			return errors.New("无法打开本机文件或文件管理器，请检查默认应用和文件权限")
 		}
@@ -252,4 +309,46 @@ func openHostFile(path, action string) error {
 		}
 	}
 	return nil
+}
+
+func openVerifiedHostFile(file *os.File, path, action string) error {
+	if file == nil {
+		return errors.New("文件已移动、删除或无法访问")
+	}
+	verifiedInfo, err := file.Stat()
+	if err != nil || !verifiedInfo.Mode().IsRegular() {
+		return errors.New("文件已移动、删除或无法访问")
+	}
+	effectiveAction := effectiveHostFileAction(path, action, verifiedInfo)
+	// Re-verify immediately before exec while holding the verified descriptor
+	// open so a symlink swap or mode change cannot slip through TOCTOU.
+	currentInfo, err := os.Lstat(path)
+	if err != nil || currentInfo.Mode()&os.ModeSymlink != 0 || !currentInfo.Mode().IsRegular() || !os.SameFile(verifiedInfo, currentInfo) {
+		return errors.New("文件已移动、删除或包含符号链接，无法访问")
+	}
+	if effectiveHostFileAction(path, action, currentInfo) != effectiveAction {
+		effectiveAction = "reveal"
+	}
+	return execHostFileCommand(path, effectiveAction, false)
+}
+
+func openHostFile(path, action string) error {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.Mode().IsRegular() && !info.IsDir()) {
+		return errors.New("文件已移动、删除或无法访问")
+	}
+	if info.Mode().IsRegular() {
+		file, openErr := openDownloadedFile(path)
+		if openErr != nil {
+			return errors.New("文件已移动、删除或无法访问")
+		}
+		defer file.Close()
+		return openVerifiedHostFile(file, path, action)
+	}
+	effectiveAction := effectiveHostFileAction(path, action, info)
+	currentInfo, err := os.Lstat(path)
+	if err != nil || currentInfo.Mode()&os.ModeSymlink != 0 || !currentInfo.IsDir() || !os.SameFile(info, currentInfo) {
+		return errors.New("文件已移动、删除或无法访问")
+	}
+	return execHostFileCommand(path, effectiveAction, true)
 }

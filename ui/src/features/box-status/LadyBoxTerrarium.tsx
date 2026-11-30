@@ -9,10 +9,10 @@ import {
   ShieldCheck,
   Shuffle,
 } from "lucide-react";
-import { useMotionValue, useSpring, useTransform } from "motion/react";
+import { useAnimate, useMotionValue, useSpring, useTransform } from "motion/react";
 import { type MouseEvent, useEffect, useState } from "react";
 import { WarmRayMark } from "../../components/WarmRayMark";
-import { AnimatePresence, MOTION_EASE, m, SPRING_SNAPPY } from "../../motion";
+import { AnimatePresence, MOTION_EASE, m } from "../../motion";
 import { type ProjectGroup, projectName } from "../../stores";
 import { selectSpriteImage } from "./boxAssets";
 import {
@@ -20,11 +20,9 @@ import {
   isPlayfulPose,
   LADY_BOX_PLAYFUL_META,
   LADY_BOX_PLAYFUL_ORDER,
-  type LadyBoxMood,
   type LadyBoxPlayfulPose,
   type LadyBoxSpriteId,
   pickTapPose,
-  pickTapQuote,
 } from "./boxStateMachine";
 
 export interface LadyBoxTerrariumProps {
@@ -39,11 +37,17 @@ export interface LadyBoxTerrariumProps {
   compact?: boolean;
   /** Pause animated WebP and ambient particles when reduced motion is active or window is hidden. */
   animateSprites?: boolean;
+  /** Effective surface visibility gate (e.g. false when obscured by Settings or another management page). */
+  visible?: boolean;
   /** Optional external sprite override (e.g. auditioning all 15 sprites on BoxStatusPage). */
   spriteOverride?: LadyBoxSpriteId | null;
   /** Preview badge label shown when user is interactively auditioning moods or poses. */
   previewActive?: boolean;
   previewLabel?: string;
+  /** Suppress the bottom micro-bar when host page already renders dedicated resource & preview controls. */
+  hideMicroBar?: boolean;
+  /** Whether a custom model provider bridge is actively serving the environment offline. */
+  bridgeActive?: boolean;
   onAddProject?: () => void;
   onSelectProject?: (path: string) => void;
   onOpenSafety?: () => void;
@@ -90,7 +94,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           top: "30%",
           size: 11,
           color: "var(--claude-clay)",
-          symbol: "z",
+          symbol: "·",
           driftY: -22,
           driftX: -6,
           duration: 4.0,
@@ -102,7 +106,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           top: "21%",
           size: 13,
           color: "var(--claude-clay-hover)",
-          symbol: "Z",
+          symbol: "✧",
           driftY: -28,
           driftX: 5,
           duration: 4.6,
@@ -397,9 +401,12 @@ export function LadyBoxTerrarium({
   latencyLabel,
   compact = false,
   animateSprites = true,
+  visible = true,
   spriteOverride = null,
   previewActive = false,
   previewLabel,
+  hideMicroBar = false,
+  bridgeActive = false,
   onAddProject,
   onSelectProject,
   onOpenSafety,
@@ -408,11 +415,28 @@ export function LadyBoxTerrarium({
   onOpenBrowser,
 }: LadyBoxTerrariumProps) {
   const [tapCount, setTapCount] = useState(0);
-  const [quote, setQuote] = useState<{ mood: LadyBoxMood; text: string } | null>(null);
   const [tapPose, setTapPose] = useState<LadyBoxPlayfulPose | null>(null);
   const [pinnedPose, setPinnedPose] = useState<LadyBoxPlayfulPose | null>(null);
   const [burst, setBurst] = useState<RippleBurst | null>(null);
-  const [capsuleBump, setCapsuleBump] = useState(0);
+  const [capsuleScope, animateCapsule] = useAnimate<HTMLButtonElement>();
+
+  const effectiveAnimate = animateSprites && visible;
+
+  const triggerCapsuleBump = () => {
+    if (!effectiveAnimate || !capsuleScope.current) return;
+    try {
+      void animateCapsule(
+        capsuleScope.current,
+        {
+          scale: [1, 0.978, 1.014, 0.996, 1],
+          rotateZ: [0, -0.8, 0.7, -0.25, 0],
+        },
+        { duration: 0.38, ease: MOTION_EASE },
+      );
+    } catch {
+      // Ignore in headless environments without Web Animations API.
+    }
+  };
 
   // Smooth spring-driven 3D magnetic tilt + specular glare tracking (zero React re-renders on hover)
   const pointerX = useMotionValue(0);
@@ -426,13 +450,12 @@ export function LadyBoxTerrarium({
   const glareX = useTransform(smoothX, [-0.5, 0.5], [-20, 20]);
   const glareY = useTransform(smoothY, [-0.5, 0.5], [-14, 14]);
 
-  const visibleQuote = quote && quote.mood === derived.mood ? quote.text : null;
-
   useEffect(() => {
-    if (!visibleQuote) return undefined;
-    const timer = window.setTimeout(() => setQuote(null), 4600);
-    return () => window.clearTimeout(timer);
-  }, [visibleQuote]);
+    if (!effectiveAnimate) {
+      pointerX.set(0);
+      pointerY.set(0);
+    }
+  }, [effectiveAnimate, pointerX, pointerY]);
 
   useEffect(() => {
     if (!tapPose) return undefined;
@@ -448,13 +471,13 @@ export function LadyBoxTerrarium({
     ? LADY_BOX_PLAYFUL_META[activeSpriteId].label
     : derived.meta.label;
 
-  const spriteSrc = selectSpriteImage(activeSpriteId, { animated: animateSprites });
+  const spriteSrc = selectSpriteImage(activeSpriteId, { animated: effectiveAnimate });
   const ambientParticles = getAmbientParticles(activeSpriteId);
   const visibleProjects = projects.slice(0, compact ? 2 : 3);
   const overflowProjects = Math.max(0, projects.length - visibleProjects.length);
 
   const handleCapsuleMove = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!animateSprites) return;
+    if (!effectiveAnimate) return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     pointerX.set((event.clientX - rect.left) / rect.width - 0.5);
@@ -472,7 +495,7 @@ export function LadyBoxTerrarium({
     const y = Math.max(16, Math.min(rect.height - 16, event.clientY - rect.top));
     const nextTap = tapCount + 1;
     setTapCount(nextTap);
-    setCapsuleBump((n) => n + 1);
+    triggerCapsuleBump();
 
     const nextPose = pickTapPose(nextTap);
     if (!spriteOverride) {
@@ -480,28 +503,24 @@ export function LadyBoxTerrarium({
       setTapPose(nextPose);
     }
 
-    const isCombo = nextTap % 5 === 0;
-    const sparkCount = isCombo ? 6 : 4;
-    const sparks = Array.from({ length: sparkCount }, (_, idx) => {
-      const angle = (Math.PI * 2 * idx) / sparkCount - Math.PI / 2 + (nextTap % 3) * 0.22;
-      const dist = isCombo ? 44 : 32;
-      return {
-        id: idx,
-        dx: Math.round(Math.cos(angle) * dist),
-        dy: Math.round(Math.sin(angle) * dist) - 10,
-        color: SPARK_PALETTE[(idx + nextTap) % SPARK_PALETTE.length] ?? "var(--claude-clay)",
-        symbol: SPARK_SYMBOLS[(idx + nextTap) % SPARK_SYMBOLS.length] ?? "✦",
-      };
-    });
-    setBurst({ id: nextTap, x, y, sparks });
-    setQuote({
-      mood: derived.mood,
-      text: pickTapQuote(derived.mood, nextTap - 1, {
-        exitRegion: derived.exitRegionLabel,
-        projectCount: projects.length,
-        latencyLabel,
-      }),
-    });
+    if (effectiveAnimate) {
+      const isCombo = nextTap % 5 === 0;
+      const sparkCount = isCombo ? 6 : 4;
+      const sparks = Array.from({ length: sparkCount }, (_, idx) => {
+        const angle = (Math.PI * 2 * idx) / sparkCount - Math.PI / 2 + (nextTap % 3) * 0.22;
+        const dist = isCombo ? 44 : 32;
+        return {
+          id: idx,
+          dx: Math.round(Math.cos(angle) * dist),
+          dy: Math.round(Math.sin(angle) * dist) - 10,
+          color: SPARK_PALETTE[(idx + nextTap) % SPARK_PALETTE.length] ?? "var(--claude-clay)",
+          symbol: SPARK_SYMBOLS[(idx + nextTap) % SPARK_SYMBOLS.length] ?? "✦",
+        };
+      });
+      setBurst({ id: nextTap, x, y, sparks });
+    } else {
+      setBurst(null);
+    }
   };
 
   const handleCyclePose = () => {
@@ -510,31 +529,40 @@ export function LadyBoxTerrarium({
       LADY_BOX_PLAYFUL_ORDER[(currentIndex + 1) % LADY_BOX_PLAYFUL_ORDER.length] ?? "peeking";
     setTapPose(null);
     setPinnedPose(nextPose);
-    setCapsuleBump((n) => n + 1);
-    setQuote({
-      mood: derived.mood,
-      text: LADY_BOX_PLAYFUL_META[nextPose].quote,
-    });
+    triggerCapsuleBump();
   };
 
   const isFlowActive = derived.meta.valveOpen && derived.running;
+  const isAirlockHealthy = isFlowActive || (bridgeActive && derived.running);
+  const isAirlockFault =
+    derived.mood === "recovery" ||
+    (derived.mood === "locked" &&
+      derived.running &&
+      !bridgeActive &&
+      derived.exitRegionLabel !== "未配置代理（离线）");
   const isMailFlowActive = derived.running && projects.length > 0;
   const showHardwarePill =
-    derived.running && (derived.cpuPercent !== null || derived.memorySummary !== "—");
-  const showPoseControl = !spriteOverride;
+    !hideMicroBar &&
+    derived.running &&
+    (derived.cpuPercent !== null || Boolean(derived.memorySummary));
+  const showPoseControl = !hideMicroBar && !compact && !spriteOverride;
+  const showBrowserPill =
+    !hideMicroBar && derived.running && browserTabCount > 0 && Boolean(onOpenBrowser);
 
-  const airlockStrokeColor = isFlowActive
+  const airlockStrokeColor = isAirlockHealthy
     ? "var(--success)"
     : derived.meta.scanning
       ? "var(--accent)"
-      : "var(--danger)";
+      : isAirlockFault
+        ? "var(--danger)"
+        : "var(--inactive)";
 
   return (
     <section
-      className={`ladybox-terrarium w-full relative isolate overflow-hidden rounded-[16px] border border-ds-card-border bg-ds-card ${
+      className={`ladybox-terrarium w-full relative isolate overflow-hidden rounded-xl border border-ds-card-border bg-ds-card ${
         compact ? "px-6 py-7 sm:px-7 sm:py-8" : "px-7 py-8 sm:px-9 sm:py-9"
       }`}
-      aria-label="Lady Box 玻璃保护盒实时状态视窗"
+      aria-label="LadyBox 隔离环境实时状态视窗"
       data-box-mood={derived.mood}
       data-box-sprite={activeSpriteId}
     >
@@ -551,14 +579,14 @@ export function LadyBoxTerrarium({
 
       {previewActive && (
         <div className="flex justify-center mb-4">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-pill border border-ds-card-border bg-paper text-xs font-medium text-strong">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-ds-card-border bg-paper text-xs font-medium text-strong">
             <WarmRayMark size={12} className="text-accent" />
-            <span>动图预览：{previewLabel || activeSpriteLabel}</span>
+            <span>状态预览：{previewLabel || activeSpriteLabel}</span>
           </span>
         </div>
       )}
 
-      {/* Strictly vertically centered 3-column physical topology: Project Slot — Glass Frame — Proxy Airlock */}
+      {/* Strictly vertically centered 3-column physical topology: Authorized Projects — Environment Stage — Network Proxy */}
       <div
         className={`grid items-center ${
           compact
@@ -567,11 +595,10 @@ export function LadyBoxTerrarium({
         }`}
       >
         {/* LEFT: Controlled Project Slot */}
-        <div className="flex items-center gap-2 min-w-0 order-2 md:order-1">
-          <div
-            className="flex-1 min-w-0 min-h-[124px] rounded-[12px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors duration-[60ms] hover:border-[var(--claude-border-strong)]"
-            title="仅放行明确授权的项目目录，宿主机密钥与其余目录被玻璃墙隔离"
-          >
+        <div
+          className={`flex items-center gap-2 min-w-0 order-2 ${compact ? "md:order-1" : "lg:order-1"}`}
+        >
+          <div className="flex-1 min-w-0 min-h-[124px] rounded-lg border border-ds-card-border bg-paper dark:bg-chrome-dark px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors duration-[60ms] hover:border-[var(--claude-border-strong)]">
             <div className="flex items-center justify-between gap-2 min-h-6">
               <span className="flex items-center gap-1.5 text-xs font-medium text-strong truncate">
                 <Folder
@@ -580,16 +607,16 @@ export function LadyBoxTerrarium({
                   className="text-accent shrink-0"
                   aria-hidden="true"
                 />
-                <span>项目递信口</span>
+                <span>已授权项目</span>
               </span>
               {onAddProject && (
                 <button
                   type="button"
-                  className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-[6px] border border-ds-card-border bg-ds-card text-2xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-pointer shrink-0"
+                  className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-sm border border-ds-card-border bg-ds-card text-xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)] shrink-0"
                   onClick={onAddProject}
                 >
                   <Plus size={11} strokeWidth={1.65} aria-hidden="true" />
-                  <span>授权</span>
+                  <span>添加项目</span>
                 </button>
               )}
             </div>
@@ -603,7 +630,7 @@ export function LadyBoxTerrarium({
                     <li key={path}>
                       <button
                         type="button"
-                        className="w-full flex items-center gap-1.5 px-2 py-1 rounded-[6px] bg-ds-card/70 hover:bg-hover text-left text-xs text-ink cursor-pointer min-w-0 border-0 transition-colors duration-[60ms]"
+                        className="w-full flex items-center gap-1.5 px-2 py-1 rounded-sm bg-ds-card/70 hover:bg-hover text-left text-xs text-ink cursor-[var(--control-cursor,default)] min-w-0 border-0 transition-colors duration-[60ms]"
                         title={path}
                         onClick={() => onSelectProject?.(path)}
                       >
@@ -622,22 +649,20 @@ export function LadyBoxTerrarium({
                   );
                 })}
                 {overflowProjects > 0 && (
-                  <li className="text-2xs text-muted px-2 tabular-nums">
+                  <li className="text-xs text-muted px-2 tabular-nums">
                     +{overflowProjects} 个项目
                   </li>
                 )}
               </ul>
             ) : (
-              <p className="m-0 text-xs text-muted leading-[1.6] text-pretty">
-                仅共享默认工作区，本机其余目录保持隔离。
-              </p>
+              <div className="text-xs text-muted">暂无项目</div>
             )}
           </div>
 
           <svg
             aria-hidden="true"
             viewBox="0 0 44 40"
-            className="hidden md:block w-10 h-10 shrink-0 overflow-visible"
+            className={`hidden ${compact ? "md:block" : "lg:block"} w-10 h-10 shrink-0 overflow-visible`}
           >
             <line
               x1="0"
@@ -657,9 +682,9 @@ export function LadyBoxTerrarium({
               strokeWidth="1.6"
               strokeDasharray={isMailFlowActive ? "4 5" : "2 5"}
               strokeLinecap="round"
-              className={isMailFlowActive && animateSprites ? "ladybox-pipe-flow" : "opacity-50"}
+              className={isMailFlowActive && effectiveAnimate ? "ladybox-pipe-flow" : "opacity-50"}
             />
-            {isMailFlowActive && animateSprites && (
+            {isMailFlowActive && effectiveAnimate && (
               <m.circle
                 cy="20"
                 r="2.8"
@@ -680,64 +705,37 @@ export function LadyBoxTerrarium({
 
         {/* CENTER: Clean Warm Parchment/Charcoal Glass Showcase Frame (Zero Dark Pedestal) */}
         <div
-          className="relative flex flex-col items-center justify-center order-1 md:order-2"
+          className={`relative flex flex-col items-center justify-center order-1 ${compact ? "md:order-2" : "lg:order-2"}`}
           style={{ perspective: 900 }}
         >
-          <AnimatePresence>
-            {visibleQuote && (
-              <m.div
-                key={visibleQuote}
-                role="status"
-                initial={{ opacity: 0, y: 8, scale: 0.94 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -4, scale: 0.96 }}
-                transition={SPRING_SNAPPY}
-                className="absolute -top-4 z-30 max-w-[260px] px-3.5 py-2 rounded-[10px] bg-paper dark:bg-chrome border border-[var(--claude-border-strong)] shadow-popover text-xs text-strong text-center leading-[1.55] pointer-events-none"
-              >
-                {visibleQuote}
-                <span
-                  aria-hidden="true"
-                  className="absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-paper dark:bg-chrome border-r border-b border-[var(--claude-border-strong)]"
-                />
-              </m.div>
-            )}
-          </AnimatePresence>
-
           <m.button
+            ref={capsuleScope}
             type="button"
             onClick={handleTapGlass}
             onMouseMove={handleCapsuleMove}
             onMouseLeave={handleCapsuleLeave}
             data-no-press
-            style={animateSprites ? { rotateX, rotateY, transformStyle: "preserve-3d" } : undefined}
-            animate={
-              capsuleBump > 0
-                ? {
-                    scale: [1, 0.978, 1.014, 0.996, 1],
-                    rotateZ: [0, -0.8, 0.7, -0.25, 0],
-                  }
-                : undefined
+            style={
+              effectiveAnimate ? { rotateX, rotateY, transformStyle: "preserve-3d" } : undefined
             }
-            transition={{ duration: 0.38, ease: MOTION_EASE }}
-            aria-label={`轻敲玻璃盒与大小姐互动，当前状态：${derived.meta.label}`}
-            title="轻敲玻璃罩与大小姐互动，切换不同动图反应"
-            className={`group relative flex items-center justify-center border-0 bg-transparent p-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-4 rounded-[34px] ${
+            aria-label={`当前状态：${derived.meta.label}`}
+            className={`group relative flex items-center justify-center border-0 bg-transparent p-0 cursor-[var(--control-cursor,default)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-4 rounded-xl ${
               compact ? "w-[224px] h-[228px]" : "w-[254px] h-[258px]"
             }`}
           >
             {/* Restrained warm mood aura behind the display frame */}
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute -inset-3 rounded-[44px] blur-2xl transition-colors duration-700 ${
-                animateSprites ? "ladybox-aura-breathe" : "opacity-15"
+              className={`pointer-events-none absolute -inset-3 rounded-xl blur-2xl transition-colors duration-700 ${
+                effectiveAnimate ? "ladybox-aura-breathe" : "opacity-15"
               }`}
               style={{
                 background: `radial-gradient(circle, ${activeAuraColor} 0%, transparent 72%)`,
               }}
             />
 
-            {/* Pure Claude stepped stone glass frame — zero heavy dark bar or glossy rim stripe */}
-            <div className="relative w-full h-full rounded-[34px] overflow-hidden border border-[var(--claude-border-strong)] bg-[var(--claude-bg-elevated)] dark:bg-[var(--claude-gray-850)] shadow-[inset_0_1px_0_rgba(255,255,255,0.75),var(--claude-shadow-stage)] dark:shadow-[inset_0_1px_0_rgba(250,249,245,0.08),var(--claude-shadow-stage)]">
+            {/* Pure stepped stone glass frame with warm dark-mode contour backlight */}
+            <div className="relative w-full h-full rounded-xl overflow-hidden border border-[var(--claude-border-strong)] bg-[var(--claude-bg-elevated)] dark:bg-chrome shadow-[inset_0_1px_0_rgba(255,255,255,0.75),var(--claude-shadow-stage)] dark:shadow-[inset_0_1px_0_rgba(250,249,245,0.08),var(--claude-shadow-stage)]">
               {/* Whisper-soft inner warm surface tint */}
               <div
                 aria-hidden="true"
@@ -747,18 +745,33 @@ export function LadyBoxTerrarium({
                 }}
               />
 
-              {/* Pointer-tracking delicate specular glass reflection */}
+              {/* Dark-mode warm radial backlight lifting the dark dress silhouette off the charcoal surface */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none hidden dark:block absolute inset-0"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 68% 62% at 50% 62%, color-mix(in srgb, var(--accent) 18%, var(--paper)) 0%, color-mix(in srgb, var(--paper) 14%, transparent) 46%, transparent 76%)",
+                }}
+              />
+
+              {/* Pointer-tracking delicate curved top-rim glass sheen */}
               <m.div
                 aria-hidden="true"
-                style={animateSprites ? { x: glareX, y: glareY } : undefined}
-                className="pointer-events-none absolute -inset-6 z-20 opacity-45"
+                style={effectiveAnimate ? { x: glareX, y: glareY } : undefined}
+                className="pointer-events-none absolute -inset-4 z-20"
               >
-                <div className="absolute -left-2 top-6 w-20 h-48 -rotate-[30deg] bg-gradient-to-r from-white/45 via-white/10 to-transparent dark:from-white/10 dark:via-white/3" />
-                <div className="absolute left-14 top-4 w-2.5 h-36 -rotate-[30deg] bg-white/30 dark:bg-white/6" />
+                <div
+                  className="absolute inset-x-4 top-2 h-20 rounded-full blur-md opacity-70 dark:opacity-45"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 85% 70% at 50% 15%, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 52%, transparent 80%)",
+                  }}
+                />
               </m.div>
 
               {/* State-specific delicate floating ambient particles */}
-              {animateSprites && (
+              {effectiveAnimate && (
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20">
                   {ambientParticles.map((p) => (
                     <m.span
@@ -791,7 +804,7 @@ export function LadyBoxTerrarium({
               )}
 
               {/* Scanning light beam for checking / installing / booting */}
-              {derived.meta.scanning && !isPlayfulPose(activeSpriteId) && animateSprites && (
+              {derived.meta.scanning && !isPlayfulPose(activeSpriteId) && effectiveAnimate && (
                 <m.div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-4 h-8 z-20 opacity-55"
@@ -811,7 +824,7 @@ export function LadyBoxTerrarium({
 
               {/* Tap glass ripple + editorial floral burst */}
               <AnimatePresence>
-                {burst && (
+                {effectiveAnimate && burst && (
                   <div
                     key={burst.id}
                     aria-hidden="true"
@@ -860,14 +873,14 @@ export function LadyBoxTerrarium({
 
               {/* Animated Lady Sprite with subtle depth parallax inside the clean display frame */}
               <m.div
-                style={animateSprites ? { x: spriteParallaxX, y: spriteParallaxY } : undefined}
+                style={effectiveAnimate ? { x: spriteParallaxX, y: spriteParallaxY } : undefined}
                 className="absolute inset-0 flex items-center justify-center p-3 z-10"
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <m.img
-                    key={`${activeSpriteId}:${animateSprites ? "anim" : "still"}`}
+                    key={`${activeSpriteId}:${effectiveAnimate ? "anim" : "still"}`}
                     src={spriteSrc}
-                    alt={`Lady Box 大小姐 - ${activeSpriteLabel}`}
+                    alt={`LadyBox 状态 - ${activeSpriteLabel}`}
                     draggable={false}
                     className={`object-contain select-none transition-transform duration-300 group-hover:scale-[1.025] ${
                       compact ? "w-[186px] h-[186px]" : "w-[216px] h-[216px]"
@@ -888,7 +901,7 @@ export function LadyBoxTerrarium({
           <svg
             aria-hidden="true"
             viewBox="0 0 44 40"
-            className="hidden md:block w-10 h-10 shrink-0 overflow-visible"
+            className={`hidden ${compact ? "md:block" : "lg:block"} w-10 h-10 shrink-0 overflow-visible`}
           >
             <line
               x1="0"
@@ -906,15 +919,15 @@ export function LadyBoxTerrarium({
               y2="20"
               stroke={airlockStrokeColor}
               strokeWidth="1.6"
-              strokeDasharray={isFlowActive ? "4 5" : "2 4"}
+              strokeDasharray={isAirlockHealthy ? "4 5" : "2 4"}
               strokeLinecap="round"
               className={
-                (isFlowActive || derived.meta.scanning) && animateSprites
+                (isAirlockHealthy || derived.meta.scanning) && effectiveAnimate
                   ? "ladybox-pipe-flow"
                   : "opacity-55"
               }
             />
-            {isFlowActive && animateSprites && (
+            {isAirlockHealthy && effectiveAnimate && (
               <m.circle
                 cy="20"
                 r="2.8"
@@ -924,7 +937,7 @@ export function LadyBoxTerrarium({
                 transition={{ duration: 1.7, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
               />
             )}
-            {derived.meta.scanning && animateSprites && (
+            {derived.meta.scanning && effectiveAnimate && (
               <circle
                 cx="22"
                 cy="20"
@@ -946,10 +959,7 @@ export function LadyBoxTerrarium({
             <circle cx="22" cy="20" r="2.3" fill={airlockStrokeColor} />
           </svg>
 
-          <div
-            className="flex-1 min-w-0 min-h-[124px] rounded-[12px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors duration-[60ms] hover:border-[var(--claude-border-strong)]"
-            title="内置 Mihomo 代理核心，关键检查未通过时保持离线，绝不回退宿主机直连"
-          >
+          <div className="flex-1 min-w-0 min-h-[124px] rounded-lg border border-ds-card-border bg-paper dark:bg-chrome-dark px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors duration-[60ms] hover:border-[var(--claude-border-strong)]">
             <div className="flex items-center justify-between gap-2 min-h-6">
               <span className="flex items-center gap-1.5 text-xs font-medium text-strong truncate">
                 {derived.meta.valveOpen ? (
@@ -967,15 +977,15 @@ export function LadyBoxTerrarium({
                     aria-hidden="true"
                   />
                 )}
-                <span>代理气闸</span>
+                <span>网络代理</span>
               </span>
               {onOpenSafety && (
                 <button
                   type="button"
-                  className="claude-spring-press inline-flex items-center h-6 px-2 rounded-[6px] border border-ds-card-border bg-ds-card text-2xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-pointer shrink-0"
+                  className="claude-spring-press inline-flex items-center h-6 px-2 rounded-sm border border-ds-card-border bg-ds-card text-xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)] shrink-0"
                   onClick={onOpenSafety}
                 >
-                  安检
+                  检查
                 </button>
               )}
             </div>
@@ -983,7 +993,7 @@ export function LadyBoxTerrarium({
             <button
               type="button"
               onClick={onOpenNetwork ?? onOpenSafety}
-              className="w-full text-left p-0 bg-transparent border-0 cursor-pointer flex flex-col gap-1 min-w-0 group"
+              className="w-full text-left p-0 bg-transparent border-0 cursor-[var(--control-cursor,default)] flex flex-col gap-1 min-w-0 group"
             >
               <span className="flex items-center justify-between gap-2 text-xs font-medium text-strong group-hover:text-accent transition-colors duration-[60ms]">
                 <span className="truncate">{derived.exitRegionLabel}</span>
@@ -993,42 +1003,38 @@ export function LadyBoxTerrarium({
                   </span>
                 )}
               </span>
-              <span className="text-2xs text-muted leading-[1.55] truncate tabular-nums">
-                {derived.meta.valveOpen
-                  ? derived.criticalChecksTotal > 0
-                    ? `安检 ${derived.criticalChecksPassed}/${derived.criticalChecksTotal} 通过`
-                    : "已放行，无直连回退"
-                  : "未放行，无直连回退"}
-              </span>
+              {derived.criticalChecksTotal > 0 && (
+                <span className="text-xs text-muted leading-[1.55] truncate tabular-nums">
+                  {`检查 ${derived.criticalChecksPassed} / ${derived.criticalChecksTotal}`}
+                </span>
+              )}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Centered micro-bar below the aligned 3-column axis: pose switcher + real telemetry pills */}
-      {(showPoseControl || showHardwarePill || (browserTabCount > 0 && onOpenBrowser)) && (
+      {/* Centered micro-bar below the aligned 3-column axis: pose switcher (when enabled) + real telemetry pills */}
+      {(showPoseControl || showHardwarePill || showBrowserPill) && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
           {showPoseControl && (
             <>
               <button
                 type="button"
                 onClick={handleCyclePose}
-                className="claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-pill border border-ds-card-border bg-paper dark:bg-chrome-dark text-2xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-pointer"
-                title="切换大小姐的日常互动动图（轻敲玻璃也会触发）"
+                className="claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
               >
                 <Shuffle size={11} strokeWidth={1.65} className="text-accent" aria-hidden="true" />
                 <span>
                   {pinnedPose
-                    ? `${LADY_BOX_PLAYFUL_META[pinnedPose].shortLabel} · 换个动图`
-                    : "换个动图"}
+                    ? `${LADY_BOX_PLAYFUL_META[pinnedPose].shortLabel} · 切换预览`
+                    : "切换预览"}
                 </span>
               </button>
               {pinnedPose && (
                 <button
                   type="button"
                   onClick={() => setPinnedPose(null)}
-                  className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-pill border border-ds-card-border bg-paper dark:bg-chrome-dark text-2xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-pointer"
-                  title="恢复跟随实时运行状态"
+                  className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
                 >
                   <RotateCcw size={11} strokeWidth={1.65} aria-hidden="true" />
                   <span>实时</span>
@@ -1041,14 +1047,13 @@ export function LadyBoxTerrarium({
             <button
               type="button"
               onClick={onOpenResources}
-              className="claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-pill border border-ds-card-border bg-paper dark:bg-chrome-dark text-2xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-pointer"
-              title="查看或调整客机 CPU 与内存配额"
+              className="claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
             >
               <Cpu size={11} strokeWidth={1.65} aria-hidden="true" />
               <span className="font-mono tabular-nums">
                 {derived.cpuPercent !== null ? `CPU ${derived.cpuPercent}%` : runtimeLabel}
               </span>
-              {derived.memorySummary !== "—" && (
+              {Boolean(derived.memorySummary) && (
                 <>
                   <span className="text-line">/</span>
                   <HardDrive size={11} strokeWidth={1.65} aria-hidden="true" />
@@ -1058,11 +1063,11 @@ export function LadyBoxTerrarium({
             </button>
           )}
 
-          {browserTabCount > 0 && onOpenBrowser && (
+          {showBrowserPill && onOpenBrowser && (
             <button
               type="button"
               onClick={onOpenBrowser}
-              className="claude-spring-press inline-flex items-center gap-1 h-6 px-2.5 rounded-pill border border-ds-card-border bg-paper dark:bg-chrome-dark text-2xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-pointer"
+              className="claude-spring-press inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
             >
               <Globe2 size={11} strokeWidth={1.65} aria-hidden="true" />
               <span className="tabular-nums">{browserTabCount} 网页</span>

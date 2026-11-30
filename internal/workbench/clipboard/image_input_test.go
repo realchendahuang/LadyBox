@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,5 +116,89 @@ func TestImageInputAuthenticationAndDestination(t *testing.T) {
 	rt.SetReady(false)
 	if w := sendReq(rt.Origin(), body, true); w.Code != http.StatusConflict || calls != 1 {
 		t.Fatal("offline input accepted")
+	}
+}
+
+func TestImageInputConcurrencySemaphoreRejectsFlood(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	svc := New(Deps{
+		Runtime:   rt,
+		Terminals: &fakeTerminalInspector{readyIDs: map[string]bool{}},
+	})
+	// Fill all concurrency slots to simulate saturated in-flight image decodes.
+	sem := svc.imageInputSem()
+	for i := 0; i < cap(sem); i++ {
+		sem <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < cap(sem); i++ {
+			<-sem
+		}
+	}()
+	handler := newTestRouter(rt, svc, "session-secret")
+	req := httptest.NewRequest(http.MethodPost, rt.Origin()+"/api/input/image", strings.NewReader(`{"target":"browser","id":"tab-1","png":"`+testPNG(t)+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", rt.Origin())
+	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: "session-secret"})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("saturated /api/input/image status = %d, want 429 (body=%s)", w.Code, w.Body.String())
+	}
+}
+
+func TestBrowserDownloadNameRejectsWindowsIllegalAndReservedNames(t *testing.T) {
+	for _, bad := range []string{"CON", "nul.txt", "COM3", "LPT1.pdf", "a*b.txt", "a?b.txt", `a"b`, "a<b", "a>b", "a|b", "a:b", "dot.", "space "} {
+		if core.BrowserDownloadName(bad) {
+			t.Fatalf("expected BrowserDownloadName(%q) == false", bad)
+		}
+	}
+	if !core.BrowserDownloadName("报告-2026.pdf") {
+		t.Fatal("expected valid Chinese filename accepted")
+	}
+}
+
+type fakeFilesBridge struct {
+	core.FilesBridge
+	calls []string
+}
+
+func (f *fakeFilesBridge) FileTargetReady(string, string) bool { return true }
+func (f *fakeFilesBridge) GuestFiles(_ context.Context, target, method, path string, body io.Reader, name string) (map[string]any, error) {
+	if body != nil {
+		_, _ = io.ReadAll(body)
+	}
+	f.calls = append(f.calls, target+" "+method+" "+path+" "+name)
+	return map[string]any{"ok": true}, nil
+}
+
+func TestDesktopImageInputPassesUploadNameQueryParam(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	filesBridge := &fakeFilesBridge{}
+	svc := New(Deps{Runtime: rt, Files: filesBridge})
+	handler := newTestRouter(rt, svc, "session-secret")
+
+	transferID := "01234567-89ab-cdef-0123-456789abcdef"
+	body := `{"target":"desktop","transfer":"` + transferID + `","png":"` + testPNG(t) + `"}`
+	req := httptest.NewRequest(http.MethodPost, rt.Origin()+"/api/input/image", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", rt.Origin())
+	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: "session-secret"})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("desktop image paste status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if len(filesBridge.calls) != 2 {
+		t.Fatalf("expected 2 desktop file calls, got %v", filesBridge.calls)
+	}
+	wantUpload := "desktop POST /upload?id=" + transferID + "&name=image.png image.png"
+	if filesBridge.calls[0] != wantUpload {
+		t.Fatalf("upload call = %q, want %q", filesBridge.calls[0], wantUpload)
+	}
+	if filesBridge.calls[1] != "desktop POST /finish-image " {
+		t.Fatalf("finish call = %q", filesBridge.calls[1])
 	}
 }

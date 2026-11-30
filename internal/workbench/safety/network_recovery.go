@@ -69,22 +69,58 @@ func (s *Service) networkRecoveryMessageLocked(now time.Time) string {
 	return fmt.Sprintf("将在 %d 秒后自动重新检测外网", seconds)
 }
 
-func (s *Service) dueRecoveryAttempt(now time.Time) bool {
+func (s *Service) ensureNetworkRecoveryScheduled(gate cage.GateStatus) {
+	s.mu.Lock()
+	alreadyScheduled := s.recovery.Scheduled && s.recovery.RunID == gate.RunID && s.recovery.Configuration == gate.Configuration
+	s.mu.Unlock()
+	if alreadyScheduled {
+		return
+	}
+	s.scheduleNetworkRecovery(gate)
+	s.publishSafety()
+}
+
+func (s *Service) scheduleNetworkRecoveryWithAttempt(gate cage.GateStatus, prevAttempt int) {
+	s.mu.Lock()
+	if s.closing() || s.networkPaused || !s.vmRunning() {
+		s.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	attempt := prevAttempt
+	if attempt >= len(networkRecoveryBackoff) {
+		attempt = len(networkRecoveryBackoff) - 1
+	}
+	delay := networkRecoveryBackoff[attempt]
+	s.recovery = networkRecoveryState{
+		RunID:         gate.RunID,
+		Epoch:         gate.Epoch,
+		Configuration: gate.Configuration,
+		Scheduled:     true,
+		Attempted:     attempt + 1,
+		NextAttempt:   now.Add(delay),
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) dueRecoveryAttempt(now time.Time) (bool, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.recovery.Scheduled || s.networkPaused || s.closing() || !s.vmRunning() {
-		return false
+		return false, 0
 	}
 	if s.recovery.NextAttempt.After(now) {
-		return false
+		return false, 0
 	}
+	attempt := s.recovery.Attempted
 	s.recovery.NextAttempt = now.Add(networkRecoveryBackoff[len(networkRecoveryBackoff)-1])
-	return true
+	return true, attempt
 }
 
-// RecoverNetwork schedules an immediate safety recheck when transient outage recovery is pending.
+// RecoverNetwork runs one rebound + safety verification cycle when transient outage recovery is due.
 func (s *Service) RecoverNetwork() {
-	if !s.dueRecoveryAttempt(time.Now()) {
+	due, attempt := s.dueRecoveryAttempt(time.Now())
+	if !due {
 		return
 	}
 	if s.deps.Proxy != nil {
@@ -99,7 +135,7 @@ func (s *Service) RecoverNetwork() {
 		gate := s.gate
 		s.mu.Unlock()
 		if gate != nil {
-			s.scheduleNetworkRecovery(*gate)
+			s.scheduleNetworkRecoveryWithAttempt(*gate, attempt)
 		}
 		s.publishSafety()
 	}

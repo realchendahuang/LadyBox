@@ -1,0 +1,212 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AboutSettings, formatCooldownRemaining } from "./about-settings";
+import { AppUpdateButton, useAppUpdates } from "./app-updates";
+
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+const mockNative = vi.fn();
+let mockNativeAvailable = false;
+
+vi.mock("./api", () => ({
+  apiClient: {
+    GET: async (url: string) => ({
+      data: await mockGet(url),
+      response: { ok: true, status: 200 },
+    }),
+    POST: async (url: string) => ({
+      data: await mockPost(url),
+      response: { ok: true, status: 200 },
+    }),
+  },
+  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
+  native: (...args: unknown[]) => mockNative(...args),
+  nativeAvailable: () => mockNativeAvailable,
+}));
+
+function makeClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function AppUpdatesHarness() {
+  const updates = useAppUpdates();
+  return <AppUpdateButton updates={updates} />;
+}
+
+describe("AboutSettings & AppUpdates", () => {
+  afterEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+    mockNative.mockReset();
+    mockNativeAvailable = false;
+    vi.useRealTimers();
+  });
+
+  it("deduplicates identical source/release errors, runs recursive cooldown timer past 60s, and permits manual retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const baseNow = Date.parse("2026-11-30T08:00:00Z");
+    vi.setSystemTime(baseNow);
+
+    const shared404 =
+      "更新源找不到请求的版本或安装包（HTTP 404）。请稍后检查更新；需要手动安装时，请核对 LadyBox 发布页面中的对应平台文件。";
+    const retryAtIso = new Date(baseNow + 150_000).toISOString();
+
+    mockGet.mockResolvedValue({ version: "0.1.8", commit: "abcdef1234567890" });
+    mockPost
+      .mockResolvedValueOnce({
+        build: { version: "0.1.8", commit: "abcdef1234567890" },
+        checkedAt: new Date(baseNow).toISOString(),
+        source: { status: "error", error: shared404, retryAt: retryAtIso },
+        release: { status: "error", error: shared404, retryAt: retryAtIso },
+      })
+      .mockResolvedValueOnce({
+        build: { version: "0.1.8", commit: "abcdef1234567890" },
+        checkedAt: new Date(baseNow + 10_000).toISOString(),
+        source: { status: "current", commit: "abcdef1234567890" },
+        release: { status: "current", version: "0.1.8" },
+      });
+
+    expect(formatCooldownRemaining(30_000)).toBe("30 秒");
+    expect(formatCooldownRemaining(150_000)).toBe("3 分钟");
+    expect(formatCooldownRemaining(6 * 3600_000 - 60_000)).toBe("5 小时 59 分钟");
+
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings />
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("v0.1.8")).toBeInTheDocument();
+
+    // First check returns identical 404 on both source and release
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Error text must appear ONLY ONCE on screen, not duplicated in both rows
+    expect(screen.getAllByText(shared404)).toHaveLength(1);
+    expect(screen.getByText(/重试冷却：3 分钟/)).toBeInTheDocument();
+
+    // Button stays enabled for manual retry during cooldown
+    const retryBtn = screen.getByRole("button", { name: "重试检查" });
+    expect(retryBtn).toBeEnabled();
+
+    // Advance past first 60s -> recursive timer updates remaining time (still cooling down)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.getByText(/重试冷却：2 分钟/)).toBeInTheDocument();
+
+    // Advance past 150s -> cooldown finishes completely (proves recursive schedule() didn't stall at 60s)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(95_000);
+    });
+    expect(screen.queryByText(/重试冷却：/)).toBeNull();
+    expect(screen.getByRole("button", { name: "检查更新" })).toBeEnabled();
+
+    // Trigger manual retry while cooling down (re-test 404 then click immediately)
+    mockPost.mockResolvedValueOnce({
+      build: { version: "0.1.8", commit: "abcdef1234567890" },
+      checkedAt: new Date(Date.now()).toISOString(),
+      source: {
+        status: "error",
+        error: shared404,
+        retryAt: new Date(Date.now() + 6 * 3600_000).toISOString(),
+      },
+      release: {
+        status: "error",
+        error: shared404,
+        retryAt: new Date(Date.now() + 6 * 3600_000).toISOString(),
+      },
+    });
+    mockPost.mockResolvedValueOnce({
+      build: { version: "0.1.8", commit: "abcdef1234567890" },
+      checkedAt: new Date(Date.now()).toISOString(),
+      source: { status: "current", commit: "abcdef1234567890" },
+      release: { status: "current", version: "0.1.8" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // Actually second mockPost call was the success one above; click again for 6h cooldown then manual retry
+    expect(screen.getByText(/已与主分支同步/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const manualRetry = screen.getByRole("button", { name: "重试检查" });
+    expect(manualRetry).toBeEnabled();
+    fireEvent.click(manualRetry);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mockPost).toHaveBeenCalledTimes(4);
+    expect(screen.getByText(/已是最新版/)).toBeInTheDocument();
+  });
+
+  it("blocks automatic AppUpdateButton polling during retryAt cooldown while allowing manual click retry", async () => {
+    mockNativeAvailable = true;
+    const futureRetry = new Date(Date.now() + 6 * 3600_000).toISOString();
+    mockNative.mockImplementation(async (_action: string, body: { operation: string }) => {
+      if (body.operation === "install") {
+        return {
+          phase: "downloading",
+          latestVersion: "0.1.9",
+          receivedBytes: 50,
+          totalBytes: 100,
+        };
+      }
+      return { phase: "idle" };
+    });
+
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <AppUpdatesHarness />
+      </QueryClientProvider>,
+    );
+
+    // Push failed state with 6h retryAt cooldown via native event bridge
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("cage-app-update", {
+          detail: {
+            phase: "failed",
+            latestVersion: "0.1.9",
+            message: "更新源找不到安装包（HTTP 404）",
+            retryAt: futureRetry,
+            retryable: true,
+          },
+        }),
+      );
+    });
+
+    const retryBtn = await screen.findByRole("button", { name: "重试更新" });
+    expect(retryBtn).toBeEnabled();
+
+    // Automatic focus re-check must stay suppressed by retryAt cooldown
+    mockNative.mockClear();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(mockNative).not.toHaveBeenCalledWith("appUpdate", { operation: "check" });
+
+    // Manual click bypasses frontend retryAt cooldown and invokes install
+    fireEvent.click(retryBtn);
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "install" });
+    });
+  });
+});

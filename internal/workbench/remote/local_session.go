@@ -133,7 +133,13 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 		return nil, errors.New("本机服务重定向已拒绝")
 	}
 	if rw, ok := response.Body.(io.ReadWriteCloser); ok {
-		response.Body = &cancelReadWriteCloser{ReadWriteCloser: rw, finish: finish}
+		wrapped := &cancelReadWriteCloser{ReadWriteCloser: rw}
+		stopClose := context.AfterFunc(ctx, func() { _ = wrapped.closeUnderlying() })
+		wrapped.finish = func() {
+			stopClose()
+			finish()
+		}
+		response.Body = wrapped
 	} else {
 		response.Body = &cancelReadCloser{ReadCloser: response.Body, finish: finish}
 	}
@@ -162,20 +168,29 @@ func (b *cancelReadCloser) Close() error {
 
 type cancelReadWriteCloser struct {
 	io.ReadWriteCloser
-	finish func()
-	once   sync.Once
+	finish    func()
+	closeOnce sync.Once
+	closeErr  error
+	finOnce   sync.Once
+}
+
+func (b *cancelReadWriteCloser) closeUnderlying() error {
+	b.closeOnce.Do(func() {
+		b.closeErr = b.ReadWriteCloser.Close()
+	})
+	return b.closeErr
 }
 
 func (b *cancelReadWriteCloser) Read(p []byte) (int, error) {
 	n, e := b.ReadWriteCloser.Read(p)
 	if e != nil {
-		b.once.Do(b.finish)
+		b.finOnce.Do(b.finish)
 	}
 	return n, e
 }
 
 func (b *cancelReadWriteCloser) Close() error {
-	err := b.ReadWriteCloser.Close()
-	b.once.Do(b.finish)
+	err := b.closeUnderlying()
+	b.finOnce.Do(b.finish)
 	return err
 }

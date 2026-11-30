@@ -3,20 +3,26 @@ import { apiClient, unwrapApi } from "../../api";
 import { queryKeys } from "../../api/query-client";
 import type { components } from "../../api/schema";
 
-export type ArmorReport = components["schemas"]["ArmorReport"];
 export type ArmorModule = components["schemas"]["ArmorModule"];
+export type ArmorReport = components["schemas"]["ArmorReport"];
 export type ArmorAlert = components["schemas"]["ArmorAlert"];
 export type ArmorApplyRequest = components["schemas"]["ArmorApplyRequest"];
 export type ArmorApplyResponse = components["schemas"]["ArmorApplyResponse"];
 
 export const armorQueryKey = queryKeys.safety.armor();
 
-export function useArmorReport(enabled: boolean) {
+export interface UseArmorReportOptions {
+  /** Whether to run the 30s background polling interval (defaults to true). */
+  poll?: boolean;
+}
+
+export function useArmorReport(enabled: boolean, options?: UseArmorReportOptions) {
+  const poll = options?.poll ?? true;
   return useQuery<ArmorReport | null>({
     queryKey: armorQueryKey,
     enabled,
     staleTime: 15_000,
-    refetchInterval: enabled ? 30_000 : false,
+    refetchInterval: enabled && poll ? 30_000 : false,
     retry: false,
     queryFn: async ({ signal }) => {
       try {

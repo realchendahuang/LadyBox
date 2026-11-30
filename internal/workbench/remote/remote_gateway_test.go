@@ -413,7 +413,7 @@ func TestClientContextKeepsLocalSessionAndOriginBoundary(t *testing.T) {
 	}
 }
 
-func TestRemoteIdentityPersistsAndCorruptionDoesNotReplaceIt(t *testing.T) {
+func TestRemoteIdentityPersistsAndQuarantinesCorruptFile(t *testing.T) {
 	profile := t.TempDir()
 	first, err := EnsureRemoteInstance(profile)
 	if err != nil {
@@ -427,17 +427,73 @@ func TestRemoteIdentityPersistsAndCorruptionDoesNotReplaceIt(t *testing.T) {
 	if err != nil || first == other {
 		t.Fatal("different instances share an identity", err)
 	}
+
 	path := filepath.Join(profile, "remote-instance.json")
-	corrupt := []byte(`{"id":"invalid"}`)
-	if err := os.WriteFile(path, corrupt, 0600); err != nil {
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{name: "invalid_id", payload: []byte(`{"id":"invalid"}`)},
+		{name: "truncated_json", payload: []byte(`{"id":"abc`)},
+		{name: "zero_bytes", payload: []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caseProfile := t.TempDir()
+			casePath := filepath.Join(caseProfile, "remote-instance.json")
+			if err := os.WriteFile(casePath, tc.payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			regen, err := EnsureRemoteInstance(caseProfile)
+			if err != nil {
+				t.Fatalf("EnsureRemoteInstance should recover from %s, got err=%v", tc.name, err)
+			}
+			if !core.IsValidRemoteInstanceID(regen) {
+				t.Fatalf("regenerated ID invalid: %q", regen)
+			}
+			matches, globErr := filepath.Glob(casePath + ".corrupt.*")
+			if globErr != nil || len(matches) != 1 {
+				t.Fatalf("expected 1 quarantined backup for %s, got %v (err=%v)", tc.name, matches, globErr)
+			}
+			preserved, readErr := os.ReadFile(matches[0])
+			if readErr != nil || string(preserved) != string(tc.payload) {
+				t.Fatalf("quarantined backup did not preserve original bytes: got=%q want=%q err=%v", string(preserved), string(tc.payload), readErr)
+			}
+			// Subsequent load returns the persisted regenerated ID stably.
+			stable, err := EnsureRemoteInstance(caseProfile)
+			if err != nil || stable != regen {
+				t.Fatalf("regenerated ID did not persist: got=%q want=%q err=%v", stable, regen, err)
+			}
+		})
+	}
+
+	// Symlink file must still be rejected without touching target.
+	symProfile := t.TempDir()
+	targetFile := filepath.Join(symProfile, "outside.json")
+	if err := os.WriteFile(targetFile, []byte(`{"id":"invalid"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureRemoteInstance(profile); err == nil {
-		t.Fatal("corrupt identity was accepted")
+	symPath := filepath.Join(symProfile, "remote-instance.json")
+	if err := os.Symlink(targetFile, symPath); err == nil {
+		if _, err := EnsureRemoteInstance(symProfile); err == nil {
+			t.Fatal("symlink remote-instance.json must be rejected")
+		}
 	}
-	retained, _ := os.ReadFile(path)
-	if string(retained) != string(corrupt) {
-		t.Fatal("corrupt identity was silently replaced")
+	_ = path
+}
+
+func TestRemoteManifestReportsAudioFalse(t *testing.T) {
+	h := newTestHarness(t, nil, nil)
+	w := h.request(http.MethodGet, "/api/remote/manifest", "", "", true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/remote/manifest got %d: %s", w.Code, w.Body.String())
+	}
+	var entry RemoteEntry
+	if err := json.Unmarshal(w.Body.Bytes(), &entry); err != nil {
+		t.Fatal(err)
+	}
+	audio, ok := entry.Capabilities["audio"]
+	if !ok || audio {
+		t.Fatalf("expected manifest capabilities.audio == false, got present=%v val=%v (%+v)", ok, audio, entry.Capabilities)
 	}
 }
 

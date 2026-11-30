@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -51,9 +53,35 @@ func BrowserFileName(name string) bool {
 // ValidBrowserFileName is an alias for BrowserFileName.
 func ValidBrowserFileName(name string) bool { return BrowserFileName(name) }
 
-// BrowserDownloadName validates a downloaded filename against traversal/control characters.
+var windowsReservedFileNames = map[string]struct{}{
+	"con": {}, "prn": {}, "aux": {}, "nul": {},
+	"com1": {}, "com2": {}, "com3": {}, "com4": {}, "com5": {}, "com6": {}, "com7": {}, "com8": {}, "com9": {},
+	"lpt1": {}, "lpt2": {}, "lpt3": {}, "lpt4": {}, "lpt5": {}, "lpt6": {}, "lpt7": {}, "lpt8": {}, "lpt9": {},
+}
+
+func isUnsafeFileNameRune(r rune) bool {
+	return r < 32 || r == 127 || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r)
+}
+
+// BrowserDownloadName validates a downloaded filename against traversal, control
+// characters, Unicode Cf/BiDi spoofing characters, Windows forbidden characters,
+// trailing dot/space, and reserved device names.
 func BrowserDownloadName(name string) bool {
-	return name != "" && len(name) <= 1024 && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00\r\n")
+	if name == "" || len(name) > 1024 || name == "." || name == ".." || !utf8.ValidString(name) {
+		return false
+	}
+	if strings.ContainsAny(name, `/\:*?"<>|`) || strings.ContainsFunc(name, isUnsafeFileNameRune) {
+		return false
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return false
+	}
+	stem := name
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	_, reserved := windowsReservedFileNames[strings.ToLower(strings.TrimRight(stem, " ."))]
+	return !reserved
 }
 
 // ValidBrowserDownloadName is an alias for BrowserDownloadName.
@@ -413,7 +441,7 @@ func ValidateHostProjectData(root, profile string) error {
 		}
 		for _, dir := range private {
 			if cage.StoragePathsOverlap(root, dir) {
-				return errors.New("Cage 配置、环境存储及备份不能共享")
+				return errors.New("LadyBox 配置、环境存储及备份不能共享")
 			}
 		}
 	}
@@ -447,14 +475,14 @@ func ValidateWorkspace(path, profile string) (string, error) {
 	}
 	if executable, e := os.Executable(); e == nil {
 		if real, e := paths.Resolve(executable); e == nil && cage.StorageContains(abs, real) {
-			return "", errors.New("不能共享正在运行的工作台程序所在目录。请将安装版 Cage 放在项目外，并重启控制服务后选择此项目。")
+			return "", errors.New("不能共享正在运行的工作台程序所在目录。请将安装版 LadyBox 放在项目外，并重启控制服务后选择此项目。")
 		}
 	}
 	if mounts.UnderName(filepath.ToSlash(abs), nil) {
 		return "", errors.New("请选择项目根目录，不要共享 Git 等版本控制元数据目录")
 	}
 	if paths.Equal(abs, home) || filepath.Dir(abs) == abs {
-		return "", errors.New("请选择具体项目，不要共享主目录、Cage 配置或包含配置的上级目录")
+		return "", errors.New("请选择具体项目，不要共享主目录、LadyBox 配置或包含配置的上级目录")
 	}
 	private, err := PrivateProjectDirectories(profile)
 	if err != nil {
@@ -462,7 +490,7 @@ func ValidateWorkspace(path, profile string) (string, error) {
 	}
 	for _, dir := range private {
 		if cage.StoragePathsOverlap(abs, dir) {
-			return "", errors.New("Cage 配置、环境存储、迁移备份及其上级目录不能共享给虚拟机")
+			return "", errors.New("LadyBox 配置、环境存储、迁移备份及其上级目录不能共享给隔离环境")
 		}
 	}
 	if err := ValidateHostProjectData(abs, profile); err != nil {

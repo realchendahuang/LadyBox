@@ -48,6 +48,7 @@ const diskImageCachingMode = vz.DiskImageCachingModeCached
 
 type virtualMachineWrapper struct {
 	*vz.VirtualMachine
+	hotplug *virtioFSHotplugPool
 	mu      sync.Mutex
 	stopped bool
 }
@@ -61,17 +62,20 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 		return nil, nil, nil, err
 	}
 
-	machine, err := createVM(ctx, inst)
+	machine, hotplug, err := createVM(ctx, inst)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
 	err = machine.Start()
 	if err != nil {
+		if hotplug != nil {
+			hotplug.Close()
+		}
 		return nil, nil, nil, err
 	}
 
-	wrapper := &virtualMachineWrapper{VirtualMachine: machine, stopped: false}
+	wrapper := &virtualMachineWrapper{VirtualMachine: machine, hotplug: hotplug, stopped: false}
 	notifySSHLocalPortAccessible := make(chan any)
 	sendErrCh := make(chan error)
 
@@ -160,7 +164,11 @@ func startVM(ctx context.Context, inst *limatype.Instance, sshLocalPort int, onV
 					logrus.Info("[VZ] - vm state change: stopped")
 					wrapper.mu.Lock()
 					wrapper.stopped = true
+					stoppedHotplug := wrapper.hotplug
 					wrapper.mu.Unlock()
+					if stoppedHotplug != nil {
+						stoppedHotplug.Close()
+					}
 					_ = usernetClient.UnExposeSSH(inst.SSHLocalPort)
 					if stopUsernet != nil {
 						stopUsernet()
@@ -215,50 +223,51 @@ func startUsernet(ctx context.Context, inst *limatype.Instance) (*usernet.Client
 	return usernet.NewClient(endpointSock, subnetIP), cancel, err
 }
 
-func createVM(ctx context.Context, inst *limatype.Instance) (*vz.VirtualMachine, error) {
+func createVM(ctx context.Context, inst *limatype.Instance) (*vz.VirtualMachine, *virtioFSHotplugPool, error) {
 	vmConfig, err := createInitialConfig(inst)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err = attachPlatformConfig(inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err = attachSerialPort(inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err = attachNetwork(ctx, inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err = attachDisks(ctx, inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err = attachDisplay(inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	if err = attachFolderMounts(inst, vmConfig); err != nil {
-		return nil, err
+	hotplugTags, err := attachFolderMounts(inst, vmConfig)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	if err = attachAudio(inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err = attachOtherDevices(inst, vmConfig); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	validated, err := vmConfig.Validate()
 	if !validated || err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return vz.NewVirtualMachine(vmConfig)
+	return newVirtualMachineWithHotplug(vmConfig, hotplugTags)
 }
 
 // createVMForMacInstaller is similar to createVM but only used for VZMacOSInstaller.
@@ -737,8 +746,9 @@ func directorySharingDevicesMacOS(origMounts []limatype.Mount) ([]vz.DirectorySh
 	return []vz.DirectorySharingDeviceConfiguration{config}, nil
 }
 
-func attachFolderMounts(inst *limatype.Instance, vmConfig *vz.VirtualMachineConfiguration) error {
+func attachFolderMounts(inst *limatype.Instance, vmConfig *vz.VirtualMachineConfiguration) ([]string, error) {
 	var mounts []vz.DirectorySharingDeviceConfiguration
+	var hotplugTags []string
 	if *inst.Config.MountType == limatype.VIRTIOFS {
 		var err error
 		// "generic" sharing devices are still mountable on macOS, but such mounts are
@@ -747,9 +757,12 @@ func attachFolderMounts(inst *limatype.Instance, vmConfig *vz.VirtualMachineConf
 			mounts, err = directorySharingDevicesMacOS(inst.Config.Mounts)
 		} else {
 			mounts, err = directorySharingDevicesGeneric(inst.Config.Mounts)
+			if err == nil && *inst.Config.OS == limatype.LINUX {
+				mounts, hotplugTags, err = appendVirtioFSHotplugDevices(mounts)
+			}
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -771,7 +784,7 @@ func attachFolderMounts(inst *limatype.Instance, vmConfig *vz.VirtualMachineConf
 	if len(mounts) > 0 {
 		vmConfig.SetDirectorySharingDevicesVirtualMachineConfiguration(mounts)
 	}
-	return nil
+	return hotplugTags, nil
 }
 
 func attachAudio(inst *limatype.Instance, config *vz.VirtualMachineConfiguration) error {

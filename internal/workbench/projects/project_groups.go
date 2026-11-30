@@ -11,19 +11,45 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 func (s *Service) readSharedProjects() (sharedProjects, error) {
 	var saved sharedProjects
-	data, err := os.ReadFile(filepath.Join(s.profile(), "projects.json"))
+	path := filepath.Join(s.profile(), "projects.json")
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return saved, nil
 	}
-	if err == nil {
-		err = json.Unmarshal(data, &saved)
+	if err != nil {
+		return saved, err
 	}
-	return saved, err
+	if cage.IsEmptyJSON(data) {
+		if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+			return saved, qErr
+		}
+		return sharedProjects{}, nil
+	}
+	if err = json.Unmarshal(data, &saved); err != nil {
+		if cage.IsCorruptJSON(err) {
+			if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+				return saved, qErr
+			}
+			return sharedProjects{}, nil
+		}
+		return sharedProjects{}, err
+	}
+	return saved, nil
+}
+
+func findMatchingProjectPath(list []string, target string) (string, bool) {
+	for _, item := range list {
+		if equalProjectPath(item, target) {
+			return item, true
+		}
+	}
+	return "", false
 }
 
 // ProjectGroups returns all configured multi-folder groups alongside ungrouped standalone grants.
@@ -37,25 +63,30 @@ func (s *Service) ProjectGroups() ([]core.ProjectGroup, error) {
 		return nil, err
 	}
 	groups := []core.ProjectGroup{}
-	covered := map[string]bool{}
+	covered := []string{}
 	for _, group := range saved.Groups {
-		if !slices.Contains(paths, group.Workspace) {
+		canonicalWorkspace, ok := findMatchingProjectPath(paths, group.Workspace)
+		if !ok {
 			continue
 		}
-		folders := []string{group.Workspace}
+		group.Workspace = canonicalWorkspace
+		folders := []string{canonicalWorkspace}
 		for _, folder := range group.Folders {
-			if slices.Contains(paths, folder) && !slices.Contains(folders, folder) {
-				folders = append(folders, folder)
+			canonicalFolder, ok := findMatchingProjectPath(paths, folder)
+			if ok && !containsProjectPath(folders, canonicalFolder) {
+				folders = append(folders, canonicalFolder)
 			}
 		}
 		group.Folders = folders
 		groups = append(groups, group)
 		for _, folder := range folders {
-			covered[folder] = true
+			if !containsProjectPath(covered, folder) {
+				covered = append(covered, folder)
+			}
 		}
 	}
 	for _, p := range paths {
-		if !covered[p] {
+		if !containsProjectPath(covered, p) {
 			groups = append(groups, core.ProjectGroup{Workspace: p, Name: filepath.Base(p), Folders: []string{p}})
 		}
 	}
@@ -69,7 +100,7 @@ func (s *Service) ProjectFolders(workspace string) ([]string, error) {
 		return nil, err
 	}
 	for _, group := range groups {
-		if slices.Contains(group.Folders, workspace) {
+		if containsProjectPath(group.Folders, workspace) {
 			return group.Folders, nil
 		}
 	}
@@ -84,7 +115,7 @@ func (s *Service) ProjectAdditionalDirectories(workspace string) ([]string, erro
 	}
 	var directories []string
 	for _, folder := range folders {
-		if folder == workspace {
+		if equalProjectPath(folder, workspace) {
 			continue
 		}
 		if _, err := s.ProjectWorkspace(folder); err != nil {
@@ -142,38 +173,39 @@ func (s *Service) saveProject(c *gin.Context) {
 			core.RequestError(c, s.logger, err)
 			return
 		}
-		if !slices.Contains(folders, path) {
+		if !containsProjectPath(folders, path) {
 			folders = append(folders, path)
 		}
 	}
 	var previous *core.ProjectGroup
 	if input.Workspace != "" {
 		for _, group := range groups {
-			if group.Workspace == input.Workspace {
+			if equalProjectPath(group.Workspace, input.Workspace) {
 				value := group
 				previous = &value
+				input.Workspace = group.Workspace
 				break
 			}
 		}
-		if previous == nil || !slices.Contains(folders, input.Workspace) {
+		if previous == nil || !containsProjectPath(folders, input.Workspace) {
 			core.AbortError(c, http.StatusBadRequest, "请保留项目的默认文件夹，以继续使用已有会话历史")
 			return
 		}
 	} else {
 		input.Workspace = folders[0]
-		if slices.ContainsFunc(saved.Groups, func(g core.ProjectGroup) bool { return g.Workspace == input.Workspace }) {
+		if slices.ContainsFunc(saved.Groups, func(g core.ProjectGroup) bool { return equalProjectPath(g.Workspace, input.Workspace) }) {
 			core.AbortError(c, http.StatusBadRequest, "默认文件夹已属于现有项目，请选择编辑该项目")
 			return
 		}
 	}
 	for _, group := range groups {
-		if group.Workspace == input.Workspace {
+		if equalProjectPath(group.Workspace, input.Workspace) {
 			continue
 		}
 		for _, folder := range folders {
 			// An existing single-folder project can join this group. Named or
 			// multi-folder groups must be edited explicitly to avoid stealing them.
-			if slices.Contains(group.Folders, folder) && slices.ContainsFunc(saved.Groups, func(g core.ProjectGroup) bool { return g.Workspace == group.Workspace }) {
+			if containsProjectPath(group.Folders, folder) && slices.ContainsFunc(saved.Groups, func(g core.ProjectGroup) bool { return equalProjectPath(g.Workspace, group.Workspace) }) {
 				core.AbortError(c, http.StatusBadRequest, "文件夹已绑定到项目“"+group.Name+"”，请先从该项目解绑")
 				return
 			}
@@ -182,14 +214,19 @@ func (s *Service) saveProject(c *gin.Context) {
 	removed := []string{}
 	if previous != nil {
 		for _, folder := range previous.Folders {
-			if !slices.Contains(folders, folder) {
+			if !containsProjectPath(folders, folder) {
 				removed = append(removed, folder)
 			}
 		}
 	}
 	var affected []string
 	if len(removed) > 0 {
-		affected = previous.Folders
+		affected = slices.Clone(previous.Folders)
+		for _, dep := range s.collectDependentChildren(removed) {
+			if !containsProjectPath(affected, dep) {
+				affected = append(affected, dep)
+			}
+		}
 	}
 	if err := s.checkProjectFoldersIdle(c.Request.Context(), affected, true); err != nil {
 		core.AbortError(c, http.StatusConflict, err.Error())
@@ -223,21 +260,21 @@ func (s *Service) saveProject(c *gin.Context) {
 			return
 		}
 	}
-	input.Folders = append([]string{input.Workspace}, slices.DeleteFunc(slices.Clone(folders), func(p string) bool { return p == input.Workspace })...)
+	input.Folders = append([]string{input.Workspace}, slices.DeleteFunc(slices.Clone(folders), func(p string) bool { return equalProjectPath(p, input.Workspace) })...)
 	// Preserve the legacy current grant even when it was never in paths.
 	paths, err := s.ProjectPaths()
 	if err != nil {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	saved.Paths = slices.DeleteFunc(paths, func(p string) bool { return slices.Contains(removed, p) })
-	saved.PendingRevoke = slices.DeleteFunc(saved.PendingRevoke, func(p string) bool { return slices.Contains(folders, p) })
+	saved.Paths = slices.DeleteFunc(paths, func(p string) bool { return containsProjectPath(removed, p) })
+	saved.PendingRevoke = slices.DeleteFunc(saved.PendingRevoke, func(p string) bool { return containsProjectPath(folders, p) })
 	for _, folder := range folders {
-		if !slices.Contains(saved.Paths, folder) {
+		if !containsProjectPath(saved.Paths, folder) {
 			saved.Paths = append(saved.Paths, folder)
 		}
 	}
-	index := slices.IndexFunc(saved.Groups, func(g core.ProjectGroup) bool { return g.Workspace == input.Workspace })
+	index := slices.IndexFunc(saved.Groups, func(g core.ProjectGroup) bool { return equalProjectPath(g.Workspace, input.Workspace) })
 	if index >= 0 {
 		saved.Groups[index] = input
 	} else {
@@ -251,7 +288,7 @@ func (s *Service) saveProject(c *gin.Context) {
 	}
 	virtioDetached := s.detachProjectFolders(removed)
 	for _, folder := range virtioDetached {
-		if !slices.Contains(saved.PendingRevoke, folder) {
+		if !containsProjectPath(saved.PendingRevoke, folder) {
 			saved.PendingRevoke = append(saved.PendingRevoke, folder)
 		}
 	}
@@ -260,5 +297,8 @@ func (s *Service) saveProject(c *gin.Context) {
 		return
 	}
 	committed = true
+	if s.deps.OnProjectsChanged != nil {
+		s.deps.OnProjectsChanged(slices.Clone(removed))
+	}
 	c.JSON(http.StatusOK, input)
 }

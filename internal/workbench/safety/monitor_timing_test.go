@@ -194,3 +194,61 @@ func TestMonitorNetworkThrottlesEdgeTraceAndRevokesOnHardOrRepeatedFailures(t *t
 		t.Fatalf("expected gate to close after %d consecutive exit probe failures, mode=%s", maxConsecutiveExitProbeErrors, gate.Status().Mode)
 	}
 }
+
+func TestMonitorTimingSuppressesSteadyHeartbeatAndLogsChangesOrSlowTicks(t *testing.T) {
+	h := newSafetyHarness(t)
+	h.rt.vmRunning.Store(true)
+	gate := h.startGate(t)
+
+	// Steady closed-gate MonitorSafety (monitor=safety) ticks must write 0 events to events.jsonl.
+	h.svc.MonitorSafety()
+	h.svc.MonitorSafety()
+	h.svc.MonitorSafety()
+	if events := readNetworkMonitorEvents(t, h.profile); len(events) != 0 {
+		t.Fatalf("expected 0 steady monitor=safety heartbeat logs, got %d: %+v", len(events), events)
+	}
+
+	// Gate mode transition (closed -> open) must log exactly one state-change event, then go silent again.
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := core.LoadConfig(h.configPath)
+	report := newSafetyReport(gate.Status(), cfg)
+	for i := range report.Checks {
+		report.Checks[i].State = cage.CheckPassed
+		report.Checks[i].Evidence = "ok"
+		report.Checks[i].CheckedAt = time.Now()
+	}
+	if err := gate.Grant(report); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h.svc.mu.Lock()
+	h.svc.lastTraceVerifiedAt = now
+	h.svc.nextTraceVerifyDelay = 20 * time.Minute
+	h.svc.lastTraceVerifiedIP = "8.8.8.8"
+	h.svc.lastTraceConfig = cfg.Fingerprint()
+	h.svc.lastExitProbeAt = now
+	h.svc.nextExitProbeDelay = 45 * time.Second
+	h.svc.mu.Unlock()
+
+	h.svc.MonitorSafety()
+	eventsAfterChange := readNetworkMonitorEvents(t, h.profile)
+	if len(eventsAfterChange) != 1 {
+		t.Fatalf("expected 1 event on closed->open state change, got %d: %+v", len(eventsAfterChange), eventsAfterChange)
+	}
+	h.svc.MonitorSafety()
+	h.svc.MonitorSafety()
+	if events := readNetworkMonitorEvents(t, h.profile); len(events) != 1 {
+		t.Fatalf("expected steady open-gate ticks to stay silent, got %d events", len(events))
+	}
+
+	// Slow tick (>= 2000ms) must still be recorded even with result=ok and skips=0.
+	slow := h.svc.newMonitorTiming("safety")
+	slow.setGateMode(cage.GateOpen)
+	slow.start = time.Now().Add(-2100 * time.Millisecond)
+	slow.record("ok", 0, nil)
+	if events := readNetworkMonitorEvents(t, h.profile); len(events) != 2 {
+		t.Fatalf("expected slow tick to be logged, got %d events", len(events))
+	}
+}

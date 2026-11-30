@@ -180,7 +180,7 @@ async function main() {
     return;
   }
   const result = await prepareReleaseAssets({ inputs: positionals, output: values.output });
-  console.log(`Prepared Cage ${result.version}: ${result.assets.length} verified assets and one SHA256SUMS in ${result.directory}`);
+  console.log(`Prepared LadyBox ${result.version}: ${result.assets.length} verified assets and one SHA256SUMS in ${result.directory}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -33,14 +32,17 @@ type guestdSession struct {
 	retryAt      time.Time
 	idle         *time.Timer
 	gen          uint64
+	closeGen     uint64
 	inFlight     int
-	uploadMu     sync.Mutex
+	uploadSem    chan struct{}
 	uploadedHash string
+	binaryLoader func(arch string) ([]byte, error)
 }
 
 func (g *guestdSession) close() {
 	g.mu.Lock()
 	g.gen++
+	g.closeGen++
 	if g.idle != nil {
 		g.idle.Stop()
 		g.idle = nil
@@ -50,6 +52,7 @@ func (g *guestdSession) close() {
 	g.client = nil
 	g.sess = nil
 	g.retryAt = time.Time{}
+	g.uploadedHash = ""
 	g.mu.Unlock()
 	if c != nil {
 		_ = c.Close()
@@ -102,17 +105,27 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 		g.mu.Unlock()
 		return nil, nil, errors.New("guestd temporarily unavailable")
 	}
+	startGen := g.gen
+	startCloseGen := g.closeGen
 	g.mu.Unlock()
 
 	client, sess, err := g.openGuestdStream(ctx, pool)
 	if err != nil {
 		g.mu.Lock()
-		g.retryAt = time.Now().Add(guestdRetryDelay)
+		if g.closeGen == startCloseGen {
+			g.retryAt = time.Now().Add(guestdRetryDelay)
+		}
 		g.mu.Unlock()
 		return nil, nil, err
 	}
 
 	g.mu.Lock()
+	if g.closeGen != startCloseGen {
+		g.mu.Unlock()
+		_ = client.Close()
+		_ = sess.Close()
+		return nil, nil, errors.New("guestd session closed during connect")
+	}
 	if g.client != nil && g.client.Alive() {
 		existing := g.client
 		g.inFlight++
@@ -124,6 +137,12 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 		_ = client.Close()
 		_ = sess.Close()
 		return existing, func() { g.releaseClient(gen) }, nil
+	}
+	if g.gen != startGen {
+		g.mu.Unlock()
+		_ = client.Close()
+		_ = sess.Close()
+		return nil, nil, errors.New("guestd session closed during connect")
 	}
 	g.gen++
 	gen := g.gen
@@ -155,7 +174,7 @@ func (g *guestdSession) releaseClient(gen uint64) {
 }
 
 func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, *ssh.Session, error) {
-	// Ensure binary exists (and matches embedded digest when available).
+	// Ensure binary exists (and matches embedded digest for the remote architecture when available).
 	_ = g.ensureGuestdBinary(ctx, pool)
 
 	sess, err := pool.NewSession(ctx)
@@ -173,10 +192,19 @@ func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Po
 		_ = sess.Close()
 		return nil, nil, err
 	}
-	if err := sess.Start("exec " + guestdPath + " --stdio"); err != nil {
+	stopStart := context.AfterFunc(ctx, func() {
 		_ = stdin.Close()
 		_ = sess.Close()
-		return nil, nil, err
+	})
+	startErr := sess.Start("exec " + guestdPath + " --stdio")
+	stopStart()
+	if startErr != nil {
+		_ = stdin.Close()
+		_ = sess.Close()
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		return nil, nil, startErr
 	}
 	closer := io.Closer(&guestdCloser{stdin: stdin, sess: sess})
 	client := guestd.NewClient(stdout, stdin, closer)
@@ -210,21 +238,75 @@ func (c *guestdCloser) Close() error {
 	return err
 }
 
-func (g *guestdSession) ensureGuestdBinary(ctx context.Context, pool *guestconn.Pool) error {
-	bin, err := guestd.Binary(runtime.GOARCH)
-	if err != nil || len(bin) == 0 {
-		return err
+func normalizeGuestArch(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "x86_64", "amd64":
+		return "amd64", nil
+	case "aarch64", "arm64", "arm64v8":
+		return "arm64", nil
+	default:
+		return "", fmt.Errorf("unsupported guest arch %q", strings.TrimSpace(raw))
 	}
-	sum := sha256.Sum256(bin)
-	wantHash := hex.EncodeToString(sum[:])
+}
 
-	// Serialize concurrent binary check/upload calls so parallel RPCs do not race
-	// to upload duplicate temporary files into /tmp.
-	g.uploadMu.Lock()
-	defer g.uploadMu.Unlock()
-	if g.uploadedHash == wantHash {
+func runSSHSessionOutput(ctx context.Context, sess *ssh.Session, cmd string) ([]byte, error) {
+	stop := context.AfterFunc(ctx, func() {
+		_ = sess.Close()
+	})
+	defer stop()
+	out, err := sess.Output(cmd)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return out, err
+}
+
+func runSSHSession(ctx context.Context, sess *ssh.Session, cmd string) error {
+	stop := context.AfterFunc(ctx, func() {
+		_ = sess.Close()
+	})
+	defer stop()
+	err := sess.Run(cmd)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (g *guestdSession) loadBinary(arch string) ([]byte, error) {
+	if g.binaryLoader != nil {
+		return g.binaryLoader(arch)
+	}
+	return guestd.Binary(arch)
+}
+
+func (g *guestdSession) ensureGuestdBinary(ctx context.Context, pool *guestconn.Pool) error {
+	g.mu.Lock()
+	if g.uploadedHash != "" {
+		g.mu.Unlock()
 		return nil
 	}
+	if g.uploadSem == nil {
+		g.uploadSem = make(chan struct{}, 1)
+	}
+	sem := g.uploadSem
+	g.mu.Unlock()
+
+	// Serialize concurrent binary check/upload calls while respecting caller ctx cancellation.
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	g.mu.Lock()
+	if g.uploadedHash != "" {
+		g.mu.Unlock()
+		return nil
+	}
+	startGen := g.gen
+	g.mu.Unlock()
 
 	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -232,10 +314,39 @@ func (g *guestdSession) ensureGuestdBinary(ctx context.Context, pool *guestconn.
 	if err != nil {
 		return err
 	}
-	out, _ := checkSess.Output(fmt.Sprintf("if [ -x %s ]; then sha256sum %s | awk '{print $1}'; fi", guestdPath, guestdPath))
+	checkCmd := fmt.Sprintf("uname -m && if [ -x %s ]; then sha256sum %s | awk '{print $1}'; fi", guestdPath, guestdPath)
+	out, checkErr := runSSHSessionOutput(checkCtx, checkSess, checkCmd)
 	_ = checkSess.Close()
-	if strings.TrimSpace(string(out)) == wantHash {
-		g.uploadedHash = wantHash
+	if checkErr != nil {
+		return checkErr
+	}
+
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) == 0 {
+		return errors.New("empty remote arch response")
+	}
+	guestArch, err := normalizeGuestArch(lines[0])
+	if err != nil {
+		return err
+	}
+	remoteHash := ""
+	if len(lines) > 1 {
+		remoteHash = strings.TrimSpace(lines[1])
+	}
+
+	bin, err := g.loadBinary(guestArch)
+	if err != nil || len(bin) == 0 {
+		return err
+	}
+	sum := sha256.Sum256(bin)
+	wantHash := hex.EncodeToString(sum[:])
+
+	if remoteHash == wantHash {
+		g.mu.Lock()
+		if g.gen == startGen {
+			g.uploadedHash = wantHash
+		}
+		g.mu.Unlock()
 		return nil
 	}
 
@@ -248,10 +359,14 @@ func (g *guestdSession) ensureGuestdBinary(ctx context.Context, pool *guestconn.
 	defer uploadSess.Close()
 	uploadSess.Stdin = bytes.NewReader(bin)
 	installCmd := fmt.Sprintf(`tmp=$(mktemp /tmp/.ws-sessiond.XXXXXX); trap 'rm -f "$tmp"' EXIT; cat > "$tmp" && chmod 0755 "$tmp" && sudo install -D -m 0755 "$tmp" %s && sudo rm -f /usr/local/bin/ladybox-guestd`, guestdPath)
-	if err := uploadSess.Run(installCmd); err != nil {
+	if err := runSSHSession(uploadCtx, uploadSess, installCmd); err != nil {
 		return err
 	}
-	g.uploadedHash = wantHash
+	g.mu.Lock()
+	if g.gen == startGen {
+		g.uploadedHash = wantHash
+	}
+	g.mu.Unlock()
 	return nil
 }
 

@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -96,6 +98,7 @@ type fakeSafety struct {
 	gateClient       *cage.GateClient
 	gateErr          error
 	checkErr         error
+	checkCalls       int
 	monitorCalls     int
 	cancelCalls      int
 	revokeCalls      int
@@ -108,6 +111,7 @@ type fakeSafety struct {
 func (f *fakeSafety) RunSafetyCheck() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.checkCalls++
 	return f.checkErr
 }
 func (f *fakeSafety) MonitorSafety() {
@@ -277,13 +281,15 @@ func (f *fakeProxy) IncompleteExitSamples(string, error, core.NetworkObservation
 }
 
 type fakeProjects struct {
-	mu           sync.Mutex
-	paths        []string
-	groups       []core.ProjectGroup
-	errors       []core.ProjectShareError
-	ensureErr    error
-	closedShares int
-	restored     int
+	mu              sync.Mutex
+	paths           []string
+	groups          []core.ProjectGroup
+	errors          []core.ProjectShareError
+	mountModes      map[string]string
+	virtioFSUpgrade bool
+	ensureErr       error
+	closedShares    int
+	restored        int
 }
 
 func (f *fakeProjects) ProjectPaths() ([]string, error) {
@@ -307,7 +313,24 @@ func (f *fakeProjects) ProjectErrors() []core.ProjectShareError {
 	defer f.mu.Unlock()
 	return append([]core.ProjectShareError{}, f.errors...)
 }
-func (f *fakeProjects) ProjectShareCount() int                           { return len(f.paths) }
+func (f *fakeProjects) ProjectShareCount() int { return len(f.paths) }
+func (f *fakeProjects) ProjectMountModes() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.mountModes) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(f.mountModes))
+	for k, v := range f.mountModes {
+		out[k] = v
+	}
+	return out
+}
+func (f *fakeProjects) VirtioFSUpgradeAvailable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.virtioFSUpgrade
+}
 func (f *fakeProjects) CLIWorkspace(raw string) string                   { return raw }
 func (f *fakeProjects) ConnectProject(ws string, _ bool) (string, error) { return ws, nil }
 func (f *fakeProjects) EnsureProjectShare(string) error                  { return f.ensureErr }
@@ -698,12 +721,12 @@ func TestOpenAPISpecAndControlWSEvents(t *testing.T) {
 		t.Fatal("expected populated OpenAPI 3.1 spec")
 	}
 	for _, requiredPath := range []string{
-		"/api/status", "/api/settings", "/api/settings/probe", "/api/start", "/api/stop", "/api/restore",
+		"/api/status", "/api/settings", "/api/settings/probe", "/api/start", "/api/stop", "/api/restart", "/api/restore",
 		"/api/client/about", "/api/appearance",
 		"/api/diagnostics", "/api/diagnostics/events", "/api/diagnostics/export",
 		"/api/environment/initialization", "/api/environment/versions", "/api/environment/update", "/api/environment/tools",
 		"/api/environment/guest-profile", "/api/environment/guest-profile/preview",
-		"/api/environment/cache/inventory", "/api/environment/cache/clean", "/api/environment/cache/restore",
+		"/api/environment/cache/inventory", "/api/environment/cache/clean", "/api/environment/cache/restore", "/api/environment/cache/purge",
 		"/api/environment/storage", "/api/environment/storage/recover",
 		"/api/environment/resources",
 	} {
@@ -731,4 +754,403 @@ func TestOpenAPISpecAndControlWSEvents(t *testing.T) {
 		t.Fatalf("unexpected diagnostics payload: %#v", last)
 	}
 	_ = slices.Contains([]string{}, "")
+}
+
+func TestUnifiedMonitorSuppressesSteadyStateLogChurn(t *testing.T) {
+	h := newTestHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	var ticks int
+	go h.svc.runUnifiedMonitor(ctx, 5*time.Millisecond, func(timing *monitorTiming) bool {
+		ticks++
+		if ticks >= 5 {
+			cancel()
+		}
+		return false
+	})
+	<-ctx.Done()
+	// Give goroutine a moment to exit cleanly.
+	time.Sleep(15 * time.Millisecond)
+
+	rawLog, err := os.ReadFile(filepath.Join(h.svc.profile, "logs", "events.jsonl"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	monitorEvents := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
+		if line == "" {
+			continue
+		}
+		var ev diagnostics.Event
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Source == "network-monitor" {
+			monitorEvents++
+		}
+	}
+	if monitorEvents > 1 {
+		t.Fatalf("expected at most 1 initial monitor record during steady-state ticks, got %d", monitorEvents)
+	}
+
+	var f monitorLogFilter
+	fast := &monitorTiming{result: "completed"}
+	if !f.shouldRecord(fast, false, false, 0, 10*time.Millisecond) {
+		t.Fatal("first tick should be recorded")
+	}
+	if f.shouldRecord(fast, false, false, 0, 10*time.Millisecond) {
+		t.Fatal("identical steady-state fast tick should be suppressed")
+	}
+	if !f.shouldRecord(fast, false, false, 0, slowMonitorTickThreshold) {
+		t.Fatal("slow tick should be recorded")
+	}
+	if !f.shouldRecord(fast, true, true, 0, 10*time.Millisecond) {
+		t.Fatal("ready state transition should be recorded")
+	}
+	busy := &monitorTiming{result: "operation_lock_busy"}
+	if !f.shouldRecord(busy, true, false, 1, 10*time.Millisecond) {
+		t.Fatal("first lock skip should be recorded")
+	}
+	if f.shouldRecord(busy, true, false, 2, 10*time.Millisecond) {
+		t.Fatal("second consecutive lock skip should be throttled")
+	}
+	if !f.shouldRecord(busy, true, false, 3, 10*time.Millisecond) {
+		t.Fatal("third consecutive lock skip should be recorded")
+	}
+}
+
+func TestPreferencesConcurrentSavesAvoidLostUpdate(t *testing.T) {
+	h := newTestHarness(t)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			if err := h.svc.SaveWorkspace("/tmp/ws-final"); err != nil {
+				t.Errorf("SaveWorkspace %d: %v", idx, err)
+			}
+		}(i)
+		go func(idx int) {
+			defer wg.Done()
+			if err := h.svc.SaveBrowserHomeURL("https://claude.ai/"); err != nil {
+				t.Errorf("SaveBrowserHomeURL %d: %v", idx, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	raw, err := os.ReadFile(filepath.Join(h.svc.profile, "workbench.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted core.Preferences
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Workspace != "/tmp/ws-final" || persisted.BrowserHomeURL != "https://claude.ai/" {
+		t.Fatalf("lost update detected on disk: %+v", persisted)
+	}
+}
+
+func TestBuildLockStandardResolutionScriptUsesGuestProfileAndPreservesFlags(t *testing.T) {
+	h := newTestHarness(t)
+	gp, err := guestprofile.CreateForPlatform(h.svc.profile, guestprofile.Options{
+		Username:        "alice99",
+		BrowserUsername: "clairew35",
+		GPUBackend:      "virgl",
+	}, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lockOnScript, err := h.svc.buildLockStandardResolutionScript(true)
+	if err != nil {
+		t.Fatalf("buildLockStandardResolutionScript(true) failed: %v", err)
+	}
+	if strings.Contains(lockOnScript, "/home/webuser/") {
+		t.Fatalf("lock=true script leaked hardcoded /home/webuser/: %s", lockOnScript)
+	}
+	for _, want := range []string{
+		gp.BrowserHomePath() + "/.vnc/passwd",
+		"-hw3d -drinode /dev/dri/renderD128",
+		"-DisableBasicAuth",
+		"-SendCutText=0",
+		"-geometry 1920x1080",
+		"parse_service_execstart",
+		"atomic_write",
+	} {
+		if !strings.Contains(lockOnScript, want) {
+			t.Fatalf("lock=true script missing %q:\n%s", want, lockOnScript)
+		}
+	}
+
+	lockOffScript, err := h.svc.buildLockStandardResolutionScript(false)
+	if err != nil {
+		t.Fatalf("buildLockStandardResolutionScript(false) failed: %v", err)
+	}
+	for _, want := range []string{
+		"sudo rm -f /etc/systemd/system/ws-display.service.d/10-standard-res.conf",
+		"-DisableBasicAuth",
+		"-SendCutText=0",
+		"parse_service_execstart",
+	} {
+		if !strings.Contains(lockOffScript, want) {
+			t.Fatalf("lock=false script missing %q:\n%s", want, lockOffScript)
+		}
+	}
+}
+
+func TestBuildLockStandardResolutionScriptPythonExecStartCases(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	h := newTestHarness(t)
+	gp, err := guestprofile.CreateForPlatform(h.svc.profile, guestprofile.Options{
+		Username:        "alice99",
+		BrowserUsername: "clairew35",
+		GPUBackend:      "virgl",
+	}, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockOnScript, err := h.svc.buildLockStandardResolutionScript(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = "<<'PYDISPLAY'\n"
+	s := strings.Index(lockOnScript, head)
+	if s < 0 {
+		t.Fatalf("missing PYDISPLAY heredoc in script")
+	}
+	rest := lockOnScript[s+len(head):]
+	e := strings.Index(rest, "\nPYDISPLAY")
+	if e < 0 {
+		t.Fatalf("unterminated PYDISPLAY heredoc")
+	}
+	pyCode := rest[:e]
+
+	fallbackPrefix := "CAGE_FALLBACK_EXEC='"
+	fs := strings.Index(lockOnScript, fallbackPrefix)
+	if fs < 0 {
+		t.Fatal("missing CAGE_FALLBACK_EXEC")
+	}
+	fRest := lockOnScript[fs+len(fallbackPrefix):]
+	fe := strings.Index(fRest, "'")
+	if fe < 0 {
+		t.Fatal("unterminated CAGE_FALLBACK_EXEC")
+	}
+	fallbackExec := fRest[:fe]
+
+	cases := []struct {
+		name     string
+		unit     string
+		lock     string
+		wantUnit []string
+		wantDrop []string
+		noDropin bool
+	}{
+		{
+			name: "continuation_lines_and_eol_noWebsocket_and_geometry_equals",
+			unit: "[Unit]\nDescription=Display\n[Service]\nExecStart=/usr/local/bin/ws-log-run \\\n  /usr/bin/Xkasmvnc :77 -hw3d \\\n  # inline comment\n  -geometry=1440x900 \\\n  -PasswordFile " + gp.BrowserHomePath() + "/.vnc/passwd \\\n  -noWebsocket\nRestart=always\n",
+			lock: "1",
+			wantUnit: []string{
+				"ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -hw3d -geometry=1440x900 -PasswordFile " + gp.BrowserHomePath() + "/.vnc/passwd -noWebsocket -DisableBasicAuth -SendCutText=0",
+				"Restart=always",
+			},
+			wantDrop: []string{
+				"[Service]\nExecStart=\nExecStart=",
+				"-hw3d",
+				"-geometry 1920x1080",
+				"-DisableBasicAuth",
+				"-SendCutText=0",
+				gp.BrowserHomePath() + "/.vnc/passwd",
+			},
+		},
+		{
+			name: "missing_geometry_inserts_1920x1080",
+			unit: "[Service]\nExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -depth 24 -noWebsocket\n",
+			lock: "1",
+			wantUnit: []string{
+				"-noWebsocket -DisableBasicAuth -SendCutText=0",
+			},
+			wantDrop: []string{
+				"/usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -noWebsocket -DisableBasicAuth -SendCutText=0",
+			},
+		},
+		{
+			name: "missing_unit_uses_virgl_fallback_exec",
+			unit: "",
+			lock: "1",
+			wantDrop: []string{
+				"-hw3d -drinode /dev/dri/renderD128 -geometry 1920x1080",
+				gp.BrowserHomePath() + "/.vnc/passwd",
+				"-DisableBasicAuth",
+				"-SendCutText=0",
+			},
+		},
+		{
+			name: "lock_off_still_upgrades_unit_without_writing_dropin",
+			unit: "[Service]\nExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 2880x1800 -noWebsocket\n",
+			lock: "0",
+			wantUnit: []string{
+				"-geometry 2880x1800 -noWebsocket -DisableBasicAuth -SendCutText=0",
+			},
+			noDropin: true,
+		},
+		{
+			name: "unterminated_quote_in_unit_falls_back_safely_lock_on",
+			unit: "[Service]\nExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -name \"unterminated -geometry 1440x900\n",
+			lock: "1",
+			wantUnit: []string{
+				`-name "unterminated`,
+			},
+			wantDrop: []string{
+				"-hw3d -drinode /dev/dri/renderD128 -geometry 1920x1080",
+				gp.BrowserHomePath() + "/.vnc/passwd",
+				"-DisableBasicAuth",
+				"-SendCutText=0",
+			},
+		},
+		{
+			name: "unterminated_quote_in_unit_lock_off_does_not_crash",
+			unit: "[Service]\nExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -name 'unterminated\n",
+			lock: "0",
+			wantUnit: []string{
+				`-name 'unterminated`,
+			},
+			noDropin: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			unitPath := filepath.Join(dir, "ws-display.service")
+			dropinPath := filepath.Join(dir, "ws-display.service.d", "10-standard-res.conf")
+			if tc.unit != "" {
+				if err := os.WriteFile(unitPath, []byte(tc.unit), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runOnce := func() {
+				cmd := exec.Command("python3", "-c", pyCode)
+				cmd.Env = append(os.Environ(),
+					"CAGE_DISPLAY_UNIT="+unitPath,
+					"CAGE_DISPLAY_DROPIN="+dropinPath,
+					"CAGE_LOCK_STANDARD_RESOLUTION="+tc.lock,
+					"CAGE_FALLBACK_EXEC="+fallbackExec,
+				)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("PYDISPLAY failed: %v\n%s", err, out)
+				}
+			}
+			runOnce()
+			var unitAfter1, dropAfter1 []byte
+			if tc.unit != "" {
+				var err error
+				unitAfter1, err = os.ReadFile(unitPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range tc.wantUnit {
+					if !strings.Contains(string(unitAfter1), want) {
+						t.Fatalf("unit missing %q:\n%s", want, unitAfter1)
+					}
+				}
+			}
+			if tc.noDropin {
+				if _, err := os.Stat(dropinPath); !os.IsNotExist(err) {
+					t.Fatalf("expected no drop-in for lock=0, stat=%v", err)
+				}
+			} else {
+				var err error
+				dropAfter1, err = os.ReadFile(dropinPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range tc.wantDrop {
+					if !strings.Contains(string(dropAfter1), want) {
+						t.Fatalf("drop-in missing %q:\n%s", want, dropAfter1)
+					}
+				}
+			}
+			// Second execution must be idempotent.
+			runOnce()
+			if tc.unit != "" {
+				unitAfter2, _ := os.ReadFile(unitPath)
+				if string(unitAfter2) != string(unitAfter1) {
+					t.Fatalf("unit rewrite not idempotent:\n1:\n%s\n2:\n%s", unitAfter1, unitAfter2)
+				}
+			}
+			if !tc.noDropin {
+				dropAfter2, _ := os.ReadFile(dropinPath)
+				if string(dropAfter2) != string(dropAfter1) {
+					t.Fatalf("drop-in rewrite not idempotent:\n1:\n%s\n2:\n%s", dropAfter1, dropAfter2)
+				}
+			}
+		})
+	}
+}
+
+func TestExitPolicyChangeHotAppliesWithoutRestartingVM(t *testing.T) {
+	h := newTestHarness(t)
+
+	// Configure a managed proxy so RequireManagedProxy passes and ExitPolicy validation runs.
+	p, err := managedproxy.Load(h.svc.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlNodes := "proxies:\n  - {name: tokyo-1, type: socks5, server: 127.0.0.1, port: 1081}\n"
+	if err := p.Import("residential", "", []byte(yamlNodes), "res", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	p.Selected = p.Sources[0].Nodes[0].ID
+	p.Revision = "rev-1"
+	if err := p.Save(h.svc.profile); err != nil {
+		t.Fatal(err)
+	}
+	cfg := cage.DefaultConfig()
+	cfg.ProxyURL = p.Endpoint()
+	cfg.ProxyRevision = p.Revision
+	cfg.ExitPolicy = cage.ExitPolicy{Mode: "dynamic", Scope: "any"}.Normalized()
+	if err := core.WritePrivate(h.svc.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark VM running & ready, and intercept any cage stop/up invocation.
+	h.svc.SetReady(true)
+	var cageCalls [][]string
+	h.svc.runCageHook = func(args ...string) error {
+		cageCalls = append(cageCalls, append([]string(nil), args...))
+		return nil
+	}
+	h.proxy.probeLoc = core.Location{
+		IP:          "203.0.113.42",
+		CountryCode: "JP",
+		Timezone:    cfg.Timezone,
+		ASN:         "AS2516 KDDI",
+	}
+
+	nextCfg := cfg
+	nextCfg.ExitPolicy = cage.ExitPolicy{
+		Mode:        "dynamic",
+		Scope:       "country",
+		CountryCode: "JP",
+	}.Normalized()
+	prefs := h.svc.GetPreferences()
+
+	if err := h.svc.Apply(core.SavedProfile{Config: nextCfg, Preferences: prefs}, true); err != nil {
+		t.Fatalf("Apply ExitPolicy hot change failed: %v", err)
+	}
+	if len(cageCalls) != 0 {
+		t.Fatalf("ExitPolicy-only change must not stop or restart VM, got cage calls: %v", cageCalls)
+	}
+	h.proxy.mu.Lock()
+	savedCount := len(h.proxy.savedConfigs)
+	h.proxy.mu.Unlock()
+	if savedCount != 1 {
+		t.Fatalf("expected SaveExitPolicyConfig called once, got %d", savedCount)
+	}
+	h.safety.mu.Lock()
+	safetyChecks := h.safety.checkCalls
+	h.safety.mu.Unlock()
+	if safetyChecks != 1 {
+		t.Fatalf("expected Safety.RunSafetyCheck() called once for hot apply, got %d", safetyChecks)
+	}
 }

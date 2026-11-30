@@ -200,7 +200,13 @@ func (b *projectBridge) ProjectAdditionalDirectories(workspace string) ([]string
 func (b *projectBridge) ProjectErrors() []core.ProjectShareError {
 	return b.s.projectsSvc.ProjectErrors()
 }
-func (b *projectBridge) ProjectShareCount() int         { return b.s.projectsSvc.ProjectShareCount() }
+func (b *projectBridge) ProjectShareCount() int { return b.s.projectsSvc.ProjectShareCount() }
+func (b *projectBridge) ProjectMountModes() map[string]string {
+	return b.s.projectsSvc.ProjectMountModes()
+}
+func (b *projectBridge) VirtioFSUpgradeAvailable() bool {
+	return b.s.projectsSvc.VirtioFSUpgradeAvailable()
+}
 func (b *projectBridge) CLIWorkspace(raw string) string { return b.s.projectsSvc.CLIWorkspace(raw) }
 func (b *projectBridge) ConnectProject(workspace string, add bool) (string, error) {
 	return b.s.projectsSvc.ConnectProject(workspace, add)

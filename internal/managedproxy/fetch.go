@@ -266,9 +266,26 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string) ([]byte, str
 	if err != nil || len(b) > MaxImport {
 		return nil, "", errors.New("订阅下载中断或超过 8 MiB")
 	}
+	if looksLikeHTMLResponse(res.Header.Get("Content-Type"), b) {
+		return nil, "", errors.New("订阅服务器返回了 HTML 网页而非 Clash/Mihomo 节点配置，可能是订阅已过期、触发 Cloudflare/人机验证或链接不正确；请核对订阅地址")
+	}
 	usage := "" // Keep only known numeric metadata; never echo arbitrary headers.
 	if raw := res.Header.Get("Subscription-Userinfo"); len(raw) < 300 {
 		usage = usageSummary(raw)
 	}
 	return b, usage, nil
+}
+
+func looksLikeHTMLResponse(contentType string, body []byte) bool {
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml") {
+		return true
+	}
+	trimmed := bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
+	trimmed = bytes.TrimSpace(trimmed)
+	if len(trimmed) == 0 {
+		return false
+	}
+	prefix := strings.ToLower(string(trimmed[:min(len(trimmed), 64)]))
+	return strings.HasPrefix(prefix, "<!doctype html") || strings.HasPrefix(prefix, "<html")
 }

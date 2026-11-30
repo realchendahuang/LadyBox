@@ -854,11 +854,16 @@ const server = http.createServer(async (req, res) => {
       res.end("{}");
       return;
     }
-    let text = "";
+    const maxBodyBytes = req.url === "/paste-image" ? 28 * 1024 * 1024 : req.url === "/paste-text" ? 12 * 1024 * 1024 + 4096 : 65536;
+    const chunks = [];
+    let bodyBytes = 0;
     for await (const chunk of req) {
-      text += chunk;
-      if (text.length > (req.url === "/paste-image" ? 28 * 1024 * 1024 : req.url === "/paste-text" ? 12 * 1024 * 1024 + 4096 : 65536)) throw new Error("Request too large");
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bodyBytes += buf.length;
+      if (bodyBytes > maxBodyBytes) throw new Error("Request too large");
+      chunks.push(buf);
     }
+    const text = chunks.length ? Buffer.concat(chunks, bodyBytes).toString("utf8") : "";
     const input = JSON.parse(text || "{}");
     // Ahead of the queue below: a scroll does not wait for a tab operation.
     if (req.url === "/wheel") { res.end(JSON.stringify(await browserWheel.deliver(input))); return; }
@@ -1045,6 +1050,8 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ error: error.message }));
   }
 });
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 server.listen(18500, "127.0.0.1");
 (async () => {
   // A cold guest can spend several seconds initializing the sandbox and fonts.
@@ -1074,12 +1081,27 @@ server.listen(18500, "127.0.0.1");
     await cdp("Page.navigate", { url: homeURL }, await session(activeId));
   ready = true;
 })().catch(error => {
+  if (shuttingDown) {
+    process.exit(0);
+  }
   console.error("Browser startup failed:", error.message);
   process.exit(1);
 });
-process.on("SIGTERM", () => {
+function handleShutdownSignal() {
+  if (shuttingDown) return;
   shuttingDown = true;
+  for (const res of events) {
+    try {
+      res.end();
+    } catch {}
+  }
+  events.clear();
   server.close();
+  if (typeof server.closeAllConnections === "function") {
+    server.closeAllConnections();
+  }
   cdp("Browser.close").catch(() => {});
-  setTimeout(() => process.exit(0), 2000).unref();
-});
+  setTimeout(() => process.exit(0), 2000);
+}
+process.on("SIGTERM", handleShutdownSignal);
+process.on("SIGINT", handleShutdownSignal);

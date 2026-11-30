@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -498,6 +503,7 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 		"/api/launch",
 		"/api/handoff",
 		"/api/status",
+		"/api/restart",
 		"/api/settings",
 		"/api/proxy",
 		"/api/safety/check",
@@ -537,5 +543,396 @@ func TestOpenAPI31CompletenessAndExport(t *testing.T) {
 		if err := ExportOpenAPISpec(dest); err != nil {
 			t.Fatalf("ExportOpenAPISpec(%q): %v", dest, err)
 		}
+	}
+}
+
+func TestQuiesceBrowserOnExitSwitchWaitsForAuditPortAndSkipsWhenPrepared(t *testing.T) {
+	t.Run("restarts ws-browser and waits for 127.0.0.1:18500 on normal exit switch", func(t *testing.T) {
+		var commands []string
+		restarted := quiesceBrowserOnExitSwitch(context.Background(), false, func(_ context.Context, cmd string) ([]byte, error) {
+			commands = append(commands, cmd)
+			if strings.Contains(cmd, "systemctl restart ws-browser") {
+				return []byte("restarted"), nil
+			}
+			return nil, nil
+		})
+		if !restarted {
+			t.Fatal("expected quiescedBrowser=true when ws-browser was active and restarted")
+		}
+		if len(commands) != 2 {
+			t.Fatalf("expected 2 commands (dns flush + restart/wait), got %d: %v", len(commands), commands)
+		}
+		if !strings.Contains(commands[1], "127.0.0.1/18500") {
+			t.Fatalf("expected ws-browser restart command to wait for 127.0.0.1:18500 readiness, got: %s", commands[1])
+		}
+	})
+
+	t.Run("skips redundant ws-browser restart when atomicSwitchAccount already prepared browser", func(t *testing.T) {
+		var commands []string
+		restarted := quiesceBrowserOnExitSwitch(context.Background(), true, func(_ context.Context, cmd string) ([]byte, error) {
+			commands = append(commands, cmd)
+			return nil, nil
+		})
+		if restarted {
+			t.Fatal("expected quiescedBrowser=false when browser was already prepared by atomic switch")
+		}
+		for _, cmd := range commands {
+			if strings.Contains(cmd, "systemctl restart ws-browser") {
+				t.Fatalf("must not double-restart ws-browser during atomic switch: %s", cmd)
+			}
+		}
+	})
+}
+
+func TestInterruptOnCancelRunsBeforePlatformGuardRemoteRouting(t *testing.T) {
+	upstreamEntered := make(chan struct{})
+	upstreamReleased := make(chan struct{})
+	testDone := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(upstreamEntered)
+		bodyDone := make(chan struct{})
+		go func() {
+			defer close(bodyDone)
+			_, _ = io.Copy(io.Discard, r.Body)
+		}()
+		select {
+		case <-bodyDone:
+		case <-r.Context().Done():
+		case <-testDone:
+		}
+		close(upstreamReleased)
+	}))
+	defer upstream.Close()
+	defer close(testDone)
+
+	profile := t.TempDir()
+	s := newServer(serverOptions{
+		profile:      profile,
+		configPath:   filepath.Join(profile, "config.json"),
+		origin:       "http://localhost:17777",
+		token:        strings.Repeat("a", 64),
+		session:      strings.Repeat("b", 64),
+		desktopEntry: true,
+		localDesktop: &testDesktopLocalController{endpoint: upstream},
+	})
+	defer func() { _ = s.Close() }()
+
+	connID := s.remoteSvc.Gateway().SetActiveSessionForTest(context.Background(), &remote.Session{
+		Context:   context.Background(),
+		Origin:    upstream.URL,
+		Client:    upstream.Client(),
+		Transport: upstream.Client().Transport,
+		Manifest:  core.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("a", 64)},
+	})
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	defer cancelReq()
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+
+	req := httptest.NewRequest(http.MethodPost, s.origin+"/api/settings", pr).WithContext(reqCtx)
+	req.Header.Set("Origin", s.origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(core.ConnectionHeader, connID)
+	req.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, req)
+	}()
+
+	select {
+	case <-upstreamEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("remote forwarded request did not reach upstream")
+	}
+
+	cancelReq()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("InterruptOnCancel did not unwind blocked remote forwarded request promptly")
+	}
+	if _, err := pw.Write([]byte("after-cancel")); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("expected InterruptOnCancel to close request body before PlatformGuard, got write err=%v", err)
+	}
+	select {
+	case <-upstreamReleased:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream handler did not observe cancellation")
+	}
+}
+
+func TestDesktopGatewayDisconnectResetsIDERelaySessions(t *testing.T) {
+	ideListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ideListener.Close()
+	idePort := ideListener.Addr().(*net.TCPAddr).Port
+	ideOrigin := fmt.Sprintf("http://localhost:%d", idePort)
+
+	upIDEListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upIDEListener.Close()
+	upIDEPort := upIDEListener.Addr().(*net.TCPAddr).Port
+	upIDEOrigin := fmt.Sprintf("http://localhost:%d", upIDEPort)
+	upIDEHTTP := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ticket") != "" {
+			http.SetCookie(w, &http.Cookie{Name: fmt.Sprintf("cage_ide_session_%d", upIDEPort), Value: "upstream-session", Path: "/"})
+			http.Redirect(w, r, "/?folder=/workspace", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html><body>ide</body></html>")
+	})}
+	go func() { _ = upIDEHTTP.Serve(upIDEListener) }()
+	defer upIDEHTTP.Close()
+
+	upstreamWorkbench := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/ide/ticket" && r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"url":%q,"origin":%q,"port":%d}`, upIDEOrigin+"/?ticket=up-ticket-1&folder=/workspace", upIDEOrigin, upIDEPort)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstreamWorkbench.Close()
+
+	profile := t.TempDir()
+	s := newServer(serverOptions{
+		profile:      profile,
+		configPath:   filepath.Join(profile, "config.json"),
+		origin:       "http://localhost:17777",
+		idePort:      idePort,
+		ideOrigin:    ideOrigin,
+		token:        strings.Repeat("a", 64),
+		session:      strings.Repeat("b", 64),
+		desktopEntry: true,
+		localDesktop: &testDesktopLocalController{endpoint: upstreamWorkbench},
+	})
+	defer func() { _ = s.Close() }()
+
+	ideHTTP := &http.Server{Handler: s.ideSvc.ProxyHandler()}
+	go func() { _ = ideHTTP.Serve(ideListener) }()
+	defer ideHTTP.Close()
+
+	connID := s.remoteSvc.Gateway().SetActiveSessionForTest(context.Background(), &remote.Session{
+		Context:   context.Background(),
+		Origin:    upstreamWorkbench.URL,
+		Client:    upstreamWorkbench.Client(),
+		Transport: upstreamWorkbench.Client().Transport,
+		Manifest:  core.PublicManifest{Platform: "linux", InstanceID: strings.Repeat("a", 64)},
+	})
+
+	// Issue a gateway-relayed IDE ticket through /api/ide/ticket.
+	ticketReq := httptest.NewRequest(http.MethodPost, s.origin+"/api/ide/ticket", strings.NewReader(`{"workspace":"/workspace"}`))
+	ticketReq.Header.Set("Origin", s.origin)
+	ticketReq.Header.Set("Content-Type", "application/json")
+	ticketReq.Header.Set(core.ConnectionHeader, connID)
+	ticketReq.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	ticketRec := httptest.NewRecorder()
+	s.handler().ServeHTTP(ticketRec, ticketReq)
+	if ticketRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/ide/ticket = %d: %s", ticketRec.Code, ticketRec.Body.String())
+	}
+	var ticketResp struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(ticketRec.Body.Bytes(), &ticketResp); err != nil || ticketResp.URL == "" {
+		t.Fatalf("invalid ticket response: %s (%v)", ticketRec.Body.String(), err)
+	}
+
+	// Redeem the relay ticket for a gateway IDE session cookie.
+	noRedirect := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	redeemResp, err := noRedirect.Get(ticketResp.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = redeemResp.Body.Close()
+	var ideCookie *http.Cookie
+	for _, ck := range redeemResp.Cookies() {
+		if ck.Value != "" {
+			ideCookie = ck
+			break
+		}
+	}
+	if ideCookie == nil {
+		t.Fatalf("expected gateway IDE session cookie on ticket redeem, status=%d cookies=%v", redeemResp.StatusCode, redeemResp.Cookies())
+	}
+
+	// Verify session cookie works before disconnect.
+	okReq, _ := http.NewRequest(http.MethodGet, ideOrigin+"/", nil)
+	okReq.AddCookie(ideCookie)
+	okResp, err := noRedirect.Do(okReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 before disconnect, got %d", okResp.StatusCode)
+	}
+
+	// Disconnecting the desktop gateway must fire OnSelectionChanged -> ideSvc.ResetRelaySessions().
+	if err := s.remoteSvc.Gateway().Disconnect(context.Background(), remote.SwitchRequest{ConnectionID: connID}); err != nil {
+		t.Fatalf("Disconnect failed: %v", err)
+	}
+
+	staleReq, _ := http.NewRequest(http.MethodGet, ideOrigin+"/", nil)
+	staleReq.AddCookie(ideCookie)
+	staleResp, err := noRedirect.Do(staleReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = staleResp.Body.Close()
+	if staleResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after DesktopGateway Disconnect resets IDE relay sessions, got %d", staleResp.StatusCode)
+	}
+}
+
+func TestStartupSelfHealsCorruptConfigEnvironmentAndProjectsJSON(t *testing.T) {
+	const helperEnv = "CAGE_TEST_CORRUPT_JSON_BOOT_CONFIG"
+	if cfgPath := os.Getenv(helperEnv); cfgPath != "" {
+		if err := Serve(cfgPath); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	profile := t.TempDir()
+	cfgPath := filepath.Join(profile, "config.json")
+	envPath := filepath.Join(profile, "environment.json")
+	projPath := filepath.Join(profile, "projects.json")
+	initPath := filepath.Join(profile, "initialization.json")
+	appPath := filepath.Join(profile, "appearance.json")
+
+	// Seed 0-byte / truncated JSON across all startup-critical profile files.
+	if err := os.WriteFile(cfgPath, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envPath, []byte(`{"directory":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projPath, []byte(`{"paths":[`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(initPath, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(appPath, []byte(`{"mode":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupSelfHealsCorruptConfigEnvironmentAndProjectsJSON$", "-test.timeout=20s")
+	cmd.Env = append(os.Environ(), helperEnv+"="+cfgPath)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	finished := false
+	t.Cleanup(func() {
+		if !finished {
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		if t.Failed() {
+			t.Log(out.String())
+		}
+	})
+
+	var control core.ControlFile
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(filepath.Join(profile, "control.json"))
+		if err == nil && json.Unmarshal(data, &control) == nil && control.PID == cmd.Process.Pid {
+			break
+		}
+		select {
+		case err := <-done:
+			finished = true
+			t.Fatalf("Serve failed to boot with corrupt JSON files: %v\n%s", err, out.String())
+		default:
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if control.PID != cmd.Process.Pid {
+		t.Fatalf("Serve did not publish control.json within timeout\n%s", out.String())
+	}
+
+	origin := fmt.Sprintf("http://localhost:%d", control.Port)
+	base, _ := url.Parse(origin)
+	jar, _ := cookiejar.New(nil)
+	jar.SetCookies(base, []*http.Cookie{{Name: core.CookieName + "_" + base.Port() + "-desktop", Value: core.TrustedViewProof(control.Token), Path: "/"}})
+	client := &http.Client{Jar: jar, Timeout: 3 * time.Second}
+	call := func(method, path, body string) []byte {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s returned %d: %s (%v)", method, path, resp.StatusCode, data, err)
+		}
+		return data
+	}
+
+	var launch core.LaunchResponse
+	if err := json.Unmarshal(call(http.MethodPost, "/api/launch", fmt.Sprintf(`{"token":%q}`, control.Token)), &launch); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := url.Parse(launch.URL)
+	if err != nil || entry.Fragment == "" {
+		t.Fatalf("missing ticket in launch URL: %q", launch.URL)
+	}
+	call(http.MethodPost, "/api/session", fmt.Sprintf(`{"token":%q}`, entry.Fragment))
+
+	var status struct {
+		StorageRecovery core.StorageRecoveryView `json:"storage_recovery"`
+	}
+	if err := json.Unmarshal(call(http.MethodGet, "/api/status", ""), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.StorageRecovery.Required {
+		t.Fatalf("corrupt environment.json should have self-healed instead of entering storage recovery: %+v", status.StorageRecovery)
+	}
+	call(http.MethodGet, "/api/settings", "")
+	call(http.MethodGet, "/api/environment/initialization", "")
+	call(http.MethodGet, "/api/appearance", "")
+
+	for _, orig := range []string{cfgPath, envPath, projPath, initPath, appPath} {
+		matches, _ := filepath.Glob(orig + ".corrupt.*")
+		if len(matches) != 1 {
+			t.Fatalf("expected 1 quarantined backup for %s, got %v", filepath.Base(orig), matches)
+		}
+	}
+	cfg, err := core.LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("recovered config.json failed to load: %v", err)
+	}
+	if cfg.RequireManagedProxy(profile) == nil {
+		t.Fatalf("recovered config.json must stay fail-closed offline: %+v", cfg)
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 // A short native popup capture can hold the serialized RFB reader. Mouse
@@ -163,5 +164,61 @@ func TestVNCClosesBlockedTransportAndWaitsForReader(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type trackingGuestDialer struct {
+	fakeGuestExecutor
+	dialCalls atomic.Int32
+}
+
+func (d *trackingGuestDialer) DialGuestTCP(context.Context, string) (net.Conn, error) {
+	d.dialCalls.Add(1)
+	a, b := net.Pipe()
+	_ = b.Close()
+	return a, nil
+}
+
+func TestVNCRejectsNonUpgradeAndCrossOriginBeforeSideEffects(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	rt.setOrigin("http://localhost:17777")
+	var visibilityCalls atomic.Int32
+	guestAPI := &fakeGuestAPI{
+		fn: func(context.Context, string, string, string, []byte) ([]byte, error) {
+			visibilityCalls.Add(1)
+			return []byte(`{"ok":true}`), nil
+		},
+	}
+	dialer := &trackingGuestDialer{}
+	svc := New(Deps{Runtime: rt, Guest: dialer, GuestAPI: guestAPI})
+	handler := newTestRouter(rt, svc, "session-secret")
+
+	// Plain GET with valid session cookie must fail before AcquireBrowserView / DialGuestTCP.
+	req := httptest.NewRequest(http.MethodGet, rt.Origin()+"/api/vnc", nil)
+	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: "session-secret"})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("plain GET /api/vnc status = %d, want 400", w.Code)
+	}
+	if visibilityCalls.Load() != 0 || dialer.dialCalls.Load() != 0 {
+		t.Fatalf("plain GET caused side effects: visibility=%d dial=%d", visibilityCalls.Load(), dialer.dialCalls.Load())
+	}
+
+	// Cross-origin WebSocket upgrade must fail with 403 directly in handler before side effects.
+	direct := gin.New()
+	direct.GET("/api/vnc", svc.vnc)
+	wsReq := httptest.NewRequest(http.MethodGet, rt.Origin()+"/api/vnc", nil)
+	wsReq.Header.Set("Connection", "Upgrade")
+	wsReq.Header.Set("Upgrade", "websocket")
+	wsReq.Header.Set("Origin", "http://localhost:19999")
+	w2 := httptest.NewRecorder()
+	direct.ServeHTTP(w2, wsReq)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin WS /api/vnc status = %d, want 403", w2.Code)
+	}
+	if visibilityCalls.Load() != 0 || dialer.dialCalls.Load() != 0 {
+		t.Fatalf("cross-origin WS caused side effects: visibility=%d dial=%d", visibilityCalls.Load(), dialer.dialCalls.Load())
 	}
 }

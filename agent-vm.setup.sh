@@ -184,6 +184,24 @@ has_prebaked_image() {
   sudo test -f /root/.ws-image.json 2>/dev/null
 }
 
+append_unique_line() {
+  local file="$1" line="$2"
+  touch "$file"
+  if ! grep -qxF "$line" "$file" 2>/dev/null; then
+    printf '%s\n' "$line" >> "$file"
+  fi
+}
+
+append_unique_block() {
+  local file="$1" marker="$2"
+  touch "$file"
+  if ! grep -qF "$marker" "$file" 2>/dev/null; then
+    cat >> "$file"
+  else
+    cat >/dev/null
+  fi
+}
+
 echo "Installing base packages..."
 base_pkgs=(
   git curl jq zsh tmux
@@ -213,6 +231,12 @@ else
   fi
   apt_get update
   apt_get install -y --no-install-recommends "${base_pkgs[@]}"
+fi
+
+# Enable user_allow_other in /etc/fuse.conf so hot-added sshfs project mounts
+# using -o allow_other are permitted by fusermount3.
+if ! grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null && ! sudo grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null; then
+  printf '\nuser_allow_other\n' | sudo tee -a /etc/fuse.conf >/dev/null
 fi
 
 # sshfs 3.7.6 (and Debian's 3.7.3-1.2~deb13u1) refuses symlinks whose target
@@ -264,7 +288,7 @@ if [[ "$INSTALL_RUST" == "1" ]]; then
   echo "Installing Rust..."
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
   # shellcheck disable=SC2016
-  echo 'export PATH=$HOME/.cargo/bin:$PATH' >> ~/.zshenv
+  append_unique_line ~/.zshenv 'export PATH=$HOME/.cargo/bin:$PATH'
 fi
 
 # Set zsh as default shell
@@ -275,27 +299,27 @@ sudo chsh -s /usr/bin/zsh "$(whoami)"
 #
 # PATH additions go in ~/.zshenv only: every zsh reads it, and nothing in
 # Debian 13's /etc/zsh/{zprofile,zshrc} resets PATH afterwards.
-echo 'export PS1="%1~%% "' >> ~/.zshrc
+append_unique_line ~/.zshrc 'export PS1="%1~%% "'
 
 # Shell history, kept across sessions and restarts: zsh saves none unless told
 # where (#20). It lives on the VM's disk, where the agent can read it, like
 # everything else there. A command started with a space is left out of it.
-cat >> ~/.zshrc <<'ZSHRC'
+append_unique_block ~/.zshrc 'HISTFILE=~/.zsh_history' <<'ZSHRC'
 HISTFILE=~/.zsh_history
 HISTSIZE=10000
 SAVEHIST=10000
 setopt INC_APPEND_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE
 ZSHRC
 # shellcheck disable=SC2016
-echo 'export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH' >> ~/.zshenv
+append_unique_line ~/.zshenv 'export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH'
 # shellcheck disable=SC2016
-echo '[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }' >> ~/.zshenv
+append_unique_line ~/.zshenv '[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }'
 # Mirror PATH and ~/.agent-vm.env into bash login/interactive profiles so bash-launched
 # terminals (used by workbench shells & Claude CLI wrappers) see identical tooling as zsh.
-cat >> ~/.bashrc <<'BASHRC'
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }
-BASHRC
+# shellcheck disable=SC2016
+append_unique_line ~/.bashrc 'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"'
+# shellcheck disable=SC2016
+append_unique_line ~/.bashrc '[ -f "$HOME/.agent-vm.env" ] && { set -a; . "$HOME/.agent-vm.env"; set +a; }'
 if [ ! -f ~/.bash_profile ] || ! grep -q '\.bashrc' ~/.bash_profile 2>/dev/null; then
   # shellcheck disable=SC2016
   printf '\n[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >> ~/.bash_profile
@@ -337,9 +361,9 @@ else
   curl -fsSL https://mise.run | sh
 fi
 # shellcheck disable=SC2016
-echo 'eval "$(~/.local/bin/mise activate zsh)"' >> ~/.zshenv
+append_unique_line ~/.zshenv 'eval "$(~/.local/bin/mise activate zsh)"'
 # shellcheck disable=SC2016
-echo '[ -x "$HOME/.local/bin/mise" ] && eval "$("$HOME/.local/bin/mise" activate bash)"' >> ~/.bashrc
+append_unique_line ~/.bashrc '[ -x "$HOME/.local/bin/mise" ] && eval "$("$HOME/.local/bin/mise" activate bash)"'
 
 if [[ "$INSTALL_DOCKER" == "1" ]]; then
   if has_prebaked_image && ! packages_missing docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin pigz; then
@@ -401,9 +425,6 @@ if [[ "$INSTALL_CHROMIUM" == "1" ]]; then
      [ "$(dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null || true)" = "install ok installed" ] && \
      [ "$(dpkg-query -W -f='${Status}' xvfb 2>/dev/null || true)" = "install ok installed" ]; then
     echo "Chromium already present in pre-baked image."
-  elif [[ "${CLAUDE_CAGE:-}" == 1 ]] && cage_is_ubuntu; then
-    cage_install_chromium
-    chromium_binary=/usr/local/lib/workbench-browser/chromium
   else
     chromium_packages=(
       chromium chromium-l10n
@@ -456,7 +477,7 @@ if [[ "$INSTALL_CLAUDE" == "1" ]]; then
     fi
   fi
   # shellcheck disable=SC2016
-  echo 'export PATH=$HOME/.claude/local/bin:$PATH' >> ~/.zshenv
+  append_unique_line ~/.zshenv 'export PATH=$HOME/.claude/local/bin:$PATH'
 fi
 
 if [[ "$HAS_CLAUDE" == "1" && "${CLAUDE_CAGE:-}" != "1" ]]; then
@@ -490,7 +511,7 @@ if [[ "$INSTALL_OPENCODE" == "1" || "$INSTALL_CODE_OPENCODE" == "1" ]]; then
   echo "Installing OpenCode..."
   curl -fsSL https://opencode.ai/install | bash
   # shellcheck disable=SC2016
-  echo 'export PATH=$HOME/.opencode/bin:$PATH' >> ~/.zshenv
+  append_unique_line ~/.zshenv 'export PATH=$HOME/.opencode/bin:$PATH'
 fi
 
 if [[ "$INSTALL_CODEX" == "1" ]]; then
@@ -635,7 +656,11 @@ code_server_schemas() {
     level=(${next[@]+"${next[@]}"})
   done
   mkdir -p "$(dirname "$out")"
-  jq -sc '{"json.schemas": .}' "$dir/entries" > "$out"
+  if [[ ! -s "$dir/entries" ]] && [[ -s "$out" ]] && jq -e '.["json.schemas"]? | length > 0' "$out" >/dev/null 2>&1; then
+    echo "Keeping existing code-server JSON schemas."
+  else
+    jq -sc '{"json.schemas": .}' "$dir/entries" > "$out"
+  fi
   rm -rf "$dir"
 }
 
@@ -649,7 +674,11 @@ if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then
     curl -fsSL https://code-server.dev/install.sh | sh
   fi
   extensions=()
-  [[ "$INSTALL_CODE_CLAUDE" == "1" ]] && extensions+=(--install-extension anthropic.claude-code)
+  if [[ "${CLAUDE_CAGE:-}" == "1" && "$INSTALL_CODE_CLAUDE" == "1" ]]; then
+    cage_install_tool claude-ext
+  elif [[ "$INSTALL_CODE_CLAUDE" == "1" ]]; then
+    extensions+=(--install-extension anthropic.claude-code)
+  fi
   [[ "$INSTALL_CODE_OPENCODE" == "1" ]] && extensions+=(--install-extension sst-dev.opencode)
   [[ "$INSTALL_CODE_CODEX" == "1" ]] && extensions+=(--install-extension openai.chatgpt)
   [[ "$INSTALL_CODE_VIBE" == "1" ]] && extensions+=(--install-extension mistralai.mistral-vibe-code)
@@ -667,38 +696,51 @@ if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then
   # does not update itself. The rest is the look (dark theme, no secondary
   # side bar), the welcome page, tips, recommendations, experiments, online
   # settings search, and Claude's onboarding checklist.
-  mkdir -p "$HOME/.local/share/code-server/User"
-  jq -n --arg claude "$INSTALL_CODE_CLAUDE" '
-    {
-      "workbench.colorTheme": "Dark 2026",
-      "chat.disableAIFeatures": true,
-      "chat.mcp.gallery.enabled": false,
-      "telemetry.telemetryLevel": "off",
-      "telemetry.feedback.enabled": false,
-      "json.schemaDownload.enable": false,
-      "workbench.enableExperiments": false,
-      "workbench.settings.enableNaturalLanguageSearch": false,
-      "workbench.settings.showAISearchToggle": false,
-      "extensions.ignoreRecommendations": true,
-      "workbench.startupEditor": "none",
-      "workbench.tips.enabled": false,
-      "workbench.welcomePage.walkthroughs.openOnInstall": false,
-      "workbench.secondarySideBar.defaultVisibility": "hidden",
-      "remote.autoForwardPorts": false,
-      "update.mode": "none",
-      "update.showReleaseNotes": false
-    } + if $claude == "1" then {
-      "claudeCode.hideOnboarding": true
-    } else {} end' > "$HOME/.local/share/code-server/User/settings.json"
+  cs_user="$HOME/.local/share/code-server/User/settings.json"
+  mkdir -p "$(dirname "$cs_user")"
+  if has_prebaked_image && [[ -s "$cs_user" ]] && jq -e . "$cs_user" >/dev/null 2>&1; then
+    echo "Preserving pre-baked code-server user settings."
+  else
+    jq -n --arg claude "$INSTALL_CODE_CLAUDE" '
+      {
+        "workbench.colorTheme": "Dark 2026",
+        "chat.disableAIFeatures": true,
+        "chat.mcp.gallery.enabled": false,
+        "telemetry.telemetryLevel": "off",
+        "telemetry.feedback.enabled": false,
+        "json.schemaDownload.enable": false,
+        "workbench.enableExperiments": false,
+        "workbench.settings.enableNaturalLanguageSearch": false,
+        "workbench.settings.showAISearchToggle": false,
+        "extensions.ignoreRecommendations": true,
+        "workbench.startupEditor": "none",
+        "workbench.tips.enabled": false,
+        "workbench.welcomePage.walkthroughs.openOnInstall": false,
+        "workbench.secondarySideBar.defaultVisibility": "hidden",
+        "remote.autoForwardPorts": false,
+        "update.mode": "none",
+        "update.showReleaseNotes": false
+      } + if $claude == "1" then {
+        "claudeCode.hideOnboarding": true
+      } else {} end' > "$cs_user"
+  fi
   # The .deb's /usr/bin/code-server is a script running /usr/lib/code-server;
   # a standalone install is a link into its own directory.
   cs_root=/usr/lib/code-server
   if [[ ! -d "$cs_root/lib/vscode/extensions" ]]; then
     cs_root="$(dirname "$(dirname "$(readlink -f "$(command -v code-server)")")")"
   fi
-  echo "Downloading the JSON schemas the editor uses..."
   cs_machine="$HOME/.local/share/code-server/Machine/settings.json"
-  code_server_schemas "$cs_root/lib/vscode/extensions" "$cs_machine"
+  mkdir -p "$(dirname "$cs_machine")"
+  if has_prebaked_image; then
+    echo "Pre-baked image detected; skipping online JSON schema downloads."
+    if [[ ! -s "$cs_machine" ]] || ! jq -e . "$cs_machine" >/dev/null 2>&1; then
+      printf '{}\n' > "$cs_machine"
+    fi
+  else
+    echo "Downloading the JSON schemas the editor uses..."
+    code_server_schemas "$cs_root/lib/vscode/extensions" "$cs_machine"
+  fi
   # Claude's conversations start in bypass mode, as the managed settings above
   # do for the CLI. These keys are machine-scoped: code-server ignores them in
   # the user settings.

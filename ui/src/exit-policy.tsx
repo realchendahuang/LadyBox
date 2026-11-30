@@ -84,6 +84,7 @@ export function ExitPolicyFields({
         <SettingsRow
           label="出口探测"
           searchId="network.exitProbe"
+          responsiveStack
           meta={
             shown ? (
               <span className="inline-flex items-center gap-1.5 flex-wrap">
@@ -97,7 +98,7 @@ export function ExitPolicyFields({
             ) : undefined
           }
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center flex-wrap gap-1.5">
             <button type="button" className={BTN_QUIET} disabled={busy} onClick={onProbe}>
               {probing ? (
                 <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" />
@@ -112,6 +113,13 @@ export function ExitPolicyFields({
               disabled={
                 busy || !observation || (policy.mode === "dynamic" && policy.scope === "any")
               }
+              title={
+                !observation
+                  ? "请先点击「检测」获取当前出口信息"
+                  : policy.mode === "dynamic" && policy.scope === "any"
+                    ? "当前允许范围为「不限地区」，无需填入地区"
+                    : undefined
+              }
               onClick={bind}
             >
               填入
@@ -119,11 +127,7 @@ export function ExitPolicyFields({
           </div>
         </SettingsRow>
 
-        <SettingsRow
-          label="静态 IP"
-          meta="锁定单一固定出口 IPv4，防止会话中途漂移"
-          searchId="network.staticIp"
-        >
+        <SettingsRow label="静态 IP" searchId="network.staticIp">
           <input
             type="checkbox"
             role="switch"
@@ -136,11 +140,11 @@ export function ExitPolicyFields({
         </SettingsRow>
 
         {policy.mode === "static" ? (
-          <SettingsRow label="IPv4 地址" htmlFor="exit-static-ip">
+          <SettingsRow label="IPv4 地址" htmlFor="exit-static-ip" responsiveStack>
             <input
               id="exit-static-ip"
               aria-label="绑定的 IPv4 地址"
-              className={`${INPUT_BASE} w-[228px] h-8 px-3 text-sm font-mono`}
+              className={`${INPUT_BASE} w-full @[640px]:w-[228px] h-8 px-3 text-sm font-mono`}
               value={policy.ip}
               placeholder="首次使用自动绑定"
               spellCheck={false}
@@ -149,27 +153,27 @@ export function ExitPolicyFields({
           </SettingsRow>
         ) : (
           <>
-            <SettingsRow label="允许范围">
+            <SettingsRow label="允许范围" responsiveStack>
               <InlineSelect
                 aria-label="动态 IP 的允许范围"
                 value={policy.scope}
-                className="w-[196px] text-sm"
+                className="w-full @[640px]:w-[196px] text-sm"
                 onValueChange={(next) => update("scope", next)}
               >
                 <option value="city">同一城市</option>
-                <option value="region">同一州／省</option>
-                <option value="country">同一国家／地区</option>
+                <option value="region">同一州 / 省</option>
+                <option value="country">同一国家 / 地区</option>
                 <option value="any">不限地区</option>
               </InlineSelect>
             </SettingsRow>
 
             {policy.scope !== "any" && (
-              <SettingsRow label="国家／地区">
+              <SettingsRow label="国家 / 地区" responsiveStack>
                 <InlineSelect
                   editable
-                  aria-label="允许的国家／地区代码"
+                  aria-label="允许的国家 / 地区代码"
                   value={policy.country_code}
-                  className="w-[196px] text-sm"
+                  className="w-full @[640px]:w-[196px] text-sm"
                   onValueChange={(next) => update("country_code", next.toUpperCase())}
                   placeholder="例如 US"
                   spellCheck={false}
@@ -184,27 +188,27 @@ export function ExitPolicyFields({
             )}
 
             {policy.scope !== "any" && (policy.scope === "city" || policy.scope === "region") && (
-              <SettingsRow label="州／省" htmlFor="exit-region">
+              <SettingsRow label="州 / 省" htmlFor="exit-region" responsiveStack>
                 <input
                   id="exit-region"
-                  aria-label="所属州／省"
-                  className={`${INPUT_BASE} w-[196px] h-8 px-3 text-sm`}
+                  aria-label="所属州 / 省"
+                  className={`${INPUT_BASE} w-full @[640px]:w-[196px] h-8 px-3 text-sm`}
                   value={policy.region}
                   onChange={(e) => update("region", e.target.value)}
-                  placeholder="California"
+                  placeholder="例如：加利福尼亚（California）"
                 />
               </SettingsRow>
             )}
 
             {policy.scope === "city" && (
-              <SettingsRow label="城市" htmlFor="exit-city">
+              <SettingsRow label="城市" htmlFor="exit-city" responsiveStack>
                 <input
                   id="exit-city"
                   aria-label="允许的城市"
-                  className={`${INPUT_BASE} w-[196px] h-8 px-3 text-sm`}
+                  className={`${INPUT_BASE} w-full @[640px]:w-[196px] h-8 px-3 text-sm`}
                   value={policy.city}
                   onChange={(e) => update("city", e.target.value)}
-                  placeholder="Los Angeles"
+                  placeholder="例如：洛杉矶（Los Angeles）"
                 />
               </SettingsRow>
             )}
@@ -296,17 +300,17 @@ export function ExitPolicyFields({
                 onValueChange={(next) => update("scope", next)}
               >
                 <option value="city">同一城市</option>
-                <option value="region">同一州／省</option>
-                <option value="country">同一国家／地区</option>
-                <option value="any">不限地区（受限国家/地区除外）</option>
+                <option value="region">同一州 / 省</option>
+                <option value="country">同一国家 / 地区</option>
+                <option value="any">不限地区（受限国家 / 地区除外）</option>
               </InlineSelect>
             </div>
             {policy.scope !== "any" && (
               <div className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
-                <span>允许的国家／地区代码</span>
+                <span>允许的国家 / 地区代码</span>
                 <InlineSelect
                   editable
-                  aria-label="允许的国家／地区代码"
+                  aria-label="允许的国家 / 地区代码"
                   value={policy.country_code}
                   onValueChange={(next) => update("country_code", next.toUpperCase())}
                   placeholder="例如 US；留空首次绑定"
@@ -324,7 +328,7 @@ export function ExitPolicyFields({
           {policy.scope !== "any" && (policy.scope === "city" || policy.scope === "region") && (
             <div className="field-row grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
-                所属州／省
+                所属州 / 省
                 <input
                   className={INPUT_BASE}
                   value={policy.region}

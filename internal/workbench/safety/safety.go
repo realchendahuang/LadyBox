@@ -24,6 +24,7 @@ import (
 const (
 	controlWSSafetyTopic         = string(controlws.EventSafety)
 	safetyExportScopeDescription = "采样与运行时策略检查；不代表平台账号资格或完整隔离审计"
+	maxCachedLocations           = 256
 )
 
 // Deps supplies narrow cross-domain interfaces required by the safety domain service.
@@ -55,17 +56,17 @@ type Service struct {
 	bgCancel context.CancelFunc
 	bgGroup  errgroup.Group
 
-	mu                   sync.Mutex
-	networkPaused        bool
-	pauseVersion         uint64
-	proxyNetworkLost     bool
-	networkIntentError   string
-	exitProbeError       string
-	locationError        string
-	safetyError          string
-	monitorError         string
-	gate                 *cage.GateStatus
-	report               *cage.SafetyReport
+	mu                           sync.Mutex
+	networkPaused                bool
+	pauseVersion                 uint64
+	proxyNetworkLost             bool
+	networkIntentError           string
+	exitProbeError               string
+	locationError                string
+	safetyError                  string
+	monitorError                 string
+	gate                         *cage.GateStatus
+	report                       *cage.SafetyReport
 	exitIP                       string
 	verifiedAt                   time.Time
 	lastExitProbeAt              time.Time
@@ -76,15 +77,24 @@ type Service struct {
 	lastTraceConfig              string
 	consecutiveExitProbeFailures int
 	lastClockSyncAt              time.Time
-	location             *core.Location
-	locations            map[string]core.Location
-	terminalExit         map[string]core.NetworkObservation
-	browserExit          map[string]core.NetworkObservation
-	recovery             networkRecoveryState
-	consecutiveLockSkips int
-	checkCancel          context.CancelFunc
-	monitorCancel        context.CancelFunc
-	monitorInFlight      atomic.Bool
+	location                     *core.Location
+	locations                    map[string]core.Location
+	locationAccess               map[string]uint64
+	locationSeq                  uint64
+	terminalExit                 map[string]core.NetworkObservation
+	browserExit                  map[string]core.NetworkObservation
+	recovery                     networkRecoveryState
+	consecutiveLockSkips         int
+	checkCancel                  context.CancelFunc
+	monitorCancel                context.CancelFunc
+	monitorInFlight              atomic.Bool
+	gitGuardCacheAt              time.Time
+	gitGuardCacheKey             string
+	gitGuardCacheProjects        int
+	gitGuardCacheSecrets         int
+	gitGuardCacheIdentity        int
+	nonVZHardwareCache           hardwareRealismCacheEntry
+	lastMonitorState             map[string]string
 }
 
 var _ core.SafetyController = (*Service)(nil)
@@ -103,30 +113,30 @@ type SafetyExportResponse struct {
 }
 
 type guestObservation struct {
-	ProcessLocale       string                  `json:"process_locale,omitempty"`
-	SystemLocale        string                  `json:"system_locale,omitempty"`
-	SystemLanguage      string                  `json:"system_language,omitempty"`
-	TZ                  string                  `json:"tz"`
-	Lang                string                  `json:"lang"`
-	LCAll               string                  `json:"lc_all"`
-	SystemTimezone      string                  `json:"system_timezone"`
-	LocaleValid         bool                    `json:"locale_valid"`
-	LocaltimeTarget     string                  `json:"localtime_target,omitempty"`
-	UnixTimeMs          *int64                  `json:"unix_time_ms,omitempty"`
-	UTCOffsetExpected   *int                    `json:"utc_offset_expected,omitempty"`
-	UTCOffsetActual     *int                    `json:"utc_offset_actual,omitempty"`
-	UTCOffsetSystem     *int                    `json:"utc_offset_system,omitempty"`
-	PublicConnected     bool                    `json:"public_connected"`
-	ManagementConnected bool                    `json:"management_connected"`
-	IPv6Connected         bool                    `json:"ipv6_connected"`
-	IPv6DefaultRoutes     int                     `json:"ipv6_default_routes"`
-	IPv6LinkProbeAttempted bool                   `json:"ipv6_link_probe_attempted,omitempty"`
-	UDPAttempted          bool                    `json:"udp_attempted"`
-	PublicDNSAnswered   bool                    `json:"public_dns_answered"`
-	PrivateFile         string                  `json:"private_file"`
-	SharedFile          bool                    `json:"shared_file"`
-	Egress              core.NetworkObservation `json:"egress"`
-	DNS                 core.NetworkObservation `json:"dns"`
+	ProcessLocale          string                  `json:"process_locale,omitempty"`
+	SystemLocale           string                  `json:"system_locale,omitempty"`
+	SystemLanguage         string                  `json:"system_language,omitempty"`
+	TZ                     string                  `json:"tz"`
+	Lang                   string                  `json:"lang"`
+	LCAll                  string                  `json:"lc_all"`
+	SystemTimezone         string                  `json:"system_timezone"`
+	LocaleValid            bool                    `json:"locale_valid"`
+	LocaltimeTarget        string                  `json:"localtime_target,omitempty"`
+	UnixTimeMs             *int64                  `json:"unix_time_ms,omitempty"`
+	UTCOffsetExpected      *int                    `json:"utc_offset_expected,omitempty"`
+	UTCOffsetActual        *int                    `json:"utc_offset_actual,omitempty"`
+	UTCOffsetSystem        *int                    `json:"utc_offset_system,omitempty"`
+	PublicConnected        bool                    `json:"public_connected"`
+	ManagementConnected    bool                    `json:"management_connected"`
+	IPv6Connected          bool                    `json:"ipv6_connected"`
+	IPv6DefaultRoutes      int                     `json:"ipv6_default_routes"`
+	IPv6LinkProbeAttempted bool                    `json:"ipv6_link_probe_attempted,omitempty"`
+	UDPAttempted           bool                    `json:"udp_attempted"`
+	PublicDNSAnswered      bool                    `json:"public_dns_answered"`
+	PrivateFile            string                  `json:"private_file"`
+	SharedFile             bool                    `json:"shared_file"`
+	Egress                 core.NetworkObservation `json:"egress"`
+	DNS                    core.NetworkObservation `json:"dns"`
 
 	LinkLocalConnected     *bool               `json:"link_local_connected,omitempty"`
 	ProxyEndpointConnected *bool               `json:"proxy_endpoint_connected,omitempty"`
@@ -167,13 +177,14 @@ func New(deps Deps) *Service {
 	}
 	bgCtx, bgCancel := context.WithCancel(baseCtx)
 	return &Service{
-		deps:         deps,
-		logger:       logger,
-		bgCtx:        bgCtx,
-		bgCancel:     bgCancel,
-		locations:    make(map[string]core.Location),
-		terminalExit: make(map[string]core.NetworkObservation),
-		browserExit:  make(map[string]core.NetworkObservation),
+		deps:           deps,
+		logger:         logger,
+		bgCtx:          bgCtx,
+		bgCancel:       bgCancel,
+		locations:      make(map[string]core.Location),
+		locationAccess: make(map[string]uint64),
+		terminalExit:   make(map[string]core.NetworkObservation),
+		browserExit:    make(map[string]core.NetworkObservation),
 	}
 }
 
@@ -336,6 +347,22 @@ func (s *Service) pauseNetwork(c *gin.Context) {
 	c.JSON(http.StatusOK, SafetyPauseResponse{Paused: true})
 }
 
+func redactSafetyCheckForExport(chk cage.SafetyCheck) cage.SafetyCheck {
+	chk.ID = diagnostics.Redact(chk.ID)
+	chk.Title = diagnostics.Redact(chk.Title)
+	chk.Evidence = diagnostics.Redact(chk.Evidence)
+	chk.Remedy = diagnostics.Redact(chk.Remedy)
+	if chk.ID == "third_party_reputation" && strings.Contains(chk.Evidence, "[asn]") {
+		// Strip trailing ISP/carrier org names that follow the redacted ASN token.
+		if chk.State == cage.CheckFailed {
+			chk.Evidence = "检测到当前出口属于数据中心/云主机运营商（[asn]），运行消费级 Claude 订阅极易触发跳盾验证、绑卡拒付或新号封禁。"
+		} else {
+			chk.Evidence = "当前出口运营商 [asn] 未命中内置常见机房 ASN 名单，但不能证明为独享住宅 IP（请结合第三方纯净度检测确认）。"
+		}
+	}
+	return chk
+}
+
 func (s *Service) safetyExport(c *gin.Context) {
 	s.mu.Lock()
 	report := s.report
@@ -344,9 +371,12 @@ func (s *Service) safetyExport(c *gin.Context) {
 		core.AbortErrorCode(c, http.StatusNotFound, "report_not_found", "尚无检测报告")
 		return
 	}
-	checks := append([]cage.SafetyCheck(nil), report.Checks...)
+	checks := make([]cage.SafetyCheck, len(report.Checks))
+	for i, chk := range report.Checks {
+		checks[i] = redactSafetyCheckForExport(chk)
+	}
 	c.JSON(http.StatusOK, SafetyExportResponse{
-		Policy:    report.Policy,
+		Policy:    diagnostics.Redact(report.Policy),
 		CreatedAt: report.CreatedAt,
 		Checks:    checks,
 		Scope:     safetyExportScopeDescription,
@@ -430,13 +460,21 @@ func (s *Service) networkErrorLocked() string {
 	return s.locationError
 }
 
-// ClearExitObservations resets cached exit geolocation and per-IP probe traces.
+// ClearExitObservations resets cached exit geolocation, report, and per-IP probe traces.
 func (s *Service) ClearExitObservations() {
 	s.mu.Lock()
 	s.locations = make(map[string]core.Location)
+	s.locationAccess = make(map[string]uint64)
+	s.locationSeq = 0
 	s.terminalExit = make(map[string]core.NetworkObservation)
 	s.browserExit = make(map[string]core.NetworkObservation)
 	s.location = nil
+	s.exitIP = ""
+	s.report = nil
+	s.verifiedAt = time.Time{}
+	s.safetyError = ""
+	s.exitProbeError = ""
+	s.locationError = ""
 	s.lastExitProbeAt = time.Time{}
 	s.nextExitProbeDelay = 0
 	s.lastTraceVerifiedAt = time.Time{}
@@ -444,7 +482,9 @@ func (s *Service) ClearExitObservations() {
 	s.lastTraceVerifiedIP = ""
 	s.lastTraceConfig = ""
 	s.consecutiveExitProbeFailures = 0
+	s.nonVZHardwareCache = hardwareRealismCacheEntry{}
 	s.mu.Unlock()
+	s.publishSafety()
 }
 
 // SetMonitorError sets the latest background network monitor diagnostic message.
@@ -585,6 +625,56 @@ func (s *Service) PublishGate(state cage.GateStatus) {
 	s.publishSafety()
 }
 
+func (s *Service) getLocationLocked(ip string) (core.Location, bool) {
+	loc, ok := s.locations[ip]
+	if ok {
+		s.locationSeq++
+		if s.locationAccess == nil {
+			s.locationAccess = make(map[string]uint64)
+		}
+		s.locationAccess[ip] = s.locationSeq
+	}
+	return loc, ok
+}
+
+func (s *Service) deleteLocationLocked(ip string) {
+	delete(s.locations, ip)
+	delete(s.locationAccess, ip)
+}
+
+func (s *Service) putLocationLocked(ip string, loc core.Location) {
+	if ip == "" {
+		return
+	}
+	if s.locations == nil {
+		s.locations = make(map[string]core.Location)
+	}
+	if s.locationAccess == nil {
+		s.locationAccess = make(map[string]uint64)
+	}
+	if _, exists := s.locations[ip]; !exists && len(s.locations) >= maxCachedLocations {
+		for len(s.locations) >= maxCachedLocations {
+			evictKey := ""
+			var evictSeq uint64
+			for k := range s.locations {
+				seq := s.locationAccess[k]
+				if evictKey == "" || seq < evictSeq || (seq == evictSeq && k < evictKey) {
+					evictKey = k
+					evictSeq = seq
+				}
+			}
+			if evictKey == "" {
+				break
+			}
+			delete(s.locations, evictKey)
+			delete(s.locationAccess, evictKey)
+		}
+	}
+	s.locationSeq++
+	s.locations[ip] = loc
+	s.locationAccess[ip] = s.locationSeq
+}
+
 func (s *Service) recordLocationProbeLocked(loc core.Location, err error) {
 	if err != nil && loc.IP == "" {
 		s.exitProbeError = err.Error()
@@ -662,7 +752,7 @@ func (s *Service) FinishLocationProbe(cfg cage.Config, loc core.Location, probeE
 	}
 
 	s.mu.Lock()
-	delete(s.locations, loc.IP)
+	s.deleteLocationLocked(loc.IP)
 	if probeErr != nil && s.location != nil && s.location.IP == loc.IP {
 		s.location = nil
 	}
@@ -678,7 +768,7 @@ func (s *Service) FinishLocationProbe(cfg cage.Config, loc core.Location, probeE
 		}
 		s.safetyError, s.monitorError = reason, reason
 	} else if loc.IP != "" {
-		s.locations[loc.IP] = loc
+		s.putLocationLocked(loc.IP, loc)
 	}
 	s.mu.Unlock()
 

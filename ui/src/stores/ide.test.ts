@@ -40,16 +40,29 @@ describe("useIdeStore LRU viewport pool & preferences", () => {
     expect(useIdeStore.getState().pool[0]?.loaded).toBe(true);
     expect(useIdeStore.getState().pool[0]?.frameName).toBe(firstFrameName);
 
+    // Updating ticketUrl for an existing entry resets loaded to false so skeleton & syncTheme rerun.
+    store.ensurePoolEntry("/p/alpha", "/workspace/alpha", "http://localhost:18443/?t=b");
+    expect(useIdeStore.getState().pool).toHaveLength(1);
+    expect(useIdeStore.getState().pool[0]?.ticketUrl).toBe("http://localhost:18443/?t=b");
+    expect(useIdeStore.getState().pool[0]?.loaded).toBe(false);
+
     store.invalidatePool();
     expect(useIdeStore.getState().pool).toHaveLength(0);
   });
 
-  it("persists workspace mode and LRU limit cleanly", () => {
-    useIdeStore.getState().setWorkspaceMode("classic", true);
-    useIdeStore.getState().setLruLimit(3);
+  it("persists layoutMode, browserDrawerOpen, and LRU limit cleanly", () => {
+    const store = useIdeStore.getState();
+    store.setLayoutMode("ide");
+    store.setLruLimit(3);
+    store.setBrowserDrawerOpen(true);
+    store.toggleProjectCollapsed("/p/one");
 
-    expect(useIdeStore.getState().workspaceMode).toBe("classic");
-    expect(useIdeStore.getState().workspaceModeExplicit).toBe(true);
+    expect(useIdeStore.getState().layoutMode).toBe("ide");
     expect(useIdeStore.getState().lruLimit).toBe(3);
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+    expect(useIdeStore.getState().collapsedProjects["/p/one"]).toBe(true);
+
+    store.setBrowserDrawerOpen(false);
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
   });
 });

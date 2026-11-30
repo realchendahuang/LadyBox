@@ -48,7 +48,7 @@ func (c Config) Fingerprint() string {
 
 func (c Config) RecordRunning(state, name string) error {
 	if filepath.Base(name) != name {
-		return errors.New("invalid cage instance name")
+		return errors.New("无效的 LadyBox 环境实例名称")
 	}
 	dir := filepath.Join(state, "lima", name)
 	return c.RecordRunningAt(dir)
@@ -88,10 +88,10 @@ func (c Config) CheckRunning(state string) error {
 		}
 		var r runningProfile
 		if json.Unmarshal(b, &r) != nil {
-			return errors.New("invalid running cage profile record")
+			return errors.New("运行中的 LadyBox 环境配置记录无效")
 		}
 		if r.alive() && r.Fingerprint != c.Fingerprint() {
-			return fmt.Errorf("cage configuration changed while a VM is running; run cage stop before restarting")
+			return fmt.Errorf("隔离环境运行期间 LadyBox 配置已变更，请先停止环境后再重新启动")
 		}
 	}
 	return nil

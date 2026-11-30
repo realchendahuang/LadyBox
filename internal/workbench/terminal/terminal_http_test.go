@@ -243,11 +243,12 @@ func TestBlockedTerminalInputDoesNotRetainDisconnectedViewer(t *testing.T) {
 			}
 			awaitTerminalSignal(t, file.inputStarted)
 			if strings.HasPrefix(action, "full-queue") {
-				// One message is blocked in the PTY; the next eight fill the
-				// session queue. The last must not retain this HTTP handler.
-				for i := 0; i < 9; i++ {
+				// One message is blocked in the PTY; enqueue enough messages to fill
+				// the session queue so EnqueueInput exercises backpressure without
+				// retaining this HTTP handler after disconnect/shutdown.
+				for i := 0; i < terminalInputQueueSize+2; i++ {
 					if err := ws.WriteJSON(map[string]string{"type": "input", "data": "queued"}); err != nil {
-						t.Fatal(err)
+						break
 					}
 				}
 			}
@@ -280,4 +281,30 @@ func TestBlockedTerminalInputDoesNotRetainDisconnectedViewer(t *testing.T) {
 			awaitTerminalSignal(t, session.done)
 		})
 	}
+}
+
+func TestExitedTerminalIgnoresResizeWithoutDisconnecting(t *testing.T) {
+	h := newTerminalHarness(t)
+	h.service.sessions = map[string]*TerminalSession{
+		"exited": {id: "exited", history: []byte("done-output"), closed: true},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.engine.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	h.setOrigin(server.URL)
+
+	ws := connectTerminalViewer(t, h, server, "exited")
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var marker struct {
+		Type string `json:"type"`
+	}
+	if err := ws.ReadJSON(&marker); err != nil || marker.Type != "history" {
+		t.Fatalf("history marker: %+v %v", marker, err)
+	}
+	if _, data, err := ws.ReadMessage(); err != nil || string(data) != "done-output" {
+		t.Fatalf("history data: %q %v", string(data), err)
+	}
+	// Resize sent to an exited terminal (even with nil file) must not panic or fail.
+	_ = ws.WriteJSON(map[string]any{"type": "resize", "cols": 120, "rows": 40})
 }

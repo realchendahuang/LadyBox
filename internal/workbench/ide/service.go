@@ -22,20 +22,23 @@ import (
 )
 
 const (
-	ticketTTL          = 15 * time.Second
-	maxTickets         = 64
-	maxSessions        = 256
-	probeCacheTTL      = 30 * time.Second
-	sessionPollPeriod  = 4 * time.Second
-	defaultGuestIDEURL = "http://127.0.0.1:18443"
+	ticketTTL               = 15 * time.Second
+	maxTickets              = 64
+	maxSessions             = 256
+	probeCacheTTL           = 30 * time.Second
+	activeSessionPollPeriod = 1500 * time.Millisecond
+	sessionPollPeriod       = 2 * time.Second
+	maxIdlePollPeriod       = 6 * time.Second
+	defaultGuestIDEURL      = "http://127.0.0.1:18443"
 )
 
-// Deps supplies external host, guest, project, account, and event dependencies for the IDE domain service.
+// Deps supplies external host, guest, project, account, provider, and event dependencies for the IDE domain service.
 type Deps struct {
 	Runtime         core.RuntimeContext
 	Guest           core.GuestExecutor
 	Projects        core.ProjectResolver
 	Accounts        core.AccountManager
+	Providers       core.ProviderController
 	Events          core.EventPublisher
 	Logger          *slog.Logger
 	IDEPort         int
@@ -46,6 +49,8 @@ type Deps struct {
 	GuestBaseURL    string
 	Now             func() time.Time
 }
+
+var _ core.IDEProviderHost = (*Service)(nil)
 
 type idePersistedState struct {
 	Mode            string `json:"mode"`
@@ -93,12 +98,42 @@ type Service struct {
 	state            idePersistedState
 	tickets          map[string]ideTicket
 	sessions         map[string]*ideSession
-	probeCache       probeCacheEntry
-	lastSessionsHash string
-	closed           bool
+	probeCache         probeCacheEntry
+	lastSessionsHash   string
+	lastSyncedThemeKey string
+	guestAuthCookie    string
+	trustedProjects    map[string]bool
+	relayCtx           context.Context
+	relayCancel        context.CancelFunc
+	closed             bool
 
 	guestTransport *http.Transport
 	relayTransport *http.Transport
+	pollWake       chan struct{}
+}
+
+type relayTrackedConn struct {
+	net.Conn
+	stopOnce  sync.Once
+	closeOnce sync.Once
+	closeErr  error
+	stop      func() bool
+}
+
+func (c *relayTrackedConn) closeConn() error {
+	c.closeOnce.Do(func() {
+		c.closeErr = c.Conn.Close()
+	})
+	return c.closeErr
+}
+
+func (c *relayTrackedConn) Close() error {
+	c.stopOnce.Do(func() {
+		if c.stop != nil {
+			c.stop()
+		}
+	})
+	return c.closeConn()
 }
 
 // New constructs an IDE domain Service and loads persisted layout/account preferences when present.
@@ -112,6 +147,7 @@ func New(deps Deps) *Service {
 		base = deps.Runtime.LifetimeContext()
 	}
 	ctx, cancel := context.WithCancel(base)
+	relayCtx, relayCancel := context.WithCancel(ctx)
 	wbOrigin := deps.WorkbenchOrigin
 	if wbOrigin == "" && deps.Runtime != nil {
 		wbOrigin = deps.Runtime.Origin()
@@ -129,8 +165,12 @@ func New(deps Deps) *Service {
 			Mode:            ModePure,
 			ActiveAccountID: "default",
 		},
-		tickets:  make(map[string]ideTicket),
-		sessions: make(map[string]*ideSession),
+		tickets:         make(map[string]ideTicket),
+		sessions:        make(map[string]*ideSession),
+		trustedProjects: make(map[string]bool),
+		relayCtx:        relayCtx,
+		relayCancel:     relayCancel,
+		pollWake:        make(chan struct{}, 1),
 	}
 	s.loadPersistedState()
 
@@ -159,11 +199,51 @@ func New(deps Deps) *Service {
 			if host != "localhost" && host != "127.0.0.1" {
 				return nil, errors.New("refusing non-loopback IDE upstream")
 			}
-			return loopbackDialer.DialContext(dialCtx, "tcp4", net.JoinHostPort("127.0.0.1", port))
+			s.mu.Lock()
+			rCtx := s.relayCtx
+			s.mu.Unlock()
+			if err := rCtx.Err(); err != nil {
+				return nil, err
+			}
+			conn, err := loopbackDialer.DialContext(dialCtx, "tcp4", net.JoinHostPort("127.0.0.1", port))
+			if err != nil {
+				return nil, err
+			}
+			tc := &relayTrackedConn{Conn: conn}
+			tc.stop = context.AfterFunc(rCtx, func() { _ = tc.closeConn() })
+			return tc, nil
 		},
 	}
 
 	return s
+}
+
+// ResetRelaySessions invalidates all gateway-relayed IDE tickets and sessions,
+// terminates any live upgraded relay connections, and closes idle upstream connections
+// when the desktop gateway disconnects or switches its active workload.
+func (s *Service) ResetRelaySessions() {
+	s.mu.Lock()
+	for tok, t := range s.tickets {
+		if t.UpstreamOrigin != "" || t.UpstreamTicketURL != "" {
+			delete(s.tickets, tok)
+		}
+	}
+	for tok, sess := range s.sessions {
+		if sess != nil && (sess.UpstreamOrigin != "" || sess.UpstreamCookie != nil) {
+			delete(s.sessions, tok)
+		}
+	}
+	prevCancel := s.relayCancel
+	if !s.closed {
+		s.relayCtx, s.relayCancel = context.WithCancel(s.ctx)
+	}
+	s.mu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+	if s.relayTransport != nil {
+		s.relayTransport.CloseIdleConnections()
+	}
 }
 
 // Close cancels background polling and closes idle guest/relay HTTP transport connections.
@@ -460,17 +540,202 @@ func (s *Service) Status(ctx context.Context) IDEStatusResponse {
 	if accountID == "" {
 		accountID = "default"
 	}
-	return IDEStatusResponse{
-		Available:         avail,
-		Running:           running,
-		Origin:            ideOrigin,
-		Port:              idePort,
-		Mode:              mode,
-		ActiveProject:     st.ActiveProject,
-		ActiveAccountID:   accountID,
-		CodeServerVersion: codeVer,
-		ClaudeExtVersion:  extVer,
+	activeMode := "subscription"
+	var providerID, providerName, providerModel string
+	if s.deps.Providers != nil {
+		if prov := s.deps.Providers.ActiveProvider(); prov.Active {
+			activeMode = "provider"
+			providerID = prov.ID
+			providerName = prov.Name
+			providerModel = prov.Model
+		}
 	}
+	return IDEStatusResponse{
+		Available:           avail,
+		Running:             running,
+		Origin:              ideOrigin,
+		Port:                idePort,
+		Mode:                mode,
+		ActiveProject:       st.ActiveProject,
+		ActiveAccountID:     accountID,
+		ActiveMode:          activeMode,
+		ActiveProviderID:    providerID,
+		ActiveProviderName:  providerName,
+		ActiveProviderModel: providerModel,
+		CodeServerVersion:   codeVer,
+		ClaudeExtVersion:    extVer,
+	}
+}
+
+// ActiveAccountID returns the persisted official subscription account ID used when not in provider mode.
+func (s *Service) ActiveAccountID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(s.state.ActiveAccountID) == "" {
+		return "default"
+	}
+	return s.state.ActiveAccountID
+}
+
+// PublishStatus broadcasts the latest IDE status snapshot on Control WS.
+func (s *Service) PublishStatus(ctx context.Context) {
+	s.publishStatus(ctx)
+}
+
+// InvalidateStateAfterProviderChange resets cached session/probe/trust state and broadcasts fresh ide.status.
+func (s *Service) InvalidateStateAfterProviderChange(ctx context.Context) {
+	s.mu.Lock()
+	s.lastSessionsHash = ""
+	s.probeCache = probeCacheEntry{}
+	s.guestAuthCookie = ""
+	clear(s.trustedProjects)
+	s.mu.Unlock()
+	s.publishStatus(ctx)
+}
+
+// ResetRuntimeCache clears cached probe, session-hash, and trust state and closes idle
+// guest/relay HTTP connections when the VM stops or restarts.
+func (s *Service) ResetRuntimeCache() {
+	s.mu.Lock()
+	s.lastSessionsHash = ""
+	s.lastSyncedThemeKey = ""
+	s.probeCache = probeCacheEntry{}
+	s.guestAuthCookie = ""
+	clear(s.trustedProjects)
+	s.mu.Unlock()
+	if s.guestTransport != nil {
+		s.guestTransport.CloseIdleConnections()
+	}
+	if s.relayTransport != nil {
+		s.relayTransport.CloseIdleConnections()
+	}
+}
+
+// WaitForHealthz polls guest code-server /healthz until it responds 200 OK or timeout expires.
+func (s *Service) WaitForHealthz(ctx context.Context, timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = 6 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if s.probeHealthz(ctx) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-s.ctx.Done():
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return s.probeHealthz(ctx)
+}
+
+// HandleProjectsChanged clears stale ActiveProject references after authorized projects
+// are removed or updated, persists ide-state.json, and proactively broadcasts fresh
+// ide.sessions and ide.status events.
+func (s *Service) HandleProjectsChanged(removed []string) {
+	var remaining []string
+	if s.deps.Projects != nil {
+		if paths, err := s.deps.Projects.ProjectPaths(); err == nil {
+			remaining = paths
+		}
+	}
+	removedSet := make(map[string]bool, len(removed))
+	for _, r := range removed {
+		if trimmed := strings.TrimSpace(r); trimmed != "" {
+			removedSet[trimmed] = true
+		}
+	}
+
+	s.mu.Lock()
+	active := s.state.ActiveProject
+	activeInvalid := active != "" && (removedSet[active] || (s.deps.Projects != nil && !containsString(remaining, active)))
+	if activeInvalid {
+		if len(remaining) > 0 {
+			s.state.ActiveProject = remaining[0]
+		} else {
+			s.state.ActiveProject = ""
+		}
+		_ = s.savePersistedStateLocked()
+	}
+	s.lastSessionsHash = ""
+	clear(s.trustedProjects)
+	s.mu.Unlock()
+
+	if s.deps.Events == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	s.publishSessions(ctx, true)
+	s.publishStatus(ctx)
+}
+
+func containsString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) triggerSessionPoll() {
+	if s == nil || s.pollWake == nil {
+		return
+	}
+	select {
+	case s.pollWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) publishSessions(ctx context.Context, force bool) (changed bool, hasLive bool) {
+	if s.deps.Events == nil {
+		return false, false
+	}
+	resp, err := s.scanGuestSessions(ctx)
+	if err != nil {
+		return false, false
+	}
+	for _, proj := range resp.Projects {
+		for _, sess := range proj.Sessions {
+			if sess.Running || sess.Active {
+				hasLive = true
+				break
+			}
+		}
+		if hasLive {
+			break
+		}
+	}
+	digestPayload := resp
+	digestPayload.UpdatedAt = ""
+	b, marshalErr := json.Marshal(digestPayload)
+	if marshalErr != nil {
+		return false, hasLive
+	}
+	sum := sha256.Sum256(b)
+	hash := hex.EncodeToString(sum[:])
+	s.mu.Lock()
+	changed = force || hash != s.lastSessionsHash
+	if changed {
+		s.lastSessionsHash = hash
+	}
+	s.mu.Unlock()
+	if !changed {
+		return false, hasLive
+	}
+	projRaw, _ := json.Marshal(resp.Projects)
+	s.deps.Events.Publish(string(controlws.EventIDESessions), controlws.IDESessionsPayload{
+		Projects:      projRaw,
+		ActiveProject: resp.ActiveProject,
+		UpdatedAt:     resp.UpdatedAt,
+		Error:         resp.Error,
+	})
+	return true, hasLive
 }
 
 func (s *Service) publishStatus(ctx context.Context) {
@@ -478,24 +743,27 @@ func (s *Service) publishStatus(ctx context.Context) {
 		return
 	}
 	st := s.Status(ctx)
-	s.deps.Events.Publish(string(controlws.EventIDEStatus), controlws.IDEStatusPayload{
-		Available:         st.Available,
-		Running:           st.Running,
-		Origin:            st.Origin,
-		Port:              st.Port,
-		Mode:              st.Mode,
-		ActiveProject:     st.ActiveProject,
-		ActiveAccountID:   st.ActiveAccountID,
-		CodeServerVersion: st.CodeServerVersion,
-		ClaudeExtVersion:  st.ClaudeExtVersion,
-		Error:             st.Error,
+	s.deps.Events.Publish(string(controlws.EventIDEStatus), IDEStatusEventPayload{
+		Available:           st.Available,
+		Running:             st.Running,
+		Origin:              st.Origin,
+		Port:                st.Port,
+		Mode:                st.Mode,
+		ActiveProject:       st.ActiveProject,
+		ActiveAccountID:     st.ActiveAccountID,
+		ActiveMode:          st.ActiveMode,
+		ActiveProviderID:    st.ActiveProviderID,
+		ActiveProviderName:  st.ActiveProviderName,
+		ActiveProviderModel: st.ActiveProviderModel,
+		CodeServerVersion:   st.CodeServerVersion,
+		ClaudeExtVersion:    st.ClaudeExtVersion,
+		Error:               st.Error,
 	})
 }
 
 // RunSessionPollLoop periodically indexes guest Claude sessions and emits ide.sessions diffs on Control WS.
 // When zero UI subscribers are connected, polling stays completely idle to avoid unnecessary guest wakeups.
 func (s *Service) RunSessionPollLoop(ctx context.Context) error {
-	const maxIdlePollPeriod = 16 * time.Second
 	delay := sessionPollPeriod
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -509,37 +777,28 @@ func (s *Service) RunSessionPollLoop(ctx context.Context) error {
 		}
 
 		changed := false
+		hasLive := false
 		if shouldScan {
-			resp, err := s.scanGuestSessions(ctx)
-			if err == nil {
-				digestPayload := resp
-				digestPayload.UpdatedAt = ""
-				if b, marshalErr := json.Marshal(digestPayload); marshalErr == nil {
-					sum := sha256.Sum256(b)
-					hash := hex.EncodeToString(sum[:])
-					s.mu.Lock()
-					changed = hash != s.lastSessionsHash
-					if changed {
-						s.lastSessionsHash = hash
-					}
-					s.mu.Unlock()
-					if changed {
-						projRaw, _ := json.Marshal(resp.Projects)
-						s.deps.Events.Publish(string(controlws.EventIDESessions), controlws.IDESessionsPayload{
-							Projects:      projRaw,
-							ActiveProject: resp.ActiveProject,
-							UpdatedAt:     resp.UpdatedAt,
-							Error:         resp.Error,
-						})
-					}
-				}
-			}
+			changed, hasLive = s.publishSessions(ctx, false)
 		}
 
-		if changed {
+		switch {
+		case hasLive:
+			delay = activeSessionPollPeriod
+		case changed:
 			delay = sessionPollPeriod
-		} else if delay < maxIdlePollPeriod {
-			delay = min(delay*2, maxIdlePollPeriod)
+		case delay < maxIdlePollPeriod:
+			next := delay + time.Second
+			if next > maxIdlePollPeriod {
+				next = maxIdlePollPeriod
+			}
+			delay = next
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
 		}
 		timer.Reset(delay)
 
@@ -548,6 +807,8 @@ func (s *Service) RunSessionPollLoop(ctx context.Context) error {
 			return nil
 		case <-s.ctx.Done():
 			return nil
+		case <-s.pollWake:
+			delay = sessionPollPeriod
 		case <-timer.C:
 		}
 	}

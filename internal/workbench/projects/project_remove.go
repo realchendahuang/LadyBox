@@ -1,16 +1,18 @@
 package projects
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
-	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -53,10 +55,18 @@ func (s *Service) removeProject(c *gin.Context) {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	if !slices.Contains(projects, path) {
+	matched := ""
+	for _, candidate := range projects {
+		if equalProjectPath(candidate, path) {
+			matched = candidate
+			break
+		}
+	}
+	if matched == "" {
 		c.JSON(http.StatusOK, RemoveProjectResponse{Workspace: s.workspace()})
 		return
 	}
+	path = matched
 	if !ready {
 		running, err := core.ControllerVMState(s.profile())
 		if err != nil || running {
@@ -69,7 +79,13 @@ func (s *Service) removeProject(c *gin.Context) {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	if err := s.checkProjectFoldersIdle(c.Request.Context(), folders, ready); err != nil {
+	checkFolders := slices.Clone(folders)
+	for _, dep := range s.collectDependentChildren(folders) {
+		if !containsProjectPath(checkFolders, dep) {
+			checkFolders = append(checkFolders, dep)
+		}
+	}
+	if err := s.checkProjectFoldersIdle(c.Request.Context(), checkFolders, ready); err != nil {
 		core.AbortError(c, http.StatusConflict, err.Error())
 		return
 	}
@@ -83,10 +99,10 @@ func (s *Service) removeProject(c *gin.Context) {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	if slices.Contains(folders, preferences.Workspace) {
+	if containsProjectPath(folders, preferences.Workspace) {
 		// Preserve a legacy current grant before changing the selection. If a
 		// later write fails, a retry can still find and remove this project.
-		if !slices.Contains(saved.Paths, preferences.Workspace) {
+		if !containsProjectPath(saved.Paths, preferences.Workspace) {
 			saved.Paths = append(saved.Paths, preferences.Workspace)
 			if err = core.WritePrivate(filename, saved); err != nil {
 				core.RequestError(c, s.logger, err)
@@ -95,7 +111,7 @@ func (s *Service) removeProject(c *gin.Context) {
 		}
 		nextWorkspace := ""
 		for _, project := range projects {
-			if !slices.Contains(folders, project) {
+			if !containsProjectPath(folders, project) {
 				nextWorkspace = project
 				break
 			}
@@ -107,13 +123,13 @@ func (s *Service) removeProject(c *gin.Context) {
 			}
 		}
 	}
-	deleteProject := func(value string) bool { return slices.Contains(folders, value) }
+	deleteProject := func(value string) bool { return containsProjectPath(folders, value) }
 	saved.Paths = slices.DeleteFunc(saved.Paths, deleteProject)
-	saved.Groups = slices.DeleteFunc(saved.Groups, func(g core.ProjectGroup) bool { return slices.Contains(folders, g.Workspace) })
+	saved.Groups = slices.DeleteFunc(saved.Groups, func(g core.ProjectGroup) bool { return containsProjectPath(folders, g.Workspace) })
 	virtioDetached := s.detachProjectFolders(folders)
 	if len(virtioDetached) > 0 {
 		for _, folder := range virtioDetached {
-			if !slices.Contains(saved.PendingRevoke, folder) {
+			if !containsProjectPath(saved.PendingRevoke, folder) {
 				saved.PendingRevoke = append(saved.PendingRevoke, folder)
 			}
 		}
@@ -121,6 +137,9 @@ func (s *Service) removeProject(c *gin.Context) {
 	if err = core.WritePrivate(filename, saved); err != nil {
 		core.RequestError(c, s.logger, err)
 		return
+	}
+	if s.deps.OnProjectsChanged != nil {
+		s.deps.OnProjectsChanged(slices.Clone(folders))
 	}
 	c.JSON(http.StatusOK, RemoveProjectResponse{
 		Workspace:            s.workspace(),
@@ -140,7 +159,7 @@ func (s *Service) checkProjectFoldersIdle(ctx context.Context, folders []string,
 	if s.deps.Terminal != nil {
 		for _, terminal := range s.deps.Terminal.TerminalSnapshots() {
 			ws, _ := terminal["workspace"].(string)
-			if slices.Contains(folders, ws) && terminal["closed"] != true {
+			if containsProjectPath(folders, ws) && terminal["closed"] != true {
 				return errors.New("请先关闭此项目的终端，再移除项目。会话历史会保留。")
 			}
 		}
@@ -162,7 +181,7 @@ func (s *Service) checkProjectFoldersIdle(ctx context.Context, folders []string,
 			return errors.New("暂时无法核对文件编辑器。请恢复浏览器连接，或保存工作并停止环境后再移除项目。")
 		}
 		for _, tab := range browser.Tabs {
-			if tab.Kind == "editor" && slices.Contains(folders, tab.Workspace) {
+			if tab.Kind == "editor" && containsProjectPath(folders, tab.Workspace) {
 				return errors.New("请先保存文件并关闭此项目的编辑器，再移除项目。")
 			}
 		}
@@ -170,36 +189,174 @@ func (s *Service) checkProjectFoldersIdle(ctx context.Context, folders []string,
 	return nil
 }
 
-func (s *Service) detachProjectFolders(folders []string) []string {
-	var virtioDetached []string
+func comparePathDepth(a, b string) int {
+	da := strings.Count(filepath.ToSlash(filepath.Clean(a)), "/")
+	db := strings.Count(filepath.ToSlash(filepath.Clean(b)), "/")
+	if c := cmp.Compare(da, db); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(len(a), len(b)); c != 0 {
+		return c
+	}
+	return cmp.Compare(a, b)
+}
+
+// collectDependentChildrenLocked returns all live bind-mounted descendants whose
+// parentBindFrom chain leads back to any folder in folders, excluding folders themselves.
+// Results are ordered shallow-to-deep (parents before nested children).
+// Callers must hold s.mu.
+func (s *Service) collectDependentChildrenLocked(folders []string) []string {
+	if len(folders) == 0 || len(s.projectShares) == 0 {
+		return nil
+	}
+	removingSet := make(map[string]struct{}, len(folders))
+	affectedParents := make(map[string]struct{}, len(folders))
 	for _, folder := range folders {
-		s.mu.Lock()
+		removingSet[folder] = struct{}{}
+		affectedParents[folder] = struct{}{}
+	}
+
+	var result []string
+	for {
+		var layer []string
+		for p, share := range s.projectShares {
+			if share == nil || share.parentBindFrom == "" {
+				continue
+			}
+			if _, inRemoving := removingSet[p]; inRemoving {
+				continue
+			}
+			if _, alreadyAffected := affectedParents[p]; alreadyAffected {
+				continue
+			}
+			if _, parentRemoved := affectedParents[share.parentBindFrom]; parentRemoved {
+				layer = append(layer, p)
+			}
+		}
+		if len(layer) == 0 {
+			break
+		}
+		slices.SortFunc(layer, comparePathDepth)
+		for _, p := range layer {
+			affectedParents[p] = struct{}{}
+			result = append(result, p)
+		}
+	}
+	return result
+}
+
+func (s *Service) collectDependentChildren(folders []string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.collectDependentChildrenLocked(folders)
+}
+
+func (s *Service) detachProjectFolders(folders []string) []string {
+	type detachedEntry struct {
+		folder string
+		share  *projectShare
+	}
+
+	var (
+		dependentChildren []detachedEntry
+		bindTargets       []detachedEntry
+		otherTargets      []detachedEntry
+	)
+
+	s.mu.Lock()
+	// Find any live child bind mounts whose ancestor is being detached, including
+	// transitive descendants, ordered shallow-to-deep.
+	depFolders := s.collectDependentChildrenLocked(folders)
+	for _, p := range depFolders {
+		share := s.projectShares[p]
+		delete(s.projectShares, p)
+		dependentChildren = append(dependentChildren, detachedEntry{folder: p, share: share})
+	}
+
+	for _, folder := range folders {
 		share := s.projectShares[folder]
 		delete(s.projectShares, folder)
-		s.mu.Unlock()
+		entry := detachedEntry{folder: folder, share: share}
+		if share != nil && share.parentBindFrom != "" {
+			bindTargets = append(bindTargets, entry)
+		} else {
+			otherTargets = append(otherTargets, entry)
+		}
+	}
+	s.mu.Unlock()
+
+	// Unmount deepest bind targets first before shallower ones.
+	slices.SortFunc(bindTargets, func(a, b detachedEntry) int {
+		return comparePathDepth(b.folder, a.folder)
+	})
+
+	unmountInGuest := func(guestDir string) {
+		if guestDir == "" || !s.ready() || s.deps.Guest == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.unmountGuestProjectDir(ctx, guestDir)
+	}
+
+	// 1. Unmount surviving child bind mounts deepest-first before removing their parent mount.
+	for i := len(dependentChildren) - 1; i >= 0; i-- {
+		dep := dependentChildren[i]
+		if dep.share != nil {
+			dep.share.close()
+			unmountInGuest(dep.share.guestDir)
+		}
+	}
+
+	// 2. Detach removed folders (bind children first, then parent / standalone shares).
+	var virtioDetached []string
+	orderedTargets := append(bindTargets, otherTargets...)
+	for _, entry := range orderedTargets {
+		folder := entry.folder
+		share := entry.share
 		if share != nil {
 			share.close()
 			if share.virtiofs {
-				virtioDetached = append(virtioDetached, folder)
-				if share.guestDir != "" && s.ready() && s.deps.Guest != nil {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					quoted := shellescape.Quote(share.guestDir)
-					hooks := shellescape.Quote(share.guestDir + "/.git/hooks")
-					cfg := shellescape.Quote(share.guestDir + "/.git/config")
-					cmd := "for p in " + hooks + " " + cfg + `; do if findmnt -n --mountpoint "$p" >/dev/null 2>&1; then sudo -n umount -l "$p" 2>/dev/null || true; fi; done; ` +
-						"if findmnt -n --mountpoint " + quoted + " >/dev/null 2>&1; then sudo -n umount -l " + quoted + " 2>/dev/null || true; fi"
-					_, _ = s.deps.Guest.Guest(ctx, cmd)
-					cancel()
+				unmountInGuest(share.guestDir)
+				switch {
+				case share.hotplugTag != "":
+					if err := s.releaseHotplugSlot(share.hotplugTag, folder); err != nil && !errors.Is(err, errHotplugSlotNotFound) {
+						s.logger.Warn("failed to release virtiofs hotplug slot; marking pending revoke",
+							slog.String("path", folder),
+							slog.String("tag", share.hotplugTag),
+							slog.Any("error", err),
+						)
+						virtioDetached = append(virtioDetached, folder)
+					}
+				case share.parentBindFrom != "":
+					// Child bind mounts are not static lima.yaml mounts and are already unmounted in guest.
+				default:
+					// Static boot-time virtiofs mount remains listed in lima.yaml until VM restart.
+					virtioDetached = append(virtioDetached, folder)
 				}
 			}
 		}
 		s.setProjectError(folder, nil)
 	}
+
+	// 3. Re-mount surviving authorized child projects shallow-to-deep so intermediate
+	// ancestors mount first and deeper grandchildren reuse them via Layer 1 bind.
+	if s.ready() && !s.closing() && s.deps.Guest != nil {
+		for _, dep := range dependentChildren {
+			if err := s.EnsureProjectShare(dep.folder); err != nil {
+				s.logger.Warn("failed to re-mount surviving child project after parent removal",
+					slog.String("path", dep.folder),
+					slog.Any("error", err),
+				)
+			}
+		}
+	}
+
 	return virtioDetached
 }
 
 func (s *Service) replaceRemovedWorkspace(removed []string, replacement string) error {
-	if !slices.Contains(removed, s.preferences().Workspace) {
+	if !containsProjectPath(removed, s.preferences().Workspace) {
 		return nil
 	}
 	if s.deps.Prefs != nil {

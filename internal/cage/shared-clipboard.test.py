@@ -1,7 +1,10 @@
 import importlib.util
 import io
 import json
+import multiprocessing
 from pathlib import Path
+import pickle
+import re
 import tarfile
 import tempfile
 import unittest
@@ -152,6 +155,60 @@ class CacheOwnershipTests(unittest.TestCase):
         self.registry.save(record)
         self.registry.collect([], 'next-session')
         self.assertFalse(self.cache.exists())
+
+
+class PipeIPCSecurityTests(unittest.TestCase):
+    def test_json_pipe_roundtrip_and_non_dict_rejection(self):
+        parent, child = multiprocessing.Pipe()
+        self.addCleanup(parent.close)
+        self.addCleanup(child.close)
+        payload = {'text': '你好 LadyBox', 'serial': 7, 'files': ['/tmp/a.txt']}
+        clipboard.send_pipe_message(child, payload)
+        self.assertEqual(clipboard.recv_pipe_message(parent), payload)
+
+        with self.assertRaises(ValueError):
+            clipboard.send_pipe_message(child, ['not', 'a', 'dict'])
+        child.send_bytes(b'["not", "a", "dict"]')
+        with self.assertRaises(ValueError):
+            clipboard.recv_pipe_message(parent)
+
+    def test_pickle_payload_never_deserializes(self):
+        parent, child = multiprocessing.Pipe()
+        self.addCleanup(parent.close)
+        self.addCleanup(child.close)
+
+        executed = []
+
+        class Exploit:
+            def __reduce__(self):
+                return (executed.append, ('pwned',))
+
+        child.send_bytes(pickle.dumps(Exploit()))
+        with self.assertRaises(ValueError):
+            clipboard.recv_pipe_message(parent)
+        self.assertEqual(executed, [])
+
+    def test_pipe_wire_limit_enforced_on_send_and_recv(self):
+        parent, child = multiprocessing.Pipe()
+        self.addCleanup(parent.close)
+        self.addCleanup(child.close)
+
+        with self.assertRaises(ValueError):
+            clipboard.send_pipe_message(child, {'text': 'x' * 128}, limit=64)
+
+        oversized = json.dumps({'text': 'y' * 256}).encode('utf-8')
+        child.send_bytes(oversized)
+        with self.assertRaises((OSError, ValueError)):
+            clipboard.recv_pipe_message(parent, limit=64)
+
+    def test_script_has_no_raw_pickle_pipe_calls(self):
+        source = Path(__file__).with_name('shared-clipboard.py').read_text(encoding='utf-8')
+        self.assertIsNone(re.search(r'\.(?:send|recv)\s*\(', source))
+
+    def test_valid_entry_name_rejects_bidi_and_c1_controls(self):
+        self.assertTrue(clipboard.valid_entry_name('报告-2026.pdf'))
+        for bad in ('invoice_\u202egpj.exe', 'a\u2066b.txt', 'a\u200eb.txt', 'a\u0085b.txt'):
+            self.assertFalse(clipboard.valid_entry_name(bad), f'accepted unsafe name {bad!r}')
 
 
 if __name__ == '__main__':

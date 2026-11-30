@@ -146,3 +146,36 @@ func TestInitializationCompletionRequiresReadyGuestAndCurrentNetworkEvidence(t *
 		t.Fatal("expected Completed true in response")
 	}
 }
+
+func TestInitializationCompletionAllowsOfflineLocalProviderMode(t *testing.T) {
+	h := newTestHarness(t)
+	removeManagedProxyForOfflineTest(t, h)
+
+	dir := h.svc.InstanceDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WritePrivate(filepath.Join(dir, "cage-running.json"), map[string]any{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.mu.Lock()
+	h.svc.ready = true
+	h.svc.mu.Unlock()
+
+	// Faulty gate must still block completion even in offline mode.
+	h.safety.PublishGate(cage.GateStatus{Mode: cage.GateClosed, Fault: true})
+	if w := h.req(http.MethodPost, "/api/environment/initialization", h.svc.origin, `{"action":"complete"}`, true, true); w.Code == http.StatusOK {
+		t.Fatalf("expected faulted offline gate to fail completion, got 200: %s", w.Body.String())
+	}
+
+	// Fail-closed offline gate allows completing initialization cleanly.
+	h.safety.PublishGate(cage.GateStatus{Mode: cage.GateClosed, Reason: offlineNoProxyReason})
+	wOK := h.req(http.MethodPost, "/api/environment/initialization", h.svc.origin, `{"action":"complete"}`, true, true)
+	if wOK.Code != http.StatusOK {
+		t.Fatalf("expected offline completion 200, got %d: %s", wOK.Code, wOK.Body.String())
+	}
+	var resp InitializationActionResponse
+	if err := json.Unmarshal(wOK.Body.Bytes(), &resp); err != nil || !resp.Completed {
+		t.Fatalf("unexpected offline completion response: %s (%v)", wOK.Body.String(), err)
+	}
+}

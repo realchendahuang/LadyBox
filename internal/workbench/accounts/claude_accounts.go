@@ -1,10 +1,12 @@
 package accounts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/mail"
 	"os"
@@ -16,6 +18,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -48,9 +52,10 @@ type ClaudeAccount struct {
 type ClaudeAccountList = claudeAccountList
 
 type claudeAccountList struct {
-	Accounts     []ClaudeAccount  `json:"accounts"`
-	PendingLogin string           `json:"pending_login,omitempty"`
-	Scheduling   ClaudeScheduling `json:"scheduling"`
+	Accounts             []ClaudeAccount  `json:"accounts"`
+	PendingLogin         string           `json:"pending_login,omitempty"`
+	PendingGuestRemovals []string         `json:"pending_guest_removals,omitempty"`
+	Scheduling           ClaudeScheduling `json:"scheduling"`
 }
 
 // ClaudeScheduling controls account allocation order for new sessions.
@@ -70,18 +75,18 @@ func (p ClaudeScheduling) valid() bool {
 }
 
 type claudeAccountManager struct {
-	usageProbe     func(context.Context, string, string) (core.ClaudeGuestSnapshot, error)
-	usageActive    map[string]*claudeUsageCall
-	panelRunning   bool
-	panelUntil     time.Time
-	detectedUsage  map[string]*ClaudeAccount
-	defaultGate    chan struct{}
-	loginNotice    string
-	defaultChecked time.Time
-	defaultReading core.ClaudeGuestSnapshot
-	defaultError   error
-	probe          func(context.Context, string) (core.ClaudeGuestSnapshot, error)
-	recoverLogin   func(context.Context, string, string, string) (core.ClaudeGuestSnapshot, error)
+	usageProbe           func(context.Context, string, string) (core.ClaudeGuestSnapshot, error)
+	usageActive          map[string]*claudeUsageCall
+	panelRunning         bool
+	panelUntil           time.Time
+	detectedUsage        map[string]*ClaudeAccount
+	defaultGate          chan struct{}
+	loginNotice          string
+	defaultChecked       time.Time
+	defaultReading       core.ClaudeGuestSnapshot
+	defaultError         error
+	probe                func(context.Context, string) (core.ClaudeGuestSnapshot, error)
+	recoverLogin         func(context.Context, string, string, string) (core.ClaudeGuestSnapshot, error)
 	mu                   sync.Mutex
 	lastPick             string
 	activeBrowserAccount string
@@ -96,42 +101,127 @@ type claudeRefresh struct {
 	err  error
 }
 
+func defaultClaudeAccountList() claudeAccountList {
+	return claudeAccountList{Accounts: []ClaudeAccount{}, Scheduling: (ClaudeScheduling{}).defaults()}
+}
+
+const maxClaudeAccountsFileSize = 4 << 20
+
+func quarantineCorruptAccountsJSON(path string, expected os.FileInfo) (string, error) {
+	return cage.QuarantineCorruptJSONFile(path, expected)
+}
+
+func normalizePendingGuestRemovals(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, id := range raw {
+		trimmed := strings.TrimSpace(id)
+		if !core.ValidClaudeID(trimmed) || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (s *Service) loadClaudeAccounts() (claudeAccountList, error) {
-	list := claudeAccountList{Accounts: []ClaudeAccount{}, Scheduling: (ClaudeScheduling{}).defaults()}
 	profile := s.profileDir()
-	data, err := os.ReadFile(filepath.Join(profile, "claude-accounts.json"))
-	if os.IsNotExist(err) {
+	path := filepath.Join(profile, "claude-accounts.json")
+	for attempt := 0; attempt < 2; attempt++ {
+		list := defaultClaudeAccountList()
+		lstatInfo, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return list, nil
+		}
+		if err != nil {
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		if err := host.CheckPrivateFile(path); err != nil {
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return list, nil
+		}
+		if err != nil {
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		openInfo, statErr := f.Stat()
+		if statErr != nil || !openInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, openInfo) {
+			_ = f.Close()
+			if attempt == 0 {
+				continue
+			}
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxClaudeAccountsFileSize+1))
+		_ = f.Close()
+		if readErr != nil || len(data) > maxClaudeAccountsFileSize {
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		empty := len(bytes.TrimSpace(data)) == 0
+		var unmarshalErr error
+		if !empty {
+			unmarshalErr = json.Unmarshal(data, &list)
+		}
+		if empty || (unmarshalErr != nil && cage.IsCorruptJSON(unmarshalErr)) {
+			backup, qErr := quarantineCorruptAccountsJSON(path, openInfo)
+			if qErr != nil && !errors.Is(qErr, os.ErrNotExist) {
+				return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+			}
+			if backup == "" && attempt == 0 {
+				if _, checkErr := os.Lstat(path); checkErr == nil {
+					continue
+				}
+			}
+			if backup != "" && s.logger != nil {
+				s.logger.Warn("quarantined corrupt claude-accounts.json, falling back to default empty state",
+					"backup", filepath.Base(backup))
+			}
+			return defaultClaudeAccountList(), nil
+		}
+		if unmarshalErr != nil {
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		if list.Accounts == nil {
+			return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
+		}
+		list.PendingGuestRemovals = normalizePendingGuestRemovals(list.PendingGuestRemovals)
+		list.Scheduling = list.Scheduling.defaults()
+		if !list.Scheduling.valid() {
+			return list, errors.New("Claude 调度设置无效，请检查配置文件")
+		}
+		ids := make(map[string]bool)
+		profiles := make(map[string]bool)
+		for i := range list.Accounts {
+			a := &list.Accounts[i]
+			if a.Source == "" {
+				a.Source = "managed"
+			}
+			if !core.ValidClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !core.ValidClaudeID(a.ProfileID) || len(a.BoundExitNode) > 128 || strings.IndexFunc(a.BoundExitNode, unicode.IsControl) >= 0 {
+				return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
+			}
+			ids[a.ID] = true
+			if a.Source == "managed" {
+				if profiles[a.guestID()] {
+					return list, errors.New("多个账号引用了同一个独立登录目录，请从备份恢复")
+				}
+				profiles[a.guestID()] = true
+			}
+		}
+		if list.PendingLogin != "" && (!core.ValidClaudeID(list.PendingLogin) || ids[list.PendingLogin] || profiles[list.PendingLogin]) {
+			return list, errors.New("Claude 登录记录损坏，请恢复备份")
+		}
 		return list, nil
 	}
-	if err != nil || json.Unmarshal(data, &list) != nil || list.Accounts == nil {
-		return list, errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
-	}
-	list.Scheduling = list.Scheduling.defaults()
-	if !list.Scheduling.valid() {
-		return list, errors.New("Claude 调度设置无效，请检查配置文件")
-	}
-	ids := make(map[string]bool)
-	profiles := make(map[string]bool)
-	for i := range list.Accounts {
-		a := &list.Accounts[i]
-		if a.Source == "" {
-			a.Source = "managed"
-		}
-		if !core.ValidClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !core.ValidClaudeID(a.ProfileID) || len(a.BoundExitNode) > 128 || strings.IndexFunc(a.BoundExitNode, unicode.IsControl) >= 0 {
-			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
-		}
-		ids[a.ID] = true
-		if a.Source == "managed" {
-			if profiles[a.guestID()] {
-				return list, errors.New("多个账号引用了同一个独立登录目录，请从备份恢复")
-			}
-			profiles[a.guestID()] = true
-		}
-	}
-	if list.PendingLogin != "" && (!core.ValidClaudeID(list.PendingLogin) || ids[list.PendingLogin] || profiles[list.PendingLogin]) {
-		return list, errors.New("Claude 登录记录损坏，请恢复备份")
-	}
-	return list, nil
+	return defaultClaudeAccountList(), errors.New("Claude 账号文件无法读取，请检查配置目录或恢复备份")
 }
 
 // SaveClaudeAccounts persists list to claude-accounts.json.
@@ -145,6 +235,9 @@ func (s *Service) SetProbeForTest(fn func(context.Context, string) (core.ClaudeG
 }
 
 func (s *Service) saveClaudeAccounts(list claudeAccountList) error {
+	if list.Accounts == nil {
+		list.Accounts = []ClaudeAccount{}
+	}
 	if err := core.WritePrivate(filepath.Join(s.profileDir(), "claude-accounts.json"), list); err != nil {
 		return errors.New("Claude 账号设置未保存，请检查配置目录权限和磁盘空间")
 	}
@@ -207,7 +300,7 @@ func normalizeBoundExitKey(profileDir, raw string) string {
 func (list *claudeAccountList) change(input ClaudeAccountInput, profileDir ...string) error {
 	label := strings.TrimSpace(input.Label)
 	if input.Action != "update" {
-		return errors.New("未知 Claude 账号操作")
+		return badRequest("未知 Claude 账号操作")
 	}
 	a := list.find(input.ID)
 	if a == nil {
@@ -216,7 +309,7 @@ func (list *claudeAccountList) change(input ClaudeAccountInput, profileDir ...st
 	next := *a
 	if input.Label != "" {
 		if !validClaudeLabel(label) && (label == "" || label != a.Email) {
-			return errors.New("备注最多 64 个字符，不能含控制字符")
+			return badRequest("备注最多 64 个字符，不能含控制字符")
 		}
 		next.Label = label
 	}
@@ -232,7 +325,7 @@ func (list *claudeAccountList) change(input ClaudeAccountInput, profileDir ...st
 	if input.BoundExitNode != nil {
 		exitNode := strings.TrimSpace(*input.BoundExitNode)
 		if len(exitNode) > 128 || strings.IndexFunc(exitNode, unicode.IsControl) >= 0 {
-			return errors.New("绑定出口节点最多 128 字节，不能含控制字符")
+			return badRequest("绑定出口节点最多 128 字节，不能含控制字符")
 		}
 		next.BoundExitNode = exitNode
 	}
@@ -382,6 +475,12 @@ func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace 
 	m := &s.state
 	m.mu.Lock()
 	list, err := s.loadClaudeAccounts()
+	if err == nil && len(list.PendingGuestRemovals) > 0 && s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+		m.mu.Unlock()
+		_ = s.FlushPendingGuestRemovals(s.lifetimeContext())
+		m.mu.Lock()
+		list, err = s.loadClaudeAccounts()
+	}
 	if err == nil && list.PendingLogin != "" && requestedID == "" && !s.claudeLoginActive(list.PendingLogin) {
 		m.mu.Unlock()
 		// Restore a successful login from before a controller restart
@@ -436,7 +535,7 @@ func (s *Service) SelectTerminalClaudeAccount(command, requested string, login b
 	parts, valid := core.MobileLaunchArgs(command, core.ClaudeSelection{})
 	if !login && valid == nil && len(parts) == 2 && parts[0] == "ccs" {
 		if requested != "" && requested != "auto" {
-			return core.ClaudeSelection{}, errors.New("CCS 使用自己的配置，不能指定 Cage 账号")
+			return core.ClaudeSelection{}, errors.New("CCS 使用自己的配置，不能指定 LadyBox 账号")
 		}
 		return core.ClaudeSelection{}, nil
 	}
@@ -476,6 +575,21 @@ func (s *Service) DefaultManagedShellAccount(workspace string) core.ClaudeSelect
 	return core.ClaudeSelection{}
 }
 
+func (s *Service) validateBoundExitNodeAvailable(boundNode string) error {
+	bound := strings.TrimSpace(boundNode)
+	if bound == "" {
+		return nil
+	}
+	p, err := managedproxy.Load(s.profileDir())
+	if err != nil {
+		return errors.New("无法读取当前代理配置，未切换账号（当前外网保持不变）")
+	}
+	if _, known := p.FindByIDOrName(bound); !known {
+		return fmt.Errorf("目标账号绑定的出口节点 %q 已不存在于当前代理订阅中，请重新绑定后再切号（当前外网未受影响）", bound)
+	}
+	return nil
+}
+
 func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
 	if s == nil || a == nil {
 		return nil
@@ -504,7 +618,7 @@ func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
 		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前订阅中已找不到该节点，请重新绑定后再操作", label, bound)
 	}
 	if target.ID != selected.ID {
-		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点为 %q；请先切换到对应节点后再操作，避免同 IP 跨账号连坐", label, target.Name, selected.Name)
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点为 %q；请先切换到对应节点后再操作，避免同一出口 IP 触发关联风险", label, target.Name, selected.Name)
 	}
 	return nil
 }
@@ -586,7 +700,7 @@ func (s *Service) readClaudeGuestQuotas(ctx context.Context, ids []string) (map[
 	readings := make(map[string]claudeGuestQuota)
 	for chunk := range slices.Chunk(ids, 96) {
 		if s.deps.Guest == nil {
-			return readings, errors.New("客机命令执行器不可用")
+			return readings, errors.New("隔离环境命令执行器不可用")
 		}
 		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
 			var chunkReadings map[string]claudeGuestQuota
@@ -643,10 +757,29 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 		}
 	}
 	m := &s.state
+	autoSwitched := false
+	defer func() {
+		if autoSwitched {
+			s.publishSnapshot()
+		}
+	}()
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	muLocked := true
+	lockMu := func() {
+		if !muLocked {
+			m.mu.Lock()
+			muLocked = true
+		}
+	}
+	unlockMu := func() {
+		if muLocked {
+			muLocked = false
+			m.mu.Unlock()
+		}
+	}
+	defer unlockMu()
 	if epoch.Err() != nil {
-		return empty, errors.New("Cage 已锁定，请先解锁")
+		return empty, errors.New("LadyBox 已锁定，请先解锁")
 	}
 	list, err := s.loadClaudeAccounts()
 	if err != nil {
@@ -726,63 +859,82 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 		}
 	}
 	selected := pickClaudeAccount(list, active, logins, m.lastPick, preferred, now)
-	if selected == "" && currentExitExhausted && s.deps.ExitSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsVMRunning() {
+	var autoSwitchBlockedErr error
+	if selected == "" && currentExitExhausted && s.hasExitSwitcher() && s.deps.Runtime != nil && s.deps.Runtime.IsVMRunning() {
 		totalLive := 0
 		for _, count := range active {
 			totalLive += count
 		}
-		if totalLive == 0 && len(logins) == 0 {
-			if nextID := pickClaudeAccount(crossExitView, active, logins, m.lastPick, preferred, now); nextID != "" {
-				if cand := crossExitView.find(nextID); cand != nil && strings.TrimSpace(cand.BoundExitNode) != "" {
-					targetNode := strings.TrimSpace(cand.BoundExitNode)
-					targetGuestID := cand.guestID()
+		if nextID := pickClaudeAccount(crossExitView, active, logins, m.lastPick, preferred, now); nextID != "" {
+			if cand := crossExitView.find(nextID); cand != nil && strings.TrimSpace(cand.BoundExitNode) != "" {
+				targetNode := strings.TrimSpace(cand.BoundExitNode)
+				targetGuestID := cand.guestID()
+				targetLabel := cand.Label
+				if targetLabel == "" {
+					targetLabel = cand.Email
+				}
+				if totalLive > 0 || len(logins) > 0 {
+					autoSwitchBlockedErr = fmt.Errorf("当前出口账号额度已用尽，但仍有 %d 个旧账号活跃终端或登录会话正在运行；请先关闭旧账号活跃终端后再新建，即可触发跨出口自动切号至 %q", totalLive+len(logins), targetLabel)
+				} else {
 					previousBrowserAccount := m.activeBrowserAccount
 					if previousBrowserAccount == "" {
 						previousBrowserAccount = "default"
 					}
-					targetLabel := cand.Label
-					if targetLabel == "" {
-						targetLabel = cand.Email
+					unlockMu()
+					if err := s.validateBoundExitNodeAvailable(targetNode); err != nil {
+						return empty, err
 					}
-					m.mu.Unlock()
-					stoppedBrowser := false
-					if s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
-						stopCtx, cancel := context.WithTimeout(epoch, 8*time.Second)
-						_, stopErr := s.deps.Guest.GuestControl(stopCtx, "sudo systemctl stop ws-browser 2>/dev/null || true", "accounts")
-						cancel()
-						if stopErr != nil {
-							m.mu.Lock()
-							return empty, fmt.Errorf("自动切换出口前停止隔离浏览器失败：%w", stopErr)
+					wasNetworkPaused := s.deps.Safety != nil && s.deps.Safety.NetworkPaused()
+					previousExitNode := s.currentSelectedExitNode()
+					// Close the egress gate BEFORE switching ws-browser to the target
+					// account profile so zero packets from either account can touch the
+					// wrong exit IP while ensuring ws-browser is alive for /audit and
+					// ws-ide switches synchronously inside beforeCheck before the gate reopens.
+					if s.deps.Safety != nil {
+						s.deps.Safety.CancelMonitor()
+						if revokeErr := s.deps.Safety.RevokeNetworkNow("原出口账号额度已用尽，正在切换接续账号与绑定出口，外网暂时关闭", false); revokeErr != nil {
+							s.logger.Warn("auto exit switch revoke gate failed", "account_id", targetGuestID, "node", targetNode, "err", revokeErr)
+							if !wasNetworkPaused {
+								_ = s.deps.Safety.RunSafetyCheck()
+							}
+							return empty, userFacingError("自动切换出口前关闭外网失败", revokeErr)
 						}
-						stoppedBrowser = true
-						if err := s.writeBrowserAccountFile(epoch, targetGuestID); err != nil {
-							_ = s.SwitchBrowserAccountProfile(epoch, previousBrowserAccount)
-							m.mu.Lock()
+					}
+					switchedBrowser := false
+					if s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+						if err := s.SwitchBrowserAccountProfile(epoch, targetGuestID); err != nil {
+							s.rollbackCrossExitSwitch(epoch, previousBrowserAccount, previousExitNode, true, false, wasNetworkPaused)
 							return empty, err
 						}
+						switchedBrowser = true
 					}
-					switchErr := s.deps.ExitSwitcher(epoch, targetNode)
+					var ideErr error
+					ideAttempted := false
+					beforeCheck := func(cbCtx context.Context) error {
+						if s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+							ideAttempted = true
+							if err := s.deps.IDEAccountSwitcher(cbCtx, targetGuestID); err != nil {
+								ideErr = err
+								return err
+							}
+						}
+						return nil
+					}
+					switchErr := s.switchExitNodeWithPreparedBrowser(epoch, targetNode, beforeCheck, switchedBrowser)
 					if switchErr != nil {
-						if stoppedBrowser {
-							_ = s.SwitchBrowserAccountProfile(epoch, previousBrowserAccount)
+						s.logger.Warn("auto exit switch failed", "account_id", targetGuestID, "node", targetNode, "ide_err", ideErr, "err", switchErr)
+						s.rollbackCrossExitSwitch(epoch, previousBrowserAccount, previousExitNode, switchedBrowser, ideAttempted, wasNetworkPaused)
+						if ideErr != nil {
+							return empty, userFacingError(fmt.Sprintf("原出口账号额度已用尽，自动切换至账号 %q 同步工作区失败，已回滚原出口与账号", targetLabel), ideErr)
 						}
-						m.mu.Lock()
-						return empty, fmt.Errorf("原出口账号额度已用尽，自动切换至账号 %q 的绑定出口 %q 失败：%w", targetLabel, targetNode, switchErr)
+						return empty, userFacingError(fmt.Sprintf("原出口账号额度已用尽，自动切换至账号 %q 的绑定出口 %q 失败", targetLabel, targetNode), switchErr)
 					}
-					if stoppedBrowser {
-						if err := s.SwitchBrowserAccountProfile(epoch, targetGuestID); err != nil {
-							s.logger.Warn("auto exit switch browser profile sync failed", "account_id", targetGuestID, "err", err)
-						}
-					}
-					if s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
-						if err := s.deps.IDEAccountSwitcher(epoch, targetGuestID); err != nil {
-							s.logger.Warn("auto exit switch IDE account sync skipped", "account_id", targetGuestID, "err", err)
-						}
-					}
-					m.mu.Lock()
-					if stoppedBrowser {
+					lockMu()
+					if switchedBrowser {
 						m.activeBrowserAccount = targetGuestID
 					}
+					m.lastPick = nextID
+					clear(m.recent)
 					reloaded, loadErr := s.loadClaudeAccounts()
 					if loadErr != nil {
 						return empty, loadErr
@@ -796,11 +948,15 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 					}
 					list = reloaded
 					selected = nextID
+					autoSwitched = true
 				}
 			}
 		}
 	}
 	if selected == "" {
+		if autoSwitchBlockedErr != nil {
+			return empty, autoSwitchBlockedErr
+		}
 		if exitBlocked != nil {
 			return empty, exitBlocked
 		}
@@ -920,6 +1076,9 @@ func (s *Service) LoadClaudeAccountsForDeviceCheck() ([]core.AccountIsolationSum
 	if err != nil {
 		return nil, err
 	}
+	if len(list.PendingGuestRemovals) > 0 {
+		s.triggerPendingGuestRemovalsFlush()
+	}
 	out := make([]core.AccountIsolationSummary, 0, len(list.Accounts))
 	for _, a := range list.Accounts {
 		out = append(out, core.AccountIsolationSummary{
@@ -946,7 +1105,7 @@ func (s *Service) EvaluateSharedExitWarningForAccounts() string {
 	if err != nil {
 		return ""
 	}
-	return evaluateSharedExitWarning(list.Accounts)
+	return evaluateSharedExitWarning(list.Accounts, s.profileDir())
 }
 
 // DiscoverableGuestIDs lists guest directory IDs (starting with "default") scanned for conversations.
@@ -956,6 +1115,9 @@ func (s *Service) DiscoverableGuestIDs() ([]string, error) {
 	s.state.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if len(list.PendingGuestRemovals) > 0 {
+		s.triggerPendingGuestRemovalsFlush()
 	}
 	accounts := []string{"default"}
 	for _, a := range list.Accounts {

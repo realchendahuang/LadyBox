@@ -253,13 +253,18 @@ func (f *fakeGuest) InstanceDir() string                { return "" }
 func (f *fakeGuest) Workspace() string                  { return "" }
 
 type fakeEnv struct {
-	stopCalls  int
-	startCalls int
-	stopErr    error
-	startErr   error
+	stopCalls       int
+	startCalls      int
+	lastStartSyncTZ bool
+	stopErr         error
+	startErr        error
 }
 
-func (f *fakeEnv) StartEnvironment(bool) error         { f.startCalls++; return f.startErr }
+func (f *fakeEnv) StartEnvironment(syncTZ bool) error {
+	f.startCalls++
+	f.lastStartSyncTZ = syncTZ
+	return f.startErr
+}
 func (f *fakeEnv) StopEnvironment() error              { f.stopCalls++; return f.stopErr }
 func (f *fakeEnv) Attach() error                       { return nil }
 func (f *fakeEnv) PrepareEnvironment() error           { return nil }

@@ -73,6 +73,11 @@ func TestCoreLatencyExcludesProxyHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Selected, s.Port = s.Sources[0].Nodes[0].ID, 0
+	sockPath, err := PrepareSocket(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupControlSocket(profile) })
 	data, err := s.Runtime(profile)
 	if err != nil {
 		t.Fatal(err)
@@ -96,10 +101,6 @@ func TestCoreLatencyExcludesProxyHandshake(t *testing.T) {
 	if err := Write(config, data); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(Socket(profile)), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(Socket(profile))) })
 	core, err := CorePath()
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +120,13 @@ func TestCoreLatencyExcludesProxyHandshake(t *testing.T) {
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
-	for !Running(ctx, profile, s) {
+	for {
+		if _, err := os.Lstat(sockPath); err == nil {
+			_ = protectControlSocket(sockPath)
+			if Running(ctx, profile, s) {
+				break
+			}
+		}
 		select {
 		case <-ctx.Done():
 			t.Fatal("generated configuration did not become ready")

@@ -120,6 +120,38 @@ func TestSecurityAndAuthMiddlewares(t *testing.T) {
 		t.Fatalf("expected 403 for cross-origin WS upgrade, got %d", w.Code)
 	}
 
+	// 4b. Sec-Fetch-Site blocks same-site (e.g. localhost cross-port) and cross-site GET on /api/*,
+	// while allowing same-origin, none, absent header, and non-/api routes.
+	for _, blocked := range []string{"same-site", "cross-site", "bogus"} {
+		req = httptest.NewRequest(http.MethodGet, origin+"/api/status", nil)
+		req.Header.Set("Sec-Fetch-Site", blocked)
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: sessionSecret})
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for /api/status with Sec-Fetch-Site=%q, got %d", blocked, w.Code)
+		}
+	}
+	for _, allowed := range []string{"", "same-origin", "Same-Origin", "none"} {
+		req = httptest.NewRequest(http.MethodGet, origin+"/api/status", nil)
+		if allowed != "" {
+			req.Header.Set("Sec-Fetch-Site", allowed)
+		}
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: sessionSecret})
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 for /api/status with Sec-Fetch-Site=%q, got %d", allowed, w.Code)
+		}
+	}
+	req = httptest.NewRequest(http.MethodGet, origin+"/healthz", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for non-/api /healthz with Sec-Fetch-Site=cross-site, got %d", w.Code)
+	}
+
 	// 5. Authenticated POST passes.
 	req = httptest.NewRequest(http.MethodPost, origin+"/api/start", strings.NewReader(`{}`))
 	req.Header.Set("Origin", origin)
@@ -279,6 +311,23 @@ func TestSharedCoreHelpers(t *testing.T) {
 	}
 	if !BrowserFileName("report.pdf") || BrowserFileName("../escape") {
 		t.Fatal("BrowserFileName validation failed")
+	}
+	for _, unsafeName := range []string{
+		"invoice_\u202egpj.exe",
+		"invoice_\u202agpj.command",
+		"doc\u2066.pdf",
+		"doc\u2069.pdf",
+		"doc\u200e.txt",
+		"doc\u200f.txt",
+		"doc\u200b.txt",
+		"ctrl\u0080.txt",
+		"ctrl\u0085.txt",
+		"ctrl\u009f.txt",
+		string([]byte{0xff, 0xfe, '.', 't', 'x', 't'}),
+	} {
+		if BrowserDownloadName(unsafeName) || BrowserFileName(unsafeName) {
+			t.Fatalf("expected unsafe BiDi/Cf/C1 filename %q to be rejected", unsafeName)
+		}
 	}
 	if !IsValidRemoteInstanceID(strings.Repeat("a", 64)) || IsValidRemoteInstanceID("short") {
 		t.Fatal("IsValidRemoteInstanceID failed")
@@ -475,5 +524,42 @@ func TestValidGuestDownloadPath(t *testing.T) {
 				t.Fatalf("ValidGuestDownloadPath(%q, %q, %q) = %v, want %v", tc.guestPath, tc.envDir, tc.fileName, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestControllerVMOwnersQuarantinesCorruptRunningRecord(t *testing.T) {
+	for _, body := range []string{"", `{"pid": 123`} {
+		profile := t.TempDir()
+		rec := filepath.Join(profile, "state", "lima", "guest", "cage-running.json")
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		owners, err := ControllerVMOwners(profile)
+		if err != nil || len(owners) != 0 {
+			t.Fatalf("ControllerVMOwners(%q) = (%v, %v), want empty nil", body, owners, err)
+		}
+		matches, _ := filepath.Glob(rec + ".corrupt.*")
+		if len(matches) != 1 {
+			t.Fatalf("expected quarantined cage-running.json backup, got %v", matches)
+		}
+	}
+
+	// Valid JSON with non-numeric PID must still fail safe without quarantine.
+	profile := t.TempDir()
+	rec := filepath.Join(profile, "state", "lima", "guest", "cage-running.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"pid":"invalid"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ControllerVMOwners(profile); err == nil {
+		t.Fatal("ControllerVMOwners accepted string pid")
+	}
+	if _, err := os.Stat(rec); err != nil {
+		t.Fatalf("valid-JSON malformed pid record was unexpectedly quarantined: %v", err)
 	}
 }

@@ -135,3 +135,18 @@ func TestAskDarwin(t *testing.T) {
 		})
 	}
 }
+
+func TestNotifyRespectsAgentVMNotifyZero(t *testing.T) {
+	t.Setenv("AGENT_VM_NOTIFY", "0")
+	marker := filepath.Join(t.TempDir(), "called")
+	tool := "osascript"
+	if runtime.GOOS == "linux" {
+		tool = "notify-send"
+	}
+	fake(t, tool, "touch "+marker)
+	Notify("title", "msg")
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("%s was invoked despite AGENT_VM_NOTIFY=0", tool)
+	}
+}

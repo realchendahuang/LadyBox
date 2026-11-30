@@ -1,11 +1,18 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -13,15 +20,19 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
 
 var (
-	validateProxyCore = managedproxy.Validate
-	startProxyCore    = managedproxy.Start
-	fetchProxySource  = managedproxy.Fetch
+	validateProxyCore    = managedproxy.Validate
+	startProxyCore       = managedproxy.Start
+	stopProxyCore        = managedproxy.Stop
+	reloadProxyCoreNodes = managedproxy.ReloadNodes
+	proxyCoreRunning     = managedproxy.Running
+	fetchProxySource     = managedproxy.Fetch
 )
 
 // Deps provides narrow cross-domain interfaces required by the proxy domain service.
@@ -43,6 +54,7 @@ type Service struct {
 	deps        Deps
 	logger      *slog.Logger
 	mu          sync.Mutex
+	mutateMu    sync.Mutex
 	networkLost bool
 }
 
@@ -142,15 +154,16 @@ func (s *Service) gateClient() (*cage.GateClient, error) {
 
 // ProxyInput is the typed request payload for proxy mutations.
 type ProxyInput struct {
-	ID           string   `json:"id,omitempty"`
-	Name         string   `json:"name,omitempty"`
-	URL          string   `json:"url,omitempty"`
-	Content      string   `json:"content,omitempty"`
-	Interval     int      `json:"interval_hours,omitempty"`
-	HostDownload bool     `json:"host_download,omitempty"`
-	NodeID       string   `json:"node_id,omitempty"`
-	NodeIDs      []string `json:"node_ids,omitempty"`
-	Port         int      `json:"port,omitempty"`
+	ID               string   `json:"id,omitempty"`
+	Name             string   `json:"name,omitempty"`
+	URL              string   `json:"url,omitempty"`
+	Content          string   `json:"content,omitempty"`
+	Interval         int      `json:"interval_hours,omitempty"`
+	HostDownload     bool     `json:"host_download,omitempty"`
+	AllowDropMissing bool     `json:"allow_drop_missing,omitempty"`
+	NodeID           string   `json:"node_id,omitempty"`
+	NodeIDs          []string `json:"node_ids,omitempty"`
+	Port             int      `json:"port,omitempty"`
 }
 
 // NodeSummary describes a proxy node without secret credentials.
@@ -217,6 +230,7 @@ type ConnectionItem struct {
 // ConnectionsResponse returns active proxy core connections and traffic totals.
 type ConnectionsResponse struct {
 	Connections   []ConnectionItem `json:"connections"`
+	Total         int              `json:"total"`
 	UploadTotal   int64            `json:"uploadTotal"`
 	DownloadTotal int64            `json:"downloadTotal"`
 }
@@ -429,7 +443,14 @@ func (s *Service) proxyDelay(c *gin.Context) {
 	var v DelayResponse
 	err = managedproxy.API(c.Request.Context(), profile, "GET", "/proxies/"+url.PathEscape(in.NodeID)+"/delay?timeout=5000&url="+url.QueryEscape("https://www.gstatic.com/generate_204"), nil, &v)
 	if err != nil {
-		core.RequestError(c, s.logger, errors.New("节点未载入核心或测速失败；请先应用节点以载入当前列表"))
+		switch {
+		case managedproxy.IsHTTPStatus(err, http.StatusNotFound):
+			core.AbortErrorCode(c, http.StatusBadRequest, "node_not_loaded", "节点未载入核心，请先点击应用代理以载入最新节点列表")
+		case managedproxy.IsTransportError(err):
+			core.AbortErrorCode(c, http.StatusBadRequest, "core_not_running", "代理核心未运行，请先应用代理节点启动核心")
+		default:
+			core.AbortErrorCode(c, http.StatusBadRequest, "delay_failed", "节点测速超时或不可用")
+		}
 		return
 	}
 	c.JSON(http.StatusOK, v)
@@ -452,10 +473,11 @@ func (s *Service) proxyConnections(c *gin.Context) {
 		} `json:"connections"`
 	}
 	if err := managedproxy.API(c.Request.Context(), s.profile(), "GET", "/connections", nil, &response); err != nil {
-		c.JSON(http.StatusOK, ConnectionsResponse{Connections: []ConnectionItem{}})
+		c.JSON(http.StatusOK, ConnectionsResponse{Connections: []ConnectionItem{}, Total: 0})
 		return
 	}
-	items := make([]ConnectionItem, 0, min(len(response.Connections), 100))
+	total := len(response.Connections)
+	items := make([]ConnectionItem, 0, min(total, 100))
 	for i, conn := range response.Connections {
 		if i >= 100 {
 			break
@@ -475,9 +497,97 @@ func (s *Service) proxyConnections(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, ConnectionsResponse{
 		Connections:   items,
+		Total:         total,
 		UploadTotal:   response.Upload,
 		DownloadTotal: response.Download,
 	})
+}
+
+const maxProxyDiagnosticLogLines = 50
+
+func readRecentProxyDiagnosticLogs(profile string, limit int) []string {
+	if limit <= 0 || profile == "" {
+		return nil
+	}
+	logsDir := filepath.Join(profile, "logs")
+	entries, err := os.ReadDir(logsDir)
+	if err != nil {
+		return nil
+	}
+	type logFile struct {
+		path    string
+		modTime time.Time
+	}
+	var files []logFile
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != "events.jsonl" && !(strings.HasPrefix(name, "events-") && strings.HasSuffix(name, ".jsonl")) {
+			continue
+		}
+		path := filepath.Join(logsDir, name)
+		st, err := os.Lstat(path)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, logFile{path: path, modTime: st.ModTime()})
+	}
+	// Walk newest files first so we stop as soon as we have collected `limit` events.
+	sort.Slice(files, func(i, j int) bool { return files[i].modTime.After(files[j].modTime) })
+
+	var chunks [][]string
+	collected := 0
+	for _, lf := range files {
+		if collected >= limit {
+			break
+		}
+		f, err := os.Open(lf.path)
+		if err != nil {
+			continue
+		}
+		var fileLines []string
+		scan := bufio.NewScanner(io.LimitReader(f, diagnostics.FileBytes+diagnostics.MaxMessage*8))
+		scan.Buffer(make([]byte, 4096), diagnostics.MaxMessage*8)
+		for scan.Scan() {
+			var ev diagnostics.Event
+			if json.Unmarshal(scan.Bytes(), &ev) != nil {
+				continue
+			}
+			if ev.Source != "proxy" && ev.Source != "proxy-validation" {
+				continue
+			}
+			msg := strings.TrimSpace(diagnostics.Redact(ev.Message))
+			if msg == "" {
+				continue
+			}
+			ts := ev.Time
+			if parsed, err := time.Parse(time.RFC3339Nano, ev.Time); err == nil {
+				ts = parsed.Local().Format("2006-01-02 15:04:05")
+			}
+			level := strings.TrimSpace(ev.Level)
+			if level == "" {
+				level = "info"
+			}
+			fileLines = append(fileLines, fmt.Sprintf("%s [%s/%s] %s", ts, ev.Source, level, msg))
+		}
+		_ = f.Close()
+		if len(fileLines) == 0 {
+			continue
+		}
+		need := limit - collected
+		if len(fileLines) > need {
+			fileLines = fileLines[len(fileLines)-need:]
+		}
+		chunks = append(chunks, fileLines)
+		collected += len(fileLines)
+	}
+	if collected == 0 {
+		return nil
+	}
+	out := make([]string, 0, collected)
+	for i := len(chunks) - 1; i >= 0; i-- {
+		out = append(out, chunks[i]...)
+	}
+	return out
 }
 
 func (s *Service) proxyLogs(c *gin.Context) {
@@ -487,10 +597,9 @@ func (s *Service) proxyLogs(c *gin.Context) {
 		core.RequestError(c, s.logger, err)
 		return
 	}
-	// Whitelisted lifecycle messages avoid publishing upstream raw log lines,
-	// which can contain subscription secrets, credentials and host paths.
+	// Whitelisted lifecycle messages plus redacted core/validation diagnostic events.
 	lines := []string{
-		"客机公网 UDP、IPv6、ICMP：阻断",
+		"隔离环境公网 UDP、IPv6、ICMP：阻断",
 		"业务 DNS：经选定节点转发",
 		"代理基础设施 DNS：" + strings.Join(managedproxy.BootstrapDNSURLs(), "、") + "（主机网络，并行查询）",
 	}
@@ -500,12 +609,19 @@ func (s *Service) proxyLogs(c *gin.Context) {
 		lines = append(lines, "内置核心未就绪；不会直连回退")
 	}
 	for _, src := range p.Sources {
-		lines = append(lines, src.Updated.Format("2006-01-02 15:04")+" · "+src.Name+" · "+src.Error)
+		line := src.Updated.Format("2006-01-02 15:04") + " · " + src.Name
+		if errText := strings.TrimSpace(src.Error); errText != "" {
+			line += " · " + errText
+		}
+		lines = append(lines, line)
 	}
 	if s.deps.Safety != nil {
 		if issue := s.deps.Safety.CurrentNetworkError(); issue != "" {
 			lines = append(lines, issue)
 		}
+	}
+	if recent := readRecentProxyDiagnosticLogs(profile, maxProxyDiagnosticLogLines); len(recent) > 0 {
+		lines = append(lines, recent...)
 	}
 	c.JSON(http.StatusOK, LogsResponse{Lines: lines})
 }
@@ -544,11 +660,18 @@ func (s *Service) CheckProxyHealth(ctx context.Context) error {
 	}
 	if s.deps.Jobs != nil {
 		job := s.deps.Jobs.Snapshot()
-		if job.Running && job.Kind == "proxy" {
+		if job.Running && (job.Kind == "proxy" || job.Kind == "proxy-network" || job.Kind == "proxy-update") {
 			return nil
 		}
 	}
+	if !s.mutateMu.TryLock() {
+		return nil
+	}
+	defer s.mutateMu.Unlock()
 	if !s.vmRunning() {
+		return nil
+	}
+	if s.deps.Safety != nil && s.deps.Safety.NetworkPaused() {
 		return nil
 	}
 	profile := s.profile()
@@ -558,6 +681,16 @@ func (s *Service) CheckProxyHealth(ctx context.Context) error {
 		return err
 	}
 	p, err := managedproxy.Load(profile)
+	if err == nil && cfg.ProxyRevision == "" && p.Selected == "" {
+		// Intentional offline mode without a configured proxy: keep the gate
+		// closed without clobbering its reason or raising a proxy-crash error.
+		if s.deps.Safety != nil {
+			if gate := s.deps.Safety.SafetySnapshot().Gate; gate != nil && gate.Mode != cage.GateClosed {
+				_ = s.CloseProxyGate("未配置代理，隔离环境当前以离线模式运行；需要联网或登录账号时请先配置代理")
+			}
+		}
+		return nil
+	}
 	base := ctx
 	if base == nil {
 		base = s.lifetimeContext()
@@ -567,7 +700,17 @@ func (s *Service) CheckProxyHealth(ctx context.Context) error {
 	if err == nil && cfg.RequireManagedProxy(profile) == nil && managedproxy.Running(checkCtx, profile, p) {
 		return nil
 	}
-	_ = s.CloseProxyGate("内置代理已中断或节点状态变化，请重试应用节点")
+	// Only close the gate if it is not already closed, avoiding repeated epoch
+	// increments on every 5s tick that would reset network recovery backoff.
+	gateClosed := false
+	if s.deps.Safety != nil {
+		if gate := s.deps.Safety.SafetySnapshot().Gate; gate != nil && gate.Mode == cage.GateClosed {
+			gateClosed = true
+		}
+	}
+	if !gateClosed {
+		_ = s.CloseProxyGate("内置代理已中断或节点状态变化，请重试应用节点")
+	}
 	if s.deps.Safety != nil {
 		s.deps.Safety.SetMonitorError("内置代理未就绪；外网保持关闭")
 	}

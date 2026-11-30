@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, LoaderCircle, RefreshCw, Wrench } from "lucide-react";
 import {
   lazy,
   type ReactNode,
@@ -16,27 +17,42 @@ import { AppearanceProvider, useAppearance } from "./appearance";
 import { type DownloadItem, useDownloadNotifications } from "./browser-downloads";
 import { BrowserUploads, type UploadRequestItem } from "./browser-uploads";
 import { useClaudeAccounts } from "./claude-accounts";
-import { useCLISessions } from "./cli-sessions";
+import { SectionErrorBoundary } from "./components/SectionErrorBoundary";
 import { ConnectingBootScreen, FatalBootScreen } from "./components/WorkbenchBootScreens";
 import { WorkbenchDialogs } from "./components/WorkbenchDialogs";
 import { WorkbenchToast } from "./components/WorkbenchToast";
 import { WorkbenchTopBar } from "./components/WorkbenchTopBar";
-import { WorkbenchWorkspace } from "./components/WorkbenchWorkspace";
+import { WorkbenchWelcome } from "./components/WorkbenchWelcome";
 import { deriveBoxState } from "./features/box-status/boxStateMachine";
 import { useIdeStatus } from "./features/ide/useIdeWorkspace";
+import { useClaudeProviders } from "./features/providers/useClaudeProviders";
 import { useBrowserActions } from "./hooks/useBrowserActions";
-import { useSplitSync } from "./hooks/useSplitSync";
-import { useTerminalActions } from "./hooks/useTerminalActions";
-import { useWorkbenchHeaders } from "./hooks/useWorkbenchHeaders";
+import { useEnvironmentActions } from "./hooks/useEnvironmentActions";
 import { useWorkbenchKeyboard } from "./hooks/useWorkbenchKeyboard";
 import { useWorkbenchSession } from "./hooks/useWorkbenchSession";
-import { MotionRoot, reducedMotionMode } from "./motion";
+import { AnimatePresence, MotionRoot, reducedMotionMode } from "./motion";
 import { needsProxySetup } from "./onboarding-state";
-import { BTN_BASE, CONNECTION_BANNER } from "./panel-ui";
+import { BTN_BASE, BTN_PRIMARY, CONNECTION_BANNER } from "./panel-ui";
 import { SafetyChecklistContext } from "./safety-message";
 import { networkState } from "./safety-state";
-import type { CLISessionEntry } from "./session-order";
+import {
+  projectGroups,
+  useClientContextStore,
+  useIdeStore,
+  useOverlayStore,
+  useWorkbenchStore,
+  useWorkspaceStore,
+  type WorkspaceTab,
+} from "./stores";
+import type { WorkbenchRemoteHandle, WorkbenchSettings, WorkbenchStatus } from "./types/workbench";
+import { projectName } from "./workspace-state";
 
+const BoxStatusPage = lazy(() =>
+  import("./features/box-status/BoxStatusPage").then((mod) => ({ default: mod.BoxStatusPage })),
+);
+const BrowserSettingsPage = lazy(() =>
+  import("./browser-settings").then((mod) => ({ default: mod.BrowserSettingsPage })),
+);
 const ProjectDialog = lazy(() =>
   import("./project-dialog").then((mod) => ({ default: mod.ProjectDialog })),
 );
@@ -48,62 +64,63 @@ const IdeWorkspaceView = lazy(() =>
   import("./features/ide/IdeWorkspaceView").then((mod) => ({ default: mod.IdeWorkspaceView })),
 );
 
-import {
-  clientStorageKey,
-  orderedTabs,
-  type PaneSide,
-  projectGroups,
-  useIdeStore,
-  useOverlayStore,
-  useWorkbenchStore,
-  useWorkspaceStore,
-  type WorkspaceMetadata,
-  type WorkspaceTab,
-} from "./stores";
-import type { LocalPreviewTarget } from "./terminal-url-probe";
-import type { TerminalControls, WorkbenchRemoteHandle, WorkbenchSettings } from "./types/workbench";
-import { WorkspaceSidebar } from "./workspace-sidebar";
-
-/** Main interactive workbench application wired to Control WS, TanStack Query, and Zustand stores. */
+/** Main interactive workbench application built around the unified code-server workspace. */
 export function AppContent() {
   const queryClient = useQueryClient();
 
   const claudeProfiles = useClaudeAccounts();
   const appUpdates = useAppUpdates();
+  const activeConnectionId = useClientContextStore((state) => state.context.connection_id);
+
+  // Sync active connection ID to macOS native shell for menu-bar diagnostics export.
+  useEffect(() => {
+    const normalized = activeConnectionId.trim();
+    if (!normalized) return;
+    try {
+      const bridge = window as unknown as {
+        webkit?: {
+          messageHandlers?: {
+            cageConnection?: {
+              postMessage: (body: { connection_id: string }) => void;
+            };
+          };
+        };
+      };
+      bridge.webkit?.messageHandlers?.cageConnection?.postMessage({
+        connection_id: normalized,
+      });
+    } catch {
+      // Ignore outside macOS WKWebView.
+    }
+  }, [activeConnectionId]);
 
   // Workbench UI store state & actions
   const managementPage = useWorkbenchStore((state) => state.managementPage);
-  const home = useWorkbenchStore((state) => state.home);
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const settingsSection = useWorkbenchStore((state) => state.settingsSection);
+  const settingsIntent = useWorkbenchStore((state) => state.settingsIntent);
   const sidebarCollapsed = useWorkbenchStore((state) => state.sidebarCollapsed);
   const browserTabLayout = useWorkbenchStore((state) => state.browserTabLayout);
   const selectedProject = useWorkbenchStore((state) => state.selectedProject);
   const fatal = useWorkbenchStore((state) => state.fatal);
   const connectionError = useWorkbenchStore((state) => state.connectionError);
   const browserError = useWorkbenchStore((state) => state.browserError);
-  const openingSession = useWorkbenchStore((state) => state.openingSession);
-  const sessionOpenError = useWorkbenchStore((state) => state.sessionOpenError);
 
   const setManagementPage = useWorkbenchStore((state) => state.setManagementPage);
-  const setHome = useWorkbenchStore((state) => state.setHome);
   const openSettingsState = useWorkbenchStore((state) => state.openSettings);
   const closeSettings = useWorkbenchStore((state) => state.closeSettings);
   const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
   const setSidebarCollapsed = useWorkbenchStore((state) => state.setSidebarCollapsed);
+  const setBrowserTabLayout = useWorkbenchStore((state) => state.setBrowserTabLayout);
 
-  const workspaceMode = useIdeStore((state) => state.workspaceMode);
-  const workspaceModeExplicit = useIdeStore((state) => state.workspaceModeExplicit);
+  const ideLayoutMode = useIdeStore((state) => state.layoutMode);
+  const ideActiveProject = useIdeStore((state) => state.activeProject);
   const browserDrawerOpen = useIdeStore((state) => state.browserDrawerOpen);
-  const setWorkspaceMode = useIdeStore((state) => state.setWorkspaceMode);
   const setBrowserDrawerOpen = useIdeStore((state) => state.setBrowserDrawerOpen);
 
-  // Workspace tabs & split layout store
+  // Isolated browser tabs store
   const tabs = useWorkspaceStore((state) => state.tabs);
-  const layout = useWorkspaceStore((state) => state.layout);
   const browser = useWorkspaceStore((state) => state.browser);
-  const savedTabs = useWorkspaceStore((state) => state.savedTabs);
-  const privateTabMetadata = useWorkspaceStore((state) => state.privateTabMetadata);
 
   // Overlay dialogs & toast store
   const toast = useOverlayStore((state) => state.toast);
@@ -115,35 +132,22 @@ export function AppContent() {
   const confirm = useOverlayStore((state) => state.confirm);
   const openProjectDialog = useOverlayStore((state) => state.openProjectDialog);
   const closeProjectDialog = useOverlayStore((state) => state.closeProjectDialog);
-  const openRename = useOverlayStore((state) => state.openRename);
   const openTransfer = useOverlayStore((state) => state.openTransfer);
   const setSafetyOpen = useOverlayStore((state) => state.setSafetyOpen);
 
   // DOM & imperative handle refs
-  const workspaceBoxRef = useRef<HTMLElement | null>(null);
   const remoteRef = useRef<WorkbenchRemoteHandle | null>(null);
-  const terminalControlsRef = useRef(new Map<string, TerminalControls>());
-  const [localPreviews, setLocalPreviews] = useState<Record<string, LocalPreviewTarget>>({});
-  const terminalTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const lastBrowserTabRef = useRef("");
-  const activeRef = useRef(layout.active);
-  activeRef.current = layout.active;
   const startingRef = useRef(false);
   const quitAfterStopRef = useRef<{ id: string | null } | null>(null);
-  const sessionOpenRequestRef = useRef<{ id: string; controller: AbortController } | null>(null);
   const browserDismissedRef = useRef(false);
+  const [browserSettingsSection, setBrowserSettingsSection] = useState("general");
   const ideActionsRef = useRef<{
     newConversation: () => void;
     toggleLayoutMode: () => void;
+    toggleTerminal: () => void;
+    newTerminal: () => void;
+    selectProject: (project: string) => void;
   } | null>(null);
-
-  useEffect(() => {
-    return () => {
-      const request = sessionOpenRequestRef.current;
-      sessionOpenRequestRef.current = null;
-      request?.controller.abort();
-    };
-  }, []);
 
   const { status, settings, proxy, windowVisible, refreshSettings, refreshStatus } =
     useWorkbenchSession({
@@ -151,15 +155,9 @@ export function AppContent() {
       browserDismissedRef,
     });
 
-  const active = layout.active;
-
   const storageRecovery = Boolean(status?.storage_recovery?.required);
-
-  const current = tabs.find((t) => t.id === active);
-  const terminal = current?.kind === "terminal";
   const busy = Boolean(status?.job?.running);
   const running = Boolean(status?.vm_running);
-  const showHome = storageRecovery || home || !running || !current;
   const setupProgress = busy || status?.job?.error ? status?.job?.setup_progress : undefined;
 
   const ideStatusQuery = useIdeStatus(
@@ -167,73 +165,57 @@ export function AppContent() {
   );
   const ideStatus = ideStatusQuery.data;
   const ideAvailable = Boolean(ideStatus?.available);
-  const showClaudeWorkspace = Boolean(
-    status?.ready &&
-      !storageRecovery &&
-      !managementPage &&
-      ideAvailable &&
-      (workspaceMode === "claude" || !workspaceModeExplicit),
-  );
 
-  const cliSessions = useCLISessions(
-    Boolean(status && !busy && !storageRecovery && !showClaudeWorkspace),
-    windowVisible,
-  );
+  const showWelcome = Boolean(storageRecovery || !running || !status?.ready);
+  const showWorkspace = Boolean(!showWelcome && !managementPage && ideAvailable);
+  const mountIdeWorkspace = Boolean(!showWelcome && ideAvailable);
+  const showIdeRecovery = Boolean(!showWelcome && !managementPage && !ideAvailable);
 
-  const other = tabs.find((tab) => tab.id === layout.other);
-  const split = Boolean(other && current && !showHome);
-  const panes = useMemo(() => {
-    if (!split) return current ? [current] : [];
-    if (!current || !other) return [];
-    return layout.side === "left" ? [current, other] : [other, current];
-  }, [split, current, other, layout.side]);
+  const claudeProviders = useClaudeProviders(Boolean(status && !storageRecovery));
 
-  const webPanes = panes.filter((tab) => tab.kind !== "terminal");
-  const dualBrowser = split && webPanes.length === 2;
-  const leftId = dualBrowser ? (panes[0]?.id ?? "") : "";
-  const rightId = dualBrowser ? (panes[1]?.id ?? "") : "";
-  const nativeSplit = browser.split;
-  const splitReady = dualBrowser
-    ? nativeSplit?.left === leftId && nativeSplit?.right === rightId
-    : !nativeSplit;
-  const liveBrowser = webPanes.find((tab) => tab.id === browser.active) || webPanes[0];
-  const liveBrowserVisible = Boolean(
-    !managementPage &&
-      !showHome &&
-      status?.ready &&
-      liveBrowser &&
-      splitReady &&
-      (!split || browser.active === liveBrowser.id),
-  );
-
-  const paneSide = useCallback(
-    (id = ""): PaneSide | "" => {
-      if (!split) return "";
-      if (id === active) return layout.side || "left";
-      return layout.side === "left" ? "right" : "left";
-    },
-    [split, active, layout.side],
-  );
-
-  // Sync Claude account registry when a login terminal closes.
-  const finishedLogins = tabs
-    .filter((tab) => tab.terminalKind === "claude-login" && tab.closed)
-    .map((tab) => tab.id)
-    .sort()
-    .join(",");
+  // Invalidate warm code-server iframe pool whenever the VM stops or becomes unready so
+  // remounting never reuses a consumed one-time ticket (401 ide_ticket_invalid).
   useEffect(() => {
-    if (finishedLogins) claudeProfiles.load();
-  }, [finishedLogins, claudeProfiles.load]);
+    if (!status?.ready) {
+      useIdeStore.getState().invalidatePool();
+    }
+  }, [status?.ready]);
 
   const groups = useMemo(() => projectGroups(status), [status]);
   const projects = useMemo(() => groups.map((group) => group.workspace), [groups]);
-  const selectedWorkspace = selectedProject || status?.workspace || "";
-  const workspace =
-    groups.find((group) => group.folders.includes(selectedWorkspace))?.workspace ||
-    selectedWorkspace;
-  const contentWorkspace = terminal && !showHome ? current?.workspace || workspace : workspace;
 
   const setupProxy = needsProxySetup(settings, status, proxy);
+  const resolvedProviderMode =
+    ideStatus?.active_mode === "provider" || ideStatus?.active_mode === "subscription"
+      ? ideStatus.active_mode
+      : claudeProviders.state?.active_mode === "provider"
+        ? "provider"
+        : "subscription";
+  const activeProviderId =
+    resolvedProviderMode === "provider"
+      ? ideStatus?.active_provider_id || claudeProviders.state?.active_provider_id || ""
+      : "";
+  const activeProviderRecord =
+    resolvedProviderMode === "provider"
+      ? (claudeProviders.state?.providers.find((item) => item.id === activeProviderId) ?? null)
+      : null;
+  const activeProviderName =
+    resolvedProviderMode === "provider"
+      ? activeProviderRecord?.name || ideStatus?.active_provider_name || ""
+      : "";
+  const activeProviderModel =
+    resolvedProviderMode === "provider"
+      ? activeProviderRecord?.default_model || ideStatus?.active_provider_model || ""
+      : "";
+  const customProviderActive = Boolean(
+    resolvedProviderMode === "provider" && (activeProviderName || activeProviderId),
+  );
+  const accountSignedIn = Boolean(
+    claudeProfiles.detectionStatus === "signed_in" ||
+      claudeProfiles.detected?.email ||
+      claudeProfiles.detected?.id ||
+      (claudeProfiles.accounts ?? []).some((acc) => acc.status !== "signed_out"),
+  );
   const network = connectionError
     ? { mode: "unknown" as const, label: "外网状态待确认" }
     : networkState(status);
@@ -244,18 +226,24 @@ export function AppContent() {
         ? "检查中"
         : status?.job?.kind === "stop"
           ? "停止中"
-          : running
-            ? "应用中"
-            : "启动中"
+          : status?.job?.kind === "restart"
+            ? "重启中"
+            : running
+              ? "应用中"
+              : "启动中"
       : status?.ready
         ? network.mode === "open"
           ? "运行中"
-          : "离线可用"
+          : setupProxy
+            ? customProviderActive
+              ? "桥接运行中"
+              : "离线运行中"
+            : "离线可用"
         : running
           ? status?.environment_update_required
             ? "环境待更新"
             : "浏览器待恢复"
-          : "已停止";
+          : "未启动";
 
   const sidebarBoxMood = useMemo(
     () =>
@@ -263,21 +251,23 @@ export function AppContent() {
         status,
         network,
         setupProgress,
-        activeTerminalCount: tabs.filter((t) => t.kind === "terminal" && !t.closed).length,
-        activeSessionCount:
-          cliSessions.sessions.filter((s) => s.running).length +
-          (showClaudeWorkspace && ideStatus?.running ? 1 : 0),
+        activeTerminalCount: 0,
+        activeSessionCount: showWorkspace && ideStatus?.running ? 1 : 0,
         setupProxy,
+        customProviderActive,
+        activeProviderName,
+        activeProviderModel,
       }).mood,
     [
       status,
       network,
       setupProgress,
-      tabs,
-      cliSessions.sessions,
-      showClaudeWorkspace,
+      showWorkspace,
       ideStatus?.running,
       setupProxy,
+      customProviderActive,
+      activeProviderName,
+      activeProviderModel,
     ],
   );
 
@@ -304,114 +294,43 @@ export function AppContent() {
     document.getElementById(`${managementPage}-title`)?.focus();
     const close = () => {
       if (!document.querySelector('[role="dialog"], .settings-page')) {
+        if (managementPage === "browser-settings") {
+          setBrowserDrawerOpen(true);
+        }
         setManagementPage("");
       }
     };
     document.addEventListener("cage-close-modal", close);
     return () => document.removeEventListener("cage-close-modal", close);
-  }, [managementPage, setManagementPage]);
+  }, [managementPage, setManagementPage, setBrowserDrawerOpen]);
 
-  // Document title & active tab persistence
+  // Document title synchronization
   useEffect(() => {
-    if (current && current.kind !== "terminal") {
-      lastBrowserTabRef.current = current.id;
+    if (managementPage === "box-status") {
+      document.title = "环境状态 · LadyBox";
+    } else if (managementPage === "browser-settings") {
+      document.title = "浏览器设置 · LadyBox";
+    } else if (managementPage === "claude-accounts") {
+      document.title = "Claude 账号 · LadyBox";
+    } else if (showWorkspace) {
+      const targetProject = ideActiveProject || selectedProject || status?.workspace || "";
+      const label = targetProject ? projectName(targetProject, groups) : "";
+      document.title = label ? `${label} · LadyBox` : "LadyBox";
+    } else {
+      document.title = "工作台 · LadyBox";
     }
-    document.title = `${
-      current?.title && current.title !== "新标签页" ? `${current.title} · ` : ""
-    }Lady Box`;
-    if (active && !current?.incognito) {
-      try {
-        localStorage.setItem(clientStorageKey("cage-active"), active);
-      } catch {
-        // Optional persistence.
-      }
-    }
-  }, [current, active]);
+  }, [managementPage, showWorkspace, ideActiveProject, selectedProject, status?.workspace, groups]);
 
-  // Tab metadata & ordered view projection
-  const tabLayoutKey =
-    status?.environment_identity_directory ||
-    status?.environment_directory ||
-    status?.workspace ||
-    "";
-  const metadata = useMemo<WorkspaceMetadata>(() => {
-    const base: WorkspaceMetadata = {
-      ...(savedTabs[tabLayoutKey] || {}),
-      ...(privateTabMetadata[tabLayoutKey] || {}),
-    };
-    for (const tab of tabs) {
-      if (tab.cli_session_id && tab.metadata_set) {
-        const prevEntry = base[tab.id];
-        base[tab.id] = {
-          ...(typeof prevEntry === "object" && !Array.isArray(prevEntry) ? prevEntry : {}),
-          title: tab.custom_title || tab.title,
-          pinned: Boolean(tab.pinned),
-        };
-      }
-    }
-    return base;
-  }, [savedTabs, privateTabMetadata, tabLayoutKey, tabs]);
-
-  const claudeLabels = useMemo(
-    () =>
-      new Map(
-        claudeProfiles.accounts?.map((account) => [account.id, account.label || account.email]),
-      ),
-    [claudeProfiles.accounts],
-  );
-  const claudeNumbers = useMemo(
-    () => new Map(claudeProfiles.accounts?.map((account, index) => [account.id, index + 1])),
-    [claudeProfiles.accounts],
-  );
-  const terminalAccountName = useCallback(
-    (tab: WorkspaceTab) =>
-      (tab.claude_account_id ? claudeLabels.get(tab.claude_account_id) : undefined) ||
-      (tab.terminalKind === "claude-login"
-        ? "新账号登录"
-        : tab.claude_account_id
-          ? "Claude 账号"
-          : ""),
-    [claudeLabels],
+  const browserTabs = useMemo(() => tabs.filter((tab) => tab.kind !== "terminal"), [tabs]);
+  const activeDrawerBrowserTab = useMemo(
+    () => browserTabs.find((tab) => tab.id === browser.active) ?? browserTabs[0],
+    [browserTabs, browser.active],
   );
 
-  const displayTabs = useMemo(
-    () =>
-      orderedTabs(tabs, metadata).map((tab) =>
-        tab.claude_account_id || tab.terminalKind === "claude-login"
-          ? {
-              ...tab,
-              claudeLabel: terminalAccountName(tab),
-              claudeAccountNumber: tab.claude_account_id
-                ? claudeNumbers.get(tab.claude_account_id)
-                : undefined,
-            }
-          : tab,
-      ),
-    [tabs, metadata, terminalAccountName, claudeNumbers],
-  );
-  const browserTabs = useMemo(
-    () => displayTabs.filter((tab) => tab.kind !== "terminal"),
-    [displayTabs],
-  );
-  const switchTabs = useMemo(
-    () =>
-      terminal && !showHome && current
-        ? displayTabs.filter(
-            (tab) => tab.kind === "terminal" && tab.workspace === current.workspace,
-          )
-        : dualBrowser
-          ? browserTabs.filter((tab) =>
-              current?.id === rightId ? tab.id === rightId : tab.id !== rightId,
-            )
-          : browserTabs,
-    [terminal, showHome, current, displayTabs, dualBrowser, browserTabs, rightId],
-  );
-
-  // Workbench actions
   const openSettings = useCallback(
-    (section = "keyboard") => {
+    (section = "keyboard", intent = "") => {
       setSafetyOpen(false);
-      openSettingsState(section);
+      openSettingsState(section, intent);
     },
     [setSafetyOpen, openSettingsState],
   );
@@ -420,10 +339,6 @@ export function AppContent() {
     action,
     select,
     openBrowserPage,
-    newPage,
-    showBrowserResult,
-    splitBrowserBesideTerminal,
-    previewLocalURL,
     openBrowserSettings,
     openInternalPage,
     openSettingsPageResult,
@@ -431,152 +346,114 @@ export function AppContent() {
     navigate,
   } = useBrowserActions({
     defaultHomeUrl: settings?.browser_home_url,
-    currentIncognito: current?.incognito,
     networkMode: network.mode,
+    setupProxy,
     browserActive: browser.active,
-    tabs,
-    activeRef,
-    lastBrowserTabRef,
+    tabs: browserTabs,
     browserDismissedRef,
     remoteRef,
+    onOpenSettingsSection: setBrowserSettingsSection,
   });
 
-  const { closeBrowser, splitDrag } = useSplitSync({
-    tabs,
-    webPanes,
-    dualBrowser,
-    leftId,
-    rightId,
-    split,
-    busy,
-    running,
-    ready: Boolean(status?.ready),
-    showHome,
-    workspaceBoxRef,
-    selectTab: select,
-  });
+  const { startEnvironment, closeTab, stop, restartEnvironment, cancelAutomaticExit, stopAndQuit } =
+    useEnvironmentActions({
+      queryClient,
+      setupProgress: Boolean(setupProgress),
+      startingRef,
+      quitAfterStopRef,
+      action,
+      refreshStatus,
+    });
 
-  const {
-    startEnvironment,
-    createTerminal,
-    newTerminal,
-    newTerminalHere,
-    openSessionTerminal,
-    archiveSession,
-    pinSession,
-    closeTab,
-    stop,
-    cancelAutomaticExit,
-    stopAndQuit,
-    renameTab,
-    updateSharedMetadata,
-    changeTabMetadata,
-    pinTab,
-    reorder,
-  } = useTerminalActions({
-    queryClient,
-    claudeProfiles,
-    tabs,
-    displayTabs,
-    metadata,
-    tabLayoutKey,
-    groups,
-    workspace,
-    contentWorkspace,
-    active,
-    other,
-    split,
-    setupProgress: Boolean(setupProgress),
-    terminalTriggerRef,
-    startingRef,
-    quitAfterStopRef,
-    sessionOpenRequestRef,
-    action,
-    select,
-    refreshStatus,
-  });
+  const toggleSidebar = useCallback(() => {
+    if (!setSidebarCollapsed(!sidebarCollapsed, true)) {
+      notify("未能保存界面偏好，请检查本地存储空间。");
+    }
+  }, [setSidebarCollapsed, sidebarCollapsed, notify]);
+
+  const handleNewDrawerBrowserTab = useCallback(
+    (incognito = false) => {
+      return openBrowserPage(
+        setupProxy || network.mode !== "open"
+          ? "about:blank"
+          : settings?.browser_home_url || "https://www.bing.com/",
+        incognito,
+      );
+    },
+    [openBrowserPage, setupProxy, network.mode, settings?.browser_home_url],
+  );
+
+  const handleReloadBrowser = useCallback(
+    (tabId: string) => action("/browser/reload", { id: tabId }),
+    [action],
+  );
 
   useWorkbenchKeyboard({
     status,
-    current,
-    switchTabs,
-    active,
     busy,
     running,
-    terminal,
-    showHome,
     storageRecovery,
     remoteRef,
-    terminalControlsRef,
     quitAfterStopRef,
-    newPage,
-    openBrowserPage,
-    newTerminalHere,
-    closeTab,
-    selectTab: select,
     stopAndQuit,
-    claudeWorkspaceActive: showClaudeWorkspace,
+    workspaceActive: showWorkspace,
+    ideLayoutMode,
+    browserDrawerOpen,
+    activeDrawerBrowserTab,
+    ideOrigin: ideStatus?.origin || "",
+    onToggleSidebar: toggleSidebar,
+    onToggleTerminal: () => ideActionsRef.current?.toggleTerminal(),
+    onNewTerminal: () => ideActionsRef.current?.newTerminal(),
     onNewConversation: () => ideActionsRef.current?.newConversation(),
     onToggleIdeMode: () => ideActionsRef.current?.toggleLayoutMode(),
+    onNewDrawerTab: () => handleNewDrawerBrowserTab(false),
+    onNewDrawerIncognitoTab: () => handleNewDrawerBrowserTab(true),
+    onCloseDrawerTab: (tab) => closeTab(tab),
+    onReloadBrowser: handleReloadBrowser,
   });
 
   const openedProject = useCallback(
     async (path: string) => {
+      const prevStatus = queryClient.getQueryData<WorkbenchStatus>(queryKeys.status());
+      const prevFolders = new Set(projectGroups(prevStatus).flatMap((group) => group.folders));
       await refreshSettings();
       await refreshStatus();
+      const latestStatus = queryClient.getQueryData<WorkbenchStatus>(queryKeys.status());
+      const latestGroups = projectGroups(latestStatus);
+      const nextFolders = new Set(latestGroups.flatMap((group) => group.folders));
+      const ideStore = useIdeStore.getState();
+      const evictedFolders: string[] = [];
+      for (const dir of prevFolders) {
+        if (!nextFolders.has(dir)) {
+          evictedFolders.push(dir);
+          ideStore.removePoolEntry(dir);
+        }
+      }
+      if (evictedFolders.includes(ideStore.activeProject)) {
+        ideStore.setActiveSessionId("");
+        ideStore.setActiveProject(path);
+      }
+      const targetFolders = latestGroups.find(
+        (group) => group.workspace === path || group.folders.includes(path),
+      )?.folders || [path];
+      const isTemporaryMount =
+        latestStatus?.project_mount_modes?.[path] === "sshfs" ||
+        targetFolders.some((folder) => latestStatus?.project_mount_modes?.[folder] === "sshfs");
+      if (latestStatus?.virtiofs_upgrade_available && isTemporaryMount) {
+        notify("项目已连接；点击侧栏「重启提速」可切换原生高速直通");
+      }
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.ide.sessions() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.ide.status() }),
+      ]);
       setSelectedProject(path);
+      if (path) {
+        ideActionsRef.current?.selectProject(path);
+      }
       closeProjectDialog();
-      setHome(true);
     },
-    [refreshSettings, refreshStatus, setSelectedProject, closeProjectDialog, setHome],
+    [refreshSettings, refreshStatus, queryClient, notify, setSelectedProject, closeProjectDialog],
   );
-
-  const focusHeader = useCallback(
-    (tab?: WorkspaceTab) => {
-      if (tab && tab.id !== activeRef.current) void select(tab.id, false);
-    },
-    [select],
-  );
-
-  const [browserZoom, setBrowserZoom] = useState(1);
-
-  const { sidebarButton, terminalMenuAt, renderTerminalHeader, renderBrowserHeader } =
-    useWorkbenchHeaders({
-      workspace,
-      groups,
-      metadata,
-      tabs,
-      browserTabs,
-      active,
-      split,
-      dualBrowser,
-      leftId,
-      rightId,
-      busy,
-      ready: Boolean(status?.ready),
-      browserTabLayout,
-      splitDrag,
-      downloads,
-      localPreviews,
-      terminalTriggerRef,
-      paneSide,
-      terminalAccountName,
-      action,
-      select,
-      closeTab,
-      renameTab,
-      pinTab,
-      reorder,
-      newPage,
-      navigate,
-      openBrowserPage,
-      openBrowserSettings: () => openBrowserSettings("general"),
-      browserZoom,
-      onBrowserZoomChange: setBrowserZoom,
-      closeBrowser,
-      previewLocalURL,
-      createTerminal,
-    });
 
   const updateSettingsCache = useCallback(
     (next: Partial<WorkbenchSettings>) => {
@@ -588,74 +465,150 @@ export function AppContent() {
     [queryClient],
   );
 
-  const toggleSidebar = useCallback(() => {
-    if (!setSidebarCollapsed(!sidebarCollapsed, true)) {
-      notify("未能保存界面偏好，请检查本地存储空间。");
-    }
-  }, [setSidebarCollapsed, sidebarCollapsed, notify]);
-
   const handleBrandClick = useCallback(() => {
-    setManagementPage("");
-    if (showClaudeWorkspace) {
-      setWorkspaceMode("classic", true);
+    if (managementPage) {
+      if (managementPage === "browser-settings") {
+        setBrowserDrawerOpen(true);
+      }
+      setManagementPage("");
+      return;
     }
-    setHome(true);
-  }, [setManagementPage, showClaudeWorkspace, setWorkspaceMode, setHome]);
+    if (!showWelcome) {
+      setManagementPage("box-status");
+    }
+  }, [managementPage, setBrowserDrawerOpen, setManagementPage, showWelcome]);
 
   const handleToggleBrowser = useCallback(() => {
-    if (showClaudeWorkspace) {
-      setBrowserDrawerOpen(!browserDrawerOpen);
+    if (managementPage) {
+      setManagementPage("");
+      setBrowserDrawerOpen(true);
       return;
     }
-    void openBrowser();
-  }, [showClaudeWorkspace, setBrowserDrawerOpen, browserDrawerOpen, openBrowser]);
+    setBrowserDrawerOpen(!browserDrawerOpen);
+  }, [managementPage, setManagementPage, setBrowserDrawerOpen, browserDrawerOpen]);
 
   const handleOpenBrowserFromControlCenter = useCallback(() => {
-    if (showClaudeWorkspace) {
-      setBrowserDrawerOpen(true);
+    setManagementPage("");
+    setBrowserDrawerOpen(true);
+  }, [setManagementPage, setBrowserDrawerOpen]);
+
+  const handleOpenClaudeWeb = useCallback(async () => {
+    if (setupProxy) {
+      const goConfigure = await confirm({
+        title: "请先配置代理",
+        body: "",
+        confirm: "去配置代理",
+        cancel: "取消",
+      });
+      if (goConfigure === true) {
+        openSettings("network", "add-proxy-source");
+      }
       return;
     }
-    void openBrowser();
-  }, [showClaudeWorkspace, setBrowserDrawerOpen, openBrowser]);
-
-  const handleOpenClaudeWeb = useCallback(() => {
-    if (showClaudeWorkspace) {
-      setBrowserDrawerOpen(true);
+    if (network.mode !== "open") {
+      notify("外网未放行");
+      setSafetyOpen(true);
+      return;
     }
-    void openBrowserPage("https://claude.ai/");
-  }, [showClaudeWorkspace, setBrowserDrawerOpen, openBrowserPage]);
+    setManagementPage("");
+    setBrowserDrawerOpen(true);
+    await openBrowserPage("https://claude.ai/");
+  }, [
+    setupProxy,
+    network.mode,
+    confirm,
+    openSettings,
+    notify,
+    setSafetyOpen,
+    setManagementPage,
+    setBrowserDrawerOpen,
+    openBrowserPage,
+  ]);
 
   const handleOpenAccounts = useCallback(() => {
     openSettings("claude-accounts");
   }, [openSettings]);
 
+  const handleOpenProviders = useCallback(() => {
+    openSettings("providers");
+  }, [openSettings]);
+
+  const handleStartFromOverlay = useCallback(() => {
+    closeSettings();
+    closeProjectDialog();
+    setManagementPage("");
+    void startEnvironment({});
+  }, [closeSettings, closeProjectDialog, setManagementPage, startEnvironment]);
+
   const handleLoginClaudeAccount = useCallback(
-    (id?: string) => {
-      closeSettings();
-      if (showClaudeWorkspace) {
-        setWorkspaceMode("classic", true);
+    async (id?: string) => {
+      if (!running || !status?.ready) {
+        notify("请先启动隔离环境");
+        return;
       }
-      return createTerminal(workspace, "claude-login", id);
+      if (setupProxy) {
+        const goConfigure = await confirm({
+          title: "请先配置代理",
+          body: "",
+          confirm: "去配置代理",
+          cancel: "取消",
+        });
+        if (goConfigure === true) {
+          openSettings("network", "add-proxy-source");
+        }
+        return;
+      }
+      if (network.mode !== "open") {
+        notify("外网未放行");
+        closeSettings();
+        setSafetyOpen(true);
+        return;
+      }
+      try {
+        await claudeProfiles.load({
+          action: "prepare_login",
+          ...(id ? { id } : {}),
+        });
+        useIdeStore.getState().invalidatePool();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.ide.status() });
+        closeSettings();
+        setManagementPage("");
+        notify("已切换账号");
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+      }
     },
-    [closeSettings, showClaudeWorkspace, setWorkspaceMode, createTerminal, workspace],
+    [
+      running,
+      status?.ready,
+      setupProxy,
+      confirm,
+      openSettings,
+      network.mode,
+      notify,
+      closeSettings,
+      setSafetyOpen,
+      claudeProfiles,
+      queryClient,
+      setManagementPage,
+    ],
   );
 
-  const browserActive = showClaudeWorkspace
-    ? browserDrawerOpen
-    : Boolean(
-        !managementPage &&
-          !showHome &&
-          tabs.some((tab) => tab.id === active && tab.kind !== "terminal"),
-      );
+  const browserSettingsTab: WorkspaceTab = useMemo(() => {
+    const existing = browserTabs.find((tab) => !tab.incognito) ?? browserTabs[0];
+    return {
+      ...(existing ?? { id: "browser-settings" }),
+      kind: "browser-settings",
+      url: `ladybox://settings#${browserSettingsSection}`,
+    };
+  }, [browserTabs, browserSettingsSection]);
+
+  const browserActive = Boolean(showWorkspace && browserDrawerOpen);
 
   const dialogs = (
     <WorkbenchDialogs
       status={status}
-      tabs={tabs}
-      metadata={metadata}
       remoteRef={remoteRef}
-      onUpdateSharedMetadata={updateSharedMetadata}
-      onChangeTabMetadata={changeTabMetadata}
       onCancelAutomaticExit={cancelAutomaticExit}
       onStopAndQuit={stopAndQuit}
     />
@@ -687,7 +640,7 @@ export function AppContent() {
         <div
           className={`workbench-shell flex flex-col h-full min-h-0 ${
             settingsOpen
-              ? "settings-open [&_.workbench-topbar]:invisible [&_.workbench-topbar]:pointer-events-none [&_.workspace-sidebar]:invisible [&_.workspace-sidebar]:pointer-events-none [&_.ide-workspace-shell]:invisible [&_.ide-workspace-shell]:pointer-events-none [&_.workbench-main]:invisible [&_.workbench-main]:pointer-events-none"
+              ? "settings-open [&_.workbench-topbar]:invisible [&_.workbench-topbar]:pointer-events-none [&_.ide-workspace-shell]:invisible [&_.ide-workspace-shell]:pointer-events-none [&_.workbench-main]:invisible [&_.workbench-main]:pointer-events-none"
               : ""
           }`}
           inert={settingsOpen || undefined}
@@ -707,20 +660,29 @@ export function AppContent() {
             browserTabCount={browserTabs.length}
             browserActive={browserActive}
             claudeAccounts={claudeProfiles.accounts ?? []}
+            providersState={claudeProviders.state}
+            ideStatus={ideStatus}
             onToggleSidebar={toggleSidebar}
             onBrandClick={handleBrandClick}
             onToggleBrowser={handleToggleBrowser}
             onOpenBrowser={handleOpenBrowserFromControlCenter}
             onOpenClaudeWeb={handleOpenClaudeWeb}
             onOpenAccounts={handleOpenAccounts}
+            onOpenProviders={handleOpenProviders}
             onStart={() => startEnvironment({})}
             onStop={stop}
           />
 
-          <div className="workbench-body flex flex-1 min-h-0 min-w-0">
-            {showClaudeWorkspace ? (
-              <div className="workbench-main flex flex-col flex-1 min-w-0 min-h-0">
-                {connectionError && (
+          <div className="workbench-body relative flex flex-1 min-h-0 min-w-0">
+            {mountIdeWorkspace && (
+              <div
+                className={`workbench-main flex flex-col flex-1 min-w-0 min-h-0 ${
+                  showWorkspace ? "" : "absolute inset-0 invisible pointer-events-none -z-10"
+                }`}
+                aria-hidden={!showWorkspace || undefined}
+                inert={!showWorkspace || undefined}
+              >
+                {showWorkspace && connectionError && (
                   <div className={CONNECTION_BANNER} role="alert">
                     工作台连接中断，后台状态暂时未知。
                     <button
@@ -734,244 +696,308 @@ export function AppContent() {
                     </button>
                   </div>
                 )}
-                <Suspense fallback={<ConnectingBootScreen />}>
-                  <IdeWorkspaceView
-                    ideStatus={ideStatus}
-                    selectedProject={selectedProject || status.workspace || ""}
-                    sidebarCollapsed={sidebarCollapsed}
-                    settingsOpen={settingsOpen}
-                    ready={Boolean(status.ready)}
-                    busy={busy}
-                    keyboard={status.keyboard}
-                    systemClipboard={browser.capabilities?.systemClipboard !== false}
-                    accounts={claudeProfiles.accounts ?? []}
-                    browserTabs={browserTabs}
-                    activeBrowserTabId={browser.active}
-                    browserBack={Boolean(browser.back)}
-                    browserForward={Boolean(browser.forward)}
-                    remoteRef={remoteRef}
-                    onBrowserAction={action}
-                    onNavigateBrowser={(tabId, address) => void navigate(tabId, address)}
-                    onSelectBrowserTab={(tabId) => void select(tabId)}
-                    onOpenBrowserSettings={() => {
-                      setWorkspaceMode("classic", true);
-                      void openBrowserSettings("general");
-                    }}
-                    onOpenProject={() => openProjectDialog("")}
-                    onManageAccounts={handleOpenAccounts}
-                    onOpenSettings={() => openSettings("keyboard")}
-                    onNotify={notify}
-                    onFallbackClipboard={(text, message) => openTransfer({ text, message })}
-                    onRegisterActions={(actions) => {
-                      ideActionsRef.current = actions;
-                    }}
-                  />
-                </Suspense>
-              </div>
-            ) : (
-              <>
-                {!sidebarCollapsed && (
-                  <WorkspaceSidebar
-                    workspace={selectedProject || status.workspace || ""}
-                    projects={projects}
-                    projectGroups={groups}
-                    tabs={displayTabs}
-                    sessions={cliSessions.sessions.map((session) => ({
-                      ...session,
-                      claudeAccountNumber: session.account_id
-                        ? claudeNumbers.get(session.account_id)
-                        : undefined,
-                    }))}
-                    sessionError={cliSessions.error}
-                    sessionRefreshing={cliSessions.loading}
-                    onSessionRefresh={cliSessions.refresh}
-                    onSessionOpen={openSessionTerminal}
-                    openingSession={openingSession}
-                    sessionOpenError={sessionOpenError}
-                    onSessionArchive={(session: CLISessionEntry, anchor?: HTMLElement | null) =>
-                      void archiveSession(session, anchor)
-                    }
-                    onSessionPin={(session: CLISessionEntry) => void pinSession(session)}
-                    onSessionRename={(session: CLISessionEntry) =>
-                      openRename({ id: session.id, title: session.title || "", session: true })
-                    }
-                    saved={metadata}
-                    active={managementPage ? "" : active}
-                    home={!managementPage && showHome}
-                    busy={busy || storageRecovery}
-                    ready={status.ready}
-                    running={running}
-                    ideAvailable={ideAvailable}
-                    onOpenClaudeWorkspace={() => setWorkspaceMode("claude", true)}
-                    onHome={() => {
-                      setManagementPage("");
-                      setHome(true);
-                    }}
-                    onOpenProject={(path = "") => openProjectDialog(path)}
-                    onSelect={select}
-                    onClose={closeTab}
-                    onRename={renameTab}
-                    onPin={pinTab}
-                    splitDrag={splitDrag}
-                    onReorder={reorder}
-                    onSessionReorder={(path: string, order: string[]) =>
-                      changeTabMetadata({
-                        ...metadata,
-                        sessionOrder: { ...metadata.sessionOrder, [path]: order },
-                      })
-                    }
-                    onProjectSelect={setSelectedProject}
-                    onNewTerminal={newTerminal}
-                    terminalMenuAt={terminalMenuAt}
-                    onSettings={openSettings}
-                  />
-                )}
-
-                <div
-                  className={`workbench-main flex flex-col flex-1 min-w-0 min-h-0 pt-0 pr-1.5 pb-1.5 ${
-                    sidebarCollapsed ? "pl-1.5" : "pl-0"
-                  }`}
+                <Suspense
+                  fallback={
+                    showWorkspace ? (
+                      <div
+                        className="flex flex-1 min-h-0 items-center justify-center bg-sidebar text-xs text-muted gap-2"
+                        role="status"
+                      >
+                        <LoaderCircle
+                          size={15}
+                          strokeWidth={1.65}
+                          className="spin text-accent"
+                          aria-hidden="true"
+                        />
+                        <span>正在载入工作区…</span>
+                      </div>
+                    ) : null
+                  }
                 >
-                  <div className="workbench-main-frame flex flex-col flex-1 min-w-0 min-h-0 rounded-xl border border-ds-card-border bg-paper overflow-hidden">
-                    {browserError && running && !connectionError && (
-                      <div className={CONNECTION_BANNER} role="status">
-                        <span>客机浏览器暂时无法连接。{browserError}</span>
-                        <button
-                          type="button"
-                          className={BTN_BASE}
-                          onClick={() => void refreshStatus()}
-                        >
-                          重试
-                        </button>
-                      </div>
-                    )}
-
-                    {connectionError && (
-                      <div className={CONNECTION_BANNER} role="alert">
-                        工作台连接中断，后台状态暂时未知。
-                        <button
-                          type="button"
-                          className={BTN_BASE}
-                          onClick={() =>
-                            nativeAvailable() ? void native("reconnect") : location.reload()
-                          }
-                        >
-                          重新连接工作台
-                        </button>
-                      </div>
-                    )}
-
-                    <WorkbenchWorkspace
-                      status={status}
-                      settings={settings}
-                      tabs={tabs}
-                      browserTabs={browserTabs}
-                      panes={panes}
-                      webPanes={webPanes}
-                      liveBrowser={liveBrowser}
-                      dualBrowser={dualBrowser}
-                      split={split}
-                      splitReady={splitReady}
-                      liveBrowserVisible={liveBrowserVisible}
-                      showHome={showHome}
+                  <SectionErrorBoundary
+                    section="ide-workspace"
+                    title="工作区显示遇到异常"
+                    className="flex flex-1 min-w-0 min-h-0"
+                    resetKeys={[activeConnectionId, ideActiveProject]}
+                    onBackToWorkbench={() => setManagementPage("box-status")}
+                    backLabel="查看环境状态"
+                  >
+                    <IdeWorkspaceView
+                      ideStatus={ideStatus}
+                      selectedProject={selectedProject || status.workspace || ""}
+                      sidebarCollapsed={sidebarCollapsed}
+                      settingsOpen={settingsOpen}
+                      workspaceVisible={showWorkspace}
+                      ready={Boolean(status.ready)}
+                      running={running}
                       busy={busy}
-                      storageRecovery={storageRecovery}
-                      workspace={workspace}
-                      metadata={metadata}
-                      claudeProfiles={claudeProfiles}
-                      workspaceBoxRef={workspaceBoxRef}
-                      remoteRef={remoteRef}
-                      terminalControlsRef={terminalControlsRef}
-                      splitDrag={splitDrag}
-                      paneSide={paneSide}
-                      sidebarButton={sidebarButton}
-                      renderTerminalHeader={renderTerminalHeader}
-                      renderBrowserHeader={renderBrowserHeader}
-                      onCreateTerminal={createTerminal}
-                      onSelectTab={select}
-                      onCloseTab={closeTab}
-                      onRenameTab={renameTab}
-                      onPinTab={pinTab}
-                      onReorderTabs={reorder}
-                      onNewPage={newPage}
-                      onOpenBrowserSettings={openBrowserSettings}
-                      browserZoom={browserZoom}
-                      onOpenInternalPage={openInternalPage}
-                      onOpenSettingsPageResult={openSettingsPageResult}
-                      onSaveSettings={updateSettingsCache}
-                      onShowBrowserResult={showBrowserResult}
-                      onTerminalLoginTab={splitBrowserBesideTerminal}
-                      onLocalURL={(terminalTabId, target) =>
-                        setLocalPreviews((previous) =>
-                          previous[terminalTabId]?.url === target.url
-                            ? previous
-                            : { ...previous, [terminalTabId]: target },
-                        )
+                      projectMountModes={status.project_mount_modes}
+                      virtiofsUpgradeAvailable={Boolean(status.virtiofs_upgrade_available)}
+                      onRestartEnvironment={restartEnvironment}
+                      keyboard={status.keyboard}
+                      systemClipboard={browser.capabilities?.systemClipboard !== false}
+                      setupProxy={setupProxy}
+                      networkMode={network.mode}
+                      accountSignedIn={accountSignedIn}
+                      accountsLoaded={claudeProfiles.accounts !== null}
+                      accounts={claudeProfiles.accounts ?? []}
+                      exitNodes={claudeProfiles.exitNodes}
+                      onAtomicSwitchAccount={(id) =>
+                        claudeProfiles.load({ action: "atomic_switch", id })
                       }
-                      onFocusHeader={focusHeader}
-                      welcomeProps={{
-                        status,
-                        running,
-                        busy,
-                        storageRecovery,
-                        setupProgress,
-                        setupProxy,
-                        network,
-                        runtimeLabel,
-                        workspace,
-                        contentWorkspace,
-                        projects,
-                        groups,
-                        displayTabs,
-                        browserTabs,
-                        cliSessions: cliSessions.sessions,
-                        metadata,
-                        terminalTriggerRef,
-                        terminalMenuAt,
-                        onStartEnvironment: startEnvironment,
-                        onStop: stop,
-                        onNewTerminal: newTerminal,
-                        onNewTerminalHere: () => newTerminalHere(),
-                        onOpenBrowser: openBrowser,
-                        onSelectTab: select,
-                        onOpenSessionTerminal: openSessionTerminal,
-                      }}
-                      boxStatusProps={{
-                        status,
-                        proxy,
-                        network,
-                        runtimeLabel,
-                        setupProgress,
-                        setupProxy,
-                        projects,
-                        projectGroups: groups,
-                        tabs: displayTabs,
-                        browserTabs,
-                        cliSessions: cliSessions.sessions,
-                        claudeProfiles,
-                        windowVisible,
-                        ideAvailable,
-                        onBackToWorkspace: () => setManagementPage(""),
-                        onOpenClaudeWorkspace: ideAvailable
-                          ? () => {
-                              setManagementPage("");
-                              setWorkspaceMode("claude", true);
-                            }
-                          : undefined,
-                        onStartEnvironment: startEnvironment,
-                        onStopEnvironment: stop,
-                        onOpenProject: (path = "") => openProjectDialog(path),
-                        onNewTerminal: (path) => newTerminal(path),
-                        onOpenBrowser: openBrowser,
-                        onOpenSafety: () => setSafetyOpen(true),
-                        onOpenSettings: openSettings,
-                        onOpenAccounts: handleOpenAccounts,
-                        onNotify: notify,
+                      providersState={claudeProviders.state}
+                      providerSwitching={claudeProviders.activating}
+                      onActivateProvider={claudeProviders.activateProvider}
+                      onRefreshProviders={() => void claudeProviders.refresh()}
+                      onManageProviders={handleOpenProviders}
+                      onConfigureProxy={() => openSettings("network", "add-proxy-source")}
+                      onOpenSafety={() => setSafetyOpen(true)}
+                      browserTabs={browserTabs}
+                      downloads={downloads}
+                      activeBrowserTabId={browser.active}
+                      browserBack={Boolean(browser.back)}
+                      browserForward={Boolean(browser.forward)}
+                      remoteRef={remoteRef}
+                      onBrowserAction={action}
+                      onNewBrowserTab={() => void handleNewDrawerBrowserTab(false)}
+                      onCloseBrowserTab={(tab) => void closeTab(tab)}
+                      onNavigateBrowser={(tabId, address) => void navigate(tabId, address)}
+                      onSelectBrowserTab={(tabId) => void select(tabId)}
+                      onOpenBrowserSettings={() => openBrowserSettings("general")}
+                      onOpenProject={() => openProjectDialog("")}
+                      onCreateProject={() => openProjectDialog("", "create")}
+                      onManageProject={(path, projAction) => openProjectDialog(path, projAction)}
+                      onActiveProjectChange={setSelectedProject}
+                      onManageAccounts={handleOpenAccounts}
+                      onOpenSettings={() => openSettings("keyboard")}
+                      onNotify={notify}
+                      onFallbackClipboard={(text, message) => openTransfer({ text, message })}
+                      onRegisterActions={(actions) => {
+                        ideActionsRef.current = actions;
                       }}
                     />
-                  </div>
+                  </SectionErrorBoundary>
+                </Suspense>
+              </div>
+            )}
+
+            {!showWorkspace && (
+              <div className="workbench-main flex flex-col flex-1 min-w-0 min-h-0 px-1.5 pb-1.5">
+                <div className="workbench-main-frame relative flex flex-col flex-1 min-w-0 min-h-0 rounded-xl border border-ds-card-border bg-paper overflow-hidden">
+                  {browserError && running && !connectionError && (
+                    <div className={CONNECTION_BANNER} role="status">
+                      <span>{browserError || "浏览器未连接"}</span>
+                      <button
+                        type="button"
+                        className={BTN_BASE}
+                        onClick={() => void refreshStatus()}
+                      >
+                        重试
+                      </button>
+                    </div>
+                  )}
+
+                  {connectionError && (
+                    <div className={CONNECTION_BANNER} role="alert">
+                      工作台连接中断
+                      <button
+                        type="button"
+                        className={BTN_BASE}
+                        onClick={() =>
+                          nativeAvailable() ? void native("reconnect") : location.reload()
+                        }
+                      >
+                        重新连接工作台
+                      </button>
+                    </div>
+                  )}
+
+                  {managementPage === "box-status" ? (
+                    <SectionErrorBoundary
+                      section="box-status"
+                      title="环境状态页显示遇到异常"
+                      className="flex flex-col flex-1 min-w-0 min-h-0"
+                      resetKeys={[activeConnectionId, managementPage]}
+                      onBackToWorkbench={() => setManagementPage("")}
+                    >
+                      <Suspense
+                        fallback={
+                          <div
+                            className="flex flex-1 min-h-0 items-center justify-center text-xs text-muted gap-2"
+                            role="status"
+                          >
+                            <LoaderCircle
+                              size={15}
+                              strokeWidth={1.65}
+                              className="spin text-accent"
+                              aria-hidden="true"
+                            />
+                            <span>正在载入环境状态…</span>
+                          </div>
+                        }
+                      >
+                        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+                          <BoxStatusPage
+                            status={status}
+                            proxy={proxy}
+                            network={network}
+                            runtimeLabel={runtimeLabel}
+                            setupProgress={setupProgress}
+                            setupProxy={setupProxy}
+                            projects={projects}
+                            projectGroups={groups}
+                            browserTabs={browserTabs}
+                            claudeProfiles={claudeProfiles}
+                            providersState={claudeProviders.state}
+                            ideStatus={ideStatus}
+                            windowVisible={windowVisible && !settingsOpen}
+                            onBackToWorkspace={() => setManagementPage("")}
+                            onSelectProject={(path) => {
+                              setSelectedProject(path);
+                              setManagementPage("");
+                              ideActionsRef.current?.selectProject(path);
+                            }}
+                            onStartEnvironment={startEnvironment}
+                            onStopEnvironment={stop}
+                            onOpenProject={(path = "") => openProjectDialog(path)}
+                            onOpenBrowser={openBrowser}
+                            onOpenSafety={() => setSafetyOpen(true)}
+                            onOpenSettings={openSettings}
+                            onOpenAccounts={handleOpenAccounts}
+                            onOpenProviders={handleOpenProviders}
+                            onNotify={notify}
+                          />
+                        </div>
+                      </Suspense>
+                    </SectionErrorBoundary>
+                  ) : managementPage === "browser-settings" ? (
+                    <SectionErrorBoundary
+                      section="browser-settings"
+                      title="浏览器设置显示遇到异常"
+                      className="flex flex-col flex-1 min-w-0 min-h-0"
+                      resetKeys={[activeConnectionId, managementPage]}
+                      onBackToWorkbench={() => {
+                        setManagementPage("");
+                        setBrowserDrawerOpen(true);
+                      }}
+                    >
+                      <div className="flex items-center gap-2 px-4 py-2 border-b border-ds-hairline bg-chrome/45 flex-none">
+                        <button
+                          id="browser-settings-title"
+                          type="button"
+                          className={BTN_BASE}
+                          onClick={() => {
+                            setManagementPage("");
+                            setBrowserDrawerOpen(true);
+                          }}
+                        >
+                          <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+                          <span>返回工作区</span>
+                        </button>
+                      </div>
+                      <div className="relative flex-1 min-h-0">
+                        <Suspense
+                          fallback={
+                            <div
+                              className="flex flex-1 h-full items-center justify-center text-xs text-muted gap-2"
+                              role="status"
+                            >
+                              <LoaderCircle
+                                size={15}
+                                strokeWidth={1.65}
+                                className="spin text-accent"
+                                aria-hidden="true"
+                              />
+                              <span>正在载入浏览器设置…</span>
+                            </div>
+                          }
+                        >
+                          <BrowserSettingsPage
+                            tab={browserSettingsTab}
+                            tabs={browserTabs}
+                            currentHome={settings.browser_home_url}
+                            layout={browserTabLayout}
+                            onLayoutChange={(next) => {
+                              setBrowserTabLayout(next);
+                            }}
+                            onSaved={updateSettingsCache}
+                            onInternal={openInternalPage}
+                            onOpenPage={openSettingsPageResult}
+                            onConfirm={async (options) => (await confirm(options)) === true}
+                            onSectionChange={setBrowserSettingsSection}
+                          />
+                        </Suspense>
+                      </div>
+                    </SectionErrorBoundary>
+                  ) : showWelcome ? (
+                    <WorkbenchWelcome
+                      status={status}
+                      running={running}
+                      busy={busy}
+                      storageRecovery={storageRecovery}
+                      setupProgress={setupProgress}
+                      setupProxy={setupProxy}
+                      customProviderActive={customProviderActive}
+                      activeProviderName={activeProviderName}
+                      activeProviderModel={activeProviderModel}
+                      network={network}
+                      runtimeLabel={runtimeLabel}
+                      projects={projects}
+                      groups={groups}
+                      browserTabs={browserTabs}
+                      onStartEnvironment={startEnvironment}
+                      onStop={stop}
+                      onOpenBrowser={openBrowser}
+                    />
+                  ) : showIdeRecovery ? (
+                    ideStatusQuery.isPending ? (
+                      <div
+                        className="flex flex-1 min-h-0 items-center justify-center bg-paper text-xs text-muted gap-2"
+                        role="status"
+                      >
+                        <LoaderCircle
+                          size={15}
+                          strokeWidth={1.65}
+                          className="spin text-accent"
+                          aria-hidden="true"
+                        />
+                        <span>正在载入工作区…</span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-1 min-h-0 items-center justify-center p-8 bg-paper">
+                        <div className="max-w-[440px] w-full rounded-xl border border-ds-card-border bg-ds-card p-6 text-center flex flex-col items-center gap-3.5">
+                          <h1 className="font-serif text-[20px] font-medium text-strong m-0">
+                            工作区组件尚未就绪
+                          </h1>
+                          {ideStatus?.error && (
+                            <p className="text-sm text-muted leading-[1.6] m-0">
+                              {ideStatus.error}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              className={BTN_PRIMARY}
+                              onClick={() => openSettings("maintenance")}
+                            >
+                              <Wrench size={14} strokeWidth={1.6} aria-hidden="true" />
+                              <span>检查并更新组件</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={BTN_BASE}
+                              onClick={() => void ideStatusQuery.refetch()}
+                            >
+                              <RefreshCw size={14} strokeWidth={1.6} aria-hidden="true" />
+                              <span>重试连接</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  ) : null}
                 </div>
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -985,76 +1011,126 @@ export function AppContent() {
           onStatus={notify}
         />
 
-        {settingsOpen && (
-          <Suspense
-            fallback={
-              <section
-                className="settings-page fixed inset-0 z-20 flex bg-sidebar"
-                aria-label="设置"
-              />
-            }
-          >
-            <SettingsPanel
-              current={settings}
-              status={status}
-              claudeProfiles={claudeProfiles}
-              tabs={tabs}
-              onLoginClaudeAccount={handleLoginClaudeAccount}
-              initialSection={settingsSection}
-              onClose={closeSettings}
-              onSaved={refreshSettings}
-              onConfirm={confirm}
-            />
-          </Suspense>
-        )}
-
-        {projectDialog && (
-          <Suspense fallback={null}>
-            <ProjectDialog
-              current={settings}
-              status={{ ...status, workspace: status.workspace || "" }}
-              initialPath={projectDialog.path}
-              onClose={closeProjectDialog}
-              onSettings={() => {
-                closeProjectDialog();
-                openSettings("project");
-              }}
-              onOpened={openedProject}
-              onRemoved={async (removed: string, nextWorkspace = "") => {
-                await refreshSettings();
-                await refreshStatus();
-                const removedFolders = groups.find((group) => group.workspace === removed)
-                  ?.folders || [removed];
-                if (removedFolders.includes(selectedProject)) {
-                  setSelectedProject(nextWorkspace);
-                }
-              }}
-            />
-          </Suspense>
-        )}
-
-        {safetyOpen && (
-          <Suspense fallback={null}>
-            <SafetyPanel
-              status={
-                connectionError
-                  ? {
-                      ...status,
-                      safety: {
-                        ...status.safety,
-                        gate: null,
-                        error: "控制服务连接中断，无法确认当前外网状态",
-                      },
-                    }
-                  : status
+        <AnimatePresence>
+          {settingsOpen && (
+            <Suspense
+              key="settings-panel-suspense"
+              fallback={
+                <section
+                  className="settings-page fixed inset-0 z-20 flex bg-sidebar"
+                  aria-label="设置"
+                />
               }
-              onClose={() => setSafetyOpen(false)}
-              onSettings={openSettings}
-              onOpenPage={openBrowserPage}
-              onConfirm={confirm}
-            />
-          </Suspense>
-        )}
+            >
+              <SectionErrorBoundary
+                section="settings"
+                title="设置页面显示遇到异常"
+                className="fixed inset-0 z-20 flex bg-sidebar"
+                resetKeys={[activeConnectionId, settingsSection, settingsOpen]}
+                onBackToWorkbench={closeSettings}
+                backLabel="返回工作区"
+              >
+                <SettingsPanel
+                  key="settings-panel"
+                  current={settings}
+                  status={status}
+                  setupProxy={setupProxy}
+                  autoOpenAddSource={settingsIntent === "add-proxy-source"}
+                  onStartEnvironment={handleStartFromOverlay}
+                  claudeProfiles={claudeProfiles}
+                  claudeProviders={claudeProviders}
+                  tabs={[]}
+                  onLoginClaudeAccount={handleLoginClaudeAccount}
+                  onNotify={notify}
+                  initialSection={settingsSection}
+                  onClose={closeSettings}
+                  onSaved={refreshSettings}
+                  onConfirm={confirm}
+                />
+              </SectionErrorBoundary>
+            </Suspense>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {projectDialog && (
+            <Suspense key="project-dialog-suspense" fallback={null}>
+              <ProjectDialog
+                key="project-dialog"
+                current={settings}
+                status={{ ...status, workspace: status.workspace || "" }}
+                setupProxy={setupProxy}
+                initialPath={projectDialog.path}
+                initialAction={projectDialog.action}
+                onClose={closeProjectDialog}
+                onConfigureProxy={() => {
+                  closeProjectDialog();
+                  openSettings("network", "add-proxy-source");
+                }}
+                onStartEnvironment={() => void startEnvironment({})}
+                onSettings={(section) => {
+                  closeProjectDialog();
+                  openSettings(section || "project");
+                }}
+                onOpened={openedProject}
+                onRemoved={async (removed: string, nextWorkspace = "") => {
+                  const prevGroups = projectGroups(
+                    queryClient.getQueryData<WorkbenchStatus>(queryKeys.status()) ?? status,
+                  );
+                  const removedFolders = [
+                    ...new Set([
+                      removed,
+                      ...(prevGroups.find((group) => group.workspace === removed)?.folders || []),
+                    ]),
+                  ];
+                  const ideStore = useIdeStore.getState();
+                  for (const dir of removedFolders) {
+                    ideStore.removePoolEntry(dir);
+                  }
+                  if (removedFolders.includes(ideStore.activeProject) || !nextWorkspace) {
+                    ideStore.setActiveSessionId("");
+                    ideStore.setActiveProject(nextWorkspace);
+                  }
+                  await refreshSettings();
+                  await refreshStatus();
+                  if (removedFolders.includes(selectedProject) || !nextWorkspace) {
+                    setSelectedProject(nextWorkspace);
+                  }
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: queryKeys.ide.sessions() }),
+                    queryClient.invalidateQueries({ queryKey: queryKeys.ide.status() }),
+                  ]);
+                }}
+              />
+            </Suspense>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {safetyOpen && (
+            <Suspense key="safety-panel-suspense" fallback={null}>
+              <SafetyPanel
+                key="safety-panel"
+                status={
+                  connectionError
+                    ? {
+                        ...status,
+                        safety: {
+                          ...status.safety,
+                          gate: null,
+                          error: "控制服务连接中断，无法确认当前外网状态",
+                        },
+                      }
+                    : status
+                }
+                onClose={() => setSafetyOpen(false)}
+                onSettings={openSettings}
+                onOpenPage={openBrowserPage}
+                onConfirm={confirm}
+              />
+            </Suspense>
+          )}
+        </AnimatePresence>
 
         {dialogs}
       </div>

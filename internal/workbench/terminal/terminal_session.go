@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/sync/errgroup"
@@ -14,7 +15,20 @@ import (
 
 var _ core.TerminalHandle = (*TerminalSession)(nil)
 
+const (
+	terminalInputQueueSize     = 256
+	terminalInputEnqueueWait   = 200 * time.Millisecond
+	maxSubscriberBufferBytes   = 512 << 10
+	terminalHistoryBufferBytes = 512 << 10
+)
+
 var errTerminalInputFull = errors.New("terminal input queue is full")
+
+type subscriberState struct {
+	buf    []byte
+	closed bool
+	notify chan struct{}
+}
 
 // TerminalSession manages a single running PTY/ConPTY process and broadcasts output to viewers.
 type TerminalSession struct {
@@ -25,6 +39,7 @@ type TerminalSession struct {
 	conversationEnded     bool
 	workspace             string
 	kind, claudeAccountID string
+	providerID            string
 	loginGuestID          string
 	tmuxSession           string
 	loginLinkMu           sync.Mutex
@@ -34,7 +49,7 @@ type TerminalSession struct {
 	file                  core.TerminalPTY
 	history               []byte
 	closed                bool
-	clients               map[chan []byte]bool
+	clients               map[*subscriberState]bool
 	done                  chan struct{}
 	inputs                chan string
 	stopping              chan struct{}
@@ -45,9 +60,9 @@ type TerminalSession struct {
 func newTerminalSession(file core.TerminalPTY) *TerminalSession {
 	return &TerminalSession{
 		file:     file,
-		clients:  make(map[chan []byte]bool),
+		clients:  make(map[*subscriberState]bool),
 		done:     make(chan struct{}),
-		inputs:   make(chan string, 8),
+		inputs:   make(chan string, terminalInputQueueSize),
 		stopping: make(chan struct{}),
 	}
 }
@@ -60,6 +75,13 @@ func (t *TerminalSession) ID() string {
 // Done returns a channel closed once the PTY has exited and been reaped.
 func (t *TerminalSession) Done() <-chan struct{} {
 	return t.done
+}
+
+// IsClosed reports whether the underlying PTY session has stopped.
+func (t *TerminalSession) IsClosed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.closed
 }
 
 // History returns a defensive copy of the retained output scrollback buffer.
@@ -104,7 +126,7 @@ func (t *TerminalSession) Summary() map[string]any {
 			closed = false
 		}
 	}
-	return map[string]any{
+	summary := map[string]any{
 		"id":                    t.id,
 		"title":                 t.title,
 		"closed":                closed,
@@ -116,6 +138,10 @@ func (t *TerminalSession) Summary() map[string]any {
 		"cli_starting":          t.cliStartupPendingLocked(),
 		"tmux_session":          t.tmuxSession,
 	}
+	if t.providerID != "" {
+		summary["provider_id"] = t.providerID
+	}
+	return summary
 }
 
 func (t *TerminalSession) cliStartupPendingLocked() bool {
@@ -178,14 +204,32 @@ func (t *TerminalSession) EnqueueInput(ctx context.Context, input string) error 
 		return err
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	closed := t.closed
+	inputs := t.inputs
+	stopping := t.stopping
+	t.mu.Unlock()
+	if closed || inputs == nil {
 		return os.ErrClosed
 	}
 	select {
-	case t.inputs <- input:
+	case inputs <- input:
 		return nil
+	case <-stopping:
+		return os.ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
 	default:
+	}
+	timer := time.NewTimer(terminalInputEnqueueWait)
+	defer timer.Stop()
+	select {
+	case inputs <- input:
+		return nil
+	case <-stopping:
+		return os.ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
 		return errTerminalInputFull
 	}
 }
@@ -206,35 +250,59 @@ func (t *TerminalSession) writeInput() {
 
 type terminalSubscription struct {
 	History     []byte
-	Output      <-chan []byte
 	CLIStartup  <-chan struct{}
 	CLIStarting bool
 	session     *TerminalSession
-	channel     chan []byte
+	state       *subscriberState
 }
 
-// subscribe captures history and registers live output under the same lock.
+// Notify returns a channel signaled whenever coalesced output is ready or the subscription closes.
+func (s *terminalSubscription) Notify() <-chan struct{} {
+	return s.state.notify
+}
+
+// Pop drains all currently coalesced output bytes. It returns (nil, false) once closed and drained.
+func (s *terminalSubscription) Pop() ([]byte, bool) {
+	s.session.mu.Lock()
+	defer s.session.mu.Unlock()
+	if len(s.state.buf) > 0 {
+		out := s.state.buf
+		s.state.buf = nil
+		return out, true
+	}
+	if s.state.closed {
+		return nil, false
+	}
+	return nil, true
+}
+
+// subscribe captures history and registers a coalesced output buffer under the same lock.
 // Every byte belongs to exactly one side of this history/live boundary.
 func (t *TerminalSession) subscribe() *terminalSubscription {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	channel := make(chan []byte, 64)
+	st := &subscriberState{
+		notify: make(chan struct{}, 1),
+	}
 	if t.closed {
-		close(channel)
+		st.closed = true
+		close(st.notify)
 	} else {
-		t.clients[channel] = true
+		if t.clients == nil {
+			t.clients = make(map[*subscriberState]bool)
+		}
+		t.clients[st] = true
 	}
 	history := append([]byte(nil), t.history...)
 	if t.kind == "claude-login" {
-		history = []byte("请在 Cage 浏览器的临时登录页完成授权。若页面提供验证码，可返回此终端输入。\r\n")
+		history = []byte("请在 LadyBox 浏览器的临时登录页完成授权。若页面提供验证码，可返回此终端输入。\r\n")
 	}
 	return &terminalSubscription{
 		History:     history,
-		Output:      channel,
 		CLIStartup:  t.cliStartupDone,
 		CLIStarting: t.cliStartupPendingLocked(),
 		session:     t,
-		channel:     channel,
+		state:       st,
 	}
 }
 
@@ -242,9 +310,11 @@ func (t *TerminalSession) subscribe() *terminalSubscription {
 func (s *terminalSubscription) Close() {
 	s.session.mu.Lock()
 	defer s.session.mu.Unlock()
-	if s.session.clients[s.channel] {
-		delete(s.session.clients, s.channel)
-		close(s.channel)
+	if s.session.clients[s.state] {
+		delete(s.session.clients, s.state)
+		s.state.closed = true
+		s.state.buf = nil
+		close(s.state.notify)
 	}
 }
 
@@ -266,9 +336,10 @@ func (t *TerminalSession) run() {
 		<-t.inputs
 	}
 	t.mu.Lock()
-	for channel := range t.clients {
-		close(channel)
-		delete(t.clients, channel)
+	for st := range t.clients {
+		st.closed = true
+		delete(t.clients, st)
+		close(st.notify)
 	}
 	t.mu.Unlock()
 	close(t.done)
@@ -283,16 +354,21 @@ func (t *TerminalSession) read() {
 			t.mu.Lock()
 			if t.kind != "claude-login" {
 				t.history = append(t.history, chunk...)
-				if len(t.history) > 512<<10 {
-					t.history = t.history[len(t.history)-(512<<10):]
+				if len(t.history) > terminalHistoryBufferBytes {
+					t.history = t.history[len(t.history)-terminalHistoryBufferBytes:]
 				}
 			}
-			for channel := range t.clients {
+			for st := range t.clients {
+				if len(st.buf)+len(chunk) > maxSubscriberBufferBytes {
+					st.closed = true
+					delete(t.clients, st)
+					close(st.notify)
+					continue
+				}
+				st.buf = append(st.buf, chunk...)
 				select {
-				case channel <- chunk:
+				case st.notify <- struct{}{}:
 				default:
-					close(channel)
-					delete(t.clients, channel)
 				}
 			}
 			t.mu.Unlock()

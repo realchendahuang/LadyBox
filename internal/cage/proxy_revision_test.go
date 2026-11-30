@@ -3,6 +3,7 @@ package cage
 import (
 	"context"
 	"encoding/json"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"os"
 	"path/filepath"
@@ -167,5 +168,100 @@ func TestProxyRevisionCompletesOnlyMissingExitAnchor(t *testing.T) {
 	cfg.ExitPolicy.City = "Tokyo"
 	if err := gate.SyncProxyRevision(cfg); err == nil {
 		t.Fatal("partial binding overwrote an existing country")
+	}
+}
+
+func TestConfigEqualValueSemanticsAndHotProxySwitchWithGuestProfile(t *testing.T) {
+	profile := t.TempDir()
+	path := filepath.Join(profile, "config.json")
+	state := filepath.Join(profile, "state")
+	instance := filepath.Join(state, "lima", "qa")
+	if err := os.MkdirAll(instance, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Persist a real guest-profile.json so every cage.Load allocates a distinct *guestprofile.Profile pointer.
+	gp, err := guestprofile.Create(profile, guestprofile.Options{})
+	if err != nil || gp == nil {
+		t.Fatalf("create guest profile failed: %v", err)
+	}
+	cfg := DefaultConfig()
+	cfg.ProxyRevision = "rev-1"
+	p, _ := managedproxy.Load(profile)
+	if err := p.Import("qa", "", []byte(`proxies: [{name: qa, type: socks5, server: 127.0.0.1, port: 1}]`), "qa", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	p.Selected = p.Sources[0].Nodes[0].ID
+	p.Revision = cfg.ProxyRevision
+	cfg.ProxyURL = p.Endpoint()
+	if err := p.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	write := func(c Config) {
+		b, _ := json.Marshal(c)
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(cfg)
+
+	firstLoad, err := Load(path)
+	if err != nil || firstLoad.GuestProfile == nil {
+		t.Fatalf("first Load failed or missing GuestProfile: %v", err)
+	}
+	secondLoad, err := Load(path)
+	if err != nil || secondLoad.GuestProfile == nil {
+		t.Fatalf("second Load failed or missing GuestProfile: %v", err)
+	}
+	if firstLoad.GuestProfile == secondLoad.GuestProfile {
+		t.Fatal("expected distinct *guestprofile.Profile pointers across Loads")
+	}
+	if !firstLoad.Equal(secondLoad) {
+		t.Fatal("Config.Equal must ignore heap pointer address for identical GuestProfile values")
+	}
+
+	// JSON-only settings drafts omit GuestProfile (json:"-") and may leave ExitPolicy unnormalized.
+	draft := firstLoad
+	draft.GuestProfile = nil
+	draft.ExitPolicy = ExitPolicy{}
+	if !firstLoad.Equal(draft) {
+		t.Fatal("Config.Equal must match loaded Config with equivalent JSON-only draft")
+	}
+
+	// Genuine GuestProfile value differences must still be detected when both sides carry profiles.
+	modifiedProfile := *secondLoad.GuestProfile
+	modifiedProfile.Hostname = "other-host"
+	withDifferentProfile := secondLoad
+	withDifferentProfile.GuestProfile = &modifiedProfile
+	if firstLoad.Equal(withDifferentProfile) {
+		t.Fatal("Config.Equal ignored distinct GuestProfile value")
+	}
+
+	// End-to-end hot proxy revision switch over gate control must succeed with real guest-profile.json on disk.
+	g, err := NewEgressGate(firstLoad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := StartGateControl(path, instance, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	client, err := OpenGateClient(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := firstLoad
+	next.ProxyRevision = "rev-2"
+	p.Revision = next.ProxyRevision
+	if err := p.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	write(next)
+	status, err := client.SyncProxyRevision(context.Background())
+	if err != nil {
+		t.Fatalf("hot proxy revision switch failed when guest-profile.json exists: %v", err)
+	}
+	if status.Configuration != next.Fingerprint() || status.Mode != GateClosed {
+		t.Fatalf("unexpected gate status after hot switch: %+v", status)
 	}
 }

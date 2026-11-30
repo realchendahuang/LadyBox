@@ -18,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lima-vm/sshocker/pkg/reversesshfs"
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/guard"
 	"github.com/sylvinus/agent-vm/internal/host"
@@ -34,6 +35,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/mobile"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"github.com/sylvinus/agent-vm/internal/workbench/projects"
+	"github.com/sylvinus/agent-vm/internal/workbench/providers"
 	"github.com/sylvinus/agent-vm/internal/workbench/proxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 	"github.com/sylvinus/agent-vm/internal/workbench/safety"
@@ -75,6 +77,7 @@ type Server struct {
 	remoteSvc    *remote.Service
 	projectsSvc  *projects.Service
 	ideSvc       *ide.Service
+	providersSvc *providers.Service
 
 	bgCancel context.CancelFunc
 	bgGroup  errgroup.Group
@@ -167,7 +170,31 @@ func newServer(opts serverOptions) *Server {
 		Terminals:           &terminalBridge{s},
 		Mobile:              &mobileBridge{s},
 		Auth:                s.auth,
-		Shutdown:            s.triggerShutdown,
+		OnBeforeStop: func() {
+			if s.providersSvc != nil {
+				s.providersSvc.StopBridgeAndResetSync()
+			}
+			if s.ideSvc != nil {
+				s.ideSvc.ResetRuntimeCache()
+			}
+		},
+		OnAppearanceSaved: func(ctx context.Context, variant, colorTheme string, colors map[string]string) {
+			if s.ideSvc != nil {
+				s.ideSvc.SyncAppearanceTheme(ctx, variant, colorTheme, colors)
+			}
+		},
+		DiagnosticRuntimeExtras: func() map[string]any {
+			extras := map[string]any{}
+			if s.providersSvc != nil && s.providersSvc.Bridge() != nil {
+				running, lastErr := s.providersSvc.Bridge().Status()
+				extras["provider_bridge_running"] = running
+				if lastErr != "" {
+					extras["provider_bridge_error"] = diagnostics.Redact(lastErr)
+				}
+			}
+			return extras
+		},
+		Shutdown: s.triggerShutdown,
 	})
 
 	s.proxySvc = proxy.New(proxy.Deps{
@@ -184,6 +211,9 @@ func newServer(opts serverOptions) *Server {
 			}
 		},
 		OnExitNodeChanged: func(ctx context.Context, prevNode, nextNode string) {
+			if s.providersSvc != nil {
+				s.providersSvc.CloseIdleConnections()
+			}
 			s.quiesceMismatchedAccountSessions(ctx, prevNode, nextNode)
 		},
 	})
@@ -243,27 +273,29 @@ func newServer(opts serverOptions) *Server {
 		Logger:    domainLogger("clipboard"),
 	})
 	s.terminalSvc = terminal.New(terminal.Deps{
-		Runtime:  s.envSvc,
-		Prefs:    s.envSvc,
-		Jobs:     s.envSvc,
-		Guest:    s.envSvc,
-		GuestAPI: s.browserSvc,
-		Projects: &projectBridge{s},
-		Accounts: &accountBridge{s},
-		Mobile:   &mobileBridge{s},
-		Logger:   domainLogger("terminal"),
+		Runtime:   s.envSvc,
+		Prefs:     s.envSvc,
+		Jobs:      s.envSvc,
+		Guest:     s.envSvc,
+		GuestAPI:  s.browserSvc,
+		Projects:  &projectBridge{s},
+		Accounts:  &accountBridge{s},
+		Providers: &providerBridge{s},
+		Mobile:    &mobileBridge{s},
+		Logger:    domainLogger("terminal"),
 	})
 	s.accountsSvc = accounts.New(accounts.Deps{
-		Runtime:      s.envSvc,
-		Prefs:        s.envSvc,
-		Guest:        s.envSvc,
-		Jobs:         s.envSvc,
-		Safety:       s.safetySvc,
-		Terminals:    s.terminalSvc,
-		Mobile:       &mobileBridge{s},
-		Events:       s.hub,
-		Assets:       assets,
-		ExitSwitcher: s.proxySvc.SelectExitNode,
+		Runtime:                     s.envSvc,
+		Prefs:                       s.envSvc,
+		Guest:                       s.envSvc,
+		Jobs:                        s.envSvc,
+		Safety:                      s.safetySvc,
+		Terminals:                   s.terminalSvc,
+		Mobile:                      &mobileBridge{s},
+		Events:                      s.hub,
+		Assets:                      assets,
+		ExitSwitcher:                s.proxySvc.SelectExitNode,
+		ExitSwitcherWithBeforeCheck: s.proxySvc.SelectExitNodeWithBeforeCheck,
 		IDEAccountSwitcher: func(ctx context.Context, accountID string) error {
 			if s.ideSvc == nil {
 				return nil
@@ -305,7 +337,12 @@ func newServer(opts serverOptions) *Server {
 		DiagnosticMu:                   s.envSvc.OpLocker(),
 		MergeDesktopDiagnosticResponse: s.envSvc.AddDesktopDiagnosticResponse,
 		HandoffLocked:                  s.envSvc.HandoffLocked,
-		Logger:                         domainLogger("remote"),
+		OnSelectionChanged: func() {
+			if s.ideSvc != nil {
+				s.ideSvc.ResetRelaySessions()
+			}
+		},
+		Logger: domainLogger("remote"),
 	})
 	s.projectsSvc = projects.New(projects.Deps{
 		Runtime:  s.envSvc,
@@ -319,12 +356,21 @@ func newServer(opts serverOptions) *Server {
 		Mobile:   s.mobileSvc,
 		Assets:   assets,
 		Logger:   domainLogger("projects"),
+		OnProjectsChanged: func(removed []string) {
+			if s.ideSvc != nil {
+				s.ideSvc.HandleProjectsChanged(removed)
+			}
+			if s.envSvc != nil {
+				s.envSvc.PublishStatus()
+			}
+		},
 	})
 	s.ideSvc = ide.New(ide.Deps{
 		Runtime:         s.envSvc,
 		Guest:           s.envSvc,
 		Projects:        &projectBridge{s},
 		Accounts:        &accountBridge{s},
+		Providers:       &providerBridge{s},
 		Events:          s.hub,
 		Logger:          domainLogger("ide"),
 		IDEPort:         opts.idePort,
@@ -332,11 +378,100 @@ func newServer(opts serverOptions) *Server {
 		WorkbenchOrigin: opts.origin,
 		DesktopEntry:    opts.desktopEntry,
 	})
+	s.providersSvc = providers.New(providers.Deps{
+		Runtime:         s.envSvc,
+		Guest:           s.envSvc,
+		IDE:             &ideProviderBridge{s},
+		Events:          s.hub,
+		Logger:          domainLogger("providers"),
+		WorkbenchOrigin: opts.origin,
+		IDEOrigin:       opts.ideOrigin,
+		NetworkPaused: func() bool {
+			return s.safetySvc != nil && s.safetySvc.NetworkPaused()
+		},
+	})
 	return s
+}
+
+type providerBridge struct{ s *Server }
+
+func (b *providerBridge) ActiveProvider() core.ActiveProviderInfo {
+	if b.s.providersSvc == nil {
+		return core.ActiveProviderInfo{}
+	}
+	return b.s.providersSvc.ActiveProvider()
+}
+
+func (b *providerBridge) EnsureActiveBridge(ctx context.Context) error {
+	if b.s.providersSvc == nil {
+		return nil
+	}
+	return b.s.providersSvc.EnsureActiveBridge(ctx)
+}
+
+func (b *providerBridge) DeactivateForAccountSwitch(ctx context.Context) error {
+	if b.s.providersSvc == nil {
+		return nil
+	}
+	return b.s.providersSvc.DeactivateForAccountSwitch(ctx)
+}
+
+type ideProviderBridge struct{ s *Server }
+
+func (b *ideProviderBridge) PublishStatus(ctx context.Context) {
+	if b.s.ideSvc != nil {
+		b.s.ideSvc.PublishStatus(ctx)
+	}
+}
+
+func (b *ideProviderBridge) ActiveAccountID() string {
+	if b.s.ideSvc == nil {
+		return "default"
+	}
+	return b.s.ideSvc.ActiveAccountID()
+}
+
+func (b *ideProviderBridge) RestoreAccountEnv(ctx context.Context) error {
+	if b.s.ideSvc == nil {
+		return nil
+	}
+	return b.s.ideSvc.RestoreAccountEnv(ctx)
+}
+
+func (b *ideProviderBridge) InvalidateStateAfterProviderChange(ctx context.Context) {
+	if b.s.ideSvc != nil {
+		b.s.ideSvc.InvalidateStateAfterProviderChange(ctx)
+	}
+}
+
+func (b *ideProviderBridge) WaitForHealthz(ctx context.Context, timeout time.Duration) bool {
+	if b.s.ideSvc == nil {
+		return false
+	}
+	return b.s.ideSvc.WaitForHealthz(ctx, timeout)
 }
 
 func (s *Server) handleIDEGateway(c *gin.Context, session *remote.Session) bool {
 	return s.ideSvc != nil && session != nil && s.ideSvc.HandleGatewayRoute(c, session.Origin, session.Client)
+}
+
+const quiesceBrowserRestartAndWaitScript = "if sudo -n systemctl is-active --quiet ws-browser; then " +
+	"sudo -n systemctl restart ws-browser >/dev/null 2>&1 && " +
+	"for _ in $(seq 1 30); do if (echo >/dev/tcp/127.0.0.1/18500) 2>/dev/null; then break; fi; sleep 0.1; done && " +
+	"printf restarted; fi"
+
+func quiesceBrowserOnExitSwitch(ctx context.Context, prepared bool, execFn func(context.Context, string) ([]byte, error)) bool {
+	if execFn == nil {
+		return false
+	}
+	_, _ = execFn(ctx, "sudo -n resolvectl flush-caches 2>/dev/null || true")
+	if prepared {
+		return false
+	}
+	if out, err := execFn(ctx, quiesceBrowserRestartAndWaitScript); err == nil && strings.Contains(string(out), "restarted") {
+		return true
+	}
+	return false
 }
 
 // quiesceMismatchedAccountSessions closes live Claude terminals, managed shells,
@@ -383,15 +518,12 @@ func (s *Server) quiesceMismatchedAccountSessions(ctx context.Context, prevNode,
 	}
 	quiescedBrowser := false
 	if s.envSvc != nil && s.envSvc.IsReady() {
-		qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		qCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		// Flush guest systemd-resolved cache and recycle ws-browser only when it is
-		// currently active so old HTTP/TLS connection pools, HSTS, and background
-		// claude.ai tabs never bleed across exit IPs without prematurely starting a
-		// browser stopped by an in-flight atomic account switch.
-		_, _ = s.envSvc.GuestQuick(qCtx, "sudo -n resolvectl flush-caches 2>/dev/null || true")
-		if out, err := s.envSvc.GuestQuick(qCtx, "if sudo -n systemctl is-active --quiet ws-browser; then sudo -n systemctl restart ws-browser >/dev/null 2>&1 && printf restarted; fi"); err == nil && strings.Contains(string(out), "restarted") {
-			quiescedBrowser = true
-		}
+		// currently active and not already freshly restarted for the target account by
+		// an in-flight atomic account switch, then wait for 127.0.0.1:18500 so the
+		// subsequent safety /audit probe never hits a transient 503.
+		quiescedBrowser = quiesceBrowserOnExitSwitch(qCtx, s.accountsSvc.BrowserPreparedForExitSwitch(), s.envSvc.GuestQuick)
 		cancel()
 	}
 	if stoppedTerms > 0 || stoppedIDE || quiescedBrowser {
@@ -446,6 +578,12 @@ func (s *Server) startControlPushLoops() {
 			return nil
 		})
 	}
+	if s.providersSvc != nil {
+		s.bgGroup.Go(func() error {
+			_ = s.providersSvc.RunBridgeMonitorLoop(ctx)
+			return nil
+		})
+	}
 }
 
 // Close shuts down background push loops, Control WS hub, and all domain services.
@@ -495,6 +633,9 @@ func (s *Server) Close() error {
 		if s.ideSvc != nil {
 			errs = append(errs, s.ideSvc.Close())
 		}
+		if s.providersSvc != nil {
+			errs = append(errs, s.providersSvc.Close())
+		}
 		s.closeErr = errors.Join(errs...)
 	})
 	return s.closeErr
@@ -516,6 +657,9 @@ func (s *Server) setOrigin(origin string) {
 	}
 	if s.ideSvc != nil {
 		s.ideSvc.SetOrigin(origin)
+	}
+	if s.providersSvc != nil {
+		s.providersSvc.SetWorkbenchOrigin(origin)
 	}
 }
 
@@ -557,6 +701,7 @@ func (s *Server) registry() *openapi.Registry {
 	reg := openapi.NewRegistry("LadyBox Workbench API", version.Version)
 	reg.RegisterBuiltinEndpoints()
 	s.hub.RegisterRoutes(reg)
+	reg.RegisterSchema("ControlWsIdeStatusPayload", ide.IDEStatusEventPayload{})
 
 	// Root bootstrap and health endpoints (single-owner across desktop, client-only, and workload).
 	reg.GET("/healthz", openapi.Operation{
@@ -619,7 +764,7 @@ func (s *Server) registry() *openapi.Registry {
 			return
 		}
 		if !s.auth.ConsumeTicket(v.Token) {
-			core.AbortError(c, http.StatusUnauthorized, "访问凭证无效，请从 Cage 应用重新打开。")
+			core.AbortError(c, http.StatusUnauthorized, "访问凭证无效，请从 LadyBox 应用重新打开。")
 			return
 		}
 		c.SetSameSite(http.SameSiteStrictMode)
@@ -642,6 +787,9 @@ func (s *Server) registry() *openapi.Registry {
 	s.remoteSvc.RegisterRoutes(reg)
 	if s.ideSvc != nil {
 		s.ideSvc.RegisterRoutes(reg)
+	}
+	if s.providersSvc != nil {
+		s.providersSvc.RegisterRoutes(reg)
 	}
 
 	return reg
@@ -671,6 +819,7 @@ func (s *Server) handler() http.Handler {
 			c.Next()
 		},
 		core.SessionAuth(s.auth.CookieName(), s.session),
+		core.InterruptOnCancel(),
 		core.PlatformGuard(core.PlatformGuardConfig{
 			DesktopEntry: s.desktopEntry,
 			CheckStorage: func() error {
@@ -680,7 +829,35 @@ func (s *Server) handler() http.Handler {
 				return s.envSvc.RequireStorageReady()
 			},
 			HandleRemote: func(c *gin.Context) bool {
-				return s.remoteSvc != nil && s.remoteSvc.RouteRemote(c)
+				if s.remoteSvc == nil {
+					return false
+				}
+				if s.desktopEntry && s.envSvc != nil {
+					orig := c.Request
+					ctx, cancel := context.WithCancel(orig.Context())
+					lifetimeDone := make(chan struct{})
+					stopLifetime := context.AfterFunc(s.envSvc.LifetimeContext(), func() {
+						defer close(lifetimeDone)
+						cancel()
+						controller := http.NewResponseController(c.Writer)
+						_ = controller.SetReadDeadline(time.Now())
+						_ = controller.SetWriteDeadline(time.Now())
+						if orig.Body != nil {
+							_ = orig.Body.Close()
+						}
+					})
+					c.Request = orig.WithContext(ctx)
+					handled := s.remoteSvc.RouteRemote(c)
+					if !stopLifetime() {
+						<-lifetimeDone
+					}
+					cancel()
+					if !handled {
+						c.Request = orig
+					}
+					return handled
+				}
+				return s.remoteSvc.RouteRemote(c)
 			},
 			BeginActivity: func(ctx context.Context) (context.Context, func(), error) {
 				if s.envSvc == nil {
@@ -752,8 +929,14 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 	if err := host.EnsurePrivateDir(profile); err != nil {
 		return err
 	}
+	if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
+		_ = os.Setenv("AGENT_VM_NOTIFY", "0")
+	}
 	if reversesshfs.Guard == nil {
 		if g, err := guard.Load(filepath.Join(profile, "state"), filepath.Base(profile)); err == nil {
+			if os.Getenv("CAGE_INTERACTIVE_GUARD") != "1" {
+				g.Ask = func(context.Context, string, string) (bool, bool) { return false, true }
+			}
 			reversesshfs.Guard = g.Allow
 		}
 	}
@@ -854,12 +1037,24 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 			if err = core.WritePrivate(configPath, core.DefaultConfig()); err != nil {
 				return err
 			}
+		} else if _, e := core.LoadConfig(configPath); cage.IsCorruptJSON(e) {
+			if _, qErr := cage.QuarantineCorruptJSON(configPath); qErr != nil {
+				return qErr
+			}
+			if err = core.WritePrivate(configPath, core.DefaultConfig()); err != nil {
+				return err
+			}
 		}
-		if cfg, e := core.LoadConfig(configPath); e != nil || cfg.RequireManagedProxy(profile) != nil {
+		if cfg, e := core.LoadConfig(configPath); e != nil {
 			_ = s.proxySvc.CloseProxyGate("尚未配置有效节点，外网保持关闭")
+		} else if cfg.RequireManagedProxy(profile) != nil {
+			_ = s.proxySvc.CloseProxyGate("未配置代理，隔离环境当前以离线模式运行；需要联网或登录账号时请先配置代理")
 		}
 		if s.safetySvc.NetworkPaused() {
 			_ = s.proxySvc.CloseProxyGate("网络保持暂停，请手动恢复后再联网")
+		}
+		if s.projectsSvc != nil {
+			_, _ = s.projectsSvc.ProjectGroups()
 		}
 		s.envSvc.StartMonitors()
 		s.startControlPushLoops()

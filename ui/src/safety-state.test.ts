@@ -87,6 +87,33 @@ describe("safety-state", () => {
     expect(text).not.toContain("secret-derived");
   });
 
+  it("redacts external IPv4/IPv6, ASN, host home paths, and bearer/sk tokens while keeping loopback", () => {
+    const report = {
+      policy: { mode: "fixed", ip: "203.0.113.42", country_code: "JP" },
+      network: {
+        mode: "open",
+        exit_ip: "203.0.113.42",
+        country: "JP",
+      },
+      checks: [
+        {
+          id: "proxy_exit",
+          title: "代理出口",
+          state: "passed",
+          evidence:
+            "exit 203.0.113.42 AS14061 2001:db8:85a3::8a2e:370:7334 local 127.0.0.1 path /Users/alice/secret key sk-ant-secret1234567890",
+        },
+      ],
+    };
+    const text = JSON.stringify(reportForSharing(report));
+    expect(text).not.toContain("203.0.113.42");
+    expect(text).not.toContain("AS14061");
+    expect(text).not.toContain("2001:db8:85a3::8a2e:370:7334");
+    expect(text).not.toContain("/Users/alice");
+    expect(text).not.toContain("sk-ant-secret1234567890");
+    expect(text).toContain("127.0.0.1");
+  });
+
   it("offline browser previews allow guest loopback only", () => {
     expect(isGuestLocalURL("http://localhost:3000")).toBe(true);
     expect(isGuestLocalURL("http://127.0.0.1:18080")).toBe(true);

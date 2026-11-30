@@ -88,13 +88,22 @@ func SecurityHeaders(origin string, frameOrigins ...string) gin.HandlerFunc {
 	}
 }
 
-// OriginCheck rejects cross-origin mutating requests and cross-origin WebSocket upgrades.
+// OriginCheck rejects cross-origin mutating requests, cross-origin WebSocket upgrades,
+// and cross-origin/same-site browser requests to /api/* (e.g. localhost cross-port).
 func OriginCheck(origin string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		method := c.Request.Method
 		isWS := strings.EqualFold(c.GetHeader("Upgrade"), "websocket")
 		if (method != http.MethodGet && method != http.MethodHead) || isWS {
 			if c.GetHeader("Origin") != origin {
+				AbortErrorCode(c, http.StatusForbidden, "origin_refused", "Origin refused")
+				return
+			}
+		}
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			if fetchSite := strings.TrimSpace(c.GetHeader("Sec-Fetch-Site")); fetchSite != "" &&
+				!strings.EqualFold(fetchSite, "same-origin") &&
+				!strings.EqualFold(fetchSite, "none") {
 				AbortErrorCode(c, http.StatusForbidden, "origin_refused", "Origin refused")
 				return
 			}
@@ -123,7 +132,7 @@ func SessionAuth(cookieName, expectedSession string, extraExempt ...string) gin.
 		}
 		val, err := c.Cookie(cookieName)
 		if err != nil || !EqualSecret(val, expectedSession) {
-			AbortErrorCode(c, http.StatusUnauthorized, "session_required", "请从 Cage 应用重新打开工作台")
+			AbortErrorCode(c, http.StatusUnauthorized, "session_required", "请从 LadyBox 应用重新打开工作台")
 			return
 		}
 		c.Next()
@@ -308,7 +317,7 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 				}
 			}
 			if cfg.DesktopEntry {
-				AbortErrorCode(c, http.StatusConflict, "host_required", "请连接运行 Cage 环境的主机")
+				AbortErrorCode(c, http.StatusConflict, "host_required", "请连接运行 LadyBox 环境的主机")
 				return
 			}
 		} else if cfg.HandleRemote != nil {
@@ -321,7 +330,7 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 		if cfg.BeginActivity != nil {
 			ctx, finish, err := cfg.BeginActivity(r.Context())
 			if err != nil {
-				AbortErrorCode(c, http.StatusServiceUnavailable, "updating", "后台正在更新，请重新打开 Cage。")
+				AbortErrorCode(c, http.StatusServiceUnavailable, "updating", "后台正在更新，请重新打开 LadyBox。")
 				return
 			}
 			defer finish()

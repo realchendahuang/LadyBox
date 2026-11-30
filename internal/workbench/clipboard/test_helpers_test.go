@@ -152,6 +152,10 @@ type fakeTerminalInspector struct {
 
 func (f *fakeTerminalInspector) IsTerminalReady(id string) bool { return f.readyIDs[id] }
 
+func newGinForTest() *gin.Engine {
+	return gin.New()
+}
+
 func newTestRouter(rt *fakeRuntime, svc *Service, sessionSecret string) http.Handler {
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) { core.SecurityHeaders(rt.Origin())(c) })

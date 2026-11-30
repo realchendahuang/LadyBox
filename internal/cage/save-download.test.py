@@ -75,9 +75,18 @@ class DownloadSaveTests(unittest.TestCase):
     def test_only_fixed_guid_and_leaf_names_are_accepted(self):
         valid = '01234567-89ab-cdef-0123-456789abcdef'
         helper.checked_download(valid, '中文文件.txt')
-        for name in ('../outside', '/absolute', '.', '..', 'bad\0name'):
-            with self.assertRaises(ValueError):
+        for name in (
+            '../outside', '/absolute', '.', '..', 'bad\0name',
+            'a\\b.txt', 'bad\nname.txt', 'ctrl\x7f.txt', 'c1\u0085.txt',
+            'invoice_\u202egpj.exe', 'doc\u202a.pdf', 'doc\u2066.pdf', 'doc\u2069.pdf',
+            'doc\u200e.txt', 'doc\u200f.txt', 'zwsp\u200b.txt',
+            'a:b.txt', 'a*b.txt', 'a?b.txt', 'a"b.txt', 'a<b.txt', 'a>b.txt', 'a|b.txt',
+            'trail.', 'trail ', 'CON', 'nul.txt', 'PRN.pdf', 'AUX', 'COM1.log', 'lpt9.png',
+        ):
+            with self.assertRaises(ValueError, msg=f'expected rejection for {name!r}'):
                 helper.checked_download(valid, name)
+            with self.assertRaises(ValueError, msg=f'expected copy rejection for {name!r}'):
+                self.copy(name)
         with self.assertRaises(ValueError):
             helper.checked_download('../outside', 'report.txt')
 
@@ -89,6 +98,14 @@ class DownloadSaveTests(unittest.TestCase):
             changed.write(b'new bytes')
         self.assertFalse(helper.remove_source_if_unchanged(directory, 'source', original))
         self.assertTrue(self.source.read_bytes().endswith(b'new bytes'))
+
+    def test_download_exceeding_size_limit_is_refused(self):
+        with mock.patch.object(helper, 'MAX_DOWNLOAD_BYTES', 8):
+            with self.assertRaises(ValueError) as ctx:
+                self.copy('huge.bin')
+        self.assertIn('大小上限', str(ctx.exception))
+        downloads = self.workspace / 'Downloads'
+        self.assertFalse(downloads.exists() and list(downloads.iterdir()))
 
 
 if __name__ == '__main__':

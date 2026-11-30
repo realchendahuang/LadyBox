@@ -1,1 +1,1 @@
-export { GET } from './agent.md';
+export { GET } from "./agent.md";

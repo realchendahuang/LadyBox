@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -127,6 +128,13 @@ func probeCloudflareTrace(ctx context.Context, cfg cage.Config) (ip, loc string,
 	return ip, loc, loc == "T1"
 }
 
+var (
+	probeNodeDelayFunc     = probeNodeURLDelay
+	probeExitIPFunc        = cage.ProbeExitIPWithoutTrace
+	probeCFTraceFunc       = probeCloudflareTrace
+	probeLocationForIPFunc = ProbeLocationForIP
+)
+
 func (s *Service) proxyPurity(c *gin.Context) {
 	var in PurityRequest
 	if !core.ReadJSON(c, &in) {
@@ -149,18 +157,79 @@ func (s *Service) proxyPurity(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	cfg, cfgErr := core.LoadConfig(s.configPath())
+	activeNode := false
+	if cfgErr == nil {
+		if appliedStore, appliedErr := managedproxy.Applied(profile, cfg.ProxyURL, cfg.ProxyRevision); appliedErr == nil && node.ID == p.Selected && node.ID == appliedStore.Selected {
+			activeNode = true
+		}
+	}
 	report := PurityReport{
 		NodeID:     node.ID,
 		NodeName:   node.Name,
-		ActiveNode: node.ID == p.Selected,
+		ActiveNode: activeNode,
 		ExitClass:  "unknown",
 		CheckedAt:  time.Now(),
 	}
 
-	// Measure per-node latencies directly via Mihomo core API (works for any loaded node without switching active exit).
-	report.GeneralLatencyMs = probeNodeURLDelay(ctx, profile, node.ID, "https://www.gstatic.com/generate_204")
-	report.ClaudeLatencyMs = probeNodeURLDelay(ctx, profile, node.ID, "https://claude.ai/cdn-cgi/trace")
-	report.AnthropicLatencyMs = probeNodeURLDelay(ctx, profile, node.ID, "https://api.anthropic.com/")
+	// Run all three per-node latency probes concurrently under ctx, and for the
+	// verified applied active node run exit-IP/GeoIP and Cloudflare trace in
+	// parallel so total wall-clock latency stays bounded and cancels promptly.
+	var (
+		wg           sync.WaitGroup
+		generalMs    int
+		claudeMs     int
+		anthropicMs  int
+		exitIP       string
+		ipErr        error
+		loc          core.Location
+		locErr       error
+		cfIP         string
+		cfLoc        string
+		isTor        bool
+		probedActive bool
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		generalMs = probeNodeDelayFunc(ctx, profile, node.ID, "https://www.gstatic.com/generate_204")
+	}()
+	go func() {
+		defer wg.Done()
+		claudeMs = probeNodeDelayFunc(ctx, profile, node.ID, "https://claude.ai/cdn-cgi/trace")
+	}()
+	go func() {
+		defer wg.Done()
+		anthropicMs = probeNodeDelayFunc(ctx, profile, node.ID, "https://api.anthropic.com/")
+	}()
+
+	if report.ActiveNode && cfgErr == nil && cfg.ProxyURL != "" {
+		probedActive = true
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			exitIP, ipErr = probeExitIPFunc(ctx, cfg)
+			if ipErr == nil && exitIP != "" && ctx.Err() == nil {
+				loc, locErr = probeLocationForIPFunc(ctx, cfg, exitIP)
+			} else {
+				locErr = errors.New("no exit ip")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			cfIP, cfLoc, isTor = probeCFTraceFunc(ctx, cfg)
+		}()
+	}
+
+	wg.Wait()
+	if ctx.Err() != nil {
+		core.AbortErrorCode(c, http.StatusRequestTimeout, "canceled", "体检已取消")
+		return
+	}
+
+	report.GeneralLatencyMs = generalMs
+	report.ClaudeLatencyMs = claudeMs
+	report.AnthropicLatencyMs = anthropicMs
 
 	score := 0
 	if report.GeneralLatencyMs > 0 {
@@ -181,38 +250,41 @@ func (s *Service) proxyPurity(c *gin.Context) {
 
 	// For the active exit node, perform full exit IP consistency, Cloudflare trace, Tor, and ASN classification.
 	// Use ProbeExitIPWithoutTrace first so split-routing or Tor exits are still reported explicitly instead of short-circuiting.
-	if report.ActiveNode {
-		cfg, cfgErr := core.LoadConfig(s.configPath())
-		if cfgErr == nil && cfg.ProxyURL != "" {
-			exitIP, ipErr := cage.ProbeExitIPWithoutTrace(ctx, cfg)
-			if ipErr == nil && exitIP != "" {
-				report.ExitIP = exitIP
-				cfIP, cfLoc, isTor := probeCloudflareTrace(ctx, cfg)
-				report.CloudflareIP = cfIP
-				report.IsTor = isTor
-				if cfIP != "" {
-					consistent := cfIP == exitIP
-					report.ConsistentExit = &consistent
-					if consistent {
-						score += 10
-					}
-				}
-				if loc, locErr := ProbeLocationForIP(ctx, cfg, exitIP); locErr == nil {
-					report.CountryCode = strings.ToUpper(strings.TrimSpace(loc.CountryCode))
-					report.Country = loc.Country
-					report.ASN = loc.ASN
-					report.ExitClass, report.HostingProvider = classifyPurityExitClass(loc.ASN)
-				} else if cfLoc != "" && cfLoc != "T1" {
-					report.CountryCode = cfLoc
+	// Always retain Cloudflare Trace's IsTor and cfLoc even if the regular IP probe timed out or failed.
+	if probedActive {
+		if cfIP != "" {
+			report.CloudflareIP = cfIP
+		}
+		report.IsTor = isTor
+		if ipErr == nil && exitIP != "" {
+			report.ExitIP = exitIP
+			if cfIP != "" {
+				consistent := cfIP == exitIP
+				report.ConsistentExit = &consistent
+				if consistent {
+					score += 10
 				}
 			}
+			if locErr == nil {
+				report.CountryCode = strings.ToUpper(strings.TrimSpace(loc.CountryCode))
+				report.Country = loc.Country
+				report.ASN = loc.ASN
+				report.ExitClass, report.HostingProvider = classifyPurityExitClass(loc.ASN)
+			}
+		}
+		if report.CountryCode == "" && cfLoc != "" && cfLoc != "T1" {
+			report.CountryCode = cfLoc
 		}
 	}
 
 	// Evaluate region support and IP purity contribution.
-	if report.CountryCode != "" {
+	if report.IsTor {
+		supported := false
+		report.SupportedRegion = &supported
+		score = min(score, 20)
+	} else if report.CountryCode != "" {
 		_, unsupported := exitpolicy.UnsupportedCountryReason(report.CountryCode)
-		supported := !unsupported && !report.IsTor
+		supported := !unsupported
 		report.SupportedRegion = &supported
 		if supported {
 			score += 10

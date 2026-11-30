@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -87,7 +88,7 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 	var item core.BrowserDownloadInfo
 	status, err = client.Call(http.MethodGet, "/api/browser/files/downloads/"+id, nil, &item)
 	if err != nil || status != http.StatusOK {
-		return result, errors.New("下载文件不可用，请确认 Cage 已解锁且下载已完成")
+		return result, errors.New("下载文件不可用，请确认 LadyBox 已解锁且下载已完成")
 	}
 	result = core.SavedDownload{ID: id, Name: item.Name, Path: item.Path}
 	if action == "save" {
@@ -123,8 +124,9 @@ func BrowserFileForConnection(configPath, connectionID, action, id, destination 
 		if err != nil {
 			return result, errors.New("文件已移动、删除或无法访问")
 		}
-		_ = file.Close()
-		if err = openHostFile(result.Path, action); err != nil {
+		defer file.Close()
+		_ = clipboardfiles.ApplyQuarantine(result.Path)
+		if err = openVerifiedHostFile(file, result.Path, action); err != nil {
 			return result, err
 		}
 	}
@@ -154,6 +156,7 @@ func saveDownloadedStream(destination string, source io.Reader, size int64) erro
 	if err != nil {
 		return errors.New("保存未完成，原文件未覆盖；请检查空间或连接后重试")
 	}
+	_ = clipboardfiles.ApplyQuarantine(temporary.Name())
 	if err = os.Rename(temporary.Name(), destination); err != nil {
 		return errors.New("无法保存到所选位置，原文件未覆盖")
 	}

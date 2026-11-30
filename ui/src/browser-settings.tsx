@@ -209,7 +209,7 @@ export function BrowserSettingsPage({
               <button
                 type="button"
                 key={id}
-                className="relative isolate flex items-center justify-start gap-2 min-h-[30px] px-2.5 py-1.5 border-0 bg-transparent text-left text-muted rounded-[8px] text-[12.5px] whitespace-normal transition-[background-color,color] duration-[60ms] motion-reduce:transition-none cursor-[var(--control-cursor,pointer)] hover:not-[[aria-current=page]]:bg-hover hover:not-[[aria-current=page]]:text-strong aria-[current=page]:bg-selected aria-[current=page]:text-strong aria-[current=page]:font-medium aria-[current=page]:has-[.motion-pill]:bg-transparent max-[1000px]:px-2 max-[1000px]:py-[5px] max-[1000px]:gap-1.5 @max-[760px]/browser:px-2 @max-[760px]/browser:py-[5px] @max-[760px]/browser:max-w-full [&>svg]:flex-none [&>svg]:w-3.5 [&>svg]:h-3.5"
+                className="relative isolate flex items-center justify-start gap-2 min-h-[30px] px-2.5 py-1.5 border-0 bg-transparent text-left text-muted rounded-md text-[12.5px] whitespace-normal transition-[background-color,color] duration-[60ms] motion-reduce:transition-none cursor-[var(--control-cursor,pointer)] hover:not-[[aria-current=page]]:bg-hover hover:not-[[aria-current=page]]:text-strong aria-[current=page]:bg-selected aria-[current=page]:text-strong aria-[current=page]:font-medium aria-[current=page]:has-[.motion-pill]:bg-transparent max-[1000px]:px-2 max-[1000px]:py-[5px] max-[1000px]:gap-1.5 @max-[760px]/browser:px-2 @max-[760px]/browser:py-[5px] @max-[760px]/browser:max-w-full [&>svg]:flex-none [&>svg]:w-3.5 [&>svg]:h-3.5"
                 aria-label={title}
                 aria-description={
                   id === "general" && home !== savedHome ? "有未保存的更改" : undefined

@@ -67,7 +67,7 @@ func desktopLaunch(profile string, gateway bool, options DesktopOptions, start f
 	if err == nil {
 		defer current.Close()
 		if current.Launch.DesktopGateway != gateway {
-			return DesktopResult{}, errors.New("此目录已被另一种 Cage 服务使用，请核对配置路径")
+			return DesktopResult{}, errors.New("此目录已被另一种 LadyBox 服务使用，请核对配置路径")
 		}
 		if options.CompleteUpdate {
 			if current.Launch.DesktopGateway {
@@ -112,7 +112,9 @@ func desktopLaunch(profile string, gateway bool, options DesktopOptions, start f
 	if err = start(); err != nil {
 		return DesktopResult{}, err
 	}
-	for i := 0; i < 60; i++ {
+	deadline := time.Now().Add(12 * time.Second)
+	delay := 30 * time.Millisecond
+	for {
 		c, readErr := core.ConnectController(profile)
 		if readErr == nil {
 			c.Close()
@@ -130,9 +132,17 @@ func desktopLaunch(profile string, gateway bool, options DesktopOptions, start f
 			}
 			return pendingUpdate(c), nil
 		}
-		time.Sleep(200 * time.Millisecond)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		if delay > remaining {
+			delay = remaining
+		}
+		time.Sleep(delay)
+		delay = min(delay*2, 200*time.Millisecond)
 	}
-	return DesktopResult{}, errors.New("工作台未能启动，请查看私有配置中的 control.log 后重试。")
+	return DesktopResult{}, errors.New("工作台暂时未能完成启动，已有项目与个人数据均已保留。请点击重试；若持续失败，请在设置中导出诊断包。")
 }
 
 // PrepareUpdate prepares an existing controller profile for binary replacement, optionally stopping active work.
@@ -199,7 +209,7 @@ func stopAndHandoff(c *core.ControllerClient) error {
 			return err
 		}
 	} else if c.Launch.Controller.Protocol != core.ControlProtocol {
-		return errors.New("当前后台协议不受此版本支持，已保留运行环境。请使用匹配的 Cage 版本停止环境。")
+		return errors.New("当前后台协议不受此版本支持，已保留运行环境。请使用匹配的 LadyBox 版本停止环境。")
 	}
 	u, _ := url.Parse(c.Launch.URL)
 	status, err := c.Call("POST", "/api/session", map[string]string{"token": u.Fragment}, nil)

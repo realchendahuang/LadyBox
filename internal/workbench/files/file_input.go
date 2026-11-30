@@ -22,7 +22,10 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-var terminalFileID = regexp.MustCompile(`^[a-f0-9]{16}$`)
+var (
+	terminalFileID                   = regexp.MustCompile(`^[a-f0-9]{16}$`)
+	errDesktopFilesSocketUnavailable = errors.New("桌面文件代理未运行")
+)
 
 func validFileTargetID(target, id string) bool {
 	if target == "terminal" {
@@ -53,7 +56,7 @@ func (s *Service) GuestFiles(ctx context.Context, target, method, path string, b
 	if err != nil {
 		return nil, err
 	}
-	script := asWorkUser + "curl --silent --show-error --max-time 1800 --write-out '\\nCAGE_FILE_HTTP:%{http_code}' --unix-socket /run/ws-desktop/files.sock -X " + method
+	script := "if ! " + asWorkUser + "test -S /run/ws-desktop/files.sock; then printf 'CAGE_FILE_NO_SOCKET\\n'; exit 7; fi; " + asWorkUser + "curl --silent --show-error --max-time 1800 --write-out '\\nCAGE_FILE_HTTP:%{http_code}' --unix-socket /run/ws-desktop/files.sock -X " + method
 	if target == "terminal" {
 		script = asWorkUser + "/usr/local/bin/ws-desktop-files --save-file " + shellescape.Quote(name)
 	} else {
@@ -87,7 +90,7 @@ func (s *Service) GuestFiles(ctx context.Context, target, method, path string, b
 			return nil, pipeErr
 		}
 		if err = cmd.Start(); err != nil {
-			return nil, usererror.Wrap("连接文件传递服务", err, "请确认 Cage 安装完整，环境已经启动；持续失败时在设置中导出诊断包。")
+			return nil, usererror.Wrap("连接文件传递服务", err, "请确认 LadyBox 安装完整，环境已经启动；持续失败时在设置中导出诊断包。")
 		}
 		data, readErr = io.ReadAll(io.LimitReader(pipe, 65537+64))
 		if (readErr != nil || len(data) > 65536+64) && cmd.Process != nil {
@@ -99,6 +102,13 @@ func (s *Service) GuestFiles(ctx context.Context, target, method, path string, b
 	if at := bytes.LastIndex(data, []byte("\nCAGE_FILE_HTTP:")); at >= 0 && target != "terminal" {
 		httpStatus, _ = strconv.Atoi(strings.TrimSpace(string(data[at+len("\nCAGE_FILE_HTTP:"):])))
 		data = data[:at]
+	}
+	if target != "terminal" && bytes.Contains(data, []byte("CAGE_FILE_NO_SOCKET")) {
+		s.logger.Debug("desktop files socket absent; skipping desktop file poll",
+			slog.String("source", "desktop-files"),
+			slog.String("target", target),
+		)
+		return nil, errDesktopFilesSocketUnavailable
 	}
 	var result map[string]any
 	decodeErr := json.Unmarshal(data, &result)

@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,11 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"golang.org/x/sync/errgroup"
+)
+
+const (
+	defaultDesktopPollInterval   = 1500 * time.Millisecond
+	maxDesktopPollBackoff        = 60 * time.Second
 )
 
 // Compile-time check ensuring Service satisfies core.FilesBridge.
@@ -81,9 +87,10 @@ type Service struct {
 	deps   Deps
 	logger *slog.Logger
 
-	bgCtx     context.Context
-	bgCancel  context.CancelFunc
-	transfers errgroup.Group
+	bgCtx        context.Context
+	bgCancel     context.CancelFunc
+	transfers    errgroup.Group
+	pollInterval time.Duration
 }
 
 // New constructs a files domain Service.
@@ -185,32 +192,59 @@ func (s *Service) publishDownloadsResult(target string, result map[string]any) {
 
 // RunDesktopPollLoop polls pending desktop file requests using errgroup and
 // emits changes onto core.EventPublisher until ctx is cancelled.
+// When the guest does not provide /run/ws-desktop/files.sock, polling silently
+// pauses until the VM stops and restarts to avoid flooding logs and SSH.
 func (s *Service) RunDesktopPollLoop(ctx context.Context) error {
+	baseInterval := s.pollInterval
+	if baseInterval <= 0 {
+		baseInterval = defaultDesktopPollInterval
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		ticker := time.NewTicker(1500 * time.Millisecond)
-		defer ticker.Stop()
-		var lastDigest string
+		pausedInterval := min(baseInterval*4, 6*time.Second)
+		delay := baseInterval
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		var (
+			lastDigest         string
+			pausedUntilRestart bool
+		)
 		for {
 			select {
 			case <-gctx.Done():
 				return gctx.Err()
-			case <-ticker.C:
+			case <-timer.C:
 				if s.deps.Runtime == nil || !s.deps.Runtime.IsReady() || s.deps.Runtime.IsClosing() {
+					pausedUntilRestart = false
+					delay = min(max(delay*2, baseInterval), pausedInterval)
+					timer.Reset(delay)
+					continue
+				}
+				if pausedUntilRestart {
+					timer.Reset(pausedInterval)
 					continue
 				}
 				reqCtx, cancel := context.WithTimeout(gctx, 5*time.Second)
 				result, err := s.GuestFiles(reqCtx, "desktop", http.MethodGet, "/requests", nil, "")
 				cancel()
 				if err != nil {
+					if errors.Is(err, errDesktopFilesSocketUnavailable) {
+						pausedUntilRestart = true
+						delay = pausedInterval
+					} else {
+						delay = min(delay*2, maxDesktopPollBackoff)
+					}
+					timer.Reset(delay)
 					continue
 				}
+				delay = baseInterval
 				s.RememberDesktopDownloads(result)
 				raw, _ := json.Marshal(result)
 				if string(raw) != lastDigest {
 					lastDigest = string(raw)
 					s.publishDownloadsResult("desktop", result)
 				}
+				timer.Reset(delay)
 			}
 		}
 	})

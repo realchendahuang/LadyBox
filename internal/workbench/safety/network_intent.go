@@ -17,11 +17,22 @@ func networkIntentPath(profile string) string {
 	return filepath.Join(profile, "network-intent.json")
 }
 
-// SaveNetworkIntent persists whether outbound networking is intentionally paused.
+// SaveNetworkIntent persists whether outbound networking is intentionally paused
+// and synchronizes the in-memory pause state so subsequent checks and monitor ticks
+// immediately observe the updated intent.
 func (s *Service) SaveNetworkIntent(paused bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveNetworkIntentLocked(paused)
+	err := s.saveNetworkIntentLocked(paused)
+	if err == nil {
+		s.networkPaused = paused
+		if paused {
+			s.pauseVersion++
+			s.clearNetworkRecoveryLocked()
+		}
+	}
+	s.mu.Unlock()
+	s.publishSafety()
+	return err
 }
 
 func (s *Service) saveNetworkIntentLocked(paused bool) error {
@@ -36,12 +47,17 @@ func (s *Service) saveNetworkIntentLocked(paused bool) error {
 // ResumeNetworkIntentAt clears a paused network intent only if pauseVersion still equals generation.
 func (s *Service) ResumeNetworkIntentAt(generation uint64) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.pauseVersion != generation {
+		s.mu.Unlock()
 		return nil
 	}
-	s.networkPaused = false
-	return s.saveNetworkIntentLocked(false)
+	err := s.saveNetworkIntentLocked(false)
+	if err == nil {
+		s.networkPaused = false
+	}
+	s.mu.Unlock()
+	s.publishSafety()
+	return err
 }
 
 // RestoreNetworkIntent reloads paused network intent from disk on workbench startup.

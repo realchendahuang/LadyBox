@@ -1,6 +1,14 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { FolderOpen, HardDrive, History, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  FolderOpen,
+  HardDrive,
+  LoaderCircle,
+  Power,
+  RotateCcw,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import type { components } from "./api/schema";
@@ -11,12 +19,14 @@ import { m, reducedMotionMode, SPRING_SNAPPY, useReducedMotionActive } from "./m
 import {
   BTN_PRIMARY,
   BTN_QUIET,
+  BTN_QUIET_DANGER,
   ERROR_BANNER,
   INPUT_BASE,
   useActiveQueryClient,
 } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import { type ConfirmDialogOptions, type ConfirmDialogResult, useWorkbenchStore } from "./stores";
+import { useWindowVisibility } from "./window-visibility";
 
 export interface StorageRecoveryInfo {
   required?: boolean;
@@ -26,13 +36,24 @@ export interface StorageRecoveryInfo {
 
 export interface EnvironmentStorageLocation {
   directory?: string;
+  custom?: boolean;
   suggested_directory?: string;
   has_environment?: boolean;
   backup?: string;
   recovery?: StorageRecoveryInfo;
+  used_bytes?: number;
+  total_bytes?: number;
+  available_bytes?: number;
+  free_bytes?: number;
+  disk_used_bytes?: number;
+  disk_total_bytes?: number;
+  disk_available_bytes?: number;
+  system_disk_gib?: number;
+  userdata_disk_gib?: number;
 }
 
 export interface EnvironmentStorageStatus {
+  vm_running?: boolean;
   environment_identity_directory?: string;
   environment_directory?: string;
   storage_recovery?: StorageRecoveryInfo;
@@ -47,6 +68,9 @@ export interface EnvironmentStorageStatus {
 
 export interface EnvironmentStorageProps {
   status: EnvironmentStorageStatus;
+  setupProxy?: boolean;
+  onConfigureProxy?: () => void;
+  onStartEnvironment?: () => void | Promise<void>;
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
 }
 
@@ -61,15 +85,66 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Returns whether a snapshot method uses copy-on-write cloning rather than a full copy. */
+export function isCowSnapshotMethod(method?: string): boolean {
+  const normalized = (method || "").trim().toLowerCase();
+  return (
+    normalized === "apfs-clonefile" ||
+    normalized === "apfs-clone" ||
+    normalized === "ficlone" ||
+    normalized === "reflink"
+  );
+}
+
+/** Maps backend snapshot cloning methods into natural Chinese labels without raw identifiers. */
+export function formatSnapshotMethod(method?: string): string {
+  const normalized = (method || "").trim().toLowerCase();
+  if (isCowSnapshotMethod(normalized)) return "秒级写时复制";
+  if (normalized === "sparse-copy" || normalized === "copy") return "完整副本";
+  return "环境快照";
+}
+
+const DEFAULT_SYSTEM_DISK_GIB = 24;
+const DEFAULT_USERDATA_DISK_GIB = 32;
+
+/** Formats raw byte counts adaptively in KB, MB, or GB for storage telemetry. */
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  const gib = 1024 ** 3;
+  const mib = 1024 ** 2;
+  const kib = 1024;
+  if (bytes >= gib) return `${(bytes / gib).toFixed(1)} GB`;
+  if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / kib))} KB`;
+}
+
+/** Formats snapshot disk usage adaptively in KB/MB/GB while clarifying CoW shared-block semantics. */
+export function formatSnapshotSize(bytes: number, method?: string): string {
+  const cow = isCowSnapshotMethod(method);
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return cow ? "写时复制 · 几乎不占额外空间" : "0 MB";
+  }
+  const formatted = formatStorageBytes(bytes);
+  return cow ? `写时复制 · 数据盘 ${formatted}（共享块，增量极小）` : `实占 ${formatted}`;
+}
+
 const storageQueryKey = [...queryKeys.environment.all(), "storage"] as const;
 const snapshotsQueryKey = [...queryKeys.environment.all(), "snapshots"] as const;
 type SnapshotListResponse = components["schemas"]["SnapshotListResponse"];
 type SnapshotItem = components["schemas"]["SnapshotItem"];
 
 /** Manages local VM storage directory inspection, migration, and recovery inside an illustrated Vault card. */
-export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProps) {
+export function EnvironmentStorage({
+  status,
+  setupProxy: _setupProxy,
+  onConfigureProxy: _onConfigureProxy,
+  onStartEnvironment,
+  onConfirm,
+}: EnvironmentStorageProps) {
   const activeQueryClient = useActiveQueryClient();
-  const windowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const nativeWindowVisible = useWindowVisibility();
+  const windowVisible = storeWindowVisible && nativeWindowVisible;
   const { appearance } = useAppearance();
   const reducedMotion = useReducedMotionActive(reducedMotionMode(appearance));
   const animateSprites = windowVisible && !reducedMotion;
@@ -80,6 +155,17 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
   const [snapshotNotice, setSnapshotNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [bouncing, setBouncing] = useState(false);
+  const bounceTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (bounceTimerRef.current !== null) {
+        window.clearTimeout(bounceTimerRef.current);
+        bounceTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const job = status.job;
   const storageJob =
@@ -131,7 +217,7 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
         ),
       onSuccess: (item) => {
         setSnapshotLabel("");
-        setSnapshotNotice(`已创建快照「${item.label}」（${item.method}）`);
+        setSnapshotNotice(`已创建快照「${item.label}」（${formatSnapshotMethod(item.method)}）`);
         setActionError("");
         void activeQueryClient.invalidateQueries({ queryKey: snapshotsQueryKey });
       },
@@ -149,7 +235,7 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
           "POST",
         ),
       onSuccess: (accepted) => {
-        setSnapshotNotice("已开始回滚时光机快照，请等待任务完成…");
+        setSnapshotNotice("已开始回滚环境快照，请等待任务完成…");
         setActionError("");
         setPending({ id: accepted.id, previousJob: job?.id, kind: "snapshot-restore" });
       },
@@ -195,7 +281,7 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
       (location.directory && location.directory === pending.path)
     ) {
       if (pending.kind === "snapshot-restore") {
-        setSnapshotNotice("已完成时光机快照回滚");
+        setSnapshotNotice("已完成环境快照回滚");
         void activeQueryClient.invalidateQueries({ queryKey: snapshotsQueryKey });
       } else {
         setDirectory("");
@@ -255,7 +341,64 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
 
   const submitting = applyMutation.isPending || recoverMutation.isPending;
   const busy = submitting || Boolean(pending) || Boolean(job?.running);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const error = actionError;
+
+  const systemDiskGiB =
+    typeof location?.system_disk_gib === "number" &&
+    Number.isFinite(location.system_disk_gib) &&
+    location.system_disk_gib > 0
+      ? location.system_disk_gib
+      : DEFAULT_SYSTEM_DISK_GIB;
+  const userdataDiskGiB =
+    typeof location?.userdata_disk_gib === "number" &&
+    Number.isFinite(location.userdata_disk_gib) &&
+    location.userdata_disk_gib > 0
+      ? location.userdata_disk_gib
+      : DEFAULT_USERDATA_DISK_GIB;
+  const totalQuotaGiB = systemDiskGiB + userdataDiskGiB;
+  const rawUsedBytes = location?.disk_used_bytes ?? location?.used_bytes;
+  const rawAvailableBytes =
+    location?.disk_available_bytes ?? location?.available_bytes ?? location?.free_bytes;
+  const rawTotalBytes = location?.disk_total_bytes ?? location?.total_bytes;
+  const usedBytes =
+    typeof rawUsedBytes === "number" && Number.isFinite(rawUsedBytes) && rawUsedBytes >= 0
+      ? rawUsedBytes
+      : null;
+  const availableBytes =
+    typeof rawAvailableBytes === "number" &&
+    Number.isFinite(rawAvailableBytes) &&
+    rawAvailableBytes >= 0
+      ? rawAvailableBytes
+      : null;
+  const totalBytes =
+    typeof rawTotalBytes === "number" && Number.isFinite(rawTotalBytes) && rawTotalBytes > 0
+      ? rawTotalBytes
+      : usedBytes !== null && availableBytes !== null && usedBytes + availableBytes > 0
+        ? usedBytes + availableBytes
+        : null;
+  const diskUsedPct =
+    usedBytes !== null && totalBytes !== null && totalBytes > 0
+      ? Math.min(100, Math.max(0, Math.round((usedBytes / totalBytes) * 100)))
+      : null;
+  const snapshotsList = snapshotsQuery.data?.snapshots ?? [];
+  const snapshotCount = snapshotsList.length;
+  const cowSnapshots = snapshotsList.filter((item) => isCowSnapshotMethod(item.method));
+  const fullCopySnapshots = snapshotsList.filter((item) => !isCowSnapshotMethod(item.method));
+  const hasCowSnapshots = cowSnapshots.length > 0;
+  const allCowSnapshots = snapshotCount > 0 && fullCopySnapshots.length === 0;
+  const fullCopyBytes = fullCopySnapshots.reduce(
+    (sum, item) =>
+      sum + (Number.isFinite(item.size_bytes) && item.size_bytes > 0 ? item.size_bytes : 0),
+    0,
+  );
+  const maxCowDiskBytes = cowSnapshots.reduce(
+    (max, item) =>
+      Math.max(max, Number.isFinite(item.size_bytes) && item.size_bytes > 0 ? item.size_bytes : 0),
+    0,
+  );
+  const dataDiskName = snapshotsQuery.data?.disk_name || "";
 
   const choose = async () => {
     setActionError("");
@@ -268,7 +411,7 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
   };
 
   const apply = async () => {
-    if (!location?.directory || busy || recovery?.required) return;
+    if (!location?.directory || busyRef.current || recovery?.required) return;
     const path = directory.trim();
     if (
       location.has_environment &&
@@ -280,6 +423,7 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
     ) {
       return;
     }
+    if (busyRef.current) return;
     applyMutation.mutate({
       path,
       previous: location.directory,
@@ -294,8 +438,14 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
 
   const triggerVaultBounce = () => {
     if (!animateSprites) return;
+    if (bounceTimerRef.current !== null) {
+      window.clearTimeout(bounceTimerRef.current);
+    }
     setBouncing(true);
-    window.setTimeout(() => setBouncing(false), 260);
+    bounceTimerRef.current = window.setTimeout(() => {
+      bounceTimerRef.current = null;
+      setBouncing(false);
+    }, 260);
   };
 
   const vaultImgSrc = selectEquipmentImage("storage_vault", { animated: animateSprites });
@@ -306,18 +456,22 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
     directory.trim() !== location?.directory;
 
   const statusBadge = recovery?.required ? (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] font-medium text-danger bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] border border-[color-mix(in_srgb,var(--danger)_26%,transparent)]">
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-danger bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] border border-[color-mix(in_srgb,var(--danger)_26%,transparent)]">
       <ShieldAlert size={11} strokeWidth={1.65} aria-hidden="true" />
       需要恢复
     </span>
-  ) : location?.has_environment ? (
-    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-pill text-[11px] font-medium text-[var(--claude-mineral-deep)] dark:text-[var(--claude-cactus)] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]">
+  ) : !location ? (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-muted bg-chrome-dark/70 border border-ds-card-border">
+      读取中
+    </span>
+  ) : location.has_environment ? (
+    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium text-[var(--claude-mineral-deep)] dark:text-[color-mix(in_srgb,var(--success)_62%,var(--ink))] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]">
       <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true" />
-      已封存磁盘数据
+      已有环境数据
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] font-medium text-muted bg-chrome-dark/70 border border-ds-card-border">
-      待初始化
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-muted bg-chrome-dark/70 border border-ds-card-border">
+      尚未创建
     </span>
   );
 
@@ -341,7 +495,16 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
                 disabled={busy}
                 onClick={() => recover(false)}
               >
-                重试恢复
+                {recoverMutation.isPending && recoverMutation.variables === false && (
+                  <LoaderCircle
+                    size={12}
+                    className="spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                )}
+                {recoverMutation.isPending && recoverMutation.variables === false
+                  ? "正在恢复…"
+                  : "重试恢复"}
               </button>
               {recovery.repair_allowed && (
                 <button
@@ -350,7 +513,16 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
                   disabled={busy}
                   onClick={() => recover(true)}
                 >
-                  修复并恢复
+                  {recoverMutation.isPending && recoverMutation.variables === true && (
+                    <LoaderCircle
+                      size={12}
+                      className="spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {recoverMutation.isPending && recoverMutation.variables === true
+                    ? "正在修复…"
+                    : "修复并恢复"}
                 </button>
               )}
             </div>
@@ -358,20 +530,20 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
         ) : (
           <>
             <div className="flex items-center gap-6 p-5 max-[640px]:flex-col max-[640px]:items-stretch">
-              {/* Illustrated Storage Relic Vault Chamber */}
-              <div className="relative flex-none flex items-center justify-center w-[156px] h-[140px] max-[640px]:w-full rounded-[12px] border border-ds-hairline/90 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome-dark)_52%,var(--paper))_100%)] dark:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome-dark)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome)_56%,var(--paper))_100%)] overflow-hidden select-none">
+              {/* Illustrated Storage Chamber */}
+              <div className="relative flex-none flex items-center justify-center w-[156px] h-[140px] max-[640px]:w-full rounded-lg border border-ds-hairline/90 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome-dark)_52%,var(--paper))_100%)] dark:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome-dark)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome)_56%,var(--paper))_100%)] overflow-hidden select-none">
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute w-[126px] h-[126px] rounded-full blur-2xl opacity-25"
                   style={{
                     background:
-                      "radial-gradient(circle, color-mix(in srgb, var(--claude-clay) 42%, transparent) 0%, color-mix(in srgb, #f4c27a 26%, transparent) 55%, transparent 74%)",
+                      "radial-gradient(circle, color-mix(in srgb, var(--claude-clay) 42%, transparent) 0%, color-mix(in srgb, var(--warning) 28%, transparent) 55%, transparent 74%)",
                   }}
                 />
                 <m.button
                   type="button"
                   data-no-press="true"
-                  aria-label="查看存储宝库动效"
+                  aria-label="查看环境存储动效"
                   onClick={triggerVaultBounce}
                   animate={
                     animateSprites
@@ -379,11 +551,11 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
                       : undefined
                   }
                   transition={SPRING_SNAPPY}
-                  className="relative z-10 flex items-center justify-center w-[132px] h-[124px] p-0 border-0 bg-transparent cursor-pointer focus-visible:outline-2 focus-visible:outline-focus focus-visible:rounded-xl"
+                  className="relative z-10 flex items-center justify-center w-[132px] h-[124px] p-0 border-0 bg-transparent cursor-[var(--control-cursor,default)] focus-visible:rounded-xl"
                 >
                   <img
                     src={vaultImgSrc}
-                    alt="环境存储宝库"
+                    alt="环境存储"
                     draggable={false}
                     className={`w-[126px] h-[120px] object-contain drop-shadow-[0_10px_16px_rgba(20,20,19,0.12)] dark:drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)] ${
                       animateSprites ? "equipment-float" : ""
@@ -392,14 +564,14 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
                 </m.button>
               </div>
 
-              {/* Vault path + Migration bar */}
+              {/* Storage path + Migration bar */}
               <div className="flex-1 min-w-0 space-y-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-muted">
                     <HardDrive size={13} strokeWidth={1.65} aria-hidden="true" />
                     <span>当前目录</span>
                   </div>
-                  <div className="rounded-[9px] border border-ds-hairline bg-chrome/65 dark:bg-chrome-dark/70 px-3 py-2">
+                  <div className="rounded-md border border-ds-hairline bg-chrome/65 dark:bg-chrome-dark/70 px-3 py-2">
                     <code className="font-mono text-xs text-strong break-all select-text">
                       {location?.directory || "读取中…"}
                     </code>
@@ -448,12 +620,132 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
                       disabled={!canApply}
                       onClick={apply}
                     >
-                      {location?.has_environment ? "迁移" : "应用"}
+                      {applyMutation.isPending && (
+                        <LoaderCircle
+                          size={12}
+                          className="spin motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {applyMutation.isPending
+                        ? location?.has_environment
+                          ? "迁移中…"
+                          : "应用中…"
+                        : location?.has_environment
+                          ? "迁移"
+                          : "应用"}
                     </button>
                   </div>
                 </div>
               </div>
             </div>
+
+            {location && (
+              <section
+                aria-label="磁盘空间统计"
+                className="grid grid-cols-3 max-[640px]:grid-cols-1 divide-x max-[640px]:divide-x-0 max-[640px]:divide-y divide-ds-hairline border-t border-ds-hairline"
+              >
+                <div className="px-5 py-3.5 min-w-0 space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <span>磁盘配额上限</span>
+                    <span className="font-mono tabular-nums text-subtle">{totalQuotaGiB} GB</span>
+                  </div>
+                  <div className="text-[13.5px] font-medium text-strong tabular-nums truncate">
+                    系统 {systemDiskGiB} GB · 数据盘 {userdataDiskGiB} GB
+                  </div>
+                </div>
+
+                <div className="px-5 py-3.5 min-w-0 space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <span>{usedBytes !== null ? "磁盘空间占用" : "持久数据卷"}</span>
+                    {diskUsedPct !== null && (
+                      <span className="font-mono tabular-nums text-subtle">{diskUsedPct}%</span>
+                    )}
+                  </div>
+                  {usedBytes !== null ? (
+                    <>
+                      <div className="text-[13.5px] font-medium text-strong tabular-nums truncate">
+                        {totalBytes !== null
+                          ? `已用 ${formatStorageBytes(usedBytes)} / ${formatStorageBytes(totalBytes)}`
+                          : `已用 ${formatStorageBytes(usedBytes)}`}
+                      </div>
+                      {diskUsedPct !== null && (
+                        <div className="h-1.5 w-full rounded-full bg-chrome-dark overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[linear-gradient(90deg,var(--claude-mineral),var(--claude-clay))]"
+                            style={{ width: `${diskUsedPct}%` }}
+                          />
+                        </div>
+                      )}
+                      {availableBytes !== null && (
+                        <div className="text-xs text-subtle tabular-nums">
+                          可用 {formatStorageBytes(availableBytes)}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-[13.5px] font-medium text-strong truncate">
+                        {location.has_environment
+                          ? dataDiskName
+                            ? `数据盘 · ${dataDiskName}`
+                            : "独立数据盘"
+                          : "未分配"}
+                      </div>
+                      {availableBytes !== null && (
+                        <div className="text-xs text-subtle leading-[1.45] tabular-nums">
+                          可用 {formatStorageBytes(availableBytes)}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div className="px-5 py-3.5 min-w-0 space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <span>快照占用</span>
+                    {snapshotsQuery.data?.supported && (
+                      <span className="font-mono tabular-nums text-subtle">{snapshotCount} 份</span>
+                    )}
+                  </div>
+                  <div className="text-[13.5px] font-medium text-strong tabular-nums truncate">
+                    {snapshotsQuery.data?.supported
+                      ? snapshotCount > 0
+                        ? allCowSnapshots
+                          ? maxCowDiskBytes > 0
+                            ? "写时复制"
+                            : "0 MB"
+                          : hasCowSnapshots
+                            ? fullCopyBytes > 0
+                              ? `${formatStorageBytes(fullCopyBytes)}`
+                              : "写时复制"
+                            : fullCopyBytes > 0
+                              ? `${formatStorageBytes(fullCopyBytes)}`
+                              : "0 MB"
+                        : "暂无"
+                      : "未启用"}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {location && !location.has_environment && !status.vm_running && onStartEnvironment && (
+              <div
+                role="status"
+                className="mx-5 mb-5 flex items-center justify-between gap-3 rounded-lg border border-ds-hairline bg-chrome/55 dark:bg-chrome-dark/55 px-4 py-3 text-xs"
+              >
+                <span className="text-muted">未创建隔离环境</span>
+                <button
+                  type="button"
+                  className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 text-xs shrink-0`}
+                  disabled={busy}
+                  onClick={() => void onStartEnvironment()}
+                >
+                  <Power size={12} strokeWidth={1.65} aria-hidden="true" />
+                  <span>立即启动环境</span>
+                </button>
+              </div>
+            )}
 
             {status.environment_identity_directory &&
               status.environment_identity_directory !== status.environment_directory && (
@@ -473,21 +765,10 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
         )}
       </SettingsGroup>
 
-      {/* Time Machine CoW Snapshots */}
+      {/* Environment Snapshots */}
       {snapshotsQuery.data?.supported && (
-        <SettingsGroup ariaLabel="盒内时光机快照">
+        <SettingsGroup title="环境快照" ariaLabel="环境快照">
           <div className="px-4 py-3.5 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                <History size={15} className="text-accent shrink-0" />
-                <div>
-                  <div className="text-sm font-medium text-strong">盒内时光机快照（CoW）</div>
-                  <div className="text-xs text-muted">
-                    基于独立 userdata 盘写时复制秒级留档，升级工具或折腾环境前可随时一键回滚
-                  </div>
-                </div>
-              </div>
-            </div>
             <div className="flex items-center gap-1.5 flex-wrap">
               <input
                 type="text"
@@ -505,6 +786,13 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
                 disabled={busy || createSnapshotMutation.isPending}
                 onClick={() => createSnapshotMutation.mutate(snapshotLabel.trim())}
               >
+                {createSnapshotMutation.isPending && (
+                  <LoaderCircle
+                    size={12}
+                    className="spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                )}
                 {createSnapshotMutation.isPending ? "正在快照…" : "创建快照"}
               </button>
             </div>
@@ -514,64 +802,94 @@ export function EnvironmentStorage({ status, onConfirm }: EnvironmentStorageProp
               </p>
             )}
             <div className="flex flex-col divide-y divide-ds-hairline border border-ds-card-border rounded-lg bg-paper overflow-hidden">
-              {(snapshotsQuery.data.snapshots || []).map((snap) => (
-                <div
-                  key={snap.id}
-                  className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-strong truncate">{snap.label}</div>
-                    <div className="text-[11px] text-muted tabular-nums">
-                      {new Date(snap.created_at).toLocaleString("zh-CN")} ·{" "}
-                      {(snap.size_bytes / 1024 ** 2).toFixed(1)} MB · {snap.method}
+              {(snapshotsQuery.data.snapshots || []).map((snap) => {
+                const restoringThis =
+                  restoreSnapshotMutation.isPending &&
+                  restoreSnapshotMutation.variables === snap.id;
+                const deletingThis =
+                  deleteSnapshotMutation.isPending && deleteSnapshotMutation.variables === snap.id;
+                return (
+                  <div
+                    key={snap.id}
+                    className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-strong truncate">{snap.label}</div>
+                      <div className="text-xs text-muted tabular-nums">
+                        {new Date(snap.created_at).toLocaleString("zh-CN")} ·{" "}
+                        {formatSnapshotSize(snap.size_bytes, snap.method)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        className={`${BTN_QUIET} h-7 px-2 text-xs`}
+                        disabled={
+                          busy ||
+                          restoreSnapshotMutation.isPending ||
+                          deleteSnapshotMutation.isPending
+                        }
+                        onClick={async () => {
+                          if (
+                            await onConfirm({
+                              title: `回滚至快照「${snap.label}」？`,
+                              body: "将停止当前环境并将隔离环境个人数据恢复到该快照时间点（宿主机项目源码不受影响）。",
+                              confirm: "确认回滚",
+                            })
+                          ) {
+                            restoreSnapshotMutation.mutate(snap.id);
+                          }
+                        }}
+                      >
+                        {restoringThis ? (
+                          <LoaderCircle
+                            size={12}
+                            className="spin motion-reduce:animate-none"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <RotateCcw size={12} aria-hidden="true" />
+                        )}
+                        {restoringThis ? "回滚中…" : "回滚"}
+                      </button>
+                      <button
+                        type="button"
+                        className={`${BTN_QUIET_DANGER} h-7 px-2 text-xs`}
+                        disabled={
+                          busy ||
+                          deleteSnapshotMutation.isPending ||
+                          restoreSnapshotMutation.isPending
+                        }
+                        aria-label={`删除快照 ${snap.label}`}
+                        onClick={async () => {
+                          if (
+                            await onConfirm({
+                              title: `删除快照「${snap.label}」？`,
+                              body: "删除后将无法再回滚至该环境快照，此操作不可撤销。",
+                              confirm: "删除快照",
+                              danger: true,
+                            })
+                          ) {
+                            deleteSnapshotMutation.mutate(snap.id);
+                          }
+                        }}
+                      >
+                        {deletingThis ? (
+                          <LoaderCircle
+                            size={12}
+                            className="spin motion-reduce:animate-none"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Trash2 size={12} aria-hidden="true" />
+                        )}
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      className={`${BTN_QUIET} h-7 px-2 text-xs`}
-                      disabled={busy || restoreSnapshotMutation.isPending}
-                      onClick={async () => {
-                        if (
-                          await onConfirm({
-                            title: `回滚至快照「${snap.label}」？`,
-                            body: "将停止当前环境并把客机 userdata 数据盘恢复到该快照时间点（宿主机项目源码不受影响）。",
-                            confirm: "确认回滚",
-                          })
-                        ) {
-                          restoreSnapshotMutation.mutate(snap.id);
-                        }
-                      }}
-                    >
-                      <RotateCcw size={12} />
-                      回滚
-                    </button>
-                    <button
-                      type="button"
-                      className={`${BTN_QUIET} h-7 px-2 text-xs text-danger`}
-                      disabled={busy || deleteSnapshotMutation.isPending}
-                      aria-label={`删除快照 ${snap.label}`}
-                      onClick={async () => {
-                        if (
-                          await onConfirm({
-                            title: `删除快照「${snap.label}」？`,
-                            body: "删除后将无法再回滚至该时光机快照，此操作不可撤销。",
-                            confirm: "删除快照",
-                          })
-                        ) {
-                          deleteSnapshotMutation.mutate(snap.id);
-                        }
-                      }}
-                    >
-                      <Trash2 size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
               {!snapshotsQuery.data.snapshots?.length && (
-                <p className="m-0 py-3 px-3 text-xs text-muted text-center">
-                  暂无时光机快照，点击上方按钮可随时留档。
-                </p>
+                <p className="m-0 py-3 px-3 text-xs text-muted text-center">暂无快照</p>
               )}
             </div>
           </div>

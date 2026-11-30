@@ -27,16 +27,20 @@ func TestLinuxDimensionsAndBrowser(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	s := p.Linux(`load-module module-null-sink sink_name=ws_audio_out sink_properties=device.description=Audio
+	s := p.Linux(`load-module module-null-sink sink_name=ws_audio_out sink_properties="device.description='Built-in Audio Analog Stereo'"
+load-module module-null-sink sink_name=ws_audio_out sink_properties=device.description=Audio
 set-default-source ws_audio_out.monitor
 const flags = ["--no-first-run", "--window-size=1440,900"];
 const directory = "/usr/local/lib/ws-panes";
 {"name": "Browser Workspace Panes"}
 `)
-	for _, want := range []string{"sink_name=speakers", "speakers.monitor", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tabs"`} {
+	for _, want := range []string{"sink_name=speakers", `sink_properties="device.description='My Audio'"`, "speakers.monitor", "browser-panes-" + p.ExtensionSuffix, `"name": "My Tabs"`} {
 		if !strings.Contains(s, want) {
-			t.Fatalf("missing %q", want)
+			t.Fatalf("missing %q in:\n%s", want, s)
 		}
+	}
+	if strings.Contains(s, "Built-in Audio Analog Stereo") || strings.Contains(s, "device.description=Audio") {
+		t.Fatalf("audio description template anchor remained unreplaced:\n%s", s)
 	}
 	for _, forbidden := range []string{"--disable-webgl", "--disable-3d-apis", "--disable-reading-from-canvas"} {
 		if strings.Contains(s, forbidden) {
@@ -58,5 +62,29 @@ func TestLiteralOptionsDoNotChangeShellGrammar(t *testing.T) {
 	cmd.Stdin = strings.NewReader(s)
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatalf("invalid generated shell: %v %s", e, b)
+	}
+}
+
+func TestLinuxAudioChownAndInstallTemplateReplacement(t *testing.T) {
+	p, err := New(Options{Username: "dev42", BrowserUsername: "clairew35"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := "ExecStartPre=+/usr/bin/install -d -o webuser -g webuser -m 0700 /run/user/webuser-audio\nchown webuser:webuser /run/user/webuser-audio\nchown devuser:devuser /tmp/work\n"
+	rendered := p.Linux(tpl)
+	for _, want := range []string{
+		"-o clairew35 -g clairew35 -m 0700 /run/ws-audio",
+		"chown clairew35:clairew35 /run/ws-audio",
+		"chown dev42:dev42 /tmp/work",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in rendered:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, "webuser-audio") {
+		t.Fatalf("username leaked in audio socket path:\n%s", rendered)
+	}
+	if p.Linux(rendered) != rendered {
+		t.Fatal("audio template rendering is not idempotent")
 	}
 }

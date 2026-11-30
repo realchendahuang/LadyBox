@@ -206,6 +206,341 @@ enum UpdatesTests {
         try expect(String(data: invocationData, encoding: .utf8) == "x", "native menu or install bypassed cooldown")
         print("PASS: native update failure retained retry deadline and blocked early check/install")
 
+        // Stale verified-* cleanup must remove abandoned directories while preserving a
+        // recovery backup referenced by last-result.json.
+        do {
+            let cleanupUpdatesRoot = root.appendingPathComponent("cleanup-profile/updates", isDirectory: true)
+            let staleA = cleanupUpdatesRoot.appendingPathComponent("verified-stale-a", isDirectory: true)
+            let staleB = cleanupUpdatesRoot.appendingPathComponent("verified-stale-b", isDirectory: true)
+            let rescueDir = cleanupUpdatesRoot.appendingPathComponent("verified-rescue", isDirectory: true)
+            let rescueBackup = rescueDir.appendingPathComponent("previous.app", isDirectory: true)
+            let resumeDir = cleanupUpdatesRoot.appendingPathComponent("download-resume", isDirectory: true)
+            for dir in [staleA, staleB, rescueBackup, resumeDir] {
+                try CageUpdateFiles.privateDirectory(dir)
+            }
+            CageUpdateFiles.cleanupStaleVerifiedDirectories(
+                in: cleanupUpdatesRoot,
+                preservingPathHint: "自动恢复未完成。备份位置：\(rescueBackup.path)"
+            )
+            try expect(!FileManager.default.fileExists(atPath: staleA.path), "stale verified-a removed")
+            try expect(!FileManager.default.fileExists(atPath: staleB.path), "stale verified-b removed")
+            try expect(FileManager.default.fileExists(atPath: rescueDir.path), "referenced rescue backup preserved")
+            try expect(FileManager.default.fileExists(atPath: resumeDir.path), "download-resume untouched")
+
+            // CageAppUpdater.init cleans stale verified-* automatically on startup.
+            let staleOnBoot = root.appendingPathComponent("profile/updates/verified-boot-orphan", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(staleOnBoot)
+            _ = CageAppUpdater(bundleURL: old, onChange: { _ in }, quit: {}, reconnect: {})
+            let cleanDeadline = Date().addingTimeInterval(5)
+            while FileManager.default.fileExists(atPath: staleOnBoot.path) && Date() < cleanDeadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            try expect(!FileManager.default.fileExists(atPath: staleOnBoot.path), "updater init cleaned stale verified-* directory")
+        }
+
+        // Retry with invalidated prepared update must clear prepared and re-check instead of deadlocking.
+        do {
+            let recheckBundle = root.appendingPathComponent("recheck-prepared.app")
+            let recheckResources = recheckBundle.appendingPathComponent("Contents/Resources")
+            try CageUpdateFiles.privateDirectory(recheckResources)
+            let argsFile = root.appendingPathComponent("recheck-args")
+            let probeScript = """
+            #!/bin/sh
+            printf '%s\\n' "$*" >> '\(argsFile.path)'
+            printf '%s\\n' '{"phase":"waiting","message":"主机网络无法连接更新源，LadyBox 代理也不可用：尚未配置代理","retryable":true}'
+            exit 0
+            """
+            let recheckProbe = recheckResources.appendingPathComponent("cage")
+            try Data(probeScript.utf8).write(to: recheckProbe)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: recheckProbe.path)
+
+            // Case 1: prepared.app missing on disk -> handle("install") clears prepared and runs check -> waiting
+            var latestState: [String: Any] = [:]
+            let recheckUpdater = CageAppUpdater(bundleURL: recheckBundle, onChange: { latestState = $0 }, quit: {}, reconnect: {})
+            let missingDir = root.appendingPathComponent("profile/updates/verified-missing", isDirectory: true)
+            recheckUpdater.setPreparedForTesting(
+                directory: missingDir,
+                app: missingDir.appendingPathComponent("LadyBox.app"),
+                version: "9.9.9",
+                team: "TESTTEAM01",
+                phase: "failed",
+                message: "上次安装失败"
+            )
+            try expect(recheckUpdater.hasPreparedUpdate, "prepared seeded before retry")
+            _ = recheckUpdater.handle("install")
+            let dl1 = Date().addingTimeInterval(5)
+            while latestState["phase"] as? String != "waiting" && Date() < dl1 {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(!recheckUpdater.hasPreparedUpdate, "missing prepared update cleared on retry")
+            try expect(latestState["phase"] as? String == "waiting", "waiting phase preserved from check probe")
+            // Drain the process-exit callback so self.worker is cleared before Case 2.
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.15))
+
+            // Case 2: prepared.app exists on disk but fails verifyApp -> clears prepared and re-checks
+            let corruptDir = root.appendingPathComponent("profile/updates/verified-corrupt", isDirectory: true)
+            let corruptApp = corruptDir.appendingPathComponent("LadyBox.app", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(corruptApp)
+            latestState = [:]
+            recheckUpdater.setPreparedForTesting(
+                directory: corruptDir,
+                app: corruptApp,
+                version: "9.9.9",
+                team: "TESTTEAM01",
+                phase: "failed",
+                message: "验证失败"
+            )
+            _ = recheckUpdater.handle("install")
+            let dl2 = Date().addingTimeInterval(5)
+            while (recheckUpdater.hasPreparedUpdate || latestState["phase"] as? String != "waiting") && Date() < dl2 {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.15))
+            try expect(!recheckUpdater.hasPreparedUpdate, "corrupt prepared update cleared after verifyApp failure")
+            let recordedArgs = try String(contentsOf: argsFile, encoding: .utf8)
+            try expect(recordedArgs.components(separatedBy: "app-update check").count >= 3, "both stale prepared retries fell back to app-update check")
+            print("PASS: stale verified-* cleanup and invalidated prepared retry recovery")
+        }
+
+        // abortInstaller() must detach self.installer synchronously on main so both
+        // confirmStop -> retry beginInstallation() and decline -> immediate handle("install")
+        // are never silently dropped while an old helper exits in the background.
+        do {
+            let abortBundle = root.appendingPathComponent("abort-race.app")
+            let abortResources = abortBundle.appendingPathComponent("Contents/Resources")
+            try CageUpdateFiles.privateDirectory(abortResources)
+            let abortProbeScript = """
+            #!/bin/sh
+            if [ "$1" = "prepare-update" ]; then
+              printf '%s\\n' '{"status":"stop_required","message":"隔离环境正在运行"}'
+              exit 0
+            fi
+            printf '%s\\n' '{"phase":"waiting","message":"stub","retryable":true}'
+            exit 0
+            """
+            let abortProbe = abortResources.appendingPathComponent("cage")
+            try Data(abortProbeScript.utf8).write(to: abortProbe)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: abortProbe.path)
+
+            // Case A: confirmStop returns true when installer already exited -> abortInstaller(); beginInstallation() runs immediately
+            var observedPhasesA: [String] = []
+            let updaterA = CageAppUpdater(
+                bundleURL: abortBundle,
+                onChange: { state in
+                    if let phase = state["phase"] as? String { observedPhasesA.append(phase) }
+                },
+                quit: {},
+                reconnect: {},
+                confirmStop: { _, _, decision in decision(true) }
+            )
+            let prepDirA = root.appendingPathComponent("profile/updates/verified-abort-a", isDirectory: true)
+            let prepAppA = prepDirA.appendingPathComponent("LadyBox.app", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(prepAppA)
+            updaterA.setPreparedForTesting(directory: prepDirA, app: prepAppA, version: "9.9.9", team: "TESTTEAM01", phase: "ready", message: "就绪")
+            let exitedHelper = Process()
+            exitedHelper.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            try exitedHelper.run()
+            exitedHelper.waitUntilExit()
+            updaterA.seedInstallerForTesting(exitedHelper)
+            try expect(updaterA.hasActiveInstallerForTesting, "exited helper seeded before confirmStop")
+            updaterA.triggerPrepareEnvironmentForTesting(stop: false)
+            let dlA = Date().addingTimeInterval(5)
+            while (!observedPhasesA.contains("waiting") || updaterA.hasPreparedUpdate) && Date() < dlA {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+            try expect(!updaterA.hasActiveInstallerForTesting, "exited helper detached synchronously on confirmStop retry")
+            // Expected phase sequence includes "installing" (from prepareEnvironment), "ready" (awaiting stop),
+            // and a SECOND "installing" (from beginInstallation() immediately after abortInstaller()).
+            let installingCountA = observedPhasesA.filter { $0 == "installing" }.count
+            try expect(installingCountA >= 2, "confirmStop retry entered beginInstallation instead of being swallowed (phases=\(observedPhasesA))")
+
+            // Case B: user declines stop ("稍后安装") while helper ignores SIGTERM -> immediate handle("install") succeeds
+            var latestStateB: [String: Any] = [:]
+            var promptDeclined = false
+            let updaterB = CageAppUpdater(
+                bundleURL: abortBundle,
+                onChange: { latestStateB = $0 },
+                quit: {},
+                reconnect: {},
+                confirmStop: { _, _, decision in
+                    promptDeclined = true
+                    decision(false)
+                }
+            )
+            let prepDirB = root.appendingPathComponent("profile/updates/verified-abort-b", isDirectory: true)
+            let prepAppB = prepDirB.appendingPathComponent("LadyBox.app", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(prepAppB)
+            updaterB.setPreparedForTesting(directory: prepDirB, app: prepAppB, version: "9.9.9", team: "TESTTEAM01", phase: "ready", message: "就绪")
+            let slowHelper = Process()
+            slowHelper.executableURL = URL(fileURLWithPath: "/bin/sh")
+            slowHelper.arguments = ["-c", "trap '' TERM; exec /bin/sleep 30"]
+            try slowHelper.run()
+            defer { if slowHelper.isRunning { Darwin.kill(slowHelper.processIdentifier, SIGKILL); slowHelper.waitUntilExit() } }
+            updaterB.seedInstallerForTesting(slowHelper)
+            updaterB.triggerPrepareEnvironmentForTesting(stop: false)
+            let dlB = Date().addingTimeInterval(5)
+            while (!promptDeclined || (latestStateB["message"] as? String) != "更新已准备就绪，可随时继续安装") && Date() < dlB {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(promptDeclined && (latestStateB["phase"] as? String) == "ready", "declined stop returned to ready")
+            try expect(!updaterB.hasActiveInstallerForTesting, "slow-exiting helper detached synchronously on decline")
+            let retryState = updaterB.handle("install")
+            try expect(retryState["phase"] as? String == "installing", "immediate handle(\"install\") after decline entered installing without being blocked by slow helper exit")
+            var terminatedB = false
+            if updaterB.prepareForTermination({ terminatedB = true }) {
+                let termDeadline = Date().addingTimeInterval(6)
+                while !terminatedB && Date() < termDeadline {
+                    _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                }
+                try expect(terminatedB, "prepareForTermination joined slow aborted helper cleanly")
+            }
+            print("PASS: abortInstaller synchronous detach unblocks confirmStop retry and immediate reinstall")
+        }
+
+        // prepare-update --stop must be tracked in self.worker and stopped/joined by
+        // prepareForTermination so quitting mid-update never leaves an orphan stop process.
+        do {
+            let stopBundle = root.appendingPathComponent("prepare-stop-track.app")
+            let stopResources = stopBundle.appendingPathComponent("Contents/Resources")
+            try CageUpdateFiles.privateDirectory(stopResources)
+            let pidFile = root.appendingPathComponent("prepare-stop.pid")
+            let stopScript = """
+            #!/bin/sh
+            if [ "$1" = "prepare-update" ] && [ "$2" = "--stop" ]; then
+              printf '%s' "$$" > "\(pidFile.path)"
+              exec /bin/sleep 30
+            fi
+            printf '%s\\n' '{"status":"prepared"}'
+            exit 0
+            """
+            let stopCage = stopResources.appendingPathComponent("cage")
+            try Data(stopScript.utf8).write(to: stopCage)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stopCage.path)
+
+            var quitCalled = false
+            let stopUpdater = CageAppUpdater(
+                bundleURL: stopBundle,
+                onChange: { _ in },
+                quit: { quitCalled = true },
+                reconnect: {}
+            )
+            stopUpdater.triggerPrepareEnvironmentForTesting(stop: true)
+            try expect(stopUpdater.hasActiveWorkerForTesting, "prepare-update --stop tracked in self.worker")
+
+            let startDeadline = Date().addingTimeInterval(3)
+            var recordedPID: pid_t = 0
+            while recordedPID == 0 && Date() < startDeadline {
+                if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+                   let parsed = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   parsed > 0 {
+                    recordedPID = parsed
+                    break
+                }
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(recordedPID > 0, "prepare-update --stop subprocess started (pid=\(recordedPID))")
+            defer {
+                if recordedPID > 0 { _ = Darwin.kill(recordedPID, SIGKILL) }
+            }
+
+            var terminationFinished = false
+            let deferred = stopUpdater.prepareForTermination { terminationFinished = true }
+            try expect(deferred, "prepareForTermination returns true while prepare-update --stop is active")
+            let termDeadline = Date().addingTimeInterval(5)
+            while !terminationFinished && Date() < termDeadline {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            try expect(terminationFinished, "prepareForTermination completed after stopping prepare-update --stop")
+            try expect(Darwin.kill(recordedPID, 0) != 0, "prepare-update --stop process terminated with no orphan left behind")
+            try expect(!stopUpdater.hasActiveWorkerForTesting, "worker cleared after prepare-update --stop exited")
+            try expect(!quitCalled, "aborted prepare-update --stop never commits quit")
+            print("PASS: prepare-update --stop tracked in worker and terminated by prepareForTermination")
+        }
+
+        // Cancelling during verification must clean only the extracted verified-* staging
+        // directory while preserving the downloaded DMG in download-resume for retry;
+        // genuine verification failures must still remove the untrusted download directory.
+        do {
+            let resumeDir = root.appendingPathComponent("profile/updates/download-resume", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(resumeDir)
+            let resumeArchive = resumeDir.appendingPathComponent("LadyBox.dmg")
+            let archiveBytes = Data("resumable-dmg-payload".utf8)
+            try archiveBytes.write(to: resumeArchive)
+
+            var cancelStates: [[String: Any]] = []
+            let cancelUpdater = CageAppUpdater(
+                bundleURL: old,
+                onChange: { cancelStates.append($0) },
+                quit: {},
+                reconnect: {}
+            )
+            let entered = DispatchSemaphore(value: 0)
+            var capturedStagingDir: URL?
+            cancelUpdater.verifyArchiveForTesting = { _, _, _, directory, validation in
+                capturedStagingDir = directory
+                let partial = directory.appendingPathComponent("partial.tmp")
+                try Data("staging-content".utf8).write(to: partial)
+                entered.signal()
+                while true {
+                    try validation.checkCancellation()
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+            }
+            cancelUpdater.triggerVerifyDownloadForTesting([
+                "archivePath": resumeArchive.path,
+                "sha256": String(repeating: "a", count: 64),
+                "latestVersion": "9.9.9",
+            ])
+            try expect(entered.wait(timeout: .now() + 5) == .success, "verification task entered staging hook")
+            try expect(capturedStagingDir != nil && FileManager.default.fileExists(atPath: capturedStagingDir!.path), "staging directory exists during verification")
+            _ = cancelUpdater.handle("cancel")
+            let cleanDeadline = Date().addingTimeInterval(5)
+            while (capturedStagingDir.map { FileManager.default.fileExists(atPath: $0.path) } ?? false) && Date() < cleanDeadline {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+            try expect(capturedStagingDir.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false, "cancelled verification removed verified-* staging directory")
+            try expect(cancelStates.contains { ($0["phase"] as? String) == "verifying" }, "cancelled verification entered verifying phase")
+            try expect(FileManager.default.fileExists(atPath: resumeArchive.path), "cancelled verification preserved download-resume archive")
+            let preservedBytes = try Data(contentsOf: resumeArchive)
+            try expect(preservedBytes == archiveBytes, "preserved download-resume archive contents remained intact")
+
+            // Genuine verification failure (non-cancellation) removes both staging and corrupt download directory.
+            let corruptDir = root.appendingPathComponent("profile/updates/download-corrupt", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(corruptDir)
+            let corruptArchive = corruptDir.appendingPathComponent("LadyBox.dmg")
+            try Data("tampered-dmg".utf8).write(to: corruptArchive)
+
+            var failureState: [String: Any] = [:]
+            let failUpdater = CageAppUpdater(
+                bundleURL: old,
+                onChange: { failureState = $0 },
+                quit: {},
+                reconnect: {}
+            )
+            var failedStagingDir: URL?
+            failUpdater.verifyArchiveForTesting = { _, _, _, directory, _ in
+                failedStagingDir = directory
+                try Data("staging-bad".utf8).write(to: directory.appendingPathComponent("partial.tmp"))
+                throw CageUpdateError("安装包下载后发生变化，请重新下载")
+            }
+            failUpdater.triggerVerifyDownloadForTesting([
+                "archivePath": corruptArchive.path,
+                "sha256": String(repeating: "b", count: 64),
+                "latestVersion": "9.9.9",
+            ])
+            let failDeadline = Date().addingTimeInterval(5)
+            while (failureState["phase"] as? String) != "failed" && Date() < failDeadline {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect((failureState["phase"] as? String) == "failed", "corrupt verification entered failed phase")
+            try expect(failedStagingDir.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false, "failed verification removed staging directory")
+            try expect(!FileManager.default.fileExists(atPath: corruptDir.path), "failed verification removed untrusted download directory")
+            print("PASS: verification cancellation preserves download-resume archive while cleaning staging; genuine failure cleans both")
+        }
+
         if CommandLine.arguments.count == 2 {
             let signed = URL(fileURLWithPath: CommandLine.arguments[1])
             let team = try CageUpdateFiles.signingInfo(signed, bundle: true)

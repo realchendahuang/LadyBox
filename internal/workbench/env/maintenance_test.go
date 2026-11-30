@@ -168,3 +168,43 @@ printf '%s' "$CAGE_APT_CONFIG"
 		t.Fatal("maintenance credential was retained")
 	}
 }
+
+func TestOfflineGuestScriptStripsProxyEnvAndRunMaintenanceRequiresProxy(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		if shell, err := exec.LookPath("bash"); err == nil {
+			command := exec.Command(shell, "-se")
+			command.Env = append(os.Environ(),
+				"HTTP_PROXY=http://127.0.0.1:9999",
+				"HTTPS_PROXY=http://127.0.0.1:9999",
+				"ALL_PROXY=socks5://127.0.0.1:9999",
+				"CAGE_INSTALL_PROXY=http://cage-install:secret@127.0.0.1:18961",
+				"CAGE_APT_CONFIG=/tmp/bad.conf",
+			)
+			command.Stdin = strings.NewReader(offlineGuestScript(`test -z "${HTTP_PROXY:-}"
+test -z "${HTTPS_PROXY:-}"
+test -z "${ALL_PROXY:-}"
+test -z "${CAGE_INSTALL_PROXY:-}"
+test -z "${CAGE_APT_CONFIG:-}"
+test "$(umask)" = 0022
+printf 'offline-ok'
+`))
+			out, err := command.Output()
+			if err != nil {
+				t.Fatalf("offlineGuestScript failed: %v", err)
+			}
+			if string(out) != "offline-ok" {
+				t.Fatalf("unexpected offlineGuestScript output: %q", string(out))
+			}
+		}
+	}
+
+	// Tool maintenance / upgrades must still strictly require a managed proxy.
+	profile := t.TempDir()
+	cfgPath := profile + string(os.PathSeparator) + "config.json"
+	if err := os.WriteFile(cfgPath, []byte(`{"proxy_url":"socks5://127.0.0.1:17896","dns_url":"https://1.1.1.1/dns-query","timezone":"Etc/UTC","locale":"en_US.UTF-8","browser_language":"en-US"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunMaintenanceScript(context.Background(), cfgPath, "echo hi", io.Discard, io.Discard); err == nil {
+		t.Fatal("RunMaintenanceScript succeeded without a managed proxy")
+	}
+}

@@ -102,11 +102,46 @@ export function canonicalExitPolicy(value: ExitPolicyInput = {}): CanonicalExitP
   };
 }
 
+const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+const IPV6_RE = /\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}\b/g;
+const ASN_RE = /\bAS\d{2,}\b/gi;
+const HOST_PATH_RE =
+  /(?:\/Users\/[^/\s"'）),;]+|\/home\/[^/\s"'）),;]+|[A-Za-z]:\\Users\\[^\\\s"'）),;]+)/g;
+const SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{8,})\b/gi;
+
+export function redactSafetyText(value: string): string {
+  if (!value) return value;
+  return value
+    .replace(SECRET_RE, "[redacted]")
+    .replace(HOST_PATH_RE, "[path]")
+    .replace(IPV4_RE, (ip) => (ip.startsWith("127.") || ip === "0.0.0.0" ? ip : "[ip]"))
+    .replace(IPV6_RE, (ip) => (ip === "::1" ? ip : "[ip]"))
+    .replace(ASN_RE, "[asn]");
+}
+
+function redactPolicyValue(policy: unknown): unknown {
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) return policy;
+  const record = policy as Record<string, unknown>;
+  if (typeof record.ip === "string" && record.ip.trim()) {
+    return { ...record, ip: "[ip]" };
+  }
+  return record;
+}
+
 export function reportForSharing(report: SafetyReportInput): SharedSafetyReport {
+  const checks = Array.isArray(report.checks)
+    ? report.checks.map((check) => ({
+        ...check,
+        ...(typeof check.evidence === "string"
+          ? { evidence: redactSafetyText(check.evidence) }
+          : {}),
+        ...(typeof check.remedy === "string" ? { remedy: redactSafetyText(check.remedy) } : {}),
+      }))
+    : report.checks;
   return {
-    policy: report.policy,
+    policy: redactPolicyValue(report.policy),
     created_at: report.created_at,
-    checks: report.checks,
+    checks,
     scope: "采样与运行时策略检查；不代表平台账号资格或完整虚拟化审计",
   };
 }

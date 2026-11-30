@@ -1,6 +1,39 @@
-import { QueryClient } from "@tanstack/react-query";
+import { focusManager, QueryClient } from "@tanstack/react-query";
 import { ConnectionChangedError } from "../stores/client-context";
 import { ApiError } from "./errors";
+
+export function isAppWindowVisible(): boolean {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    return false;
+  }
+  if (
+    typeof window !== "undefined" &&
+    (window as { cageWindowVisible?: boolean }).cageWindowVisible === false
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function installQueryFocusBridge(): void {
+  focusManager.setEventListener((handleFocus) => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return undefined;
+    }
+    const sync = () => {
+      handleFocus(isAppWindowVisible());
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("cage-window-visibility", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("cage-window-visibility", sync);
+    };
+  });
+}
+
+installQueryFocusBridge();
 
 export const queryKeys = {
   all: ["ladybox"] as const,
@@ -31,6 +64,10 @@ export const queryKeys = {
   },
   claudeAccounts: {
     all: () => [...queryKeys.all, "claude-accounts"] as const,
+  },
+  providers: {
+    all: () => [...queryKeys.all, "providers"] as const,
+    list: () => [...queryKeys.providers.all(), "list"] as const,
   },
   ide: {
     all: () => [...queryKeys.all, "ide"] as const,

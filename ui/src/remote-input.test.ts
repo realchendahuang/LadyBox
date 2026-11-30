@@ -59,6 +59,7 @@ interface FixtureOptions {
   preparePaste?: () => PreparedClipboardPaste;
   copyText?: RemoteInputOptions["copyText"];
   caretRect?: RemoteInputOptions["caretRect"];
+  onPasteContent?: (payload: Record<string, unknown>) => void;
 }
 
 function createFixture(isNative = false, browserComposition = false, options: FixtureOptions = {}) {
@@ -200,6 +201,7 @@ function createFixture(isNative = false, browserComposition = false, options: Fi
         : null),
     pasteContent: async (content) => {
       const value = (await content) as ClipboardContentPayload;
+      options.onPasteContent?.(value as unknown as Record<string, unknown>);
       if (rfb.target) pastes.push(value.png || value.text);
     },
   });
@@ -875,18 +877,22 @@ describe("remote-input", () => {
     }
   });
 
-  it("native copied PNG uses the host revision captured by its user gesture", async () => {
+  it("native copied PNG uses the host revision captured by its user gesture without calling deprecated /browser/clipboard", async () => {
     const calls: unknown[] = [];
+    const apiCalls: string[] = [];
     let revision = 7;
     const f = createFixture(true, false, {
-      apiImpl: async (path, body) => {
-        calls.push([path, (body as { id?: string })?.id]);
-        revision = 8;
-        return { png: "aW1hZ2U=" };
+      apiImpl: async (path) => {
+        apiCalls.push(path);
+        return {};
       },
       nativeImpl: async (operation, value) => {
-        if (operation === "clipboardRevision") return revision;
-        calls.push([operation, value?.revision]);
+        if (operation === "clipboardRevision") {
+          const captured = revision;
+          revision = 8;
+          return captured;
+        }
+        calls.push([operation, value?.revision, value?.png]);
         return { superseded: value?.revision !== revision };
       },
     });
@@ -895,39 +901,42 @@ describe("remote-input", () => {
       await f.controller.receiveCopy({
         id: "tab-1",
         context,
-        document: "page-a",
-        clipboard: { id: "opaque-id", mime: "image/png", size: 5 },
+        png: "aW1hZ2U=",
       });
-      expect(calls).toEqual([
-        ["/browser/clipboard", "opaque-id"],
-        ["clipboardSyncWrite", 7],
-      ]);
+      expect(apiCalls).toEqual([]);
+      expect(calls).toEqual([["clipboardSyncWrite", 7, "aW1hZ2U="]]);
       expect(f.statuses.at(-1)).toContain("剪贴板已更新");
     } finally {
       f.cleanup();
     }
   });
 
-  it("a PNG fetched after a focus change cannot write the host clipboard", async () => {
-    let finish!: (value: unknown) => void;
+  it("a PNG delivered after a focus change cannot write the host clipboard", async () => {
+    let finishRevision!: (value: unknown) => void;
+    const nativeWrites: unknown[] = [];
     const f = createFixture(true, false, {
-      apiImpl: () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
+      nativeImpl: (operation, value) => {
+        if (operation === "clipboardRevision") {
+          return new Promise((resolve) => {
+            finishRevision = resolve;
+          });
+        }
+        nativeWrites.push([operation, value]);
+        return Promise.resolve({ superseded: false });
+      },
     });
     try {
       const context = f.armCopy();
       const pending = f.controller.receiveCopy({
         id: "tab-1",
         context,
-        document: "page-a",
-        clipboard: { id: "opaque-id", mime: "image/png", size: 5 },
+        png: "aW1hZ2U=",
       });
       await settle();
       window.dispatchEvent(new Event("blur"));
-      finish({ png: "aW1hZ2U=" });
+      finishRevision(7);
       await pending;
+      expect(nativeWrites).toEqual([]);
       expect(f.writes).toEqual([]);
     } finally {
       f.cleanup();
@@ -1124,6 +1133,52 @@ describe("remote-input", () => {
       f.rfb.focus();
       await vi.advanceTimersByTimeAsync(2500);
       expect(readings).toBeGreaterThan(before);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("hides the remote input textarea without visible border or focus ring", () => {
+    const f = createFixture();
+    try {
+      const target = f.container.querySelector('textarea[aria-label="LadyBox 网页输入"]');
+      expect(target).not.toBeNull();
+      expect(target?.className).toContain("outline-none");
+      expect(target?.className).toContain("focus:outline-none");
+      expect(target?.className).toContain("focus-visible:outline-none");
+      expect(target?.className).toContain("focus:ring-0");
+      expect(target?.className).toContain("border-0");
+      const htmlTarget = target as HTMLTextAreaElement;
+      expect(htmlTarget.style.opacity).toBe("0");
+      expect(htmlTarget.style.outlineStyle).toBe("none");
+      expect(htmlTarget.style.pointerEvents).toBe("none");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("falls back dropped file coordinates to 0.5 when surface rect has zero width or height", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const surface = document.createElement("canvas");
+    surface.getBoundingClientRect = () => ({ left: 10, top: 20, width: 0, height: 0 }) as DOMRect;
+    const f = createFixture(false, false, {
+      surface,
+      onPasteContent: (payload) => received.push(payload),
+    });
+    try {
+      const file = new File(["demo"], "demo.txt", { type: "text/plain" });
+      const dropEvent = new Event("drop", { bubbles: true, cancelable: true });
+      Object.assign(dropEvent, {
+        clientX: 40,
+        clientY: 60,
+        dataTransfer: { types: ["Files"], files: [file] },
+      });
+      f.container.dispatchEvent(dropEvent);
+      await settle();
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({ kind: "drop", x: 0.5, y: 0.5 });
+      expect(Number.isNaN(received[0]?.x)).toBe(false);
+      expect(Number.isNaN(received[0]?.y)).toBe(false);
     } finally {
       f.cleanup();
     }

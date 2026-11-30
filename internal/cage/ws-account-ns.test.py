@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib
+import errno
 import importlib.util
 import io
 import os
@@ -7,8 +8,10 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -290,6 +293,256 @@ class AccountNamespaceUnitTests(unittest.TestCase):
         self.assertNotIn("/home/alice", sanitized)
         self.assertIn("<home>", sanitized)
         self.assertNotIn("\n", sanitized)
+
+    def test_hardened_stage_parent_copy_on_init_dotfiles_and_fail_closed_tmp(self):
+        ns = load_ns_module()
+        self.assertEqual(ns.DEFAULT_STAGE_PARENT, Path("/run/ws-account-ns"))
+
+        uid = os.getuid()
+        gid = os.getgid()
+        acct = "2" * 24
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            real_home = root / "home"
+            stage_parent = root / "stage-parent"
+            real_home.mkdir()
+            stage_parent.mkdir()
+
+            base = real_home / ".local/share/workbench/claude-accounts" / acct
+            ns.ensure_account_identity_files(base, acct, uid, gid, root=real_home)
+            (real_home / ".bashrc").write_text("# bashrc\n", encoding="utf-8")
+            (real_home / ".zshrc").write_text("# zshrc\n", encoding="utf-8")
+            (real_home / ".profile").write_text("# profile\n", encoding="utf-8")
+            outside = root / "outside-vimrc"
+            outside.write_text("set number\n", encoding="utf-8")
+            (real_home / ".vimrc").symlink_to(outside)
+
+            # Simulate legacy 0-byte placeholder left behind by older RO bind-mount versions.
+            (base / "home" / ".bashrc").write_text("", encoding="utf-8")
+
+            libc = FakeLibc(stage_parent)
+            ns.mount_home_isolation(libc, acct, real_home, base, uid, gid, stage_parent=stage_parent)
+
+            # Dotfiles must NOT be read-only bind-mounted; they must be writable copy-on-init copies in base/home.
+            ro_dsts = [
+                os.fsdecode(dst)
+                for src, dst, fstype, flags, _ in libc.mounts
+                if src is None and fstype is None and (flags & ns.MS_RDONLY) != 0
+            ]
+            self.assertEqual(ro_dsts, [])
+            bound_srcs = [os.fsdecode(src) for src, _, fstype, _, _ in libc.mounts if src is not None and fstype is None]
+            self.assertNotIn(str(real_home / ".bashrc"), bound_srcs)
+            self.assertNotIn(str(real_home / ".zshrc"), bound_srcs)
+
+            acct_bashrc = base / "home" / ".bashrc"
+            acct_zshrc = base / "home" / ".zshrc"
+            acct_profile = base / "home" / ".profile"
+            self.assertEqual(acct_bashrc.read_text(encoding="utf-8"), "# bashrc\n")
+            self.assertEqual(acct_zshrc.read_text(encoding="utf-8"), "# zshrc\n")
+            self.assertEqual(acct_profile.read_text(encoding="utf-8"), "# profile\n")
+            # Symlinked dotfiles in real_home must be skipped.
+            self.assertFalse((base / "home" / ".vimrc").exists())
+            # Copies must be independent inodes and owner-writable (supporting nvm/uv/vim edits).
+            self.assertNotEqual(acct_bashrc.stat().st_ino, (real_home / ".bashrc").stat().st_ino)
+            self.assertTrue(bool(stat.S_IMODE(acct_bashrc.stat().st_mode) & 0o200))
+
+            # Modifying the account copy must not affect real_home and must persist across subsequent mounts.
+            acct_bashrc.write_text("# acct custom PATH\n", encoding="utf-8")
+            acct_profile.unlink()
+            (real_home / ".bashrc").write_text("# changed in real_home\n", encoding="utf-8")
+            libc2 = FakeLibc(stage_parent)
+            ns.mount_home_isolation(libc2, acct, real_home, base, uid, gid, stage_parent=stage_parent)
+            self.assertEqual(acct_bashrc.read_text(encoding="utf-8"), "# acct custom PATH\n")
+            self.assertFalse(acct_profile.exists())
+
+            # Default account tmpfs carries uid/gid in mount options (no pre-mount chown).
+            default_base = real_home / ".local/share/workbench/claude-accounts/default"
+            ns.ensure_account_identity_files(default_base, "default", uid, gid, root=real_home)
+            libc_def = FakeLibc(stage_parent)
+            ns.mount_home_isolation(libc_def, "default", real_home, default_base, uid, gid, stage_parent=stage_parent)
+            self.assertIn(f"uid={uid},gid={gid}".encode("ascii"), libc_def.mounts[0][4])
+
+            # mount_private_tmp must fail closed when stage_parent is a symlink (never fall back to /tmp).
+            symlink_stage = root / "bad-stage"
+            symlink_stage.symlink_to(stage_parent)
+            with self.assertRaises(RuntimeError):
+                ns.mount_private_tmp(libc, uid, gid, tmp_root=root / "tmp", stage_parent=symlink_stage)
+
+    def test_as_effective_user_clears_groups_and_rolls_back_on_partial_failure(self):
+        ns = load_ns_module()
+
+        # 1. Happy path: setegid -> setgroups([]) -> seteuid -> body -> seteuid(0) -> setgroups(orig) -> setegid(0)
+        events: list[tuple] = []
+        with (
+            mock.patch.object(ns.os, "geteuid", return_value=0),
+            mock.patch.object(ns.os, "getegid", return_value=0),
+            mock.patch.object(ns.os, "getgroups", return_value=[0, 27, 999]),
+            mock.patch.object(ns.os, "setegid", side_effect=lambda g: events.append(("setegid", g))),
+            mock.patch.object(ns.os, "setgroups", side_effect=lambda gs: events.append(("setgroups", list(gs)))),
+            mock.patch.object(ns.os, "seteuid", side_effect=lambda u: events.append(("seteuid", u))),
+        ):
+            with ns.as_effective_user(1000, 1000):
+                events.append(("body",))
+        self.assertEqual(
+            events,
+            [
+                ("setegid", 1000),
+                ("setgroups", []),
+                ("seteuid", 1000),
+                ("body",),
+                ("seteuid", 0),
+                ("setgroups", [0, 27, 999]),
+                ("setegid", 0),
+            ],
+        )
+
+        # 2. If seteuid fails after setegid + setgroups, both setgroups and setegid must roll back cleanly.
+        events.clear()
+        def fail_drop_uid(u):
+            events.append(("seteuid", u))
+            if u == 1000:
+                raise PermissionError(errno.EPERM, "seteuid failed")
+
+        with (
+            mock.patch.object(ns.os, "geteuid", return_value=0),
+            mock.patch.object(ns.os, "getegid", return_value=0),
+            mock.patch.object(ns.os, "getgroups", return_value=[0, 42]),
+            mock.patch.object(ns.os, "setegid", side_effect=lambda g: events.append(("setegid", g))),
+            mock.patch.object(ns.os, "setgroups", side_effect=lambda gs: events.append(("setgroups", list(gs)))),
+            mock.patch.object(ns.os, "seteuid", side_effect=fail_drop_uid),
+        ):
+            with self.assertRaises(PermissionError):
+                with ns.as_effective_user(1000, 1000):
+                    events.append(("unreachable",))
+        self.assertEqual(
+            events,
+            [
+                ("setegid", 1000),
+                ("setgroups", []),
+                ("seteuid", 1000),
+                ("setgroups", [0, 42]),
+                ("setegid", 0),
+            ],
+        )
+
+        # 3. If setgroups fails after setegid, egid must still roll back to 0.
+        events.clear()
+        with (
+            mock.patch.object(ns.os, "geteuid", return_value=0),
+            mock.patch.object(ns.os, "getegid", return_value=0),
+            mock.patch.object(ns.os, "getgroups", return_value=[0]),
+            mock.patch.object(ns.os, "setegid", side_effect=lambda g: events.append(("setegid", g))),
+            mock.patch.object(ns.os, "setgroups", side_effect=PermissionError(errno.EPERM, "setgroups failed")),
+            mock.patch.object(ns.os, "seteuid", side_effect=lambda u: events.append(("seteuid", u))),
+        ):
+            with self.assertRaises(PermissionError):
+                with ns.as_effective_user(1000, 1000):
+                    events.append(("unreachable",))
+        self.assertEqual(events, [("setegid", 1000), ("setegid", 0)])
+
+    def test_root_fd_relative_traversal_avoids_traversing_0700_stage_parent(self):
+        """Simulate real root execution where /run/ws-account-ns is 0700 root:root and inaccessible after dropping euid."""
+        ns = load_ns_module()
+        uid = os.getuid()
+        gid = os.getgid()
+        target_uid = 1000 if uid == 0 else uid
+        target_gid = 1000 if gid == 0 else gid
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            real_home = root / "home"
+            stage_parent = root / "run-ws-account-ns"
+            real_home.mkdir()
+            stage_parent.mkdir()
+
+            (real_home / "Workspace").mkdir()
+            (real_home / ".bashrc").write_text("export FOO=1\n", encoding="utf-8")
+
+            orig_open = os.open
+            orig_lstat = os.lstat
+            orig_mkdir = os.mkdir
+            orig_fstat = os.fstat
+            stage_prefix = str(stage_parent)
+
+            state = {"euid": 0, "egid": 0, "groups": [0]}
+            virtual_owners: dict[tuple[int, int], tuple[int, int]] = {}
+
+            def check_no_stage_traversal(path, dir_fd):
+                if state["euid"] != 0 and dir_fd is None:
+                    p = os.fsdecode(path)
+                    if p == stage_prefix or p.startswith(stage_prefix + os.sep):
+                        raise PermissionError(errno.EACCES, f"non-root traversal into 0700 stage parent: {p}")
+
+            def guarded_open(path, flags, mode=0o777, *, dir_fd=None):
+                check_no_stage_traversal(path, dir_fd)
+                return orig_open(path, flags, mode, dir_fd=dir_fd)
+
+            def guarded_lstat(path, *, dir_fd=None):
+                check_no_stage_traversal(path, dir_fd)
+                return orig_lstat(path, dir_fd=dir_fd)
+
+            def guarded_mkdir(path, mode=0o777, *, dir_fd=None):
+                check_no_stage_traversal(path, dir_fd)
+                return orig_mkdir(path, mode, dir_fd=dir_fd)
+
+            def fake_fchown(fd, new_uid, new_gid):
+                st = orig_fstat(fd)
+                virtual_owners[(st.st_dev, st.st_ino)] = (new_uid, new_gid)
+
+            def fake_fstat(fd):
+                st = orig_fstat(fd)
+                owner = virtual_owners.get((st.st_dev, st.st_ino))
+                if owner is None:
+                    return st
+                vals = list(st)
+                vals[4] = owner[0]
+                vals[5] = owner[1]
+                return os.stat_result(vals)
+
+            def fake_seteuid(u):
+                state["euid"] = u
+
+            def fake_setegid(g):
+                state["egid"] = g
+
+            def fake_setgroups(gs):
+                state["groups"] = list(gs)
+
+            # Use a fake target uid != 0 so as_effective_user actually enters the drop branch.
+            sim_uid = target_uid or 1000
+            sim_gid = target_gid or 1000
+
+            with (
+                mock.patch.object(ns.os, "geteuid", side_effect=lambda: state["euid"]),
+                mock.patch.object(ns.os, "getegid", side_effect=lambda: state["egid"]),
+                mock.patch.object(ns.os, "getgroups", side_effect=lambda: list(state["groups"])),
+                mock.patch.object(ns.os, "seteuid", side_effect=fake_seteuid),
+                mock.patch.object(ns.os, "setegid", side_effect=fake_setegid),
+                mock.patch.object(ns.os, "setgroups", side_effect=fake_setgroups),
+                mock.patch.object(ns.os, "fchown", side_effect=fake_fchown),
+                mock.patch.object(ns.os, "fstat", side_effect=fake_fstat),
+                mock.patch.object(ns.os, "open", side_effect=guarded_open),
+                mock.patch.object(ns.os, "lstat", side_effect=guarded_lstat),
+                mock.patch.object(ns.os, "mkdir", side_effect=guarded_mkdir),
+            ):
+                # Default account path
+                default_base = real_home / ".local/share/workbench/claude-accounts/default"
+                ns.ensure_account_identity_files(default_base, "default", sim_uid, sim_gid, root=real_home)
+                libc_def = FakeLibc(stage_parent)
+                ns.mount_home_isolation(libc_def, "default", real_home, default_base, sim_uid, sim_gid, stage_parent=stage_parent)
+                self.assertEqual(state["euid"], 0)
+                self.assertEqual(state["egid"], 0)
+
+                # Non-default account path
+                acct = "3" * 24
+                acct_base = real_home / ".local/share/workbench/claude-accounts" / acct
+                ns.ensure_account_identity_files(acct_base, acct, sim_uid, sim_gid, root=real_home)
+                libc_acct = FakeLibc(stage_parent)
+                ns.mount_home_isolation(libc_acct, acct, real_home, acct_base, sim_uid, sim_gid, stage_parent=stage_parent)
+                self.assertEqual(state["euid"], 0)
+                self.assertEqual(state["egid"], 0)
+                self.assertEqual((acct_base / "home" / ".bashrc").read_text(encoding="utf-8"), "export FOO=1\n")
 
 
 if __name__ == "__main__":

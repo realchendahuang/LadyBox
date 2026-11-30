@@ -51,13 +51,15 @@ type SwitchRequest struct {
 }
 
 type desktopTarget struct {
-	id, mode string
-	ctx      context.Context
-	cancel   context.CancelFunc
-	localEG  errgroup.Group
-	mu       sync.Mutex
-	session  *Session
-	localErr error
+	id, mode       string
+	prevGeneration string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	localEG        errgroup.Group
+	mu             sync.Mutex
+	session        *Session
+	localErr       error
+	waiters        int // guarded by DesktopGateway.change
 }
 
 func (t *desktopTarget) state() core.ConnectionState {
@@ -116,25 +118,39 @@ func (t *desktopTarget) candidate() *core.DesktopCandidate {
 type DesktopGateway struct {
 	// A slow stop can serialize selection changes, but status and requests for
 	// the current workbench must remain available while it finishes.
-	change          sync.Mutex
-	mu              sync.RWMutex
-	local           DesktopLocalController
-	logger          *slog.Logger
-	generation      string
-	active, pending *desktopTarget
-	closed          bool
-	departing       bool
+	change             sync.Mutex
+	mu                 sync.RWMutex
+	local              DesktopLocalController
+	onSelectionChanged func()
+	logger             *slog.Logger
+	ctx                context.Context
+	cancel             context.CancelFunc
+	generation         string
+	active, pending    *desktopTarget
+	closed             bool
+	departing          bool
 }
 
-func newDesktopGateway(local DesktopLocalController, logger *slog.Logger) *DesktopGateway {
+func newDesktopGateway(local DesktopLocalController, onSelectionChanged func(), logger *slog.Logger) *DesktopGateway {
 	if logger == nil {
 		logger = core.NewDomainLogger(nil, "remote")
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &DesktopGateway{
-		local:      local,
-		logger:     logger,
-		generation: core.RandomToken(),
+		local:              local,
+		onSelectionChanged: onSelectionChanged,
+		logger:             logger,
+		ctx:                ctx,
+		cancel:             cancel,
+		generation:         core.RandomToken(),
 	}
+}
+
+// SetOnSelectionChanged registers a callback invoked whenever the gateway disconnects or switches its active workload.
+func (d *DesktopGateway) SetOnSelectionChanged(fn func()) {
+	d.mu.Lock()
+	d.onSelectionChanged = fn
+	d.mu.Unlock()
 }
 
 // Generation returns the gateway's active instance generation identifier.
@@ -194,17 +210,25 @@ func (d *DesktopGateway) checkGeneration(id string) error {
 }
 
 // Prepare initiates a local candidate connection while keeping the active view intact.
+// Concurrent windows requesting the same in-flight target reuse the existing candidate
+// instead of cancelling each other or failing with 409.
 func (d *DesktopGateway) Prepare(in SwitchRequest) (*core.DesktopCandidate, error) {
 	d.change.Lock()
 	defer d.change.Unlock()
 	if err := d.checkGeneration(in.ConnectionID); err != nil {
 		return nil, err
 	}
-	if d.pending != nil {
-		return nil, errors.New("请先取消当前候选连接")
-	}
 	if in.Mode != "local" {
 		return nil, errors.New("当前仅支持连接本机工作环境")
+	}
+	if d.pending != nil {
+		if d.pending.mode == in.Mode {
+			if st := d.pending.state().State; st == "connecting" || st == "connected" {
+				d.pending.waiters++
+				return d.pending.candidate(), nil
+			}
+		}
+		return nil, errors.New("请先取消当前候选连接")
 	}
 	d.mu.RLock()
 	active := d.active
@@ -212,8 +236,8 @@ func (d *DesktopGateway) Prepare(in SwitchRequest) (*core.DesktopCandidate, erro
 	if active != nil && active.mode == "local" && active.state().State == "connected" {
 		return nil, errors.New("已连接当前本机工作台")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t := &desktopTarget{id: core.RandomToken(), mode: "local", ctx: ctx, cancel: cancel}
+	ctx, cancel := context.WithCancel(d.ctx)
+	t := &desktopTarget{id: core.RandomToken(), mode: "local", prevGeneration: in.ConnectionID, ctx: ctx, cancel: cancel, waiters: 1}
 	if d.local == nil {
 		t.close()
 		return nil, errors.New("本机运行组件不可用")
@@ -241,13 +265,21 @@ func (d *DesktopGateway) matchesCandidate(in SwitchRequest) (*desktopTarget, err
 	return d.pending, nil
 }
 
-// CancelCandidate discards the pending candidate connection without disturbing the active view.
+// CancelCandidate decrements the pending candidate's waiter refcount and discards
+// the candidate only once no waiters remain (or if it has already failed), without
+// disturbing the active view.
 func (d *DesktopGateway) CancelCandidate(in SwitchRequest) error {
 	d.change.Lock()
 	defer d.change.Unlock()
 	t, err := d.matchesCandidate(in)
 	if err != nil {
 		return err
+	}
+	if t.waiters > 0 {
+		t.waiters--
+	}
+	if t.waiters > 0 && t.state().State != "failed" {
+		return nil
 	}
 	d.mu.Lock()
 	d.pending = nil
@@ -263,10 +295,13 @@ func (d *DesktopGateway) discard(t *desktopTarget) {
 	if t == nil || t.mode != "local" || t.session == nil {
 		return
 	}
+	if d.ctx.Err() != nil {
+		return
+	}
 	if owner, ok := d.local.(interface {
 		ReleaseUnused(context.Context, *Session) error
 	}); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(d.ctx, 15*time.Second)
 		defer cancel()
 		if err := owner.ReleaseUnused(ctx, t.session); err != nil {
 			d.logger.Warn("取消本机候选后未能确认空闲服务已释放", slog.Any("err", err))
@@ -315,6 +350,23 @@ func (d *DesktopGateway) Commit(_ context.Context, in SwitchRequest) error {
 	defer d.change.Unlock()
 	t, err := d.matchesCandidate(in)
 	if err != nil {
+		d.mu.RLock()
+		alreadyCommitted := !d.closed &&
+			d.active != nil &&
+			d.pending == nil &&
+			in.CandidateID != "" &&
+			d.generation == in.CandidateID &&
+			d.active.id == in.CandidateID &&
+			in.ConnectionID != "" &&
+			d.active.prevGeneration == in.ConnectionID
+		active := d.active
+		d.mu.RUnlock()
+		if alreadyCommitted {
+			if _, acqErr := active.acquire(); acqErr != nil {
+				return errors.New("候选工作台连接已中断，请重新连接")
+			}
+			return nil
+		}
 		return err
 	}
 	if _, err = t.acquire(); err != nil {
@@ -330,7 +382,11 @@ func (d *DesktopGateway) Commit(_ context.Context, in SwitchRequest) error {
 	}
 	d.mu.Lock()
 	d.generation, d.active, d.pending = t.id, t, nil
+	onChange := d.onSelectionChanged
 	d.mu.Unlock()
+	if onChange != nil {
+		onChange()
+	}
 	old.close()
 	return nil
 }
@@ -363,7 +419,11 @@ func (d *DesktopGateway) clearSelection() {
 	d.mu.Lock()
 	old, pending := d.active, d.pending
 	d.active, d.pending, d.generation = nil, nil, core.RandomToken()
+	onChange := d.onSelectionChanged
 	d.mu.Unlock()
+	if onChange != nil {
+		onChange()
+	}
 	d.discard(old)
 	d.discard(pending)
 }
@@ -380,6 +440,40 @@ func (d *DesktopGateway) acquire(id string) (*Session, error) {
 	return d.active.acquire()
 }
 
+// ReleaseOwnedIdle releases a desktop-launched local controller when it has no
+// active VM, job, or live terminal workload. Running workloads (such as "keep
+// running and quit") are preserved untouched.
+func (d *DesktopGateway) ReleaseOwnedIdle(ctx context.Context) (bool, error) {
+	d.change.Lock()
+	defer d.change.Unlock()
+	if d.local == nil {
+		return false, nil
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		st, err := d.local.Status(ctx)
+		if err != nil {
+			return false, err
+		}
+		if !st.Known || !st.ServiceRunning || st.Busy || st.Running || st.LiveTerminals > 0 {
+			return false, nil
+		}
+		released, err := d.local.ReleaseOwnedIdle(ctx, st)
+		if err == nil {
+			return released, nil
+		}
+		if attempt == 0 && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+			continue
+		}
+		return false, err
+	}
+	return false, nil
+}
+
 func (d *DesktopGateway) close() {
 	d.change.Lock()
 	defer d.change.Unlock()
@@ -389,6 +483,10 @@ func (d *DesktopGateway) close() {
 	d.mu.Lock()
 	d.closed = true
 	d.mu.Unlock()
+	d.cancel()
+	if cleaner, ok := d.local.(interface{ CancelBackgroundCleanup() }); ok {
+		cleaner.CancelBackgroundCleanup()
+	}
 	d.clearSelection()
 }
 

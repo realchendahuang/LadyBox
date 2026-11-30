@@ -178,7 +178,7 @@ func TestDNSUsesProxyAndNoFallback(t *testing.T) {
 		}
 		a := new(dns.Msg)
 		a.SetReply(q)
-		a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("203.0.113.8")}}
+		a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("93.184.216.34")}}
 		b, _ = a.Pack()
 		w.Header().Set("Content-Type", "application/dns-message")
 		w.Write(b)
@@ -400,5 +400,104 @@ func TestEgressRestoresDomainFromDoHForGuestRawIPFlows(t *testing.T) {
 
 	if len(observedHosts) != 2 || observedHosts[0] != "claude.ai:443" || observedHosts[1] != "104.18.1.2:443" {
 		t.Fatalf("unexpected upstream CONNECT targets: %v", observedHosts)
+	}
+}
+
+func TestExchangeDNSBlocksNonPublicAddresses(t *testing.T) {
+	doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(b) != nil || len(q.Question) != 1 {
+			w.WriteHeader(400)
+			return
+		}
+		ans := new(dns.Msg)
+		ans.SetReply(q)
+		qname := q.Question[0].Name
+		switch qname {
+		case "rebind-loopback.example.":
+			ans.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("127.0.0.1")}}
+		case "rebind-private.example.":
+			ans.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("10.0.0.1")}}
+		case "rebind-metadata.example.":
+			ans.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("169.254.169.254")}}
+		case "rebind-cgnat.example.":
+			ans.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("100.64.0.1")}}
+		case "rebind-reserved.example.":
+			ans.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("203.0.113.8")}}
+		case "rebind-v6-loopback.example.":
+			ans.Answer = []dns.RR{&dns.AAAA{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 5}, AAAA: net.ParseIP("::1")}}
+		case "rebind-v4mapped.example.":
+			ans.Answer = []dns.RR{&dns.AAAA{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 5}, AAAA: net.ParseIP("::ffff:127.0.0.1")}}
+		case "mixed-public.example.":
+			ans.Answer = []dns.RR{
+				&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("127.0.0.1")},
+				&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("93.184.216.34")},
+			}
+		case "clean-with-bad-glue.example.":
+			ans.Answer = []dns.RR{
+				&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("93.184.216.34")},
+			}
+			ans.Extra = []dns.RR{
+				&dns.A{Hdr: dns.RR_Header{Name: "glue.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.ParseIP("169.254.169.254")},
+				&dns.AAAA{Hdr: dns.RR_Header{Name: "glue.example.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 5}, AAAA: net.ParseIP("::1")},
+			}
+		}
+		wire, _ := ans.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(wire)
+	}))
+	defer doh.Close()
+
+	p, _ := testProxy(t)
+	c := DefaultConfig()
+	c.ProxyURL = p.URL
+	c.DNSURL = doh.URL
+	e, err := NewEgress(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.client.CloseIdleConnections()
+	e.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: doh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+
+	for _, tc := range []struct {
+		domain string
+		qtype  uint16
+	}{
+		{"rebind-loopback.example.", dns.TypeA},
+		{"rebind-private.example.", dns.TypeA},
+		{"rebind-metadata.example.", dns.TypeA},
+		{"rebind-cgnat.example.", dns.TypeA},
+		{"rebind-reserved.example.", dns.TypeA},
+		{"rebind-v6-loopback.example.", dns.TypeANY},
+		{"rebind-v4mapped.example.", dns.TypeANY},
+		{"mixed-public.example.", dns.TypeA},
+	} {
+		t.Run(tc.domain, func(t *testing.T) {
+			q := new(dns.Msg).SetQuestion(tc.domain, tc.qtype)
+			resp, err := e.ExchangeDNS(context.Background(), q)
+			if err != nil {
+				t.Fatalf("ExchangeDNS(%s): %v", tc.domain, err)
+			}
+			if resp.Rcode != dns.RcodeNameError || len(resp.Answer) != 0 {
+				t.Fatalf("expected NXDOMAIN with 0 answers for %s, got rcode=%d answers=%v", tc.domain, resp.Rcode, resp.Answer)
+			}
+		})
+	}
+
+	// Clean public answer strips non-public glue records from Extra while preserving valid A record.
+	cleanResp, err := e.ExchangeDNS(context.Background(), new(dns.Msg).SetQuestion("clean-with-bad-glue.example.", dns.TypeA))
+	if err != nil {
+		t.Fatalf("ExchangeDNS(clean-with-bad-glue): %v", err)
+	}
+	if cleanResp.Rcode != dns.RcodeSuccess || len(cleanResp.Answer) != 1 {
+		t.Fatalf("expected 1 public A record, got rcode=%d answers=%v", cleanResp.Rcode, cleanResp.Answer)
+	}
+	aRec, ok := cleanResp.Answer[0].(*dns.A)
+	if !ok || aRec.A.String() != "93.184.216.34" {
+		t.Fatalf("unexpected remaining A record: %v", cleanResp.Answer[0])
+	}
+	if len(cleanResp.Extra) != 0 {
+		t.Fatalf("expected non-public glue records stripped from Extra, got %v", cleanResp.Extra)
 	}
 }

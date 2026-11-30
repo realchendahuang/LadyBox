@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,6 +134,7 @@ func stopLinuxProcess(record linuxCoreRecord, core string) error {
 func stopLinuxCore(profile string) error {
 	path := linuxCoreRecordPath(profile)
 	if err := host.CheckPrivateFile(path); os.IsNotExist(err) {
+		cleanupControlSocket(profile)
 		return nil
 	} else if err != nil {
 		return err
@@ -154,7 +154,7 @@ func stopLinuxCore(profile string) error {
 	if err := stopLinuxProcess(record, core); err != nil {
 		return err
 	}
-	_ = os.Remove(Socket(profile))
+	cleanupControlSocket(profile)
 	return os.Remove(path)
 }
 
@@ -174,18 +174,23 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 	if err := stopLinuxCore(profile); err != nil {
 		return err
 	}
-	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", s.Port))
-	if err != nil {
-		return errors.New("LadyBox 代理端口已被占用，请更换独立端口")
+	if err := waitPortsAvailable(ctx, s.Port, s.dedicatedPorts(), 1500*time.Millisecond); err != nil {
+		return err
 	}
-	l.Close()
 	core, err := CorePath()
 	if err != nil {
 		return err
 	}
-	if err := host.EnsurePrivateDir(filepath.Dir(Socket(profile))); err != nil {
+	sockPath, err := PrepareSocket(profile)
+	if err != nil {
 		return err
 	}
+	started := false
+	defer func() {
+		if !started {
+			cleanupControlSocket(profile)
+		}
+	}()
 	b, err := s.Runtime(profile)
 	if err != nil {
 		return err
@@ -197,7 +202,6 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 	if err := Write(path, b); err != nil {
 		return err
 	}
-	_ = os.Remove(Socket(profile))
 	log := diagnostics.New(profile).Stream("proxy", "warn")
 
 	cmd := exec.Command(core, "-d", Dir(profile), "-f", path)
@@ -220,6 +224,7 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 		_ = cmd.Wait()
 		return err
 	}
+	started = true
 	exited := make(chan struct{})
 	go func() {
 		err := cmd.Wait()
@@ -245,12 +250,14 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 			_ = stopLinuxCore(profile)
 			return errors.New("代理核心启动超时，请查看私有代理日志")
 		case <-ticker.C:
-			if Running(ctx, profile, s) {
-				if err := host.ProtectFile(Socket(profile)); err != nil {
+			if _, statErr := os.Lstat(sockPath); statErr == nil {
+				if err := protectControlSocket(sockPath); err != nil {
 					_ = stopLinuxCore(profile)
 					return err
 				}
-				return nil
+				if Running(ctx, profile, s) {
+					return nil
+				}
 			}
 		}
 	}

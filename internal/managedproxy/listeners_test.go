@@ -1,6 +1,10 @@
 package managedproxy
 
 import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +74,7 @@ func TestDedicatedListenersMultiPortSingleCoreAndMihomoValidation(t *testing.T) 
 				Password string `yaml:"password"`
 			} `yaml:"users"`
 		} `yaml:"listeners"`
+		Rules []string `yaml:"rules"`
 	}
 	if err := yaml.Unmarshal(raw, &parsed); err != nil {
 		t.Fatal(err)
@@ -78,9 +83,31 @@ func TestDedicatedListenersMultiPortSingleCoreAndMihomoValidation(t *testing.T) 
 		t.Fatalf("expected 2 dedicated listeners in Mihomo YAML, got %d", len(parsed.Listeners))
 	}
 	for _, l := range parsed.Listeners {
-		if l.Listen != "127.0.0.1" || l.UDP || l.Type != "mixed" || len(l.Users) != 1 || l.Users[0].Username != "cage" {
-			t.Fatalf("listener violated isolation contract: %+v", l)
+		if l.Listen != "127.0.0.1" || l.UDP || l.Type != "mixed" || l.Proxy != "" || len(l.Users) != 1 || l.Users[0].Username != "cage" {
+			t.Fatalf("listener violated isolation contract (proxy must be empty so REJECT rules apply): %+v", l)
 		}
+	}
+	// Verify all 12 REJECT rules come BEFORE IN-NAME listener rules, followed by MATCH,CAGE.
+	rejectCount := 0
+	inNameIdx := -1
+	for idx, r := range parsed.Rules {
+		if strings.HasSuffix(r, ",REJECT") {
+			if inNameIdx >= 0 {
+				t.Fatalf("REJECT rule %q appeared after IN-NAME rule: %v", r, parsed.Rules)
+			}
+			rejectCount++
+		}
+		if strings.HasPrefix(r, "IN-NAME,") && inNameIdx < 0 {
+			inNameIdx = idx
+		}
+	}
+	if rejectCount != 12 {
+		t.Fatalf("expected 12 REJECT rules before IN-NAME rules, got %d (%v)", rejectCount, parsed.Rules)
+	}
+	wantRuleA := "IN-NAME,cage-dedicated-acct-alpha," + nodeA
+	wantRuleB := "IN-NAME,cage-dedicated-acct-beta," + nodeB
+	if parsed.Rules[12] != wantRuleA || parsed.Rules[13] != wantRuleB || parsed.Rules[14] != "MATCH,"+Group {
+		t.Fatalf("unexpected trailing rules: %v", parsed.Rules[12:])
 	}
 
 	// If local bundled mihomo binary exists, run `mihomo -t` against the generated YAML!
@@ -94,5 +121,161 @@ func TestDedicatedListenersMultiPortSingleCoreAndMihomoValidation(t *testing.T) 
 		if err != nil {
 			t.Fatalf("real mihomo -t rejected generated multi-listener config: %v\n%s", err, string(out))
 		}
+	}
+}
+
+func TestEnsureDedicatedListenerSkipsHostOccupiedPorts(t *testing.T) {
+	s, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Import("src", "", []byte(`proxies: [{name: n1, type: socks5, server: 198.51.100.1, port: 1080}]`), "src", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	nodeID := s.Sources[0].Nodes[0].ID
+
+	// 1. Explicit preferredPort held by an external host process must be rejected.
+	busyLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busyLn.Close()
+	busyPort := busyLn.Addr().(*net.TCPAddr).Port
+	if _, err := s.EnsureDedicatedListener("acct-busy", "Busy", nodeID, busyPort); err == nil || !strings.Contains(err.Error(), "占用") {
+		t.Fatalf("expected busy preferredPort rejection, got: %v", err)
+	}
+
+	// 2. Auto-allocated ports skip host-occupied ports (e.g. 17900 occupied -> gets 17901).
+	origCheck := checkPortAvailable
+	t.Cleanup(func() { checkPortAvailable = origCheck })
+	busySet := map[int]bool{dedicatedPortMin: true}
+	checkPortAvailable = func(port int) bool { return !busySet[port] }
+
+	l1, err := s.EnsureDedicatedListener("acct-1", "One", nodeID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l1.Port != dedicatedPortMin+1 {
+		t.Fatalf("expected auto-allocator to skip busy port %d and pick %d, got %d", dedicatedPortMin, dedicatedPortMin+1, l1.Port)
+	}
+
+	// 3. Updating an existing listener keeps its own already-bound port even when Mihomo holds it.
+	busySet[l1.Port] = true
+	l1Updated, err := s.EnsureDedicatedListener("acct-1", "One Renamed", nodeID, 0)
+	if err != nil {
+		t.Fatalf("updating existing listener failed when its own port is active: %v", err)
+	}
+	if l1Updated.Port != l1.Port || l1Updated.Label != "One Renamed" {
+		t.Fatalf("unexpected updated listener: %+v", l1Updated)
+	}
+}
+
+func TestCheckRunningDetectsListenerChainRuleDriftAndAllowsBackupSources(t *testing.T) {
+	profile := t.TempDir()
+	s, err := Load(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := `proxies:
+  - {name: entry, type: socks5, server: 198.51.100.1, port: 1080}
+  - {name: exit, type: socks5, server: 198.51.100.2, port: 1080}
+  - {name: alt-entry, type: socks5, server: 198.51.100.3, port: 1080}
+`
+	if err := s.Import("primary", "", []byte(data), "primary", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	entryID := s.Sources[0].Nodes[0].ID
+	exitID := s.Sources[0].Nodes[1].ID
+	altEntryID := s.Sources[0].Nodes[2].ID
+	s.Selected = exitID
+	s.Chain = []string{entryID, exitID}
+
+	sockPath, err := PrepareSocket(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupControlSocket(profile) })
+
+	// Write matching config.yaml bound to en0.
+	runtimeYAML, err := s.Runtime(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundYAML, err := BindInterface(runtimeYAML, "en0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(Dir(profile), "config.yaml")
+	if err := Write(cfgPath, boundYAML); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a mock Mihomo unix-socket control API matching the running config.
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := protectControlSocket(sockPath); err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/configs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"mixed-port":     s.Port,
+				"interface-name": "en0",
+				"unified-delay":  true,
+			})
+		case "/proxies/" + Group:
+			_ = json.NewEncoder(w).Encode(map[string]any{"now": s.Selected})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	ctx := context.Background()
+	if err := checkRunning(ctx, profile, s); err != nil {
+		t.Fatalf("matching running config rejected: %v", err)
+	}
+
+	// 1. Adding a dedicated listener must invalidate checkRunning so Start does not skip restart.
+	withListener := s
+	withListener.Listeners = append([]DedicatedListener(nil), s.Listeners...)
+	if _, err := withListener.EnsureDedicatedListener("acct-a", "A", entryID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRunning(ctx, profile, withListener); err == nil {
+		t.Fatal("checkRunning short-circuited despite Listeners change")
+	}
+
+	// 2. Changing Chain while keeping Selected identical must invalidate checkRunning.
+	withChangedChain := s
+	withChangedChain.Chain = []string{altEntryID, exitID}
+	if err := checkRunning(ctx, profile, withChangedChain); err == nil {
+		t.Fatal("checkRunning short-circuited despite Chain change")
+	}
+
+	// 3. Adding an unused backup source must NOT falsely invalidate a healthy running core.
+	withBackup := s
+	withBackup.Sources = append([]Source(nil), s.Sources...)
+	if err := withBackup.Import("backup", "", []byte(`proxies: [{name: spare, type: socks5, server: 203.0.113.1, port: 1080}]`), "backup", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRunning(ctx, profile, withBackup); err != nil {
+		t.Fatalf("unused backup source falsely invalidated healthy running core: %v", err)
+	}
+
+	// 4. Stale on-disk rules (e.g. missing 0.0.0.0/8 REJECT) must invalidate checkRunning.
+	staleYAML := strings.Replace(string(boundYAML), "    - IP-CIDR,0.0.0.0/8,REJECT\n", "", 1)
+	if staleYAML == string(boundYAML) {
+		staleYAML = strings.Replace(string(boundYAML), "- IP-CIDR,0.0.0.0/8,REJECT\n", "", 1)
+	}
+	if err := Write(cfgPath, []byte(staleYAML)); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRunning(ctx, profile, s); err == nil {
+		t.Fatal("checkRunning accepted stale config.yaml with missing REJECT rule")
 	}
 }

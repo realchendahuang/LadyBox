@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   Box,
+  Check,
   Layers3,
   type LucideIcon,
   PackageOpen,
@@ -17,7 +18,7 @@ const SETUP_STAGES: ReadonlyArray<readonly [string, string, LucideIcon]> = [
 ];
 
 function formatBytes(value: number): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let current = value;
   let unit = 0;
   while (current >= 1024 && unit < units.length - 1) {
@@ -49,6 +50,7 @@ export interface SetupProgressProps {
   onDetails: () => void;
   onStop: () => void;
   onRetry: () => void;
+  onConfigureProxy?: () => void;
   disconnected?: boolean;
 }
 
@@ -58,10 +60,12 @@ export function SetupProgress({
   onDetails,
   onStop,
   onRetry,
+  onConfigureProxy,
   disconnected = false,
 }: SetupProgressProps) {
   const { phase, label, received, total, bytes_per_second, operation } = job.setup_progress;
-  const stage = SETUP_STAGES.find(([key]) => key === phase);
+  const stageIndex = SETUP_STAGES.findIndex(([key]) => key === phase);
+  const stage = stageIndex >= 0 ? SETUP_STAGES[stageIndex] : undefined;
   const Icon = stage?.[2] || Box;
   const hasBytes = typeof received === "number" && Number.isFinite(received) && received >= 0;
   const knownSize =
@@ -80,21 +84,42 @@ export function SetupProgress({
 
   return (
     <section
-      className={`setup-progress mt-3 mx-auto px-5 py-4 bg-ds-card border border-ds-card-border rounded-xl text-left min-w-0${failed ? " setup-progress-failed" : ""}`}
+      className={`setup-progress mx-auto px-5 py-4 bg-ds-card border border-ds-card-border rounded-lg text-left min-w-0${failed ? " setup-progress-failed" : ""}`}
       aria-label="环境安装进度"
     >
       <ol className="setup-stages grid grid-cols-4 gap-2 m-0 p-0 list-none" aria-label="安装阶段">
-        {SETUP_STAGES.map(([key, name]) => (
-          <li
-            key={key}
-            aria-current={key === phase ? "step" : undefined}
-            className={`border-t-2 pt-1.5 text-xs leading-[1.35] ${
-              key === phase ? "text-strong font-medium border-button" : "text-muted border-line"
-            }`}
-          >
-            {name}
-          </li>
-        ))}
+        {SETUP_STAGES.map(([key, name], index) => {
+          const isCurrent = key === phase;
+          const isDone = stageIndex > index;
+          return (
+            <li
+              key={key}
+              aria-current={isCurrent ? "step" : undefined}
+              data-stage-state={
+                isDone ? "done" : isCurrent ? (failed ? "failed" : "current") : "pending"
+              }
+              className={`border-t-2 pt-1.5 text-xs leading-[1.35] flex items-center gap-1 ${
+                isCurrent
+                  ? failed
+                    ? "text-danger font-medium border-danger"
+                    : "text-strong font-medium border-button"
+                  : isDone
+                    ? "text-ink border-success"
+                    : "text-muted border-line"
+              }`}
+            >
+              {isDone && (
+                <Check
+                  size={12}
+                  strokeWidth={2}
+                  className="text-success shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="truncate">{name}</span>
+            </li>
+          );
+        })}
       </ol>
       <div className="setup-transfer mt-4 mb-3.5">
         <div className="setup-transfer-heading flex items-center gap-2.5">
@@ -134,7 +159,7 @@ export function SetupProgress({
             aria-valuemax={100}
             aria-valuenow={percent ?? undefined}
             aria-valuetext={knownSize ? `${percent}%，${meter}` : meter || undefined}
-            className={`setup-meter h-1.5 overflow-hidden mt-2.5 rounded-pill bg-chrome-dark${
+            className={`setup-meter h-1.5 overflow-hidden mt-2.5 rounded-full bg-chrome-dark${
               knownSize ? "" : " setup-meter-active"
             }`}
           >
@@ -153,7 +178,7 @@ export function SetupProgress({
           </p>
         )}
       </div>
-      <div className="setup-transfer-actions flex items-center justify-between gap-2 pt-3 border-t border-ds-hairline">
+      <div className="setup-transfer-actions flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-ds-hairline">
         <button
           className={`${BTN_TEXT} text-sm min-h-control-md`}
           type="button"
@@ -162,14 +187,25 @@ export function SetupProgress({
           操作详情
         </button>
         {failed ? (
-          <button
-            type="button"
-            className={`${BTN_PRIMARY} text-sm min-h-control-md`}
-            onClick={onRetry}
-            disabled={disconnected}
-          >
-            继续安装
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {onConfigureProxy && (
+              <button
+                type="button"
+                className={`${BTN_BASE} text-sm min-h-control-md`}
+                onClick={onConfigureProxy}
+              >
+                配置代理
+              </button>
+            )}
+            <button
+              type="button"
+              className={`${BTN_PRIMARY} text-sm min-h-control-md`}
+              onClick={onRetry}
+              disabled={disconnected}
+            >
+              继续安装
+            </button>
+          </div>
         ) : (
           <button
             type="button"

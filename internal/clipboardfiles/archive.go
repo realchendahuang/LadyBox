@@ -5,14 +5,32 @@ package clipboardfiles
 import (
 	"archive/tar"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/sylvinus/agent-vm/internal/host"
 )
 
-const FileLimit int64 = 2 << 30
-const SelectionLimit = 100
+const (
+	FileLimit       int64 = 2 << 30
+	TotalByteLimit  int64 = 4 << 30
+	SelectionLimit        = 100
+	TotalEntryLimit       = 10_000
+)
+
+// Overridable in tests to deterministically exercise low-space preflight.
+var archiveFreeGiB = host.FreeGiB
+
+var windowsReservedNames = map[string]struct{}{
+	"con": {}, "prn": {}, "aux": {}, "nul": {},
+	"com1": {}, "com2": {}, "com3": {}, "com4": {}, "com5": {}, "com6": {}, "com7": {}, "com8": {}, "com9": {},
+	"lpt1": {}, "lpt2": {}, "lpt3": {}, "lpt4": {}, "lpt5": {}, "lpt6": {}, "lpt7": {}, "lpt8": {}, "lpt9": {},
+}
 
 // LinkCachedFiles groups already frozen guest-cache files for one native file
 // chooser without copying every attachment again. GUI callers validate ownership.
@@ -61,7 +79,7 @@ func Save(input io.Reader, name string) (path string, err error) {
 }
 
 func save(input io.Reader, name string, directory func() (string, error)) (path string, err error) {
-	if !validName(name) || strings.Contains(name, ":") {
+	if !validTransferName(name) {
 		return "", errors.New("剪贴板文件名称无效")
 	}
 	root, err := directory()
@@ -73,6 +91,9 @@ func save(input io.Reader, name string, directory func() (string, error)) (path 
 			_ = os.RemoveAll(root)
 		}
 	}()
+	if err := checkArchiveFreeSpace(root, 0); err != nil {
+		return "", err
+	}
 	path = filepath.Join(root, name)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -88,12 +109,100 @@ func save(input io.Reader, name string, directory func() (string, error)) (path 
 	if err = errors.Join(writeErr, file.Close()); err != nil {
 		return "", err
 	}
+	_ = ApplyQuarantine(path)
 	return path, nil
 }
 
 func validName(name string) bool {
-	return name != "" && len(name) <= 255 && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00") &&
-		!strings.ContainsFunc(name, func(r rune) bool { return r < 32 || r == 127 })
+	return name != "" && len(name) <= 255 && name != "." && name != ".." && utf8.ValidString(name) && !strings.ContainsAny(name, "/\\\x00") &&
+		!strings.ContainsFunc(name, func(r rune) bool {
+			return r < 32 || r == 127 || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r)
+		})
+}
+
+func isWindowsReservedName(name string) bool {
+	stem := name
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	_, reserved := windowsReservedNames[strings.ToLower(strings.TrimRight(stem, " ."))]
+	return reserved
+}
+
+// validTransferName enforces cross-platform filename safety, including Windows
+// forbidden characters, trailing dot/space, and DOS reserved device names.
+func validTransferName(name string) bool {
+	if !validName(name) {
+		return false
+	}
+	if strings.ContainsAny(name, `*?"<>|:`) {
+		return false
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return false
+	}
+	return !isWindowsReservedName(name)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		end = i
+	}
+	if end < len(s) {
+		_, size := utf8.DecodeRuneInString(s[end:])
+		if end+size <= maxBytes {
+			end += size
+		}
+	}
+	return s[:end]
+}
+
+func caseCollisionCandidate(base string, index int) string {
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	suffix := fmt.Sprintf(" (%d)", index)
+	if len(ext)+len(suffix) >= 255 {
+		ext = ""
+		stem = base
+	}
+	budget := 255 - len(ext) - len(suffix)
+	stem = strings.TrimRight(truncateUTF8Bytes(stem, budget), " .")
+	if stem == "" {
+		stem = "file"
+	}
+	candidate := stem + suffix + ext
+	if len(candidate) > 255 {
+		candidate = truncateUTF8Bytes(stem, 255-len(suffix)) + suffix
+	}
+	return candidate
+}
+
+func checkArchiveFreeSpace(dir string, upcomingBytes int64) error {
+	freeGiB, ok := archiveFreeGiB(dir)
+	if !ok {
+		return nil
+	}
+	required := 1
+	if upcomingBytes > 0 {
+		needed := int((upcomingBytes + (1 << 30) - 1) >> 30)
+		if needed+1 > required {
+			required = needed + 1
+		}
+	}
+	if freeGiB < required {
+		return fmt.Errorf("临时磁盘可用空间不足（当前可用约 %d GiB，至少需要 %d GiB），剪贴板文件接收已取消", freeGiB, required)
+	}
+	return nil
 }
 
 func skippedArchiveFile(name string) bool {
@@ -112,6 +221,8 @@ func Write(output io.Writer, paths []string) error {
 	}
 	writer := tar.NewWriter(output)
 	names := map[string]bool{}
+	var totalEntries int
+	var totalBytes int64
 	for _, selected := range paths {
 		name := filepath.Base(selected)
 		if !filepath.IsAbs(selected) || !validName(name) || names[name] {
@@ -133,6 +244,16 @@ func Write(output io.Writer, paths []string) error {
 					}
 				} else if info.Mode().IsRegular() && skippedArchiveFile(base) {
 					return nil
+				}
+			}
+			totalEntries++
+			if totalEntries > TotalEntryLimit {
+				return errors.New("剪贴板文件条目总数不能超过 10000 个")
+			}
+			if info.Mode().IsRegular() {
+				totalBytes += info.Size()
+				if totalBytes > TotalByteLimit {
+					return errors.New("剪贴板文件总大小不能超过 4 GB")
 				}
 			}
 			relative, err := filepath.Rel(filepath.Dir(selected), path)
@@ -187,8 +308,14 @@ func read(input io.Reader, directory func() (string, error)) (paths []string, er
 			_ = os.RemoveAll(root)
 		}
 	}()
+	if err = checkArchiveFreeSpace(root, 0); err != nil {
+		return nil, err
+	}
 	reader := tar.NewReader(input)
 	names := map[string]bool{}
+	exactSeen := map[string]bool{}
+	var totalEntries int
+	var totalBytes int64
 	for {
 		header, readErr := reader.Next()
 		if readErr == io.EOF {
@@ -197,21 +324,29 @@ func read(input io.Reader, directory func() (string, error)) (paths []string, er
 		if readErr != nil {
 			return nil, readErr
 		}
+		totalEntries++
+		if totalEntries > TotalEntryLimit {
+			return nil, errors.New("剪贴板文件条目总数不能超过 10000 个")
+		}
 		name := strings.TrimSuffix(header.Name, "/")
 		parts := strings.Split(name, "/")
 		if !filepath.IsLocal(filepath.FromSlash(name)) || header.Size < 0 || header.Size > FileLimit {
 			return nil, errors.New("剪贴板文件位置或大小无效")
 		}
 		for _, part := range parts {
-			if !validName(part) || strings.Contains(part, ":") {
+			if !validTransferName(part) {
 				return nil, errors.New("剪贴板文件名称无效")
 			}
 		}
-		if !names[parts[0]] {
-			names[parts[0]] = true
-			paths = append(paths, filepath.Join(root, parts[0]))
-			if len(paths) > SelectionLimit {
-				return nil, errors.New("剪贴板文件数量超过 100 个")
+		if header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA {
+			totalBytes += header.Size
+			if totalBytes > TotalByteLimit {
+				return nil, errors.New("剪贴板文件总大小不能超过 4 GB")
+			}
+			if header.Size >= 64<<20 {
+				if err = checkArchiveFreeSpace(root, header.Size); err != nil {
+					return nil, err
+				}
 			}
 		}
 		destination := filepath.Join(root, filepath.FromSlash(name))
@@ -220,19 +355,50 @@ func read(input io.Reader, directory func() (string, error)) (paths []string, er
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
+			if !names[parts[0]] {
+				names[parts[0]] = true
+				paths = append(paths, filepath.Join(root, parts[0]))
+				if len(paths) > SelectionLimit {
+					return nil, errors.New("剪贴板文件数量超过 100 个")
+				}
+			}
 			if err = os.MkdirAll(destination, 0700); err != nil {
 				return nil, err
 			}
 		case tar.TypeReg, tar.TypeRegA:
-			file, createErr := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, os.FileMode(header.Mode)&0700|0600)
+			if exactSeen[name] {
+				return nil, errors.New("剪贴板归档包含重复文件路径")
+			}
+			exactSeen[name] = true
+			// Never preserve untrusted execute bits from guest tar headers.
+			const mode os.FileMode = 0600
+			file, finalDest, createErr := createArchiveFileAvoidingCaseCollision(destination, mode)
 			if createErr != nil {
 				return nil, createErr
+			}
+			// Track actual top-level path if top-level file was renamed on a case-insensitive volume.
+			topRel, relErr := filepath.Rel(root, finalDest)
+			topName := parts[0]
+			if relErr == nil {
+				topParts := strings.Split(filepath.ToSlash(topRel), "/")
+				if len(topParts) > 0 && topParts[0] != "" {
+					topName = topParts[0]
+				}
+			}
+			if !names[topName] {
+				names[topName] = true
+				paths = append(paths, filepath.Join(root, topName))
+				if len(paths) > SelectionLimit {
+					_ = file.Close()
+					return nil, errors.New("剪贴板文件数量超过 100 个")
+				}
 			}
 			_, copyErr := io.CopyN(file, reader, header.Size)
 			closeErr := file.Close()
 			if copyErr != nil || closeErr != nil {
 				return nil, errors.Join(copyErr, closeErr)
 			}
+			_ = ApplyQuarantine(finalDest)
 		default:
 			return nil, errors.New("剪贴板不支持链接或特殊文件")
 		}
@@ -241,6 +407,31 @@ func read(input io.Reader, directory func() (string, error)) (paths []string, er
 		return nil, errors.New("剪贴板文件为空")
 	}
 	return paths, nil
+}
+
+func createArchiveFileAvoidingCaseCollision(destination string, mode os.FileMode) (*os.File, string, error) {
+	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err == nil {
+		return file, destination, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, "", err
+	}
+	// On case-insensitive volumes (Windows NTFS / macOS APFS), distinct Linux
+	// filenames like README and readme collide with O_EXCL. Disambiguate cleanly.
+	dir := filepath.Dir(destination)
+	base := filepath.Base(destination)
+	for i := 2; i <= 1000; i++ {
+		alt := filepath.Join(dir, caseCollisionCandidate(base, i))
+		f, altErr := os.OpenFile(alt, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if altErr == nil {
+			return f, alt, nil
+		}
+		if !errors.Is(altErr, os.ErrExist) {
+			return nil, "", altErr
+		}
+	}
+	return nil, "", errors.New("剪贴板存在过多仅大小写不同的同名文件")
 }
 
 func Copy(paths []string) ([]string, error) {

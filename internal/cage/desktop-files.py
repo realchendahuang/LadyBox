@@ -14,12 +14,72 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from urllib.parse import parse_qs, unquote, urlsplit
 
 LIMIT = 2 * 1024 ** 3
 PORTAL = 'org.freedesktop.portal.FileChooser'
 ROOT = '/org/freedesktop/portal/desktop'
+UPLOAD_TTL_SECONDS = 600
+UPLOAD_MAX_BYTES = 512 * 1024 * 1024
+WINDOWS_RESERVED_NAMES = frozenset(
+    {'con', 'prn', 'aux', 'nul'}
+    | {f'com{i}' for i in range(1, 10)}
+    | {f'lpt{i}' for i in range(1, 10)}
+)
+WINDOWS_FORBIDDEN_CHARS = frozenset('/\\:*?"<>|')
+
+
+def _is_windows_reserved_name(name):
+    stem = name.split('.', 1)[0].rstrip(' .').lower()
+    return stem in WINDOWS_RESERVED_NAMES
+
+
+def valid_file_name(name):
+    if not isinstance(name, str) or not name or len(name.encode('utf-8')) > 255:
+        return False
+    if name in ('.', '..') or name.endswith(('.', ' ')):
+        return False
+    for ch in name:
+        code = ord(ch)
+        if (code < 0x20 or code == 0x7F or (0x80 <= code <= 0x9F)
+                or ch in WINDOWS_FORBIDDEN_CHARS or unicodedata.category(ch) == 'Cf'):
+            return False
+    return not _is_windows_reserved_name(name)
+
+
+def sanitize_download_name(name):
+    if not isinstance(name, str) or not name or len(name) > 1024 or name in ('.', '..') or '/' in name or '\x00' in name:
+        return 'download'
+    cleaned_chars = []
+    for ch in name:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or (0x80 <= code <= 0x9F) or unicodedata.category(ch) == 'Cf':
+            continue
+        cleaned_chars.append('_' if ch in WINDOWS_FORBIDDEN_CHARS else ch)
+    cleaned = ''.join(cleaned_chars).rstrip(' .')
+    if not cleaned or cleaned in ('.', '..'):
+        cleaned = 'download'
+    if _is_windows_reserved_name(cleaned):
+        cleaned = '_' + cleaned
+    if len(cleaned.encode('utf-8')) > 255:
+        root, ext = os.path.splitext(cleaned)
+        if len(ext.encode('utf-8')) >= 255:
+            ext = ''
+            root = cleaned
+        budget = 255 - len(ext.encode('utf-8'))
+        out = bytearray()
+        for ch in root:
+            raw = ch.encode('utf-8')
+            if len(out) + len(raw) > budget:
+                break
+            out.extend(raw)
+        trimmed = out.decode('utf-8').rstrip(' .') or 'download'
+        cleaned = (trimmed + ext).rstrip(' .') or 'download'
+        if _is_windows_reserved_name(cleaned):
+            cleaned = '_' + cleaned[:254].rstrip(' .')
+    return cleaned if valid_file_name(cleaned) else 'download'
 
 
 def image_context():
@@ -27,13 +87,71 @@ def image_context():
 
 
 class Broker:
-    def __init__(self, directory, deliver=lambda request, paths: None, downloads=None):
+    def __init__(self, directory, deliver=lambda request, paths: None, downloads=None,
+                 upload_ttl=UPLOAD_TTL_SECONDS, upload_max_bytes=UPLOAD_MAX_BYTES):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.deliver = deliver
         self.downloads = downloads
+        self.upload_ttl = upload_ttl
+        self.upload_max_bytes = upload_max_bytes
         self.requests = {}
+        self.delivered_uploads = {}
         self.lock = threading.RLock()
+
+    def prune_uploads(self, now=None):
+        """Reclaim delivered/orphaned staged uploads once past TTL or quota."""
+        now_mono = time.monotonic() if now is None else float(now)
+        now_wall = time.time()
+        to_remove = []
+        with self.lock:
+            active = set(self.requests.keys())
+            kept = []
+            for key, delivered_at in list(self.delivered_uploads.items()):
+                if key in active:
+                    continue
+                target = self.directory / key
+                if not target.exists():
+                    self.delivered_uploads.pop(key, None)
+                    continue
+                if self.upload_ttl >= 0 and (now_mono - delivered_at) > self.upload_ttl:
+                    self.delivered_uploads.pop(key, None)
+                    to_remove.append(target)
+                else:
+                    kept.append((delivered_at, key, target))
+            if self.upload_max_bytes > 0 and len(kept) > 1:
+                sized = [(delivered_at, key, _entry_size(target), target) for delivered_at, key, target in kept]
+                total = sum(size for _, _, size, _ in sized)
+                if total > self.upload_max_bytes:
+                    sized.sort(key=lambda item: item[0])
+                    # Evict oldest batches first while retaining the newest batch for lazy readers.
+                    for _, key, size, target in sized[:-1]:
+                        if total <= self.upload_max_bytes:
+                            break
+                        self.delivered_uploads.pop(key, None)
+                        to_remove.append(target)
+                        total -= size
+            tracked = active | set(self.delivered_uploads.keys())
+            if self.upload_ttl >= 0 and self.directory.is_dir():
+                try:
+                    for entry in self.directory.iterdir():
+                        if entry.is_symlink() or entry.name in tracked:
+                            continue
+                        try:
+                            if (now_wall - entry.lstat().st_mtime) > self.upload_ttl:
+                                to_remove.append(entry)
+                        except OSError:
+                            continue
+                except OSError:
+                    pass
+        for target in to_remove:
+            try:
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target, ignore_errors=True)
+                else:
+                    target.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def start(self, kind='paste', multiple=True, **metadata):
         if kind not in ('paste', 'drop', 'image', 'chooser', 'save', 'open'):
@@ -41,6 +159,7 @@ class Broker:
         if kind == 'image':
             metadata['image_context'] = image_context()
             multiple = False
+        self.prune_uploads()
         with self.lock:
             if len(self.requests) >= 32:
                 raise ValueError('请先完成已打开的文件窗口')
@@ -50,6 +169,7 @@ class Broker:
         return {'id': key}
 
     def snapshot(self):
+        self.prune_uploads()
         with self.lock:
             for key, request in list(self.requests.items()):
                 if request['kind'] == 'open' and time.monotonic() - request['created'] > 60:
@@ -103,19 +223,21 @@ class Broker:
         return {'ok': True}
 
     def get(self, key):
-        if key not in self.requests:
-            raise ValueError('上传窗口已关闭，请重新选择文件')
-        return self.requests[key]
+        with self.lock:
+            if key not in self.requests:
+                raise ValueError('上传窗口已关闭，请重新选择文件')
+            return self.requests[key]
 
     def receive(self, key, name, chunks):
-        if (not isinstance(name, str) or not name or len(name.encode()) > 255
-                or name in ('.', '..') or re.search(r'[/\\\x00-\x1f]', name)):
+        if not valid_file_name(name):
             raise ValueError('文件名无效')
         with self.lock:
             request = self.get(key)
             if request.get('directory'):
                 raise ValueError('请选择项目文件夹')
-            if request['busy'] or len(request['files']) >= (100 if request['multiple'] else 1):
+            if request['busy']:
+                raise ValueError('上一个文件正在传输，请稍候完成后再试')
+            if len(request['files']) >= (100 if request['multiple'] else 1):
                 raise ValueError('请选择允许数量的文件')
             request['busy'] = True
         directory = self.directory / key / str(uuid.uuid4())
@@ -158,7 +280,10 @@ class Broker:
                 if self.requests.get(key) is not request:
                     raise ValueError('上传已取消')
                 del self.requests[key]
-            # Applications can read files lazily. Keep bytes for this session.
+                if (self.directory / key).exists():
+                    self.delivered_uploads[key] = time.monotonic()
+            # Applications can read files lazily; retain briefly and prune via TTL/quota.
+            self.prune_uploads()
             return {'ok': True}
         except Exception:
             self.cancel(key)
@@ -181,6 +306,7 @@ class Broker:
     def cancel(self, key, respond=True):
         with self.lock:
             request = self.requests.pop(key, None)
+            self.delivered_uploads.pop(key, None)
         if request and respond and request['kind'] in ('chooser', 'save'):
             self.deliver(request, None)
         shutil.rmtree(self.directory / key, ignore_errors=True)
@@ -433,7 +559,8 @@ class Portal:
                 self.reply(invocation, self.tuple())
                 return
             if method == b'Close':
-                request = next((r for r in self.broker.requests.values() if r.get('handle') == path.decode() and r.get('sender') == sender.decode()), None)
+                with self.broker.lock:
+                    request = next((r for r in self.broker.requests.values() if r.get('handle') == path.decode() and r.get('sender') == sender.decode()), None)
                 if request:
                     self.broker.cancel(request['id'], respond=False)
                     self.remove(request)
@@ -453,6 +580,7 @@ class Portal:
                     raise ValueError('文件窗口无法打开')
                 self.objects[handle] = object_id
                 key = None
+                destination = None
                 try:
                     saving = method == b'SaveFile'
                     if method == b'OpenDirectory':
@@ -476,9 +604,12 @@ class Portal:
                     if saving:
                         if not self.broker.downloads:
                             raise ValueError('下载服务不可用')
-                        destination = self.broker.downloads.begin(self.option(options, 'current_name', 'download'))
+                        suggested_name = sanitize_download_name(self.option(options, 'current_name', 'download'))
+                        destination = self.broker.downloads.begin(suggested_name)
                 except Exception:
                     self.unregister(self.connection, self.objects.pop(handle))
+                    if destination and self.broker.downloads and hasattr(self.broker.downloads, 'cancel_path'):
+                        self.broker.downloads.cancel_path(destination)
                     if key:
                         self.broker.cancel(key, respond=False)
                     raise
@@ -486,9 +617,18 @@ class Portal:
                 if saving:
                     # The user already requested a download. Stage bytes privately;
                     # the host save dialog is offered only after the writer finishes.
-                    request = self.broker.get(key)
-                    self.deliver(request, [destination])
-                    del self.broker.requests[key]
+                    try:
+                        with self.broker.lock:
+                            request = self.broker.get(key)
+                        self.deliver(request, [destination])
+                    except Exception:
+                        if destination and self.broker.downloads and hasattr(self.broker.downloads, 'cancel_path'):
+                            self.broker.downloads.cancel_path(destination)
+                        self.broker.cancel(key, respond=False)
+                        self.remove({'handle': handle})
+                    else:
+                        with self.broker.lock:
+                            self.broker.requests.pop(key, None)
             finally:
                 self.unref(title)
                 self.unref(options)
@@ -518,20 +658,55 @@ class Portal:
         bind(self.glib, 'g_main_loop_run', None, C.c_void_p)(self.loop)
 
 
+def _reap_process(process):
+    try:
+        process.wait()
+    except Exception:
+        pass
+
+
+def _terminate_and_reap(process):
+    try:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+    except Exception:
+        pass
+
+
 def paste_files(paths, expected_context=None):
     process = subprocess.Popen([sys.executable, __file__, '--clipboard'], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    value = paths if expected_context is None else dict(paths=paths, image_context=expected_context)
-    process.stdin.write(json.dumps(value).encode())
-    process.stdin.close()
+    reaped = False
     try:
+        value = paths if expected_context is None else dict(paths=paths, image_context=expected_context)
+        process.stdin.write(json.dumps(value).encode())
+        process.stdin.close()
         ready, _, _ = select.select([process.stdout], [], [], 10)
         if not ready or process.stdout.readline() != b'ok\n':
-            process.terminate()
-            process.wait(timeout=3)
+            _terminate_and_reap(process)
+            reaped = True
             raise ValueError('目标没有接收文件，请点击支持附件的输入框后重试')
+        threading.Thread(target=_reap_process, args=(process,), daemon=True).start()
+        reaped = True
+    except BaseException:
+        if not reaped:
+            _terminate_and_reap(process)
+        raise
     finally:
-        process.stdout.close()
+        try:
+            if process.stdin and not process.stdin.closed:
+                process.stdin.close()
+        except OSError:
+            pass
+        try:
+            if process.stdout and not process.stdout.closed:
+                process.stdout.close()
+        except OSError:
+            pass
 
 
 def clipboard(paths, expected_context=None):
@@ -593,6 +768,90 @@ def clipboard(paths, expected_context=None):
     main()
 
 
+ATTACHMENTS_MAX_AGE_SECONDS = 7 * 86400
+ATTACHMENTS_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+
+
+def _entry_size(path):
+    total = 0
+    try:
+        info = path.lstat()
+    except OSError:
+        return 0
+    if info.st_mode & 0o170000 == 0o120000:
+        return 0
+    if path.is_file():
+        return info.st_size
+    if path.is_dir():
+        for root, _, filenames in os.walk(path, followlinks=False):
+            for filename in filenames:
+                try:
+                    st = os.lstat(os.path.join(root, filename))
+                    if st.st_mode & 0o170000 == 0o100000:
+                        total += st.st_size
+                except OSError:
+                    continue
+    return total
+
+
+def prune_attachments(base_dir, max_age_seconds=ATTACHMENTS_MAX_AGE_SECONDS, max_total_bytes=ATTACHMENTS_MAX_TOTAL_BYTES, now=None):
+    """Best-effort age and quota pruning for terminal dropped files and pasted images."""
+    base = Path(base_dir)
+    if not base.is_dir() or base.is_symlink():
+        return
+    now_ts = time.time() if now is None else float(now)
+    candidates = []
+    try:
+        for entry in base.iterdir():
+            if entry.is_symlink():
+                continue
+            if entry.name == 'files' and entry.is_dir():
+                try:
+                    for sub in entry.iterdir():
+                        if sub.is_symlink():
+                            continue
+                        try:
+                            mtime = sub.lstat().st_mtime
+                            candidates.append((mtime, _entry_size(sub), sub))
+                        except OSError:
+                            continue
+                except OSError:
+                    continue
+            else:
+                try:
+                    mtime = entry.lstat().st_mtime
+                    candidates.append((mtime, _entry_size(entry), entry))
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+    def remove_entry(target):
+        try:
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    kept = []
+    total_bytes = 0
+    for mtime, size, target in candidates:
+        if max_age_seconds > 0 and (now_ts - mtime) > max_age_seconds:
+            remove_entry(target)
+        else:
+            kept.append((mtime, size, target))
+            total_bytes += size
+    if max_total_bytes > 0 and total_bytes > max_total_bytes:
+        kept.sort(key=lambda item: item[0])
+        for _mtime, size, target in kept:
+            if total_bytes <= max_total_bytes:
+                break
+            remove_entry(target)
+            total_bytes -= size
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == '--open':
         import http.client
@@ -619,7 +878,9 @@ def main():
         return
     if len(sys.argv) == 3 and sys.argv[1] == '--save-file':
         # Terminal attachments are independent of the graphical session.
-        root = Path.home() / '.local/share/workbench/attachments/files'
+        attachments_root = Path.home() / '.local/share/workbench/attachments'
+        prune_attachments(attachments_root)
+        root = attachments_root / 'files'
         broker = Broker(root)
         key = broker.start()['id']
         try:

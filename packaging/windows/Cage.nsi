@@ -49,7 +49,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "LadyBox contributors"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Cage.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_TEXT "LadyBox is installed.$\r$\n$\r$\nIf virtualization is unavailable, enable Windows Hypervisor Platform in Windows Features and restart Windows. Your projects and LadyBox data are preserved during upgrades and uninstall."
+!define MUI_FINISHPAGE_TEXT "$(LadyBoxFinishText)"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${APP_DIR}/LICENSE.txt"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(CageDirectoryHelp)"
@@ -62,12 +62,14 @@ Page custom ShortcutOptionsPage ShortcutOptionsLeave
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString CageDirectoryHelp ${LANG_ENGLISH} "Choose where to install the Cage application. On first launch, you can choose a separate drive for the Linux image, download cache, and virtual disks before starting the environment."
-LangString CageDirectoryHelp ${LANG_SIMPCHINESE} "请选择 Cage 程序的安装目录。首次打开 Cage 后，可以在启动环境前单独选择存放 Linux 镜像、下载缓存和虚拟磁盘的磁盘。"
+LangString LadyBoxFinishText ${LANG_ENGLISH} "LadyBox is installed.$\r$\n$\r$\nIf virtualization is unavailable, enable Windows Hypervisor Platform in Windows Features and restart Windows. Your projects and LadyBox data are preserved during upgrades and uninstall."
+LangString LadyBoxFinishText ${LANG_SIMPCHINESE} "LadyBox 已安装完成。$\r$\n$\r$\n如果提示虚拟化不可用，请在「启用或关闭 Windows 功能」中勾选「Windows 虚拟机监控程序平台」并重启电脑。升级与卸载期间，您的项目与 LadyBox 个人数据均会保留。"
+LangString CageDirectoryHelp ${LANG_ENGLISH} "Choose where to install LadyBox. On first launch, you can choose a separate drive for the Linux image, download cache, and virtual disks before starting the environment."
+LangString CageDirectoryHelp ${LANG_SIMPCHINESE} "请选择 LadyBox 程序的安装目录。首次打开 LadyBox 后，可以在启动环境前单独选择存放 Linux 镜像、下载缓存和虚拟磁盘的磁盘。"
 LangString CageShortcutsTitle ${LANG_ENGLISH} "Shortcuts"
 LangString CageShortcutsTitle ${LANG_SIMPCHINESE} "快捷方式"
-LangString CageShortcutsHelp ${LANG_ENGLISH} "Choose where to add Cage shortcuts for your Windows account."
-LangString CageShortcutsHelp ${LANG_SIMPCHINESE} "选择为当前 Windows 用户添加的 Cage 快捷方式。"
+LangString CageShortcutsHelp ${LANG_ENGLISH} "Choose where to add LadyBox shortcuts for your Windows account."
+LangString CageShortcutsHelp ${LANG_SIMPCHINESE} "选择为当前 Windows 用户添加的 LadyBox 快捷方式。"
 LangString CageDesktopShortcut ${LANG_ENGLISH} "Add a desktop shortcut"
 LangString CageDesktopShortcut ${LANG_SIMPCHINESE} "添加桌面快捷方式"
 LangString CageStartMenuShortcuts ${LANG_ENGLISH} "Add to the Start menu"
@@ -172,12 +174,12 @@ FunctionEnd
   Pop $1
   ${If} $0 == 0
     SetErrorLevel 2
-    Abort "无法锁定 Cage 安装操作，请核对系统权限后重试。"
+    Abort "无法锁定 LadyBox 安装操作，请核对系统权限后重试。"
   ${EndIf}
   StrCpy $InstallationMutex $0
   ${If} $1 == 183
     SetErrorLevel 2
-    Abort "另一个 Cage 安装或卸载仍在进行，请等待完成后重试。"
+    Abort "另一个 LadyBox 安装或卸载仍在进行，请等待完成后重试。"
   ${EndIf}
 !macroend
 
@@ -201,10 +203,12 @@ Function LoadShortcutOptions
   ${If} $0 != ""
     StrCpy $DesktopShortcut 0
     StrCpy $StartMenuShortcuts 0
-    ${If} ${FileExists} "$DESKTOP\Cage.lnk"
+    ${If} ${FileExists} "$DESKTOP\LadyBox.lnk"
+    ${OrIf} ${FileExists} "$DESKTOP\Cage.lnk"
       StrCpy $DesktopShortcut 1
     ${EndIf}
-    ${If} ${FileExists} "$SMPROGRAMS\Cage\Cage.lnk"
+    ${If} ${FileExists} "$SMPROGRAMS\LadyBox\LadyBox.lnk"
+    ${OrIf} ${FileExists} "$SMPROGRAMS\Cage\Cage.lnk"
       StrCpy $StartMenuShortcuts 1
     ${EndIf}
   ${EndIf}
@@ -225,7 +229,7 @@ Function LoadShortcutOptions
     ${If} $1 != "0"
     ${AndIf} $1 != "1"
       SetErrorLevel 2
-      Abort "DESKTOPSHORTCUT must be 0 or 1."
+      Abort "参数 DESKTOPSHORTCUT 必须为 0 或 1。"
     ${EndIf}
     StrCpy $DesktopShortcut $1
   ${EndIf}
@@ -235,7 +239,7 @@ Function LoadShortcutOptions
     ${If} $1 != "0"
     ${AndIf} $1 != "1"
       SetErrorLevel 2
-      Abort "STARTMENUSHORTCUT must be 0 or 1."
+      Abort "参数 STARTMENUSHORTCUT 必须为 0 或 1。"
     ${EndIf}
     StrCpy $StartMenuShortcuts $1
   ${EndIf}
@@ -279,7 +283,7 @@ Function SetDefaultInstallDirectory
   ${EndIf}
   System::Call 'kernel32::GetDriveTypeW(w "D:\") i .r0'
   ${If} $0 == 3
-    StrCpy $INSTDIR "D:\Cage"
+    StrCpy $INSTDIR "D:\LadyBox"
   ${EndIf}
 FunctionEnd
 
@@ -312,7 +316,7 @@ FunctionEnd
     ${If} $0 == -1
       StrCpy $HelperExit "application_file_in_use"
       SetErrorLevel 2
-      Abort "Quit Cage and stop its environment before installing or uninstalling."
+      Abort "请先退出 LadyBox 并停止隔离环境，再进行安装或卸载。"
     ${EndIf}
     System::Call 'kernel32::CloseHandle(p r0)'
   ${EndIf}
@@ -331,13 +335,13 @@ Function .onInit
   SetShellVarContext current
   SetRegView 64
   ${IfNot} ${IsNativeAMD64}
-    MessageBox MB_ICONSTOP "This Cage package requires an Intel/AMD 64-bit version of Windows. Windows on ARM and 32-bit Windows are not supported."
+    MessageBox MB_ICONSTOP "此 LadyBox 安装包需要 Intel 或 AMD 64 位 Windows，暂不支持 Windows on ARM 与 32 位 Windows。"
     SetErrorLevel 1633
     Quit
   ${EndIf}
   ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
   ${If} $0 < 19045
-    MessageBox MB_ICONSTOP "Cage requires Windows 10 22H2 (build 19045) or Windows 11. Update Windows and try again."
+    MessageBox MB_ICONSTOP "LadyBox 需要 Windows 10 22H2（内部版本 19045）或 Windows 11，请升级系统后重试。"
     SetErrorLevel 1633
     Quit
   ${EndIf}
@@ -359,7 +363,7 @@ Function CheckDestination
   ${OrIf} $INSTDIR == $0
   ${OrIf} $INSTDIR == "$0\"
     SetErrorLevel 2
-    Abort "Choose a dedicated application folder."
+    Abort "请选择专用的应用程序文件夹，不能直接安装到磁盘根目录。"
   ${EndIf}
   StrCpy $ExistingInstall "0"
   IfFileExists "$INSTDIR\Cage.install-id" existing
@@ -379,10 +383,11 @@ Function CheckDestination
     !insertmacro CheckStopped "resources\cage.exe"
     !insertmacro CheckStopped "resources\mihomo.exe"
     !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+    !insertmacro CheckStopped "resources\runtime\openssh\ssh.exe"
     Goto done
   foreign:
     SetErrorLevel 2
-    Abort "The destination contains files from another installation. Choose an empty folder."
+    Abort "目标文件夹已包含其他程序文件，请选择空文件夹。"
   done:
     ClearErrors
 FunctionEnd
@@ -414,7 +419,7 @@ Function RestorePreservedFiles
   ${EndIf}
 FunctionEnd
 
-Section "Cage" Main
+Section "LadyBox" Main
   !insertmacro InstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
   StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
@@ -442,7 +447,7 @@ Section "Cage" Main
     SetOutPath "$TEMP"
     RMDir /r "$StageDir"
     SetErrorLevel 2
-    Abort "Could not unpack Cage. Check free disk space and folder permissions."
+    Abort "无法解压 LadyBox 安装文件，请检查磁盘剩余空间和文件夹权限后重试。"
   ${EndIf}
 
   ; Install the bundled offline runtime only when WebView2 is absent.
@@ -455,7 +460,7 @@ Section "Cage" Main
   ${OrIf} $0 == "0.0.0.0"
     ${If} $1 == ""
     ${OrIf} $1 == "0.0.0.0"
-      DetailPrint "Installing the bundled Microsoft WebView2 runtime..."
+      DetailPrint "正在安装随附的 Microsoft WebView2 运行时…"
       !insertmacro InstallPhase "installing_webview_runtime"
       ExecWait '"$StageDir\resources\runtime\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install' $0
       StrCpy $HelperExit $0
@@ -464,7 +469,7 @@ Section "Cage" Main
         SetOutPath "$TEMP"
         RMDir /r "$StageDir"
         SetErrorLevel 2
-        Abort "Microsoft WebView2 installation failed ($0). Install the runtime and retry."
+        Abort "Microsoft WebView2 运行时安装失败（错误码 $0），请手动安装运行时后重试。"
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -513,7 +518,7 @@ Section "Cage" Main
       Pop $1
       RMDir /r "$StageDir"
       SetErrorLevel 2
-      Abort "Could not move the installed application. Quit Cage, close programs using files in its folder, and retry."
+      Abort "无法移动原安装目录。请退出 LadyBox、关闭占用目录内文件的程序后重试。"
     ${EndIf}
     DetailPrint "正在迁入个人文件并保留原有链接…"
     !insertmacro InstallPhase "moving_personal_files"
@@ -554,7 +559,7 @@ Section "Cage" Main
     ${EndIf}
     RMDir /r "$StageDir"
     SetErrorLevel 2
-    Abort "Could not install Cage. The previous installation has been restored."
+    Abort "无法完成 LadyBox 安装，原安装已恢复。"
   ${EndIf}
   ${If} $BackupDir != ""
     !insertmacro InstallPhase "cleaning_previous_application"
@@ -583,9 +588,9 @@ Section "Cage" Main
     ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "registering_installation"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Cage"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "LadyBox"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Cage contributors"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "LadyBox contributors"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '$\"$INSTDIR\Uninstall.exe$\" /S'
@@ -593,19 +598,24 @@ Section "Cage" Main
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   SetOutPath "$INSTDIR"
+  ; Remove legacy Cage shortcuts during upgrade so only LadyBox entries remain.
+  Delete "$DESKTOP\Cage.lnk"
   ${If} $DesktopShortcut == 1
-    CreateShortcut "$DESKTOP\Cage.lnk" "$INSTDIR\Cage.exe"
+    CreateShortcut "$DESKTOP\LadyBox.lnk" "$INSTDIR\Cage.exe"
   ${Else}
-    Delete "$DESKTOP\Cage.lnk"
+    Delete "$DESKTOP\LadyBox.lnk"
   ${EndIf}
+  Delete "$SMPROGRAMS\Cage\Cage.lnk"
+  Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
+  RMDir "$SMPROGRAMS\Cage"
   ${If} $StartMenuShortcuts == 1
-    CreateDirectory "$SMPROGRAMS\Cage"
-    CreateShortcut "$SMPROGRAMS\Cage\Cage.lnk" "$INSTDIR\Cage.exe"
-    CreateShortcut "$SMPROGRAMS\Cage\Uninstall Cage.lnk" "$INSTDIR\Uninstall.exe"
+    CreateDirectory "$SMPROGRAMS\LadyBox"
+    CreateShortcut "$SMPROGRAMS\LadyBox\LadyBox.lnk" "$INSTDIR\Cage.exe"
+    CreateShortcut "$SMPROGRAMS\LadyBox\Uninstall LadyBox.lnk" "$INSTDIR\Uninstall.exe"
   ${Else}
-    Delete "$SMPROGRAMS\Cage\Cage.lnk"
-    Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
-    RMDir "$SMPROGRAMS\Cage"
+    Delete "$SMPROGRAMS\LadyBox\LadyBox.lnk"
+    Delete "$SMPROGRAMS\LadyBox\Uninstall LadyBox.lnk"
+    RMDir "$SMPROGRAMS\LadyBox"
   ${EndIf}
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "DesktopShortcut" $DesktopShortcut
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "StartMenuShortcuts" $StartMenuShortcuts
@@ -632,13 +642,14 @@ Function un.onInit
     StrCpy $HelperExit "identity_mismatch"
     Call un.WriteInstallDiagnostic
     SetErrorLevel 2
-    Abort "This is not a Cage installation folder."
+    Abort "此目录不是有效的 LadyBox 安装目录。"
   ${EndIf}
   !insertmacro UninstallPhase "checking_stopped_processes"
   !insertmacro CheckStopped "Cage.exe"
   !insertmacro CheckStopped "resources\cage.exe"
   !insertmacro CheckStopped "resources\mihomo.exe"
   !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+  !insertmacro CheckStopped "resources\runtime\openssh\ssh.exe"
 FunctionEnd
 
 Section "Uninstall"
@@ -671,7 +682,11 @@ Section "Uninstall"
     Abort "部分程序文件正在使用或无法读取，卸载未完成。个人文件已保留，请关闭占用程序后重试。"
   ${EndIf}
   !insertmacro UninstallPhase "removing_shortcuts_and_registration"
+  Delete "$DESKTOP\LadyBox.lnk"
   Delete "$DESKTOP\Cage.lnk"
+  Delete "$SMPROGRAMS\LadyBox\LadyBox.lnk"
+  Delete "$SMPROGRAMS\LadyBox\Uninstall LadyBox.lnk"
+  RMDir "$SMPROGRAMS\LadyBox"
   Delete "$SMPROGRAMS\Cage\Cage.lnk"
   Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
   RMDir "$SMPROGRAMS\Cage"

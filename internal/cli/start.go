@@ -104,14 +104,14 @@ func (s *start) ensureRunningLocked() error {
 			}
 			if _, bad := mounts.UnsafeProject(s.dir, others); !bad {
 				if why, self := mounts.UnsafeLocation(s.dir, refs); self {
-					s.warnf("Warning: sharing %s with the VM: it %s. The VM can change the agent-vm this machine runs next.", s.dir, why)
+					s.warnf("Warning: sharing %s with the VM: it %s. The VM can change the %s this machine runs next.", s.dir, why, Command)
 					s.confirmUnsafe()
 				}
 				refs = others
 			}
 		}
 		if why, bad := mounts.UnsafeProject(s.dir, refs); bad {
-			s.warnf("Error: refusing to share %s with a VM: it %s.\nRun agent-vm from a project directory.", s.dir, why)
+			s.warnf("Error: refusing to share %s with a VM: it %s.\nRun %s from a project directory.", s.dir, why, Command)
 			return errStop
 		}
 		if why, bad := mounts.Unmountable(s.dir); bad {
@@ -146,9 +146,9 @@ func (s *start) ensureRunningLocked() error {
 		}
 		if _, merr := os.Stat(s.state.Path(state.BaseVersion)); base == nil || merr != nil {
 			if base != nil {
-				s.warnf("Error: Base VM setup did not complete. Run 'agent-vm setup' again.")
+				s.warnf("Error: Base VM setup did not complete. Run '%s setup' again.", Command)
 			} else {
-				s.warnf("Error: Base VM not found. Run 'agent-vm setup' first.")
+				s.warnf("Error: Base VM not found. Run '%s setup' first.", Command)
 			}
 			return errStop
 		}
@@ -166,7 +166,7 @@ func (s *start) ensureRunningLocked() error {
 	if inst != nil && inst.Orphaned {
 		s.warnf("Warning: VM '%s' was left running without Lima's host agent, cut off: stopping it.", s.name)
 		if !s.stopVM(s.ctx, s.name) {
-			s.warnf("Error: could not stop VM '%s'. See 'agent-vm list'.", s.name)
+			s.warnf("Error: could not stop VM '%s'. See '%s list'.", s.name, Command)
 			return errStop
 		}
 		if inst, err = s.get(s.name); err != nil {
@@ -185,7 +185,11 @@ func (s *start) ensureRunningLocked() error {
 	// 0.1.0 recorded no version for its bases, and their VMs have no sshfs,
 	// which the shares need; 0.2 migrated them in place.
 	if inst != nil && !o.Scratch && !exists(s.state.Marker(state.BuiltByOf, s.name)) && !exists(s.state.Marker(state.SSHFSOf, s.name)) {
-		s.warnf("Error: VM '%s' comes from a base built by agent-vm 0.1.0, without the sshfs its shares need. Run 'agent-vm setup', then 'agent-vm --reset <command>' here.", s.name)
+		if isLadyBoxMode() {
+			s.warnf("Error: VM '%s' comes from an older base without the sshfs its shares need. Run '%s setup' to rebuild the base VM.", s.name, Command)
+		} else {
+			s.warnf("Error: VM '%s' comes from a base built by agent-vm 0.1.0, without the sshfs its shares need. Run '%s setup', then '%s --reset <command>' here.", s.name, Command, Command)
+		}
 		return errStop
 	}
 
@@ -207,13 +211,13 @@ func (s *start) ensureRunningLocked() error {
 		}
 		if marks.builtBy != nil {
 			if err := s.state.Write(state.BuiltByOf+s.name, marks.builtBy); err != nil {
-				s.warnf("Error: could not record which agent-vm built the base of VM '%s': %v", s.name, err)
+				s.warnf("Error: could not record which %s built the base of VM '%s': %v", Command, s.name, err)
 				s.dropNew()
 				return errStop
 			}
 		} else if s.protect {
 			// 0.1.0's bases have no sshfs for the protected shares.
-			s.warnf("Error: the base VM was built by agent-vm 0.1.0, without what the shares that keep .git read-only need. Run 'agent-vm setup' to build a new one.")
+			s.warnf("Error: the base VM was built by agent-vm 0.1.0, without what the shares that keep .git read-only need. Run '%s setup' to build a new one.", Command)
 			s.dropNew()
 			return errStop
 		}
@@ -254,7 +258,11 @@ func (s *start) ensureRunningLocked() error {
 		}
 	}
 	if s.staleState(s.name) == "1" {
-		s.warnf("Warning: Base VM has been updated since this VM was cloned. Use --reset to re-clone from the new base.")
+		if isLadyBoxMode() {
+			s.warnf("Warning: Base VM has been updated since this VM was cloned.")
+		} else {
+			s.warnf("Warning: Base VM has been updated since this VM was cloned. Use --reset to re-clone from the new base.")
+		}
 	}
 
 	// The shares Lima has, against those asked: a stopped VM is changed
@@ -294,7 +302,7 @@ func (s *start) ensureRunningLocked() error {
 			}
 			wasRunning = false
 		} else if !s.confirmUnsafe() {
-			s.warnf("Aborted. 'agent-vm stop', then run again.")
+			s.warnf("Aborted. '%s stop', then run again.", Command)
 			return errStop
 		}
 	}
@@ -307,7 +315,7 @@ func (s *start) ensureRunningLocked() error {
 			fmt.Fprintf(s.io.Stdout, "Making every .git read-only for VM '%s'...\n", s.name)
 		case gitStale:
 			if cageWritableGit() {
-				fmt.Fprintf(s.io.Stdout, "Enabling Git writes in Cage projects for VM '%s'...\n", s.name)
+				fmt.Fprintf(s.io.Stdout, "Enabling Git writes in LadyBox projects for VM '%s'...\n", s.name)
 			} else {
 				s.warnf("Making .git writable for VM '%s' (%s)...", s.name, map[bool]string{true: "--unsafe-writable-git", false: "AGENT_VM_UNSAFE_WRITABLE_GIT=1"}[o.UnsafeWritableGit])
 			}
@@ -413,7 +421,11 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		case wantWritable && wasRunning && inst != nil && allReadOnly(inst):
 			fmt.Fprintf(s.io.Stdout, "VM '%s' runs read-only (--readonly). It must be restarted to make its shares writable.\n", s.name)
 			if !s.ui.CanAsk() || !s.ui.AskYN("Stop the VM and make it writable? Sessions using it are cut.", false) {
-				s.warnf("Error: not restarted. Pass --readonly to use it as it is, or 'agent-vm stop' it first.")
+				if isLadyBoxMode() {
+					s.warnf("Error: not restarted. Run '%s stop' first to restart with writable shares.", Command)
+				} else {
+					s.warnf("Error: not restarted. Pass --readonly to use it as it is, or '%s stop' it first.", Command)
+				}
 				return errStop
 			}
 		case !wantWritable && wasRunning:
@@ -457,7 +469,11 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 			case probe.writable == "lost":
 				s.warnf("Error: the project share did not mount in VM '%s':\n  %s\nLima's log: %s", s.name, s.dir, filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
 			case wantWritable:
-				s.warnf("Error: project directory is still not writable inside the VM:\n  %s\nThe host mount failed to attach. Try 'agent-vm --reset <command>'\nto re-clone the VM from the base template.", s.dir)
+				if isLadyBoxMode() {
+					s.warnf("Error: project directory is still not writable inside the VM:\n  %s\nThe host mount failed to attach. Run '%s stop' and restart the environment.", s.dir, Command)
+				} else {
+					s.warnf("Error: project directory is still not writable inside the VM:\n  %s\nThe host mount failed to attach. Try '%s --reset <command>'\nto re-clone the VM from the base template.", s.dir, Command)
+				}
 			default:
 				s.warnf("Error: failed to mount the project directory read-only:\n  %s", s.dir)
 			}

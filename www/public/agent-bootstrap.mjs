@@ -96,13 +96,47 @@ export async function makePlan(options, fetchImpl = fetch) {
   try { release = JSON.parse(await boundedText(releaseURL, fetchImpl)); } catch (error) { if (error instanceof BootstrapError) throw error; fail('invalid_release', 'Could not read public release metadata.'); }
   const selected = selectAsset(release, options);
   const sha256 = checksumFor(await boundedText(selected.sums.browser_download_url, fetchImpl), selected.asset.name);
-  const cli = { 'darwin-arm64': '/Applications/Lady Box.app/Contents/Resources/cage', 'linux-amd64': '/usr/bin/ladybox', 'win32-amd64': '%LOCALAPPDATA%\\Programs\\Cage\\resources\\cage.exe' }[options.platform];
-  const installation = {
-    'darwin-arm64': { guide: 'https://realchendahuang.github.io/docs/installation/', steps: ['Check codesign and spctl on the mounted Lady Box.app. Preserve macOS Gatekeeper checks.', 'For an update, save work and stop Lady Box through its existing UI before replacing app files.', 'Mount the verified DMG read-only with hdiutil attach -readonly -nobrowse. Copy Lady Box.app to /Applications using the existing installation guide; eject the mounted volume.', 'Run the installed CLI agent capabilities. If agent is unknown, this release predates Agent support; use its documented UI or an authorized newer build.'] },
-    'linux-amd64': { guide: 'https://realchendahuang.github.io/docs/installation/', argv: ['sudo', 'apt-get', 'install', '--', '<downloaded_absolute_path>'], steps: ['Save work and stop Lady Box before an update. Run the package manager in the user-approved privilege context.', 'Run /usr/bin/ladybox agent capabilities. The name cage belongs to a different Linux program.'] },
-    'win32-amd64': { guide: 'https://realchendahuang.github.io/docs/installation/', argv: ['<downloaded_absolute_path>', '/S'], steps: ['Save work and stop Lady Box before an update. Inspect Get-AuthenticodeSignature on signed packages.', 'Run the installer in the user-approved context; system security prompts require the user.', 'Default per-user CLI: $env:LOCALAPPDATA\\Programs\\Cage\\resources\\cage.exe. Honor any custom install directory; then run agent capabilities.'] },
+  const cliCandidates = {
+    'darwin-arm64': [
+      '/Applications/LadyBox.app/Contents/Resources/cage',
+      '~/Applications/LadyBox.app/Contents/Resources/cage',
+    ],
+    'linux-amd64': ['/usr/bin/ladybox', '/usr/bin/claude-cage'],
+    'win32-amd64': [
+      'D:\\LadyBox\\resources\\cage.exe',
+      '%LOCALAPPDATA%\\Programs\\LadyBox\\resources\\cage.exe',
+    ],
   }[options.platform];
-  return { protocol, status: 'planned', release: selected.tag, release_url: `https://github.com/${repo}/releases/tag/${selected.tag}`, platform: options.platform, asset: selected.asset.name, url: selected.asset.browser_download_url, size: selected.asset.size, sha256, unsigned: selected.unsigned, cli, installation, data_policy: 'Preserve ~/.ladybox, user projects and persistent VM disks. Downloads and application files are separate from profile data.' };
+  const cli = cliCandidates[0];
+  const installation = {
+    'darwin-arm64': {
+      guide: 'https://realchendahuang.github.io/docs/installation/',
+      steps: [
+        'Check codesign and spctl on the mounted LadyBox.app. Preserve macOS Gatekeeper checks.',
+        'For an update, save work and stop LadyBox through its existing UI before replacing app files.',
+        'Mount the verified DMG read-only with hdiutil attach -readonly -nobrowse. Copy LadyBox.app to /Applications (or ~/Applications for user-scoped installs) using the installation guide; eject the mounted volume.',
+        'Verify the installed CLI with /Applications/LadyBox.app/Contents/Resources/cage version and doctor (or ~/Applications/LadyBox.app/Contents/Resources/cage for user-scoped builds), then launch LadyBox or use real CLI commands (up, stop, status, info, name, list, doctor, serve).',
+      ],
+    },
+    'linux-amd64': {
+      guide: 'https://realchendahuang.github.io/docs/installation/',
+      argv: ['sudo', 'apt-get', 'install', '--', '<downloaded_absolute_path>'],
+      steps: [
+        'Save work and stop LadyBox before an update. Run the package manager in the user-approved privilege context (the .deb package name is claude-cage).',
+        'Verify the installed CLI with /usr/bin/ladybox version and doctor (compatible alias: /usr/bin/claude-cage). The name cage belongs to a different Linux program.',
+      ],
+    },
+    'win32-amd64': {
+      guide: 'https://realchendahuang.github.io/docs/installation/',
+      argv: ['<downloaded_absolute_path>', '/S'],
+      steps: [
+        'Save work and stop LadyBox before an update. Inspect Get-AuthenticodeSignature on signed packages.',
+        'Run the installer in the user-approved context; system security prompts require the user.',
+        'Default CLI: D:\\LadyBox\\resources\\cage.exe when a local fixed D: drive exists, otherwise %LOCALAPPDATA%\\Programs\\LadyBox\\resources\\cage.exe (honor any custom or previously registered InstallLocation). Verify with <CLI> version and doctor, then launch LadyBox or use real CLI commands (up, stop, status, info, name, list, doctor, serve).',
+      ],
+    },
+  }[options.platform];
+  return { protocol, status: 'planned', release: selected.tag, release_url: `https://github.com/${repo}/releases/tag/${selected.tag}`, platform: options.platform, asset: selected.asset.name, url: selected.asset.browser_download_url, size: selected.asset.size, sha256, unsigned: selected.unsigned, cli, cli_candidates: cliCandidates, installation, data_policy: 'Preserve ~/.ladybox, user projects and persistent VM disks. Downloads and application files are separate from profile data.' };
 }
 
 export async function downloadPlan(plan, destination, fetchImpl = fetch) {

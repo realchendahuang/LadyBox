@@ -95,7 +95,7 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
       }
       while (phase === 3 && rfb.length) {
         const type = rfb[0];
-        let length = { 0: 20, 3: 10, 4: 8, 5: 6, 150: 10 }[type];
+        let length = { 0: 20, 3: 10, 4: 8, 5: 11, 150: 10 }[type];
         if (type === 2) {
           if (rfb.length < 4) return;
           length = 4 + 4 * rfb.readUInt16BE(2);
@@ -108,7 +108,7 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
         }
         if (!length) { socket.destroy(); return; }
         if (rfb.length < length) return;
-        if (type === 5) stats.pointer = { x: rfb.readUInt16BE(2), y: rfb.readUInt16BE(4) };
+        if (type === 5) stats.pointer = { x: rfb.readUInt16BE(3), y: rfb.readUInt16BE(5) };
         if (type === 4) stats.keys.push({ down: Boolean(rfb[1]), symbol: rfb.readUInt32BE(4) });
         if (type === 248 && (rfb.readUInt32BE(4) & 0x80000000)) {
           const response = Buffer.from(rfb.subarray(0, length));

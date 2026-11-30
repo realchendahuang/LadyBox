@@ -114,11 +114,14 @@ endif
 
 # Build each guest helper for the OS in which it will run.
 assets:
+	mkdir -p $(ASSETS)
+	rm -f $(ASSETS)/*.gz
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath \
 		-ldflags "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_VERSION)" \
 		-o $(ASSETS)/lima-guestagent.Linux-$(GUEST_ARCH) github.com/lima-vm/lima/v2/cmd/lima-guestagent
 	gzip -9 -n -f $(ASSETS)/lima-guestagent.Linux-$(GUEST_ARCH)
 	mkdir -p $(GUESTD_ASSETS)
+	rm -f $(GUESTD_ASSETS)/*.gz
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath \
 		-ldflags "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=$(VERSION)" \
 		-o $(GUESTD_ASSETS)/ws-sessiond.Linux-$(GUEST_ARCH) ./cmd/ws-sessiond
@@ -164,5 +167,5 @@ fuzz:
 
 clean:
 	rm -rf _output
-	find $(ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +
-	find $(GUESTD_ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +
+	find $(ASSETS) -mindepth 1 ! -name README ! -name README.md -exec rm -rf {} +
+	find $(GUESTD_ASSETS) -mindepth 1 ! -name README ! -name README.md -exec rm -rf {} +

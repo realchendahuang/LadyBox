@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
 import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
@@ -23,31 +23,36 @@ export interface NetworkLatencyProps {
   selected?: string;
 }
 
-async function fetchNetworkLatency(): Promise<LatencySample | null> {
+async function fetchNetworkLatency(
+  client: QueryClient,
+  signal?: AbortSignal,
+): Promise<LatencySample | null> {
   try {
-    const proxy = await unwrapApi<ProxyStatusResponse>(
-      apiClient.GET("/api/proxy"),
-      "/proxy",
-      "GET",
-    );
-    if (!proxy.active || !proxy.running || !proxy.selected) {
+    const cachedProxy = client.getQueryData<ProxyStatusResponse | null>(queryKeys.proxy());
+    const proxy =
+      cachedProxy !== undefined
+        ? cachedProxy
+        : await unwrapApi<ProxyStatusResponse>(
+            apiClient.GET("/api/proxy", { signal }),
+            "/proxy",
+            "GET",
+          );
+    if (!proxy?.active || !proxy.running || !proxy.selected) {
       return { label: "延迟 —", detail: "当前代理未连接" };
     }
     const result = await unwrapApi<ProxyDelayResponse>(
-      apiClient.POST("/api/proxy/delay", { body: { node_id: proxy.selected } }),
+      apiClient.POST("/api/proxy/delay", { body: { node_id: proxy.selected }, signal }),
       "/proxy/delay",
       "POST",
     );
-    const current = await unwrapApi<ProxyStatusResponse>(
-      apiClient.GET("/api/proxy"),
-      "/proxy",
-      "GET",
-    );
+    if (signal?.aborted) return null;
+    const latestProxy = client.getQueryData<ProxyStatusResponse | null>(queryKeys.proxy());
     if (
-      !current.active ||
-      !current.running ||
-      current.selected !== proxy.selected ||
-      current.revision !== proxy.revision
+      latestProxy !== undefined &&
+      (!latestProxy?.active ||
+        !latestProxy.running ||
+        latestProxy.selected !== proxy.selected ||
+        latestProxy.revision !== proxy.revision)
     ) {
       return null;
     }
@@ -65,6 +70,7 @@ async function fetchNetworkLatency(): Promise<LatencySample | null> {
       detail: "当前节点测速未成功，点击重试",
     };
   } catch {
+    if (signal?.aborted) return null;
     return {
       label: "延迟不可用",
       detail: "无法测量当前节点延迟，点击重试",
@@ -77,12 +83,13 @@ export function useNetworkLatency({ enabled, revision, selected }: NetworkLatenc
   const client = useQueryClient();
   const windowVisible = useWorkbenchStore((state) => state.windowVisible);
   const queryKey = [...queryKeys.proxy(), "delay", revision ?? "", selected ?? ""] as const;
+  const active = Boolean(enabled && windowVisible);
 
   const { data: sample = null, isFetching } = useQuery({
     queryKey,
-    enabled: Boolean(enabled && windowVisible),
-    queryFn: fetchNetworkLatency,
-    refetchInterval: windowVisible ? 30_000 : false,
+    enabled: active,
+    queryFn: ({ signal }) => fetchNetworkLatency(client, signal),
+    refetchInterval: active ? 30_000 : false,
     refetchIntervalInBackground: false,
     staleTime: 0,
     retry: false,
@@ -108,7 +115,7 @@ export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyPr
   return (
     <button
       type="button"
-      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 font-mono tabular-nums whitespace-nowrap min-h-[22px] h-[22px] px-1.5 border-0 rounded-[6px] bg-transparent text-inherit text-2xs cursor-[var(--control-cursor,pointer)] transition-colors duration-[60ms] hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45"
+      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 font-mono tabular-nums whitespace-nowrap min-h-[22px] h-[22px] px-1.5 border-0 rounded-sm bg-transparent text-inherit text-xs cursor-[var(--control-cursor,pointer)] transition-colors duration-[60ms] hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45"
       aria-label={`网络延迟：${enabled ? displaySample?.label || "检测中" : "未连接"}`}
       title={
         enabled

@@ -63,7 +63,7 @@ func TestStorageRecoveryKeepsHostAccessAndBlocksEnvironmentMutations(t *testing.
 		}
 	}
 	for _, endpoint := range []string{
-		"/api/start", "/api/stop", "/api/settings", "/api/projects/open", "/api/environment/resources",
+		"/api/start", "/api/stop", "/api/restart", "/api/settings", "/api/projects/open", "/api/environment/resources",
 		"/api/environment/storage", "/api/environment/update", "/api/environment/initialization",
 		"/api/browser/open", "/api/input", "/api/input/paste/start",
 	} {

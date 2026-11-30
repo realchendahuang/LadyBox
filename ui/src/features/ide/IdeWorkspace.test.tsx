@@ -1,13 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { forwardRef, useImperativeHandle } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useIdeStore } from "../../stores/ide";
+import type { WorkbenchRemoteHandle } from "../../types/workbench";
+import { IdeViewportPool } from "./IdeViewportPool";
 import { IdeWorkspaceView } from "./IdeWorkspaceView";
 
 const mockGet = vi.fn<(path: string) => Promise<unknown>>();
 const mockPost = vi.fn<(path: string, body?: unknown) => Promise<unknown>>();
 
 vi.mock("../../api", () => ({
+  api: vi.fn(async () => []),
   apiClient: {
     GET: async (url: string) => ({
       data: await mockGet(url),
@@ -19,15 +23,32 @@ vi.mock("../../api", () => ({
     }),
   },
   unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
+  native: vi.fn(async () => undefined),
+  nativeAvailable: () => false,
 }));
 
 vi.mock("../remote/RemoteView", () => ({
-  RemoteView: ({ visible }: { visible: boolean }) => (
-    <div data-testid="drawer-remote-view" data-visible={String(visible)} />
+  RemoteView: forwardRef<WorkbenchRemoteHandle & { syncSize?: () => void }, { visible: boolean }>(
+    function MockRemoteView({ visible }, ref) {
+      useImperativeHandle(
+        ref,
+        () => ({
+          focus: vi.fn(),
+          edit: vi.fn().mockReturnValue(true),
+          copy: vi.fn().mockResolvedValue(undefined),
+          paste: vi.fn().mockResolvedValue(undefined),
+          pasteText: vi.fn(),
+          transfer: vi.fn(),
+          syncSize: vi.fn(),
+        }),
+        [],
+      );
+      return <div data-testid="drawer-remote-view" data-visible={String(visible)} />;
+    },
   ),
 }));
 
-function buildWorkspaceElement(settingsOpen = false) {
+function buildWorkspaceElement(settingsOpen = false, onNotify: (msg: string) => void = vi.fn()) {
   return (
     <IdeWorkspaceView
       ideStatus={{
@@ -49,19 +70,19 @@ function buildWorkspaceElement(settingsOpen = false) {
       onOpenProject={vi.fn()}
       onManageAccounts={vi.fn()}
       onOpenSettings={vi.fn()}
-      onNotify={vi.fn()}
+      onNotify={onNotify}
       onFallbackClipboard={vi.fn()}
     />
   );
 }
 
-function renderWorkspace(settingsOpen = false) {
+function renderWorkspace(settingsOpen = false, onNotify: (msg: string) => void = vi.fn()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const result = render(
     <QueryClientProvider client={client}>
-      {buildWorkspaceElement(settingsOpen)}
+      {buildWorkspaceElement(settingsOpen, onNotify)}
     </QueryClientProvider>,
   );
   return {
@@ -69,7 +90,7 @@ function renderWorkspace(settingsOpen = false) {
     rerenderSettings: (nextOpen: boolean) =>
       result.rerender(
         <QueryClientProvider client={client}>
-          {buildWorkspaceElement(nextOpen)}
+          {buildWorkspaceElement(nextOpen, onNotify)}
         </QueryClientProvider>,
       ),
   };
@@ -172,8 +193,8 @@ describe("IdeWorkspaceView", () => {
     });
     expect(container.querySelector("iframe")?.getAttribute("src")).toBe(initialSrc);
 
-    // 2. Clicking "+ New Conversation" sends newSession RPC.
-    fireEvent.click(screen.getByRole("button", { name: /New Conversation/i }));
+    // 2. Clicking "新建对话" sends newSession RPC.
+    fireEvent.click(screen.getByRole("button", { name: /^新建对话/ }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
         project: "/host/alpha",
@@ -201,19 +222,111 @@ describe("IdeWorkspaceView", () => {
     const ticketsAfter = mockPost.mock.calls.filter(([url]) => url === "/api/ide/ticket").length;
     expect(ticketsAfter).toBe(ticketsBefore);
 
-    // 5. Toggling Open IDE posts /api/ide/mode {"mode":"ide"}
-    fireEvent.click(screen.getByRole("button", { name: /Open IDE/i }));
+    // 5. Toggling 切换 IDE posts /api/ide/mode {"mode":"ide"} + /api/ide/command setLayoutMode in-place without invalidating warm pool
+    fireEvent.click(screen.getByRole("button", { name: /切换 IDE/ }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/ide/mode", {
         mode: "ide",
         project: "/host/alpha",
       });
+      expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
+        project: "/host/alpha",
+        method: "setLayoutMode",
+        params: { mode: "ide" },
+      });
+    });
+    expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    expect(useIdeStore.getState().layoutMode).toBe("ide");
+
+    // 6. Unified code-server workspace removes classic terminal mode and routes terminal buttons directly to code-server built-in terminal RPCs
+    expect(screen.queryByRole("button", { name: "经典终端" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "终端" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
+        project: "/host/alpha",
+        method: "toggleTerminal",
+      });
     });
 
-    // 6. Switching to classic mode sets useIdeStore.workspaceMode = "classic".
-    fireEvent.click(screen.getByRole("button", { name: "经典终端" }));
-    expect(useIdeStore.getState().workspaceMode).toBe("classic");
-    expect(useIdeStore.getState().workspaceModeExplicit).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.queryByRole("menuitem", { name: "切换到经典终端模式" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建内置终端" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
+        project: "/host/alpha",
+        method: "newTerminal",
+      });
+    });
+  });
+
+  it("wires IdeSidebar project terminal shortcut and registered workspace actions to code-server built-in terminal RPCs", async () => {
+    let registeredActions: {
+      newConversation: () => void;
+      toggleLayoutMode: () => void;
+      toggleTerminal: () => void;
+      newTerminal: () => void;
+      selectProject: (project: string) => void;
+    } | null = null;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          running
+          busy={false}
+          accounts={[]}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+          onRegisterActions={(actions) => {
+            registeredActions = actions;
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    });
+
+    // 1. Clicking project terminal quick button in IdeSidebar switches to project (if needed) and calls toggleTerminal RPC
+    fireEvent.click(await screen.findByRole("button", { name: "在 alpha 打开终端" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
+        project: "/host/alpha",
+        method: "toggleTerminal",
+      });
+    });
+
+    // 2. Registered keyboard bridge actions route toggleTerminal & newTerminal straight to code-server RPC
+    expect(registeredActions).not.toBeNull();
+    act(() => {
+      registeredActions?.newTerminal();
+    });
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
+        project: "/host/alpha",
+        method: "newTerminal",
+      });
+    });
   });
 
   it("hides active pooled iframe without unmounting when settingsOpen is true and restores it on close", async () => {
@@ -242,5 +355,1192 @@ describe("IdeWorkspaceView", () => {
     expect(frameAfterClose).toBe(frameBefore);
     expect(frameAfterClose?.className.split(/\s+/)).toContain("visible");
     expect(frameAfterClose?.className.split(/\s+/)).not.toContain("invisible");
+  });
+
+  it("renders VirtioFS upgrade card and sshfs tooltip in IdeSidebar when upgrade is available", async () => {
+    const onRestartEnvironment = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          running
+          busy={false}
+          projectMountModes={{ "/host/alpha": "virtiofs", "/host/beta": "sshfs" }}
+          virtiofsUpgradeAvailable
+          onRestartEnvironment={onRestartEnvironment}
+          accounts={[]}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "beta" })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "alpha" })).toHaveAttribute("title", "/host/alpha");
+    expect(screen.getByRole("button", { name: "beta" })).toHaveAttribute("title", "/host/beta");
+
+    const restartBtn = screen.getByRole("button", { name: "重启提速" });
+    fireEvent.click(restartBtn);
+    expect(onRestartEnvironment).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens grouped official subscription and custom provider menu from sidebar trigger", async () => {
+    const onManageProviders = vi.fn();
+    const onManageAccounts = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          accounts={[]}
+          providersState={{
+            active_mode: "subscription",
+            active_provider_id: "",
+            bridge_running: false,
+            providers: [],
+            presets: [],
+          }}
+          onManageProviders={onManageProviders}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={onManageAccounts}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const trigger = await screen.findByRole("button", { name: "默认账号（未登录）" });
+    fireEvent.click(trigger);
+    expect(screen.getByText("Claude 官方订阅")).toBeInTheDocument();
+    expect(screen.getByText("自定义供应商")).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "添加自定义供应商" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "管理供应商…" }));
+    expect(onManageProviders).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders zero-project empty state without infinite spinner and disables project-bound actions", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/api/ide/projects/sessions") {
+        return { active_project: "", updated_at: "2026-11-29T12:00:00Z", projects: [] };
+      }
+      return {};
+    });
+    const onOpenProject = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "",
+            active_account_id: "default",
+          }}
+          selectedProject=""
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          accounts={[]}
+          browserTabs={[]}
+          onOpenProject={onOpenProject}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("尚未连接工作项目")).toBeInTheDocument();
+    expect(screen.queryByText(/正在启动/)).toBeNull();
+    expect(screen.getByRole("button", { name: /^新建对话/ })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.getByRole("menuitem", { name: "重新连接当前视图" })).toBeDisabled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "工作区菜单" })).toBeNull();
+
+    const addButtons = screen.getAllByRole("button", { name: /添加第一个项目/ });
+    fireEvent.click(addButtons.at(-1) as HTMLElement);
+    expect(onOpenProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("invalidates warm pool on unmount and defers cold-open command until iframe onLoad with folder_socket_not_ready retry", async () => {
+    let betaCommandCalls = 0;
+    mockPost.mockImplementation(async (url: string, body?: unknown) => {
+      if (url === "/api/ide/ticket") {
+        const req = (body ?? {}) as { project?: string };
+        const proj = req.project || "/host/alpha";
+        return {
+          url: `http://localhost:18444/?ticket=tok-${proj.split("/").at(-1)}`,
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: proj,
+          guest_folder: `/workspace/${proj.split("/").at(-1)}`,
+          mode: "pure",
+          expires_at: "2026-11-29T12:05:00Z",
+        };
+      }
+      if (url === "/api/ide/command") {
+        const req = (body ?? {}) as { project?: string; method?: string };
+        if (req.project === "/host/beta" && req.method === "newSession") {
+          betaCommandCalls += 1;
+          if (betaCommandCalls === 1) {
+            throw new Error("folder_socket_not_ready");
+          }
+        }
+        return { ok: true };
+      }
+      return { ok: true };
+    });
+
+    const onManageProject = vi.fn();
+    const onActiveProjectChange = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const { container, unmount } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          accounts={[]}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageProject={onManageProject}
+          onActiveProjectChange={onActiveProjectChange}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    });
+
+    // Empty-session expanded project shows gentle hint
+    expect(screen.getByText("暂无历史对话")).toBeInTheDocument();
+
+    // Project row menu triggers onManageProject for edit & remove
+    fireEvent.click(screen.getByRole("button", { name: "管理项目 beta" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑项目…" }));
+    expect(onManageProject).toHaveBeenCalledWith("/host/beta", "edit");
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "beta" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "移除项目…" }));
+    expect(onManageProject).toHaveBeenCalledWith("/host/beta", "remove");
+
+    // Cold-opening beta via "在 beta 新建对话" queues newSession until beta iframe onLoad
+    fireEvent.click(screen.getByRole("button", { name: "在 beta 新建对话" }));
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    });
+    expect(onActiveProjectChange).toHaveBeenCalledWith("/host/beta");
+    expect(betaCommandCalls).toBe(0);
+
+    const betaFrame = [...container.querySelectorAll("iframe")].find((el) =>
+      el.getAttribute("title")?.includes("beta"),
+    );
+    expect(betaFrame).toBeTruthy();
+    fireEvent.load(betaFrame as HTMLIFrameElement);
+
+    // First attempt hits folder_socket_not_ready, retries automatically and succeeds
+    await waitFor(
+      () => {
+        expect(betaCommandCalls).toBe(2);
+      },
+      { timeout: 2500 },
+    );
+
+    // Unmounting invalidates warm pool so remounting never reuses a consumed one-time ticket
+    expect(useIdeStore.getState().pool.length).toBeGreaterThan(0);
+    unmount();
+    expect(useIdeStore.getState().pool).toHaveLength(0);
+  });
+
+  it("ignores initial browser tab hydration and opens drawer on genuine new tab or cage-open-external-url event", async () => {
+    const onBrowserAction = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const baseProps = {
+      ideStatus: {
+        available: true,
+        running: true,
+        mode: "pure" as const,
+        origin: "http://localhost:18444",
+        port: 18444,
+        active_project: "/host/alpha",
+        active_account_id: "default",
+      },
+      selectedProject: "/host/alpha",
+      sidebarCollapsed: false,
+      settingsOpen: false,
+      ready: true,
+      busy: false,
+      accounts: [],
+      onBrowserAction,
+      onOpenProject: vi.fn(),
+      onManageAccounts: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onNotify: vi.fn(),
+      onFallbackClipboard: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView {...baseProps} browserTabs={[]} />
+      </QueryClientProvider>,
+    );
+
+    // Hydrating from empty [] -> initial default tab must NOT falsely pop open the drawer
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          browserTabs={[
+            { id: "tab-default", kind: "web", url: "https://www.bing.com/", title: "Bing" },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // A genuine post-hydration new tab opens the drawer
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          browserTabs={[
+            { id: "tab-default", kind: "web", url: "https://www.bing.com/", title: "Bing" },
+            { id: "tab-oauth", kind: "web", url: "https://claude.ai/oauth", title: "Claude" },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+
+    // Close drawer, then dispatch cage-open-external-url from macOS native shell
+    useIdeStore.getState().setBrowserDrawerOpen(false);
+    window.dispatchEvent(
+      new CustomEvent("cage-open-external-url", { detail: { url: "javascript:alert(1)" } }),
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+    expect(onBrowserAction).not.toHaveBeenCalled();
+
+    window.dispatchEvent(
+      new CustomEvent("cage-open-external-url", {
+        detail: { url: "http://localhost:5173/preview" },
+      }),
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+    expect(onBrowserAction).toHaveBeenCalledWith("/browser/new", {
+      url: "http://localhost:5173/preview",
+      incognito: false,
+    });
+  });
+
+  it("syncs host semantic theme colors (surface/chrome/border/accent) to guest immediately on ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = renderWorkspace();
+      await vi.waitFor(() => {
+        expect(container.querySelectorAll("iframe")).toHaveLength(1);
+      });
+      fireEvent.load(container.querySelector("iframe") as HTMLIFrameElement);
+
+      // Fires immediately (0ms timer) with semantic theme colors
+      await vi.advanceTimersByTimeAsync(10);
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/ide/command",
+        expect.objectContaining({
+          project: "/host/alpha",
+          method: "syncTheme",
+          params: expect.objectContaining({
+            colors: expect.objectContaining({
+              surface: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+              chrome: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+              sidebar: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+              ink: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+              border: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+              accent: expect.stringMatching(/^#[0-9a-f]{6}$/i),
+            }),
+          }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps loading skeleton until ladybox:ready postMessage arrives and syncs newly created session highlight & header title", async () => {
+    let sessionList: Array<{ id: string; title: string; updated_at: string }> = [
+      { id: "sess-1", title: "旧对话", updated_at: "2026-11-29T10:00:00Z" },
+    ];
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/api/ide/projects/sessions") {
+        return Promise.resolve({
+          active_project: "/host/alpha",
+          projects: [
+            {
+              workspace: "/host/alpha",
+              name: "alpha",
+              guest_folder: "/workspace/alpha",
+              running: true,
+              session_count: sessionList.length,
+              sessions: sessionList,
+            },
+          ],
+        });
+      }
+      return Promise.resolve({});
+    });
+    mockPost.mockImplementation((url: string, body?: unknown) => {
+      if (url === "/api/ide/ticket") {
+        return Promise.resolve({
+          url: "http://localhost:18444/?ticket=tok-ready",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: "pure",
+          expires_at: "2026-11-29T12:05:00Z",
+        });
+      }
+      if (url === "/api/ide/command") {
+        const req = (body ?? {}) as { method?: string };
+        if (req.method === "newSession") {
+          sessionList = [
+            { id: "sess-2", title: "全新对话标题", updated_at: "2026-11-29T11:00:00Z" },
+            ...sessionList,
+          ];
+          return Promise.resolve({ ok: true, session_id: "sess-2" });
+        }
+        return Promise.resolve({ ok: true });
+      }
+      return Promise.resolve({ ok: true });
+    });
+
+    const { container } = renderWorkspace();
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    });
+    const iframe = container.querySelector("iframe") as HTMLIFrameElement;
+
+    // Bare iframe.load keeps skeleton visible until ladybox:ready arrives
+    fireEvent.load(iframe);
+    expect(screen.getByText(/正在启动 alpha 工作区/)).toBeInTheDocument();
+
+    // Trusted ladybox:ready postMessage matching frameName dismisses skeleton immediately
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://localhost:18444",
+          data: { type: "ladybox:ready", mode: "pure", frameName: iframe.name },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/正在启动 alpha 工作区/)).toBeNull();
+    });
+
+    // Clicking 新建对话 updates activeSessionId and syncs header title
+    fireEvent.click(screen.getByRole("button", { name: "在 alpha 新建对话" }));
+    await waitFor(() => {
+      expect(useIdeStore.getState().activeSessionId).toBe("sess-2");
+      expect(screen.getAllByText("全新对话标题").length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("evicts externally removed activeProject cleanly on sessions refresh without 403 error toast", async () => {
+    let projectsPayload = [
+      {
+        workspace: "/host/alpha",
+        name: "alpha",
+        guest_folder: "/workspace/alpha",
+        running: true,
+        session_count: 0,
+        sessions: [],
+      },
+      {
+        workspace: "/host/beta",
+        name: "beta",
+        guest_folder: "/workspace/beta",
+        running: true,
+        session_count: 0,
+        sessions: [],
+      },
+    ];
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/api/ide/projects/sessions") {
+        return Promise.resolve({
+          active_project: projectsPayload[0]?.workspace ?? "",
+          projects: projectsPayload,
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    const onNotify = vi.fn();
+    const { container } = renderWorkspace(false, onNotify);
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe")).toHaveLength(1);
+      expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+    });
+
+    // External removal deletes /host/alpha; refreshing sessions falls back to /host/beta without error toast
+    projectsPayload = projectsPayload.filter((item) => item.workspace !== "/host/alpha");
+    fireEvent.click(screen.getByRole("button", { name: "刷新对话列表" }));
+    await waitFor(() => {
+      expect(useIdeStore.getState().activeProject).toBe("/host/beta");
+      expect(useIdeStore.getState().pool.some((entry) => entry.project === "/host/alpha")).toBe(
+        false,
+      );
+    });
+    expect(onNotify).not.toHaveBeenCalled();
+  });
+
+  it("shows dismissible offline onboarding guide, browser drawer offline overlay, new-tab button, and sidebar create-project shortcut", async () => {
+    const onManageProviders = vi.fn();
+    const onConfigureProxy = vi.fn();
+    const onCreateProject = vi.fn();
+    const onNewBrowserTab = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          setupProxy
+          networkMode="offline"
+          accountSignedIn={false}
+          accounts={[]}
+          providersState={{
+            active_mode: "subscription",
+            active_provider_id: "",
+            bridge_running: false,
+            providers: [],
+            presets: [],
+          }}
+          browserTabs={[
+            { id: "tab-bing", kind: "web", url: "https://www.bing.com/", title: "Bing" },
+          ]}
+          activeBrowserTabId="tab-bing"
+          onOpenProject={vi.fn()}
+          onCreateProject={onCreateProject}
+          onManageAccounts={vi.fn()}
+          onManageProviders={onManageProviders}
+          onConfigureProxy={onConfigureProxy}
+          onNewBrowserTab={onNewBrowserTab}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1. Offline & unsigned onboarding guide renders with both CTAs and dismiss button
+    const guide = await screen.findByRole("region", { name: "首次使用引导" });
+    expect(guide).toHaveTextContent("离线模式 · 未登录");
+    expect(guide).not.toHaveTextContent("Magpie");
+    fireEvent.click(screen.getByRole("button", { name: "配置自定义供应商" }));
+    expect(onManageProviders).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
+    expect(onConfigureProxy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "关闭引导提示" }));
+    expect(screen.queryByRole("region", { name: "首次使用引导" })).toBeNull();
+
+    // 2. Sidebar "+" button goes directly to create project handler
+    fireEvent.click(screen.getByRole("button", { name: "添加项目" }));
+    expect(onCreateProject).toHaveBeenCalledTimes(1);
+
+    // 3. Browser drawer shows offline status for non-local URL and provides "+" new tab button
+    act(() => {
+      useIdeStore.getState().setBrowserDrawerOpen(true);
+    });
+    expect(await screen.findByText("离线模式")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新建标签页" }));
+    expect(onNewBrowserTab).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
+    expect(onConfigureProxy).toHaveBeenCalledTimes(2);
+  });
+
+  it("defers onboarding guide until state hydrates and matches secondary CTA across network modes", async () => {
+    const onOpenSafety = vi.fn();
+    const onManageAccounts = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const commonProps = {
+      ideStatus: {
+        available: true,
+        running: true,
+        mode: "pure" as const,
+        origin: "http://localhost:18444",
+        port: 18444,
+        active_project: "/host/alpha",
+        active_account_id: "default",
+      },
+      selectedProject: "/host/alpha",
+      sidebarCollapsed: false,
+      settingsOpen: false,
+      busy: false,
+      setupProxy: false,
+      accountSignedIn: false,
+      accounts: [] as const,
+      providersState: {
+        active_mode: "subscription" as const,
+        active_provider_id: "",
+        bridge_running: false,
+        providers: [],
+        presets: [],
+      },
+      browserTabs: [],
+      onOpenProject: vi.fn(),
+      onManageAccounts,
+      onManageProviders: vi.fn(),
+      onOpenSafety,
+      onOpenSettings: vi.fn(),
+      onNotify: vi.fn(),
+      onFallbackClipboard: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView {...commonProps} ready accountsLoaded={false} networkMode="open" />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("region", { name: "首次使用引导" })).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView {...commonProps} ready accountsLoaded networkMode="closed" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "配置自定义供应商" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看网络检查" }));
+    expect(onOpenSafety).toHaveBeenCalledTimes(1);
+    expect(onManageAccounts).not.toHaveBeenCalled();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView {...commonProps} ready accountsLoaded networkMode="open" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "管理 Claude 账号" }));
+    expect(onManageAccounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports keyboard Escape focus restoration on IdeHeader workspace menu and guards toggleLayoutMode against double-clicks", async () => {
+    let resolveMode!: (value: unknown) => void;
+    mockPost.mockImplementation((url: string, body?: unknown) => {
+      if (url === "/api/ide/ticket") {
+        const req = (body ?? {}) as { project?: string };
+        const proj = req.project || "/host/alpha";
+        return Promise.resolve({
+          url: `http://localhost:18444/?ticket=tok-${proj.split("/").at(-1)}`,
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: proj,
+          guest_folder: `/workspace/${proj.split("/").at(-1)}`,
+          mode: "pure",
+          expires_at: "2026-11-29T12:05:00Z",
+        });
+      }
+      if (url === "/api/ide/mode") {
+        return new Promise((resolve) => {
+          resolveMode = resolve;
+        });
+      }
+      return Promise.resolve({ ok: true });
+    });
+
+    const { container } = renderWorkspace();
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    });
+
+    // Double-clicking 切换 IDE only issues one /api/ide/mode request while in-flight
+    const toggleBtn = screen.getByRole("button", { name: /切换 IDE/ });
+    fireEvent.click(toggleBtn);
+    fireEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(mockPost.mock.calls.filter(([url]) => url === "/api/ide/mode")).toHaveLength(1);
+    });
+    resolveMode({ ok: true, mode: "ide" });
+    await waitFor(() => {
+      expect(useIdeStore.getState().layoutMode).toBe("ide");
+    });
+
+    // Menu keyboard navigation & Escape returns focus to trigger
+    const menuTrigger = screen.getByRole("button", { name: "工作区菜单" });
+    fireEvent.click(menuTrigger);
+    const menu = screen.getByRole("menu", { name: "工作区菜单" });
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "工作区菜单" })).toBeNull();
+    expect(document.activeElement).toBe(menuTrigger);
+
+    // Breadcrumb labels expose title attributes for truncated project/session names
+    const breadcrumb = screen.getByRole("navigation", { name: "当前工作区位置" });
+    expect(breadcrumb.querySelector('span[title="alpha"]')).not.toBeNull();
+    expect(breadcrumb.querySelector('span[title="新对话"]')).not.toBeNull();
+    fireEvent.click(screen.getByText("Fix sidebar bug"));
+    await waitFor(() => {
+      expect(breadcrumb.querySelector('span[title="Fix sidebar bug"]')).not.toBeNull();
+    });
+  });
+
+  it("closes drawer tabs via close button, unmounts drawer immediately when workspaceVisible becomes false, and preserves classic remoteRef", async () => {
+    const onCloseBrowserTab = vi.fn();
+    const remoteRef: { current: WorkbenchRemoteHandle | null } = { current: null };
+    const tabs = [
+      { id: "tab-1", kind: "web", url: "http://localhost:3000", title: "Local App" },
+      { id: "tab-2", kind: "web", url: "http://localhost:8080", title: "Docs" },
+    ];
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const renderView = (workspaceVisible: boolean) => (
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          workspaceVisible={workspaceVisible}
+          ready
+          busy={false}
+          accounts={[]}
+          browserTabs={tabs}
+          activeBrowserTabId="tab-1"
+          remoteRef={remoteRef}
+          onCloseBrowserTab={onCloseBrowserTab}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderView(true));
+    act(() => {
+      useIdeStore.getState().setBrowserDrawerOpen(true);
+    });
+
+    const closeTabBtn = await screen.findByRole("button", { name: "关闭标签页 Local App" });
+    fireEvent.click(closeTabBtn);
+    expect(onCloseBrowserTab).toHaveBeenCalledWith(tabs[0]);
+    await waitFor(() => {
+      expect(screen.getByTestId("drawer-remote-view")).toHaveAttribute("data-visible", "true");
+    });
+
+    // Simulate classic mode claiming remoteRef before drawer unmounts on workspaceVisible=false
+    const classicHandle: WorkbenchRemoteHandle = {
+      focus: vi.fn(),
+      edit: vi.fn().mockReturnValue(true),
+      copy: vi.fn().mockResolvedValue(undefined),
+      paste: vi.fn().mockResolvedValue(undefined),
+      pasteText: vi.fn(),
+      transfer: vi.fn(),
+    };
+    remoteRef.current = classicHandle;
+
+    rerender(renderView(false));
+    expect(screen.queryByTestId("drawer-remote-view")).toBeNull();
+    expect(remoteRef.current).toBe(classicHandle);
+  });
+
+  it("renders official account switching label cleanly in IdeViewportPool without subtitles", () => {
+    render(
+      <IdeViewportPool
+        pool={[]}
+        activeProject="/host/alpha"
+        ideRunning
+        sourceSwitching
+        switchingLabel="正在切换 Claude 账号…"
+        onFrameLoaded={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("正在切换 Claude 账号…")).toBeInTheDocument();
+    expect(screen.queryByText(/自定义供应商桥接/)).toBeNull();
+  });
+
+  it("resets browser tab hydration across Stop -> Start, restores remoteRef when returning to open drawer, and exposes drawer downloads & a11y semantics", async () => {
+    const remoteRef: { current: WorkbenchRemoteHandle | null } = { current: null };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const baseProps = {
+      ideStatus: {
+        available: true,
+        running: true,
+        mode: "pure" as const,
+        origin: "http://localhost:18444",
+        port: 18444,
+        active_project: "/host/alpha",
+        active_account_id: "default",
+      },
+      selectedProject: "/host/alpha",
+      sidebarCollapsed: false,
+      settingsOpen: false,
+      busy: false,
+      accounts: [],
+      remoteRef,
+      downloads: [
+        {
+          id: "dl-1",
+          name: "report.pdf",
+          state: "saved",
+          target: "desktop",
+        },
+      ],
+      onOpenProject: vi.fn(),
+      onManageAccounts: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onNotify: vi.fn(),
+      onFallbackClipboard: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          ready
+          running
+          workspaceVisible
+          browserTabs={[{ id: "tab-old", kind: "web", url: "https://example.com/", title: "Old" }]}
+          activeBrowserTabId="tab-old"
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1. Stop -> Start with brand-new Chromium tab.id, plus cold-start 1->1 target replacement
+    // (e.g. about:blank -> restored home page), must NOT auto-open a previously closed drawer
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          ready={false}
+          running={false}
+          workspaceVisible
+          browserTabs={[]}
+        />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          ready
+          running
+          workspaceVisible
+          browserTabs={[{ id: "tab-blank", kind: "web", url: "about:blank", title: "about:blank" }]}
+          activeBrowserTabId="tab-blank"
+        />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          ready
+          running
+          workspaceVisible
+          browserTabs={[
+            { id: "tab-fresh", kind: "web", url: "https://www.bing.com/", title: "Bing" },
+          ]}
+          activeBrowserTabId="tab-fresh"
+        />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // 2. Open drawer and verify BrowserDownloads entry, zoom reset aria-label, tablist/tab semantics, and sidebar aria-current
+    act(() => {
+      useIdeStore.getState().setBrowserDrawerOpen(true);
+    });
+    const downloadsBtn = await screen.findByRole("button", { name: "浏览器下载" });
+    expect(downloadsBtn.closest(".navigation-row")).not.toBeNull();
+    fireEvent.click(downloadsBtn);
+    expect(await screen.findByRole("dialog", { name: "下载文件" })).toBeInTheDocument();
+    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: "重置缩放至 100%" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "抽屉浏览器标签页" })).toBeInTheDocument();
+    const tabEl = screen.getByRole("tab", { name: "Bing" });
+    expect(tabEl).toHaveAttribute("aria-selected", "true");
+
+    // Sidebar session aria-current marks the active session
+    const sessBtn = await screen.findByRole("button", { name: /Fix sidebar bug/ });
+    fireEvent.click(sessBtn);
+    await waitFor(() => {
+      expect(sessBtn).toHaveAttribute("aria-current", "page");
+    });
+
+    // 3. Returning from Classic Mode restores remoteRef even if Classic cleanup nulled remoteRef.current
+    await waitFor(() => {
+      expect(remoteRef.current).not.toBeNull();
+    });
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          ready
+          running
+          workspaceVisible={false}
+          browserTabs={[
+            { id: "tab-fresh", kind: "web", url: "https://www.bing.com/", title: "Bing" },
+          ]}
+          activeBrowserTabId="tab-fresh"
+        />
+      </QueryClientProvider>,
+    );
+    remoteRef.current = null;
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          ready
+          running
+          workspaceVisible
+          browserTabs={[
+            { id: "tab-fresh", kind: "web", url: "https://www.bing.com/", title: "Bing" },
+          ]}
+          activeBrowserTabId="tab-fresh"
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(remoteRef.current).not.toBeNull();
+    });
+  });
+
+  it("maps exitNodes names in IdeSidebar, matches adopted profile_id, and routes account switches through atomic_switch", async () => {
+    const onAtomicSwitchAccount = vi.fn(async () => undefined);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const hexNodeA = "a1b2c3d4e5f60718293a4b5c";
+    const hexNodeMissing = "f0e1d2c3b4a5968778695a4b";
+
+    render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "adopted-guest-prof",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          accounts={[
+            {
+              id: "acct-adopted",
+              profile_id: "adopted-guest-prof",
+              email: "adopted@example.com",
+              label: "主力账号",
+              source: "managed",
+              status: "ready",
+              enabled: true,
+              bound_exit_node: hexNodeA,
+            },
+            {
+              id: "acct-second",
+              email: "second@example.com",
+              label: "日本专线号",
+              source: "managed",
+              status: "ready",
+              enabled: true,
+              bound_exit_node: hexNodeMissing,
+            },
+          ]}
+          exitNodes={[{ id: hexNodeA, name: "东京住宅 01" }]}
+          onAtomicSwitchAccount={onAtomicSwitchAccount}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Bottom account trigger recognizes adopted account via profile_id
+    const trigger = await screen.findByRole("button", { name: "主力账号" });
+    fireEvent.click(trigger);
+
+    // Displays resolved human-readable node name and friendly fallback instead of raw 24-hex IDs
+    expect(screen.getByText("绑定节点：东京住宅 01")).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(hexNodeA))).toBeNull();
+    expect(screen.queryByText(new RegExp(hexNodeMissing))).toBeNull();
+    expect(screen.getByText("绑定节点：已绑定节点（当前订阅未找到）")).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /主力账号.*当前/ })).toBeInTheDocument();
+
+    // Switching to another bound account uses atomic_switch instead of raw /api/ide/account
+    fireEvent.click(screen.getByRole("menuitem", { name: /日本专线号/ }));
+    await waitFor(() => {
+      expect(onAtomicSwitchAccount).toHaveBeenCalledWith("acct-second");
+    });
+    expect(mockPost.mock.calls.some(([url]) => url === "/api/ide/account")).toBe(false);
+  });
+
+  it("keeps browser drawer auto-open working for running 0 -> 1 tabs after all tabs are closed", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const baseProps = {
+      ideStatus: {
+        available: true,
+        running: true,
+        mode: "pure" as const,
+        origin: "http://localhost:18444",
+        port: 18444,
+        active_project: "/host/alpha",
+        active_account_id: "default",
+      },
+      selectedProject: "/host/alpha",
+      sidebarCollapsed: false,
+      settingsOpen: false,
+      ready: true,
+      running: true,
+      workspaceVisible: true,
+      busy: false,
+      accounts: [],
+      onOpenProject: vi.fn(),
+      onManageAccounts: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onNotify: vi.fn(),
+      onFallbackClipboard: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          browserTabs={[{ id: "tab-initial", kind: "web", url: "https://bing.com", title: "Bing" }]}
+          activeBrowserTabId="tab-initial"
+        />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // User closes all browser tabs (1 -> 0) while VM remains running & ready
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView {...baseProps} browserTabs={[]} />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // Later OAuth / xdg-open creates first tab (0 -> 1): drawer MUST auto-open
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          {...baseProps}
+          browserTabs={[
+            { id: "tab-oauth", kind: "web", url: "https://claude.ai/login", title: "Login" },
+          ]}
+          activeBrowserTabId="tab-oauth"
+        />
+      </QueryClientProvider>,
+    );
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+  });
+
+  it("prevents stale cold-project tickets from hijacking activeProject, blocks zombie writes on unmount, and deduplicates rapid newConversation clicks", async () => {
+    let resolveBetaTicket!: (value: unknown) => void;
+    let resolveNewSession!: (value: unknown) => void;
+    let newSessionCalls = 0;
+
+    mockPost.mockImplementation((url: string, body?: unknown) => {
+      const req = (body ?? {}) as { project?: string; method?: string; mode?: string };
+      if (url === "/api/ide/ticket") {
+        if (req.project === "/host/beta") {
+          return new Promise((resolve) => {
+            resolveBetaTicket = resolve;
+          });
+        }
+        return Promise.resolve({
+          url: `http://localhost:18444/?ticket=tok-alpha&folder=${encodeURIComponent(req.project || "/host/alpha")}`,
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: req.project || "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: req.mode || "pure",
+          expires_at: "2026-11-21T12:05:00Z",
+        });
+      }
+      if (url === "/api/ide/command" && req.method === "newSession") {
+        newSessionCalls += 1;
+        return new Promise((resolve) => {
+          resolveNewSession = resolve;
+        });
+      }
+      return Promise.resolve({ ok: true });
+    });
+
+    const { unmount } = renderWorkspace();
+
+    await waitFor(() => {
+      expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+
+    // Double-click "新建对话" while in-flight: must only send one newSession command
+    const newConvBtn = screen.getByRole("button", { name: /^新建对话/ });
+    fireEvent.click(newConvBtn);
+    fireEvent.click(newConvBtn);
+    await waitFor(() => {
+      expect(newSessionCalls).toBe(1);
+    });
+    resolveNewSession({ ok: true });
+
+    // Switch to cold project beta (slow ticket), then immediately switch back to warm alpha
+    fireEvent.click(screen.getByRole("button", { name: "beta" }));
+    await waitFor(() => {
+      expect(resolveBetaTicket).toBeTypeOf("function");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "alpha" }));
+    expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+
+    // Stale beta ticket resolves late: must NOT hijack activeProject back to beta or pollute pool
+    await act(async () => {
+      resolveBetaTicket({
+        url: "http://localhost:18444/?ticket=tok-beta-stale",
+        origin: "http://localhost:18444",
+        port: 18444,
+        project: "/host/beta",
+        guest_folder: "/workspace/beta",
+        mode: "pure",
+        expires_at: "2026-11-21T12:05:00Z",
+      });
+      await Promise.resolve();
+    });
+    expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+    expect(useIdeStore.getState().pool.map((item) => item.project)).toEqual(["/host/alpha"]);
+
+    // Unmount with an in-flight ticket: late resolution must NOT re-populate cleared pool
+    resolveBetaTicket = undefined as unknown as (value: unknown) => void;
+    fireEvent.click(screen.getByRole("button", { name: "beta" }));
+    await waitFor(() => {
+      expect(resolveBetaTicket).toBeTypeOf("function");
+    });
+    unmount();
+    expect(useIdeStore.getState().pool).toEqual([]);
+    await act(async () => {
+      resolveBetaTicket({
+        url: "http://localhost:18444/?ticket=tok-beta-zombie",
+        origin: "http://localhost:18444",
+        port: 18444,
+        project: "/host/beta",
+        guest_folder: "/workspace/beta",
+        mode: "pure",
+        expires_at: "2026-11-21T12:05:00Z",
+      });
+      await Promise.resolve();
+    });
+    expect(useIdeStore.getState().pool).toEqual([]);
   });
 });

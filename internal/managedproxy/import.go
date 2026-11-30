@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/net/http/httpguts"
@@ -40,6 +42,9 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		Payload []map[string]any `yaml:"payload"`
 	}
 	if yaml.Unmarshal(data, &input) != nil {
+		if looksLikeHTMLResponse("", data) {
+			return nil, nil, errors.New("内容为 HTML 网页而非 Clash/Mihomo 节点配置，请检查订阅链接是否返回了验证页或错误页")
+		}
 		return nil, nil, errors.New("无法读取 YAML，请导入 Clash/Mihomo 节点订阅或配置；暂不支持 Base64 列表或分享链接")
 	}
 	proxies := input.Proxies
@@ -47,47 +52,60 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		proxies = input.Payload
 	}
 	if len(proxies) == 0 || len(proxies) > 3000 {
+		if looksLikeHTMLResponse("", data) {
+			return nil, nil, errors.New("内容为 HTML 网页而非 Clash/Mihomo 节点配置，请检查订阅链接是否返回了验证页或错误页")
+		}
 		return nil, nil, errors.New("配置需要包含 1–3000 个 proxies 节点；仅含远程 provider 的配置请改为导入节点订阅链接")
 	}
 	types := map[string]bool{}
 	for _, k := range strings.Fields("http socks5 ss ssr vmess vless trojan hysteria hysteria2 tuic anytls mieru ssh") {
 		types[k] = true
 	}
-	counts := map[string]int{}
+	rawNames := make([]string, len(proxies))
+	existingRaw := map[string]bool{}
 	keyErrors := make([]error, len(proxies))
 	for i, p := range proxies {
 		// Canonicalize only fields Cage reads or rewrites. Protocol parameters
 		// and opaque maps such as HTTP headers belong to the bundled core.
-		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "udp", "ip-version", "dialer-proxy")
-		name, _ := p["name"].(string)
-		counts[name]++
+		keyErrors[i] = normalizeImportKeys(p, "name", "type", "server", "port", "udp", "ip-version", "dialer-proxy")
+		if name, ok := scalarToString(p["name"]); ok {
+			rawNames[i] = name
+			if strings.TrimSpace(name) != "" && len(name) <= 240 {
+				existingRaw[name] = true
+			}
+		}
 	}
 	issues := make([]NodeIssue, len(proxies))
 	names := map[string]string{}
 	indexes := map[string]int{}
+	usedNames := map[string]bool{}
+	nextSuffix := map[string]int{}
+	validRawCounts := map[string]int{}
 	candidates := make([]Node, 0, len(proxies))
 	for i, p := range proxies {
-		name, _ := p["name"].(string)
-		typ, _ := p["type"].(string)
+		rawName := rawNames[i]
+		typRaw, _ := p["type"].(string)
+		typ := strings.ToLower(strings.TrimSpace(typRaw))
 		server, _ := p["server"].(string)
 		issue := NodeIssue{Index: i + 1}
-		if len(name) <= 240 {
-			issue.Name = name
+		if len(rawName) <= 240 {
+			issue.Name = rawName
 		}
 		if types[typ] {
+			p["type"] = typ
 			issue.Type = typ
 		}
 		switch {
 		case keyErrors[i] != nil:
 			issue.Reason = keyErrors[i].Error()
-		case strings.TrimSpace(name) == "" || len(name) > 240:
+		case strings.TrimSpace(rawName) == "" || len(rawName) > 240:
 			issue.Reason = "节点名称为空或过长"
-		case counts[name] > 1:
-			issue.Reason = "节点名称重复，无法确定代理链引用"
 		case !types[typ]:
 			issue.Reason = "节点协议暂不支持"
-		case server == "" || len(server) > 253:
+		case strings.TrimSpace(server) == "" || len(server) > 253:
 			issue.Reason = "节点服务器缺失或过长"
+		case isIPv6LiteralServer(server):
+			issue.Reason = "节点服务器为纯 IPv6 地址，LadyBox 已强制仅走 IPv4 出口，不支持纯 IPv6 节点"
 		default:
 			if err := normalizeWebSocket(p); err != nil {
 				issue.Reason = err.Error()
@@ -100,11 +118,21 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 					issue.Reason = err.Error()
 				}
 			}
+			if issue.Reason == "" {
+				if err := validateNodePort(p, typ); err != nil {
+					issue.Reason = err.Error()
+				} else if err := validateProtocolRequiredFields(p, typ); err != nil {
+					issue.Reason = err.Error()
+				}
+			}
 		}
 		issues[i] = issue
 		if issue.Reason != "" {
 			continue
 		}
+		validRawCounts[rawName]++
+		name := dedupeNodeName(rawName, usedNames, existingRaw, nextSuffix)
+		issues[i].Name = name
 		h := sha256.Sum256([]byte(sourceID + "\x00" + name))
 		id := hex.EncodeToString(h[:12])
 		names[name], indexes[id] = id, i
@@ -115,10 +143,14 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 		p := n.Config
 		p["name"], p["udp"], p["ip-version"] = n.ID, false, "ipv4"
 		if v, exists := p["dialer-proxy"]; exists {
-			target, ok := v.(string)
+			target, ok := scalarToString(v)
 			if ok && strings.TrimSpace(target) == "" {
 				delete(p, "dialer-proxy")
-			} else if !ok || names[target] == "" {
+			} else if !ok {
+				issues[indexes[n.ID]].Reason = "代理链必须引用同一来源中成功导入的具体节点，不能引用 DIRECT 或选择分组"
+			} else if validRawCounts[target] > 1 {
+				issues[indexes[n.ID]].Reason = "代理链引用的中转节点名称存在重复，无法唯一确定"
+			} else if names[target] == "" {
 				issues[indexes[n.ID]].Reason = "代理链必须引用同一来源中成功导入的具体节点，不能引用 DIRECT 或选择分组"
 			} else {
 				p["dialer-proxy"] = names[target]
@@ -227,6 +259,94 @@ func withoutSSHPrivateKey(p map[string]any) map[string]any {
 	return clone
 }
 
+func scalarToString(raw any) (string, bool) {
+	switch v := raw.(type) {
+	case string:
+		return v, true
+	case int:
+		return strconv.Itoa(v), true
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case uint64:
+		return strconv.FormatUint(v, 10), true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case bool:
+		return strconv.FormatBool(v), true
+	default:
+		return "", false
+	}
+}
+
+func appendNameSuffix(base, suffix string, maxBytes int) string {
+	if len(base)+len(suffix) <= maxBytes {
+		return base + suffix
+	}
+	limit := maxBytes - len(suffix)
+	if limit <= 0 {
+		return suffix
+	}
+	trimmed := base
+	for len(trimmed) > limit {
+		_, size := utf8.DecodeLastRuneInString(trimmed)
+		if size <= 0 {
+			break
+		}
+		trimmed = trimmed[:len(trimmed)-size]
+	}
+	return trimmed + suffix
+}
+
+func dedupeNodeName(rawName string, used, existingRaw map[string]bool, nextSuffix map[string]int) string {
+	if !used[rawName] {
+		used[rawName] = true
+		return rawName
+	}
+	n := nextSuffix[rawName]
+	if n < 2 {
+		n = 2
+	}
+	for {
+		cand := appendNameSuffix(rawName, fmt.Sprintf(" #%d", n), 240)
+		n++
+		if !used[cand] && !existingRaw[cand] {
+			used[cand] = true
+			nextSuffix[rawName] = n
+			return cand
+		}
+	}
+}
+
+func isIPv6LiteralServer(server string) bool {
+	trimmed := strings.TrimSpace(server)
+	trimmed = strings.TrimPrefix(trimmed, "[")
+	trimmed = strings.TrimSuffix(trimmed, "]")
+	addr, err := netip.ParseAddr(trimmed)
+	return err == nil && addr.Is6()
+}
+
+func isEmptyWSPath(raw any) bool {
+	if raw == nil {
+		return true
+	}
+	s, ok := raw.(string)
+	return ok && strings.TrimSpace(s) == ""
+}
+
+func isEmptyWSHeaders(raw any) bool {
+	if raw == nil {
+		return true
+	}
+	switch m := raw.(type) {
+	case map[string]any:
+		return len(m) == 0
+	case map[any]any:
+		return len(m) == 0
+	default:
+		return false
+	}
+}
+
 func normalizeHysteria2(p map[string]any) error {
 	if err := normalizeImportKeys(p, "mport", "ports", "pinSHA256", "fingerprint"); err != nil {
 		return err
@@ -255,6 +375,19 @@ func normalizeHysteria2(p map[string]any) error {
 		p[alias.to] = value
 		delete(p, alias.from)
 	}
+	if rawPorts, exists := p["ports"]; exists {
+		if rawPorts == nil {
+			delete(p, "ports")
+		} else if s, ok := rawPorts.(string); ok && strings.TrimSpace(s) == "" {
+			delete(p, "ports")
+		} else {
+			value, err := hysteria2Ports(rawPorts)
+			if err != nil {
+				return errors.New("Hysteria2 字段 ports 无效，未忽略该字段")
+			}
+			p["ports"] = value
+		}
+	}
 	return nil
 }
 
@@ -273,10 +406,18 @@ func normalizeWebSocket(p map[string]any) error {
 	if err := normalizeImportKeys(p, "ws-path", "ws-headers", "ws-opts", "network"); err != nil {
 		return err
 	}
-	if p["type"] != "vmess" && p["type"] != "vless" && p["type"] != "trojan" {
-		return errors.New("旧 WebSocket 字段仅适用于 VMess、VLESS 或 Trojan 节点")
-	}
-	if p["network"] != "ws" {
+	isWSTransport := (p["type"] == "vmess" || p["type"] == "vless" || p["type"] == "trojan") && p["network"] == "ws"
+	if !isWSTransport {
+		wsPath, hasPath := p["ws-path"]
+		wsHeaders, hasHeaders := p["ws-headers"]
+		if (!hasPath || isEmptyWSPath(wsPath)) && (!hasHeaders || isEmptyWSHeaders(wsHeaders)) {
+			delete(p, "ws-path")
+			delete(p, "ws-headers")
+			return nil
+		}
+		if p["type"] != "vmess" && p["type"] != "vless" && p["type"] != "trojan" {
+			return errors.New("旧 WebSocket 字段仅适用于 VMess、VLESS 或 Trojan 节点")
+		}
 		return errors.New("旧 WebSocket 字段需要显式设置 network: ws，请核对节点传输方式")
 	}
 	opts := map[string]any{}
@@ -352,6 +493,15 @@ func hysteria2Ports(raw any) (string, error) {
 		ports = strings.TrimSpace(v)
 	case int:
 		ports = strconv.Itoa(v)
+	case int64:
+		ports = strconv.FormatInt(v, 10)
+	case uint64:
+		ports = strconv.FormatUint(v, 10)
+	case float64:
+		n := int(v)
+		if float64(n) == v {
+			ports = strconv.Itoa(n)
+		}
 	}
 	parts := strings.Split(strings.ReplaceAll(ports, "/", ","), ",")
 	if ports == "" || len(parts) > 28 {
@@ -385,4 +535,139 @@ func hysteria2Pin(raw any) (string, error) {
 		return "", errors.New("invalid pin")
 	}
 	return hex.EncodeToString(pin), nil
+}
+
+func lookupOptionValue(p map[string]any, canonical string) (any, bool) {
+	want := optionKey(canonical)
+	for k, v := range p {
+		if optionKey(k) == want {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func hasNonEmptyScalarOption(p map[string]any, canonical string) bool {
+	raw, ok := lookupOptionValue(p, canonical)
+	if !ok || raw == nil {
+		return false
+	}
+	switch v := raw.(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case int, int64, uint64, float64:
+		return true
+	default:
+		return false
+	}
+}
+
+func parsePortValue(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, v >= 1 && v <= 65535
+	case int64:
+		return int(v), v >= 1 && v <= 65535
+	case uint64:
+		return int(v), v >= 1 && v <= 65535
+	case float64:
+		n := int(v)
+		return n, float64(n) == v && n >= 1 && n <= 65535
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		return n, err == nil && n >= 1 && n <= 65535
+	default:
+		return 0, false
+	}
+}
+
+func validateNodePort(p map[string]any, typ string) error {
+	raw, exists := p["port"]
+	if !exists || raw == nil || (func() bool { s, ok := raw.(string); return ok && strings.TrimSpace(s) == "" }()) {
+		if (typ == "hysteria" || typ == "hysteria2") && (hasNonEmptyScalarOption(p, "ports") || hasNonEmptyScalarOption(p, "mport")) {
+			return nil
+		}
+		if typ == "mieru" && hasNonEmptyScalarOption(p, "port-range") {
+			return nil
+		}
+		return errors.New("节点端口缺失，必须为 1–65535 整数")
+	}
+	port, ok := parsePortValue(raw)
+	if !ok {
+		return errors.New("节点端口无效，必须为 1–65535 整数")
+	}
+	p["port"] = port
+	return nil
+}
+
+func validateProtocolRequiredFields(p map[string]any, typ string) error {
+	switch typ {
+	case "vmess":
+		if !hasNonEmptyScalarOption(p, "uuid") {
+			return errors.New("VMess 节点缺少必填字段 uuid")
+		}
+		if raw, exists := lookupOptionValue(p, "alterId"); exists && raw != nil {
+			switch v := raw.(type) {
+			case int:
+				if v < 0 {
+					return errors.New("VMess 节点 alterId 无效")
+				}
+			case int64:
+				if v < 0 {
+					return errors.New("VMess 节点 alterId 无效")
+				}
+			case uint64:
+			case float64:
+				if float64(int(v)) != v || v < 0 {
+					return errors.New("VMess 节点 alterId 无效")
+				}
+			case string:
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err != nil || n < 0 {
+					return errors.New("VMess 节点 alterId 无效")
+				}
+			default:
+				return errors.New("VMess 节点 alterId 无效")
+			}
+		}
+	case "vless":
+		if !hasNonEmptyScalarOption(p, "uuid") {
+			return errors.New("VLESS 节点缺少必填字段 uuid")
+		}
+	case "trojan":
+		if !hasNonEmptyScalarOption(p, "password") {
+			return errors.New("Trojan 节点缺少必填字段 password")
+		}
+	case "hysteria2":
+		if !hasNonEmptyScalarOption(p, "password") {
+			return errors.New("Hysteria2 节点缺少必填字段 password")
+		}
+	case "ss":
+		if !hasNonEmptyScalarOption(p, "cipher") || !hasNonEmptyScalarOption(p, "password") {
+			return errors.New("Shadowsocks 节点缺少必填字段 cipher 或 password")
+		}
+	case "ssr":
+		for _, field := range []string{"cipher", "password", "protocol", "obfs"} {
+			if !hasNonEmptyScalarOption(p, field) {
+				return fmt.Errorf("ShadowsocksR 节点缺少必填字段 %s", field)
+			}
+		}
+	case "tuic":
+		hasToken := hasNonEmptyScalarOption(p, "token")
+		hasV5 := hasNonEmptyScalarOption(p, "uuid") && hasNonEmptyScalarOption(p, "password")
+		if !hasToken && !hasV5 {
+			return errors.New("TUIC 节点缺少必填字段 token 或 uuid/password")
+		}
+	case "anytls":
+		if !hasNonEmptyScalarOption(p, "password") {
+			return errors.New("AnyTLS 节点缺少必填字段 password")
+		}
+	case "ssh":
+		if !hasNonEmptyScalarOption(p, "username") {
+			return errors.New("SSH 节点缺少必填字段 username")
+		}
+		if !hasNonEmptyScalarOption(p, "password") && !hasNonEmptyScalarOption(p, "private-key") {
+			return errors.New("SSH 节点缺少必填字段 password 或 private-key")
+		}
+	}
+	return nil
 }

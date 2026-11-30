@@ -51,6 +51,7 @@ export interface ProxyConnectionItem {
 
 export interface ProxyConnectionsView {
   connections: ProxyConnectionItem[];
+  total?: number;
   uploadTotal?: number;
   downloadTotal?: number;
 }
@@ -77,11 +78,14 @@ export interface ProxySettingsStatus {
 
 export interface ProxySettingsProps {
   status: ProxySettingsStatus;
+  autoTimezone?: boolean;
   onApplied: () => unknown;
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
   onDirty?: (dirty: boolean) => void;
   initializing?: boolean;
   hideHeading?: boolean;
+  autoOpenAddSource?: boolean;
+  onAutoOpenHandled?: () => void;
 }
 
 export type ProxyTab = "nodes" | "sources" | "connections" | "diagnostics";
@@ -118,8 +122,9 @@ export interface ProxyMutationVars {
 export interface ProxyMutationOutcome {
   action: string;
   input: Record<string, unknown>;
-  updated: ProxyView;
+  updated: ProxyView | null;
   jobMessage?: string;
+  aborted?: boolean;
 }
 
 export interface FlatProxyNode extends ProxyNode {
@@ -134,6 +139,14 @@ export const EMPTY_FORM: SourceFormState = {
   interval_hours: 24,
   host_download: false,
 };
+
+/** Returns a fresh source import form, defaulting `host_download` on before any proxy is active. */
+export function createEmptySourceForm(proxyActive = false): SourceFormState {
+  return {
+    ...EMPTY_FORM,
+    host_download: !proxyActive,
+  };
+}
 
 export const EMPTY_MANUAL: ManualNodeFormState = {
   name: "",
@@ -161,17 +174,14 @@ export const SOURCE_MODES: ReadonlyArray<readonly [SourceMode, string]> = [
   ["manual", "手动节点"],
 ];
 
-export const TAB_BAR_CLASS =
-  "proxy-tabs inline-flex h-9 items-center rounded-[10px] bg-[var(--claude-tab-track-bg)] border border-ds-card-border/80 p-1 my-4 gap-0.5 [&_button]:h-7 [&_button]:flex-none [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-muted [&_button]:px-3.5 [&_button]:text-xs [&_button]:font-medium [&_button]:rounded-[7px] [&_button]:cursor-pointer [&_button]:transition-colors [&_button]:duration-[60ms] [&_button:hover:not(:disabled)]:text-strong [&_button[aria-selected='true']]:bg-[var(--claude-bg-elevated)] [&_button[aria-selected='true']]:text-strong [&_button[aria-selected='true']]:shadow-xs [&_button.selected]:bg-[var(--claude-bg-elevated)] [&_button.selected]:text-strong [&_button.selected]:shadow-xs";
-
 export const IMPORT_LABEL_CLASS = "flex flex-col gap-[5px] text-sm font-medium mb-3 text-ink";
 
 export const formatBytes = (value: number | undefined): string => {
   const n = Math.max(0, Number(value) || 0);
   if (n < 1024) return `${n.toFixed(0)} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KiB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MiB`;
-  return `${(n / 1024 ** 3).toFixed(2)} GiB`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
 };
 
 export function usageLabel(raw: string | undefined): string {

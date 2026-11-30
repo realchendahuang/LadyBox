@@ -36,6 +36,7 @@ export interface ConfirmExtensionOptions {
   title: string;
   body: string;
   confirm: string;
+  danger?: boolean;
 }
 
 export interface BrowserExtensionsProps {
@@ -65,7 +66,7 @@ function Permissions({
       className="extension-permissions my-2 text-muted text-[11.5px]"
       open={expanded || undefined}
     >
-      <summary className="cursor-pointer text-strong py-0.5">
+      <summary className="cursor-[var(--control-cursor,default)] text-strong py-0.5 tabular-nums">
         权限与网站访问{permissions.length ? `（${permissions.length}）` : ""}
       </summary>
       {permissions.length ? (
@@ -181,8 +182,9 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
       mode === "remove" &&
       !(await onConfirm({
         title: "移除此扩展？",
-        body: "扩展将从 Lady Box 浏览器中移除，且不可撤销（如需恢复请重新上传扩展包）。",
+        body: "扩展将从 LadyBox 浏览器中移除，且不可撤销（如需恢复请重新上传扩展包）。",
         confirm: "移除扩展",
+        danger: true,
       }))
     ) {
       return;

@@ -120,7 +120,7 @@ func TestLocationRequestsDoNotSendProjectIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ipwho.is/8.8.8.8?fields=success,ip,country,country_code,region,region_code,city,timezone.id,connection.asn",
+		"ipwho.is/8.8.8.8?fields=success,ip,country,country_code,region,region_code,city,timezone.id,connection.asn,connection.isp,connection.org",
 		"api.ip.sb/geoip/8.8.8.8",
 		"ipwhois.app/json/8.8.8.8",
 		"get.geojs.io/v1/ip/geo/8.8.8.8.json",

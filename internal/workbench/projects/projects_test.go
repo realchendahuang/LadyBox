@@ -22,6 +22,8 @@ import (
 	"github.com/pkg/sftp"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guard"
+	"github.com/sylvinus/agent-vm/internal/mounts"
+	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -165,6 +167,7 @@ type fakeGuest struct {
 	inspectHook    func() (bool, bool)
 	guestFn        func(context.Context, string) ([]byte, error)
 	guestControlFn func(context.Context, string, string) ([]byte, error)
+	sshCommandFn   func(context.Context, ...string) *exec.Cmd
 }
 
 func (g *fakeGuest) Guest(ctx context.Context, command string) ([]byte, error) {
@@ -188,6 +191,9 @@ func (g *fakeGuest) GuestShared(context.Context, string) (core.GuestSessionReply
 	return core.GuestSessionReply{}, false, nil
 }
 func (g *fakeGuest) SSHCommand(ctx context.Context, args ...string) *exec.Cmd {
+	if g.sshCommandFn != nil {
+		return g.sshCommandFn(ctx, args...)
+	}
 	return exec.CommandContext(ctx, "false")
 }
 func (g *fakeGuest) SSHCommandWithForwarding(ctx context.Context, args ...string) *exec.Cmd {
@@ -633,4 +639,100 @@ func TestGuardedWritesBlockGitHooks(t *testing.T) {
 	}
 	_, _ = file.Write([]byte("ok"))
 	_ = file.Close()
+}
+
+func TestProjectPathHelpersUseNormalizedEquality(t *testing.T) {
+	if !equalProjectPath("/tmp/demo/", "/tmp/demo") {
+		t.Fatal("equalProjectPath should normalize trailing slash")
+	}
+	if !containsProjectPath([]string{"/tmp/alpha", "/tmp/beta"}, "/tmp/beta/") {
+		t.Fatal("containsProjectPath should match normalized path")
+	}
+	base := t.TempDir()
+	proj := filepath.Join(base, "Project")
+	child := filepath.Join(proj, "Sub", "Nested")
+	sibling := filepath.Join(base, "Project-Other")
+	for _, dir := range []string{child, sibling} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rel, ok := strictRelativeSubpath(proj, child); !ok || rel != "Sub/Nested" {
+		t.Fatalf("strictRelativeSubpath valid child = (%q, %v), want (Sub/Nested, true)", rel, ok)
+	}
+	if rel, ok := strictRelativeSubpath(proj, proj); ok || rel != "" {
+		t.Fatalf("strictRelativeSubpath identical path = (%q, %v), want (\"\", false)", rel, ok)
+	}
+	if rel, ok := strictRelativeSubpath(proj, sibling); ok || rel != "" {
+		t.Fatalf("strictRelativeSubpath sibling prefix = (%q, %v), want (\"\", false)", rel, ok)
+	}
+	prevWin, prevNoCase := paths.Windows, paths.NoCase
+	paths.Windows = func() bool { return true }
+	paths.NoCase = func() bool { return true }
+	t.Cleanup(func() {
+		paths.Windows = prevWin
+		paths.NoCase = prevNoCase
+	})
+	if !equalProjectPath(`c:\Users\Dev\Proj`, `C:/users/dev/proj`) {
+		t.Fatal("equalProjectPath should match Windows paths case-insensitively")
+	}
+	// On case-insensitive host FS (macOS/Windows), mixed-case lookup resolves and matches.
+	lowerProj := filepath.Join(base, "project")
+	if _, err := os.Stat(lowerProj); err == nil {
+		if rel, ok := strictRelativeSubpath(lowerProj, child); !ok || rel != "Sub/Nested" {
+			t.Fatalf("strictRelativeSubpath case-insensitive child = (%q, %v), want (Sub/Nested, true)", rel, ok)
+		}
+	}
+}
+
+func TestSSHFSHostReadonlyNamesBlockGitWritesAndRenameImmediately(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{
+		filepath.Join(root, ".git", "hooks"),
+		filepath.Join(root, ".git", "modules", "sub", "hooks"),
+		filepath.Join(root, ".hg"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[core]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server, conn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = reversesshfs.ServeConfinedVirtual(server, root, false, slices.Clone(mounts.BaseNames))
+	}()
+	client, err := sftp.NewClientPipe(conn, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close(); _ = conn.Close(); <-done }()
+
+	// Host-side readonlyNames must immediately reject .git writes, nested submodule hook writes, and .git renames.
+	for _, forbidden := range []string{
+		"/.git/hooks/pre-commit",
+		"/.git/config",
+		"/.git/modules/sub/hooks/post-checkout",
+		"/.hg/hgrc",
+	} {
+		if f, err := client.Create(forbidden); err == nil {
+			_ = f.Close()
+			t.Fatalf("host-side sshfs readonlyNames allowed write to %s", forbidden)
+		}
+	}
+	if err := client.PosixRename("/.git", "/.git.orig"); err == nil {
+		t.Fatal("host-side sshfs readonlyNames allowed renaming .git")
+	}
+
+	// Regular project files remain writable.
+	f, err := client.Create("/app.txt")
+	if err != nil {
+		t.Fatalf("regular file create failed: %v", err)
+	}
+	_, _ = f.Write([]byte("ok"))
+	_ = f.Close()
 }

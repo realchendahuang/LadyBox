@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -348,6 +349,11 @@ func isolatedLocationProxy(t *testing.T, configPath, coreBin string, cfg cage.Co
 	_ = listener.Close()
 	store.Auth = managedproxy.Token()
 	profile := t.TempDir()
+	sockPath, err := managedproxy.PrepareSocket(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(sockPath)) })
 	wire, err := store.Runtime(profile)
 	if err != nil {
 		t.Fatal("cannot generate isolated core config", err)
@@ -360,11 +366,6 @@ func isolatedLocationProxy(t *testing.T, configPath, coreBin string, cfg cage.Co
 	if err != nil {
 		t.Fatal(err)
 	}
-	socketDir := filepath.Dir(managedproxy.Socket(profile))
-	if err := os.MkdirAll(socketDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
 	file := filepath.Join(managedproxy.Dir(profile), "config.yaml")
 	if err := managedproxy.Write(file, wire); err != nil {
 		t.Fatal(err)
@@ -390,9 +391,12 @@ func isolatedLocationProxy(t *testing.T, configPath, coreBin string, cfg cage.Co
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for {
-		if managedproxy.Running(ctx, profile, store) {
-			cfg.ProxyURL = store.Endpoint()
-			return cfg
+		if _, err := os.Lstat(sockPath); err == nil {
+			_ = host.ProtectFile(sockPath)
+			if managedproxy.Running(ctx, profile, store) {
+				cfg.ProxyURL = store.Endpoint()
+				return cfg
+			}
 		}
 		select {
 		case <-ctx.Done():

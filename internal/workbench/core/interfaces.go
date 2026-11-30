@@ -239,6 +239,8 @@ type ProjectResolver interface {
 	ProjectAdditionalDirectories(workspace string) ([]string, error)
 	ProjectErrors() []ProjectShareError
 	ProjectShareCount() int
+	ProjectMountModes() map[string]string
+	VirtioFSUpgradeAvailable() bool
 	CLIWorkspace(raw string) string
 	ConnectProject(workspace string, add bool) (string, error)
 	EnsureProjectShare(path string) error
@@ -344,3 +346,31 @@ type MobileCoordinator interface {
 
 // MobileCLIBridge is an alias for MobileCoordinator.
 type MobileCLIBridge = MobileCoordinator
+
+// ActiveProviderInfo describes the currently active managed custom Claude Code provider, if any.
+type ActiveProviderInfo struct {
+	Active         bool
+	ID             string
+	Name           string
+	Model          string
+	GuestConfigDir string
+	BridgeBaseURL  string
+	Env            map[string]string
+	BridgeRunning  bool
+}
+
+// ProviderController exposes active custom provider state, bridge restoration,
+// and deactivation hooks across IDE, terminal, and server orchestration layers.
+type ProviderController interface {
+	ActiveProvider() ActiveProviderInfo
+	EnsureActiveBridge(ctx context.Context) error
+	DeactivateForAccountSwitch(ctx context.Context) error
+}
+
+// IDEProviderHost lets the providers domain coordinate guest ws-ide restarts and status broadcasts.
+type IDEProviderHost interface {
+	PublishStatus(ctx context.Context)
+	ActiveAccountID() string
+	RestoreAccountEnv(ctx context.Context) error
+	InvalidateStateAfterProviderChange(ctx context.Context)
+}

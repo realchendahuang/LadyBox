@@ -9,14 +9,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/cli"
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 func TestEntryDropsInheritedUnsafeSwitchesBeforeDispatch(t *testing.T) {
@@ -110,13 +114,13 @@ func TestStatelessCommandsNeedNoProfile(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{name: "help", args: []string{"help"}, wantStdout: "Lady Box"},
-		{name: "short help", args: []string{"-h"}, wantStdout: "Lady Box"},
+		{name: "help", args: []string{"help"}, wantStdout: "LadyBox"},
+		{name: "short help", args: []string{"-h"}, wantStdout: "LadyBox"},
 		{name: "version", args: []string{"version"}, wantStdout: version.Version},
 		{name: "long version", args: []string{"--version"}, wantStdout: version.Version},
 		{name: "short version", args: []string{"-V"}, wantStdout: version.Version},
 		{name: "version gate met", args: []string{"version", "--min", "0.0.0"}},
-		{name: "version gate missed", args: []string{"version", "--min", "99.0.0"}, wantCode: 1, wantStderr: "Update it:  update Lady Box"},
+		{name: "version gate missed", args: []string{"version", "--min", "99.0.0"}, wantCode: 1, wantStderr: "Update it:  update LadyBox"},
 		{name: "licenses", args: []string{"licenses"}, wantStdout: "MIT License"},
 		{name: "licenses usage", args: []string{"licenses", "x"}, wantCode: 2, wantStderr: "Usage: ladybox licenses"},
 	}
@@ -155,6 +159,119 @@ func TestStatelessCommandsNeedNoProfile(t *testing.T) {
 	}
 }
 
+func TestCheckCommandRequiresManagedProxyWhileOtherCommandsDoNotFailAtEntry(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(profileDir, "config.json")
+	cfgJSON := `{"proxy_url":"socks5://127.0.0.1:17896","dns_url":"https://1.1.1.1/dns-query","timezone":"Etc/UTC","locale":"en_US.UTF-8","browser_language":"en-US"}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+
+	os.Args = []string{"cage", "check"}
+	code, _, stderr := captureRun(t, run)
+	if code == 0 || !strings.Contains(stderr, "尚未选择代理节点") {
+		t.Fatalf("cage check without managed proxy: code=%d stderr=%q", code, stderr)
+	}
+
+	// Non-check commands (e.g. an unknown command or non-check subcommand) must not be
+	// blocked by RequireManagedProxy at the entry guard.
+	os.Args = []string{"cage", "not-a-real-subcommand"}
+	code, _, stderr = captureRun(t, run)
+	if code == 0 || strings.Contains(stderr, "尚未选择代理节点") || !strings.Contains(stderr, "unknown ladybox command") {
+		t.Fatalf("non-check command unexpectedly blocked by proxy entry guard: code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestHelpListsRealCommandsAndPlatformBinaries(t *testing.T) {
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+	os.Args = []string{"cage", "help"}
+	code, stdout, stderr := captureRun(t, run)
+	if code != 0 || stderr != "" {
+		t.Fatalf("help failed: code=%d stderr=%q", code, stderr)
+	}
+	for _, want := range []string{
+		"ladybox list | status",
+		"ladybox name",
+		"ladybox info",
+		"ladybox update-tools",
+		"/Applications/LadyBox.app/Contents/Resources/cage",
+		`D:\LadyBox\resources\cage.exe`,
+		"/usr/bin/ladybox",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("help output missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "through the specified proxy") {
+		t.Errorf("help output still mentions outdated proxy requirement for setup:\n%s", stdout)
+	}
+}
+
+func TestInfoMatchesManagedWorkspaceAndStatusIsAllowed(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(profileDir, "config.json")
+	cfgJSON := `{"proxy_url":"socks5://127.0.0.1:17896","dns_url":"https://1.1.1.1/dns-query","timezone":"Etc/UTC","locale":"en_US.UTF-8","browser_language":"en-US"}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+	t.Setenv("HOME", t.TempDir())
+
+	originalWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(originalWD) })
+	unrelatedDir := t.TempDir()
+
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+
+	if err := os.Chdir(unrelatedDir); err != nil {
+		t.Fatal(err)
+	}
+	os.Args = []string{"cage", "name"}
+	code, nameOut, stderr := captureRun(t, run)
+	if code != 0 {
+		t.Fatalf("cage name failed: code=%d stderr=%q", code, stderr)
+	}
+	wantName := strings.TrimSpace(nameOut)
+	if wantName == "" {
+		t.Fatal("cage name returned empty output")
+	}
+
+	// Switch back to an unrelated directory before invoking `cage info`:
+	// `cage info` must chdir to the managed workspace just like `cage name`.
+	if err := os.Chdir(unrelatedDir); err != nil {
+		t.Fatal(err)
+	}
+	os.Args = []string{"cage", "info"}
+	code, infoOut, stderr := captureRun(t, run)
+	if code != 0 {
+		t.Fatalf("cage info failed: code=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(infoOut, "vm_name="+wantName+"\n") {
+		t.Fatalf("cage info vm_name mismatch: want %q in:\n%s", "vm_name="+wantName, infoOut)
+	}
+
+	os.Args = []string{"cage", "status"}
+	code, _, stderr = captureRun(t, run)
+	if code != 0 {
+		t.Fatalf("cage status failed: code=%d stderr=%q", code, stderr)
+	}
+}
+
 // captureRun redirects the process streams for the entry point, which writes
 // through os.Stdout, os.Stderr and cli.Stdio.
 func captureRun(t *testing.T, fn func() int) (int, string, string) {
@@ -187,4 +304,350 @@ func captureRun(t *testing.T, fn func() int) (int, string, string) {
 		t.Fatal(err)
 	}
 	return code, string(out), string(errOut)
+}
+
+func TestInitConfigFileAtomicExclusive(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	cfgPath := filepath.Join(profileDir, "config.json")
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+
+	// Extra arguments to init return exit code 2 (usage error).
+	os.Args = []string{"cage", "init", "unexpected"}
+	if code, _, _ := captureRun(t, run); code != 2 {
+		t.Fatalf("init with extra arg returned %d, want 2", code)
+	}
+	if _, err := os.Stat(cfgPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed init created config.json: %v", err)
+	}
+
+	// First init creates valid config.json with no leftover temp files.
+	os.Args = []string{"cage", "init"}
+	code, stdout, stderr := captureRun(t, run)
+	if code != 0 || !strings.Contains(stdout, cfgPath) {
+		t.Fatalf("first init failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	cfg, err := cage.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("created config failed validation: %v", err)
+	}
+	if cfg.ProxyURL == "" {
+		t.Fatal("created config has empty default ProxyURL")
+	}
+	entries, err := os.ReadDir(profileDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".config-") {
+			t.Fatalf("leftover temp file in profile dir: %s", entry.Name())
+		}
+	}
+
+	// Second init must refuse overwrite and keep original content intact.
+	original, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Args = []string{"cage", "init"}
+	if code, _, _ := captureRun(t, run); code != 1 {
+		t.Fatalf("second init returned %d, want 1", code)
+	}
+	after, err := os.ReadFile(cfgPath)
+	if err != nil || !bytes.Equal(original, after) {
+		t.Fatalf("second init altered config.json: err=%v", err)
+	}
+}
+
+func TestProxyStopAllowedWhenConfigMissingOrCorrupt(t *testing.T) {
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+
+	for _, tc := range []struct {
+		name    string
+		content string
+		write   bool
+	}{
+		{name: "missing config", write: false},
+		{name: "corrupt config", write: true, content: "{truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profileDir := filepath.Join(t.TempDir(), "profile")
+			if err := os.MkdirAll(profileDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cfgPath := filepath.Join(profileDir, "config.json")
+			if tc.write {
+				if err := os.WriteFile(cfgPath, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("LADYBOX_CONFIG", cfgPath)
+			os.Args = []string{"cage", "proxy-stop"}
+			code, _, stderr := captureRun(t, run)
+			if code != 0 {
+				t.Fatalf("proxy-stop failed with %s: code=%d stderr=%q", tc.name, code, stderr)
+			}
+		})
+	}
+}
+
+func TestMutatingCommandsBlockedWhenControllerRunning(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(profileDir, "config.json")
+	if err := initConfigFile(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+
+	lock, err := core.OpenControllerLock(profileDir, os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.LockController(lock); err != nil {
+		lock.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = core.UnlockController(lock)
+		_ = lock.Close()
+	})
+
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+
+	for _, cmdArgs := range [][]string{
+		{"proxy-start"},
+		{"stop"},
+		{"up"},
+		{"setup"},
+		{"update-tools"},
+	} {
+		t.Run("blocked_"+cmdArgs[0], func(t *testing.T) {
+			os.Args = append([]string{"cage"}, cmdArgs...)
+			code, _, stderr := captureRun(t, run)
+			if code != 1 {
+				t.Fatalf("%v returned %d, want 1 (stderr=%q)", cmdArgs, code, stderr)
+			}
+			if !strings.Contains(stderr, "桌面端控制服务正在运行") {
+				t.Fatalf("%v missing desktop coordination error: %q", cmdArgs, stderr)
+			}
+		})
+	}
+
+	// Internal child spawned by cage serve carries CLAUDE_CAGE_JOB_ID and is exempt.
+	t.Setenv(cage.JobEnv, "0123456789ab")
+	if err := ensureNoRunningController(profileDir, "stop"); err != nil {
+		t.Fatalf("internal job child was unexpectedly blocked: %v", err)
+	}
+}
+
+func TestCLIUsageErrorsReturnExitCode2(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(profileDir, "config.json")
+	if err := initConfigFile(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+
+	previous := os.Args
+	t.Cleanup(func() { os.Args = previous })
+
+	for _, args := range [][]string{
+		{"diagnostics"},
+		{"diagnostics", "--json"},
+		{"diagnostics", "--json", "--connection"},
+		{"clipboard-files", "--json"},
+		{"clipboard-files", "--json", "--connection"},
+		{"desktop-file", "--json"},
+		{"upload-files", "--json", "browser", "id"},
+		{"browser-file", "--json", "save"},
+		{"desktop", "--unknown-flag"},
+		{"prepare-update", "--unknown-flag"},
+		{"init", "extra"},
+		{"stop", "--unknown-flag"},
+		{"proxy-start", "extra"},
+		{"proxy-stop", "extra"},
+		{"check", "extra"},
+		{"up", "extra"},
+		{"login", "extra"},
+		{"update-tools", "extra"},
+		{"access", "extra"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			os.Args = append([]string{"cage"}, args...)
+			code, _, _ := captureRun(t, run)
+			if code != 2 {
+				t.Fatalf("%v returned %d, want 2", args, code)
+			}
+		})
+	}
+
+	// Flexible flag order for --connection and stop --keep-proxy.
+	rest, conn, err := extractConnectionFlag([]string{"diagnostics", "--connection=abc123", "--json", "/tmp/a.zip"})
+	if err != nil || conn != "abc123" || !slices.Equal(rest, []string{"diagnostics", "--json", "/tmp/a.zip"}) {
+		t.Fatalf("extractConnectionFlag failed: rest=%v conn=%q err=%v", rest, conn, err)
+	}
+	stopRest, keep, err := parseStopArgs([]string{"stop", "my-vm", "--keep-proxy"})
+	if err != nil || !keep || !slices.Equal(stopRest, []string{"stop", "my-vm"}) {
+		t.Fatalf("parseStopArgs failed: rest=%v keep=%v err=%v", stopRest, keep, err)
+	}
+}
+
+func TestOpenWorkbenchSanitizesAndDoesNotBlock(t *testing.T) {
+	if err := openWorkbench("file:///etc/passwd"); err == nil {
+		t.Fatal("expected invalid scheme to be rejected")
+	}
+	if err := openWorkbench("--bad-flag"); err == nil {
+		t.Fatal("expected flag-like address to be rejected")
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	// Fast failure must not leak secret URL fragment in error message.
+	secret := "super-secret-ticket-99999"
+	err := startDetachedBrowser("sh", []string{"-c", "exit 7", "sh", "http://localhost:1234/#" + secret}, 2*time.Second)
+	if err == nil {
+		t.Fatal("expected non-zero launcher error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("browser launcher error leaked ticket: %q", err.Error())
+	}
+
+	// A blocking browser launcher must return after grace without hanging.
+	start := time.Now()
+	if err := startDetachedBrowser("sh", []string{"-c", "sleep 0.6"}, 100*time.Millisecond); err != nil {
+		t.Fatalf("detached browser returned unexpected error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		t.Fatalf("detached browser blocked too long: %v", elapsed)
+	}
+}
+
+func TestOpenWorkbenchUsesPrivateHTMLRedirectWithoutExposingTicketInArgv(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	launchDir := filepath.Join(profileDir, "launch")
+	if err := os.MkdirAll(launchDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleFile := filepath.Join(launchDir, "workbench-stale.html")
+	if err := os.WriteFile(staleFile, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(staleFile, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	origLaunch := launchBrowserCommand
+	origCleanup := scheduleLaunchFileCleanup
+	origDelay := launchFileCleanupDelay
+	t.Cleanup(func() {
+		launchBrowserCommand = origLaunch
+		scheduleLaunchFileCleanup = origCleanup
+		launchFileCleanupDelay = origDelay
+	})
+
+	var launchedTarget string
+	var scheduledProfile, scheduledPath string
+	launchBrowserCommand = func(target string) error {
+		launchedTarget = target
+		return nil
+	}
+	scheduleLaunchFileCleanup = func(dir, path string) {
+		scheduledProfile = dir
+		scheduledPath = path
+	}
+
+	ticket := "one-time-secret-ticket-abcdef0123456789"
+	targetURL := "http://localhost:17777/#" + ticket
+	if err := openWorkbenchInDir(profileDir, targetURL); err != nil {
+		t.Fatalf("openWorkbenchInDir failed: %v", err)
+	}
+
+	if !strings.HasPrefix(launchedTarget, "file://") {
+		t.Fatalf("expected file:// redirect URL in browser argv, got %q", launchedTarget)
+	}
+	if strings.Contains(launchedTarget, ticket) {
+		t.Fatalf("browser launch argv leaked one-time ticket: %q", launchedTarget)
+	}
+	if scheduledProfile != profileDir || scheduledPath == "" {
+		t.Fatalf("expected cleanup scheduled for launch file, got profile=%q path=%q", scheduledProfile, scheduledPath)
+	}
+	if filepath.Dir(scheduledPath) != launchDir {
+		t.Fatalf("redirect file created outside private launch dir: %q", scheduledPath)
+	}
+	if err := host.CheckPrivateFile(scheduledPath); err != nil {
+		t.Fatalf("redirect HTML file is not private 0600: %v", err)
+	}
+	if _, err := os.Stat(staleFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected stale launch HTML file to be swept, stat err=%v", err)
+	}
+
+	rawHTML, err := os.ReadFile(scheduledPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlText := string(rawHTML)
+	for _, want := range []string{
+		`http-equiv="refresh"`,
+		`window.location.replace(`,
+		targetURL,
+	} {
+		if !strings.Contains(htmlText, want) {
+			t.Fatalf("redirect HTML missing %q:\n%s", want, htmlText)
+		}
+	}
+
+	// Delayed cleanup helper removes the managed HTML file and refuses unrelated paths.
+	launchFileCleanupDelay = 0
+	if code := cleanupLaunchFileCommand(profileDir, scheduledPath); code != 0 {
+		t.Fatalf("cleanupLaunchFileCommand returned %d, want 0", code)
+	}
+	if _, err := os.Stat(scheduledPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cleanupLaunchFileCommand did not delete redirect HTML: %v", err)
+	}
+	outsideFile := filepath.Join(profileDir, "keep.json")
+	if err := os.WriteFile(outsideFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := cleanupLaunchFileCommand(profileDir, outsideFile); code == 0 {
+		t.Fatal("cleanupLaunchFileCommand allowed deleting file outside launch dir")
+	}
+	if _, err := os.Stat(outsideFile); err != nil {
+		t.Fatalf("outside file was unexpectedly modified: %v", err)
+	}
+
+	// Browser launch failure must immediately delete the temporary redirect file.
+	launchBrowserCommand = func(target string) error {
+		return errors.New("browser launch failed")
+	}
+	if err := openWorkbenchInDir(profileDir, targetURL); err == nil {
+		t.Fatal("expected launch failure to be returned")
+	}
+	entries, err := os.ReadDir(launchDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("launch failure left redirect files behind: %v", entries)
+	}
+
+	// Script-breaking characters in fragment are safely JSON-escaped.
+	craftedHTML, err := buildWorkbenchRedirectHTML("http://localhost:17777/#a</script><img src=x>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(craftedHTML), `</script><img`) {
+		t.Fatalf("buildWorkbenchRedirectHTML failed to escape script tag:\n%s", craftedHTML)
+	}
 }

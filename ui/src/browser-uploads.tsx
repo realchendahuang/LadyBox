@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, native, nativeAvailable, uploadFile } from "./api";
 import { Modal } from "./modal";
-import { BTN_BASE, BTN_PRIMARY, ERROR_BANNER, FIELD_HELP } from "./panel-ui";
+import { BTN_BASE, BTN_PRIMARY, ERROR_BANNER } from "./panel-ui";
 import { useWorkspaceStore } from "./stores";
 
 export interface UploadRequestItem {
@@ -29,6 +29,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
     (item) => item.id !== hidden && (!item.kind || item.kind === "chooser"),
   );
   const [progress, setProgress] = useState("");
+  const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
   const transfer = useRef<AbortController | undefined>(undefined);
@@ -37,7 +38,9 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
   useEffect(() => {
     void requestId;
     setProgress("");
+    setChoosing(false);
     setError("");
+    setPercent(0);
     return () => transfer.current?.abort();
   }, [requestId]);
 
@@ -56,6 +59,9 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
 
   const cancel = () => {
     transfer.current?.abort();
+    setChoosing(false);
+    setProgress("");
+    setPercent(0);
     setHidden(request.id);
     cancelMutation.mutate({ path: action("cancel"), body });
   };
@@ -87,15 +93,21 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
               setPercent(total ? Math.min(100, Math.floor((loaded * 100) / total)) : 100),
           },
         );
+        if (controller.signal.aborted) return;
       }
       setProgress("正在交给应用…");
       await api(action("finish"), body);
+      if (controller.signal.aborted) return;
+      setHidden(request.id);
+      setProgress("");
+      setPercent(0);
       onStatus("所选文件已交给应用，请在应用中确认上传结果");
     } catch (err) {
       if (!controller.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);
         setError(message);
         setProgress("");
+        setPercent(0);
         // A failed batch must not retain half of the selected files.
         await api(action("cancel"), body).catch(() => {});
         onStatus(`${message}；请重新点击上传按钮`);
@@ -104,12 +116,17 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
   };
 
   const choose = async () => {
+    if (choosing) return;
+    const controller = new AbortController();
+    transfer.current = controller;
+    setChoosing(true);
     setError("");
     try {
       const selection = await native<{ canceled?: boolean; fileSelection?: string }>(
         "chooseUploadFiles",
         { multiple: request.multiple },
       );
+      if (controller.signal.aborted) return;
       if (selection.canceled || !selection.fileSelection) {
         cancel();
         return;
@@ -120,38 +137,37 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
         id: request.id,
         selection: selection.fileSelection,
       });
+      if (controller.signal.aborted) return;
       await api(action("finish"), body);
+      if (controller.signal.aborted) return;
       setHidden(request.id);
+      setProgress("");
       onStatus("所选文件已交给应用，请在应用中确认上传结果");
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
-      setProgress("");
-      await api(action("cancel"), body).catch(() => {});
-      onStatus(`${message}；请重新点击上传按钮`);
+      if (!controller.signal.aborted) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        setProgress("");
+        await api(action("cancel"), body).catch(() => {});
+        onStatus(`${message}；请重新点击上传按钮`);
+      }
+    } finally {
+      setChoosing(false);
     }
   };
 
   if (request.directory) {
     return (
       <Modal
-        title="暂不支持网页直接上传整个本机文件夹"
+        title="不支持上传文件夹"
         onClose={cancel}
         footer={
           <button type="button" className={BTN_PRIMARY} onClick={cancel}>
-            我知道了并关闭网页弹窗
+            关闭
           </button>
         }
       >
-        <div className="modal-body flex flex-col gap-2.5">
-          <p className={ERROR_BANNER} role="alert">
-            为防止网页意外遍历宿主机目录与隐藏凭证，盒内隔离浏览器禁止网页直接读取本机整个文件夹。
-          </p>
-          <p className={FIELD_HELP}>
-            如需上传多份文件，请在网页改用单文件/多文件选择，或将目标目录打包为 zip
-            后上传，也可以通过工作台「项目授权」安全挂载指定项目目录。
-          </p>
-        </div>
+        <div className="modal-body flex flex-col gap-2.5" />
       </Modal>
     );
   }
@@ -167,12 +183,11 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
       }
     >
       <div className="modal-body browser-upload-body flex flex-col gap-2.5">
-        <p className={FIELD_HELP}>单文件上限 2 GB</p>
         {nativeAvailable() ? (
           <button
             type="button"
             className={BTN_PRIMARY}
-            disabled={Boolean(progress)}
+            disabled={Boolean(progress) || choosing}
             onClick={() => void choose()}
           >
             选择本机文件

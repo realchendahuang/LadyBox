@@ -92,6 +92,15 @@ func TestWrapTmuxTerminalScriptSyntaxAndFallback(t *testing.T) {
 	if !strings.Contains(wrapped, "tmux -L ws-term") || !strings.Contains(wrapped, "ws-deadbeef00112233") {
 		t.Fatalf("expected wrapped tmux script, got %q", wrapped)
 	}
+	cfgIdx := strings.Index(wrapped, `'set-option -g history-limit 10000'`)
+	newIdx := strings.Index(wrapped, "new-session -d -s")
+	if cfgIdx < 0 || newIdx < 0 || cfgIdx > newIdx {
+		t.Fatalf("history-limit 10000 must be configured before new-session: %q", wrapped)
+	}
+	termIdx := strings.Index(wrapped, `'set-option -g default-terminal "xterm-256color"'`)
+	if termIdx < 0 || termIdx > newIdx {
+		t.Fatalf("default-terminal must be configured before new-session: %q", wrapped)
+	}
 	if strings.Contains(strings.ToLower(wrapped), "ladybox") {
 		t.Fatalf("wrapped tmux script must not leak ladybox brand name: %q", wrapped)
 	}
@@ -282,5 +291,84 @@ func TestRestorePersistedTerminalsKillsBannedAndArchivedAccountSessions(t *testi
 	var kept []persistedTerminal
 	if err := json.Unmarshal(raw, &kept); err != nil || len(kept) != 1 || kept[0].ID != "ok1" {
 		t.Fatalf("expected only ok1 retained after pruning banned/archived sessions, got %s (%v)", raw, err)
+	}
+}
+
+type restoreFakeProviders struct {
+	core.ProviderController
+	active core.ActiveProviderInfo
+}
+
+func (p *restoreFakeProviders) ActiveProvider() core.ActiveProviderInfo { return p.active }
+
+type restoreFakeProjects struct {
+	core.ProjectResolver
+	projects []string
+}
+
+func (p *restoreFakeProjects) ProjectPaths() ([]string, error) { return p.projects, nil }
+
+type restoreFakeMobile struct {
+	core.MobileCoordinator
+	records map[string]*core.MobileRecord
+}
+
+func (m *restoreFakeMobile) MobileRecord(id string) (*core.MobileRecord, error) {
+	if rec, ok := m.records[id]; ok {
+		return rec, nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func TestRestorePersistedTerminalsValidatesProviderCLISessionAndProjectMount(t *testing.T) {
+	profile := t.TempDir()
+	guest := &tmuxFakeGuest{
+		listOut: "ws-oldprov\nws-goodprov\nws-archcli\nws-revokedproj\n",
+		alive: map[string]bool{
+			"ws-oldprov":     true,
+			"ws-goodprov":    true,
+			"ws-archcli":     true,
+			"ws-revokedproj": true,
+		},
+	}
+	svc := New(Deps{
+		Profile:   profile,
+		Guest:     guest,
+		Providers: &restoreFakeProviders{active: core.ActiveProviderInfo{Active: true, ID: "prov-new"}},
+		Projects:  &restoreFakeProjects{projects: []string{"/mounted/repo"}},
+		Mobile: &restoreFakeMobile{records: map[string]*core.MobileRecord{
+			"cli-archived": {ID: "cli-archived", Archived: true},
+			"cli-active":   {ID: "cli-active", Connection: "conn-1"},
+		}},
+	})
+	t.Cleanup(func() { _ = svc.Close() })
+
+	for _, rec := range []persistedTerminal{
+		{ID: "oldprov", Title: "Old Prov", Workspace: "/mounted/repo", Kind: "claude", ProviderID: "prov-old", TmuxSession: "ws-oldprov"},
+		{ID: "goodprov", Title: "Good Prov", Workspace: "/mounted/repo", Kind: "claude", ProviderID: "prov-new", CLISessionID: "cli-active", TmuxSession: "ws-goodprov"},
+		{ID: "archcli", Title: "Archived CLI", Workspace: "/mounted/repo", Kind: "claude", ProviderID: "prov-new", CLISessionID: "cli-archived", TmuxSession: "ws-archcli"},
+		{ID: "revokedproj", Title: "Revoked Proj", Workspace: "/removed/repo", Kind: "shell", ProviderID: "prov-new", TmuxSession: "ws-revokedproj"},
+	} {
+		svc.upsertPersistedTerminal(rec)
+	}
+
+	svc.RestorePersistedTerminals(context.Background())
+
+	guest.mu.Lock()
+	calls := strings.Join(guest.guestCalls, "\n")
+	sshCount := len(guest.sshArgs)
+	guest.mu.Unlock()
+
+	for _, killed := range []string{"ws-oldprov", "ws-archcli", "ws-revokedproj"} {
+		if !strings.Contains(calls, "kill-session -t "+killed) {
+			t.Fatalf("expected %s killed on restore validation failure, calls:\n%s", killed, calls)
+		}
+	}
+	if sshCount != 1 {
+		t.Fatalf("expected only goodprov restored, got sshCount=%d", sshCount)
+	}
+	restored := svc.getSession("goodprov")
+	if restored == nil || restored.Summary()["cli_session_id"] != "cli-active" || restored.Summary()["provider_id"] != "prov-new" {
+		t.Fatalf("restored session metadata mismatch: %#v", restored)
 	}
 }

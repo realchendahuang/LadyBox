@@ -8,7 +8,7 @@ import {
 } from "../stores/client-context";
 import { useWorkbenchStore } from "../stores/workbench";
 import { type BrowserSnapshot, useWorkspaceStore, type WorkspaceTab } from "../stores/workspace";
-import { queryKeys } from "./query-client";
+import { isAppWindowVisible, queryKeys } from "./query-client";
 
 export type ControlTopic =
   | "status"
@@ -36,6 +36,7 @@ export interface ControlClientMessage {
 
 export interface ControlHelloPayload {
   protocol: number;
+  epoch?: string;
   head_seq: number;
   oldest_seq: number;
   resumed_from?: number;
@@ -66,6 +67,8 @@ export interface ControlStatusPayload {
   location?: Record<string, unknown>;
   network_error?: string;
   project_error?: string;
+  project_mount_modes?: Record<string, string>;
+  virtiofs_upgrade_available?: boolean;
   environment_update_required?: boolean;
   environment_update_error?: string;
   data?: Record<string, unknown>;
@@ -194,10 +197,11 @@ export interface ControlWSOptions {
   jitter?: number;
   pingIntervalMs?: number;
   createSocket?: (url: string) => WebSocketLike;
-  buildUrl?: (lastSeq: number, topics?: ControlTopic[]) => string;
+  buildUrl?: (lastSeq: number, topics?: ControlTopic[], epoch?: string) => string;
   random?: () => number;
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (id: ReturnType<typeof setTimeout>) => void;
+  isWindowVisible?: () => boolean;
   onError?: (error: unknown) => void;
 }
 
@@ -232,10 +236,14 @@ export function buildControlWSUrl(
   topics?: ControlTopic[],
   seqQueryParam: "since" | "last_seq" = "since",
   context: ClientContext = getClientContext(),
+  epoch?: string,
 ): string {
   const params = new URLSearchParams();
   if (lastSeq > 0) {
     params.set(seqQueryParam, String(lastSeq));
+  }
+  if (epoch) {
+    params.set("epoch", epoch);
   }
   if (topics?.length) {
     params.set("topics", topics.join(","));
@@ -258,6 +266,7 @@ export class ControlWSClient {
       | "random"
       | "setTimer"
       | "clearTimer"
+      | "isWindowVisible"
     >
   > &
     Pick<ControlWSOptions, "topics" | "onError">;
@@ -265,7 +274,9 @@ export class ControlWSClient {
   private socket: WebSocketLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private visibilityCleanup: (() => void) | null = null;
   private shouldReconnect = false;
+  private serverEpoch = "";
   private state: ControlWSState;
 
   private readonly eventListeners = new Map<ControlEventType, Set<ControlEventListener>>();
@@ -285,10 +296,12 @@ export class ControlWSClient {
         options.createSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike),
       buildUrl:
         options.buildUrl ??
-        ((lastSeq, topics) => buildControlWSUrl(lastSeq, topics, seqQueryParam)),
+        ((lastSeq, topics, epoch) =>
+          buildControlWSUrl(lastSeq, topics, seqQueryParam, getClientContext(), epoch)),
       random: options.random ?? Math.random,
       setTimer: options.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms)),
       clearTimer: options.clearTimer ?? ((id) => globalThis.clearTimeout(id)),
+      isWindowVisible: options.isWindowVisible ?? isAppWindowVisible,
       onError: options.onError,
     };
     this.state = {
@@ -310,6 +323,7 @@ export class ControlWSClient {
   connect(): void {
     this.clearReconnectTimer();
     this.shouldReconnect = true;
+    this.ensureVisibilityListener();
     if (this.socket) return;
     this.openSocket();
   }
@@ -318,6 +332,7 @@ export class ControlWSClient {
     this.shouldReconnect = false;
     this.clearReconnectTimer();
     this.clearPingTimer();
+    this.clearVisibilityListener();
     const sock = this.socket;
     this.socket = null;
     if (sock) {
@@ -385,7 +400,11 @@ export class ControlWSClient {
     this.updateState({
       status: this.state.reconnectAttempt > 0 ? "reconnecting" : "connecting",
     });
-    const url = this.options.buildUrl(this.state.lastSeq, this.options.topics);
+    const url = this.options.buildUrl(
+      this.state.lastSeq,
+      this.options.topics,
+      this.serverEpoch || undefined,
+    );
     let sock: WebSocketLike;
     try {
       sock = this.options.createSocket(url);
@@ -436,11 +455,23 @@ export class ControlWSClient {
 
     if (envelope.type === "hello") {
       const hello = envelope.payload as ControlHelloPayload;
-      const nextSeq = hello?.reset ? 0 : this.state.lastSeq;
+      const incomingEpoch = typeof hello?.epoch === "string" ? hello.epoch : "";
+      const epochChanged = Boolean(
+        this.serverEpoch && incomingEpoch && incomingEpoch !== this.serverEpoch,
+      );
+      if (incomingEpoch) {
+        this.serverEpoch = incomingEpoch;
+      }
+      const effectiveReset = Boolean(hello?.reset || epochChanged);
+      const normalizedHello = effectiveReset && hello ? { ...hello, reset: true } : hello;
+      if (effectiveReset && hello && !hello.reset) {
+        envelope = { ...envelope, payload: normalizedHello };
+      }
+      const nextSeq = effectiveReset ? 0 : this.state.lastSeq;
       this.updateState({
         status: "connected",
         reconnectAttempt: 0,
-        lastHello: hello ?? null,
+        lastHello: normalizedHello ?? null,
         lastSeq: nextSeq,
       });
     } else if (typeof envelope.seq === "number" && envelope.seq > 0) {
@@ -479,10 +510,47 @@ export class ControlWSClient {
     }, delay);
   }
 
+  private ensureVisibilityListener(): void {
+    if (
+      this.visibilityCleanup ||
+      typeof window === "undefined" ||
+      typeof document === "undefined"
+    ) {
+      return;
+    }
+    const handleVisibility = () => {
+      if (!this.options.isWindowVisible()) {
+        this.clearPingTimer();
+        return;
+      }
+      if (this.socket?.readyState === WS_OPEN) {
+        if (this.options.pingIntervalMs > 0) {
+          this.sendPing();
+        }
+        this.startPingTimer();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("cage-window-visibility", handleVisibility);
+    this.visibilityCleanup = () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("cage-window-visibility", handleVisibility);
+    };
+  }
+
+  private clearVisibilityListener(): void {
+    this.visibilityCleanup?.();
+    this.visibilityCleanup = null;
+  }
+
   private startPingTimer(): void {
     this.clearPingTimer();
-    if (this.options.pingIntervalMs <= 0) return;
+    if (this.options.pingIntervalMs <= 0 || !this.options.isWindowVisible()) return;
     this.pingTimer = globalThis.setInterval(() => {
+      if (!this.options.isWindowVisible()) {
+        this.clearPingTimer();
+        return;
+      }
       this.sendPing();
     }, this.options.pingIntervalMs);
   }
@@ -580,8 +648,10 @@ export function dispatchControlEnvelope(
       if (hello.reset || hello.replay_truncated) {
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.status() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.browser.tabs() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.terminals.list() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.claudeAccounts.all() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.providers.all() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.ide.all() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.cliSessions.all() });
@@ -597,15 +667,33 @@ export function dispatchControlEnvelope(
     case "status": {
       const status = envelope.payload as ControlStatusPayload;
       workbench.setConnectionError("");
-      const currentStart = workbench.startRequest;
-      if (currentStart?.id && currentStart.id === status.job?.id && !status.job?.running) {
-        workbench.setStartRequest(null);
-      }
       const { data, ...summary } = status;
       const nextStatus = data && typeof data === "object" ? { ...summary, ...data } : summary;
       const prevCached = targetQueryClient.getQueryData<Record<string, unknown>>(
         queryKeys.status(),
       );
+      const currentStart = workbench.startRequest;
+      if (currentStart) {
+        const prevJobId = (prevCached?.job as { id?: string } | undefined)?.id ?? "";
+        const incomingJob = (nextStatus as Record<string, unknown>).job as
+          | { id?: string; running?: boolean; kind?: string }
+          | undefined;
+        const incomingVmRunning = Boolean((nextStatus as Record<string, unknown>).vm_running);
+        const matchedStartJob = Boolean(currentStart.id && incomingJob?.id === currentStart.id);
+        const supersededByOtherJob = Boolean(
+          incomingJob?.id &&
+            (!currentStart.id || incomingJob.id !== currentStart.id) &&
+            (incomingJob.running || incomingJob.id !== prevJobId),
+        );
+        const vmChangedWithoutStart = Boolean(
+          prevCached &&
+            Boolean(prevCached.vm_running) !== incomingVmRunning &&
+            !(incomingJob?.running && incomingJob.kind === "start"),
+        );
+        if (matchedStartJob || supersededByOtherJob || vmChangedWithoutStart) {
+          workbench.setStartRequest(null);
+        }
+      }
       targetQueryClient.setQueryData(queryKeys.status(), (previous: unknown) =>
         previous && typeof previous === "object"
           ? { ...(previous as Record<string, unknown>), ...nextStatus }
@@ -644,8 +732,14 @@ export function dispatchControlEnvelope(
     case "browser.event": {
       const event = envelope.payload as ControlBrowserEventPayload;
       if (event.kind === "snapshot" && event.state) {
-        applyBrowserSnapshot(event.state);
-        targetQueryClient.setQueryData(queryKeys.browser.tabs(), event.state);
+        const cachedStatus = targetQueryClient.getQueryData<{
+          vm_running?: boolean;
+          ready?: boolean;
+        }>(queryKeys.status());
+        if (cachedStatus?.vm_running && cachedStatus?.ready) {
+          applyBrowserSnapshot(event.state);
+          targetQueryClient.setQueryData(queryKeys.browser.tabs(), event.state);
+        }
       } else if (event.kind === "clipboard" || event.kind === "native-clipboard") {
         callbacks.onBrowserClipboard?.(event.clipboard, event.kind);
       } else if (event.kind === "copy-expired") {
@@ -796,11 +890,17 @@ export function useControlWebSocket({
       topics: resolvedTopics,
       buildUrl:
         clientOptionsRef.current.buildUrl ??
-        ((lastSeq, activeTopics) =>
-          buildControlWSUrl(lastSeq, activeTopics, seqParam, {
-            ...getClientContext(),
-            connection_id: connectionId,
-          })),
+        ((lastSeq, activeTopics, epoch) =>
+          buildControlWSUrl(
+            lastSeq,
+            activeTopics,
+            seqParam,
+            {
+              ...getClientContext(),
+              connection_id: connectionId,
+            },
+            epoch,
+          )),
     });
     let markedConnected = false;
     const unsubState = client.onStateChange((next) => {

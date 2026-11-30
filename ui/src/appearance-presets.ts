@@ -77,13 +77,14 @@ export interface ThemeConfig {
 export interface ThemeCatalogItem {
   id: string;
   name: string;
+  darkName?: string;
   group: string;
   description: string;
   light?: ThemePresetDefinition;
   dark?: ThemePresetDefinition;
 }
 
-// Lady Box adaptations of these palettes; no third-party theme files are loaded at runtime.
+// LadyBox adaptations of these palettes; no third-party theme files are loaded at runtime.
 // VS Code: https://github.com/microsoft/vscode/tree/main/extensions/theme-defaults/themes
 // Typora: https://github.com/typora/typora-default-themes
 // Nord: https://www.nordtheme.com/docs/colors-and-palettes/
@@ -100,6 +101,7 @@ const light = (
   surface,
   ink,
   contrast: 45,
+  opaqueWindows: false,
   colors,
   terminal,
 });
@@ -115,6 +117,7 @@ const dark = (
   surface,
   ink,
   contrast: 60,
+  opaqueWindows: false,
   colors,
   terminal,
 });
@@ -128,7 +131,7 @@ const claudeLightColors: Partial<Record<ThemeColorKey, string>> = {
   toolbarInk: "#141413",
   strong: "#141413",
   muted: "#5e5d59",
-  line: "#e8e6dc",
+  line: "#e2dfd5",
   input: "#ffffff",
   hover: "#f0eee6",
   selected: "#e8e6dc",
@@ -141,32 +144,32 @@ const claudeLightColors: Partial<Record<ThemeColorKey, string>> = {
   success: "#457a68",
   warning: "#b86523",
   danger: "#bf4d43",
-  inactive: "#87867f",
+  inactive: "#73726c",
 };
 
 const claudeDarkColors: Partial<Record<ThemeColorKey, string>> = {
-  chrome: "#30302e",
-  chromeDark: "#1f1e1d",
-  sidebar: "#1f1e1d",
+  chrome: "#2d2c29",
+  chromeDark: "#1a1918",
+  sidebar: "#1a1918",
   sidebarInk: "#faf9f5",
-  toolbar: "#262624",
+  toolbar: "#232220",
   toolbarInk: "#faf9f5",
   strong: "#faf9f5",
-  muted: "#9c9a92",
-  line: "#3d3d3a",
-  input: "#1f1e1d",
-  hover: "#30302e",
-  selected: "#3d3d3a",
+  muted: "#a8a69e",
+  line: "#44433e",
+  input: "#1d1c1a",
+  hover: "#353430",
+  selected: "#41403b",
   selection: "#4a372f",
   button: "#faf9f5",
   buttonInk: "#141413",
-  accentInk: "#ffffff",
-  link: "#e28b6d",
-  focus: "#c46849",
-  success: "#629987",
+  accentInk: "#141413",
+  link: "#e48a6b",
+  focus: "#d97757",
+  success: "#79b8a2",
   warning: "#d98d52",
   danger: "#d96b62",
-  inactive: "#73726c",
+  inactive: "#939188",
 };
 
 const claudeLightTerminal: Partial<Record<TerminalColorKey, string>> = {
@@ -182,7 +185,7 @@ const claudeLightTerminal: Partial<Record<TerminalColorKey, string>> = {
 
 const claudeDarkTerminal: Partial<Record<TerminalColorKey, string>> = {
   red: "#d96b62",
-  green: "#629987",
+  green: "#79b8a2",
   yellow: "#d98d52",
   blue: "#90c3f6",
   magenta: "#cbcadb",
@@ -244,10 +247,11 @@ export const themeCatalog: ThemeCatalogItem[] = [
   {
     id: "codex",
     name: "默认 · Claude 暖纸",
+    darkName: "默认 · Claude 炭灰",
     group: "经典",
     description: "Claude 暖纸与炭灰工作区配色，以温润石阶灰与赤陶焦点击穿层级。",
     light: light("#c6613f", "#faf9f5", "#141413", claudeLightColors, claudeLightTerminal),
-    dark: dark("#d97757", "#262624", "#faf9f5", claudeDarkColors, claudeDarkTerminal),
+    dark: dark("#d97757", "#232220", "#faf9f5", claudeDarkColors, claudeDarkTerminal),
   },
   {
     id: "deepseek",
@@ -262,15 +266,33 @@ export const themeCatalog: ThemeCatalogItem[] = [
     name: "Solarized",
     group: "经典",
     description: "暖米白与深青底色，使用低饱和度的阅读配色。",
-    light: light("#b58900", "#fdf6e3", "#657b83"),
-    dark: dark("#b58900", "#002b36", "#93a1a1"),
+    light: light("#856200", "#fdf6e3", "#52686f", {
+      chrome: "#f4edd9",
+      sidebar: "#f4edd9",
+      toolbar: "#f7f1df",
+      input: "#fffdf6",
+      strong: "#073642",
+      muted: "#5b7077",
+      inactive: "#6b7f86",
+    }),
+    dark: dark("#b58900", "#002b36", "#9eabaa", {
+      chrome: "#06323d",
+      sidebar: "#06323d",
+      toolbar: "#06323d",
+      strong: "#eee8d5",
+      muted: "#90a1a3",
+      inactive: "#7b9094",
+    }),
   },
   {
     id: "ayu",
     name: "Ayu",
     group: "经典",
     description: "深蓝灰背景，搭配温暖的金色强调。",
-    dark: dark("#e6b450", "#10141c", "#bfbdb6"),
+    dark: dark("#e6b450", "#10141c", "#bfbdb6", {
+      muted: "#959799",
+      inactive: "#82858a",
+    }),
   },
   {
     id: "vscode-modern",
@@ -787,7 +809,7 @@ export const themeCatalog: ThemeCatalogItem[] = [
     id: "high-contrast",
     name: "高对比",
     group: "无障碍",
-    description: "提高文字、边框和焦点的对比度，关闭半透明侧栏；浅色为白底，深色为黑底。",
+    description: "提高文字、边框和焦点的对比度，关闭窗口半透明；浅色为白底，深色为黑底。",
     light: {
       ...light(
         "#002b66",
@@ -914,6 +936,18 @@ export const presetInfo: Record<string, ThemeCatalogItem> = Object.fromEntries(
   themeCatalog.map((item) => [item.id, item]),
 );
 
+/** Returns the variant-appropriate display name for a preset catalog item. */
+export function presetDisplayName(item: ThemeCatalogItem, variant: ThemeVariant): string {
+  return variant === "dark" && item.darkName ? item.darkName : item.name;
+}
+
+/** Resolves a preset ID into its variant-appropriate display label. */
+export function getPresetDisplayName(id: string, variant: ThemeVariant): string {
+  const item = presetInfo[id];
+  if (!item) return presetNames[id] || "自定义";
+  return presetDisplayName(item, variant);
+}
+
 export function applyThemePreset(
   current: ThemeConfig,
   variant: ThemeVariant,
@@ -924,6 +958,7 @@ export function applyThemePreset(
   return {
     ...current,
     ...structuredClone(preset),
+    opaqueWindows: preset.opaqueWindows ?? false,
     preset: id,
     colors: structuredClone(preset.colors),
     terminal: structuredClone(preset.terminal),

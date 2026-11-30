@@ -651,6 +651,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/environment/cache/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently delete a previously cleaned cache recovery batch to reclaim disk space */
+        post: operations["purgeEnvironmentCache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/environment/cache/restore": {
         parameters: {
             query?: never;
@@ -762,7 +779,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Time Machine CoW snapshots of the persistent guest userdata disk */
+        /** List CoW snapshots of the persistent guest userdata disk */
         get: operations["listEnvironmentSnapshots"];
         put?: never;
         /** Create a CoW snapshot of the persistent guest userdata disk */
@@ -783,7 +800,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete a Time Machine CoW snapshot */
+        /** Delete a CoW snapshot */
         delete: operations["deleteEnvironmentSnapshot"];
         options?: never;
         head?: never;
@@ -799,7 +816,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore a Time Machine CoW snapshot onto the persistent guest userdata disk */
+        /** Restore a CoW snapshot onto the persistent guest userdata disk */
         post: operations["restoreEnvironmentSnapshot"];
         delete?: never;
         options?: never;
@@ -1300,6 +1317,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List configured custom Claude Code providers, built-in presets, active mode, and bridge status */
+        get: operations["listProviders"];
+        put?: never;
+        /** Create a new custom Claude Code provider profile stored privately on host */
+        post: operations["createProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the host provider bridge and switch Claude Code back to official subscription mode */
+        post: operations["deactivateProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe an unsaved custom provider draft from host for reachability, latency, and /v1/models discovery */
+        post: operations["testProviderDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update an existing custom provider profile (preserving API key when omitted unless clear_api_key is set) */
+        put: operations["updateProvider"];
+        post?: never;
+        /** Delete a custom provider profile, safely falling back to subscription mode if currently active */
+        delete: operations["deleteProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate a custom provider, start single-origin host bridge + SSH reverse tunnel, write isolated guest config, and restart ws-ide */
+        post: operations["activateProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe a saved custom provider from host for reachability, latency, and /v1/models discovery */
+        post: operations["testProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proxy": {
         parameters: {
             query?: never;
@@ -1413,6 +1534,23 @@ export interface paths {
         get: operations["getRemoteManifest"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart the guest environment atomically so authorized projects mount via native virtiofs */
+        post: operations["restartEnvironment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1866,11 +2004,13 @@ export interface components {
             id: string;
             layer: string;
             max_points: number;
+            not_applicable?: boolean;
             status: string;
             title: string;
         };
         ArmorReport: {
             active_alerts: components["schemas"]["ArmorAlert"][];
+            base_max_score: number;
             base_modules: components["schemas"]["ArmorModule"][];
             base_score: number;
             browser_language?: string;
@@ -1882,11 +2022,14 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             max_achievable_score: number;
+            mode_label?: string;
             platform_note?: string;
+            scoring_mode?: string;
             summary_tag: string;
             tier: string;
             timezone?: string;
             total_score: number;
+            upgrade_max_score: number;
             upgrade_modules: components["schemas"]["ArmorModule"][];
             upgrade_score: number;
         };
@@ -1953,6 +2096,7 @@ export interface components {
             sessions: components["schemas"]["MobileSummary"][];
         };
         CacheBatch: {
+            bytes?: number;
             count: number;
             created_at: number;
             id: string;
@@ -2117,6 +2261,7 @@ export interface components {
         ConnectionsResponse: {
             connections: components["schemas"]["ConnectionItem"][];
             downloadTotal: number;
+            total: number;
             uploadTotal: number;
         };
         ControlWsBrowserEventPayload: {
@@ -2165,6 +2310,7 @@ export interface components {
         };
         ControlWsHelloPayload: {
             connection_id?: string;
+            epoch?: string;
             head_seq: number;
             oldest_seq: number;
             protocol: number;
@@ -2180,7 +2326,12 @@ export interface components {
         };
         ControlWsIdeStatusPayload: {
             active_account_id?: string;
+            /** @enum {string} */
+            active_mode?: "subscription" | "provider";
             active_project?: string;
+            active_provider_id?: string;
+            active_provider_model?: string;
+            active_provider_name?: string;
             available: boolean;
             claude_ext_version?: string;
             code_server_version?: string;
@@ -2373,6 +2524,7 @@ export interface components {
                 [key: string]: components["schemas"]["ToolVersion"];
             };
             tools_update_allowed: boolean;
+            tools_update_reason?: string;
             vm_running: boolean;
         };
         ExitLedgerAlert: {
@@ -2512,7 +2664,7 @@ export interface components {
         };
         IDECommandRequest: {
             /** @enum {string} */
-            method: "ping" | "openSession" | "newSession" | "setLayoutMode" | "syncTheme" | "getActiveContext";
+            method: "ping" | "openSession" | "newSession" | "setLayoutMode" | "syncTheme" | "getActiveContext" | "toggleTerminal" | "newTerminal";
             params?: {
                 [key: string]: unknown;
             };
@@ -2555,7 +2707,12 @@ export interface components {
         };
         IDEStatusResponse: {
             active_account_id?: string;
+            /** @enum {string} */
+            active_mode?: "subscription" | "provider";
             active_project?: string;
+            active_provider_id?: string;
+            active_provider_model?: string;
+            active_provider_name?: string;
             available: boolean;
             claude_ext_version?: string;
             code_server_version?: string;
@@ -2570,6 +2727,8 @@ export interface components {
             mode?: "" | "pure" | "ide";
             project?: string;
             session_id?: string;
+            /** @enum {string} */
+            theme_variant?: "" | "light" | "dark";
         };
         IDETicketResponse: {
             expires_at: string;
@@ -2830,6 +2989,13 @@ export interface components {
             scope?: string;
             timezone?: string;
         };
+        PresetDefaultModels: {
+            default_model?: string;
+            haiku_model?: string;
+            opus_model?: string;
+            small_fast_model?: string;
+            sonnet_model?: string;
+        };
         Profile: {
             audio_description: string;
             audio_model?: string;
@@ -2876,7 +3042,135 @@ export interface components {
             path: string;
             recovery?: string;
         };
+        ProviderActivateResponse: {
+            /** @enum {string} */
+            active_mode: "subscription" | "provider";
+            active_provider_id: string;
+            bridge_running: boolean;
+            ide_restarted: boolean;
+            ok: boolean;
+            provider: components["schemas"]["ProviderView"];
+            proxy_offline?: boolean;
+            warning?: string;
+        };
+        ProviderDeactivateResponse: {
+            active_account_id?: string;
+            /** @enum {string} */
+            active_mode: "subscription" | "provider";
+            ide_restarted: boolean;
+            ok: boolean;
+        };
+        ProviderDeleteResponse: {
+            /** @enum {string} */
+            active_mode: "subscription" | "provider";
+            active_provider_id?: string;
+            deactivated?: boolean;
+            ok: boolean;
+        };
+        ProviderMutationResponse: {
+            /** @enum {string} */
+            active_mode: "subscription" | "provider";
+            active_provider_id?: string;
+            bridge_restarted?: boolean;
+            provider: components["schemas"]["ProviderView"];
+        };
+        ProviderPreset: {
+            accent: string;
+            /** @enum {string} */
+            auth_mode: "auth_token" | "api_key";
+            /** @enum {string} */
+            category: "local" | "cn" | "global" | "custom";
+            default_base_url: string;
+            default_models: components["schemas"]["PresetDefaultModels"];
+            description: string;
+            icon_key: string;
+            id: string;
+            name: string;
+            requires_api_key: boolean;
+            suggested_models: string[];
+        };
+        ProviderTestRequest: {
+            api_key?: string;
+            /** @enum {string} */
+            auth_mode?: "" | "auth_token" | "api_key";
+            base_url?: string;
+            clear_api_key?: boolean;
+            model?: string;
+            /** @enum {string} */
+            network_mode?: "" | "auto" | "direct" | "proxy";
+            provider_id?: string;
+        };
+        ProviderTestResponse: {
+            /** @enum {string} */
+            effective_route?: "" | "host_loopback" | "proxy" | "direct";
+            latency_ms: number;
+            message: string;
+            models: string[];
+            ok: boolean;
+            status_code?: number;
+        };
+        ProviderUpsertRequest: {
+            api_key?: string;
+            /** @enum {string} */
+            auth_mode?: "" | "auth_token" | "api_key";
+            base_url: string;
+            clear_api_key?: boolean;
+            default_model?: string;
+            disable_nonessential_traffic?: boolean | null;
+            extra_env?: {
+                [key: string]: string;
+            };
+            haiku_model?: string;
+            icon_key?: string;
+            name: string;
+            /** @enum {string} */
+            network_mode?: "" | "auto" | "direct" | "proxy";
+            opus_model?: string;
+            preset_id?: string;
+            small_fast_model?: string;
+            sonnet_model?: string;
+        };
+        ProviderView: {
+            api_key_preview?: string;
+            /** @enum {string} */
+            auth_mode: "auth_token" | "api_key";
+            base_url: string;
+            created_at?: string;
+            default_model?: string;
+            disable_nonessential_traffic: boolean;
+            extra_env?: {
+                [key: string]: string;
+            };
+            haiku_model?: string;
+            has_api_key: boolean;
+            icon_key?: string;
+            id: string;
+            last_test_latency_ms?: number;
+            last_test_message?: string;
+            last_test_ok?: boolean | null;
+            last_tested_at?: string;
+            name: string;
+            /** @enum {string} */
+            network_mode: "auto" | "direct" | "proxy";
+            opus_model?: string;
+            preset_id?: string;
+            small_fast_model?: string;
+            sonnet_model?: string;
+            /** @enum {string} */
+            target_kind: "host_loopback" | "cloud";
+            updated_at?: string;
+        };
+        ProvidersListResponse: {
+            /** @enum {string} */
+            active_mode: "subscription" | "provider";
+            active_provider_id?: string;
+            bridge_error?: string;
+            bridge_running: boolean;
+            presets: components["schemas"]["ProviderPreset"][];
+            providers: components["schemas"]["ProviderView"][];
+        };
         ProxyInput: {
+            allow_drop_missing?: boolean;
             content?: string;
             host_download?: boolean;
             id?: string;
@@ -3177,10 +3471,14 @@ export interface components {
             project_error: string;
             project_errors: components["schemas"]["ProjectShareError"][];
             project_groups: components["schemas"]["ProjectGroup"][];
+            project_mount_modes?: {
+                [key: string]: string;
+            };
             projects: string[];
             ready: boolean;
             safety: components["schemas"]["SafetySnapshot"];
             storage_recovery: components["schemas"]["StorageRecoveryView"];
+            virtiofs_upgrade_available?: boolean;
             vm_running: boolean;
             workspace: string;
         };
@@ -4851,6 +5149,8 @@ export interface operations {
             query?: {
                 /** @description Last sequence number processed by the client; missed events after since are replayed */
                 since?: number;
+                /** @description Server startup epoch received from the previous hello frame; a mismatch forces a full snapshot reset */
+                epoch?: string;
                 /** @description Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions) */
                 topics?: string;
             };
@@ -5180,6 +5480,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CacheInventory"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    purgeEnvironmentCache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CacheMaintenanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Error response */
@@ -7126,6 +7459,406 @@ export interface operations {
             };
         };
     };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvidersListResponse"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderMutationResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deactivateProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderDeactivateResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    testProviderDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTestResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderMutationResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderDeleteResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    activateProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderActivateResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    testProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTestResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getProxyStatus: {
         parameters: {
             query?: never;
@@ -7438,6 +8171,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    restartEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
             /** @description Error response */

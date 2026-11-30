@@ -2,6 +2,8 @@ package controlws
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -77,6 +79,7 @@ func (cl *clientConn) setTopics(topics []EventType) {
 type Hub struct {
 	cfg     Config
 	logger  *slog.Logger
+	epoch   string
 	ctx     context.Context
 	cancel  context.CancelFunc
 	mu      sync.Mutex
@@ -86,6 +89,14 @@ type Hub struct {
 	latest  map[EventType]Envelope
 	clients map[*clientConn]struct{}
 	closed  bool
+}
+
+func randomEpoch() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return strconv.FormatInt(time.Now().UnixNano(), 16)
 }
 
 // NewHub creates a Control WebSocket Hub with validated defaults.
@@ -113,6 +124,7 @@ func NewHub(cfg Config) *Hub {
 	return &Hub{
 		cfg:     cfg,
 		logger:  logger,
+		epoch:   randomEpoch(),
 		ctx:     ctx,
 		cancel:  cancel,
 		ring:    make([]Envelope, 0, cfg.RingSize),
@@ -120,6 +132,11 @@ func NewHub(cfg Config) *Hub {
 		latest:  make(map[EventType]Envelope),
 		clients: make(map[*clientConn]struct{}),
 	}
+}
+
+// Epoch returns the random startup identifier of this Control WebSocket Hub.
+func (h *Hub) Epoch() string {
+	return h.epoch
 }
 
 // SetOrigin updates the allowed WebSocket Origin (useful when listening port is bound dynamically).
@@ -244,6 +261,7 @@ func (h *Hub) Latest(eventType EventType) (Envelope, bool) {
 
 type controlWSQuery struct {
 	Since  uint64 `query:"since" description:"Last sequence number processed by the client; missed events after since are replayed"`
+	Epoch  string `query:"epoch" description:"Server startup epoch received from the previous hello frame; a mismatch forces a full snapshot reset"`
 	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions)"`
 }
 
@@ -289,6 +307,7 @@ func (h *Hub) ServeWS(c *gin.Context) {
 		}
 		since = parsed
 	}
+	clientEpoch := strings.TrimSpace(c.Query("epoch"))
 	topics := parseTopics(c.Query("topics"))
 
 	h.mu.Lock()
@@ -306,7 +325,7 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	}
 	defer ws.Close()
 
-	cl, hello, initial := h.subscribe(since, topics, core.RequestConnection(c.Request))
+	cl, hello, initial := h.subscribe(since, clientEpoch, topics, core.RequestConnection(c.Request))
 	if cl == nil {
 		return
 	}
@@ -316,14 +335,6 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	defer cancel()
 	stopHub := context.AfterFunc(h.ctx, cancel)
 	defer stopHub()
-	go func() {
-		select {
-		case <-cl.done:
-			cancel()
-			_ = ws.Close()
-		case <-ctx.Done():
-		}
-	}()
 
 	ws.SetReadLimit(maxClientReadBytes)
 	_ = ws.SetReadDeadline(time.Now().Add(h.cfg.PongWait))
@@ -332,6 +343,17 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	})
 
 	g, gctx := errgroup.WithContext(ctx)
+
+	// Immediately unblock ReadMessage when the writer fails, client is evicted, or hub closes.
+	go func() {
+		select {
+		case <-cl.done:
+			cancel()
+			_ = ws.Close()
+		case <-gctx.Done():
+			_ = ws.Close()
+		}
+	}()
 
 	// Writer + heartbeat + initial replay goroutine.
 	g.Go(func() error {
@@ -412,7 +434,7 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	_ = g.Wait()
 }
 
-func (h *Hub) subscribe(since uint64, topics []EventType, connID string) (*clientConn, Envelope, []Envelope) {
+func (h *Hub) subscribe(since uint64, clientEpoch string, topics []EventType, connID string) (*clientConn, Envelope, []Envelope) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -428,8 +450,14 @@ func (h *Hub) subscribe(since uint64, topics []EventType, connID string) (*clien
 	var initial []Envelope
 	truncated := false
 	reset := false
+	epochMismatch := clientEpoch != "" && clientEpoch != h.epoch
 
 	switch {
+	case epochMismatch:
+		// Server restarted under a new epoch; force full snapshot replay even if head >= since.
+		truncated = true
+		reset = true
+		initial = h.sortedLatestLocked()
 	case since == 0:
 		initial = h.sortedLatestLocked()
 	case since > head:
@@ -460,6 +488,7 @@ func (h *Hub) subscribe(since uint64, topics []EventType, connID string) (*clien
 
 	helloRaw, _ := json.Marshal(HelloPayload{
 		Protocol:        core.ControlProtocol,
+		Epoch:           h.epoch,
 		HeadSeq:         head,
 		OldestSeq:       oldest,
 		ResumedFrom:     since,

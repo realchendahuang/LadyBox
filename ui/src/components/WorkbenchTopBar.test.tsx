@@ -4,10 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient, queryKeys } from "../api/query-client";
 import type { UseAppUpdatesResult } from "../app-updates";
 import type { ArmorReport } from "../features/safety/useArmorReport";
+import type { EnvironmentResources } from "../resources";
 import { useOverlayStore, useWorkbenchStore } from "../stores";
 import { WorkbenchTopBar, type WorkbenchTopBarProps } from "./WorkbenchTopBar";
 
 const mockDelay = vi.hoisted(() => ({ delayMs: null as number | null }));
+const mockResources = vi.hoisted(() => ({ value: null as EnvironmentResources | null }));
 
 vi.mock("../appearance", () => ({
   useAppearance: () => ({ appearance: { reducedMotion: "off" } }),
@@ -33,7 +35,7 @@ vi.mock("../network-latency", () => ({
 }));
 
 vi.mock("../features/box-status/useBoxResources", () => ({
-  useBoxResources: () => null,
+  useBoxResources: () => mockResources.value,
 }));
 
 const idleUpdates: UseAppUpdatesResult = {
@@ -96,11 +98,12 @@ describe("WorkbenchTopBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDelay.delayMs = null;
+    mockResources.value = null;
     useWorkbenchStore.getState().reset();
     useOverlayStore.getState().reset();
   });
 
-  it("renders sidebar toggle, brand button, and sleeping proxy-setup pill without empty latency placeholder", () => {
+  it("renders sidebar toggle, brand button, and sleeping pill with direct start action even without proxy", () => {
     const { props } = renderTopBar({ setupProxy: true });
 
     fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
@@ -109,21 +112,47 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "LadyBox" }));
     expect(props.onBrandClick).toHaveBeenCalledTimes(1);
 
-    const pill = screen.getByRole("button", { name: "盒子状态：休眠 · 待配代理" });
+    const pill = screen.getByRole("button", { name: "环境状态：未启动" });
     expect(pill).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /盒内浏览器/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /隔离浏览器/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/延迟/)).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Lady Box 环境" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "LadyBox 环境" })).toBeInTheDocument();
 
     fireEvent.click(pill);
-    expect(screen.getByRole("dialog", { name: "Lady Box 控制中心" })).toBeInTheDocument();
-    expect(screen.getByText("配置代理并唤醒盒子后可用")).toBeInTheDocument();
-    expect(screen.getByText("Asia/Tokyo · 自动")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
+    expect(screen.getAllByText("未启动").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Asia/Tokyo")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "配代理" }));
-    expect(useWorkbenchStore.getState().settingsOpen).toBe(true);
-    expect(useWorkbenchStore.getState().settingsSection).toBe("network");
-    expect(screen.queryByRole("dialog", { name: "Lady Box 控制中心" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "启动" }));
+    expect(props.onStart).toHaveBeenCalledTimes(1);
+    expect(useWorkbenchStore.getState().settingsOpen).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
+  });
+
+  it("renders calm offline running status when running without proxy configured", () => {
+    renderTopBar({
+      running: true,
+      setupProxy: true,
+      runtimeLabel: "离线运行中",
+      boxMood: "locked",
+      network: { mode: "closed", label: "外网已关闭" },
+      status: {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        projects: ["/workspace/demo"],
+        job: { running: false },
+      },
+    });
+
+    const pill = screen.getByRole("button", { name: "环境状态：离线运行中" });
+    expect(pill).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "隔离浏览器" })).toBeInTheDocument();
+
+    fireEvent.click(pill);
+    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
+    expect(screen.getByText("已就绪")).toBeInTheDocument();
+    expect(screen.getByText("离线模式")).toBeInTheDocument();
   });
 
   it("renders runtime-only topbar browser button, healthy shield, region, live latency, and Control Center actions when running", () => {
@@ -156,19 +185,19 @@ describe("WorkbenchTopBar", () => {
     });
 
     // Runtime-only topbar browser button with tab count badge
-    const topbarBrowserBtn = screen.getByRole("button", { name: "盒内浏览器（2 个标签页）" });
+    const topbarBrowserBtn = screen.getByRole("button", { name: "隔离浏览器（2 个标签页）" });
     expect(topbarBrowserBtn).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(topbarBrowserBtn);
     expect(props.onToggleBrowser).toHaveBeenCalledTimes(1);
 
     expect(screen.getByRole("img", { name: "环境运行正常，网络检查通过" })).toBeInTheDocument();
-    const pill = screen.getByRole("button", { name: "盒子状态：运行中" });
+    const pill = screen.getByRole("button", { name: "环境状态：运行中" });
     expect(pill).toHaveTextContent("日本");
     expect(pill).toHaveTextContent("42 ms");
 
     fireEvent.click(pill);
-    expect(screen.getByRole("dialog", { name: "Lady Box 控制中心" })).toBeInTheDocument();
-    expect(screen.getByText("已打开 2 个盒内网页")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
+    expect(screen.getByText("2 个标签")).toBeInTheDocument();
     expect(screen.getByText("主力 Max")).toBeInTheDocument();
     expect(screen.getByText("5h 24%")).toBeInTheDocument();
     expect(screen.getByText("203.0.113.10 · 日本 · 东京")).toBeInTheDocument();
@@ -177,7 +206,7 @@ describe("WorkbenchTopBar", () => {
     // Open claude.ai shortcut from Control Center browser row
     fireEvent.click(screen.getByRole("button", { name: "claude.ai" }));
     expect(props.onOpenClaudeWeb).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog", { name: "Lady Box 控制中心" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
 
     // Open Claude accounts from Control Center
     fireEvent.click(pill);
@@ -186,30 +215,30 @@ describe("WorkbenchTopBar", () => {
 
     // Open safety panel from popover
     fireEvent.click(pill);
-    fireEvent.click(screen.getByRole("button", { name: /安检气闸/ }));
+    fireEvent.click(screen.getByRole("button", { name: /网络安全/ }));
     expect(useOverlayStore.getState().safetyOpen).toBe(true);
-    expect(screen.queryByRole("dialog", { name: "Lady Box 控制中心" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
 
-    // Reopen and navigate to full Box Status page
+    // Reopen and navigate to full status page
     fireEvent.click(pill);
-    fireEvent.click(screen.getByRole("button", { name: "完整盒子看板与分享" }));
+    fireEvent.click(screen.getByRole("button", { name: "环境状态与分享" }));
     expect(useWorkbenchStore.getState().managementPage).toBe("box-status");
 
-    // Reopen and sleep box
+    // Reopen and stop environment
     fireEvent.click(pill);
-    fireEvent.click(screen.getByRole("button", { name: "休眠" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(props.onStop).toHaveBeenCalledTimes(1);
   });
 
   it("dismisses the Control Center popover on Escape key", () => {
     renderTopBar();
 
-    const pill = screen.getByRole("button", { name: "盒子状态：休眠" });
+    const pill = screen.getByRole("button", { name: "环境状态：未启动" });
     fireEvent.click(pill);
-    expect(screen.getByRole("dialog", { name: "Lady Box 控制中心" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Lady Box 控制中心" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
   });
 
   it("routes ArmorCenterModal projects/general/region actions to ProjectDialog and exact settings sections", () => {
@@ -218,7 +247,9 @@ describe("WorkbenchTopBar", () => {
       total_score: 72,
       max_achievable_score: 98,
       base_score: 60,
+      base_max_score: 60,
       upgrade_score: 12,
+      upgrade_max_score: 38,
       tier: "ready",
       summary_tag: "测试",
       platform_note: "",
@@ -273,7 +304,8 @@ describe("WorkbenchTopBar", () => {
       </QueryClientProvider>,
     );
 
-    const armorBtn = screen.getByRole("button", { name: "防封护甲评分：72 分" });
+    const armorBtn = screen.getByRole("button", { name: "安全评分：72/98 分" });
+    expect(armorBtn).toHaveTextContent("72/98 分");
 
     // projects -> opens ProjectDialog, NOT settings("resources")
     fireEvent.click(armorBtn);
@@ -291,5 +323,212 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(armorBtn);
     fireEvent.click(screen.getByRole("button", { name: /前往语言与时区/ }));
     expect(useWorkbenchStore.getState().settingsSection).toBe("region");
+  });
+
+  it("displays active custom provider bridge status in topbar pill and Control Center row", () => {
+    const onOpenProviders = vi.fn();
+    renderTopBar({
+      running: true,
+      setupProxy: true,
+      runtimeLabel: "离线运行中",
+      boxMood: "locked",
+      network: { mode: "closed", label: "外网已关闭" },
+      status: {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        projects: ["/workspace/demo"],
+        job: { running: false },
+      },
+      providersState: {
+        active_mode: "provider",
+        active_provider_id: "prov-magpie",
+        bridge_running: true,
+        providers: [
+          {
+            id: "prov-magpie",
+            name: "Magpie 本机路由",
+            base_url: "http://127.0.0.1:3425",
+            auth_mode: "auth_token",
+            network_mode: "auto",
+            target_kind: "host_loopback",
+            has_api_key: false,
+            default_model: "group/deepseek-v4.1-flash",
+            disable_nonessential_traffic: true,
+          },
+        ],
+        presets: [],
+      },
+      onOpenProviders,
+    });
+
+    const pill = screen.getByRole("button", { name: "环境状态：桥接运行中" });
+    expect(pill).toBeInTheDocument();
+
+    fireEvent.click(pill);
+    expect(screen.getByText("自定义模型桥接运行中")).toBeInTheDocument();
+    const providerRow = screen.getByRole("button", {
+      name: /模型供应商.*Magpie 本机路由 · group\/deepseek-v4\.1-flash/,
+    });
+    expect(providerRow).toBeInTheDocument();
+    fireEvent.click(providerRow);
+    expect(onOpenProviders).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides claude.ai shortcut in offline mode and moves focus into Control Center dialog with Tab trap", async () => {
+    renderTopBar({
+      running: true,
+      setupProxy: true,
+      runtimeLabel: "离线运行中",
+      boxMood: "locked",
+      network: { mode: "closed", label: "外网已关闭" },
+      status: {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        projects: ["/workspace/demo"],
+        job: { running: false },
+      },
+    });
+
+    const pill = screen.getByRole("button", { name: "环境状态：离线运行中" });
+    fireEvent.click(pill);
+
+    const dialog = screen.getByRole("dialog", { name: "LadyBox 控制中心" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "claude.ai" })).toBeNull();
+
+    // Initial focus moves inside dialog on next animation frame
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Tab wraps within the dialog without escaping
+    const focusables = Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled)"));
+    const first = focusables[0];
+    const last = focusables.at(-1);
+    expect(first).toBeTruthy();
+    expect(last).toBeTruthy();
+    last?.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("formats safety score pill as score/max when max_achievable_score < 100 and score-only on full 100 scale", () => {
+    const baseReport: ArmorReport = {
+      total_score: 68,
+      max_achievable_score: 72,
+      base_score: 60,
+      base_max_score: 60,
+      upgrade_score: 8,
+      upgrade_max_score: 12,
+      tier: "hardened",
+      summary_tag: "离线模式",
+      platform_note: "",
+      exit_ip: "",
+      exit_country: "",
+      exit_asn: "",
+      exit_class: "",
+      timezone: "Asia/Shanghai",
+      browser_language: "zh-CN",
+      concurrent_sessions: 1,
+      generated_at: "2026-11-30T00:00:00Z",
+      base_modules: [],
+      upgrade_modules: [],
+      active_alerts: [],
+    };
+
+    const client = createAppQueryClient();
+    client.setQueryData(queryKeys.safety.armor(), baseReport);
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <WorkbenchTopBar {...buildProps()} />
+      </QueryClientProvider>,
+    );
+
+    const offlinePill = screen.getByRole("button", { name: "安全评分：68/72 分" });
+    expect(offlinePill).toHaveTextContent("68/72 分");
+    unmount();
+
+    const fullClient = createAppQueryClient();
+    fullClient.setQueryData(queryKeys.safety.armor(), {
+      ...baseReport,
+      total_score: 92,
+      max_achievable_score: 100,
+      upgrade_score: 32,
+      upgrade_max_score: 40,
+    });
+    render(
+      <QueryClientProvider client={fullClient}>
+        <WorkbenchTopBar {...buildProps()} />
+      </QueryClientProvider>,
+    );
+
+    const fullPill = screen.getByRole("button", { name: "安全评分：92 分" });
+    expect(fullPill).toHaveTextContent("92 分");
+    expect(fullPill).not.toHaveTextContent("92/100");
+  });
+
+  it("labels ballooned guest memory denominator as elastic pool with quota ceiling and omits label when fixed", () => {
+    const gib = 1024 ** 3;
+    mockResources.value = {
+      running: true,
+      configured_memory_bytes: 8 * gib,
+      observation: {
+        observed_at: "2026-11-30T00:00:00Z",
+        cpu_percent: 12,
+        guest: {
+          total_bytes: 2.5 * gib,
+          available_bytes: 1.4 * gib,
+        },
+      },
+    };
+
+    const { unmount } = renderTopBar({
+      running: true,
+      runtimeLabel: "离线运行中",
+      setupProxy: true,
+      status: {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        projects: ["/workspace/demo"],
+        job: { running: false },
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：离线运行中" }));
+    expect(screen.getByText("1.1 GB / 2.5 GB 弹性池")).toBeInTheDocument();
+    expect(screen.getByText("配额上限 8.0 GB")).toBeInTheDocument();
+    unmount();
+
+    mockResources.value = {
+      running: true,
+      configured_memory_bytes: 8 * gib,
+      observation: {
+        observed_at: "2026-11-30T00:00:00Z",
+        cpu_percent: 25,
+        guest: {
+          total_bytes: 8 * gib,
+          available_bytes: 6 * gib,
+        },
+      },
+    };
+
+    renderTopBar({
+      running: true,
+      runtimeLabel: "运行中",
+      network: { mode: "open", label: "安全放行" },
+      status: {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        projects: ["/workspace/demo"],
+        job: { running: false },
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：运行中" }));
+    expect(screen.getByText("2.0 GB / 8.0 GB")).toBeInTheDocument();
+    expect(screen.queryByText(/弹性池/)).not.toBeInTheDocument();
   });
 });

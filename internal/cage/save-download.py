@@ -8,17 +8,123 @@ import re
 import secrets
 import stat
 import sys
+import unicodedata
+
+
+MAX_FILENAME_BYTES = 255
+MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB cap per download to protect host disk space
+WINDOWS_RESERVED_NAMES = frozenset(
+    {'con', 'prn', 'aux', 'nul'}
+    | {f'com{i}' for i in range(1, 10)}
+    | {f'lpt{i}' for i in range(1, 10)}
+)
+WINDOWS_FORBIDDEN_CHARS = frozenset('/\\:*?"<>|')
+
+
+def _is_unsafe_name_char(ch):
+    code = ord(ch)
+    return (
+        code < 0x20
+        or code == 0x7F
+        or (0x80 <= code <= 0x9F)
+        or ch in WINDOWS_FORBIDDEN_CHARS
+        or unicodedata.category(ch) == 'Cf'
+    )
+
+
+def _is_windows_reserved_name(name):
+    stem = name.split('.', 1)[0].rstrip(' .').lower()
+    return stem in WINDOWS_RESERVED_NAMES
+
+
+def is_valid_download_name(name, max_bytes=None):
+    if not isinstance(name, str) or not name or len(name) > 1024:
+        return False
+    if max_bytes is not None and len(name.encode('utf-8')) > max_bytes:
+        return False
+    if name != os.path.basename(name) or name in ('.', '..'):
+        return False
+    if name.endswith(('.', ' ')):
+        return False
+    if any(_is_unsafe_name_char(ch) for ch in name):
+        return False
+    return not _is_windows_reserved_name(name)
+
+
+def _format_size_limit(limit_bytes):
+    gib = 1024 * 1024 * 1024
+    mib = 1024 * 1024
+    if limit_bytes >= gib and limit_bytes % gib == 0:
+        return f'{limit_bytes // gib} GiB'
+    if limit_bytes >= mib and limit_bytes % mib == 0:
+        return f'{limit_bytes // mib} MiB'
+    return f'{limit_bytes} 字节'
+
+
+def checked_download_size(size):
+    if size < 0 or size > MAX_DOWNLOAD_BYTES:
+        raise ValueError(f'下载文件超过单文件大小上限（最大 {_format_size_limit(MAX_DOWNLOAD_BYTES)}）')
+
+
+def _truncate_utf8(text, max_bytes):
+    if max_bytes <= 0:
+        return ''
+    encoded = text.encode('utf-8')
+    if len(encoded) <= max_bytes:
+        return text
+    out = bytearray()
+    for ch in text:
+        chunk = ch.encode('utf-8')
+        if len(out) + len(chunk) > max_bytes:
+            break
+        out.extend(chunk)
+    return out.decode('utf-8')
+
+
+def collision_candidate_name(name, number, max_bytes=MAX_FILENAME_BYTES):
+    if number == 0 and len(name.encode('utf-8')) <= max_bytes:
+        return name
+    root, extension = os.path.splitext(name)
+    suffix = '' if number == 0 else f' ({number})'
+    suffix_bytes = len(suffix.encode('utf-8'))
+    ext_bytes = len(extension.encode('utf-8'))
+    if suffix_bytes + ext_bytes >= max_bytes:
+        extension = ''
+        ext_bytes = 0
+        root = name
+    budget = max_bytes - suffix_bytes - ext_bytes
+    trimmed = _truncate_utf8(root, budget).rstrip(' .')
+    if not trimmed:
+        trimmed = 'file'
+        if len(trimmed.encode('utf-8')) + suffix_bytes + ext_bytes > max_bytes:
+            extension = ''
+    candidate = f'{trimmed}{suffix}{extension}'
+    if len(candidate.encode('utf-8')) > max_bytes:
+        candidate = _truncate_utf8(trimmed, max_bytes - suffix_bytes).rstrip(' .') + suffix
+    candidate = candidate.rstrip(' .')
+    if not candidate or candidate in ('.', '..'):
+        candidate = f'file{suffix}'
+    if _is_windows_reserved_name(candidate):
+        prefixed = '_' + candidate
+        if len(prefixed.encode('utf-8')) <= max_bytes:
+            candidate = prefixed
+        else:
+            candidate = '_' + _truncate_utf8(candidate, max_bytes - 1).rstrip(' .')
+    return candidate
 
 
 def checked_download(source_name, name):
     if not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}', source_name):
         raise ValueError('下载标识无效')
-    if not name or name != os.path.basename(name) or name in ('.', '..') or '\0' in name:
+    if not is_valid_download_name(name):
         raise ValueError('下载文件名无效')
 
 
 def copy_to_workspace(source, size, workspace, name):
     """Run as the coding user; final names only become visible after fsync."""
+    if not is_valid_download_name(name):
+        raise ValueError('下载文件名无效')
+    checked_download_size(size)
     parent = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     destination = None
     published = None
@@ -41,9 +147,8 @@ def copy_to_workspace(source, size, workspace, name):
             dst.flush()
             os.fchmod(dst.fileno(), 0o644)
             os.fsync(dst.fileno())
-            root, extension = os.path.splitext(name)
             for number in range(1000):
-                candidate = name if number == 0 else f'{root} ({number}){extension}'
+                candidate = collision_candidate_name(name, number)
                 try:
                     # The complete file is published without replacing any entry.
                     os.link(temporary, candidate, src_dir_fd=destination, dst_dir_fd=destination, follow_symlinks=False)
@@ -110,6 +215,7 @@ def main():
         source_stat = os.fstat(source)
         if not stat.S_ISREG(source_stat.st_mode) or source_stat.st_uid != browser_uid:
             raise ValueError('下载源文件不是普通文件')
+        checked_download_size(source_stat.st_size)
         user = pwd.getpwnam('devuser')
         receive, send = os.pipe()
         child = os.fork()

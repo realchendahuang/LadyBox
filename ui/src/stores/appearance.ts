@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   type AppearanceConfig,
   defaultAppearance,
+  isHighContrastTheme,
   normalizeAppearance,
   type ThemeConfig,
   type ThemeVariant,
@@ -45,6 +46,38 @@ export interface NativeAppearancePayload {
   translucent: boolean;
 }
 
+interface ThemeSwitchState {
+  signature: string;
+  raf1?: number;
+  raf2?: number;
+  fallbackTimer?: ReturnType<typeof setTimeout>;
+}
+
+const documentThemeSwitchState = new WeakMap<Document, ThemeSwitchState>();
+
+function cancelPendingSwitchCleanup(win: Window | null, state: ThemeSwitchState | undefined): void {
+  if (!state) return;
+  if (state.raf1 !== undefined) win?.cancelAnimationFrame?.(state.raf1);
+  if (state.raf2 !== undefined) win?.cancelAnimationFrame?.(state.raf2);
+  if (state.fallbackTimer !== undefined) clearTimeout(state.fallbackTimer);
+  state.raf1 = undefined;
+  state.raf2 = undefined;
+  state.fallbackTimer = undefined;
+}
+
+function buildThemeSignature(variant: ThemeVariant, theme: ThemeConfig): string {
+  return JSON.stringify([
+    variant,
+    theme.preset,
+    theme.surface,
+    theme.ink,
+    theme.accent,
+    theme.contrast,
+    theme.opaqueWindows,
+    theme.colors,
+  ]);
+}
+
 export function applyAppearanceToDocument(
   appearance: AppearanceConfig,
   systemDark: boolean,
@@ -54,29 +87,95 @@ export function applyAppearanceToDocument(
   const variant = getEffectiveVariant(appearance, systemDark);
   const theme = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
   const variables = themeVariables(theme, variant);
+  const highContrast = isHighContrastTheme(theme);
+  const translucent = !theme.opaqueWindows && !highContrast;
   const payload: NativeAppearancePayload = {
     mode: appearance.mode,
     variant,
     background: variables["--sidebar"] ?? theme.surface,
     foreground: variables["--sidebar-ink"] ?? theme.ink,
-    translucent: !theme.opaqueWindows,
+    translucent,
   };
 
   if (doc?.documentElement) {
     const root = doc.documentElement;
-    for (const [key, value] of Object.entries(variables)) {
-      root.style.setProperty(key, value);
+    const nextSignature = buildThemeSignature(variant, theme);
+    const prevState = documentThemeSwitchState.get(doc);
+    const isThemeSwitch = Boolean(prevState && prevState.signature !== nextSignature);
+    const win = doc.defaultView;
+
+    if (isThemeSwitch) {
+      cancelPendingSwitchCleanup(win, prevState);
+      if (root.dataset.themeSwitching !== "true") {
+        root.dataset.themeSwitching = "true";
+      }
     }
-    root.style.setProperty("--ui-font-size", `${appearance.uiFontSize}px`);
-    root.style.setProperty("--code-font-size", `${appearance.codeFontSize}px`);
-    root.style.setProperty("--control-cursor", appearance.pointerCursors ? "pointer" : "default");
+
+    for (const [key, value] of Object.entries(variables)) {
+      if (root.style.getPropertyValue(key) !== value) {
+        root.style.setProperty(key, value);
+      }
+    }
+    const uiFontSize = `${appearance.uiFontSize}px`;
+    if (root.style.getPropertyValue("--ui-font-size") !== uiFontSize) {
+      root.style.setProperty("--ui-font-size", uiFontSize);
+    }
+    const codeFontSize = `${appearance.codeFontSize}px`;
+    if (root.style.getPropertyValue("--code-font-size") !== codeFontSize) {
+      root.style.setProperty("--code-font-size", codeFontSize);
+    }
+    const controlCursor = appearance.pointerCursors ? "pointer" : "default";
+    if (root.style.getPropertyValue("--control-cursor") !== controlCursor) {
+      root.style.setProperty("--control-cursor", controlCursor);
+    }
     root.dataset.theme = variant;
-    root.dataset.translucent = String(!theme.opaqueWindows);
+    root.dataset.highContrast = String(highContrast);
+    root.dataset.translucent = String(translucent);
     root.dataset.fontSmoothing = String(appearance.fontSmoothing);
     root.dataset.reducedMotion = String(
       appearance.reducedMotion === "on" || (appearance.reducedMotion === "system" && systemReduced),
     );
+    if ((win as (Window & { cageNativeIMEAvailable?: boolean }) | null)?.cageNativeIMEAvailable) {
+      root.dataset.nativeVibrancy = "true";
+    }
     root.style.colorScheme = variant;
+
+    if (!prevState) {
+      documentThemeSwitchState.set(doc, { signature: nextSignature });
+    } else if (isThemeSwitch) {
+      const nextState: ThemeSwitchState = { signature: nextSignature };
+      documentThemeSwitchState.set(doc, nextState);
+
+      const finishSwitch = () => {
+        if (documentThemeSwitchState.get(doc) !== nextState) return;
+        cancelPendingSwitchCleanup(win, nextState);
+        delete root.dataset.themeSwitching;
+      };
+
+      // Wait two animation frames so the paint cycle settles under `transition: none`
+      // without forcing a synchronous layout reflow on every color-picker frame.
+      if (typeof win?.requestAnimationFrame === "function") {
+        nextState.raf1 = win.requestAnimationFrame(() => {
+          nextState.raf1 = undefined;
+          if (documentThemeSwitchState.get(doc) !== nextState) return;
+          nextState.raf2 = win.requestAnimationFrame(() => {
+            nextState.raf2 = undefined;
+            finishSwitch();
+          });
+        });
+        // Safety fallback in case rAF is throttled while the window is hidden/occluded.
+        nextState.fallbackTimer = setTimeout(finishSwitch, 250);
+      } else {
+        delete root.dataset.themeSwitching;
+      }
+    } else if (
+      prevState.raf1 === undefined &&
+      prevState.raf2 === undefined &&
+      prevState.fallbackTimer === undefined
+    ) {
+      // Preserve in-flight cleanup state on same-signature re-renders; otherwise clear any stray flag.
+      delete root.dataset.themeSwitching;
+    }
   }
 
   return { variant, variables, payload };
@@ -143,7 +242,7 @@ export const useAppearanceStore = create<AppearanceStoreState>()((set, get) => (
       const normalized = normalizeAppearance(value);
       set({ appearance: normalized, loading: false, error: "" });
       try {
-        globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(value));
+        globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(normalized));
       } catch {
         // Persistence is best-effort when browser storage is full.
       }

@@ -12,16 +12,20 @@ check_destination() {
   local target="$1"
   [[ ! -e "$target" ]] && return 0
   if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$target/Contents/Info.plist" 2>/dev/null)" != "$bundle_id" ]]; then
-    echo 'Build destination is not a Lady Box application.' >&2; exit 1
+    echo 'Build destination is not a LadyBox application.' >&2; exit 1
   fi
   if ! codesign --verify --deep --strict "$target"; then
-    echo '现有 Lady Box 应用包含修改内容或无法验证完整性，已保留。请将个人文件移出应用包，或选择新的构建目录后重试。' >&2
+    echo '现有 LadyBox 应用包含修改内容或无法验证完整性，已保留。请将个人文件移出应用包，或选择新的构建目录后重试。' >&2
     exit 1
   fi
   local running_pids
-  running_pids="$(/usr/sbin/lsof -t "$target/Contents/MacOS/Cage" "$target/Contents/Resources/cage" 2>/dev/null || true)"
+  running_pids="$(/usr/sbin/lsof -t \
+    "$target/Contents/MacOS/Cage" \
+    "$target/Contents/Resources/cage" \
+    "$target/Contents/Resources/mihomo" \
+    "$target/Contents/Resources/CageUpdateInstaller" 2>/dev/null || true)"
   if [[ -n "$running_pids" ]]; then
-    echo 'Lady Box is running from this destination. Quit it before replacing the App.' >&2; exit 1
+    echo 'LadyBox is running from this destination. Quit it before replacing the App.' >&2; exit 1
   fi
 }
 check_destination "$app_destination"
@@ -40,13 +44,14 @@ export CGO_CFLAGS="${CGO_CFLAGS:-} -mmacosx-version-min=14.0"
 export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=14.0"
 bash scripts/fetch-proxy-core.sh
 make cage VERSION="$version"
+_output/bin/cage verify-vm-assets
 _output/bin/cage verify-web-assets
 build_stage="$(mktemp -d "$PWD/_output/app-build.XXXXXX")"
 install_stage=''
 trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
 bundle="$build_stage/LadyBox.app"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security desktop/NativeBridgeContract.gen.swift desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift -o "$bundle/Contents/MacOS/Cage"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$bundle/Contents/Resources/zh_CN.lproj" "$bundle/Contents/Resources/en.lproj"
+swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework QuartzCore -framework WebKit -framework Security -framework UserNotifications desktop/NativeBridgeContract.gen.swift desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift -o "$bundle/Contents/MacOS/Cage"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
 cp _output/bin/cage "$bundle/Contents/Resources/cage"
 cp _output/proxy-core/mihomo "$bundle/Contents/Resources/mihomo"
@@ -60,8 +65,19 @@ done
 mkdir -p "$bundle/Contents/Resources/licenses/mihomo"
 cp _output/proxy-core/LICENSE _output/proxy-core/NOTICE "$bundle/Contents/Resources/licenses/mihomo/"
 node scripts/collect-app-licenses.mjs "$bundle/Contents/Resources/licenses"
-swift desktop/Icon.swift logo.png _output/Cage.iconset
-iconutil -c icns _output/Cage.iconset -o "$bundle/Contents/Resources/Cage.icns"
+iconset="$build_stage/Cage.iconset"
+swift desktop/Icon.swift logo.png "$iconset"
+iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/Cage.icns"
+cat > "$bundle/Contents/Resources/zh_CN.lproj/InfoPlist.strings" <<'STRINGS'
+"CFBundleName" = "LadyBox";
+"CFBundleDisplayName" = "LadyBox";
+"NSHumanReadableCopyright" = "Copyright © 2026 LadyBox. All rights reserved.";
+STRINGS
+cat > "$bundle/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
+"CFBundleName" = "LadyBox";
+"CFBundleDisplayName" = "LadyBox";
+"NSHumanReadableCopyright" = "Copyright © 2026 LadyBox. All rights reserved.";
+STRINGS
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,6 +91,16 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>Cage</string>
 <key>CFBundleIconFile</key><string>Cage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleLocalizations</key><array><string>zh_CN</string><string>en</string></array>
+<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+<key>NSHumanReadableCopyright</key><string>Copyright © 2026 LadyBox. All rights reserved.</string>
+<key>CFBundleDocumentTypes</key><array><dict>
+  <key>CFBundleTypeName</key><string>Folder</string>
+  <key>CFBundleTypeRole</key><string>Viewer</string>
+  <key>LSHandlerRank</key><string>Alternate</string>
+  <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+</dict></array>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

@@ -16,6 +16,7 @@ import {
   writeClipboard,
 } from "./client";
 import { resetDiagnosticsStateForTest } from "./diagnostics";
+import { operationName } from "./errors";
 
 const jsonResponse = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), {
@@ -404,5 +405,9 @@ describe("api & native client", () => {
     expect(sentPayloads.length).toBe(20);
     expect(sentPayloads[0]?.message.length).toBeLessThanOrEqual(4096);
     expect(sentPayloads[1]?.message).not.toContain("never-leak-this");
+  });
+
+  it("maps restart endpoint to localized Chinese action name", () => {
+    expect(operationName("/restart", "POST")).toBe("重启环境");
   });
 });

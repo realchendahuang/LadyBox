@@ -1,10 +1,10 @@
 {
   "name": "ladybox-website",
-  "type": "module",
   "version": "0.1.8",
   "private": true,
-  "description": "Lady Box project website and macOS, Windows and Linux downloads",
+  "description": "LadyBox project website and macOS, Windows and Linux downloads",
   "license": "MIT",
+  "type": "module",
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",

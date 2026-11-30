@@ -19,6 +19,7 @@ import (
 // DiagnosticBundleWithDesktop merges the desktop gateway diagnostic archive
 // with a workload archive while enforcing strict member allowlists and size bounds.
 func DiagnosticBundleWithDesktop(workload []byte, desktopProfile string) ([]byte, error) {
+	defer registerProfileProviderSecrets(desktopProfile)()
 	var desktop bytes.Buffer
 	if err := diagnostics.New(desktopProfile).Export(&desktop, version.Version, nil, "desktop connection service"); err != nil {
 		return nil, err
@@ -37,7 +38,7 @@ func DiagnosticBundleWithDesktop(workload []byte, desktopProfile string) ([]byte
 		seen := make(map[string]bool)
 		for _, file := range reader.File {
 			name := file.Name
-			allowed := name == "manifest.json" || name == "README.txt" || name == "guest/services.log" || name == "safety/latest-report.json" ||
+			allowed := name == "manifest.json" || name == "README.txt" || name == "guest/services.log" || name == "safety/latest-report.json" || name == "runtime/status.json" ||
 				strings.HasPrefix(name, "logs/") && path.Dir(name) == "logs" && strings.HasSuffix(name, ".jsonl")
 			if !allowed || strings.ContainsAny(name, "\\\x00") || seen[name] || file.FileInfo().IsDir() || file.UncompressedSize64 > uint64(remaining) {
 				return nil, errors.New("诊断包内容或大小不符合导出范围")

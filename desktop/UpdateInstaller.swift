@@ -47,7 +47,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
         guard data.count <= 16384 else { throw CageUpdateError("安装任务过大") }
         plan = try JSONDecoder().decode(CageUpdatePlan.self, from: data)
         guard plan.parentPID == getppid(), let running = NSRunningApplication(processIdentifier: plan.parentPID),
-              running.bundleURL?.resolvingSymlinksInPath().path == plan.target else { throw CageUpdateError("安装任务不属于当前 Lady Box 应用") }
+              running.bundleURL?.resolvingSymlinksInPath().path == plan.target else { throw CageUpdateError("安装任务不属于当前 LadyBox 应用") }
         parent = running
         let selfURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
         let ownTeam = try CageUpdateFiles.signingInfo(selfURL, bundle: false)
@@ -76,7 +76,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 guard command == Data("COMMIT\n".utf8) else { self.exitHelper(); return }
                 let deadline = Date().addingTimeInterval(90)
                 while !self.parent.isTerminated && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
-                guard self.parent.isTerminated else { throw CageUpdateError("Lady Box 尚未退出，更新未安装") }
+                guard self.parent.isTerminated else { throw CageUpdateError("LadyBox 尚未退出，更新未安装") }
                 try self.replace()
                 DispatchQueue.main.async { self.openInstalled() }
             } catch {
@@ -110,7 +110,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                     if let data = try? Data(contentsOf: acknowledgement), data.count < 1024,
                        let value = try? JSONSerialization.jsonObject(with: data) as? [String: String], value["version"] == self.plan.version {
                         try? FileManager.default.removeItem(at: acknowledgement)
-                        self.record(success: true, message: "Lady Box 已更新至 \(self.plan.version)")
+                        self.record(success: true, message: "LadyBox 已更新至 \(self.plan.version)")
                         self.cleanSuccessfulTask(); self.exitHelper(); return
                     }
                     Thread.sleep(forTimeInterval: 0.2)
@@ -120,7 +120,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 while !app.isTerminated && Date() < terminationDeadline { Thread.sleep(forTimeInterval: 0.1) }
                 if app.isTerminated { self.recover("新版本工作台未能就绪，正在恢复原应用") }
                 else {
-                    self.record(success: false, message: "新版本未确认就绪，请退出 Lady Box 后重试；原应用备份已保留")
+                    self.record(success: false, message: "新版本未确认就绪，请退出 LadyBox 后重试；原应用备份已保留")
                     self.exitHelper()
                 }
             }
@@ -130,6 +130,35 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
         if let path = ProcessInfo.processInfo.environment["LADYBOX_CONFIG"] { return ["LADYBOX_CONFIG": path] }
         return [:]
     }
+    private func prepareRollbackBackend(control: URL) throws {
+        let initialData = try CageUpdateFiles.run(control.path, ["prepare-update", "--json"], timeout: 90)
+        guard let initial = try JSONSerialization.jsonObject(with: initialData) as? [String: Any] else {
+            throw CageUpdateError("新版本后台尚未安全退出，原应用备份已保留")
+        }
+        let initialStatus = initial["status"] as? String
+        if initialStatus == "prepared" {
+            return
+        }
+        if initialStatus == "stop_required" {
+            let stopData = try CageUpdateFiles.run(control.path, ["prepare-update", "--json", "--stop"], timeout: 120)
+            if let stopped = try JSONSerialization.jsonObject(with: stopData) as? [String: Any],
+               stopped["status"] as? String == "prepared" {
+                return
+            }
+        }
+        throw CageUpdateError("新版本后台尚未安全退出，原应用备份已保留")
+    }
+
+    private func presentAlert(title: String, detail: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+    }
+
     private func recover(_ reason: String) {
         DispatchQueue.global(qos: .userInitiated).async {
             var message = reason
@@ -140,12 +169,9 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 if self.didReplace || !originalIntact {
                     try CageUpdateFiles.verifyApp(backup, version: self.originalVersion, team: self.plan.team, gatekeeper: false)
                     // A failed target may contain invalid executables. Use only
-                    // the verified original controller to release the backend.
+                    // the verified original controller to release/stop the backend.
                     let control = backup.appendingPathComponent("Contents/Resources/cage")
-                    let handoffData = try CageUpdateFiles.run(control.path, ["prepare-update", "--json"], timeout: 90)
-                    guard let handoff = try JSONSerialization.jsonObject(with: handoffData) as? [String: Any], handoff["status"] as? String == "prepared" else {
-                        throw CageUpdateError("新版本后台尚未安全退出，原应用备份已保留")
-                    }
+                    try self.prepareRollbackBackend(control: control)
                     if !originalIntact { try CageUpdateFiles.restore(backup: backup, target: target, manager: self.manager) }
                     try CageUpdateFiles.verifyApp(target, version: self.originalVersion, team: self.plan.team, gatekeeper: false)
                     message += "。已恢复原应用，可稍后重试"
@@ -155,15 +181,19 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
             self.record(success: false, message: message)
             DispatchQueue.main.async {
                 guard canOpen else {
-                    let alert = NSAlert(); alert.messageText = "Lady Box 更新与自动恢复未完成"; alert.informativeText = message; alert.runModal()
+                    self.presentAlert(title: "LadyBox 更新与自动恢复未完成", detail: message)
                     self.exitHelper(); return
                 }
                 let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = true; configuration.createsNewApplicationInstance = true; configuration.environment = self.inheritedProfile()
                 NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: self.plan.target), configuration: configuration) { app, _ in
-                    if app == nil {
-                        let alert = NSAlert(); alert.messageText = "Lady Box 更新未完成"; alert.informativeText = message; alert.runModal()
+                    DispatchQueue.main.async {
+                        if app == nil {
+                            self.presentAlert(title: "LadyBox 更新未完成", detail: message)
+                        } else {
+                            self.cleanSuccessfulTask()
+                        }
+                        self.exitHelper()
                     }
-                    self.exitHelper()
                 }
             }
         }

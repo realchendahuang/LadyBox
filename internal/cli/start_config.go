@@ -307,7 +307,7 @@ func (s *start) applyResources() error {
 	}
 	if s.opts.Disk > 0 {
 		if err := b.Edit(s.ctx, s.name, vm.Settings{DiskGiB: s.opts.Disk}); err != nil {
-			s.warnf("Warning: cannot set the disk of VM '%s' to %d GiB: it can grow, not shrink ('agent-vm setup --disk %d' for a smaller base).\n%v", s.name, s.opts.Disk, s.opts.Disk, err)
+			s.warnf("Warning: cannot set the disk of VM '%s' to %d GiB: it can grow, not shrink ('%s setup --disk %d' for a smaller base).\n%v", s.name, s.opts.Disk, Command, s.opts.Disk, err)
 		}
 	}
 	return nil
@@ -400,7 +400,11 @@ func (s *start) configErr(inst *vm.Instance) bool {
 	if inst == nil || inst.ConfigErr == nil {
 		return false
 	}
-	s.warnf("Error: Lima cannot read the config of VM '%s':\n  %v\n'agent-vm --reset <command>' re-clones it.", inst.Name, inst.ConfigErr)
+	if isLadyBoxMode() {
+		s.warnf("Error: Lima cannot read the config of VM '%s':\n  %v\nCheck the VM configuration or recreate the environment in LadyBox.", inst.Name, inst.ConfigErr)
+	} else {
+		s.warnf("Error: Lima cannot read the config of VM '%s':\n  %v\n'%s --reset <command>' re-clones it.", inst.Name, inst.ConfigErr, Command)
+	}
 	return true
 }
 
@@ -409,7 +413,7 @@ func (s *start) configErr(inst *vm.Instance) bool {
 func (s *start) limaOverridesOK() bool {
 	found := vm.LimaOverrides(LimaHome(s.state))
 	for _, f := range found {
-		s.warnf("Error: %s adds to every VM's config (shares, mount type...): agent-vm makes and starts no VM while it is there. Move it out of the way.", f)
+		s.warnf("Error: %s adds to every VM's config (shares, mount type...): %s makes and starts no VM while it is there. Move it out of the way.", f, Command)
 	}
 	return len(found) == 0
 }

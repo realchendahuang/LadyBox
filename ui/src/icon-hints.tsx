@@ -1,7 +1,38 @@
 import { useEffect } from "react";
 
 const HINT_CLASS =
-  "icon-hint fixed z-[2147483647] max-w-[min(280px,calc(100vw-16px))] px-2.5 py-[5px] border border-ds-card-border rounded-sm bg-paper text-ink shadow-popover text-xs leading-[1.4] whitespace-pre-line break-words pointer-events-none [&[hidden]]:hidden";
+  "icon-hint fixed z-[2147483647] inline-flex items-center gap-1.5 max-w-[min(280px,calc(100vw-16px))] px-2.5 py-[5px] border border-[var(--claude-border-strong)] rounded-sm bg-[var(--claude-bg-elevated)] text-ink shadow-popover text-xs leading-[1.4] whitespace-pre-line break-words pointer-events-none opacity-0 translate-y-[2px] transition-[opacity,transform] duration-100 ease-out motion-reduce:transition-none data-[visible=true]:opacity-100 data-[visible=true]:translate-y-0 [&[hidden]]:hidden";
+
+const KBD_CLASS =
+  "inline-flex items-center shrink-0 px-1 py-px rounded-xs border border-ds-hairline bg-chrome font-mono text-[11px] leading-[1.2] tabular-nums text-muted";
+
+const INITIAL_HOVER_DELAY_MS = 360;
+const CONTINUOUS_HOVER_DELAY_MS = 120;
+const CONTINUOUS_WINDOW_MS = 450;
+
+const PAREN_SHORTCUT_RE =
+  /^(.*?)\s*[（(]\s*((?:[⌘⌃⌥⇧]+[^\s()（）]+)|(?:(?:(?:Ctrl|Alt|Shift|Meta|Cmd)\+)+(?:[A-Za-z0-9,./;[\]\\`\-=]+|Esc|Enter|Tab|Space|F\d+)))\s*[）)]$/;
+
+const TRAILING_SHORTCUT_RE =
+  /^(.*?)\s+((?:[⌘⌃⌥⇧]+[^\s()（）]+)|(?:(?:(?:Ctrl|Alt|Shift|Meta|Cmd)\+)+(?:[A-Za-z0-9,./;[\]\\`\-=]+|Esc|Enter|Tab|Space|F\d+)))$/;
+
+function splitLabelAndShortcut(
+  rawLabel: string,
+  explicitShortcut?: string | null,
+): { text: string; shortcut: string | null } {
+  const trimmed = rawLabel.trim();
+  const explicit = explicitShortcut?.trim();
+  if (explicit) return { text: trimmed, shortcut: explicit };
+  const parenMatch = PAREN_SHORTCUT_RE.exec(trimmed);
+  if (parenMatch?.[1] && parenMatch[2]) {
+    return { text: parenMatch[1].trim(), shortcut: parenMatch[2].trim() };
+  }
+  const trailingMatch = TRAILING_SHORTCUT_RE.exec(trimmed);
+  if (trailingMatch?.[1] && trailingMatch[2]) {
+    return { text: trailingMatch[1].trim(), shortcut: trailingMatch[2].trim() };
+  }
+  return { text: trimmed, shortcut: null };
+}
 
 // One delegated hint covers both workbench surfaces, including controls rendered later.
 export function IconHints(): null {
@@ -11,14 +42,18 @@ export function IconHints(): null {
     hint.setAttribute("role", "tooltip");
     hint.hidden = true;
     document.body.append(hint);
+
     let current: HTMLElement | null = null;
     let savedTitle: string | null = null;
     let temporaryLabel = false;
     let hovering: HTMLElement | null = null;
     let focused: HTMLElement | null = null;
+    let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+    let revealRaf: number | undefined;
     let touchTimer: ReturnType<typeof setTimeout> | undefined;
     let longPressed: HTMLElement | null = null;
     let keyboardTabFocus = false;
+    let lastVisibleAt = 0;
 
     function candidate(node: EventTarget | null): HTMLElement | null {
       const element =
@@ -49,7 +84,25 @@ export function IconHints(): null {
       return label?.trim() ? (element as HTMLElement) : null;
     }
 
+    function clearHoverTimer() {
+      if (hoverTimer !== undefined) {
+        clearTimeout(hoverTimer);
+        hoverTimer = undefined;
+      }
+    }
+
+    function clearRevealRaf() {
+      if (revealRaf !== undefined) {
+        cancelAnimationFrame(revealRaf);
+        revealRaf = undefined;
+      }
+    }
+
     function hide() {
+      clearRevealRaf();
+      if (current) {
+        lastVisibleAt = Date.now();
+      }
       if (current && savedTitle !== null && !current.hasAttribute("title")) {
         current.setAttribute("title", savedTitle);
       }
@@ -59,7 +112,22 @@ export function IconHints(): null {
       current = null;
       savedTitle = null;
       temporaryLabel = false;
+      delete hint.dataset.visible;
       hint.hidden = true;
+    }
+
+    function renderHintContent(rawText: string, explicitShortcut: string | null) {
+      const { text, shortcut } = splitLabelAndShortcut(rawText, explicitShortcut);
+      hint.replaceChildren();
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = text;
+      hint.append(labelSpan);
+      if (shortcut) {
+        const kbd = document.createElement("kbd");
+        kbd.className = KBD_CLASS;
+        kbd.textContent = shortcut;
+        hint.append(kbd);
+      }
     }
 
     function show(element: HTMLElement | null) {
@@ -71,11 +139,12 @@ export function IconHints(): null {
       hide();
       current = element;
       savedTitle = element.getAttribute("title");
-      hint.textContent =
+      const rawText =
         savedTitle ||
         element.getAttribute("aria-label") ||
         element.querySelector("img[alt]")?.getAttribute("alt") ||
         "";
+      renderHintContent(rawText, element.getAttribute("data-shortcut"));
       if (savedTitle !== null) {
         if (!element.hasAttribute("aria-label")) {
           element.setAttribute("aria-label", savedTitle);
@@ -84,6 +153,7 @@ export function IconHints(): null {
         element.removeAttribute("title");
       }
       (element.closest("dialog[open]") || document.body).append(hint);
+      delete hint.dataset.visible;
       hint.hidden = false;
       const box = element.getBoundingClientRect();
       const tip = hint.getBoundingClientRect();
@@ -97,18 +167,47 @@ export function IconHints(): null {
           : Math.max(6, box.top - tip.height - 6);
       hint.style.left = `${left}px`;
       hint.style.top = `${top}px`;
+
+      // Trigger crisp 100ms fade-in on the next frame (skipped automatically under reduced motion).
+      revealRaf = requestAnimationFrame(() => {
+        revealRaf = undefined;
+        if (current === element && !hint.hidden) {
+          hint.dataset.visible = "true";
+        }
+      });
+    }
+
+    function scheduleHoverShow(target: HTMLElement) {
+      clearHoverTimer();
+      const isContinuous =
+        current !== null ||
+        (lastVisibleAt > 0 && Date.now() - lastVisibleAt <= CONTINUOUS_WINDOW_MS);
+      const delay = isContinuous ? CONTINUOUS_HOVER_DELAY_MS : INITIAL_HOVER_DELAY_MS;
+      hoverTimer = setTimeout(() => {
+        hoverTimer = undefined;
+        if (hovering === target) {
+          show(target);
+        }
+      }, delay);
     }
 
     function over(event: PointerEvent) {
       if (event.pointerType === "touch") return;
-      hovering = candidate(event.target);
-      if (hovering) show(hovering);
+      const next = candidate(event.target);
+      if (next === hovering) return;
+      hovering = next;
+      if (hovering) {
+        scheduleHoverShow(hovering);
+      } else {
+        clearHoverTimer();
+      }
     }
 
     function out(event: PointerEvent) {
       const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
       if (event.pointerType === "touch" || !hovering || hovering.contains(related)) return;
       hovering = null;
+      clearHoverTimer();
       if (focused) show(focused);
       else hide();
     }
@@ -116,7 +215,8 @@ export function IconHints(): null {
     function focus(event: FocusEvent) {
       const element = candidate(event.target);
       if (!element) return;
-      if (element.classList.contains("modal-close") && !keyboardTabFocus) return;
+      if (!keyboardTabFocus) return;
+      clearHoverTimer();
       focused = element;
       show(focused);
     }
@@ -124,13 +224,14 @@ export function IconHints(): null {
     function blur(event: FocusEvent) {
       if (focused === event.target) {
         focused = null;
-        if (hovering) show(hovering);
+        if (hovering) scheduleHoverShow(hovering);
         else hide();
       }
     }
 
     function down(event: PointerEvent) {
       keyboardTabFocus = false;
+      clearHoverTimer();
       if (event.pointerType !== "touch") {
         hovering = null;
         focused = null;
@@ -168,6 +269,7 @@ export function IconHints(): null {
       longPressed = null;
       hovering = null;
       focused = null;
+      clearHoverTimer();
       hide();
     }
 
@@ -181,6 +283,7 @@ export function IconHints(): null {
         keyboardTabFocus = false;
         hovering = null;
         focused = null;
+        clearHoverTimer();
         hide();
       } else if (event.key === "Tab" || event.key.startsWith("Arrow")) {
         keyboardTabFocus = true;
@@ -190,6 +293,7 @@ export function IconHints(): null {
     }
 
     function dismiss() {
+      clearHoverTimer();
       clearTimeout(touchTimer);
       hide();
     }

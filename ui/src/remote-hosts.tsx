@@ -3,6 +3,7 @@ import { Computer, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, native, nativeAvailable } from "./api";
+import { useControlWSConnected } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
 import {
   type ClientCandidate,
@@ -12,6 +13,8 @@ import {
 } from "./client-context";
 import logo from "./logo.png";
 import { BTN_BASE, ERROR_BANNER } from "./panel-ui";
+import { useWorkbenchStore } from "./stores";
+import { useWindowVisibility } from "./window-visibility";
 
 interface LocalHostStatus {
   known: boolean;
@@ -45,12 +48,14 @@ export interface ClientRootProps {
 
 export function ClientRoot({ children }: ClientRootProps) {
   const queryClient = useQueryClient();
+  const windowVisible = useWindowVisibility();
   const [sessionReady, setSessionReady] = useState(false);
   const [context, setContext] = useState<ClientContext | null>(null);
   const [error, setError] = useState("");
   const currentIdentity = useRef<string | null>(null);
   const mounted = useRef(true);
   const serial = useRef(0);
+  const wasVisibleRef = useRef(windowVisible);
 
   const lastContextJsonRef = useRef("");
 
@@ -110,6 +115,22 @@ export function ClientRoot({ children }: ClientRootProps) {
     };
   }, []);
 
+  const wsConnected = useControlWSConnected();
+  const connectionError = useWorkbenchStore((state) => state.connectionError);
+  const hasConnectionError = Boolean(connectionError);
+
+  const isLocalConnected = Boolean(
+    context &&
+      context.mode === "local" &&
+      !context.candidate &&
+      !error &&
+      (!context.desktop_gateway || context.connection?.state === "connected"),
+  );
+  const isHealthyLocalConnected = isLocalConnected && wsConnected && !hasConnectionError;
+
+  const prevWsConnectedRef = useRef(wsConnected);
+  const prevConnectionErrorRef = useRef(hasConnectionError);
+
   useQuery({
     queryKey: queryKeys.client.context(),
     enabled: sessionReady,
@@ -121,10 +142,36 @@ export function ClientRoot({ children }: ClientRootProps) {
         throw caught;
       }
     },
-    refetchInterval: 4000,
+    refetchInterval: !windowVisible || isHealthyLocalConnected ? false : 4000,
     refetchIntervalInBackground: false,
     retry: false,
   });
+
+  useEffect(() => {
+    const wasWsConnected = prevWsConnectedRef.current;
+    const hadConnectionError = prevConnectionErrorRef.current;
+    prevWsConnectedRef.current = wsConnected;
+    prevConnectionErrorRef.current = hasConnectionError;
+    if (!sessionReady || !windowVisible || !context?.desktop_gateway) return;
+    if ((wasWsConnected && !wsConnected) || (!hadConnectionError && hasConnectionError)) {
+      void refresh().catch(() => {});
+    }
+  }, [
+    sessionReady,
+    windowVisible,
+    context?.desktop_gateway,
+    wsConnected,
+    hasConnectionError,
+    refresh,
+  ]);
+
+  useEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = windowVisible;
+    if (!wasVisible && windowVisible && sessionReady && !isHealthyLocalConnected) {
+      void refresh().catch(() => {});
+    }
+  }, [windowVisible, sessionReady, isHealthyLocalConnected, refresh]);
 
   return (
     <div className="client-shell h-screen flex flex-col min-w-0">
@@ -162,6 +209,7 @@ interface LocalEnvironmentProps {
 }
 
 function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps) {
+  const windowVisible = useWindowVisibility();
   const gateway = Boolean(context.desktop_gateway);
   const local = context.mode === "local";
   const localLost = gateway && local && context.connection?.state !== "connected";
@@ -188,8 +236,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
         return unknownStatus();
       }
     },
-    refetchInterval: () =>
-      typeof document !== "undefined" && document.visibilityState === "hidden" ? false : 4500,
+    refetchInterval: () => (windowVisible ? 4500 : false),
     retry: false,
   });
   const localStatus = localStatusQuery.data ?? null;

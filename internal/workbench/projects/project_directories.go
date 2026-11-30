@@ -72,7 +72,7 @@ func (s *Service) projectDirectories(c *gin.Context) {
 		return false
 	}
 	if private(real) {
-		core.AbortError(c, http.StatusForbidden, "Cage 配置目录不能作为项目浏览")
+		core.AbortError(c, http.StatusForbidden, "LadyBox 配置目录不能作为项目浏览")
 		return
 	}
 	directory, err := os.Open(real)

@@ -1,6 +1,8 @@
 package cowdisk
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,44 +10,94 @@ import (
 	"path/filepath"
 )
 
+// ErrCoWUnsupported reports that the filesystem/OS cannot perform an instant
+// copy-on-write clone between source and destination.
+var ErrCoWUnsupported = errors.New("filesystem copy-on-write unsupported")
+
+var qcow2Magic = []byte{'Q', 'F', 'I', 0xfb}
+
 // CloneResult reports how a disk image was cloned onto the target path.
 type CloneResult struct {
 	Method string
 	Bytes  int64
 }
 
-// CloneDiskCoW clones a regular disk image from src to dst using the host
-// filesystem's copy-on-write primitive when available (APFS clonefile on macOS,
-// FICLONE reflink on Linux Btrfs/XFS), falling back atomically to a bounded
-// regular file copy across filesystems or unsupported OSes.
-// Both src and dst must be regular non-symlink paths; dst must not already exist.
-func CloneDiskCoW(src, dst string) (CloneResult, error) {
+func validateClonePaths(src, dst string) (os.FileInfo, error) {
 	if src == "" || dst == "" {
-		return CloneResult{}, errors.New("source and destination disk paths are required")
+		return nil, errors.New("source and destination disk paths are required")
 	}
 	info, err := os.Lstat(src)
 	if err != nil {
-		return CloneResult{}, err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return CloneResult{}, fmt.Errorf("source disk %q is not a regular file", src)
+		return nil, fmt.Errorf("source disk %q is not a regular file", src)
 	}
 	if _, err := os.Lstat(dst); err == nil {
-		return CloneResult{}, fmt.Errorf("destination disk %q already exists", dst)
+		return nil, fmt.Errorf("destination disk %q already exists", dst)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// IsQCOW2 reports whether path begins with the QEMU QCOW2 magic header ("QFI\xfb").
+func IsQCOW2(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	var hdr [4]byte
+	n, err := io.ReadFull(f, hdr[:])
+	if err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, nil
+		}
+		return false, err
+	}
+	return n == 4 && bytes.Equal(hdr[:], qcow2Magic), nil
+}
+
+// CloneDiskCoWOnly clones a regular disk image using only an instant filesystem
+// copy-on-write primitive (APFS clonefile on macOS, FICLONE reflink on Linux).
+// When the underlying filesystem or OS does not support instant CoW between src
+// and dst, ErrCoWUnsupported is returned without performing a full file copy.
+func CloneDiskCoWOnly(src, dst string) (CloneResult, error) {
+	info, err := validateClonePaths(src, dst)
+	if err != nil {
+		return CloneResult{}, err
+	}
+	method, ok, err := cloneDiskPlatform(src, dst)
+	if !ok {
+		return CloneResult{}, ErrCoWUnsupported
+	}
+	if err != nil {
+		return CloneResult{}, err
+	}
+	_ = os.Chmod(dst, 0o600)
+	if err := SyncDir(filepath.Dir(dst)); err != nil {
+		_ = os.Remove(dst)
+		return CloneResult{}, err
+	}
+	return CloneResult{Method: method, Bytes: info.Size()}, nil
+}
+
+// CloneDiskSparseContext performs an atomic, sparse-aware, cancellable copy of
+// a regular disk image from src to dst without expanding zero-filled regions.
+func CloneDiskSparseContext(ctx context.Context, src, dst string) (CloneResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return CloneResult{}, err
+	}
+	info, err := validateClonePaths(src, dst)
+	if err != nil {
 		return CloneResult{}, err
 	}
 
-	if method, ok, err := cloneDiskPlatform(src, dst); ok {
-		if err != nil {
-			return CloneResult{}, err
-		}
-		_ = os.Chmod(dst, 0o600)
-		return CloneResult{Method: method, Bytes: info.Size()}, nil
-	}
-
-	// Atomic fallback copy when CoW is unsupported (e.g. cross-device or NTFS).
 	in, err := os.Open(src)
 	if err != nil {
 		return CloneResult{}, err
@@ -67,8 +119,54 @@ func CloneDiskCoW(src, dst string) (CloneResult, error) {
 		_ = tmp.Close()
 		return CloneResult{}, err
 	}
-	n, err := io.Copy(tmp, in)
-	if err != nil {
+	if info.Size() >= 1<<20 {
+		_ = setSparseFile(tmp)
+	}
+
+	const (
+		readSize  = 1 << 20 // 1 MiB read buffer
+		blockSize = 64 << 10 // 64 KiB sparse hole granularity
+	)
+	buf := make([]byte, readSize)
+	zero := make([]byte, blockSize)
+	var written int64
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = tmp.Close()
+			return CloneResult{}, err
+		}
+		n, readErr := in.Read(buf)
+		if n > 0 {
+			for off := 0; off < n; off += blockSize {
+				end := off + blockSize
+				if end > n {
+					end = n
+				}
+				sub := buf[off:end]
+				if bytes.Equal(sub, zero[:len(sub)]) {
+					if _, err := tmp.Seek(int64(len(sub)), io.SeekCurrent); err != nil {
+						_ = tmp.Close()
+						return CloneResult{}, err
+					}
+				} else {
+					if _, err := tmp.Write(sub); err != nil {
+						_ = tmp.Close()
+						return CloneResult{}, err
+					}
+				}
+			}
+			written += int64(n)
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_ = tmp.Close()
+			return CloneResult{}, readErr
+		}
+	}
+	// Ensure trailing sparse holes are reflected in logical file size.
+	if err := tmp.Truncate(written); err != nil {
 		_ = tmp.Close()
 		return CloneResult{}, err
 	}
@@ -83,5 +181,33 @@ func CloneDiskCoW(src, dst string) (CloneResult, error) {
 		return CloneResult{}, err
 	}
 	cleanup = false
-	return CloneResult{Method: "copy", Bytes: n}, nil
+	if err := SyncDir(filepath.Dir(dst)); err != nil {
+		return CloneResult{}, err
+	}
+	return CloneResult{Method: "sparse-copy", Bytes: written}, nil
+}
+
+// CloneDiskCoWContext clones a regular disk image from src to dst using the host
+// filesystem's copy-on-write primitive when available (APFS clonefile on macOS,
+// FICLONE reflink on Linux Btrfs/XFS), falling back atomically to a sparse-aware
+// cancellable copy across filesystems or unsupported OSes.
+func CloneDiskCoWContext(ctx context.Context, src, dst string) (CloneResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return CloneResult{}, err
+	}
+	res, err := CloneDiskCoWOnly(src, dst)
+	if err == nil || !errors.Is(err, ErrCoWUnsupported) {
+		return res, err
+	}
+	return CloneDiskSparseContext(ctx, src, dst)
+}
+
+// CloneDiskCoW clones a regular disk image from src to dst using the host
+// filesystem's copy-on-write primitive when available, falling back atomically
+// to a sparse-aware file copy across filesystems or unsupported OSes.
+func CloneDiskCoW(src, dst string) (CloneResult, error) {
+	return CloneDiskCoWContext(context.Background(), src, dst)
 }

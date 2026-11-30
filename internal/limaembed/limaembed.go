@@ -5,7 +5,9 @@ package limaembed
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -99,52 +101,17 @@ func Run(args []string) bool {
 		if err != nil {
 			fatalError(logger, diagnosticStream, "failed to start job stop watcher", err)
 		}
-		cfg, err := cage.Load(path)
+		var cfgErrMsg string
+		stopGateControl, cfgErrMsg, err = configureCageNetwork(path, string(st), args[len(args)-1], policy, logger)
 		if err != nil {
-			fatalError(logger, diagnosticStream, "failed to load cage config", err)
+			fatalError(logger, diagnosticStream, cfgErrMsg, err)
 		}
-		if err = cfg.RequireManagedProxy(filepath.Dir(path)); err != nil {
-			fatalError(logger, diagnosticStream, "managed proxy requirement failed", err)
-		}
-		usernet.Names, usernet.Answered = nil, nil
-		dns.Names, dns.Answered = nil, nil
-		name := args[len(args)-1]
-		if name == vmname.Template+"-building" {
-			// Verify proxy egress and non-Mainland exit before opening the base
-			// builder's network path. Project VMs always start with GateClosed.
-			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 20*time.Second)
-			exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cfg)
-			cancelProbe()
-			if probeErr != nil {
-				fatalError(logger, diagnosticStream, "构建基础镜像前出口检测失败", probeErr)
-			}
-			if exitState, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); exitState != exitpolicy.Passed {
-				logger.Error("构建基础镜像前出口被拒绝", "exit_ip", exitIP, "reason", msg)
-				if diagnosticStream != nil {
-					_ = diagnosticStream.Close()
-				}
-				os.Exit(1)
-			}
-			egress, err := cage.NewEgress(cfg)
-			if err != nil {
-				fatalError(logger, diagnosticStream, "failed to initialize egress", err)
-			}
-			usernet.Outbound, usernet.GuestDial = egress.Allows, egress.DialContext
-			usernet.DNSExchange, dns.Exchange = egress.ExchangeDNS, egress.ExchangeDNS
-		} else {
-			gate, err := cage.NewEgressGate(cfg)
-			if err != nil {
-				fatalError(logger, diagnosticStream, "failed to initialize egress gate", err)
-			}
-			if stopGateControl, err = cage.StartGateControl(path, filepath.Join(string(st), "lima", name), gate); err != nil {
-				fatalError(logger, diagnosticStream, "failed to start gate control", err)
-			}
-			usernet.Outbound, usernet.GuestDial = gate.Allows, gate.DialContext
-			usernet.DNSExchange, dns.Exchange = gate.ExchangeDNS, gate.ExchangeDNS
-			usernet.DroppedIPv6 = gate.ObserveDroppedIPv6
-		}
-		if err := cfg.RecordRunning(string(st), args[len(args)-1]); err != nil {
-			fatalError(logger, diagnosticStream, "failed to record running instance", err)
+	}
+	if os.Getenv(cage.ConfigEnv) != "" {
+		// In LadyBox managed/desktop mode, default AGENT_VM_NOTIFY=0 unless explicitly overridden
+		// so background hostagent/guard events never pop osascript "Script Editor" notifications.
+		if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
+			_ = os.Setenv("AGENT_VM_NOTIFY", "0")
 		}
 	}
 	// Protect host-executed files (.claude/settings.json, .mcp.json, .git/hooks,
@@ -156,6 +123,9 @@ func Run(args []string) bool {
 	}
 	if os.Getenv(cage.ConfigEnv) != "" && os.Getenv("CAGE_INTERACTIVE_GUARD") != "1" {
 		g.Ask = func(context.Context, string, string) (bool, bool) { return false, true }
+	}
+	if notificationsDisabled() {
+		g.Tell = nil
 	}
 	reversesshfs.Guard = g.Allow
 	root := &cobra.Command{
@@ -194,6 +164,97 @@ func Run(args []string) bool {
 	}
 	os.Exit(0)
 	return true
+}
+
+const offlineGateInitialReason = "未配置代理，当前处于离线隔离状态"
+
+var baseBuildingFakeIPRules = []netguard.Rule{
+	{Net: netip.MustParsePrefix("198.18.0.0/15")},
+	{Net: netip.MustParsePrefix("fc00::/18")},
+}
+
+func baseBuildingOfflinePolicy(base *netguard.Policy) *netguard.Policy {
+	p := &netguard.Policy{}
+	if base != nil {
+		p.Open = base.Open
+		if len(base.Allow) > 0 {
+			p.Allow = append(p.Allow, base.Allow...)
+		}
+		if len(base.Domains) > 0 {
+			p.Domains = append(p.Domains, base.Domains...)
+		}
+	}
+	p.Allow = append(p.Allow, baseBuildingFakeIPRules...)
+	return p
+}
+
+func configureCageNetwork(path, stateDir, name string, policy *netguard.Policy, logger *slog.Logger) (func(), string, error) {
+	cfg, err := cage.Load(path)
+	if err != nil {
+		return nil, "failed to load cage config", err
+	}
+	hasManagedProxy := cfg.RequireManagedProxy(filepath.Dir(path)) == nil
+	var stopGateControl func()
+	if name == vmname.Template+"-building" {
+		if hasManagedProxy {
+			usernet.Names, usernet.Answered = nil, nil
+			dns.Names, dns.Answered = nil, nil
+			// Verify proxy egress and non-Mainland exit before opening the base
+			// builder's network path. Project VMs always start with GateClosed.
+			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 20*time.Second)
+			exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cfg)
+			cancelProbe()
+			if probeErr != nil {
+				return nil, "构建基础镜像前出口检测失败", probeErr
+			}
+			if exitState, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); exitState != exitpolicy.Passed {
+				if logger != nil {
+					logger.Error("构建基础镜像前出口被拒绝", "exit_ip", exitIP, "reason", msg)
+				}
+				return nil, "构建基础镜像前出口被拒绝", fmt.Errorf("exit_ip=%s reason=%s", exitIP, msg)
+			}
+			egress, err := cage.NewEgress(cfg)
+			if err != nil {
+				return nil, "failed to initialize egress", err
+			}
+			usernet.Outbound, usernet.GuestDial = egress.Allows, egress.DialContext
+			usernet.DNSExchange, dns.Exchange = egress.ExchangeDNS, egress.ExchangeDNS
+		} else {
+			// Fresh Debian 13 base image creation contains no user accounts or project mounts.
+			// Derive an isolated builder policy without mutating netguard defaults, adding
+			// host TUN Fake-IP ranges (198.18.0.0/15, fc00::/18) so apt-get/curl succeed on
+			// hosts running Clash/Surge/Mihomo/sing-box TUN mode while loopback/LAN/ULA stay blocked.
+			buildPolicy := baseBuildingOfflinePolicy(policy)
+			usernet.Outbound = buildPolicy.Allows
+			if len(buildPolicy.Domains) > 0 {
+				usernet.Names, usernet.Answered = buildPolicy.Name, buildPolicy.Answered
+				dns.Names, dns.Answered = buildPolicy.Name, buildPolicy.Answered
+			}
+		}
+	} else {
+		usernet.Names, usernet.Answered = nil, nil
+		dns.Names, dns.Answered = nil, nil
+		gate, err := cage.NewEgressGate(cfg)
+		if err != nil {
+			return nil, "failed to initialize egress gate", err
+		}
+		if !hasManagedProxy {
+			gate.Close(offlineGateInitialReason)
+		}
+		if stopGateControl, err = cage.StartGateControl(path, filepath.Join(stateDir, "lima", name), gate); err != nil {
+			return nil, "failed to start gate control", err
+		}
+		usernet.Outbound, usernet.GuestDial = gate.Allows, gate.DialContext
+		usernet.DNSExchange, dns.Exchange = gate.ExchangeDNS, gate.ExchangeDNS
+		usernet.DroppedIPv6 = gate.ObserveDroppedIPv6
+	}
+	if err := cfg.RecordRunning(stateDir, name); err != nil {
+		if stopGateControl != nil {
+			stopGateControl()
+		}
+		return nil, "failed to record running instance", err
+	}
+	return stopGateControl, "", nil
 }
 
 func fatalError(logger *slog.Logger, stream *diagnostics.Stream, msg string, err error) {

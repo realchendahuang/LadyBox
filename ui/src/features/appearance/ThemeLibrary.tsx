@@ -1,40 +1,120 @@
 import { Download, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { native, nativeAvailable } from "../../api";
 import {
   type AppearanceConfig,
   type CustomThemeEntry,
   customThemeLimit,
   parseThemeDocument,
+  presets,
   sameTheme,
   themeDocument,
   themeFileLimit,
   validateThemeName,
 } from "../../appearance-state";
 import { InlineSelect } from "../../inline-select";
-import { BTN_BASE, CARD_SURFACE, INPUT_BASE } from "../../panel-helpers";
+import { Modal } from "../../modal";
+import { AnimatePresence } from "../../motion";
+import { BTN_BASE, BTN_BASE_DANGER, BTN_DANGER, INPUT_BASE } from "../../panel-helpers";
 import type { AppearanceUpdater } from "../../stores";
+
+const WINDOWS_RESERVED_BASENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** Sanitizes a theme title into a safe `.ladybox-theme.json` export filename. */
+export function safeThemeExportFilename(rawTitle: string): string {
+  const stripBidiAndControlRe = /[\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Strip invalid filename control characters when exporting theme JSON
+  const sanitizeRe = /[<>:"/\\|?*\x00-\x1f]/g;
+  const base = rawTitle
+    .replace(stripBidiAndControlRe, "")
+    .trim()
+    .replace(sanitizeRe, "_")
+    .slice(0, 80)
+    .replace(/^[\s.]+|[\s.]+$/g, "");
+  const safeBase =
+    base && !/^_+$/.test(base) && !WINDOWS_RESERVED_BASENAME_RE.test(base) ? base : "ladybox-theme";
+  return `${safeBase}.ladybox-theme.json`;
+}
+
+function getThemeEntryKey(item: CustomThemeEntry, index: number): string {
+  return item.id?.trim() ? item.id.trim() : `__missing_id_${index}`;
+}
+
+function ensureThemeEntryIds(entries: readonly CustomThemeEntry[]): CustomThemeEntry[] {
+  const seen = new Set<string>();
+  return entries.map((entry) => {
+    const existing = entry.id?.trim() || "";
+    const id = existing && !seen.has(existing) ? existing : crypto.randomUUID();
+    seen.add(id);
+    return existing === id ? entry : { ...entry, id };
+  });
+}
 
 export interface ThemeLibraryProps {
   appearance: AppearanceConfig;
   update: (next: AppearanceUpdater) => Promise<boolean>;
   saving: boolean;
   onError: (error: string) => void;
+  presetSwitchToken?: number;
 }
 
 /** Manages saved custom theme presets, JSON theme import/export, and lifecycle actions. */
-export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibraryProps) {
+export function ThemeLibrary({
+  appearance,
+  update,
+  saving,
+  onError,
+  presetSwitchToken = 0,
+}: ThemeLibraryProps) {
   const themes = appearance.customThemes;
-  const matching = themes.find((item) => sameTheme(item, appearance));
-  const [selectedId, setSelectedId] = useState(matching?.id || "");
+  const matchingIndex = themes.findIndex((item) => sameTheme(item, appearance));
+  const matching = matchingIndex >= 0 ? themes[matchingIndex] : undefined;
+  const matchingKey = matching ? getThemeEntryKey(matching, matchingIndex) : "";
+  const [selectedKey, setSelectedKey] = useState(matchingKey);
   const [name, setName] = useState(matching?.name || "");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{
+    item: CustomThemeEntry;
+    index: number;
+  } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const lastPresetSwitchTokenRef = useRef(presetSwitchToken);
+  const lastPresetsRef = useRef({
+    light: appearance.lightTheme.preset,
+    dark: appearance.darkTheme.preset,
+  });
 
-  const selected = themes.find((item) => item.id === selectedId);
+  const selectedIndex = selectedKey
+    ? themes.findIndex((item, index) => getThemeEntryKey(item, index) === selectedKey)
+    : -1;
+  const selected = selectedIndex >= 0 ? themes[selectedIndex] : undefined;
+  const currentIndex = selectedIndex >= 0 ? selectedIndex : matchingIndex;
   const current = selected || matching;
+  const currentKey = current && currentIndex >= 0 ? getThemeEntryKey(current, currentIndex) : "";
   const dirty = Boolean(current && !sameTheme(current, appearance));
+
+  useEffect(() => {
+    const tokenChanged = presetSwitchToken !== lastPresetSwitchTokenRef.current;
+    lastPresetSwitchTokenRef.current = presetSwitchToken;
+
+    const lightPreset = appearance.lightTheme.preset;
+    const darkPreset = appearance.darkTheme.preset;
+    const switchedToBuiltInPreset =
+      (lightPreset !== lastPresetsRef.current.light &&
+        lightPreset !== "custom" &&
+        Boolean(presets.light[lightPreset])) ||
+      (darkPreset !== lastPresetsRef.current.dark &&
+        darkPreset !== "custom" &&
+        Boolean(presets.dark[darkPreset]));
+    lastPresetsRef.current = { light: lightPreset, dark: darkPreset };
+
+    if (!tokenChanged && !switchedToBuiltInPreset) return;
+    if (!tokenChanged && selected && sameTheme(selected, appearance)) return;
+    setSelectedKey(matchingKey);
+    setName(matching?.name || "");
+    setNotice("");
+  }, [presetSwitchToken, appearance, selected, matching, matchingKey]);
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -49,8 +129,8 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
     }
   };
 
-  const apply = (item: CustomThemeEntry) => {
-    setSelectedId(item.id || "");
+  const apply = (item: CustomThemeEntry, index: number) => {
+    setSelectedKey(getThemeEntryKey(item, index));
     setName(item.name);
     setNotice("");
     onError("");
@@ -68,25 +148,65 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
         throw new Error("最多保存 50 个自定义主题，请先删除不需要的主题");
       }
       const doc = themeDocument(title, appearance);
+      const existingId = current?.id?.trim() || "";
       const item: CustomThemeEntry = {
-        id: replace ? current?.id || crypto.randomUUID() : crypto.randomUUID(),
+        id: replace ? existingId || crypto.randomUUID() : crypto.randomUUID(),
         name: title,
         lightTheme: doc.lightTheme,
         darkTheme: doc.darkTheme,
       };
       if (
-        await update((previous) => ({
-          ...previous,
-          customThemes: replace
-            ? previous.customThemes.map((old) => (old.id === item.id ? item : old))
-            : [...previous.customThemes, item],
-        }))
+        await update((previous) => {
+          if (!replace) {
+            return {
+              ...previous,
+              customThemes: ensureThemeEntryIds([...previous.customThemes, item]),
+            };
+          }
+          let targetIdx = existingId
+            ? previous.customThemes.findIndex((old) => old.id?.trim() === existingId)
+            : -1;
+          if (targetIdx < 0 && currentIndex >= 0 && currentIndex < previous.customThemes.length) {
+            targetIdx = currentIndex;
+          }
+          const nextList =
+            targetIdx >= 0
+              ? previous.customThemes.map((old, index) => (index === targetIdx ? item : old))
+              : [...previous.customThemes, item];
+          return {
+            ...previous,
+            customThemes: ensureThemeEntryIds(nextList),
+          };
+        })
       ) {
-        setSelectedId(item.id || "");
+        setSelectedKey(item.id || "");
         setName(title);
         setNotice("主题已保存");
       }
     });
+
+  const confirmDelete = () => {
+    const target = pendingDelete;
+    if (!target) return;
+    setPendingDelete(null);
+    void run(async () => {
+      const targetId = target.item.id?.trim() || "";
+      if (
+        await update((previous) => ({
+          ...previous,
+          customThemes: ensureThemeEntryIds(
+            previous.customThemes.filter((item, index) =>
+              targetId ? item.id?.trim() !== targetId : index !== target.index,
+            ),
+          ),
+        }))
+      ) {
+        setSelectedKey("");
+        setName("");
+        setNotice("主题已删除，当前配色已保留");
+      }
+    });
+  };
 
   const importText = async (text: string) => {
     const doc = parseThemeDocument(text);
@@ -104,10 +224,10 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
         ...previous,
         lightTheme: item.lightTheme,
         darkTheme: item.darkTheme,
-        customThemes: [...previous.customThemes, item],
+        customThemes: ensureThemeEntryIds([...previous.customThemes, item]),
       }))
     ) {
-      setSelectedId(item.id || "");
+      setSelectedKey(item.id || "");
       setName(item.name);
       setNotice("主题已导入并应用");
     }
@@ -128,12 +248,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
     run(async () => {
       const title = name.trim() || matching?.name || "我的主题";
       const text = `${JSON.stringify(themeDocument(title, appearance), null, 2)}\n`;
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: Strip invalid filename control characters when exporting theme JSON
-      const sanitizeRe = /[<>:"/\\|?*\x00-\x1f]/g;
-      const filename = `${title
-        .replace(sanitizeRe, "_")
-        .replace(/[. ]+$/, "")
-        .slice(0, 80)}.cage-theme.json`;
+      const filename = safeThemeExportFilename(title);
       if (nativeAvailable()) {
         if (await native<boolean>("exportTheme", { text, filename })) setNotice("主题已导出");
       } else {
@@ -150,10 +265,10 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
     });
 
   return (
-    <section className={`theme-library mt-3 ${CARD_SURFACE}`} aria-label="我的主题">
-      <div className="theme-library-heading flex justify-between items-center gap-3 flex-wrap mb-2">
+    <section className="theme-library mt-4 pt-4 border-t border-ds-hairline" aria-label="我的主题">
+      <div className="theme-library-heading flex justify-between items-center gap-3 flex-wrap mb-3">
         <div>
-          <h4 className="m-0 text-base font-medium text-strong">我的主题</h4>
+          <h4 className="m-0 text-sm font-medium text-strong">我的主题</h4>
         </div>
         <div className="theme-file-actions flex gap-1.5">
           <button
@@ -162,7 +277,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
             disabled={busy || saving}
             onClick={importFile}
           >
-            <Upload size={13} strokeWidth={1.65} />
+            <Upload size={13} strokeWidth={1.65} aria-hidden="true" />
             导入主题
           </button>
           <button
@@ -171,7 +286,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
             disabled={busy}
             onClick={exportFile}
           >
-            <Download size={13} />
+            <Download size={13} strokeWidth={1.65} aria-hidden="true" />
             导出主题
           </button>
         </div>
@@ -179,7 +294,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
       <input
         ref={input}
         type="file"
-        accept=".json,application/json"
+        accept=".json,.ladybox-theme.json,.cage-theme.json,application/json"
         hidden
         aria-label="选择主题文件"
         onChange={(e) => {
@@ -193,29 +308,33 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
           }
         }}
       />
-      <div className="theme-library-fields grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-1.5">
+      <div className="theme-library-fields grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
         <InlineSelect
           aria-label="已保存的主题"
-          value={current?.id || ""}
+          value={currentKey}
           disabled={busy || saving}
           onValueChange={(next) => {
-            const item = themes.find((theme) => theme.id === next);
-            if (item) apply(item);
+            const idx = themes.findIndex((theme, index) => getThemeEntryKey(theme, index) === next);
+            const item = idx >= 0 ? themes[idx] : undefined;
+            if (item) apply(item, idx);
           }}
         >
           <option value="" disabled>
             {themes.length ? "选择已保存的主题" : "尚无自定义主题"}
           </option>
-          {themes.map((item, index) => (
-            <option key={item.id ?? `${item.name}-${index}`} value={item.id ?? ""}>
-              {item.name}
-              {item.id === current?.id && dirty ? " · 已修改" : ""}
-            </option>
-          ))}
+          {themes.map((item, index) => {
+            const key = getThemeEntryKey(item, index);
+            return (
+              <option key={key} value={key}>
+                {item.name}
+                {key === currentKey && dirty ? " · 已修改" : ""}
+              </option>
+            );
+          })}
         </InlineSelect>
         <input
           aria-label="主题名称"
-          className={INPUT_BASE}
+          className={`${INPUT_BASE} h-control-md px-3 text-sm`}
           placeholder="为当前配色命名"
           value={name}
           maxLength={80}
@@ -231,7 +350,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
         </button>
       </div>
       {current && (
-        <div className="theme-library-manage flex items-center gap-2 mt-2 flex-wrap">
+        <div className="theme-library-manage flex items-center gap-2 mt-2.5 flex-wrap">
           {dirty && (
             <span className="flex-1 min-w-[120px] text-muted text-xs">当前配色有未保存修改</span>
           )}
@@ -240,7 +359,7 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
               type="button"
               className={`${BTN_BASE} whitespace-nowrap`}
               disabled={busy || saving}
-              onClick={() => apply(current)}
+              onClick={() => apply(current, currentIndex)}
             >
               恢复已保存配色
             </button>
@@ -255,33 +374,42 @@ export function ThemeLibrary({ appearance, update, saving, onError }: ThemeLibra
           </button>
           <button
             type="button"
-            className={`${BTN_BASE} whitespace-nowrap`}
+            className={`${BTN_BASE_DANGER} whitespace-nowrap`}
             disabled={busy || saving}
-            onClick={() =>
-              run(async () => {
-                if (!confirm(`删除主题“${current.name}”？当前配色会保留。`)) return;
-                if (
-                  await update((previous) => ({
-                    ...previous,
-                    customThemes: previous.customThemes.filter((item) => item.id !== current.id),
-                  }))
-                ) {
-                  setSelectedId("");
-                  setName("");
-                  setNotice("主题已删除，当前配色已保留");
-                }
-              })
-            }
+            onClick={() => setPendingDelete({ item: current, index: currentIndex })}
           >
             删除
           </button>
         </div>
       )}
       {notice && (
-        <p className="theme-library-notice text-success text-xs mt-2 mb-0" role="status">
+        <p className="theme-library-notice text-success text-xs mt-2.5 mb-0" role="status">
           {notice}
         </p>
       )}
+      <AnimatePresence>
+        {pendingDelete && (
+          <Modal
+            key="delete-theme-modal"
+            title="删除自定义主题"
+            onClose={() => setPendingDelete(null)}
+            footer={
+              <>
+                <button type="button" className={BTN_BASE} onClick={() => setPendingDelete(null)}>
+                  取消
+                </button>
+                <button type="button" className={BTN_DANGER} onClick={confirmDelete}>
+                  删除主题
+                </button>
+              </>
+            }
+          >
+            <div className="modal-body">
+              <p>确定删除主题「{pendingDelete.item.name}」吗？当前正在使用的配色会保留。</p>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

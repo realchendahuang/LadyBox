@@ -10,6 +10,49 @@ import (
 	"strings"
 )
 
+// isLinuxPhysicalBackedInterface reports whether ifaceName under sysClassNet is
+// a physical/cloud hardware NIC (has a `device` sysfs entry) or a host-level
+// composite interface (bridge `br0`, bond `bond0`, VLAN `eth0.100`, team, etc.)
+// whose lower_/brif/ members trace back to at least one physical/cloud NIC.
+// Pure virtual interfaces (TUN, WireGuard, veth, container bridges without a
+// physical uplink) have no physical backing device and are rejected.
+func isLinuxPhysicalBackedInterface(sysClassNet, ifaceName string, depth int, visited map[string]bool) bool {
+	if ifaceName == "" || depth > 8 || visited[ifaceName] {
+		return false
+	}
+	visited[ifaceName] = true
+	dir := filepath.Join(sysClassNet, ifaceName)
+	// Reject TUN/TAP explicitly even if somehow stacked.
+	if _, err := os.Stat(filepath.Join(dir, "tun_flags")); err == nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "device")); err == nil {
+		return true
+	}
+	// Check Linux sysfs lower_<ifname> links (VLAN, bond, bridge, macvlan, team).
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, "lower_") {
+				continue
+			}
+			lowerName := strings.TrimPrefix(name, "lower_")
+			if isLinuxPhysicalBackedInterface(sysClassNet, lowerName, depth+1, visited) {
+				return true
+			}
+		}
+	}
+	// Also inspect bridge slave directory brif/<member> for older kernels/setups.
+	if slaves, err := os.ReadDir(filepath.Join(dir, "brif")); err == nil {
+		for _, slave := range slaves {
+			if isLinuxPhysicalBackedInterface(sysClassNet, slave.Name(), depth+1, visited) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func linuxPhysicalInterface(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -27,9 +70,7 @@ func linuxPhysicalInterface(ctx context.Context) (string, error) {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		// PCI, USB and virtio NICs have a device parent. TUN, WireGuard,
-		// bridges and container veth pairs do not. Virtio cloud NICs qualify.
-		if _, err := os.Stat(filepath.Join("/sys/class/net", iface.Name, "device")); err != nil {
+		if !isLinuxPhysicalBackedInterface("/sys/class/net", iface.Name, 0, map[string]bool{}) {
 			continue
 		}
 		addresses, _ := iface.Addrs()

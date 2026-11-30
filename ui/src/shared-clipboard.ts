@@ -75,6 +75,9 @@ export interface ShareClipboardOptions {
   onStatus: (message: string) => void;
   setActive: (active: boolean) => void;
   interval?: number;
+  idleInterval?: number;
+  isHidden?: () => boolean;
+  isFocused?: () => boolean;
   schedule?: (callback: () => void, delay: number) => unknown;
   cancel?: (timer: unknown) => void;
 }
@@ -115,19 +118,29 @@ interface ClipboardMessage extends ClipboardContent {
 }
 
 // One connection owns clipboard synchronization for the workbench window,
-// including while its remote canvas is hidden or the window is unfocused.
+// throttling polling when unfocused and pausing polling while the window is hidden.
 export function shareClipboard({
   connect,
   native,
   onStatus,
   setActive,
   interval = 300,
+  idleInterval = 2500,
+  isHidden = () =>
+    typeof document !== "undefined" &&
+    (document.visibilityState === "hidden" ||
+      (typeof window !== "undefined" && window.cageWindowVisible === false)),
+  isFocused = () =>
+    typeof document === "undefined" ||
+    typeof document.hasFocus !== "function" ||
+    document.hasFocus(),
   schedule = (callback, delay) => globalThis.setTimeout(callback, delay),
   cancel = (timer) => globalThis.clearTimeout(timer as ReturnType<typeof setTimeout>),
 }: ShareClipboardOptions): SharedClipboardController {
   let socket: ClipboardSocketLike | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let retry: unknown;
+  let pendingReconnectOnVisible = false;
   let disposed = false;
   let revision: number | undefined;
   let generation = 0;
@@ -161,7 +174,7 @@ export function shareClipboard({
     };
   };
 
-  const disconnected = () => new Error("剪贴板连接已变化，请确认客机已连接后重新粘贴。");
+  const disconnected = () => new Error("剪贴板连接已变化，请确认隔离环境已连接后重新粘贴。");
 
   const invalidateSession = () => {
     generation++;
@@ -366,6 +379,74 @@ export function shareClipboard({
       .finally(releaseFiles);
   };
 
+  const clearPollTimer = () => {
+    if (pollTimer !== undefined) {
+      globalThis.clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  };
+
+  const schedulePoll = () => {
+    clearPollTimer();
+    if (disposed || !socket || socket.readyState !== 1 || isHidden()) return;
+    const delay = isFocused() ? interval : Math.max(interval, idleInterval);
+    pollTimer = globalThis.setTimeout(() => {
+      pollTimer = undefined;
+      if (disposed || !socket || socket.readyState !== 1 || isHidden()) return;
+      void poll()
+        .catch(warn)
+        .finally(() => {
+          schedulePoll();
+        });
+    }, delay);
+  };
+
+  const handleVisibilityChange = () => {
+    if (disposed) return;
+    if (isHidden()) {
+      clearPollTimer();
+      if (retry !== undefined) {
+        cancel(retry);
+        retry = undefined;
+        pendingReconnectOnVisible = true;
+      }
+      return;
+    }
+    if (pendingReconnectOnVisible && socket?.readyState !== 1 && retry === undefined) {
+      pendingReconnectOnVisible = false;
+      open();
+      return;
+    }
+    if (socket?.readyState === 1) {
+      if (guestReady) void poll().catch(warn);
+      schedulePoll();
+    }
+  };
+
+  const handleWindowFocus = () => {
+    if (disposed || isHidden()) return;
+    if (socket?.readyState === 1) {
+      if (guestReady) void poll().catch(warn);
+      schedulePoll();
+    }
+  };
+
+  const handleWindowBlur = () => {
+    if (disposed || isHidden()) return;
+    if (socket?.readyState === 1) {
+      schedulePoll();
+    }
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("cage-window-visibility", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("blur", handleWindowBlur);
+  }
+
   const open = () => {
     if (disposed) return;
     revision = undefined;
@@ -375,7 +456,7 @@ export function shareClipboard({
     const connection = socket;
     socket.onopen = () => {
       if (disposed || socket !== connection) return;
-      timer = setInterval(() => void poll().catch(warn), interval);
+      schedulePoll();
     };
     socket.onmessage = (event) => {
       if (disposed || socket !== connection) return;
@@ -387,9 +468,17 @@ export function shareClipboard({
     };
     socket.onclose = () => {
       if (disposed || socket !== connection) return;
+      socket = undefined;
       invalidateSession();
-      clearInterval(timer);
-      retry = schedule(open, clipboardReconnectDelay(failures++));
+      clearPollTimer();
+      if (isHidden()) {
+        pendingReconnectOnVisible = true;
+        return;
+      }
+      retry = schedule(() => {
+        retry = undefined;
+        open();
+      }, clipboardReconnectDelay(failures++));
     };
     socket.onerror = () => {
       // onclose owns reconnects.
@@ -422,8 +511,16 @@ export function shareClipboard({
     },
     dispose() {
       disposed = true;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("cage-window-visibility", handleVisibilityChange);
+        window.removeEventListener("focus", handleWindowFocus);
+        window.removeEventListener("blur", handleWindowBlur);
+      }
       invalidateSession();
-      clearInterval(timer);
+      clearPollTimer();
       if (retry !== undefined) cancel(retry);
       socket?.close();
     },

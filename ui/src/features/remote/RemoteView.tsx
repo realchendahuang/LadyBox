@@ -34,6 +34,7 @@ export interface RemoteViewHandle {
   paste: () => Promise<unknown> | undefined;
   pasteText: (text: string) => void;
   transfer: () => void;
+  syncSize?: () => void;
 }
 
 export interface RemoteViewProps {
@@ -181,6 +182,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
     paste: () => input.current?.readAndPaste(),
     pasteText: (text: string) => input.current?.paste(text),
     transfer: () => onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
+    syncSize: () => displayResize.current?.retry(),
   }));
 
   useEffect(() => {
@@ -273,11 +275,16 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
               { onError: () => setSizeError(true), onSuccess: () => setSizeError(false) },
             );
 
-            displayResize.current = { update: resize, retry: () => sizeSync?.retry() };
+            const retryResize = () => {
+              resize();
+              sizeSync?.retry();
+            };
+
+            displayResize.current = { update: resize, retry: retryResize };
             resizeObserver = new ResizeObserver(resize);
             resizeObserver.observe(container);
             unwatchDensity = watchPixelRatio(resize);
-            resize();
+            retryResize();
           }
 
           const preparePaste = () => {
@@ -433,6 +440,15 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
   }, [attempt, screenVisible, lockResolution]);
 
   useEffect(() => {
+    if (!visible || !screenVisible || connection !== "connected") return undefined;
+    displayResize.current?.retry();
+    const frameId = requestAnimationFrame(() => {
+      displayResize.current?.retry();
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [visible, screenVisible, connection]);
+
+  useEffect(() => {
     if (focused && screenVisible && connection === "connected") {
       const timer = setTimeout(() => {
         if (!document.activeElement?.closest(".chrome")) rfb.current?.focus();
@@ -446,7 +462,10 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
     <div
       className={`remote-view absolute inset-0 ${visible ? "" : "concealed invisible pointer-events-none -z-10"}`}
     >
-      <div className="remote-canvas h-full w-full flex items-center justify-center" ref={box} />
+      <div
+        className="remote-canvas h-full w-full flex items-center justify-center outline-none [&_.remote-text-input]:outline-none [&_.remote-text-input]:border-0 [&_.remote-text-input]:ring-0 [&_.remote-text-input:focus]:outline-none [&_.remote-text-input:focus-visible]:outline-none [&_canvas:focus]:outline-none [&_canvas:focus-visible]:outline-none"
+        ref={box}
+      />
       {sizeError && connection === "connected" && (
         <div
           className="remote-size-warning connection-banner absolute top-0 inset-x-0 z-[2] flex items-center gap-2 px-3 py-1.5 bg-surface border-b border-line text-xs text-ink"

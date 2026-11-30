@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -287,4 +288,73 @@ func TestDownloadInfoAcceptsRedactedWorkspaceAndRejectsTraversal(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBrowserDownloadContentRetryOnlyProxiesBrowserTarget(t *testing.T) {
+	t.Run("desktop failed retryable does not hit browser download endpoint", func(t *testing.T) {
+		rt := newFakeRuntime(t)
+		rt.SetReady(true)
+		browserProxyCalls := 0
+		desktopPayload, _ := json.Marshal(map[string]any{
+			"downloads": []core.BrowserDownloadInfo{{
+				ID:        testBrowserFileID,
+				Name:      "export.pdf",
+				State:     "failed",
+				Retryable: true,
+			}},
+		})
+		guest := &fakeGuestExecutor{
+			sshCmdFn: func(ctx context.Context, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", "printf '%s\\nCAGE_FILE_HTTP:200' \"$CAGE_DESKTOP_JSON\"")
+			},
+		}
+		t.Setenv("CAGE_DESKTOP_JSON", string(desktopPayload))
+		svc := New(Deps{
+			Runtime:  rt,
+			Guest:    guest,
+			GuestAPI: &fakeGuestAPI{fn: func(context.Context, string, string, string, []byte) ([]byte, error) { return []byte(`{"downloads":[]}`), nil }},
+			LinuxBrowserFile: func(context.Context, string, string, string, io.Reader, int64) (*http.Response, error) {
+				browserProxyCalls++
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("bad"))}, nil
+			},
+		})
+		handler := newTestRouter(rt, svc, "session-secret")
+		w := doRequest(handler, rt, http.MethodGet, "/api/browser/files/downloads/"+testBrowserFileID+"/content", rt.Origin(), "", true)
+		if w.Code != http.StatusConflict {
+			t.Fatalf("desktop retryable download content status = %d, want 409 (body=%s)", w.Code, w.Body.String())
+		}
+		if browserProxyCalls != 0 {
+			t.Fatalf("desktop download wrongly proxied to browser /download-file (%d calls)", browserProxyCalls)
+		}
+	})
+
+	t.Run("browser failed retryable proxies to browser download endpoint", func(t *testing.T) {
+		rt := newFakeRuntime(t)
+		rt.SetReady(true)
+		browserProxyCalls := 0
+		browserPayload, _ := json.Marshal(map[string]any{
+			"downloads": []core.BrowserDownloadInfo{{
+				ID:        testBrowserFileID,
+				Name:      "web.pdf",
+				State:     "failed",
+				Retryable: true,
+			}},
+		})
+		svc := New(Deps{
+			Runtime:  rt,
+			GuestAPI: &fakeGuestAPI{fn: func(context.Context, string, string, string, []byte) ([]byte, error) { return browserPayload, nil }},
+			LinuxBrowserFile: func(_ context.Context, _ string, method, path string, _ io.Reader, _ int64) (*http.Response, error) {
+				browserProxyCalls++
+				if method != http.MethodGet || path != "/download-file?id="+testBrowserFileID {
+					t.Errorf("unexpected proxy call: %s %s", method, path)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("pdf-bytes"))}, nil
+			},
+		})
+		handler := newTestRouter(rt, svc, "session-secret")
+		w := doRequest(handler, rt, http.MethodGet, "/api/browser/files/downloads/"+testBrowserFileID+"/content", rt.Origin(), "", true)
+		if w.Code != http.StatusOK || w.Body.String() != "pdf-bytes" || browserProxyCalls != 1 {
+			t.Fatalf("browser retryable download failed: code=%d body=%q calls=%d", w.Code, w.Body.String(), browserProxyCalls)
+		}
+	})
 }

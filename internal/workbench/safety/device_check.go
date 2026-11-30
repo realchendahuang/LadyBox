@@ -325,13 +325,13 @@ func evaluateHostAndAccountIsolation(hostHome, guestWorkspace string, machine *D
 		items = append(items, DeviceCheckItem{ID: "sandbox-leaks", Title: "虚拟化与容器特征检查", Status: leakState, Evidence: leakEvidence})
 
 		if hostUser != "" && !strings.EqualFold(hostUser, "work") && (strings.EqualFold(machine.Username, hostUser) || strings.Contains(strings.ToLower(machine.Hostname), strings.ToLower(hostUser))) {
-			items = append(items, DeviceCheckItem{ID: "host-user-leak", Title: "宿主用户名隔离", Status: "failed", Evidence: "客机用户名或主机名暴露了宿主账户名称"})
+			items = append(items, DeviceCheckItem{ID: "host-user-leak", Title: "宿主用户名隔离", Status: "failed", Evidence: "隔离环境用户名或主机名暴露了宿主账户名称"})
 		} else {
-			items = append(items, DeviceCheckItem{ID: "host-user-leak", Title: "宿主用户名隔离", Status: "passed", Evidence: "客机用户名与主机名已与宿主解耦"})
+			items = append(items, DeviceCheckItem{ID: "host-user-leak", Title: "宿主用户名隔离", Status: "passed", Evidence: "隔离环境用户名与主机名已与宿主解耦"})
 		}
 	}
 	if guestWorkspace != "" && hostHome != "" && strings.HasPrefix(guestWorkspace, hostHome) {
-		items = append(items, DeviceCheckItem{ID: "workspace-path", Title: "客机工作区路径暴露", Status: "warning", Evidence: "客机工作区路径包含宿主机主目录前缀，建议映射为统一工作区路径"})
+		items = append(items, DeviceCheckItem{ID: "workspace-path", Title: "隔离环境工作区路径暴露", Status: "warning", Evidence: "隔离环境工作区路径包含宿主机主目录前缀，建议映射为统一工作区路径"})
 	}
 	if len(accounts) > 1 {
 		sharedNodes := make(map[string]int)
@@ -351,7 +351,7 @@ func evaluateHostAndAccountIsolation(hostHome, guestWorkspace string, machine *D
 
 func (s *Service) deviceCheck(c *gin.Context) {
 	if s.deps.Auth != nil && !s.deps.Auth.HasTrustedView(c) {
-		core.AbortErrorCode(c, http.StatusForbidden, "untrusted_view", "请在已信任的工作台中检测客机")
+		core.AbortErrorCode(c, http.StatusForbidden, "untrusted_view", "请在已信任的工作台中检测隔离环境")
 		return
 	}
 	var in DeviceCheckRequest
@@ -363,7 +363,7 @@ func (s *Service) deviceCheck(c *gin.Context) {
 		return
 	}
 	if !s.vmRunning() {
-		core.AbortErrorCode(c, http.StatusConflict, "vm_not_running", "请先启动客机")
+		core.AbortErrorCode(c, http.StatusConflict, "vm_not_running", "请先启动隔离环境")
 		return
 	}
 	if s.deps.Runtime == nil || !s.deps.Runtime.OpTryLock() {
@@ -402,7 +402,7 @@ func (s *Service) deviceCheck(c *gin.Context) {
 	}
 	if report.System != nil && p != nil {
 		for _, item := range []struct{ id, title, observed, expected string }{
-			{"hostname", "客机主机名", report.System.Hostname, p.Hostname},
+			{"hostname", "隔离环境主机名", report.System.Hostname, p.Hostname},
 			{"username", "工作账户", report.System.Username, p.Username},
 			{"home", "工作主目录", report.System.Home, p.WorkHomePath()},
 		} {
@@ -473,7 +473,7 @@ func (s *Service) deviceCheck(c *gin.Context) {
 		obsErr = errors.New("浏览器观测接口未就绪")
 	}
 	if obsErr != nil {
-		report.Checks = append(report.Checks, DeviceCheckItem{ID: "browser-evidence", Title: "浏览器观测", Status: "unknown", Evidence: "本地诊断文档未完成，请确认浏览器及客机组件可用后重测。"})
+		report.Checks = append(report.Checks, DeviceCheckItem{ID: "browser-evidence", Title: "浏览器观测", Status: "unknown", Evidence: "本地诊断文档未完成，请确认浏览器及环境组件可用后重测。"})
 	} else {
 		items, class := evaluateDevice(p, observation.Device)
 		report.Checks = append(report.Checks, items...)

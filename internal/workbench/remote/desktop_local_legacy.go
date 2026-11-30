@@ -13,7 +13,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-const previousLocalWorkbench = "请用 cage desktop --existing 打开已有本机工作台，保存并停止任务后重试"
+const previousLocalWorkbench = "请用 ladybox desktop --existing 打开已有本机工作台，保存并停止任务后重试"
 
 // handoffOldLocal gracefully releases an older idle full controller during explicit local selection.
 // Its process and workloads remain under its own control throughout this exchange.

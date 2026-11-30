@@ -1,9 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setFocusModality } from "./focus-modality";
 import { TerminalMenu } from "./terminal-menu";
 
 describe("TerminalMenu", () => {
   afterEach(() => {
+    setFocusModality("pointer");
     vi.restoreAllMocks();
   });
 
@@ -27,7 +29,7 @@ describe("TerminalMenu", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("renders menu items, sets ARIA attributes on anchor, and dispatches selection", () => {
+  it("renders menu items, avoids focusing first item under pointer modality, sets ARIA attributes, and dispatches selection", () => {
     const anchor = mountAnchor();
     const onSelect = vi.fn();
     const onClose = vi.fn();
@@ -40,13 +42,14 @@ describe("TerminalMenu", () => {
       />,
     );
 
-    expect(screen.getByRole("menu", { name: "新建终端" })).toBeInTheDocument();
+    const menu = screen.getByRole("menu", { name: "新建终端" });
+    expect(menu).toBeInTheDocument();
     expect(anchor).toHaveAttribute("aria-expanded", "true");
     expect(anchor).toHaveAttribute("aria-controls", "terminal-create-menu");
 
     const shellBtn = screen.getByRole("menuitem", { name: "普通终端" });
     const claudeBtn = screen.getByRole("menuitem", { name: "Claude 终端" });
-    expect(document.activeElement).toBe(shellBtn);
+    expect(document.activeElement).toBe(menu);
 
     fireEvent.click(claudeBtn);
     expect(onSelect).toHaveBeenCalledWith("claude");
@@ -60,7 +63,8 @@ describe("TerminalMenu", () => {
     anchor.remove();
   });
 
-  it("supports arrow/Home/End keyboard navigation and closes on Escape returning focus", () => {
+  it("supports arrow/Home/End keyboard navigation under keyboard modality and closes on Escape returning focus", () => {
+    setFocusModality("keyboard");
     const anchor = mountAnchor();
     const onClose = vi.fn();
 
@@ -70,6 +74,7 @@ describe("TerminalMenu", () => {
 
     const shellBtn = screen.getByRole("menuitem", { name: "普通终端" });
     const claudeBtn = screen.getByRole("menuitem", { name: "Claude 终端" });
+    expect(document.activeElement).toBe(shellBtn);
 
     fireEvent.keyDown(document, { key: "ArrowDown" });
     expect(document.activeElement).toBe(claudeBtn);

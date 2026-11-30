@@ -7,6 +7,7 @@ import { useWorkspaceStore } from "../stores/workspace";
 import {
   attachControlWSToStores,
   buildControlWSUrl,
+  type ControlEnvelope,
   ControlWSClient,
   computeBackoffDelay,
   dispatchControlEnvelope,
@@ -274,7 +275,7 @@ describe("ControlWSClient & dispatch", () => {
         payload: {
           ready: true,
           vm_running: true,
-          job: { id: "armor-job-2", running: true, kind: "armor", message: "正在应用护甲…" },
+          job: { id: "armor-job-2", running: true, kind: "armor", message: "正在应用安全配置…" },
         },
       },
       qc,
@@ -365,5 +366,177 @@ describe("ControlWSClient & dispatch", () => {
     });
     const detach = attachControlWSToStores(client, qc);
     detach();
+  });
+
+  it("carries hello epoch on reconnect and resets cursor & caches on epoch mismatch", () => {
+    vi.useFakeTimers();
+    const sockets: MockWebSocket[] = [];
+    const qc = createAppQueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const received: ControlEnvelope[] = [];
+
+    const client = new ControlWSClient({
+      topics: ["status"],
+      pingIntervalMs: 0,
+      baseDelayMs: 50,
+      jitter: 0,
+      createSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    client.onAny((env) => {
+      received.push(env);
+      dispatchControlEnvelope(env, qc);
+    });
+
+    client.connect();
+    sockets[0]?.triggerOpen();
+    sockets[0]?.triggerMessage({
+      seq: 0,
+      type: "hello",
+      timestamp: "2026-11-30T00:00:00Z",
+      payload: {
+        protocol: 1,
+        epoch: "epoch-a",
+        head_seq: 4,
+        oldest_seq: 1,
+        replay_truncated: false,
+      },
+    });
+    sockets[0]?.triggerMessage({
+      seq: 4,
+      type: "status",
+      timestamp: "2026-11-30T00:00:01Z",
+      payload: { ready: true, vm_running: true, job: { running: false } },
+    });
+    expect(client.getLastSeq()).toBe(4);
+
+    // Drop and reconnect: URL must carry both since=4 and epoch=epoch-a
+    sockets[0]?.triggerClose();
+    vi.advanceTimersByTime(60);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]?.url).toContain("since=4");
+    expect(sockets[1]?.url).toContain("epoch=epoch-a");
+
+    // Backend restarted with new epoch-b: client resets cursor and invalidates caches
+    invalidateSpy.mockClear();
+    sockets[1]?.triggerOpen();
+    sockets[1]?.triggerMessage({
+      seq: 0,
+      type: "hello",
+      timestamp: "2026-11-30T00:00:02Z",
+      payload: {
+        protocol: 1,
+        epoch: "epoch-b",
+        head_seq: 1,
+        oldest_seq: 1,
+        replay_truncated: false,
+      },
+    });
+    expect(client.getLastSeq()).toBe(0);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.status() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.terminals.list() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.providers.all() });
+
+    const lastHello = received.at(-1)?.payload as { reset?: boolean; epoch?: string } | undefined;
+    expect(lastHello?.reset).toBe(true);
+    expect(lastHello?.epoch).toBe("epoch-b");
+
+    client.disconnect();
+  });
+
+  it("clears startRequest on superseded stop jobs or vm_running transitions and drops browser snapshots when VM is stopped", () => {
+    const qc = createAppQueryClient();
+
+    // 1. Superseded by a different running stop job -> immediately clears startRequest
+    useWorkbenchStore.getState().setStartRequest({ id: "job-start-1" });
+    dispatchControlEnvelope(
+      {
+        seq: 1,
+        type: "status",
+        timestamp: "2026-11-30T00:00:00Z",
+        payload: {
+          ready: false,
+          vm_running: false,
+          job: { id: "job-stop-2", running: true, kind: "stop", message: "正在停止…" },
+        },
+      },
+      qc,
+    );
+    expect(useWorkbenchStore.getState().startRequest).toBeNull();
+
+    // 2. Trailing browser.event snapshot while VM is stopped / unready is ignored
+    dispatchControlEnvelope(
+      {
+        seq: 2,
+        type: "browser.event",
+        timestamp: "2026-11-30T00:00:01Z",
+        payload: {
+          kind: "snapshot",
+          state: {
+            active: "stale-tab",
+            tabs: [{ id: "stale-tab", kind: "web", title: "Stale", url: "https://example.com" }],
+          },
+        },
+      },
+      qc,
+    );
+    expect(useWorkspaceStore.getState().tabs).toEqual([]);
+    expect(qc.getQueryData(queryKeys.browser.tabs())).toBeUndefined();
+
+    // 3. vm_running changes without an active start job -> clears startRequest
+    useWorkbenchStore.getState().setStartRequest({ id: "job-start-3" });
+    dispatchControlEnvelope(
+      {
+        seq: 3,
+        type: "status",
+        timestamp: "2026-11-30T00:00:02Z",
+        payload: {
+          ready: true,
+          vm_running: true,
+          job: { id: "job-stop-2", running: false, kind: "stop" },
+        },
+      },
+      qc,
+    );
+    expect(useWorkbenchStore.getState().startRequest).toBeNull();
+  });
+
+  it("pauses 25s ping timer while hidden and sends an immediate ping on visibility wake", () => {
+    vi.useFakeTimers();
+    let visible = true;
+    const sockets: MockWebSocket[] = [];
+    const client = new ControlWSClient({
+      pingIntervalMs: 25_000,
+      isWindowVisible: () => visible,
+      createSocket: (url) => {
+        const sock = new MockWebSocket(url);
+        sockets.push(sock);
+        return sock;
+      },
+    });
+
+    client.connect();
+    sockets[0]?.triggerOpen();
+
+    vi.advanceTimersByTime(25_000);
+    expect(sockets[0]?.sent).toHaveLength(1);
+
+    // Hide window: no further pings while hidden
+    visible = false;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+    vi.advanceTimersByTime(100_000);
+    expect(sockets[0]?.sent).toHaveLength(1);
+
+    // Become visible again: immediate ping + resumed 25s cadence
+    visible = true;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+    expect(sockets[0]?.sent).toHaveLength(2);
+    vi.advanceTimersByTime(25_000);
+    expect(sockets[0]?.sent).toHaveLength(3);
+
+    client.disconnect();
   });
 });

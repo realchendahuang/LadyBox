@@ -56,7 +56,9 @@ func writableGitOptOut(flag bool) bool {
 	return cageWritableGit() || flag || os.Getenv("AGENT_VM_UNSAFE_WRITABLE_GIT") == "1"
 }
 
-func cageWritableGit() bool { return os.Getenv("LADYBOX_CONFIG") != "" }
+func isLadyBoxMode() bool { return os.Getenv("LADYBOX_CONFIG") != "" }
+
+func cageWritableGit() bool { return isLadyBoxMode() }
 
 // tristate is a key's value: 1, 0, or unknown when the backend could not be
 // asked, never a confident 0.
@@ -93,7 +95,9 @@ func (e *app) infoCmd(ctx context.Context, args []string) int {
 	fmt.Fprintf(w, "version=%s\n", version.Version)
 	fmt.Fprintf(w, "template=%s\n", vmname.Template)
 	fmt.Fprintf(w, "state_dir=%s\n", e.state)
-	fmt.Fprintf(w, "project_env=%s\n", env.ProjectEnvFile(dir))
+	if !isLadyBoxMode() {
+		fmt.Fprintf(w, "project_env=%s\n", env.ProjectEnvFile(dir))
+	}
 	fmt.Fprintf(w, "dir=%s\n", dir)
 	fmt.Fprintf(w, "vm_name=%s\n", name)
 

@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/sylvinus/agent-vm/internal/version"
 	"github.com/sylvinus/agent-vm/internal/vmname"
@@ -58,7 +60,16 @@ func needsState(args []string) bool {
 
 // Main runs agent-vm with args (os.Args[1:]) and returns its exit status.
 func Main(args []string, io IO) int {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return MainContext(ctx, args, io)
+}
+
+// MainContext runs agent-vm with args under ctx and returns its exit status.
+func MainContext(ctx context.Context, args []string, io IO) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !needsState(args) {
 		return (&app{io: io}).main(ctx, args)
 	}
@@ -129,7 +140,7 @@ func (e *app) main(ctx context.Context, args []string) int {
 	case "code":
 		return e.codeCmd(ctx, opts, args)
 	default:
-		fmt.Fprintf(io.Stderr, "Unknown command: %s\nRun 'agent-vm help' for usage.\n", cmd)
+		fmt.Fprintf(io.Stderr, "Unknown command: %s\nRun '%s help' for usage.\n", cmd, Command)
 		return exitUsage
 	}
 }

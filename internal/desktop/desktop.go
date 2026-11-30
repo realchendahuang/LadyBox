@@ -14,8 +14,11 @@ import (
 )
 
 // Notify shows a notification, without waiting; nothing where there is no
-// way.
+// way, or when AGENT_VM_NOTIFY=0 disables desktop popups.
 func Notify(title, msg string) {
+	if os.Getenv("AGENT_VM_NOTIFY") == "0" {
+		return
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

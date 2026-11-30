@@ -38,7 +38,7 @@ func lookupLocationWith(ctx context.Context, address net.IP, fn func(context.Con
 		RegionCode:               loc.RegionCode,
 		City:                     loc.City,
 		Timezone:                 loc.Timezone,
-		ASN:                      loc.ASN,
+		ASN:                      loc.ASNDisplay(),
 		CheckedAt:                loc.CheckedAt,
 		SuggestedLocale:          locale,
 		SuggestedBrowserLanguage: browser,

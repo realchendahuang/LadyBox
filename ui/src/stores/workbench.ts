@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { clientStorageKey } from "./client-context";
 
-export type ManagementPage = "" | "box-status" | "claude-accounts";
+export type ManagementPage = "" | "box-status" | "browser-settings" | "claude-accounts";
 export type BrowserTabLayout = "horizontal" | "vertical";
 
 export interface SessionOpenError {
@@ -37,6 +37,7 @@ export interface WorkbenchStoreState {
   home: boolean;
   settingsOpen: boolean;
   settingsSection: string;
+  settingsIntent: string;
   sidebarCollapsed: boolean;
   sidebarWidth: number | null;
   browserTabLayout: BrowserTabLayout;
@@ -53,9 +54,10 @@ export interface WorkbenchStoreState {
   openManagementPage: (page: Exclude<ManagementPage, "">) => void;
   setHome: (home: boolean) => void;
   goHome: () => void;
-  openSettings: (section?: string) => void;
+  openSettings: (section?: string, intent?: string) => void;
   closeSettings: () => void;
   setSettingsSection: (section: string) => void;
+  clearSettingsIntent: () => void;
   setSidebarCollapsed: (collapsed: boolean, persist?: boolean) => boolean;
   toggleSidebar: (persist?: boolean) => boolean;
   setSidebarWidth: (width: number | null) => void;
@@ -77,6 +79,7 @@ const initialState = () => ({
   home: true,
   settingsOpen: false,
   settingsSection: "keyboard",
+  settingsIntent: "",
   sidebarCollapsed: readLocalValue("cage-sidebar-collapsed", false),
   sidebarWidth: null as number | null,
   browserTabLayout: readLocalValue<BrowserTabLayout>("cage-browser-tab-layout", "horizontal"),
@@ -110,14 +113,16 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
 
   goHome: () => set({ managementPage: "", home: true }),
 
-  openSettings: (section = "keyboard") =>
+  openSettings: (section = "keyboard", intent = "") =>
     set({
       settingsSection: section,
+      settingsIntent: intent,
       settingsOpen: true,
     }),
 
-  closeSettings: () => set({ settingsOpen: false }),
+  closeSettings: () => set({ settingsOpen: false, settingsIntent: "" }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
+  clearSettingsIntent: () => set({ settingsIntent: "" }),
 
   setSidebarCollapsed: (sidebarCollapsed, persist = true) => {
     set({ sidebarCollapsed });

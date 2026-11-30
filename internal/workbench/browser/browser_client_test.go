@@ -134,3 +134,41 @@ func TestBrowserSubscriptionCancellationKeepsClientUsable(t *testing.T) {
 		t.Fatalf("browser accepted request after service lifetime ended: %v", err)
 	}
 }
+
+type eofOnceRoundTripper struct {
+	calls atomic.Int32
+}
+
+func (rt *eofOnceRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if rt.calls.Add(1) == 1 {
+		return nil, io.EOF
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+		Request:    req,
+	}, nil
+}
+
+func TestBrowserClientRetriesVisibilityOnceOnEOF(t *testing.T) {
+	rt := &eofOnceRoundTripper{}
+	client := newBrowserClient(context.Background(), nil)
+	defer client.close()
+	client.http.Transport = rt
+
+	data, err := client.request(context.Background(), "tok", http.MethodPost, "/visibility", []byte(`{"visible":true}`))
+	if err != nil {
+		t.Fatalf("expected /visibility to succeed on EOF retry, got %v", err)
+	}
+	if string(data) != `{"ok":true}` || rt.calls.Load() != 2 {
+		t.Fatalf("unexpected retry result: data=%q calls=%d", string(data), rt.calls.Load())
+	}
+
+	// Non-idempotent POST endpoints must NOT retry on EOF.
+	rt2 := &eofOnceRoundTripper{}
+	client.http.Transport = rt2
+	if _, err := client.request(context.Background(), "tok", http.MethodPost, "/new", []byte(`{}`)); err == nil || rt2.calls.Load() != 1 {
+		t.Fatalf("expected non-/visibility POST not to retry on EOF, err=%v calls=%d", err, rt2.calls.Load())
+	}
+}

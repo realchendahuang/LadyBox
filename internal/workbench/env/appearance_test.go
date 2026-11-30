@@ -2,9 +2,11 @@ package env
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -135,5 +137,133 @@ func TestAppearanceLegacyFileKeepsDerivedDefaults(t *testing.T) {
 	var loaded Appearance
 	if err := json.Unmarshal(w.Body.Bytes(), &loaded); err != nil || !reflect.DeepEqual(loaded, old) {
 		t.Fatalf("legacy appearance lost: %s", w.Body.String())
+	}
+}
+
+func TestGetAppearanceQuarantinesSemanticallyInvalidDiskFileAndRecovers(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"out_of_range_font_size", `{"mode":"system","uiFontSize":999,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"#c6613f","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
+		{"invalid_hex_color", `{"mode":"light","uiFontSize":13,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"not-a-color","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
+		{"invalid_mode", `{"mode":"neon","uiFontSize":13,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"#c6613f","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
+		{"wrong_field_type", `{"mode":"system","uiFontSize":"huge"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHarness(t)
+			appPath := filepath.Join(h.svc.profile, "appearance.json")
+			if err := os.WriteFile(appPath, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			w := h.req(http.MethodGet, "/api/appearance", "", "", true, false)
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET /api/appearance on %s = %d (want 200): %s", tc.name, w.Code, w.Body.String())
+			}
+			var got Appearance
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || !reflect.DeepEqual(got, DefaultAppearance()) {
+				t.Fatalf("expected DefaultAppearance recovery for %s, got %s (%v)", tc.name, w.Body.String(), err)
+			}
+			if matches, _ := filepath.Glob(appPath + ".corrupt.*"); len(matches) != 1 {
+				t.Fatalf("expected quarantined backup for %s, got %v", tc.name, matches)
+			}
+			if _, err := os.Stat(appPath); !os.IsNotExist(err) {
+				t.Fatalf("expected invalid appearance.json removed after quarantine, stat err=%v", err)
+			}
+			// Subsequent GET continues succeeding cleanly.
+			w2 := h.req(http.MethodGet, "/api/appearance", "", "", true, false)
+			if w2.Code != http.StatusOK {
+				t.Fatalf("second GET /api/appearance = %d: %s", w2.Code, w2.Body.String())
+			}
+		})
+	}
+}
+
+func TestSaveAppearanceSystemModeSyncsIDEThemeForEffectiveVariant(t *testing.T) {
+	origDetect := detectSystemThemeVariant
+	t.Cleanup(func() { detectSystemThemeVariant = origDetect })
+
+	for _, sysVariant := range []string{"dark", "light"} {
+		t.Run("system_"+sysVariant, func(t *testing.T) {
+			detectSystemThemeVariant = func() string { return sysVariant }
+
+			var gotVariant, gotTheme string
+			var gotColors map[string]string
+			called := 0
+			h := newTestHarness(t, func(d *Deps) {
+				d.OnAppearanceSaved = func(_ context.Context, variant, colorTheme string, colors map[string]string) {
+					called++
+					gotVariant = variant
+					gotTheme = colorTheme
+					gotColors = colors
+				}
+			})
+
+			a := DefaultAppearance()
+			a.Mode = "system"
+			a.Light.Surface = "#f1f2f3"
+			a.Light.Accent = "#112233"
+			a.Light.Colors = map[string]string{"chrome": "#e1e2e3", "line": "#d1d2d3"}
+			a.Dark.Surface = "#101112"
+			a.Dark.Accent = "#aa5522"
+			a.Dark.Colors = map[string]string{"sidebar": "#1a1b1c", "line": "#2a2b2c"}
+
+			b, _ := json.Marshal(a)
+			w := h.req(http.MethodPost, "/api/appearance", h.svc.origin, string(b), true, false)
+			if w.Code != http.StatusOK {
+				t.Fatalf("POST /api/appearance failed: %d %s", w.Code, w.Body.String())
+			}
+			if called != 1 || gotVariant != sysVariant {
+				t.Fatalf("expected OnAppearanceSaved called once with variant=%q, got called=%d variant=%q", sysVariant, called, gotVariant)
+			}
+			if sysVariant == "dark" {
+				if gotTheme != "Default Dark Modern" || gotColors["surface"] != "#101112" || gotColors["chrome"] != "#1a1b1c" || gotColors["border"] != "#2a2b2c" || gotColors["accent"] != "#aa5522" {
+					t.Fatalf("unexpected dark IDE sync payload: theme=%q colors=%+v", gotTheme, gotColors)
+				}
+			} else {
+				if gotTheme != "Default Light Modern" || gotColors["surface"] != "#f1f2f3" || gotColors["chrome"] != "#e1e2e3" || gotColors["border"] != "#d1d2d3" || gotColors["accent"] != "#112233" {
+					t.Fatalf("unexpected light IDE sync payload: theme=%q colors=%+v", gotTheme, gotColors)
+				}
+			}
+		})
+	}
+
+	// Client hint header takes precedence over OS probe when mode is "system".
+	detectSystemThemeVariant = func() string { return "light" }
+	var hintedVariant string
+	h := newTestHarness(t, func(d *Deps) {
+		d.OnAppearanceSaved = func(_ context.Context, variant, _ string, _ map[string]string) {
+			hintedVariant = variant
+		}
+	})
+	a := DefaultAppearance()
+	a.Mode = "system"
+	body, _ := json.Marshal(a)
+	r := httptest.NewRequest(http.MethodPost, h.svc.origin+"/api/appearance", bytes.NewReader(body))
+	r.Header.Set("Origin", h.svc.origin)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Sec-CH-Prefers-Color-Scheme", `"dark"`)
+	r.AddCookie(&http.Cookie{Name: h.auth.CookieName(), Value: h.auth.session})
+	w := httptest.NewRecorder()
+	h.router.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || hintedVariant != "dark" {
+		t.Fatalf("client hint dark failed: code=%d variant=%q body=%s", w.Code, hintedVariant, w.Body.String())
+	}
+
+	// Unsafe custom font strings are rejected while valid font stacks pass.
+	for _, badFont := range []string{`"Inter`, `Inter\`, `url(https://evil)`, `var(--x)`, "Inter\x00"} {
+		bad := DefaultAppearance()
+		bad.Light.Fonts.UI = badFont
+		if err := bad.validate(); err == nil {
+			t.Fatalf("expected dangerous font %q to be rejected", badFont)
+		}
+	}
+	good := DefaultAppearance()
+	good.Light.Fonts.UI = `"PingFang SC", Inter, sans-serif`
+	good.Dark.Fonts.Code = `'JetBrains Mono', Menlo, monospace`
+	if err := good.validate(); err != nil {
+		t.Fatalf("expected valid font stacks to pass, got %v", err)
 	}
 }

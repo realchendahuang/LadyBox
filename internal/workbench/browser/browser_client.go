@@ -100,6 +100,10 @@ func (b *browserResponseBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
+func isRetryableEOF(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 func (c *browserClient) request(ctx context.Context, token, method, path string, body []byte) ([]byte, error) {
 	timeout := 5 * time.Second
 	switch path {
@@ -108,11 +112,18 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 	case "/extensions":
 		timeout = 25 * time.Second
 	}
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
+	openOnce := func() (*http.Response, error) {
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		return c.open(ctx, token, method, path, "application/json", reader, int64(len(body)), timeout)
 	}
-	response, err := c.open(ctx, token, method, path, "application/json", reader, int64(len(body)), timeout)
+	response, err := openOnce()
+	if err != nil && path == "/visibility" && isRetryableEOF(err) && ctx.Err() == nil && c.ctx.Err() == nil {
+		c.http.CloseIdleConnections()
+		response, err = openOnce()
+	}
 	if err != nil {
 		c.logger.Warn("browser transport failed",
 			slog.String("source", "browser"),
@@ -152,7 +163,7 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 			"Only HTTP(S) URLs and supported browser pages are accepted": "不支持这个网址类型。请使用 http 或 https 网址。",
 			"Unknown browser action":                                     "浏览器组件不支持这次操作。请更新环境组件后再试。",
 			"Split controller unavailable":                               "分屏组件没有就绪。请更新环境组件后重新打开分屏。",
-			"Editor authentication is unavailable":                       "编辑器的本地登录会话不可用。请从 Cage 重新打开编辑器。",
+			"Editor authentication is unavailable":                       "编辑器的本地登录会话不可用。请从 LadyBox 重新打开编辑器。",
 			"文件接收网页已切换，请返回原网页重试":                                         "文件接收网页已切换，请返回原网页重试。",
 			"浏览器组件未能恢复，请重启环境":                                            "浏览器组件未能恢复，请保存工作后重启环境。",
 			"不同浏览会话不能分屏":                                                 "所选页面属于不同浏览会话，无法放在同一个分屏中。请在同一会话中打开两个网页。",

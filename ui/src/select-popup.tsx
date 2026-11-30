@@ -1,4 +1,4 @@
-import { type CSSProperties, type RefObject, useLayoutEffect, useState } from "react";
+import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 export type SelectPopupStyle = CSSProperties & Record<string, string | number | undefined>;
 
@@ -6,13 +6,46 @@ const INHERITED_CSS_VARS = [
   "--ink",
   "--strong",
   "--paper",
+  "--chrome",
+  "--chrome-dark",
   "--line",
   "--hover",
   "--selected",
   "--focus",
   "--muted",
   "--control-cursor",
+  "--ds-card-border",
+  "--claude-bg-elevated",
+  "--claude-border-strong",
 ] as const;
+
+function isAnchorOutOfView(node: HTMLElement, rect: DOMRect): boolean {
+  // Skip visibility clipping checks in non-layout environments (e.g., jsdom zero rects).
+  if (rect.width === 0 && rect.height === 0) return false;
+  if (
+    rect.bottom <= 0 ||
+    rect.top >= window.innerHeight ||
+    rect.right <= 0 ||
+    rect.left >= window.innerWidth
+  ) {
+    return true;
+  }
+  let ancestor = node.parentElement;
+  while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+    const overflow = getComputedStyle(ancestor);
+    const clipsY = /auto|scroll|hidden|clip/.test(overflow.overflowY);
+    const clipsX = /auto|scroll|hidden|clip/.test(overflow.overflowX);
+    if (clipsY || clipsX) {
+      const box = ancestor.getBoundingClientRect();
+      if (box.width > 0 || box.height > 0) {
+        if (clipsY && (rect.bottom <= box.top + 4 || rect.top >= box.bottom - 4)) return true;
+        if (clipsX && (rect.right <= box.left + 4 || rect.left >= box.right - 4)) return true;
+      }
+    }
+    ancestor = ancestor.parentElement;
+  }
+  return false;
+}
 
 // Both desktop and mobile mount the list outside scroll/overflow containers.
 export function useSelectPopup(
@@ -20,22 +53,48 @@ export function useSelectPopup(
   control: RefObject<HTMLElement | null>,
   list: RefObject<HTMLElement | null>,
   count: number,
+  onDismiss?: () => void,
 ): SelectPopupStyle {
   const [position, setPosition] = useState<SelectPopupStyle | null>(null);
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+
   useLayoutEffect(() => {
     if (!visible) return undefined;
     void count;
-    const place = () => {
+    const place = (fromScroll = false) => {
       const controlNode = control.current;
       const listNode = list.current;
       if (!controlNode || !listNode) return;
+      if (!controlNode.isConnected) {
+        dismissRef.current?.();
+        return;
+      }
       const rect = controlNode.getBoundingClientRect();
+      if (fromScroll && isAnchorOutOfView(controlNode, rect)) {
+        dismissRef.current?.();
+        return;
+      }
       const style = getComputedStyle(controlNode);
       const gap = 4;
       const margin = 8;
-      const below = window.innerHeight - rect.bottom - gap - margin;
-      const above = rect.top - gap - margin;
-      const upward = below < Math.min(listNode.scrollHeight + 8, 224) && above > below;
+      // Avoid overlapping modal footers / dialog bottom edges when opened near the bottom of a dialog.
+      const dialog = controlNode.closest<HTMLElement>('[role="dialog"]');
+      const dialogFooter = dialog?.querySelector<HTMLElement>(".modal-footer, footer");
+      const dialogRect = dialog?.getBoundingClientRect();
+      const footerRect = dialogFooter?.getBoundingClientRect();
+      const bottomLimit =
+        footerRect && footerRect.height > 0 && footerRect.top > rect.top
+          ? Math.min(window.innerHeight - margin, footerRect.top - 4)
+          : dialogRect && dialogRect.height > 0
+            ? Math.min(window.innerHeight - margin, dialogRect.bottom - margin)
+            : window.innerHeight - margin;
+      const topLimit =
+        dialogRect && dialogRect.height > 0 ? Math.max(margin, dialogRect.top + margin) : margin;
+      const below = bottomLimit - rect.bottom - gap;
+      const above = rect.top - topLimit - gap;
+      const desiredHeight = Math.min(listNode.scrollHeight + 8, 224);
+      const upward = below < desiredHeight && above > below;
       const maxHeight = Math.max(40, Math.min(260, upward ? above : below));
       const availableWidth = Math.max(80, window.innerWidth - margin * 2);
       const rightRoom = Math.max(rect.width, window.innerWidth - rect.left - margin);
@@ -52,7 +111,7 @@ export function useSelectPopup(
         boxSizing: "border-box",
         margin: 0,
         left: Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)),
-        top: upward ? Math.max(margin, rect.top - gap - height) : rect.bottom + gap,
+        top: upward ? Math.max(topLimit, rect.top - gap - height) : rect.bottom + gap,
         width,
         maxHeight,
         fontFamily: style.fontFamily,
@@ -66,20 +125,23 @@ export function useSelectPopup(
     };
     const scroll = (event: Event) => {
       if (event.target instanceof Node && !list.current?.contains(event.target)) {
-        place();
+        place(true);
       } else if (!(event.target instanceof Node)) {
-        place();
+        place(true);
       }
     };
-    place();
+    place(false);
     const observer =
-      typeof ResizeObserver !== "undefined" && control.current ? new ResizeObserver(place) : null;
+      typeof ResizeObserver !== "undefined" && control.current
+        ? new ResizeObserver(() => place(false))
+        : null;
     if (observer && control.current) observer.observe(control.current);
-    window.addEventListener("resize", place);
+    const onResize = () => place(false);
+    window.addEventListener("resize", onResize);
     document.addEventListener("scroll", scroll, true);
     return () => {
       observer?.disconnect();
-      window.removeEventListener("resize", place);
+      window.removeEventListener("resize", onResize);
       document.removeEventListener("scroll", scroll, true);
     };
   }, [visible, control, list, count]);

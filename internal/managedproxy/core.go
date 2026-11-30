@@ -56,6 +56,20 @@ func (e *coreError) Error() string {
 
 func (e *coreError) Unwrap() error { return e.err }
 
+// IsHTTPStatus reports whether err represents a non-2xx HTTP response with the
+// given status code from the managed proxy core's control API.
+func IsHTTPStatus(err error, status int) bool {
+	var ce *coreError
+	return errors.As(err, &ce) && ce.stage == fmt.Sprintf("api.http-%d", status)
+}
+
+// IsTransportError reports whether err indicates the managed proxy core's
+// control socket could not be reached.
+func IsTransportError(err error) bool {
+	var ce *coreError
+	return errors.As(err, &ce) && ce.stage == "api.transport"
+}
+
 // CorePath deliberately never searches PATH or another application's bundle.
 func CorePath() (string, error) {
 	exe, err := os.Executable()
@@ -108,17 +122,20 @@ func Validate(ctx context.Context, profile string, s Store) error {
 	defer output.Close()
 	cmd.Stdout, cmd.Stderr = output, output
 	if e := cmd.Run(); e != nil {
-		return errors.New("随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在设置的“日志与诊断”中导出诊断包查看校验记录；原配置已保留")
+		return errors.New("随附的 Mihomo 核心未通过配置校验，请核对节点协议和参数；可在设置的“维护与诊断”中导出诊断包查看校验记录；原配置已保留")
 	}
 	return nil
 }
 func configSecret(profile string) string {
-	if data, err := os.ReadFile(filepath.Join(Dir(profile), "config.yaml")); err == nil {
-		var cfg struct {
-			Secret string `yaml:"secret"`
-		}
-		if yaml.Unmarshal(data, &cfg) == nil && cfg.Secret != "" {
-			return cfg.Secret
+	cfgPath := filepath.Join(Dir(profile), "config.yaml")
+	if err := host.CheckPrivateFile(cfgPath); err == nil {
+		if data, err := os.ReadFile(cfgPath); err == nil {
+			var cfg struct {
+				Secret string `yaml:"secret"`
+			}
+			if yaml.Unmarshal(data, &cfg) == nil && cfg.Secret != "" {
+				return cfg.Secret
+			}
 		}
 	}
 	if s, err := Load(profile); err == nil {
@@ -128,13 +145,31 @@ func configSecret(profile string) string {
 }
 
 func API(ctx context.Context, profile, method, path string, body any, reply any) error {
-	tr := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", Socket(profile))
-	}}
+	sock, err := resolveVerifiedControlSocket(profile)
+	if err != nil {
+		return &coreError{stage: "api.transport", err: err}
+	}
+	tr := &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if err := verifyControlSocket(sock); err != nil {
+				return nil, err
+			}
+			conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", sock)
+			if err != nil {
+				return nil, err
+			}
+			if err := verifyPeerCred(conn); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+			return conn, nil
+		},
+	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
 	var data []byte
-	var err error
 	if body != nil {
 		data, err = json.Marshal(body)
 		if err != nil {
@@ -168,6 +203,101 @@ func Running(ctx context.Context, profile string, s Store) bool {
 	return checkRunning(ctx, profile, s) == nil
 }
 
+// ReloadNodes hot-reloads the running Mihomo core's node list via PUT /configs?force=false
+// without resetting mixed-port, dedicated listeners, or active connections, while keeping
+// the active exit route (Group selection) intact. It only proceeds when the core is already
+// running and matches s's active runtime digest, then atomically updates config.yaml.
+func ReloadNodes(ctx context.Context, profile string, s Store) error {
+	if s.Selected == "" {
+		return errors.New("当前未选择活动出口节点，无法热重载节点列表")
+	}
+	if _, err := s.Route(); err != nil {
+		return err
+	}
+	configPath := filepath.Join(Dir(profile), "config.yaml")
+	bound, err := BoundInterface(configPath)
+	if err != nil || bound == "" {
+		return &coreError{stage: "reload.bound-interface", err: err}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reloadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := checkRunning(reloadCtx, profile, s); err != nil {
+		return err
+	}
+	expectedRuntime, err := s.Runtime(profile)
+	if err != nil {
+		return &coreError{stage: "reload.runtime", err: err}
+	}
+	boundYAML, err := BindInterface(expectedRuntime, bound)
+	if err != nil {
+		return &coreError{stage: "reload.bind-interface", err: err}
+	}
+	if err := API(reloadCtx, profile, "PUT", "/configs?force=false", map[string]string{"payload": string(boundYAML)}, nil); err != nil {
+		return &coreError{stage: "reload.apply", err: err}
+	}
+	if err := Write(configPath, boundYAML); err != nil {
+		return &coreError{stage: "reload.write", err: err}
+	}
+	return nil
+}
+
+func activeRuntimeDigest(yamlData []byte, s Store) ([32]byte, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(yamlData, &doc); err != nil || doc == nil {
+		return [32]byte{}, errors.New("invalid runtime config")
+	}
+	route, err := s.Route()
+	if err != nil {
+		return [32]byte{}, err
+	}
+	activeIDs := make(map[string]bool, len(route)+len(s.Listeners))
+	for _, id := range route {
+		activeIDs[id] = true
+	}
+	for _, l := range s.Listeners {
+		for id := l.NodeID; id != "" && !activeIDs[id]; {
+			activeIDs[id] = true
+			n, ok := s.Find(id)
+			if !ok {
+				break
+			}
+			id, _ = n.Config["dialer-proxy"].(string)
+		}
+	}
+	activeProxies := make(map[string]any, len(activeIDs))
+	if rawProxies, ok := doc["proxies"].([]any); ok {
+		for _, item := range rawProxies {
+			pm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := pm["name"].(string)
+			if activeIDs[name] {
+				activeProxies[name] = pm
+			}
+		}
+	}
+	if len(activeProxies) != len(activeIDs) {
+		return [32]byte{}, errors.New("active proxy missing from runtime config")
+	}
+	projection := make(map[string]any, len(doc))
+	for k, v := range doc {
+		if k == "proxies" {
+			continue
+		}
+		projection[k] = v
+	}
+	projection["active-proxies"] = activeProxies
+	canonical, err := yaml.Marshal(projection)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(canonical), nil
+}
+
 func checkRunning(ctx context.Context, profile string, s Store) error {
 	var cfg struct {
 		Port         int    `json:"mixed-port"`
@@ -177,9 +307,39 @@ func checkRunning(ctx context.Context, profile string, s Store) error {
 	var group struct {
 		Now string `json:"now"`
 	}
-	bound, err := BoundInterface(filepath.Join(Dir(profile), "config.yaml"))
-	if err != nil || bound == "" {
+	configPath := filepath.Join(Dir(profile), "config.yaml")
+	if err := host.CheckPrivateFile(configPath); err != nil {
+		return &coreError{stage: "readiness.config-read", err: err}
+	}
+	actualConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		return &coreError{stage: "readiness.config-read", err: err}
+	}
+	var parsedBound struct {
+		Interface string `yaml:"interface-name"`
+	}
+	if err := yaml.Unmarshal(actualConfig, &parsedBound); err != nil || parsedBound.Interface == "" {
 		return &coreError{stage: "readiness.bound-interface", err: err}
+	}
+	bound := parsedBound.Interface
+	expectedRuntime, err := s.Runtime(profile)
+	if err != nil {
+		return &coreError{stage: "readiness.runtime", err: err}
+	}
+	expectedConfig, err := BindInterface(expectedRuntime, bound)
+	if err != nil {
+		return &coreError{stage: "readiness.bind-interface", err: err}
+	}
+	actualDigest, err := activeRuntimeDigest(actualConfig, s)
+	if err != nil {
+		return &coreError{stage: "readiness.config-hash", err: err}
+	}
+	expectedDigest, err := activeRuntimeDigest(expectedConfig, s)
+	if err != nil {
+		return &coreError{stage: "readiness.config-hash", err: err}
+	}
+	if actualDigest != expectedDigest {
+		return &coreError{stage: "readiness.config-hash"}
 	}
 	if err := API(ctx, profile, "GET", "/configs", nil, &cfg); err != nil {
 		return &coreError{stage: "readiness.configs", err: err}
@@ -214,6 +374,7 @@ func Stop(profile string) error {
 		return stopLinuxCore(profile)
 	}
 	if _, err := os.Stat(servicePath(profile)); os.IsNotExist(err) {
+		cleanupControlSocket(profile)
 		return nil
 	}
 	if runtime.GOOS != "darwin" {
@@ -222,11 +383,13 @@ func Stop(profile string) error {
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	if exec.Command("launchctl", "print", domain+"/"+label(profile)).Run() != nil {
 		//nolint:nilerr // Non-zero launchctl print means the service is not loaded.
+		cleanupControlSocket(profile)
 		return nil
 	}
 	if exec.Command("launchctl", "bootout", domain, servicePath(profile)).Run() != nil {
 		return errors.New("未能停止 LadyBox 专属代理进程")
 	}
+	cleanupControlSocket(profile)
 	return nil
 }
 func Start(ctx context.Context, profile string, s Store) error {
@@ -255,21 +418,25 @@ func Start(ctx context.Context, profile string, s Store) error {
 		return err
 	}
 	// Never attach to or kill an unknown listener, even if it uses our port.
-	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", s.Port))
-	if err != nil {
-		return errors.New("LadyBox 代理端口已被占用，请更换独立端口")
+	// Allow a brief release window after launchctl bootout so rapid node switches
+	// do not race against asynchronous socket teardown, and check all listener ports.
+	if err := waitPortsAvailable(ctx, s.Port, s.dedicatedPorts(), 1500*time.Millisecond); err != nil {
+		return err
 	}
-	l.Close()
 	_, err = CorePath()
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(Socket(profile)), 0700); err != nil {
+	sockPath, err := PrepareSocket(profile)
+	if err != nil {
 		return err
 	}
-	if err = os.Chmod(filepath.Dir(Socket(profile)), 0700); err != nil {
-		return err
-	}
+	started := false
+	defer func() {
+		if !started {
+			cleanupControlSocket(profile)
+		}
+	}()
 	b, err := s.Runtime(profile)
 	if err != nil {
 		return err
@@ -281,7 +448,6 @@ func Start(ctx context.Context, profile string, s Store) error {
 	if err = Write(path, b); err != nil {
 		return err
 	}
-	_ = os.Remove(Socket(profile))
 	executable, err := os.Executable()
 	if err != nil {
 		return err
@@ -291,7 +457,7 @@ func Start(ctx context.Context, profile string, s Store) error {
 		configPath = filepath.Join(profile, "config.json")
 	}
 	escape := func(s string) string { var b bytes.Buffer; _ = xml.EscapeText(&b, []byte(s)); return b.String() }
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>%s</string><string>log-relay</string><string>proxy</string></array><key>EnvironmentVariables</key><dict><key>HOME</key><string>%s</string><key>PATH</key><string>/usr/bin:/bin</string><key>LADYBOX_CONFIG</key><string>%s</string></dict><key>RunAtLoad</key><true/></dict></plist>`, escape(label(profile)), escape(executable), escape(Dir(profile)), escape(configPath))
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>%s</string><string>log-relay</string><string>proxy</string></array><key>EnvironmentVariables</key><dict><key>HOME</key><string>%s</string><key>PATH</key><string>/usr/bin:/bin</string><key>LADYBOX_CONFIG</key><string>%s</string></dict><key>Umask</key><integer>63</integer><key>RunAtLoad</key><true/></dict></plist>`, escape(label(profile)), escape(executable), escape(Dir(profile)), escape(configPath))
 
 	if err = Write(servicePath(profile), []byte(plist)); err != nil {
 		return err
@@ -299,6 +465,7 @@ func Start(ctx context.Context, profile string, s Store) error {
 	if exec.CommandContext(ctx, "launchctl", "bootstrap", "gui/"+strconv.Itoa(os.Getuid()), servicePath(profile)).Run() != nil {
 		return errors.New("无法启动 LadyBox 自带代理核心")
 	}
+	started = true
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.NewTimer(10 * time.Second)
@@ -312,13 +479,72 @@ func Start(ctx context.Context, profile string, s Store) error {
 			_ = Stop(profile)
 			return errors.New("代理核心启动超时，请查看私有代理日志")
 		case <-ticker.C:
-			if Running(ctx, profile, s) {
-				if err = os.Chmod(Socket(profile), 0600); err != nil {
+			if _, statErr := os.Lstat(sockPath); statErr == nil {
+				if err = protectControlSocket(sockPath); err != nil {
 					_ = Stop(profile)
 					return err
 				}
-				return nil
+				if Running(ctx, profile, s) {
+					return nil
+				}
 			}
+		}
+	}
+}
+
+func (s Store) dedicatedPorts() []int {
+	if len(s.Listeners) == 0 {
+		return nil
+	}
+	ports := make([]int, 0, len(s.Listeners))
+	for _, l := range s.Listeners {
+		if l.Port > 0 && l.Port != s.Port {
+			ports = append(ports, l.Port)
+		}
+	}
+	return ports
+}
+
+func checkSinglePortAvailable(port int) bool {
+	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
+}
+
+// waitPortsAvailable waits briefly (up to maxWait) for the primary and all dedicated
+// listener ports to be released after stopping a previous core instance.
+func waitPortsAvailable(ctx context.Context, mainPort int, extraPorts []int, maxWait time.Duration) error {
+	deadline := time.Now().Add(maxWait)
+	for {
+		busyPort := 0
+		if !checkSinglePortAvailable(mainPort) {
+			busyPort = mainPort
+		} else {
+			for _, p := range extraPorts {
+				if !checkSinglePortAvailable(p) {
+					busyPort = p
+					break
+				}
+			}
+		}
+		if busyPort == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if busyPort == mainPort {
+				return errors.New("LadyBox 代理端口已被占用，请更换独立端口")
+			}
+			return fmt.Errorf("LadyBox 独立出口端口 %d 已被占用，请更换独立端口", busyPort)
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
 		}
 	}
 }

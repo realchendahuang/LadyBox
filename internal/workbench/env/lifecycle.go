@@ -64,13 +64,7 @@ func (s *Service) StartMonitors() {
 		}
 	})
 	g.Go(func() error {
-		s.monitor(ctx)
-		return nil
-	})
-	g.Go(func() error {
-		if s.deps.Safety != nil {
-			s.monitorNetwork(ctx)
-		}
+		s.monitorLoop(ctx)
 		return nil
 	})
 }

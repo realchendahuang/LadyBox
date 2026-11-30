@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { api, native, nativeAvailable } from "./api";
 import type { ControlDownloadsPayload } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
+import { isKeyboardModality } from "./focus-modality";
 import { BTN_ICON, BTN_MENU_ITEM } from "./panel-ui";
 import { runtimeURL, useWorkspaceStore } from "./stores";
 
@@ -57,6 +58,29 @@ async function saveDownload(item: DownloadItem): Promise<unknown> {
   return result;
 }
 
+function isWindowActiveForAutoSave(): boolean {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    return false;
+  }
+  const cageVisible =
+    typeof window !== "undefined"
+      ? (window as { cageWindowVisible?: boolean }).cageWindowVisible
+      : undefined;
+  if (cageVisible === false) {
+    return false;
+  }
+  if (cageVisible === true) {
+    // Single-window native desktop shells explicitly report visibility via cageWindowVisible.
+    // While CageNativeInput (VNC canvas) holds firstResponder, document.hasFocus() is false
+    // even though the user is actively interacting with the window.
+    return true;
+  }
+  if (typeof document !== "undefined" && typeof document.hasFocus === "function") {
+    return document.hasFocus();
+  }
+  return true;
+}
+
 export function useDownloadNotifications(
   downloads: DownloadItem[] = [],
   onStatus: (message: string) => void,
@@ -69,8 +93,26 @@ export function useDownloadNotifications(
   const queue = useRef(Promise.resolve());
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
+  const [activationTick, setActivationTick] = useState(0);
 
   useEffect(() => {
+    const onActivate = () => {
+      if (isWindowActiveForAutoSave()) {
+        setActivationTick((value) => value + 1);
+      }
+    };
+    window.addEventListener("focus", onActivate);
+    window.addEventListener("cage-window-visibility", onActivate);
+    document.addEventListener("visibilitychange", onActivate);
+    return () => {
+      window.removeEventListener("focus", onActivate);
+      window.removeEventListener("cage-window-visibility", onActivate);
+      document.removeEventListener("visibilitychange", onActivate);
+    };
+  }, []);
+
+  useEffect(() => {
+    void activationTick;
     for (const item of downloads) {
       if (
         (item.state && ["downloading", "saving"].includes(item.state)) ||
@@ -81,7 +123,7 @@ export function useDownloadNotifications(
         observed.current.add(item.id);
       }
       if (item.state === "failed" && previous.current.get(item.id)?.state !== "failed") {
-        onStatusRef.current(`“${item.name}”未能保存：${item.error || "请在下载列表中重试"}`);
+        onStatusRef.current(`「${item.name}」未能保存：${item.error || "请在下载列表中重试"}`);
       }
       if (
         item.target === "desktop" &&
@@ -89,14 +131,14 @@ export function useDownloadNotifications(
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading") {
-          onStatusRef.current(`正在下载“${item.name}”，可在浏览器右上角的下载列表查看`);
+          onStatusRef.current(`正在下载「${item.name}」，可在浏览器右上角的下载列表查看`);
         }
         if (item.state === "saved") {
-          onStatusRef.current(`“${item.name}”已保存到下载暂存目录`);
+          onStatusRef.current(`「${item.name}」已保存到下载暂存目录`);
         }
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError) {
-        onStatusRef.current(`“${item.name}”${item.openError}`);
+        onStatusRef.current(`「${item.name}」${item.openError}`);
       }
       if (
         nativeAvailable() &&
@@ -106,6 +148,9 @@ export function useDownloadNotifications(
         (item.state === "saved" ||
           (item.target !== "desktop" && item.state === "failed" && item.retryable))
       ) {
+        if (!isWindowActiveForAutoSave()) {
+          continue;
+        }
         prompted.current.add(item.id);
         queue.current = queue.current
           .then(() => saveDownload(item))
@@ -117,7 +162,7 @@ export function useDownloadNotifications(
     previous.current = new Map(
       downloads.map((item) => [item.id, { state: item.state, openError: item.openError }]),
     );
-  }, [downloads, uploading]);
+  }, [downloads, uploading, activationTick]);
 }
 
 export function BrowserDownloads({
@@ -140,16 +185,14 @@ export function BrowserDownloads({
     ? (wsDownloads.downloads as DownloadItem[])
     : undefined;
   const activeDownloads =
-    downloads ??
-    (wsDownloadItems && wsDownloadItems.length > 0 ? wsDownloadItems : storeDownloads) ??
-    wsDownloadItems ??
-    [];
+    downloads ?? (wsDownloadItems !== undefined ? wsDownloadItems : storeDownloads) ?? [];
 
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
-  const [retrying, setRetrying] = useState("");
+  const [savingId, setSavingId] = useState("");
+  const [retryingId, setRetryingId] = useState("");
 
   const savedQueryKey = useMemo(() => [...queryKeys.browser.downloads(), "saved"] as const, []);
   const { data: saved = [] } = useQuery<DownloadItem[]>({
@@ -181,10 +224,11 @@ export function BrowserDownloads({
     const content = panel.current;
     if (!content) return undefined;
     const anchor = anchorRef?.current || trigger.current;
-    const restoreFocus = () => {
+    const closeWithFocus = (restoreFocus: boolean) => {
       setOpen(false);
-      anchor?.focus();
+      if (restoreFocus) anchor?.focus();
     };
+    const restoreFocusOnCommand = () => closeWithFocus(isKeyboardModality());
     const position = () => {
       const toolbar = anchor?.closest(".navigation-row");
       const bounds = toolbar?.getBoundingClientRect();
@@ -195,7 +239,11 @@ export function BrowserDownloads({
       content.style.maxHeight = `${Math.max(0, window.innerHeight - top - 12)}px`;
     };
     position();
-    content.querySelector("button")?.focus();
+    if (isKeyboardModality()) {
+      (content.querySelector("button") ?? content).focus();
+    } else {
+      content.focus();
+    }
     const dismiss = (event: Event) => {
       const target = event.target instanceof Node ? event.target : null;
       if (!content.contains(target) && !anchor?.contains(target)) {
@@ -206,18 +254,18 @@ export function BrowserDownloads({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      restoreFocus();
+      closeWithFocus(true);
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
     document.addEventListener("keydown", key, true);
-    document.addEventListener("cage-close-modal", restoreFocus);
+    document.addEventListener("cage-close-modal", restoreFocusOnCommand);
     window.addEventListener("resize", position);
     return () => {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("focusin", dismiss);
       document.removeEventListener("keydown", key, true);
-      document.removeEventListener("cage-close-modal", restoreFocus);
+      document.removeEventListener("cage-close-modal", restoreFocusOnCommand);
       window.removeEventListener("resize", position);
     };
   }, [open, anchorRef]);
@@ -228,9 +276,9 @@ export function BrowserDownloads({
         id: item.id,
         ...(item.target === "desktop" ? { target: "desktop" } : {}),
       }),
-    onMutate: (item) => setRetrying(item.id),
+    onMutate: (item) => setRetryingId(item.id),
     onError: (err) => onStatus(err instanceof Error ? err.message : String(err)),
-    onSettled: () => setRetrying(""),
+    onSettled: () => setRetryingId(""),
   });
 
   const items: DownloadItem[] = activeDownloads.map((item) => {
@@ -292,7 +340,8 @@ export function BrowserDownloads({
           <section
             ref={panel}
             id={panelId}
-            className="browser-download-panel fixed z-[36] top-11 right-2.5 flex flex-col w-[min(340px,calc(100vw-20px))] border border-line rounded-lg bg-paper text-ink shadow-popover overflow-hidden"
+            tabIndex={-1}
+            className="browser-download-panel fixed z-40 top-11 right-2.5 flex flex-col w-[min(340px,calc(100vw-20px))] border border-line rounded-lg bg-paper dark:bg-chrome text-ink shadow-popover overflow-hidden focus:outline-none"
             role="dialog"
             aria-label="下载文件"
             data-browser-dialog
@@ -306,7 +355,9 @@ export function BrowserDownloads({
                 title="关闭下载"
                 onClick={() => {
                   setOpen(false);
-                  (anchorRef?.current || trigger.current)?.focus();
+                  if (isKeyboardModality()) {
+                    (anchorRef?.current || trigger.current)?.focus();
+                  }
                 }}
               >
                 <X size={15} />
@@ -381,20 +432,20 @@ export function BrowserDownloads({
                           <button
                             type="button"
                             className="download-text-action inline-flex items-center gap-1 py-0.5 px-0 min-h-5 border-0 bg-transparent text-strong text-xs cursor-[var(--control-cursor,default)] hover:underline disabled:opacity-45"
-                            disabled={Boolean(retrying)}
+                            disabled={Boolean(savingId || retryingId)}
                             onClick={async () => {
-                              setRetrying(item.id);
+                              setSavingId(item.id);
                               try {
                                 await saveDownload(item);
                               } catch (err) {
                                 onStatus(err instanceof Error ? err.message : String(err));
                               } finally {
-                                setRetrying("");
+                                setSavingId("");
                               }
                             }}
                           >
                             <Save size={13} />
-                            {retrying === item.id ? "正在保存…" : "另存为…"}
+                            {savingId === item.id ? "正在保存…" : "另存为…"}
                           </button>
                         )}
                         {nativeAvailable() &&
@@ -433,10 +484,10 @@ export function BrowserDownloads({
                           <button
                             type="button"
                             className="download-text-action inline-flex items-center gap-1 py-0.5 px-0 min-h-5 border-0 bg-transparent text-strong text-xs cursor-[var(--control-cursor,default)] hover:underline disabled:opacity-45"
-                            disabled={!ready || Boolean(retrying)}
+                            disabled={!ready || Boolean(savingId || retryingId)}
                             onClick={() => retryMutation.mutate(item)}
                           >
-                            {retrying === item.id ? "正在重试…" : "重试保存"}
+                            {retryingId === item.id ? "正在重试…" : "重试保存"}
                           </button>
                         )}
                       </div>

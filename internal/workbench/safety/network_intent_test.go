@@ -54,3 +54,45 @@ func TestNetworkIntentPersistenceAndFailClosedRestore(t *testing.T) {
 		t.Fatalf("corrupt intent file did not fail closed: err=%v paused=%v netErr=%q", err, h.svc.NetworkPaused(), h.svc.CurrentNetworkError())
 	}
 }
+
+func TestSaveNetworkIntentSyncsMemoryStateAndStopStartCycle(t *testing.T) {
+	h := newSafetyHarness(t)
+	h.rt.vmRunning.Store(true)
+	gate := h.startGate(t)
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a pending network recovery so SaveNetworkIntent(true) must clear it.
+	h.svc.scheduleNetworkRecovery(gate.Status())
+
+	v0 := h.svc.PauseVersion()
+	if err := h.svc.SaveNetworkIntent(true); err != nil {
+		t.Fatalf("SaveNetworkIntent(true) failed: %v", err)
+	}
+	if !h.svc.NetworkPaused() {
+		t.Fatal("SaveNetworkIntent(true) did not set in-memory networkPaused=true")
+	}
+	if h.svc.PauseVersion() <= v0 {
+		t.Fatalf("SaveNetworkIntent(true) did not bump pauseVersion: before=%d after=%d", v0, h.svc.PauseVersion())
+	}
+	h.svc.mu.Lock()
+	stillScheduled := h.svc.recovery.Scheduled
+	h.svc.mu.Unlock()
+	if stillScheduled {
+		t.Fatal("SaveNetworkIntent(true) did not cancel pending recovery")
+	}
+
+	// Simulate StopEnvironment -> StartEnvironment calling SaveNetworkIntent(false).
+	if err := h.svc.SaveNetworkIntent(false); err != nil {
+		t.Fatalf("SaveNetworkIntent(false) failed: %v", err)
+	}
+	if h.svc.NetworkPaused() {
+		t.Fatal("SaveNetworkIntent(false) left stale in-memory networkPaused=true after restart")
+	}
+	h.events.mu.Lock()
+	eventCount := len(h.events.events)
+	h.events.mu.Unlock()
+	if eventCount < 2 {
+		t.Fatalf("expected safety status published on SaveNetworkIntent transitions, got %d events", eventCount)
+	}
+}

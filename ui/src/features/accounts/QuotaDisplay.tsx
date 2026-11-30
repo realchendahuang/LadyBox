@@ -7,6 +7,8 @@ import {
   useEffect,
   useState,
 } from "react";
+import { useWorkbenchStore } from "../../stores";
+import { useWindowVisibility } from "../../window-visibility";
 import type {
   ClaudeAccountProfile,
   ClaudeAccountQuota,
@@ -46,17 +48,22 @@ const QuotaTime = createContext<number>(0);
 /** Shared tick clock so quota countdowns and relative timestamps update together cleanly. */
 export function QuotaClock({
   accounts,
+  active = true,
   children,
 }: {
   accounts: ClaudeAccountProfile[] | null | undefined;
+  active?: boolean;
   children: ReactNode;
 }) {
+  const nativeWindowVisible = useWindowVisibility();
+  const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const clockActive = active && nativeWindowVisible && storeWindowVisible;
   const [now, setNow] = useState<number>(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
+    if (!clockActive) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
       if (timer !== undefined) clearTimeout(timer);
-      if (document.hidden) return;
       const millis = Date.now();
       const seconds = Math.floor(millis / 1000);
       setNow(seconds);
@@ -82,12 +89,10 @@ export function QuotaClock({
       }
     };
     update();
-    document.addEventListener("visibilitychange", update);
     return () => {
       if (timer !== undefined) clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
     };
-  }, [accounts]);
+  }, [accounts, clockActive]);
   return <QuotaTime.Provider value={now}>{children}</QuotaTime.Provider>;
 }
 
@@ -246,7 +251,7 @@ function QuotaWindow({
       <div className="claude-quota-reading flex items-baseline justify-end gap-1 @[391px]:gap-1.5 flex-wrap @[391px]:flex-nowrap max-w-[8.5em] @[391px]:max-w-none whitespace-nowrap">
         {stale && (
           <span
-            className="claude-quota-stale text-muted text-2xs"
+            className="claude-quota-stale text-muted text-xs"
             title={lastSeen ? `历史读数 · ${timeLabel(lastSeen)}` : "历史读数"}
           >
             历史读数
@@ -276,12 +281,10 @@ function QuotaWindow({
         </span>
       </div>
       {burnHint && (
-        <small className="col-start-2 col-end-[-1] min-w-0 text-warning text-2xs">
-          {burnHint} · 可提前准备切号接力
-        </small>
+        <small className="col-start-2 col-end-[-1] min-w-0 text-warning text-xs">{burnHint}</small>
       )}
       {hasReading && (expired || ((stale || state === "partial") && Boolean(lastSeen))) && (
-        <small className="claude-quota-history col-start-2 col-end-[-1] min-w-0 text-muted text-2xs break-words">
+        <small className="claude-quota-history col-start-2 col-end-[-1] min-w-0 text-muted text-xs break-words">
           {expired && `上次 ${usedPercentage}% · `}
           {lastSeen && lastSeen > 0 ? (
             <>

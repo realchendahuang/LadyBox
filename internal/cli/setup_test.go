@@ -323,13 +323,133 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 
 func TestCageSetupResumesExistingBuild(t *testing.T) {
 	t.Setenv("LADYBOX_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+
+	// 1. A build that completed Create+Start and failed during provisioning
+	// writes the ready marker and can be resumed with matching specs.
 	te := newTestEnv(t, vmtest.New())
-	te.fake.VMs[building] = &vm.Instance{Name: building, Status: vm.Stopped, CPUs: 2, Memory: 4 << 30, Disk: 24 << 30}
-	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+	te.fake.FailOn = map[string]error{"shell": errors.New("network interrupted")}
+	if code := te.setupBase([]string{"setup", "--cpus", "2", "--memory", "4", "--disk", "24", "--preinstall=none"}); code != 1 {
+		t.Fatalf("expected initial provisioning failure, got %d: %s", code, te.out())
+	}
+	if _, err := os.Stat(te.state.Path(buildingReadyMarker)); err != nil {
+		t.Fatalf("ready marker missing after Create+Start: %v", err)
+	}
+	te.fake.FailOn = nil
+	if code := te.setupBase([]string{"setup", "--cpus", "2", "--memory", "4", "--disk", "24", "--preinstall=none"}); code != 0 {
 		t.Fatalf("resume failed: %s", te.out())
 	}
 	log := te.fake.CallLog()
 	if strings.Contains(log, "create base-building") || !strings.Contains(log, "clone base-building base") {
-		t.Fatalf("partial build was recreated instead of resumed: %s", log)
+		t.Fatalf("healthy matching build was recreated instead of resumed:\n%s", log)
+	}
+	if strings.Contains(te.out(), "code\n") || !strings.Contains(te.out(), "desktop\n") {
+		t.Fatalf("LadyBox setup summary contains legacy command or misses desktop:\n%s", te.out())
+	}
+	if _, err := os.Stat(te.state.Path(buildingReadyMarker)); !os.IsNotExist(err) {
+		t.Fatalf("ready marker should be cleared after swapBase, got err=%v", err)
+	}
+}
+
+func TestCageSetupDoesNotResumeWithoutMarkerOrOnSpecMismatch(t *testing.T) {
+	t.Setenv("LADYBOX_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+
+	t.Run("missing ready marker rebuilds", func(t *testing.T) {
+		te := newTestEnv(t, vmtest.New())
+		te.fake.VMs[building] = &vm.Instance{Name: building, Status: vm.Stopped, CPUs: 2, Memory: 4 << 30, Disk: 24 << 30}
+		if code := te.setupBase([]string{"setup", "--cpus", "2", "--memory", "4", "--disk", "24", "--preinstall=none"}); code != 0 {
+			t.Fatalf("rebuild failed: %s", te.out())
+		}
+		log := te.fake.CallLog()
+		if !strings.Contains(log, "delete base-building\ncreate base-building") {
+			t.Fatalf("build without Create+Start marker should be recreated:\n%s", log)
+		}
+	})
+
+	t.Run("resource mismatch rebuilds", func(t *testing.T) {
+		te := newTestEnv(t, vmtest.New())
+		te.fake.FailOn = map[string]error{"shell": errors.New("interrupted")}
+		if code := te.setupBase([]string{"setup", "--cpus", "2", "--memory", "4", "--disk", "24", "--preinstall=none"}); code != 1 {
+			t.Fatalf("expected failure, got %d", code)
+		}
+		te.fake.FailOn = nil
+		if code := te.setupBase([]string{"setup", "--cpus", "2", "--memory", "6", "--disk", "24", "--preinstall=none"}); code != 0 {
+			t.Fatalf("rebuild on memory change failed: %s", te.out())
+		}
+		log := te.fake.CallLog()
+		if !strings.Contains(log, "delete base-building\ncreate base-building") {
+			t.Fatalf("build with different memory spec should be recreated:\n%s", log)
+		}
+		if got := te.fake.VMs[vmname.Template].Memory; got != 6<<30 {
+			t.Fatalf("base memory = %d, want %d", got, int64(6)<<30)
+		}
+	})
+}
+
+func TestSwapBasePrechecksDiskSpaceBeforeDeletingOldTemplate(t *testing.T) {
+	savedFree, savedUsage := swapFreeGiB, dirDiskUsageBytes
+	t.Cleanup(func() {
+		swapFreeGiB = savedFree
+		dirDiskUsageBytes = savedUsage
+	})
+
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+
+	te := newTestEnv(t, vmtest.New())
+	te.fake.VMs[vmname.Template] = &vm.Instance{Name: vmname.Template, Status: vm.Stopped, CPUs: 2, Memory: 4 << 30, Disk: 24 << 30}
+	if err := te.state.Write(state.BaseVersion, []byte("123456\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	dirDiskUsageBytes = func(string) (int64, error) { return 4 << 30, nil }
+	swapFreeGiB = func(string) (int, bool) { return 2, true }
+
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 1 {
+		t.Fatalf("expected swapBase failure on low disk space, got %d:\n%s", code, te.out())
+	}
+	if !strings.Contains(te.out(), "insufficient free disk space") {
+		t.Fatalf("missing disk space error:\n%s", te.out())
+	}
+	if strings.Contains(te.fake.CallLog(), "delete base\n") || strings.Contains(te.fake.CallLog(), "clone base-building base") {
+		t.Fatalf("old base was deleted despite insufficient space:\n%s", te.fake.CallLog())
+	}
+	if te.fake.VMs[vmname.Template] == nil || te.state.Read(state.BaseVersion) != "123456" {
+		t.Fatalf("existing base template or marker was lost on low disk space")
+	}
+
+	// Once enough space is available, swapBase proceeds normally.
+	swapFreeGiB = func(string) (int, bool) { return 10, true }
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+		t.Fatalf("setup with sufficient space failed: %s", te.out())
+	}
+	if !strings.Contains(te.fake.CallLog(), "clone base-building base") {
+		t.Fatalf("expected clone when free space is sufficient:\n%s", te.fake.CallLog())
+	}
+}
+
+func TestSetupCanceledContextStillStopsBuildingVM(t *testing.T) {
+	te := newTestEnv(t, vmtest.New())
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+	ctx, cancel := context.WithCancel(context.Background())
+	te.fake.ShellFunc = func(string, vm.ShellOpts) int {
+		cancel()
+		return 130
+	}
+	saved := skipPrereqs
+	skipPrereqs = true
+	t.Cleanup(func() { skipPrereqs = saved })
+	if code := te.main(ctx, []string{"setup", "--preinstall=none"}); code != 1 {
+		t.Fatalf("canceled setup returned %d", code)
+	}
+	if !strings.Contains(te.fake.CallLog(), "stop base-building") {
+		t.Fatalf("canceled setup did not stop base-building:\n%s", te.fake.CallLog())
+	}
+	if te.fake.VMs[building] == nil || te.fake.VMs[building].Status != vm.Stopped {
+		t.Fatalf("base-building remained running after cancellation: %+v", te.fake.VMs[building])
 	}
 }

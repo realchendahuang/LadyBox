@@ -53,6 +53,8 @@ internal static class Backend
         // Helpers execute outside the installed directory. Keep an explicitly
         // selected relative profile bound to the same absolute file.
         start.Environment["LADYBOX_CONFIG"] = ConfigPath;
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AGENT_VM_NOTIFY")))
+            start.Environment["AGENT_VM_NOTIFY"] = "0";
         if (arguments.Length > 0 && arguments[0] == "desktop") start.Environment["CAGE_DESKTOP_OWNER_PID"] = Environment.ProcessId.ToString();
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
         return start;
@@ -66,7 +68,7 @@ internal static class Backend
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(deadline ?? TimeSpan.FromMinutes(3));
         using var process = new Process { StartInfo = StartInfo(executable, arguments) };
-        if (!process.Start()) throw new IOException("无法启动 Cage 后台");
+        if (!process.Start()) throw new IOException("无法启动 LadyBox 后台");
         using var abort = timeout.Token.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } });
         try
         {
@@ -74,7 +76,7 @@ internal static class Backend
             var text = await ReadLimited(process.StandardOutput, outputLimit, timeout.Token);
             await process.WaitForExitAsync(timeout.Token); await errors;
             try { return (process.ExitCode, JsonDocument.Parse(text).RootElement.Clone()); }
-            catch (JsonException) { throw new IOException("Cage 后台未返回有效状态，请查看工作台日志"); }
+            catch (JsonException) { throw new IOException("LadyBox 后台未返回有效状态，请查看工作台日志"); }
         }
         finally
         {

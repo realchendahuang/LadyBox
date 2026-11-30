@@ -155,7 +155,11 @@ type rule struct {
 
 // Load is the guard of the VM vm: Defaults and the user's list.
 func Load(stateDir, vm string) (*Guard, error) {
-	g := &Guard{VM: vm, Paths: map[string]string{}, Ask: desktop.Ask, Tell: desktop.Notify}
+	tell := desktop.Notify
+	if os.Getenv("AGENT_VM_NOTIFY") == "0" {
+		tell = nil
+	}
+	g := &Guard{VM: vm, Paths: map[string]string{}, Ask: desktop.Ask, Tell: tell}
 	// No one to ask (a server, CI): refused without a dialog.
 	if os.Getenv("AGENT_VM_GUARDED_WRITES") == "deny" {
 		g.Ask = func(context.Context, string, string) (bool, bool) { return false, true }
@@ -354,7 +358,11 @@ func (g *Guard) Allow(root, rel string, entry bool) bool {
 	} else if why == "" {
 		why = "You asked agent-vm to guard it (~/.agent-vm/" + FileName + ")."
 	}
-	title := "agent-vm: " + g.VM
+	titlePrefix := "agent-vm: "
+	if os.Getenv("LADYBOX_CONFIG") != "" {
+		titlePrefix = "LadyBox: "
+	}
+	title := titlePrefix + g.VM
 	msg := question(root, rel, h, why)
 	ctx, cancel := context.WithTimeout(context.Background(), answerWithin)
 	defer cancel()

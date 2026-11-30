@@ -2,6 +2,7 @@ import { TerminalSquare } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentIcon } from "./agent-icon";
+import { isKeyboardModality } from "./focus-modality";
 import { animatePopover } from "./motion";
 import { BTN_MENU_ITEM } from "./panel-ui";
 
@@ -49,7 +50,11 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
     animatePopover(node, { y: -4, scale: 0.97, duration: 0.14 });
     anchor.setAttribute("aria-expanded", "true");
     anchor.setAttribute("aria-controls", "terminal-create-menu");
-    node.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    if (isKeyboardModality()) {
+      (node.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? node).focus();
+    } else {
+      node.focus();
+    }
 
     const dismiss = (restoreFocus = false) => {
       if (restoreFocus && anchor.isConnected) anchor.focus();
@@ -57,7 +62,7 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
     };
     const outside = (event: MouseEvent) => {
       const target = event.target instanceof Node ? event.target : null;
-      if (!node.contains(target) && !anchor.contains(target)) dismiss();
+      if (!node.contains(target) && !anchor.contains(target)) dismiss(false);
     };
     const keydown = (event: KeyboardEvent) => {
       if (event.key === "Escape" || event.key === "Tab") {
@@ -81,7 +86,7 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
         items[next]?.focus();
       }
     };
-    const closeCommand = () => dismiss(true);
+    const closeCommand = () => dismiss(isKeyboardModality());
     window.addEventListener("resize", position);
     document.addEventListener("scroll", position, true);
     document.addEventListener("click", outside, true);
@@ -102,7 +107,8 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
     <div
       ref={menu}
       id="terminal-create-menu"
-      className="menu terminal-create-menu fixed z-[44] min-w-[164px] w-max max-w-[calc(100vw-16px)] bg-paper border border-ds-card-border rounded-md p-1.5 shadow-popover text-ink [&>button>svg]:text-muted [&>button>svg]:flex-none"
+      tabIndex={-1}
+      className="menu terminal-create-menu fixed z-40 min-w-[164px] w-max max-w-[calc(100vw-16px)] bg-paper dark:bg-chrome border border-ds-card-border rounded-md p-1.5 shadow-popover text-ink focus:outline-none [&>button>svg]:text-muted [&>button>svg]:flex-none"
       style={{ top: coords.top, left: coords.left }}
       role="menu"
       aria-label="新建终端"

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
 	"github.com/sylvinus/agent-vm/internal/usererror"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -129,6 +130,7 @@ func (s *Service) DownloadInfo(ctx context.Context, id string) (core.BrowserDown
 			return core.BrowserDownloadInfo{}, errors.New("下载保存位置无效")
 		}
 		item.Path = filepath.Join(root, "Downloads", item.Name)
+		_ = clipboardfiles.ApplyQuarantine(item.Path)
 		if err = core.RememberDownload(profile, core.SavedDownload{ID: id, Name: item.Name, Path: item.Path}, true); err != nil {
 			return core.BrowserDownloadInfo{}, err
 		}
@@ -218,6 +220,10 @@ func (s *Service) browserDownload(c *gin.Context) {
 	}
 	if item.State != "failed" || !item.Retryable {
 		core.AbortError(c, http.StatusConflict, "文件尚未下载完成或已不可用")
+		return
+	}
+	if item.Target != "browser" {
+		core.AbortError(c, http.StatusConflict, "请先在下载列表中重试保存后再导出此文件")
 		return
 	}
 	if s.deps.Runtime == nil {

@@ -21,8 +21,8 @@ function hasFiles(event: { dataTransfer?: DataTransfer | null }): boolean {
 
 function formatSelectedSize(size: number): string {
   if (size < 1024) return `${size} B`;
-  if (size < 1024 ** 2) return `${(size / 1024).toFixed(1)} KiB`;
-  return `${(size / 1024 ** 2).toFixed(1)} MiB`;
+  if (size < 1024 ** 2) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 ** 2).toFixed(1)} MB`;
 }
 
 /** Drag-and-drop, file-picker, and textarea input for local proxy YAML/JSON configs. */
@@ -82,7 +82,7 @@ export function ProxyYAMLInput({
       return;
     }
     if (value.size > 8 * 1024 * 1024) {
-      setError("文件超过 8 MiB，请精简配置后重试。");
+      setError("文件超过 8 MB，请精简配置后重试。");
       return;
     }
     setReading(true);
@@ -189,9 +189,6 @@ export function ProxyYAMLInput({
                   ? selected.name
                   : "拖入配置文件或点击选择"}
           </strong>
-          <span id={helpID} className="block text-xs text-muted">
-            YAML / YML / JSON（≤ 8 MiB）
-          </span>
         </span>
         <span
           className="proxy-yaml-choose flex-none px-2 py-[3px] border border-line rounded-xs bg-paper text-xs text-ink"

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -15,28 +17,32 @@ import (
 
 // Deps supplies all cross-domain dependencies needed by the Claude accounts manager.
 type Deps struct {
-	Runtime      core.RuntimeContext
-	Prefs        core.PreferencesProvider
-	Guest        core.GuestExecutor
-	Jobs         core.JobLauncher
-	Safety       core.SafetyController
-	Terminals    core.TerminalInspector
-	Mobile       core.MobileCoordinator
-	Events       core.EventPublisher
-	Assets       core.EmbeddedAssets
-	ExitSwitcher       func(ctx context.Context, nodeIDOrName string) error
-	IDEAccountSwitcher func(ctx context.Context, accountID string) error
-	Logger             *slog.Logger
+	Runtime                     core.RuntimeContext
+	Prefs                       core.PreferencesProvider
+	Guest                       core.GuestExecutor
+	Jobs                        core.JobLauncher
+	Safety                      core.SafetyController
+	Terminals                   core.TerminalInspector
+	Mobile                      core.MobileCoordinator
+	Events                      core.EventPublisher
+	Assets                      core.EmbeddedAssets
+	ExitSwitcher                func(ctx context.Context, nodeIDOrName string) error
+	ExitSwitcherWithBeforeCheck func(ctx context.Context, nodeIDOrName string, beforeCheck func(context.Context) error) error
+	IDEAccountSwitcher          func(ctx context.Context, accountID string) error
+	Logger                      *slog.Logger
 }
 
 // Service manages Claude subscription accounts, quotas, discovery, and session handoffs.
 type Service struct {
-	deps   Deps
-	logger *slog.Logger
-	state  claudeAccountManager
-	ctx    context.Context
-	cancel context.CancelFunc
-	bg     errgroup.Group
+	deps                         Deps
+	logger                       *slog.Logger
+	state                        claudeAccountManager
+	browserPreparedForExitSwitch atomic.Bool
+	pendingRemovalsMu            sync.Mutex
+	pendingRemovalsFlushing      atomic.Bool
+	ctx                          context.Context
+	cancel                       context.CancelFunc
+	bg                           errgroup.Group
 }
 
 var _ core.AccountManager = (*Service)(nil)
@@ -72,6 +78,42 @@ func (s *Service) Close() error {
 // WaitBackground blocks until currently running background usage/poll tasks finish.
 func (s *Service) WaitBackground() {
 	_ = s.bg.Wait()
+}
+
+// BrowserPreparedForExitSwitch reports whether an in-flight cross-exit account switch
+// has already switched and restarted ws-browser for the target profile under a closed gate.
+func (s *Service) BrowserPreparedForExitSwitch() bool {
+	return s != nil && s.browserPreparedForExitSwitch.Load()
+}
+
+func (s *Service) hasExitSwitcher() bool {
+	return s.deps.ExitSwitcherWithBeforeCheck != nil || s.deps.ExitSwitcher != nil
+}
+
+func (s *Service) switchExitNode(ctx context.Context, nodeIDOrName string, beforeCheck func(context.Context) error) error {
+	if s.deps.ExitSwitcherWithBeforeCheck != nil {
+		return s.deps.ExitSwitcherWithBeforeCheck(ctx, nodeIDOrName, beforeCheck)
+	}
+	if s.deps.ExitSwitcher != nil {
+		if err := s.deps.ExitSwitcher(ctx, nodeIDOrName); err != nil {
+			return err
+		}
+		if beforeCheck != nil {
+			return beforeCheck(ctx)
+		}
+		return nil
+	}
+	return nil
+}
+
+// switchExitNodeWithPreparedBrowser executes switchExitNode while marking
+// browserPreparedForExitSwitch via defer so panics can never wedge the flag.
+func (s *Service) switchExitNodeWithPreparedBrowser(ctx context.Context, nodeIDOrName string, beforeCheck func(context.Context) error, browserPrepared bool) error {
+	if browserPrepared {
+		s.browserPreparedForExitSwitch.Store(true)
+		defer s.browserPreparedForExitSwitch.Store(false)
+	}
+	return s.switchExitNode(ctx, nodeIDOrName, beforeCheck)
 }
 
 func (s *Service) lifetimeContext() context.Context {

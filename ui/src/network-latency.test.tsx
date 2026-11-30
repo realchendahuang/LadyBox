@@ -1,22 +1,29 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAppQueryClient } from "./api/query-client";
+import { createAppQueryClient, queryKeys } from "./api/query-client";
 import { NetworkLatency } from "./network-latency";
 
 const mockApi = vi.fn();
+const capturedSignals: Array<AbortSignal | undefined> = [];
 
 vi.mock("./api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
   apiClient: {
-    GET: async (url: string) => ({
-      data: await mockApi(url.replace(/^\/api/, "")),
-      response: { ok: true, status: 200 },
-    }),
-    POST: async (url: string, options?: { body?: unknown }) => ({
-      data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
-      response: { ok: true, status: 200 },
-    }),
+    GET: async (url: string, options?: { signal?: AbortSignal }) => {
+      capturedSignals.push(options?.signal);
+      return {
+        data: await mockApi(url.replace(/^\/api/, "")),
+        response: { ok: true, status: 200 },
+      };
+    },
+    POST: async (url: string, options?: { body?: unknown; signal?: AbortSignal }) => {
+      capturedSignals.push(options?.signal);
+      return {
+        data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
+        response: { ok: true, status: 200 },
+      };
+    },
     DELETE: async (url: string) => ({
       data: await mockApi(url.replace(/^\/api/, "")),
       response: { ok: true, status: 200 },
@@ -28,6 +35,7 @@ vi.mock("./api", () => ({
 describe("NetworkLatency", () => {
   afterEach(() => {
     mockApi.mockReset();
+    capturedSignals.length = 0;
   });
 
   it("stays disabled and shows idle label when disabled", () => {
@@ -44,16 +52,17 @@ describe("NetworkLatency", () => {
     expect(mockApi).not.toHaveBeenCalled();
   });
 
-  it("queries /proxy and /proxy/delay via TanStack Query and retests when clicked", async () => {
-    mockApi
-      .mockResolvedValueOnce({ active: true, running: true, selected: "node-1", revision: 1 })
-      .mockResolvedValueOnce({ delay: 42.4 })
-      .mockResolvedValueOnce({ active: true, running: true, selected: "node-1", revision: 1 })
-      .mockResolvedValueOnce({ active: true, running: true, selected: "node-1", revision: 1 })
-      .mockResolvedValueOnce({ delay: 88 })
-      .mockResolvedValueOnce({ active: true, running: true, selected: "node-1", revision: 1 });
+  it("reuses cached proxy query without 3-call waterfall, forwards AbortSignal, and retests when clicked", async () => {
+    mockApi.mockResolvedValueOnce({ delay: 42.4 }).mockResolvedValueOnce({ delay: 88 });
 
     const client = createAppQueryClient();
+    client.setQueryData(queryKeys.proxy(), {
+      active: true,
+      running: true,
+      selected: "node-1",
+      revision: 1,
+    });
+
     render(
       <QueryClientProvider client={client}>
         <NetworkLatency enabled selected="node-1" revision={1} />
@@ -63,15 +72,19 @@ describe("NetworkLatency", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "网络延迟：42 ms" })).toBeInTheDocument();
     });
+    expect(mockApi).toHaveBeenCalledTimes(1);
+    expect(mockApi).toHaveBeenCalledWith("/proxy/delay", { node_id: "node-1" });
+    expect(capturedSignals[0]).toBeInstanceOf(AbortSignal);
 
     fireEvent.click(screen.getByRole("button", { name: "网络延迟：42 ms" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "网络延迟：88 ms" })).toBeInTheDocument();
     });
+    expect(mockApi).toHaveBeenCalledTimes(2);
   });
 
-  it("handles unconfigured proxy and delay measurement failures gracefully", async () => {
+  it("falls back to GET /proxy when cache is cold and handles unconfigured/failed measurements", async () => {
     mockApi
       .mockResolvedValueOnce({ active: false, running: false })
       .mockResolvedValueOnce({ active: true, running: true, selected: "node-2", revision: 2 })

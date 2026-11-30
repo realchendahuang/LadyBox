@@ -10,11 +10,13 @@ const sampleReport: ArmorReport = {
   total_score: 76,
   max_achievable_score: 98,
   base_score: 60,
+  base_max_score: 60,
   upgrade_score: 16,
+  upgrade_max_score: 38,
   tier: "ready",
   summary_tag: "JP机房 · Asia/Singapore",
   platform_note:
-    "Apple Silicon 虚拟化框架（VZ）暂不支持自定义底层 SMBIOS 字段，本机真实防封护甲上限为 98 分。",
+    "Apple Silicon 虚拟化框架（VZ）暂不支持自定义底层 SMBIOS 字段，本机真实安全评分上限为 98 分。",
   exit_ip: "198.51.100.10",
   exit_country: "JP",
   exit_asn: "AS14061 DigitalOcean",
@@ -27,12 +29,12 @@ const sampleReport: ArmorReport = {
     {
       id: "airlock_protocol",
       layer: "base",
-      title: "气闸与协议隔离",
+      title: "代理与协议隔离",
       description: "零直连",
       earned_points: 18,
       max_points: 18,
       status: "active",
-      evidence: "强制 TCP 代理气闸，UDP 与 IPv6 链路实测阻断",
+      evidence: "强制代理转发，UDP 与 IPv6 链路实测阻断",
       action_route: "safety",
     },
   ],
@@ -92,13 +94,112 @@ describe("ArmorCenterModal & Network Radar", () => {
 
     expect(screen.getByText("76")).toBeInTheDocument();
     expect(screen.getByText("/ 98 分")).toBeInTheDocument();
-    expect(screen.getByText(/Apple Silicon/)).toBeInTheDocument();
+    const scoreBar = screen.getByRole("progressbar", { name: "安全防护综合评分进度" });
+    expect(scoreBar).toHaveAttribute("aria-valuenow", "76");
+    expect(scoreBar).toHaveAttribute("aria-valuemax", "98");
     expect(screen.getByText("当前出口属于机房/数据中心段")).toBeInTheDocument();
     expect(screen.getByText("开启 1920×1080 锁定（+4分）")).toBeInTheDocument();
+    // Dynamic upgrade denominator (98 - 60 = 38) instead of hardcoded / 40
+    expect(screen.getByText("已获 +16 / 38 分")).toBeInTheDocument();
+    // Both apply_action AND action_route render together without swallowing each other
+    expect(screen.getByRole("button", { name: /前往通用与显示/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: /前往节点体检/ })[0] as HTMLElement);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith("proxy");
+  });
+
+  it("renders dynamic offline/local-provider scoring mode label and not_applicable modules cleanly", () => {
+    const client = createAppQueryClient();
+    const offlineReport: ArmorReport = {
+      ...sampleReport,
+      total_score: 52,
+      max_achievable_score: 64,
+      base_score: 46,
+      base_max_score: 50,
+      upgrade_score: 6,
+      upgrade_max_score: 14,
+      scoring_mode: "local_provider",
+      mode_label: "自定义供应商模式",
+      upgrade_modules: [
+        {
+          id: "exit_purity",
+          layer: "upgrade",
+          title: "出口 IP 纯净度",
+          description: "原生与住宅",
+          earned_points: 0,
+          max_points: 0,
+          status: "not_applicable",
+          not_applicable: true,
+          evidence: "当前使用自定义供应商，无需代理出口评分",
+          action_route: "proxy",
+        },
+      ],
+      active_alerts: [],
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <ArmorCenterModal
+          report={offlineReport}
+          onRefresh={vi.fn()}
+          onNavigate={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("自定义供应商模式")).toBeInTheDocument();
+    expect(screen.getByText("46 / 50 分")).toBeInTheDocument();
+    expect(screen.getByText("已获 +6 / 14 分")).toBeInTheDocument();
+    expect(screen.getByText("当前模式不适用")).toBeInTheDocument();
+  });
+
+  it("keeps offline score summary and display_hardware card free of explanatory platform notes", () => {
+    const client = createAppQueryClient();
+    const offlineVzReport: ArmorReport = {
+      ...sampleReport,
+      total_score: 68,
+      max_achievable_score: 72,
+      base_score: 60,
+      base_max_score: 60,
+      upgrade_score: 8,
+      upgrade_max_score: 12,
+      scoring_mode: "offline",
+      mode_label: "离线隔离模式",
+      platform_note:
+        "当前处于离线隔离模式（无外网出口且未登录官方订阅账号），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 72 分（基础 60 + 进阶 12）。Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。",
+      upgrade_modules: [
+        {
+          id: "display_hardware",
+          layer: "upgrade",
+          title: "显示与硬件环境拟真",
+          description: "标准分辨率",
+          earned_points: 0,
+          max_points: 4,
+          status: "available",
+          evidence: "当前为窗口自适应清晰模式；开启「锁定标准 1920×1080 分辨率」可立即 +4 分",
+          action_route: "settings",
+          apply_action: "lock_standard_resolution",
+          apply_label: "开启 1920×1080 锁定（+4 分）",
+        },
+      ],
+      active_alerts: [],
+    };
+
+    render(
+      <QueryClientProvider client={client}>
+        <ArmorCenterModal
+          report={offlineVzReport}
+          onRefresh={vi.fn()}
+          onNavigate={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("离线隔离模式")).toBeInTheDocument();
+    expect(screen.queryByText(/当前处于离线隔离模式（无外网出口且未登录官方订阅账号）/)).toBeNull();
+    expect(screen.queryByText(/附注：/)).toBeNull();
   });
 
   it("resolves granular general/region/projects routes for modules and alerts", () => {
@@ -204,7 +305,7 @@ describe("ArmorCenterModal & Network Radar", () => {
     );
 
     expect(screen.getByText(/网络防泄露雷达/)).toBeInTheDocument();
-    expect(screen.getByText(/UDP 7 · IPv6 3 · DNS 1 · 直连\/TCP 0/)).toBeInTheDocument();
+    expect(screen.getByText(/UDP 7 · IPv6 3 · DNS 1 · 直连 \/ TCP 0/)).toBeInTheDocument();
     expect(screen.getByText("Claude 核心")).toBeInTheDocument();
     expect(screen.getByText("认证 / KYC")).toBeInTheDocument();
     expect(screen.getByText("遥测 / 风控")).toBeInTheDocument();

@@ -51,6 +51,8 @@ type Deps struct {
 	Logger    *slog.Logger
 }
 
+const maxConcurrentImageInputs = 2
+
 // Service owns bidirectional clipboard streaming, file archive exchange, and image/text paste.
 type Service struct {
 	deps   Deps
@@ -61,6 +63,7 @@ type Service struct {
 	clipboardGuestSession string
 	clipboardRelease      func([]string)
 	clipboardFiles        map[string]clipboardFileSelection
+	imageSem              chan struct{}
 }
 
 // New constructs a clipboard domain Service.
@@ -70,9 +73,19 @@ func New(deps Deps) *Service {
 		logger = slog.Default()
 	}
 	return &Service{
-		deps:   deps,
-		logger: logger,
+		deps:     deps,
+		logger:   logger,
+		imageSem: make(chan struct{}, maxConcurrentImageInputs),
 	}
+}
+
+func (s *Service) imageInputSem() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.imageSem == nil {
+		s.imageSem = make(chan struct{}, maxConcurrentImageInputs)
+	}
+	return s.imageSem
 }
 
 // Close terminates any active shared clipboard stream and clears tracked selections.

@@ -2,6 +2,7 @@
 package managedproxy
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,10 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
@@ -62,31 +66,138 @@ func Token() string {
 	return hex.EncodeToString(b)
 }
 func Dir(profile string) string { return filepath.Join(profile, "proxy") }
-func Socket(profile string) string {
-	h := sha256.Sum256([]byte(filepath.Clean(profile)))
-	if runtime.GOOS == "windows" {
-		return filepath.Join(os.TempDir(), fmt.Sprintf("cage-proxy-%x", h[:8]), "control.sock")
-	}
-	return filepath.Join("/tmp", fmt.Sprintf("cage-proxy-%d-%x", os.Getuid(), h[:8]), "control.sock")
+
+func defaultEmptyStore() Store {
+	return Store{Version: 1, Port: 17896, Auth: Token(), Sources: []Source{}}
 }
+
+var storeQuarantineMu sync.Mutex
+
+func isCorruptStoreJSON(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	return errors.As(err, &syntaxErr)
+}
+
+func quarantineCorruptJSON(path string, expected os.FileInfo) (backup string, replaced bool, err error) {
+	storeQuarantineMu.Lock()
+	defer storeQuarantineMu.Unlock()
+
+	st, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("refusing to quarantine symbolic link %s", filepath.Base(path))
+	}
+	if !st.Mode().IsRegular() {
+		return "", false, fmt.Errorf("refusing to quarantine non-regular file %s", filepath.Base(path))
+	}
+	if expected != nil && !os.SameFile(expected, st) {
+		return "", true, nil
+	}
+	ts := time.Now().UTC().Format("20060102T150405.000000000Z")
+	base := fmt.Sprintf("%s.corrupt.%s", path, ts)
+	target := ""
+	for i := 0; i <= 100; i++ {
+		candidate := base
+		if i > 0 {
+			candidate = fmt.Sprintf("%s.%d", base, i)
+		}
+		if _, statErr := os.Lstat(candidate); errors.Is(statErr, os.ErrNotExist) {
+			target = candidate
+			break
+		}
+	}
+	if target == "" {
+		return "", false, fmt.Errorf("exhausted corrupt backup names for %s", filepath.Base(path))
+	}
+	if err := os.Rename(path, target); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	_ = host.ProtectFile(target)
+	return target, false, nil
+}
+
 func Load(profile string) (Store, error) {
-	var s Store
-	f, err := os.Open(filepath.Join(Dir(profile), "sources.json"))
-	if os.IsNotExist(err) {
-		return Store{Version: 1, Port: 17896, Auth: Token(), Sources: []Source{}}, nil
+	path := filepath.Join(Dir(profile), "sources.json")
+	for attempt := 0; attempt < 2; attempt++ {
+		var s Store
+		lstatInfo, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return defaultEmptyStore(), nil
+		}
+		if err != nil {
+			return s, err
+		}
+		if err := host.CheckPrivateFile(path); err != nil {
+			return s, err
+		}
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return defaultEmptyStore(), nil
+		}
+		if err != nil {
+			return s, err
+		}
+		openInfo, statErr := f.Stat()
+		if statErr != nil || !openInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, openInfo) {
+			_ = f.Close()
+			if attempt == 0 {
+				continue
+			}
+			return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
+		}
+		b, readErr := io.ReadAll(io.LimitReader(f, maxStoreSize+1))
+		_ = f.Close()
+		if readErr != nil {
+			return s, readErr
+		}
+		if len(b) > maxStoreSize {
+			return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
+		}
+		empty := len(bytes.TrimSpace(b)) == 0
+		var unmarshalErr error
+		if !empty {
+			unmarshalErr = json.Unmarshal(b, &s)
+		}
+		if empty || (unmarshalErr != nil && isCorruptStoreJSON(unmarshalErr)) {
+			backup, replaced, qErr := quarantineCorruptJSON(path, openInfo)
+			if qErr != nil && !errors.Is(qErr, os.ErrNotExist) {
+				return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
+			}
+			if replaced && attempt == 0 {
+				continue
+			}
+			if backup != "" {
+				slog.Warn("quarantined corrupt proxy sources.json, falling back to empty store",
+					slog.String("backup", filepath.Base(backup)))
+			}
+			return defaultEmptyStore(), nil
+		}
+		if unmarshalErr != nil {
+			return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
+		}
+		if s.Version != 1 || s.Port < 1024 || s.Port > 65535 || len(s.Auth) != 48 {
+			return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
+		}
+		if s.Sources == nil {
+			s.Sources = []Source{}
+		}
+		return s, nil
 	}
-	if err != nil {
-		return s, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxStoreSize+1))
-	if err != nil {
-		return s, err
-	}
-	if len(b) > maxStoreSize || json.Unmarshal(b, &s) != nil || s.Version != 1 || s.Port < 1024 || s.Port > 65535 || len(s.Auth) != 48 {
-		return s, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
-	}
-	return s, nil
+	return Store{}, errors.New("LadyBox 代理配置无效，请恢复私有配置备份")
 }
 func Write(path string, data []byte) error {
 	if err := host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
@@ -156,7 +267,135 @@ func (s Store) Count() int {
 	}
 	return n
 }
+
+// ImportOptions controls how subscription refreshes handle missing active references.
+type ImportOptions struct {
+	// AllowDropMissing permits a refresh to complete when the active exit, chain
+	// hop, or dedicated listener node disappeared and could not be uniquely matched
+	// by endpoint and credential/transport fingerprint. Invalidated route references
+	// are cleared (Selected="", Chain=nil) and orphaned listeners are removed so
+	// single-subscription users are never deadlocked.
+	AllowDropMissing bool
+}
+
+func nodeOptionString(m map[string]any, key string) string {
+	raw, ok := lookupOptionValue(m, key)
+	if !ok || raw == nil {
+		return ""
+	}
+	v, ok := scalarToString(raw)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+func asStringMap(raw any) map[string]any {
+	switch m := raw.(type) {
+	case map[string]any:
+		return m
+	case map[any]any:
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			if ks, ok := scalarToString(k); ok {
+				out[ks] = v
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func headerHostValue(raw any) string {
+	hdrMap := asStringMap(raw)
+	if hdrMap == nil {
+		return ""
+	}
+	for k, v := range hdrMap {
+		if strings.EqualFold(strings.TrimSpace(k), "host") {
+			if s, ok := scalarToString(v); ok {
+				return strings.ToLower(strings.TrimSpace(s))
+			}
+			break
+		}
+	}
+	return ""
+}
+
+func nodeEndpointKey(n Node) string {
+	typ := strings.ToLower(strings.TrimSpace(n.Type))
+	server, _ := scalarToString(n.Config["server"])
+	server = strings.ToLower(strings.TrimSpace(server))
+	if typ == "" || server == "" {
+		return ""
+	}
+	portKey := ""
+	if port, ok := parsePortValue(n.Config["port"]); ok {
+		portKey = strconv.Itoa(port)
+	} else if ports, ok := scalarToString(n.Config["ports"]); ok && strings.TrimSpace(ports) != "" {
+		portKey = "ports:" + strings.TrimSpace(ports)
+	} else if pr, ok := scalarToString(n.Config["port-range"]); ok && strings.TrimSpace(pr) != "" {
+		portKey = "range:" + strings.TrimSpace(pr)
+	}
+	if portKey == "" {
+		return ""
+	}
+
+	// Include canonical credential and transport-routing fields so multi-region
+	// nodes sharing a relay server:port (distinguished by uuid, password, SNI,
+	// servername, WebSocket path/Host, or gRPC service name) never cross-match.
+	uuidVal := strings.ToLower(nodeOptionString(n.Config, "uuid"))
+	passwordVal := nodeOptionString(n.Config, "password")
+	sniVal := strings.ToLower(nodeOptionString(n.Config, "sni"))
+	serverNameVal := strings.ToLower(nodeOptionString(n.Config, "servername"))
+
+	var wsPath, wsHost string
+	if wsRaw, ok := lookupOptionValue(n.Config, "ws-opts"); ok {
+		if wsMap := asStringMap(wsRaw); wsMap != nil {
+			wsPath = nodeOptionString(wsMap, "path")
+			if hdrRaw, ok := lookupOptionValue(wsMap, "headers"); ok {
+				wsHost = headerHostValue(hdrRaw)
+			}
+		}
+	}
+	if wsPath == "" {
+		wsPath = nodeOptionString(n.Config, "ws-path")
+	}
+	if wsHost == "" {
+		if hdrRaw, ok := lookupOptionValue(n.Config, "ws-headers"); ok {
+			wsHost = headerHostValue(hdrRaw)
+		}
+	}
+
+	grpcServiceName := ""
+	if grpcRaw, ok := lookupOptionValue(n.Config, "grpc-opts"); ok {
+		if grpcMap := asStringMap(grpcRaw); grpcMap != nil {
+			grpcServiceName = nodeOptionString(grpcMap, "grpc-service-name")
+		}
+	}
+	if grpcServiceName == "" {
+		grpcServiceName = nodeOptionString(n.Config, "grpc-service-name")
+	}
+
+	fpInput := strings.Join([]string{
+		uuidVal,
+		passwordVal,
+		sniVal,
+		serverNameVal,
+		wsPath,
+		wsHost,
+		grpcServiceName,
+	}, "\x00")
+	fpSum := sha256.Sum256([]byte(fpInput))
+	return typ + "\x00" + server + "\x00" + portKey + "\x00" + hex.EncodeToString(fpSum[:16])
+}
+
 func (s *Store) Import(name, rawURL string, data []byte, id string, interval int, usage string) error {
+	return s.ImportWithOptions(name, rawURL, data, id, interval, usage, ImportOptions{})
+}
+
+func (s *Store) ImportWithOptions(name, rawURL string, data []byte, id string, interval int, usage string, opts ImportOptions) error {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return errors.New("请填写 1–100 字节的来源名称")
@@ -175,35 +414,181 @@ func (s *Store) Import(name, rawURL string, data []byte, id string, interval int
 	for i := range s.Sources {
 		if s.Sources[i].ID == id {
 			// Refresh must retain every hop of the saved route, including legacy
-			// node-level dialers. A partial import cannot shorten a working chain.
+			// node-level dialers. A partial import cannot shorten a working chain
+			// unless the caller explicitly requests safe degradation.
 			route, routeErr := s.Route()
-			if s.Selected != "" && routeErr != nil {
+			if s.Selected != "" && routeErr != nil && !opts.AllowDropMissing {
 				return routeErr
 			}
 			available := make(map[string]bool, len(nodes))
+			newByKey := make(map[string][]Node, len(nodes))
 			for _, n := range nodes {
 				available[n.ID] = true
+				if k := nodeEndpointKey(n); k != "" {
+					newByKey[k] = append(newByKey[k], n)
+				}
 			}
-			required := make(map[string]bool, len(route)+len(s.Listeners))
+			oldNodes := s.Sources[i].Nodes
+			oldIDs := make(map[string]bool, len(oldNodes))
+			missingOldByKey := make(map[string]int, len(oldNodes))
+			for _, old := range oldNodes {
+				oldIDs[old.ID] = true
+				if !available[old.ID] {
+					if k := nodeEndpointKey(old); k != "" {
+						missingOldByKey[k]++
+					}
+				}
+			}
+			isSelected := map[string]bool{}
+			if s.Selected != "" {
+				isSelected[s.Selected] = true
+			}
+			isTransit := map[string]bool{}
 			for _, hop := range route {
-				required[hop] = true
+				if hop != s.Selected {
+					isTransit[hop] = true
+				}
 			}
+			for _, hop := range s.Chain {
+				if hop != s.Selected {
+					isTransit[hop] = true
+				}
+			}
+			listenersByNode := map[string][]DedicatedListener{}
 			for _, l := range s.Listeners {
-				required[l.NodeID] = true
+				listenersByNode[l.NodeID] = append(listenersByNode[l.NodeID], l)
 			}
-			for _, old := range s.Sources[i].Nodes {
-				if required[old.ID] && !available[old.ID] {
-					reason := "节点未包含在更新中"
-					for _, issue := range skipped {
-						if issue.Name == old.Name {
-							reason = issue.Reason
+
+			remap := map[string]string{}
+			dropped := map[string]bool{}
+			for _, old := range oldNodes {
+				ls := listenersByNode[old.ID]
+				if !isSelected[old.ID] && !isTransit[old.ID] && len(ls) == 0 {
+					continue
+				}
+				if available[old.ID] {
+					continue
+				}
+				if key := nodeEndpointKey(old); key != "" && missingOldByKey[key] == 1 && len(newByKey[key]) == 1 && !oldIDs[newByKey[key][0].ID] {
+					remap[old.ID] = newByKey[key][0].ID
+					continue
+				}
+				if opts.AllowDropMissing {
+					dropped[old.ID] = true
+					continue
+				}
+				reason := "节点未包含在更新中"
+				for _, issue := range skipped {
+					if issue.Name == old.Name {
+						reason = issue.Reason
+						break
+					}
+				}
+				var listenerDesc string
+				if len(ls) > 0 {
+					labels := make([]string, 0, len(ls))
+					for _, l := range ls {
+						if l.Label != "" {
+							labels = append(labels, fmt.Sprintf("%s（%s）", l.Label, l.ID))
+						} else {
+							labels = append(labels, l.ID)
+						}
+					}
+					listenerDesc = strings.Join(labels, "、")
+				}
+				switch {
+				case isSelected[old.ID]:
+					if listenerDesc != "" {
+						return fmt.Errorf("订阅更新移除或跳过了当前出口节点 %q（同时被独立出口监听器 %s 绑定）：%s；原配置已保留，请先切换其他节点或使用降级刷新重新选择出口", old.Name, listenerDesc, reason)
+					}
+					return fmt.Errorf("订阅更新移除或跳过了当前出口节点 %q：%s；原配置已保留，请先切换其他节点或使用降级刷新重新选择出口", old.Name, reason)
+				case isTransit[old.ID]:
+					if listenerDesc != "" {
+						return fmt.Errorf("订阅更新移除或跳过了前置中转节点 %q（同时被独立出口监听器 %s 绑定）：%s；原配置已保留，请先调整代理链再更新", old.Name, listenerDesc, reason)
+					}
+					return fmt.Errorf("订阅更新移除或跳过了前置中转节点 %q：%s；原配置已保留，请先调整代理链再更新", old.Name, reason)
+				default:
+					return fmt.Errorf("订阅更新移除或跳过了独立出口监听器 %s 绑定的节点 %q：%s；原配置已保留，请先调整或移除对应监听器再更新", listenerDesc, old.Name, reason)
+				}
+			}
+
+			next := *s
+			next.Sources = append([]Source(nil), s.Sources...)
+			next.Sources[i] = src
+			if len(s.Chain) > 0 {
+				next.Chain = append([]string(nil), s.Chain...)
+			}
+			if len(s.Listeners) > 0 {
+				next.Listeners = append([]DedicatedListener(nil), s.Listeners...)
+			}
+			if len(s.ExitPolicies) > 0 {
+				next.ExitPolicies = maps.Clone(s.ExitPolicies)
+			}
+
+			if len(remap) > 0 {
+				if newID, ok := remap[next.Selected]; ok {
+					next.Selected = newID
+				}
+				for idx, hop := range next.Chain {
+					if newID, ok := remap[hop]; ok {
+						next.Chain[idx] = newID
+					}
+				}
+				for idx, l := range next.Listeners {
+					if newID, ok := remap[l.NodeID]; ok {
+						next.Listeners[idx].NodeID = newID
+					}
+				}
+				if len(next.ExitPolicies) > 0 {
+					for oldID, newID := range remap {
+						if pol, ok := next.ExitPolicies[oldID]; ok {
+							if _, exists := next.ExitPolicies[newID]; !exists {
+								next.ExitPolicies[newID] = pol
+							}
+							delete(next.ExitPolicies, oldID)
+						}
+					}
+				}
+			}
+
+			if len(dropped) > 0 {
+				routeBroken := dropped[next.Selected]
+				if !routeBroken {
+					for _, hop := range next.Chain {
+						if dropped[hop] {
+							routeBroken = true
 							break
 						}
 					}
-					return fmt.Errorf("订阅更新移除或跳过了当前出口或中转节点 %q：%s；原配置已保留，请先应用其他节点再更新", old.Name, reason)
+				}
+				if routeBroken {
+					next.Selected = ""
+					next.Chain = nil
+				}
+				if len(next.Listeners) > 0 {
+					kept := make([]DedicatedListener, 0, len(next.Listeners))
+					for _, l := range next.Listeners {
+						if !dropped[l.NodeID] {
+							if _, ok := next.Find(l.NodeID); ok {
+								kept = append(kept, l)
+							}
+						}
+					}
+					next.Listeners = kept
 				}
 			}
-			s.Sources[i] = src
+
+			if next.Selected != "" {
+				if _, err := next.Route(); err != nil {
+					if opts.AllowDropMissing {
+						next.Selected = ""
+						next.Chain = nil
+					} else {
+						return err
+					}
+				}
+			}
+			*s = next
 			return nil
 		}
 	}
@@ -326,6 +711,37 @@ func (s Store) Route() ([]string, error) {
 	return reversed, nil
 }
 
+// runtimeRules blocks unspecified, loopback, RFC1918 private, link-local/cloud-metadata,
+// CGNAT, and private/mapped IPv6 destinations at the Mihomo rule layer before routing
+// dedicated listeners (via IN-NAME) and all remaining public traffic through Group.
+// Rules omit no-resolve so domain requests resolved via encrypted DoH are also checked
+// against blocked CIDRs.
+func runtimeRules() []string {
+	return runtimeRulesFor(nil)
+}
+
+func runtimeRulesFor(listeners []DedicatedListener) []string {
+	rules := []string{
+		"IP-CIDR,0.0.0.0/8,REJECT",
+		"IP-CIDR,127.0.0.0/8,REJECT",
+		"IP-CIDR,10.0.0.0/8,REJECT",
+		"IP-CIDR,172.16.0.0/12,REJECT",
+		"IP-CIDR,192.168.0.0/16,REJECT",
+		"IP-CIDR,169.254.0.0/16,REJECT",
+		"IP-CIDR,100.64.0.0/10,REJECT",
+		"IP-CIDR6,::/128,REJECT",
+		"IP-CIDR6,::1/128,REJECT",
+		"IP-CIDR6,::ffff:0:0/96,REJECT",
+		"IP-CIDR6,fc00::/7,REJECT",
+		"IP-CIDR6,fe80::/10,REJECT",
+	}
+	for _, l := range listeners {
+		rules = append(rules, fmt.Sprintf("IN-NAME,cage-dedicated-%s,%s", l.ID, l.NodeID))
+	}
+	rules = append(rules, "MATCH,"+Group)
+	return rules
+}
+
 func (s Store) Runtime(profile string) ([]byte, error) {
 	if _, err := s.Route(); err != nil {
 		return nil, err
@@ -359,16 +775,19 @@ func (s Store) Runtime(profile string) ([]byte, error) {
 			proxies = append(proxies, config)
 		}
 	}
-	// Infrastructure DNS bootstraps only the core's server domains using primary
-	// international DoH endpoints (never racing mainland DoH in parallel).
-	// Guest business DNS remains behind Cage Egress, with layered proxied fallback.
+	// Infrastructure DNS bootstraps only the core's proxy server domains.
+	// default-nameserver stays on primary international numeric DoH, while
+	// proxy-server-nameserver includes China-reachable encrypted DoH fallbacks
+	// so mainland hosts can still resolve domain-based proxy servers directly.
+	// Guest business DNS remains strictly behind Cage Egress (#CAGE).
+	proxyServerNameservers := append(append([]string(nil), BootstrapDNSURLs()...), FallbackBootstrapDNSURLs()...)
 	dns := map[string]any{
 		"enable":                  true,
 		"ipv6":                    false,
 		"use-hosts":               false,
 		"use-system-hosts":        false,
 		"default-nameserver":      BootstrapDNSURLs(),
-		"proxy-server-nameserver": BootstrapDNSURLs(),
+		"proxy-server-nameserver": proxyServerNameservers,
 		"nameserver":              []string{"https://1.1.1.1/dns-query#" + Group},
 		"fallback":                []string{"https://8.8.8.8/dns-query#" + Group},
 		"fallback-filter":         map[string]any{"geoip": false},
@@ -387,7 +806,14 @@ func (s Store) Runtime(profile string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	config := map[string]any{"mixed-port": s.Port, "bind-address": "127.0.0.1", "allow-lan": false, "authentication": []string{"cage:" + s.Auth}, "skip-auth-prefixes": []string{}, "mode": "rule", "ipv6": false, "log-level": "warning", "find-process-mode": "off", "external-controller-unix": Socket(profile), "secret": s.Auth, "sniffer": sniffer, "tun": map[string]any{"enable": false}, "dns": dns, "geo-auto-update": false, "profile": map[string]any{"store-selected": false}, "proxies": proxies, "proxy-groups": []any{map[string]any{"name": Group, "type": "select", "proxies": []string{s.Selected}}}, "rules": []string{"MATCH," + Group}}
+	sock, err := readControlSocketRecord(profile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		sock = filepath.Join(Dir(profile), controlSocketFileName)
+	}
+	config := map[string]any{"mixed-port": s.Port, "bind-address": "127.0.0.1", "allow-lan": false, "authentication": []string{"cage:" + s.Auth}, "skip-auth-prefixes": []string{}, "mode": "rule", "ipv6": false, "log-level": "warning", "find-process-mode": "off", "external-controller-unix": sock, "secret": s.Auth, "sniffer": sniffer, "tun": map[string]any{"enable": false}, "dns": dns, "geo-auto-update": false, "profile": map[string]any{"store-selected": false}, "proxies": proxies, "proxy-groups": []any{map[string]any{"name": Group, "type": "select", "proxies": []string{s.Selected}}}, "rules": runtimeRulesFor(s.Listeners)}
 	if len(listeners) > 0 {
 		config["listeners"] = listeners
 	}

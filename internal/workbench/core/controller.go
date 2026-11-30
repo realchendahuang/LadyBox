@@ -429,14 +429,32 @@ func ControllerVMOwners(profile string) ([]string, error) {
 	var owners []string
 	for _, path := range records {
 		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
+		}
+		if cage.IsEmptyJSON(b) {
+			if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+				return nil, qErr
+			}
+			continue
 		}
 		var record struct {
 			PID     int    `json:"pid"`
 			Started string `json:"started"`
 		}
-		if json.Unmarshal(b, &record) != nil || record.PID <= 0 {
+		if err := json.Unmarshal(b, &record); err != nil {
+			if cage.IsCorruptJSON(err) {
+				if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+					return nil, qErr
+				}
+				continue
+			}
+			return nil, errors.New("环境进程记录无效")
+		}
+		if record.PID <= 0 {
 			return nil, errors.New("环境进程记录无效")
 		}
 		if ProcessExists(record.PID) && cage.ProcessStartMatches(record.PID, record.Started) {
@@ -510,6 +528,9 @@ func StartControllerExecutable(configPath, exe string, extraEnv ...string) error
 	cmd := exec.Command(exe, "log-relay", "controller")
 	cmd.Dir = profile
 	cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+configPath)
+	if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
+		cmd.Env = append(cmd.Env, "AGENT_VM_NOTIFY=0")
+	}
 	cmd.Env = append(cmd.Env, extraEnv...)
 	DetachController(cmd)
 	if err := cmd.Start(); err != nil {

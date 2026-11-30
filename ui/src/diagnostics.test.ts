@@ -75,4 +75,50 @@ describe("diagnostics", () => {
     await Promise.resolve();
     expect(sent.length).toBe(1);
   });
+
+  it("drops permanent 4xx poison-pill payloads, applies exponential backoff with retry cap, and pauses while hidden", async () => {
+    vi.useFakeTimers();
+    const calls: string[] = [];
+    let statusQueue: number[] = [400, 200];
+
+    globalThis.fetch = vi.fn(async (_path, options) => {
+      const body = JSON.parse(String(options?.body)) as { message: string };
+      calls.push(body.message);
+      const status = statusQueue.shift() ?? 200;
+      return new Response(JSON.stringify({}), { status });
+    });
+
+    reportDiagnostic("frontend", "poison-400");
+    reportDiagnostic("frontend", "healthy-after-400");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual(["poison-400", "healthy-after-400"]);
+
+    // Transient 500 uses exponential backoff (5s -> 10s -> 20s -> ...) and pauses when hidden
+    resetDiagnosticsStateForTest();
+    calls.length = 0;
+    statusQueue = [500, 500, 200];
+    reportDiagnostic("frontend", "transient-500");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(1);
+
+    // First retry after 5s
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+
+    // Hide window before second retry (10s): must not fire while hidden
+    (window as { cageWindowVisible?: boolean }).cageWindowVisible = false;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls).toHaveLength(2);
+
+    // Restoring visibility triggers a single flush immediately
+    (window as { cageWindowVisible?: boolean }).cageWindowVisible = true;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(3);
+
+    delete (window as { cageWindowVisible?: boolean }).cageWindowVisible;
+  });
 });

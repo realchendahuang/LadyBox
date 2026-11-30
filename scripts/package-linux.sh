@@ -14,11 +14,13 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"/{DEBIAN,usr/bin,usr/lib/claude-cage,usr/share/applications,usr/share/icons/hicolor/512x512/apps,usr/share/doc/claude-cage}
 cp -a _output/linux-amd64/app/. "$stage/usr/lib/claude-cage/"
 # The distro already owns /usr/bin/cage (a Wayland compositor).
-# Keep the backend adjacent to Mihomo, with a distinct public command.
+# Keep the backend adjacent to Mihomo, with distinct public commands:
+# /usr/bin/ladybox for the unified LadyBox CLI and /usr/bin/claude-cage for compatibility.
 ln -s ../lib/claude-cage/cage "$stage/usr/bin/claude-cage"
+ln -s ../lib/claude-cage/cage "$stage/usr/bin/ladybox"
 ln -s ../lib/claude-cage/cage-desktop "$stage/usr/bin/cage-desktop"
 install -m 644 packaging/linux/io.github.realchendahuang.ladybox.desktop "$stage/usr/share/applications/"
-install -m 644 logo.png "$stage/usr/share/icons/hicolor/512x512/apps/io.github.realchendahuang.ladybox.png"
+install -m 644 ui/src/logo.png "$stage/usr/share/icons/hicolor/512x512/apps/io.github.realchendahuang.ladybox.png"
 install -m 644 docs/linux.md "$stage/usr/share/doc/claude-cage/README.md"
 install -m 755 packaging/linux/preinst "$stage/DEBIAN/preinst"
 install -m 755 packaging/linux/preinst "$stage/DEBIAN/prerm"
@@ -46,6 +48,7 @@ Description: Isolated coding workspace with a persistent Linux VM
 EOF
 deb="$output/LadyBox-$version-linux-amd64.deb"
 dpkg-deb --root-owner-group --build "$stage" "$deb"
-cp _output/linux-deps/mihomo-v1.19.33-source.tar.gz "$output/"
-(cd "$output" && sha256sum "$(basename "$deb")" mihomo-v1.19.33-source.tar.gz > SHA256SUMS)
+mihomo_source=$(node -e 'const d=JSON.parse(require("fs").readFileSync("packaging/linux/dependencies.json","utf8")); if(!d.mihomoSource?.file) process.exit(1); console.log(d.mihomoSource.file)')
+cp "_output/linux-deps/$mihomo_source" "$output/"
+(cd "$output" && sha256sum "$(basename "$deb")" "$mihomo_source" > SHA256SUMS)
 printf 'Packaged: %s\n' "$deb"

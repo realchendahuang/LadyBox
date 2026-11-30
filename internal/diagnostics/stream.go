@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -119,7 +120,10 @@ func (s *Stream) emit() {
 		suppress = true
 	}
 	if !suppress && !s.dropping && len(s.line) > 0 {
-		s.output(s.outputLevel(line), line)
+		level := s.outputLevel(line)
+		if level != "debug" || s.allowsDebug() {
+			s.output(level, line)
+		}
 	}
 	if s.dropping {
 		s.output("warn", "[oversized output line omitted]")
@@ -129,6 +133,22 @@ func (s *Stream) emit() {
 }
 
 var logfmtLevel = regexp.MustCompile(`^time=(?:"[^"]*"|\S+)\s+level=(\w+)(?:\s|$)`)
+
+func (s *Stream) allowsDebug() bool {
+	if s.level == "debug" {
+		return true
+	}
+	return envBoolTruthy(os.Getenv("LADYBOX_DEBUG")) || envBoolTruthy(os.Getenv("CAGE_DEBUG"))
+}
+
+func envBoolTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
 
 // These managed producers provide their own severity; stderr is not an error
 // classification. Other streams keep the severity chosen by their caller.

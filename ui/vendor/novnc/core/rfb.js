@@ -48,7 +48,7 @@ const DEFAULT_BACKGROUND = 'rgb(40, 40, 40)';
 const MOUSE_MOVE_DELAY = 17;
 
 // Wheel thresholds
-const WHEEL_STEP = 50; // Pixels needed for one step
+// Line height assumed when converting DOM_DELTA_LINE wheel events to pixels.
 const WHEEL_LINE_HEIGHT = 19; // Assumed pixels for one line step
 
 // Gesture thresholds
@@ -1335,15 +1335,10 @@ export default class RFB extends EventTargetMixin {
             throw new Error("Illegal mouse button mask (mask: " + mask + ")");
         }
 
-        let extendedMouseButtons = mask & 0x7f80;
-
-        if (this._extendedPointerEventSupported && extendedMouseButtons) {
-            RFB.messages.extendedPointerEvent(this._sock, this._display.absX(x),
-                                              this._display.absY(y), mask);
-        } else {
-            RFB.messages.pointerEvent(this._sock, this._display.absX(x),
-                                      this._display.absY(y), mask);
-        }
+        // KasmVNC 1.5.2 uses an 11-byte PointerEvent with a native 16-bit
+        // button mask and s16 scroll deltas; never send 6/7-byte RFB packets.
+        RFB.messages.pointerEvent(this._sock, this._display.absX(x),
+                                  this._display.absY(y), mask);
     }
 
     _handleWheel(ev) {
@@ -1359,12 +1354,13 @@ export default class RFB extends EventTargetMixin {
         let bmask = RFB._convertButtonMask(ev.buttons);
         let dX = ev.deltaX;
         let dY = ev.deltaY;
+        const unit = ev.deltaMode === 1 ? WHEEL_LINE_HEIGHT :
+            ev.deltaMode === 2 ? (this._canvas.clientHeight || (WHEEL_LINE_HEIGHT * 20)) : 1;
 
         // Cage: the guest scrolls by the distance itself. A wheel turned
-        // while a button is held keeps the steps below, which carry the mask.
-        if (this._cagePixelWheel && bmask === 0) {
-            const unit = ev.deltaMode === 1 ? WHEEL_LINE_HEIGHT :
-                ev.deltaMode === 2 ? this._canvas.clientHeight : 1;
+        // while a button is held (or a trackpad pinch-zoom gesture with ctrlKey)
+        // keeps the fallback path below, which carries the mask/modifier semantics.
+        if (this._cagePixelWheel && bmask === 0 && !ev.ctrlKey) {
             this._cageWheel.add(pos.x, pos.y, dX * unit, dY * unit);
             return;
         }
@@ -1372,18 +1368,14 @@ export default class RFB extends EventTargetMixin {
         // Cage: the same through the sink, in framebuffer pixels.
         if (bmask === 0 && this._cageSinkTakes(ev)) {
             const ratio = this._cageWheelRatio();
-            this._cageWheel.add(pos.x, pos.y, dX * ratio.x, dY * ratio.y);
+            this._cageWheel.add(pos.x, pos.y, dX * unit * ratio.x, dY * unit * ratio.y);
             return;
         }
 
-        // Pixel units unless it's non-zero.
-        // Note that if deltamode is line or page won't matter since we aren't
-        // sending the mouse wheel delta to the server anyway.
-        // The difference between pixel and line can be important however since
-        // we have a threshold that can be smaller than the line height.
+        // Convert line/page deltas into CSS pixel deltas for smooth KasmVNC scrolling.
         if (ev.deltaMode !== 0) {
-            dX *= WHEEL_LINE_HEIGHT;
-            dY *= WHEEL_LINE_HEIGHT;
+            dX *= unit;
+            dY *= unit;
         }
 
         this._cageStepWheel(pos.x, pos.y, bmask, dX, dY);
@@ -1399,9 +1391,12 @@ export default class RFB extends EventTargetMixin {
     // Cage: whether this event goes to the sink as a distance. A gesture keeps
     // the way it started with. A notched wheel names steps, which the guest
     // animates itself, and a held modifier means zoom or the other axis there.
-    // macOS turns the notches of a wheel into a distance before they arrive.
+    // macOS turns the notches of a wheel into a distance before they arrive,
+    // and line-unit wheel events on macOS can also be converted to pixel distances.
     _cageSinkTakes(ev) {
-        if (!this._cageWheelSink || ev.deltaMode !== 0) return false;
+        if (!this._cageWheelSink) return false;
+        if (ev.ctrlKey) return false;
+        if (ev.deltaMode !== 0 && !isMac()) return false;
         const now = performance.now(), continuing = now - this._cageWheelAt < 200;
         this._cageWheelAt = now;
         if (!continuing) {
@@ -1419,7 +1414,7 @@ export default class RFB extends EventTargetMixin {
             const rest = this._cageWheel.take(), ratio = this._cageWheelRatio();
             this._cageWheelSteps = true;
             if (this._rfbConnectionState !== 'connected' || this._viewOnly) return;
-            this._cageStepWheel(x, y, 0, (dx + rest.dx) / ratio.x, (dy + rest.dy) / ratio.y);
+            this._cageStepWheel(x, y, this._mouseButtonMask || 0, (dx + rest.dx) / ratio.x, (dy + rest.dy) / ratio.y);
         };
         return sink({ x: this._display.absX(x), y: this._display.absY(y), deltaX: dx, deltaY: dy }).then((handled) => {
             if (handled) return;
@@ -1434,38 +1429,47 @@ export default class RFB extends EventTargetMixin {
     }
 
     _cageStepWheel(x, y, bmask, dX, dY) {
-        const pos = { x, y };
+        if (this._rfbConnectionState !== 'connected' || this._viewOnly) { return; }
 
-        // Mouse wheel events are sent in steps over VNC. This means that the VNC
-        // protocol can't handle a wheel event with specific distance or speed.
-        // Therefor, if we get a lot of small mouse wheel events we combine them.
+        // Accumulate sub-pixel deltas so small increments are preserved, then
+        // deliver smooth pixel deltas via KasmVNC 1.5.2's 11-byte PointerEvent
+        // scrollX/scrollY fields instead of legacy button 4/5 pulses (which
+        // Chromium amplifies to 120px per 50px step = 2.4x overshoot).
+        // Drop opposite-sign fractional remainder when scroll direction reverses so
+        // the first step in the new direction is never swallowed by stale residue.
+        if (dX !== 0 && ((this._accumulatedWheelDeltaX > 0 && dX < 0) || (this._accumulatedWheelDeltaX < 0 && dX > 0))) {
+            this._accumulatedWheelDeltaX = 0;
+        }
+        if (dY !== 0 && ((this._accumulatedWheelDeltaY > 0 && dY < 0) || (this._accumulatedWheelDeltaY < 0 && dY > 0))) {
+            this._accumulatedWheelDeltaY = 0;
+        }
         this._accumulatedWheelDeltaX += dX;
         this._accumulatedWheelDeltaY += dY;
 
-
-        // Generate a mouse wheel step event when the accumulated delta
-        // for one of the axes is large enough.
-        if (Math.abs(this._accumulatedWheelDeltaX) >= WHEEL_STEP) {
-            if (this._accumulatedWheelDeltaX < 0) {
-                this._handleMouseButton(pos.x, pos.y, bmask | 1 << 5);
-                this._handleMouseButton(pos.x, pos.y, bmask);
-            } else if (this._accumulatedWheelDeltaX > 0) {
-                this._handleMouseButton(pos.x, pos.y, bmask | 1 << 6);
-                this._handleMouseButton(pos.x, pos.y, bmask);
-            }
-
-            this._accumulatedWheelDeltaX = 0;
+        const sendX = Math.max(-32768, Math.min(32767, Math.trunc(this._accumulatedWheelDeltaX)));
+        const sendY = Math.max(-32768, Math.min(32767, Math.trunc(this._accumulatedWheelDeltaY)));
+        if (sendX === 0 && sendY === 0) {
+            return;
         }
-        if (Math.abs(this._accumulatedWheelDeltaY) >= WHEEL_STEP) {
-            if (this._accumulatedWheelDeltaY < 0) {
-                this._handleMouseButton(pos.x, pos.y, bmask | 1 << 3);
-                this._handleMouseButton(pos.x, pos.y, bmask);
-            } else if (this._accumulatedWheelDeltaY > 0) {
-                this._handleMouseButton(pos.x, pos.y, bmask | 1 << 4);
-                this._handleMouseButton(pos.x, pos.y, bmask);
-            }
+        this._accumulatedWheelDeltaX -= sendX;
+        this._accumulatedWheelDeltaY -= sendY;
 
-            this._accumulatedWheelDeltaY = 0;
+        const sendScroll = () => {
+            if (this._rfbConnectionState !== 'connected' || this._viewOnly) { return; }
+            const absX = this._display.absX(x);
+            const absY = this._display.absY(y);
+            // KasmVNC's XserverDesktop::pointerEvent skips pointer movement when
+            // scrollX/scrollY is non-zero; sync pointer coordinates first if changed.
+            if (!this._mousePos || this._mousePos.x !== x || this._mousePos.y !== y) {
+                this._mousePos = { x, y };
+                RFB.messages.pointerEvent(this._sock, absX, absY, bmask, 0, 0);
+            }
+            RFB.messages.pointerEvent(this._sock, absX, absY, bmask, sendX, sendY);
+        };
+        if (this._cageInputChain) {
+            this._cageQueueInput(sendScroll);
+        } else {
+            sendScroll();
         }
     }
 
@@ -2470,7 +2474,6 @@ export default class RFB extends EventTargetMixin {
         encs.push(encodings.pseudoEncodingContinuousUpdates);
         encs.push(encodings.pseudoEncodingDesktopName);
         encs.push(encodings.pseudoEncodingExtendedClipboard);
-        encs.push(encodings.pseudoEncodingExtendedMouseButtons);
 
         if (this._fbDepth == 24) {
             encs.push(encodings.pseudoEncodingVMwareCursor);
@@ -2647,11 +2650,10 @@ export default class RFB extends EventTargetMixin {
                 }
 
             } else if (actions === extendedClipboardActionProvide) {
-                if (this._viewOnly) {
-                    return true;
-                }
-
-                if (!(formats & extendedClipboardFormatText)) {
+                if (this._viewOnly || !(formats & extendedClipboardFormatText)) {
+                    if (length > 4) {
+                        this._sock.rQskipBytes(length - 4);
+                    }
                     return true;
                 }
                 // Ignore what we had in our clipboard client side.
@@ -2854,17 +2856,146 @@ export default class RFB extends EventTargetMixin {
                 }
                 return true;
 
+            case 178: // KasmVNC Stats
+                return this._handleKasmStatsMsg();
+
+            case 179: // KasmVNC RequestFrameStats (0 payload bytes)
+                return true;
+
+            case 180: // KasmVNC BinaryClipboard
+                return this._handleKasmBinaryClipboard();
+
+            case 184: // KasmVNC VideoEncoders
+                return this._handleKasmVideoEncodersMsg();
+
+            case 185: // KasmVNC KeepAlive (0 payload bytes)
+                return true;
+
+            case 186: // KasmVNC ServerDisconnectNotify
+                return this._handleKasmDisconnectNotify();
+
+            case 187: // KasmVNC ForceGameMode (0 payload bytes)
+                return true;
+
             case 248: // ServerFence
                 return this._handleServerFenceMsg();
 
             case 250:  // XVP
                 return this._handleXvpMsg();
 
+            case 253: // KasmVNC UserAddedToSession
+            case 254: // KasmVNC UserRemovedFromSession
+                return this._handleKasmUserSessionMsg();
+
             default:
                 this._fail("Unexpected server message (type " + msgType + ")");
                 Log.Debug("sock.rQpeekBytes(30): " + this._sock.rQpeekBytes(30));
                 return true;
         }
+    }
+
+    _handleKasmStatsMsg() {
+        // KasmVNC SMsgWriter::writeStats: u8(178), pad(3), u32(len), bytes[len]
+        if (this._sock.rQwait("Kasm Stats header", 7, 1)) { return false; }
+        this._sock.rQskipBytes(3);
+        const len = this._sock.rQshift32();
+        if (len > 0 && this._sock.rQwait("Kasm Stats payload", len, 8)) { return false; }
+        if (len > 0) {
+            this._sock.rQskipBytes(len);
+        }
+        return true;
+    }
+
+    _handleKasmBinaryClipboard() {
+        // KasmVNC SMsgWriter::writeBinaryClipboard:
+        // u8(180), u8(count), count * [u32(id), u8(mimeLen), bytes[mimeLen], u32(dataLen), bytes[dataLen]]
+        // Track exact consumed bytes from msgType so any truncated frame backtracks cleanly.
+        if (this._sock.rQwait("Kasm BinaryClipboard count", 1, 1)) { return false; }
+        const count = this._sock.rQshift8();
+        let consumed = 2;
+        let textData = null;
+
+        for (let i = 0; i < count; i++) {
+            if (this._sock.rQwait("Kasm BinaryClipboard item header", 5, consumed)) { return false; }
+            this._sock.rQshift32(); // clipboard operation id
+            const mimeLen = this._sock.rQshift8();
+            consumed += 5;
+
+            if (this._sock.rQwait("Kasm BinaryClipboard mime", mimeLen + 4, consumed)) { return false; }
+            const mime = mimeLen > 0 ? this._sock.rQshiftStr(mimeLen) : "";
+            const dataLen = this._sock.rQshift32();
+            consumed += mimeLen + 4;
+
+            if (dataLen > 0 && this._sock.rQwait("Kasm BinaryClipboard data", dataLen, consumed)) { return false; }
+            if (dataLen > 0) {
+                if (!this._viewOnly && mime === "text/plain") {
+                    const raw = this._sock.rQshiftBytes(dataLen, false);
+                    textData = new TextDecoder("utf-8").decode(raw);
+                } else {
+                    this._sock.rQskipBytes(dataLen);
+                }
+                consumed += dataLen;
+            }
+        }
+
+        if (textData !== null && typeof this.dispatchEvent === "function") {
+            if (textData.length > 0 && textData.charAt(textData.length - 1) === "\0") {
+                textData = textData.slice(0, -1);
+            }
+            textData = textData.replaceAll("\r\n", "\n");
+            this.dispatchEvent(new CustomEvent(
+                "clipboard",
+                { detail: { text: textData } }));
+        }
+        return true;
+    }
+
+    _handleKasmVideoEncodersMsg() {
+        // KasmVNC SMsgWriter::writeVideoEncoders:
+        // u8(184), u8(count), count * [s32(encoder), s32(minQ), s32(maxQ), u8(presetCount), presetCount * s32]
+        if (this._sock.rQwait("Kasm VideoEncoders count", 1, 1)) { return false; }
+        const count = this._sock.rQshift8();
+        let consumed = 2;
+
+        for (let i = 0; i < count; i++) {
+            if (this._sock.rQwait("Kasm VideoEncoders entry", 13, consumed)) { return false; }
+            this._sock.rQskipBytes(12); // encoder + minQ + maxQ
+            const presetCount = this._sock.rQshift8();
+            consumed += 13;
+
+            const presetBytes = presetCount * 4;
+            if (presetBytes > 0 && this._sock.rQwait("Kasm VideoEncoders presets", presetBytes, consumed)) { return false; }
+            if (presetBytes > 0) {
+                this._sock.rQskipBytes(presetBytes);
+                consumed += presetBytes;
+            }
+        }
+        return true;
+    }
+
+    _handleKasmDisconnectNotify() {
+        if (this._sock.rQwait("Kasm DisconnectNotify header", 8, 1)) { return false; }
+        const flags = this._sock.rQshift8();
+        this._sock.rQskipBytes(3);
+        const len = this._sock.rQshift32();
+        if (len > 0 && this._sock.rQwait("Kasm DisconnectNotify reason", len, 9)) { return false; }
+        if (len > 0) {
+            this._sock.rQskipBytes(len);
+        }
+        if ((flags & 1) !== 0) {
+            this._rfbCleanDisconnect = true;
+        }
+        return true;
+    }
+
+    _handleKasmUserSessionMsg() {
+        if (this._sock.rQwait("Kasm user session header", 4, 1)) { return false; }
+        const len = this._sock.rQshift32();
+        if (len > 0 && this._sock.rQwait("Kasm user session name", len, 5)) { return false; }
+        if (len > 0) {
+            this._sock.rQskipBytes(len);
+        }
+        return true;
     }
 
     _framebufferUpdate() {
@@ -3369,40 +3500,25 @@ RFB.messages = {
         sock.flush();
     },
 
-    pointerEvent(sock, x, y, mask) {
+    pointerEvent(sock, x, y, mask, scrollX = 0, scrollY = 0) {
+        // KasmVNC 1.5.2 PointerEvent wire format (11 bytes):
+        // u8 msg-type (5), u16 buttonMask, u16 x, u16 y, s16 scrollX, s16 scrollY
+        const cx = Math.max(0, Math.min(0xffff, Math.round(x)));
+        const cy = Math.max(0, Math.min(0xffff, Math.round(y)));
+
         sock.sQpush8(5); // msg-type
-
-        // Marker bit must be set to 0, otherwise the server might
-        // confuse the marker bit with the highest bit in a normal
-        // PointerEvent message.
-        mask = mask & 0x7f;
-        sock.sQpush8(mask);
-
-        sock.sQpush16(x);
-        sock.sQpush16(y);
+        sock.sQpush16(mask & 0xffff);
+        sock.sQpush16(cx);
+        sock.sQpush16(cy);
+        sock.sQpush16(scrollX & 0xffff);
+        sock.sQpush16(scrollY & 0xffff);
 
         sock.flush();
     },
 
     extendedPointerEvent(sock, x, y, mask) {
-        sock.sQpush8(5); // msg-type
-
-        let higherBits = (mask >> 7) & 0xff;
-
-        // Bits 2-7 are reserved
-        if (higherBits & 0xfc) {
-            throw new Error("Invalid mouse button mask: " + mask);
-        }
-
-        let lowerBits = mask & 0x7f;
-        lowerBits |= 0x80; // Set marker bit to 1
-
-        sock.sQpush8(lowerBits);
-        sock.sQpush16(x);
-        sock.sQpush16(y);
-        sock.sQpush8(higherBits);
-
-        sock.flush();
+        // KasmVNC 1.5.2 natively encodes all 16 button bits in its 11-byte PointerEvent.
+        RFB.messages.pointerEvent(sock, x, y, mask);
     },
 
     // Used to build Notify and Request data.

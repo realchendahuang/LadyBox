@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,14 +13,20 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"github.com/sylvinus/agent-vm/internal/mounts"
+	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 	"golang.org/x/sync/errgroup"
@@ -28,11 +35,14 @@ import (
 var _ core.ProjectResolver = (*Service)(nil)
 
 // ErrJobsClosed matches workbench shutdown error when shares are modified during teardown.
-var ErrJobsClosed = errors.New("后台正在更新，请重新打开 Cage。")
+var ErrJobsClosed = errors.New("后台正在更新，请重新打开 LadyBox。")
 
-// sshfsMetadataCacheSeconds gives confined SFTP fallback shares short metadata caching
-// when a hot-added directory or Windows/non-virtiofsd host cannot use virtiofs yet.
-const sshfsMetadataCacheSeconds = 2
+// Fallback sshfs cache timings balance host-edit visibility (auto_cache checks host mtime)
+// with fast directory scans and git status on hot-added or non-virtiofs shares.
+const (
+	sshfsDirCacheSeconds      = 10
+	sshfsMetadataCacheSeconds = 5
+)
 
 // OpenProjectRequest binds POST /api/projects/open request bodies.
 type OpenProjectRequest struct {
@@ -48,27 +58,31 @@ type OpenProjectResponse struct {
 
 // Deps supplies external dependencies required by the projects domain service.
 type Deps struct {
-	Runtime  core.RuntimeContext
-	Prefs    core.PreferencesProvider
-	Auth     core.AuthProvider
-	Jobs     core.JobLauncher
-	Guest    core.GuestExecutor
-	Proxy    core.ProxyGateController
-	Browser  core.BrowserController
-	Terminal core.TerminalInspector
-	Mobile   core.MobileCoordinator
-	Assets   core.EmbeddedAssets
-	Profile  string
-	Logger   *slog.Logger
+	Runtime           core.RuntimeContext
+	Prefs             core.PreferencesProvider
+	Auth              core.AuthProvider
+	Jobs              core.JobLauncher
+	Guest             core.GuestExecutor
+	Proxy             core.ProxyGateController
+	Browser           core.BrowserController
+	Terminal          core.TerminalInspector
+	Mobile            core.MobileCoordinator
+	Assets            core.EmbeddedAssets
+	Profile           string
+	Logger            *slog.Logger
+	OnProjectsChanged func(removed []string)
 }
 
 // Service owns project authorizations, groups, and host-to-guest SFTP transports.
 type Service struct {
-	deps          Deps
-	logger        *slog.Logger
-	mu            sync.Mutex
-	projectShares map[string]*projectShare
-	projectErrors []core.ProjectShareError
+	deps                  Deps
+	logger                *slog.Logger
+	mu                    sync.Mutex
+	projectShares         map[string]*projectShare
+	projectErrors         []core.ProjectShareError
+	supportsVirtioFSFn    func() bool
+	hotplugClientOverride virtioFSHotplugClient
+	cleanupWG             sync.WaitGroup
 }
 
 // New constructs a projects domain Service with the given dependencies.
@@ -229,10 +243,26 @@ func (s *Service) CLIWorkspace(raw string) string {
 	if raw == "" {
 		return core.GuestPath(raw)
 	}
-	if raw == s.environmentDir() {
+	if equalProjectPath(raw, s.environmentDir()) {
 		return path.Join(s.linuxWorkHome(), "Workspace")
 	}
 	return linuxProjectPath(s.linuxWorkHome(), raw)
+}
+
+func equalProjectPath(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	return paths.Equal(paths.Host(filepath.Clean(a)), paths.Host(filepath.Clean(b)))
+}
+
+func containsProjectPath(list []string, target string) bool {
+	for _, item := range list {
+		if equalProjectPath(item, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnectProject resolves, authorizes (when add=true), and mounts/connects path inside the guest.
@@ -259,7 +289,7 @@ func (s *Service) ConnectProject(path string, add bool) (string, error) {
 			return "", err
 		}
 		for _, folder := range folders {
-			if folder != path {
+			if !equalProjectPath(folder, path) {
 				if err := s.EnsureProjectShare(folder); err != nil {
 					return "", err
 				}
@@ -306,6 +336,9 @@ func (s *Service) openProject(c *gin.Context) {
 			}
 		}
 	}
+	if input.Add && s.deps.OnProjectsChanged != nil {
+		s.deps.OnProjectsChanged(nil)
+	}
 	c.JSON(http.StatusOK, OpenProjectResponse{Workspace: workspace})
 }
 
@@ -317,17 +350,23 @@ type projectTransport struct {
 func (p projectTransport) Close() error { _ = p.ReadCloser.Close(); return p.WriteCloser.Close() }
 
 type projectShare struct {
-	cmd       *exec.Cmd
-	transport projectTransport
-	done      chan struct{}
-	eg        errgroup.Group
-	once      sync.Once
-	detach    func()
-	virtiofs  bool
-	guestDir  string
+	cmd            *exec.Cmd
+	transport      projectTransport
+	stderr         *core.BoundedStderr
+	done           chan struct{}
+	stopCh         chan struct{}
+	stopOnce       sync.Once
+	eg             errgroup.Group
+	once           sync.Once
+	closing        atomic.Bool
+	detach         func()
+	virtiofs       bool
+	guestDir       string
+	hotplugTag     string
+	parentBindFrom string
 }
 
-func (p *projectShare) stop() {
+func (p *projectShare) terminate() {
 	p.once.Do(func() {
 		if p.cmd != nil && p.cmd.Process != nil {
 			_ = p.cmd.Process.Kill()
@@ -345,6 +384,14 @@ func (p *projectShare) stop() {
 	})
 }
 
+func (p *projectShare) stop() {
+	p.closing.Store(true)
+	if p.stopCh != nil {
+		p.stopOnce.Do(func() { close(p.stopCh) })
+	}
+	p.terminate()
+}
+
 func (p *projectShare) close() {
 	p.stop()
 	if p.done != nil {
@@ -356,9 +403,16 @@ func (p *projectShare) close() {
 	}
 }
 
+func (p *projectShare) stderrText() string {
+	if p == nil || p.stderr == nil {
+		return ""
+	}
+	return strings.TrimSpace(p.stderr.String())
+}
+
 // The local SFTP server owns the host authorization boundary for Linux mounts.
 // The remote shell receives only that directory's byte stream.
-func startProjectTransport(cmd *exec.Cmd, path string) (*projectShare, error) {
+func startProjectTransport(cmd *exec.Cmd, path string, logger *slog.Logger) (*projectShare, error) {
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -368,16 +422,55 @@ func startProjectTransport(cmd *exec.Cmd, path string) (*projectShare, error) {
 		_ = output.Close()
 		return nil, err
 	}
-	share := &projectShare{cmd: cmd, transport: projectTransport{output, input}, done: make(chan struct{})}
+	stderr := &core.BoundedStderr{}
+	if cmd.Stderr == nil {
+		cmd.Stderr = stderr
+	}
+	share := &projectShare{
+		cmd:       cmd,
+		transport: projectTransport{output, input},
+		stderr:    stderr,
+		done:      make(chan struct{}),
+		stopCh:    make(chan struct{}),
+	}
 	if err = cmd.Start(); err != nil {
 		_ = share.transport.Close()
 		return nil, err
 	}
 	share.eg.Go(func() error {
 		defer close(share.done)
-		_ = reversesshfs.ServeConfinedVirtual(share.transport, path, false, nil)
-		share.stop()
-		_ = cmd.Wait()
+		// Enforce host-side read-only protection on VCS metadata directories (.git/.hg/.sl/.jj)
+		// immediately from t=0 so no post-mount window exists even before guest checks complete.
+		serveErr := reversesshfs.ServeConfinedVirtual(share.transport, path, false, slices.Clone(mounts.BaseNames))
+		_ = share.transport.Close()
+		waitCh := make(chan error, 1)
+		go func() {
+			waitCh <- cmd.Wait()
+		}()
+		var waitErr error
+		select {
+		case waitErr = <-waitCh:
+		case <-share.stopCh:
+			share.terminate()
+			waitErr = <-waitCh
+		case <-time.After(500 * time.Millisecond):
+			share.terminate()
+			waitErr = <-waitCh
+		}
+		share.terminate()
+		if !share.closing.Load() {
+			errText := share.stderrText()
+			if waitErr != nil || serveErr != nil || errText != "" {
+				if logger != nil {
+					logger.Warn("project sshfs transport exited unexpectedly",
+						slog.String("path", path),
+						slog.Any("wait_error", waitErr),
+						slog.Any("serve_error", serveErr),
+						slog.String("stderr", errText),
+					)
+				}
+			}
+		}
 		return nil
 	})
 	return share, nil
@@ -401,7 +494,7 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 		}
 		s.setProjectError(path, returned)
 	}()
-	if path == s.environmentDir() {
+	if equalProjectPath(path, s.environmentDir()) {
 		return nil
 	}
 
@@ -433,32 +526,89 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	if err = probe.Close(); err != nil {
 		return err
 	}
-	probeGuest := strings.TrimRight(guestDir, "/") + "/" + filepath.Base(probe.Name())
-	if virtiofsReady, err := s.verifyVirtioFSProjectMount(ctx, quoted, probeGuest, challenge); err != nil {
+	probeName := filepath.Base(probe.Name())
+	probeGuest := strings.TrimRight(guestDir, "/") + "/" + probeName
+	// 1. Reuse an already-mounted direct or bind virtiofs share (e.g. static lima.yaml or prior session after cage serve restart).
+	if virtiofsReady, mountSource, err := s.verifyVirtioFSProjectMount(ctx, quoted, probeGuest, challenge); err != nil {
 		return err
 	} else if virtiofsReady {
-		s.protectGuestGitPaths(ctx, path, guestDir)
+		if err := s.protectGuestGitPaths(ctx, path, guestDir); err != nil {
+			return err
+		}
+		baseTag, bindRel, isBind := parseVirtioFSBindSource(mountSource)
+		var hotplugTag, parentBindFrom string
+		if isBind {
+			var parentGuestDir, relSubpath string
+			parentBindFrom, parentGuestDir, relSubpath = s.recoverParentBindFrom(ctx, path, baseTag, bindRel)
+			if parentGuestDir != "" && relSubpath != "" {
+				parentSubGuest := strings.TrimRight(parentGuestDir, "/") + "/" + relSubpath
+				if parentSubGuest != guestDir {
+					if err := s.protectGuestGitPaths(ctx, path, parentSubGuest); err != nil {
+						return err
+					}
+				}
+			}
+		} else {
+			hotplugTag = s.lookupHotplugTagForPath(ctx, path)
+		}
 		s.mu.Lock()
 		if s.projectShares == nil {
 			s.projectShares = map[string]*projectShare{}
 		}
-		s.projectShares[path] = &projectShare{virtiofs: true, guestDir: guestDir, done: make(chan struct{})}
+		s.projectShares[path] = &projectShare{
+			virtiofs:       true,
+			guestDir:       guestDir,
+			hotplugTag:     hotplugTag,
+			parentBindFrom: parentBindFrom,
+			done:           make(chan struct{}),
+		}
 		s.mu.Unlock()
 		return nil
 	}
-	// Stale FUSE mounts can remain after a control-service restart. Only reconnect
-	// this explicitly authorized path, without changing other projects' mounts.
-	if _, err = s.deps.Guest.Guest(ctx, "if mountpoint -q "+quoted+"; then fusermount3 -uz "+quoted+"; fi; sudo mkdir -p "+quoted+" && sudo chown \"$(id -u):$(id -g)\" "+quoted); err != nil {
-		return errors.New("无法在 Cage 中准备项目目录")
+	// 2. Layer 1: reuse an already-mounted ancestor virtiofs share via atomic guest bind mount (0 slots, instant).
+	if share, err := s.tryMountParentVirtioFSBind(ctx, path, guestDir, probeName, challenge); err != nil {
+		return err
+	} else if share != nil {
+		s.mu.Lock()
+		if s.projectShares == nil {
+			s.projectShares = map[string]*projectShare{}
+		}
+		s.projectShares[path] = share
+		s.mu.Unlock()
+		return nil
+	}
+	// 3. Layer 2: allocate a macOS native VirtioFS hotplug slot via hostagent (0 restart for arbitrary paths).
+	if share, err := s.tryMountHotplugVirtioFS(ctx, path, guestDir, probeName, challenge); err != nil {
+		return err
+	} else if share != nil {
+		s.mu.Lock()
+		if s.projectShares == nil {
+			s.projectShares = map[string]*projectShare{}
+		}
+		s.projectShares[path] = share
+		s.mu.Unlock()
+		return nil
+	}
+	// 4. Fallback: optimized reverse-sshfs transport (non-macOS, legacy VM without hotplug slots, or pool full).
+	// Unmount any stale .git submounts and residual virtiofs/bind/FUSE mount cleanly before preparing target dir.
+	s.unmountGuestProjectDir(ctx, guestDir)
+	// Also ensure user_allow_other is enabled in /etc/fuse.conf idempotently so
+	// existing running VMs can mount fallback sshfs shares with -o allow_other.
+	prepCmd := "if ! grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null && ! sudo -n grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null; then printf '\\nuser_allow_other\\n' | sudo -n tee -a /etc/fuse.conf >/dev/null; fi && " +
+		"sudo mkdir -p " + quoted + " && sudo chown \"$(id -u):$(id -g)\" " + quoted
+	if _, err = s.deps.Guest.Guest(ctx, prepCmd); err != nil {
+		s.logger.Warn("prepare guest project directory failed", slog.String("path", path), slog.Any("error", err))
+		return errors.New("无法在 LadyBox 中准备项目目录")
 	}
 	// Present shared files as owned by the guest user. Host UID/GID values differ
 	// across platforms and otherwise make Git reject an explicitly shared repo.
 	script := "exec sshfs :/ " + quoted + " -o " + projectShareOptions()
 	cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-T", s.deps.Guest.SSHTarget(), "--", script)
-	share, err := startProjectTransport(cmd, path)
+	share, err := startProjectTransport(cmd, path, s.logger)
 	if err != nil {
 		return err
 	}
+	share.guestDir = guestDir
 	for {
 		if _, err = s.deps.Guest.Guest(ctx, "mountpoint -q "+quoted+" && test \"$(cat "+shellescape.Quote(probeGuest)+")\" = "+shellescape.Quote(challenge)); err == nil {
 			break
@@ -466,14 +616,22 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 		select {
 		case <-ctx.Done():
 			share.close()
+			if stderrText := share.stderrText(); stderrText != "" {
+				s.logger.Warn("project sshfs mount timed out", slog.String("path", path), slog.String("stderr", stderrText))
+			}
 			return errors.New("项目文件夹连接超时，原有环境与会话保持运行")
 		case <-share.done:
 			share.close()
-			return errors.New("项目文件夹未能连接，原有环境与会话保持运行")
+			stderrText := share.stderrText()
+			s.logger.Error("project sshfs mount failed", slog.String("path", path), slog.String("stderr", stderrText))
+			return sshfsExitFailure(stderrText)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	s.protectGuestGitPaths(ctx, path, guestDir)
+	// Host-side ServeConfinedVirtual already enforces mounts.BaseNames (.git/.hg/.sl/.jj)
+	// read-only from t=0 across all depths and blocks renaming .git itself, so no post-mount
+	// guest bind-mask window exists (and mkdir inside host-enforced read-only .git is neither
+	// needed nor permitted).
 	s.mu.Lock()
 	if s.projectShares == nil {
 		s.projectShares = map[string]*projectShare{}
@@ -483,35 +641,147 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	return nil
 }
 
-// protectGuestGitPaths applies read-only bind masks over .git/hooks and .git/config
-// inside a shared project directory to block guest-to-host hook/config RCE under virtiofs.
-func (s *Service) protectGuestGitPaths(ctx context.Context, hostPath, guestDir string) {
-	if s.deps.Guest == nil || strings.TrimSpace(guestDir) == "" {
-		return
+func sshfsExitFailure(stderrText string) error {
+	trimmed := strings.TrimSpace(stderrText)
+	if trimmed == "" {
+		return errors.New("项目文件夹未能连接，原有环境与会话保持运行")
 	}
-	if _, err := os.Stat(filepath.Join(hostPath, ".git")); err != nil {
-		return
+	lower := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(lower, "user_allow_other") || strings.Contains(lower, "fuse.conf"):
+		return errors.New("项目文件夹未能连接：隔离环境 FUSE 未启用 user_allow_other，请重试或重启环境，原有环境与会话保持运行")
+	case strings.Contains(lower, "sshfs") && (strings.Contains(lower, "not found") || strings.Contains(lower, "no such file")):
+		return errors.New("项目文件夹未能连接：隔离环境缺少 sshfs 组件，请更新或重启环境，原有环境与会话保持运行")
+	case strings.Contains(lower, "permission denied"):
+		return errors.New("项目文件夹未能连接：隔离环境挂载权限不足，请检查目录权限或重启环境，原有环境与会话保持运行")
+	case strings.Contains(lower, "mountpoint is not empty"):
+		return errors.New("项目文件夹未能连接：隔离环境挂载点非空，请重启环境后重试，原有环境与会话保持运行")
+	case strings.Contains(lower, "transport endpoint is not connected"):
+		return errors.New("项目文件夹未能连接：残留挂载点未释放，请重试或重启环境，原有环境与会话保持运行")
+	default:
+		if summary := summarizeSSHFSStderr(trimmed); summary != "" {
+			return fmt.Errorf("项目文件夹未能连接（%s），原有环境与会话保持运行", summary)
+		}
+		return errors.New("项目文件夹未能连接，原有环境与会话保持运行")
 	}
-	hooks := shellescape.Quote(strings.TrimRight(guestDir, "/") + "/.git/hooks")
-	cfg := shellescape.Quote(strings.TrimRight(guestDir, "/") + "/.git/config")
-	cmd := "for p in " + hooks + " " + cfg + `; do if [ -e "$p" ] && [ ! -L "$p" ] && ! findmnt -n -o OPTIONS --target "$p" 2>/dev/null | tr ',' '\n' | grep -qx ro; then sudo -n mount --bind "$p" "$p" 2>/dev/null && sudo -n mount -o remount,ro,bind "$p" 2>/dev/null || true; fi; done`
-	_, _ = s.deps.Guest.Guest(ctx, cmd)
 }
 
-func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir, probeGuest, challenge string) (bool, error) {
-	if s.deps.Guest == nil {
-		return false, nil
+func summarizeSSHFSStderr(stderrText string) string {
+	for _, rawLine := range strings.Split(stderrText, "\n") {
+		var b strings.Builder
+		for _, r := range rawLine {
+			if unicode.IsControl(r) {
+				b.WriteByte(' ')
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		line := strings.Join(strings.Fields(b.String()), " ")
+		if line == "" {
+			continue
+		}
+		runes := []rune(line)
+		if len(runes) > 160 {
+			return string(runes[:160]) + "…"
+		}
+		return line
 	}
-	checkCmd := "if [ \"$(findmnt -n -o FSTYPE --mountpoint " + quotedGuestDir + " 2>/dev/null | tail -n 1)\" = virtiofs ] && [ \"$(cat -- " + shellescape.Quote(probeGuest) + " 2>/dev/null)\" = " + shellescape.Quote(challenge) + " ]; then echo virtiofs; fi"
+	return ""
+}
+
+var gitScanSkipDirs = map[string]struct{}{
+	"node_modules": {},
+	".venv":        {},
+	"__pycache__":  {},
+	"target":       {},
+	"dist":         {},
+	"build":        {},
+	".cache":       {},
+}
+
+// hasAnyGitEntry reports whether hostPath or any subdirectory up to maxDepth
+// contains a .git directory or symlink.
+func hasAnyGitEntry(hostPath string, maxDepth int) bool {
+	if _, err := os.Lstat(filepath.Join(hostPath, ".git")); err == nil {
+		return true
+	}
+	if maxDepth <= 0 {
+		return false
+	}
+	entries, err := os.ReadDir(hostPath)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == ".git" {
+			return true
+		}
+		if _, skip := gitScanSkipDirs[name]; skip {
+			continue
+		}
+		// Never traverse symlinks.
+		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		if hasAnyGitEntry(filepath.Join(hostPath, name), maxDepth-1) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectGuestGitPaths applies and verifies read-only bind masks over .git/hooks
+// and .git/config (including direct child repos up to depth 2) to block guest-to-host RCE.
+func (s *Service) protectGuestGitPaths(ctx context.Context, hostPath, guestDir string) error {
+	if s.deps.Guest == nil || strings.TrimSpace(guestDir) == "" {
+		return nil
+	}
+	if !hasAnyGitEntry(hostPath, 2) {
+		return nil
+	}
+	out, err := s.deps.Guest.Guest(ctx, buildProtectGitTreeCommand(guestDir))
+	if err != nil {
+		s.logger.Error("protect guest .git paths failed",
+			slog.String("path", hostPath),
+			slog.String("guest_dir", guestDir),
+			slog.String("output", strings.TrimSpace(string(out))),
+			slog.Any("error", err),
+		)
+		return errGitProtectFailed
+	}
+	return nil
+}
+
+func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir, probeGuest, challenge string) (bool, string, error) {
+	if s.deps.Guest == nil {
+		return false, "", nil
+	}
+	checkCmd := `line="$(findmnt -n -o FSTYPE,SOURCE --mountpoint ` + quotedGuestDir + ` 2>/dev/null | tail -n 1)"; ` +
+		`fstype="${line%% *}"; ` +
+		`if [ "$fstype" = virtiofs ] && [ "$(cat -- ` + shellescape.Quote(probeGuest) + ` 2>/dev/null)" = ` + shellescape.Quote(challenge) + ` ]; then printf '%s\n' "$line"; fi`
 	out, err := s.deps.Guest.Guest(ctx, checkCmd)
 	if err != nil {
-		return false, nil
+		return false, "", nil
 	}
-	return strings.TrimSpace(string(out)) == "virtiofs", nil
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "virtiofs" {
+		return true, "", nil
+	}
+	if strings.HasPrefix(trimmed, "virtiofs ") {
+		return true, strings.TrimSpace(strings.TrimPrefix(trimmed, "virtiofs ")), nil
+	}
+	return false, "", nil
 }
 
 func projectShareOptions() string {
-	return fmt.Sprintf(`slave,allow_other,cache=no,nodev,nosuid,uid="$(id -u)",gid="$(id -g)",entry_timeout=%d,attr_timeout=%d`, sshfsMetadataCacheSeconds, sshfsMetadataCacheSeconds)
+	return fmt.Sprintf(
+		`slave,allow_other,auto_cache,dir_cache=yes,dcache_timeout=%d,entry_timeout=%d,attr_timeout=%d,negative_timeout=%d,nodev,nosuid,uid="$(id -u)",gid="$(id -g)"`,
+		sshfsDirCacheSeconds,
+		sshfsMetadataCacheSeconds,
+		sshfsMetadataCacheSeconds,
+		sshfsMetadataCacheSeconds,
+	)
 }
 
 type sharedProjects struct {
@@ -534,6 +804,66 @@ func (s *Service) ProjectShareCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.projectShares)
+}
+
+// ProjectMountModes returns the active mount transport ("virtiofs" or "sshfs")
+// for each live shared project path.
+func (s *Service) ProjectMountModes() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.projectShares) == 0 {
+		return nil
+	}
+	modes := make(map[string]string, len(s.projectShares))
+	for p, share := range s.projectShares {
+		if share == nil {
+			continue
+		}
+		select {
+		case <-share.done:
+			continue
+		default:
+		}
+		if share.virtiofs {
+			modes[p] = "virtiofs"
+		} else {
+			modes[p] = "sshfs"
+		}
+	}
+	if len(modes) == 0 {
+		return nil
+	}
+	return modes
+}
+
+// VirtioFSUpgradeAvailable reports whether the host supports native virtiofs
+// and at least one live shared project is currently mounted via fallback sshfs.
+func (s *Service) VirtioFSUpgradeAvailable() bool {
+	hasSSHFS := false
+	s.mu.Lock()
+	for _, share := range s.projectShares {
+		if share == nil || share.virtiofs {
+			continue
+		}
+		select {
+		case <-share.done:
+			continue
+		default:
+			hasSSHFS = true
+		}
+		if hasSSHFS {
+			break
+		}
+	}
+	supportsFn := s.supportsVirtioFSFn
+	s.mu.Unlock()
+	if !hasSSHFS {
+		return false
+	}
+	if supportsFn != nil {
+		return supportsFn()
+	}
+	return vm.SupportsVirtioFS(context.Background(), true)
 }
 
 func (s *Service) setProjectError(path string, err error) {
@@ -564,18 +894,18 @@ func (s *Service) ProjectPaths() ([]string, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	paths := []string{}
+	projectList := []string{}
 	current := s.preferences().Workspace
 	for _, p := range append(saved.Paths, current) {
 		found := p == ""
-		for _, existing := range paths {
-			found = found || p == existing
+		for _, existing := range projectList {
+			found = found || equalProjectPath(p, existing)
 		}
 		if !found {
-			paths = append(paths, p)
+			projectList = append(projectList, p)
 		}
 	}
-	return paths, nil
+	return projectList, nil
 }
 
 // ProjectWorkspace resolves path to an already-authorized host directory.
@@ -583,13 +913,13 @@ func (s *Service) ProjectWorkspace(path string) (string, error) {
 	if path == "" {
 		path = s.workspace()
 	}
-	paths, err := s.ProjectPaths()
+	projectList, err := s.ProjectPaths()
 	if err != nil {
 		return "", errors.New("无法读取项目列表，请检查项目配置")
 	}
-	for _, authorized := range paths {
-		if path == authorized {
-			return core.ValidateWorkspace(path, s.profile())
+	for _, authorized := range projectList {
+		if equalProjectPath(path, authorized) {
+			return core.ValidateWorkspace(authorized, s.profile())
 		}
 	}
 	return "", errors.New("请先通过打开项目添加该文件夹")
@@ -610,7 +940,7 @@ func (s *Service) rememberSharedProject(path string) error {
 		changed = true
 	}
 	for _, p := range saved.Paths {
-		if p == path {
+		if equalProjectPath(p, path) {
 			if changed {
 				return core.WritePrivate(filepath.Join(s.profile(), "projects.json"), saved)
 			}
@@ -624,7 +954,7 @@ func (s *Service) rememberSharedProject(path string) error {
 func removeString(list []string, target string) []string {
 	out := make([]string, 0, len(list))
 	for _, item := range list {
-		if item != target {
+		if !equalProjectPath(item, target) {
 			out = append(out, item)
 		}
 	}
@@ -641,14 +971,25 @@ func (s *Service) RestoreProjectShares() {
 	if current != "" {
 		found := false
 		for _, p := range saved.Paths {
-			found = found || p == current
+			found = found || equalProjectPath(p, current)
 		}
 		if !found {
 			saved.Paths = append(saved.Paths, current)
 		}
 	}
+	// Restore ancestor paths before nested descendants so child projects can
+	// reuse a parent virtiofs mount via Layer 1 bind without consuming extra slots.
+	restoreOrder := slices.Clone(saved.Paths)
+	slices.SortStableFunc(restoreOrder, func(a, b string) int {
+		da := strings.Count(filepath.ToSlash(filepath.Clean(a)), "/")
+		db := strings.Count(filepath.ToSlash(filepath.Clean(b)), "/")
+		if c := cmp.Compare(da, db); c != 0 {
+			return c
+		}
+		return cmp.Compare(len(a), len(b))
+	})
 	var failures []core.ProjectShareError
-	for _, p := range saved.Paths {
+	for _, p := range restoreOrder {
 		if err := s.EnsureProjectShare(p); err != nil {
 			failures = append(failures, core.ProjectShareFailure(p, err))
 		} else if err := s.rememberSharedProject(p); err != nil {
@@ -672,4 +1013,5 @@ func (s *Service) CloseProjectShares() {
 	for _, share := range shares {
 		share.close()
 	}
+	s.cleanupWG.Wait()
 }

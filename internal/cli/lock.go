@@ -35,7 +35,7 @@ func (e *app) lockVM(ctx context.Context, name string) (unlock func(), err error
 			return func() { f.Close() }, nil
 		}
 		if !told {
-			fmt.Fprintf(e.io.Stderr, "Waiting for another agent-vm that is working on '%s'...\n", name)
+			fmt.Fprintf(e.io.Stderr, "Waiting for another %s that is working on '%s'...\n", Command, name)
 			told = true
 		}
 		select {

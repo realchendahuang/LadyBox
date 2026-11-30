@@ -207,37 +207,49 @@ func (s *Service) ProxyLinuxBrowserFile(ctx context.Context, token, method, path
 func (s *Service) RunEventLoop(ctx context.Context) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
+		const (
+			readyRetryDelay  = 250 * time.Millisecond
+			idleMinBackoff   = 500 * time.Millisecond
+			idleMaxBackoff   = 2 * time.Second
+			errorMaxBackoff  = 3 * time.Second
+		)
+		idleBackoff := idleMinBackoff
+		errBackoff := 500 * time.Millisecond
 		for {
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
 			if s.deps.Runtime == nil || !s.deps.Runtime.IsReady() || s.deps.Runtime.IsClosing() {
-				timer := time.NewTimer(250 * time.Millisecond)
+				timer := time.NewTimer(idleBackoff)
 				select {
 				case <-gctx.Done():
 					timer.Stop()
 					return gctx.Err()
 				case <-timer.C:
+					idleBackoff = min(idleBackoff*2, idleMaxBackoff)
 					continue
 				}
 			}
+			idleBackoff = idleMinBackoff
 			body, err := s.subscribeBrowser(gctx)
 			if err != nil {
-				timer := time.NewTimer(500 * time.Millisecond)
+				timer := time.NewTimer(errBackoff)
 				select {
 				case <-gctx.Done():
 					timer.Stop()
 					return gctx.Err()
 				case <-timer.C:
+					errBackoff = min(errBackoff*2, errorMaxBackoff)
 					continue
 				}
 			}
+			errBackoff = 500 * time.Millisecond
 			_ = s.writeBrowserEvents(gctx, io.Discard, body)
 			_ = body.Close()
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
-			timer := time.NewTimer(250 * time.Millisecond)
+			timer := time.NewTimer(readyRetryDelay)
 			select {
 			case <-gctx.Done():
 				timer.Stop()

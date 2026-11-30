@@ -32,11 +32,15 @@ func TestLinuxClipboardCommandFitsWindowsProcessLimit(t *testing.T) {
 		t.Fatal("Linux 客机剪贴板命令过长，可能超过 Windows 进程限制")
 	}
 
-	// 校验实际命令里的载荷，确保运行的是随当前后端发布的完整脚本。
+	// 校验实际命令里的载荷，确保运行的是随当前后端发布的完整脚本，且启用 Python -I 隔离模式。
 	if len(command.Args) < 2 {
 		t.Fatal("剪贴板启动命令缺少载荷")
 	}
-	fields := strings.Fields(command.Args[len(command.Args)-1])
+	remoteCmd := command.Args[len(command.Args)-1]
+	if !strings.Contains(remoteCmd, "/usr/bin/python3 -I -c ") {
+		t.Fatalf("剪贴板启动命令未使用 /usr/bin/python3 -I 隔离模式: %q", remoteCmd)
+	}
+	fields := strings.Fields(remoteCmd)
 	if len(fields) == 0 {
 		t.Fatal("剪贴板启动命令缺少载荷")
 	}
@@ -272,6 +276,53 @@ func TestSharedClipboardArchiveRejectsTraversalAndLinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSharedClipboardRejectsNonUpgradeAndCrossOriginBeforeSideEffects(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	sshCalls := 0
+	guest := &fakeGuestExecutor{
+		sshCmdFn: func(ctx context.Context, args ...string) *exec.Cmd {
+			sshCalls++
+			return exec.CommandContext(ctx, "true")
+		},
+	}
+	svc := New(Deps{Runtime: rt, Guest: guest})
+	handler := newTestRouter(rt, svc, "session-secret")
+
+	// Plain GET with valid session cookie (e.g. same-site localhost cross-port) must be rejected before SSH.
+	req := httptest.NewRequest(http.MethodGet, rt.Origin()+"/api/clipboard", nil)
+	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: "session-secret"})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("plain GET /api/clipboard status = %d, want 400", w.Code)
+	}
+	if sshCalls != 0 {
+		t.Fatalf("plain GET triggered %d SSH calls before upgrade check", sshCalls)
+	}
+
+	// Cross-origin WebSocket upgrade request must be rejected with 403 before SSH (including direct handler invocation).
+	direct := newDirectClipboardRouter(svc)
+	wsReq := httptest.NewRequest(http.MethodGet, rt.Origin()+"/api/clipboard", nil)
+	wsReq.Header.Set("Connection", "Upgrade")
+	wsReq.Header.Set("Upgrade", "websocket")
+	wsReq.Header.Set("Origin", "http://localhost:9999")
+	w2 := httptest.NewRecorder()
+	direct.ServeHTTP(w2, wsReq)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin WS /api/clipboard status = %d, want 403", w2.Code)
+	}
+	if sshCalls != 0 {
+		t.Fatalf("cross-origin WS triggered %d SSH calls before origin check", sshCalls)
+	}
+}
+
+func newDirectClipboardRouter(svc *Service) http.Handler {
+	engine := newGinForTest()
+	engine.GET("/api/clipboard", svc.sharedClipboard)
+	return engine
 }
 
 func TestSharedClipboardArchiveRejectsSelectedSymlinks(t *testing.T) {

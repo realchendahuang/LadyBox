@@ -107,3 +107,25 @@ func TestInfo(t *testing.T) {
 		t.Errorf("missing dir: %s", te.out())
 	}
 }
+
+func TestInfoLadyBoxModeHidesLegacyProjectEnv(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LADYBOX_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	proj := paths.Host(filepath.Join(home, "proj"))
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(proj)
+	t.Setenv("PWD", proj)
+
+	te := newTestEnv(t, vmtest.New())
+	m := infoMap(t, te)
+	if _, exists := m["project_env"]; exists {
+		t.Fatalf("LadyBox info must not expose legacy project_env: %v", m)
+	}
+	if strings.Contains(te.stdout.String(), ".agent-vm.env") {
+		t.Fatalf("LadyBox info leaked .agent-vm.env:\n%s", te.stdout.String())
+	}
+}

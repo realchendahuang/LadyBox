@@ -98,7 +98,7 @@ export async function readClipboardContent(): Promise<ClipboardContentPayload> {
         typeof value.text !== "string" &&
         typeof value.fileSelection !== "string")
     ) {
-      throw new Error("剪贴板读取失败，请重新打开新版 Lady Box 后重试");
+      throw new Error("剪贴板读取失败，请重新打开新版 LadyBox 后重试");
     }
     return value;
   }
@@ -146,7 +146,7 @@ export function prepareClipboardPaste(
       result?.available !== true ||
       (typeof result.transfer !== "string" && typeof result.context !== "string")
     ) {
-      throw new Error("客机尚未确认粘贴接收位置，请同步环境组件后重试");
+      throw new Error("隔离环境尚未确认粘贴接收位置，请同步环境组件后重试");
     }
     return { transfer: result.transfer, context: result.context };
   });

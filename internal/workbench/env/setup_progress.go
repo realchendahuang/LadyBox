@@ -53,6 +53,10 @@ func parseSetupProgress(line string) *SetupProgress {
 			p.Phase, p.Label = "packages", "正在下载 Chromium 公共资源"
 		case "claude-code-linux-x64.tgz", "claude-code-linux-arm64.tgz":
 			p.Label = "正在下载 Claude Code"
+		case "code-server.deb":
+			p.Label = "正在下载内置编辑器（code-server）"
+		case "anthropic-claude-code.vsix":
+			p.Label = "正在下载 Claude Code 扩展"
 		default:
 			return nil
 		}
@@ -75,6 +79,10 @@ func parseSetupProgress(line string) *SetupProgress {
 		return &SetupProgress{Phase: "packages", Label: "正在安装 mise"}
 	case "Installing Claude Code...":
 		return &SetupProgress{Phase: "tools", Label: "正在安装 Claude Code"}
+	case "Installing code-server...":
+		return &SetupProgress{Phase: "tools", Label: "正在安装内置编辑器（code-server）"}
+	case "Installing Claude Code IDE extension...":
+		return &SetupProgress{Phase: "tools", Label: "正在安装 Claude Code 扩展"}
 	}
 	if strings.HasPrefix(line, "Running custom setup from ") {
 		return &SetupProgress{Phase: "services", Label: "正在配置桌面服务"}

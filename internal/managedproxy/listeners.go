@@ -12,10 +12,14 @@ const (
 	dedicatedPortMax = 17999
 )
 
-var validListenerID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,48}$`)
+var (
+	validListenerID    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,48}$`)
+	checkPortAvailable = checkSinglePortAvailable
+)
 
 // DedicatedListener binds a dedicated loopback mixed (SOCKS5/HTTP) port inside
-// the single managed Mihomo core directly to one proxy node with its own
+// the single managed Mihomo core and routes its traffic through IN-NAME rules
+// placed after all private-CIDR REJECT rules to one proxy node with its own
 // random credential, enabling concurrent isolated profiles/accounts without
 // running multiple proxy cores or crossing exit IPs.
 type DedicatedListener struct {
@@ -69,7 +73,7 @@ func (s *Store) EnsureDedicatedListener(id, label, nodeID string, preferredPort 
 			port = existing.Port
 		} else {
 			for candidate := dedicatedPortMin; candidate <= dedicatedPortMax; candidate++ {
-				if usedPorts[candidate] == "" {
+				if usedPorts[candidate] == "" && checkPortAvailable(candidate) {
 					port = candidate
 					break
 				}
@@ -77,10 +81,13 @@ func (s *Store) EnsureDedicatedListener(id, label, nodeID string, preferredPort 
 		}
 	}
 	if port == 0 {
-		return DedicatedListener{}, errors.New("没有可用的独立出口本地端口（17900–17999 已满）")
+		return DedicatedListener{}, errors.New("没有可用的独立出口本地端口（17900–17999 已满或均被占用）")
 	}
 	if owner := usedPorts[port]; owner != "" {
 		return DedicatedListener{}, fmt.Errorf("端口 %d 已被占用", port)
+	}
+	if port != existing.Port && !checkPortAvailable(port) {
+		return DedicatedListener{}, fmt.Errorf("端口 %d 已被宿主机其他进程占用，请更换独立端口", port)
 	}
 
 	auth := existing.Auth
@@ -151,7 +158,6 @@ func (s Store) runtimeListeners() ([]map[string]any, error) {
 			"port":   l.Port,
 			"listen": "127.0.0.1",
 			"udp":    false,
-			"proxy":  l.NodeID,
 			"users": []map[string]string{
 				{"username": "cage", "password": l.Auth},
 			},

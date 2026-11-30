@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   Ban,
   Check,
+  LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
@@ -18,11 +19,12 @@ import {
   BTN_BASE,
   BTN_ICON,
   BTN_QUIET,
+  BTN_QUIET_DANGER,
   BTN_TEXT,
   CARD_SURFACE,
-  FIELD_HELP,
   INPUT_BASE,
 } from "../../panel-helpers";
+import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import { ProfileUsage, UsageNote, useUsageCheck } from "./QuotaDisplay";
 import {
   type ClaudeAccountProfile,
@@ -74,7 +76,7 @@ export function DetectedProfile({
               {profile.email}
             </h4>
             {profile.plan && (
-              <span className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis whitespace-nowrap border border-ds-card-border rounded-pill px-[7px] py-px bg-paper text-ink text-2xs font-medium">
+              <span className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis whitespace-nowrap border border-ds-card-border rounded-full px-[7px] py-px bg-paper text-ink text-2xs font-medium">
                 {profile.plan}
               </span>
             )}
@@ -134,6 +136,8 @@ export interface ProfileCardProps {
   change: UseClaudeAccountsResult["load"];
   login: (id?: string) => Promise<unknown>;
   cancelDraft: (profile: ClaudeAccountProfile) => Promise<void>;
+  onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
+  onSwitchDone?: (message: string) => void;
 }
 
 /** Card for a managed Claude account profile with rename, toggle, exit binding, atomic switch, lifecycle, and quota display. */
@@ -143,7 +147,6 @@ export function ProfileCard({
   usageEnvironment,
   busy,
   active,
-  defaultActive,
   exitNodes = [],
   activeExitNode = "",
   activeBrowserAccount = "",
@@ -151,9 +154,12 @@ export function ProfileCard({
   change,
   login,
   cancelDraft,
+  onConfirm,
+  onSwitchDone,
 }: ProfileCardProps) {
   const [renaming, setRenaming] = useState(false);
   const [label, setLabel] = useState("");
+  const [switching, setSwitching] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -162,6 +168,7 @@ export function ProfileCard({
 
   const displayName = profile.label || profile.email;
   const fromTerminal = profile.source === "default";
+  const browserAccountKey = profile.profile_id || profile.id;
   const savedLabel = label.trim() || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const boundRaw = profile.bound_exit_node || "";
@@ -259,26 +266,26 @@ export function ProfileCard({
                   {displayName}
                 </h4>
                 {profile.plan && (
-                  <span className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis whitespace-nowrap border border-ds-card-border rounded-pill px-[7px] py-px bg-paper text-ink text-2xs font-medium">
+                  <span className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis whitespace-nowrap border border-ds-card-border rounded-full px-[7px] py-px bg-paper text-ink text-2xs font-medium">
                     {profile.plan}
                   </span>
                 )}
                 {profile.banned && (
-                  <span className="border border-danger/35 rounded-pill px-[7px] py-px bg-danger/10 text-danger text-2xs font-medium whitespace-nowrap">
+                  <span className="border border-danger/35 rounded-full px-[7px] py-px bg-danger/10 text-danger text-xs font-medium whitespace-nowrap">
                     已封禁
                   </span>
                 )}
                 {profile.archived && (
-                  <span className="border border-ds-card-border rounded-pill px-[7px] py-px bg-chrome text-muted text-2xs font-medium whitespace-nowrap">
+                  <span className="border border-ds-card-border rounded-full px-[7px] py-px bg-chrome text-muted text-xs font-medium whitespace-nowrap">
                     已归档
                   </span>
                 )}
                 {!profile.banned &&
                   !profile.archived &&
                   activeBrowserAccount &&
-                  (profile.id === activeBrowserAccount ||
+                  (browserAccountKey === activeBrowserAccount ||
                     (fromTerminal && activeBrowserAccount === "default")) && (
-                    <span className="border border-success/30 rounded-pill px-[7px] py-px bg-success/10 text-success text-2xs font-medium whitespace-nowrap">
+                    <span className="border border-success/30 rounded-full px-[7px] py-px bg-success/10 text-success text-xs font-medium whitespace-nowrap">
                       当前浏览器
                     </span>
                   )}
@@ -317,13 +324,13 @@ export function ProfileCard({
               </span>
             )}
             {active > 0 && (
-              <span className="claude-profile-active text-xs text-muted whitespace-nowrap">
+              <span className="claude-profile-active text-xs text-muted tabular-nums whitespace-nowrap">
                 {active} 个终端运行中
               </span>
             )}
           </div>
         </div>
-        <label className="check-line claude-participation col-start-3 row-start-2 @[301px]:col-auto @[301px]:row-auto relative inline-flex items-center gap-[5px] m-0 min-h-6 text-muted text-xs cursor-pointer has-[:disabled]:opacity-60 has-[:disabled]:cursor-default">
+        <label className="check-line claude-participation col-start-3 row-start-2 @[301px]:col-auto @[301px]:row-auto relative inline-flex items-center gap-[5px] m-0 min-h-6 text-muted text-xs cursor-[var(--control-cursor,pointer)] has-[:disabled]:opacity-60 has-[:disabled]:cursor-default">
           <input
             type="checkbox"
             aria-label="参与自动分配"
@@ -336,52 +343,21 @@ export function ProfileCard({
             }}
           />
           <span
-            className="claude-switch-track w-[28px] h-[16px] rounded-pill bg-[var(--claude-switch-bg)] p-0.5 peer-checked:bg-[var(--claude-switch-primary-on)] peer-focus-visible:outline-2 peer-focus-visible:outline-focus peer-focus-visible:outline-offset-2 before:content-[''] before:block before:w-3 before:h-3 before:rounded-full before:bg-[var(--claude-switch-thumb)] before:shadow-xs before:transition-transform before:duration-[180ms] before:ease-[var(--claude-btn-spring)] peer-checked:before:translate-x-3"
+            className="claude-switch-track w-[28px] h-[16px] rounded-full bg-[var(--claude-switch-bg)] p-0.5 peer-checked:bg-[var(--claude-switch-primary-on)] peer-focus-visible:outline-2 peer-focus-visible:outline-focus peer-focus-visible:outline-offset-2 before:content-[''] before:block before:w-3 before:h-3 before:rounded-full before:bg-[var(--claude-switch-thumb)] before:shadow-xs before:transition-transform before:duration-[180ms] before:ease-[var(--claude-btn-spring)] peer-checked:before:translate-x-3"
             aria-hidden="true"
           />
           <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
         </label>
       </div>
       <ProfileUsage quota={profile.quota} state={usage.state} />
-      {active > 0 && !fromTerminal && (
-        <p className="claude-profile-note my-[5px] mb-0 text-xs text-muted">
-          {active} 个终端仍在运行，关闭后可重新登录
-        </p>
-      )}
-      {!fromTerminal && defaultActive > 0 && (
-        <p className={`${FIELD_HELP} my-[5px]`}>
-          其中 {defaultActive}{" "}
-          个工作终端仍使用普通终端的登录。若普通终端已换号，请重新打开这些会话确认身份。
-        </p>
-      )}
-      {fromTerminal && ["changed", "signed_out"].includes(profile.status) && (
-        <p className={`${FIELD_HELP} my-[5px]`}>
-          {profile.status === "changed"
-            ? "普通终端已换号，此账号暂不参与分配。新身份需单独加入。"
-            : "普通终端已退出。要继续使用此账号，请先重新登录原身份。"}
-          {active > 0 && " 原工作终端仍保留首次分配的标签。请重新打开工作会话确认身份。"}
-        </p>
-      )}
-      {!fromTerminal && profile.status === "changed" && (
-        <p className={`${FIELD_HELP} my-[5px]`}>
-          请用原账号重新登录。若要使用新的身份，请点击「登录新账号」。
-        </p>
-      )}
-      {profile.status === "duplicate" && (
-        <p className={`${FIELD_HELP} my-[5px]`}>
-          同一订阅只参与一次分配。请在此位置登录另一个账号。
-        </p>
-      )}
       {boundMismatch && (
         <p
-          className="field-help claude-exit-mismatch my-1.5 mb-0.5 px-2.5 py-1.5 rounded-xs border border-[color-mix(in_srgb,var(--warning)_35%,var(--line))] bg-[color-mix(in_srgb,var(--warning)_8%,var(--paper))] text-strong text-xs leading-[1.45]"
+          className="claude-exit-mismatch my-1.5 mb-0.5 px-2.5 py-1.5 rounded-xs border border-[color-mix(in_srgb,var(--warning)_35%,var(--line))] bg-[color-mix(in_srgb,var(--warning)_8%,var(--paper))] text-strong text-xs leading-[1.45]"
           role="status"
         >
           {boundMissing
-            ? `绑定的出口节点「${boundRaw}」在当前订阅中未找到，已阻止该账号在未知出口运行，请重新绑定。`
-            : `此账号已绑定「${matchedNode?.name || boundRaw}」，与当前活动节点「${
-                activeNode?.name || activeExitNode
-              }」不一致；请先切换节点。`}
+            ? `未找到绑定节点「${boundRaw}」`
+            : `绑定节点「${matchedNode?.name || boundRaw}」与当前「${activeNode?.name || activeExitNode}」不一致`}
         </p>
       )}
       <div className="claude-profile-actions flex items-center flex-wrap gap-y-1 gap-x-2.5 border-t border-ds-hairline pt-2 mt-1 min-w-0">
@@ -395,7 +371,7 @@ export function ProfileCard({
             onClick={() => perform(() => login(profile.id))}
           >
             <TerminalSquare size={13} />
-            {profile.status === "ready" ? "重新登录" : "打开登录终端"}
+            {profile.status === "ready" ? "重新登录" : "前往工作区登录"}
           </button>
         )}
         <button
@@ -412,24 +388,50 @@ export function ProfileCard({
             type="button"
             className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-accent gap-1`}
             disabled={busy || Boolean(environment)}
-            title="原子切换至该账号的绑定出口节点、独立 Chromium Profile 与 IDE 会话"
             onClick={() =>
-              void perform(() =>
-                change({ action: "atomic_switch", id: fromTerminal ? "default" : profile.id }),
-              )
+              void perform(async () => {
+                setSwitching(true);
+                try {
+                  await change({
+                    action: "atomic_switch",
+                    id: fromTerminal ? "default" : profile.id,
+                  });
+                  onSwitchDone?.(`已切换至「${displayName}」`);
+                } finally {
+                  setSwitching(false);
+                }
+              })
             }
           >
-            <ArrowRightLeft size={13} />
-            原子切号
+            {switching ? (
+              <LoaderCircle
+                size={13}
+                className="spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+            ) : (
+              <ArrowRightLeft size={13} aria-hidden="true" />
+            )}
+            {switching ? "切换中…" : "一键切号"}
           </button>
         )}
         {!profile.banned ? (
           <button
             type="button"
-            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-muted hover:text-danger gap-1`}
+            className="quiet-button claude-spring-press inline-flex items-center justify-center gap-1 cursor-[var(--control-cursor,pointer)] min-h-[22px] h-7 px-1.5 py-0.5 text-xs font-medium bg-transparent border-0 rounded-xs text-muted leading-[1.25] whitespace-nowrap hover:enabled:bg-hover hover:enabled:text-danger disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
             disabled={busy}
-            title="标记封禁后将停止分配，并在其他账号命中其历史出口 IP 时触发连坐预警"
-            onClick={() => void perform(() => change({ action: "mark_banned", id: profile.id }))}
+            onClick={async () => {
+              if (
+                await onConfirm({
+                  title: `将「${displayName}」标记为已封禁？`,
+                  body: "标记后将立即暂停该账号的自动调度，并在其他账号命中其历史出口 IP 时发出关联风险提醒。后续可随时解除封禁标记。",
+                  confirm: "标记封禁",
+                  danger: true,
+                })
+              ) {
+                await perform(() => change({ action: "mark_banned", id: profile.id }));
+              }
+            }}
           >
             <Ban size={12} />
             标记封禁
@@ -468,11 +470,22 @@ export function ProfileCard({
         {(profile.archived || profile.banned) && active === 0 && (
           <button
             type="button"
-            className={`${BTN_QUIET} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs text-danger gap-1`}
+            className={`${BTN_QUIET_DANGER} border-0 bg-transparent rounded-xs px-1.5 py-0.5 min-h-[22px] text-xs gap-1`}
             disabled={busy}
-            onClick={() => void perform(() => change({ action: "remove", id: profile.id }))}
+            onClick={async () => {
+              if (
+                await onConfirm({
+                  title: `永久移除账号「${displayName}」？`,
+                  body: "将从账号列表永久删除此账号记录及本地隔离登录目录，此操作不可撤销。",
+                  confirm: "永久移除",
+                  danger: true,
+                })
+              ) {
+                await perform(() => change({ action: "remove", id: profile.id }));
+              }
+            }}
           >
-            <Trash2 size={12} />
+            <Trash2 size={12} aria-hidden="true" />
             移除
           </button>
         )}
@@ -489,9 +502,9 @@ export function ProfileCard({
               撤销添加
             </button>
           )}
-        <div className="claude-exit-binding inline-flex items-center gap-1 h-[22px] pr-1 pl-2 border border-ds-card-border rounded-xs bg-paper min-w-0 max-w-full [&_.inline-select-trigger]:w-auto [&_.inline-select-trigger]:min-w-[6.5em] [&_.inline-select-trigger]:max-w-[14em] [&_.inline-select-trigger]:h-5 [&_.inline-select-trigger]:min-h-5 [&_.inline-select-trigger]:border-0 [&_.inline-select-trigger]:rounded-[4px] [&_.inline-select-trigger]:px-1 [&_.inline-select-trigger]:py-0 [&_.inline-select-trigger]:bg-transparent [&_.inline-select-trigger]:text-xs [&_.inline-select-trigger]:text-strong">
+        <div className="claude-exit-binding inline-flex items-center gap-1 h-[22px] pr-1 pl-2 border border-ds-card-border rounded-xs bg-paper min-w-0 max-w-full [&_.inline-select-trigger]:w-auto [&_.inline-select-trigger]:min-w-[6.5em] [&_.inline-select-trigger]:max-w-[14em] [&_.inline-select-trigger]:h-5 [&_.inline-select-trigger]:min-h-5 [&_.inline-select-trigger]:border-0 [&_.inline-select-trigger]:rounded-xs [&_.inline-select-trigger]:px-1 [&_.inline-select-trigger]:py-0 [&_.inline-select-trigger]:bg-transparent [&_.inline-select-trigger]:text-xs [&_.inline-select-trigger]:text-strong">
           <span
-            className="claude-handoff-tag text-2xs text-muted whitespace-nowrap"
+            className="claude-handoff-tag text-xs text-muted whitespace-nowrap"
             aria-hidden="true"
           >
             出口

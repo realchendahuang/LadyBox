@@ -174,3 +174,14 @@ func TestEntryTooBig(t *testing.T) {
 		t.Errorf("a folder holding .envrc: %q", a.asked)
 	}
 }
+
+func TestNotifyDisabledSilencesTell(t *testing.T) {
+	t.Setenv("AGENT_VM_NOTIFY", "0")
+	g, err := Load(t.TempDir(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Tell != nil {
+		t.Fatal("expected guard.Tell to be nil when AGENT_VM_NOTIFY=0")
+	}
+}

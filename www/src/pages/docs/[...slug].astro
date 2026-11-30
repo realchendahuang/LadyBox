@@ -25,16 +25,16 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
   <GoogleAnalytics />
   <meta name="description" content={page.description} />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)" />
-  <title>{page.title} · Lady Box 使用文档</title>
+  <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1a1918" media="(prefers-color-scheme: dark)" />
+  <title>{page.title} · LadyBox 使用文档</title>
   <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />
 </head>
 <body class="guide-page">
   <a class="skip-link" href="#article">跳到正文</a>
   <header class="nav wrap guide-header">
-    <a class="brand" href={base}><img src={`${base}cage-icon.png`} width="36" height="36" alt="" /><span>Lady Box</span></a>
+    <a class="brand" href={base}><img src={`${base}cage-icon.png`} width="36" height="36" alt="" /><span>LadyBox</span></a>
     <nav aria-label="网站导航"><a href={base}>官网首页</a><a href={guideURL('index')} aria-current="page">使用文档</a><a class="nav-download" href={`${base}#download`}>下载应用 ↓</a></nav>
   </header>
   <div class="guide-shell wrap">
@@ -42,11 +42,11 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
       <a class="guide-home" href={guideURL('index')}>使用文档</a>
       <div class="guide-search" hidden>
         <label for="guide-search">搜索文档</label>
-        <div class="search-field"><span aria-hidden="true">⌕</span><input id="guide-search" type="search" placeholder="试试：多账号、手机、断网" autocomplete="off" aria-controls="search-results" /><button type="button" id="clear-search" aria-label="清空搜索" hidden>×</button></div>
+        <div class="search-field"><span aria-hidden="true">⌕</span><input id="guide-search" type="search" placeholder="试试：多账号、快照、断网" autocomplete="off" aria-controls="search-results" /><button type="button" id="clear-search" aria-label="清空搜索" hidden>×</button></div>
       </div>
       <details class="guide-mobile-menu">
         <summary>浏览文档目录 <span aria-hidden="true">⌄</span></summary>
-        <nav aria-label="手机文档目录">{guideGroups.map(group => <section><h2>{group}</h2>{guidePages.filter(item => item.group === group).map(item => <a href={guideURL(item.slug)} aria-current={item.slug === page.slug ? 'page' : undefined}>{item.title}</a>)}</section>)}</nav>
+        <nav aria-label="移动端文档目录">{guideGroups.map(group => <section><h2>{group}</h2>{guidePages.filter(item => item.group === group).map(item => <a href={guideURL(item.slug)} aria-current={item.slug === page.slug ? 'page' : undefined}>{item.title}</a>)}</section>)}</nav>
       </details>
       <nav class="guide-desktop-menu" aria-label="全部章节">{guideGroups.map(group => <section><h2>{group}</h2>{guidePages.filter(item => item.group === group).map(item => <a href={guideURL(item.slug)} aria-current={item.slug === page.slug ? 'page' : undefined}>{item.title}</a>)}</section>)}</nav>
     </aside>
@@ -54,7 +54,7 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
       <section id="search-results" class="guide-results" aria-labelledby="search-title" hidden><div class="search-heading"><h2 id="search-title">搜索结果</h2><button id="close-search" type="button">返回正文</button></div><p id="search-status" role="status" aria-live="polite"></p><ul id="search-list"></ul></section>
       <article id="guide-article">
         <div class="guide-breadcrumb"><a href={guideURL('index')}>使用文档</a><span aria-hidden="true">/</span><span>{page.group}</span></div>
-        <header class="guide-title"><span class="eyebrow">LADY BOX · 使用手册</span><h1>{page.title}</h1><p>{page.description}</p></header>
+        <header class="guide-title"><span class="eyebrow">LADYBOX · 使用手册</span><h1>{page.title}</h1><p>{page.description}</p></header>
         {headings.length > 0 && <details class="article-outline" open><summary>本页内容 <span aria-hidden="true">⌄</span></summary><nav aria-label="本页目录">{headings.map(heading => <a href={`#${heading.slug}`}>{heading.text}</a>)}</nav></details>}
         <div class="guide-prose" set:html={html} />
         <nav class="guide-pagination" aria-label="前后章节">{previous ? <a href={guideURL(previous.slug)}><span>← 上一篇</span><strong>{previous.title}</strong></a> : <span />}{next && <a href={guideURL(next.slug)}><span>下一篇 →</span><strong>{next.title}</strong></a>}</nav>
@@ -62,7 +62,7 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
       </article>
     </main>
   </div>
-  <footer class="wrap guide-footer"><a href={base}>Lady Box</a><small>独立社区项目，与 Anthropic 无隶属关系。</small><a href={`${base}privacy/`}>统计与隐私</a><a href="#article">回到正文 ↑</a></footer>
+  <footer class="wrap guide-footer"><a href={base}>LadyBox</a><small>独立社区项目，与 Anthropic 无隶属关系。</small><a href={`${base}privacy/`}>统计与隐私</a><a href="#article">回到正文 ↑</a></footer>
   <script id="guide-search-data" type="application/json" set:html={JSON.stringify(search).replaceAll('<', '\\u003c')} />
   <script>
     import { animateSearchResults, initSiteMotion } from '../../scripts/cage-motion';

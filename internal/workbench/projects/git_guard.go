@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
@@ -79,7 +80,7 @@ func (s *Service) handleGitScan(c *gin.Context) {
 }
 
 func validGitField(v string, maxLen int) bool {
-	if v == "" || len(v) > maxLen {
+	if v == "" || utf8.RuneCountInString(v) > maxLen {
 		return false
 	}
 	return strings.IndexFunc(v, unicode.IsControl) < 0
@@ -93,7 +94,7 @@ func (s *Service) handleGitOverride(c *gin.Context) {
 	name := strings.TrimSpace(in.Name)
 	email := strings.TrimSpace(in.Email)
 	if !validGitField(name, 80) || !validGitField(email, 128) || !strings.Contains(email, "@") {
-		core.AbortError(c, http.StatusBadRequest, "请填写有效的虚拟 Git 姓名与邮箱（如 developer@users.noreply.github.com）")
+		core.AbortError(c, http.StatusBadRequest, "请填写有效的隔离环境 Git 姓名与邮箱（如 developer@users.noreply.github.com）")
 		return
 	}
 	acctID := strings.TrimSpace(in.AccountID)
@@ -105,7 +106,7 @@ func (s *Service) handleGitOverride(c *gin.Context) {
 		return
 	}
 	if s.deps.Guest == nil || !s.ready() {
-		core.AbortError(c, http.StatusServiceUnavailable, "请先启动工作环境后再写入盒内虚拟 Git 身份")
+		core.AbortError(c, http.StatusServiceUnavailable, "请先启动工作环境后再写入隔离环境 Git 身份")
 		return
 	}
 	var (
@@ -149,7 +150,10 @@ mv -f "$tmp" "$envfile"
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
 	if _, err := s.deps.Guest.GuestControl(ctx, script, "projects"); err != nil {
-		core.AbortError(c, http.StatusBadGateway, "写入盒内虚拟 Git 身份失败："+err.Error())
+		if s.logger != nil {
+			s.logger.Warn("write guest git identity failed", "err", err)
+		}
+		core.AbortError(c, http.StatusBadGateway, "写入隔离环境 Git 身份失败，请确认隔离环境运行正常后重试")
 		return
 	}
 	if prof := s.profile(); prof != "" {
@@ -162,7 +166,7 @@ mv -f "$tmp" "$envfile"
 			if s.logger != nil {
 				s.logger.Warn("git override record save failed", "err", err)
 			}
-			core.AbortError(c, http.StatusInternalServerError, "写入主机虚拟 Git 身份记录失败")
+			core.AbortError(c, http.StatusInternalServerError, "写入隔离环境 Git 身份记录失败")
 			return
 		}
 	}

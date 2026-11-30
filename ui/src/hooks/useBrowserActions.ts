@@ -2,8 +2,7 @@ import { type MutableRefObject, useCallback } from "react";
 import { api, normalizeURL } from "../api";
 import { isGuestLocalURL } from "../safety-state";
 import {
-  clientStorageKey,
-  splitTab,
+  useIdeStore,
   useOverlayStore,
   useWorkbenchStore,
   useWorkspaceStore,
@@ -17,34 +16,30 @@ function getErrorMessage(error: unknown): string {
 
 export interface UseBrowserActionsOptions {
   defaultHomeUrl?: string;
-  currentIncognito?: boolean;
   networkMode: string;
+  setupProxy?: boolean;
   browserActive?: string;
   tabs: WorkspaceTab[];
-  activeRef: MutableRefObject<string>;
-  lastBrowserTabRef: MutableRefObject<string>;
   browserDismissedRef: MutableRefObject<boolean>;
   remoteRef: MutableRefObject<WorkbenchRemoteHandle | null>;
+  onOpenSettingsSection?: (section: string) => void;
 }
 
-/** Provides browser tab navigation, creation, split-preview, and tab-selection callbacks. */
+/** Provides isolated browser drawer navigation, tab creation, activation, and settings routing. */
 export function useBrowserActions({
   defaultHomeUrl,
-  currentIncognito,
   networkMode,
+  setupProxy = false,
   browserActive,
   tabs,
-  activeRef,
-  lastBrowserTabRef,
   browserDismissedRef,
   remoteRef,
+  onOpenSettingsSection,
 }: UseBrowserActionsOptions) {
   const setManagementPage = useWorkbenchStore((state) => state.setManagementPage);
-  const setHome = useWorkbenchStore((state) => state.setHome);
-  const setSelectedProject = useWorkbenchStore((state) => state.setSelectedProject);
+  const setBrowserDrawerOpen = useIdeStore((state) => state.setBrowserDrawerOpen);
 
   const setTabs = useWorkspaceStore((state) => state.setTabs);
-  const setLayout = useWorkspaceStore((state) => state.setLayout);
   const setActive = useWorkspaceStore((state) => state.setActive);
   const setBrowser = useWorkspaceStore((state) => state.setBrowser);
 
@@ -65,41 +60,23 @@ export function useBrowserActions({
 
   const select = useCallback(
     async (id: string, focusContent = true) => {
+      browserDismissedRef.current = false;
       setManagementPage("");
-      const currentTabs = useWorkspaceStore.getState().tabs;
-      const tab = currentTabs.find((t) => t.id === id);
-      if (tab && tab.kind !== "terminal") browserDismissedRef.current = false;
-      setHome(false);
-      if (tab?.kind === "browser-settings") setLayout({ active: id });
-      else setActive(id);
-      if (!tab?.incognito) {
-        try {
-          localStorage.setItem(clientStorageKey("cage-active"), id);
-        } catch {
-          // Optional persistence.
-        }
-      }
-      if (tab?.kind === "terminal" && tab.workspace) setSelectedProject(tab.workspace);
-      if (tab && tab.kind !== "terminal") {
-        try {
-          await api("/browser/activate", { id });
-          if (activeRef.current === id) {
-            setBrowser((previous) => ({ ...previous, active: id }));
-            if (focusContent) remoteRef.current?.focus();
-          }
-        } catch (error) {
-          notify(getErrorMessage(error));
-        }
+      setBrowserDrawerOpen(true);
+      setActive(id);
+      try {
+        await api("/browser/activate", { id });
+        setBrowser((previous) => ({ ...previous, active: id }));
+        if (focusContent) remoteRef.current?.focus();
+      } catch (error) {
+        notify(getErrorMessage(error));
       }
     },
     [
-      setManagementPage,
       browserDismissedRef,
-      setHome,
-      setLayout,
+      setManagementPage,
+      setBrowserDrawerOpen,
       setActive,
-      setSelectedProject,
-      activeRef,
       setBrowser,
       remoteRef,
       notify,
@@ -107,16 +84,13 @@ export function useBrowserActions({
   );
 
   const openBrowserPage = useCallback(
-    async (
-      url = defaultHomeUrl || "https://www.bing.com/",
-      incognito = Boolean(currentIncognito),
-    ) => {
+    async (url = defaultHomeUrl || "https://www.bing.com/", incognito = false) => {
       browserDismissedRef.current = false;
       const result = await action<BrowserActionResult>("/browser/new", { url, incognito });
       if (result?.id) {
         const resultId = result.id;
         setManagementPage("");
-        setHome(false);
+        setBrowserDrawerOpen(true);
         setTabs((list) =>
           list.some((t) => t.id === resultId)
             ? list
@@ -126,28 +100,27 @@ export function useBrowserActions({
                   id: resultId,
                   incognito,
                   kind: "web",
-                  url,
-                  title: "新标签页",
+                  url: result.url || url,
+                  title: result.title || "新标签页",
                 },
               ],
         );
+        setBrowser((previous) => ({ ...previous, active: resultId }));
         setActive(resultId);
       }
       return result;
     },
     [
       defaultHomeUrl,
-      currentIncognito,
       browserDismissedRef,
       action,
       setManagementPage,
-      setHome,
+      setBrowserDrawerOpen,
       setTabs,
+      setBrowser,
       setActive,
     ],
   );
-
-  const newPage = useCallback(() => openBrowserPage(), [openBrowserPage]);
 
   const showBrowserResult = useCallback(
     (result?: WorkspaceTab | BrowserActionResult | null) => {
@@ -159,77 +132,24 @@ export function useBrowserActions({
       };
       browserDismissedRef.current = false;
       setManagementPage("");
-      setHome(false);
+      setBrowserDrawerOpen(true);
       setTabs((previous) =>
         previous.some((tab) => tab.id === nextTab.id)
           ? previous.map((tab) => (tab.id === nextTab.id ? { ...tab, ...nextTab } : tab))
           : [...previous, nextTab],
       );
-      setLayout({ active: nextTab.id });
+      setBrowser((previous) => ({ ...previous, active: nextTab.id }));
+      setActive(nextTab.id);
     },
-    [browserDismissedRef, setManagementPage, setHome, setTabs, setLayout],
-  );
-
-  const splitBrowserBesideTerminal = useCallback(
-    (terminalTabId: string, result?: WorkspaceTab | BrowserActionResult | null) => {
-      if (!result?.id) return;
-      const nextTab: WorkspaceTab = {
-        ...result,
-        id: result.id,
-        kind: result.kind || "web",
-      };
-      browserDismissedRef.current = false;
-      setManagementPage("");
-      setHome(false);
-      const currentTabs = useWorkspaceStore.getState().tabs;
-      const mergedTabs = currentTabs.some((tab) => tab.id === nextTab.id)
-        ? currentTabs.map((tab) => (tab.id === nextTab.id ? { ...tab, ...nextTab } : tab))
-        : [...currentTabs, nextTab];
-      setTabs(mergedTabs);
-      setLayout((previous) =>
-        splitTab({ ...previous, active: terminalTabId }, mergedTabs, nextTab.id, "right"),
-      );
-    },
-    [browserDismissedRef, setManagementPage, setHome, setTabs, setLayout],
-  );
-
-  const previewLocalURL = useCallback(
-    async (terminalTabId: string, url: string) => {
-      const normalized = url.replace(/\/+$/, "");
-      const existing = useWorkspaceStore
-        .getState()
-        .tabs.find(
-          (tab) =>
-            tab.kind !== "terminal" &&
-            !tab.incognito &&
-            typeof tab.url === "string" &&
-            tab.url.replace(/\/+$/, "") === normalized,
-        );
-      if (existing?.id) {
-        await action("/browser/activate", { id: existing.id });
-        splitBrowserBesideTerminal(terminalTabId, existing);
-        return;
-      }
-      const result = await action<BrowserActionResult>("/browser/new", { url, incognito: false });
-      if (result?.id) {
-        splitBrowserBesideTerminal(terminalTabId, {
-          ...result,
-          kind: "web",
-          url,
-          incognito: false,
-          title: url.replace(/^https?:\/\//, ""),
-        });
-      }
-    },
-    [action, splitBrowserBesideTerminal],
+    [browserDismissedRef, setManagementPage, setBrowserDrawerOpen, setTabs, setBrowser, setActive],
   );
 
   const openBrowserSettings = useCallback(
-    async (section = "general") => {
-      const result = await action<BrowserActionResult>("/browser/settings", { mode: section });
-      if (result) showBrowserResult(result);
+    (section = "general") => {
+      onOpenSettingsSection?.(section);
+      setManagementPage("browser-settings");
     },
-    [action, showBrowserResult],
+    [onOpenSettingsSection, setManagementPage],
   );
 
   const openInternalPage = useCallback(
@@ -246,13 +166,31 @@ export function useBrowserActions({
     [showBrowserResult, openBrowserPage],
   );
 
-  const openBrowser = useCallback(() => {
-    const tab =
-      tabs.find((t) => t.id === lastBrowserTabRef.current && t.kind !== "terminal") ||
-      tabs.find((t) => t.id === browserActive && t.kind !== "terminal") ||
-      tabs.find((t) => t.kind !== "terminal");
-    return tab ? select(tab.id) : newPage();
-  }, [tabs, lastBrowserTabRef, browserActive, select, newPage]);
+  const openBrowser = useCallback(async () => {
+    setManagementPage("");
+    setBrowserDrawerOpen(true);
+    const tab = tabs.find((t) => t.id === browserActive) || tabs[0];
+    if (tab) {
+      await select(tab.id);
+      return;
+    }
+    await openBrowserPage(
+      setupProxy || networkMode !== "open"
+        ? "about:blank"
+        : defaultHomeUrl || "https://www.bing.com/",
+      false,
+    );
+  }, [
+    setManagementPage,
+    setBrowserDrawerOpen,
+    tabs,
+    browserActive,
+    select,
+    openBrowserPage,
+    setupProxy,
+    networkMode,
+    defaultHomeUrl,
+  ]);
 
   const navigate = useCallback(
     async (id: string, address: string) => {
@@ -262,11 +200,27 @@ export function useBrowserActions({
             address.trim(),
           );
         if (internal) {
-          await openBrowserSettings(internal[1] || "general");
+          openBrowserSettings(internal[1] || "general");
           return;
         }
         const url = normalizeURL(address);
         if (networkMode !== "open" && !isGuestLocalURL(url)) {
+          if (setupProxy) {
+            const isClaudeHost = (() => {
+              try {
+                const host = new URL(url).hostname.toLowerCase();
+                return host === "claude.ai" || host.endsWith(".claude.ai");
+              } catch {
+                return false;
+              }
+            })();
+            notify(
+              isClaudeHost
+                ? "当前未配置代理，环境处于离线模式；前往「设置 → 网络与代理」配置节点后即可访问 claude.ai。"
+                : "当前未配置代理，环境处于离线模式；前往「设置 → 网络与代理」配置节点后即可访问外部网站。",
+            );
+            return;
+          }
           setSafetyOpen(true);
           notify("请先完成关键检查，再访问外部网站。");
           return;
@@ -277,17 +231,14 @@ export function useBrowserActions({
         notify(getErrorMessage(error));
       }
     },
-    [openBrowserSettings, networkMode, setSafetyOpen, notify, action, remoteRef],
+    [openBrowserSettings, networkMode, setupProxy, setSafetyOpen, notify, action, remoteRef],
   );
 
   return {
     action,
     select,
     openBrowserPage,
-    newPage,
     showBrowserResult,
-    splitBrowserBesideTerminal,
-    previewLocalURL,
     openBrowserSettings,
     openInternalPage,
     openSettingsPageResult,

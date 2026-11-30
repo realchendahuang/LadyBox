@@ -3,8 +3,9 @@ import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { native } from "./api";
 import { queryClient } from "./api/query-client";
-import { DiagnosticBoundary } from "./diagnostic-settings";
+import { DiagnosticBoundary } from "./components/DiagnosticBoundary";
 import { installDiagnostics } from "./diagnostics";
+import { installFocusModality } from "./focus-modality";
 import { IconHints } from "./icon-hints";
 import { ClientRoot } from "./remote-hosts";
 import "./styles/app.css";
@@ -13,6 +14,7 @@ const Workbench = lazy(() => import("./App"));
 
 export function installDesktopNativeBridge(): void {
   installDiagnostics();
+  installFocusModality();
   // Keep the native menu usable while the workbench is loading or disconnected.
   window.cageNativeAction = (command: string) => {
     if (window.cageWorkbenchAction) return window.cageWorkbenchAction(command);

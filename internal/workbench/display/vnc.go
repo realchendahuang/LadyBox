@@ -31,7 +31,20 @@ func (s *Service) vncCredentials(c *gin.Context) {
 }
 
 func (s *Service) vnc(c *gin.Context) {
-	if s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
+	if s.deps.Runtime == nil {
+		core.AbortError(c, http.StatusConflict, "环境尚未就绪")
+		return
+	}
+	if !websocket.IsWebSocketUpgrade(c.Request) {
+		core.AbortError(c, http.StatusBadRequest, "需要 WebSocket 连接")
+		return
+	}
+	expectedOrigin := s.origin()
+	if expectedOrigin == "" || c.GetHeader("Origin") != expectedOrigin {
+		core.AbortErrorCode(c, http.StatusForbidden, "origin_refused", "Origin refused")
+		return
+	}
+	if !s.deps.Runtime.IsReady() {
 		core.AbortError(c, http.StatusConflict, "环境尚未就绪")
 		return
 	}
@@ -45,7 +58,7 @@ func (s *Service) vnc(c *gin.Context) {
 	address := "127.0.0.1:15900"
 	dialer, ok := s.deps.Guest.(core.GuestTCPDialer)
 	if !ok {
-		core.AbortError(c, http.StatusBadGateway, "客机画面通道未就绪")
+		core.AbortError(c, http.StatusBadGateway, "隔离环境画面通道未就绪")
 		return
 	}
 	remote, err := dialer.DialGuestTCP(c.Request.Context(), address)

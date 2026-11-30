@@ -22,6 +22,7 @@ export interface ClaudeExitAlert {
 
 export interface ClaudeAccountProfile {
   id: string;
+  profile_id?: string;
   identity?: string;
   email: string;
   label?: string;
@@ -97,6 +98,11 @@ export interface ClaudeAccountsPanelProps {
   store: UseClaudeAccountsResult;
   running: boolean;
   environmentBusy: boolean;
+  setupProxy?: boolean;
+  onConfigureProxy?: () => void;
+  onStartEnvironment?: () => void | Promise<void>;
+  activeProviderName?: string;
+  onOpenProviders?: () => void;
   tabs: ClaudeAccountsTabLike[];
   login: (id?: string) => Promise<unknown>;
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;

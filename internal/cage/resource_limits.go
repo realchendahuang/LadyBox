@@ -45,14 +45,27 @@ func (a ResourceAllocation) Limits() (memory, cpus int, err error) {
 
 func LoadResourceAllocation(configPath string) (ResourceAllocation, error) {
 	a := ResourceAllocation{Automatic: true}
-	b, err := os.ReadFile(ResourceAllocationPath(configPath))
+	path := ResourceAllocationPath(configPath)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return a, nil
 	}
 	if err != nil {
 		return a, err
 	}
+	if IsEmptyJSON(b) {
+		if _, qErr := QuarantineCorruptJSON(path); qErr != nil {
+			return a, qErr
+		}
+		return ResourceAllocation{Automatic: true}, nil
+	}
 	if err = json.Unmarshal(b, &a); err != nil {
+		if IsCorruptJSON(err) {
+			if _, qErr := QuarantineCorruptJSON(path); qErr != nil {
+				return a, qErr
+			}
+			return ResourceAllocation{Automatic: true}, nil
+		}
 		return a, err
 	}
 	return a, nil

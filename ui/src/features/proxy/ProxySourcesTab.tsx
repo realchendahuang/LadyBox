@@ -1,10 +1,21 @@
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
+import {
+  Download,
+  FileText,
+  Globe2,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useRef } from "react";
 import { InlineSelect } from "../../inline-select";
 import { BTN_BASE, BTN_ICON, BTN_PRIMARY, INPUT_BASE, TEXTAREA_BASE } from "../../panel-helpers";
 import { ProxyYAMLInput } from "../../proxy-yaml-input";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
+import { SettingsSegmented } from "../settings/SettingsPrimitives";
 import {
+  createEmptySourceForm,
   EMPTY_FORM,
   EMPTY_MANUAL,
   IMPORT_LABEL_CLASS,
@@ -14,7 +25,6 @@ import {
   SOURCE_MODES,
   type SourceFormState,
   type SourceMode,
-  TAB_BAR_CLASS,
   usageLabel,
 } from "./types";
 
@@ -58,11 +68,39 @@ export function ProxySourcesTab({
 }: ProxySourcesTabProps) {
   const manualSSH = manual.type === "ssh";
   const manualValid = isManualNodeValid(manual);
+  const formRef = useRef<HTMLFormElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const formOpenKey = form ? (form.id ? `edit:${form.id}` : "new") : "";
+
+  useEffect(() => {
+    if (!formOpenKey) return;
+    formRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    if (formOpenKey === "new") {
+      nameInputRef.current?.focus();
+    }
+  }, [formOpenKey]);
+
+  const submitDisabled =
+    !form ||
+    busy ||
+    readingFile ||
+    (!form.id &&
+      (mode === "url"
+        ? !form.url || !form.name
+        : mode === "file"
+          ? !form.content.trim() || !form.name
+          : !manualValid));
+
+  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitDisabled) return;
+    onSubmit();
+  };
 
   return (
     <>
       <div className="proxy-toolbar flex items-center gap-1.5 my-2 flex-wrap">
-        <span className="mr-auto text-muted text-xs">
+        <span className="mr-auto text-muted text-xs tabular-nums">
           {proxy.sources.length} 个来源 · {nodeCount} 个节点
         </span>
         <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-muted">
@@ -78,7 +116,7 @@ export function ProxySourcesTab({
           className={BTN_BASE}
           disabled={busy}
           onClick={() => {
-            onFormChange({ ...EMPTY_FORM });
+            onFormChange(createEmptySourceForm(proxy.active));
             onModeChange("url");
           }}
         >
@@ -96,7 +134,7 @@ export function ProxySourcesTab({
           >
             <div className="flex-1 min-w-0 [overflow-wrap:anywhere]">
               <strong className="block text-base text-strong">{src.name}</strong>
-              <small className="block text-muted text-xs mt-0.5">
+              <small className="block text-muted text-xs tabular-nums mt-0.5">
                 {src.remote ? src.host : "本地导入"} · {src.nodes.length} 节点 ·{" "}
                 {src.interval_hours && src.remote ? `每 ${src.interval_hours}h 更新` : "手动更新"}
                 {" · "}更新于 {new Date(src.updated_at).toLocaleString()}
@@ -109,7 +147,7 @@ export function ProxySourcesTab({
               )}
               {src.skipped && src.skipped.length > 0 && (
                 <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
-                  <summary className="cursor-pointer text-muted">
+                  <summary className="cursor-[var(--control-cursor,default)] text-muted tabular-nums">
                     已导入 {src.nodes.length} 个节点，跳过 {src.skipped.length} 个 · 查看原因
                   </summary>
                   <ul className="mt-1 mb-0 pl-[18px]">
@@ -167,11 +205,12 @@ export function ProxySourcesTab({
                 onClick={async () => {
                   if (
                     await onConfirm({
-                      title: `删除来源“${src.name}”？`,
+                      title: `删除来源「${src.name}」？`,
                       body: src.nodes.some((n) => n.id === proxy.selected)
-                        ? "当前节点来自此来源。删除后 Lady Box 会保持离线，直到你选择其他节点。"
+                        ? "当前节点来自此来源。删除后 LadyBox 会保持离线，直到你选择其他节点。"
                         : "将移除此来源及其节点，本地项目文件不受影响。",
                       confirm: "删除来源",
+                      danger: true,
                     })
                   ) {
                     onMutate("delete", { id: src.id });
@@ -185,30 +224,76 @@ export function ProxySourcesTab({
         );
       })}
 
+      {proxy.sources.length === 0 && !form && (
+        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-3 border border-dashed border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)]/60 text-center">
+          <Download size={20} className="text-muted" aria-hidden="true" />
+          <strong className="block text-sm font-medium text-strong">尚未添加代理来源</strong>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              className={BTN_PRIMARY}
+              disabled={busy}
+              onClick={() => {
+                onFormChange(createEmptySourceForm(proxy.active));
+                onModeChange("url");
+              }}
+            >
+              <Globe2 size={14} aria-hidden="true" />
+              导入订阅链接
+            </button>
+            <button
+              type="button"
+              className={BTN_BASE}
+              disabled={busy}
+              onClick={() => {
+                onFormChange(createEmptySourceForm(proxy.active));
+                onModeChange("file");
+              }}
+            >
+              <FileText size={14} aria-hidden="true" />
+              导入配置文件
+            </button>
+            <button
+              type="button"
+              className={BTN_BASE}
+              disabled={busy}
+              onClick={() => {
+                onFormChange(createEmptySourceForm(proxy.active));
+                onModeChange("manual");
+              }}
+            >
+              <Plus size={14} aria-hidden="true" />
+              手动添加节点
+            </button>
+          </div>
+        </div>
+      )}
+
       {form && (
-        <div className="proxy-import mt-3 px-5 py-4 border border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)] shadow-xs [&_.proxy-tabs]:mt-0 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-md [&_.inline-select-trigger]:bg-input [&_.inline-select-trigger]:text-ink [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal">
+        <form
+          ref={formRef}
+          onSubmit={handleFormSubmit}
+          className="proxy-import mt-3 px-5 py-4 border border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)] shadow-xs [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-md [&_.inline-select-trigger]:bg-input [&_.inline-select-trigger]:text-ink [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal"
+        >
           <h4 className="mt-0 mx-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
           {!form.id && (
-            <div className={TAB_BAR_CLASS}>
-              {SOURCE_MODES.map(([id, label]) => (
-                <button
-                  type="button"
-                  key={id}
-                  className={mode === id ? "selected" : ""}
-                  onClick={() => {
-                    onModeChange(id);
-                    onFormChange((old) => (old ? { ...old, content: "", url: "" } : old));
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="mb-3">
+              <SettingsSegmented
+                ariaLabel="导入方式"
+                value={mode}
+                options={SOURCE_MODES.map(([value, label]) => ({ value, label }))}
+                onChange={(next) => {
+                  onModeChange(next);
+                  onFormChange((old) => (old ? { ...old, content: "", url: "" } : old));
+                }}
+              />
             </div>
           )}
 
           <label className={IMPORT_LABEL_CLASS}>
             来源名称
             <input
+              ref={nameInputRef}
               value={form.name}
               maxLength={100}
               onChange={(e) => onFormChange({ ...form, name: e.target.value })}
@@ -261,7 +346,7 @@ export function ProxySourcesTab({
                     checked={form.host_download}
                     onChange={(e) => onFormChange({ ...form, host_download: e.target.checked })}
                   />
-                  通过主机网络下载这份订阅（首次尚未配置代理时勾选）
+                  通过主机网络下载
                 </label>
               )}
             </>
@@ -298,6 +383,7 @@ export function ProxySourcesTab({
                   <input
                     value={manual.name}
                     onChange={(e) => onManualChange({ ...manual, name: e.target.value })}
+                    placeholder="例如：日本节点"
                     className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
                   />
                 </label>
@@ -333,7 +419,7 @@ export function ProxySourcesTab({
                   <input
                     value={manual.server}
                     onChange={(e) => onManualChange({ ...manual, server: e.target.value })}
-                    placeholder="域名或 IP"
+                    placeholder="代理服务器域名或 IP"
                     className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
                   />
                 </label>
@@ -438,9 +524,9 @@ export function ProxySourcesTab({
                     </>
                   )}
                   <label className={IMPORT_LABEL_CLASS}>
-                    服务器公钥（可选，建议填写）
+                    服务器公钥（可选）
                     <textarea
-                      aria-label="服务器公钥（可选，建议填写）"
+                      aria-label="服务器公钥（可选）"
                       value={manual.hostKey}
                       rows={2}
                       spellCheck={false}
@@ -467,25 +553,18 @@ export function ProxySourcesTab({
             >
               取消
             </button>
-            <button
-              type="button"
-              className={BTN_PRIMARY}
-              disabled={
-                busy ||
-                readingFile ||
-                (!form.id &&
-                  (mode === "url"
-                    ? !form.url || !form.name
-                    : mode === "file"
-                      ? !form.content.trim() || !form.name
-                      : !manualValid))
-              }
-              onClick={onSubmit}
-            >
-              {form.id ? "保存来源" : "导入并验证"}
+            <button type="submit" className={BTN_PRIMARY} disabled={submitDisabled}>
+              {busy && (
+                <LoaderCircle
+                  size={13}
+                  className="spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              )}
+              {busy ? (form.id ? "保存中…" : "导入验证中…") : form.id ? "保存来源" : "导入并验证"}
             </button>
           </div>
-        </div>
+        </form>
       )}
     </>
   );

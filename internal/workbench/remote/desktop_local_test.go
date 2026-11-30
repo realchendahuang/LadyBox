@@ -350,3 +350,72 @@ func TestDesktopLocalAuthenticatedViewAndIdleExit(t *testing.T) {
 		t.Fatalf("released controller record still exists: %v", err)
 	}
 }
+
+// A desktop-launched local controller (bearing CAGE_DESKTOP_START_ID) kept alive across
+// a prior "keep running and quit" session must be adopted on reattach so a subsequent
+// idle or stop-and-quit exit releases it cleanly without leaving an orphan process.
+func TestDesktopLocalAdoptsDesktopLaunchedControllerAndReleasesIdle(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "local")
+	config := filepath.Join(profile, "config.json")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestServeShutdownHandoff$", "-test.timeout=25s")
+	cmd.Env = append(os.Environ(),
+		"CAGE_TEST_SHUTDOWN_CONFIG="+config,
+		"CAGE_DESKTOP_START_ID=prior-desktop-launch-token",
+	)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var waitErr error
+	go func() { waitErr = cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	})
+	d := NewDesktopLocalController(config, exe)
+	var st DesktopLocalStatus
+	for {
+		st, err = d.Status(ctx)
+		if err == nil && st.Known && st.ServiceRunning {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("controller did not start")
+		case <-done:
+			t.Fatal("controller exited", waitErr)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	session, err := d.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := d.Status(ctx)
+	if err != nil || !after.ServiceRunning {
+		t.Fatalf("expected controller running before ReleaseOwnedIdle: %+v %v", after, err)
+	}
+	released, err := d.ReleaseOwnedIdle(ctx, after)
+	if err != nil || !released {
+		t.Fatalf("adopted desktop-launched idle controller was not released: released=%v err=%v", released, err)
+	}
+	<-done
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "control.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("released controller record still exists: %v", err)
+	}
+}

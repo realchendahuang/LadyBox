@@ -54,6 +54,7 @@ type ClientMessage struct {
 // HelloPayload is sent immediately upon establishing /api/control/ws.
 type HelloPayload struct {
 	Protocol        int    `json:"protocol"`
+	Epoch           string `json:"epoch,omitempty"`
 	HeadSeq         uint64 `json:"head_seq"`
 	OldestSeq       uint64 `json:"oldest_seq"`
 	ResumedFrom     uint64 `json:"resumed_from,omitempty"`

@@ -270,3 +270,129 @@ func TestCrossDayRotatesSmallActiveFile(t *testing.T) {
 		t.Fatal("small active file did not rotate across days")
 	}
 }
+
+func TestRedactScrubsCompoundGLMTokensAndRegisteredSecrets(t *testing.T) {
+	glmKey := "0123456789abcdef0123456789abcdef.AbCdEfGh12345678"
+	out := Redact("provider failed with raw key " + glmKey + " in body")
+	if strings.Contains(out, "0123456789abcdef") || strings.Contains(out, "AbCdEfGh12345678") {
+		t.Fatalf("GLM compound token leaked after redaction: %q", out)
+	}
+	if !strings.Contains(out, "[redacted token]") {
+		t.Fatalf("expected [redacted token] placeholder, got %q", out)
+	}
+
+	customSecret := "volc-ark-nonstandard-secret-99887766"
+	RegisterSecretSource("test-provider-owner", []string{customSecret})
+	t.Cleanup(func() { UnregisterSecretSource("test-provider-owner") })
+
+	scrubbed := Redact("upstream rejected " + customSecret + " during handshake")
+	if strings.Contains(scrubbed, customSecret) || !strings.Contains(scrubbed, "[redacted token]") {
+		t.Fatalf("registered provider secret leaked: %q", scrubbed)
+	}
+
+	UnregisterSecretSource("test-provider-owner")
+	afterUnreg := Redact("plain text " + customSecret)
+	if !strings.Contains(afterUnreg, customSecret) {
+		t.Fatalf("secret source was not removed on unregister: %q", afterUnreg)
+	}
+}
+
+func TestRedactAlignsWithSlogFieldsRelativeQueryKeysAndPrefixlessTokens(t *testing.T) {
+	samples := []struct {
+		name   string
+		input  string
+		secret string
+	}{
+		{"auth_token", "auth_token=myAuthSecret12345 failed", "myAuthSecret12345"},
+		{"auth-token", "auth-token: dashAuthSecret67890", "dashAuthSecret67890"},
+		{"session_token", "session_token=sessSecret998877", "sessSecret998877"},
+		{"csrf_token", `{"csrf_token":"csrfSecret112233"}`, "csrfSecret112233"},
+		{"access_key", "access_key=awsAccessSecret4455", "awsAccessSecret4455"},
+		{"secret_key", "secret_key=awsSecretMaterial6677", "awsSecretMaterial6677"},
+		{"x-goog-api-key", "x-goog-api-key: googHeaderSecret8899", "googHeaderSecret8899"},
+		{"anthropic-api-key", "anthropic-api-key: anthHeaderSecret0011", "anthHeaderSecret0011"},
+		{"relative query ?key=", "GET /v1beta/models?key=relQueryKeySecret42&alt=json HTTP/1.1", "relQueryKeySecret42"},
+		{"relative query &key=", "POST /v1/chat?model=fast&key=relAmpKeySecret99 HTTP/1.1", "relAmpKeySecret99"},
+		{"prefixless Google AIza key", "upstream rejected AIzaSyDummyGoogleKey1234567890abcdefghi in payload", "AIzaSyDummyGoogleKey1234567890abcdefghi"},
+		{"prefixless AWS AKIA key", "iam failed for AKIAIOSFODNN7EXAMPLE in region", "AKIAIOSFODNN7EXAMPLE"},
+	}
+	for _, tc := range samples {
+		t.Run(tc.name, func(t *testing.T) {
+			out := Redact(tc.input)
+			if strings.Contains(out, tc.secret) {
+				t.Fatalf("secret %q leaked in Redact(%q) => %q", tc.secret, tc.input, out)
+			}
+		})
+	}
+
+	// Verify GuestRunner Python re compiles and applies all updated patterns cleanly.
+	if runtime.GOOS != "windows" {
+		if _, err := exec.LookPath("python3"); err == nil {
+			script := filepath.Join(t.TempDir(), "runner.py")
+			_ = os.WriteFile(script, []byte(GuestRunner()), 0o600)
+			cmd := exec.Command("python3", script, "/bin/sh", "-c",
+				`printf 'x-goog-api-key: pyGoogKey9988\nGET /v1/test?key=pyRelSecret77&x=1\nAIzaSyDummyGoogleKey1234567890abcdefghi AKIAIOSFODNN7EXAMPLE\nsafe-marker\n'`)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("GuestRunner python3 execution failed: %v\n%s", err, out)
+			}
+			text := string(out)
+			for _, leaked := range []string{"pyGoogKey9988", "pyRelSecret77", "AIzaSyDummyGoogleKey1234567890abcdefghi", "AKIAIOSFODNN7EXAMPLE"} {
+				if strings.Contains(text, leaked) {
+					t.Fatalf("GuestRunner leaked %q: %s", leaked, text)
+				}
+			}
+			if !strings.Contains(text, "safe-marker") {
+				t.Fatalf("GuestRunner dropped safe output: %s", text)
+			}
+		}
+	}
+}
+
+func TestExportWithOptionsIncludesRedactedRuntimeStatusJSON(t *testing.T) {
+	profile := t.TempDir()
+	s := New(profile)
+	rawStatus := []byte(`{
+  "guest_services": {"ws-ide": "active", "ws-audio": "active"},
+  "providers": {"active_mode": "provider", "api_key": "must-not-leak-key", "note": "user@example.com 203.0.113.5"},
+  "proxy": {"configured": true}
+}`)
+	var bundle bytes.Buffer
+	if err := s.ExportWithOptions(&bundle, "test", ExportOptions{
+		GuestLogs:     []byte("=== ws-audio ===\naudio started"),
+		GuestState:    "collected",
+		RuntimeStatus: rawStatus,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(bundle.Bytes()), int64(bundle.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, f := range archive.File {
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r)
+		_ = r.Close()
+		files[f.Name] = string(b)
+	}
+	statusBody, ok := files["runtime/status.json"]
+	if !ok {
+		t.Fatalf("expected runtime/status.json in archive, got files: %v", files)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(statusBody), &parsed); err != nil {
+		t.Fatalf("runtime/status.json is not valid JSON: %v\n%s", err, statusBody)
+	}
+	for _, secret := range []string{"must-not-leak-key", "user@example.com", "203.0.113.5"} {
+		if strings.Contains(statusBody, secret) {
+			t.Fatalf("runtime/status.json leaked %q: %s", secret, statusBody)
+		}
+	}
+	if !strings.Contains(files["manifest.json"], `"runtime_status": "included"`) {
+		t.Fatalf("manifest missing runtime_status flag: %s", files["manifest.json"])
+	}
+}

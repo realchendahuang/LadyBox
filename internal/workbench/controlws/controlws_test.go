@@ -118,18 +118,33 @@ func TestControlWSFreshConnectLiveAndReplay(t *testing.T) {
 		t.Fatalf("expected heartbeat pong, got %+v", hb)
 	}
 
-	// Reconnect with ?since=1 replays seq 2 and seq 3 without truncation.
-	ws2 := dialControlWS(t, origin, "?since=1")
+	// Reconnect with matching ?epoch & ?since=1 replays seq 2 and seq 3 without truncation.
+	ws2 := dialControlWS(t, origin, "?since=1&epoch="+hp.Epoch)
 	hello2 := readEnvelope(t, ws2)
 	var hp2 HelloPayload
 	_ = json.Unmarshal(hello2.Payload, &hp2)
-	if hp2.ResumedFrom != 1 || hp2.ReplayTruncated || hp2.HeadSeq != 3 {
+	if hp2.Epoch == "" || hp2.Epoch != hp.Epoch || hp2.ResumedFrom != 1 || hp2.ReplayTruncated || hp2.Reset || hp2.HeadSeq != 3 {
 		t.Fatalf("unexpected resume hello: %+v", hp2)
 	}
 	r2 := readEnvelope(t, ws2)
 	r3 := readEnvelope(t, ws2)
 	if r2.Seq != 2 || r3.Seq != 3 {
 		t.Fatalf("unexpected replay sequence: %d, %d", r2.Seq, r3.Seq)
+	}
+
+	// Reconnect with mismatched ?epoch=stale while since <= head still forces reset=true & full snapshot replay.
+	wsEpochMismatch := dialControlWS(t, origin, "?since=2&epoch=stale-previous-hub-epoch")
+	helloEpoch := readEnvelope(t, wsEpochMismatch)
+	var hpEpoch HelloPayload
+	_ = json.Unmarshal(helloEpoch.Payload, &hpEpoch)
+	if !hpEpoch.Reset || !hpEpoch.ReplayTruncated || hpEpoch.Epoch != hp.Epoch {
+		t.Fatalf("expected reset=true & replay_truncated=true on epoch mismatch, got %+v", hpEpoch)
+	}
+	m1 := readEnvelope(t, wsEpochMismatch)
+	m2 := readEnvelope(t, wsEpochMismatch)
+	m3 := readEnvelope(t, wsEpochMismatch)
+	if m1.Seq != 1 || m2.Seq != 2 || m3.Seq != 3 {
+		t.Fatalf("expected full latest snapshot replay on epoch mismatch, got seqs %d,%d,%d", m1.Seq, m2.Seq, m3.Seq)
 	}
 
 	// Push 4 more events so ring buffer (size 4) holds [4,5,6,7], evicting 1..3.
@@ -199,7 +214,7 @@ func TestControlWSOpenAPISchemasAndSlowClientEviction(t *testing.T) {
 	}
 
 	// Verify slow subscriber eviction without blocking Publish.
-	cl, _, _ := hub.subscribe(0, nil, "local")
+	cl, _, _ := hub.subscribe(0, "", nil, "local")
 	if cl == nil {
 		t.Fatal("subscribe returned nil")
 	}

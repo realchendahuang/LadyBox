@@ -56,7 +56,7 @@ func (s *Service) LinuxPathHasPrefix(path, prefix string) bool {
 
 func (s *Service) handleGetGuestProfile(c *gin.Context) {
 	if !s.hasTrustedView(c) {
-		core.AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请在已信任的 Cage 窗口配置客机")
+		core.AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请在已信任的 LadyBox 窗口配置隔离环境")
 		return
 	}
 	p, err := guestprofile.Load(s.profile)
@@ -79,7 +79,7 @@ func (s *Service) handleGetGuestProfile(c *gin.Context) {
 
 func (s *Service) handlePreviewGuestProfile(c *gin.Context) {
 	if !s.hasTrustedView(c) {
-		core.AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请在已信任的 Cage 窗口配置客机")
+		core.AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请在已信任的 LadyBox 窗口配置隔离环境")
 		return
 	}
 	var options guestprofile.Options
@@ -111,7 +111,7 @@ func (s *Service) prepareGuestProfile(options *guestprofile.Options) error {
 			return err
 		}
 		if options.GPUBackend == "virgl" && runtime.GOOS != "linux" {
-			return errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机")
+			return errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 隔离环境")
 		}
 	}
 	p, err := guestprofile.Load(s.profile)

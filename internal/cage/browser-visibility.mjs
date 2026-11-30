@@ -35,6 +35,15 @@ export class BrowserVisibility {
   }
 
   async setBounds(windowId, bounds) {
+    const hasExplicitGeometry =
+      bounds.left !== undefined ||
+      bounds.top !== undefined ||
+      bounds.width !== undefined ||
+      bounds.height !== undefined;
+    const before = await this.cdp("Browser.getWindowBounds", { windowId }).catch(() => null);
+    if (before?.bounds?.windowState === bounds.windowState && !hasExplicitGeometry) {
+      return;
+    }
     await this.cdp("Browser.setWindowBounds", { windowId, bounds });
     // The CDP reply can precede the window manager's state transition.
     // Fullscreen/minimized changes must observe the intermediate normal state.
@@ -42,6 +51,16 @@ export class BrowserVisibility {
       const current = await this.cdp("Browser.getWindowBounds", { windowId });
       if (current.bounds.windowState === bounds.windowState) return;
       await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const final = await this.cdp("Browser.getWindowBounds", { windowId }).catch(() => null);
+    if (final?.bounds?.windowState === bounds.windowState) return;
+    // Openbox forces normal windows to maximized; tolerate maximized when transitioning
+    // through normal or restoring fullscreen so /visibility does not spuriously return 400.
+    if (
+      (bounds.windowState === "normal" || bounds.windowState === "fullscreen") &&
+      (final?.bounds?.windowState === "maximized" || final?.bounds?.windowState === "fullscreen")
+    ) {
+      return;
     }
     throw new Error("Browser window did not change state");
   }

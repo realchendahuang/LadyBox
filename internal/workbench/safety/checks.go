@@ -93,14 +93,14 @@ func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg 
 		autoTimezone = prefs.AutoTimezone
 		blockHostingASN = prefs.BlockHostingASN
 	}
-	hostLoc, hasHostLoc := s.locations[hostIP]
+	hostLoc, hasHostLoc := s.getLocationLocked(hostIP)
 	s.mu.Unlock()
 
 	if autoTimezone && hasHostLoc && hostLoc.Timezone != "" && cfg.Timezone != "" && hostLoc.Timezone != cfg.Timezone {
 		for i := range report.Checks {
 			if report.Checks[i].ID == "guest_settings" {
 				report.Checks[i].State = cage.CheckFailed
-				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 所在时区（%s）与客机应用时区（%s）不一致；切换跨时区节点后需同步时区设置", hostLoc.Timezone, cfg.Timezone)
+				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 所在时区（%s）与隔离环境时区（%s）不一致；切换跨时区节点后需同步时区设置", hostLoc.Timezone, cfg.Timezone)
 				report.Checks[i].Remedy = "在设置中重新应用自动时区或重启环境使新节点时区生效"
 			}
 		}
@@ -285,22 +285,40 @@ func (s *Service) RunSafetyCheck() error {
 		if filesystemBoundaryVerified(sharesOK, boundary, string(sharedData), challenge, false) {
 			set("filesystem_boundary", cage.CheckPassed, "私有目录不可读取，项目工作区读写正常", "")
 		} else {
-			set("filesystem_boundary", cage.CheckFailed, fmt.Sprintf("shares=%t private=%s shared=%t", sharesOK, boundary.PrivateFile, boundary.SharedFile), "请重启环境使磁盘隔离和目录授权生效")
+			var reasons []string
+			if !sharesOK {
+				reasons = append(reasons, "虚拟共享目录挂载配置未通过校验")
+			}
+			if boundary.PrivateFile != "unreachable" {
+				reasons = append(reasons, "宿主机私有目录未确认不可访问")
+			}
+			if !boundary.SharedFile || string(sharedData) != challenge+":guest" {
+				reasons = append(reasons, "授权工作区读写回环验证未通过")
+			}
+			if len(reasons) == 0 {
+				reasons = append(reasons, "文件系统隔离校验未通过")
+			}
+			set("filesystem_boundary", cage.CheckFailed, strings.Join(reasons, "；"), "请重启环境使磁盘隔离和目录授权生效")
 		}
 		hostIssue, hostConfirmed := hostReachIssue(boundary, true, cfg.ProxyURL != "")
 		if !boundary.ManagementConnected && !hostConfirmed && hostIssue == "" {
-			set("management_boundary", cage.CheckPassed, "客机无法直连宿主管理端口与代理端口", "")
+			set("management_boundary", cage.CheckPassed, "隔离环境无法直连宿主管理端口与代理端口", "")
 		} else if boundary.ManagementConnected || hostConfirmed {
-			set("management_boundary", cage.CheckFailed, firstNonEmpty(hostIssue, "客机可直接访问宿主管理服务"), "检查环境网络隔离策略")
+			set("management_boundary", cage.CheckFailed, firstNonEmpty(hostIssue, "隔离环境可直接访问宿主管理服务"), "检查环境网络隔离策略")
 		} else {
 			set("management_boundary", cage.CheckUnknown, hostIssue, "重试网络检测")
 		}
 		if guestSettingsMatch(boundary, cfg) {
-			set("guest_settings", cage.CheckPassed, fmt.Sprintf("timezone=%s locale=%s", cfg.Timezone, cfg.Locale), "")
+			set("guest_settings", cage.CheckPassed, fmt.Sprintf("隔离环境时区（%s）与系统语言（%s）均符合已应用配置", cfg.Timezone, cfg.Locale), "")
 		} else {
 			mismatch := linuxGuestSettingsMismatch(boundary, cfg)
 			if mismatch == "" {
-				mismatch = fmt.Sprintf("时区或语言不匹配: tz=%s system=%s locale=%s/%s", boundary.TZ, boundary.SystemTimezone, boundary.ProcessLocale, boundary.SystemLocale)
+				mismatch = fmt.Sprintf("隔离环境时区或语言与已保存配置不一致（环境变量时区 %s、系统时区 %s、进程语言 %s、系统语言 %s）",
+					firstNonEmpty(boundary.TZ, "未设置"),
+					firstNonEmpty(boundary.SystemTimezone, "未设置"),
+					firstNonEmpty(boundary.ProcessLocale, "未设置"),
+					firstNonEmpty(boundary.SystemLocale, "未设置"),
+				)
 			}
 			set("guest_settings", cage.CheckFailed, mismatch, "重新保存设置或重启环境同步时区/语言")
 		}
@@ -318,18 +336,18 @@ func (s *Service) RunSafetyCheck() error {
 		set("egress_policy", cage.CheckFailed, "环境存在未隔离网络路径或策略校验未通过", "重启环境并确保受控代理生效")
 	}
 	if boundaryErr == nil && gateErr == nil && boundary.UDPAttempted && !boundary.PublicConnected && afterGate.Counters.UDPDenied > state.Counters.UDPDenied {
-		set("udp_policy", cage.CheckPassed, fmt.Sprintf("UDP 出站探针已被网络气闸实测拦截（UDPDenied +%d）", afterGate.Counters.UDPDenied-state.Counters.UDPDenied), "")
+		set("udp_policy", cage.CheckPassed, fmt.Sprintf("UDP 出站探针已被网络出口策略实测拦截（新增拦截 %d 次）", afterGate.Counters.UDPDenied-state.Counters.UDPDenied), "")
 	} else if boundaryErr != nil || gateErr != nil {
 		set("udp_policy", cage.CheckUnknown, firstNonEmpty(errString(boundaryErr), errString(gateErr)), "重试网络检测")
 	} else if !boundary.UDPAttempted {
-		set("udp_policy", cage.CheckUnknown, "客机 UDP 边界探针未发出，无法证实 UDP 拦截", "重试网络检测")
+		set("udp_policy", cage.CheckUnknown, "隔离环境 UDP 边界探针未发出，无法证实 UDP 拦截", "重试网络检测")
 	} else {
-		set("udp_policy", cage.CheckFailed, "客机发出 UDP 探针但气闸未观测到拦截计数增量，可能存在未受控 UDP 出站", "确认 UDP 出站阻断策略并重启环境")
+		set("udp_policy", cage.CheckFailed, "隔离环境发出 UDP 探针但未检测到拦截计数增加，可能存在未受控 UDP 出站", "确认 UDP 出站阻断策略并重启环境")
 	}
 	if boundaryErr == nil && gateErr == nil && s.ipv6PolicyVerified(boundary, state, afterGate, netLayoutOK) {
 		evidence := "未发现未受控 IPv6 公网通路"
 		if afterGate.IPv6LinkProbeCheck != "" && afterGate.IPv6LinkProbeCheck == afterGate.CheckID {
-			evidence = "客机 IPv6 链路探针已在虚拟交换机层实测丢弃，无公网 IPv6 地址与路由"
+			evidence = "隔离环境 IPv6 链路探针已在虚拟交换机层实测丢弃，无公网 IPv6 地址与路由"
 		}
 		set("ipv6_policy", cage.CheckPassed, evidence, "")
 	} else if boundaryErr != nil || gateErr != nil {
@@ -347,14 +365,21 @@ func (s *Service) RunSafetyCheck() error {
 	if networkErr == nil && network.Egress.Status == 200 && network.Egress.IP != "" {
 		set("proxy_transport", cage.CheckPassed, "出口 IP "+network.Egress.IP, "")
 	} else {
-		set("proxy_transport", cage.CheckUnknown, fmt.Sprintf("status=%d err=%v", network.Egress.Status, networkErr), "检查代理连接与环境网络状态")
+		if networkErr != nil {
+			s.logger.Warn("guest network probe failed", slog.String("source", "safety-probe"), slog.Any("err", networkErr))
+			set("proxy_transport", cage.CheckUnknown, "隔离环境终端出口探测未完成，未能读取代理出口地址", "检查代理连接与环境网络状态")
+		} else if network.Egress.Status != 0 {
+			set("proxy_transport", cage.CheckUnknown, fmt.Sprintf("隔离环境终端出口探测返回状态码 %d，未能确认有效出口 IP", network.Egress.Status), "检查代理连接与环境网络状态")
+		} else {
+			set("proxy_transport", cage.CheckUnknown, "隔离环境终端出口探测未返回有效出口 IP", "检查代理连接与环境网络状态")
+		}
 	}
 
 	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary, true)
 	if networkErr == nil && network.DNS.Status == 200 && !boundary.PublicDNSAnswered && dnsIssue == "" {
 		set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
 	} else if dnsConfirmed || (boundaryErr == nil && boundary.PublicDNSAnswered) {
-		set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "客机可直连公共 DNS"), "关闭非受控 DNS 通路")
+		set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "隔离环境可直连公共 DNS"), "关闭非受控 DNS 通路")
 	} else {
 		set("dns_transport", cage.CheckUnknown, firstNonEmpty(dnsIssue, "DNS 探测未完成"), "重试网络检测")
 	}
@@ -362,7 +387,7 @@ func (s *Service) RunSafetyCheck() error {
 	browser, browserErr := s.browserExitObservation(ctx, cfg)
 	if browserErr == nil {
 		if issue := browserSettingsMismatch(browser, cfg); issue == "" {
-			set("browser_settings", cage.CheckPassed, "浏览器诊断页面读到客机平台；实际时区与首选语言符合已应用配置", "")
+			set("browser_settings", cage.CheckPassed, "浏览器诊断页面已读取隔离环境平台；实际时区与首选语言符合已应用配置", "")
 		} else {
 			set("browser_settings", cage.CheckFailed, issue, "更新环境组件以补齐浏览器语言包并应用已保存设置；仍失败时查看各字段的期望值与实际值")
 		}
@@ -389,7 +414,7 @@ func (s *Service) RunSafetyCheck() error {
 		set("exit_consistency", cage.CheckUnknown, missing, "请确认代理和环境联网正常后重试")
 	} else if hostIP != network.Egress.IP || hostIP != browser.Network.IP {
 		set("exit_consistency", cage.CheckFailed,
-			fmt.Sprintf("宿主（%s）、客机终端（%s）与隔离浏览器（%s）采样到的公网出口 IP 不一致，疑似按请求轮换的动态池或代理分流异常；为防同会话跳 IP 封号，外网保持关闭", hostIP, network.Egress.IP, browser.Network.IP),
+			fmt.Sprintf("宿主机（%s）、隔离环境终端（%s）与隔离浏览器（%s）采样到的公网出口 IP 不一致，疑似按请求轮换的动态池或代理分流异常；为防同会话跳 IP 触发风控，外网保持关闭", hostIP, network.Egress.IP, browser.Network.IP),
 			"核对代理链与分流策略或切换独享静态节点")
 	} else {
 		exitIP = hostIP
@@ -627,7 +652,7 @@ func (s *Service) runMonitorTick(full bool) {
 	if full {
 		monitorName = "full"
 	}
-	timing := newMonitorTiming(s.logger, monitorName)
+	timing := s.newMonitorTiming(monitorName)
 	if !lastVerified.IsZero() {
 		timing.setVerifiedAge(time.Since(lastVerified))
 	}
@@ -654,6 +679,7 @@ func (s *Service) runMonitorTick(full bool) {
 		timing.record("gate_status_error", skips, err)
 		return
 	}
+	timing.setGateMode(gate.Mode)
 	s.PublishGate(gate)
 
 	if gate.Mode == cage.GateOpen && gate.Report != nil {
@@ -665,6 +691,7 @@ func (s *Service) runMonitorTick(full bool) {
 			timing.record("renew_error", skips, renewErr)
 			return
 		}
+		timing.setGateMode(renewed.Mode)
 		s.PublishGate(renewed)
 
 		now := time.Now()
@@ -728,7 +755,8 @@ func (s *Service) runMonitorTick(full bool) {
 				failures := s.consecutiveExitProbeFailures
 				s.mu.Unlock()
 				if failures >= maxConsecutiveExitProbeErrors {
-					reason := fmt.Sprintf("后台连续 %d 次未能验证代理出口（%s）；为防静默断连或异常出口，外网已关闭", failures, hostErr.Error())
+					s.logger.Warn("consecutive background exit probes failed", slog.String("source", "network-monitor"), slog.Int("failures", failures), slog.Any("err", hostErr))
+					reason := fmt.Sprintf("后台连续 %d 次未能验证代理出口；为防静默断连或异常出口，外网已关闭", failures)
 					_ = s.RevokeNetworkNow(reason, false)
 					s.SetMonitorError(reason)
 					s.scheduleNetworkRecovery(renewed)
@@ -739,6 +767,9 @@ func (s *Service) runMonitorTick(full bool) {
 		}
 		s.monitorGuestClockDrift(tickCtx, cfg)
 	} else if full {
+		if gate.Mode == cage.GateClosed && s.profile() != "" && cfg.RequireManagedProxy(s.profile()) == nil && s.CurrentNetworkError() != "" {
+			s.ensureNetworkRecoveryScheduled(gate)
+		}
 		s.RecoverNetwork()
 		timing.stage("recovery")
 	}

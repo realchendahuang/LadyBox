@@ -71,7 +71,10 @@ type Deps struct {
 	Mobile    core.MobileCoordinator
 	Auth      core.AuthProvider
 
-	Shutdown func()
+	OnBeforeStop            func()
+	OnAppearanceSaved       func(ctx context.Context, variant, colorTheme string, colors map[string]string)
+	DiagnosticRuntimeExtras func() map[string]any
+	Shutdown                func()
 }
 
 // Service owns workbench environment lifecycle, VM control, settings,
@@ -81,6 +84,7 @@ type Service struct {
 
 	op                  sync.Mutex
 	mu                  sync.Mutex
+	prefsWriteMu        sync.Mutex
 	safetyMu            sync.Mutex
 	log                 *slog.Logger
 	profile             string
@@ -127,6 +131,10 @@ type Service struct {
 	diagnosticRateMu sync.Mutex
 	diagnosticWindow time.Time
 	diagnosticCount  int
+
+	// Unexported test seams; nil in production.
+	attachHook  func() error
+	runCageHook func(...string) error
 }
 
 // New constructs a Service from Deps with loaded or default preferences.
@@ -149,11 +157,7 @@ func New(deps Deps) *Service {
 		controlPublished:    deps.ControlPublished,
 		identity:            deps.Identity,
 		shutdown:            deps.Shutdown,
-		preferences: core.Preferences{
-			Keyboard:        defaultKeyboard(),
-			AutoTimezone:    true,
-			BalancedDisplay: true,
-		},
+		preferences:         defaultPreferences(),
 	}
 	s.jobs = jobManager{
 		store:    deps.Store,
@@ -172,22 +176,52 @@ func New(deps Deps) *Service {
 	return s
 }
 
-func (s *Service) loadInitialPreferences() {
-	if s.profile == "" {
-		return
+func defaultPreferences() core.Preferences {
+	return core.Preferences{
+		Keyboard:        defaultKeyboard(),
+		AutoTimezone:    true,
+		BalancedDisplay: true,
 	}
-	data, err := os.ReadFile(filepath.Join(s.profile, "workbench.json"))
+}
+
+func loadPreferencesTolerant(profile string) (core.Preferences, error) {
+	defaults := defaultPreferences()
+	if profile == "" {
+		return defaults, nil
+	}
+	path := filepath.Join(profile, "workbench.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return defaults, nil
+	}
 	if err != nil {
-		return
+		return defaults, err
+	}
+	if cage.IsEmptyJSON(data) {
+		_, _ = cage.QuarantineCorruptJSON(path)
+		return defaults, nil
 	}
 	var saved core.Preferences
 	// Preserve newer defaults when reading an older workbench.json missing them.
 	saved.AutoTimezone = true
 	saved.BalancedDisplay = false
-	if json.Unmarshal(data, &saved) == nil {
-		if saved.Keyboard == "" {
-			saved.Keyboard = defaultKeyboard()
+	if err := json.Unmarshal(data, &saved); err != nil {
+		if cage.IsCorruptJSON(err) {
+			_, _ = cage.QuarantineCorruptJSON(path)
 		}
+		return defaults, nil
+	}
+	if saved.Keyboard == "" {
+		saved.Keyboard = defaultKeyboard()
+	}
+	return saved, nil
+}
+
+func (s *Service) loadInitialPreferences() {
+	if s.profile == "" {
+		return
+	}
+	if saved, err := loadPreferencesTolerant(s.profile); err == nil {
 		s.preferences = saved
 	}
 }
@@ -225,6 +259,12 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 		Tags:        []string{"lifecycle"},
 		Response:    core.Job{},
 	}, s.handleStop)
+	api.POST("/restart", openapi.Operation{
+		OperationID: "restartEnvironment",
+		Summary:     "Restart the guest environment atomically so authorized projects mount via native virtiofs",
+		Tags:        []string{"lifecycle"},
+		Response:    core.Job{},
+	}, s.handleRestart)
 
 	s.registerSettingsRoutes(api)
 	s.registerAboutRoutes(api)
@@ -466,6 +506,11 @@ func (s *Service) DialGuestTCP(ctx context.Context, addr string) (net.Conn, erro
 	return s.sshPool.DialTCP(ctx, addr)
 }
 
+const (
+	defaultGuestControlLimit    int64 = 64 << 10  // 64 KiB default stdout cap for control scripts
+	diagnosticGuestControlLimit int64 = 512 << 10 // 512 KiB cap for diagnostic collection (256 KiB logs + JSON headroom)
+)
+
 // Guest runs a bash control script inside the running VM/guest.
 func (s *Service) Guest(ctx context.Context, script string) ([]byte, error) {
 	return s.GuestControl(ctx, script, "")
@@ -473,6 +518,18 @@ func (s *Service) Guest(ctx context.Context, script string) ([]byte, error) {
 
 // GuestControl runs a bash control script with optional bounded stderr diagnostics logging.
 func (s *Service) GuestControl(ctx context.Context, script, diagnosticSource string) ([]byte, error) {
+	return s.guestControlWithLimit(ctx, script, diagnosticSource, defaultGuestControlLimit)
+}
+
+// GuestControlWithLimit runs a bash control script enforcing a custom stdout byte ceiling.
+func (s *Service) GuestControlWithLimit(ctx context.Context, script, diagnosticSource string, maxBytes int64) ([]byte, error) {
+	return s.guestControlWithLimit(ctx, script, diagnosticSource, maxBytes)
+}
+
+func (s *Service) guestControlWithLimit(ctx context.Context, script, diagnosticSource string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultGuestControlLimit
+	}
 	// SSH enters the user's default shell. Run control scripts in Bash so
 	// zsh initialization cannot change their redirection or error behavior.
 	command := "exec /bin/bash --noprofile --norc -c " + shellescape.Quote(script)
@@ -486,6 +543,10 @@ func (s *Service) GuestControl(ctx context.Context, script, diagnosticSource str
 			}
 		}()
 	}
+	return runBoundedCommandOutput(cmd, maxBytes)
+}
+
+func runBoundedCommandOutput(cmd *exec.Cmd, maxBytes int64) ([]byte, error) {
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -493,8 +554,8 @@ func (s *Service) GuestControl(ctx context.Context, script, diagnosticSource str
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(pipe, (64<<10)+1))
-	if readErr != nil || len(data) > 64<<10 {
+	data, readErr := io.ReadAll(io.LimitReader(pipe, maxBytes+1))
+	if readErr != nil || int64(len(data)) > maxBytes {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return nil, errors.New("guest control response exceeded its limit")
@@ -776,45 +837,29 @@ func (s *Service) Attach() error {
 	return nil
 }
 
-func (s *Service) monitor(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	skipped := 0
-	for ctx.Err() == nil {
-		timing := s.startMonitorTiming()
-		if s.op.TryLock() {
-			skipped = 0
-			if !s.Busy() {
-				s.mu.Lock()
-				ready := s.ready
-				s.mu.Unlock()
-				if !ready {
-					_ = s.Attach()
-				} else if s.deps.Browser != nil {
-					checkCtx, cancel := s.ControlContext()
-					_, err := s.deps.Browser.Audit(checkCtx)
-					cancel()
-					if err != nil {
-						s.SetReady(false)
-					}
-				}
-				timing.stage("environment_health")
-			} else {
-				timing.result = "job_running"
-			}
-			s.op.Unlock()
-		} else {
-			skipped++
-			timing.result = "operation_lock_busy"
-		}
-		timing.stages = append(timing.stages, fmt.Sprintf("consecutive_lock_skips=%d", skipped))
-		s.recordMonitorTiming("environment", timing)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {
+	if s.Busy() {
+		timing.result = "job_running"
+		return false
+	}
+	s.mu.Lock()
+	wasReady := s.ready
+	s.mu.Unlock()
+	if !wasReady {
+		_ = s.Attach()
+	} else if s.deps.Browser != nil {
+		checkCtx, cancel := s.ControlContext()
+		_, err := s.deps.Browser.Audit(checkCtx)
+		cancel()
+		if err != nil {
+			s.SetReady(false)
 		}
 	}
+	timing.stage("environment_health")
+	s.mu.Lock()
+	nowReady := s.ready
+	s.mu.Unlock()
+	return nowReady != wasReady
 }
 
 func (s *Service) runCage(args ...string) error {
@@ -842,6 +887,9 @@ func (s *Service) runCage(args ...string) error {
 		}
 	}
 	cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+s.configPath)
+	if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
+		cmd.Env = append(cmd.Env, "AGENT_VM_NOTIFY=0")
+	}
 	execution := s.jobs.execution()
 	if len(args) == 1 && args[0] == "setup" {
 		cmd.Env = append(cmd.Env, "CAGE_SETUP_PROGRESS=1")
@@ -863,7 +911,7 @@ func (s *Service) runCage(args ...string) error {
 		// CLI failures can include the original QEMU stderr before a generic footer.
 		for _, line := range strings.Split(snap.Log, "\n") {
 			if _, reason, ok := strings.Cut(line, "Error: QEMU 启动失败："); ok {
-				return fmt.Errorf("%s失败：虚拟机未能启动。QEMU 启动失败：%s。请查看操作详情；仍无法启动时，在设置中导出诊断包。", action, reason)
+				return fmt.Errorf("%s失败：%s。已有项目与个人数据已保留，仍无法启动时请在设置中导出诊断包。", action, reason)
 			}
 		}
 		if packageErr := packageInstallFailure(s.log, action, errors.Join(ctx.Err(), err), snap.Log); packageErr != nil {

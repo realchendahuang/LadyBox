@@ -1,17 +1,23 @@
 package env
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -114,6 +120,27 @@ var (
 	appearanceColor     = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
+func validAppearanceFont(font string) bool {
+	if utf8.RuneCountInString(font) > 200 {
+		return false
+	}
+	if strings.ContainsAny(font, ";{}<>\\()\r\n") {
+		return false
+	}
+	doubleQuotes, singleQuotes := 0, 0
+	for _, r := range font {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return false
+		}
+		if r == '"' {
+			doubleQuotes++
+		} else if r == '\'' {
+			singleQuotes++
+		}
+	}
+	return doubleQuotes%2 == 0 && singleQuotes%2 == 0
+}
+
 func validateAppearanceTheme(theme AppearanceTheme) error {
 	if !appearanceColor.MatchString(theme.Accent) || !appearanceColor.MatchString(theme.Surface) || !appearanceColor.MatchString(theme.Ink) {
 		return errors.New("颜色须为六位十六进制值，例如 #fdf6e3")
@@ -125,7 +152,7 @@ func validateAppearanceTheme(theme AppearanceTheme) error {
 		return errors.New("主题名称过长")
 	}
 	for _, font := range []string{theme.Fonts.UI, theme.Fonts.Code} {
-		if utf8.RuneCountInString(font) > 200 || strings.ContainsAny(font, ";{}<>\r\n") {
+		if !validAppearanceFont(font) {
 			return errors.New("字体名称无效")
 		}
 	}
@@ -166,19 +193,167 @@ func (s *Service) registerAppearanceRoutes(api *openapi.Group) {
 	}, s.handleSaveAppearance)
 }
 
+var detectSystemThemeVariant = defaultDetectSystemThemeVariant
+
+func defaultDetectSystemThemeVariant() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	switch runtime.GOOS {
+	case "darwin":
+		out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle").Output()
+		if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "dark") {
+			return "dark"
+		}
+		return "light"
+	case "windows":
+		out, err := exec.CommandContext(ctx, "reg.exe", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, "/v", "AppsUseLightTheme").Output()
+		if err == nil {
+			for _, line := range strings.Split(string(out), "\n") {
+				if !strings.Contains(line, "AppsUseLightTheme") {
+					continue
+				}
+				fields := strings.Fields(line)
+				if len(fields) > 0 && strings.EqualFold(fields[len(fields)-1], "0x0") {
+					return "dark"
+				}
+			}
+		}
+		return "light"
+	case "linux":
+		out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "color-scheme").Output()
+		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
+			return "dark"
+		}
+		out, err = exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "gtk-theme").Output()
+		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
+			return "dark"
+		}
+		return "light"
+	default:
+		return "light"
+	}
+}
+
+func normalizeThemeVariant(raw string) string {
+	switch strings.ToLower(strings.Trim(strings.TrimSpace(raw), "\"'")) {
+	case "light":
+		return "light"
+	case "dark":
+		return "dark"
+	default:
+		return ""
+	}
+}
+
+func effectiveAppearanceVariantHint(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	for _, candidate := range []string{
+		c.Query("variant"),
+		c.GetHeader("X-LadyBox-Theme-Variant"),
+		c.GetHeader("Sec-CH-Prefers-Color-Scheme"),
+	} {
+		if v := normalizeThemeVariant(candidate); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (a Appearance) ideThemeForMode(resolvedSystemVariant ...string) (variant, colorTheme string, colors map[string]string, ok bool) {
+	switch a.Mode {
+	case "light", "dark":
+		variant = a.Mode
+	case "system":
+		for _, candidate := range resolvedSystemVariant {
+			if v := normalizeThemeVariant(candidate); v != "" {
+				variant = v
+				break
+			}
+		}
+		if variant == "" {
+			variant = normalizeThemeVariant(detectSystemThemeVariant())
+		}
+		if variant == "" {
+			variant = "light"
+		}
+	default:
+		return "", "", nil, false
+	}
+	selected := a.Dark
+	colorTheme = "Default Dark Modern"
+	if variant == "light" {
+		selected = a.Light
+		colorTheme = "Default Light Modern"
+	}
+	colors = map[string]string{}
+	if selected.Surface != "" {
+		colors["surface"] = selected.Surface
+	}
+	if c := selected.Colors["chrome"]; c != "" {
+		colors["chrome"] = c
+	} else if c := selected.Colors["sidebar"]; c != "" {
+		colors["chrome"] = c
+	}
+	if b := selected.Colors["line"]; b != "" {
+		colors["border"] = b
+	}
+	if selected.Accent != "" {
+		colors["accent"] = selected.Accent
+	}
+	return variant, colorTheme, colors, true
+}
+
 func (s *Service) handleGetAppearance(c *gin.Context) {
 	a := DefaultAppearance()
-	b, err := os.ReadFile(filepath.Join(s.profile, "appearance.json"))
+	path := filepath.Join(s.profile, "appearance.json")
+	loadedFromDisk := false
+	b, err := os.ReadFile(path)
 	if err == nil {
-		err = json.Unmarshal(b, &a)
+		if cage.IsEmptyJSON(b) {
+			if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+				err = qErr
+			}
+		} else if unmarshalErr := json.Unmarshal(b, &a); unmarshalErr != nil {
+			var typeErr *json.UnmarshalTypeError
+			if cage.IsCorruptJSON(unmarshalErr) || errors.As(unmarshalErr, &typeErr) {
+				if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+					err = qErr
+				} else {
+					a = DefaultAppearance()
+				}
+			} else {
+				err = unmarshalErr
+			}
+		} else {
+			loadedFromDisk = true
+		}
 	}
 	if err != nil && !os.IsNotExist(err) {
-		core.RequestError(c, s.log, errors.New("无法读取已保存的外观设置"))
+		if s.log != nil {
+			s.log.Error("read saved appearance failed", slog.Any("err", err))
+		}
+		core.AbortError(c, http.StatusInternalServerError, "无法读取已保存的外观设置")
 		return
 	}
 	if err = a.validate(); err != nil {
-		core.RequestError(c, s.log, err)
-		return
+		if loadedFromDisk {
+			if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+				if s.log != nil {
+					s.log.Error("quarantine semantically invalid appearance failed", slog.Any("err", qErr))
+				}
+				core.AbortError(c, http.StatusInternalServerError, "无法读取已保存的外观设置")
+				return
+			}
+			if s.log != nil {
+				s.log.Warn("quarantined semantically invalid appearance.json and fell back to defaults", slog.Any("err", err))
+			}
+			a = DefaultAppearance()
+		} else {
+			core.RequestError(c, s.log, err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, a)
 }
@@ -194,8 +369,16 @@ func (s *Service) handleSaveAppearance(c *gin.Context) {
 	}
 	// Appearance has no VM or network side effects and uses its own atomic file.
 	if err := core.WritePrivate(filepath.Join(s.profile, "appearance.json"), a); err != nil {
-		core.RequestError(c, s.log, errors.New("外观设置未能保存，请重试"))
+		if s.log != nil {
+			s.log.Error("save appearance failed", slog.Any("err", err))
+		}
+		core.AbortError(c, http.StatusInternalServerError, "外观设置未能保存，请重试")
 		return
+	}
+	if s.deps.OnAppearanceSaved != nil {
+		if variant, colorTheme, colors, ok := a.ideThemeForMode(effectiveAppearanceVariantHint(c)); ok {
+			s.deps.OnAppearanceSaved(c.Request.Context(), variant, colorTheme, colors)
+		}
 	}
 	c.JSON(http.StatusOK, a)
 }

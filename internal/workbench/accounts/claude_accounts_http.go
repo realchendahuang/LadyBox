@@ -12,7 +12,46 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-var errClaudeAccessLost = errors.New("Cage 已锁定，请先解锁")
+var errClaudeAccessLost = errors.New("LadyBox 已锁定，请先解锁")
+
+type badRequestError struct {
+	err error
+}
+
+func (e badRequestError) Error() string { return e.err.Error() }
+func (e badRequestError) Unwrap() error { return e.err }
+
+func badRequest(msg string) error {
+	return badRequestError{err: errors.New(msg)}
+}
+
+func isLikelyChineseUserMessage(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	for _, noise := range []string{"exit status", "ssh:", "dial tcp", "dial unix", "EOF", "broken pipe", "connection refused", "context deadline", "context canceled"} {
+		if strings.Contains(strings.ToLower(msg), strings.ToLower(noise)) {
+			return false
+		}
+	}
+	for _, r := range msg {
+		if r >= 0x4E00 && r <= 0x9FFF {
+			return true
+		}
+	}
+	return false
+}
+
+func userFacingError(prefix string, err error) error {
+	if err == nil {
+		return errors.New(prefix)
+	}
+	msg := strings.TrimSpace(err.Error())
+	if isLikelyChineseUserMessage(msg) {
+		return errors.New(prefix + "：" + msg)
+	}
+	return errors.New(prefix + "，请确认隔离环境与代理状态后重试")
+}
 
 // ClaudeAccountInput carries account panel mutation parameters.
 type ClaudeAccountInput struct {
@@ -81,7 +120,7 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 		err = loadErr
 		if err == nil && input.Action == "scheduling" {
 			if input.Scheduling == nil || !input.Scheduling.valid() {
-				err = errors.New("请选择有效的调度模式")
+				err = badRequest("请选择有效的调度模式")
 			} else {
 				list.Scheduling = *input.Scheduling
 			}
@@ -92,9 +131,13 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 					ordered := make([]ClaudeAccount, 0, len(input.Order))
 					seen := map[string]bool{}
 					for _, id := range input.Order {
+						if seen[id] {
+							err = badRequest("账号顺序包含重复项")
+							break
+						}
 						a := list.find(id)
-						if a == nil || seen[id] {
-							err = errors.New("账号顺序无效")
+						if a == nil {
+							err = errors.New("账号顺序无效，列表可能已变化，请刷新后重试")
 							break
 						}
 						seen[id] = true
@@ -113,17 +156,66 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 		}
 		m.mu.Unlock()
 	case "mark_banned", "unmark_banned", "archive", "restore", "remove":
-		err = s.mutateAccountLifecycle(input.Action, input.ID)
+		err = s.mutateAccountLifecycle(c.Request.Context(), input.Action, input.ID)
 	case "atomic_switch":
 		err = s.atomicSwitchAccount(c.Request.Context(), input.ID)
+	case "prepare_login":
+		err = s.prepareWorkspaceLogin(c.Request.Context(), input.ID)
 	default:
-		err = errors.New("未知 Claude 账号操作")
+		err = badRequest("未知 Claude 账号操作")
 	}
 	if err != nil {
+		var badReq badRequestError
+		if errors.As(err, &badReq) {
+			core.AbortError(c, http.StatusBadRequest, err.Error())
+			return
+		}
 		core.AbortError(c, http.StatusConflict, err.Error())
 		return
 	}
 	s.listClaudeAccounts(c)
+}
+
+// prepareWorkspaceLogin ensures a target Claude account slot exists and atomically
+// switches guest ws-ide + browser onto it so the user can sign in directly inside code-server.
+func (s *Service) prepareWorkspaceLogin(ctx context.Context, requestedID string) error {
+	targetID := strings.TrimSpace(requestedID)
+	if targetID == "" {
+		m := &s.state
+		m.mu.Lock()
+		list, err := s.loadClaudeAccounts()
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		if len(list.Accounts) == 0 && strings.TrimSpace(m.defaultReading.Email) == "" {
+			m.mu.Unlock()
+			return s.atomicSwitchAccount(ctx, "default")
+		}
+		// Reuse an existing pending draft if one already exists; otherwise create a fresh managed slot.
+		for i := range list.Accounts {
+			if list.Accounts[i].Source == "managed" && list.Accounts[i].Status == "pending" && list.Accounts[i].Email == "" && !list.Accounts[i].Archived && !list.Accounts[i].Banned {
+				targetID = list.Accounts[i].ID
+				break
+			}
+		}
+		if targetID == "" {
+			targetID = core.RandomToken()[:24]
+			list.Accounts = append(list.Accounts, ClaudeAccount{
+				ID:      targetID,
+				Label:   "新账号",
+				Source:  "managed",
+				Status:  "pending",
+				Enabled: true,
+			})
+			if saveErr := s.saveClaudeAccounts(list); saveErr != nil {
+				m.mu.Unlock()
+				return saveErr
+			}
+		}
+		m.mu.Unlock()
+	}
+	return s.atomicSwitchAccount(ctx, targetID)
 }
 
 // Terminal admission holds op through publication. Cancellation must not
@@ -248,9 +340,13 @@ func (m *claudeAccountManager) claim(id string) *claudeRefresh {
 }
 
 func (m *claudeAccountManager) finish(id string, call *claudeRefresh, err error) {
+	m.finishRefresh(id, call, err, false)
+}
+
+func (m *claudeAccountManager) finishRefresh(id string, call *claudeRefresh, err error, clearBackoff bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if errors.Is(err, errClaudeAccessLost) {
+	if errors.Is(err, errClaudeAccessLost) || clearBackoff {
 		delete(m.attempted, id)
 	}
 	delete(m.refreshing, id)
@@ -336,7 +432,8 @@ func (s *Service) runClaudeRefresh(parent context.Context, id, guestID string, c
 	var notice string
 	var updated bool
 	defer func() {
-		m.finish(id, call, err)
+		// ConfirmClaudeLogin (finished == true) failures must not enter the 1-minute poll backoff.
+		m.finishRefresh(id, call, err, finished && err != nil)
 		if updated {
 			s.publishSnapshot()
 		}

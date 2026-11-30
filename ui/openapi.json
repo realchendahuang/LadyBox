@@ -1929,6 +1929,15 @@
             }
           },
           {
+            "name": "epoch",
+            "in": "query",
+            "description": "Server startup epoch received from the previous hello frame; a mismatch forces a full snapshot reset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "topics",
             "in": "query",
             "description": "Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions)",
@@ -2332,6 +2341,45 @@
         }
       }
     },
+    "/api/environment/cache/purge": {
+      "post": {
+        "operationId": "purgeEnvironmentCache",
+        "summary": "Permanently delete a previously cleaned cache recovery batch to reclaim disk space",
+        "tags": [
+          "cache"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CacheMaintenanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/environment/cache/restore": {
       "post": {
         "operationId": "restoreEnvironmentCache",
@@ -2667,7 +2715,7 @@
     "/api/environment/snapshots": {
       "get": {
         "operationId": "listEnvironmentSnapshots",
-        "summary": "List Time Machine CoW snapshots of the persistent guest userdata disk",
+        "summary": "List CoW snapshots of the persistent guest userdata disk",
         "tags": [
           "storage"
         ],
@@ -2767,7 +2815,7 @@
     "/api/environment/snapshots/{id}": {
       "delete": {
         "operationId": "deleteEnvironmentSnapshot",
-        "summary": "Delete a Time Machine CoW snapshot",
+        "summary": "Delete a CoW snapshot",
         "tags": [
           "storage"
         ],
@@ -2828,7 +2876,7 @@
     "/api/environment/snapshots/{id}/restore": {
       "post": {
         "operationId": "restoreEnvironmentSnapshot",
-        "summary": "Restore a Time Machine CoW snapshot onto the persistent guest userdata disk",
+        "summary": "Restore a CoW snapshot onto the persistent guest userdata disk",
         "tags": [
           "storage"
         ],
@@ -4607,6 +4655,490 @@
         }
       }
     },
+    "/api/providers": {
+      "get": {
+        "operationId": "listProviders",
+        "summary": "List configured custom Claude Code providers, built-in presets, active mode, and bridge status",
+        "tags": [
+          "providers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersListResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createProvider",
+        "summary": "Create a new custom Claude Code provider profile stored privately on host",
+        "tags": [
+          "providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/deactivate": {
+      "post": {
+        "operationId": "deactivateProvider",
+        "summary": "Stop the host provider bridge and switch Claude Code back to official subscription mode",
+        "tags": [
+          "providers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderDeactivateResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/test": {
+      "post": {
+        "operationId": "testProviderDraft",
+        "summary": "Probe an unsaved custom provider draft from host for reachability, latency, and /v1/models discovery",
+        "tags": [
+          "providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderTestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/{id}": {
+      "put": {
+        "operationId": "updateProvider",
+        "summary": "Update an existing custom provider profile (preserving API key when omitted unless clear_api_key is set)",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteProvider",
+        "summary": "Delete a custom provider profile, safely falling back to subscription mode if currently active",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderDeleteResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/{id}/activate": {
+      "post": {
+        "operationId": "activateProvider",
+        "summary": "Activate a custom provider, start single-origin host bridge + SSH reverse tunnel, write isolated guest config, and restart ws-ide",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderActivateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/{id}/test": {
+      "post": {
+        "operationId": "testProvider",
+        "summary": "Probe a saved custom provider from host for reachability, latency, and /v1/models discovery",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderTestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/proxy": {
       "get": {
         "operationId": "getProxyStatus",
@@ -4967,6 +5499,37 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/restart": {
+      "post": {
+        "operationId": "restartEnvironment",
+        "summary": "Restart the guest environment atomically so authorized projects mount via native virtiofs",
+        "tags": [
+          "lifecycle"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
                 }
               }
             }
@@ -6372,6 +6935,9 @@
           "max_points": {
             "type": "integer"
           },
+          "not_applicable": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string"
           },
@@ -6399,6 +6965,9 @@
             "items": {
               "$ref": "#/components/schemas/ArmorAlert"
             }
+          },
+          "base_max_score": {
+            "type": "integer"
           },
           "base_modules": {
             "type": "array",
@@ -6434,7 +7003,13 @@
           "max_achievable_score": {
             "type": "integer"
           },
+          "mode_label": {
+            "type": "string"
+          },
           "platform_note": {
+            "type": "string"
+          },
+          "scoring_mode": {
             "type": "string"
           },
           "summary_tag": {
@@ -6447,6 +7022,9 @@
             "type": "string"
           },
           "total_score": {
+            "type": "integer"
+          },
+          "upgrade_max_score": {
             "type": "integer"
           },
           "upgrade_modules": {
@@ -6463,7 +7041,9 @@
           "total_score",
           "max_achievable_score",
           "base_score",
+          "base_max_score",
           "upgrade_score",
+          "upgrade_max_score",
           "tier",
           "summary_tag",
           "concurrent_sessions",
@@ -6693,6 +7273,9 @@
       "CacheBatch": {
         "type": "object",
         "properties": {
+          "bytes": {
+            "type": "integer"
+          },
           "count": {
             "type": "integer"
           },
@@ -7368,12 +7951,16 @@
           "downloadTotal": {
             "type": "integer"
           },
+          "total": {
+            "type": "integer"
+          },
           "uploadTotal": {
             "type": "integer"
           }
         },
         "required": [
           "connections",
+          "total",
           "uploadTotal",
           "downloadTotal"
         ],
@@ -7522,6 +8109,9 @@
           "connection_id": {
             "type": "string"
           },
+          "epoch": {
+            "type": "string"
+          },
           "head_seq": {
             "type": "integer"
           },
@@ -7575,7 +8165,23 @@
           "active_account_id": {
             "type": "string"
           },
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
           "active_project": {
+            "type": "string"
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "active_provider_model": {
+            "type": "string"
+          },
+          "active_provider_name": {
             "type": "string"
           },
           "available": {
@@ -8295,6 +8901,9 @@
           "tools_update_allowed": {
             "type": "boolean"
           },
+          "tools_update_reason": {
+            "type": "string"
+          },
           "vm_running": {
             "type": "boolean"
           }
@@ -8830,7 +9439,9 @@
               "newSession",
               "setLayoutMode",
               "syncTheme",
-              "getActiveContext"
+              "getActiveContext",
+              "toggleTerminal",
+              "newTerminal"
             ]
           },
           "params": {
@@ -8989,7 +9600,23 @@
           "active_account_id": {
             "type": "string"
           },
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
           "active_project": {
+            "type": "string"
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "active_provider_model": {
+            "type": "string"
+          },
+          "active_provider_name": {
             "type": "string"
           },
           "available": {
@@ -9040,6 +9667,14 @@
           },
           "session_id": {
             "type": "string"
+          },
+          "theme_variant": {
+            "type": "string",
+            "enum": [
+              "",
+              "light",
+              "dark"
+            ]
           }
         },
         "additionalProperties": false
@@ -10039,6 +10674,27 @@
         },
         "additionalProperties": false
       },
+      "PresetDefaultModels": {
+        "type": "object",
+        "properties": {
+          "default_model": {
+            "type": "string"
+          },
+          "haiku_model": {
+            "type": "string"
+          },
+          "opus_model": {
+            "type": "string"
+          },
+          "small_fast_model": {
+            "type": "string"
+          },
+          "sonnet_model": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Profile": {
         "type": "object",
         "properties": {
@@ -10221,9 +10877,491 @@
         ],
         "additionalProperties": false
       },
+      "ProviderActivateResponse": {
+        "type": "object",
+        "properties": {
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "bridge_running": {
+            "type": "boolean"
+          },
+          "ide_restarted": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderView"
+          },
+          "proxy_offline": {
+            "type": "boolean"
+          },
+          "warning": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "active_mode",
+          "active_provider_id",
+          "bridge_running",
+          "ide_restarted",
+          "provider"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderDeactivateResponse": {
+        "type": "object",
+        "properties": {
+          "active_account_id": {
+            "type": "string"
+          },
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
+          "ide_restarted": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "active_mode",
+          "ide_restarted"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "deactivated": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "active_mode"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderMutationResponse": {
+        "type": "object",
+        "properties": {
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "bridge_restarted": {
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderView"
+          }
+        },
+        "required": [
+          "provider",
+          "active_mode"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderPreset": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "type": "string"
+          },
+          "auth_mode": {
+            "type": "string",
+            "enum": [
+              "auth_token",
+              "api_key"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "local",
+              "cn",
+              "global",
+              "custom"
+            ]
+          },
+          "default_base_url": {
+            "type": "string"
+          },
+          "default_models": {
+            "$ref": "#/components/schemas/PresetDefaultModels"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon_key": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "requires_api_key": {
+            "type": "boolean"
+          },
+          "suggested_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "description",
+          "default_base_url",
+          "auth_mode",
+          "default_models",
+          "suggested_models",
+          "accent",
+          "icon_key",
+          "requires_api_key"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderTestRequest": {
+        "type": "object",
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "auth_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "auth_token",
+              "api_key"
+            ]
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "clear_api_key": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "network_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "auto",
+              "direct",
+              "proxy"
+            ]
+          },
+          "provider_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderTestResponse": {
+        "type": "object",
+        "properties": {
+          "effective_route": {
+            "type": "string",
+            "enum": [
+              "",
+              "host_loopback",
+              "proxy",
+              "direct"
+            ]
+          },
+          "latency_ms": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "status_code": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "latency_ms",
+          "models",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderUpsertRequest": {
+        "type": "object",
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "auth_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "auth_token",
+              "api_key"
+            ]
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "clear_api_key": {
+            "type": "boolean"
+          },
+          "default_model": {
+            "type": "string"
+          },
+          "disable_nonessential_traffic": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "extra_env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "haiku_model": {
+            "type": "string"
+          },
+          "icon_key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "auto",
+              "direct",
+              "proxy"
+            ]
+          },
+          "opus_model": {
+            "type": "string"
+          },
+          "preset_id": {
+            "type": "string"
+          },
+          "small_fast_model": {
+            "type": "string"
+          },
+          "sonnet_model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "base_url"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderView": {
+        "type": "object",
+        "properties": {
+          "api_key_preview": {
+            "type": "string"
+          },
+          "auth_mode": {
+            "type": "string",
+            "enum": [
+              "auth_token",
+              "api_key"
+            ]
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "default_model": {
+            "type": "string"
+          },
+          "disable_nonessential_traffic": {
+            "type": "boolean"
+          },
+          "extra_env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "haiku_model": {
+            "type": "string"
+          },
+          "has_api_key": {
+            "type": "boolean"
+          },
+          "icon_key": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_test_latency_ms": {
+            "type": "integer"
+          },
+          "last_test_message": {
+            "type": "string"
+          },
+          "last_test_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "last_tested_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "direct",
+              "proxy"
+            ]
+          },
+          "opus_model": {
+            "type": "string"
+          },
+          "preset_id": {
+            "type": "string"
+          },
+          "small_fast_model": {
+            "type": "string"
+          },
+          "sonnet_model": {
+            "type": "string"
+          },
+          "target_kind": {
+            "type": "string",
+            "enum": [
+              "host_loopback",
+              "cloud"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "base_url",
+          "auth_mode",
+          "network_mode",
+          "target_kind",
+          "disable_nonessential_traffic",
+          "has_api_key"
+        ],
+        "additionalProperties": false
+      },
+      "ProvidersListResponse": {
+        "type": "object",
+        "properties": {
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "bridge_error": {
+            "type": "string"
+          },
+          "bridge_running": {
+            "type": "boolean"
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderPreset"
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderView"
+            }
+          }
+        },
+        "required": [
+          "active_mode",
+          "bridge_running",
+          "providers",
+          "presets"
+        ],
+        "additionalProperties": false
+      },
       "ProxyInput": {
         "type": "object",
         "properties": {
+          "allow_drop_missing": {
+            "type": "boolean"
+          },
           "content": {
             "type": "string"
           },
@@ -11366,6 +12504,12 @@
               "$ref": "#/components/schemas/ProjectGroup"
             }
           },
+          "project_mount_modes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "projects": {
             "type": "array",
             "items": {
@@ -11380,6 +12524,9 @@
           },
           "storage_recovery": {
             "$ref": "#/components/schemas/StorageRecoveryView"
+          },
+          "virtiofs_upgrade_available": {
+            "type": "boolean"
           },
           "vm_running": {
             "type": "boolean"

@@ -1,10 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
-sudo ln -sf "/usr/share/zoneinfo/$CAGE_TZ" /etc/localtime
-printf '%s\n' "$CAGE_TZ" | sudo tee /etc/timezone >/dev/null
-if ! locale -a | tr '[:upper:]' '[:lower:]' | grep -qx "${CAGE_LOCALE,,}" && ! locale -a | grep -q "${CAGE_LOCALE%%.*}.utf8"; then
-  printf '%s UTF-8\n' "$CAGE_LOCALE" | sudo tee -a /etc/locale.gen >/dev/null
-  sudo locale-gen >/dev/null
+if [ -n "${CAGE_TZ:-}" ] && [[ "$CAGE_TZ" != /* ]] && [[ "$CAGE_TZ" != *..* ]] && [ -f "/usr/share/zoneinfo/$CAGE_TZ" ]; then
+  sudo ln -sf "/usr/share/zoneinfo/$CAGE_TZ" /etc/localtime
+  printf '%s\n' "$CAGE_TZ" | sudo tee /etc/timezone >/dev/null
+else
+  echo "Unsupported timezone '${CAGE_TZ:-}'; falling back to UTC." >&2
+  CAGE_TZ="UTC"
+  if [ -f /usr/share/zoneinfo/UTC ]; then
+    sudo ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+    printf 'UTC\n' | sudo tee /etc/timezone >/dev/null
+  fi
+fi
+cage_locales="$(locale -a 2>/dev/null || true)"
+cage_locale_lower="$(printf '%s' "${CAGE_LOCALE:-}" | tr '[:upper:]' '[:lower:]')"
+cage_locale_entry="$CAGE_LOCALE UTF-8"
+if ! printf '%s\n' "$cage_locales" | tr '[:upper:]' '[:lower:]' | grep -Fx -- "$cage_locale_lower" >/dev/null && \
+   ! printf '%s\n' "$cage_locales" | grep -Fx -- "${CAGE_LOCALE%%.*}.utf8" >/dev/null; then
+  if [ -r /usr/share/i18n/SUPPORTED ] && grep -Fqx -- "$cage_locale_entry" /usr/share/i18n/SUPPORTED; then
+    if [ ! -f /etc/locale.gen ] || ! grep -Fqx -- "$cage_locale_entry" /etc/locale.gen; then
+      printf '%s\n' "$cage_locale_entry" | sudo tee -a /etc/locale.gen >/dev/null
+    fi
+    sudo locale-gen >/dev/null
+  else
+    echo "Unsupported locale '${CAGE_LOCALE:-}'; falling back to C.UTF-8." >&2
+    CAGE_LOCALE="C.UTF-8"
+  fi
 fi
 printf 'TZ=%s\nLANG=%s\nLC_ALL=%s\nWS_LANGUAGE=%s\nBROWSER=/usr/local/bin/ws-open\n' "$CAGE_TZ" "$CAGE_LOCALE" "$CAGE_LOCALE" "$WS_LANGUAGE" | sudo tee /etc/workbench/environment >/dev/null
 sudo update-locale "LANG=$CAGE_LOCALE" "LC_ALL=$CAGE_LOCALE"

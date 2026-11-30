@@ -99,7 +99,7 @@ func ProvisionIsolatedProfile(opts IsolatedProfileOptions) (*IsolatedProfileResu
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(cfgPath, append(rawCfg, '\n'), 0o600); err != nil {
+	if err := writePrivateFileAtomic(cfgPath, append(rawCfg, '\n')); err != nil {
 		return nil, err
 	}
 
@@ -124,4 +124,42 @@ func ProvisionIsolatedProfile(opts IsolatedProfileOptions) (*IsolatedProfileResu
 	}
 
 	return res, nil
+}
+
+func writePrivateFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := host.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := host.ProtectFile(tmpPath); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

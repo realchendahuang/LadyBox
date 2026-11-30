@@ -32,7 +32,7 @@ func (e *app) target(ctx context.Context, verb string, args []string) (name stri
 	case 1:
 		name = args[0]
 	default:
-		fmt.Fprintf(e.io.Stderr, "Usage: agent-vm %s [vm-name]\n", verb)
+		fmt.Fprintf(e.io.Stderr, "Usage: %s %s [vm-name]\n", Command, verb)
 		return "", exitUsage
 	}
 	b, err := e.backend()
@@ -44,10 +44,10 @@ func (e *app) target(ctx context.Context, verb string, args []string) (name stri
 		return name, 0
 	case errors.Is(err, vm.ErrNotFound) && len(args) == 0:
 		fmt.Fprintln(e.io.Stderr, "No VM found for this directory.")
-		fmt.Fprintf(e.io.Stderr, "Run 'agent-vm list' to see existing VMs, then 'agent-vm %s <vm-name>'.\n", verb)
+		fmt.Fprintf(e.io.Stderr, "Run '%s list' to see existing VMs, then '%s %s <vm-name>'.\n", Command, Command, verb)
 	case errors.Is(err, vm.ErrNotFound):
 		fmt.Fprintf(e.io.Stderr, "Error: no such VM: %s\n", name)
-		fmt.Fprintln(e.io.Stderr, "Run 'agent-vm list' to see existing VMs.")
+		fmt.Fprintf(e.io.Stderr, "Run '%s list' to see existing VMs.\n", Command)
 	default:
 		fmt.Fprintf(e.io.Stderr, "Error: could not query Lima: %v\n", err)
 	}
@@ -61,7 +61,7 @@ func (e *app) stopCmd(ctx context.Context, args []string) int {
 	}
 	fmt.Fprintf(e.io.Stdout, "Stopping VM '%s'...\n", name)
 	if !e.stopVM(ctx, name) {
-		fmt.Fprintf(e.io.Stderr, "Error: VM '%s' is still running, or Lima cannot say. See 'agent-vm list'.\n", name)
+		fmt.Fprintf(e.io.Stderr, "Error: VM '%s' is still running, or Lima cannot say. See '%s list'.\n", name, Command)
 		return 1
 	}
 	fmt.Fprintln(e.io.Stdout, "VM stopped.")
@@ -124,7 +124,7 @@ func (e *app) deleteVM(ctx context.Context, name string) bool {
 		_, err = b.Get(ctx, name)
 	}
 	if !errors.Is(err, vm.ErrNotFound) {
-		fmt.Fprintf(e.io.Stderr, "Error: could not delete VM '%s'. See 'agent-vm list', then retry.\n", name)
+		fmt.Fprintf(e.io.Stderr, "Error: could not delete VM '%s'. See '%s list', then retry.\n", name, Command)
 		return false
 	}
 	if err := e.state.Forget(name, vmname.Template); err != nil {
@@ -137,7 +137,7 @@ func (e *app) deleteVM(ctx context.Context, name string) bool {
 // that gives the disk space back. `agent-vm setup` rebuilds the template.
 func (e *app) destroyAllCmd(ctx context.Context, args []string) int {
 	if len(args) > 0 {
-		fmt.Fprintln(e.io.Stderr, "Usage: agent-vm destroy-all")
+		fmt.Fprintf(e.io.Stderr, "Usage: %s destroy-all\n", Command)
 		return exitUsage
 	}
 	vms, err := e.agentVMs(ctx)
@@ -146,7 +146,7 @@ func (e *app) destroyAllCmd(ctx context.Context, args []string) int {
 		return 1
 	}
 	if len(vms) == 0 {
-		fmt.Fprintln(e.io.Stdout, "No agent-vm VMs found.")
+		fmt.Fprintf(e.io.Stdout, "No %s VMs found.\n", Command)
 		return 0
 	}
 	fmt.Fprintln(e.io.Stdout, "This will destroy the following VMs:")
@@ -156,7 +156,7 @@ func (e *app) destroyAllCmd(ctx context.Context, args []string) int {
 		base = base || v.Name == vmname.Template
 	}
 	if base {
-		fmt.Fprintf(e.io.Stdout, "(%s is the base template: 'agent-vm setup' rebuilds it.)\n", vmname.Template)
+		fmt.Fprintf(e.io.Stdout, "(%s is the base template: '%s setup' rebuilds it.)\n", vmname.Template, Command)
 	}
 	if !e.ui.CanAsk() {
 		fmt.Fprintln(e.io.Stderr, "Error: destroy-all asks before it deletes, and there is no terminal to ask on. Nothing was destroyed.")
@@ -204,7 +204,7 @@ func (e *app) lookVMs(ctx context.Context) ([]*vm.Instance, error) {
 // last column. Read-only: 0.2's VMs are said to wait, not moved.
 func (e *app) listCmd(ctx context.Context, args []string) int {
 	if len(args) > 0 {
-		fmt.Fprintln(e.io.Stderr, "Usage: agent-vm list")
+		fmt.Fprintf(e.io.Stderr, "Usage: %s list\n", Command)
 		return exitUsage
 	}
 	current := ""

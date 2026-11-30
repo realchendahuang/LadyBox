@@ -12,18 +12,66 @@ from pathlib import Path
 import queue
 import shutil
 import stat
+import struct
 import sys
 import tarfile
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 from urllib.parse import unquote, urlsplit
 
 TEXT_LIMIT = 2 * 1024 * 1024
 IMAGE_LIMIT = 20 * 1024 * 1024
 FILE_LIMIT = 2 * 1024 * 1024 * 1024
+TOTAL_BYTE_LIMIT = 4 * 1024 * 1024 * 1024
+MAX_ENTRIES = 10_000
+MAX_PIXELS = 40_000_000
+MIN_FREE_BYTES = 256 * 1024 * 1024
 WIRE_LIMIT = 30 * 1024 * 1024
+
+
+def send_pipe_message(connection, payload, limit=WIRE_LIMIT):
+    if not isinstance(payload, dict):
+        raise ValueError('Clipboard IPC payload must be a JSON object')
+    encoded = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    if len(encoded) > limit:
+        raise ValueError('Clipboard IPC message exceeds wire limit')
+    connection.send_bytes(encoded)
+
+
+def recv_pipe_message(connection, limit=WIRE_LIMIT):
+    raw = connection.recv_bytes(limit)
+    if len(raw) > limit:
+        raise ValueError('Clipboard IPC message exceeds wire limit')
+    try:
+        message = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError('Invalid clipboard IPC message') from error
+    if not isinstance(message, dict):
+        raise ValueError('Invalid clipboard IPC message')
+    return message
+
+
+def valid_entry_name(part):
+    if not isinstance(part, str) or not part or part in ('.', '..') or '\\' in part or '/' in part or ':' in part:
+        return False
+    if len(part.encode('utf-8')) > 255:
+        return False
+    return not any(ord(ch) < 32 or ord(ch) == 127 or (0x80 <= ord(ch) <= 0x9F) or unicodedata.category(ch) == 'Cf' for ch in part)
+
+
+def validate_png_header(raw):
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) < 24 or raw[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('Invalid PNG clipboard image')
+    chunk_len, chunk_type = struct.unpack('>I4s', raw[8:16])
+    if chunk_type != b'IHDR' or chunk_len != 13:
+        raise ValueError('Invalid PNG header')
+    width, height = struct.unpack('>II', raw[16:24])
+    if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+        raise ValueError('Clipboard image too large')
+    return width, height
 
 
 class CacheRegistry:
@@ -203,15 +251,28 @@ def file_paths(uris):
 def export_files(paths, output):
     paths = file_paths([Path(path).as_uri() for path in paths])
     names = set()
+    total_entries = 0
+    total_bytes = 0
     with tarfile.open(fileobj=output, mode='w|') as archive:
         def check(info):
-            if not (info.isfile() or info.isdir()) or info.size > FILE_LIMIT:
+            nonlocal total_entries, total_bytes
+            if not (info.isfile() or info.isdir()) or info.size < 0 or info.size > FILE_LIMIT:
                 raise ValueError('Clipboard supports ordinary files up to 2 GB')
+            parts = info.name.rstrip('/').split('/')
+            if not parts or not all(valid_entry_name(part) for part in parts):
+                raise ValueError('Invalid clipboard file name')
+            total_entries += 1
+            if total_entries > MAX_ENTRIES:
+                raise ValueError('Too many clipboard entries')
+            if info.isfile():
+                total_bytes += info.size
+                if total_bytes > TOTAL_BYTE_LIMIT:
+                    raise ValueError('Clipboard files exceed 4 GB total limit')
             return info
         for path in paths:
             name = Path(path).name
-            if not name or name in names:
-                raise ValueError('Clipboard file names must be distinct')
+            if not valid_entry_name(name) or name in names:
+                raise ValueError('Clipboard file names must be distinct and valid')
             names.add(name)
             archive.add(path, arcname=name, filter=check)
 
@@ -239,28 +300,72 @@ def import_files(source, session=''):
         raise
 
 
+def _clipboard_permissions():
+    if os.geteuid() == 0:
+        try:
+            import pwd
+            dev_uid = pwd.getpwnam('devuser').pw_uid
+            web_gid = pwd.getpwnam('webuser').pw_gid
+            return 0o750, 0o640, (dev_uid, web_gid)
+        except (ImportError, KeyError):
+            pass
+    return 0o700, 0o600, None
+
+
+def _apply_permissions(path, mode, owner):
+    path.chmod(mode)
+    if owner is not None:
+        os.chown(path, owner[0], owner[1])
+
+
 def extract_files(source, root):
-    root.chmod(0o755)
+    dir_mode, file_mode, owner = _clipboard_permissions()
+    _apply_permissions(root, dir_mode, owner)
     names = []
+    total_entries = 0
+    total_bytes = 0
+    if shutil.disk_usage(root).free < MIN_FREE_BYTES:
+        raise ValueError('Insufficient disk space for clipboard files')
     with tarfile.open(fileobj=source, mode='r|') as archive:
         for item in archive:
-            parts = item.name.split('/')
-            if (not parts or any(part in ('', '.', '..') or '\\' in part for part in parts)
-                    or not (item.isfile() or item.isdir()) or item.size > FILE_LIMIT):
+            total_entries += 1
+            if total_entries > MAX_ENTRIES:
+                raise ValueError('Too many clipboard entries')
+            parts = item.name.rstrip('/').split('/')
+            if (not parts or not all(valid_entry_name(part) for part in parts)
+                    or not (item.isfile() or item.isdir()) or item.size < 0 or item.size > FILE_LIMIT):
                 raise ValueError('Invalid clipboard archive')
+            if item.isfile():
+                total_bytes += item.size
+                if total_bytes > TOTAL_BYTE_LIMIT:
+                    raise ValueError('Clipboard files exceed 4 GB total limit')
+                if item.size >= 1024 * 1024 or total_entries % 64 == 0:
+                    if shutil.disk_usage(root).free < item.size + MIN_FREE_BYTES:
+                        raise ValueError('Insufficient disk space for clipboard files')
             if parts[0] not in names:
                 names.append(parts[0])
                 if len(names) > 100:
                     raise ValueError('Too many clipboard files')
+            current = root
+            for segment in parts[:-1]:
+                current = current / segment
+                if not current.exists():
+                    current.mkdir(mode=dir_mode)
+                    _apply_permissions(current, dir_mode, owner)
             destination = root.joinpath(*parts)
-            destination.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
             if item.isdir():
-                destination.mkdir(exist_ok=True, mode=0o755)
+                if not destination.exists():
+                    destination.mkdir(mode=dir_mode)
+                _apply_permissions(destination, dir_mode, owner)
             else:
                 with archive.extractfile(item) as source_file, destination.open('xb') as target:
+                    written = 0
                     while chunk := source_file.read(1024 * 1024):
+                        written += len(chunk)
+                        if written > FILE_LIMIT:
+                            raise ValueError('Clipboard file exceeds 2 GB limit')
                         target.write(chunk)
-                destination.chmod(0o644)
+                _apply_permissions(destination, file_mode, owner)
     if not names:
         raise ValueError('Empty clipboard archive')
     return [str(root / name) for name in names]
@@ -306,10 +411,7 @@ def materialize_guest_files(paths, user, session=''):
 def clipboard_worker(name, connection):
     os.environ['NO_AT_BRIDGE'] = '1'
     os.environ['DISPLAY'] = name
-    if name == ':78':
-        os.environ['XAUTHORITY'] = '/run/ws-desktop/Xauthority'
-    else:
-        os.environ.pop('XAUTHORITY', None)
+    os.environ.pop('XAUTHORITY', None)
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('Gdk', '3.0')
@@ -330,11 +432,31 @@ def clipboard_worker(name, connection):
         if 'text' in payload:
             clipboard.set_text(payload['text'], -1)
         elif 'png' in payload:
+            raw_png = base64.b64decode(payload['png'], validate=True)
+            if len(raw_png) > IMAGE_LIMIT:
+                raise ValueError('Clipboard image too large')
+            validate_png_header(raw_png)
+            oversized = False
             loader = GdkPixbuf.PixbufLoader.new_with_type('png')
-            loader.write(base64.b64decode(payload['png'], validate=True))
-            loader.close()
+            def on_size_prepared(_loader, width, height):
+                nonlocal oversized
+                if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+                    oversized = True
+                    _loader.set_size(1, 1)
+            loader.connect('size-prepared', on_size_prepared)
+            try:
+                loader.write(raw_png)
+                loader.close()
+            except BaseException:
+                try:
+                    loader.close()
+                except BaseException:
+                    pass
+                raise
+            if oversized:
+                raise ValueError('Clipboard image too large')
             image = loader.get_pixbuf()
-            if image.get_width() * image.get_height() > 40_000_000:
+            if not image or image.get_width() * image.get_height() > MAX_PIXELS:
                 raise ValueError('Clipboard image too large')
             clipboard.set_image(image)
         else:
@@ -392,7 +514,7 @@ def clipboard_worker(name, connection):
         message = dict(payload)
         if 'files' in payload:
             message['source'] = 'webuser' if source == ':77' else 'devuser'
-        connection.send(message)
+        send_pipe_message(connection, message)
 
     def changed(clipboard, _event, name):
         # Read the actual OS CLIPBOARD, never X11's drag-selection PRIMARY.
@@ -403,7 +525,10 @@ def clipboard_worker(name, connection):
         def valid():
             return sequence == changes.get(name)
         def failure():
-            connection.send({'error': '剪贴板内容无法共享，请检查文件是否仍存在及大小限制。'})
+            try:
+                send_pipe_message(connection, {'error': '剪贴板内容无法共享，请检查文件是否仍存在及大小限制。'})
+            except (OSError, ValueError):
+                pass
         def text_ready(_clipboard, text, _data):
             if not valid() or text is None:
                 return
@@ -432,12 +557,12 @@ def clipboard_worker(name, connection):
             if uris:
                 try:
                     paths = file_paths(uris)
-                    connection.send({'clipboard_files': paths})
+                    send_pipe_message(connection, {'clipboard_files': paths})
                     publish({'files': paths}, name)
                 except (ValueError, OSError):
                     failure()
             else:
-                connection.send({'clipboard_files': []})
+                send_pipe_message(connection, {'clipboard_files': []})
                 clipboard.request_image(image_ready, None)
         def gnome_ready(_clipboard, selection, _data):
             data = selection.get_data() or b''
@@ -478,22 +603,26 @@ def clipboard_worker(name, connection):
                 initialized = True
                 for _, clipboard in displays.values():
                     write(clipboard, payload)
-                connection.send({'ack': serial})
+                send_pipe_message(connection, {'ack': serial})
             except (TypeError, ValueError, KeyError, OSError, GLib.Error):
-                connection.send({'error': '剪贴板内容无法共享。'})
-        return True
+                try:
+                    send_pipe_message(connection, {'error': '剪贴板内容无法共享。'})
+                except (OSError, ValueError):
+                    pass
+        return False
 
     def read():
         try:
             while True:
-                commands.put(connection.recv())
-        except EOFError:
+                commands.put(recv_pipe_message(connection))
+                GLib.idle_add(tick)
+        except (EOFError, OSError, ValueError):
             pass
         commands.put(None)
+        GLib.idle_add(tick)
     threading.Thread(target=read, daemon=True).start()
     clipboard.connect('owner-change', changed, name)
     changed(clipboard, None, name)
-    GLib.timeout_add(100, tick)
     Gtk.main()
 
 
@@ -531,39 +660,60 @@ def bridge():
         os.environ['HOME'] = home
         clipboard_worker(name, connection)
     selector = selectors.DefaultSelector()
-    selector.register(sys.stdin.fileno(), selectors.EVENT_READ)
+    selector.register(sys.stdin.fileno(), selectors.EVENT_READ, 'stdin')
     incoming = b''
     context = multiprocessing.get_context('fork')
+    def unregister_worker(name):
+        previous = workers.pop(name, None)
+        if previous:
+            try:
+                selector.unregister(previous[1].fileno())
+            except (KeyError, ValueError, OSError):
+                pass
+            if previous[0].is_alive():
+                previous[0].terminate()
+            previous[0].join(timeout=1)
+            if previous[0].is_alive():
+                previous[0].kill()
+                previous[0].join(timeout=1)
+            previous[1].close()
+        current_files.pop(name, None)
     try:
         running = True
         while running:
-            if selector.select(timeout=.05):
-                chunk = os.read(sys.stdin.fileno(), 65536)
-                if not chunk:
-                    break
-                incoming += chunk
-                if len(incoming) > WIRE_LIMIT:
-                    break
-                while b'\n' in incoming:
-                    line, incoming = incoming.split(b'\n', 1)
-                    try:
-                        commands.put(json.loads(line))
-                    except ValueError:
+            wait_timeout = 2.0 if workers else 1.0
+            for key, _ in selector.select(timeout=wait_timeout):
+                if key.data == 'stdin':
+                    chunk = os.read(sys.stdin.fileno(), 65536)
+                    if not chunk:
                         running = False
                         break
-            for name, user in ((':77', 'webuser'), (':78', 'devuser')):
+                    incoming += chunk
+                    if len(incoming) > WIRE_LIMIT:
+                        running = False
+                        break
+                    while b'\n' in incoming:
+                        line, incoming = incoming.split(b'\n', 1)
+                        try:
+                            commands.put(json.loads(line))
+                        except ValueError:
+                            running = False
+                            break
+            if not running:
+                break
+            for name, user in ((':77', 'webuser'),):
                 previous = workers.get(name)
                 if previous and not previous[0].is_alive():
-                    previous[0].join(); previous[1].close(); del workers[name]
-                    current_files.pop(name, None)
+                    unregister_worker(name)
                 if name not in workers and Path('/tmp/.X11-unix/X' + name[1:]).exists():
                     account = pwd.getpwnam(user)
                     parent, child = context.Pipe()
                     process = context.Process(target=run_worker, args=(name, child, account.pw_uid, account.pw_gid, account.pw_dir))
                     process.start(); child.close()
                     workers[name] = (process, parent)
+                    selector.register(parent.fileno(), selectors.EVENT_READ, ('worker', name))
                     if initialized:
-                        parent.send(last)
+                        send_pipe_message(parent, last)
             available = bool(workers)
             if available != announced:
                 print(json.dumps({'hello': {'version': 1, 'os': 'linux', 'session': session,
@@ -583,16 +733,21 @@ def bridge():
                 initialized = True
                 registry.adopt(last.get('files', []), session)
                 pending[serial] = {'targets': set(workers), 'message': None, 'files': last.get('files', [])}
-                for _, connection in workers.values():
-                    connection.send({**last, 'serial': serial})
+                for wname, (_, connection) in list(workers.items()):
+                    try:
+                        send_pipe_message(connection, {**last, 'serial': serial})
+                    except (OSError, ValueError):
+                        unregister_worker(wname)
+                        pending[serial]['targets'].discard(wname)
                 if not pending[serial]['targets']:
                     print(json.dumps({'ack': serial}), flush=True)
                     del pending[serial]
             for name, (process, connection) in list(workers.items()):
                 while process.is_alive() and connection.poll():
                     try:
-                        message = connection.recv()
-                    except EOFError:
+                        message = recv_pipe_message(connection)
+                    except (EOFError, OSError, ValueError):
+                        unregister_worker(name)
                         break
                     if 'clipboard_files' in message:
                         current_files[name] = message['clipboard_files']
@@ -631,26 +786,31 @@ def bridge():
                     internal_serial -= 1
                     targets = set(workers) if 'files' in payload else set(workers) - {name}
                     pending[internal_serial] = {'targets': targets, 'message': message, 'files': payload.get('files', [])}
-                    for other, (_, sibling) in workers.items():
+                    for other, (_, sibling) in list(workers.items()):
                         if other in targets:
-                            sibling.send({**payload, 'serial': internal_serial})
+                            try:
+                                send_pipe_message(sibling, {**payload, 'serial': internal_serial})
+                            except (OSError, ValueError):
+                                unregister_worker(other)
+                                targets.discard(other)
+                                pending[internal_serial]['targets'].discard(other)
                     if not targets:
                         print(json.dumps(message), flush=True)
                         del pending[internal_serial]
-            if workers and all(name in current_files for name in workers) and (cleanup_needed or time.monotonic() >= next_cache_check):
+            if all(name in current_files for name in workers) and (cleanup_needed or time.monotonic() >= next_cache_check):
                 try:
                     registry.collect(referenced_files(), session)
                 except (ValueError, OSError):
                     print('Clipboard cache cleanup failed; creation records retained.', file=sys.stderr)
                 cleanup_needed = False
-                next_cache_check = time.monotonic() + 1
+                next_cache_check = time.monotonic() + 30
     finally:
         try:
             registry.end_session(session)
             for record in registry.records():
                 if record['session'] == session:
                     registry.retire(record['paths'])
-            if workers and all(name in current_files for name in workers):
+            if all(name in current_files for name in workers):
                 registry.collect(referenced_files(), session)
         except (ValueError, OSError):
             print('Clipboard cache cleanup failed; creation records retained.', file=sys.stderr)

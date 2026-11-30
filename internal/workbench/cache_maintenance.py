@@ -17,6 +17,8 @@ import time
 import uuid
 
 LIMIT = 50000
+MAX_REQUEST_BYTES = 262144
+RECOVERY_RETENTION_SECONDS = 7 * 86400
 ID = re.compile(r"[a-z0-9-]{1,80}\Z")
 BATCH = re.compile(r"[0-9a-f]{32}\Z")
 REASONS = {
@@ -33,6 +35,7 @@ REASONS = {
 PROTECTED_NAMES = frozenset({".git", ".claude.json", ".credentials.json", "settings.json", "settings.local.json",
                              "history.jsonl", "cookies", "login data", "sessions", "session storage", "local storage",
                              "indexeddb", "projects", "file-history", "skills", "plugins", "backups"})
+_MOUNTINFO_UNESCAPE = {"040": " ", "011": "\t", "012": "\n", "134": "\\"}
 
 
 class Refused(Exception):
@@ -54,6 +57,51 @@ def safe(path):
             continue
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise Refused("unsafe_path")
+
+
+def mount_id_of(path, mountinfo_path="/proc/self/mountinfo"):
+    """Return the Linux mount ID containing path, or None when unavailable."""
+    if not sys.platform.startswith("linux") and mountinfo_path == "/proc/self/mountinfo":
+        return None
+    try:
+        raw = Path(mountinfo_path).read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return None
+    target = os.path.normpath(str(path))
+    best_len = -1
+    best_id = None
+    for line in raw.splitlines():
+        before, sep, _ = line.partition(" - ")
+        if not sep:
+            continue
+        fields = before.split(" ")
+        if len(fields) < 5:
+            continue
+        try:
+            mid = int(fields[0])
+        except ValueError:
+            continue
+        mount_point = re.sub(r"\\(040|011|012|134)", lambda m: _MOUNTINFO_UNESCAPE[m.group(1)], fields[4])
+        mount_point = os.path.normpath(mount_point)
+        if mount_point == "/":
+            matched = target.startswith("/")
+        else:
+            matched = target == mount_point or target.startswith(mount_point + "/")
+        if matched and len(mount_point) >= best_len:
+            best_len = len(mount_point)
+            best_id = mid
+    return best_id
+
+
+def same_mount_tree(source, destination_parent):
+    """Verify source and destination parent share device and (on Linux) mount ID."""
+    if destination_parent.stat().st_dev != source.stat().st_dev:
+        return False
+    src_mid = mount_id_of(source)
+    dst_mid = mount_id_of(destination_parent)
+    if src_mid is not None and dst_mid is not None and src_mid != dst_mid:
+        return False
+    return True
 
 
 def snapshot(path):
@@ -134,13 +182,10 @@ def running_roles():
             if pid == os.getpid():
                 continue
             name = command.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
-            if name in {"claude", "claude-code", "claude-desktop", "claude desktop"} or name.startswith("claude helper"):
-                # Both native CLI and Desktop can be named claude.
-                roles.update(("cli", "desktop"))
+            if name in {"claude", "claude-code"}:
+                roles.add("cli")
             if any(part in name for part in ("chromium", "google chrome", "chrome", "msedge")):
                 roles.add("browser")
-            if name == "electron":
-                roles.add("desktop")
             if name in {"node", "bun"}:
                 if args is None:
                     return None
@@ -161,7 +206,7 @@ def private_directory(path):
     path.mkdir(mode=0o700)
     if os.name == "nt":
         executable = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        script = "$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true,$false); $acl.SetOwner($sid); foreach($id in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}; Set-Acl -LiteralPath $env:MAINTENANCE_DIRECTORY -AclObject $acl"
+        script = "$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true,$false); $acl.SetOwner($sid); foreach($id in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.Principal.FileSystemAccessRule]::new($id,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}; Set-Acl -LiteralPath $env:MAINTENANCE_DIRECTORY -AclObject $acl"
         try:
             subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-Command", script], env={**os.environ, "MAINTENANCE_DIRECTORY": str(path), "PSModulePath": str(executable.parent / "Modules")},
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15, check=True)
@@ -223,29 +268,189 @@ def move_cache(source, destination):
         os.close(source_fd)
 
 
+def directory_bytes(path):
+    """Best-effort size calculation for an archived recovery cache without following links."""
+    total = 0
+    seen = 0
+
+    def walk(current, depth):
+        nonlocal total, seen
+        if seen >= LIMIT or depth > 32:
+            return
+        try:
+            info = current.lstat()
+        except OSError:
+            return
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            return
+        seen += 1
+        if stat.S_ISDIR(info.st_mode):
+            try:
+                with os.scandir(current) as children:
+                    for entry in children:
+                        walk(Path(entry.path), depth + 1)
+            except OSError:
+                return
+        elif stat.S_ISREG(info.st_mode):
+            total += info.st_size
+
+    walk(path, 0)
+    return total
+
+
+def safe_purge_tree(directory, recovery_root):
+    """Permanently delete a verified recovery batch directory without following links or crossing devices.
+
+    Explicitly purges all data subdirectories before unlinking receipt.json and the batch
+    root so a refusal or mid-purge failure never leaves an orphaned batch without a receipt.
+    Each top-level data entry receives its own LIMIT-based budget so multi-item batches
+    (each legitimately up to LIMIT entries at snapshot time) can always be purged cleanly.
+    """
+    safe(recovery_root)
+    safe(directory)
+    if directory.parent != recovery_root or not BATCH.fullmatch(directory.name):
+        raise Refused("invalid_batch")
+    root_info = directory.lstat()
+    if not stat.S_ISDIR(root_info.st_mode) or stat.S_ISLNK(root_info.st_mode) or os.path.ismount(directory):
+        raise Refused("unsafe_path")
+    root_dev = root_info.st_dev
+    freed = 0
+
+    with os.scandir(directory) as children:
+        top_entries = sorted((Path(entry.path) for entry in children), key=lambda p: p.name)
+
+    receipt_path = None
+    data_entries = []
+    for entry in top_entries:
+        if entry.name == "receipt.json":
+            receipt_path = entry
+        else:
+            data_entries.append(entry)
+
+    per_item_limit = max(1, LIMIT * 2)
+    total_limit = min(max(per_item_limit, max(1, len(data_entries)) * per_item_limit), max(1, LIMIT * 256))
+    total_visited = 0
+
+    def remove_node(current, depth, item_budget):
+        nonlocal freed, total_visited
+        if item_budget[0] >= per_item_limit or total_visited >= total_limit or depth > 36:
+            raise Refused("too_large")
+        info = current.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise Refused("unsafe_path")
+        if info.st_dev != root_dev:
+            raise Refused("unsafe_path")
+        item_budget[0] += 1
+        total_visited += 1
+        if stat.S_ISDIR(info.st_mode):
+            if os.path.ismount(current):
+                raise Refused("unsafe_path")
+            with os.scandir(current) as children:
+                child_paths = sorted((Path(entry.path) for entry in children), key=lambda p: p.name)
+            for child in child_paths:
+                remove_node(child, depth + 1, item_budget)
+            os.rmdir(current)
+        elif stat.S_ISREG(info.st_mode):
+            freed += info.st_size
+            os.unlink(current)
+        else:
+            raise Refused("unsafe_path")
+
+    # 1. Remove all data subdirectories / entries first while receipt.json stays intact.
+    for entry in data_entries:
+        remove_node(entry, 1, [0])
+
+    # 2. Only once every data subtree is gone, remove receipt.json and the batch directory.
+    if receipt_path is not None:
+        rinfo = receipt_path.lstat()
+        if stat.S_ISLNK(rinfo.st_mode) or not stat.S_ISREG(rinfo.st_mode) or rinfo.st_dev != root_dev:
+            raise Refused("unsafe_path")
+        freed += rinfo.st_size
+        os.unlink(receipt_path)
+
+    os.rmdir(directory)
+    return freed
+
+
 class Maintenance:
-    def __init__(self, home, system, browser, desktop, accounts, process_check=running_roles):
+    def __init__(self, home, system, browser, desktop=None, accounts=None, process_check=running_roles, browser_profiles=None, browser_home=None):
         self.home, self.system = home, system
+        self.browser_profiles = browser_profiles
+        self.browser_home = browser_home
         self.recovery = home / ".cache-maintenance-recovery"
+        # Keep browser recovery inside the browser user's own bind-mount root so
+        # Linux renameat2 never crosses bind-mounts (/home/webuser -> /home/devuser -> EXDEV).
+        self.browser_recovery = (
+            browser_home / ".cache-maintenance-recovery"
+            if browser_home is not None and browser_home != home
+            else None
+        )
         self.process_check = process_check
         self.targets = {}
         self.protected = []
         self.add_config("default", home / ".claude", "默认账户")
-        safe(accounts)
-        if accounts.is_dir():
-            for number, entry in enumerate(sorted(accounts.iterdir()), 1):
-                if re.fullmatch(r"[0-9a-f]{24}", entry.name):
-                    self.add_config(entry.name, entry / "config", "独立账户 " + str(number))
-                if number > 100:
-                    raise Refused("too_large")
+        if accounts is not None:
+            safe(accounts)
+            if accounts.is_dir():
+                for number, entry in enumerate(sorted(accounts.iterdir()), 1):
+                    if re.fullmatch(r"[0-9a-f]{24}", entry.name):
+                        self.add_config(entry.name, entry / "config", "独立账户 " + str(number))
+                    if number > 100:
+                        raise Refused("too_large")
+        self.targets["workbench-attachments"] = (
+            home / ".local/share/workbench/attachments",
+            "attachments",
+            "终端拖放与粘贴附件",
+        )
         self.protected += [("全局账户配置", home / ".claude.json")]
-        for name, root in (("browser", browser), ("desktop", desktop)):
+
+        browser_roots = []
+        has_default_profile = False
+        if browser_profiles is not None:
+            safe(browser_profiles)
+            if browser_profiles.is_dir():
+                acct_index = 0
+                for count, entry in enumerate(sorted(browser_profiles.iterdir()), 1):
+                    if count > 100:
+                        raise Refused("too_large")
+                    if entry.name == "default":
+                        has_default_profile = True
+                        browser_roots.append(("browser", entry / "Default", "浏览器"))
+                    elif re.fullmatch(r"[0-9a-f]{24}", entry.name):
+                        acct_index += 1
+                        browser_roots.append(("browser-" + entry.name, entry / "Default", "浏览器 · 独立账户 " + str(acct_index)))
+        if browser is not None:
+            if not has_default_profile:
+                browser_roots.append(("browser", browser, "浏览器"))
+            else:
+                safe(browser)
+                if browser.exists():
+                    browser_roots.append(("browser-legacy", browser, "浏览器（旧资料）"))
+        for prefix, root, label in browser_roots:
             for index, leaf in enumerate(("Cache", "Code Cache", "GPUCache")):
-                self.targets[name + "-" + str(index)] = (root / leaf, name, ("浏览器" if name == "browser" else "Claude Desktop") + " · " + leaf)
+                self.targets[prefix + "-" + str(index)] = (root / leaf, "browser", label + " · " + leaf)
             for leaf in ("Cookies", "Network", "Local Storage", "IndexedDB", "Sessions", "Session Storage"):
                 self.protected.append(("网站登录与会话存储", root / leaf))
         safe(home)
-        self.scope = digest([system, str(home), str(accounts), home.stat().st_dev, home.stat().st_ino])
+        scope_parts = [system, str(home), str(accounts), home.stat().st_dev, home.stat().st_ino]
+        if browser_home is not None and browser_home != home:
+            scope_parts.append(str(browser_home))
+        self.scope = digest(scope_parts)
+
+    def recovery_roots(self):
+        roots = [self.recovery]
+        if self.browser_recovery is not None and self.browser_recovery != self.recovery:
+            roots.append(self.browser_recovery)
+        return roots
+
+    def recovery_for(self, path):
+        if self.browser_home is not None and self.browser_recovery is not None:
+            try:
+                path.relative_to(self.browser_home)
+                return self.browser_recovery
+            except ValueError:
+                pass
+        return self.recovery
 
     def add_config(self, account, root, label):
         self.targets["cli-" + account] = (root / "cache", "cli", "Claude Code · " + label + "缓存")
@@ -283,44 +488,117 @@ class Maintenance:
         try:
             return "~/" + path.relative_to(self.home).as_posix()
         except ValueError:
+            if self.browser_profiles is not None:
+                try:
+                    return "浏览器资料/" + path.relative_to(self.browser_profiles).as_posix()
+                except ValueError:
+                    pass
             return "浏览器专用资料/" + path.name
 
-    def load_batch(self, batch):
+    def load_batch_in(self, recovery_root, batch, allow_legacy_targets=False):
         if not isinstance(batch, str) or not BATCH.fullmatch(batch):
             raise Refused("invalid_batch")
-        directory = self.recovery / batch
+        directory = recovery_root / batch
         safe(directory)
         receipt = directory / "receipt.json"
         safe(receipt)
         if receipt.stat().st_size > 65536:
             raise Refused("invalid_batch")
         data = json.loads(receipt.read_text(encoding="utf-8"))
-        if data.get("version") != 1 or data.get("scope") != self.scope or not isinstance(data.get("items"), list) or len(data["items"]) > len(self.targets):
+        if data.get("version") != 1 or data.get("scope") != self.scope or not isinstance(data.get("items"), list) or len(data["items"]) > max(len(self.targets) + 8, 20):
             raise Refused("invalid_batch")
         seen = set()
         for item in data["items"]:
             key = item.get("id")
-            if key not in self.targets or key in seen or item.get("state") not in {"pending", "moved", "restored", "failed"}:
+            valid_key = isinstance(key, str) and (key in self.targets or (allow_legacy_targets and ID.fullmatch(key)))
+            if not valid_key or key in seen or item.get("state") not in {"pending", "moved", "restored", "failed"}:
                 raise Refused("invalid_batch")
             seen.add(key)
         return directory, data
 
+    def load_batch(self, batch, allow_legacy_targets=False):
+        return self.load_batch_in(self.recovery, batch, allow_legacy_targets=allow_legacy_targets)
+
+    def load_batch_locations(self, batch, allow_legacy_targets=False):
+        if not isinstance(batch, str) or not BATCH.fullmatch(batch):
+            raise Refused("invalid_batch")
+        found = []
+        for root in self.recovery_roots():
+            candidate = root / batch
+            if not candidate.exists():
+                continue
+            directory, receipt = self.load_batch_in(root, batch, allow_legacy_targets=allow_legacy_targets)
+            found.append((root, directory, receipt))
+        if not found:
+            raise Refused("invalid_batch")
+        return found
+
     def batches(self):
-        safe(self.recovery)
-        if not self.recovery.exists():
-            return []
-        result = []
-        for child in sorted(self.recovery.iterdir(), reverse=True):
-            if not BATCH.fullmatch(child.name):
+        aggregated = {}
+        for root in self.recovery_roots():
+            safe(root)
+            if not root.exists():
                 continue
-            try:
-                directory, receipt = self.load_batch(child.name)
-                count = sum((directory / item["id"]).exists() for item in receipt["items"] if item["state"] != "restored")
-                if count:
-                    result.append({"id": child.name, "created_at": receipt["created_at"], "count": count})
-            except (OSError, ValueError, Refused, TypeError, KeyError):
+            for child in sorted(root.iterdir(), reverse=True):
+                if not BATCH.fullmatch(child.name):
+                    continue
+                try:
+                    directory, receipt = self.load_batch_in(root, child.name)
+                    active_dirs = [directory / item["id"] for item in receipt["items"] if item["state"] != "restored" and (directory / item["id"]).exists()]
+                    count = len(active_dirs)
+                    if count:
+                        size_bytes = sum(directory_bytes(d) for d in active_dirs)
+                        entry = aggregated.get(child.name)
+                        if entry is None:
+                            aggregated[child.name] = {
+                                "id": child.name,
+                                "created_at": receipt["created_at"],
+                                "count": count,
+                                "bytes": size_bytes,
+                            }
+                        else:
+                            entry["count"] += count
+                            entry["bytes"] += size_bytes
+                            entry["created_at"] = min(entry["created_at"], receipt["created_at"])
+                except (OSError, ValueError, Refused, TypeError, KeyError):
+                    continue
+        return sorted(aggregated.values(), key=lambda item: item["created_at"], reverse=True)[:20]
+
+    def prune_expired_batches(self, now=None):
+        """Remove recovery batches older than RECOVERY_RETENTION_SECONDS or already fully restored."""
+        now_ts = int(time.time()) if now is None else int(now)
+        removed = 0
+        for root in self.recovery_roots():
+            safe(root)
+            if not root.exists():
                 continue
-        return sorted(result, key=lambda item: item["created_at"], reverse=True)[:20]
+            for child in sorted(root.iterdir()):
+                if not BATCH.fullmatch(child.name):
+                    continue
+                try:
+                    directory, receipt = self.load_batch_in(root, child.name, allow_legacy_targets=True)
+                    remaining = sum((directory / item["id"]).exists() for item in receipt["items"] if item["state"] != "restored")
+                    created_at = int(receipt.get("created_at") or 0)
+                    expired = created_at > 0 and (now_ts - created_at) > RECOVERY_RETENTION_SECONDS
+                    if remaining == 0 or expired:
+                        safe_purge_tree(directory, root)
+                        removed += 1
+                except (OSError, ValueError, Refused, TypeError, KeyError):
+                    continue
+        return removed
+
+    def purge(self, batch):
+        locations = self.load_batch_locations(batch, allow_legacy_targets=True)
+        freed_bytes = 0
+        for root, directory, _receipt in locations:
+            freed_bytes += safe_purge_tree(directory, root)
+        return {
+            "version": 1,
+            "batch": batch,
+            "status": "complete",
+            "freed_bytes": freed_bytes,
+            "outcomes": [{"id": batch, "state": "purged", "reason": "已永久删除恢复批次并释放磁盘空间。"}],
+        }
 
     def clean(self, request):
         if request.get("scope") != self.scope:
@@ -338,97 +616,123 @@ class Maintenance:
             if key in seen or row is None or row["state"] != "ready" or row["fingerprint"] != item["fingerprint"]:
                 raise Refused("changed")
             seen.add(key)
-        private_directory(self.recovery)
+
+        self.prune_expired_batches()
         batch = uuid.uuid4().hex
-        directory = self.recovery / batch
-        private_directory(directory)
-        receipt = {"version": 1, "scope": self.scope, "created_at": int(time.time()),
-                   "items": [{**item, "state": "pending"} for item in selected]}
-        write_manifest(directory / "receipt.json", receipt)
+        now_ts = int(time.time())
+        grouped = {}
+        group_order = []
+        for item in selected:
+            path, _, _ = self.targets[item["id"]]
+            root = self.recovery_for(path)
+            if root not in grouped:
+                grouped[root] = []
+                group_order.append(root)
+            grouped[root].append({**item, "state": "pending"})
+
+        receipts = {}
+        for root in group_order:
+            private_directory(root)
+            directory = root / batch
+            private_directory(directory)
+            receipt = {"version": 1, "scope": self.scope, "created_at": now_ts, "items": grouped[root]}
+            write_manifest(directory / "receipt.json", receipt)
+            receipts[root] = (directory, receipt)
+
         outcomes = []
-        for item in receipt["items"]:
-            key = item["id"]
-            path, role, _ = self.targets[key]
-            try:
-                roles = self.process_check()
-                if roles is None or role in roles:
-                    raise Refused("active" if roles is not None else "unknown_processes")
-                if snapshot(path)["fingerprint"] != item["fingerprint"]:
-                    raise Refused("changed")
-                safe(directory)
-                if directory.stat().st_dev != path.stat().st_dev:
-                    raise Refused("unsafe_path")
-                move_cache(path, directory / key)
-                item["state"] = "moved"
-                write_manifest(directory / "receipt.json", receipt)
-                if snapshot(directory / key)["fingerprint"] != item["fingerprint"]:
-                    raise Refused("changed")
-                outcomes.append({"id": key, "state": "moved", "reason": "已移入恢复批次，登录和工作资料保留。"})
-            except (OSError, Refused, TypeError) as error:
-                # The initial pending receipt also locates a move interrupted before
-                # its completion record. Never remove either side on failure.
-                outcomes.append({"id": key, "state": "failed", "reason": REASONS.get(str(error), REASONS["move_failed"])})
+        failed = False
+        for root in group_order:
+            directory, receipt = receipts[root]
+            for item in receipt["items"]:
+                key = item["id"]
+                path, role, _ = self.targets[key]
+                try:
+                    roles = self.process_check()
+                    if roles is None or role in roles:
+                        raise Refused("active" if roles is not None else "unknown_processes")
+                    if snapshot(path)["fingerprint"] != item["fingerprint"]:
+                        raise Refused("changed")
+                    safe(directory)
+                    if not same_mount_tree(path, directory):
+                        raise Refused("unsafe_path")
+                    move_cache(path, directory / key)
+                    item["state"] = "moved"
+                    write_manifest(directory / "receipt.json", receipt)
+                    if snapshot(directory / key)["fingerprint"] != item["fingerprint"]:
+                        raise Refused("changed")
+                    outcomes.append({"id": key, "state": "moved", "reason": "已移入恢复批次，登录和工作资料保留。"})
+                except (OSError, Refused, TypeError) as error:
+                    # The initial pending receipt also locates a move interrupted before
+                    # its completion record. Never remove either side on failure.
+                    outcomes.append({"id": key, "state": "failed", "reason": REASONS.get(str(error), REASONS["move_failed"])})
+                    failed = True
+                    break
+            if failed:
                 break
         return {"version": 1, "batch": batch, "status": "complete" if len(outcomes) == len(selected) and all(item["state"] == "moved" for item in outcomes) else "partial", "outcomes": outcomes}
 
     def restore(self, batch):
-        directory, receipt = self.load_batch(batch)
+        locations = self.load_batch_locations(batch)
         outcomes = []
-        for item in receipt["items"]:
-            key = item["id"]
-            source = directory / key
-            if item["state"] == "restored" or not source.exists():
-                continue
-            target, role, _ = self.targets[key]
-            try:
-                roles = self.process_check()
-                if roles is None or role in roles:
-                    raise Refused("active" if roles is not None else "unknown_processes")
-                safe(target)
-                if target.exists():
-                    raise Refused("destination_exists")
-                if snapshot(source)["fingerprint"] != item["fingerprint"]:
-                    raise Refused("changed")
-                if not target.parent.is_dir():
-                    raise Refused("unavailable")
-                move_cache(source, target)
-                item["state"] = "restored"
-                write_manifest(directory / "receipt.json", receipt)
-                outcomes.append({"id": key, "state": "restored", "reason": "已恢复缓存。"})
-            except (OSError, Refused, TypeError) as error:
-                outcomes.append({"id": key, "state": "failed", "reason": REASONS.get(str(error), REASONS["move_failed"])})
+        for _root, directory, receipt in locations:
+            for item in receipt["items"]:
+                key = item["id"]
+                source = directory / key
+                if item["state"] == "restored" or not source.exists():
+                    continue
+                target, role, _ = self.targets[key]
+                try:
+                    roles = self.process_check()
+                    if roles is None or role in roles:
+                        raise Refused("active" if roles is not None else "unknown_processes")
+                    safe(target)
+                    if target.exists():
+                        raise Refused("destination_exists")
+                    if snapshot(source)["fingerprint"] != item["fingerprint"]:
+                        raise Refused("changed")
+                    if not target.parent.is_dir():
+                        raise Refused("unavailable")
+                    if not same_mount_tree(source, target.parent):
+                        raise Refused("unsafe_path")
+                    move_cache(source, target)
+                    item["state"] = "restored"
+                    write_manifest(directory / "receipt.json", receipt)
+                    outcomes.append({"id": key, "state": "restored", "reason": "已恢复缓存。"})
+                except (OSError, Refused, TypeError) as error:
+                    outcomes.append({"id": key, "state": "failed", "reason": REASONS.get(str(error), REASONS["move_failed"])})
         return {"version": 1, "status": "partial" if any(row["state"] == "failed" for row in outcomes) else "complete", "outcomes": outcomes}
 
 
 def production(request):
     system = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+    browser_profiles = None
+    browser_home = None
     if system == "linux":
         if os.geteuid() != 0:
             raise Refused("requires_local_service")
         home = Path("/home/devuser")
-        browser = Path("/home/webuser/profile/Default")
-        desktop = home / ".config/Claude"
+        browser_home = Path("/home/webuser")
+        browser = browser_home / "profile/Default"
+        browser_profiles = browser_home / "profiles"
         accounts = home / ".local/share/workbench/claude-accounts"
     else:
         home = Path.home()
         if system == "macos":
             browser = home / "Library/Application Support/Workbench/Browser/Default"
-            desktop = home / "Library/Application Support/Claude"
             accounts = home / ".local/share/workbench/claude-accounts"
         else:
             profile = request.get("profile", "")
             if not re.fullmatch(r"[0-9a-f]{16}", profile):
                 raise Refused("invalid_profile")
             browser = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData/Local"))) / "Workbench/Browser/Profile/Default"
-            desktop = Path(os.environ.get("APPDATA", str(home / "AppData/Roaming"))) / "Claude"
             accounts = home / "Workbench/CLI" / profile / "accounts"
-    return Maintenance(home, system, browser, desktop, accounts)
+    return Maintenance(home, system, browser, None, accounts, browser_profiles=browser_profiles, browser_home=browser_home)
 
 
 def main():
     try:
-        raw = sys.stdin.buffer.read(32769)
-        if len(raw) > 32768:
+        raw = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
+        if len(raw) > MAX_REQUEST_BYTES:
             raise Refused("invalid_request")
         request = json.loads(raw)
         if not isinstance(request, dict) or set(request) - {"action", "profile", "scope", "items", "batch"}:
@@ -437,7 +741,7 @@ def main():
         action = request.get("action")
         if action == "inspect":
             result = service.inspect()
-        elif action in {"clean", "restore"}:
+        elif action in {"clean", "restore", "purge"}:
             private_directory(service.recovery)
             lock = service.recovery / ".operation-lock"
             safe(lock)
@@ -451,7 +755,12 @@ def main():
                 else:
                     import fcntl
                     fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                result = service.clean(request) if action == "clean" else service.restore(request.get("batch"))
+                if action == "clean":
+                    result = service.clean(request)
+                elif action == "restore":
+                    result = service.restore(request.get("batch"))
+                else:
+                    result = service.purge(request.get("batch"))
         else:
             raise Refused("invalid_request")
     except (OSError, ValueError, Refused, TypeError, KeyError, AttributeError, subprocess.SubprocessError):

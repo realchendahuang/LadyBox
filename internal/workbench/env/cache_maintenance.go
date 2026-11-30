@@ -1,10 +1,12 @@
 package env
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -34,6 +36,7 @@ type CacheBatch struct {
 	ID        string `json:"id"`
 	CreatedAt int64  `json:"created_at"`
 	Count     int    `json:"count"`
+	Bytes     int64  `json:"bytes,omitempty"`
 }
 
 // CacheInventory represents the preview returned by POST /api/environment/cache/inventory.
@@ -91,6 +94,13 @@ func (s *Service) registerCacheMaintenanceRoutes(api *openapi.Group) {
 		Request:     CacheMaintenanceRequest{},
 		Response:    json.RawMessage{},
 	}, func(c *gin.Context) { s.cacheMaintenanceAction(care, "restore", c) })
+	api.POST("/environment/cache/purge", openapi.Operation{
+		OperationID: "purgeEnvironmentCache",
+		Summary:     "Permanently delete a previously cleaned cache recovery batch to reclaim disk space",
+		Tags:        []string{"cache"},
+		Request:     CacheMaintenanceRequest{},
+		Response:    json.RawMessage{},
+	}, func(c *gin.Context) { s.cacheMaintenanceAction(care, "purge", c) })
 }
 
 func (s *Service) cacheMaintenanceRun() (string, bool) {
@@ -129,10 +139,7 @@ func (care *cacheMaintenance) selection(id string, ids []string, run string, now
 
 func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, c *gin.Context) {
 	var input CacheMaintenanceRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
-		core.AbortErrorCode(c, http.StatusBadRequest, "invalid_cache_request", "缓存操作请求无效")
+	if !core.ReadJSON(c, &input, 16<<10) {
 		return
 	}
 	if !s.op.TryLock() {
@@ -163,7 +170,7 @@ func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, 
 		}
 		// A cancelled or uncertain mutation must never be replayed from this plan.
 		care.plan.PlanID = ""
-	case "restore":
+	case "restore", "purge":
 		if len(input.Batch) != 32 || strings.Trim(input.Batch, "0123456789abcdef") != "" {
 			core.AbortErrorCode(c, http.StatusBadRequest, "invalid_cache_batch", "恢复批次无效")
 			return
@@ -175,7 +182,10 @@ func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, 
 	defer cancel()
 	data, err := care.execute(ctx, request)
 	if err != nil {
-		core.RequestError(c, s.log, errors.New("缓存操作未返回完整结果，请重新盘点；原数据与恢复副本均保留"))
+		if s.log != nil {
+			s.log.Error("cache maintenance execution failed", slog.String("action", action), slog.Any("err", err))
+		}
+		core.AbortErrorCode(c, http.StatusBadGateway, "cache_execution_failed", "缓存操作未返回完整结果，请重新盘点；原数据与恢复副本均保留")
 		return
 	}
 	var status struct {
@@ -188,8 +198,11 @@ func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, 
 	}
 	if action == "inspect" {
 		var inventory CacheInventory
-		if json.Unmarshal(data, &inventory) != nil || inventory.Scope == "" || len(inventory.Items) > 110 {
-			core.RequestError(c, s.log, errors.New("缓存盘点返回无效结果"))
+		if json.Unmarshal(data, &inventory) != nil || inventory.Scope == "" || len(inventory.Items) > 420 {
+			if s.log != nil {
+				s.log.Error("cache inventory returned invalid payload")
+			}
+			core.AbortErrorCode(c, http.StatusBadGateway, "cache_inventory_invalid", "缓存盘点返回无效结果")
 			return
 		}
 		inventory.PlanID = core.RandomToken()
@@ -200,19 +213,61 @@ func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, 
 	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
+// Small Python bootstrap that receives {"script": ..., "request": ...} on stdin
+// so neither the 600-line script nor the request JSON is ever embedded in argv
+// (avoiding Windows CreateProcessW's 32,767-character command line limit).
+const cacheMaintenanceBootstrap = `import io,json,sys
+p=json.loads(sys.stdin.buffer.read(524288))
+sys.stdin=io.TextIOWrapper(io.BytesIO(json.dumps(p["request"]).encode("utf-8")),encoding="utf-8")
+exec(compile(p["script"],"cache_maintenance.py","exec"),{"__name__":"__main__"})`
+
+func buildCacheMaintenanceInvocation(script string, request map[string]any) (string, []byte, error) {
+	envelope, err := json.Marshal(struct {
+		Script  string         `json:"script"`
+		Request map[string]any `json:"request"`
+	}{
+		Script:  script,
+		Request: request,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	python := []string{"sudo", "-n", "/usr/bin/python3", "-I", "-c", cacheMaintenanceBootstrap}
+	command := "exec /bin/bash --noprofile --norc -c " + shellescape.Quote("exec "+shellescape.QuoteCommand(python))
+	return command, envelope, nil
+}
+
 func (s *Service) runCacheMaintenance(ctx context.Context, request map[string]any) ([]byte, error) {
 	rawScript := s.deps.Assets.CacheMaintenancePy
 	if rawScript == "" {
 		return nil, errors.New("cache maintenance script missing")
 	}
-	input, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
-	}
 	script, err := s.LinuxTemplate(rawScript)
 	if err != nil {
 		return nil, err
 	}
-	python := []string{"sudo", "-n", "/usr/bin/python3", "-I", "-c", script}
-	return s.Guest(ctx, "exec "+shellescape.QuoteCommand(python)+" <<'MAINTENANCE_INPUT'\n"+string(input)+"\nMAINTENANCE_INPUT\n")
+	command, envelope, err := buildCacheMaintenanceInvocation(script, request)
+	if err != nil {
+		return nil, err
+	}
+	cmd := s.SSHCommand(ctx, "-T", s.SSHTarget(), "--", command)
+	cmd.Stdin = bytes.NewReader(envelope)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	const maxOutput = 256 << 10
+	data, readErr := io.ReadAll(io.LimitReader(pipe, maxOutput+1))
+	if readErr != nil || len(data) > maxOutput {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, errors.New("cache maintenance response exceeded its limit")
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, err
+	}
+	return data, nil
 }

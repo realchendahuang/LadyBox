@@ -15,7 +15,7 @@ vi.mock("./diagnostics", () => ({
   installDiagnostics: () => mockInstallDiagnostics(),
 }));
 
-vi.mock("./diagnostic-settings", () => ({
+vi.mock("./components/DiagnosticBoundary", () => ({
   DiagnosticBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 

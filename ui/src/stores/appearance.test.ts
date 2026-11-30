@@ -54,6 +54,90 @@ describe("appearance store", () => {
     expect(document.documentElement.style.getPropertyValue("--paper")).toBe("#2e3440");
   });
 
+  it("clears data-theme-switching after double rAF even when re-applied with the same signature mid-flight", () => {
+    const doc = document.implementation.createHTMLDocument("switch-rerender-test");
+    const rafQueue: FrameRequestCallback[] = [];
+    const fakeWin = {
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      }),
+      cancelAnimationFrame: vi.fn(),
+    };
+    Object.defineProperty(doc, "defaultView", { value: fakeWin, configurable: true });
+
+    const lightConfig = { ...defaultAppearance, mode: "light" as const };
+    const darkConfig = { ...defaultAppearance, mode: "dark" as const };
+
+    // Initial hydration does not lock transitions.
+    applyAppearanceToDocument(lightConfig, false, false, doc);
+    expect(doc.documentElement.dataset.themeSwitching).toBeUndefined();
+
+    // Switching light -> dark locks transitions and schedules frame 1.
+    applyAppearanceToDocument(darkConfig, false, false, doc);
+    expect(doc.documentElement.dataset.theme).toBe("dark");
+    expect(doc.documentElement.dataset.themeSwitching).toBe("true");
+    expect(rafQueue).toHaveLength(1);
+
+    // Same-signature re-application (e.g. store save or font-size update) before rAF fires must NOT orphan cleanup.
+    applyAppearanceToDocument({ ...darkConfig, uiFontSize: 14 }, false, false, doc);
+    expect(doc.documentElement.dataset.themeSwitching).toBe("true");
+    expect(rafQueue).toHaveLength(1);
+
+    // First rAF schedules second rAF; second rAF clears the switching attribute cleanly.
+    rafQueue.shift()?.(16);
+    expect(doc.documentElement.dataset.themeSwitching).toBe("true");
+    expect(rafQueue).toHaveLength(1);
+
+    rafQueue.shift()?.(32);
+    expect(doc.documentElement.dataset.themeSwitching).toBeUndefined();
+  });
+
+  it("avoids synchronous offsetWidth layout reflow during high-frequency color-picker drags", () => {
+    const doc = document.implementation.createHTMLDocument("reflow-test");
+    const rafQueue: FrameRequestCallback[] = [];
+    const fakeWin = {
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      }),
+      cancelAnimationFrame: vi.fn(),
+    };
+    Object.defineProperty(doc, "defaultView", { value: fakeWin, configurable: true });
+    const offsetWidthSpy = vi.fn(() => 1024);
+    Object.defineProperty(doc.documentElement, "offsetWidth", {
+      get: offsetWidthSpy,
+      configurable: true,
+    });
+
+    applyAppearanceToDocument({ ...defaultAppearance, mode: "light" }, false, false, doc);
+    for (let i = 0; i < 8; i++) {
+      const hex = `#${(0x30 + i * 10).toString(16).padStart(2, "0")}613f`;
+      applyAppearanceToDocument(
+        {
+          ...defaultAppearance,
+          mode: "light",
+          lightTheme: {
+            ...defaultAppearance.lightTheme,
+            preset: "custom",
+            accent: hex,
+          },
+        },
+        false,
+        false,
+        doc,
+      );
+    }
+
+    expect(offsetWidthSpy).not.toHaveBeenCalled();
+    expect(doc.documentElement.dataset.themeSwitching).toBe("true");
+    // Drain double rAF for the final drag frame
+    const latest = rafQueue.at(-1);
+    latest?.(16);
+    rafQueue.at(-1)?.(32);
+    expect(doc.documentElement.dataset.themeSwitching).toBeUndefined();
+  });
+
   it("loads appearance from API and caches normalized payload in localStorage", async () => {
     await useAppearanceStore.getState().load(async () => ({
       mode: "dark",
@@ -141,5 +225,32 @@ describe("appearance store", () => {
 
     cleanup();
     expect(listeners.get("(prefers-color-scheme: dark)")?.size).toBe(0);
+  });
+
+  it("forces opaque windows in high-contrast mode and stores sanitized normalized payload in localStorage", async () => {
+    const hcForcedTranslucent = {
+      ...defaultAppearance,
+      mode: "light" as const,
+      lightTheme: {
+        ...applyThemePreset(defaultAppearance.lightTheme, "light", "high-contrast"),
+        opaqueWindows: false,
+      },
+    };
+    const applied = applyAppearanceToDocument(hcForcedTranslucent, false, false, document);
+    expect(applied.payload.translucent).toBe(false);
+    expect(document.documentElement.dataset.highContrast).toBe("true");
+    expect(document.documentElement.dataset.translucent).toBe("false");
+
+    await useAppearanceStore.getState().load(async () => ({
+      mode: "light",
+      lightTheme: {
+        ...defaultAppearance.lightTheme,
+        accent: "bad-hex",
+        fonts: { ui: "var(--bad)", code: "" },
+      },
+    }));
+    const cached = JSON.parse(localStorage.getItem("cage-appearance") || "{}");
+    expect(cached.lightTheme.accent).toBe(defaultAppearance.lightTheme.accent);
+    expect(cached.lightTheme.fonts.ui).toBe("");
   });
 });

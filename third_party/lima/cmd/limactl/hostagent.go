@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -115,7 +116,8 @@ func hostagentAction(cmd *cobra.Command, args []string) error {
 	}
 
 	backend := &server.Backend{
-		Agent: ha,
+		Agent:       ha,
+		InstanceDir: filepath.Dir(socket),
 	}
 	r := http.NewServeMux()
 	server.AddRoutes(r, backend)
@@ -126,10 +128,16 @@ func hostagentAction(cmd *cobra.Command, args []string) error {
 	}
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "unix", socket)
-	logrus.Infof("hostagent socket created at %s", socket)
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(socket, 0o600); err != nil {
+			_ = l.Close()
+			return fmt.Errorf("failed to set permissions on hostagent socket %q: %w", socket, err)
+		}
+	}
+	logrus.Infof("hostagent socket created at %s", socket)
 	go func() {
 		if serveErr := srv.Serve(l); serveErr != http.ErrServerClosed {
 			logrus.WithError(serveErr).Warn("hostagent API server exited with an error")
@@ -199,10 +207,8 @@ func initLogrus(stderr io.Writer) {
 	logrus.SetOutput(stderr)
 	// JSON logs are parsed in pkg/hostagent/events.Watcher()
 	logrus.SetFormatter(new(logrus.JSONFormatter))
-	// HostAgent logging is one level more verbose than the start command itself
-	if logrus.GetLevel() == logrus.DebugLevel {
-		logrus.SetLevel(logrus.TraceLevel)
-	} else {
-		logrus.SetLevel(logrus.DebugLevel)
+	// Only enable debug/trace logging when --debug or an explicit debug level is requested.
+	if logrus.GetLevel() < logrus.DebugLevel {
+		logrus.SetLevel(logrus.InfoLevel)
 	}
 }

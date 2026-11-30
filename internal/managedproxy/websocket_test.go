@@ -30,7 +30,11 @@ func TestWebSocketAliasesSurviveImportStoreAndRuntime(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				data := fmt.Sprintf(`proxies: [{name: local, type: %s, server: 127.0.0.1, port: 443, network: ws, %s}]`, protocol, tc.fields)
+				auth := `uuid: 00000000-0000-4000-8000-000000000000`
+				if protocol == "trojan" {
+					auth = `password: test-password`
+				}
+				data := fmt.Sprintf(`proxies: [{name: local, type: %s, server: 127.0.0.1, port: 443, %s, network: ws, %s}]`, protocol, auth, tc.fields)
 				if err := store.Import("websocket", "", []byte(data), "websocket", 0, ""); err != nil {
 					t.Fatal(err)
 				}
@@ -143,7 +147,7 @@ func TestWebSocketAliasesRequireAnApplicableTransport(t *testing.T) {
 func TestWebSocketRuntimeNormalizesOlderStoresWithoutMutatingThem(t *testing.T) {
 	profile := t.TempDir()
 	store, _ := Load(profile)
-	if err := store.Import("websocket", "", []byte(`proxies: [{name: old, type: vless, server: example.com, port: 443, network: ws}]`), "test", 0, ""); err != nil {
+	if err := store.Import("websocket", "", []byte(`proxies: [{name: old, type: vless, server: example.com, port: 443, uuid: 00000000-0000-4000-8000-000000000000, network: ws}]`), "test", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	store.Selected = store.Sources[0].Nodes[0].ID

@@ -50,7 +50,7 @@ func (s *Service) HandoffWithVMOwnerLocked(c *gin.Context, permittedOwner string
 	if s.closing {
 		s.mu.Unlock()
 		s.op.Unlock()
-		core.AbortErrorCode(c, http.StatusServiceUnavailable, "service_closing", "后台正在更新，请重新打开 Cage。")
+		core.AbortErrorCode(c, http.StatusServiceUnavailable, "service_closing", "后台正在更新，请重新打开 LadyBox。")
 		return
 	}
 	busy := s.jobs.snapshot().Running || vmBusy

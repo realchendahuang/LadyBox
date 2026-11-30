@@ -33,35 +33,198 @@ xcrun stapler validate "$bundle"
 spctl --assess --type execute --verbose=2 "$bundle"
 
 stage="$(mktemp -d "$PWD/_output/dmg-stage.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
-ditto "$bundle" "$stage/LadyBox.app"
-ln -s /Applications "$stage/Applications"
-cat > "$stage/安装说明 - Read Me.txt" <<'EOF'
-LadyBox — 本机隔离编码工作区
+dmg_mount=''
+cleanup_dmg() {
+  if [[ -n "$dmg_mount" && -d "$dmg_mount" ]]; then
+    hdiutil detach "$dmg_mount" >/dev/null 2>&1 || hdiutil detach -force "$dmg_mount" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$stage"
+}
+trap cleanup_dmg EXIT
+
+dmg_root="$stage/root"
+mkdir -p "$dmg_root/.background"
+ditto "$bundle" "$dmg_root/LadyBox.app"
+ln -s /Applications "$dmg_root/Applications"
+if [[ -f "$bundle/Contents/Resources/Cage.icns" ]]; then
+  cp "$bundle/Contents/Resources/Cage.icns" "$dmg_root/.VolumeIcon.icns"
+fi
+
+# Generate a crisp warm-paper DMG background image with drag guidance (best-effort).
+swift - "$dmg_root/.background/background.png" <<'SWIFT' || true
+import Cocoa
+import CoreGraphics
+
+let output = URL(fileURLWithPath: CommandLine.arguments[1])
+let width = 1280
+let height = 800
+let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+guard let ctx = CGContext(
+    data: nil,
+    width: width,
+    height: height,
+    bitsPerComponent: 8,
+    bytesPerRow: 0,
+    space: srgb,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+) else { exit(0) }
+
+// Warm stone paper backdrop (#f5f4ed) with subtle top glow.
+ctx.setFillColor(CGColor(colorSpace: srgb, components: [245.0/255.0, 244.0/255.0, 237.0/255.0, 1])!)
+ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+let gradColors = [
+    CGColor(colorSpace: srgb, components: [1.0, 0.996, 0.98, 0.85])!,
+    CGColor(colorSpace: srgb, components: [245.0/255.0, 244.0/255.0, 237.0/255.0, 0.0])!,
+] as CFArray
+if let gradient = CGGradient(colorsSpace: srgb, colors: gradColors, locations: [0.0, 1.0]) {
+    ctx.drawRadialGradient(
+        gradient,
+        startCenter: CGPoint(x: 640, y: 560),
+        startRadius: 0,
+        endCenter: CGPoint(x: 640, y: 520),
+        endRadius: 560,
+        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+    )
+}
+
+// Centered arrow pointing from LadyBox.app (left) to Applications (right).
+let arrowY: CGFloat = 430
+let arrowColor = CGColor(colorSpace: srgb, components: [198.0/255.0, 97.0/255.0, 63.0/255.0, 0.72])!
+ctx.setStrokeColor(arrowColor)
+ctx.setLineWidth(6)
+ctx.setLineCap(.round)
+ctx.setLineJoin(.round)
+ctx.move(to: CGPoint(x: 560, y: arrowY))
+ctx.addLine(to: CGPoint(x: 716, y: arrowY))
+ctx.move(to: CGPoint(x: 688, y: arrowY + 24))
+ctx.addLine(to: CGPoint(x: 716, y: arrowY))
+ctx.addLine(to: CGPoint(x: 688, y: arrowY - 24))
+ctx.strokePath()
+
+// Subtle title and instruction labels via AppKit text rendering.
+let graphics = NSGraphicsContext(cgContext: ctx, flipped: false)
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = graphics
+
+let paragraph = NSMutableParagraphStyle()
+paragraph.alignment = .center
+let titleAttr: [NSAttributedString.Key: Any] = [
+    .font: NSFont.systemFont(ofSize: 34, weight: .semibold),
+    .foregroundColor: NSColor(srgbRed: 20.0/255.0, green: 20.0/255.0, blue: 19.0/255.0, alpha: 0.88),
+    .paragraphStyle: paragraph,
+]
+let subtitleAttr: [NSAttributedString.Key: Any] = [
+    .font: NSFont.systemFont(ofSize: 22, weight: .regular),
+    .foregroundColor: NSColor(srgbRed: 96.0/255.0, green: 94.0/255.0, blue: 88.0/255.0, alpha: 0.85),
+    .paragraphStyle: paragraph,
+]
+("LadyBox" as NSString).draw(in: CGRect(x: 120, y: 690, width: 1040, height: 48), withAttributes: titleAttr)
+("拖入「应用程序」文件夹即可完成安装" as NSString).draw(in: CGRect(x: 120, y: 644, width: 1040, height: 34), withAttributes: subtitleAttr)
+
+NSGraphicsContext.restoreGraphicsState()
+
+if let cgImage = ctx.makeImage() {
+    let rep = NSBitmapImageRep(cgImage: cgImage)
+    rep.size = NSSize(width: 640, height: 400)
+    if let png = rep.representation(using: .png, properties: [:]) {
+        try? png.write(to: output)
+    }
+}
+SWIFT
+
+cat > "$dmg_root/安装说明 - Read Me.txt" <<'EOF'
+LadyBox — 独立、安全的本机 Claude 隔离工作台
 
 1. 将 LadyBox.app 拖入 Applications（应用程序）。
-2. 从应用程序打开 LadyBox，设置本地账户，并按首次引导选择客机系统、存储位置和代理。
-3. 添加自己的 Clash/Mihomo YAML 订阅或配置并选择节点，创建和启动环境。首次需下载系统镜像和工具，请保持网络连接。
-4. 打开项目或新建终端，输入 claude，并在 LadyBox 浏览器内登录自己的 Claude 账户。
+2. 从应用程序打开 LadyBox，确认存储位置后无需先配代理即可直接一键启动内置 Debian 13 隔离环境（未配置代理时外网保持关闭、绝不回退宿主机直连）。首次启动会拉取预烘焙基础镜像并准备组件，请保持宿主机网络连接。
+3. 按需选择模型接入方式：
+   - 自定义模型供应商（无需官方订阅）：前往「设置 → 模型供应商」，可直接启用 Magpie 本机路由（免外网代理直连），或配置 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设；真实 API Key 仅留存宿主机，经单端口安全桥接转发并与官方订阅物理隔离。
+   - 官方 Claude 订阅或隔离上网：前往「设置 → 网络与代理」添加 Clash/Mihomo 订阅、本地配置或手动节点，选择最终出口并应用代理，通过三路网络检查后即可登录账户。
+4. 在工作台添加本机项目（macOS 原生支持零重启热插拔）即可在无外框双栏工作区或终端中使用 Claude Code；也可以直接将项目文件夹拖到程序坞中的 LadyBox 图标打开。
 
-需要 Apple Silicon Mac、macOS 14 或更新版本。无需安装 Go、Node.js 或 Clash。
-代理服务与 Claude 账户需自行准备。具体版本与发布状态以发行说明为准。
-共享项目中的文件修改会直接写回 Mac；请备份重要项目。
-升级前请退出 LadyBox 并停止环境，再替换应用程序；配置与项目文件会保留。
+运行要求：Apple Silicon Mac、macOS 14 或更新版本。无需在本机预装 Go、Node.js 或 Clash。
+LadyBox 不提供代理服务、模型额度或 Claude 账户。仅您明确共享的项目目录会挂载到隔离环境，请定期备份重要项目。
+升级时可在应用内直接检查更新，或退出 LadyBox 并停止环境后替换应用包；您的配置、登录状态与项目文件都会完整保留。
 
-Drag LadyBox.app into Applications, then open it from Applications.
-Complete the local account and environment setup, add your own Clash/Mihomo
-YAML subscription or configuration, select a node, and start the environment.
-Initial setup downloads the selected guest system and developer tools.
-Requires Apple Silicon and macOS 14+. Your own proxy and Claude account are required.
+---
 
-入门 / Getting started:
+Drag LadyBox.app into Applications, then launch LadyBox from Applications.
+Confirm your storage folder and start the built-in Debian 13 isolated
+environment right away—no proxy is required for local offline use (external
+internet stays closed with no direct host fallback).
+
+Choose how to connect Claude Code as needed:
+- Custom model providers (Settings > Model Providers): enable Magpie local
+  routing without an external proxy, or configure presets such as DeepSeek,
+  GLM, MiniMax, Kimi, and OpenRouter. API keys stay strictly on the host.
+- Official Claude subscription or external browsing (Settings > Network &
+  Proxy): import your Clash/Mihomo subscription or proxy node, select an exit
+  node, and apply it to run network checks.
+
+You can also drag any project folder onto the LadyBox Dock icon (or run
+`open -a LadyBox <dir>`) to open it.
+
+Requires Apple Silicon and macOS 14+. Bring your own proxy, API key, or Claude account.
+
+入门文档 / Getting started:
 https://github.com/realchendahuang/LadyBox/blob/main/docs/getting-started.md
 问题反馈 / Issues:
 https://github.com/realchendahuang/LadyBox/issues
 EOF
+
 artifact="LadyBox-$version-macos-arm64.dmg"
-hdiutil create -volname "LadyBox" -srcfolder "$stage" -ov -format UDZO "$release/$artifact"
+stage_dmg="$stage/LadyBox-rw.dmg"
+dmg_size_mb="$(( $(du -sm "$dmg_root" | awk '{print $1}') + 64 ))"
+hdiutil create -volname "LadyBox" -srcfolder "$dmg_root" -ov -format UDRW -fs HFS+ -size "${dmg_size_mb}m" "$stage_dmg"
+
+dmg_mount="$stage/mount"
+mkdir -p "$dmg_mount"
+hdiutil attach -readwrite -noverify -noautoopen -mountpoint "$dmg_mount" "$stage_dmg"
+
+if [[ -f "$dmg_mount/.VolumeIcon.icns" ]]; then
+  setfile_bin="$(xcrun --find SetFile 2>/dev/null || command -v SetFile 2>/dev/null || true)"
+  if [[ -n "$setfile_bin" ]]; then
+    "$setfile_bin" -a C "$dmg_mount" >/dev/null 2>&1 || true
+  fi
+fi
+
+# Customize Finder DMG window layout when running in an interactive desktop session;
+# safely fall back in headless CI without failing the build.
+if pgrep -qx Finder && [[ -f "$dmg_mount/.background/background.png" ]]; then
+  osascript - "$dmg_mount" <<'APPLESCRIPT' >/dev/null 2>&1 || true
+on run argv
+  set mountPath to POSIX file (item 1 of argv) as alias
+  tell application "Finder"
+    set dmgDisk to disk of mountPath
+    open dmgDisk
+    delay 0.5
+    set dmgWindow to container window of dmgDisk
+    set current view of dmgWindow to icon view
+    set toolbar visible of dmgWindow to false
+    set statusbar visible of dmgWindow to false
+    set bounds of dmgWindow to {200, 140, 840, 540}
+    set viewOpts to icon view options of dmgWindow
+    set arrangement of viewOpts to not arranged
+    set icon size of viewOpts to 112
+    set text size of viewOpts to 13
+    set background picture of viewOpts to file ".background:background.png" of dmgDisk
+    set position of item "LadyBox.app" of dmgDisk to {180, 185}
+    set position of item "Applications" of dmgDisk to {460, 185}
+    set position of item "安装说明 - Read Me.txt" of dmgDisk to {320, 325}
+    update dmgDisk without registering applications
+    delay 0.5
+    close dmgWindow
+  end tell
+end run
+APPLESCRIPT
+fi
+
+sync
+hdiutil detach "$dmg_mount" || hdiutil detach -force "$dmg_mount"
+dmg_mount=''
+
+hdiutil convert "$stage_dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$release/$artifact"
 codesign --force --sign "$CAGE_SIGNING_IDENTITY" --timestamp "$release/$artifact"
 xcrun notarytool submit "$release/$artifact" "${notary_credentials[@]}" \
   --wait --timeout 20m --output-format json > "$release/dmg-notarization.json"
@@ -72,10 +235,21 @@ spctl --assess --type open --context context:primary-signature --verbose=2 "$rel
 
 # Distribute the corresponding unmodified Mihomo source beside its executable.
 core_version="$(sed -n 's/^version=//p' scripts/fetch-proxy-core.sh)"
+core_source_checksum="$(sed -n 's/^source_checksum=//p' scripts/fetch-proxy-core.sh)"
+if [[ -z "$core_version" || ! "$core_source_checksum" =~ ^[a-f0-9]{64}$ ]]; then
+  echo 'Missing pinned Mihomo source version or SHA-256 in scripts/fetch-proxy-core.sh.' >&2
+  exit 1
+fi
 core_source="mihomo-$core_version-source.tar.gz"
 curl --fail --location --retry 2 --connect-timeout 15 --max-time 180 \
   "https://github.com/MetaCubeX/mihomo/archive/refs/tags/$core_version.tar.gz" \
   -o "$release/$core_source.part"
+actual_core_source_checksum="$(shasum -a 256 "$release/$core_source.part" | cut -d ' ' -f 1)"
+if [[ "$actual_core_source_checksum" != "$core_source_checksum" ]]; then
+  rm -f "$release/$core_source.part"
+  echo "Mihomo source archive checksum mismatch: expected $core_source_checksum, got $actual_core_source_checksum" >&2
+  exit 1
+fi
 mv "$release/$core_source.part" "$release/$core_source"
 tar -tzf "$release/$core_source" > /dev/null
 (cd "$release" && shasum -a 256 "$artifact" "$core_source" > SHA256SUMS)

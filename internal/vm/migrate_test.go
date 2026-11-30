@@ -72,3 +72,52 @@ func TestMoveOld(t *testing.T) {
 		t.Error("moved although refused")
 	}
 }
+
+func TestCopyTreeRejectsEscapingSymlinksAndTidyMovedRefusesSymlinkNullify(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "host-secret.txt")
+	if err := os.WriteFile(outside, []byte("untouched-host-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. copyTree must reject absolute or parent-escaping symlinks.
+	for name, target := range map[string]string{
+		"abs": outside,
+		"rel": filepath.Join("..", "host-secret.txt"),
+	} {
+		t.Run("copyTree_"+name, func(t *testing.T) {
+			src := t.TempDir()
+			dst := filepath.Join(t.TempDir(), "dst")
+			if err := os.Symlink(target, filepath.Join(src, "escape")); err != nil {
+				t.Skipf("symlink unsupported: %v", err)
+			}
+			if err := copyTree(src, dst); err == nil {
+				t.Fatalf("copyTree accepted escaping symlink (%s -> %s)", name, target)
+			}
+		})
+	}
+
+	// 2. copyTree still allows safe in-tree relative symlinks.
+	srcSafe := t.TempDir()
+	dstSafe := filepath.Join(t.TempDir(), "dst-safe")
+	if err := os.WriteFile(filepath.Join(srcSafe, "real.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.txt", filepath.Join(srcSafe, "alias.txt")); err == nil {
+		if err := copyTree(srcSafe, dstSafe); err != nil {
+			t.Fatalf("copyTree rejected safe in-tree symlink: %v", err)
+		}
+	}
+
+	// 3. tidyMoved must refuse to nullify a symlinked vz-identifier and must never truncate its target.
+	movedDir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(movedDir, "vz-identifier")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := tidyMoved(movedDir); err == nil {
+		t.Fatal("tidyMoved unexpectedly accepted symlinked vz-identifier")
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil || string(got) != "untouched-host-data" {
+		t.Fatalf("external symlink target was truncated or modified: %q err=%v", string(got), err)
+	}
+}

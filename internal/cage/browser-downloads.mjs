@@ -6,6 +6,64 @@ const historyLimit = 50;
 const activeLimit = 50;
 const guidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const terminalStates = new Set(["saved", "failed", "canceled"]);
+const windowsReservedPattern = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const controlOrBidiPattern = /[\x00-\x1f\x7f-\x9f]|\p{Cf}/gu;
+const windowsForbiddenPattern = /[\\:*?"<>|]/g;
+
+function isWindowsReservedName(name) {
+  const dot = name.indexOf(".");
+  const stem = (dot >= 0 ? name.slice(0, dot) : name).replace(/[. ]+$/, "");
+  return windowsReservedPattern.test(stem);
+}
+
+function truncateUtf8Bytes(text, maxBytes) {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, "utf8");
+    if (used + size > maxBytes) break;
+    out += ch;
+    used += size;
+  }
+  return out;
+}
+
+export function isValidDownloadName(name) {
+  if (typeof name !== "string" || !name || name.length > 1024 || Buffer.byteLength(name, "utf8") > 255) return false;
+  if (basename(name) !== name || name === "." || name === ".." || name.includes("/")) return false;
+  if (/[. ]$/.test(name)) return false;
+  if (/[\x00-\x1f\x7f-\x9f\\:*?"<>|]|\p{Cf}/u.test(name)) return false;
+  return !isWindowsReservedName(name);
+}
+
+export function sanitizeDownloadName(name) {
+  if (typeof name !== "string" || !name || name.length > 1024) return "";
+  if (basename(name) !== name || name === "." || name === ".." || name.includes("/") || name.includes("\x00")) return "";
+  let cleaned = name.replace(controlOrBidiPattern, "").replace(windowsForbiddenPattern, "_").replace(/[. ]+$/, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") cleaned = "download";
+  if (isWindowsReservedName(cleaned)) cleaned = "_" + cleaned;
+  if (Buffer.byteLength(cleaned, "utf8") > 255) {
+    const dot = cleaned.lastIndexOf(".");
+    let ext = dot > 0 ? cleaned.slice(dot) : "";
+    let root = dot > 0 ? cleaned.slice(0, dot) : cleaned;
+    if (Buffer.byteLength(ext, "utf8") >= 255) {
+      ext = "";
+      root = cleaned;
+    }
+    root = truncateUtf8Bytes(root, 255 - Buffer.byteLength(ext, "utf8")).replace(/[. ]+$/, "");
+    if (!root) root = "download";
+    cleaned = root + ext;
+    if (Buffer.byteLength(cleaned, "utf8") > 255) {
+      cleaned = truncateUtf8Bytes(cleaned, 255).replace(/[. ]+$/, "") || "download";
+    }
+    if (isWindowsReservedName(cleaned)) {
+      cleaned = "_" + truncateUtf8Bytes(cleaned, 254).replace(/[. ]+$/, "");
+    }
+  }
+  return isValidDownloadName(cleaned) ? cleaned : "";
+}
 
 export class DownloadManager {
   constructor({ directory, save, changed = () => {}, cancel = () => {} }) {
@@ -27,6 +85,13 @@ export class DownloadManager {
     } catch { return false; }
   }
 
+  removeSource(id) {
+    if (!guidPattern.test(id)) return;
+    try {
+      unlinkSync(join(this.directory, "Downloads", id));
+    } catch {}
+  }
+
   restore() {
     try {
       if (!existsSync(this.manifest)) return;
@@ -42,7 +107,7 @@ export class DownloadManager {
       const records = JSON.parse(data);
       if (!Array.isArray(records) || records.length > activeLimit + historyLimit) throw new Error("Invalid download manifest");
       for (const item of records) {
-        if (!guidPattern.test(item.id) || typeof item.name !== "string" || item.name.length > 1024 || basename(item.name) !== item.name) continue;
+        if (!guidPattern.test(item.id) || !isValidDownloadName(item.name)) continue;
         const record = { id: item.id, name: item.name, state: item.state,
           receivedBytes: Number(item.receivedBytes) || 0, totalBytes: Number(item.totalBytes) || 0,
           updatedAt: item.updatedAt, sourceReady: item.sourceReady === true,
@@ -52,6 +117,7 @@ export class DownloadManager {
           record.state = "failed";
           record.sourceReady = false;
           record.error = "下载被中断，请从原网页重新下载。";
+          this.removeSource(record.id);
         } else if (record.state === "saving") {
           record.state = "failed";
           record.error = "保存过程被中断。源文件仍在时可以重试；否则请检查 Downloads 中的文件。";
@@ -69,7 +135,10 @@ export class DownloadManager {
 
   prune() {
     const finished = [...this.records.values()].filter(r => terminalStates.has(r.state));
-    for (const record of finished.slice(0, Math.max(0, finished.length - historyLimit))) this.records.delete(record.id);
+    for (const record of finished.slice(0, Math.max(0, finished.length - historyLimit))) {
+      this.records.delete(record.id);
+      this.removeSource(record.id);
+    }
   }
 
   persist() {
@@ -102,12 +171,14 @@ export class DownloadManager {
   }
 
   begin(id, name) {
-    if (!guidPattern.test(id) || typeof name !== "string" || !name || name.length > 1024 || basename(name) !== name) return;
+    const cleanName = sanitizeDownloadName(name);
+    if (!guidPattern.test(id) || !cleanName) return;
     const active = [...this.records.values()].filter(r => !terminalStates.has(r.state)).length;
-    const record = { id, name, state: "downloading", receivedBytes: 0, totalBytes: 0, retryable: false, sourceReady: false };
+    const record = { id, name: cleanName, state: "downloading", receivedBytes: 0, totalBytes: 0, retryable: false, sourceReady: false };
     if (active >= activeLimit) {
       record.state = "canceled";
       record.error = "同时下载的文件过多，请等待部分下载完成后重试。";
+      this.removeSource(id);
       void Promise.resolve(this.cancel(id)).catch(() => {});
     }
     this.records.set(id, record);
@@ -124,7 +195,10 @@ export class DownloadManager {
       this.enqueue(record);
     } else if (state === "canceled") {
       record.state = "canceled";
+      record.sourceReady = false;
+      record.retryable = false;
       record.error = "下载已取消，请从原网页重新下载。";
+      this.removeSource(record.id);
       this.publish(record);
     } else if (Date.now() - this.lastProgress >= 500) {
       this.lastProgress = Date.now();

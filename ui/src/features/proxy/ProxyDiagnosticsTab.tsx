@@ -1,5 +1,5 @@
 import { RefreshCw, Square } from "lucide-react";
-import { BTN_BASE, FIELD_HELP, INPUT_BASE } from "../../panel-helpers";
+import { BTN_BASE, INPUT_BASE } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import type { ProxySettingsStatus, ProxyView } from "./types";
 
@@ -27,21 +27,38 @@ export function ProxyDiagnosticsTab({
   onConfirm,
   onMutate,
 }: ProxyDiagnosticsTabProps) {
+  const restartDisabledReason = busy
+    ? "当前有任务正在执行，请稍候"
+    : !hasSelectedNode
+      ? "请先在「节点」中选择并应用一个代理节点"
+      : undefined;
+  const stopDisabledReason = busy
+    ? "当前有任务正在执行，请稍候"
+    : !proxy.running
+      ? "内置代理核心当前未运行"
+      : undefined;
+
   return (
     <>
-      {proxy.version && <p className={FIELD_HELP}>核心 {proxy.version}</p>}
+      {proxy.version && (
+        <div className="text-xs text-muted mb-2 font-mono">核心 {proxy.version}</div>
+      )}
       <div
         className="proxy-diagnostics max-h-[200px] overflow-y-auto px-3 py-2.5 border border-ds-card-border rounded-md bg-ds-card font-mono text-[11px] leading-[1.55] mb-2.5 [overflow-wrap:anywhere]"
         role="log"
       >
-        {(() => {
-          const counts = new Map<string, number>();
-          return logs.map((line) => {
-            const count = (counts.get(line) ?? 0) + 1;
-            counts.set(line, count);
-            return <div key={`${line.slice(0, 48)}#${count}`}>{line}</div>;
-          });
-        })()}
+        {logs.length === 0 ? (
+          <div className="text-subtle">暂无代理核心日志</div>
+        ) : (
+          (() => {
+            const counts = new Map<string, number>();
+            return logs.map((line) => {
+              const count = (counts.get(line) ?? 0) + 1;
+              counts.set(line, count);
+              return <div key={`${line.slice(0, 48)}#${count}`}>{line}</div>;
+            });
+          })()
+        )}
       </div>
       <div className="proxy-port-row flex items-end flex-wrap gap-2.5">
         <label className="flex flex-col gap-[5px] text-sm font-medium mb-0 text-ink w-[140px]">
@@ -60,6 +77,7 @@ export function ProxyDiagnosticsTab({
             type="button"
             className={BTN_BASE}
             disabled={busy || !hasSelectedNode}
+            title={restartDisabledReason}
             onClick={async () => {
               if (
                 Number(port) !== proxy.port &&
@@ -82,6 +100,7 @@ export function ProxyDiagnosticsTab({
             type="button"
             className={BTN_BASE}
             disabled={busy || !proxy.running}
+            title={stopDisabledReason}
             onClick={() => onMutate("stop")}
           >
             <Square size={13} />

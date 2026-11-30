@@ -66,26 +66,64 @@ RESOLVED
 sudo rm -f /etc/systemd/resolved.conf.d/00-lima-enable-mdns.conf 2>/dev/null || true
 sudo systemctl restart systemd-resolved 2>/dev/null || true
 sudo systemctl disable --now systemd-timesyncd 2>/dev/null || true
+# Bound guest systemd-journald disk usage (system + workbench namespace) and clean
+# orphaned historical machine-id directories so /var/log/journal never grows unbounded.
+sudo install -d -m 0755 /etc/systemd/journald.conf.d
+sudo tee /etc/systemd/journald.conf.d/99-workbench.conf >/dev/null <<'JOURNALD'
+[Journal]
+SystemMaxUse=32M
+RuntimeMaxUse=16M
+MaxRetentionSec=14day
+JOURNALD
+sudo tee /etc/systemd/journald@workbench.conf >/dev/null <<'JOURNALD_WB'
+[Journal]
+SystemMaxUse=32M
+RuntimeMaxUse=16M
+MaxRetentionSec=14day
+JOURNALD_WB
+if [ -r /etc/machine-id ] && [ -d /var/log/journal ]; then
+  current_machine_id="$(tr -d '[:space:]' < /etc/machine-id 2>/dev/null || true)"
+  if [ -n "$current_machine_id" ]; then
+    for jdir in /var/log/journal/*; do
+      [ -d "$jdir" ] || continue
+      jbase="$(basename "$jdir")"
+      if [ "$jbase" != "$current_machine_id" ] && printf '%s' "$jbase" | grep -Eq '^[0-9a-f]{32}$'; then
+        sudo rm -rf "$jdir" 2>/dev/null || true
+      fi
+    done
+  fi
+fi
+sudo systemctl restart systemd-journald 2>/dev/null || true
+sudo systemctl try-restart systemd-journald@workbench 2>/dev/null || true
+# Mask duplicate user-level PulseAudio units for login shells (ws-audio.service owns virtual audio).
+sudo install -d -m 0755 /etc/systemd/user
+sudo ln -sf /dev/null /etc/systemd/user/pulseaudio.socket
+sudo ln -sf /dev/null /etc/systemd/user/pulseaudio.service
 if command -v pulseaudio >/dev/null 2>&1; then
   sudo tee /etc/workbench/pulse-audio.pa >/dev/null <<'PULSEPA'
 load-module module-null-sink sink_name=ws_audio_out sink_properties="device.description='Built-in Audio Analog Stereo'"
-load-module module-native-protocol-unix socket=/run/user/webuser-audio/pulse.sock
+load-module module-native-protocol-unix socket=/run/ws-audio/pulse.sock
 PULSEPA
   sudo chmod 0644 /etc/workbench/pulse-audio.pa
   sudo tee /etc/systemd/system/ws-audio.service >/dev/null <<'AUDIOUNIT'
 [Unit]
 Description=Virtual desktop audio sink
+StartLimitIntervalSec=0
 [Service]
 User=webuser
-Environment=XDG_RUNTIME_DIR=/run/user/webuser-audio
-ExecStartPre=+/bin/sh -c 'mkdir -p /run/user/webuser-audio && chown webuser:webuser /run/user/webuser-audio && chmod 700 /run/user/webuser-audio'
-ExecStart=/usr/bin/pulseaudio -n -F /etc/workbench/pulse-audio.pa --daemonize=no --exit-idle-time=-1 --disallow-exit
+Environment=XDG_RUNTIME_DIR=/run/ws-audio
+ExecStartPre=+/usr/bin/install -d -o webuser -g webuser -m 0700 /run/ws-audio
+ExecStartPre=/usr/bin/rm -f /run/ws-audio/pulse.sock
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/pulseaudio -n -F /etc/workbench/pulse-audio.pa --daemonize=no --exit-idle-time=-1 --disallow-exit
+LogNamespace=workbench
 Restart=on-failure
+RestartSec=2
 [Install]
 WantedBy=multi-user.target
 AUDIOUNIT
   sudo systemctl daemon-reload 2>/dev/null || true
   sudo systemctl enable --now ws-audio 2>/dev/null || true
+  sudo systemctl restart ws-audio 2>/dev/null || true
 fi
 sudo tee /etc/systemd/system/ws-display.service >/dev/null <<'UNIT'
 [Unit]
@@ -93,7 +131,7 @@ Description=Virtual browser display
 [Service]
 User=webuser
 ExecStartPre=/usr/bin/rm -f /home/webuser/.vnc/display.sock
-ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
 LogNamespace=workbench
 Restart=on-failure
 UNIT
@@ -127,7 +165,7 @@ After=ws-display.service ws-window-manager.service ws-audio.service
 [Service]
 User=webuser
 Environment=DISPLAY=:77
-Environment=PULSE_SERVER=unix:/run/user/webuser-audio/pulse.sock
+Environment=PULSE_SERVER=unix:/run/ws-audio/pulse.sock
 EnvironmentFile=/etc/workbench/environment
 EnvironmentFile=-/etc/workbench/browser.env
 ExecStart=/usr/local/bin/ws-log-run /usr/bin/node /usr/local/lib/ws-browser-agent.mjs

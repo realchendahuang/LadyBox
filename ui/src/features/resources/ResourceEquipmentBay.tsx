@@ -1,6 +1,14 @@
 import { Cpu, Gauge, Minus, Plus, RotateCcw } from "lucide-react";
 import { useMotionValue, useSpring, useTransform } from "motion/react";
-import { type CSSProperties, type MouseEvent, type ReactNode, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAppearance } from "../../appearance";
 import {
   AnimatePresence,
@@ -64,10 +72,10 @@ export interface ResourceEquipmentBayProps {
   onApplyRestart: () => void;
 }
 
-function formatGib(bytes?: number): string {
+function formatGb(bytes?: number): string {
   return typeof bytes === "number" && Number.isFinite(bytes)
-    ? `${(bytes / 1073741824).toFixed(1)} GiB`
-    : "—";
+    ? `${(bytes / 1073741824).toFixed(1)} GB`
+    : "";
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -123,7 +131,7 @@ function getCpuTier(ratio: number): { label: string; tone: "sage" | "clay" | "am
 }
 
 const TIER_TONE_CLASS = {
-  sage: "text-[var(--claude-mineral-deep)] dark:text-[var(--claude-cactus)] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]",
+  sage: "text-[var(--claude-mineral-deep)] dark:text-[color-mix(in_srgb,var(--success)_62%,var(--ink))] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]",
   clay: "text-[var(--claude-clay-ink)] bg-[color-mix(in_srgb,var(--claude-clay)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-clay)_26%,transparent)]",
   amber:
     "text-muted bg-[color-mix(in_srgb,var(--chrome-dark)_85%,transparent)] border-ds-card-border",
@@ -152,6 +160,18 @@ function EquipmentStage({
 }: EquipmentStageProps) {
   const [pulseCount, setPulseCount] = useState(0);
   const [bouncing, setBouncing] = useState(false);
+  const bounceTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (bounceTimerRef.current !== null) {
+        window.clearTimeout(bounceTimerRef.current);
+        bounceTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
   const pointerX = useMotionValue(0);
   const pointerY = useMotionValue(0);
   const smoothX = useSpring(pointerX, { stiffness: 220, damping: 24, mass: 0.5 });
@@ -177,20 +197,26 @@ function EquipmentStage({
   const triggerBounce = () => {
     setPulseCount((prev) => prev + 1);
     if (!animateSprites) return;
+    if (bounceTimerRef.current !== null) {
+      window.clearTimeout(bounceTimerRef.current);
+    }
     setBouncing(true);
-    window.setTimeout(() => setBouncing(false), 260);
+    bounceTimerRef.current = window.setTimeout(() => {
+      bounceTimerRef.current = null;
+      setBouncing(false);
+    }, 260);
   };
 
   const auraOpacity = 0.14 + clamp(energyRatio, 0, 1) * 0.22;
   const auraColor =
     accentHue === "elixir"
       ? "radial-gradient(circle, color-mix(in srgb, var(--claude-clay) 42%, transparent) 0%, color-mix(in srgb, var(--claude-mineral) 24%, transparent) 48%, transparent 72%)"
-      : "radial-gradient(circle, color-mix(in srgb, var(--claude-clay) 48%, transparent) 0%, color-mix(in srgb, #f4c27a 28%, transparent) 46%, transparent 72%)";
+      : "radial-gradient(circle, color-mix(in srgb, var(--claude-clay) 48%, transparent) 0%, color-mix(in srgb, var(--warning) 30%, transparent) 46%, transparent 72%)";
 
   const src = selectEquipmentImage(spriteId, { animated: animateSprites });
 
   return (
-    <div className="equipment-stage relative flex items-center justify-center h-[168px] rounded-[12px] border border-ds-hairline/90 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome-dark)_52%,var(--paper))_100%)] dark:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome-dark)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome)_56%,var(--paper))_100%)] overflow-hidden select-none [perspective:700px]">
+    <div className="equipment-stage relative flex items-center justify-center h-[168px] rounded-lg border border-ds-hairline/90 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome-dark)_52%,var(--paper))_100%)] dark:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--chrome-dark)_72%,var(--paper))_0%,color-mix(in_srgb,var(--chrome)_56%,var(--paper))_100%)] overflow-hidden select-none [perspective:700px]">
       {/* Subtle editorial compass rings behind the equipment */}
       <svg
         viewBox="0 0 220 168"
@@ -244,7 +270,7 @@ function EquipmentStage({
           animateSprites ? { scale: bouncing ? 1.07 : 1, translateY: bouncing ? -4 : 0 } : undefined
         }
         transition={SPRING_SNAPPY}
-        className="relative z-10 flex items-center justify-center w-full h-full p-0 border-0 bg-transparent cursor-pointer focus-visible:outline-2 focus-visible:outline-focus focus-visible:rounded-xl"
+        className="relative z-10 flex items-center justify-center w-full h-full p-0 border-0 bg-transparent cursor-[var(--control-cursor,pointer)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:rounded-xl"
       >
         <img
           src={src}
@@ -342,10 +368,26 @@ export function ResourceEquipmentBay({
     fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
       ? Math.max(0, guest.total_bytes - guest.available_bytes)
       : null;
-  const liveMemPercent =
-    liveMemUsedBytes !== null && guest && guest.total_bytes > 0
-      ? clamp(Math.round((liveMemUsedBytes / guest.total_bytes) * 100), 0, 100)
+  const configuredMemCap =
+    typeof data.configured_memory_bytes === "number" && data.configured_memory_bytes > 0
+      ? data.configured_memory_bytes
       : null;
+  const liveMemCapBytes =
+    configuredMemCap && guest && configuredMemCap > guest.total_bytes
+      ? configuredMemCap
+      : (guest?.total_bytes ?? 0);
+  const liveMemPercent =
+    liveMemUsedBytes !== null && liveMemCapBytes > 0
+      ? clamp(Math.round((liveMemUsedBytes / liveMemCapBytes) * 100), 0, 100)
+      : null;
+  const liveMemTitle =
+    liveMemUsedBytes !== null && guest
+      ? configuredMemCap && configuredMemCap - guest.total_bytes >= 256 * 1024 * 1024
+        ? `已用 ${formatGb(liveMemUsedBytes)} / 当前弹性池 ${formatGb(guest.total_bytes)}（上限 ${formatGb(configuredMemCap)}）`
+        : `已用 ${formatGb(liveMemUsedBytes)} / ${formatGb(guest.total_bytes)}`
+      : undefined;
+  const matchesRecommended = draft.memory_gib === recMem && draft.cpus === recCpus;
+  const isDefaultAllocation = draft.automatic || matchesRecommended;
   const liveCpuPercent =
     fresh &&
     observation &&
@@ -370,13 +412,13 @@ export function ResourceEquipmentBay({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 max-[680px]:grid-cols-1 gap-4">
-        {/* Card 1: Memory Elixir Vessel */}
+        {/* Card 1: Memory Limit */}
         <div
           ref={memorySearch.ref}
           tabIndex={-1}
           data-settings-search-id="resources.memory"
           data-settings-search-highlighted={memorySearch.highlighted ? "true" : undefined}
-          className={`equipment-card relative flex flex-col rounded-[16px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden transition-shadow duration-150 ${
+          className={`equipment-card relative flex flex-col rounded-xl border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden transition-shadow duration-150 ${
             memorySearch.highlighted ? "ring-2 ring-focus/40" : ""
           }`}
         >
@@ -397,12 +439,15 @@ export function ResourceEquipmentBay({
             </div>
             <div className="flex items-center gap-1.5 flex-none">
               {data.running && liveMemPercent !== null && (
-                <span className="px-2 py-0.5 rounded-pill text-[11px] font-mono tabular-nums text-muted bg-chrome-dark/70 border border-ds-hairline">
+                <span
+                  className="px-2 py-0.5 rounded-full text-xs font-mono tabular-nums text-muted bg-chrome-dark/70 border border-ds-hairline"
+                  title={liveMemTitle}
+                >
                   实占 {liveMemPercent}%
                 </span>
               )}
               <span
-                className={`px-2 py-0.5 rounded-pill text-[11px] font-medium border ${TIER_TONE_CLASS[memTier.tone]}`}
+                className={`px-2 py-0.5 rounded-full text-xs font-medium border ${TIER_TONE_CLASS[memTier.tone]}`}
               >
                 {memTier.label}
               </span>
@@ -412,21 +457,21 @@ export function ResourceEquipmentBay({
           <div className="px-4">
             <EquipmentStage
               spriteId="memory_vessel"
-              alt="内存能量瓶"
+              alt="内存上限"
               animateSprites={animateSprites}
               energyRatio={memRatio}
               accentHue="elixir"
               overlay={
-                /* Graduated vertical alchemical level gauge synced to memory_gib */
+                /* Graduated vertical level gauge synced to memory_gib */
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute right-3.5 top-3.5 bottom-3.5 w-[22px] rounded-pill border border-ds-card-border/90 bg-paper/75 dark:bg-chrome-dark/70 p-[3px] flex flex-col justify-end overflow-hidden shadow-xs"
+                  className="pointer-events-none absolute right-3.5 top-3.5 bottom-3.5 w-[22px] rounded-full border border-ds-card-border/90 bg-paper/75 dark:bg-chrome-dark/70 p-[3px] flex flex-col justify-end overflow-hidden shadow-xs"
                 >
                   <m.div
-                    className="relative w-full rounded-pill overflow-hidden"
+                    className="relative w-full rounded-full overflow-hidden"
                     style={{
                       background:
-                        "linear-gradient(180deg, color-mix(in srgb, var(--claude-mineral) 82%, #e9f2ee) 0%, var(--claude-clay) 100%)",
+                        "linear-gradient(180deg, color-mix(in srgb, var(--claude-mineral) 82%, var(--paper)) 0%, var(--claude-clay) 100%)",
                     }}
                     animate={{ height: `${memLiquidPercent}%` }}
                     transition={SPRING_SNAPPY}
@@ -456,10 +501,13 @@ export function ResourceEquipmentBay({
                 <span className="font-serif text-[32px] leading-none font-medium tracking-[-0.02em] text-strong tabular-nums">
                   {draft.memory_gib === "" ? "—" : draft.memory_gib}
                 </span>
-                <span className="text-xs font-medium text-muted">GiB</span>
+                <span className="text-xs font-medium text-muted">GB</span>
               </div>
               <span className="text-xs text-muted tabular-nums">
-                {minMem}–{maxMem} GiB · 默认 {formatGib(data.recommended_memory_bytes)}
+                {minMem}–{maxMem} GB
+                {formatGb(data.recommended_memory_bytes)
+                  ? ` · 默认 ${formatGb(data.recommended_memory_bytes)}`
+                  : ""}
               </span>
             </div>
 
@@ -492,13 +540,13 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("memory_gib", String(preset))}
-                    className={`claude-spring-press inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] border text-xs tabular-nums cursor-[var(--control-cursor,pointer)] disabled:opacity-45 disabled:cursor-default ${
+                    className={`claude-spring-press inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-xs tabular-nums cursor-[var(--control-cursor,pointer)] disabled:opacity-45 disabled:cursor-default ${
                       active
                         ? "border-accent/50 bg-[color-mix(in_srgb,var(--accent)_11%,var(--paper))] text-strong font-medium"
                         : "border-ds-card-border bg-transparent text-muted hover:enabled:bg-hover hover:enabled:text-strong"
                     }`}
                   >
-                    <span>{preset}G</span>
+                    <span>{preset} GB</span>
                     {isRec && (
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-accent/80"
@@ -517,16 +565,16 @@ export function ResourceEquipmentBay({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  aria-label="减少 1 GiB 内存"
+                  aria-label="减少 1 GB 内存"
                   disabled={busy || numericMem <= minMem}
                   onClick={() => stepMemory(-1)}
-                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-[7px] border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-sm border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
                 >
                   <Minus size={12} strokeWidth={1.65} />
                 </button>
                 <input
                   id="resource-memory-input"
-                  aria-label="内存上限（GiB）"
+                  aria-label="内存上限（GB）"
                   className={`${INPUT_BASE} w-16 h-7 px-2 text-center text-xs font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
                   type="number"
                   min={minMem}
@@ -539,26 +587,26 @@ export function ResourceEquipmentBay({
                 />
                 <button
                   type="button"
-                  aria-label="增加 1 GiB 内存"
+                  aria-label="增加 1 GB 内存"
                   disabled={busy || numericMem >= maxMem}
                   onClick={() => stepMemory(1)}
-                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-[7px] border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-sm border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
                 >
                   <Plus size={12} strokeWidth={1.65} />
                 </button>
-                <span className="text-xs text-muted w-6 text-right">GiB</span>
+                <span className="text-xs text-muted w-6 text-right">GB</span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Card 2: CPU Crystal Core Engine */}
+        {/* Card 2: CPU Cores */}
         <div
           ref={cpuSearch.ref}
           tabIndex={-1}
           data-settings-search-id="resources.cpus"
           data-settings-search-highlighted={cpuSearch.highlighted ? "true" : undefined}
-          className={`equipment-card relative flex flex-col rounded-[16px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden transition-shadow duration-150 ${
+          className={`equipment-card relative flex flex-col rounded-xl border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden transition-shadow duration-150 ${
             cpuSearch.highlighted ? "ring-2 ring-focus/40" : ""
           }`}
         >
@@ -579,76 +627,74 @@ export function ResourceEquipmentBay({
             </div>
             <div className="flex items-center gap-1.5 flex-none">
               {data.running && liveCpuPercent !== null && (
-                <span className="px-2 py-0.5 rounded-pill text-[11px] font-mono tabular-nums text-muted bg-chrome-dark/70 border border-ds-hairline">
+                <span className="px-2 py-0.5 rounded-full text-xs font-mono tabular-nums text-muted bg-chrome-dark/70 border border-ds-hairline">
                   负载 {liveCpuPercent}%
                 </span>
               )}
               <span
-                className={`px-2 py-0.5 rounded-pill text-[11px] font-medium border ${TIER_TONE_CLASS[cpuTier.tone]}`}
+                className={`px-2 py-0.5 rounded-full text-xs font-medium border ${TIER_TONE_CLASS[cpuTier.tone]}`}
               >
                 {cpuTier.label}
               </span>
             </div>
           </div>
 
-          <div className="px-4">
+          <div className="px-4 flex flex-col gap-2.5">
             <EquipmentStage
               spriteId="cpu_core"
-              alt="算力水晶核"
+              alt="CPU 核心"
               animateSprites={animateSprites}
               energyRatio={cpuRatio}
               accentHue="crystal"
-              overlay={
-                /* Interactive Crystal Core Matrix docked cleanly along the bottom edge */
-                <fieldset
-                  className="m-0 absolute inset-x-3 bottom-2.5 z-20 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-pill border border-ds-card-border/80 bg-paper/80 dark:bg-chrome-dark/80 backdrop-blur-[4px]"
-                  onMouseLeave={() => setHoveredCore(null)}
-                  aria-label="点选点亮核心数"
-                >
-                  {Array.from({ length: coreGemCount }, (_, idx) => {
-                    const targetCore =
-                      maxCpus <= 16
-                        ? idx + 1
-                        : Math.max(
-                            minCpus,
-                            Math.min(maxCpus, Math.round(((idx + 1) / coreGemCount) * maxCpus)),
-                          );
-                    const lit = targetCore <= previewCoreCount;
-                    const activeActual = targetCore <= numericCpus;
-                    return (
-                      <m.button
-                        key={targetCore}
-                        type="button"
-                        data-no-press="true"
-                        disabled={busy || targetCore < minCpus}
-                        aria-label={`设为 ${targetCore} 核`}
-                        aria-pressed={activeActual}
-                        onMouseEnter={() => !busy && setHoveredCore(targetCore)}
-                        onClick={() => onEdit("cpus", String(targetCore))}
-                        animate={
-                          animateSprites
-                            ? {
-                                scale: lit ? 1 : 0.86,
-                                opacity: lit ? 1 : 0.38,
-                              }
-                            : undefined
-                        }
-                        transition={{ duration: 0.16, ease: MOTION_EASE }}
-                        className={`w-3.5 h-3.5 p-0 rounded-[4px] rotate-45 border cursor-[var(--control-cursor,pointer)] disabled:cursor-default transition-colors duration-150 ${
-                          lit
-                            ? "border-[color-mix(in_srgb,var(--claude-clay)_72%,white)] bg-[linear-gradient(135deg,#f4c27a_0%,var(--claude-clay)_100%)] shadow-[0_0_8px_color-mix(in_srgb,var(--claude-clay)_45%,transparent)]"
-                            : "border-ds-card-border bg-chrome-dark/80"
-                        }`}
-                      />
-                    );
-                  })}
-                </fieldset>
-              }
             />
+            {/* Interactive CPU Core Matrix placed cleanly below the illustration stage */}
+            <fieldset
+              className="m-0 flex items-center justify-center flex-wrap gap-2 px-3 py-2 rounded-lg border border-ds-hairline bg-paper/80 dark:bg-chrome-dark/65"
+              onMouseLeave={() => setHoveredCore(null)}
+              aria-label="点选点亮核心数"
+            >
+              {Array.from({ length: coreGemCount }, (_, idx) => {
+                const targetCore =
+                  maxCpus <= 16
+                    ? idx + 1
+                    : Math.max(
+                        minCpus,
+                        Math.min(maxCpus, Math.round(((idx + 1) / coreGemCount) * maxCpus)),
+                      );
+                const lit = targetCore <= previewCoreCount;
+                const activeActual = targetCore <= numericCpus;
+                return (
+                  <m.button
+                    key={targetCore}
+                    type="button"
+                    data-no-press="true"
+                    disabled={busy || targetCore < minCpus}
+                    aria-label={`设为 ${targetCore} 核`}
+                    aria-pressed={activeActual}
+                    onMouseEnter={() => !busy && setHoveredCore(targetCore)}
+                    onClick={() => onEdit("cpus", String(targetCore))}
+                    animate={
+                      animateSprites
+                        ? {
+                            scale: lit ? 1 : 0.88,
+                            opacity: 1,
+                          }
+                        : undefined
+                    }
+                    transition={{ duration: 0.16, ease: MOTION_EASE }}
+                    className={`w-3.5 h-3.5 p-0 rounded-xs rotate-45 cursor-[var(--control-cursor,pointer)] disabled:cursor-default transition-colors duration-150 ${
+                      lit
+                        ? "border border-[color-mix(in_srgb,var(--claude-clay)_78%,var(--paper))] bg-[linear-gradient(135deg,color-mix(in_srgb,var(--warning)_72%,var(--paper))_0%,var(--claude-clay)_100%)] shadow-[0_0_8px_color-mix(in_srgb,var(--claude-clay)_42%,transparent)]"
+                        : "border-[1.5px] border-[var(--claude-border-strong)] bg-transparent hover:enabled:border-accent/65"
+                    }`}
+                  />
+                );
+              })}
+            </fieldset>
           </div>
 
           {/* Readout + Slider + Presets */}
-          <div className="flex flex-col gap-3.5 px-5 pt-4 pb-4 flex-1">
+          <div className="flex flex-col gap-3.5 px-5 pt-3.5 pb-4 flex-1">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="font-serif text-[32px] leading-none font-medium tracking-[-0.02em] text-strong tabular-nums">
@@ -657,7 +703,10 @@ export function ResourceEquipmentBay({
                 <span className="text-xs font-medium text-muted">核</span>
               </div>
               <span className="text-xs text-muted tabular-nums">
-                {minCpus}–{maxCpus} 核 · 默认 {data.recommended_cpus} 核
+                {minCpus}–{maxCpus} 核
+                {typeof data.recommended_cpus === "number"
+                  ? ` · 默认 ${data.recommended_cpus} 核`
+                  : ""}
               </span>
             </div>
 
@@ -690,7 +739,7 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("cpus", String(preset))}
-                    className={`claude-spring-press inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] border text-xs tabular-nums cursor-[var(--control-cursor,pointer)] disabled:opacity-45 disabled:cursor-default ${
+                    className={`claude-spring-press inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-xs tabular-nums cursor-[var(--control-cursor,pointer)] disabled:opacity-45 disabled:cursor-default ${
                       active
                         ? "border-accent/50 bg-[color-mix(in_srgb,var(--accent)_11%,var(--paper))] text-strong font-medium"
                         : "border-ds-card-border bg-transparent text-muted hover:enabled:bg-hover hover:enabled:text-strong"
@@ -718,7 +767,7 @@ export function ResourceEquipmentBay({
                   aria-label="减少 1 个核心"
                   disabled={busy || numericCpus <= minCpus}
                   onClick={() => stepCpus(-1)}
-                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-[7px] border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-sm border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
                 >
                   <Minus size={12} strokeWidth={1.65} />
                 </button>
@@ -740,7 +789,7 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 个核心"
                   disabled={busy || numericCpus >= maxCpus}
                   onClick={() => stepCpus(1)}
-                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-[7px] border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="claude-spring-press inline-flex items-center justify-center w-7 h-7 rounded-sm border border-ds-card-border bg-paper dark:bg-chrome-dark text-muted hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
                 >
                   <Plus size={12} strokeWidth={1.65} />
                 </button>
@@ -752,7 +801,7 @@ export function ResourceEquipmentBay({
       </div>
 
       {/* Unified Save & Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] text-xs">
+      <div className="resource-save-bar flex flex-wrap items-center justify-between gap-3 px-5 py-3 rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <span
             aria-hidden="true"
@@ -771,7 +820,7 @@ export function ResourceEquipmentBay({
               ? data.running
                 ? "已保存 · 重启生效"
                 : "已保存 · 下次启动生效"
-              : `${draft.automatic ? "默认" : "自定义"}${dirty ? " · 未保存" : ""}`}
+              : `${isDefaultAllocation ? "默认" : "自定义"}${dirty ? " · 未保存" : ""}`}
           </span>
         </div>
 
@@ -785,7 +834,7 @@ export function ResourceEquipmentBay({
           <button
             className={BTN_QUIET}
             type="button"
-            disabled={busy || draft.automatic}
+            disabled={busy || isDefaultAllocation}
             onClick={onReset}
           >
             恢复默认

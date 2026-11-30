@@ -119,3 +119,44 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("broken backend:\n%s", o)
 	}
 }
+
+func TestDoctorLadyBoxModeHidesUnsupportedHints(t *testing.T) {
+	se := newStartEnv(t)
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+	se.base()
+	os.Remove(se.state.Path(state.BaseBuiltBy))
+	se.run("run", "true")
+	name := vmname.Name(se.proj)
+	v := se.fake.VMs[name]
+	if err := se.state.Write(state.VersionOf+name, []byte("0\n")); err != nil {
+		t.Fatal(err)
+	}
+	savedFree := doctorFreeGiB
+	doctorFreeGiB = func(string) (int, bool) { return 12, true }
+	t.Cleanup(func() { doctorFreeGiB = savedFree })
+	os.WriteFile(se.state.Marker(state.ScratchOf, "x-scratch-0000bbbb"), []byte("999999999\n"), 0o644)
+	se.run("doctor")
+	o := se.stdout.String()
+	for _, want := range []string{
+		"  -     env: none\n",
+		"  ok    running; the project share is enforced on the host\n",
+		"A default VM disk is 24 GiB (sparse).",
+		"the base template is missing its build version metadata",
+	} {
+		if !strings.Contains(o, want) {
+			t.Errorf("missing %q in:\n%s", want, o)
+		}
+	}
+	for _, forbidden := range []string{"env set", "--readonly", "--reset", "agent-vm 0.1.0", "agent-vm 0.2", "10 GiB", " rm ", "--scratch"} {
+		if strings.Contains(o, forbidden) {
+			t.Errorf("LadyBox doctor output must not suggest %q:\n%s", forbidden, o)
+		}
+	}
+	v.ConfigErr = errors.New("invalid lima config")
+	se.run("doctor")
+	o = se.stdout.String()
+	if strings.Contains(o, "--reset") {
+		t.Errorf("LadyBox doctor config error must not suggest --reset:\n%s", o)
+	}
+}

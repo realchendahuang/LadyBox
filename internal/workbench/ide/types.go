@@ -11,16 +11,39 @@ const (
 
 // IDEStatusResponse describes availability, runtime state, layout mode, and active context of guest code-server.
 type IDEStatusResponse struct {
-	Available         bool   `json:"available"`
-	Running           bool   `json:"running"`
-	Origin            string `json:"origin,omitempty"`
-	Port              int    `json:"port,omitempty"`
-	Mode              string `json:"mode"`
-	ActiveProject     string `json:"active_project,omitempty"`
-	ActiveAccountID   string `json:"active_account_id,omitempty"`
-	CodeServerVersion string `json:"code_server_version,omitempty"`
-	ClaudeExtVersion  string `json:"claude_ext_version,omitempty"`
-	Error             string `json:"error,omitempty"`
+	Available           bool   `json:"available"`
+	Running             bool   `json:"running"`
+	Origin              string `json:"origin,omitempty"`
+	Port                int    `json:"port,omitempty"`
+	Mode                string `json:"mode"`
+	ActiveProject       string `json:"active_project,omitempty"`
+	ActiveAccountID     string `json:"active_account_id,omitempty"`
+	ActiveMode          string `json:"active_mode,omitempty" enum:"subscription,provider"`
+	ActiveProviderID    string `json:"active_provider_id,omitempty"`
+	ActiveProviderName  string `json:"active_provider_name,omitempty"`
+	ActiveProviderModel string `json:"active_provider_model,omitempty"`
+	CodeServerVersion   string `json:"code_server_version,omitempty"`
+	ClaudeExtVersion    string `json:"claude_ext_version,omitempty"`
+	Error               string `json:"error,omitempty"`
+}
+
+// IDEStatusEventPayload is the Control WebSocket payload for ide.status events,
+// mirroring IDEStatusResponse as a distinct Go type for OpenAPI schema separation.
+type IDEStatusEventPayload struct {
+	Available           bool   `json:"available"`
+	Running             bool   `json:"running"`
+	Origin              string `json:"origin,omitempty"`
+	Port                int    `json:"port,omitempty"`
+	Mode                string `json:"mode,omitempty"`
+	ActiveProject       string `json:"active_project,omitempty"`
+	ActiveAccountID     string `json:"active_account_id,omitempty"`
+	ActiveMode          string `json:"active_mode,omitempty" enum:"subscription,provider"`
+	ActiveProviderID    string `json:"active_provider_id,omitempty"`
+	ActiveProviderName  string `json:"active_provider_name,omitempty"`
+	ActiveProviderModel string `json:"active_provider_model,omitempty"`
+	CodeServerVersion   string `json:"code_server_version,omitempty"`
+	ClaudeExtVersion    string `json:"claude_ext_version,omitempty"`
+	Error               string `json:"error,omitempty"`
 }
 
 // IDESessionSummary represents one Claude Code conversation found in the guest project store.
@@ -52,9 +75,10 @@ type IDEProjectsSessionsResponse struct {
 
 // IDETicketRequest requests a short-lived single-use bootstrap URL for loading a project inside the IDE frame.
 type IDETicketRequest struct {
-	Project   string `json:"project,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Mode      string `json:"mode,omitempty" enum:",pure,ide"`
+	Project      string `json:"project,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
+	Mode         string `json:"mode,omitempty" enum:",pure,ide"`
+	ThemeVariant string `json:"theme_variant,omitempty" enum:",light,dark"`
 }
 
 // IDETicketResponse returns the single-use frame bootstrap URL scoped to localhost:<ide_port>.
@@ -71,7 +95,7 @@ type IDETicketResponse struct {
 // IDECommandRequest invokes an RPC method on the in-guest ladybox-companion extension.
 type IDECommandRequest struct {
 	Project string         `json:"project,omitempty"`
-	Method  string         `json:"method" binding:"required" enum:"ping,openSession,newSession,setLayoutMode,syncTheme,getActiveContext"`
+	Method  string         `json:"method" binding:"required" enum:"ping,openSession,newSession,setLayoutMode,syncTheme,getActiveContext,toggleTerminal,newTerminal"`
 	Params  map[string]any `json:"params,omitempty"`
 }
 

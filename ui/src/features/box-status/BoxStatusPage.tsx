@@ -4,36 +4,39 @@ import {
   Check,
   Cpu,
   Download,
-  FolderOpen,
-  Globe2,
   HardDrive,
   LoaderCircle,
+  Plug,
   Power,
   RotateCcw,
-  ShieldCheck,
-  TerminalSquare,
   UsersRound,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { nativeAvailable } from "../../api";
 import { useAppearance } from "../../appearance";
 import type { UseClaudeAccountsResult } from "../../claude-accounts";
-import type { CLISession } from "../../cli-sessions";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
-import { NetworkLatency } from "../../network-latency";
+import { useNetworkLatency } from "../../network-latency";
 import { BTN_BASE, BTN_PRIMARY, BTN_TEXT } from "../../panel-ui";
+import type { EnvironmentResources } from "../../resources";
 import type { NetworkStateResult } from "../../safety-state";
 import type { SetupProgressDetails } from "../../setup-progress";
 import { type ProjectGroup, useWorkbenchStore, type WorkspaceTab } from "../../stores";
 import type { ProxyState, WorkbenchStatus } from "../../types/workbench";
+import { useWindowVisibility } from "../../window-visibility";
+import type { IdeStatus } from "../ide/useIdeWorkspace";
+import type { ClaudeProvidersState } from "../providers/types";
 import { downloadBlob, renderBoxShareCardBlob } from "./BoxShareCard";
 import {
+  type DerivedBoxState,
   deriveBoxState,
   isPlayfulPose,
   LADY_BOX_MOOD_ORDER,
   LADY_BOX_MOODS,
   LADY_BOX_PLAYFUL_META,
   LADY_BOX_PLAYFUL_ORDER,
+  type LadyBoxMood,
   type LadyBoxSpriteId,
 } from "./boxStateMachine";
 import { LadyBoxTerrarium } from "./LadyBoxTerrarium";
@@ -48,29 +51,162 @@ export interface BoxStatusPageProps {
   setupProxy: boolean;
   projects: readonly string[];
   projectGroups: readonly ProjectGroup[];
-  tabs: readonly WorkspaceTab[];
   browserTabs: readonly WorkspaceTab[];
-  cliSessions: readonly CLISession[];
   claudeProfiles: UseClaudeAccountsResult;
+  providersState?: ClaudeProvidersState;
+  ideStatus?: IdeStatus;
   windowVisible: boolean;
-  ideAvailable: boolean;
   onBackToWorkspace: () => void;
-  onOpenClaudeWorkspace?: () => void;
+  onSelectProject?: (path: string) => void;
   onStartEnvironment: (options?: Record<string, unknown>) => Promise<void>;
   onStopEnvironment: () => Promise<void>;
   onOpenProject: (path?: string) => void;
-  onNewTerminal: (path?: string) => void;
   onOpenBrowser: () => Promise<unknown>;
   onOpenSafety: () => void;
-  onOpenSettings: (section?: string) => void;
+  onOpenSettings: (section?: string, intent?: string) => void;
   onOpenAccounts: () => void;
+  onOpenProviders?: () => void;
   onNotify: (message: string) => void;
+}
+
+declare global {
+  interface Window {
+    cageNativeDownloadAvailable?: boolean;
+  }
+}
+
+interface NativeDownloadDetail {
+  status?: "saved" | "canceled" | "failed";
+  filename?: string;
+  suggestedFilename?: string;
+  error?: string;
 }
 
 const TOTAL_SPRITE_COUNT = LADY_BOX_MOOD_ORDER.length + LADY_BOX_PLAYFUL_ORDER.length;
 
+interface PreviewMoodSpec {
+  running: boolean;
+  cpuPercent: number | null;
+  memoryPercent: number | null;
+  exitRegionFallback: string;
+  memoryFallback: string;
+}
+
+const PREVIEW_MOOD_SPECS: Record<LadyBoxMood, PreviewMoodSpec> = {
+  ready_idle: {
+    running: true,
+    cpuPercent: 8,
+    memoryPercent: 24,
+    exitRegionFallback: "代理出口已就绪（预览）",
+    memoryFallback: "已配 8.0 GB",
+  },
+  working: {
+    running: true,
+    cpuPercent: 46,
+    memoryPercent: 58,
+    exitRegionFallback: "代理出口已就绪（预览）",
+    memoryFallback: "已配 8.0 GB",
+  },
+  overloaded: {
+    running: true,
+    cpuPercent: 94,
+    memoryPercent: 91,
+    exitRegionFallback: "代理出口已就绪（预览）",
+    memoryFallback: "已配 8.0 GB",
+  },
+  checking: {
+    running: true,
+    cpuPercent: 16,
+    memoryPercent: 22,
+    exitRegionFallback: "正在核验代理出口…",
+    memoryFallback: "已配 8.0 GB",
+  },
+  locked: {
+    running: true,
+    cpuPercent: 6,
+    memoryPercent: 20,
+    exitRegionFallback: "外网已关闭（离线保护）",
+    memoryFallback: "已配 8.0 GB",
+  },
+  booting: {
+    running: true,
+    cpuPercent: 32,
+    memoryPercent: 18,
+    exitRegionFallback: "等待环境启动",
+    memoryFallback: "已配 8.0 GB",
+  },
+  installing: {
+    running: true,
+    cpuPercent: 42,
+    memoryPercent: 34,
+    exitRegionFallback: "环境安装中",
+    memoryFallback: "已配 8.0 GB",
+  },
+  sleeping: {
+    running: false,
+    cpuPercent: null,
+    memoryPercent: null,
+    exitRegionFallback: "环境未启动",
+    memoryFallback: "不占用本机 CPU 与内存",
+  },
+  recovery: {
+    running: false,
+    cpuPercent: null,
+    memoryPercent: null,
+    exitRegionFallback: "离线保护（待修复）",
+    memoryFallback: "存储目录待修复",
+  },
+};
+
+const OFFLINE_EXIT_LABELS = new Set(["未配置代理（离线）", "未连外网", "出口待确认"]);
+
+/** Builds a self-consistent simulated DerivedBoxState when auditioning a system mood on BoxStatusPage. */
+export function buildPreviewBoxState(
+  liveDerived: DerivedBoxState,
+  previewMood: LadyBoxMood,
+  resources?: EnvironmentResources | null,
+): DerivedBoxState {
+  const meta = LADY_BOX_MOODS[previewMood];
+  const spec = PREVIEW_MOOD_SPECS[previewMood];
+  const capGiB =
+    typeof resources?.configured_memory_bytes === "number" && resources.configured_memory_bytes > 0
+      ? resources.configured_memory_bytes / 1073741824
+      : typeof resources?.memory_gib === "number" && resources.memory_gib > 0
+        ? resources.memory_gib
+        : 8;
+  const memorySummary =
+    spec.running && spec.memoryPercent !== null
+      ? `${((capGiB * spec.memoryPercent) / 100).toFixed(1)} GB / 上限 ${capGiB.toFixed(1)} GB（模拟 ${spec.memoryPercent}%）`
+      : spec.memoryFallback;
+  const liveHasOnlineRegion =
+    liveDerived.meta.valveOpen &&
+    Boolean(liveDerived.exitRegionLabel) &&
+    !OFFLINE_EXIT_LABELS.has(liveDerived.exitRegionLabel);
+  const exitRegionLabel =
+    meta.valveOpen && liveHasOnlineRegion ? liveDerived.exitRegionLabel : spec.exitRegionFallback;
+  const criticalChecksPassed =
+    meta.valveOpen && liveHasOnlineRegion ? liveDerived.criticalChecksPassed : 0;
+  const criticalChecksTotal =
+    meta.valveOpen && liveHasOnlineRegion ? liveDerived.criticalChecksTotal : 0;
+
+  return {
+    ...liveDerived,
+    mood: previewMood,
+    meta,
+    running: spec.running,
+    busy: previewMood === "booting" || previewMood === "installing",
+    cpuPercent: spec.cpuPercent,
+    memoryPercent: spec.memoryPercent,
+    memorySummary,
+    criticalChecksPassed,
+    criticalChecksTotal,
+    exitRegionLabel,
+    exitDetailLabel: exitRegionLabel,
+  };
+}
+
 /**
- * Dedicated visual "Lady Box Status" dashboard presenting the Glass Terrarium mental model,
+ * Dedicated visual "LadyBox Status" dashboard presenting the Glass Terrarium mental model,
  * live VM/network/account/workspace telemetry bento cards, 15-sprite gallery auditioning,
  * and redacted share card export.
  */
@@ -83,46 +219,94 @@ export function BoxStatusPage({
   setupProxy,
   projects,
   projectGroups,
-  tabs,
   browserTabs,
-  cliSessions,
   claudeProfiles,
+  providersState,
+  ideStatus,
   windowVisible,
-  ideAvailable,
   onBackToWorkspace,
-  onOpenClaudeWorkspace,
+  onSelectProject,
   onStartEnvironment,
   onStopEnvironment,
   onOpenProject,
-  onNewTerminal,
   onOpenBrowser,
   onOpenSafety,
   onOpenSettings,
   onOpenAccounts,
+  onOpenProviders,
   onNotify,
 }: BoxStatusPageProps) {
   const { appearance } = useAppearance();
   const connectionError = useWorkbenchStore((state) => state.connectionError);
+  const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
+  const nativeWindowVisible = useWindowVisibility();
+  const effectiveVisible = windowVisible && nativeWindowVisible && !settingsOpen;
   const [previewSprite, setPreviewSprite] = useState<LadyBoxSpriteId | null>(null);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingExportFilenameRef = useRef("");
+
+  useEffect(() => {
+    const onNativeDownload = (event: Event) => {
+      const detail = (event as CustomEvent<NativeDownloadDetail | undefined>).detail;
+      if (!detail || !pendingExportFilenameRef.current) return;
+      const matchedName = detail.suggestedFilename || detail.filename;
+      if (matchedName && matchedName !== pendingExportFilenameRef.current) return;
+      pendingExportFilenameRef.current = "";
+      if (detail.status === "saved") {
+        onNotify("已保存脱敏后的 LadyBox 状态名片 PNG");
+      } else if (detail.status === "failed") {
+        onNotify(detail.error || "保存状态名片 PNG 失败，请稍后重试");
+      }
+    };
+    window.addEventListener("cage-native-download", onNativeDownload);
+    return () => {
+      window.removeEventListener("cage-native-download", onNativeDownload);
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, [onNotify]);
 
   const running = Boolean(status.vm_running);
   const busy = Boolean(status.job?.running);
-  const resources = useBoxResources(running && windowVisible && !connectionError);
+  const resources = useBoxResources(running && effectiveVisible && !connectionError);
+  const { delayMs } = useNetworkLatency({
+    enabled: Boolean(running && !busy && !connectionError && !setupProxy && effectiveVisible),
+    revision: proxy?.revision,
+    selected: proxy?.selected,
+  });
 
-  const terminalTabs = useMemo(() => tabs.filter((t) => t.kind === "terminal"), [tabs]);
-  const activeSessions = useMemo(() => cliSessions.filter((s) => s.running), [cliSessions]);
-
-  const terminalCountsByProject = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const tab of terminalTabs) {
-      if (!tab.workspace) continue;
-      map.set(tab.workspace, (map.get(tab.workspace) ?? 0) + 1);
-    }
-    return map;
-  }, [terminalTabs]);
+  const resolvedProviderMode =
+    ideStatus?.active_mode === "provider" || ideStatus?.active_mode === "subscription"
+      ? ideStatus.active_mode
+      : providersState?.active_mode === "provider"
+        ? "provider"
+        : "subscription";
+  const activeProviderId =
+    resolvedProviderMode === "provider"
+      ? ideStatus?.active_provider_id || providersState?.active_provider_id || ""
+      : "";
+  const activeProviderRecord =
+    resolvedProviderMode === "provider"
+      ? (providersState?.providers.find((item) => item.id === activeProviderId) ?? null)
+      : null;
+  const activeProviderName =
+    resolvedProviderMode === "provider"
+      ? activeProviderRecord?.name || ideStatus?.active_provider_name || ""
+      : "";
+  const activeProviderModel =
+    resolvedProviderMode === "provider"
+      ? activeProviderRecord?.default_model || ideStatus?.active_provider_model || ""
+      : "";
+  const customProviderActive = Boolean(
+    resolvedProviderMode === "provider" && (activeProviderName || activeProviderId),
+  );
 
   const liveDerived = useMemo(
     () =>
@@ -131,48 +315,32 @@ export function BoxStatusPage({
         network,
         resources,
         setupProgress,
-        activeTerminalCount: terminalTabs.length,
-        activeSessionCount: activeSessions.length,
+        activeTerminalCount: 0,
+        activeSessionCount: ideStatus?.running ? 1 : 0,
         setupProxy,
+        customProviderActive,
+        activeProviderName,
+        activeProviderModel,
       }),
     [
       status,
       network,
       resources,
       setupProgress,
-      terminalTabs.length,
-      activeSessions.length,
+      ideStatus?.running,
       setupProxy,
+      customProviderActive,
+      activeProviderName,
+      activeProviderModel,
     ],
   );
 
+  const previewingMood = Boolean(previewSprite && !isPlayfulPose(previewSprite));
+
   const derived = useMemo(() => {
     if (!previewSprite || isPlayfulPose(previewSprite)) return liveDerived;
-    const meta = LADY_BOX_MOODS[previewSprite];
-    return {
-      ...liveDerived,
-      mood: previewSprite,
-      meta,
-      subtitle: meta.caption,
-      running: previewSprite !== "sleeping" && previewSprite !== "recovery",
-      cpuPercent:
-        previewSprite === "overloaded"
-          ? 94
-          : previewSprite === "working"
-            ? 46
-            : previewSprite === "sleeping"
-              ? 0
-              : liveDerived.cpuPercent,
-      memoryPercent:
-        previewSprite === "overloaded"
-          ? 91
-          : previewSprite === "working"
-            ? 58
-            : previewSprite === "sleeping"
-              ? 0
-              : liveDerived.memoryPercent,
-    };
-  }, [liveDerived, previewSprite]);
+    return buildPreviewBoxState(liveDerived, previewSprite, resources);
+  }, [liveDerived, previewSprite, resources]);
 
   const previewLabel = previewSprite
     ? isPlayfulPose(previewSprite)
@@ -181,7 +349,15 @@ export function BoxStatusPage({
     : undefined;
 
   const reducedMotion = useReducedMotionActive(reducedMotionMode(appearance));
-  const animateSprites = windowVisible && !reducedMotion;
+  const animateSprites = effectiveVisible && !reducedMotion;
+  const displayRuntimeLabel = previewingMood ? `模拟预览 · ${derived.meta.label}` : runtimeLabel;
+  const effectiveLatencyLabel = previewingMood
+    ? derived.meta.valveOpen && liveDerived.meta.valveOpen && delayMs !== null
+      ? `${delayMs} ms`
+      : undefined
+    : delayMs !== null
+      ? `${delayMs} ms`
+      : undefined;
 
   const accounts = claudeProfiles.accounts ?? [];
   const enabledAccountCount = accounts.filter((a) => a.enabled).length;
@@ -196,9 +372,9 @@ export function BoxStatusPage({
       const blob = await renderBoxShareCardBlob({
         derived,
         spriteId: previewSprite ?? derived.mood,
-        runtimeLabel,
+        runtimeLabel: displayRuntimeLabel,
         projectCount: projects.length,
-        terminalCount: terminalTabs.length,
+        terminalCount: 0,
         browserTabCount: browserTabs.length,
         accountCount: accounts.length,
       });
@@ -206,15 +382,28 @@ export function BoxStatusPage({
         try {
           await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
           setCopiedCard(true);
-          onNotify("已复制脱敏后的 Lady Box 状态名片到剪贴板");
-          window.setTimeout(() => setCopiedCard(false), 2600);
+          onNotify("已复制脱敏后的 LadyBox 状态名片到剪贴板");
+          if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+          copiedTimerRef.current = setTimeout(() => {
+            copiedTimerRef.current = null;
+            setCopiedCard(false);
+          }, 2600);
           return;
         } catch {
           // Fall back to direct download if clipboard image write is denied in WebView
         }
       }
-      downloadBlob(blob, `ladybox-status-${previewSprite ?? derived.mood}.png`);
-      onNotify("已导出脱敏后的 Lady Box 状态名片 PNG");
+      const filename = `ladybox-status-${previewSprite ?? derived.mood}.png`;
+      if (window.cageNativeDownloadAvailable) {
+        pendingExportFilenameRef.current = filename;
+        downloadBlob(blob, filename);
+      } else if (nativeAvailable()) {
+        downloadBlob(blob, filename);
+        onNotify("已发起 PNG 导出；若未弹出保存面板，请使用「复制分享名片」");
+      } else {
+        downloadBlob(blob, filename);
+        onNotify("已开始下载脱敏后的 LadyBox 状态名片 PNG");
+      }
     } catch {
       onNotify("生成状态名片失败，请稍后重试");
     } finally {
@@ -245,7 +434,7 @@ export function BoxStatusPage({
             aria-expanded={showcaseOpen}
           >
             <WarmRayMark size={13} className="text-accent" />
-            <span>{showcaseOpen ? "收起动图图鉴" : `动图图鉴 · ${TOTAL_SPRITE_COUNT} 套`}</span>
+            <span>{showcaseOpen ? "收起状态预览" : `状态预览 · ${TOTAL_SPRITE_COUNT} 项`}</span>
           </button>
         </div>
 
@@ -255,7 +444,6 @@ export function BoxStatusPage({
             className={BTN_BASE}
             disabled={exporting}
             onClick={() => void handleShareCard("copy")}
-            title="生成自动脱敏（隐藏本机路径/IP/邮箱）的分享卡片并复制"
           >
             {exporting ? (
               <LoaderCircle size={14} strokeWidth={1.65} className="spin" />
@@ -271,148 +459,166 @@ export function BoxStatusPage({
             className={BTN_BASE}
             disabled={exporting}
             onClick={() => void handleShareCard("download")}
-            title="下载高清 PNG 状态分享名片"
           >
             <Download size={14} strokeWidth={1.5} aria-hidden="true" />
             <span>保存 PNG</span>
           </button>
 
-          {!running ? (
+          {!running && (
             <button
               type="button"
               className={BTN_PRIMARY}
-              disabled={busy || Boolean(connectionError)}
-              onClick={() => (setupProxy ? onOpenSettings("network") : void onStartEnvironment({}))}
+              disabled={busy || starting || Boolean(connectionError)}
+              aria-busy={busy || starting || undefined}
+              onClick={() => {
+                setStarting(true);
+                void Promise.resolve(onStartEnvironment({})).finally(() => setStarting(false));
+              }}
             >
-              <Power size={14} strokeWidth={1.5} aria-hidden="true" />
-              <span>{setupProxy ? "先配置代理" : "唤醒玻璃盒"}</span>
-            </button>
-          ) : ideAvailable && onOpenClaudeWorkspace ? (
-            <button type="button" className={BTN_PRIMARY} onClick={onOpenClaudeWorkspace}>
-              <WarmRayMark size={14} />
-              <span>进入 Claude 工作区</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={BTN_PRIMARY}
-              disabled={busy}
-              onClick={() => onNewTerminal(status.workspace || projects[0])}
-            >
-              <TerminalSquare size={14} strokeWidth={1.5} aria-hidden="true" />
-              <span>新建终端</span>
+              {busy || starting ? (
+                <LoaderCircle size={14} strokeWidth={1.65} className="spin" aria-hidden="true" />
+              ) : (
+                <Power size={14} strokeWidth={1.5} aria-hidden="true" />
+              )}
+              <span>{busy || starting ? "正在启动…" : "启动隔离环境"}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Collapsible 15-Sprite Interactive Audition Gallery */}
-      {showcaseOpen && (
-        <section
-          className="rounded-[12px] border border-ds-card-border bg-ds-card px-4 py-3.5 flex flex-col gap-2.5"
-          aria-label="状态与互动动图切换栏"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-strong">
-              全部 {TOTAL_SPRITE_COUNT} 套透明循环动图
-            </span>
-            {previewSprite && (
-              <button
-                type="button"
-                className={`${BTN_TEXT} text-xs`}
-                onClick={() => setPreviewSprite(null)}
-              >
-                <RotateCcw size={12} strokeWidth={1.65} aria-hidden="true" />
-                <span>恢复实时状态</span>
-              </button>
-            )}
-          </div>
+      {/* Collapsible 15-Sprite Interactive Audition Gallery with smooth grid-rows transition */}
+      <div
+        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+          showcaseOpen
+            ? "grid-rows-[1fr] opacity-100"
+            : "grid-rows-[0fr] opacity-0 pointer-events-none"
+        }`}
+        aria-hidden={!showcaseOpen}
+      >
+        <div className="min-h-0 overflow-hidden">
+          {showcaseOpen && (
+            <section
+              className="rounded-lg border border-ds-card-border bg-ds-card px-4 py-3.5 flex flex-col gap-2.5"
+              aria-label="状态预览切换栏"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-strong">
+                  全部 {TOTAL_SPRITE_COUNT} 种状态预览
+                </span>
+                {previewSprite && (
+                  <button
+                    type="button"
+                    className={`${BTN_TEXT} text-xs`}
+                    onClick={() => setPreviewSprite(null)}
+                  >
+                    <RotateCcw size={12} strokeWidth={1.65} aria-hidden="true" />
+                    <span>恢复实时状态</span>
+                  </button>
+                )}
+              </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-2xs font-medium text-muted w-[68px] shrink-0">系统状态</span>
-            {LADY_BOX_MOOD_ORDER.map((moodId) => {
-              const item = LADY_BOX_MOODS[moodId];
-              const selected = activeSelection === moodId;
-              return (
-                <button
-                  key={moodId}
-                  type="button"
-                  onClick={() => setPreviewSprite(moodId)}
-                  className={`claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-pill border text-xs cursor-pointer ${
-                    selected
-                      ? "bg-selected border-[var(--claude-border-strong)] text-strong font-medium"
-                      : "bg-paper dark:bg-chrome-dark border-ds-card-border text-muted hover:bg-hover hover:text-strong"
-                  }`}
-                >
-                  <span
-                    className="inline-block w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: item.auraColor }}
-                    aria-hidden="true"
-                  />
-                  {item.shortLabel}
-                </button>
-              );
-            })}
-          </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium text-muted w-[68px] shrink-0">系统状态</span>
+                {LADY_BOX_MOOD_ORDER.map((moodId) => {
+                  const item = LADY_BOX_MOODS[moodId];
+                  const selected = activeSelection === moodId;
+                  return (
+                    <button
+                      key={moodId}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setPreviewSprite(moodId)}
+                      className={`claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs cursor-[var(--control-cursor,default)] ${
+                        selected
+                          ? "bg-selected border-[var(--claude-border-strong)] text-strong font-medium"
+                          : "bg-paper dark:bg-chrome-dark border-ds-card-border text-muted hover:bg-hover hover:text-strong"
+                      }`}
+                    >
+                      <span
+                        className="inline-block w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: item.auraColor }}
+                        aria-hidden="true"
+                      />
+                      {item.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-ds-hairline">
-            <span className="text-2xs font-medium text-muted w-[68px] shrink-0">互动日常</span>
-            {LADY_BOX_PLAYFUL_ORDER.map((poseId) => {
-              const item = LADY_BOX_PLAYFUL_META[poseId];
-              const selected = activeSelection === poseId;
-              return (
-                <button
-                  key={poseId}
-                  type="button"
-                  onClick={() => setPreviewSprite(poseId)}
-                  className={`claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-pill border text-xs cursor-pointer ${
-                    selected
-                      ? "bg-selected border-[var(--claude-border-strong)] text-strong font-medium"
-                      : "bg-paper dark:bg-chrome-dark border-ds-card-border text-muted hover:bg-hover hover:text-strong"
-                  }`}
-                >
-                  <span
-                    className="inline-block w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: item.auraColor }}
-                    aria-hidden="true"
-                  />
-                  {item.shortLabel}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-ds-hairline">
+                <span className="text-xs font-medium text-muted w-[68px] shrink-0">场景预览</span>
+                {LADY_BOX_PLAYFUL_ORDER.map((poseId) => {
+                  const item = LADY_BOX_PLAYFUL_META[poseId];
+                  const selected = activeSelection === poseId;
+                  return (
+                    <button
+                      key={poseId}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setPreviewSprite(poseId)}
+                      className={`claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs cursor-[var(--control-cursor,default)] ${
+                        selected
+                          ? "bg-selected border-[var(--claude-border-strong)] text-strong font-medium"
+                          : "bg-paper dark:bg-chrome-dark border-ds-card-border text-muted hover:bg-hover hover:text-strong"
+                      }`}
+                    >
+                      <span
+                        className="inline-block w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: item.auraColor }}
+                        aria-hidden="true"
+                      />
+                      {item.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
 
-      {/* Center Stage: Glass Terrarium Mental Model */}
+      {/* Center Stage: Glass Terrarium Mental Model (owns Projects, Environment Dome & Network/Bridge conduits once) */}
       <LadyBoxTerrarium
         derived={derived}
-        runtimeLabel={runtimeLabel}
+        runtimeLabel={displayRuntimeLabel}
         projects={projects}
         projectGroups={projectGroups}
-        terminalCountsByProject={terminalCountsByProject}
         browserTabCount={browserTabs.length}
+        latencyLabel={effectiveLatencyLabel}
         animateSprites={animateSprites}
+        visible={effectiveVisible}
         spriteOverride={previewSprite}
         previewActive={Boolean(previewSprite)}
         previewLabel={previewLabel}
+        hideMicroBar
+        bridgeActive={previewingMood ? false : customProviderActive}
         onAddProject={() => onOpenProject("")}
-        onSelectProject={(path) => onNewTerminal(path)}
+        onSelectProject={(path) => {
+          if (!running) {
+            onOpenProject(path);
+            return;
+          }
+          if (onSelectProject) {
+            onSelectProject(path);
+          } else {
+            onBackToWorkspace();
+          }
+        }}
         onOpenSafety={onOpenSafety}
-        onOpenNetwork={() => onOpenSettings("network")}
+        onOpenNetwork={() => onOpenSettings("network", setupProxy ? "add-proxy-source" : "")}
         onOpenResources={() => onOpenSettings("resources")}
         onOpenBrowser={() => void onOpenBrowser()}
       />
 
-      {/* Bottom 4-Card Telemetry Bento Grid (strictly aligned headers & footers) */}
+      {/* Focused 2-Card Detail Strip (only details not already shown in Terrarium above) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
-        {/* Card 1: Box Engine (VM Compute & Storage) */}
-        <section className="rounded-[12px] border border-ds-card-border bg-ds-card p-4 flex flex-col justify-between gap-3">
+        {/* Card 1: Compute Resources & Power */}
+        <section className="rounded-lg border border-ds-card-border bg-ds-card p-4 flex flex-col justify-between gap-3">
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 min-h-6">
               <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
                 <Cpu size={14} strokeWidth={1.65} className="text-accent" aria-hidden="true" />
-                <span>盒子引擎 · 算力与底座</span>
+                <span>计算资源</span>
               </div>
               <button
                 type="button"
@@ -423,11 +629,11 @@ export function BoxStatusPage({
               </button>
             </div>
 
-            {running && (derived.cpuPercent !== null || derived.memoryPercent !== null) ? (
+            {derived.running && (derived.cpuPercent !== null || derived.memoryPercent !== null) && (
               <div className="grid grid-cols-2 gap-2.5">
                 {derived.cpuPercent !== null && (
-                  <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5">
-                    <div className="text-2xs text-muted">CPU 实时占用</div>
+                  <div className="rounded-md border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5">
+                    <div className="text-xs text-muted">CPU</div>
                     <div className="mt-1 font-serif text-[19px] leading-tight font-medium text-strong tabular-nums">
                       {derived.cpuPercent}%
                     </div>
@@ -440,8 +646,11 @@ export function BoxStatusPage({
                   </div>
                 )}
                 {derived.memoryPercent !== null && (
-                  <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5">
-                    <div className="text-2xs text-muted">内存水位</div>
+                  <div
+                    className="rounded-md border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5"
+                    title={derived.memorySummary || undefined}
+                  >
+                    <div className="text-xs text-muted">内存</div>
                     <div className="mt-1 font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
                       {derived.memoryPercent}%
                     </div>
@@ -454,12 +663,6 @@ export function BoxStatusPage({
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5 text-xs text-muted">
-                {running
-                  ? "正在采集盒内算力遥测…"
-                  : "环境当前休眠中，唤醒后展示实时 CPU 与内存占用。"}
-              </div>
             )}
           </div>
 
@@ -467,166 +670,111 @@ export function BoxStatusPage({
             <span className="inline-flex items-center gap-1.5 truncate">
               <HardDrive size={12} strokeWidth={1.65} aria-hidden="true" />
               <span className="truncate tabular-nums">
-                {runtimeLabel} · {derived.memorySummary}
+                {derived.memorySummary
+                  ? `${displayRuntimeLabel} · ${derived.memorySummary}`
+                  : displayRuntimeLabel}
               </span>
             </span>
             {running && (
               <button
                 type="button"
                 className={`${BTN_TEXT} text-muted hover:text-danger`}
-                disabled={busy}
-                onClick={() => void onStopEnvironment()}
+                disabled={busy || stopping}
+                aria-busy={busy || stopping || undefined}
+                onClick={() => {
+                  setStopping(true);
+                  void Promise.resolve(onStopEnvironment()).finally(() => setStopping(false));
+                }}
               >
-                让盒子休眠
+                {stopping && (
+                  <LoaderCircle size={12} strokeWidth={1.65} className="spin" aria-hidden="true" />
+                )}
+                <span>{stopping ? "正在停止…" : "停止环境"}</span>
               </button>
             )}
           </div>
         </section>
 
-        {/* Card 2: Network Airlock & Safety Gate */}
-        <section className="rounded-[12px] border border-ds-card-border bg-ds-card p-4 flex flex-col justify-between gap-3">
+        {/* Card 2: Active Model Source (Custom Provider Bridge or Official Claude Accounts) */}
+        <section className="rounded-lg border border-ds-card-border bg-ds-card p-4 flex flex-col justify-between gap-3">
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 min-h-6">
               <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
-                <ShieldCheck
-                  size={14}
-                  strokeWidth={1.65}
-                  className={derived.meta.valveOpen ? "text-success" : "text-accent"}
-                  aria-hidden="true"
-                />
-                <span>网络气闸 · 代理与防泄漏</span>
+                {customProviderActive ? (
+                  <Plug size={14} strokeWidth={1.65} className="text-success" aria-hidden="true" />
+                ) : (
+                  <UsersRound
+                    size={14}
+                    strokeWidth={1.65}
+                    className="text-accent"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{customProviderActive ? "模型供应商桥接" : "Claude 账号与模型"}</span>
               </div>
-              <button type="button" className={BTN_TEXT} onClick={onOpenSafety}>
-                安检详情
+              <button
+                type="button"
+                className={BTN_TEXT}
+                onClick={() =>
+                  customProviderActive
+                    ? onOpenProviders
+                      ? onOpenProviders()
+                      : onOpenSettings("providers")
+                    : onOpenAccounts()
+                }
+              >
+                {customProviderActive ? "管理供应商" : "管理账号"}
               </button>
             </div>
 
-            <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-strong truncate">
-                  {derived.exitDetailLabel}
-                </span>
-                <span className="text-2xs text-muted shrink-0">{network.label}</span>
+            {customProviderActive ? (
+              <div className="rounded-md border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-strong truncate">
+                    {activeProviderName || "自定义供应商"}
+                  </span>
+                  <span className="text-xs font-medium text-success shrink-0">桥接运行中</span>
+                </div>
+                {activeProviderModel && (
+                  <div className="text-xs text-muted font-mono truncate">{activeProviderModel}</div>
+                )}
               </div>
-              <div className="flex items-center justify-between gap-2 text-2xs text-muted tabular-nums">
-                <span>
-                  {derived.criticalChecksTotal > 0
-                    ? `关键检查 ${derived.criticalChecksPassed}/${derived.criticalChecksTotal} 通过`
-                    : "关键检查未通过时外网保持锁闭"}
-                </span>
-                <NetworkLatency
-                  enabled={running && !busy && !connectionError}
-                  revision={proxy?.revision}
-                  selected={proxy?.selected}
-                />
+            ) : (
+              <div className="rounded-md border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-strong truncate">
+                    {primaryAccount ? primaryAccount.label || primaryAccount.email : "未登录"}
+                  </span>
+                  <span className="text-xs text-muted shrink-0 tabular-nums">
+                    {accounts.length > 0 ? `${accounts.length} 个` : "官方订阅"}
+                  </span>
+                </div>
+                {(typeof fiveHourPct === "number" || typeof sevenDayPct === "number") && (
+                  <div className="flex items-center gap-3 text-xs text-muted font-mono tabular-nums">
+                    {typeof fiveHourPct === "number" && <span>5h {fiveHourPct}%</span>}
+                    {typeof sevenDayPct === "number" && <span>7d {sevenDayPct}%</span>}
+                  </div>
+                )}
               </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-xs text-muted pt-2.5 border-t border-ds-hairline min-h-[28px]">
-            <span className="truncate">Mihomo 出口</span>
-            <button type="button" className={BTN_TEXT} onClick={() => onOpenSettings("network")}>
-              切换节点
-            </button>
-          </div>
-        </section>
-
-        {/* Card 3: Claude Accounts & Quota */}
-        <section className="rounded-[12px] border border-ds-card-border bg-ds-card p-4 flex flex-col justify-between gap-3">
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 min-h-6">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
-                <UsersRound
-                  size={14}
-                  strokeWidth={1.65}
-                  className="text-accent"
-                  aria-hidden="true"
-                />
-                <span>Claude 账号</span>
-              </div>
-              <button type="button" className={BTN_TEXT} onClick={onOpenAccounts}>
-                管理账号
-              </button>
-            </div>
-
-            <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-3 py-2.5 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-strong truncate">
-                  {primaryAccount ? primaryAccount.label || primaryAccount.email : "默认客机登录态"}
-                </span>
-                <span className="text-2xs text-muted shrink-0 tabular-nums">
-                  {accounts.length > 0 ? `共 ${accounts.length} 个` : "单账号"}
-                </span>
-              </div>
-              <div className="flex items-center gap-3 text-2xs text-muted font-mono tabular-nums">
-                <span>5h：{typeof fiveHourPct === "number" ? `${fiveHourPct}%` : "—"}</span>
-                <span>7d：{typeof sevenDayPct === "number" ? `${sevenDayPct}%` : "—"}</span>
-              </div>
-            </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-2 text-xs text-muted pt-2.5 border-t border-ds-hairline min-h-[28px]">
             <span className="truncate tabular-nums">
-              {accounts.length > 0
-                ? `${enabledAccountCount} 个账号参与自动调度`
-                : "在隔离客机内安全维护登录凭据"}
+              {!customProviderActive && accounts.length > 0 ? `${enabledAccountCount} 个启用` : ""}
             </span>
-            <button type="button" className={BTN_TEXT} onClick={onOpenAccounts}>
-              配额详情
-            </button>
-          </div>
-        </section>
-
-        {/* Card 4: Active Workspace & Isolated Browser */}
-        <section className="rounded-[12px] border border-ds-card-border bg-ds-card p-4 flex flex-col justify-between gap-3">
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 min-h-6">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
-                <FolderOpen
-                  size={14}
-                  strokeWidth={1.65}
-                  className="text-success"
-                  aria-hidden="true"
-                />
-                <span>盒内现场</span>
-              </div>
-              <button type="button" className={BTN_TEXT} onClick={() => onOpenProject("")}>
-                管理项目
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-2.5 py-2.5 text-center">
-                <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums">
-                  {projects.length}
-                </div>
-                <div className="mt-0.5 text-2xs text-muted">授权项目</div>
-              </div>
-              <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-2.5 py-2.5 text-center">
-                <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums">
-                  {terminalTabs.length}
-                </div>
-                <div className="mt-0.5 text-2xs text-muted">活跃终端</div>
-              </div>
-              <div className="rounded-[8px] border border-ds-card-border bg-paper dark:bg-chrome-dark px-2.5 py-2.5 text-center">
-                <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums">
-                  {browserTabs.length}
-                </div>
-                <div className="mt-0.5 text-2xs text-muted">隔离网页</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-xs text-muted pt-2.5 border-t border-ds-hairline min-h-[28px]">
-            <span className="truncate">隔离沙箱与浏览器上下文</span>
             <button
               type="button"
               className={BTN_TEXT}
-              disabled={!running || busy}
-              onClick={() => void onOpenBrowser()}
+              onClick={() =>
+                customProviderActive
+                  ? onOpenAccounts()
+                  : onOpenProviders
+                    ? onOpenProviders()
+                    : onOpenSettings("providers")
+              }
             >
-              <Globe2 size={12} strokeWidth={1.65} aria-hidden="true" />
-              <span>打开隔离浏览器</span>
+              {customProviderActive ? "官方账号" : "自定义供应商"}
             </button>
           </div>
         </section>

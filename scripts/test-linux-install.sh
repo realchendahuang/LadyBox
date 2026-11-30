@@ -42,13 +42,13 @@ if dpkg -i "$package" > "$report_dir/running-upgrade.log" 2>&1; then
   echo 'FAIL: installer replaced a running Cage backend.' >&2
   exit 1
 fi
-grep -q 'Cage is running' "$report_dir/running-upgrade.log"
+grep -q 'LadyBox is running' "$report_dir/running-upgrade.log"
 verify_personal_data
 if dpkg --remove claude-cage > "$report_dir/running-remove.log" 2>&1; then
-  echo 'FAIL: uninstaller removed a running Cage backend.' >&2
+  echo 'FAIL: uninstaller removed a running LadyBox backend.' >&2
   exit 1
 fi
-grep -q 'Cage is running' "$report_dir/running-remove.log"
+grep -q 'LadyBox is running' "$report_dir/running-remove.log"
 verify_personal_data
 runuser -u "$test_user" -- env LADYBOX_CONFIG="$profile" /usr/bin/claude-cage prepare-update --json > "$report_dir/guard-stop.json"
 wait_for_package_exit

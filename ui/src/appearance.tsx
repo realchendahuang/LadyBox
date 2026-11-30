@@ -138,7 +138,7 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
       void native("appearance", payload as unknown as Record<string, unknown>).catch(() => {
         useAppearanceStore
           .getState()
-          .setError("外观已应用到工作台，原生窗口未能同步，请重新打开 Lady Box。");
+          .setError("外观已应用到工作台，原生窗口未能同步，请重新打开 LadyBox。");
       });
     }
   }, [value.appearance, systemDark, systemReduced]);

@@ -36,14 +36,71 @@ type updateTransport struct {
 	host        http.RoundTripper
 	hostTimeout time.Duration
 	openManaged func(context.Context) (*http.Client, error)
-	once        sync.Once
-	managed     *http.Client
-	managedErr  error
+
+	mu      sync.Mutex
+	openMu  sync.Mutex
+	managed *http.Client
+}
+
+func (t *updateTransport) cachedManaged() *http.Client {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.managed
+}
+
+func (t *updateTransport) invalidateManaged(failed *http.Client) {
+	t.mu.Lock()
+	if t.managed == failed {
+		t.managed = nil
+	}
+	t.mu.Unlock()
+}
+
+func (t *updateTransport) getManaged(ctx context.Context) (*http.Client, error) {
+	if m := t.cachedManaged(); m != nil {
+		return m, nil
+	}
+	t.openMu.Lock()
+	defer t.openMu.Unlock()
+	if m := t.cachedManaged(); m != nil {
+		return m, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m, err := t.openManaged(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, errors.New("更新代理客户端不可用")
+	}
+	t.mu.Lock()
+	t.managed = m
+	t.mu.Unlock()
+	return m, nil
+}
+
+func (t *updateTransport) roundTripManaged(m *http.Client, req *http.Request) (*http.Response, error) {
+	transport := m.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	resp, err := transport.RoundTrip(req)
+	if err != nil && req.Context().Err() == nil {
+		t.invalidateManaged(m)
+	}
+	return resp, err
 }
 
 func (t *updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
 		return nil, err
+	}
+	// Once this transport has switched to the managed proxy, reuse it directly
+	// on subsequent redirects and retries instead of waiting another hostTimeout.
+	if managed := t.cachedManaged(); managed != nil {
+		return t.roundTripManaged(managed, req)
 	}
 	// Bound connection and response-header time without limiting a healthy
 	// archive transfer. Cancelling the caller must never start a second route.
@@ -62,19 +119,22 @@ func (t *updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}
-	t.once.Do(func() { t.managed, t.managedErr = t.openManaged(req.Context()) })
-	if t.managedErr != nil {
-		return nil, &networkUnavailableError{t.managedErr}
+	managed, managedErr := t.getManaged(req.Context())
+	if managedErr != nil {
+		if req.Context().Err() != nil {
+			return nil, req.Context().Err()
+		}
+		return nil, &networkUnavailableError{managedErr}
 	}
-	return t.managed.Transport.RoundTrip(req)
+	return t.roundTripManaged(managed, req)
 }
 
 func (t *updateTransport) CloseIdleConnections() {
 	if closer, ok := t.host.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}
-	if t.managed != nil {
-		t.managed.CloseIdleConnections()
+	if managed := t.cachedManaged(); managed != nil {
+		managed.CloseIdleConnections()
 	}
 }
 

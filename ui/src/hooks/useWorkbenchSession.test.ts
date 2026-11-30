@@ -3,8 +3,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ControlDispatchCallbacks, ControlWSState } from "../api/control-ws";
+import { queryKeys } from "../api/query-client";
 import {
   useClientContextStore,
+  useIdeStore,
   useOverlayStore,
   useWorkbenchStore,
   useWorkspaceStore,
@@ -73,6 +75,7 @@ describe("useWorkbenchSession", () => {
     localStorage.clear();
     useWorkbenchStore.getState().reset();
     useWorkspaceStore.getState().reset();
+    useIdeStore.getState().reset();
     useOverlayStore.getState().reset();
     useClientContextStore.setState({
       context: { mode: "local", connection_id: "local" },
@@ -103,7 +106,6 @@ describe("useWorkbenchSession", () => {
       if (path === "/browser/tabs") {
         return { active: "b1", tabs: [{ id: "b1", kind: "web", title: "Home" }] };
       }
-      if (path === "/terminals") return [];
       return {};
     });
 
@@ -147,16 +149,8 @@ describe("useWorkbenchSession", () => {
     expect(receiveCopy).toHaveBeenCalledWith({ text: "copied" });
   });
 
-  it("migrates legacy terminal metadata from localStorage when terminal is ready", async () => {
-    localStorage.setItem(
-      "cage-tab-layout",
-      JSON.stringify({
-        "/workspace/demo": {
-          "terminal:term-1": { title: "Custom CLI", pinned: true },
-        },
-      }),
-    );
-    mockApi.mockImplementation(async (path: string, body?: unknown) => {
+  it("automatically reveals right-side browser drawer when guest opens a new active browser tab (e.g. OAuth)", async () => {
+    mockApi.mockImplementation(async (path: string) => {
       if (path === "/settings") return { timezone: "UTC" };
       if (path === "/proxy") return null;
       if (path === "/status") {
@@ -167,21 +161,128 @@ describe("useWorkbenchSession", () => {
           job: { running: false },
         };
       }
-      if (path === "/browser/tabs") return { tabs: [] };
-      if (path === "/terminals") {
-        return [
-          {
-            id: "term-1",
-            kind: "claude",
-            workspace: "/workspace/demo",
-            cli_session_id: "sess-1",
-            metadata_set: false,
-            title: "Original",
-          },
-        ];
+      if (path === "/browser/tabs") {
+        return { active: "b1", tabs: [{ id: "b1", kind: "web", title: "Home" }] };
       }
-      if (path === "/terminals/term-1/metadata") {
-        return { ...(body as object), custom_title: "Custom CLI", metadata_set: true };
+      return {};
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderHook(
+      () =>
+        useWorkbenchSession({
+          remoteRef: { current: null },
+          browserDismissedRef: { current: false },
+        }),
+      { wrapper: createWrapper(client) },
+    );
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().tabs.map((t) => t.id)).toEqual(["b1"]);
+    });
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // Guest Chromium opens a brand-new OAuth tab -> right-side browser drawer opens automatically
+    act(() => {
+      useWorkspaceStore.getState().setBrowser({
+        active: "b-oauth",
+        tabs: [
+          { id: "b1", kind: "web", title: "Home" },
+          { id: "b-oauth", kind: "web", title: "Claude Sign In", url: "https://claude.ai/oauth" },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(useWorkspaceStore.getState().tabs.map((t) => t.id)).toEqual(["b1", "b-oauth"]);
+    });
+  });
+
+  it("sets connectionError when /status refetch fails after initial success and syncs data-window-visible", async () => {
+    let failStatus = false;
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { timezone: "UTC" };
+      if (path === "/proxy") return null;
+      if (path === "/status") {
+        if (failStatus) throw new Error("backend unreachable");
+        return {
+          ready: true,
+          vm_running: true,
+          workspace: "/workspace/demo",
+          job: { running: false },
+        };
+      }
+      if (path === "/browser/tabs") return { tabs: [] };
+      return {};
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const remoteRef = { current: null };
+    const browserDismissedRef = { current: false };
+    const { result } = renderHook(() => useWorkbenchSession({ remoteRef, browserDismissedRef }), {
+      wrapper: createWrapper(client),
+    });
+
+    await waitFor(() => {
+      expect(result.current.status?.ready).toBe(true);
+      expect(useWorkbenchStore.getState().connectionError).toBe("");
+    });
+    expect(document.documentElement.dataset.windowVisible).toBe("true");
+
+    act(() => {
+      (window as { cageWindowVisible?: boolean }).cageWindowVisible = false;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+    });
+    expect(document.documentElement.dataset.windowVisible).toBe("false");
+    act(() => {
+      (window as { cageWindowVisible?: boolean }).cageWindowVisible = true;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+    });
+    expect(document.documentElement.dataset.windowVisible).toBe("true");
+
+    failStatus = true;
+    await act(async () => {
+      await result.current.refreshStatus();
+    });
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().connectionError).toContain("backend unreachable");
+    });
+  });
+
+  it("clears stale browser snapshot, tabs, and infinite browser.tabs cache across Stop -> Start", async () => {
+    let phase: "running1" | "stopped" | "running2" = "running1";
+    let browserTabsFetchCount = 0;
+
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { timezone: "UTC" };
+      if (path === "/proxy") return null;
+      if (path === "/status") {
+        return {
+          ready: phase !== "stopped",
+          vm_running: phase !== "stopped",
+          workspace: "/workspace/demo",
+          job: { running: false },
+        };
+      }
+      if (path === "/browser/tabs") {
+        browserTabsFetchCount += 1;
+        if (phase === "running1") {
+          return {
+            active: "old-cdp-tab",
+            tabs: [
+              { id: "old-cdp-tab", kind: "web", title: "Preview", url: "http://localhost:18999/" },
+            ],
+          };
+        }
+        return {
+          active: "new-cdp-tab",
+          tabs: [{ id: "new-cdp-tab", kind: "web", title: "Bing", url: "https://www.bing.com/" }],
+        };
       }
       return {};
     });
@@ -191,20 +292,101 @@ describe("useWorkbenchSession", () => {
     });
     const remoteRef = { current: null };
     const browserDismissedRef = { current: false };
-    renderHook(() => useWorkbenchSession({ remoteRef, browserDismissedRef }), {
+    const { result } = renderHook(() => useWorkbenchSession({ remoteRef, browserDismissedRef }), {
       wrapper: createWrapper(client),
     });
 
     await waitFor(() => {
-      expect(mockApi).toHaveBeenCalledWith("/terminals/term-1/metadata", {
-        title: "Custom CLI",
-        pinned: true,
+      expect(useWorkspaceStore.getState().tabs.map((t) => t.id)).toEqual(["old-cdp-tab"]);
+      expect(useWorkspaceStore.getState().browser.tabs.map((t) => t.id)).toEqual(["old-cdp-tab"]);
+    });
+    expect(browserTabsFetchCount).toBe(1);
+
+    phase = "stopped";
+    act(() => {
+      client.setQueryData(queryKeys.status(), {
+        ready: false,
+        vm_running: false,
+        workspace: "/workspace/demo",
+        job: { running: false },
       });
     });
     await waitFor(() => {
-      const termTab = useWorkspaceStore.getState().tabs.find((t) => t.id === "terminal:term-1");
-      expect(termTab?.custom_title).toBe("Custom CLI");
-      expect(termTab?.pinned).toBe(true);
+      expect(result.current.status?.vm_running).toBe(false);
+      expect(useWorkspaceStore.getState().tabs).toEqual([]);
+      expect(useWorkspaceStore.getState().browser.tabs).toEqual([]);
+      expect(useWorkspaceStore.getState().browser.active).toBeUndefined();
+      expect(client.getQueryData(queryKeys.browser.tabs())).toBeUndefined();
+    });
+    expect(browserTabsFetchCount).toBe(1);
+
+    phase = "running2";
+    act(() => {
+      client.setQueryData(queryKeys.status(), {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        job: { running: false },
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.status?.ready).toBe(true);
+      expect(useWorkspaceStore.getState().tabs.map((t) => t.id)).toEqual(["new-cdp-tab"]);
+      expect(useWorkspaceStore.getState().browser.tabs.map((t) => t.id)).toEqual(["new-cdp-tab"]);
+    });
+    expect(browserTabsFetchCount).toBe(2);
+  });
+
+  it("clears optimistic startRequest when superseded by a stop job", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { timezone: "UTC" };
+      if (path === "/proxy") return null;
+      if (path === "/status") {
+        return {
+          ready: true,
+          vm_running: true,
+          workspace: "/workspace/demo",
+          job: { id: "job-prev", running: false, kind: "start" },
+        };
+      }
+      if (path === "/browser/tabs") return { tabs: [] };
+      return {};
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(
+      () =>
+        useWorkbenchSession({
+          remoteRef: { current: null },
+          browserDismissedRef: { current: false },
+        }),
+      { wrapper: createWrapper(client) },
+    );
+
+    await waitFor(() => {
+      expect(result.current.status?.ready).toBe(true);
+    });
+
+    act(() => {
+      useWorkbenchStore.getState().setStartRequest({ id: "job-start-A" });
+    });
+    expect(result.current.status?.job?.kind).toBe("start");
+
+    act(() => {
+      client.setQueryData(queryKeys.status(), {
+        ready: false,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        job: { id: "job-stop-B", running: true, kind: "stop", message: "正在停止…" },
+      });
+    });
+
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().startRequest).toBeNull();
+      expect(result.current.status?.job?.id).toBe("job-stop-B");
+      expect(result.current.status?.job?.kind).toBe("stop");
     });
   });
 });

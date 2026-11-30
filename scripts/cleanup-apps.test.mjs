@@ -5,6 +5,7 @@ import {
   writeFile,
   symlink,
   access,
+  chmod,
   rm,
   copyFile,
 } from "node:fs/promises";
@@ -101,5 +102,60 @@ test(
     await assert.rejects(cleanupApps({ keep: [], roots: [directory] }));
     await assert.rejects(cleanupApps({ keep: [foreign], roots: [directory] }));
     await access(old);
+  },
+);
+
+test(
+  "cleanup preserves apps with running mihomo/updater, skips EACCES directories and enforces maxDepth",
+  { skip: process.platform !== "darwin" },
+  async (t) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "cage-cleanup-guards-"));
+    const locked = path.join(directory, "restricted");
+    let child;
+    t.after(async () => {
+      if (child && child.exitCode === null) {
+        await new Promise((resolve) => {
+          child.once("exit", resolve);
+          child.kill("SIGTERM");
+        });
+      }
+      await chmod(locked, 0o755).catch(() => {});
+      await rm(directory, { recursive: true, force: true });
+    });
+
+    const latest = await app(path.join(directory, "latest.app"));
+    const runningMihomo = path.join(directory, "mihomo-running.app");
+    await mkdir(path.join(runningMihomo, "Contents/MacOS"), { recursive: true });
+    await mkdir(path.join(runningMihomo, "Contents/Resources"), { recursive: true });
+    await writeFile(
+      path.join(runningMihomo, "Contents/Info.plist"),
+      `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${cageID}</string><key>CFBundleExecutable</key><string>Cage</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+    await copyFile("/bin/sleep", path.join(runningMihomo, "Contents/MacOS/Cage"));
+    await copyFile("/bin/sleep", path.join(runningMihomo, "Contents/Resources/mihomo"));
+    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", path.join(runningMihomo, "Contents/Resources/mihomo")], { stdio: "ignore" });
+    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", runningMihomo], { stdio: "ignore" });
+
+    // Create an unreadable directory and an app nested deeper than default maxDepth (3).
+    await mkdir(locked, { recursive: true });
+    await chmod(locked, 0o000);
+    const tooDeep = await app(path.join(directory, "d1", "d2", "d3", "too-deep.app"));
+
+    child = spawn(path.join(runningMihomo, "Contents/Resources/mihomo"), ["30"], { stdio: "ignore" });
+    await new Promise((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
+
+    const skipped = [];
+    const removed = await cleanupApps({
+      keep: [latest],
+      roots: [directory],
+      onInUse: (bundle) => skipped.push(bundle),
+    });
+    assert.deepEqual(removed, []);
+    assert.deepEqual(skipped, [runningMihomo]);
+    await access(runningMihomo);
+    await access(tooDeep);
   },
 );

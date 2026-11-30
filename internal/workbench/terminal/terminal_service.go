@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,21 +19,321 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+const (
+	claudeLoginConfirmTimeout = 25 * time.Second
+
+	// Full allowlist of provider-managed env vars + CLAUDE_CONFIG_DIR that must be
+	// cleared before reloading /etc/workbench/ide-account.env in surviving terminals.
+	providerUnsetVars = "CLAUDE_CONFIG_DIR " +
+		"ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY " +
+		"ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL " +
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL ANTHROPIC_SMALL_FAST_MODEL " +
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC " +
+		"API_TIMEOUT_MS CLAUDE_CODE_MAX_OUTPUT_TOKENS MAX_THINKING_TOKENS " +
+		"CLAUDE_CODE_EFFORT_LEVEL CLAUDE_CODE_SUBAGENT_MODEL " +
+		"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS CLAUDE_CODE_DISABLE_BACKGROUND_TASKS " +
+		"CLAUDE_CODE_DISABLE_COST_WARNINGS CLAUDE_CODE_ATTRIBUTION_HEADER " +
+		"DISABLE_TELEMETRY DISABLE_ERROR_REPORTING DISABLE_AUTOUPDATER DISABLE_BUG_COMMAND"
+
+	providerClaudeShimScript = "#!/bin/sh\n" +
+		"if [ \"${_WS_CLAUDE_SHIM_ACTIVE:-0}\" = \"1\" ]; then\n" +
+		"  printf '%s\\n' \"ladybox: claude wrapper recursion detected\" >&2\n" +
+		"  exit 127\n" +
+		"fi\n" +
+		"export _WS_CLAUDE_SHIM_ACTIVE=1\n" +
+		"unset " + providerUnsetVars + "\n" +
+		"_ws_dyn_vars=\"$(env | sed -n 's/^\\(ANTHROPIC_[A-Za-z0-9_]*\\)=.*/\\1/p; s/^\\(CLAUDE_CODE_[A-Za-z0-9_]*\\)=.*/\\1/p')\"\n" +
+		"for _k in $_ws_dyn_vars; do\n" +
+		"  case \"$_k\" in\n" +
+		"    ''|*[!A-Za-z0-9_]*) ;;\n" +
+		"    *) unset \"$_k\" ;;\n" +
+		"  esac\n" +
+		"done\n" +
+		"unset _ws_dyn_vars _k\n" +
+		"_f=/etc/workbench/ide-account.env\n" +
+		"if [ -r \"$_f\" ] && [ ! -L \"$_f\" ]; then\n" +
+		"  _cr=\"$(printf '\\r')\"\n" +
+		"  while IFS= read -r _line || [ -n \"$_line\" ]; do\n" +
+		"    _line=\"${_line%\"$_cr\"}\"\n" +
+		"    case \"$_line\" in ''|\\#*) continue ;; *=*) ;; *) continue ;; esac\n" +
+		"    _k=\"${_line%%=*}\"\n" +
+		"    _v=\"${_line#*=}\"\n" +
+		"    case \"$_k\" in ''|*[!A-Za-z0-9_]*) continue ;; esac\n" +
+		"    case \"$_k\" in CLAUDE_CONFIG_DIR|ANTHROPIC_*|CLAUDE_CODE_*|API_TIMEOUT_MS|MAX_THINKING_TOKENS|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|DISABLE_AUTOUPDATER|DISABLE_BUG_COMMAND) ;; *) continue ;; esac\n" +
+		"    case \"$_v\" in \\'*\\') _v=\"${_v#\\'}\"; _v=\"${_v%\\'}\" ;; \\\"*\\\") _v=\"${_v#\\\"}\"; _v=\"${_v%\\\"}\" ;; esac\n" +
+		"    export \"$_k=$_v\"\n" +
+		"  done < \"$_f\"\n" +
+		"  if [ -z \"${CLAUDE_CONFIG_DIR:-}\" ] && [ -n \"${WS_PROVIDER_CONFIG_DIR:-}\" ]; then\n" +
+		"    export CLAUDE_CONFIG_DIR=\"$WS_PROVIDER_CONFIG_DIR\"\n" +
+		"  fi\n" +
+		"fi\n" +
+		"_self_dir=\"$(dirname \"$0\")\"\n" +
+		"while [ \"$_self_dir\" != \"/\" ] && [ \"${_self_dir%/}\" != \"$_self_dir\" ]; do\n" +
+		"  _self_dir=\"${_self_dir%/}\"\n" +
+		"done\n" +
+		"_new_path=\"\"\n" +
+		"_rest=\"$PATH:\"\n" +
+		"while [ -n \"$_rest\" ]; do\n" +
+		"  _seg=\"${_rest%%:*}\"\n" +
+		"  _rest=\"${_rest#*:}\"\n" +
+		"  _dir=\"${_seg:-.}\"\n" +
+		"  while [ \"$_dir\" != \"/\" ] && [ \"${_dir%/}\" != \"$_dir\" ]; do\n" +
+		"    _dir=\"${_dir%/}\"\n" +
+		"  done\n" +
+		"  if [ \"$_dir\" = \"/\" ]; then\n" +
+		"    _cand=\"/claude\"\n" +
+		"  else\n" +
+		"    _cand=\"$_dir/claude\"\n" +
+		"  fi\n" +
+		"  if [ \"$_dir\" = \"$_self_dir\" ] || [ \"$_cand\" -ef \"$0\" ]; then\n" +
+		"    continue\n" +
+		"  fi\n" +
+		"  if [ -z \"$_new_path\" ]; then\n" +
+		"    _new_path=\"$_seg\"\n" +
+		"  else\n" +
+		"    _new_path=\"$_new_path:$_seg\"\n" +
+		"  fi\n" +
+		"done\n" +
+		"if [ -z \"$_new_path\" ]; then\n" +
+		"  printf '%s\\n' \"claude: command not found\" >&2\n" +
+		"  exit 127\n" +
+		"fi\n" +
+		"PATH=\"$_new_path\"\n" +
+		"export PATH\n" +
+		"exec claude \"$@\"\n"
+
+	providerBashRCScript = "# LadyBox interactive bash rc: load user ~/.bashrc then pin provider-bin first in PATH.\n" +
+		"[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc\n" +
+		"[ -r \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\n" +
+		"_ws_zdot=\"$HOME/.local/share/workbench/provider-bin/zdotdir\"\n" +
+		"if [ -d \"$_ws_zdot\" ] && [ ! -L \"$_ws_zdot\" ]; then\n" +
+		"  if [ -n \"${ZDOTDIR:-}\" ] && [ \"$ZDOTDIR\" != \"$_ws_zdot\" ]; then\n" +
+		"    export _WS_ORIG_ZDOTDIR=\"$ZDOTDIR\"\n" +
+		"  fi\n" +
+		"  export ZDOTDIR=\"$_ws_zdot\"\n" +
+		"fi\n" +
+		"unset _ws_zdot\n" +
+		"_ws_pin_provider_bin() {\n" +
+		"  local _ec=$?\n" +
+		"  if [ \"${_WS_CLAUDE_SHIM_ACTIVE:-0}\" = \"1\" ]; then\n" +
+		"    return $_ec\n" +
+		"  fi\n" +
+		"  local _pbin=\"$HOME/.local/share/workbench/provider-bin\"\n" +
+		"  if [ -d \"$_pbin\" ] && [ ! -L \"$_pbin\" ]; then\n" +
+		"    case \"${PATH:-}:\" in\n" +
+		"      \"$_pbin:\"*) ;;\n" +
+		"      *)\n" +
+		"        local _clean=\"\" _rest=\"${PATH:-}:\" _seg _dir\n" +
+		"        while [ -n \"$_rest\" ]; do\n" +
+		"          _seg=\"${_rest%%:*}\"\n" +
+		"          _rest=\"${_rest#*:}\"\n" +
+		"          _dir=\"$_seg\"\n" +
+		"          while [ \"$_dir\" != \"/\" ] && [ \"${_dir%/}\" != \"$_dir\" ]; do\n" +
+		"            _dir=\"${_dir%/}\"\n" +
+		"          done\n" +
+		"          if [ \"$_dir\" = \"$_pbin\" ]; then\n" +
+		"            continue\n" +
+		"          fi\n" +
+		"          if [ -z \"$_clean\" ]; then\n" +
+		"            _clean=\"$_seg\"\n" +
+		"          else\n" +
+		"            _clean=\"$_clean:$_seg\"\n" +
+		"          fi\n" +
+		"        done\n" +
+		"        export PATH=\"$_pbin${_clean:+:$_clean}\"\n" +
+		"        ;;\n" +
+		"    esac\n" +
+		"  fi\n" +
+		"  return $_ec\n" +
+		"}\n" +
+		"_ws_pin_provider_bin\n" +
+		"case \"${PROMPT_COMMAND[*]:-}\" in\n" +
+		"  *_ws_pin_provider_bin*) ;;\n" +
+		"  *)\n" +
+		"    case \"$(declare -p PROMPT_COMMAND 2>/dev/null)\" in\n" +
+		"      \"declare -a\"*)\n" +
+		"        PROMPT_COMMAND+=(\"_ws_pin_provider_bin\")\n" +
+		"        ;;\n" +
+		"      *)\n" +
+		"        if [ -n \"${PROMPT_COMMAND:-}\" ]; then\n" +
+		"          PROMPT_COMMAND=\"${PROMPT_COMMAND}\"$'\\n'\"_ws_pin_provider_bin\"\n" +
+		"        else\n" +
+		"          PROMPT_COMMAND=\"_ws_pin_provider_bin\"\n" +
+		"        fi\n" +
+		"        ;;\n" +
+		"    esac\n" +
+		"    ;;\n" +
+		"esac\n"
+
+	providerZshenvScript = "# LadyBox provider zsh env: delegate to user .zshenv with original ZDOTDIR then pin provider-bin first in PATH.\n" +
+		"_ws_self=\"$HOME/.local/share/workbench/provider-bin/zdotdir\"\n" +
+		"if [[ -n \"${_WS_ORIG_ZDOTDIR:-}\" && \"$_WS_ORIG_ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  _ws_orig=\"$_WS_ORIG_ZDOTDIR\"\n" +
+		"  export ZDOTDIR=\"$_ws_orig\"\n" +
+		"else\n" +
+		"  _ws_orig=\"$HOME\"\n" +
+		"  unset ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -r \"$_ws_orig/.zshenv\" && ! \"$_ws_orig/.zshenv\" -ef \"$_ws_self/.zshenv\" ]]; then\n" +
+		"  . \"$_ws_orig/.zshenv\"\n" +
+		"fi\n" +
+		"if [[ -n \"${ZDOTDIR:-}\" && \"$ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  export _WS_ORIG_ZDOTDIR=\"$ZDOTDIR\"\n" +
+		"elif [[ -z \"${ZDOTDIR:-}\" ]]; then\n" +
+		"  unset _WS_ORIG_ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -d \"$_ws_self\" && ! -L \"$_ws_self\" ]]; then\n" +
+		"  export ZDOTDIR=\"$_ws_self\"\n" +
+		"fi\n" +
+		"unset _ws_orig _ws_self\n" +
+		"_ws_zsh_pin_provider_bin() {\n" +
+		"  local _ec=$?\n" +
+		"  emulate -L zsh\n" +
+		"  if [[ \"${_WS_CLAUDE_SHIM_ACTIVE:-0}\" == \"1\" ]]; then\n" +
+		"    return $_ec\n" +
+		"  fi\n" +
+		"  local _pbin=\"$HOME/.local/share/workbench/provider-bin\"\n" +
+		"  if [[ -d \"$_pbin\" && ! -L \"$_pbin\" ]]; then\n" +
+		"    if [[ \"${path[1]:-}\" != \"$_pbin\" ]]; then\n" +
+		"      local -a _clean=()\n" +
+		"      local _seg _dir\n" +
+		"      for _seg in \"${path[@]}\"; do\n" +
+		"        _dir=\"${_seg%/}\"\n" +
+		"        while [[ \"$_dir\" != \"/\" && \"$_dir\" == */ ]]; do\n" +
+		"          _dir=\"${_dir%/}\"\n" +
+		"        done\n" +
+		"        [[ \"$_dir\" == \"$_pbin\" ]] && continue\n" +
+		"        _clean+=(\"$_seg\")\n" +
+		"      done\n" +
+		"      path=(\"$_pbin\" \"${_clean[@]}\")\n" +
+		"      export PATH\n" +
+		"    fi\n" +
+		"  fi\n" +
+		"  return $_ec\n" +
+		"}\n" +
+		"_ws_zsh_pin_provider_bin\n"
+
+	providerZprofileScript = "# LadyBox provider zsh profile: delegate to user .zprofile with original ZDOTDIR then keep provider-bin pinned.\n" +
+		"_ws_self=\"$HOME/.local/share/workbench/provider-bin/zdotdir\"\n" +
+		"if [[ -n \"${_WS_ORIG_ZDOTDIR:-}\" && \"$_WS_ORIG_ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  _ws_orig=\"$_WS_ORIG_ZDOTDIR\"\n" +
+		"  export ZDOTDIR=\"$_ws_orig\"\n" +
+		"else\n" +
+		"  _ws_orig=\"$HOME\"\n" +
+		"  unset ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -r \"$_ws_orig/.zprofile\" && ! \"$_ws_orig/.zprofile\" -ef \"$_ws_self/.zprofile\" ]]; then\n" +
+		"  . \"$_ws_orig/.zprofile\"\n" +
+		"fi\n" +
+		"if [[ -n \"${ZDOTDIR:-}\" && \"$ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  export _WS_ORIG_ZDOTDIR=\"$ZDOTDIR\"\n" +
+		"elif [[ -z \"${ZDOTDIR:-}\" ]]; then\n" +
+		"  unset _WS_ORIG_ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -d \"$_ws_self\" && ! -L \"$_ws_self\" ]]; then\n" +
+		"  export ZDOTDIR=\"$_ws_self\"\n" +
+		"fi\n" +
+		"unset _ws_orig _ws_self\n" +
+		"if typeset -f _ws_zsh_pin_provider_bin >/dev/null 2>&1; then\n" +
+		"  _ws_zsh_pin_provider_bin\n" +
+		"fi\n"
+
+	providerZshrcScript = "# LadyBox provider interactive zshrc: delegate to user .zshrc with original ZDOTDIR then pin provider-bin and register precmd/chpwd hooks.\n" +
+		"_ws_self=\"$HOME/.local/share/workbench/provider-bin/zdotdir\"\n" +
+		"if [[ -n \"${_WS_ORIG_ZDOTDIR:-}\" && \"$_WS_ORIG_ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  _ws_orig=\"$_WS_ORIG_ZDOTDIR\"\n" +
+		"  export ZDOTDIR=\"$_ws_orig\"\n" +
+		"else\n" +
+		"  _ws_orig=\"$HOME\"\n" +
+		"  unset ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -r \"$_ws_orig/.zshrc\" && ! \"$_ws_orig/.zshrc\" -ef \"$_ws_self/.zshrc\" ]]; then\n" +
+		"  . \"$_ws_orig/.zshrc\"\n" +
+		"fi\n" +
+		"if [[ -n \"${ZDOTDIR:-}\" && \"$ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  export _WS_ORIG_ZDOTDIR=\"$ZDOTDIR\"\n" +
+		"elif [[ -z \"${ZDOTDIR:-}\" ]]; then\n" +
+		"  unset _WS_ORIG_ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -d \"$_ws_self\" && ! -L \"$_ws_self\" ]]; then\n" +
+		"  export ZDOTDIR=\"$_ws_self\"\n" +
+		"fi\n" +
+		"unset _ws_orig _ws_self\n" +
+		"if typeset -f _ws_zsh_pin_provider_bin >/dev/null 2>&1; then\n" +
+		"  _ws_zsh_pin_provider_bin\n" +
+		"fi\n" +
+		"() {\n" +
+		"  emulate -L zsh\n" +
+		"  if (( ${+precmd_functions} )); then\n" +
+		"    (( ${precmd_functions[(Ie)_ws_zsh_pin_provider_bin]} )) || precmd_functions+=(_ws_zsh_pin_provider_bin)\n" +
+		"  else\n" +
+		"    precmd_functions=(_ws_zsh_pin_provider_bin)\n" +
+		"  fi\n" +
+		"  if (( ${+chpwd_functions} )); then\n" +
+		"    (( ${chpwd_functions[(Ie)_ws_zsh_pin_provider_bin]} )) || chpwd_functions+=(_ws_zsh_pin_provider_bin)\n" +
+		"  else\n" +
+		"    chpwd_functions=(_ws_zsh_pin_provider_bin)\n" +
+		"  fi\n" +
+		"}\n"
+
+	providerZloginScript = "# LadyBox provider zsh login: delegate to user .zlogin with original ZDOTDIR then keep provider-bin pinned.\n" +
+		"_ws_self=\"$HOME/.local/share/workbench/provider-bin/zdotdir\"\n" +
+		"if [[ -n \"${_WS_ORIG_ZDOTDIR:-}\" && \"$_WS_ORIG_ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  _ws_orig=\"$_WS_ORIG_ZDOTDIR\"\n" +
+		"  export ZDOTDIR=\"$_ws_orig\"\n" +
+		"else\n" +
+		"  _ws_orig=\"$HOME\"\n" +
+		"  unset ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -r \"$_ws_orig/.zlogin\" && ! \"$_ws_orig/.zlogin\" -ef \"$_ws_self/.zlogin\" ]]; then\n" +
+		"  . \"$_ws_orig/.zlogin\"\n" +
+		"fi\n" +
+		"if [[ -n \"${ZDOTDIR:-}\" && \"$ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  export _WS_ORIG_ZDOTDIR=\"$ZDOTDIR\"\n" +
+		"elif [[ -z \"${ZDOTDIR:-}\" ]]; then\n" +
+		"  unset _WS_ORIG_ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -d \"$_ws_self\" && ! -L \"$_ws_self\" ]]; then\n" +
+		"  export ZDOTDIR=\"$_ws_self\"\n" +
+		"fi\n" +
+		"unset _ws_orig _ws_self\n" +
+		"if typeset -f _ws_zsh_pin_provider_bin >/dev/null 2>&1; then\n" +
+		"  _ws_zsh_pin_provider_bin\n" +
+		"fi\n"
+
+	providerZlogoutScript = "# LadyBox provider zsh logout: restore original ZDOTDIR and delegate to user .zlogout.\n" +
+		"_ws_self=\"$HOME/.local/share/workbench/provider-bin/zdotdir\"\n" +
+		"if [[ -n \"${_WS_ORIG_ZDOTDIR:-}\" && \"$_WS_ORIG_ZDOTDIR\" != \"$_ws_self\" ]]; then\n" +
+		"  _ws_orig=\"$_WS_ORIG_ZDOTDIR\"\n" +
+		"  export ZDOTDIR=\"$_ws_orig\"\n" +
+		"else\n" +
+		"  _ws_orig=\"$HOME\"\n" +
+		"  unset ZDOTDIR\n" +
+		"fi\n" +
+		"if [[ -r \"$_ws_orig/.zlogout\" && ! \"$_ws_orig/.zlogout\" -ef \"$_ws_self/.zlogout\" ]]; then\n" +
+		"  . \"$_ws_orig/.zlogout\"\n" +
+		"fi\n" +
+		"unset _ws_orig _ws_self\n"
+
+	providerInteractiveBashExec = `_ws_rc="$HOME/.local/share/workbench/provider-bin/bashrc"; if [ -r "$_ws_rc" ] && [ ! -L "$_ws_rc" ]; then exec bash --rcfile "$_ws_rc" -i; else exec bash -i; fi`
+)
+
 var _ core.TerminalInspector = (*Service)(nil)
 
 // Deps supplies external dependencies required by the terminal domain service.
 type Deps struct {
-	Runtime  core.RuntimeContext
-	Prefs    core.PreferencesProvider
-	Jobs     core.JobLauncher
-	Guest    core.GuestExecutor
-	GuestAPI core.GuestAPIExecutor
-	Projects core.ProjectResolver
-	Accounts core.AccountManager
-	Mobile   core.MobileCoordinator
-	Profile  string
-	Origin   string
-	Logger   *slog.Logger
+	Runtime   core.RuntimeContext
+	Prefs     core.PreferencesProvider
+	Jobs      core.JobLauncher
+	Guest     core.GuestExecutor
+	GuestAPI  core.GuestAPIExecutor
+	Projects  core.ProjectResolver
+	Accounts  core.AccountManager
+	Providers core.ProviderController
+	Mobile    core.MobileCoordinator
+	Profile   string
+	Origin    string
+	Logger    *slog.Logger
 }
 
 // Service owns workbench PTY/ConPTY terminal creation, lifecycle, WebSocket streaming,
@@ -186,6 +487,10 @@ func (s *Service) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, sel
 }
 
 func (s *Service) startSessionWithID(id, title string, cmd *exec.Cmd, workspace, kind string, selection core.ClaudeSelection, tmuxSession string, finished func(), start func() (core.TerminalPTY, error)) (*TerminalSession, error) {
+	return s.startSessionWithMetadata(id, title, cmd, workspace, kind, selection, "", "", tmuxSession, finished, start)
+}
+
+func (s *Service) startSessionWithMetadata(id, title string, cmd *exec.Cmd, workspace, kind string, selection core.ClaudeSelection, providerID, cliSessionID, tmuxSession string, finished func(), start func() (core.TerminalPTY, error)) (*TerminalSession, error) {
 	s.mu.Lock()
 	if err := s.admissionErrorLocked(); err != nil {
 		s.mu.Unlock()
@@ -211,6 +516,8 @@ func (s *Service) startSessionWithID(id, title string, cmd *exec.Cmd, workspace,
 	session := newTerminalSession(file)
 	session.id, session.title, session.workspace, session.cmd = id, title, workspace, cmd
 	session.kind, session.claudeAccountID = kind, selection.ID
+	session.providerID = providerID
+	session.sharedID = cliSessionID
 	session.tmuxSession = tmuxSession
 	if kind == "claude-login" {
 		session.loginGuestID = selection.GuestID
@@ -233,6 +540,8 @@ func (s *Service) startSessionWithID(id, title string, cmd *exec.Cmd, workspace,
 		ClaudeAccountGuestID: selection.GuestID,
 		ClaudeAccountSubject: selection.Subject,
 		ClaudeAccountSource:  session.claudeAccountSource,
+		ProviderID:           providerID,
+		CLISessionID:         cliSessionID,
 		TmuxSession:          tmuxSession,
 	}
 	s.workers.Go(func() error {
@@ -526,14 +835,39 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	}
 	var selection core.ClaudeSelection
 	script := terminalScript(s.cliWorkspace(workspace), input.Kind, launchCommand)
-	if !managed && s.deps.Accounts != nil {
+	useCustomProvider := false
+	var activeProvider core.ActiveProviderInfo
+	if s.deps.Providers != nil && input.Kind != "claude-login" && input.ClaudeAccountID == "" && input.SharedID == "" {
+		if info := s.deps.Providers.ActiveProvider(); info.Active {
+			pCtx, pCancel := context.WithTimeout(s.lifetimeContext(), 12*time.Second)
+			bridgeErr := s.deps.Providers.EnsureActiveBridge(pCtx)
+			pCancel()
+			if bridgeErr != nil && input.Kind == "claude" {
+				if s.logger != nil {
+					s.logger.Warn("ensure active provider bridge before terminal launch failed", "err", bridgeErr)
+				}
+				return nil, errors.New("自定义供应商桥接尚未就绪，请检查供应商设置或重启隔离环境后重试")
+			}
+			activeProvider = s.deps.Providers.ActiveProvider()
+			if activeProvider.Active && activeProvider.GuestConfigDir != "" {
+				useCustomProvider = true
+			}
+		}
+	}
+	if useCustomProvider {
+		if input.Kind == "claude" {
+			script = providerClaudeTerminalScript(s.cliWorkspace(workspace), launchCommand, activeProvider.GuestConfigDir)
+		} else {
+			script = providerShellTerminalScript(s.cliWorkspace(workspace), activeProvider.GuestConfigDir)
+		}
+	} else if !managed && s.deps.Accounts != nil {
 		if shellSel := s.deps.Accounts.DefaultManagedShellAccount(workspace); shellSel.GuestID != "" && shellSel.GuestID != "default" {
 			selection = shellSel
 			script = managedShellTerminalScript(s.cliWorkspace(workspace), shellSel.GuestID, shellSel.Subject)
 		}
 	}
 	var finished func()
-	if managed && s.deps.Accounts != nil {
+	if !useCustomProvider && managed && s.deps.Accounts != nil {
 		login := input.Kind == "claude-login"
 		if sharedRecord != nil && sharedRecord.Terminal {
 			selection = sharedRecord.Account
@@ -574,15 +908,17 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 				lifetime := s.lifetimeContext()
 				selID := selection.ID
 				finished = func() {
-					ctx, cancel := context.WithTimeout(lifetime, 12*time.Second)
+					ctx, cancel := context.WithTimeout(lifetime, claudeLoginConfirmTimeout)
 					defer cancel()
-					_ = accounts.ConfirmClaudeLogin(ctx, selID)
+					if confirmErr := accounts.ConfirmClaudeLogin(ctx, selID); confirmErr != nil {
+						s.logger.Warn("confirm claude login after terminal exit failed", "account_id", selID, "err", confirmErr)
+					}
 				}
 			}
 		}
 	}
 	var conversation *core.MobileRecord
-	if input.Kind == "claude" && core.SharedCLILauncher(command) && s.deps.Mobile != nil {
+	if !useCustomProvider && input.Kind == "claude" && core.SharedCLILauncher(command) && s.deps.Mobile != nil {
 		script, conversation, err = s.deps.Mobile.PrepareTerminalConversation(workspace, selection, input.SharedID)
 		if err != nil {
 			return nil, err
@@ -599,11 +935,20 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	if input.RequestContext != nil && s.deps.Mobile != nil && !s.deps.Mobile.MobileAuthorized(input.RequestContext) {
 		return nil, core.ErrMobileLocked
 	}
-	session, err := s.startSessionWithID(sessionID, "", cmd, workspace, input.Kind, selection, tmuxSession, finished, func() (core.TerminalPTY, error) {
+	providerID := ""
+	if useCustomProvider {
+		providerID = activeProvider.ID
+	}
+	cliSessionID := ""
+	if conversation != nil {
+		cliSessionID = conversation.ID
+	}
+	session, err := s.startSessionWithMetadata(sessionID, "", cmd, workspace, input.Kind, selection, providerID, cliSessionID, tmuxSession, finished, func() (core.TerminalPTY, error) {
 		return startTerminal(cmd, 100, 30)
 	})
 	if err == nil && conversation != nil {
 		session.SetConversation(conversation.ID, conversation.Connection)
+		s.updatePersistedCLISession(session.id, conversation.ID)
 		if saveErr := s.deps.Mobile.SaveMobileRecordTerminalID(conversation.ID, session.id); saveErr != nil {
 			s.Remove(session.id)
 			return nil, saveErr
@@ -620,7 +965,7 @@ func (s *Service) selectTerminalClaudeAccount(command, requested string, login b
 	parts, valid := core.MobileLaunchArgs(command, core.ClaudeSelection{})
 	if !login && valid == nil && len(parts) == 2 && parts[0] == "ccs" {
 		if requested != "" && requested != "auto" {
-			return core.ClaudeSelection{}, errors.New("CCS 使用自己的配置，不能指定 Cage 账号")
+			return core.ClaudeSelection{}, errors.New("CCS 使用自己的配置，不能指定 LadyBox 账号")
 		}
 		return core.ClaudeSelection{}, nil
 	}
@@ -719,4 +1064,67 @@ func terminalScript(workspace, kind, command string) string {
 		return prefix + "bash -l"
 	}
 	return prefix + "WS_TERMINAL_COMMAND=" + shellescape.Quote(command) + " bash -lic " + shellescape.Quote("eval \"$WS_TERMINAL_COMMAND\"; unset WS_TERMINAL_COMMAND; exec bash -il")
+}
+
+// providerEnvExports loads provider runtime environment (including the ephemeral bridge token)
+// inside the guest shell from /etc/workbench/ide-account.env using strict KEY=VALUE data parsing
+// (never shell `source`/`.`) instead of passing bridge_token via host ssh or guest tmux argv.
+// It installs a POSIX sh `claude` wrapper under $HOME/.local/share/workbench/provider-bin
+// (prepended to PATH so zsh/sh subshells inherit it) and exports a Bash `claude` function
+// delegating to it so every subsequent `claude` invocation clears all stale provider variables
+// and reloads the current rotated bridge_token / active account cleanly.
+func providerEnvExports(guestConfigDir string) string {
+	var b strings.Builder
+	b.WriteString(`_ws_load_provider_env() { local _f=/etc/workbench/ide-account.env _cr _line _k _v; [ -r "$_f" ] && [ ! -L "$_f" ] || return 1; _cr="$(printf '\r')"; while IFS= read -r _line || [ -n "$_line" ]; do _line="${_line%"$_cr"}"; case "$_line" in ''|\#*) continue ;; *=*) ;; *) continue ;; esac; _k="${_line%%=*}"; _v="${_line#*=}"; case "$_k" in ''|*[!A-Za-z0-9_]*) continue ;; esac; case "$_k" in CLAUDE_CONFIG_DIR|ANTHROPIC_*|CLAUDE_CODE_*|API_TIMEOUT_MS|MAX_THINKING_TOKENS|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|DISABLE_AUTOUPDATER|DISABLE_BUG_COMMAND) ;; *) continue ;; esac; case "$_v" in \'*\') _v="${_v#\'}"; _v="${_v%\'}" ;; \"*\") _v="${_v#\"}"; _v="${_v%\"}" ;; esac; export "$_k=$_v"; done < "$_f"; return 0; }; export -f _ws_load_provider_env; `)
+	if dir := strings.TrimPrefix(strings.TrimSpace(guestConfigDir), "/"); dir != "" {
+		b.WriteString(`export WS_PROVIDER_CONFIG_DIR="$HOME/"` + shellescape.Quote(dir) + `; `)
+	}
+	b.WriteString(`if _ws_load_provider_env; then if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "${WS_PROVIDER_CONFIG_DIR:-}" ]; then export CLAUDE_CONFIG_DIR="$WS_PROVIDER_CONFIG_DIR"; fi; fi; `)
+	b.WriteString(`_ws_pbin="$HOME/.local/share/workbench/provider-bin"; `)
+	b.WriteString(`if [ ! -L "$_ws_pbin" ] && mkdir -p "$_ws_pbin" 2>/dev/null && chmod 700 "$_ws_pbin" 2>/dev/null; then `)
+	b.WriteString(`if [ ! -L "$_ws_pbin/claude" ]; then `)
+	b.WriteString(`_ws_ptmp="$(mktemp "$_ws_pbin/.claude.XXXXXX" 2>/dev/null || true)"; `)
+	b.WriteString(`if [ -n "$_ws_ptmp" ]; then printf '%s' ` + shellescape.Quote(providerClaudeShimScript) + ` >"$_ws_ptmp" && chmod 700 "$_ws_ptmp" && mv -f "$_ws_ptmp" "$_ws_pbin/claude" || rm -f "$_ws_ptmp"; fi; `)
+	b.WriteString(`fi; `)
+	b.WriteString(`if [ ! -L "$_ws_pbin/bashrc" ]; then `)
+	b.WriteString(`_ws_rtmp="$(mktemp "$_ws_pbin/.bashrc.XXXXXX" 2>/dev/null || true)"; `)
+	b.WriteString(`if [ -n "$_ws_rtmp" ]; then printf '%s' ` + shellescape.Quote(providerBashRCScript) + ` >"$_ws_rtmp" && chmod 600 "$_ws_rtmp" && mv -f "$_ws_rtmp" "$_ws_pbin/bashrc" || rm -f "$_ws_rtmp"; fi; `)
+	b.WriteString(`fi; `)
+	b.WriteString(`_ws_zdot="$_ws_pbin/zdotdir"; `)
+	b.WriteString(`if [ ! -L "$_ws_zdot" ] && mkdir -p "$_ws_zdot" 2>/dev/null && chmod 700 "$_ws_zdot" 2>/dev/null; then `)
+	for _, zf := range []struct {
+		name    string
+		content string
+	}{
+		{".zshenv", providerZshenvScript},
+		{".zprofile", providerZprofileScript},
+		{".zshrc", providerZshrcScript},
+		{".zlogin", providerZloginScript},
+		{".zlogout", providerZlogoutScript},
+	} {
+		b.WriteString(`if [ ! -L "$_ws_zdot/` + zf.name + `" ]; then `)
+		b.WriteString(`_ws_ztmp="$(mktemp "$_ws_zdot/` + zf.name + `.XXXXXX" 2>/dev/null || true)"; `)
+		b.WriteString(`if [ -n "$_ws_ztmp" ]; then printf '%s' ` + shellescape.Quote(zf.content) + ` >"$_ws_ztmp" && chmod 600 "$_ws_ztmp" && mv -f "$_ws_ztmp" "$_ws_zdot/` + zf.name + `" || rm -f "$_ws_ztmp"; fi; `)
+		b.WriteString(`fi; `)
+	}
+	b.WriteString(`if [ -n "${ZDOTDIR:-}" ] && [ "$ZDOTDIR" != "$_ws_zdot" ]; then export _WS_ORIG_ZDOTDIR="$ZDOTDIR"; fi; `)
+	b.WriteString(`export ZDOTDIR="$_ws_zdot"; `)
+	b.WriteString(`fi; unset _ws_zdot _ws_ztmp; `)
+	b.WriteString(`_ws_clean_path=""; _ws_rest="$PATH:"; while [ -n "$_ws_rest" ]; do _ws_seg="${_ws_rest%%:*}"; _ws_rest="${_ws_rest#*:}"; _ws_dir="$_ws_seg"; while [ "$_ws_dir" != "/" ] && [ "${_ws_dir%/}" != "$_ws_dir" ]; do _ws_dir="${_ws_dir%/}"; done; [ "$_ws_dir" = "$_ws_pbin" ] && continue; if [ -z "$_ws_clean_path" ]; then _ws_clean_path="$_ws_seg"; else _ws_clean_path="$_ws_clean_path:$_ws_seg"; fi; done; export PATH="$_ws_pbin${_ws_clean_path:+:$_ws_clean_path}"; unset _ws_clean_path _ws_rest _ws_seg _ws_dir; `)
+	b.WriteString(`fi; `)
+	b.WriteString(`claude() { if [ "${_WS_CLAUDE_SHIM_ACTIVE:-0}" = "1" ]; then command claude "$@"; return $?; fi; local _shim="$HOME/.local/share/workbench/provider-bin/claude"; if [ -x "$_shim" ] && [ ! -L "$_shim" ]; then "$_shim" "$@"; return $?; fi; ( unset ` + providerUnsetVars + ` ${!ANTHROPIC_@} ${!CLAUDE_CODE_@}; if _ws_load_provider_env; then if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "${WS_PROVIDER_CONFIG_DIR:-}" ]; then export CLAUDE_CONFIG_DIR="$WS_PROVIDER_CONFIG_DIR"; fi; fi; exec command claude "$@"; ); }; export -f claude; `)
+	return b.String()
+}
+
+func providerShellTerminalScript(workspace, guestConfigDir string) string {
+	body := providerEnvExports(guestConfigDir) + providerInteractiveBashExec
+	return "cd " + shellescape.Quote(workspace) +
+		" && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 bash -lic " + shellescape.Quote(body)
+}
+
+func providerClaudeTerminalScript(workspace, command, guestConfigDir string) string {
+	body := providerEnvExports(guestConfigDir) + `eval "$WS_TERMINAL_COMMAND"; unset WS_TERMINAL_COMMAND; ` + providerInteractiveBashExec
+	return "cd " + shellescape.Quote(workspace) +
+		" && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 WS_TERMINAL_COMMAND=" +
+		shellescape.Quote(command) + " bash -lic " + shellescape.Quote(body)
 }

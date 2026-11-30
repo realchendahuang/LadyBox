@@ -470,12 +470,19 @@ func TestPinnedToolInstallerRejectsWrongHashBeforeInstalling(t *testing.T) {
 }
 
 func TestPinnedToolVersionIgnoresFirstRunNotices(t *testing.T) {
-	for _, version := range []string{"2.100.0", "v2.100.1", "2.100.0-rc.1"} {
-		t.Run(version, func(t *testing.T) {
+	for _, tc := range []struct {
+		version  string
+		wantDpkg string
+	}{
+		{version: "2.100.0", wantDpkg: "2.100.0"},
+		{version: "v2.100.1", wantDpkg: "2.100.1"},
+		{version: "2.100.0-rc.1", wantDpkg: "2.100.0~rc.1"},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
 			dir := t.TempDir()
 			commands := map[string]string{
-				"gh":   "#!/bin/sh\nprintf 'gh version %s (2026-01-01)\\n' '" + version + "'\n",
-				"dpkg": "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else test \"$2\" = \"${EXPECTED_VERSION#v}\"; fi\n",
+				"gh":   "#!/bin/sh\nprintf 'gh version %s (2026-01-01)\\n' '" + tc.version + "'\n",
+				"dpkg": "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else test \"$2\" = \"$EXPECTED_DPKG_VERSION\"; fi\n",
 				"curl": "#!/bin/sh\necho unexpected-download >&2\nexit 90\n",
 			}
 			for name, body := range commands {
@@ -484,7 +491,7 @@ func TestPinnedToolVersionIgnoresFirstRunNotices(t *testing.T) {
 				}
 			}
 			cmd := exec.Command("bash", "-c", ToolInstallPrelude()+"\ncage_install_tool gh")
-			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "EXPECTED_VERSION="+version)
+			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "EXPECTED_DPKG_VERSION="+tc.wantDpkg)
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "already meets") {
 				t.Fatalf("%v: %s", err, out)

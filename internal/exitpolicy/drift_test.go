@@ -88,3 +88,36 @@ func TestLocationParsesASNFormats(t *testing.T) {
 		})
 	}
 }
+
+func TestLocationParsesISPAndOrgAndNormalizesDisplayASN(t *testing.T) {
+	body := `{"success":true,"ip":"8.8.8.8","country":"Japan","country_code":"JP","region":"Tokyo","city":"Tokyo","timezone":{"id":"Asia/Tokyo"},"connection":{"asn":2516,"isp":"KDDI Corporation","org":"KDDI"}}`
+	var seenQuery string
+	client := &http.Client{Transport: locationTransport(func(r *http.Request) (*http.Response, error) {
+		seenQuery = r.URL.RawQuery
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	loc, err := Lookup(context.Background(), client, net.ParseIP("8.8.8.8"))
+	if err != nil {
+		t.Fatalf("Lookup failed: %v", err)
+	}
+	if !strings.Contains(seenQuery, "connection.isp") || !strings.Contains(seenQuery, "connection.org") {
+		t.Fatalf("ipwho.is query missing ISP/Org fields: %s", seenQuery)
+	}
+	if loc.ASN != "AS2516" || loc.ISP != "KDDI Corporation" || loc.Org != "KDDI" {
+		t.Fatalf("unexpected location carrier fields: %+v", loc)
+	}
+	if got := loc.ASNDisplay(); got != "AS2516 KDDI Corporation" {
+		t.Fatalf("ASNDisplay = %q, want %q", got, "AS2516 KDDI Corporation")
+	}
+
+	// Policy ASN matching must still pass when location.ASN contains trailing ISP text.
+	policy := Policy{Mode: "dynamic", Scope: "country", CountryCode: "JP", ASN: "2516"}.Normalized()
+	withCarrier := loc
+	withCarrier.ASN = loc.ASNDisplay()
+	if state, msg := policy.Evaluate("8.8.8.8", &withCarrier); state != Passed {
+		t.Fatalf("policy rejected ASN with ISP label: %s (%s)", state, msg)
+	}
+	if _, hosting := ClassifyHostingASN("AS99999 Example VPS Cloud"); !hosting {
+		t.Fatal("ClassifyHostingASN did not detect hosting keywords in combined ASN+Org string")
+	}
+}

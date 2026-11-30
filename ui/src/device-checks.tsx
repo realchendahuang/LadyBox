@@ -2,7 +2,6 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import type { components } from "./api/schema";
-import { Modal } from "./modal";
 import { BTN_BASE, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 
@@ -83,7 +82,7 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
       )}
       {report && (
         <div className="device-check-report mt-2 pt-2 border-t border-line" aria-live="polite">
-          <div className="device-check-meta flex justify-between flex-wrap gap-1.5 text-xs text-muted">
+          <div className="device-check-meta flex justify-between flex-wrap gap-1.5 text-xs text-muted tabular-nums">
             <span>隔离浏览器 · {new Date(report.checked_at).toLocaleTimeString("zh-CN")}</span>
             {report.renderer_class && (
               <span>图形环境：{RENDERER_LABELS[report.renderer_class] || "未观测"}</span>
@@ -91,14 +90,16 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
           </div>
           {report.browser && (
             <details className="device-check-raw my-1.5 text-xs">
-              <summary className="cursor-pointer text-muted">查看浏览器观测参数</summary>
+              <summary className="cursor-[var(--control-cursor,default)] text-muted">
+                查看浏览器观测参数
+              </summary>
               <dl className="mt-1.5 mb-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-[3px]">
-                <dt className="text-muted">User Agent</dt>
+                <dt className="text-muted">浏览器标识（User Agent）</dt>
                 <dd className="m-0 break-words">{report.browser.user_agent || "未观测"}</dd>
                 <dt className="text-muted">图形渲染器</dt>
                 <dd className="m-0 break-words">{report.browser.webgl_renderer || "未观测"}</dd>
                 <dt className="text-muted">屏幕 / 视口</dt>
-                <dd className="m-0 break-words">
+                <dd className="m-0 break-words tabular-nums">
                   {report.browser.screen_width}×{report.browser.screen_height} (@
                   {report.browser.device_pixel_ratio || 1}x) · 视口 {report.browser.inner_width}×
                   {report.browser.inner_height}
@@ -137,32 +138,5 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
         </div>
       )}
     </section>
-  );
-}
-
-export interface DeviceCheckButtonProps {
-  target?: "browser";
-  disabled?: boolean;
-}
-
-/** Renders a button that opens the DeviceChecks panel inside a modal dialog. */
-export function DeviceCheckButton({
-  target = "browser",
-  disabled = false,
-}: DeviceCheckButtonProps) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className={BTN_BASE} disabled={disabled} onClick={() => setOpen(true)}>
-        检测环境
-      </button>
-      {open && (
-        <Modal title="设备配置与渲染检测" onClose={() => setOpen(false)}>
-          <div className="modal-body">
-            <DeviceChecks target={target} />
-          </div>
-        </Modal>
-      )}
-    </>
   );
 }

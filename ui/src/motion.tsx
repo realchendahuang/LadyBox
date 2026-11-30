@@ -1,7 +1,7 @@
 import { type AnimationPlaybackControlsWithThen, animate as animateElement } from "motion";
 import {
   AnimatePresence,
-  domMax,
+  domAnimation,
   LayoutGroup,
   LazyMotion,
   MotionConfig,
@@ -69,10 +69,11 @@ export function animatePopover(
   );
 }
 
+const MAX_TACTILE_PRESS_WIDTH = 260;
+
 const PRESS_TARGET_SELECTOR = [
   "button:not(:disabled)",
   '[role="tab"]:not(:disabled)',
-  '[role="menuitem"]:not(:disabled)',
   ".appearance-mode-card:not(:disabled)",
   ".preset-chip:not(:disabled)",
 ].join(", ");
@@ -80,6 +81,14 @@ const PRESS_TARGET_SELECTOR = [
 const PRESS_SKIP_SELECTOR = [
   "[data-no-press]",
   '[data-press-handled="true"]',
+  ".claude-spring-press",
+  ".inline-select-trigger",
+  ".settings-collapsible-trigger",
+  ".theme-customize",
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="combobox"]',
+  "[aria-expanded]",
   ".browser-tab [role='tab']",
   ".browser-tab.dragging *",
   ".sidebar-resizer",
@@ -91,6 +100,17 @@ const PRESS_SKIP_SELECTOR = [
   ".xterm",
   ".xterm *",
 ].join(", ");
+
+function shouldSkipPress(candidate: HTMLElement): boolean {
+  if (candidate.matches(PRESS_SKIP_SELECTOR)) return true;
+  if (candidate.closest("[data-no-press]")) return true;
+  if (candidate.dataset.tactile === "true") return false;
+  // Avoid rubbery collapse on full-width list rows, headers, and wide banner buttons.
+  if (candidate.classList.contains("w-full")) return true;
+  const width = candidate.getBoundingClientRect?.().width ?? 0;
+  if (width > MAX_TACTILE_PRESS_WIDTH) return true;
+  return false;
+}
 
 function clearPressedTransform(element: HTMLElement, previousTransform: string): void {
   if (!element?.isConnected) return;
@@ -146,14 +166,24 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     const activeControls = new WeakMap<HTMLElement, AnimationPlaybackControlsWithThen>();
+    const baseTransforms = new WeakMap<HTMLElement, string>();
 
-    const release = (element: HTMLElement, previousTransform: string) => {
+    const restoreBaseTransform = (element: HTMLElement) => {
+      const original = baseTransforms.get(element) ?? "";
+      baseTransforms.delete(element);
+      clearPressedTransform(element, original);
+    };
+
+    const release = (element: HTMLElement) => {
       const running = activeControls.get(element);
       running?.stop?.();
       activeControls.delete(element);
-      if (!element?.isConnected) return;
+      if (!element?.isConnected) {
+        baseTransforms.delete(element);
+        return;
+      }
       if (isReducedMotionActive(reducedMotion)) {
-        clearPressedTransform(element, previousTransform);
+        restoreBaseTransform(element);
         return;
       }
       const settle = animateElement(
@@ -166,7 +196,7 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
         .then(() => {
           if (activeControls.get(element) === settle) {
             activeControls.delete(element);
-            clearPressedTransform(element, previousTransform);
+            restoreBaseTransform(element);
           }
         })
         .catch(() => {});
@@ -177,17 +207,19 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
       if (isReducedMotionActive(reducedMotion)) return;
       const origin = event.target instanceof Element ? event.target : null;
       const candidate = origin?.closest(PRESS_TARGET_SELECTOR);
-      if (!(candidate instanceof HTMLElement) || candidate.matches(PRESS_SKIP_SELECTOR)) return;
-      if (candidate.closest("[data-no-press]")) return;
+      if (!(candidate instanceof HTMLElement) || shouldSkipPress(candidate)) return;
 
-      const previousTransform = candidate.style.transform || "";
+      // Preserve the pre-animation inline transform only once across rapid repeated clicks.
+      if (!baseTransforms.has(candidate)) {
+        baseTransforms.set(candidate, candidate.style.transform || "");
+      }
       const running = activeControls.get(candidate);
       running?.stop?.();
 
       const pressAnim = animateElement(
         candidate,
-        { scale: 0.968 },
-        { duration: 0.085, ease: MOTION_EASE },
+        { scale: 0.972 },
+        { duration: 0.08, ease: MOTION_EASE },
       );
       activeControls.set(candidate, pressAnim);
 
@@ -199,7 +231,7 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
         window.removeEventListener("pointercancel", finish, true);
         candidate.removeEventListener("pointerleave", finish);
         candidate.removeEventListener("blur", finish);
-        release(candidate, previousTransform);
+        release(candidate);
       };
 
       window.addEventListener("pointerup", finish, true);
@@ -216,7 +248,7 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
 
   return (
     <ReducedMotionContext.Provider value={reducedMotion}>
-      <LazyMotion features={domMax}>
+      <LazyMotion features={domAnimation}>
         <MotionConfig reducedMotion={reducedMotion} transition={TRANSITION_PAGE}>
           {children}
         </MotionConfig>
@@ -227,35 +259,24 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
 
 const slideVariants: Variants = {
   initial: (direction: number) => ({
-    opacity: 0,
-    x: direction === 0 ? 0 : direction > 0 ? 16 : -16,
-    y: direction === 0 ? 8 : 0,
+    opacity: 0.72,
+    x: direction === 0 ? 0 : direction > 0 ? 10 : -10,
+    y: direction === 0 ? 4 : 0,
   }),
   animate: {
     opacity: 1,
     x: 0,
     y: 0,
-    transition: TRANSITION_PAGE,
+    transition: { duration: 0.14, ease: MOTION_EASE },
   },
-  exit: (direction: number) => ({
-    opacity: 0,
-    x: direction === 0 ? 0 : direction > 0 ? -12 : 12,
-    y: direction === 0 ? -5 : 0,
-    transition: { duration: 0.13, ease: MOTION_EASE },
-  }),
 };
 
 const riseVariants: Variants = {
-  initial: { opacity: 0, y: 8 },
+  initial: { opacity: 0.76, y: 4 },
   animate: {
     opacity: 1,
     y: 0,
-    transition: TRANSITION_PAGE,
-  },
-  exit: {
-    opacity: 0,
-    y: -4,
-    transition: { duration: 0.12, ease: MOTION_EASE },
+    transition: { duration: 0.14, ease: MOTION_EASE },
   },
 };
 
@@ -276,22 +297,27 @@ export function AnimatedView({
   style,
   children,
 }: AnimatedViewProps) {
+  const reduced = useReducedMotionActive();
   const variants = variant === "slide" ? slideVariants : riseVariants;
-  return (
-    <AnimatePresence mode="wait" initial={false} custom={direction}>
-      <m.div
-        key={viewKey}
-        custom={direction}
-        variants={variants}
-        initial="initial"
-        animate="animate"
-        exit="exit"
-        className={className}
-        style={style}
-      >
+  if (reduced) {
+    return (
+      <div key={viewKey} className={className} style={style}>
         {children}
-      </m.div>
-    </AnimatePresence>
+      </div>
+    );
+  }
+  return (
+    <m.div
+      key={viewKey}
+      custom={direction}
+      variants={variants}
+      initial="initial"
+      animate="animate"
+      className={className}
+      style={style}
+    >
+      {children}
+    </m.div>
   );
 }
 
@@ -314,13 +340,18 @@ export function AnimatedDisclosure({
     <AnimatePresence initial={false}>
       {open && (
         <m.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0, transition }}
+          initial={{ height: 0, opacity: 0, overflow: "hidden" }}
+          animate={{
+            height: "auto",
+            opacity: 1,
+            transitionEnd: { overflow: "visible" },
+            transition,
+          }}
           exit={{
             height: 0,
             opacity: 0,
             overflow: "hidden",
-            transition: { duration: 0.14, ease: MOTION_EASE },
+            transition: { duration: 0.15, ease: MOTION_EASE },
           }}
           className={className}
           style={style}
@@ -338,13 +369,9 @@ export interface AnimatedPillProps {
   transition?: Transition;
 }
 
-export function AnimatedPill({
-  layoutId,
-  className = "motion-pill",
-  transition = SPRING_SNAPPY,
-}: AnimatedPillProps) {
+export function AnimatedPill({ layoutId, className = "motion-pill" }: AnimatedPillProps) {
   const base =
-    "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] " +
+    "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] transition-colors duration-150 ease-out " +
     (className.includes("motion-pill--elevated")
       ? "bg-[var(--claude-bg-elevated)] shadow-xs ring-1 ring-inset ring-ds-card-border/75"
       : className.includes("motion-pill--tab")
@@ -353,11 +380,6 @@ export function AnimatedPill({
           ? "bg-paper shadow-xs"
           : "bg-selected");
   return (
-    <m.span
-      layoutId={layoutId}
-      className={`${base} ${className}`.trim()}
-      transition={transition}
-      aria-hidden="true"
-    />
+    <span data-pill-id={layoutId} className={`${base} ${className}`.trim()} aria-hidden="true" />
   );
 }

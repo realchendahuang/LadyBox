@@ -133,6 +133,105 @@ class FileBrokerTests(unittest.TestCase):
         self.assertNotIn(key, self.broker.requests)
         self.assertIsNone(self.delivered[-1][1])
 
+    def test_receive_rejects_bidi_controls_and_windows_illegal_names(self):
+        key = self.broker.start('chooser', multiple=True)['id']
+        for name in (
+            'invoice_\u202egpj.exe', 'doc\u2066.pdf', 'doc\u200e.txt', 'ctrl\u0085.txt',
+            'a:b.txt', 'a*b.txt', 'a?b.txt', 'a"b.txt', 'a<b.txt', 'a>b.txt', 'a|b.txt',
+            'trail.', 'trail ', 'CON', 'nul.txt', 'COM1.log', 'lpt9.png',
+        ):
+            with self.assertRaises(ValueError, msg=f'expected receive rejection for {name!r}'):
+                self.broker.receive(key, name, [b'bad'])
+        self.assertEqual(files.sanitize_download_name('invoice_\u202egpj.exe'), 'invoice_gpj.exe')
+        self.assertEqual(files.sanitize_download_name('CON.txt'), '_CON.txt')
+        self.assertEqual(files.sanitize_download_name('Meeting 10:30?.pdf'), 'Meeting 10_30_.pdf')
+        self.assertEqual(files.sanitize_download_name('draft. '), 'draft')
+
+    def test_upload_staging_prunes_delivered_batches_by_ttl_and_quota(self):
+        broker = files.Broker(self.temp.name, lambda *_: None, upload_ttl=10, upload_max_bytes=16)
+        k1 = broker.start('chooser', multiple=True)['id']
+        broker.receive(k1, 'first.bin', [b'A' * 12])
+        broker.finish(k1)
+        self.assertTrue((Path(self.temp.name) / k1).exists())
+
+        # Second batch pushes total above 16 bytes -> oldest delivered batch is evicted, newest stays.
+        k2 = broker.start('chooser', multiple=True)['id']
+        broker.receive(k2, 'second.bin', [b'B' * 12])
+        broker.finish(k2)
+        self.assertFalse((Path(self.temp.name) / k1).exists())
+        self.assertTrue((Path(self.temp.name) / k2).exists())
+
+        # Active upload is never pruned when TTL expires on delivered batches.
+        active = broker.start('chooser', multiple=True)['id']
+        broker.receive(active, 'active.bin', [b'C' * 12])
+        broker.prune_uploads(now=broker.delivered_uploads[k2] + 11)
+        self.assertFalse((Path(self.temp.name) / k2).exists())
+        self.assertTrue((Path(self.temp.name) / active).exists())
+
+    def test_paste_files_reaps_child_process_without_zombie(self):
+        created = []
+        real_popen = subprocess.Popen
+
+        def fake_popen(_cmd, **kwargs):
+            proc = real_popen(
+                [sys.executable, '-c', 'import sys; sys.stdin.read(); print("ok", flush=True)'],
+                **kwargs,
+            )
+            created.append(proc)
+            return proc
+
+        with patch.object(files.subprocess, 'Popen', side_effect=fake_popen):
+            files.paste_files(['/tmp/sample.txt'])
+
+        self.assertEqual(len(created), 1)
+        # Wait briefly for the background reaper thread to call wait().
+        for _ in range(50):
+            if created[0].poll() is not None:
+                break
+            import time
+            time.sleep(0.02)
+        self.assertEqual(created[0].poll(), 0)
+
+    def test_portal_savefile_deliver_failure_cancels_download_watch(self):
+        canceled_paths = []
+
+        class FakeDownloads:
+            def begin(self, name):
+                return f'/tmp/staging/{name}'
+
+            def cancel_path(self, path):
+                canceled_paths.append(path)
+                return True
+
+        broker = files.Broker(self.temp.name, downloads=FakeDownloads())
+        portal = object.__new__(files.Portal)
+        portal.broker = broker
+        portal.objects = {}
+        portal.connection = object()
+        portal.node = object()
+        portal.vtable = files.C.c_int(0)
+        portal.child = lambda params, idx: params[idx]
+        portal.unref = lambda _v: None
+        portal.string = lambda v, _n: v.encode()
+        portal.option = lambda opts, k, default: opts.get(k, default)
+        portal.register = lambda *_args: 42
+        portal.unregister = lambda *_args: 1
+        portal.interface = lambda *_args: object()
+        portal.new_path = lambda p: p
+        portal.tuple = lambda *vals: vals
+        portal.reply = lambda *_args: None
+        portal.error = lambda *_args: self.fail('must not send D-Bus error after reply')
+        portal.deliver = lambda *_args: (_ for _ in ()).throw(ValueError('window closed'))
+
+        portal.method(
+            None, b':1.99', b'/org/freedesktop/portal/desktop', b'org.freedesktop.portal.FileChooser',
+            b'SaveFile', ('', 'Save', {'current_name': 'invoice_\u202egpj.pdf', 'handle_token': 'tok1'}),
+            object(), None,
+        )
+        self.assertEqual(canceled_paths, ['/tmp/staging/invoice_gpj.pdf'])
+        self.assertEqual(broker.requests, {})
+        self.assertEqual(portal.objects, {})
+
 
 @unittest.skipUnless(sys.platform == 'linux' and os.environ.get('DBUS_SESSION_BUS_ADDRESS'),
                      'requires an isolated Linux D-Bus session')

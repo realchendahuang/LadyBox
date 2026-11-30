@@ -16,12 +16,16 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 const (
 	exitLedgerFile           = "exit-ip-ledger.json"
 	maxExitLedgerPerAccount  = 32
+	maxBannedIPs             = 512
+	bannedIPRetentionTTL     = 180 * 24 * time.Hour
 	crossCountryWindow       = 2 * time.Hour
 	hostingMultiAcctWindow   = 7 * 24 * time.Hour
 	rapidHostingSwitchWindow = 24 * time.Hour
@@ -159,7 +163,45 @@ func (s *Service) recordAccountExitIPLocked(accountID, ip, country, asn string, 
 		entries = entries[:maxExitLedgerPerAccount]
 	}
 	ledger.ByAccount[accountID] = entries
+	pruneBannedIPsLocked(&ledger, now)
 	_ = s.saveExitLedgerLocked(ledger)
+}
+
+func pruneBannedIPsLocked(ledger *ExitLedgerData, now time.Time) bool {
+	if ledger == nil || len(ledger.BannedIPs) == 0 {
+		return false
+	}
+	changed := false
+	cutoff := now.Add(-bannedIPRetentionTTL).Unix()
+	for ip, ts := range ledger.BannedIPs {
+		if strings.TrimSpace(ip) == "" || (ts > 0 && ts < cutoff) {
+			delete(ledger.BannedIPs, ip)
+			changed = true
+		}
+	}
+	if len(ledger.BannedIPs) <= maxBannedIPs {
+		return changed
+	}
+	type bannedEntry struct {
+		ip string
+		ts int64
+	}
+	entries := make([]bannedEntry, 0, len(ledger.BannedIPs))
+	for ip, ts := range ledger.BannedIPs {
+		entries = append(entries, bannedEntry{ip: ip, ts: ts})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ts != entries[j].ts {
+			return entries[i].ts < entries[j].ts
+		}
+		return entries[i].ip < entries[j].ip
+	})
+	evictCount := len(entries) - maxBannedIPs
+	for i := 0; i < evictCount; i++ {
+		delete(ledger.BannedIPs, entries[i].ip)
+		changed = true
+	}
+	return changed
 }
 
 func (s *Service) markAccountBannedInLedgerLocked(accountID string, banned bool, now time.Time, allAccounts []ClaudeAccount) {
@@ -200,7 +242,66 @@ func (s *Service) markAccountBannedInLedgerLocked(accountID string, banned bool,
 			}
 		}
 	}
+	pruneBannedIPsLocked(&ledger, now)
 	_ = s.saveExitLedgerLocked(ledger)
+}
+
+func (s *Service) removeAccountFromLedgerLocked(accountID, guestID string, remainingAccounts []ClaudeAccount, now time.Time) {
+	ledger := s.loadExitLedgerLocked()
+	changed := false
+	removedIPs := map[string]bool{}
+	collectAndDelete := func(key string) {
+		if key == "" {
+			return
+		}
+		if entries, ok := ledger.ByAccount[key]; ok {
+			for _, obs := range entries {
+				if obs.IP != "" {
+					removedIPs[obs.IP] = true
+				}
+			}
+			delete(ledger.ByAccount, key)
+			changed = true
+		}
+	}
+	collectAndDelete(accountID)
+	if guestID != "" && guestID != "default" && guestID != accountID {
+		collectAndDelete(guestID)
+	}
+	if len(removedIPs) > 0 && len(ledger.BannedIPs) > 0 {
+		otherBannedIPs := map[string]bool{}
+		for _, a := range remainingAccounts {
+			if !a.Banned || a.ID == accountID {
+				continue
+			}
+			for _, obs := range ledger.ByAccount[a.ID] {
+				if obs.IP != "" {
+					otherBannedIPs[obs.IP] = true
+				}
+			}
+			if gid := a.guestID(); gid != "" && gid != "default" && gid != a.ID {
+				for _, obs := range ledger.ByAccount[gid] {
+					if obs.IP != "" {
+						otherBannedIPs[obs.IP] = true
+					}
+				}
+			}
+		}
+		for ip := range removedIPs {
+			if !otherBannedIPs[ip] {
+				if _, exists := ledger.BannedIPs[ip]; exists {
+					delete(ledger.BannedIPs, ip)
+					changed = true
+				}
+			}
+		}
+	}
+	if pruneBannedIPsLocked(&ledger, now) {
+		changed = true
+	}
+	if changed {
+		_ = s.saveExitLedgerLocked(ledger)
+	}
 }
 
 func evaluateExitLedgerAlerts(
@@ -414,14 +515,16 @@ func (s *Service) writeBrowserAccountFile(ctx context.Context, guestID string) e
 		guestID,
 	)
 	if _, err := s.deps.Guest.GuestControl(writeCtx, script, "accounts"); err != nil {
-		return fmt.Errorf("写入独立浏览器账号配置失败：%w", err)
+		s.logger.Warn("write browser-account failed", "guest_id", guestID, "err", err)
+		return errors.New("写入独立浏览器账号配置失败，请确认隔离环境运行正常后重试")
 	}
 	return nil
 }
 
-// SwitchBrowserAccountProfile switches /etc/workbench/browser-account inside the running
-// guest VM and restarts ws-browser so Chromium opens the target account's isolated
-// --user-data-dir=/home/webuser/profiles/<guestID>.
+// SwitchBrowserAccountProfile stops ws-browser, writes /etc/workbench/browser-account
+// inside the running guest VM, flushes DNS cache, restarts ws-browser on the target
+// account's isolated --user-data-dir=/home/webuser/profiles/<guestID>, and waits
+// briefly for its local /audit endpoint (127.0.0.1:18500) to listen.
 func (s *Service) SwitchBrowserAccountProfile(ctx context.Context, guestID string) error {
 	guestID = strings.TrimSpace(guestID)
 	if guestID == "" {
@@ -433,16 +536,285 @@ func (s *Service) SwitchBrowserAccountProfile(ctx context.Context, guestID strin
 	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
 		return nil
 	}
-	switchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	switchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	script := fmt.Sprintf(
-		"set -euo pipefail\nsudo install -d -m 0755 /etc/workbench\nprintf '%%s\\n' %q | sudo tee /etc/workbench/browser-account >/dev/null\nsudo chmod 0644 /etc/workbench/browser-account\nsudo -n resolvectl flush-caches 2>/dev/null || true\nsudo systemctl restart ws-browser\n",
+		"set -euo pipefail\nsudo systemctl stop ws-browser 2>/dev/null || true\nsudo install -d -m 0755 /etc/workbench\nprintf '%%s\\n' %q | sudo tee /etc/workbench/browser-account >/dev/null\nsudo chmod 0644 /etc/workbench/browser-account\nsudo -n resolvectl flush-caches 2>/dev/null || true\nsudo systemctl start ws-browser\nfor _ in $(seq 1 30); do\n  if (echo >/dev/tcp/127.0.0.1/18500) 2>/dev/null; then break; fi\n  sleep 0.1\ndone\n",
 		guestID,
 	)
 	if _, err := s.deps.Guest.GuestControl(switchCtx, script, "accounts"); err != nil {
-		return fmt.Errorf("切换独立浏览器 Profile 失败：%w", err)
+		s.logger.Warn("switch browser account profile failed", "guest_id", guestID, "err", err)
+		return errors.New("切换独立浏览器账号配置失败，请确认隔离环境运行正常后重试")
 	}
 	return nil
+}
+
+func (s *Service) currentSelectedExitNode() string {
+	profile := s.profileDir()
+	if profile == "" {
+		return ""
+	}
+	p, err := managedproxy.Load(profile)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Selected)
+}
+
+// rollbackCrossExitSwitch restores the previous browser profile, IDE account,
+// exit node (if already modified on disk), and re-runs Safety.RunSafetyCheck()
+// when appropriate so a failed cross-exit switch never strands a previously
+// healthy account permanently offline.
+func (s *Service) rollbackCrossExitSwitch(
+	ctx context.Context,
+	restoreBrowserID string,
+	previousExitNode string,
+	switchedBrowser bool,
+	ideAttempted bool,
+	wasNetworkPaused bool,
+) {
+	if s.lifetimeContext().Err() != nil {
+		return
+	}
+	base := context.WithoutCancel(ctx)
+	rollbackCtx, cancel := context.WithTimeout(base, 25*time.Second)
+	defer cancel()
+
+	if switchedBrowser {
+		if err := s.SwitchBrowserAccountProfile(rollbackCtx, restoreBrowserID); err != nil {
+			s.logger.Warn("rollback browser account profile failed", "restore_id", restoreBrowserID, "err", err)
+		}
+	}
+
+	curSelected := s.currentSelectedExitNode()
+	exitChanged := previousExitNode != "" && curSelected != "" && curSelected != previousExitNode
+
+	if exitChanged && s.hasExitSwitcher() {
+		restoreBeforeCheck := func(cbCtx context.Context) error {
+			if ideAttempted && s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+				if err := s.deps.IDEAccountSwitcher(cbCtx, restoreBrowserID); err != nil {
+					s.logger.Warn("rollback IDE account sync failed", "restore_id", restoreBrowserID, "err", err)
+				}
+			}
+			return nil
+		}
+		if err := s.switchExitNodeWithPreparedBrowser(rollbackCtx, previousExitNode, restoreBeforeCheck, switchedBrowser); err != nil {
+			s.logger.Warn("rollback previous exit node failed", "previous_node", previousExitNode, "err", err)
+			if s.deps.Safety != nil && !wasNetworkPaused {
+				if checkErr := s.deps.Safety.RunSafetyCheck(); checkErr != nil {
+					s.logger.Warn("rollback safety check after exit restore failure failed", "err", checkErr)
+				}
+			}
+			return
+		}
+		// SelectExitNodeWithBeforeCheck runs Safety.RunSafetyCheck() internally when
+		// unpaused; fallback ExitSwitcher fakes in tests may not, so ensure safety
+		// recovery runs when ExitSwitcherWithBeforeCheck is not wired.
+		if s.deps.ExitSwitcherWithBeforeCheck == nil && s.deps.Safety != nil && !wasNetworkPaused {
+			if checkErr := s.deps.Safety.RunSafetyCheck(); checkErr != nil {
+				s.logger.Warn("rollback safety check failed", "err", checkErr)
+			}
+		}
+		return
+	}
+
+	if ideAttempted && s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+		if err := s.deps.IDEAccountSwitcher(rollbackCtx, restoreBrowserID); err != nil {
+			s.logger.Warn("rollback IDE account sync failed", "restore_id", restoreBrowserID, "err", err)
+		}
+	}
+	if s.deps.Safety != nil && !wasNetworkPaused {
+		if checkErr := s.deps.Safety.RunSafetyCheck(); checkErr != nil {
+			s.logger.Warn("rollback safety check failed", "err", checkErr)
+		}
+	}
+}
+
+func (s *Service) ideActiveAccountID() string {
+	profile := s.profileDir()
+	if profile == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(profile, "ide-state.json"))
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		ActiveAccountID string `json:"active_account_id"`
+	}
+	if json.Unmarshal(raw, &st) != nil {
+		return ""
+	}
+	return strings.TrimSpace(st.ActiveAccountID)
+}
+
+func appendPendingGuestRemoval(list *claudeAccountList, guestID string) {
+	if list == nil || !core.ValidClaudeID(guestID) {
+		return
+	}
+	if slices.Contains(list.PendingGuestRemovals, guestID) {
+		return
+	}
+	list.PendingGuestRemovals = append(list.PendingGuestRemovals, guestID)
+}
+
+func (s *Service) buildRemoveAccountCleanupScript(guestID string) (string, error) {
+	if !core.ValidClaudeID(guestID) {
+		return "", errors.New("账号隔离目录标识无效")
+	}
+	ideAction := "sudo systemctl restart ws-ide 2>/dev/null || true"
+	if s.profileDir() != "" && s.DefaultAccountBindingError() != nil {
+		ideAction = "sudo systemctl stop ws-ide 2>/dev/null || true"
+	}
+	script := fmt.Sprintf(`set -euo pipefail
+id=%q
+if [ -f /etc/workbench/browser-account ] && [ "$(tr -d ' \t\r\n' </etc/workbench/browser-account 2>/dev/null || true)" = "$id" ]; then
+  sudo systemctl stop ws-browser 2>/dev/null || true
+  printf 'default\n' | sudo tee /etc/workbench/browser-account >/dev/null
+  sudo chmod 0644 /etc/workbench/browser-account
+  sudo rm -rf -- "/home/webuser/profiles/$id"
+  sudo systemctl start ws-browser 2>/dev/null || true
+else
+  sudo rm -rf -- "/home/webuser/profiles/$id"
+fi
+if [ -f /etc/workbench/ide-account.env ] && grep -qx "IDE_ACCOUNT_ID=$id" /etc/workbench/ide-account.env 2>/dev/null; then
+  sudo rm -f /etc/workbench/ide-account.env
+  if sudo systemctl is-active --quiet ws-ide; then
+    %s
+  fi
+  printf 'IDE_ACCOUNT_MATCHED\n'
+fi
+rm -rf -- "$HOME/.local/share/workbench/claude-accounts/$id"
+`, guestID, ideAction)
+	if profileDir := s.profileDir(); profileDir != "" {
+		gp, err := guestprofile.Load(profileDir)
+		if err != nil {
+			return "", fmt.Errorf("无法读取隔离环境配置，未清理客机账号目录：%w", err)
+		}
+		script = gp.Linux(script)
+	}
+	return script, nil
+}
+
+func (s *Service) cleanupRemovedAccountGuestDirs(ctx context.Context, guestID string) (bool, error) {
+	if !core.ValidClaudeID(guestID) {
+		return false, errors.New("账号隔离目录标识无效")
+	}
+	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
+		return false, nil
+	}
+	script, err := s.buildRemoveAccountCleanupScript(guestID)
+	if err != nil {
+		return false, err
+	}
+	cleanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := s.deps.Guest.GuestControl(cleanCtx, script, "accounts")
+	if err != nil {
+		s.logger.Warn("cleanup removed account guest directories failed", "guest_id", guestID, "err", err)
+		return false, errors.New("清理隔离环境内的账号登录目录失败，请确认环境就绪后重试")
+	}
+	return strings.Contains(string(out), "IDE_ACCOUNT_MATCHED"), nil
+}
+
+func (s *Service) triggerPendingGuestRemovalsFlush() {
+	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() || s.deps.Runtime.IsClosing() {
+		return
+	}
+	if !s.pendingRemovalsFlushing.CompareAndSwap(false, true) {
+		return
+	}
+	if !s.spawnBackground(s.lifetimeContext(), func(ctx context.Context) {
+		defer s.pendingRemovalsFlushing.Store(false)
+		_ = s.FlushPendingGuestRemovals(ctx)
+	}) {
+		s.pendingRemovalsFlushing.Store(false)
+	}
+}
+
+// FlushPendingGuestRemovals idempotently cleans up guest directories queued while
+// the VM was stopped or unreachable, clearing each entry only after cleanup succeeds.
+func (s *Service) FlushPendingGuestRemovals(ctx context.Context) error {
+	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() || s.deps.Runtime.IsClosing() {
+		return nil
+	}
+	s.pendingRemovalsMu.Lock()
+	defer s.pendingRemovalsMu.Unlock()
+
+	if ctx == nil {
+		ctx = s.lifetimeContext()
+	}
+	m := &s.state
+	m.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil || len(list.PendingGuestRemovals) == 0 {
+		m.mu.Unlock()
+		return err
+	}
+	pending := append([]string(nil), list.PendingGuestRemovals...)
+	activeGuestIDs := make(map[string]bool, len(list.Accounts))
+	for _, a := range list.Accounts {
+		activeGuestIDs[a.ID] = true
+		if gid := a.guestID(); gid != "" && gid != "default" {
+			activeGuestIDs[gid] = true
+		}
+	}
+	m.mu.Unlock()
+
+	cleaned := make(map[string]bool, len(pending))
+	var firstErr error
+	for _, guestID := range pending {
+		if ctx.Err() != nil || s.lifetimeContext().Err() != nil {
+			break
+		}
+		if !core.ValidClaudeID(guestID) || activeGuestIDs[guestID] {
+			cleaned[guestID] = true
+			continue
+		}
+		switchedIDE := false
+		if s.deps.IDEAccountSwitcher != nil && s.ideActiveAccountID() == guestID {
+			if err := s.deps.IDEAccountSwitcher(ctx, "default"); err != nil {
+				s.logger.Warn("switch IDE account to default during pending removal failed", "guest_id", guestID, "err", err)
+			} else {
+				switchedIDE = true
+			}
+		}
+		ideMatched, cleanErr := s.cleanupRemovedAccountGuestDirs(ctx, guestID)
+		if cleanErr != nil {
+			if firstErr == nil {
+				firstErr = cleanErr
+			}
+			continue
+		}
+		if ideMatched && !switchedIDE && s.deps.IDEAccountSwitcher != nil {
+			if err := s.deps.IDEAccountSwitcher(ctx, "default"); err != nil {
+				s.logger.Warn("sync IDE account to default after guest cleanup failed", "guest_id", guestID, "err", err)
+			}
+		}
+		cleaned[guestID] = true
+	}
+
+	if len(cleaned) > 0 {
+		m.mu.Lock()
+		reloaded, loadErr := s.loadClaudeAccounts()
+		if loadErr == nil {
+			remaining := make([]string, 0, len(reloaded.PendingGuestRemovals))
+			for _, id := range reloaded.PendingGuestRemovals {
+				if !cleaned[id] {
+					remaining = append(remaining, id)
+				}
+			}
+			reloaded.PendingGuestRemovals = remaining
+			if cleaned[m.activeBrowserAccount] {
+				m.activeBrowserAccount = "default"
+			}
+			if saveErr := s.saveClaudeAccounts(reloaded); saveErr != nil && firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+		m.mu.Unlock()
+	}
+	return firstErr
 }
 
 func (s *Service) atomicSwitchAccount(ctx context.Context, requestedID string) error {
@@ -495,58 +867,101 @@ func (s *Service) atomicSwitchAccount(ctx context.Context, requestedID string) e
 	}
 	m.mu.Unlock()
 
-	// 1. Stop ws-browser and write the target /etc/workbench/browser-account BEFORE
-	// switching exit nodes so old account cookies/sockets can never start or fire
-	// over the new exit IP (including if OnExitNodeChanged or AutoTimezone restarts services).
-	needExitSwitch := boundNode != "" && s.deps.ExitSwitcher != nil &&
+	// 1. When changing bound exit nodes, close the egress gate first so zero
+	// outbound traffic can leak during transition, then stop old ws-browser, write
+	// the target /etc/workbench/browser-account, and start the target ws-browser
+	// while the gate stays closed. That way ExitSwitcher -> beforeCheck can switch
+	// ws-ide synchronously while the gate is still closed, and RunSafetyCheck() can
+	// reach 127.0.0.1:18500/audit on the new account profile before reopening the gate.
+	needExitSwitch := boundNode != "" && s.hasExitSwitcher() &&
 		(s.ClaudeExitBindingErrorByID(accountKey) != nil || (targetID == "default" && s.DefaultAccountBindingError() != nil))
+	if needExitSwitch {
+		// Preflight bound node existence BEFORE closing the egress gate or restarting
+		// ws-browser so a deleted subscription node never interrupts healthy outbound networking.
+		if err := s.validateBoundExitNodeAvailable(boundNode); err != nil {
+			return err
+		}
+	}
 	restoreID := previousBrowserAccount
 	if restoreID == "" {
 		restoreID = "default"
 	}
-	stoppedBrowserForSwitch := false
-	wroteBrowserAccount := false
-	if needExitSwitch && s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
-		stopCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		_, stopErr := s.deps.Guest.GuestControl(stopCtx, "sudo systemctl stop ws-browser 2>/dev/null || true", "accounts")
-		cancel()
-		if stopErr != nil {
-			return fmt.Errorf("原子切号前停止隔离浏览器失败：%w", stopErr)
+	wasNetworkPaused := s.deps.Safety != nil && s.deps.Safety.NetworkPaused()
+	previousExitNode := s.currentSelectedExitNode()
+	switchedBrowserUnderClosedGate := false
+	ideSwitchedUnderClosedGate := false
+	if needExitSwitch {
+		if s.deps.Safety != nil {
+			s.deps.Safety.CancelMonitor()
+			if revokeErr := s.deps.Safety.RevokeNetworkNow("原子切号切换绑定出口中，外网暂时关闭", false); revokeErr != nil {
+				s.logger.Warn("atomic switch revoke gate failed", "account_id", guestID, "node", boundNode, "err", revokeErr)
+				if !wasNetworkPaused {
+					_ = s.deps.Safety.RunSafetyCheck()
+				}
+				return userFacingError("原子切号前关闭外网失败", revokeErr)
+			}
 		}
-		stoppedBrowserForSwitch = true
-		if err := s.writeBrowserAccountFile(ctx, guestID); err != nil {
-			_ = s.SwitchBrowserAccountProfile(ctx, restoreID)
+		if s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+			if err := s.SwitchBrowserAccountProfile(ctx, guestID); err != nil {
+				s.rollbackCrossExitSwitch(ctx, restoreID, previousExitNode, true, false, wasNetworkPaused)
+				return err
+			}
+			switchedBrowserUnderClosedGate = true
+		}
+
+		// 2. Switch bound exit node and synchronously switch ws-ide inside beforeCheck
+		// while the egress gate remains closed so old ws-ide never runs on the new IP.
+		var ideErr error
+		ideAttempted := false
+		beforeCheck := func(cbCtx context.Context) error {
+			if s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+				ideAttempted = true
+				if err := s.deps.IDEAccountSwitcher(cbCtx, guestID); err != nil {
+					ideErr = err
+					return err
+				}
+				ideSwitchedUnderClosedGate = true
+			}
+			return nil
+		}
+		switchErr := s.switchExitNodeWithPreparedBrowser(ctx, boundNode, beforeCheck, switchedBrowserUnderClosedGate)
+		if switchErr != nil {
+			s.logger.Warn("atomic switch exit node failed", "account_id", guestID, "node", boundNode, "ide_err", ideErr, "err", switchErr)
+			s.rollbackCrossExitSwitch(ctx, restoreID, previousExitNode, switchedBrowserUnderClosedGate, ideAttempted, wasNetworkPaused)
+			if ideErr != nil {
+				return userFacingError("原子切号同步工作区账号失败，已回滚原出口与账号", ideErr)
+			}
+			return userFacingError(fmt.Sprintf("原子切号切换绑定出口节点 %q 失败", boundNode), switchErr)
+		}
+	}
+
+	// 3. For same-exit account switches (or if browser was not yet switched), switch
+	// isolated Chromium browser profile & flush guest DNS now.
+	if !switchedBrowserUnderClosedGate {
+		if err := s.SwitchBrowserAccountProfile(ctx, guestID); err != nil {
 			return err
 		}
-		wroteBrowserAccount = true
 	}
 
-	// 2. Switch bound exit node if explicitly bound and not currently active.
-	if needExitSwitch {
-		if err := s.deps.ExitSwitcher(ctx, boundNode); err != nil {
-			if stoppedBrowserForSwitch || wroteBrowserAccount {
+	// 4. Synchronize IDE guest account for same-exit switches (cross-exit switches
+	// already completed IDE sync inside beforeCheck under the closed gate).
+	if !ideSwitchedUnderClosedGate && s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+		if err := s.deps.IDEAccountSwitcher(ctx, guestID); err != nil {
+			s.logger.Warn("atomic switch IDE account sync failed", "account_id", guestID, "err", err)
+			if !switchedBrowserUnderClosedGate {
 				_ = s.SwitchBrowserAccountProfile(ctx, restoreID)
 			}
-			return fmt.Errorf("原子切号切换绑定出口节点 %q 失败：%w", boundNode, err)
+			return userFacingError("原子切号同步工作区账号失败，已回滚浏览器账号", err)
 		}
 	}
 
-	// 3. Switch isolated Chromium browser profile & flush guest DNS (starts ws-browser once on target guestID).
-	if err := s.SwitchBrowserAccountProfile(ctx, guestID); err != nil {
-		return err
-	}
-
-	// 4. Synchronize IDE guest account if wired and VM is running.
-	if s.deps.IDEAccountSwitcher != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
-		if err := s.deps.IDEAccountSwitcher(ctx, guestID); err != nil {
-			s.logger.Warn("atomic switch IDE account sync skipped", "account_id", guestID, "err", err)
-		}
-	}
-
-	// 5. Record the account's active exit IP observation in the Exit IP Ledger.
+	// 5. Record the account's active exit IP observation in the Exit IP Ledger,
+	// synchronize terminal scheduling affinity, and broadcast panel state.
 	curIP, curCountry, curASN, curHosting := s.currentExitMeta()
 	m.mu.Lock()
 	m.activeBrowserAccount = guestID
+	m.lastPick = accountKey
+	clear(m.recent)
 	if curIP != "" {
 		if m.accountExitIP == nil {
 			m.accountExitIP = map[string]string{}
@@ -555,6 +970,7 @@ func (s *Service) atomicSwitchAccount(ctx context.Context, requestedID string) e
 		s.recordAccountExitIPLocked(accountKey, curIP, curCountry, curASN, curHosting, time.Now())
 	}
 	m.mu.Unlock()
+	s.publishSnapshot()
 	return nil
 }
 
@@ -573,21 +989,22 @@ func (s *Service) hasLiveTerminalForAccount(accountID string) bool {
 	return false
 }
 
-func (s *Service) mutateAccountLifecycle(action, id string) error {
+func (s *Service) mutateAccountLifecycle(ctx context.Context, action, id string) error {
 	if !core.ValidClaudeID(id) {
-		return errors.New("未找到有效的 Claude 账号 ID")
+		return badRequest("未找到有效的 Claude 账号 ID")
 	}
 	s.deps.Runtime.OpLocker().Lock()
 	defer s.deps.Runtime.OpLocker().Unlock()
 	m := &s.state
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	list, err := s.loadClaudeAccounts()
 	if err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	acct := list.find(id)
 	if acct == nil {
+		m.mu.Unlock()
 		return errors.New("未找到指定的 Claude 账号")
 	}
 	now := time.Now()
@@ -603,6 +1020,7 @@ func (s *Service) mutateAccountLifecycle(action, id string) error {
 		s.markAccountBannedInLedgerLocked(acct.ID, false, now, list.Accounts)
 	case "archive":
 		if s.hasLiveTerminalForAccount(acct.ID) {
+			m.mu.Unlock()
 			return errors.New("请先关闭该账号正在运行的终端会话，再归档账号")
 		}
 		acct.Archived = true
@@ -613,15 +1031,72 @@ func (s *Service) mutateAccountLifecycle(action, id string) error {
 		acct.ArchivedAt = 0
 	case "remove":
 		if s.hasLiveTerminalForAccount(acct.ID) {
+			m.mu.Unlock()
 			return errors.New("请先关闭该账号正在运行的终端会话，再移除账号")
 		}
 		if !acct.Archived && !acct.Banned && acct.Email != "" {
+			m.mu.Unlock()
 			return errors.New("请先归档或标记封禁后再彻底移除账号记录")
+		}
+		removedSource := acct.Source
+		removedGuestID := acct.guestID()
+		needsGuestCleanup := removedSource != "default" && core.ValidClaudeID(removedGuestID)
+		online := s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady()
+		if needsGuestCleanup && online {
+			ideActive := s.ideActiveAccountID()
+			m.mu.Unlock()
+			switchedIDE := false
+			if s.deps.IDEAccountSwitcher != nil && (ideActive == id || ideActive == removedGuestID) {
+				if ideErr := s.deps.IDEAccountSwitcher(ctx, "default"); ideErr != nil {
+					s.logger.Warn("switch active IDE account to default on remove failed", "account_id", id, "guest_id", removedGuestID, "err", ideErr)
+				} else {
+					switchedIDE = true
+				}
+			}
+			ideMatched, cleanErr := s.cleanupRemovedAccountGuestDirs(ctx, removedGuestID)
+			if cleanErr != nil {
+				return cleanErr
+			}
+			if ideMatched && !switchedIDE && s.deps.IDEAccountSwitcher != nil {
+				if ideErr := s.deps.IDEAccountSwitcher(ctx, "default"); ideErr != nil {
+					s.logger.Warn("sync active IDE account to default after guest cleanup failed", "account_id", id, "guest_id", removedGuestID, "err", ideErr)
+				}
+			}
+			m.mu.Lock()
+			list, err = s.loadClaudeAccounts()
+			if err != nil {
+				m.mu.Unlock()
+				return err
+			}
+			if list.find(id) == nil {
+				m.mu.Unlock()
+				return nil
+			}
+		} else if needsGuestCleanup {
+			// VM is stopped or unreachable: record the guest profile ID so the next
+			// VM boot / panel refresh / discovery idempotently removes guest dirs.
+			appendPendingGuestRemoval(&list, removedGuestID)
 		}
 		list.Accounts = slices.DeleteFunc(list.Accounts, func(a ClaudeAccount) bool { return a.ID == id })
 		delete(m.attempted, id)
+		delete(m.accountExitIP, id)
+		if m.lastPick == id {
+			m.lastPick = ""
+		}
+		for ws, pick := range m.recent {
+			if pick.id == id {
+				delete(m.recent, ws)
+			}
+		}
+		if removedGuestID != "" && removedGuestID != "default" && m.activeBrowserAccount == removedGuestID {
+			m.activeBrowserAccount = "default"
+		}
+		s.removeAccountFromLedgerLocked(id, removedGuestID, list.Accounts, now)
 	default:
-		return errors.New("未知账号生命周期操作")
+		m.mu.Unlock()
+		return badRequest("未知账号生命周期操作")
 	}
-	return s.saveClaudeAccounts(list)
+	err = s.saveClaudeAccounts(list)
+	m.mu.Unlock()
+	return err
 }

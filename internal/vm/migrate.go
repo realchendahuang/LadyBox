@@ -140,7 +140,21 @@ func tidyMoved(dir string) error {
 				return fs.SkipDir
 			}
 		case slices.Contains(filenames.NullifyOnClone, base):
-			return os.WriteFile(p, nil, 0o666)
+			info, err := os.Lstat(p)
+			if err != nil {
+				return err
+			}
+			if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+				return fmt.Errorf("refusing to nullify non-regular file or symlink %s", base)
+			}
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			return f.Close()
 		}
 		return nil
 	})
@@ -165,6 +179,9 @@ func copyTree(src, dst string) error {
 			l, err := os.Readlink(p)
 			if err != nil {
 				return err
+			}
+			if filepath.IsAbs(l) || !filepath.IsLocal(filepath.Clean(filepath.Join(filepath.Dir(rel), l))) {
+				return fmt.Errorf("refusing symlink pointing outside migrated VM tree: %s", rel)
 			}
 			return os.Symlink(l, t)
 		case d.Type().IsRegular():

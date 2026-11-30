@@ -12,6 +12,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 200 800;
+  size-adjust: 108%;
   src: url("@fontsource-variable/newsreader/files/newsreader-latin-ext-opsz-normal.woff2")
     format("woff2-variations");
   unicode-range:
@@ -25,6 +26,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 200 800;
+  size-adjust: 108%;
   src: url("@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2")
     format("woff2-variations");
   unicode-range:
@@ -37,6 +39,7 @@
   font-style: italic;
   font-display: swap;
   font-weight: 200 800;
+  size-adjust: 108%;
   src: url("@fontsource-variable/newsreader/files/newsreader-latin-opsz-italic.woff2")
     format("woff2-variations");
   unicode-range:

@@ -156,19 +156,23 @@ func TestRuntimeUsesRedundantBootstrapWithoutChangingBusinessDNS(t *testing.T) {
 	if err := yaml.Unmarshal(wire, &config); err != nil {
 		t.Fatal(err)
 	}
-	want := BootstrapDNSURLs()
-	if len(want) != 2 || !reflect.DeepEqual(config.DNS.Default, want) || !reflect.DeepEqual(config.DNS.Proxy, want) {
-		t.Fatal("node bootstrap did not receive only primary international DNS services", config.DNS)
+	wantDefault := BootstrapDNSURLs()
+	wantProxy := append(append([]string(nil), BootstrapDNSURLs()...), FallbackBootstrapDNSURLs()...)
+	if len(wantDefault) != 2 || !reflect.DeepEqual(config.DNS.Default, wantDefault) {
+		t.Fatal("default-nameserver did not stay on primary international DNS services", config.DNS)
 	}
-	for _, ep := range append(append([]string(nil), config.DNS.Default...), config.DNS.Proxy...) {
+	if !reflect.DeepEqual(config.DNS.Proxy, wantProxy) {
+		t.Fatal("proxy-server-nameserver did not include primary + encrypted fallback DoH services", config.DNS)
+	}
+	for _, ep := range append(append([]string(nil), config.DNS.Names...), config.DNS.Fallback...) {
 		if strings.Contains(ep, "223.5.5.5") || strings.Contains(ep, "1.12.12.12") {
-			t.Fatalf("mainland fallback DoH must not race in primary/default nameserver: %v", config.DNS)
+			t.Fatalf("business DNS must never use mainland DoH endpoints: %v", config.DNS)
 		}
 	}
 	if !reflect.DeepEqual(config.DNS.Names, []string{"https://1.1.1.1/dns-query#" + Group}) ||
 		!reflect.DeepEqual(config.DNS.Fallback, []string{"https://8.8.8.8/dns-query#" + Group}) ||
 		config.DNS.FallbackFilter.GeoIP == nil || *config.DNS.FallbackFilter.GeoIP ||
-		!reflect.DeepEqual(config.Rules, []string{"MATCH," + Group}) {
+		!reflect.DeepEqual(config.Rules, runtimeRules()) {
 		t.Fatal("bootstrap fallback changed business routing", config)
 	}
 }
@@ -381,4 +385,29 @@ func TestInfrastructureDNSTieredFallbackAndProxyNoMainland(t *testing.T) {
 			t.Fatalf("proxied subscription fetch must never contact fallback DoH, got %d calls", fallbackCalls.Load())
 		}
 	})
+}
+
+func TestFetchRejectsHTMLResponseWithClearError(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+	}{
+		{"html content-type", "text/html; charset=utf-8", "Just a moment..."},
+		{"doctype body with text/plain", "text/plain; charset=utf-8", "  <!DOCTYPE html><html><body>Cloudflare</body></html>"},
+		{"bom html tag", "application/octet-stream", "\xef\xbb\xbf<html lang=\"en\"><body>Login required</body></html>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			_, _, err := Fetch(context.Background(), srv.Client(), srv.URL+"/sub")
+			if err == nil || !strings.Contains(err.Error(), "HTML") {
+				t.Fatalf("expected clear HTML rejection error, got: %v", err)
+			}
+		})
+	}
 }

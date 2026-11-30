@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Globe2, LoaderCircle, Plug, Plus, Power } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import crabIcon from "./claude-account-crab.svg";
 import { DetectedProfile, ProfileCard } from "./features/accounts/ProfileCards";
@@ -9,7 +9,9 @@ import {
   getErrorMessage,
 } from "./features/accounts/types";
 import { InlineSelect } from "./inline-select";
-import { BTN_BASE, BTN_PRIMARY, ERROR_BANNER } from "./panel-helpers";
+import { BTN_BASE, BTN_PRIMARY, BTN_QUIET, ERROR_BANNER } from "./panel-helpers";
+import { useWorkbenchStore } from "./stores";
+import { useWindowVisibility } from "./window-visibility";
 
 export type {
   ClaudeAccountProfile,
@@ -29,10 +31,19 @@ export function ClaudeAccountsPanel({
   store,
   running,
   environmentBusy,
+  setupProxy = false,
+  visible = true,
+  onConfigureProxy,
+  onStartEnvironment,
+  activeProviderName = "",
+  onOpenProviders,
   tabs,
   login,
   onConfirm,
-}: ClaudeAccountsPanelProps) {
+}: ClaudeAccountsPanelProps & { visible?: boolean }) {
+  const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const nativeWindowVisible = useWindowVisibility();
+  const effectiveVisible = visible && storeWindowVisible && nativeWindowVisible;
   const {
     accounts,
     detected,
@@ -52,13 +63,17 @@ export function ClaudeAccountsPanel({
   const [busy, setBusy] = useState(false);
   const [requestingUsage, setRequestingUsage] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
 
   const visibleProfiles = useMemo(
     () => (detected ? [detected, ...(accounts || [])] : accounts),
     [accounts, detected],
   );
-  const environment =
-    !running || detectionStatus === "offline"
+  const accountStateLoading =
+    running && (accounts === null || (requestingUsage && detectionStatus === "offline"));
+  const environment = accountStateLoading
+    ? "loading"
+    : !running || detectionStatus === "offline"
       ? "offline"
       : detectionStatus === "update_required"
         ? "update_required"
@@ -68,6 +83,7 @@ export function ClaudeAccountsPanel({
     !usageEnvironment &&
       (usageRunning || visibleProfiles?.some((profile) => profile.usage_checking)),
   );
+  const isEmptyList = accounts?.length === 0 && !detected;
 
   const activeCounts = useMemo(() => {
     const counts = new Map<string, { all: number; fromDefault: number }>();
@@ -82,44 +98,48 @@ export function ClaudeAccountsPanel({
   }, [tabs]);
 
   useEffect(() => {
-    let requested = false;
+    if (!effectiveVisible) {
+      setRequestingUsage(false);
+      return;
+    }
     let mounted = true;
-    const openPanel = () => {
-      if (requested || document.hidden) return;
-      requested = true;
-      setRequestingUsage(running);
-      if (running) {
-        void load({ action: "usage_panel" })
-          .catch(() => {})
-          .finally(() => {
-            if (mounted) setRequestingUsage(false);
-          });
-      } else {
-        void load();
-      }
-    };
-    openPanel();
-    document.addEventListener("visibilitychange", openPanel);
+    setRequestingUsage(running);
+    if (running) {
+      void load({ action: "usage_panel" })
+        .catch(() => {})
+        .finally(() => {
+          if (mounted) setRequestingUsage(false);
+        });
+    } else {
+      void load();
+    }
     return () => {
       mounted = false;
-      document.removeEventListener("visibilitychange", openPanel);
     };
-  }, [load, running]);
+  }, [load, running, effectiveVisible]);
 
   useEffect(() => {
+    if (!effectiveVisible || !running) return;
     const timer = setInterval(
       () => {
-        if (!document.hidden) void load(undefined, true);
+        if (
+          useWorkbenchStore.getState().windowVisible &&
+          document.visibilityState !== "hidden" &&
+          window.cageWindowVisible !== false
+        ) {
+          void load(undefined, true);
+        }
       },
       checking ? 2000 : 12000,
     );
     return () => clearInterval(timer);
-  }, [load, checking]);
+  }, [load, checking, effectiveVisible, running]);
 
   const perform = async (operation: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
     setActionError("");
+    setActionNotice("");
     try {
       await operation();
     } catch (e) {
@@ -135,8 +155,8 @@ export function ClaudeAccountsPanel({
       await onConfirm({
         title: `撤销添加「${profile.label || profile.email}」？`,
         body: last
-          ? "这是列表中的最后一个账号。撤销后，新建 Claude 终端会沿用环境原有的登录。虚拟机中的资料会保留。"
-          : "此账号会从列表中移除，虚拟机中的资料会保留。",
+          ? "这是列表中的最后一个账号。撤销后，工作区将沿用环境原有的登录。隔离环境中的资料会保留。"
+          : "此账号会从列表中移除，隔离环境中的资料会保留。",
         confirm: "撤销添加",
       })
     ) {
@@ -156,12 +176,85 @@ export function ClaudeAccountsPanel({
 
   return (
     <section
-      className="claude-profiles tn-prose-cjk @container [--quota-five:var(--accent,#c6613f)] [--quota-seven:var(--success,#457a68)] w-full max-w-[720px] min-w-0 min-h-0 flex-1 flex flex-col mx-auto text-base"
+      className="claude-profiles tn-prose-cjk @container [--quota-five:var(--accent)] [--quota-seven:var(--success)] w-full min-w-0 min-h-0 flex-1 flex flex-col text-base"
       aria-label="Claude 账号管理"
     >
+      {activeProviderName ? (
+        <div
+          role="note"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[color-mix(in_srgb,var(--success)_40%,var(--line))] bg-[color-mix(in_srgb,var(--success)_6%,var(--claude-bg-elevated))] px-4 py-3 text-xs text-ink flex-none"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0 flex-1 leading-[1.5]">
+            <Plug
+              size={14}
+              strokeWidth={1.65}
+              className="text-success shrink-0"
+              aria-hidden="true"
+            />
+            <span className="text-pretty">使用「{activeProviderName}」</span>
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            {setupProxy && onConfigureProxy && (
+              <button
+                type="button"
+                className={`${BTN_QUIET} h-7 px-2.5 text-xs shrink-0`}
+                onClick={onConfigureProxy}
+              >
+                去配置代理
+              </button>
+            )}
+            {onOpenProviders && (
+              <button
+                type="button"
+                className={`${BTN_QUIET} h-7 px-2.5 text-xs shrink-0`}
+                onClick={onOpenProviders}
+              >
+                管理模型供应商
+              </button>
+            )}
+          </div>
+        </div>
+      ) : setupProxy ? (
+        <div
+          role="status"
+          className="claude-proxy-hint mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ds-card-border bg-ds-card px-4 py-3 text-xs text-ink flex-none"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Globe2
+              size={15}
+              strokeWidth={1.65}
+              className="text-accent shrink-0"
+              aria-hidden="true"
+            />
+            <span className="font-medium text-strong">未配置代理</span>
+          </div>
+          {(onConfigureProxy || onOpenProviders) && (
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              {onConfigureProxy && (
+                <button
+                  type="button"
+                  className={`${BTN_QUIET} h-7 px-2.5 text-xs shrink-0`}
+                  onClick={onConfigureProxy}
+                >
+                  去配置代理
+                </button>
+              )}
+              {onOpenProviders && (
+                <button
+                  type="button"
+                  className={`${BTN_QUIET} h-7 px-2.5 text-xs shrink-0`}
+                  onClick={onOpenProviders}
+                >
+                  前往模型供应商
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      ) : null}
       <div className="claude-toolbar grid gap-2 flex-none">
-        <details className="claude-scheduling border border-ds-card-border rounded-[12px] bg-ds-card px-4 py-1 open:max-h-[42vh] open:overflow-y-auto open:pb-3.5">
-          <summary className="cursor-pointer py-2 text-sm font-medium text-strong select-none">
+        <details className="claude-scheduling border border-ds-card-border rounded-lg bg-ds-card px-4 py-1 open:max-h-[42vh] open:overflow-y-auto open:pb-3.5">
+          <summary className="cursor-[var(--control-cursor,default)] py-2 text-sm font-medium text-strong select-none">
             调度设置 · {store.scheduling.mode === "sequential" ? "顺序优先" : "均衡分配"}
           </summary>
           <div className="claude-scheduling-fields grid grid-cols-1 @[461px]:grid-cols-2 gap-x-2.5 gap-y-2 mt-1">
@@ -188,8 +281,8 @@ export function ClaudeAccountsPanel({
               aria-label="账号优先顺序"
             >
               {accounts.map((profile, index) => (
-                <div key={profile.id} className="flex gap-2 items-center min-h-6 text-sm">
-                  <span className="flex-1 break-words">
+                <div key={profile.id} className="flex gap-2 items-center min-h-6 min-w-0 text-sm">
+                  <span className="flex-1 min-w-0 break-words tabular-nums">
                     {index + 1}. {profile.label || profile.email}
                   </span>
                   <button
@@ -249,6 +342,14 @@ export function ClaudeAccountsPanel({
           {sharedExitWarning}
         </p>
       )}
+      {actionNotice && (
+        <p
+          className="claude-profile-note mt-[5px] mb-0 text-xs text-success flex-none"
+          role="status"
+        >
+          {actionNotice}
+        </p>
+      )}
       {loginNotice && (
         <p className="claude-profile-note mt-[5px] mb-0 text-xs text-muted flex-none" role="status">
           {loginNotice}
@@ -259,34 +360,28 @@ export function ClaudeAccountsPanel({
           {detectionError}
         </p>
       )}
-      {usageUnavailable && !environment && (
+      {usageUnavailable && !environment && !setupProxy && (
         <p className="claude-profile-note mt-[5px] mb-0 text-xs text-muted flex-none" role="status">
           {usageUnavailable}
         </p>
       )}
-      {running && detectionStatus === "signed_out" && (
-        <p className="claude-profile-note mt-[5px] mb-0 text-xs text-muted flex-none">
-          普通终端尚未登录 Claude 订阅。可在其中运行 <code>claude auth login</code>
-          ，登录后会在这里出现。
-        </p>
-      )}
-      <div className="claude-list-heading flex items-center justify-between flex-wrap gap-2 my-2.5 mb-2 flex-none">
+      <div className="claude-list-heading flex items-center justify-between flex-wrap gap-2 my-3 mb-2 flex-none">
         <div className="claude-list-title flex items-center flex-wrap gap-2 min-w-0">
           <h4 className="flex items-center gap-1.5 m-0 text-base font-medium text-strong">
             账号列表{" "}
-            <span className="px-2 py-px rounded-pill bg-ds-control-bg text-muted font-mono tabular-nums text-xs font-medium leading-normal">
+            <span className="px-2 py-px rounded-full bg-ds-control-bg text-muted font-mono tabular-nums text-xs font-medium leading-normal">
               {visibleProfiles?.length ?? "—"}
             </span>
           </h4>
           {requestingUsage || checking ? (
             <small className="text-muted text-xs" role="status">
-              {requestingUsage ? "正在请求账号用量…" : "正在查询账号用量…"}
+              {requestingUsage ? "正在请求用量…" : "正在查询用量…"}
             </small>
           ) : (
             accounts &&
             accounts.length > 0 && (
               <small className="text-muted text-xs tabular-nums">
-                {accounts.filter((a) => a.enabled).length} 个启用调度
+                {accounts.filter((a) => a.enabled).length} 个启用
               </small>
             )
           )}
@@ -296,27 +391,84 @@ export function ClaudeAccountsPanel({
             type="button"
             className={`${BTN_PRIMARY} px-2 @[391px]:px-3.5 flex-none`}
             disabled={busy || environmentBusy || Boolean(environment)}
+            title={
+              environment === "loading"
+                ? "正在加载账号状态…"
+                : environment === "offline"
+                  ? "请先启动隔离环境后再登录新账号"
+                  : environment === "update_required"
+                    ? "请先完成环境组件更新后再登录新账号"
+                    : environmentBusy
+                      ? "环境任务执行中，请稍候"
+                      : undefined
+            }
             onClick={() => perform(() => login())}
           >
-            <Plus size={14} strokeWidth={1.65} />
-            登录新账号
+            {environment === "loading" ? (
+              <LoaderCircle
+                size={13}
+                strokeWidth={1.65}
+                className="spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+            ) : (
+              <Plus size={14} strokeWidth={1.65} />
+            )}
+            {environment === "loading" ? "正在加载账号状态…" : "登录新账号"}
           </button>
         </div>
       </div>
       <section
-        className="claude-profile-list flex-1 min-h-24 overflow-y-auto overscroll-y-contain [scrollbar-width:thin] [scrollbar-color:var(--focus)_transparent] [scrollbar-gutter:stable] p-[1px_3px_4px_1px] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1"
+        className="claude-profile-list flex-1 min-h-24 overflow-y-auto overscroll-y-contain py-0.5 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1"
         aria-label="账号列表"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable region requires keyboard focusability for scrolling
         tabIndex={0}
       >
-        {accounts === null && !error && <p role="status">正在读取账号…</p>}
-        {accounts?.length === 0 && !detected && (
-          <div className="claude-profile-empty text-center border border-dashed border-ds-card-border rounded-lg px-3 py-6">
+        {accounts === null && !error && (
+          <p
+            role="status"
+            className="flex items-center justify-center gap-2 py-6 m-0 text-xs text-muted"
+          >
+            <LoaderCircle
+              size={14}
+              className="spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            正在读取账号…
+          </p>
+        )}
+        {isEmptyList && (
+          <div className="claude-profile-empty text-center border border-dashed border-ds-card-border rounded-lg px-5 py-6 space-y-2">
             <img src={crabIcon} alt="" className="w-8 mx-auto" />
-            <p className="my-1 text-base font-medium">尚无已加入调度的账号</p>
+            <p className="my-1 text-base font-medium text-strong">暂无账号</p>
+            {(!running && onStartEnvironment) ||
+            (!setupProxy && !activeProviderName && onOpenProviders) ? (
+              <div className="pt-1 flex items-center justify-center gap-2 flex-wrap">
+                {!running && onStartEnvironment && (
+                  <button
+                    type="button"
+                    className={`${BTN_PRIMARY} min-h-control-sm h-8 px-3.5 text-xs`}
+                    disabled={busy || environmentBusy}
+                    onClick={() => void onStartEnvironment()}
+                  >
+                    <Power size={13} strokeWidth={1.65} aria-hidden="true" />
+                    立即启动环境
+                  </button>
+                )}
+                {!setupProxy && !activeProviderName && onOpenProviders && (
+                  <button
+                    type="button"
+                    className={`${BTN_QUIET} h-8 px-3 text-xs`}
+                    onClick={onOpenProviders}
+                  >
+                    前往模型供应商
+                  </button>
+                )}
+              </div>
+            ) : null}
           </div>
         )}
-        <QuotaClock accounts={visibleProfiles}>
+        <QuotaClock accounts={visibleProfiles} active={effectiveVisible && running}>
           {detected && (
             <DetectedProfile
               key={detected.identity || detected.email}
@@ -339,6 +491,8 @@ export function ClaudeAccountsPanel({
               change={load}
               login={login}
               cancelDraft={cancelDraft}
+              onConfirm={onConfirm}
+              onSwitchDone={setActionNotice}
               exitNodes={exitNodes}
               activeExitNode={activeExitNode}
               activeBrowserAccount={activeBrowserAccount}

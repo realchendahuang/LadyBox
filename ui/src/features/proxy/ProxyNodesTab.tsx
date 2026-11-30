@@ -3,6 +3,8 @@ import {
   ArrowRight,
   Check,
   Download,
+  FileText,
+  Globe2,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -14,9 +16,17 @@ import {
 import { Fragment } from "react";
 import type { components } from "../../api/schema";
 import { InlineSelect } from "../../inline-select";
-import { BTN_BASE, BTN_ICON, BTN_PRIMARY, ERROR_BANNER, FIELD_HELP } from "../../panel-helpers";
+import {
+  BTN_BASE,
+  BTN_ICON,
+  BTN_PRIMARY,
+  BTN_TEXT,
+  ERROR_BANNER,
+  FIELD_HELP,
+} from "../../panel-helpers";
 import { SafetyMessage } from "../../safety-message";
-import type { FlatProxyNode, ProxyView } from "./types";
+import { SettingsSegmented } from "../settings/SettingsPrimitives";
+import type { FlatProxyNode, ProxyView, SourceMode } from "./types";
 
 export type ProxyPurityReport = components["schemas"]["PurityReport"];
 export type ProxyNodeSortMode = "default" | "delay" | "purity";
@@ -36,6 +46,8 @@ export interface ProxyNodesTabProps {
   purities?: Record<string, ProxyPurityReport>;
   probingPurityId?: string;
   measuring?: boolean;
+  measuringIds?: ReadonlySet<string>;
+  measureProgress?: { done: number; total: number } | null;
   sortMode?: ProxyNodeSortMode;
   busy: boolean;
   pending: string;
@@ -49,7 +61,8 @@ export interface ProxyNodesTabProps {
   onMeasure: (ids: string[]) => Promise<void>;
   onCancelMeasure?: () => void;
   onProbePurity?: (nodeId: string) => Promise<void>;
-  onOpenAddSource: () => void;
+  onCancelProbePurity?: () => void;
+  onOpenAddSource: (initialMode?: SourceMode) => void;
 }
 
 /** Proxy node selector, chain builder, search bar, and HTTP delay test panel. */
@@ -68,6 +81,8 @@ export function ProxyNodesTab({
   purities = {},
   probingPurityId = "",
   measuring = false,
+  measuringIds,
+  measureProgress = null,
   sortMode = "default",
   busy,
   pending,
@@ -81,6 +96,7 @@ export function ProxyNodesTab({
   onMeasure,
   onCancelMeasure,
   onProbePurity,
+  onCancelProbePurity,
   onOpenAddSource,
 }: ProxyNodesTabProps) {
   const exitHopId = route.at(-1) ?? "";
@@ -95,40 +111,30 @@ export function ProxyNodesTab({
     <>
       {showRouteCard && (
         <section
-          className="proxy-route border border-ds-card-border rounded-[14px] px-5 py-4 mb-3.5 bg-[var(--claude-bg-elevated)] shadow-xs"
+          className="proxy-route border border-ds-card-border rounded-lg px-5 py-4 mb-3.5 bg-[var(--claude-bg-elevated)] shadow-xs"
           aria-labelledby="proxy-route-title"
         >
           <div className="proxy-route-heading flex justify-between items-center gap-2 max-[640px]:items-start max-[640px]:flex-col">
             <h4 id="proxy-route-title" className="m-0 text-base font-medium text-strong">
               连接链路
             </h4>
-            <fieldset
-              className="proxy-route-mode inline-flex min-w-0 m-0 shrink-0 gap-0.5 p-0.5 bg-ds-control-bg border border-ds-card-border rounded-md"
-              aria-label="连接方式"
-            >
-              <button
-                type="button"
-                className="min-h-[24px] border-0 rounded-sm px-2.5 py-0.5 text-xs cursor-pointer disabled:cursor-default aria-pressed:bg-paper aria-pressed:text-strong aria-pressed:font-medium aria-pressed:shadow-xs not-aria-pressed:bg-transparent not-aria-pressed:text-muted"
-                aria-pressed={route.length === 1}
-                disabled={busy}
-                onClick={() => onRouteDraftChange([exitHopId])}
-              >
-                单节点
-              </button>
-              <button
-                type="button"
-                className="min-h-[24px] border-0 rounded-sm px-2.5 py-0.5 text-xs cursor-pointer disabled:cursor-default aria-pressed:bg-paper aria-pressed:text-strong aria-pressed:font-medium aria-pressed:shadow-xs not-aria-pressed:bg-transparent not-aria-pressed:text-muted"
-                aria-pressed={route.length > 1}
-                disabled={busy}
-                onClick={() => {
-                  if (route.length === 1) {
-                    onRouteDraftChange(["", route[0] ?? ""]);
-                  }
-                }}
-              >
-                链式代理
-              </button>
-            </fieldset>
+            <SettingsSegmented
+              ariaLabel="连接方式"
+              value={route.length > 1 ? "chain" : "single"}
+              disabled={busy}
+              className="proxy-route-mode shrink-0"
+              options={[
+                { value: "single", label: "单节点" },
+                { value: "chain", label: "链式代理" },
+              ]}
+              onChange={(next) => {
+                if (next === "single") {
+                  onRouteDraftChange([exitHopId]);
+                } else if (route.length === 1) {
+                  onRouteDraftChange(["", route[0] ?? ""]);
+                }
+              }}
+            />
           </div>
 
           <ol className="proxy-route-hops list-none p-0 my-2 mx-0">
@@ -223,11 +229,11 @@ export function ProxyNodesTab({
 
           {route.length > 1 && (
             <section
-              className="proxy-route-preview flex items-center flex-wrap gap-[5px] border-t border-line pt-2 mb-2 text-xs text-muted [overflow-wrap:anywhere]"
+              className="proxy-route-preview flex items-center flex-wrap gap-[5px] border-t border-line pt-2 text-xs text-muted [overflow-wrap:anywhere]"
               aria-label="待应用链路"
             >
               <Route size={13} aria-hidden="true" />
-              <span>Lady Box</span>
+              <span>LadyBox</span>
               {(() => {
                 const seen = new Map<string, number>();
                 return route.map((id) => {
@@ -246,56 +252,12 @@ export function ProxyNodesTab({
               <span>目标网站</span>
             </section>
           )}
-
-          <div className="proxy-route-actions flex justify-between items-center gap-2 pt-2 border-t border-line max-[640px]:items-start max-[640px]:flex-col">
-            <span aria-live="polite" className="text-muted text-xs">
-              {routeChanged ? "有未应用的代理修改" : ""}
-            </span>
-            <div className="flex gap-1.5 shrink-0 max-[640px]:w-full">
-              {routeDraft !== null && (
-                <button
-                  type="button"
-                  className={BTN_BASE}
-                  disabled={busy}
-                  onClick={() => onRouteDraftChange(null)}
-                >
-                  撤销修改
-                </button>
-              )}
-              <button
-                type="button"
-                className={routeChanged || !proxy.active ? BTN_PRIMARY : BTN_BASE}
-                disabled={busy || !proxy.core_available || !routeValid}
-                onClick={() => void onApplyRoute(route)}
-              >
-                {pending === "route" ? (
-                  <LoaderCircle size={13} className="spin" />
-                ) : !routeChanged && proxy.active ? (
-                  <RefreshCw size={13} />
-                ) : (
-                  <Check size={13} />
-                )}
-                {routeChanged || !proxy.active ? "应用代理" : "重新应用"}
-              </button>
-            </div>
-          </div>
-
-          {proxy.route_error && (
-            <p role="alert" className="proxy-source-error text-xs text-danger block mt-1">
-              <SafetyMessage message={proxy.route_error} />
-            </p>
-          )}
-          {activeError && (
-            <div role="alert" className={ERROR_BANNER}>
-              <SafetyMessage message={activeError} />
-            </div>
-          )}
         </section>
       )}
 
       {allNodes.length > 0 && (
         <div className="proxy-toolbar flex items-center gap-1.5 my-2 flex-wrap [&_.inline-select]:max-w-[150px]">
-          <label className="proxy-search flex flex-row flex-1 min-w-[140px] items-center gap-1.5 m-0 px-2.5 h-control-md border border-ds-card-border rounded-md bg-input text-muted focus-within:border-strong/35">
+          <label className="proxy-search flex flex-row flex-1 min-w-[140px] items-center gap-1.5 m-0 px-2.5 h-control-md border border-[var(--claude-border-strong)] rounded-md bg-input text-muted transition-[border-color,box-shadow] duration-[80ms] hover:border-[var(--claude-border-primary)] focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/30">
             <Search size={13} />
             <input
               aria-label="搜索节点"
@@ -331,41 +293,85 @@ export function ProxyNodesTab({
             </InlineSelect>
           )}
           {measuring && onCancelMeasure ? (
-            <button type="button" className={BTN_BASE} onClick={onCancelMeasure}>
-              <X size={13} />
-              取消测速
+            <button type="button" className={`${BTN_BASE} tabular-nums`} onClick={onCancelMeasure}>
+              <LoaderCircle
+                size={13}
+                className="spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              {measureProgress && measureProgress.total > 1
+                ? `取消测速（${measureProgress.done}/${measureProgress.total}）`
+                : "取消测速"}
             </button>
           ) : (
             <button
               type="button"
               className={BTN_BASE}
               disabled={busy || !proxy.running || !nodes.length}
-              title="检测 HTTP 往返延迟（不阻塞页面操作）"
+              title={
+                busy
+                  ? "当前有任务正在执行，请稍候"
+                  : !proxy.running
+                    ? "请先应用代理节点并启动代理核心后再测速"
+                    : !nodes.length
+                      ? "当前筛选结果为空，无法测速"
+                      : "检测 HTTP 往返延迟（不阻塞页面操作）"
+              }
               onClick={() => void onMeasure(nodes.map((n) => n.id))}
             >
               <Activity size={13} />
               测速
             </button>
           )}
-          {onProbePurity && proxy.selected && (
+          {probingPurityId && onCancelProbePurity ? (
             <button
               type="button"
               className={BTN_BASE}
-              disabled={busy || !proxy.running || Boolean(probingPurityId)}
-              title="体检当前出口的 Claude 友好度、三路一致与住宅/机房属性"
-              onClick={() => {
-                if (proxy.selected) void onProbePurity(proxy.selected);
-              }}
+              title="取消当前正在进行的纯净度体检"
+              onClick={onCancelProbePurity}
             >
-              {probingPurityId === proxy.selected ? (
-                <LoaderCircle size={13} className="spin" />
-              ) : (
-                <ShieldCheck size={13} />
-              )}
-              纯净度体检
+              <LoaderCircle
+                size={13}
+                className="spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              取消体检
             </button>
+          ) : (
+            onProbePurity &&
+            proxy.selected && (
+              <button
+                type="button"
+                className={BTN_BASE}
+                disabled={busy || !proxy.running || Boolean(probingPurityId)}
+                title={
+                  busy
+                    ? "当前有任务正在执行，请稍候"
+                    : !proxy.running
+                      ? "请先应用代理节点并启动代理核心后再体检"
+                      : probingPurityId
+                        ? "正在体检其他节点，请稍候"
+                        : "体检当前出口的 Claude 友好度、三路一致与住宅/机房属性"
+                }
+                onClick={() => {
+                  if (proxy.selected) void onProbePurity(proxy.selected);
+                }}
+              >
+                {probingPurityId === proxy.selected ? (
+                  <LoaderCircle size={13} className="spin motion-reduce:animate-none" />
+                ) : (
+                  <ShieldCheck size={13} />
+                )}
+                纯净度体检
+              </button>
+            )
           )}
-          <button type="button" className={BTN_BASE} disabled={busy} onClick={onOpenAddSource}>
+          <button
+            type="button"
+            className={BTN_BASE}
+            disabled={busy}
+            onClick={() => onOpenAddSource("url")}
+          >
             <Plus size={13} />
             添加来源
           </button>
@@ -375,11 +381,20 @@ export function ProxyNodesTab({
       {(() => {
         const selectedPurity = proxy.selected ? purities[proxy.selected] : undefined;
         if (!selectedPurity) return null;
+        const isFullPurity = Boolean(selectedPurity.active_node);
+        const latencyParts = [
+          selectedPurity.claude_latency_ms > 0
+            ? `Claude ${selectedPurity.claude_latency_ms} ms`
+            : "",
+          selectedPurity.anthropic_latency_ms > 0
+            ? `API ${selectedPurity.anthropic_latency_ms} ms`
+            : "",
+        ].filter(Boolean);
         return (
-          <div className="mb-2 rounded-[10px] border border-ds-card-border bg-paper px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-2 rounded-lg border border-ds-card-border bg-paper px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
               <span
-                className={`px-1.5 py-0.5 rounded-full font-mono text-[11px] ${
+                className={`px-2 py-0.5 rounded-full font-mono tabular-nums text-xs ${
                   selectedPurity.verdict === "recommended"
                     ? "bg-success/15 text-success"
                     : selectedPurity.verdict === "blocked"
@@ -387,45 +402,54 @@ export function ProxyNodesTab({
                       : "bg-warning/15 text-warning"
                 }`}
               >
-                纯净度 {selectedPurity.purity_score} 分
+                {isFullPurity
+                  ? `完整体检 ${selectedPurity.purity_score}/100`
+                  : `仅测连通 ${selectedPurity.purity_score}/60`}
               </span>
               {selectedPurity.country_code && (
                 <span className="text-strong font-medium">
                   {selectedPurity.country_code}
                   {selectedPurity.exit_class === "residential"
-                    ? " · 住宅ISP"
+                    ? " · 住宅 ISP"
                     : selectedPurity.exit_class === "clean"
                       ? " · 干净原生"
                       : selectedPurity.exit_class === "hosting"
-                        ? ` · 机房${selectedPurity.hosting_provider ? `(${selectedPurity.hosting_provider})` : ""}`
+                        ? ` · 机房${selectedPurity.hosting_provider ? `（${selectedPurity.hosting_provider}）` : ""}`
                         : ""}
                 </span>
               )}
               <span className="text-muted truncate">{selectedPurity.summary}</span>
             </div>
-            <span className="text-[11px] text-muted tabular-nums shrink-0">
-              Claude{" "}
-              {selectedPurity.claude_latency_ms > 0 ? `${selectedPurity.claude_latency_ms}ms` : "—"}{" "}
-              · API{" "}
-              {selectedPurity.anthropic_latency_ms > 0
-                ? `${selectedPurity.anthropic_latency_ms}ms`
-                : "—"}
-            </span>
+            {latencyParts.length > 0 && (
+              <span className="text-2xs text-muted tabular-nums shrink-0">
+                {latencyParts.join(" · ")}
+              </span>
+            )}
           </div>
         );
       })()}
 
       {!allNodes.length ? (
-        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-2 border border-dashed border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)]/60 text-center [&_p]:text-xs [&_p]:text-muted [&_p]:m-0">
-          <Download size={20} />
-          <strong>添加第一份节点来源</strong>
-          <button type="button" className={BTN_PRIMARY} onClick={onOpenAddSource}>
-            <Plus size={14} />
-            添加来源
-          </button>
+        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-3 border border-dashed border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)]/60 text-center">
+          <Download size={20} className="text-muted" aria-hidden="true" />
+          <strong className="block text-sm font-medium text-strong">添加第一份代理来源</strong>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button type="button" className={BTN_PRIMARY} onClick={() => onOpenAddSource("url")}>
+              <Globe2 size={14} aria-hidden="true" />
+              导入订阅链接
+            </button>
+            <button type="button" className={BTN_BASE} onClick={() => onOpenAddSource("file")}>
+              <FileText size={14} aria-hidden="true" />
+              导入配置文件
+            </button>
+            <button type="button" className={BTN_BASE} onClick={() => onOpenAddSource("manual")}>
+              <Plus size={14} aria-hidden="true" />
+              手动添加节点
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="proxy-node-list max-h-[280px] overflow-y-auto border border-ds-card-border rounded-[14px] bg-[var(--claude-bg-elevated)] shadow-xs">
+        <div className="proxy-node-list max-h-[280px] overflow-y-auto border border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)] shadow-xs">
           {nodes.map((n) => {
             const isSelectedExit = n.id === exitHopId;
             const isTransit = transitHopIds.includes(n.id);
@@ -438,7 +462,7 @@ export function ProxyNodesTab({
               >
                 <button
                   type="button"
-                  className="proxy-node-choice flex justify-start items-center gap-2 flex-1 min-w-0 min-h-[32px] py-1 px-2.5 border-0 rounded-none bg-transparent text-left text-inherit cursor-pointer enabled:hover:bg-hover disabled:cursor-default"
+                  className="proxy-node-choice flex justify-start items-center gap-2 flex-1 min-w-0 min-h-[32px] py-1 px-2.5 border-0 rounded-none bg-transparent text-left text-inherit cursor-[var(--control-cursor,pointer)] enabled:hover:bg-hover disabled:cursor-default"
                   disabled={busy || !proxy.core_available || isTransit}
                   title={isTransit ? "此节点已用作中转" : "选为最终出口，点击应用代理后生效"}
                   onClick={() => updateHop(route.length - 1, n.id)}
@@ -454,107 +478,209 @@ export function ProxyNodesTab({
                   >
                     {isSelectedExit && <Check size={10} />}
                   </span>
-                  <strong className="proxy-node-name text-sm font-medium text-strong overflow-hidden text-ellipsis whitespace-nowrap">
+                  <strong
+                    className="proxy-node-name text-sm font-medium text-strong overflow-hidden text-ellipsis whitespace-nowrap"
+                    title={n.name}
+                  >
                     {n.name}
                   </strong>
-                  <small className="proxy-node-meta ml-auto text-muted text-xs whitespace-nowrap max-[640px]:hidden">
+                  <small
+                    className="proxy-node-meta ml-auto max-w-[140px] truncate text-muted text-xs max-[640px]:hidden"
+                    title={`${n.source} · ${n.type.toUpperCase()}`}
+                  >
                     {n.source} · {n.type.toUpperCase()}
                   </small>
                 </button>
                 {savedRoute.includes(n.id) && (
-                  <span className="proxy-node-role py-px px-1.5 rounded-md bg-chrome-dark text-muted text-2xs whitespace-nowrap">
+                  <span className="proxy-node-role py-px px-1.5 rounded-sm bg-chrome-dark text-muted text-xs whitespace-nowrap">
                     {n.id === proxy.selected ? "出口" : "中转"}
                   </span>
                 )}
                 {(() => {
                   const nodePurity = purities[n.id];
                   if (!nodePurity) return null;
+                  const isFull = Boolean(nodePurity.active_node);
+                  const classPrefix = isFull
+                    ? nodePurity.exit_class === "residential"
+                      ? "住宅 "
+                      : nodePurity.exit_class === "clean"
+                        ? "原生 "
+                        : nodePurity.exit_class === "hosting"
+                          ? "机房 "
+                          : "完整 "
+                    : "仅测连通 ";
                   return (
                     <span
-                      className={`py-px px-1.5 rounded-md text-[10px] font-mono tabular-nums whitespace-nowrap ${
+                      className={`py-px px-1.5 rounded-sm text-xs font-mono tabular-nums whitespace-nowrap ${
                         nodePurity.verdict === "recommended"
                           ? "bg-success/15 text-success"
                           : nodePurity.verdict === "blocked"
                             ? "bg-danger/15 text-danger"
                             : "bg-chrome-dark text-muted"
                       }`}
-                      title={nodePurity.summary}
+                      title={
+                        isFull
+                          ? `完整体检（满分 100）：${nodePurity.summary}`
+                          : `仅测连通（满分 60；应用为当前出口后可测完整 100 分纯净度）：${nodePurity.summary}`
+                      }
                     >
-                      {nodePurity.exit_class === "residential"
-                        ? "住宅 "
-                        : nodePurity.exit_class === "clean"
-                          ? "原生 "
-                          : nodePurity.exit_class === "hosting"
-                            ? "机房 "
-                            : ""}
-                      {nodePurity.purity_score}分
+                      {classPrefix}
+                      {nodePurity.purity_score}/{isFull ? 100 : 60}
                     </span>
                   );
                 })()}
-                <span className="proxy-delay text-xs text-muted tabular-nums whitespace-nowrap min-w-[38px] text-right">
-                  {delays[n.id] || "—"}
-                </span>
-                {onProbePurity && (
-                  <button
-                    type="button"
-                    className={`${BTN_ICON} w-6 h-6 flex-none`}
-                    aria-label={`体检纯净度 ${n.name}`}
-                    title="检测此节点的 Claude 友好度与纯净度"
-                    disabled={busy || !proxy.running || Boolean(probingPurityId)}
-                    onClick={() => void onProbePurity(n.id)}
-                  >
-                    {probingPurityId === n.id ? (
-                      <LoaderCircle size={12} className="spin" />
-                    ) : (
-                      <ShieldCheck size={13} />
-                    )}
-                  </button>
+                {delays[n.id] && (
+                  <span className="proxy-delay text-xs text-muted tabular-nums whitespace-nowrap text-right">
+                    {delays[n.id]}
+                  </span>
                 )}
+                {onProbePurity &&
+                  (probingPurityId === n.id && onCancelProbePurity ? (
+                    <button
+                      type="button"
+                      className={`${BTN_ICON} w-6 h-6 flex-none`}
+                      aria-label={`取消体检 ${n.name}`}
+                      title="取消正在进行的纯净度体检"
+                      onClick={onCancelProbePurity}
+                    >
+                      <LoaderCircle
+                        size={12}
+                        className="spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`${BTN_ICON} w-6 h-6 flex-none`}
+                      aria-label={`体检纯净度 ${n.name}`}
+                      title={
+                        busy
+                          ? "当前有任务正在执行，请稍候"
+                          : !proxy.running
+                            ? "请先启动代理核心后再体检"
+                            : probingPurityId
+                              ? "正在体检中，请先等待完成或取消体检"
+                              : "检测此节点的 Claude 友好度与纯净度"
+                      }
+                      disabled={busy || !proxy.running || Boolean(probingPurityId)}
+                      onClick={() => void onProbePurity(n.id)}
+                    >
+                      {probingPurityId === n.id ? (
+                        <LoaderCircle
+                          size={12}
+                          className="spin motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ShieldCheck size={13} aria-hidden="true" />
+                      )}
+                    </button>
+                  ))}
                 <button
                   type="button"
                   className={`${BTN_ICON} proxy-speed-btn w-6 h-6 flex-none`}
                   aria-label={`测速 ${n.name}`}
-                  title="检测此节点的 HTTP 往返延迟"
-                  disabled={busy || !proxy.running}
+                  title={
+                    busy
+                      ? "当前有任务正在执行，请稍候"
+                      : !proxy.running
+                        ? "请先启动代理核心后再测速"
+                        : measuring
+                          ? "正在测速中，请稍候"
+                          : "检测此节点的 HTTP 往返延迟"
+                  }
+                  disabled={busy || !proxy.running || measuring}
                   onClick={() => void onMeasure([n.id])}
                 >
-                  <Activity size={13} />
+                  {measuringIds?.has(n.id) ? (
+                    <LoaderCircle
+                      size={12}
+                      className="spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Activity size={13} aria-hidden="true" />
+                  )}
                 </button>
               </div>
             );
           })}
           {!nodes.length && (
-            <p className={`${FIELD_HELP} proxy-no-match p-3 m-0 text-center`}>
-              没有符合搜索条件的节点。
-            </p>
+            <div className="proxy-no-match p-4 text-center space-y-1.5">
+              <p className={`${FIELD_HELP} m-0`}>没有符合搜索条件的节点。</p>
+              {(search || source) && (
+                <button
+                  type="button"
+                  className={BTN_TEXT}
+                  onClick={() => {
+                    onSearchChange("");
+                    onSourceChange("");
+                  }}
+                >
+                  清空筛选
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
 
-      {!showRouteCard && allNodes.length > 0 && (
-        <div className="flex items-center justify-between gap-2 mt-3">
-          <div className="min-w-0 flex-1">
-            {(proxy.route_error || activeError) && (
-              <p role="alert" className="text-xs text-danger m-0">
-                <SafetyMessage message={activeError || proxy.route_error} />
-              </p>
+      {allNodes.length > 0 && (
+        <div
+          className={`proxy-apply-bar proxy-route-actions sticky bottom-2 z-10 mt-3 flex items-center justify-between gap-2.5 rounded-lg border px-4 py-2.5 backdrop-blur-md transition-[border-color,box-shadow,background-color] duration-150 max-[640px]:items-start max-[640px]:flex-col ${
+            routeChanged || !proxy.active
+              ? "border-[color-mix(in_srgb,var(--accent)_42%,var(--ds-card-border))] bg-[color-mix(in_srgb,var(--claude-bg-elevated)_94%,transparent)] shadow-sm"
+              : "border-ds-card-border bg-[color-mix(in_srgb,var(--claude-bg-elevated)_90%,transparent)] shadow-xs"
+          }`}
+        >
+          <span aria-live="polite" className="min-w-0 flex-1 truncate text-xs text-muted">
+            {routeChanged
+              ? `待应用：${route.map(routeName).join(" → ")}`
+              : !proxy.active && exitHopId
+                ? `已选：${routeName(exitHopId)}`
+                : exitHopId
+                  ? `当前：${routeName(exitHopId)}`
+                  : "未选择节点"}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0 max-[640px]:w-full">
+            {routeDraft !== null && (
+              <button
+                type="button"
+                className={BTN_BASE}
+                disabled={busy}
+                onClick={() => onRouteDraftChange(null)}
+              >
+                撤销修改
+              </button>
             )}
+            <button
+              type="button"
+              className={routeChanged || !proxy.active ? BTN_PRIMARY : BTN_BASE}
+              disabled={busy || !proxy.core_available || !routeValid}
+              onClick={() => void onApplyRoute(route)}
+            >
+              {pending === "route" ? (
+                <LoaderCircle size={13} className="spin" />
+              ) : !routeChanged && proxy.active ? (
+                <RefreshCw size={13} />
+              ) : (
+                <Check size={13} />
+              )}
+              {routeChanged || !proxy.active ? "应用代理" : "重新应用"}
+            </button>
           </div>
-          <button
-            type="button"
-            className={routeChanged || !proxy.active ? BTN_PRIMARY : BTN_BASE}
-            disabled={busy || !proxy.core_available || !routeValid}
-            onClick={() => void onApplyRoute(route)}
-          >
-            {pending === "route" ? (
-              <LoaderCircle size={13} className="spin" />
-            ) : !routeChanged && proxy.active ? (
-              <RefreshCw size={13} />
-            ) : (
-              <Check size={13} />
-            )}
-            {routeChanged || !proxy.active ? "应用代理" : "重新应用"}
-          </button>
+        </div>
+      )}
+
+      {allNodes.length > 0 && proxy.route_error && (
+        <p role="alert" className="proxy-source-error text-xs text-danger block mt-2">
+          <SafetyMessage message={proxy.route_error} />
+        </p>
+      )}
+      {allNodes.length > 0 && activeError && (
+        <div role="alert" className={ERROR_BANNER}>
+          <SafetyMessage message={activeError} />
         </div>
       )}
     </>

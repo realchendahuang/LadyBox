@@ -1,6 +1,10 @@
 package managedproxy
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestLinuxPhysicalRouteSkipsTUNAndUsesLowestMetric(t *testing.T) {
 	const routes = `Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT
@@ -27,5 +31,55 @@ eth4 00000000 0100000A 0003 0 0 1 0000FFFF 0 0 0
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestLinuxPhysicalBackedInterfaceAllowsBridgeBondVLANAndRejectsVirtual(t *testing.T) {
+	sysNet := t.TempDir()
+	mk := func(rel string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(sysNet, rel), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch := func(rel string) {
+		t.Helper()
+		p := filepath.Join(sysNet, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Physical NIC eth0
+	mk("eth0/device")
+	// VLAN eth0.100 -> lower_eth0
+	mk("eth0.100/lower_eth0")
+	// Bond bond0 -> lower_eth0
+	mk("bond0/lower_eth0")
+	// Host bridge br0 -> brif/bond0 (nested bridge over bond over physical NIC)
+	mk("br0/brif/bond0")
+	// Pure virtual Docker bridge docker0 -> brif/veth123 (no device)
+	mk("veth123")
+	mk("docker0/brif/veth123")
+	// TUN / WireGuard interfaces
+	touch("tun0/tun_flags")
+	mk("wg0")
+
+	for iface, want := range map[string]bool{
+		"eth0":     true,
+		"eth0.100": true,
+		"bond0":    true,
+		"br0":      true,
+		"docker0":  false,
+		"veth123":  false,
+		"tun0":     false,
+		"wg0":      false,
+	} {
+		got := isLinuxPhysicalBackedInterface(sysNet, iface, 0, map[string]bool{})
+		if got != want {
+			t.Errorf("isLinuxPhysicalBackedInterface(%q) = %v, want %v", iface, got, want)
+		}
 	}
 }

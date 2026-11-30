@@ -1,6 +1,21 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { animateMock } = vi.hoisted(() => ({
+  animateMock: vi.fn(),
+}));
+
+vi.mock("motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("motion")>();
+  return {
+    ...actual,
+    animate: (...args: unknown[]) => animateMock(...args),
+  };
+});
+
 import {
+  AnimatedPill,
+  AnimatedView,
   isReducedMotionActive,
   MotionRoot,
   type ReducedMotionMode,
@@ -59,6 +74,7 @@ function MotionProbe({ mode }: { mode?: ReducedMotionMode }) {
 describe("motion reduced-motion propagation", () => {
   afterEach(() => {
     delete document.documentElement.dataset.reducedMotion;
+    animateMock.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -116,5 +132,130 @@ describe("motion reduced-motion propagation", () => {
       mql.dispatchChange(false);
     });
     expect(screen.getByTestId("reduced-state")).toHaveTextContent("animated");
+  });
+});
+
+describe("MotionRoot single-engine tactile press", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.reducedMotion;
+    animateMock.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it("skips CSS-pressed buttons, full-width rows, select triggers, collapsibles, and wide controls", () => {
+    installReducedMotionMedia(false);
+
+    render(
+      <MotionRoot reducedMotion="never">
+        <button type="button" className="claude-spring-press">
+          CSS按压按钮
+        </button>
+        <button type="button" className="inline-select-trigger">
+          下拉触发器
+        </button>
+        <button type="button" aria-expanded={false}>
+          折叠头
+        </button>
+        <button type="button" className="w-full">
+          全宽行按钮
+        </button>
+        <button type="button" data-testid="wide-btn">
+          宽按钮
+        </button>
+      </MotionRoot>,
+    );
+
+    const wideBtn = screen.getByTestId("wide-btn");
+    vi.spyOn(wideBtn, "getBoundingClientRect").mockReturnValue({
+      width: 320,
+      height: 36,
+      top: 0,
+      left: 0,
+      right: 320,
+      bottom: 36,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    for (const btn of screen.getAllByRole("button")) {
+      fireEvent.pointerDown(btn, { button: 0, pointerType: "mouse" });
+      fireEvent.pointerUp(window);
+    }
+
+    expect(animateMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves original inline transform across rapid repeated presses without drift", async () => {
+    installReducedMotionMedia(false);
+    const finishResolvers: Array<() => void> = [];
+    animateMock.mockImplementation((target: unknown, keyframes: unknown) => {
+      const el = target as HTMLElement;
+      if (keyframes && typeof keyframes === "object" && "scale" in keyframes) {
+        el.style.transform = `scale(${String((keyframes as { scale: number }).scale)})`;
+      }
+      let resolveFinished!: () => void;
+      const finished = new Promise<void>((resolve) => {
+        resolveFinished = resolve;
+      });
+      finishResolvers.push(resolveFinished);
+      return {
+        stop: vi.fn(),
+        finished,
+      };
+    });
+
+    render(
+      <MotionRoot reducedMotion="never">
+        <button type="button" style={{ transform: "translateX(4px)" }}>
+          紧凑按钮
+        </button>
+      </MotionRoot>,
+    );
+
+    const btn = screen.getByRole("button", { name: "紧凑按钮" });
+    // Rapid double click before first settle finishes.
+    fireEvent.pointerDown(btn, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(btn, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(window);
+
+    expect(animateMock).toHaveBeenCalled();
+    await act(async () => {
+      for (const resolve of finishResolvers) resolve();
+      await Promise.resolve();
+    });
+
+    expect(btn.style.transform).toBe("translateX(4px)");
+  });
+
+  it("renders AnimatedPill as deterministic non-floating highlight and switches AnimatedView immediately without mode=wait", () => {
+    installReducedMotionMedia(false);
+    const { container, rerender } = render(
+      <MotionRoot reducedMotion="never">
+        <button type="button" className="relative">
+          <AnimatedPill layoutId="seg-pill" className="bg-surface" />
+          <span className="relative z-10">选项 A</span>
+        </button>
+        <AnimatedView viewKey="section-a">
+          <div>内容 A</div>
+        </AnimatedView>
+      </MotionRoot>,
+    );
+
+    const pill = container.querySelector('[data-pill-id="seg-pill"]');
+    expect(pill).not.toBeNull();
+    expect(pill?.className).toContain("-z-10");
+    expect(screen.getByText("内容 A")).toBeInTheDocument();
+
+    rerender(
+      <MotionRoot reducedMotion="never">
+        <AnimatedView viewKey="section-b">
+          <div>内容 B</div>
+        </AnimatedView>
+      </MotionRoot>,
+    );
+    expect(screen.getByText("内容 B")).toBeInTheDocument();
+    expect(screen.queryByText("内容 A")).toBeNull();
   });
 });

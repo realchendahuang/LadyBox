@@ -1,4 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
+import { type AnimationPlaybackControlsWithThen, animate as animateElement } from "motion";
 import {
   Children,
   Fragment,
@@ -7,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,7 +16,8 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { animatePopover } from "./motion";
+import { isKeyboardModality } from "./focus-modality";
+import { animatePopover, isReducedMotionActive, MOTION_EASE } from "./motion";
 import { useSelectPopup } from "./select-popup";
 
 interface OptionChildProps {
@@ -46,18 +49,22 @@ export interface InlineSelectProps
   displayLabel?: ReactNode;
   placeholder?: string;
   className?: string;
+  popupClassName?: string;
 }
 
 function collectOptions(children: ReactNode): ParsedOption[] {
   const items: ParsedOption[] = [];
-  for (const child of Children.toArray(children)) {
-    if (!isValidElement(child)) continue;
-    if (child.type === "optgroup") {
-      const groupProps = child.props as OptGroupChildProps;
-      const groupLabel = groupProps.label ?? null;
-      for (const nested of Children.toArray(groupProps.children)) {
-        if (!isValidElement(nested)) continue;
-        const opt = nested.props as OptionChildProps;
+  const visit = (nodes: ReactNode, groupLabel: string | null) => {
+    for (const child of Children.toArray(nodes)) {
+      if (!isValidElement(child)) continue;
+      if (child.type === Fragment) {
+        const fragProps = child.props as { children?: ReactNode };
+        visit(fragProps.children, groupLabel);
+      } else if (child.type === "optgroup") {
+        const groupProps = child.props as OptGroupChildProps;
+        visit(groupProps.children, groupProps.label ?? null);
+      } else {
+        const opt = (child as ReactElement<OptionChildProps>).props;
         const val = String(opt.value ?? "");
         items.push({
           value: val,
@@ -66,17 +73,9 @@ function collectOptions(children: ReactNode): ParsedOption[] {
           group: groupLabel,
         });
       }
-    } else {
-      const opt = (child as ReactElement<OptionChildProps>).props;
-      const val = String(opt.value ?? "");
-      items.push({
-        value: val,
-        label: Children.toArray(opt.children).join("") || val,
-        disabled: Boolean(opt.disabled),
-        group: null,
-      });
     }
-  }
+  };
+  visit(children, null);
   return items;
 }
 
@@ -90,13 +89,17 @@ export function InlineSelect({
   inline: _inline = false,
   displayLabel,
   className,
+  popupClassName,
   ...props
 }: InlineSelectProps) {
   const id = useId();
   const root = useRef<HTMLSpanElement>(null);
   const control = useRef<HTMLInputElement | HTMLButtonElement | null>(null);
   const list = useRef<HTMLSpanElement>(null);
+  const exitAnim = useRef<AnimationPlaybackControlsWithThen | null>(null);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const [rendered, setRendered] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const stringValue = String(value);
 
@@ -109,13 +112,55 @@ export function InlineSelect({
         )
       : options;
   const visible = open && !disabled && filtered.length > 0;
+  const shouldMount = visible || rendered;
   const active = filtered.findIndex((item) => item.value === cursor && !item.disabled);
-  const position = useSelectPopup(visible, control, list, filtered.length);
+  const handleDismiss = useCallback(() => setOpen(false), []);
+  const position = useSelectPopup(visible, control, list, filtered.length, handleDismiss);
 
   useLayoutEffect(() => {
-    if (!visible || position.visibility === "hidden" || !list.current) return;
-    animatePopover(list.current, { y: -4, scale: 0.98, duration: 0.14 });
-  }, [visible, position.visibility]);
+    clearTimeout(exitTimer.current);
+    exitAnim.current?.stop?.();
+    exitAnim.current = null;
+
+    if (visible) {
+      setRendered(true);
+      if (position.visibility !== "hidden" && list.current) {
+        animatePopover(list.current, { y: -4, scale: 0.98, duration: 0.14 });
+      }
+      return undefined;
+    }
+
+    if (!rendered) return undefined;
+    const node = list.current;
+    if (!node || isReducedMotionActive("user")) {
+      setRendered(false);
+      return undefined;
+    }
+
+    const anim = animateElement(
+      node,
+      { opacity: 0, y: -3, scale: 0.985 },
+      { duration: 0.11, ease: MOTION_EASE },
+    );
+    exitAnim.current = anim;
+    exitTimer.current = setTimeout(() => {
+      setRendered(false);
+    }, 130);
+    anim.finished
+      .then(() => {
+        if (exitAnim.current === anim) {
+          clearTimeout(exitTimer.current);
+          exitAnim.current = null;
+          setRendered(false);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      clearTimeout(exitTimer.current);
+      anim.stop();
+    };
+  }, [visible, rendered, position.visibility]);
 
   useEffect(() => {
     if (visible && active >= 0 && list.current) {
@@ -149,9 +194,11 @@ export function InlineSelect({
     setOpen(true);
   };
 
-  const choose = (item: ParsedOption) => {
+  const choose = (item: ParsedOption, viaKeyboard = false) => {
     if (item.disabled) return;
-    control.current?.focus();
+    if (editable || viaKeyboard || isKeyboardModality()) {
+      control.current?.focus();
+    }
     setOpen(false);
     onValueChange(item.value);
   };
@@ -165,12 +212,13 @@ export function InlineSelect({
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
+      control.current?.focus();
     } else if (key === "Enter" || (!editable && key === " ")) {
       if (editable && (!visible || active < 0)) return;
       event.preventDefault();
       const targetItem = active >= 0 ? filtered[active] : undefined;
       if (!visible) show();
-      else if (targetItem) choose(targetItem);
+      else if (targetItem) choose(targetItem, true);
       else setOpen(false);
     } else if (
       key === "ArrowUp" ||
@@ -195,24 +243,34 @@ export function InlineSelect({
     }
   };
 
-  const listbox = visible && (
+  const popupStyle = popupClassName
+    ? (() => {
+        const { fontFamily: _ff, fontSize: _fs, lineHeight: _lh, ...rest } = position;
+        return rest;
+      })()
+    : position;
+
+  const listbox = shouldMount && (
     <span
       ref={list}
-      id={id}
+      id={visible ? id : undefined}
       role="listbox"
+      aria-hidden={!visible || undefined}
       tabIndex={-1}
       aria-label={`${props["aria-label"] || ""}选项`}
-      className="inline-select-list fixed z-[10000] grid gap-0.5 box-border m-0 p-1 max-h-[min(15rem,36vh)] overflow-auto border border-ds-card-border rounded-md bg-chrome text-ink text-sm font-normal leading-[1.4] text-start shadow-popover overscroll-contain"
-      style={position}
+      className={`inline-select-list fixed z-[10000] grid gap-0.5 box-border m-0 p-1 max-h-[min(15rem,36vh)] overflow-auto border border-[var(--claude-border-strong)] rounded-md bg-[var(--claude-bg-elevated)] text-ink font-normal leading-[1.4] text-start shadow-popover overscroll-contain focus:outline-none ${
+        popupClassName || "text-sm"
+      } ${visible ? "" : "pointer-events-none"}`.trim()}
+      style={popupStyle}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => event.preventDefault()}
       onKeyDown={keydown}
     >
       {filtered.map((item, index) => (
-        <Fragment key={item.value}>
+        <Fragment key={`${item.group ?? ""}:${item.value}`}>
           {item.group && item.group !== filtered[index - 1]?.group && (
             <span
-              className="inline-select-group px-2 pt-[5px] pb-0.5 text-muted text-xs font-semibold tracking-[0.01em]"
+              className="inline-select-group px-2 pt-[5px] pb-0.5 text-muted font-sans text-xs font-semibold tracking-[0.01em]"
               aria-hidden="true"
             >
               {item.group}
@@ -221,21 +279,21 @@ export function InlineSelect({
           <span
             role="option"
             tabIndex={-1}
-            id={`${id}-${index}`}
+            id={visible ? `${id}-${index}` : undefined}
             data-index={index}
             data-value={item.value}
             data-active={index === active || undefined}
             aria-disabled={item.disabled}
             aria-selected={item === selected}
-            className="flex items-center justify-between gap-2 min-h-[28px] px-2 py-1 rounded-sm break-words cursor-[var(--control-cursor,default)] aria-[selected=true]:font-medium aria-[selected=true]:text-strong data-[active]:bg-hover aria-[disabled=true]:text-muted aria-[disabled=true]:opacity-60"
+            className="flex items-center justify-between gap-2 min-h-[28px] px-2 py-1 rounded-xs break-words cursor-[var(--control-cursor,default)] transition-colors duration-[60ms] aria-[selected=true]:font-medium aria-[selected=true]:text-strong data-[active]:bg-hover aria-[disabled=true]:text-muted aria-[disabled=true]:opacity-60 focus:outline-none"
             onPointerMove={() => {
               if (!item.disabled && cursor !== item.value) setCursor(item.value);
             }}
-            onClick={() => choose(item)}
+            onClick={() => choose(item, false)}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                choose(item);
+                choose(item, true);
               }
             }}
           >
@@ -256,28 +314,55 @@ export function InlineSelect({
       className={`inline-select inline-flex flex-col min-w-0 max-w-full text-ink ${className ?? ""}`.trim()}
     >
       {editable ? (
-        <input
-          {...(props as HTMLAttributes<HTMLInputElement>)}
-          ref={(node) => {
-            control.current = node;
-          }}
-          disabled={disabled}
-          role="combobox"
-          aria-expanded={visible}
-          aria-controls={visible ? id : undefined}
-          aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
-          aria-autocomplete="list"
-          autoComplete="off"
-          value={stringValue}
-          className="w-full min-w-0 h-control-md px-2.5 border border-ds-card-border rounded-md bg-input text-strong text-base font-normal focus-visible:outline-none focus-visible:border-strong/35 disabled:opacity-45"
-          onKeyDown={keydown}
-          onClick={show}
-          onChange={(event) => {
-            onValueChange(event.target.value);
-            setCursor(null);
-            setOpen(true);
-          }}
-        />
+        <span className="relative flex items-center w-full min-w-0">
+          <input
+            {...(props as HTMLAttributes<HTMLInputElement>)}
+            ref={(node) => {
+              control.current = node;
+            }}
+            disabled={disabled}
+            role="combobox"
+            aria-expanded={visible}
+            aria-controls={visible ? id : undefined}
+            aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            value={stringValue}
+            className={`w-full min-w-0 h-control-md pl-2.5 ${
+              options.length > 0 ? "pr-8" : "pr-2.5"
+            } border border-[var(--claude-border-strong)] rounded-md bg-input text-strong text-base font-normal transition-[border-color,background-color,color,box-shadow] duration-[80ms] hover:enabled:border-[var(--claude-border-primary)] focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30 disabled:opacity-45`}
+            onKeyDown={keydown}
+            onClick={show}
+            onChange={(event) => {
+              onValueChange(event.target.value);
+              setCursor(null);
+              setOpen(true);
+            }}
+          />
+          {options.length > 0 && (
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={disabled}
+              aria-label={`展开${props["aria-label"] || ""}候选项`}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                control.current?.focus();
+                if (visible) setOpen(false);
+                else show();
+              }}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-xs border-0 bg-transparent text-muted hover:enabled:text-strong hover:enabled:bg-hover cursor-[var(--control-cursor,pointer)] disabled:opacity-35 disabled:cursor-default"
+            >
+              <ChevronDown
+                size={13}
+                aria-hidden="true"
+                className={`transition-transform duration-150 motion-reduce:transition-none ${
+                  visible ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          )}
+        </span>
       ) : (
         <button
           {...(props as HTMLAttributes<HTMLButtonElement>)}
@@ -285,16 +370,16 @@ export function InlineSelect({
             control.current = node;
           }}
           type="button"
+          data-no-press="true"
           disabled={disabled}
           value={stringValue}
           role="combobox"
           aria-expanded={visible}
           aria-controls={visible ? id : undefined}
           aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
-          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md h-control-md px-2.5 border border-ds-card-border rounded-md bg-input text-strong text-sm font-normal leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color] duration-150 hover:enabled:bg-hover hover:enabled:border-strong/25 aria-[expanded=true]:border-strong/35 disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-strong/35 [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-muted [&>svg]:transition-transform [&>svg]:duration-150 aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
+          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md h-control-md px-2.5 border border-[var(--claude-border-strong)] rounded-md bg-input text-strong text-sm font-normal leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color,color,box-shadow] duration-150 hover:enabled:bg-hover hover:enabled:border-[var(--claude-border-primary)] aria-[expanded=true]:border-focus aria-[expanded=true]:ring-2 aria-[expanded=true]:ring-focus/25 disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30 [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-muted [&>svg]:transition-transform [&>svg]:duration-150 aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
           onKeyDown={keydown}
           onClick={() => {
-            control.current?.focus();
             if (open) setOpen(false);
             else show();
           }}
@@ -303,7 +388,7 @@ export function InlineSelect({
           <ChevronDown size={13} aria-hidden="true" />
         </button>
       )}
-      {visible && createPortal(listbox, document.body)}
+      {shouldMount && createPortal(listbox, document.body)}
     </span>
   );
 }

@@ -101,6 +101,44 @@ func TestEnvironmentVersionsReportsStoppedComponentsAndProxyTool(t *testing.T) {
 	if _, ok := resp.Tools["proxy"]; !ok {
 		t.Fatalf("missing proxy entry in tools: %#v", resp.Tools)
 	}
+	if resp.ToolsUpdateAllowed {
+		t.Fatal("expected ToolsUpdateAllowed false when stopped")
+	}
+	if resp.ToolsUpdateReason == "" {
+		t.Fatal("expected non-empty ToolsUpdateReason when stopped")
+	}
+}
+
+func TestToolsUpdateEligibilityRequiresManagedProxy(t *testing.T) {
+	h := newTestHarness(t)
+	// With managed proxy configured (default test harness), running + current + idle is allowed.
+	if ok, msg := h.svc.toolsUpdateEligibility(true, false, true, "current"); !ok || msg != "" {
+		t.Fatalf("expected allowed with managed proxy, got (%v, %q)", ok, msg)
+	}
+	// Remove managed proxy to simulate offline / local-provider-only mode.
+	removeManagedProxyForOfflineTest(t, h)
+	allowed, reason := h.svc.toolsUpdateEligibility(true, false, true, "current")
+	if allowed {
+		t.Fatal("expected tools update disallowed when no managed proxy is configured")
+	}
+	if reason != offlineToolsUpdateReason {
+		t.Fatalf("reason = %q, want %q", reason, offlineToolsUpdateReason)
+	}
+	// Verify closing / stopped / update_required / busy each produce clear Chinese reasons.
+	for _, tc := range []struct {
+		running, busy, open bool
+		status              string
+	}{
+		{true, false, false, "current"},
+		{false, false, true, "stopped"},
+		{true, false, true, "update_required"},
+		{true, true, true, "current"},
+	} {
+		ok, msg := h.svc.toolsUpdateEligibility(tc.running, tc.busy, tc.open, tc.status)
+		if ok || msg == "" {
+			t.Fatalf("case %+v = (%v, %q), want (false, non-empty)", tc, ok, msg)
+		}
+	}
 }
 
 func TestEnvironmentVersionRoutesRequireHostSession(t *testing.T) {

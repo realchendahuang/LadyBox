@@ -21,11 +21,14 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/sync/errgroup"
 )
+
+const clipboardArchiveStreamLimit = clipboardfiles.TotalByteLimit + (64 << 20)
 
 func compressedClipboardCommand(script string) (string, error) {
 	var compressed bytes.Buffer
@@ -38,7 +41,7 @@ func compressedClipboardCommand(script string) (string, error) {
 	}
 	// 移除载荷参数后，辅助脚本仍收到原有操作参数，stdin 也仍用于剪贴板协议。
 	const bootstrap = `import base64,sys,zlib; exec(compile(zlib.decompress(base64.b64decode(sys.argv.pop(1))), '<ws-shared-clipboard>', 'exec'))`
-	return "exec sudo -n /usr/bin/python3 -c " + shellescape.Quote(bootstrap) + " " +
+	return "exec sudo -n /usr/bin/python3 -I -c " + shellescape.Quote(bootstrap) + " " +
 		base64.StdEncoding.EncodeToString(compressed.Bytes()), nil
 }
 
@@ -220,6 +223,15 @@ func (s *Service) sharedClipboard(c *gin.Context) {
 		core.AbortError(c, http.StatusConflict, "剪贴板连接暂不可用")
 		return
 	}
+	if !websocket.IsWebSocketUpgrade(c.Request) {
+		core.AbortError(c, http.StatusBadRequest, "需要 WebSocket 连接")
+		return
+	}
+	expectedOrigin := s.deps.Runtime.Origin()
+	if expectedOrigin == "" || c.GetHeader("Origin") != expectedOrigin {
+		core.AbortErrorCode(c, http.StatusForbidden, "origin_refused", "Origin refused")
+		return
+	}
 	s.mu.Lock()
 	available := s.deps.Runtime.IsReady() && !s.deps.Runtime.IsClosing() && s.clipboardCancel == nil
 	ctx, cancel := context.WithCancel(c.Request.Context())
@@ -243,7 +255,7 @@ func (s *Service) sharedClipboard(c *gin.Context) {
 	// 以当前后端配套的辅助脚本启动连接，保留 stdin/stdout 传输剪贴板数据。
 	cmd, source, err := s.clipboardCommand(ctx, "stream", clipboardFileSelection{})
 	if err != nil {
-		core.AbortError(c, http.StatusBadGateway, "剪贴板客机配置无效")
+		core.AbortError(c, http.StatusBadGateway, "剪贴板隔离环境配置无效")
 		return
 	}
 	in, err := cmd.StdinPipe()
@@ -419,13 +431,14 @@ func (s *Service) exportClipboardFiles(c *gin.Context) {
 	h := c.Writer.Header()
 	h.Set("Content-Type", "application/x-tar")
 	h.Set("Trailer", "X-Cage-Clipboard-Status")
-	_, copied := io.Copy(c.Writer, out)
-	if copied != nil {
+	written, copied := io.Copy(c.Writer, io.LimitReader(out, clipboardArchiveStreamLimit+1))
+	exceeded := written > clipboardArchiveStreamLimit
+	if copied != nil || exceeded {
 		cancel()
 	}
 	finished := cmd.Wait()
 	status := "failed"
-	if copied == nil && finished == nil {
+	if copied == nil && !exceeded && finished == nil {
 		status = "ok"
 	}
 	h.Set("X-Cage-Clipboard-Status", status)
@@ -444,7 +457,7 @@ func (s *Service) importClipboardFiles(c *gin.Context) {
 		core.AbortError(c, http.StatusBadGateway, "传递剪贴板文件失败")
 		return
 	}
-	cmd.Stdin = http.MaxBytesReader(c.Writer, c.Request.Body, 201<<30)
+	cmd.Stdin = http.MaxBytesReader(c.Writer, c.Request.Body, clipboardArchiveStreamLimit)
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		core.AbortError(c, http.StatusBadGateway, "传递剪贴板文件失败")

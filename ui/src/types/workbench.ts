@@ -11,7 +11,6 @@ import type { ReceiveCopyPayload } from "../remote-input";
 import type { SafetyPanelStatus } from "../safety";
 import type { SetupProgressDetails } from "../setup-progress";
 import type { ProjectGroup } from "../stores";
-import type { TerminalControls } from "../views";
 
 declare global {
   interface Window {
@@ -19,8 +18,6 @@ declare global {
     cageEditAction?: (command: string) => boolean;
   }
 }
-
-export type { TerminalControls };
 
 export interface WorkbenchSettings {
   browser_home_url?: string;
@@ -73,6 +70,8 @@ export interface WorkbenchStatus extends Omit<ControlStatusPayload, "job" | "loc
   environment_directory?: string;
   projects?: string[];
   project_groups?: ProjectGroup[];
+  project_mount_modes?: Record<string, string>;
+  virtiofs_upgrade_available?: boolean;
   local_vm_storage?: boolean;
   keyboard?: "mac" | "native";
   can_restore?: boolean;
@@ -90,22 +89,6 @@ export interface WorkbenchStatus extends Omit<ControlStatusPayload, "job" | "loc
     exit_ip?: string;
   };
   job: WorkbenchJob;
-  [key: string]: unknown;
-}
-
-export interface TerminalApiItem {
-  id: string;
-  kind?: string;
-  workspace?: string;
-  title?: string;
-  custom_title?: string;
-  pinned?: boolean;
-  metadata_set?: boolean;
-  closed?: boolean;
-  cli_session_id?: string;
-  claude_account_id?: string;
-  claude_account_source?: string;
-  workspace_notice?: string;
   [key: string]: unknown;
 }
 

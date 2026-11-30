@@ -1,9 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { focusManager } from "@tanstack/react-query";
+import { afterEach, describe, expect, it } from "vitest";
 import { ConnectionChangedError } from "../stores/client-context";
 import { ApiError } from "./errors";
-import { createAppQueryClient, queryKeys, shouldRetryQuery } from "./query-client";
+import {
+  createAppQueryClient,
+  installQueryFocusBridge,
+  isAppWindowVisible,
+  queryKeys,
+  shouldRetryQuery,
+} from "./query-client";
 
 describe("query-client", () => {
+  afterEach(() => {
+    delete (window as { cageWindowVisible?: boolean }).cageWindowVisible;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+  });
+
   it("builds hierarchical query keys", () => {
     expect(queryKeys.status()).toEqual(["ladybox", "status"]);
     expect(queryKeys.cliSessions.list("/workspace/app")).toEqual([
@@ -30,5 +42,21 @@ describe("query-client", () => {
     expect(defaults.queries?.staleTime).toBe(2_000);
     expect(defaults.queries?.refetchOnWindowFocus).toBe(false);
     expect(defaults.mutations?.retry).toBe(false);
+  });
+
+  it("bridges native cage-window-visibility events into TanStack focusManager", () => {
+    installQueryFocusBridge();
+    expect(isAppWindowVisible()).toBe(true);
+    expect(focusManager.isFocused()).toBe(true);
+
+    (window as { cageWindowVisible?: boolean }).cageWindowVisible = false;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+    expect(isAppWindowVisible()).toBe(false);
+    expect(focusManager.isFocused()).toBe(false);
+
+    (window as { cageWindowVisible?: boolean }).cageWindowVisible = true;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+    expect(isAppWindowVisible()).toBe(true);
+    expect(focusManager.isFocused()).toBe(true);
   });
 });

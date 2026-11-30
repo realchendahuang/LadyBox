@@ -40,6 +40,7 @@ type Deps struct {
 	IDEPort                        int
 	IDEOrigin                      string
 	HandleIDEGateway               func(*gin.Context, *Session) bool
+	OnSelectionChanged             func()
 	InstanceID                     string
 	Local                          DesktopLocalController
 	DiagnosticMu                   core.TryLocker
@@ -81,7 +82,7 @@ func New(deps Deps) *Service {
 		local = NewDesktopLocalController(deps.Runtime.ConfigPath(), deps.Runtime.Exe())
 	}
 	if local != nil {
-		desktop = newDesktopGateway(local, logger)
+		desktop = newDesktopGateway(local, deps.OnSelectionChanged, logger)
 	}
 	s := &Service{
 		deps:     deps,

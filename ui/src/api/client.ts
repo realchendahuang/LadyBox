@@ -369,7 +369,7 @@ export async function uploadFile<T = unknown>(
         cleanup();
         reject(
           new Error(
-            "上传文件失败：与 Lady Box 后台的连接中断。请恢复连接后核对目标是否已收到文件，再重新选择文件。",
+            "上传文件失败：与 LadyBox 后台的连接中断。请恢复连接后核对目标是否已收到文件，再重新选择文件。",
           ),
         );
       };

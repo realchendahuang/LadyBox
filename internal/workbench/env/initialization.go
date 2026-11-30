@@ -58,10 +58,30 @@ func (s *Service) initializationState() (InitializationView, error) {
 	if !s.LocalVMStorage() || s.StorageRecoveryStatus().Required {
 		return InitializationView{}, nil
 	}
-	data, err := os.ReadFile(filepath.Join(s.profile, "initialization.json"))
+	path := filepath.Join(s.profile, "initialization.json")
+	data, err := os.ReadFile(path)
 	if err == nil {
+		if cage.IsEmptyJSON(data) {
+			if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+				return InitializationView{}, qErr
+			}
+			return InitializationView{
+				Required: !s.environmentPrepared(),
+			}, nil
+		}
 		var record initializationRecord
-		if json.Unmarshal(data, &record) != nil || record.Version != 1 {
+		if unmarshalErr := json.Unmarshal(data, &record); unmarshalErr != nil {
+			if cage.IsCorruptJSON(unmarshalErr) {
+				if _, qErr := cage.QuarantineCorruptJSON(path); qErr != nil {
+					return InitializationView{}, qErr
+				}
+				return InitializationView{
+					Required: !s.environmentPrepared(),
+				}, nil
+			}
+			return InitializationView{}, errors.New("初始化记录无法读取，请保留现有数据并导出诊断包")
+		}
+		if record.Version != 1 {
 			return InitializationView{}, errors.New("初始化记录无法读取，请保留现有数据并导出诊断包")
 		}
 		return InitializationView{
@@ -85,14 +105,22 @@ func (s *Service) finishInitialization() error {
 	ready := s.ready
 	s.mu.Unlock()
 	if !ready || !s.IsVMRunning() {
-		return errors.New("客机尚未就绪，请继续安装并完成启动检查")
+		return errors.New("隔离环境尚未就绪，请继续安装并完成启动检查")
 	}
 	cfg, err := core.LoadConfig(s.configPath)
 	if err != nil {
 		return err
 	}
-	if err := cfg.RequireManagedProxy(s.profile); err != nil {
-		return err
+	if cfg.RequireManagedProxy(s.profile) != nil {
+		// Offline / local custom provider mode: allow completing initialization once
+		// the guest is running/ready and the egress gate is fail-closed without fault.
+		if gate != nil && gate.Fault {
+			return errors.New("隔离环境网络状态存在异常，请先排查后完成初始化")
+		}
+		if gate != nil && gate.Mode == cage.GateOpen {
+			return errors.New("未配置托管代理时外网应保持关闭，请重新核验隔离状态")
+		}
+		return core.WritePrivate(filepath.Join(s.profile, "initialization.json"), initializationRecord{Version: 1, Completed: true})
 	}
 	if gate == nil || gate.Mode != cage.GateOpen || !gate.PolicyVerified || gate.Fault || gate.Report == nil || !gate.Until.After(time.Now()) || gate.Configuration != cfg.Fingerprint() || gate.Report.Authorizes(gate.RunID, cfg.Fingerprint(), time.Now()) != nil {
 		return errors.New("环境网络检查尚未通过，请在初始化界面重新检查")
@@ -111,7 +139,7 @@ func (s *Service) handleGetInitialization(c *gin.Context) {
 
 func (s *Service) handlePostInitialization(c *gin.Context) {
 	if !s.hasTrustedView(c) || !s.LocalVMStorage() {
-		core.AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请在本机 Cage 窗口完成初始化")
+		core.AbortErrorCode(c, http.StatusForbidden, "trusted_view_required", "请在本机 LadyBox 窗口完成初始化")
 		return
 	}
 	var input InitializationActionRequest

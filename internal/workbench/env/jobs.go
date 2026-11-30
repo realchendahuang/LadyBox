@@ -205,7 +205,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		}
 		m.state.Message = jobName(m.state.Kind) + "失败"
 		var networkFailure core.NetworkCheckError
-		if m.state.Kind == "start" && errors.As(err, &networkFailure) {
+		if (m.state.Kind == "start" || m.state.Kind == "restart") && errors.As(err, &networkFailure) {
 			m.state.Message = "环境已启动，联网检查未通过"
 		} else if m.state.SettingsSaved {
 			m.state.Message = "设置已保存，等待环境恢复"
@@ -222,7 +222,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 
 func jobName(kind string) string {
 	names := map[string]string{
-		"start": "启动环境", "stop": "停止环境", "logout": "退出登录", "setup": "准备环境", "settings": "应用设置", "project": "连接项目目录", "storage": "迁移环境目录", "restore": "恢复配置", "snapshot-restore": "恢复时光机快照", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具",
+		"start": "启动环境", "stop": "停止环境", "restart": "重启环境", "logout": "退出登录", "setup": "准备环境", "settings": "应用设置", "project": "连接项目目录", "storage": "迁移环境目录", "restore": "恢复配置", "snapshot-restore": "恢复环境快照", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具",
 	}
 	if name := names[kind]; name != "" {
 		return name

@@ -1,6 +1,17 @@
 import { Search, X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
-import { shortcut } from "../../platform";
+import { type AnimationPlaybackControlsWithThen, animate as animateElement } from "motion";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { isKeyboardModality } from "../../focus-modality";
+import { isReducedMotionActive, MOTION_EASE } from "../../motion";
+import { primaryModifier, shortcut } from "../../platform";
 
 export interface SettingsSearchEntry {
   section: string;
@@ -25,23 +36,9 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     section: "general",
     sectionLabel: "通用",
-    setting: "general.workspaceMode",
-    label: "默认模式",
-    keywords: "workspace mode claude classic 默认工作区",
-  },
-  {
-    section: "general",
-    sectionLabel: "通用",
     setting: "general.lruLimit",
     label: "项目保活",
     keywords: "lru limit project keepalive memory pool",
-  },
-  {
-    section: "general",
-    sectionLabel: "通用",
-    setting: "general.claudeCommand",
-    label: "启动命令",
-    keywords: "claude command terminal startup",
   },
   {
     section: "general",
@@ -63,6 +60,13 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     setting: "general.balancedDisplay",
     label: "优先流畅",
     keywords: "balanced display vnc frame smoothness",
+  },
+  {
+    section: "general",
+    sectionLabel: "通用",
+    setting: "general.lockStandardResolution",
+    label: "锁定标准显示器分辨率（1920×1080）",
+    keywords: "lock standard resolution 1920 1080 display screen 分辨率 锁定 桌面缩放",
   },
   {
     section: "general",
@@ -188,6 +192,28 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "claude accounts quota login profile multi account 账号 配额 调度 登录",
   },
   {
+    section: "providers",
+    sectionLabel: "隔离环境",
+    label: "模型供应商",
+    keywords:
+      "providers provider model api key token base url bridge 供应商 模型供应商 自定义供应商 桥接 Magpie DeepSeek GLM 智谱 MiniMax Kimi Moonshot 百炼 火山方舟 OpenRouter Anthropic 模型映射",
+  },
+  {
+    section: "providers",
+    sectionLabel: "模型供应商",
+    setting: "providers.custom",
+    label: "添加与切换自定义供应商",
+    keywords:
+      "add switch custom provider magpie deepseek glm minimax kimi openrouter 预设 模板 本机路由",
+  },
+  {
+    section: "providers",
+    sectionLabel: "模型供应商",
+    setting: "providers.models",
+    label: "API Key 与模型映射",
+    keywords: "api key auth token bearer anthropic_model opus sonnet haiku 密钥 默认模型 模型列表",
+  },
+  {
     section: "network",
     sectionLabel: "隔离环境",
     label: "网络与代理",
@@ -239,7 +265,7 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     sectionLabel: "资源与存储",
     setting: "resources.memory",
     label: "内存上限",
-    keywords: "memory ram gib vm limit",
+    keywords: "memory ram gib gb vm limit",
   },
   {
     section: "resources",
@@ -283,12 +309,6 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "diagnostics logs export zip 本机日志",
   },
   {
-    section: "archived-sessions",
-    sectionLabel: "隔离环境",
-    label: "归档会话",
-    keywords: "archived sessions restore delete history",
-  },
-  {
     section: "about",
     sectionLabel: "关于",
     label: "关于",
@@ -314,42 +334,151 @@ export interface SettingsSearchProps {
   onSelect: (result: SettingsSearchSelection) => void;
 }
 
-/** ZCode-style command search trigger and dialog for jumping across settings sections and rows. */
+/** Command search trigger and dialog for jumping across settings sections and rows. */
 export function SettingsSearch({ onSelect }: SettingsSearchProps) {
   const [open, setOpen] = useState(false);
+  const [rendered, setRendered] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const skipFocusRestoreRef = useRef(false);
+  const animControlsRef = useRef<AnimationPlaybackControlsWithThen[]>([]);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const results = useMemo(
     () => SETTINGS_SEARCH_ENTRIES.filter((entry) => matchesQuery(entry, query)),
     [query],
   );
 
+  const shouldMount = open || rendered;
+
+  const openDialog = useCallback(() => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : triggerRef.current;
+    skipFocusRestoreRef.current = false;
+    setActiveIndex(0);
+    setOpen(true);
+  }, []);
+
+  const closeDialog = useCallback((restoreFocus = true) => {
+    skipFocusRestoreRef.current = !restoreFocus;
+    setOpen(false);
+  }, []);
+
   useEffect(() => {
     const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+      if (
+        primaryModifier(event) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k"
+      ) {
         event.preventDefault();
         event.stopPropagation();
-        setActiveIndex(0);
-        setOpen((prev) => !prev);
+        if (open) {
+          closeDialog(true);
+        } else {
+          openDialog();
+        }
       }
     };
     window.addEventListener("keydown", onGlobalKeyDown, true);
     return () => window.removeEventListener("keydown", onGlobalKeyDown, true);
-  }, []);
+  }, [open, openDialog, closeDialog]);
+
+  useLayoutEffect(() => {
+    clearTimeout(exitTimerRef.current);
+    for (const control of animControlsRef.current) control.stop();
+    animControlsRef.current = [];
+
+    if (open) {
+      setRendered(true);
+      if (!isReducedMotionActive("user")) {
+        const controls: AnimationPlaybackControlsWithThen[] = [];
+        if (scrimRef.current) {
+          controls.push(
+            animateElement(
+              scrimRef.current,
+              { opacity: [0, 1] },
+              { duration: 0.14, ease: MOTION_EASE },
+            ),
+          );
+        }
+        if (dialogRef.current) {
+          controls.push(
+            animateElement(
+              dialogRef.current,
+              { opacity: [0, 1], y: [-6, 0], scale: [0.98, 1] },
+              { duration: 0.16, ease: MOTION_EASE },
+            ),
+          );
+        }
+        animControlsRef.current = controls;
+      }
+      return undefined;
+    }
+
+    if (!rendered) return undefined;
+    if (isReducedMotionActive("user") || (!scrimRef.current && !dialogRef.current)) {
+      setRendered(false);
+      return undefined;
+    }
+
+    const controls: AnimationPlaybackControlsWithThen[] = [];
+    if (scrimRef.current) {
+      controls.push(
+        animateElement(scrimRef.current, { opacity: 0 }, { duration: 0.11, ease: MOTION_EASE }),
+      );
+    }
+    if (dialogRef.current) {
+      controls.push(
+        animateElement(
+          dialogRef.current,
+          { opacity: 0, y: -4, scale: 0.985 },
+          { duration: 0.11, ease: MOTION_EASE },
+        ),
+      );
+    }
+    animControlsRef.current = controls;
+    exitTimerRef.current = setTimeout(() => setRendered(false), 130);
+    Promise.all(controls.map((control) => control.finished))
+      .then(() => {
+        if (animControlsRef.current === controls) {
+          clearTimeout(exitTimerRef.current);
+          setRendered(false);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      clearTimeout(exitTimerRef.current);
+      for (const control of controls) control.stop();
+    };
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) {
       setQuery("");
       setActiveIndex(0);
+      if (!skipFocusRestoreRef.current && isKeyboardModality()) {
+        const prev = previousFocusRef.current;
+        if (prev?.isConnected) {
+          prev.focus();
+        }
+      }
+      previousFocusRef.current = null;
+      skipFocusRestoreRef.current = false;
       return;
     }
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     const onOutsideMouseDown = (event: MouseEvent) => {
       if (dialogRef.current && !dialogRef.current.contains(event.target as Node)) {
-        setOpen(false);
+        closeDialog(false);
       }
     };
     const onOpenKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -357,21 +486,36 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
+        closeDialog(true);
+      }
+    };
+    const onCloseModal = () => {
+      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) === dialogRef.current) {
+        closeDialog(true);
       }
     };
     document.addEventListener("mousedown", onOutsideMouseDown);
+    document.addEventListener("cage-close-modal", onCloseModal);
     window.addEventListener("keydown", onOpenKeyDown, true);
     return () => {
       cancelAnimationFrame(id);
       document.removeEventListener("mousedown", onOutsideMouseDown);
+      document.removeEventListener("cage-close-modal", onCloseModal);
       window.removeEventListener("keydown", onOpenKeyDown, true);
     };
-  }, [open]);
+  }, [open, closeDialog]);
+
+  useEffect(() => {
+    if (!open || results.length === 0) return;
+    const activeItem = listRef.current?.querySelector<HTMLElement>(
+      `[data-settings-search-index="${activeIndex}"]`,
+    );
+    activeItem?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeIndex, results.length]);
 
   const pick = (entry: SettingsSearchEntry | undefined) => {
     if (!entry) return;
-    setOpen(false);
+    closeDialog(false);
     onSelect({ section: entry.section, setting: entry.setting });
   };
 
@@ -380,7 +524,7 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      setOpen(false);
+      closeDialog(true);
       return;
     }
     if (event.key === "ArrowDown") {
@@ -412,30 +556,39 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
+        data-no-press="true"
         data-testid="settings-search-open"
         aria-label="搜索设置"
-        className="claude-spring-press flex h-9 w-full items-center justify-between gap-2 rounded-[10px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs px-3 text-left text-[13px] text-muted hover:border-[var(--claude-border-strong)] hover:text-strong focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 cursor-[var(--control-cursor,pointer)]"
-        onClick={() => setOpen(true)}
+        className="claude-spring-press flex h-9 w-full items-center justify-between gap-2 rounded-md border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs px-3 text-left text-[13px] text-muted hover:border-[var(--claude-border-strong)] hover:text-strong focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30 cursor-[var(--control-cursor,pointer)]"
+        onClick={openDialog}
       >
         <span className="flex min-w-0 items-center gap-2">
           <Search size={14} strokeWidth={1.6} className="shrink-0 text-subtle" aria-hidden="true" />
           <span className="truncate">搜索设置</span>
         </span>
-        <kbd className="shrink-0 text-[11px] px-1.5 py-0.5 rounded-[5px] border border-ds-hairline bg-chrome/80 font-mono tabular-nums text-subtle">
+        <kbd className="shrink-0 text-[11px] px-1.5 py-0.5 rounded-xs border border-ds-hairline bg-chrome/80 font-mono tabular-nums text-subtle">
           {shortcut("⌘K")}
         </kbd>
       </button>
 
-      {open && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center bg-scrim backdrop-blur-[3px] pt-[14vh] px-4">
+      {shouldMount && (
+        <div
+          ref={scrimRef}
+          aria-hidden={!open || undefined}
+          data-macos-no-drag="true"
+          className={`macos-titlebar-no-drag overscroll-contain fixed inset-0 z-40 flex items-start justify-center bg-scrim backdrop-blur-[3px] pt-[14vh] px-4 ${
+            open ? "" : "pointer-events-none"
+          }`.trim()}
+        >
           <section
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="搜索设置"
-            data-testid="settings-search-dialog"
-            className="w-full max-w-[540px] rounded-[16px] border border-[var(--claude-border-strong)] bg-[var(--claude-bg-elevated)] shadow-modal overflow-hidden"
+            data-testid={open ? "settings-search-dialog" : undefined}
+            className="w-full max-w-[540px] rounded-xl border border-[var(--claude-border-strong)] bg-[var(--claude-bg-elevated)] shadow-modal overflow-hidden"
           >
             <div className="relative flex items-center border-b border-ds-hairline px-4 h-12">
               <Search
@@ -450,7 +603,7 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
                 value={query}
                 aria-label="搜索设置"
                 placeholder="搜索任意设置项或分类…"
-                data-testid="settings-search-input"
+                data-testid={open ? "settings-search-input" : undefined}
                 className="flex-1 min-w-0 h-full border-0 bg-transparent text-sm text-strong outline-none placeholder:text-subtle [&::-webkit-search-cancel-button]:appearance-none"
                 onChange={(event) => {
                   setQuery(event.target.value);
@@ -462,8 +615,8 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
                 <button
                   type="button"
                   aria-label="清空搜索"
-                  data-testid="settings-search-clear"
-                  className="inline-flex size-6 items-center justify-center rounded-sm border-0 bg-transparent text-muted hover:bg-hover hover:text-strong"
+                  data-testid={open ? "settings-search-clear" : undefined}
+                  className="inline-flex size-6 items-center justify-center rounded-xs border-0 bg-transparent text-muted hover:bg-hover hover:text-strong"
                   onClick={() => {
                     setQuery("");
                     setActiveIndex(0);
@@ -476,6 +629,7 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
             </div>
 
             <div
+              ref={listRef}
               role="listbox"
               aria-label="搜索结果"
               className="max-h-[52vh] overflow-y-auto overflow-x-hidden p-2 flex flex-col gap-0.5"
@@ -483,7 +637,7 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
               {results.length === 0 ? (
                 <p
                   role="status"
-                  data-testid="settings-search-empty"
+                  data-testid={open ? "settings-search-empty" : undefined}
                   className="py-10 text-center text-xs text-muted m-0"
                 >
                   未找到相关设置
@@ -494,12 +648,14 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
                   const key = entry.setting ?? `section:${entry.section}`;
                   return (
                     <button
-                      key={`${results.length}:${key}`}
+                      key={key}
                       type="button"
+                      data-no-press="true"
                       role="option"
                       aria-selected={active}
+                      data-settings-search-index={index}
                       data-settings-search-result={entry.setting ?? entry.section}
-                      className={`w-full flex items-center justify-between gap-3 rounded-[9px] px-3 py-2.5 text-left border-0 cursor-[var(--control-cursor,pointer)] transition-colors duration-[60ms] ${
+                      className={`w-full flex items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left border-0 cursor-[var(--control-cursor,pointer)] transition-colors duration-[60ms] ${
                         active
                           ? "bg-selected/85 text-strong"
                           : "bg-transparent text-ink hover:bg-hover/70"

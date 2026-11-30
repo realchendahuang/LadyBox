@@ -87,18 +87,34 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
   drawRoundedRect(ctx, capX, capY, capW, capH, 40);
   ctx.clip();
 
-  // Whisper-quiet mood radial glow behind the sprite
+  // Whisper-quiet mood radial glow + warm rim backlight lifting the dark dress silhouette
   const frameGlow = ctx.createRadialGradient(
     capX + capW / 2,
-    capY + capH * 0.52,
+    capY + capH * 0.56,
     18,
     capX + capW / 2,
-    capY + capH * 0.52,
-    210,
+    capY + capH * 0.56,
+    215,
   );
-  frameGlow.addColorStop(0, `${derived.meta.auraColor}24`);
+  frameGlow.addColorStop(0, `${derived.meta.auraColor}30`);
+  frameGlow.addColorStop(0.55, "rgba(250, 240, 224, 0.12)");
   frameGlow.addColorStop(1, "rgba(31, 30, 29, 0)");
   ctx.fillStyle = frameGlow;
+  ctx.fillRect(capX, capY, capW, capH);
+
+  // Soft warm rim glow behind character base
+  const baseGlow = ctx.createRadialGradient(
+    capX + capW / 2,
+    capY + capH - 110,
+    12,
+    capX + capW / 2,
+    capY + capH - 110,
+    148,
+  );
+  baseGlow.addColorStop(0, "rgba(250, 244, 232, 0.18)");
+  baseGlow.addColorStop(0.55, "rgba(217, 119, 87, 0.08)");
+  baseGlow.addColorStop(1, "rgba(31, 30, 29, 0)");
+  ctx.fillStyle = baseGlow;
   ctx.fillRect(capX, capY, capW, capH);
 
   // Soft natural grounding contact shadow beneath the character
@@ -146,12 +162,12 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
 
   ctx.fillStyle = "#faf9f5";
   ctx.font = '500 22px "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif';
-  ctx.fillText("Lady Box", rx, 128);
+  ctx.fillText("LadyBox", rx, 128);
 
   const badgeText = derived.meta.label;
   ctx.font = '500 15px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   const badgeW = ctx.measureText(badgeText).width + 36;
-  drawRoundedRect(ctx, rx + 114, 104, badgeW, 30, 15);
+  drawRoundedRect(ctx, rx + 108, 104, badgeW, 30, 15);
   ctx.fillStyle = "#1f1e1d";
   ctx.fill();
   ctx.strokeStyle = "#3d3d3a";
@@ -159,53 +175,46 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(rx + 129, 119, 4, 0, Math.PI * 2);
+  ctx.arc(rx + 123, 119, 4, 0, Math.PI * 2);
   ctx.fillStyle = derived.meta.auraColor;
   ctx.fill();
 
   ctx.fillStyle = "#faf9f5";
-  ctx.fillText(badgeText, rx + 141, 124);
+  ctx.fillText(badgeText, rx + 135, 124);
 
   // Upright 500-weight serif display headline
   ctx.fillStyle = "#faf9f5";
   ctx.font = '500 32px "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif';
-  ctx.fillText(derived.meta.headline, rx, 194, maxW);
+  ctx.fillText(derived.meta.headline, rx, 204, maxW);
 
-  // Calm subtitle
-  ctx.fillStyle = "#9c9a92";
-  ctx.font = '400 17px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText("把 Claude 大小姐装进盒子，为了更好地保护我们的相遇", rx, 234, maxW);
-
-  // 2x2 Privacy-safe Telemetry Bento Cards
+  // 2x2 Telemetry Bento Cards
   const cards: Array<{ label: string; value: string; sub: string; dot: string }> = [
     {
-      label: "外网安检气闸",
-      value: derived.meta.valveOpen ? "已通过放行" : "锁闭防直连",
+      label: "网络代理",
+      value: derived.meta.valveOpen ? "已放行" : "离线",
       sub:
         derived.criticalChecksTotal > 0
-          ? `关键隔离检查 ${derived.criticalChecksPassed}/${derived.criticalChecksTotal} 通过`
-          : "无直连回退保护",
+          ? `${derived.criticalChecksPassed}/${derived.criticalChecksTotal} 通过`
+          : "",
       dot: derived.meta.valveOpen ? "#629987" : "#d97757",
     },
     {
-      label: "代理出口区域（已脱敏）",
+      label: "出口区域",
       value: derived.exitRegionLabel,
-      sub: latencyLabel ? `当前节点延迟 ${latencyLabel}` : "Mihomo 强制隧道",
+      sub: latencyLabel ? `${latencyLabel}` : "",
       dot: "#6a9bcc",
     },
     {
-      label: "盒内算力引擎",
+      label: "计算资源",
       value:
-        derived.cpuPercent !== null
-          ? `CPU ${derived.cpuPercent}%`
-          : runtimeLabel || "Debian 13 客机",
-      sub: derived.memorySummary !== "—" ? `内存 ${derived.memorySummary}` : "独立虚拟化沙箱",
+        derived.cpuPercent !== null ? `CPU ${derived.cpuPercent}%` : runtimeLabel || "Debian 13",
+      sub: derived.memorySummary ? `${derived.memorySummary}` : "",
       dot: "#d97757",
     },
     {
-      label: "递信口与工作现场",
-      value: `${projectCount} 个授权项目`,
-      sub: `${terminalCount} 活跃终端 · ${browserTabCount} 隔离网页 · 宿主机密钥已隔绝`,
+      label: "项目与会话",
+      value: `${projectCount} 个项目`,
+      sub: `${terminalCount} 终端 · ${browserTabCount} 标签`,
       dot: "#827dbd",
     },
   ];
@@ -239,20 +248,15 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
     ctx.font = '500 20px "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif';
     ctx.fillText(card.value, cx + 18, cy + 66, cardW - 34);
 
-    ctx.fillStyle = "#87867f";
+    ctx.fillStyle = "#9c9a92";
     ctx.font = '400 12.5px "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillText(card.sub, cx + 18, cy + 91, cardW - 34);
   });
 
-  // Footer attribution + privacy guarantee
-  ctx.fillStyle = "#87867f";
+  // Footer attribution
+  ctx.fillStyle = "#9c9a92";
   ctx.font = '400 13px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillText(
-    "github.com/realchendahuang/LadyBox  /  自动脱敏（隐藏本机路径、IP 与账号）",
-    rx,
-    560,
-    maxW,
-  );
+  ctx.fillText("github.com/realchendahuang/LadyBox", rx, 560, maxW);
 
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {

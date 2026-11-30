@@ -92,11 +92,44 @@ func TestClaudeAccountOnlyEmptyRegistryFallsBack(t *testing.T) {
 	if id, err := h.svc.SelectClaudeAccount(list.Accounts[0].ID, true, ""); err != nil || id.ID != list.Accounts[0].ID {
 		t.Fatalf("cannot reauthenticate paused profile: %q %v", id, err)
 	}
-	if err := os.WriteFile(filepath.Join(h.runtime.Profile(), "claude-accounts.json"), []byte("{"), 0600); err != nil {
+	// Semantically invalid registry JSON must still fail closed rather than silently switching to legacy.
+	if err := os.WriteFile(filepath.Join(h.runtime.Profile(), "claude-accounts.json"), []byte(`{"accounts":[{"id":"invalid!","source":"managed"}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.svc.SelectClaudeAccount("", false, ""); err == nil {
-		t.Fatal("corrupt registry silently switched to legacy")
+		t.Fatal("semantically invalid registry silently switched to legacy")
+	}
+
+	// Truncated syntax or 0-byte claude-accounts.json must be atomically quarantined to .corrupt.<ts> and recover safely.
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{name: "truncated syntax", raw: []byte("{")},
+		{name: "zero bytes", raw: []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := newTestHarness(t)
+			acctPath := filepath.Join(sub.runtime.Profile(), "claude-accounts.json")
+			if err := os.WriteFile(acctPath, tc.raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			sel, err := sub.svc.SelectClaudeAccount("", false, "")
+			if err != nil || sel.ID != "" {
+				t.Fatalf("expected safe empty fallback after quarantining %s, got sel=%+v err=%v", tc.name, sel, err)
+			}
+			if _, statErr := os.Stat(acctPath); !os.IsNotExist(statErr) {
+				t.Fatalf("expected corrupt file moved away, stat=%v", statErr)
+			}
+			matches, globErr := filepath.Glob(acctPath + ".corrupt.*")
+			if globErr != nil || len(matches) != 1 {
+				t.Fatalf("expected 1 corrupt backup, got %v err=%v", matches, globErr)
+			}
+			gotRaw, readErr := os.ReadFile(matches[0])
+			if readErr != nil || string(gotRaw) != string(tc.raw) {
+				t.Fatalf("backup content = %q want %q err=%v", gotRaw, tc.raw, readErr)
+			}
+		})
 	}
 }
 
@@ -293,10 +326,10 @@ func TestClaudeBoundExitNodeSharedExitWarning(t *testing.T) {
 	if err != nil || panel.SharedExitWarning == "" {
 		t.Fatalf("expected shared exit warning when two ready accounts lack BoundExitNode: %+v %v", panel, err)
 	}
-	// Reject control characters in bound_exit_node.
+	// Reject control characters in bound_exit_node with 400 Bad Request.
 	w := h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"update","id":"`+aID+`","bound_exit_node":"bad\u0007node"}`, true)
-	if w.Code != 409 {
-		t.Fatalf("expected 409 on control char in bound_exit_node, got %d", w.Code)
+	if w.Code != 400 {
+		t.Fatalf("expected 400 on control char in bound_exit_node, got %d", w.Code)
 	}
 	// Bind distinct exit nodes -> SharedExitWarning clears!
 	for id, node := range map[string]string{aID: "us-west-residential-1", bID: "us-east-residential-2"} {
@@ -517,5 +550,283 @@ func TestBannedAndArchivedAccountStateMachineGuards(t *testing.T) {
 	}
 	if len(probedIDs) != 1 || probedIDs[0] != adoptedProfile {
 		t.Fatalf("expected only active adopted profile probed (excluding banned/archived), got %v", probedIDs)
+	}
+}
+
+func TestAllocateCrossExitBlockedHintAutoSwitchRollbackAndEventBroadcast(t *testing.T) {
+	setupTwoNodes := func(t *testing.T, profile string) (node1, node2 managedproxy.Node) {
+		t.Helper()
+		p, err := managedproxy.Load(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		yamlNodes := "proxies:\n  - {name: us-res-1, type: socks5, server: 127.0.0.1, port: 1081}\n  - {name: us-res-2, type: socks5, server: 127.0.0.1, port: 1082}\n"
+		if err := p.Import("residential", "", []byte(yamlNodes), "res", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		node1, node2 = p.Sources[0].Nodes[0], p.Sources[0].Nodes[1]
+		p.Selected = node1.ID
+		if err := p.Save(profile); err != nil {
+			t.Fatal(err)
+		}
+		return node1, node2
+	}
+
+	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	now := time.Now()
+	makeExhaustedList := func() claudeAccountList {
+		return claudeAccountList{
+			Accounts: []ClaudeAccount{
+				{
+					ID: aID, Label: "Acct1", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, BoundExitNode: "us-res-1",
+					Quota: &core.ClaudeQuota{ObservedAt: now.Unix(), FiveHour: &core.ClaudeWindow{UsedPercentage: 100, ResetsAt: now.Add(2 * time.Hour).Unix(), ObservedAt: now.Unix()}},
+				},
+				{
+					ID: bID, Label: "Acct2", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, BoundExitNode: "us-res-2",
+					Quota: &core.ClaudeQuota{ObservedAt: now.Unix(), FiveHour: &core.ClaudeWindow{UsedPercentage: 10, ResetsAt: now.Add(2 * time.Hour).Unix(), ObservedAt: now.Unix()}},
+				},
+			},
+		}
+	}
+
+	t.Run("live terminal on exhausted exit returns clear Chinese guidance instead of generic error", func(t *testing.T) {
+		h := newTestHarness(t)
+		h.runtime.SetReady(true)
+		setupTwoNodes(t, h.runtime.Profile())
+		list := makeExhaustedList()
+		if err := h.svc.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+		h.svc.deps.ExitSwitcherWithBeforeCheck = func(context.Context, string, func(context.Context) error) error {
+			t.Fatal("ExitSwitcher must not run while live terminal exists")
+			return nil
+		}
+		h.terminals.mu.Lock()
+		h.terminals.snapshots = []map[string]any{{"claude_account_id": aID, "closed": false}}
+		h.terminals.mu.Unlock()
+
+		_, err := h.svc.allocateClaudeAccount(list, "", func(context.Context, []string) (map[string]claudeGuestQuota, error) {
+			return nil, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "请先关闭旧账号活跃终端") || !strings.Contains(err.Error(), "Acct2") {
+			t.Fatalf("expected clear live-terminal cross-exit hint mentioning Acct2, got: %v", err)
+		}
+	})
+
+	t.Run("auto exit switch failure rolls back browser and invokes Safety.RunSafetyCheck", func(t *testing.T) {
+		h := newTestHarness(t)
+		h.runtime.SetReady(true)
+		setupTwoNodes(t, h.runtime.Profile())
+		list := makeExhaustedList()
+		if err := h.svc.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+		h.svc.state.activeBrowserAccount = aID
+		var browserScripts []string
+		h.svc.deps.Guest = &recordingAccountsGuest{
+			controlFn: func(_ context.Context, script, _ string) ([]byte, error) {
+				browserScripts = append(browserScripts, script)
+				return nil, nil
+			},
+		}
+		h.svc.deps.ExitSwitcherWithBeforeCheck = func(_ context.Context, _ string, _ func(context.Context) error) error {
+			return errors.New("exit node offline")
+		}
+
+		_, err := h.svc.allocateClaudeAccount(list, "", func(context.Context, []string) (map[string]claudeGuestQuota, error) {
+			return nil, nil
+		})
+		if err == nil {
+			t.Fatal("expected error when auto exit switch fails")
+		}
+		if len(browserScripts) < 2 || !strings.Contains(browserScripts[len(browserScripts)-1], aID) {
+			t.Fatalf("expected browser rolled back to %s, scripts=%v", aID, browserScripts)
+		}
+		h.safety.mu.Lock()
+		checks := h.safety.checkCalls
+		h.safety.mu.Unlock()
+		if checks != 1 {
+			t.Fatalf("expected Safety.RunSafetyCheck() called once to recover old exit, got %d", checks)
+		}
+	})
+
+	t.Run("successful auto exit switch runs IDE sync in beforeCheck and broadcasts claude.accounts", func(t *testing.T) {
+		h := newTestHarness(t)
+		h.runtime.SetReady(true)
+		_, node2 := setupTwoNodes(t, h.runtime.Profile())
+		list := makeExhaustedList()
+		if err := h.svc.saveClaudeAccounts(list); err != nil {
+			t.Fatal(err)
+		}
+		h.svc.state.lastPick = aID
+		h.svc.state.recent = map[string]claudeProjectPick{"/proj": {id: aID, at: now}}
+
+		ideInBeforeCheck := false
+		h.svc.deps.IDEAccountSwitcher = func(_ context.Context, id string) error {
+			if id == bID {
+				ideInBeforeCheck = true
+			}
+			return nil
+		}
+		h.svc.deps.ExitSwitcherWithBeforeCheck = func(ctx context.Context, _ string, beforeCheck func(context.Context) error) error {
+			loaded, err := managedproxy.Load(h.runtime.Profile())
+			if err != nil {
+				return err
+			}
+			loaded.Selected = node2.ID
+			if err := loaded.Save(h.runtime.Profile()); err != nil {
+				return err
+			}
+			if beforeCheck != nil {
+				return beforeCheck(ctx)
+			}
+			return nil
+		}
+
+		sel, err := h.svc.allocateClaudeAccount(list, "", func(context.Context, []string) (map[string]claudeGuestQuota, error) {
+			return nil, nil
+		})
+		if err != nil || sel.ID != bID {
+			t.Fatalf("expected allocation to %s, got sel=%+v err=%v", bID, sel, err)
+		}
+		if !ideInBeforeCheck {
+			t.Fatal("expected IDEAccountSwitcher invoked inside beforeCheck")
+		}
+		h.events.mu.Lock()
+		broadcasts := 0
+		for _, ev := range h.events.events {
+			if ev.typ == string(controlws.EventClaudeAccounts) {
+				broadcasts++
+			}
+		}
+		h.events.mu.Unlock()
+		if broadcasts == 0 {
+			t.Fatal("expected claude.accounts WS broadcast after cross-exit auto switch")
+		}
+	})
+}
+
+func TestConfirmClaudeLoginFailureDoesNotEnterOneMinuteBackoff(t *testing.T) {
+	h := newTestHarness(t)
+	h.runtime.SetReady(true)
+	pendingID := strings.Repeat("c", 24)
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{
+		Accounts:     []ClaudeAccount{},
+		PendingLogin: pendingID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	probeCalls := 0
+	h.svc.SetProbeForTest(func(_ context.Context, _ string) (core.ClaudeGuestSnapshot, error) {
+		probeCalls++
+		if probeCalls == 1 {
+			return core.ClaudeGuestSnapshot{}, errors.New("transient ssh timeout")
+		}
+		return core.ClaudeGuestSnapshot{
+			LoggedIn: true,
+			Email:    "newuser@example.com",
+		}, nil
+	})
+
+	if err := h.svc.ConfirmClaudeLogin(context.Background(), pendingID); err == nil {
+		t.Fatal("expected first ConfirmClaudeLogin to fail")
+	}
+	h.svc.state.mu.Lock()
+	_, inBackoff := h.svc.state.attempted[pendingID]
+	h.svc.state.mu.Unlock()
+	if inBackoff {
+		t.Fatal("ConfirmClaudeLogin failure must not record 1-minute backoff in attempted")
+	}
+
+	// Immediate recoverClaudePending (force=false) must run without waiting 1 minute.
+	if err := h.svc.recoverClaudePending(context.Background(), pendingID, false); err != nil {
+		t.Fatalf("expected immediate retry after failed ConfirmClaudeLogin to succeed, got: %v", err)
+	}
+	if probeCalls != 2 {
+		t.Fatalf("expected 2 probe calls, got %d", probeCalls)
+	}
+	list, err := h.svc.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 1 || list.Accounts[0].Email != "newuser@example.com" {
+		t.Fatalf("expected newly enrolled account after retry, got %+v err=%v", list, err)
+	}
+}
+
+func TestEvaluateSharedExitWarningNormalizesIDAndName(t *testing.T) {
+	h := newTestHarness(t)
+	p, err := managedproxy.Load(h.runtime.Profile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlNodes := "proxies:\n  - {name: Tokyo-Res-01, type: socks5, server: 127.0.0.1, port: 1081}\n  - {name: Osaka-Res-02, type: socks5, server: 127.0.0.1, port: 1082}\n"
+	if err := p.Import("residential", "", []byte(yamlNodes), "res", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(h.runtime.Profile()); err != nil {
+		t.Fatal(err)
+	}
+	node1 := p.Sources[0].Nodes[0]
+
+	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)
+	list := claudeAccountList{
+		Accounts: []ClaudeAccount{
+			{ID: aID, Label: "A", Source: "managed", Status: "ready", Email: "a@example.org", Enabled: true, BoundExitNode: node1.ID},
+			{ID: bID, Label: "B", Source: "managed", Status: "ready", Email: "b@example.org", Enabled: true, BoundExitNode: node1.Name},
+		},
+	}
+	if err := h.svc.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+
+	warn := h.svc.EvaluateSharedExitWarningForAccounts()
+	if warn == "" || !strings.Contains(warn, node1.Name) {
+		t.Fatalf("expected shared exit warning when one account stores node ID and another stores node Name, got %q", warn)
+	}
+	panel, _, err := h.svc.claudePanelView(context.Background())
+	if err != nil || panel.SharedExitWarning == "" {
+		t.Fatalf("expected panel SharedExitWarning for ID+Name collision, got %+v err=%v", panel, err)
+	}
+}
+
+func TestPrepareWorkspaceLoginCreatesOrReusesPendingSlot(t *testing.T) {
+	h := newTestHarness(t)
+	// 1. When registry is empty and default account has no detected email, prepare_login targets "default".
+	w := h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"prepare_login"}`, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("prepare_login on empty registry: %d %s", w.Code, w.Body)
+	}
+	list, err := h.svc.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 0 {
+		t.Fatalf("expected empty registry when default is unsigned, got %+v err=%v", list, err)
+	}
+
+	// 2. When an existing account already exists, prepare_login without ID creates a fresh managed pending slot.
+	existingID := strings.Repeat("c", 24)
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{
+		Accounts: []ClaudeAccount{{ID: existingID, Label: "主账号", Source: "managed", Status: "ready", Email: "main@example.com", Enabled: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w = h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"prepare_login"}`, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("prepare_login creating new slot: %d %s", w.Code, w.Body)
+	}
+	list, err = h.svc.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 2 {
+		t.Fatalf("expected 2 accounts after prepare_login, got %+v err=%v", list, err)
+	}
+	pendingID := list.Accounts[1].ID
+	if !core.ValidClaudeID(pendingID) || list.Accounts[1].Status != "pending" {
+		t.Fatalf("expected valid pending managed slot, got %+v", list.Accounts[1])
+	}
+
+	// 3. Calling prepare_login again without ID reuses the existing pending slot instead of spawning duplicates.
+	w = h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"prepare_login"}`, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("prepare_login reuse pending slot: %d %s", w.Code, w.Body)
+	}
+	list, err = h.svc.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 2 || list.Accounts[1].ID != pendingID {
+		t.Fatalf("expected pending slot reuse, got %+v err=%v", list, err)
 	}
 }

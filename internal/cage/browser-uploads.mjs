@@ -3,13 +3,25 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 export const uploadLimit = 2 * 1024 * 1024 * 1024;
-export const validFileName = (name) =>
-  typeof name === "string" &&
-  name.length > 0 &&
-  Buffer.byteLength(name) <= 255 &&
-  basename(name) === name &&
-  !/[\\\x00-\x1f]/.test(name) &&
-  ![".", ".."].includes(name);
+const windowsReservedPattern = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+export const validFileName = (name) => {
+  if (
+    typeof name !== "string" ||
+    name.length === 0 ||
+    Buffer.byteLength(name, "utf8") > 255 ||
+    basename(name) !== name ||
+    name === "." ||
+    name === ".." ||
+    name.includes("/") ||
+    /[. ]$/.test(name) ||
+    /[\x00-\x1f\x7f-\x9f\\:*?"<>|]|\p{Cf}/u.test(name)
+  ) {
+    return false;
+  }
+  const dot = name.indexOf(".");
+  const stem = (dot >= 0 ? name.slice(0, dot) : name).replace(/[. ]+$/, "");
+  return !windowsReservedPattern.test(stem);
+};
 
 export class UploadManager {
   constructor({ directory, cdp, changed = () => {} }) {

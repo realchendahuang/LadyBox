@@ -67,7 +67,7 @@ chromium_install="$(
   INSTALL_CHROMIUM=1 CLAUDE_CAGE=1
   sudo() { :; }
   apt_get() { printf 'install: %s\n' "$*"; }
-  cage_is_ubuntu() { return 1; }
+  has_prebaked_image() { return 1; }
   cage_cache_chromium() { printf 'cache: %s\n' "$*"; }
   eval "$chromium_block"
 )"
@@ -96,7 +96,7 @@ check "sudo keeps every proxy variable, both cases" "$dropped" ""
 
 # Shell history in the VM (#20): the block setup appends to ~/.zshrc, run by
 # zsh itself.
-sed -n "/^cat >> ~\/.zshrc <<'ZSHRC'/,/^ZSHRC\$/p" "$SETUP_SH" | sed '1d;$d' > "$SB/zshrc-history"
+sed -n "/^append_unique_block ~\/.zshrc .*<<'ZSHRC'/,/^ZSHRC\$/p" "$SETUP_SH" | sed '1d;$d' > "$SB/zshrc-history"
 if command -v zsh >/dev/null 2>&1; then
   check "zsh history: saved to a file, space-prefixed commands left out" \
     "$(HOME="$SB" zsh -fc '. "$1"; print -r -- "$HISTFILE $SAVEHIST"; [[ -o histignorespace && -o incappendhistory ]] && print opts' _ "$SB/zshrc-history")" \
@@ -105,6 +105,24 @@ opts"
 else
   printf '  skip zsh history (zsh not installed)\n'
 fi
+
+# Dotfile append helpers must be idempotent across repeated setup runs.
+idemp_result="$(
+  eval "$(awk '/^(append_unique_line|append_unique_block)\(\) \{/,/^\}/' "$SETUP_SH")"
+  f="$SB/idemp.rc"
+  append_unique_line "$f" 'export DEMO_PATH=1'
+  append_unique_line "$f" 'export DEMO_PATH=1'
+  append_unique_block "$f" 'HISTFILE=~/.zsh_history' <<'EOF'
+HISTFILE=~/.zsh_history
+HISTSIZE=10000
+EOF
+  append_unique_block "$f" 'HISTFILE=~/.zsh_history' <<'EOF'
+HISTFILE=~/.zsh_history
+HISTSIZE=10000
+EOF
+  printf '%s %s\n' "$(grep -cF 'export DEMO_PATH=1' "$f")" "$(grep -cF 'HISTFILE=~/.zsh_history' "$f")"
+)"
+check "dotfile append helpers are idempotent" "$idemp_result" "1 1"
 
 # The sshfs wrapper, run against a stub that stands for /usr/bin/sshfs:
 # no_contain_symlinks is added only when that sshfs knows it (#22).
@@ -202,6 +220,7 @@ oc_block="$(awk '/^if \[\[ "\$INSTALL_OPENCODE" == "1" \|\| "\$INSTALL_CODE_OPEN
 run_oc_block() {
   ( HOME="$SB/oc-home"; mkdir -p "$HOME"; rm -f "$HOME/curl.log"
     INSTALL_OPENCODE="$1" INSTALL_CODE_OPENCODE="$2"
+    eval "$(awk '/^append_unique_line\(\) \{/,/^\}/' "$SETUP_SH")"
     curl() { echo "curl $*" >> "$HOME/curl.log"; }
     eval "$oc_block" ) >/dev/null 2>&1
   cat "$SB/oc-home/curl.log" 2>/dev/null
@@ -295,6 +314,7 @@ $(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
     ( set -e
       HOME="$1"; INSTALL_CODE_SERVER=1 INSTALL_CODE_CLAUDE="$2" INSTALL_CODE_OPENCODE="$3" INSTALL_CODE_CODEX="$4" INSTALL_CODE_VIBE="$5"
       HAS_CLAUDE="$2" HAS_OPENCODE="$3" HAS_CODEX="$4" HAS_VIBE="$5"
+      has_prebaked_image() { return "${PREBAKED_IMAGE:-1}"; }
       curl() { echo "curl $*" >> "$HOME/calls.log"; }
       code-server() { echo "code-server $*" >> "$HOME/calls.log"; }
       code_server_schemas() { echo "schemas $*" >> "$HOME/calls.log"; mkdir -p "$(dirname "$2")"; echo '{"json.schemas":[]}' > "$2"; }
@@ -366,6 +386,22 @@ $(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
   else
     printf '  skip TOML parse checks (no python3 with tomllib)\n'
   fi
+
+  # Pre-baked offline image: preserve existing code-server user/machine settings
+  # and skip online JSON schema downloads while still applying Claude bypass keys.
+  CSP="$SB/cs-prebaked"
+  mkdir -p "$CSP/.local/share/code-server/User" "$CSP/.local/share/code-server/Machine"
+  echo '{"custom.prebaked":true,"workbench.colorTheme":"Custom Prebaked"}' > "$CSP/.local/share/code-server/User/settings.json"
+  echo '{"json.schemas":[{"url":"https://cached.test/prebaked.json","schema":{"type":"object"}}]}' > "$CSP/.local/share/code-server/Machine/settings.json"
+  PREBAKED_IMAGE=0 run_cs_block "$CSP" 1 0 0 0
+  check "pre-baked image: runs to the end under set -e" "$(cat "$CSP/finished" 2>/dev/null)" "done"
+  check "pre-baked image: skips online JSON schema downloads" "$(grep -c '^schemas ' "$CSP/calls.log" || true)" "0"
+  check "pre-baked image: preserves existing user settings" \
+    "$(jq -r '[."custom.prebaked", ."workbench.colorTheme"] | map(tostring) | join(" ")' "$CSP/.local/share/code-server/User/settings.json")" \
+    "true Custom Prebaked"
+  check "pre-baked image: preserves machine schemas and merges Claude bypass mode" \
+    "$(jq -r '[."json.schemas"[0].url, ."claudeCode.allowDangerouslySkipPermissions", ."claudeCode.initialPermissionMode"] | map(tostring) | join(" ")' "$CSP/.local/share/code-server/Machine/settings.json")" \
+    "https://cached.test/prebaked.json true bypassPermissions"
 fi
 
 printf '\n%s passed, %s failed\n' "$PASSED" "$FAIL"

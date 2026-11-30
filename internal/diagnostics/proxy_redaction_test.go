@@ -43,6 +43,12 @@ func TestRedactProxyAddresses(t *testing.T) {
 		{"open /Users/alice/My Drive/Secret Project/key.pem failed with permission denied", "open [home path] failed with permission denied"},
 		{`open "/Users/alice/My Project/secret file.txt": denied`, `open "[home path]": denied`},
 		{`C:\Users\John Doe\My Docs\secret.pem failed with error`, "[home path] failed with error"},
+		{"  password: my secret passphrase with spaces", "  password: [redacted]"},
+		{"exit ASN AS14061 and AS13335", "exit ASN [asn] and [asn]"},
+		{`{"oauth": true, "max_token": 4096}`, `{"oauth": true, "max_token": 4096}`},
+		{"max_token=4096 has_password=false token_count=42", "max_token=4096 has_password=false token_count=42"},
+		{`{"auth":"secret-val","token":"tok-val","oauth":true}`, `{"auth":[redacted],"token":[redacted],"oauth":true}`},
+		{"token=secret1,password=secret2;auth_token=secret3", "token=[redacted],password=[redacted];auth_token=[redacted]"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			got := Redact(tc.input)
@@ -176,7 +182,7 @@ func TestGuestRunnerRedactsProxyAddresses(t *testing.T) {
 	if err := os.WriteFile(script, []byte(GuestRunner()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	input := proxyFailure + "\n[::ffff:192.0.2.8]:443 fe80::1%en0 0123456789abcdef01234567 token=private-token\nProxy.Corp.Com myproxy.app provider.sh config.json os.ErrNotExist\n2026-11-29T08:00:00Z cookie: a=1; b=2\nopen /Users/alice/My Drive/Secret Project/key.pem failed"
+	input := proxyFailure + "\n[::ffff:192.0.2.8]:443 fe80::1%en0 0123456789abcdef01234567 token=private-token\nProxy.Corp.Com myproxy.app provider.sh config.json os.ErrNotExist\n2026-11-29T08:00:00Z cookie: a=1; b=2\n" + `{"oauth": true, "max_token": 4096, "auth": "secret"}` + "\nopen /Users/alice/My Drive/Secret Project/key.pem failed"
 	cmd := exec.Command("uv", "run", "--no-project", "python", script, "/bin/sh", "-c", `printf '%s\n' "$1"`, "sh", input)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -227,5 +233,46 @@ func TestStreamPrivateKeyRecoveryOnTimestampAndLineLimit(t *testing.T) {
 	}
 	if !strings.Contains(joined, "recovered-after-cap") {
 		t.Fatalf("stream did not recover after maxPrivateKeyLines cap: %s", joined)
+	}
+}
+
+func TestRedactJSONPreservesNumericMetricsAndRedactsSecrets(t *testing.T) {
+	input := `{
+  "oauth": true,
+  "has_password": false,
+  "token_count": 42,
+  "max_tokens": 8192,
+  "providers_with_secret_count": 3,
+  "token_latency_ms": 12.5,
+  "password": 123456,
+  "token": 987654,
+  "otp_token": 654321,
+  "custom_api_key": 111222,
+  "string_token_count": "leaked-string-secret",
+  "api_key": "sk-secretkey12345678",
+  "note": "{\"oauth\": true, \"max_token\": 4096, \"auth\": \"inline-secret\"}"
+}`
+	out := RedactJSON([]byte(input))
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("RedactJSON produced invalid JSON: %v\n%s", err, out)
+	}
+	if parsed["oauth"] != true || parsed["has_password"] != false {
+		t.Fatalf("boolean fields altered: %+v", parsed)
+	}
+	if parsed["token_count"] != float64(42) || parsed["max_tokens"] != float64(8192) || parsed["providers_with_secret_count"] != float64(3) || parsed["token_latency_ms"] != 12.5 {
+		t.Fatalf("safe numeric metrics were unexpectedly redacted: %+v", parsed)
+	}
+	for _, secretKey := range []string{"password", "token", "otp_token", "custom_api_key", "string_token_count", "api_key"} {
+		if parsed[secretKey] != "[redacted]" {
+			t.Fatalf("sensitive field %q was not redacted: got %#v", secretKey, parsed[secretKey])
+		}
+	}
+	note, _ := parsed["note"].(string)
+	if !strings.Contains(note, `"oauth": true`) || !strings.Contains(note, `"max_token": 4096`) {
+		t.Fatalf("left-boundary regression mangled safe fields in string: %q", note)
+	}
+	if strings.Contains(note, "inline-secret") {
+		t.Fatalf("inline auth secret leaked in note: %q", note)
 	}
 }

@@ -18,11 +18,11 @@ var (
 	// ErrJobBusy indicates another single-flight workbench operation is currently executing.
 	ErrJobBusy = errors.New("另一个操作仍在进行，请稍候")
 	// ErrJobsClosed indicates the workbench server is shutting down/updating and no longer accepts jobs.
-	ErrJobsClosed = errors.New("后台正在更新，请重新打开 Cage。")
+	ErrJobsClosed = errors.New("后台正在更新，请重新打开 LadyBox。")
 	// ErrGuestUpdateRequired indicates the guest components do not match this controller build.
 	ErrGuestUpdateRequired = errors.New("环境组件需要更新，工作台终端与磁盘保留。")
 	// ErrTerminalsClosed indicates the terminal manager is closed during controller shutdown.
-	ErrTerminalsClosed = errors.New("后台正在退出，请重新打开 Cage。")
+	ErrTerminalsClosed = errors.New("后台正在退出，请重新打开 LadyBox。")
 	// ErrTerminalBusy indicates the environment is performing a conflicting operation.
 	ErrTerminalBusy = errors.New("环境正在执行其他操作")
 	// ErrTerminalNotReady indicates the guest environment is not ready or is restarting.

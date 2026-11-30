@@ -3,9 +3,11 @@ package env
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -45,17 +47,20 @@ func (s *Service) SetClientWorkspace(workspace string) {
 
 // SaveWorkspace persists workspace as the active local workspace in workbench.json.
 func (s *Service) SaveWorkspace(workspace string) error {
+	s.prefsWriteMu.Lock()
 	s.mu.Lock()
 	next := s.preferences
 	next.Workspace = workspace
 	s.mu.Unlock()
 	if err := core.WritePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+		s.prefsWriteMu.Unlock()
 		return err
 	}
 	s.mu.Lock()
 	s.clientWorkspace = ""
 	s.preferences.Workspace = workspace
 	s.mu.Unlock()
+	s.prefsWriteMu.Unlock()
 	s.publishStatus()
 	return nil
 }
@@ -67,6 +72,8 @@ func (s *Service) BrowserHomeURL() string {
 
 // SaveBrowserHomeURL persists home as BrowserHomeURL in workbench.json.
 func (s *Service) SaveBrowserHomeURL(home string) error {
+	s.prefsWriteMu.Lock()
+	defer s.prefsWriteMu.Unlock()
 	s.mu.Lock()
 	next := s.preferences
 	next.BrowserHomeURL = home
@@ -129,6 +136,10 @@ func (s *Service) PrepareEnvironment() error {
 	if err = core.WritePrivate(filepath.Join(s.profile, "environment.json"), record); err != nil {
 		return err
 	}
+	s.prefsWriteMu.Lock()
+	s.mu.Lock()
+	p = s.preferences
+	s.mu.Unlock()
 	if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
 		// A private legacy directory cannot remain an authorized project.
 		if _, err := core.ValidateWorkspace(p.Workspace, s.profile); err != nil {
@@ -136,11 +147,13 @@ func (s *Service) PrepareEnvironment() error {
 		}
 	}
 	if err := core.WritePrivate(filepath.Join(s.profile, "workbench.json"), p); err != nil {
+		s.prefsWriteMu.Unlock()
 		return err
 	}
 	s.mu.Lock()
 	s.preferences = p
 	s.mu.Unlock()
+	s.prefsWriteMu.Unlock()
 	return nil
 }
 
@@ -173,8 +186,28 @@ func (s *Service) registerSettingsRoutes(api *openapi.Group) {
 	}, s.handleRestore)
 }
 
-func (s *Service) handleGetSettings(c *gin.Context) {
+func (s *Service) loadConfigOrRecover() (cage.Config, error) {
 	cfg, err := core.LoadConfig(s.configPath)
+	if err == nil {
+		return cfg, nil
+	}
+	if !cage.IsCorruptJSON(err) {
+		return cfg, err
+	}
+	if _, qErr := cage.QuarantineCorruptJSON(s.configPath); qErr != nil {
+		return cfg, err
+	}
+	if wErr := core.WritePrivate(s.configPath, core.DefaultConfig()); wErr != nil {
+		return cfg, wErr
+	}
+	if s.deps.Proxy != nil {
+		_ = s.deps.Proxy.CloseProxyGate("未配置代理，隔离环境当前以离线模式运行；需要联网或登录账号时请先配置代理")
+	}
+	return core.LoadConfig(s.configPath)
+}
+
+func (s *Service) handleGetSettings(c *gin.Context) {
+	cfg, err := s.loadConfigOrRecover()
 	if err != nil {
 		core.RequestError(c, s.log, err)
 		return
@@ -203,7 +236,7 @@ func (s *Service) proposedSettings(c *gin.Context) (core.SavedProfile, bool) {
 	if !core.ReadJSON(c, &input) {
 		return core.SavedProfile{}, false
 	}
-	old, err := core.LoadConfig(s.configPath)
+	old, err := s.loadConfigOrRecover()
 	if err != nil {
 		core.RequestError(c, s.log, err)
 		return core.SavedProfile{}, false
@@ -247,11 +280,11 @@ func (s *Service) handleSaveSettings(c *gin.Context) {
 		return
 	}
 	kind := "settings"
-	old, err := core.LoadConfig(s.configPath)
+	old, err := s.loadConfigOrRecover()
 	s.mu.Lock()
 	previous := s.preferences
 	s.mu.Unlock()
-	if err == nil && old == v.Config && previous.AutoTimezone == v.Preferences.AutoTimezone && previous.Workspace != v.Preferences.Workspace {
+	if err == nil && old.Equal(v.Config) && previous.AutoTimezone == v.Preferences.AutoTimezone && previous.Workspace != v.Preferences.Workspace {
 		kind = "project"
 	}
 	s.Launch(c, kind, func() error {
@@ -262,11 +295,60 @@ func (s *Service) handleSaveSettings(c *gin.Context) {
 	})
 }
 
+const maxSavedProfileBytes = 256 << 10
+
+func (s *Service) validateSavedProfile(v core.SavedProfile) (core.SavedProfile, error) {
+	v.Config.ExitPolicy = v.Config.ExitPolicy.Normalized()
+	if err := v.Config.Validate(); err != nil {
+		return v, err
+	}
+	if v.Preferences.Keyboard == "" {
+		v.Preferences.Keyboard = defaultKeyboard()
+	} else if v.Preferences.Keyboard != "mac" && v.Preferences.Keyboard != "native" {
+		return v, errors.New("请选择 Mac 或原生 Linux 按键习惯")
+	}
+	if len(v.Preferences.ClaudeTerminalCommand) > 4096 || strings.ContainsAny(v.Preferences.ClaudeTerminalCommand, "\x00\r\n") {
+		return v, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
+	}
+	if v.Preferences.BrowserHomeURL != "" {
+		home, err := core.ValidateBrowserHome(v.Preferences.BrowserHomeURL)
+		if err != nil {
+			return v, err
+		}
+		v.Preferences.BrowserHomeURL = home
+	}
+	if v.Preferences.Workspace != "" {
+		workspace, err := core.ValidateWorkspace(v.Preferences.Workspace, s.profile)
+		if err != nil {
+			return v, err
+		}
+		v.Preferences.Workspace = workspace
+	}
+	return v, nil
+}
+
 func (s *Service) handleRestore(c *gin.Context) {
 	var v core.SavedProfile
-	b, err := os.ReadFile(filepath.Join(s.profile, "previous-profile.json"))
-	if err != nil || json.Unmarshal(b, &v) != nil {
+	prevPath := filepath.Join(s.profile, "previous-profile.json")
+	st, err := os.Lstat(prevPath)
+	if err != nil || !st.Mode().IsRegular() {
 		core.RequestError(c, s.log, errors.New("没有可恢复的配置"))
+		return
+	}
+	f, err := os.Open(prevPath)
+	if err != nil {
+		core.RequestError(c, s.log, errors.New("没有可恢复的配置"))
+		return
+	}
+	b, readErr := io.ReadAll(io.LimitReader(f, maxSavedProfileBytes+1))
+	_ = f.Close()
+	if readErr != nil || len(b) > maxSavedProfileBytes || json.Unmarshal(b, &v) != nil {
+		core.RequestError(c, s.log, errors.New("没有可恢复的配置"))
+		return
+	}
+	v, err = s.validateSavedProfile(v)
+	if err != nil {
+		core.RequestError(c, s.log, err)
 		return
 	}
 	s.Launch(c, "restore", func() error {

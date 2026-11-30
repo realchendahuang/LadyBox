@@ -6,7 +6,7 @@ param([Parameter(Mandatory)][string]$Installer)
 if (-not $IsWindows) { throw 'Installation smoke tests must run on Windows.' }
 $target = Join-Path $env:LOCALAPPDATA ('Programs/Cage-test-' + [guid]::NewGuid().ToString('N'))
 $savedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeCage'
-if (Test-Path $savedKey) { throw 'Use a disposable Windows user without an existing Cage installation.' }
+if (Test-Path $savedKey) { throw 'Use a disposable Windows user without an existing LadyBox installation.' }
 $fixture = Join-Path $PSScriptRoot 'personal-data-fixture.mjs'
 $manifest = Join-Path ([IO.Path]::GetTempPath()) ('cage-personal-data-' + [guid]::NewGuid().ToString('N') + '.json')
 Invoke-BuildTool 'node' @($fixture, 'seed', $env:USERPROFILE, $manifest)
@@ -29,21 +29,24 @@ function Run-Installer {
                     $value = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
                     $safe = @{phase = $value['phase']; status = $value['status']; helperExit = $value['helperExit']; operation = $value['operation']; pointerSize = $value['pointerSize']}
                     if ($value['errors']) { $safe.errors = @($value['errors'] | Select-Object -First 4 | ForEach-Object { @{type = $_['type']; hresult = $_['hresult']} }) }
-                    Write-Host ('Cage installer diagnostic: ' + ($safe | ConvertTo-Json -Depth 4 -Compress))
+                    Write-Host ('LadyBox installer diagnostic: ' + ($safe | ConvertTo-Json -Depth 4 -Compress))
                 }
             } catch { Write-Warning 'The bounded installer diagnostic could not be read.' }
         }
         throw "Installer returned $($process.ExitCode), expected $ExpectedExitCode"
     }
 }
-$desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Cage.lnk'
-$startMenuDirectory = Join-Path ([Environment]::GetFolderPath('Programs')) 'Cage'
+$desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'LadyBox.lnk'
+$startMenuDirectory = Join-Path ([Environment]::GetFolderPath('Programs')) 'LadyBox'
+$legacyDesktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Cage.lnk'
+$legacyStartMenuDirectory = Join-Path ([Environment]::GetFolderPath('Programs')) 'Cage'
 function Assert-Shortcuts {
     param([bool]$Desktop, [bool]$StartMenu)
     if ((Test-Path -LiteralPath $desktopShortcut) -ne $Desktop) { throw 'Desktop shortcut differs from the installer selection.' }
-    foreach ($name in @('Cage.lnk', 'Uninstall Cage.lnk')) {
+    foreach ($name in @('LadyBox.lnk', 'Uninstall LadyBox.lnk')) {
         if ((Test-Path -LiteralPath (Join-Path $startMenuDirectory $name)) -ne $StartMenu) { throw "Start menu shortcut differs from the installer selection: $name" }
     }
+    if ((Test-Path -LiteralPath $legacyDesktopShortcut) -or (Test-Path -LiteralPath $legacyStartMenuDirectory)) { throw 'Installer left legacy Cage shortcuts behind.' }
     if ($Desktop) {
         $shell = New-Object -ComObject WScript.Shell
         if ($shell.CreateShortcut($desktopShortcut).TargetPath -ne (Join-Path $target 'Cage.exe')) { throw 'Desktop shortcut targets a different installation.' }
@@ -54,6 +57,8 @@ New-Item -ItemType Directory -Path $target | Out-Null
 Run-Installer
 Assert-PersonalData
 Assert-Shortcuts $true $true
+$registration = Get-ItemProperty $savedKey
+if ($registration.DisplayName -ne 'LadyBox' -or $registration.Publisher -ne 'LadyBox contributors') { throw "Unexpected uninstall registration metadata: $($registration.DisplayName) / $($registration.Publisher)" }
 if (-not (Test-Path -LiteralPath (Join-Path $target 'Cage.exe'))) { throw 'Installer did not create Cage.exe.' }
 Invoke-BuildTool (Join-Path $target 'resources/cage.exe') @('--help')
 Invoke-BuildTool (Join-Path $target 'resources/cage.exe') @('verify-vm-assets')
@@ -97,7 +102,7 @@ while (((Test-Path -LiteralPath $target) -or (Test-Path $savedKey) -or
 if (Test-Path -LiteralPath (Join-Path $target 'Cage.exe')) { throw 'Uninstall left Cage.exe behind.' }
 if (Test-Path -LiteralPath (Join-Path $target 'Uninstall.exe')) { throw 'Uninstall left its launcher behind.' }
 if (Test-Path -LiteralPath $target) { throw 'Uninstall left packaged files or directories that would block installation into the same folder.' }
-if (Test-Path $savedKey) { throw 'Uninstall left the Cage registration behind.' }
+if (Test-Path $savedKey) { throw 'Uninstall left the LadyBox registration behind.' }
 Assert-PersonalData
 Assert-Shortcuts $false $false
 Write-Host 'Install, WebView2 workbench, reinstall, uninstall and user-data preservation passed. VM startup was not tested.'

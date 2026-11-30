@@ -8,7 +8,10 @@ import time
 from pathlib import Path
 
 HEAD_LIMIT = 64 * 1024
-TAIL_LIMIT = 32 * 1024
+MIDDLE_SCAN_LIMIT = 2 * 1024 * 1024
+TAIL_LIMIT = 64 * 1024
+MAX_LINE_BYTES = 256 * 1024
+CHUNK_SIZE = 64 * 1024
 SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9._:-]{1,128}$")
 TAG_RE = re.compile(r"<(?:system-reminder|ide_[^>\s]+|command-[^>\s]+|local-command-[^>\s]+)[^>]*>.*?</[^>]+>|<[^>]+>", re.S)
 
@@ -20,6 +23,15 @@ def norm_path(value):
         return os.path.normpath(str(value).strip())
     except OSError:
         return str(value).strip()
+
+
+def clean_title(text):
+    if not isinstance(text, str):
+        return ""
+    compact = " ".join(text.split())
+    if len(compact) > 120:
+        return compact[:117] + "..."
+    return compact
 
 
 def clean_preview(text):
@@ -53,48 +65,141 @@ def extract_user_text(row):
     return ""
 
 
-def read_bounded_lines(path):
-    size = path.stat().st_size
-    lines = []
-    with path.open("rb") as f:
-        head = f.read(HEAD_LIMIT)
-        if size > HEAD_LIMIT:
-            tail_offset = max(HEAD_LIMIT, size - TAIL_LIMIT)
-            f.seek(tail_offset)
-            tail = f.read(TAIL_LIMIT)
-            combined = head + b"\n" + tail
-        else:
-            combined = head
-    for raw in combined.splitlines():
-        if raw.strip():
-            lines.append(raw.decode("utf-8", errors="ignore"))
-    return lines, size
+def _iter_bounded_range(f, max_bytes, skip_first_partial=False):
+    remaining = max_bytes
+    buf = bytearray()
+    dropping = False
+    first_line = skip_first_partial
+    while remaining > 0:
+        chunk = f.read(min(CHUNK_SIZE, remaining))
+        if not chunk:
+            break
+        remaining -= len(chunk)
+        start = 0
+        while True:
+            nl = chunk.find(b"\n", start)
+            if nl == -1:
+                piece = chunk[start:]
+                if not dropping:
+                    if len(buf) + len(piece) <= MAX_LINE_BYTES:
+                        buf.extend(piece)
+                    else:
+                        buf.clear()
+                        dropping = True
+                break
+            piece = chunk[start:nl]
+            start = nl + 1
+            if dropping:
+                dropping = False
+                first_line = False
+                continue
+            if first_line:
+                buf.clear()
+                first_line = False
+                continue
+            if len(buf) + len(piece) <= MAX_LINE_BYTES:
+                if buf:
+                    buf.extend(piece)
+                    raw = bytes(buf)
+                    buf.clear()
+                else:
+                    raw = piece
+                stripped = raw.strip()
+                if stripped:
+                    yield stripped
+            else:
+                buf.clear()
+    if buf and not dropping and not first_line:
+        stripped = bytes(buf).strip()
+        if stripped:
+            yield stripped
+
+
+def _line_might_be_relevant(raw, need_cwd, need_prompt):
+    if b"custom-title" in raw or b"ai-title" in raw:
+        return True
+    if b"stop_reason" in raw or b"turn_duration" in raw or b"stop_hook_summary" in raw:
+        return True
+    if b'"assistant"' in raw or b'"user"' in raw or b'"progress"' in raw or b'"result"' in raw:
+        return True
+    if need_cwd and b'"cwd"' in raw:
+        return True
+    if need_prompt and b'"message"' in raw:
+        return True
+    return False
+
+
+def _update_turn_ended(row, row_type, current_ended):
+    if row_type == "user":
+        if not row.get("isMeta"):
+            return False
+        return current_ended
+    if row_type == "progress":
+        return False
+    if row_type == "assistant":
+        msg = row.get("message")
+        stop_reason = msg.get("stop_reason") if isinstance(msg, dict) else row.get("stop_reason")
+        if stop_reason in ("end_turn", "stop_sequence", "max_tokens"):
+            return True
+        return False
+    if row_type == "system":
+        if row.get("subtype") in ("turn_duration", "stop_hook_summary"):
+            return True
+        return current_ended
+    if row_type == "result":
+        return True
+    return current_ended
 
 
 def summarize_jsonl(path):
-    lines, size = read_bounded_lines(path)
     cwd = ""
     custom_title = ""
+    ai_title = ""
     first_prompt = ""
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if not isinstance(row, dict):
-            continue
-        if not cwd and isinstance(row.get("cwd"), str):
-            cwd = row["cwd"]
-        row_type = row.get("type")
-        if row_type == "custom-title" and isinstance(row.get("customTitle"), str):
-            val = row["customTitle"].strip()
-            if val:
-                custom_title = val
-        elif row_type == "user" and not first_prompt:
-            preview = extract_user_text(row)
-            if preview:
-                first_prompt = preview
-    return cwd, custom_title, first_prompt, size
+    turn_ended = False
+    with path.open("rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        head_budget = min(size, MIDDLE_SCAN_LIMIT)
+        seen_bytes = 0
+
+        def process_raw(raw, force_parse):
+            nonlocal cwd, custom_title, ai_title, first_prompt, turn_ended
+            if not force_parse and not _line_might_be_relevant(raw, not cwd, not first_prompt):
+                return
+            try:
+                row = json.loads(raw.decode("utf-8", errors="ignore"))
+            except (ValueError, UnicodeDecodeError):
+                return
+            if not isinstance(row, dict):
+                return
+            if not cwd and isinstance(row.get("cwd"), str):
+                cwd = row["cwd"]
+            row_type = row.get("type")
+            if row_type == "custom-title" and isinstance(row.get("customTitle"), str):
+                val = clean_title(row["customTitle"])
+                if val:
+                    custom_title = val
+            elif row_type == "ai-title" and isinstance(row.get("aiTitle"), str):
+                val = clean_title(row["aiTitle"])
+                if val:
+                    ai_title = val
+            elif row_type == "user" and not first_prompt:
+                preview = extract_user_text(row)
+                if preview:
+                    first_prompt = preview
+            turn_ended = _update_turn_ended(row, row_type, turn_ended)
+
+        for raw in _iter_bounded_range(f, head_budget, skip_first_partial=False):
+            seen_bytes += len(raw) + 1
+            process_raw(raw, force_parse=(seen_bytes <= HEAD_LIMIT))
+
+        if size > MIDDLE_SCAN_LIMIT:
+            tail_offset = max(MIDDLE_SCAN_LIMIT, size - TAIL_LIMIT)
+            f.seek(tail_offset)
+            for raw in _iter_bounded_range(f, size - tail_offset, skip_first_partial=True):
+                process_raw(raw, force_parse=False)
+
+    return cwd, custom_title, ai_title, first_prompt, turn_ended, size
 
 
 def configured_dir_from_env_file():
@@ -167,8 +272,11 @@ def load_cli_channel_states(config_dir):
     return out
 
 
+PROJECT_KEY_NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9]")
+
+
 def encode_project_key(path_str):
-    return norm_path(path_str).replace("/", "-").replace("_", "-")
+    return PROJECT_KEY_NON_ALNUM_RE.sub("-", norm_path(path_str))
 
 
 def match_workspace(cwd, folder_name, allowed_roots):
@@ -226,7 +334,7 @@ def scan(request):
     sessions = []
     for mtime, jsonl, dir_name, sid in candidates:
         try:
-            cwd, custom_title, first_prompt, size = summarize_jsonl(jsonl)
+            cwd, custom_title, ai_title, first_prompt, turn_ended, size = summarize_jsonl(jsonl)
         except OSError:
             continue
         matched = match_workspace(cwd, dir_name, allowed)
@@ -236,19 +344,22 @@ def scan(request):
         if count >= max_per_project:
             continue
         per_workspace_counts[matched] = count + 1
-        title = custom_title or first_prompt or "Claude Code"
+        title = custom_title or ai_title or first_prompt or "Claude Code"
         cli_state = states.get(sid, {})
-        recently_written = (now - mtime) <= 10.0
+        age = now - mtime
+        recently_written = (not turn_ended) and age <= 8.0
+        recently_active = (not turn_ended) and age <= 4.0
         sessions.append({
             "id": sid,
             "title": title,
             "custom_title": custom_title,
+            "ai_title": ai_title,
             "workspace": matched,
             "guest_workspace": norm_path(cwd) if cwd else matched,
             "updated_at": mtime,
             "size_bytes": size,
             "running": bool(cli_state.get("running") or recently_written),
-            "active": bool(cli_state.get("active") or (now - mtime) <= 5.0),
+            "active": bool(cli_state.get("active") or recently_active),
         })
 
     return {"config_dir": str(config_dir), "sessions": sessions}

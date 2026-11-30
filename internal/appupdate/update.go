@@ -41,7 +41,57 @@ var (
 	downloadBackoff  = 3 * time.Second
 )
 
-const maxMetadata = 4 << 20
+const (
+	maxMetadata           = 4 << 20
+	notFoundRetryCooldown = 6 * time.Hour
+)
+
+type cooldownError struct {
+	message string
+	at      time.Time
+}
+
+func (e *cooldownError) Error() string      { return e.message }
+func (e *cooldownError) RetryAt() time.Time { return e.at }
+
+type checkModeKey struct{}
+type checkMode uint8
+
+const (
+	checkModeManual checkMode = iota
+	checkModeAuto
+)
+
+func withCheckMode(ctx context.Context, mode checkMode) context.Context {
+	return context.WithValue(ctx, checkModeKey{}, mode)
+}
+
+func isAutoPollCheck(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	mode, ok := ctx.Value(checkModeKey{}).(checkMode)
+	return ok && mode == checkModeAuto
+}
+
+func parseRunArgs(args []string) (op string, manual bool, ok bool) {
+	if len(args) == 1 {
+		switch args[0] {
+		case "check":
+			return "check", false, true
+		case "download":
+			return "download", true, true
+		}
+		return "", false, false
+	}
+	if len(args) == 2 && args[1] == "--manual" {
+		switch args[0] {
+		case "check", "download":
+			return args[0], true, true
+		}
+	}
+	return "", false, false
+}
 
 type asset = catalog.Asset
 type release = catalog.Release
@@ -72,19 +122,25 @@ func Run(configPath string, args []string, output io.Writer) int {
 	enc := json.NewEncoder(output)
 	state := State{CurrentVersion: version.Version}
 	emit := func() { _ = enc.Encode(state) }
+	op, manual, validArgs := parseRunArgs(args)
 	fail := func(err error) int {
 		var unavailable *proxyUnavailableError
-		if len(args) == 1 && args[0] == "check" && errors.As(err, &unavailable) {
+		if op == "check" && !manual && errors.As(err, &unavailable) {
 			state.Phase, state.Message, state.Retryable = "waiting", err.Error(), true
 			emit()
 			return 0
 		}
-		_ = diagnostics.New(filepath.Dir(configPath)).Record("warn", "app-update", fmt.Sprintf("%v; cause=%v", err, errors.Unwrap(err)))
+		level := "warn"
+		var cooldown *cooldownError
+		if errors.As(err, &cooldown) {
+			level = "info"
+		}
+		_ = diagnostics.New(filepath.Dir(configPath)).Record(level, "app-update", fmt.Sprintf("%v; cause=%v", err, errors.Unwrap(err)))
 		state.fail(err)
 		emit()
 		return 1
 	}
-	if len(args) != 1 || (args[0] != "check" && args[0] != "download") {
+	if !validArgs {
 		return fail(errors.New("更新操作无效"))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -93,7 +149,11 @@ func Run(configPath string, args []string, output io.Writer) int {
 	defer client.CloseIdleConnections()
 	state.Phase, state.Message = "checking", "正在检查更新"
 	emit()
-	metadata, finished := context.WithTimeout(ctx, metadataTimeout)
+	mode := checkModeAuto
+	if manual {
+		mode = checkModeManual
+	}
+	metadata, finished := context.WithTimeout(withCheckMode(ctx, mode), metadataTimeout)
 	defer finished()
 	c, err := findRelease(metadata, client, version.Version)
 	if err != nil {
@@ -105,7 +165,7 @@ func Run(configPath string, args []string, output io.Writer) int {
 		return 0
 	}
 	state.LatestVersion = c.Version
-	if args[0] == "check" {
+	if op == "check" {
 		state.Phase, state.Message = "available", "发现新版本，可下载更新"
 		emit()
 		return 0
@@ -247,7 +307,14 @@ func requestFrom(ctx context.Context, client *http.Client, raw string, offset in
 			if strings.Contains(u.Path, "/compare/") {
 				return nil, errors.New("当前构建提交未被源码仓库收录，无法核对提交关系")
 			}
-			return nil, errors.New("更新源找不到请求的版本或安装包（HTTP 404）。请稍后检查更新；需要手动安装时，请核对 LadyBox 发布页面中的对应平台文件。")
+			const notFoundMessage = "更新源找不到请求的版本或安装包（HTTP 404）。请稍后检查更新；需要手动安装时，请核对 LadyBox 发布页面中的对应平台文件。"
+			if isAutoPollCheck(ctx) {
+				return nil, &cooldownError{
+					message: notFoundMessage,
+					at:      time.Now().Add(notFoundRetryCooldown),
+				}
+			}
+			return nil, errors.New(notFoundMessage)
 		case 403, 429:
 			return nil, updateSourceError(resp, time.Now())
 		default:
@@ -274,6 +341,12 @@ func limitedBody(resp *http.Response, limit int64) ([]byte, error) {
 }
 
 func findRelease(ctx context.Context, client *http.Client, current string) (*candidate, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, explicit := ctx.Value(checkModeKey{}).(checkMode); !explicit {
+		ctx = withCheckMode(ctx, checkModeAuto)
+	}
 	resp, err := request(ctx, client, releasesURL)
 	if err != nil {
 		return nil, err

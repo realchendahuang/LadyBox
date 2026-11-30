@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type ClipboardSocketLike,
   clipboardReconnectDelay,
@@ -614,6 +614,131 @@ describe("shared-clipboard", () => {
       expect(clipboardReconnectDelay(100)).toBe(30000);
     } finally {
       controller.dispose();
+    }
+  });
+
+  it("pauses polling when hidden and slows down to idleInterval when unfocused", async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    let focused = true;
+    let revisionChecks = 0;
+    const socket: ClipboardSocketLike = {
+      readyState: 1,
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send: (text) => {
+        const value = JSON.parse(text) as { serial: number };
+        queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ ack: value.serial }) }));
+      },
+      close() {
+        (this as { readyState: number }).readyState = 3;
+      },
+    };
+    const controller = shareClipboard({
+      connect: () => socket,
+      interval: 300,
+      idleInterval: 2500,
+      isHidden: () => hidden,
+      isFocused: () => focused,
+      onStatus: () => {},
+      setActive: () => {},
+      native: (async (action: string) => {
+        if (action === "clipboardRevision") {
+          revisionChecks += 1;
+          return 1;
+        }
+        if (action === "clipboardSyncRead") return { text: "host", revision: 1 };
+        return undefined;
+      }) as Parameters<typeof shareClipboard>[0]["native"],
+    });
+    try {
+      socket.onopen?.();
+      socket.onmessage?.({
+        data: JSON.stringify({
+          hello: {
+            version: 1,
+            os: "darwin",
+            session: "s1",
+            formats: ["text", "png", "files"],
+            available: true,
+          },
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      const afterHello = revisionChecks;
+
+      // Focused: polls every 300ms
+      await vi.advanceTimersByTimeAsync(310);
+      expect(revisionChecks).toBeGreaterThan(afterHello);
+
+      // Unfocused: slows down to 2500ms (no poll at 500ms, polls at 2600ms)
+      focused = false;
+      window.dispatchEvent(new Event("blur"));
+      const afterBlur = revisionChecks;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(revisionChecks).toBe(afterBlur);
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(revisionChecks).toBeGreaterThan(afterBlur);
+
+      // Hidden: pauses polling completely
+      hidden = true;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+      const afterHidden = revisionChecks;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(revisionChecks).toBe(afterHidden);
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("defers reconnect timers while window is hidden and reconnects immediately when visible again", async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    let connectCount = 0;
+    let latestSocket: ClipboardSocketLike | undefined;
+
+    const controller = shareClipboard({
+      connect: () => {
+        connectCount += 1;
+        latestSocket = {
+          readyState: 1,
+          onopen: null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          send: () => {},
+          close() {
+            this.readyState = 3;
+          },
+        };
+        return latestSocket;
+      },
+      isHidden: () => hidden,
+      onStatus: () => {},
+      setActive: () => {},
+      native: (async () => undefined) as Parameters<typeof shareClipboard>[0]["native"],
+    });
+
+    try {
+      expect(connectCount).toBe(1);
+      hidden = true;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+      latestSocket?.onclose?.();
+
+      // While hidden, no reconnect attempts fire even past max backoff
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(connectCount).toBe(1);
+
+      // Returning to visible reconnects immediately
+      hidden = false;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+      expect(connectCount).toBe(2);
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
     }
   });
 });

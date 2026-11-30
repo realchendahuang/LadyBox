@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import {
   createContext,
+  type KeyboardEvent,
   type ReactNode,
   useContext,
   useEffect,
@@ -34,17 +35,14 @@ export interface SettingsPageHeaderProps {
   actions?: ReactNode;
 }
 
-/** Top-level editorial heading row aligned with Claude's upright 500-weight Newsreader hierarchy. */
-export function SettingsPageHeader({ title, subtitle, actions }: SettingsPageHeaderProps) {
+/** Top-level settings heading row with unified sans typography across Chinese and mixed-script titles. */
+export function SettingsPageHeader({ title, actions }: SettingsPageHeaderProps) {
   return (
     <header className="flex items-end justify-between gap-4 pb-5 border-b border-ds-hairline/75">
       <div className="min-w-0">
-        <h2 className="font-serif m-0 text-[28px] leading-[1.2] font-medium tracking-[-0.014em] text-strong">
+        <h2 className="font-sans m-0 text-[28px] leading-[1.2] font-medium tracking-[-0.014em] text-strong">
           {title}
         </h2>
-        {subtitle && (
-          <p className="m-0 mt-1.5 text-[13.5px] leading-[1.55] text-muted">{subtitle}</p>
-        )}
       </div>
       {actions && <div className="flex items-center gap-2 flex-none pb-0.5">{actions}</div>}
     </header>
@@ -60,7 +58,7 @@ export interface SettingsGroupProps {
   children: ReactNode;
 }
 
-/** Elevated warm card container with generous 14px radius and calm hairline dividers. */
+/** Elevated warm card container with unified 12px radius and calm hairline dividers. */
 export function SettingsGroup({
   title,
   action,
@@ -89,7 +87,7 @@ export function SettingsGroup({
         </div>
       )}
       <div
-        className={`rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs divide-y divide-ds-hairline/80 overflow-hidden ${
+        className={`@container rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs divide-y divide-ds-hairline/80 overflow-hidden ${
           highlighted ? "ring-2 ring-inset ring-focus/45" : ""
         }`}
       >
@@ -105,6 +103,7 @@ export interface SettingsRowProps {
   htmlFor?: string;
   searchId?: string;
   highlighted?: boolean;
+  responsiveStack?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -116,6 +115,7 @@ export function SettingsRow({
   htmlFor,
   searchId,
   highlighted: highlightedProp,
+  responsiveStack = false,
   className = "",
   children,
 }: SettingsRowProps) {
@@ -136,15 +136,23 @@ export function SettingsRow({
       tabIndex={searchId ? -1 : undefined}
       data-settings-search-id={searchId}
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={`settings-row flex items-center justify-between gap-6 min-h-[58px] px-5 py-3.5 text-sm max-[560px]:flex-wrap max-[560px]:gap-2.5 ${
-        highlighted ? "bg-hover/65 ring-1 ring-inset ring-focus/35" : ""
-      } ${className}`.trim()}
+      className={`settings-row min-h-[58px] px-5 py-3.5 text-sm ${
+        responsiveStack
+          ? "flex flex-col items-stretch gap-2.5 @[640px]:flex-row @[640px]:items-center @[640px]:justify-between @[640px]:gap-6"
+          : "flex items-center justify-between gap-6 max-[560px]:flex-wrap max-[560px]:gap-2.5"
+      } ${highlighted ? "bg-hover/65 ring-1 ring-inset ring-focus/35" : ""} ${className}`.trim()}
     >
       <div className="min-w-0 flex-1">
         {labelNode}
         {meta && <div className="mt-0.5 text-xs text-muted leading-[1.5] break-words">{meta}</div>}
       </div>
-      <div className="flex items-center justify-end gap-2 flex-none min-w-0 max-w-full">
+      <div
+        className={`flex items-center gap-2 flex-none min-w-0 max-w-full ${
+          responsiveStack
+            ? "justify-start @[640px]:justify-end w-full @[640px]:w-auto"
+            : "justify-end"
+        }`}
+      >
         {children}
       </div>
     </div>
@@ -165,7 +173,7 @@ export interface SettingsSegmentedProps<T extends string> {
   className?: string;
 }
 
-/** Claude segmented switcher with warm stone track and spring-gliding elevated pill. */
+/** Segmented switcher with concentric 8px/4px geometry, spring pill, and arrow-key navigation. */
 export function SettingsSegmented<T extends string>({
   ariaLabel,
   value,
@@ -175,22 +183,49 @@ export function SettingsSegmented<T extends string>({
   className = "",
 }: SettingsSegmentedProps<T>) {
   const pillGroupId = useId();
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (disabled || options.length <= 1) return;
+    let nextIndex = -1;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % options.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + options.length) % options.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = options.length - 1;
+    }
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const target = options[nextIndex];
+    if (target) {
+      onChange(target.value);
+      buttonRefs.current[nextIndex]?.focus();
+    }
+  };
+
   return (
     <LayoutGroup id={pillGroupId}>
       <fieldset
         aria-label={ariaLabel}
-        className={`inline-flex items-center m-0 p-1 min-w-0 rounded-[10px] bg-[var(--claude-tab-track-bg)] border border-ds-card-border/80 gap-0.5 ${className}`.trim()}
+        className={`inline-flex items-center m-0 p-1 min-w-0 rounded-md bg-[var(--claude-tab-track-bg)] border border-ds-card-border/80 gap-0.5 ${className}`.trim()}
       >
-        {options.map((option) => {
+        {options.map((option, index) => {
           const selected = option.value === value;
           return (
             <button
               key={option.value}
+              ref={(node) => {
+                buttonRefs.current[index] = node;
+              }}
               type="button"
               aria-pressed={selected}
               disabled={disabled}
               onClick={() => onChange(option.value)}
-              className={`claude-spring-press relative z-0 min-h-[26px] px-3 py-0.5 border-0 rounded-[7px] text-xs leading-[1.25] whitespace-nowrap cursor-[var(--control-cursor,pointer)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 disabled:opacity-45 disabled:cursor-default ${
+              onKeyDown={(event) => handleKeyDown(event, index)}
+              className={`claude-spring-press relative z-0 min-h-[26px] px-3 py-0.5 border-0 rounded-xs text-xs leading-[1.25] whitespace-nowrap cursor-[var(--control-cursor,pointer)] focus-visible:outline-offset-1 disabled:opacity-45 disabled:cursor-default ${
                 selected
                   ? "text-[var(--claude-tab-active-fg)] font-medium"
                   : "bg-transparent text-muted hover:not-disabled:text-strong"
@@ -220,7 +255,7 @@ export interface SettingsCollapsibleProps {
   children: ReactNode;
 }
 
-/** Rounded 14px elevated disclosure card for secondary configuration groups. */
+/** Rounded 12px elevated disclosure card with smooth CSS grid-template-rows transition. */
 export function SettingsCollapsible({
   title,
   badge,
@@ -230,27 +265,48 @@ export function SettingsCollapsible({
   children,
 }: SettingsCollapsibleProps) {
   const [open, setOpen] = useState(defaultOpen);
+  const [hasMounted, setHasMounted] = useState(defaultOpen);
+  const contentRef = useRef<HTMLDivElement>(null);
   const { ref, highlighted } = useSettingsSearchTarget<HTMLElement>(searchId);
 
   useEffect(() => {
-    if (highlighted) setOpen(true);
+    if (highlighted) {
+      setHasMounted(true);
+      setOpen(true);
+    }
   }, [highlighted]);
+
+  useEffect(() => {
+    const node = contentRef.current;
+    if (!node) return;
+    if (open) node.removeAttribute("inert");
+    else node.setAttribute("inert", "");
+  }, [open]);
+
+  const toggle = () => {
+    setOpen((prev) => {
+      const next = !prev;
+      if (next) setHasMounted(true);
+      return next;
+    });
+  };
 
   return (
     <section
       ref={ref}
       data-settings-search-id={searchId}
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={`rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
+      className={`rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
         highlighted ? "ring-2 ring-inset ring-focus/40" : ""
       } ${className}`.trim()}
       aria-label={title}
     >
       <button
         type="button"
+        data-no-press="true"
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className="w-full flex items-center justify-between gap-3 px-5 min-h-[52px] py-3 border-0 bg-transparent text-[13.5px] font-medium text-strong text-left cursor-[var(--control-cursor,pointer)] hover:bg-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus/40 transition-colors duration-[60ms]"
+        onClick={toggle}
+        className="settings-collapsible-trigger w-full flex items-center justify-between gap-3 px-5 min-h-[52px] py-3 border-0 bg-transparent text-[13.5px] font-medium text-strong text-left cursor-[var(--control-cursor,pointer)] hover:bg-hover/55 focus-visible:outline-offset-[-2px] transition-colors duration-[80ms]"
       >
         <span>{title}</span>
         <span className="flex items-center gap-2 text-xs text-muted flex-none">
@@ -258,12 +314,29 @@ export function SettingsCollapsible({
           <ChevronDown
             size={15}
             strokeWidth={1.65}
-            className={`transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+            className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}
             aria-hidden="true"
           />
         </span>
       </button>
-      {open && <div className="border-t border-ds-hairline/80 p-5">{children}</div>}
+      <div
+        ref={contentRef}
+        className="claude-accordion-panel"
+        data-open={open ? "true" : "false"}
+        aria-hidden={!open}
+      >
+        <div className="min-h-0 overflow-hidden">
+          {hasMounted && (
+            <div
+              className={`border-t border-ds-hairline/80 p-5 transition-opacity duration-150 ${
+                open ? "opacity-100" : "opacity-0"
+              }`}
+            >
+              {children}
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -288,7 +361,7 @@ export function SettingsMetricGrid({ items }: SettingsMetricGridProps) {
           <div className="mt-1 font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
             {item.value}
           </div>
-          {item.meta && <div className="mt-0.5 text-2xs text-muted truncate">{item.meta}</div>}
+          {item.meta && <div className="mt-0.5 text-xs text-muted truncate">{item.meta}</div>}
         </div>
       ))}
     </div>

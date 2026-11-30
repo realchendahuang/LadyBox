@@ -11,10 +11,10 @@ import { ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import { type ConfirmDialogOptions, type ConfirmDialogResult, useWorkbenchStore } from "./stores";
 
-function gib(bytes?: number): string {
+function formatGb(bytes?: number): string {
   return typeof bytes === "number" && Number.isFinite(bytes)
-    ? `${(bytes / 1073741824).toFixed(1)} GiB`
-    : "—";
+    ? `${(bytes / 1073741824).toFixed(1)} GB`
+    : "";
 }
 
 export interface ResourceObservation {
@@ -83,6 +83,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   const [actionError, setActionError] = useState("");
   const [draft, setDraft] = useState<ResourceAllocationDraft | null>(null);
   const [saved, setSaved] = useState(false);
+  const lastValidObservationRef = useRef<ResourceObservation | null>(null);
 
   const wsConnected = useControlWSConnected();
   const windowVisible = useWorkbenchStore((state) => state.windowVisible);
@@ -203,9 +204,33 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     applyMutation.mutate();
   };
 
-  const observation = data?.observation;
+  const rawObservation = data?.observation;
+  const hasValidGuest = Boolean(
+    rawObservation?.guest &&
+      Number.isFinite(rawObservation.guest.total_bytes - rawObservation.guest.available_bytes) &&
+      rawObservation.guest.total_bytes > 0,
+  );
+  const hasValidCpu = Boolean(
+    rawObservation &&
+      typeof rawObservation.cpu_percent === "number" &&
+      Number.isFinite(rawObservation.cpu_percent),
+  );
+  if (!status.vm_running || !data?.running) {
+    lastValidObservationRef.current = null;
+  } else if (rawObservation && (hasValidGuest || hasValidCpu)) {
+    const prev = lastValidObservationRef.current;
+    lastValidObservationRef.current = {
+      ...prev,
+      ...rawObservation,
+      guest: hasValidGuest ? rawObservation.guest : prev?.guest,
+      cpu_percent: hasValidCpu ? rawObservation.cpu_percent : prev?.cpu_percent,
+      cpus: rawObservation.cpus ?? prev?.cpus,
+    };
+  }
+  const observation = data?.running
+    ? (lastValidObservationRef.current ?? rawObservation)
+    : rawObservation;
   const guest = observation?.guest;
-  const fresh = Boolean(observation && Date.now() - Date.parse(observation.observed_at) < 10000);
   const readError = resourcesQuery.error ? getErrorMessage(resourcesQuery.error) : "";
   const resourceError = actionError || readError || data?.resource_error || "";
   const starting = saveMutation.isPending || applyMutation.isPending;
@@ -224,11 +249,20 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   }, [dirty, onDirtyChange]);
 
   const edit = (key: "memory_gib" | "cpus", value: string) => {
-    setDraft((current) =>
-      current
-        ? { ...current, automatic: false, [key]: value === "" ? "" : Number(value) }
-        : current,
-    );
+    setDraft((current) => {
+      if (!current) return current;
+      const nextValue = value === "" ? "" : Number(value);
+      const next = { ...current, [key]: nextValue };
+      const recMem = data?.recommended_memory_bytes
+        ? Math.round(data.recommended_memory_bytes / 1073741824)
+        : null;
+      const matchesDefault =
+        recMem !== null &&
+        typeof data?.recommended_cpus === "number" &&
+        next.memory_gib === recMem &&
+        next.cpus === data.recommended_cpus;
+      return { ...next, automatic: matchesDefault };
+    });
     setSaved(false);
   };
 
@@ -244,15 +278,29 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
   };
 
   const usedMemBytes =
-    fresh && guest && Number.isFinite(guest.total_bytes - guest.available_bytes)
+    guest && guest.total_bytes > 0 && Number.isFinite(guest.total_bytes - guest.available_bytes)
       ? Math.max(0, guest.total_bytes - guest.available_bytes)
       : null;
+  const configuredMemBytes =
+    typeof data?.configured_memory_bytes === "number" && data.configured_memory_bytes > 0
+      ? data.configured_memory_bytes
+      : null;
+  const ballooned = Boolean(
+    usedMemBytes !== null &&
+      guest &&
+      configuredMemBytes !== null &&
+      guest.total_bytes > 0 &&
+      configuredMemBytes - guest.total_bytes >= 256 * 1024 * 1024,
+  );
+  const memCapBytes =
+    configuredMemBytes && guest && configuredMemBytes > guest.total_bytes
+      ? configuredMemBytes
+      : (guest?.total_bytes ?? 0);
   const memPct =
-    usedMemBytes !== null && guest && guest.total_bytes > 0
-      ? Math.min(100, Math.max(0, Math.round((usedMemBytes / guest.total_bytes) * 100)))
+    usedMemBytes !== null && memCapBytes > 0
+      ? Math.min(100, Math.max(0, Math.round((usedMemBytes / memCapBytes) * 100)))
       : null;
   const cpuPct =
-    fresh &&
     observation &&
     typeof observation.cpu_percent === "number" &&
     Number.isFinite(observation.cpu_percent)
@@ -263,9 +311,9 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     <div className="resource-settings space-y-7">
       <section className="settings-group" aria-label="计算资源">
         <div className="flex items-center justify-between gap-2 px-1 mb-3 min-h-[22px]">
-          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">计算装备</h3>
+          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">算力配置</h3>
           {data?.runtime && (
-            <span className="text-[11px] font-mono uppercase tracking-[0.04em] text-subtle">
+            <span className="text-2xs font-mono uppercase tracking-[0.04em] text-subtle">
               {data.runtime}
             </span>
           )}
@@ -287,10 +335,10 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
           </form>
         ) : (
           <div
-            className="rounded-[14px] border border-ds-card-border bg-[var(--claude-bg-elevated)] px-5 py-6 text-xs text-muted"
+            className="rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] px-5 py-6 text-xs text-muted"
             role="status"
           >
-            {resourceError ? "读取失败" : "读取资源装备中…"}
+            {resourceError ? "读取失败" : "读取算力配置中…"}
           </div>
         )}
       </section>
@@ -300,7 +348,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
           title="实时负载"
           ariaLabel="运行状态"
           action={
-            <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-success">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
               <Activity size={12} strokeWidth={1.65} aria-hidden="true" />
               运行中
             </span>
@@ -316,16 +364,26 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
               </div>
               <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
                 {usedMemBytes !== null && guest
-                  ? `${gib(usedMemBytes)} / ${gib(guest.total_bytes)}`
+                  ? ballooned
+                    ? `已用 ${formatGb(usedMemBytes)}`
+                    : `${formatGb(usedMemBytes)} / ${formatGb(guest.total_bytes)}`
                   : "采样中…"}
               </div>
-              <div className="h-1.5 w-full rounded-pill bg-chrome-dark overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-chrome-dark overflow-hidden">
                 <m.div
-                  className="h-full rounded-pill bg-[linear-gradient(90deg,var(--claude-mineral),var(--claude-clay))]"
+                  className="h-full rounded-full bg-[linear-gradient(90deg,var(--claude-mineral),var(--claude-clay))]"
                   animate={{ width: `${memPct ?? 0}%` }}
                   transition={SPRING_SNAPPY}
                 />
               </div>
+              {ballooned && guest && configuredMemBytes && (
+                <div
+                  className="text-xs text-subtle tabular-nums leading-[1.45]"
+                  title={`已用 ${formatGb(usedMemBytes ?? undefined)} / 当前弹性池 ${formatGb(guest.total_bytes)}（上限 ${formatGb(configuredMemBytes)}）`}
+                >
+                  当前弹性池 {formatGb(guest.total_bytes)}（上限 {formatGb(configuredMemBytes)}）
+                </div>
+              )}
             </div>
 
             <div className="px-5 py-4 min-w-0 space-y-2">
@@ -338,9 +396,9 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
               <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
                 {cpuPct !== null ? `${cpuPct}%` : "采样中…"}
               </div>
-              <div className="h-1.5 w-full rounded-pill bg-chrome-dark overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-chrome-dark overflow-hidden">
                 <m.div
-                  className="h-full rounded-pill bg-[var(--claude-clay)]"
+                  className="h-full rounded-full bg-[var(--claude-clay)]"
                   animate={{ width: `${cpuPct ?? 0}%` }}
                   transition={SPRING_SNAPPY}
                 />
@@ -350,24 +408,25 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
             <div className="px-5 py-4 min-w-0 space-y-2">
               <div className="text-xs text-muted">当前生效配额</div>
               <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
-                {`${gib(data.configured_memory_bytes)} · ${
-                  Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "—"
-                }`}
+                {[
+                  formatGb(data.configured_memory_bytes),
+                  Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </div>
-              <div className="text-2xs text-subtle">
-                {data.restart_required ? "存在待重启生效的变更" : "与当前配置同步"}
-              </div>
+              {data.restart_required && <div className="text-xs text-subtle">待重启生效</div>}
             </div>
           </div>
 
-          {fresh && (guest?.oom_kills ?? 0) > 0 && (
+          {(guest?.oom_kills ?? 0) > 0 && (
             <p className="m-0 px-5 py-2.5 text-xs text-warning" role="status">
-              累计 OOM 终止 {guest?.oom_kills} 次
+              累计因内存不足被中止 {guest?.oom_kills} 次
             </p>
           )}
           {(observation?.pressure || observation?.host_pressure) && (
             <p className="m-0 px-5 py-2.5 text-xs text-muted" role="status">
-              {observation.host_pressure ? "宿主机内存紧张" : "客机内存紧张"}
+              {observation.host_pressure ? "宿主机内存紧张" : "隔离环境内存紧张"}
             </p>
           )}
         </SettingsGroup>

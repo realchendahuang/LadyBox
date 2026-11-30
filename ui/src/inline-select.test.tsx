@@ -79,4 +79,36 @@ describe("InlineSelect", () => {
     fireEvent.click(trigger);
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+
+  it("renders dropdown chevron, optgroup headers, and popupClassName in editable mode", () => {
+    const onValueChange = vi.fn();
+    render(
+      <InlineSelect
+        editable
+        aria-label="默认模型"
+        value=""
+        popupClassName="font-mono text-xs"
+        onValueChange={onValueChange}
+      >
+        <optgroup label="接口返回">
+          <option value="group/deepseek-v4.1-flash" />
+        </optgroup>
+        <optgroup label="预设参考">
+          <option value="claude-sonnet-4-6" />
+        </optgroup>
+      </InlineSelect>,
+    );
+
+    const toggleBtn = screen.getByRole("button", { name: "展开默认模型候选项" });
+    fireEvent.click(toggleBtn);
+
+    const listbox = screen.getByRole("listbox", { name: "默认模型选项" });
+    expect(listbox.className).toContain("font-mono");
+    expect(listbox.className).toContain("text-xs");
+    expect(screen.getByText("接口返回")).toBeInTheDocument();
+    expect(screen.getByText("预设参考")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("option", { name: "group/deepseek-v4.1-flash" }));
+    expect(onValueChange).toHaveBeenCalledWith("group/deepseek-v4.1-flash");
+  });
 });

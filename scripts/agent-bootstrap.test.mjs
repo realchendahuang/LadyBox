@@ -47,6 +47,21 @@ test('plan pins metadata and sums to one release; downloads are verified and exc
   const plan = await makePlan(options, fetchFixture);
   assert.equal(plan.sha256, hash);
   assert.equal(plan.cli, '/usr/bin/ladybox');
+  assert.deepEqual(plan.cli_candidates, ['/usr/bin/ladybox', '/usr/bin/claude-cage']);
+  assert.ok(!plan.installation.steps.join('\n').includes('agent capabilities'));
+  const winOptions = parseArgs(['plan', '--platform', 'win32-amd64', '--version', tag, '--allow-unsigned']);
+  const winMeta = release('win32-amd64');
+  const winPlan = await makePlan(winOptions, async url => {
+    if (String(url).startsWith('https://api.github.com/')) return new Response(JSON.stringify(winMeta));
+    if (String(url).endsWith('SHA256SUMS')) return new Response(`${hash}  ${winMeta.assets[0].name}\n`);
+    return new Response(data);
+  });
+  assert.equal(winPlan.cli, 'D:\\LadyBox\\resources\\cage.exe');
+  assert.deepEqual(winPlan.cli_candidates, [
+    'D:\\LadyBox\\resources\\cage.exe',
+    '%LOCALAPPDATA%\\Programs\\LadyBox\\resources\\cage.exe',
+  ]);
+  assert.ok(!winPlan.installation.steps.join('\n').includes('agent capabilities'));
   const directory = await mkdtemp(join(tmpdir(), 'cage-bootstrap-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const result = await downloadPlan(plan, directory, fetchFixture);

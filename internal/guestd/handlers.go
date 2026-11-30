@@ -24,20 +24,34 @@ import (
 	"sync"
 	"time"
 	_ "time/tzdata"
+	"unicode/utf8"
 
 	"github.com/sylvinus/agent-vm/internal/version"
 )
 
 const (
-	defaultMaxStdout  = 1 << 20
-	defaultMaxStderr  = 64 << 10
-	defaultExecTimout = 30 * time.Second
+	defaultMaxStdout     = 1 << 20
+	defaultMaxStderr     = 64 << 10
+	defaultExecTimout    = 30 * time.Second
+	maxStreamConcurrency = 32
 )
 
 // ServeStream handles NDJSON RPC requests concurrently on r/w until EOF or ctx cancellation.
 func ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		// Cancel all in-flight RPC handlers (including long-running exec child groups)
+		// immediately upon stream EOF or error before waiting for goroutines to exit.
+		cancelStream()
+		wg.Wait()
+	}()
+
 	var writeMu sync.Mutex
 	send := func(resp Response) {
+		if streamCtx.Err() != nil {
+			return
+		}
 		wire, err := json.Marshal(resp)
 		if err != nil {
 			return
@@ -51,12 +65,11 @@ func ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), 8<<20)
 
-	var wg sync.WaitGroup
-	defer wg.Wait()
+	sem := make(chan struct{}, maxStreamConcurrency)
 
 	for scanner.Scan() {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if streamCtx.Err() != nil {
+			return streamCtx.Err()
 		}
 		line := append([]byte(nil), scanner.Bytes()...)
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -67,10 +80,21 @@ func ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
 			send(Response{OK: false, Error: "invalid_json"})
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-streamCtx.Done():
+			return streamCtx.Err()
+		}
 		wg.Add(1)
 		go func(rq Request) {
-			defer wg.Done()
-			res, err := dispatch(ctx, rq.Method, rq.Params)
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			res, err := dispatch(streamCtx, rq.Method, rq.Params)
+			if streamCtx.Err() != nil {
+				return
+			}
 			if err != nil {
 				send(Response{ID: rq.ID, OK: false, Error: err.Error()})
 				return
@@ -236,6 +260,7 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, "/bin/bash", "--noprofile", "--norc", "-c", req.Script)
+	configureExecProcessGroup(cmd)
 	stdout := &boundedBuffer{limit: maxOut}
 	stderr := &boundedBuffer{limit: maxErr}
 	cmd.Stdout = stdout
@@ -246,7 +271,12 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			code = exitErr.ExitCode()
+		} else if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && runCtx.Err() == nil {
+			code = cmd.ProcessState.ExitCode()
 		} else {
+			code = 1
+		}
+		if code == 0 && runCtx.Err() != nil {
 			code = 1
 		}
 	}
@@ -609,7 +639,7 @@ func handleSafetyProbe(ctx context.Context, req SafetyProbeRequest) SafetyProbeR
 	return res
 }
 
-func resolveCompanionSocket(runtimeDir, folder string) string {
+func resolveCompanionSocket(runtimeDir, folder string) (string, string) {
 	if runtimeDir == "" {
 		runtimeDir = "/run/workbench-ide"
 	}
@@ -624,35 +654,47 @@ func resolveCompanionSocket(runtimeDir, folder string) string {
 		sum := sha256.Sum256([]byte(norm))
 		candidate := filepath.Join(runtimeDir, "folder-"+hex.EncodeToString(sum[:8])+".sock")
 		if _, err := os.Stat(candidate); err == nil {
-			return candidate
+			return candidate, ""
 		}
+		// Never fall back to latest.sock when a specific folder was requested:
+		// doing so would dispatch commands into a different project window.
+		return "", "folder_socket_not_ready"
 	}
 	defaultSock := filepath.Join(runtimeDir, "default.sock")
 	latestSock := filepath.Join(runtimeDir, "latest.sock")
-	if norm == "" {
-		if _, err := os.Stat(defaultSock); err == nil {
-			return defaultSock
-		}
+	if _, err := os.Stat(defaultSock); err == nil {
+		return defaultSock, ""
 	}
 	if resolved, err := filepath.EvalSymlinks(latestSock); err == nil && resolved != "" {
-		return resolved
+		if _, err := os.Stat(resolved); err == nil {
+			return resolved, ""
+		}
 	}
-	if _, err := os.Stat(defaultSock); err == nil {
-		return defaultSock
-	}
-	return ""
+	return "", "ide_not_connected"
+}
+
+func marshalIDERPCError(msg string) json.RawMessage {
+	raw, _ := json.Marshal(map[string]any{
+		"ok":    false,
+		"error": msg,
+	})
+	return json.RawMessage(raw)
 }
 
 func handleIDERPC(ctx context.Context, req IDERPCRequest) (json.RawMessage, error) {
-	sock := resolveCompanionSocket(req.RuntimeDir, req.Folder)
+	sock, errCode := resolveCompanionSocket(req.RuntimeDir, req.Folder)
 	if sock == "" {
-		return json.RawMessage(`{"ok":false,"error":"ide_not_connected"}`), nil
+		if errCode == "" {
+			errCode = "ide_not_connected"
+		}
+		return marshalIDERPCError(errCode), nil
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(dialCtx, "unix", sock)
 	if err != nil {
-		return nil, fmt.Errorf("ide_socket_error: %w", err)
+		// Return business JSON so host ide.Service does not redundantly fall back to SSH ws-ide-rpc.
+		return marshalIDERPCError("ide_socket_error: " + err.Error()), nil
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
@@ -666,12 +708,12 @@ func handleIDERPC(ctx context.Context, req IDERPCRequest) (json.RawMessage, erro
 	}
 	wire = append(wire, '\n')
 	if _, err := conn.Write(wire); err != nil {
-		return nil, err
+		return marshalIDERPCError("ide_socket_error: " + err.Error()), nil
 	}
 	reader := bufio.NewReaderSize(io.LimitReader(conn, 128<<10), 16<<10)
 	line, err := reader.ReadBytes('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return marshalIDERPCError("ide_socket_error: " + err.Error()), nil
 	}
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 {
@@ -681,9 +723,121 @@ func handleIDERPC(ctx context.Context, req IDERPCRequest) (json.RawMessage, erro
 }
 
 var (
-	sessionIDRe = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
-	xmlTagRe    = regexp.MustCompile(`(?s)<(?:system-reminder|ide_[^>\s]+|command-[^>\s]+|local-command-[^>\s]+)[^>]*>.*?</[^>]+>|<[^>]+>`)
+	sessionIDRe          = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
+	xmlTagRe             = regexp.MustCompile(`(?s)<(?:system-reminder|ide_[^>\s]+|command-[^>\s]+|local-command-[^>\s]+)[^>]*>.*?</[^>]+>|<[^>]+>`)
+	projectKeyNonAlnumRe = regexp.MustCompile(`[^a-zA-Z0-9]`)
 )
+
+type cliChannelState struct {
+	running bool
+	active  bool
+}
+
+func hasTruthyApprovals(raw any) bool {
+	switch v := raw.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	case string:
+		return strings.TrimSpace(v) != ""
+	case float64:
+		return v != 0
+	default:
+		return true
+	}
+}
+
+func loadCLIChannelStates(cfgDir string) map[string]cliChannelState {
+	out := map[string]cliChannelState{}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return out
+	}
+	root := filepath.Join(home, ".local", "share", "workbench", "cli-channel")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return out
+	}
+	resolvedCfg := filepath.Clean(strings.TrimSpace(cfgDir))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		statePath := filepath.Join(root, entry.Name(), "state.json")
+		info, err := os.Lstat(statePath)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		raw, err := os.ReadFile(statePath)
+		if err != nil {
+			continue
+		}
+		var st struct {
+			CLIID     string `json:"cli_id"`
+			Config    string `json:"config"`
+			PID       int    `json:"pid"`
+			Closed    bool   `json:"closed"`
+			Busy      bool   `json:"busy"`
+			Approvals any    `json:"approvals"`
+		}
+		if json.Unmarshal(raw, &st) != nil || st.CLIID == "" {
+			continue
+		}
+		if cfg := strings.TrimSpace(st.Config); cfg != "" && filepath.Clean(cfg) != resolvedCfg {
+			continue
+		}
+		alive := pidAlive(st.PID) && !st.Closed
+		out[st.CLIID] = cliChannelState{
+			running: alive,
+			active:  alive && (st.Busy || hasTruthyApprovals(st.Approvals)),
+		}
+	}
+	return out
+}
+
+type sessionSummaryCacheEntry struct {
+	modTimeNano int64
+	size        int64
+	cwd         string
+	title       string
+	turnEnded   bool
+}
+
+var (
+	sessionSummaryCacheMu sync.RWMutex
+	sessionSummaryCache   = map[string]sessionSummaryCacheEntry{}
+)
+
+func cachedSessionSummary(path string, info os.FileInfo) (cwd, title string, turnEnded bool, size int64) {
+	mtime := info.ModTime().UnixNano()
+	sz := info.Size()
+	sessionSummaryCacheMu.RLock()
+	if cached, ok := sessionSummaryCache[path]; ok && cached.modTimeNano == mtime && cached.size == sz {
+		sessionSummaryCacheMu.RUnlock()
+		return cached.cwd, cached.title, cached.turnEnded, sz
+	}
+	sessionSummaryCacheMu.RUnlock()
+
+	cwd, title, turnEnded, size = summarizeSessionJSONL(path, sz)
+	sessionSummaryCacheMu.Lock()
+	if len(sessionSummaryCache) > 2048 {
+		clear(sessionSummaryCache)
+	}
+	sessionSummaryCache[path] = sessionSummaryCacheEntry{
+		modTimeNano: mtime,
+		size:        sz,
+		cwd:         cwd,
+		title:       title,
+		turnEnded:   turnEnded,
+	}
+	sessionSummaryCacheMu.Unlock()
+	return cwd, title, turnEnded, size
+}
 
 func handleIDESessions(req IDESessionsRequest) IDESessionsResult {
 	maxPer := req.MaxPerProject
@@ -700,7 +854,10 @@ func handleIDESessions(req IDESessionsRequest) IDESessionsResult {
 	if err != nil {
 		return res
 	}
+	states := loadCLIChannelStates(cfgDir)
+	now := time.Now()
 	byWorkspace := map[string][]IDESessionEntry{}
+	seenPaths := map[string]struct{}{}
 	for _, folder := range folders {
 		if !folder.IsDir() {
 			continue
@@ -719,10 +876,11 @@ func handleIDESessions(req IDESessionsRequest) IDESessionsResult {
 			}
 			fullPath := filepath.Join(projectsDir, folder.Name(), f.Name())
 			info, err := os.Lstat(fullPath)
-			if err != nil || !info.Mode().IsRegular() {
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 				continue
 			}
-			cwd, title, size := summarizeSessionJSONL(fullPath, info.Size())
+			seenPaths[fullPath] = struct{}{}
+			cwd, title, turnEnded, size := cachedSessionSummary(fullPath, info)
 			matched := matchAllowedWorkspace(cwd, folder.Name(), req.Workspaces)
 			if matched == "" {
 				continue
@@ -730,16 +888,35 @@ func handleIDESessions(req IDESessionsRequest) IDESessionsResult {
 			if title == "" {
 				title = id
 			}
+			guestFolder := matched
+			if cleanCWD := strings.TrimSpace(cwd); cleanCWD != "" {
+				guestFolder = filepath.Clean(cleanCWD)
+			}
+			cliState := states[id]
+			modAge := now.Sub(info.ModTime())
+			recentlyWritten := !turnEnded && modAge <= 8*time.Second
+			recentlyActive := !turnEnded && modAge <= 4*time.Second
 			byWorkspace[matched] = append(byWorkspace[matched], IDESessionEntry{
 				ID:          id,
 				Title:       title,
 				Workspace:   matched,
-				GuestFolder: matched,
+				GuestFolder: guestFolder,
 				UpdatedAt:   float64(info.ModTime().UnixNano()) / 1e9,
 				SizeBytes:   size,
+				Running:     cliState.running || recentlyWritten,
+				Active:      cliState.active || recentlyActive,
 			})
 		}
 	}
+	sessionSummaryCacheMu.Lock()
+	for cachedPath := range sessionSummaryCache {
+		if strings.HasPrefix(cachedPath, projectsDir+string(filepath.Separator)) {
+			if _, stillPresent := seenPaths[cachedPath]; !stillPresent {
+				delete(sessionSummaryCache, cachedPath)
+			}
+		}
+	}
+	sessionSummaryCacheMu.Unlock()
 	for _, list := range byWorkspace {
 		sort.SliceStable(list, func(i, j int) bool { return list[i].UpdatedAt > list[j].UpdatedAt })
 		if len(list) > maxPer {
@@ -773,37 +950,170 @@ func resolveClaudeConfigDir(requested string) string {
 	return filepath.Join(home, ".claude")
 }
 
-func summarizeSessionJSONL(path string, size int64) (cwd, title string, outSize int64) {
-	const headLimit = 64 << 10
-	const tailLimit = 32 << 10
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 3 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes-3]) + "..."
+}
+
+func cleanTitleText(s string) string {
+	compact := strings.Join(strings.Fields(s), " ")
+	return truncateRunes(compact, 120)
+}
+
+func jsonlLineMightBeRelevant(raw []byte, needCWD, needPrompt bool) bool {
+	if bytes.Contains(raw, []byte("custom-title")) || bytes.Contains(raw, []byte("ai-title")) {
+		return true
+	}
+	if bytes.Contains(raw, []byte("stop_reason")) || bytes.Contains(raw, []byte("turn_duration")) || bytes.Contains(raw, []byte("stop_hook_summary")) {
+		return true
+	}
+	if bytes.Contains(raw, []byte(`"assistant"`)) || bytes.Contains(raw, []byte(`"user"`)) || bytes.Contains(raw, []byte(`"progress"`)) || bytes.Contains(raw, []byte(`"result"`)) {
+		return true
+	}
+	if needCWD && bytes.Contains(raw, []byte(`"cwd"`)) {
+		return true
+	}
+	if needPrompt && bytes.Contains(raw, []byte(`"message"`)) {
+		return true
+	}
+	return false
+}
+
+func updateTurnEnded(row map[string]any, rowType string, current bool) bool {
+	switch rowType {
+	case "user":
+		if meta, _ := row["isMeta"].(bool); !meta {
+			return false
+		}
+		return current
+	case "progress":
+		return false
+	case "assistant":
+		var stopReason string
+		if msg, ok := row["message"].(map[string]any); ok {
+			stopReason, _ = msg["stop_reason"].(string)
+		} else {
+			stopReason, _ = row["stop_reason"].(string)
+		}
+		switch stopReason {
+		case "end_turn", "stop_sequence", "max_tokens":
+			return true
+		default:
+			return false
+		}
+	case "system":
+		subtype, _ := row["subtype"].(string)
+		if subtype == "turn_duration" || subtype == "stop_hook_summary" {
+			return true
+		}
+		return current
+	case "result":
+		return true
+	default:
+		return current
+	}
+}
+
+func scanBoundedJSONLRange(r io.Reader, maxBytes int64, maxLineBytes int, skipFirstPartial bool, visit func(line []byte, bytesRead int64)) {
+	const chunkSize = 64 << 10
+	chunk := make([]byte, chunkSize)
+	var buf []byte
+	var totalRead int64
+	dropping := false
+	firstLine := skipFirstPartial
+	remaining := maxBytes
+
+	for remaining > 0 {
+		toRead := int64(chunkSize)
+		if remaining < toRead {
+			toRead = remaining
+		}
+		n, err := r.Read(chunk[:toRead])
+		if n > 0 {
+			remaining -= int64(n)
+			data := chunk[:n]
+			start := 0
+			for {
+				idx := bytes.IndexByte(data[start:], '\n')
+				if idx == -1 {
+					piece := data[start:]
+					if !dropping {
+						if len(buf)+len(piece) <= maxLineBytes {
+							buf = append(buf, piece...)
+						} else {
+							buf = buf[:0]
+							dropping = true
+						}
+					}
+					totalRead += int64(len(piece))
+					break
+				}
+				piece := data[start : start+idx]
+				start += idx + 1
+				totalRead += int64(len(piece)) + 1
+				if dropping {
+					dropping = false
+					firstLine = false
+					continue
+				}
+				if firstLine {
+					buf = buf[:0]
+					firstLine = false
+					continue
+				}
+				var line []byte
+				if len(buf) > 0 {
+					if len(buf)+len(piece) <= maxLineBytes {
+						buf = append(buf, piece...)
+						line = bytes.TrimSpace(buf)
+					}
+					if len(line) > 0 {
+						visit(line, totalRead)
+					}
+					buf = buf[:0]
+				} else if len(piece) <= maxLineBytes {
+					if trimmed := bytes.TrimSpace(piece); len(trimmed) > 0 {
+						visit(trimmed, totalRead)
+					}
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if len(buf) > 0 && !dropping && !firstLine {
+		if trimmed := bytes.TrimSpace(buf); len(trimmed) > 0 {
+			visit(trimmed, totalRead)
+		}
+	}
+}
+
+func summarizeSessionJSONL(path string, size int64) (cwd, title string, turnEnded bool, outSize int64) {
+	const (
+		headLimit       = 64 << 10
+		middleScanLimit = 2 << 20
+		tailLimit       = 64 << 10
+		maxLineBytes    = 256 << 10
+	)
 	outSize = size
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", size
+		return "", "", false, size
 	}
 	defer f.Close()
 
-	head := make([]byte, min(size, headLimit))
-	n, _ := io.ReadFull(f, head)
-	combined := head[:n]
-	if size > headLimit {
-		off := max(int64(headLimit), size-tailLimit)
-		if _, err := f.Seek(off, io.SeekStart); err == nil {
-			tail := make([]byte, size-off)
-			tn, _ := io.ReadFull(f, tail)
-			combined = append(combined, '\n')
-			combined = append(combined, tail[:tn]...)
-		}
-	}
-	var customTitle, firstPrompt string
-	for _, rawLine := range bytes.Split(combined, []byte{'\n'}) {
-		rawLine = bytes.TrimSpace(rawLine)
-		if len(rawLine) == 0 {
-			continue
+	var customTitle, aiTitle, firstPrompt string
+	processLine := func(rawLine []byte, forceParse bool) {
+		if !forceParse && !jsonlLineMightBeRelevant(rawLine, cwd == "", firstPrompt == "") {
+			return
 		}
 		var row map[string]any
 		if json.Unmarshal(rawLine, &row) != nil {
-			continue
+			return
 		}
 		if cwd == "" {
 			if s, ok := row["cwd"].(string); ok {
@@ -813,19 +1123,47 @@ func summarizeSessionJSONL(path string, size int64) (cwd, title string, outSize 
 		rowType, _ := row["type"].(string)
 		switch rowType {
 		case "custom-title":
-			if s, ok := row["customTitle"].(string); ok && strings.TrimSpace(s) != "" {
-				customTitle = strings.TrimSpace(s)
+			if s, ok := row["customTitle"].(string); ok {
+				if cleaned := cleanTitleText(s); cleaned != "" {
+					customTitle = cleaned
+				}
+			}
+		case "ai-title":
+			if s, ok := row["aiTitle"].(string); ok {
+				if cleaned := cleanTitleText(s); cleaned != "" {
+					aiTitle = cleaned
+				}
 			}
 		case "user":
 			if firstPrompt == "" {
 				firstPrompt = extractPreviewText(row)
 			}
 		}
+		turnEnded = updateTurnEnded(row, rowType, turnEnded)
 	}
-	if customTitle != "" {
-		return cwd, customTitle, outSize
+
+	headBudget := min(size, int64(middleScanLimit))
+	scanBoundedJSONLRange(f, headBudget, maxLineBytes, false, func(line []byte, bytesRead int64) {
+		processLine(line, bytesRead <= headLimit)
+	})
+
+	if size > middleScanLimit {
+		off := max(int64(middleScanLimit), size-tailLimit)
+		if _, err := f.Seek(off, io.SeekStart); err == nil {
+			scanBoundedJSONLRange(f, size-off, maxLineBytes, true, func(line []byte, _ int64) {
+				processLine(line, false)
+			})
+		}
 	}
-	return cwd, firstPrompt, outSize
+
+	switch {
+	case customTitle != "":
+		return cwd, customTitle, turnEnded, outSize
+	case aiTitle != "":
+		return cwd, aiTitle, turnEnded, outSize
+	default:
+		return cwd, firstPrompt, turnEnded, outSize
+	}
 }
 
 func extractPreviewText(row map[string]any) string {
@@ -841,10 +1179,7 @@ func extractPreviewText(row map[string]any) string {
 	clean := func(s string) string {
 		s = xmlTagRe.ReplaceAllString(s, " ")
 		s = strings.Join(strings.Fields(s), " ")
-		if len(s) > 120 {
-			return s[:117] + "..."
-		}
-		return s
+		return truncateRunes(s, 120)
 	}
 	switch v := content.(type) {
 	case string:
@@ -889,7 +1224,7 @@ func matchAllowedWorkspace(cwd, folderName string, allowed []string) string {
 	}
 	if cwd == "" && folderName != "" {
 		for _, root := range allowed {
-			key := strings.ReplaceAll(strings.ReplaceAll(filepath.Clean(strings.TrimSpace(root)), "/", "-"), "_", "-")
+			key := projectKeyNonAlnumRe.ReplaceAllString(filepath.Clean(strings.TrimSpace(root)), "-")
 			if key == folderName {
 				return root
 			}

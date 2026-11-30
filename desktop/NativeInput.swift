@@ -11,6 +11,8 @@ final class CageNativeInput: NSView, NSTextInputClient {
     private var caret = NSRect.zero
     private var commandEvent: NSEvent?
     private var discarding = false
+    private var pressedModifiers = Set<UInt16>()
+    private var ignoredCharacterPaletteKeyUp = false
     private lazy var nativeContext = NSTextInputContext(client: self)
 
     override var acceptsFirstResponder: Bool { true }
@@ -77,14 +79,54 @@ final class CageNativeInput: NSView, NSTextInputClient {
         discarding = false
     }
 
+    /// Cancels active IME composition and releases any held modifier keys when
+    /// the host window loses focus or the application becomes inactive.
+    func handleWindowDeactivation() {
+        cancel()
+        releasePressedModifiers()
+    }
+
+    private func releasePressedModifiers() {
+        guard !pressedModifiers.isEmpty else { return }
+        let codes = pressedModifiers
+        pressedModifiers.removeAll()
+        for keyCode in codes {
+            let identity = MacKeyboard.identity(keyCode, characters: "")
+            emit("keyup", [
+                "key": identity.key,
+                "code": identity.code,
+                "metaKey": false,
+                "ctrlKey": false,
+                "altKey": false,
+                "shiftKey": false,
+                "repeat": false,
+                "modifierCapsLock": false,
+                "textKey": false,
+            ])
+        }
+    }
+
     override func resignFirstResponder() -> Bool {
         cancel()
+        releasePressedModifiers()
         emit("deactivated")
         owner = ""
         return super.resignFirstResponder()
     }
 
+    private static func isCharacterPaletteShortcut(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 49 else { return false }
+        let relevant = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        return relevant == [.command, .control]
+    }
+
     override func keyDown(with event: NSEvent) {
+        if Self.isCharacterPaletteShortcut(event) {
+            ignoredCharacterPaletteKeyUp = true
+            releasePressedModifiers()
+            NSApp.orderFrontCharacterPalette(nil)
+            return
+        }
         let physical = MacKeyboard.codes[event.keyCode] ?? ""
         if event.modifierFlags.contains(.command) || (!hasMarkedText() && physical.hasPrefix("F")) {
             sendKey(event, down: true)
@@ -94,11 +136,23 @@ final class CageNativeInput: NSView, NSTextInputClient {
         if inputContext?.handleEvent(event) != true { interpretKeyEvents([event]) }
         commandEvent = nil
     }
-    override func keyUp(with event: NSEvent) { sendKey(event, down: false) }
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49, ignoredCharacterPaletteKeyUp {
+            ignoredCharacterPaletteKeyUp = false
+            return
+        }
+        sendKey(event, down: false)
+    }
     override func flagsChanged(with event: NSEvent) {
         let flags: [UInt16: NSEvent.ModifierFlags] = [54: .command, 55: .command,
             56: .shift, 60: .shift, 57: .capsLock, 58: .option, 61: .option, 59: .control, 62: .control]
-        if let flag = flags[event.keyCode] { sendKey(event, down: event.modifierFlags.contains(flag)) }
+        if let flag = flags[event.keyCode] {
+            let down = event.modifierFlags.contains(flag)
+            if event.keyCode != 57 {
+                if down { pressedModifiers.insert(event.keyCode) } else { pressedModifiers.remove(event.keyCode) }
+            }
+            sendKey(event, down: down)
+        }
     }
 
     private func sendKey(_ event: NSEvent, down: Bool, text: String? = nil) {

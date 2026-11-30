@@ -91,11 +91,16 @@ internal sealed class MainWindow : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // Leave Ctrl+W and Ctrl+T to WebView2/JS (AreBrowserAcceleratorKeysEnabled = false)
+        // so classic tabs, browser drawer tabs, dialogs, and the Claude code-server iframe
+        // each handle tab shortcuts according to active focus without swallowing IDE keys.
         var action = keyData switch {
+            Keys.Control | Keys.N => "newConversation",
             Keys.Control | Keys.O => "openProject",
-            Keys.Control | Keys.T => "newTab",
+            Keys.Control | Keys.B => "toggleSidebar",
+            Keys.Control | Keys.J => "toggleTerminal",
+            Keys.Control | Keys.Shift | Keys.E => "toggleIdeMode",
             Keys.Control | Keys.Shift | Keys.Enter => "newTerminal",
-            Keys.Control | Keys.W => "closeTab",
             Keys.Control | Keys.Oemcomma => "settings",
             _ => null,
         };
@@ -126,7 +131,7 @@ internal sealed class MainWindow : Form
     }
 
     private bool ConfirmStop() => MessageBox.Show(this,
-        "请先保存编辑器中的文件并结束正在运行的工作。继续后 Lady Box 会停止环境、安装已验证的更新并重新启动。",
+        "请先保存编辑器中的文件并结束正在运行的工作。继续后 LadyBox 会停止环境、安装已验证的更新并重新启动。",
         "保存并停止环境后安装重启", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
 
     public void RestoreWindow() { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); PublishVisibility(); }
@@ -201,7 +206,7 @@ internal sealed class MainWindow : Form
         }
         catch (WebView2RuntimeNotFoundException)
         {
-            Error("缺少 Microsoft Edge WebView2 Runtime。请运行 Lady Box 安装程序安装随附运行时后重试。");
+            Error("缺少 Microsoft Edge WebView2 Runtime。请运行 LadyBox 安装程序安装随附运行时后重试。");
             webFailed = true;
         }
         catch (Exception error) { webFailed = true; Error("无法初始化工作台：" + error.Message); }

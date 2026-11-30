@@ -28,7 +28,7 @@ const (
 
 func (s *Service) guestObservation(ctx context.Context, input map[string]any) (guestObservation, error) {
 	if s.deps.Guest == nil {
-		return guestObservation{}, errors.New("客机执行服务尚未就绪")
+		return guestObservation{}, errors.New("隔离环境执行服务尚未就绪")
 	}
 	var observation guestObservation
 	if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
@@ -43,10 +43,11 @@ func (s *Service) guestObservation(ctx context.Context, input map[string]any) (g
 	command := "python3 -c " + shellescape.Quote(s.deps.Assets.SafetyProbePy) + " " + shellescape.Quote(base64.StdEncoding.EncodeToString(data))
 	output, err := s.deps.Guest.GuestControl(ctx, "exec bash -lc "+shellescape.Quote(command), "safety-probe")
 	if err != nil {
-		return observation, fmt.Errorf("客机检测未返回完整结果: %w", err)
+		s.logger.Warn("guest safety probe failed", slog.String("source", "safety-probe"), slog.Any("err", err))
+		return observation, errors.New("隔离环境检测未返回完整结果，请确认环境就绪后重试")
 	}
 	if err = json.Unmarshal(output, &observation); err != nil {
-		return observation, errors.New("客机检测返回格式无效")
+		return observation, errors.New("隔离环境检测返回格式无效")
 	}
 	return observation, nil
 }
@@ -94,7 +95,7 @@ func guestClockSkewIssue(v guestObservation, hostNow time.Time) string {
 	}
 	delta := time.Duration(*v.UnixTimeMs-hostNow.UnixMilli()) * time.Millisecond
 	if delta > maxGuestClockSkew || delta < -maxGuestClockSkew {
-		return fmt.Sprintf("客机系统时钟与标准时间偏差过大（偏差 %.1f 秒，允许上限 30 秒）", delta.Seconds())
+		return fmt.Sprintf("隔离环境系统时钟与标准时间偏差过大（偏差 %.1f 秒，允许上限 30 秒）", delta.Seconds())
 	}
 	return ""
 }
@@ -214,9 +215,9 @@ func guestProxyEndpoint(cfg cage.Config, managementHost string) (string, int) {
 func hostReachIssue(v guestObservation, linux, proxyExpected bool) (issue string, confirmed bool) {
 	switch {
 	case v.LinkLocalConnected != nil && *v.LinkLocalConnected:
-		return "客机直接连通了链路本地元数据地址（169.254.169.254）", true
+		return "隔离环境直接连通了链路本地元数据地址（169.254.169.254）", true
 	case v.ProxyEndpointConnected != nil && *v.ProxyEndpointConnected:
-		return "客机绕过环境外网络层直接连通了用户代理端口", true
+		return "隔离环境绕过环境外网络层直接连通了用户代理端口", true
 	case linux && v.LinkLocalConnected == nil:
 		return "未读到链路本地元数据地址的直连结果", false
 	case linux && proxyExpected && v.ProxyEndpointConnected == nil:
@@ -228,21 +229,21 @@ func hostReachIssue(v guestObservation, linux, proxyExpected bool) (issue string
 func dnsBypassIssue(v guestObservation, linux bool) (issue string, confirmed bool) {
 	switch {
 	case v.DNSTCPConnected != nil && *v.DNSTCPConnected:
-		return "客机直接连通了公共 DNS 的 TCP/53", true
+		return "隔离环境直接连通了公共 DNS 的 TCP/53", true
 	case v.DoTConnected != nil && *v.DoTConnected:
-		return "客机直接连通了公共 DNS 的 DoT/853", true
+		return "隔离环境直接连通了公共 DNS 的 DoT/853", true
 	case !linux:
 		return "", false
 	case !v.DNSUDPAttempted:
-		return "客机的 UDP/53 直连探针没有发出", false
+		return "隔离环境的 UDP/53 直连探针没有发出", false
 	case v.DNSTCPConnected == nil || v.DoTConnected == nil:
 		return "未读到公共 DNS 的 TCP/53 或 DoT/853 直连结果", false
 	case v.Resolvers.Count == nil || *v.Resolvers.Count < 0 || v.Resolvers.Confined == nil:
-		return "未能读取客机的解析器配置", false
+		return "未能读取隔离环境的解析器配置", false
 	case *v.Resolvers.Count == 0:
-		return "客机没有配置任何解析器", false
+		return "隔离环境没有配置任何解析器", false
 	case !*v.Resolvers.Confined:
-		return "客机解析器指向环境外的地址，查询可能绕过加密 DNS", true
+		return "隔离环境解析器指向环境外的地址，查询可能绕过加密 DNS", true
 	}
 	return "", false
 }
@@ -299,14 +300,14 @@ func (s *Service) checkExitPolicy(ctx context.Context, cfg cage.Config, ip strin
 		return cage.CheckUnknown, "出口 IP 未知"
 	}
 	s.mu.Lock()
-	cached, ok := s.locations[ip]
+	cached, ok := s.getLocationLocked(ip)
 	s.mu.Unlock()
 	if !ok && s.deps.Proxy != nil {
 		if probed, err := s.deps.Proxy.ProbeLocationForIP(ctx, cfg, ip); err == nil {
 			cached = probed
 			ok = true
 			s.mu.Lock()
-			s.locations[ip] = probed
+			s.putLocationLocked(ip, probed)
 			copied := probed
 			s.location = &copied
 			s.mu.Unlock()

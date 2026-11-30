@@ -72,6 +72,11 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 func writeDomainError(c *gin.Context, err error) {
 	var httpErr core.HTTPStatusError
 	if errors.As(err, &httpErr) {
+		var coded interface{ HTTPCode() string }
+		if errors.As(err, &coded) && coded.HTTPCode() != "" {
+			core.AbortErrorCode(c, httpErr.HTTPStatus(), coded.HTTPCode(), err.Error())
+			return
+		}
 		core.AbortError(c, httpErr.HTTPStatus(), err.Error())
 		return
 	}
@@ -136,6 +141,8 @@ func (s *Service) handleTicket(c *gin.Context) {
 		writeDomainError(c, err)
 		return
 	}
+	s.ensureGuestProjectTrusted(c.Request.Context(), guestFolder)
+	s.syncGuestThemeFromAppearance(c.Request.Context(), req.ThemeVariant)
 
 	ideOrigin, idePort, _ := s.originAndPort()
 	if ideOrigin == "" || idePort <= 0 {
@@ -161,6 +168,7 @@ func (s *Service) handleTicket(c *gin.Context) {
 	}
 
 	s.publishStatus(c.Request.Context())
+	s.triggerSessionPoll()
 	c.JSON(http.StatusOK, IDETicketResponse{
 		URL:         u,
 		Origin:      ideOrigin,
@@ -181,6 +189,9 @@ func (s *Service) handleCommand(c *gin.Context) {
 	if err != nil {
 		writeDomainError(c, err)
 		return
+	}
+	if req.Method == "newSession" || req.Method == "openSession" {
+		s.triggerSessionPoll()
 	}
 	c.JSON(http.StatusOK, IDECommandResponse{
 		OK:     true,

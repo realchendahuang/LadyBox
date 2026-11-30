@@ -7,6 +7,65 @@ const path = require("node:path");
 
 const MAX_LINE_BYTES = 64 * 1024;
 const SESSION_ID_RE = /^[a-zA-Z0-9._:-]{1,128}$/;
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+function sanitizeHexColor(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed : "";
+}
+
+function buildThemeColorCustomizations(rawColors) {
+  if (!rawColors || typeof rawColors !== "object" || Array.isArray(rawColors)) {
+    return null;
+  }
+  const surface = sanitizeHexColor(rawColors.surface ?? rawColors.paper);
+  const chrome = sanitizeHexColor(rawColors.chrome ?? rawColors.sidebar);
+  const border = sanitizeHexColor(rawColors.border ?? rawColors.line);
+  const accent = sanitizeHexColor(rawColors.accent);
+  const out = {};
+  if (surface) {
+    out["editor.background"] = surface;
+    out["editorPane.background"] = surface;
+    out["tab.activeBackground"] = surface;
+    out["panel.background"] = surface;
+    out["terminal.background"] = surface;
+    out["breadcrumb.background"] = surface;
+    out["editorGroupHeader.tabsBackground"] = chrome || surface;
+    out["editorGroupHeader.noTabsBackground"] = chrome || surface;
+  }
+  if (chrome) {
+    out["sideBar.background"] = chrome;
+    out["sideBarSectionHeader.background"] = chrome;
+    out["activityBar.background"] = chrome;
+    out["statusBar.background"] = chrome;
+    out["titleBar.activeBackground"] = chrome;
+    out["titleBar.inactiveBackground"] = chrome;
+    out["tab.inactiveBackground"] = chrome;
+    out["editorGroupHeader.tabsBackground"] = chrome;
+    out["editorGroupHeader.noTabsBackground"] = chrome;
+  }
+  if (border) {
+    out["editorGroup.border"] = border;
+    out["sideBar.border"] = border;
+    out["activityBar.border"] = border;
+    out["panel.border"] = border;
+    out["statusBar.border"] = border;
+    out["titleBar.border"] = border;
+    out["tab.border"] = border;
+    out["editorGroupHeader.tabsBorder"] = border;
+  }
+  if (accent) {
+    out.focusBorder = accent;
+    out["button.background"] = accent;
+    out["tab.activeBorderTop"] = accent;
+    out["activityBarBadge.background"] = accent;
+    out["progressBar.background"] = accent;
+    out["textLink.foreground"] = accent;
+    out["textLink.activeForeground"] = accent;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 function normalizeFolder(folder) {
   if (!folder || typeof folder !== "string") return "";
@@ -89,6 +148,189 @@ async function ensureClaudeExtensionActive(vscode) {
   return true;
 }
 
+function isClaudeTab(tab) {
+  if (!tab || typeof tab !== "object") return false;
+  const viewType = typeof tab.input?.viewType === "string" ? tab.input.viewType.toLowerCase() : "";
+  if (viewType && (viewType.includes("claude") || viewType.includes("anthropic"))) {
+    return true;
+  }
+  const label = typeof tab.label === "string" ? tab.label.trim() : "";
+  return /^claude(?:\s+code)?$/i.test(label);
+}
+
+function collectClaudeTabEntries(vscode) {
+  const tabGroups = vscode?.window?.tabGroups;
+  const groups = tabGroups?.all;
+  if (!Array.isArray(groups)) return [];
+  const activeGroup = tabGroups?.activeTabGroup ?? null;
+  const entries = [];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
+    if (!group || !Array.isArray(group.tabs)) continue;
+    const isActiveGroup = Boolean(
+      group.isActive ||
+        (activeGroup &&
+          (group === activeGroup ||
+            (group.viewColumn !== undefined && group.viewColumn === activeGroup.viewColumn))),
+    );
+    for (let tabIndex = 0; tabIndex < group.tabs.length; tabIndex += 1) {
+      const tab = group.tabs[tabIndex];
+      if (isClaudeTab(tab)) {
+        entries.push({
+          tab,
+          groupIndex,
+          tabIndex,
+          isActiveGroup,
+          sig: `${groupIndex}:${tabIndex}:${String(tab.input?.viewType ?? "")}:${String(tab.label ?? "")}`,
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+function collectClaudeTabs(vscode) {
+  return collectClaudeTabEntries(vscode).map((entry) => entry.tab);
+}
+
+function snapshotClaudeTabState(vscode) {
+  const entries = collectClaudeTabEntries(vscode);
+  const activeEntry =
+    entries.find((entry) => entry.isActiveGroup && entry.tab.isActive) ??
+    entries.find((entry) => entry.tab.isActive) ??
+    null;
+  return {
+    count: entries.length,
+    activeSig: activeEntry ? activeEntry.sig : "",
+  };
+}
+
+function hasClaudeTabTransitioned(before, after) {
+  if (after.count === 0) return false;
+  if (after.count > before.count) {
+    return after.activeSig !== "" && (after.activeSig !== before.activeSig || before.count === 0);
+  }
+  return after.activeSig !== "" && after.activeSig !== before.activeSig;
+}
+
+async function waitForClaudeTabTransition(vscode, before, { timeoutMs = 600, isStale = () => false } = {}) {
+  if (isStale()) return { changed: false, stale: true };
+  const initial = snapshotClaudeTabState(vscode);
+  if (hasClaudeTabTransitioned(before, initial)) {
+    return { changed: true, stale: false };
+  }
+  const tabGroups = vscode?.window?.tabGroups;
+  if (!tabGroups || timeoutMs <= 0) {
+    return { changed: initial.count > before.count && initial.activeSig !== "", stale: false };
+  }
+  return await new Promise((resolve) => {
+    let settled = false;
+    const disposables = [];
+    let pollTimer = null;
+    let deadlineTimer = null;
+
+    function finish(result) {
+      if (settled) return;
+      settled = true;
+      if (pollTimer !== null) clearInterval(pollTimer);
+      if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+      for (const d of disposables) {
+        try {
+          if (d && typeof d.dispose === "function") d.dispose();
+        } catch {
+          // ignore dispose error
+        }
+      }
+      resolve(result);
+    }
+
+    function check() {
+      if (isStale()) {
+        finish({ changed: false, stale: true });
+        return;
+      }
+      const current = snapshotClaudeTabState(vscode);
+      if (hasClaudeTabTransitioned(before, current)) {
+        finish({ changed: true, stale: false });
+      }
+    }
+
+    if (typeof tabGroups.onDidChangeTabs === "function") {
+      try {
+        disposables.push(tabGroups.onDidChangeTabs(check));
+      } catch {
+        // ignore listener registration failure
+      }
+    }
+    if (typeof tabGroups.onDidChangeTabGroups === "function") {
+      try {
+        disposables.push(tabGroups.onDidChangeTabGroups(check));
+      } catch {
+        // ignore listener registration failure
+      }
+    }
+
+    pollTimer = setInterval(check, 25);
+    if (typeof pollTimer.unref === "function") pollTimer.unref();
+
+    deadlineTimer = setTimeout(() => {
+      if (isStale()) {
+        finish({ changed: false, stale: true });
+        return;
+      }
+      const current = snapshotClaudeTabState(vscode);
+      const changed =
+        hasClaudeTabTransitioned(before, current) ||
+        (current.count > before.count && current.activeSig !== "");
+      finish({ changed, stale: false });
+    }, timeoutMs);
+    if (typeof deadlineTimer.unref === "function") deadlineTimer.unref();
+  });
+}
+
+async function pruneDuplicateClaudeTabs(
+  vscode,
+  { requireActive = false, preferNotSig = "" } = {},
+) {
+  const tabGroups = vscode?.window?.tabGroups;
+  if (!tabGroups || typeof tabGroups.close !== "function") return 0;
+  const entries = collectClaudeTabEntries(vscode);
+  if (entries.length <= 1) return 0;
+
+  const activeEntries = entries.filter((entry) => entry.tab.isActive);
+  if (requireActive && activeEntries.length === 0) {
+    return 0;
+  }
+
+  let survivor =
+    activeEntries.find((entry) => entry.isActiveGroup && (!preferNotSig || entry.sig !== preferNotSig)) ??
+    activeEntries.find((entry) => entry.isActiveGroup) ??
+    (preferNotSig ? activeEntries.find((entry) => entry.sig !== preferNotSig) : null) ??
+    activeEntries[activeEntries.length - 1] ??
+    null;
+
+  if (!survivor) {
+    if (requireActive) return 0;
+    survivor = entries[entries.length - 1];
+  }
+
+  const extras = entries
+    .filter((entry) => entry !== survivor && !entry.tab.isActive)
+    .map((entry) => entry.tab);
+  // If multiple groups each have an active Claude tab, close only non-survivor duplicates in other groups.
+  const crossGroupExtras = entries
+    .filter((entry) => entry !== survivor && entry.tab.isActive && entry.groupIndex !== survivor.groupIndex)
+    .map((entry) => entry.tab);
+  const toClose = [...extras, ...crossGroupExtras];
+  if (toClose.length === 0) return 0;
+  try {
+    await tabGroups.close(toClose, true);
+    return toClose.length;
+  } catch {
+    return 0;
+  }
+}
+
 function createCompanion(vscode, options = {}) {
   const runtimeDir = options.runtimeDir || "/run/workbench-ide";
   const folder = normalizeFolder(
@@ -97,38 +339,106 @@ function createCompanion(vscode, options = {}) {
   const modePath = path.join(runtimeDir, "mode.json");
   const baseSock = socketBasename(folder);
   const sockPath = path.join(runtimeDir, baseSock);
+  const tabSettleTimeoutMs =
+    typeof options.tabSettleTimeoutMs === "number" && options.tabSettleTimeoutMs >= 0
+      ? options.tabSettleTimeoutMs
+      : 600;
 
   let server = null;
+  let boundInode = null;
+  let boundDev = null;
   let currentMode = readModeFile(modePath);
+  let tabGroupListener = null;
+  let explorerFollowupTimer = null;
+  let sessionOpSeq = 0;
+  let sessionOpQueue = Promise.resolve();
+
+  function clearExplorerFollowup() {
+    if (explorerFollowupTimer !== null) {
+      clearTimeout(explorerFollowupTimer);
+      explorerFollowupTimer = null;
+    }
+  }
+
+  function runSessionOp(fn) {
+    const mySeq = ++sessionOpSeq;
+    const isStale = () => mySeq !== sessionOpSeq;
+    const next = sessionOpQueue.then(
+      () => fn(isStale),
+      () => fn(isStale),
+    );
+    sessionOpQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function syncPureTabBarPolicy() {
+    if (currentMode !== "pure") return;
+    const cfg = vscode?.workspace?.getConfiguration?.();
+    const target = vscode?.ConfigurationTarget?.Global ?? true;
+    if (!cfg || typeof cfg.update !== "function") return;
+    const groups = vscode?.window?.tabGroups?.all;
+    const hasSplitGroups = Array.isArray(groups) && groups.length > 1;
+    const desired = hasSplitGroups ? "multiple" : "none";
+    const current = typeof cfg.get === "function" ? cfg.get("workbench.editor.showTabs") : undefined;
+    if (current !== desired) {
+      await cfg.update("workbench.editor.showTabs", desired, target);
+    }
+  }
 
   async function applyLayoutSettings(mode) {
+    clearExplorerFollowup();
     const cfg = vscode?.workspace?.getConfiguration?.();
     const target = vscode?.ConfigurationTarget?.Global ?? true;
     if (cfg && typeof cfg.update === "function") {
       if (mode === "pure") {
         await cfg.update("workbench.activityBar.location", "hidden", target);
         await cfg.update("workbench.statusBar.visible", false, target);
-        await cfg.update("workbench.editor.showTabs", "single", target);
+        const groups = vscode?.window?.tabGroups?.all;
+        const hasSplitGroups = Array.isArray(groups) && groups.length > 1;
+        await cfg.update("workbench.editor.showTabs", hasSplitGroups ? "multiple" : "none", target);
         await cfg.update("breadcrumbs.enabled", false, target);
         await cfg.update("window.menuBarVisibility", "hidden", target);
+        await cfg.update("window.commandCenter", false, target);
+        await cfg.update("workbench.layoutControl.enabled", false, target);
+        await cfg.update("workbench.navigationControl.enabled", false, target);
       } else {
         await cfg.update("workbench.activityBar.location", "default", target);
         await cfg.update("workbench.statusBar.visible", true, target);
         await cfg.update("workbench.editor.showTabs", "multiple", target);
         await cfg.update("breadcrumbs.enabled", true, target);
+        await cfg.update("window.commandCenter", true, target);
+        await cfg.update("workbench.layoutControl.enabled", true, target);
+        await cfg.update("workbench.navigationControl.enabled", true, target);
       }
     }
     if (mode === "pure") {
       await safeExecuteCommand(vscode, "workbench.action.closeSidebar");
       await safeExecuteCommand(vscode, "workbench.action.closePanel");
       await safeExecuteCommand(vscode, "workbench.action.closeAuxiliaryBar");
+      await pruneDuplicateClaudeTabs(vscode, { requireActive: true });
     } else {
       await safeExecuteCommand(vscode, "workbench.view.explorer");
+      // VS Code layout updates from hidden -> default activity bar can apply asynchronously;
+      // issue one gentle follow-up so the Explorer file tree reliably expands in-place.
+      explorerFollowupTimer = setTimeout(() => {
+        explorerFollowupTimer = null;
+        if (currentMode === "ide") {
+          void safeExecuteCommand(vscode, "workbench.view.explorer");
+        }
+      }, 180);
+      if (typeof explorerFollowupTimer.unref === "function") {
+        explorerFollowupTimer.unref();
+      }
     }
   }
 
-  async function openClaudeEditor(sessionId, prompt) {
+  async function openClaudeEditor(sessionId, prompt, isStale = () => false) {
     await ensureClaudeExtensionActive(vscode);
+    const before = snapshotClaudeTabState(vscode);
+    if (currentMode === "pure" && sessionId === undefined && prompt === undefined && before.count > 0) {
+      await pruneDuplicateClaudeTabs(vscode, { requireActive: true });
+      return true;
+    }
     const args = [];
     if (sessionId !== undefined || prompt !== undefined) {
       args.push(sessionId);
@@ -138,6 +448,18 @@ function createCompanion(vscode, options = {}) {
     }
     if (await hasCommand(vscode, "claude-vscode.editor.open")) {
       await safeExecuteCommand(vscode, "claude-vscode.editor.open", ...args);
+      if (currentMode === "pure" && !isStale()) {
+        const settle = await waitForClaudeTabTransition(vscode, before, {
+          timeoutMs: tabSettleTimeoutMs,
+          isStale,
+        });
+        if (settle.changed && !settle.stale && currentMode === "pure") {
+          await pruneDuplicateClaudeTabs(vscode, {
+            requireActive: true,
+            preferNotSig: before.activeSig,
+          });
+        }
+      }
       return true;
     }
     return false;
@@ -163,7 +485,7 @@ function createCompanion(vscode, options = {}) {
           typeof params?.prompt === "string" && params.prompt.length > 0
             ? params.prompt
             : undefined;
-        const invoked = await openClaudeEditor(sessionId, prompt);
+        const invoked = await runSessionOp((isStale) => openClaudeEditor(sessionId, prompt, isStale));
         if (!invoked) {
           return { ok: false, error: "claude_extension_unavailable" };
         }
@@ -175,12 +497,31 @@ function createCompanion(vscode, options = {}) {
           typeof params?.prompt === "string" && params.prompt.length > 0
             ? params.prompt
             : undefined;
-        await ensureClaudeExtensionActive(vscode);
-        if (!prompt && (await hasCommand(vscode, "claude-vscode.newConversation"))) {
-          await safeExecuteCommand(vscode, "claude-vscode.newConversation");
-          return { ok: true };
-        }
-        const invoked = await openClaudeEditor(undefined, prompt);
+        const invoked = await runSessionOp(async (isStale) => {
+          await ensureClaudeExtensionActive(vscode);
+          if (currentMode === "pure") {
+            // Safely clear any already-inactive duplicate Claude tabs before creating a new one.
+            await pruneDuplicateClaudeTabs(vscode, { requireActive: true });
+          }
+          const before = snapshotClaudeTabState(vscode);
+          if (!prompt && (await hasCommand(vscode, "claude-vscode.newConversation"))) {
+            await safeExecuteCommand(vscode, "claude-vscode.newConversation");
+            if (currentMode === "pure" && !isStale()) {
+              const settle = await waitForClaudeTabTransition(vscode, before, {
+                timeoutMs: tabSettleTimeoutMs,
+                isStale,
+              });
+              if (settle.changed && !settle.stale && currentMode === "pure") {
+                await pruneDuplicateClaudeTabs(vscode, {
+                  requireActive: true,
+                  preferNotSig: before.activeSig,
+                });
+              }
+            }
+            return true;
+          }
+          return await openClaudeEditor(undefined, prompt, isStale);
+        });
         if (!invoked) {
           return { ok: false, error: "claude_extension_unavailable" };
         }
@@ -198,8 +539,19 @@ function createCompanion(vscode, options = {}) {
         return { ok: true, mode };
       }
 
+      case "toggleTerminal": {
+        await safeExecuteCommand(vscode, "workbench.action.terminal.toggleTerminal");
+        return { ok: true };
+      }
+
+      case "newTerminal": {
+        await safeExecuteCommand(vscode, "workbench.action.terminal.new");
+        return { ok: true };
+      }
+
       case "syncTheme": {
-        const variant = params?.variant === "light" ? "light" : params?.variant === "dark" ? "dark" : "";
+        const rawVariant = params?.variant ?? params?.kind;
+        const variant = rawVariant === "light" ? "light" : rawVariant === "dark" ? "dark" : "";
         if (!variant) {
           return { ok: false, error: "invalid_variant" };
         }
@@ -210,12 +562,27 @@ function createCompanion(vscode, options = {}) {
           params.colorTheme.trim().length <= 128
             ? params.colorTheme.trim()
             : fallbackTheme;
+        const customizations = buildThemeColorCustomizations(params?.colors);
         const cfg = vscode?.workspace?.getConfiguration?.();
         const target = vscode?.ConfigurationTarget?.Global ?? true;
         if (cfg && typeof cfg.update === "function") {
+          await cfg.update("window.autoDetectColorScheme", false, target);
           await cfg.update("workbench.colorTheme", requestedTheme, target);
+          if (customizations) {
+            const existing =
+              typeof cfg.get === "function" ? cfg.get("workbench.colorCustomizations") : null;
+            const merged =
+              existing && typeof existing === "object" && !Array.isArray(existing)
+                ? { ...existing, ...customizations }
+                : customizations;
+            await cfg.update("workbench.colorCustomizations", merged, target);
+          }
         }
-        return { ok: true, variant, colorTheme: requestedTheme };
+        const reply = { ok: true, variant, colorTheme: requestedTheme };
+        if (customizations) {
+          reply.colorCustomizations = customizations;
+        }
+        return reply;
       }
 
       case "getActiveContext": {
@@ -249,20 +616,25 @@ function createCompanion(vscode, options = {}) {
     }
     const id = typeof request.id === "string" || typeof request.id === "number" ? request.id : undefined;
     const method = typeof request.method === "string" ? request.method : "";
-    const result = await handleMethod(method, request.params || {});
-    return id !== undefined ? { id, ...result } : result;
+    try {
+      const result = await handleMethod(method, request.params || {});
+      return id !== undefined ? { id, ...result } : result;
+    } catch (err) {
+      const message =
+        err && typeof err.message === "string" && err.message.trim()
+          ? err.message.trim()
+          : "internal_error";
+      return id !== undefined ? { id, ok: false, error: message } : { ok: false, error: message };
+    }
   }
 
   async function start() {
     fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(runtimeDir, 0o700);
-    try {
-      if (fs.existsSync(sockPath)) {
-        fs.unlinkSync(sockPath);
-      }
-    } catch {
-      // ignore missing/locked cleanup error before bind attempt
-    }
+    // Bind on a unique short temp path, tighten mode to 0600, then atomically rename onto
+    // sockPath. This prevents a zero-gap window on takeover AND ensures libuv's server.close()
+    // never unlinks a newer extensionHost's socket when an old grace-period host shuts down.
+    const tmpSock = path.join(runtimeDir, `.s-${crypto.randomBytes(3).toString("hex")}`);
 
     await new Promise((resolve, reject) => {
       const srv = net.createServer((socket) => {
@@ -287,48 +659,99 @@ function createCompanion(vscode, options = {}) {
             }
             const text = rawLine.toString("utf8").trim();
             if (!text) continue;
-            processing = processing.then(async () => {
-              const reply = await processLine(text);
-              if (!socket.destroyed) {
-                socket.write(`${JSON.stringify(reply)}\n`);
-              }
-            });
+            processing = processing
+              .then(async () => {
+                const reply = await processLine(text);
+                if (!socket.destroyed) {
+                  socket.write(`${JSON.stringify(reply)}\n`);
+                }
+              })
+              .catch(() => {});
           }
         });
 
         socket.on("error", () => {});
       });
 
-      srv.once("error", reject);
-      srv.listen(sockPath, () => {
-        srv.removeListener("error", reject);
-        fs.chmodSync(sockPath, 0o600);
-        updateLatestSymlink(runtimeDir, baseSock);
-        server = srv;
-        resolve();
+      srv.once("error", (err) => {
+        try {
+          if (fs.existsSync(tmpSock)) fs.unlinkSync(tmpSock);
+        } catch {
+          // ignore cleanup failure
+        }
+        reject(err);
+      });
+      srv.listen(tmpSock, () => {
+        srv.removeAllListeners("error");
+        try {
+          fs.chmodSync(tmpSock, 0o600);
+          fs.renameSync(tmpSock, sockPath);
+          const stat = fs.lstatSync(sockPath);
+          boundInode = stat.ino;
+          boundDev = stat.dev;
+          updateLatestSymlink(runtimeDir, baseSock);
+          server = srv;
+          resolve();
+        } catch (err) {
+          try {
+            if (fs.existsSync(tmpSock)) fs.unlinkSync(tmpSock);
+          } catch {
+            // ignore cleanup failure
+          }
+          srv.close(() => reject(err));
+        }
       });
     });
 
+    if (typeof vscode?.window?.tabGroups?.onDidChangeTabGroups === "function") {
+      tabGroupListener = vscode.window.tabGroups.onDidChangeTabGroups(() => {
+        void syncPureTabBarPolicy();
+      });
+    }
+
     if (currentMode === "pure") {
-      await safeExecuteCommand(vscode, "workbench.action.closeSidebar");
-      await safeExecuteCommand(vscode, "workbench.action.closePanel");
-      await safeExecuteCommand(vscode, "workbench.action.closeAuxiliaryBar");
+      await applyLayoutSettings("pure");
     }
     await openClaudeEditor(undefined, undefined);
   }
 
   async function stop() {
+    clearExplorerFollowup();
+    sessionOpSeq += 1;
+    if (tabGroupListener && typeof tabGroupListener.dispose === "function") {
+      try {
+        tabGroupListener.dispose();
+      } catch {
+        // ignore dispose error
+      }
+      tabGroupListener = null;
+    }
+    const ownedInode = boundInode;
+    const ownedDev = boundDev;
+    boundInode = null;
+    boundDev = null;
     if (server) {
       const closing = server;
       server = null;
       await new Promise((resolve) => closing.close(() => resolve()));
     }
-    try {
-      if (fs.existsSync(sockPath)) {
-        fs.unlinkSync(sockPath);
+    if (ownedInode !== null) {
+      try {
+        const currentStat = fs.lstatSync(sockPath);
+        if (currentStat.ino === ownedInode && currentStat.dev === ownedDev) {
+          fs.unlinkSync(sockPath);
+          const latestLink = path.join(runtimeDir, "latest.sock");
+          try {
+            if (fs.readlinkSync(latestLink) === baseSock) {
+              fs.unlinkSync(latestLink);
+            }
+          } catch {
+            // latest.sock missing or points elsewhere
+          }
+        }
+      } catch {
+        // best-effort cleanup (already replaced or removed)
       }
-    } catch {
-      // best-effort cleanup
     }
   }
 

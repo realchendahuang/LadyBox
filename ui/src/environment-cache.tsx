@@ -3,13 +3,19 @@ import { LoaderCircle, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { useSettingsSearchTarget } from "./features/settings/SettingsPrimitives";
-import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
+import {
+  BTN_PRIMARY,
+  BTN_QUIET,
+  BTN_QUIET_DANGER,
+  ERROR_BANNER,
+  useActiveQueryClient,
+} from "./panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
 function formatCacheSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export interface CacheInventoryItem {
@@ -32,6 +38,7 @@ export interface CacheRecoveryBatch {
   id: string;
   created_at: number;
   count: number;
+  bytes?: number;
 }
 
 export interface CacheInventory {
@@ -44,11 +51,14 @@ export interface CacheInventory {
 
 interface CacheMutationOutcome {
   status?: string;
+  freed_bytes?: number;
   outcomes: Array<{ id: string; reason: string }>;
 }
 
+type CacheAction = "clean" | "restore" | "purge";
+
 interface CacheActionResult extends CacheMutationOutcome {
-  action: "clean" | "restore";
+  action: CacheAction;
   titles: Record<string, string>;
 }
 
@@ -96,8 +106,6 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
         setSelected([]);
       },
       onError: (failure) => {
-        setInventory(null);
-        setSelected([]);
         setError(getErrorMessage(failure));
       },
     },
@@ -107,22 +115,23 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
   const actionMutation = useMutation<
     {
       outcome: CacheMutationOutcome;
-      action: "clean" | "restore";
+      action: CacheAction;
       titles: Record<string, string>;
       nextInventory: CacheInventory;
     },
     Error,
-    { action: "clean" | "restore"; batch?: string; snapshot: CacheInventory; selectedIds: string[] }
+    { action: CacheAction; batch?: string; snapshot: CacheInventory; selectedIds: string[] }
   >(
     {
       mutationFn: async ({ action, batch, snapshot, selectedIds }) => {
-        const cleaning = action === "clean";
         const outcome = (await unwrapApi(
-          cleaning
+          action === "clean"
             ? apiClient.POST("/api/environment/cache/clean", {
                 body: { plan_id: snapshot.plan_id, items: selectedIds },
               })
-            : apiClient.POST("/api/environment/cache/restore", { body: { batch } }),
+            : action === "purge"
+              ? apiClient.POST("/api/environment/cache/purge", { body: { batch } })
+              : apiClient.POST("/api/environment/cache/restore", { body: { batch } }),
           `/environment/cache/${action}`,
           "POST",
         )) as CacheMutationOutcome;
@@ -145,29 +154,47 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
         setSelected([]);
       },
       onError: (failure) => {
-        setInventory(null);
-        setSelected([]);
         setError(getErrorMessage(failure));
       },
     },
     activeQueryClient,
   );
 
-  const working = inspectMutation.isPending || actionMutation.isPending;
+  const scanning = inspectMutation.isPending;
+  const cleaning = actionMutation.isPending && actionMutation.variables?.action === "clean";
+  const restoringBatch =
+    actionMutation.isPending && actionMutation.variables?.action === "restore"
+      ? (actionMutation.variables.batch ?? "")
+      : "";
+  const purgingBatch =
+    actionMutation.isPending && actionMutation.variables?.action === "purge"
+      ? (actionMutation.variables.batch ?? "")
+      : "";
+  const working = scanning || actionMutation.isPending;
   const disabled = working || !status.ready || Boolean(status.job?.running);
 
-  const mutate = async (action: "clean" | "restore", batch?: string) => {
+  const mutate = async (action: CacheAction, batch?: string, batchBytes?: number) => {
     if (!inventory) return;
     const cleaning = action === "clean";
+    const purging = action === "purge";
     const choices = inventory.items.filter((item) => selected.includes(item.id));
     const confirmed = await onConfirm({
-      title: cleaning ? "清理所选缓存？" : "恢复这批缓存？",
+      title: cleaning
+        ? "清理所选缓存？"
+        : purging
+          ? "永久清理恢复批次并释放空间？"
+          : "恢复这批缓存？",
       body: cleaning
         ? `将移动 ${choices.length} 项缓存（${formatCacheSize(
             choices.reduce((total, item) => total + item.bytes, 0),
           )}）到恢复批次，账户与项目文件保留。`
-        : "仅恢复此批缓存，现有数据不会被覆盖。",
-      confirm: cleaning ? "清理缓存" : "恢复缓存",
+        : purging
+          ? batchBytes && batchBytes > 0
+            ? `将永久删除此批已归档缓存（预计释放 ${formatCacheSize(batchBytes)}）且无法恢复，账号与项目文件不受影响。`
+            : "将永久删除此批已归档缓存以释放磁盘空间，删除后无法恢复，账号与项目文件不受影响。"
+          : "仅恢复此批缓存，现有数据不会被覆盖。",
+      confirm: cleaning ? "清理缓存" : purging ? "永久清理" : "恢复缓存",
+      danger: purging,
     });
     if (!confirmed) return;
     actionMutation.mutate({ action, batch, snapshot: inventory, selectedIds: selected });
@@ -183,28 +210,25 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       data-settings-search-highlighted={highlighted ? "true" : undefined}
       aria-label="环境清理"
       aria-busy={working}
-      className={`environment-cache h-full flex flex-col rounded-[16px] border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
+      className={`environment-cache h-full flex flex-col rounded-xl border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
         highlighted ? "ring-2 ring-inset ring-focus/45" : ""
       }`}
     >
       <div className="p-5 flex-1 flex flex-col">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex-none w-9 h-9 rounded-[10px] border border-ds-hairline/80 bg-chrome/65 dark:bg-chrome-dark/65 flex items-center justify-center text-accent">
+            <div className="flex-none w-9 h-9 rounded-md border border-ds-hairline/80 bg-chrome/65 dark:bg-chrome-dark/65 flex items-center justify-center text-accent">
               <Trash2 size={16} strokeWidth={1.55} aria-hidden="true" />
             </div>
-            <div className="min-w-0">
-              <div className="text-[14px] font-medium text-strong truncate">环境缓存</div>
-              <div className="text-2xs text-subtle mt-0.5">白名单可恢复清理</div>
-            </div>
+            <div className="text-[14px] font-medium text-strong truncate min-w-0">环境缓存</div>
           </div>
 
           <span
-            className={`flex-none px-2 py-0.5 rounded-pill text-[11px] font-medium border ${
+            className={`flex-none px-2 py-0.5 rounded-full text-xs font-medium border ${
               inventory
                 ? "text-[var(--claude-clay-ink)] bg-[color-mix(in_srgb,var(--claude-clay)_12%,transparent)] border-[color-mix(in_srgb,var(--claude-clay)_24%,transparent)] font-mono tabular-nums"
                 : status.ready
-                  ? "text-[var(--claude-mineral-deep)] dark:text-[var(--claude-cactus)] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]"
+                  ? "text-[var(--claude-mineral-deep)] dark:text-[color-mix(in_srgb,var(--success)_62%,var(--ink))] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]"
                   : "text-muted bg-chrome-dark/70 border-ds-hairline"
             }`}
           >
@@ -212,15 +236,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
           </span>
         </div>
 
-        <p className="m-0 mt-3 text-xs leading-[1.6] text-muted">
-          {inventory?.notice ||
-            "安全扫描客机浏览器与包管理临时缓存，清理时自动移入可恢复批次，账户与项目文件始终受保护。"}
-        </p>
-
-        <div className="mt-auto pt-4 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-2xs text-subtle">
-            {!status.ready ? "启动隔离环境后即可扫描" : "支持随时按批次撤回"}
-          </span>
+        <div className="mt-auto pt-4 flex flex-wrap items-center justify-end gap-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -228,21 +244,36 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
               disabled={disabled}
               onClick={() => inspectMutation.mutate()}
             >
-              {working && <LoaderCircle size={12} className="spin motion-reduce:animate-none" />}
-              {working ? "处理中" : inventory ? "重新扫描" : "扫描"}
+              {scanning && (
+                <LoaderCircle
+                  size={12}
+                  className="spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              )}
+              {scanning ? "扫描中…" : inventory ? "重新扫描" : "扫描"}
             </button>
             {inventory && (
               <button
                 type="button"
-                className={
+                className={`${
                   selected.length
                     ? `${BTN_PRIMARY} min-h-control-md h-8 px-3.5 py-1 text-xs`
                     : `${BTN_QUIET} h-8 px-3`
-                }
+                } tabular-nums`}
                 disabled={disabled || !selected.length}
                 onClick={() => mutate("clean")}
               >
-                清理所选{selected.length ? `（${selected.length}）` : ""}
+                {cleaning && (
+                  <LoaderCircle
+                    size={12}
+                    className="spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                )}
+                {cleaning
+                  ? "清理中…"
+                  : `清理所选${selected.length ? `（${selected.length}）` : ""}`}
               </button>
             )}
           </div>
@@ -255,41 +286,64 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
             <div className="px-5 py-3.5 text-xs text-muted">无可清理缓存</div>
           )}
 
-          {visibleItems.map((item) => (
-            <label
-              key={item.id}
-              className="check-line cache-item flex items-center justify-between gap-4 px-5 py-3 cursor-pointer hover:bg-hover/40 transition-colors duration-[60ms]"
-            >
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <input
-                  type="checkbox"
-                  aria-label={item.title}
-                  className="flex-none w-3.5 h-3.5 mt-0.5 accent-accent"
-                  checked={selected.includes(item.id)}
-                  disabled={disabled || item.state !== "ready"}
-                  onChange={(event) =>
-                    setSelected((previous) =>
-                      event.target.checked
-                        ? [...previous, item.id]
-                        : previous.filter((id) => id !== item.id),
-                    )
-                  }
-                />
-                <div className="min-w-0">
-                  <div className="text-[13px] font-medium text-strong truncate">{item.title}</div>
-                  <div className="text-xs font-mono text-muted truncate" title={item.location}>
-                    {item.location}
+          {visibleItems.map((item) => {
+            const blocked = item.state !== "ready";
+            const reasonText = item.reason?.trim() || "";
+            const showBlockedReason = item.state === "blocked" && Boolean(reasonText);
+            return (
+              <label
+                key={item.id}
+                className={`check-line cache-item flex items-start justify-between gap-4 px-5 py-3 transition-colors duration-[60ms] ${
+                  blocked
+                    ? "cursor-default bg-chrome/25 dark:bg-chrome-dark/20"
+                    : "cursor-[var(--control-cursor,default)] hover:bg-hover/40"
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <input
+                    type="checkbox"
+                    aria-label={item.title}
+                    className="flex-none w-3.5 h-3.5 mt-0.5 accent-accent"
+                    checked={selected.includes(item.id)}
+                    disabled={disabled || blocked}
+                    onChange={(event) =>
+                      setSelected((previous) =>
+                        event.target.checked
+                          ? [...previous, item.id]
+                          : previous.filter((id) => id !== item.id),
+                      )
+                    }
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[13px] font-medium text-strong truncate">
+                        {item.title}
+                      </span>
+                      {item.state === "blocked" && (
+                        <span className="flex-none px-1.5 py-px rounded-full text-[11px] font-medium text-warning bg-[color-mix(in_srgb,var(--warning)_12%,transparent)] border border-[color-mix(in_srgb,var(--warning)_26%,transparent)]">
+                          暂不可清理
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs font-mono text-muted truncate" title={item.location}>
+                      {item.location}
+                    </div>
+                    {showBlockedReason && (
+                      <p className="m-0 mt-1 text-xs leading-[1.5] text-warning text-pretty">
+                        {reasonText}
+                      </p>
+                    )}
                   </div>
                 </div>
-              </div>
-              <div className="text-right whitespace-nowrap text-xs font-mono tabular-nums text-strong">
-                {formatCacheSize(item.bytes)}
-                <span className="block text-2xs text-muted font-sans font-normal">
-                  {item.files} 项
-                </span>
-              </div>
-            </label>
-          ))}
+                <div className="text-right whitespace-nowrap text-xs font-mono tabular-nums text-strong">
+                  {formatCacheSize(item.bytes)}
+                  <span className="block text-xs text-muted font-sans font-normal">
+                    {item.files} 项
+                  </span>
+                </div>
+              </label>
+            );
+          })}
 
           {inventory.protected.length > 0 && (
             <section
@@ -305,34 +359,68 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                 />
                 自动保留
               </span>
-              <span className="text-muted text-right">
+              <span className="text-muted text-right tabular-nums">
                 {inventory.protected.map((item) => `${item.title} ${item.present}`).join(" · ")}
               </span>
             </section>
           )}
 
-          {inventory.batches.map((batch) => (
-            <div
-              key={batch.id}
-              className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
-            >
-              <div className="min-w-0">
-                <div className="font-medium text-strong">恢复批次</div>
-                <div className="text-muted tabular-nums mt-0.5">
-                  {new Date(batch.created_at * 1000).toLocaleString()} · {batch.count} 项
+          {inventory.batches.map((batch) => {
+            const restoringThis = restoringBatch === batch.id;
+            const purgingThis = purgingBatch === batch.id;
+            return (
+              <div
+                key={batch.id}
+                className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-strong">恢复批次</div>
+                  <div className="text-muted tabular-nums mt-0.5">
+                    {new Date(batch.created_at * 1000).toLocaleString("zh-CN")} · {batch.count} 项
+                    {typeof batch.bytes === "number" && batch.bytes > 0
+                      ? ` · ${formatCacheSize(batch.bytes)}`
+                      : ""}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 flex-none">
+                  <button
+                    type="button"
+                    className={`${BTN_QUIET} h-7 px-2.5`}
+                    disabled={disabled}
+                    onClick={() => void mutate("restore", batch.id)}
+                  >
+                    {restoringThis ? (
+                      <LoaderCircle
+                        size={12}
+                        className="spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <RotateCcw size={12} strokeWidth={1.65} aria-hidden="true" />
+                    )}
+                    {restoringThis ? "恢复中…" : "恢复"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${BTN_QUIET_DANGER} h-7 px-2.5`}
+                    disabled={disabled}
+                    onClick={() => void mutate("purge", batch.id, batch.bytes)}
+                  >
+                    {purgingThis ? (
+                      <LoaderCircle
+                        size={12}
+                        className="spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Trash2 size={12} strokeWidth={1.65} aria-hidden="true" />
+                    )}
+                    {purgingThis ? "清理中…" : "永久清理释放空间"}
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                className={`${BTN_QUIET} h-7 px-2.5`}
-                disabled={disabled}
-                onClick={() => mutate("restore", batch.id)}
-              >
-                <RotateCcw size={12} strokeWidth={1.65} aria-hidden="true" />
-                恢复
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -346,9 +434,13 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
               ? "部分项目未完成"
               : result.action === "clean"
                 ? "清理完成"
-                : "恢复完成"}
+                : result.action === "purge"
+                  ? typeof result.freed_bytes === "number" && result.freed_bytes > 0
+                    ? `已永久清理并释放 ${formatCacheSize(result.freed_bytes)}`
+                    : "已永久清理并释放空间"
+                  : "恢复完成"}
           </div>
-          {result.outcomes.map((item) => (
+          {(result.outcomes || []).map((item) => (
             <div key={item.id} className="text-muted">
               {result.titles[item.id] || item.id}：{item.reason}
             </div>

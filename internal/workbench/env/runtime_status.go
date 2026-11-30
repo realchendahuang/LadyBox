@@ -26,6 +26,8 @@ type StatusResponse struct {
 	LocalVMStorage            bool                     `json:"local_vm_storage"`
 	ProjectError              string                   `json:"project_error"`
 	ProjectErrors             []core.ProjectShareError `json:"project_errors"`
+	ProjectMountModes         map[string]string        `json:"project_mount_modes,omitempty"`
+	VirtioFSUpgradeAvailable  bool                     `json:"virtiofs_upgrade_available,omitempty"`
 	StorageRecovery           core.StorageRecoveryView `json:"storage_recovery"`
 	Keyboard                  string                   `json:"keyboard"`
 	AutoTimezone              bool                     `json:"auto_timezone"`
@@ -40,8 +42,12 @@ type StatusResponse struct {
 
 func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, running bool) StatusResponse {
 	var projectErrors []core.ProjectShareError
+	var projectMountModes map[string]string
+	var virtioFSUpgradeAvailable bool
 	if s.deps.Projects != nil {
 		projectErrors = s.deps.Projects.ProjectErrors()
+		projectMountModes = s.deps.Projects.ProjectMountModes()
+		virtioFSUpgradeAvailable = s.deps.Projects.VirtioFSUpgradeAvailable()
 	}
 	var loc *core.Location
 	var netErr string
@@ -69,6 +75,8 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		LocalVMStorage:            s.LocalVMStorage(),
 		ProjectError:              projectError,
 		ProjectErrors:             projectErrors,
+		ProjectMountModes:         projectMountModes,
+		VirtioFSUpgradeAvailable:  virtioFSUpgradeAvailable,
 		StorageRecovery:           s.storageRecoveryStatusLocked(),
 		Keyboard:                  s.preferences.Keyboard,
 		AutoTimezone:              s.preferences.AutoTimezone,
@@ -86,14 +94,16 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 }
 
 func (s *Service) handleStatus(c *gin.Context) {
-	projects, err := s.projectPaths()
-	if err != nil {
-		core.RequestError(c, s.log, errors.New("无法读取项目列表，请检查项目配置"))
-		return
-	}
+	// Read project groups first so corrupt/0-byte projects.json is quarantined
+	// and recovered before ProjectPaths inspects the same file.
 	groups, err := s.projectGroups()
 	if err != nil {
 		core.RequestError(c, s.log, err)
+		return
+	}
+	projects, err := s.projectPaths()
+	if err != nil {
+		core.RequestError(c, s.log, errors.New("无法读取项目列表，请检查项目配置"))
 		return
 	}
 	running := s.IsVMRunning()
@@ -104,13 +114,13 @@ func (s *Service) publishStatus() {
 	if s.deps.Events == nil {
 		return
 	}
-	projects, err := s.projectPaths()
-	if err != nil {
-		projects = []string{}
-	}
 	groups, err := s.projectGroups()
 	if err != nil {
 		groups = []core.ProjectGroup{}
+	}
+	projects, err := s.projectPaths()
+	if err != nil {
+		projects = []string{}
 	}
 	running := s.IsVMRunning()
 	full := s.buildStatus(projects, groups, running)
@@ -129,6 +139,12 @@ func (s *Service) publishStatus() {
 	})
 }
 
+// PublishStatus broadcasts the latest runtime status snapshot (including current
+// authorized projects and project groups) to connected Control WS clients.
+func (s *Service) PublishStatus() {
+	s.publishStatus()
+}
+
 func (s *Service) handleStart(c *gin.Context) {
 	var input StartRequest
 	if c.Request.ContentLength != 0 && !core.ReadJSON(c, &input) {
@@ -141,7 +157,7 @@ func (s *Service) handleStart(c *gin.Context) {
 		}
 	}
 	if input.System != "" && input.System != "debian-13" {
-		core.AbortErrorCode(c, http.StatusConflict, "guest_system_unavailable", "当前环境仅支持 Debian 13 Linux 客机，请保留原环境并重新检查安装选择")
+		core.AbortErrorCode(c, http.StatusConflict, "guest_system_unavailable", "当前环境仅支持 Debian 13 Linux 隔离环境，请保留原环境并重新检查安装选择")
 		return
 	}
 	s.Launch(c, "start", func() error {
@@ -157,6 +173,16 @@ func (s *Service) handleStart(c *gin.Context) {
 
 func (s *Service) handleStop(c *gin.Context) {
 	s.RequestStop(c, false, nil)
+}
+
+func (s *Service) handleRestart(c *gin.Context) {
+	s.Launch(c, "restart", func() error {
+		if err := s.StopEnvironment(); err != nil {
+			return err
+		}
+		s.SetMessage("正在重新启动隔离环境…")
+		return s.StartEnvironment(false)
+	})
 }
 
 // RequestStop cancels active non-stop jobs, revokes/pauses network, and submits stop/logout.

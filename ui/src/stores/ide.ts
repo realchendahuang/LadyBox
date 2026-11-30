@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { clientStorageKey } from "./client-context";
 
-export type WorkspaceMode = "claude" | "classic";
 export type IdeLayoutMode = "pure" | "ide";
 export type IdeLruLimit = 1 | 2 | 3;
 
@@ -14,35 +13,7 @@ export interface IdeViewportEntry {
   lastUsedAt: number;
 }
 
-const MODE_STORAGE_KEY = "cage-ide-workspace-mode";
 const LRU_STORAGE_KEY = "cage-ide-lru-limit";
-
-interface PersistedWorkspaceMode {
-  mode: WorkspaceMode;
-  explicit: boolean;
-}
-
-function readStoredMode(): PersistedWorkspaceMode {
-  try {
-    const raw = globalThis.localStorage?.getItem(clientStorageKey(MODE_STORAGE_KEY));
-    if (!raw) return { mode: "claude", explicit: false };
-    const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceMode>;
-    if (parsed.mode === "claude" || parsed.mode === "classic") {
-      return { mode: parsed.mode, explicit: Boolean(parsed.explicit) };
-    }
-  } catch {
-    // Storage access may be restricted in hardened contexts.
-  }
-  return { mode: "claude", explicit: false };
-}
-
-function writeStoredMode(value: PersistedWorkspaceMode): void {
-  try {
-    globalThis.localStorage?.setItem(clientStorageKey(MODE_STORAGE_KEY), JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors.
-  }
-}
 
 function clampLruLimit(value: unknown): IdeLruLimit {
   if (value === 1 || value === "1") return 1;
@@ -114,8 +85,6 @@ function nextTick(pool: readonly IdeViewportEntry[]): number {
 }
 
 export interface IdeStoreState {
-  workspaceMode: WorkspaceMode;
-  workspaceModeExplicit: boolean;
   layoutMode: IdeLayoutMode;
   activeProject: string;
   activeSessionId: string;
@@ -123,7 +92,6 @@ export interface IdeStoreState {
   browserDrawerOpen: boolean;
   lruLimit: IdeLruLimit;
   pool: IdeViewportEntry[];
-  setWorkspaceMode: (mode: WorkspaceMode, explicit?: boolean) => void;
   setLayoutMode: (mode: IdeLayoutMode) => void;
   setActiveProject: (project: string) => void;
   setActiveSessionId: (sessionId: string) => void;
@@ -131,7 +99,12 @@ export interface IdeStoreState {
   setProjectCollapsed: (project: string, collapsed: boolean) => void;
   setBrowserDrawerOpen: (open: boolean) => void;
   setLruLimit: (limit: IdeLruLimit) => void;
-  ensurePoolEntry: (project: string, guestFolder: string, ticketUrl: string) => void;
+  ensurePoolEntry: (
+    project: string,
+    guestFolder: string,
+    ticketUrl: string,
+    options?: { activate?: boolean },
+  ) => void;
   touchPoolEntry: (project: string) => void;
   markPoolLoaded: (project: string, loaded?: boolean) => void;
   removePoolEntry: (project: string) => void;
@@ -139,12 +112,9 @@ export interface IdeStoreState {
   reset: () => void;
 }
 
-const initialStoredMode = readStoredMode();
 const initialStoredLru = readStoredLruLimit();
 
 export const useIdeStore = create<IdeStoreState>()((set) => ({
-  workspaceMode: initialStoredMode.mode,
-  workspaceModeExplicit: initialStoredMode.explicit,
   layoutMode: "pure",
   activeProject: "",
   activeSessionId: "",
@@ -152,11 +122,6 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
   browserDrawerOpen: false,
   lruLimit: initialStoredLru,
   pool: [],
-
-  setWorkspaceMode: (mode, explicit = true) => {
-    writeStoredMode({ mode, explicit });
-    set({ workspaceMode: mode, workspaceModeExplicit: explicit });
-  },
 
   setLayoutMode: (layoutMode) => set({ layoutMode }),
 
@@ -191,8 +156,11 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
     }));
   },
 
-  ensurePoolEntry: (project, guestFolder, ticketUrl) =>
+  ensurePoolEntry: (project, guestFolder, ticketUrl, options) =>
     set((state) => {
+      const activate = options?.activate ?? true;
+      const nextActiveProject = activate ? project : state.activeProject;
+      const protectedProject = nextActiveProject || project;
       const tick = nextTick(state.pool);
       const existingIdx = state.pool.findIndex((item) => item.project === project);
       if (existingIdx >= 0) {
@@ -202,13 +170,14 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
                 ...item,
                 guestFolder: guestFolder || item.guestFolder,
                 ticketUrl: ticketUrl || item.ticketUrl,
+                loaded: ticketUrl && ticketUrl !== item.ticketUrl ? false : item.loaded,
                 lastUsedAt: tick,
               }
             : item,
         );
         return {
-          activeProject: project,
-          pool: evictPoolToLimit(nextPool, state.lruLimit, project),
+          activeProject: nextActiveProject,
+          pool: evictPoolToLimit(nextPool, state.lruLimit, protectedProject),
         };
       }
       const nextPool = [
@@ -223,8 +192,8 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
         },
       ];
       return {
-        activeProject: project,
-        pool: evictPoolToLimit(nextPool, state.lruLimit, project),
+        activeProject: nextActiveProject,
+        pool: evictPoolToLimit(nextPool, state.lruLimit, protectedProject),
       };
     }),
 
@@ -254,8 +223,6 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
   reset: () => {
     logicalClock = 0;
     set({
-      workspaceMode: "claude",
-      workspaceModeExplicit: false,
       layoutMode: "pure",
       activeProject: "",
       activeSessionId: "",

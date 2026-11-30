@@ -386,8 +386,16 @@ static void menu_action(GSimpleAction *simple, GVariant *parameter, gpointer dat
     const char *name = g_action_get_name(G_ACTION(simple));
     if (!strcmp(name, "closeWindow")) { gtk_widget_hide(app.window); publish_visibility(); }
     else if (!strcmp(name, "quit")) {
-        if (gtk_stack_get_visible_child(GTK_STACK(app.stack)) == GTK_WIDGET(app.web)) action("quit");
-        else g_application_quit(G_APPLICATION(app.application));
+        if (app.window && app.stack && app.web &&
+            gtk_stack_get_visible_child(GTK_STACK(app.stack)) == GTK_WIDGET(app.web)) {
+            if (!gtk_widget_get_visible(app.window)) gtk_widget_show(app.window);
+            gtk_window_deiconify(GTK_WINDOW(app.window));
+            gtk_window_present(GTK_WINDOW(app.window));
+            publish_visibility();
+            action("quit");
+        } else {
+            g_application_quit(G_APPLICATION(app.application));
+        }
     } else if (!strcmp(name, "updates")) {
         GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(app.window), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
             "Linux 版本通过安装包更新。请保存文件、停止环境并退出 LadyBox，再安装已核对摘要的官方新版本。");

@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  ChevronRight,
   CircleCheck,
   CircleX,
   Moon,
@@ -7,14 +8,12 @@ import {
   Sun,
   TriangleAlert,
 } from "lucide-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type AppearanceConfig,
-  applyThemePreset,
   colorGroups,
   colorTokens,
-  presetGroups,
-  presetNames,
+  getPresetDisplayName,
   presets,
   type TerminalColorKey,
   type ThemeColorKey,
@@ -22,12 +21,115 @@ import {
   type ThemeVariant,
   terminalColorGroups,
   terminalTheme,
-  themeCatalog,
   themeVariables,
+  validateFontName,
 } from "../../appearance-state";
 import { InlineSelect } from "../../inline-select";
 import { AnimatedDisclosure } from "../../motion";
-import { BTN_BASE, BTN_ICON, INPUT_BASE, SWITCH_BASE } from "../../panel-helpers";
+import { BTN_BASE, BTN_ICON, INPUT_BASE } from "../../panel-helpers";
+
+const ACCENT_DERIVED_KEYS: readonly ThemeColorKey[] = ["focus", "link", "selection", "accentInk"];
+const SURFACE_INK_DERIVED_KEYS: readonly ThemeColorKey[] = [
+  "chrome",
+  "chromeDark",
+  "sidebar",
+  "sidebarInk",
+  "toolbar",
+  "toolbarInk",
+  "strong",
+  "muted",
+  "inactive",
+  "line",
+  "input",
+  "hover",
+  "selected",
+  "selection",
+  "button",
+  "buttonInk",
+];
+
+/**
+ * Updates a base theme color (`accent`, `surface`, or `ink`) and clears untouched
+ * preset-hardcoded derived colors so `themeVariables()` recalculates readable contrast.
+ */
+export function patchBaseColor(
+  value: ThemeConfig,
+  variant: ThemeVariant,
+  key: "accent" | "surface" | "ink",
+  color: string,
+  originPresetId?: string,
+  protectedKeys?: ReadonlySet<ThemeColorKey>,
+): ThemeConfig {
+  const presetId = value.preset !== "custom" ? value.preset : originPresetId;
+  const presetColors = presetId ? presets[variant]?.[presetId]?.colors : undefined;
+  if (!presetColors || !value.colors) {
+    return { ...value, preset: "custom", [key]: color };
+  }
+  const nextColors = { ...value.colors };
+  const derivedKeys = key === "accent" ? ACCENT_DERIVED_KEYS : SURFACE_INK_DERIVED_KEYS;
+  for (const derived of derivedKeys) {
+    if (protectedKeys?.has(derived)) continue;
+    const currentVal = nextColors[derived];
+    const presetVal = presetColors[derived];
+    if (currentVal && presetVal && currentVal.toLowerCase() === presetVal.toLowerCase()) {
+      delete nextColors[derived];
+    }
+  }
+  return { ...value, preset: "custom", [key]: color, colors: nextColors };
+}
+
+interface FontFieldProps {
+  label: string;
+  ariaLabel: string;
+  value: string;
+  placeholder: string;
+  onChange: (font: string) => void;
+  children: ReactNode;
+}
+
+function FontField({ label, ariaLabel, value, placeholder, onChange, children }: FontFieldProps) {
+  const [text, setText] = useState(value);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setText(value);
+    setError("");
+  }, [value]);
+
+  const handleChange = (next: string) => {
+    setText(next);
+    const validationError = validateFontName(next);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError("");
+    if (next !== value) {
+      onChange(next);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1 text-xs font-medium text-strong">
+      <span>{label}</span>
+      <InlineSelect
+        editable
+        aria-label={ariaLabel}
+        aria-invalid={Boolean(error) || undefined}
+        value={text}
+        placeholder={placeholder}
+        onValueChange={handleChange}
+      >
+        {children}
+      </InlineSelect>
+      {error && (
+        <small role="alert" className="theme-font-error text-danger text-xs font-normal">
+          {error}
+        </small>
+      )}
+    </div>
+  );
+}
 
 interface ColorFieldProps {
   label: string;
@@ -85,17 +187,32 @@ function ColorField({ label, value, onChange, onReset }: ColorFieldProps) {
             title="恢复自动颜色"
             onClick={onReset}
           >
-            <RotateCcw size={12} />
+            <RotateCcw size={12} aria-hidden="true" />
           </button>
         )}
       </div>
       {invalid && (
-        <small className="theme-color-error basis-full text-danger text-2xs">
+        <small className="theme-color-error basis-full text-danger text-xs">
           请输入 # 加六位十六进制颜色
         </small>
       )}
     </div>
   );
+}
+
+function themeConfigSignature(theme: ThemeConfig): string {
+  return JSON.stringify([
+    theme.preset,
+    theme.accent,
+    theme.surface,
+    theme.ink,
+    theme.contrast,
+    theme.opaqueWindows,
+    theme.fonts?.ui ?? "",
+    theme.fonts?.code ?? "",
+    Object.entries(theme.colors || {}).sort(([a], [b]) => a.localeCompare(b)),
+    Object.entries(theme.terminal || {}).sort(([a], [b]) => a.localeCompare(b)),
+  ]);
 }
 
 interface ThemePresetStripProps {
@@ -104,74 +221,38 @@ interface ThemePresetStripProps {
   active: boolean;
   selected: boolean;
   onSelect: () => void;
-  onChange: (next: ThemeConfig) => void;
 }
 
-function ThemePresetStrip({
-  variant,
-  value,
-  active,
-  selected,
-  onSelect,
-  onChange,
-}: ThemePresetStripProps) {
+function ThemePresetStrip({ variant, value, active, selected, onSelect }: ThemePresetStripProps) {
   const label = variant === "light" ? "浅色主题" : "深色主题";
   const Icon = variant === "light" ? Sun : Moon;
-  const options = presets[variant];
   const vars = themeVariables(value, variant);
+  const presetLabel = getPresetDisplayName(value.preset, variant);
   return (
     <div
-      className={`theme-preset-row flex items-center flex-wrap gap-2 px-2 py-[5px] rounded-md border ${
+      className={`theme-preset-row flex items-center justify-between flex-wrap gap-2 px-2 py-[5px] rounded-md border ${
         selected ? "selected bg-paper border-ds-card-border shadow-xs" : "border-transparent"
       }`}
     >
       <button
         type="button"
-        role="tab"
-        aria-selected={selected}
-        className={`theme-variant-tab inline-flex items-center gap-1.5 min-w-[112px] justify-start px-2.5 py-1 min-h-control-xs border-0 rounded-pill bg-transparent text-sm cursor-[var(--control-cursor,default)] ${
-          selected ? "text-strong font-medium" : "text-muted"
+        aria-pressed={selected}
+        className={`theme-variant-tab inline-flex items-center gap-1.5 min-w-0 flex-1 justify-start px-2.5 py-1 min-h-control-xs border-0 rounded-full bg-transparent text-sm cursor-[var(--control-cursor,default)] ${
+          selected ? "text-strong font-medium" : "text-muted hover:text-strong"
         }`}
         onClick={onSelect}
       >
-        <Icon size={13} />
-        <span>{label}</span>
+        <Icon size={13} aria-hidden="true" />
+        <span className="shrink-0">{label}</span>
         {active && (
-          <small className="theme-active-badge text-2xs px-[7px] py-0.5 rounded-pill bg-ds-brand-soft text-link font-medium">
+          <small className="theme-active-badge text-xs px-2 py-0.5 rounded-full bg-ds-brand-soft text-link font-medium shrink-0">
             生效
           </small>
         )}
+        <span className="text-xs text-muted font-normal truncate ml-1">{presetLabel}</span>
       </button>
-      <div className="theme-preset-picker flex-[1_1_156px] min-w-[140px]">
-        <InlineSelect
-          aria-label={`${label}预设`}
-          value={value.preset}
-          className="w-full text-sm"
-          onValueChange={(next) => {
-            onSelect();
-            onChange(applyThemePreset(value, variant, next));
-          }}
-        >
-          {presetGroups.map((group) => (
-            <optgroup key={group} label={group}>
-              {themeCatalog
-                .filter((item) => item.group === group && options[item.id])
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-          {!options[value.preset] && (
-            <option value={value.preset} disabled>
-              {presetNames[value.preset] || "自定义"}
-            </option>
-          )}
-        </InlineSelect>
-      </div>
       <section
-        className="theme-status-preview inline-flex flex-wrap items-center gap-3 px-2.5 py-[5px] border border-line rounded-sm"
+        className="theme-status-preview inline-flex flex-wrap items-center gap-3 px-2.5 py-[5px] border border-line rounded-sm shrink-0"
         aria-label={`${label}状态配色预览`}
         style={{ background: value.surface }}
       >
@@ -179,21 +260,21 @@ function ThemePresetStrip({
           className="inline-flex items-center gap-1 text-xs"
           style={{ color: vars["--success"] }}
         >
-          <CircleCheck size={11} className="shrink-0" />
+          <CircleCheck size={11} className="shrink-0" aria-hidden="true" />
           成功
         </span>
         <span
           className="inline-flex items-center gap-1 text-xs"
           style={{ color: vars["--warning"] }}
         >
-          <TriangleAlert size={11} className="shrink-0" />
+          <TriangleAlert size={11} className="shrink-0" aria-hidden="true" />
           警告
         </span>
         <span
           className="inline-flex items-center gap-1 text-xs"
           style={{ color: vars["--danger"] }}
         >
-          <CircleX size={11} className="shrink-0" />
+          <CircleX size={11} className="shrink-0" aria-hidden="true" />
           错误
         </span>
       </section>
@@ -207,32 +288,86 @@ export interface ThemeCardProps {
   selectedVariant: ThemeVariant;
   onSelectVariant: (variant: ThemeVariant) => void;
   onPatchVariant: (variant: ThemeVariant, next: ThemeConfig) => void;
+  onPresetApplied?: () => void;
+  presetSwitchToken?: number;
   codeFonts: string[];
 }
 
-/** Interactive theme preset switcher, palette editor, and terminal preview card. */
+/** Interactive theme palette editor and terminal preview card with lightweight edit revert. */
 export function ThemeCard({
   appearance,
   activeVariant,
   selectedVariant,
   onSelectVariant,
   onPatchVariant,
+  presetSwitchToken = 0,
   codeFonts,
 }: ThemeCardProps) {
   const [advanced, setAdvanced] = useState(false);
+  const [baseline, setBaseline] = useState<Record<ThemeVariant, ThemeConfig>>(() => ({
+    light: structuredClone(appearance.lightTheme),
+    dark: structuredClone(appearance.darkTheme),
+  }));
+  const lastPresetTokenRef = useRef(presetSwitchToken);
   const variant = selectedVariant;
   const value = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
   const label = variant === "light" ? "浅色主题" : "深色主题";
+  const originPresetRef = useRef<Partial<Record<ThemeVariant, string>>>({
+    light: appearance.lightTheme.preset !== "custom" ? appearance.lightTheme.preset : undefined,
+    dark: appearance.darkTheme.preset !== "custom" ? appearance.darkTheme.preset : undefined,
+  });
+  const manualKeysRef = useRef<Record<ThemeVariant, Set<ThemeColorKey>>>({
+    light: new Set(),
+    dark: new Set(),
+  });
+
+  useEffect(() => {
+    if (presetSwitchToken === lastPresetTokenRef.current) return;
+    lastPresetTokenRef.current = presetSwitchToken;
+    setBaseline({
+      light: structuredClone(appearance.lightTheme),
+      dark: structuredClone(appearance.darkTheme),
+    });
+  }, [presetSwitchToken, appearance.lightTheme, appearance.darkTheme]);
+
+  useEffect(() => {
+    if (appearance.lightTheme.preset !== "custom") {
+      originPresetRef.current.light = appearance.lightTheme.preset;
+      manualKeysRef.current.light.clear();
+    }
+  }, [appearance.lightTheme.preset]);
+
+  useEffect(() => {
+    if (appearance.darkTheme.preset !== "custom") {
+      originPresetRef.current.dark = appearance.darkTheme.preset;
+      manualKeysRef.current.dark.clear();
+    }
+  }, [appearance.darkTheme.preset]);
+
   const onChange = (next: ThemeConfig) => onPatchVariant(variant, next);
   const patch = (delta: Partial<ThemeConfig>) => onChange({ ...value, preset: "custom", ...delta });
   const vars = themeVariables(value, variant);
   const terminal = terminalTheme(value, variant);
+  const hasModifications = themeConfigSignature(value) !== themeConfigSignature(baseline[variant]);
+
+  const revertModifications = () => {
+    const restored = structuredClone(baseline[variant]);
+    originPresetRef.current[variant] = restored.preset !== "custom" ? restored.preset : undefined;
+    manualKeysRef.current[variant].clear();
+    onPatchVariant(variant, restored);
+  };
 
   const setColor = (field: "colors" | "terminal", key: string, color?: string) => {
     if (field === "colors") {
+      const colorKey = key as ThemeColorKey;
       const next = { ...value.colors };
-      if (color === undefined) delete next[key as ThemeColorKey];
-      else next[key as ThemeColorKey] = color;
+      if (color === undefined) {
+        delete next[colorKey];
+        manualKeysRef.current[variant].delete(colorKey);
+      } else {
+        next[colorKey] = color;
+        manualKeysRef.current[variant].add(colorKey);
+      }
       patch({ colors: next });
     } else {
       const next = { ...value.terminal };
@@ -249,9 +384,8 @@ export function ThemeCard({
       }`}
       aria-label="配色方案编辑器"
     >
-      <div
-        className="theme-card-top grid gap-1.5 px-3 py-2.5 border-b border-ds-hairline bg-ds-card"
-        role="tablist"
+      <fieldset
+        className="theme-card-top m-0 border-0 grid gap-1.5 px-3 py-2.5 border-b border-ds-hairline bg-ds-card"
         aria-label="编辑配色模式"
       >
         {(["light", "dark"] as const).map((key) => (
@@ -262,10 +396,9 @@ export function ThemeCard({
             active={activeVariant === key}
             selected={selectedVariant === key}
             onSelect={() => onSelectVariant(key)}
-            onChange={(next) => onPatchVariant(key, next)}
           />
         ))}
-      </div>
+      </fieldset>
 
       <div className="theme-overview-row grid grid-cols-1 md:grid-cols-[148px_minmax(0,1fr)] gap-3 p-3 items-center">
         <div
@@ -277,32 +410,39 @@ export function ThemeCard({
             className="mini-sidebar w-[28%] px-1.5 py-2 flex flex-col gap-1.5"
             style={{ background: vars["--sidebar"] }}
           >
-            <i className="block h-[3px] bg-current opacity-24 rounded-[2px]" />
-            <i className="block w-[65%] h-[3px] bg-current opacity-24 rounded-[2px]" />
-            <i className="block h-[3px] bg-current opacity-24 rounded-[2px]" />
+            <i className="block h-[3px] bg-current opacity-24 rounded-full" />
+            <i className="block w-[65%] h-[3px] bg-current opacity-24 rounded-full" />
+            <i className="block h-[3px] bg-current opacity-24 rounded-full" />
           </div>
           <div className="mini-content flex-1 px-2 pt-2.5 pb-2 flex flex-col items-center gap-[5px]">
             <span
-              className="w-[60%] h-1 bg-current rounded-[2px]"
+              className="w-[60%] h-1 bg-current rounded-full"
               style={{ background: vars["--strong"] }}
             />
-            <span className="w-[75%] h-[3px] bg-current opacity-20 rounded-[2px]" />
+            <span className="w-[75%] h-[3px] bg-current opacity-20 rounded-full" />
             <div
-              className="mt-auto w-full h-[18px] border rounded-[4px] flex items-center px-1 py-[3px] gap-[5px]"
+              className="mt-auto w-full h-[18px] border rounded-xs flex items-center px-1 py-[3px] gap-[5px]"
               style={{ borderColor: vars["--line"], background: vars["--input"] }}
             >
               <i className="h-[3px] w-1/2 bg-current opacity-18" />
-              <b
-                className="ml-auto w-2.5 h-2.5 rounded-[3px]"
-                style={{ background: value.accent }}
-              />
+              <b className="ml-auto w-2.5 h-2.5 rounded-xs" style={{ background: value.accent }} />
             </div>
           </div>
         </div>
-        <div className="theme-preset-summary">
-          <div className="theme-editing-caption mb-1 text-xs text-strong">
+        <div className="theme-preset-summary flex items-center justify-between gap-2 flex-wrap">
+          <div className="theme-editing-caption text-xs text-strong">
             <strong>正在调整：{label}</strong>
           </div>
+          {hasModifications && (
+            <button
+              type="button"
+              className={`${BTN_BASE} h-7 px-2.5 text-xs shrink-0`}
+              onClick={revertModifications}
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              还原修改
+            </button>
+          )}
         </div>
       </div>
 
@@ -319,16 +459,16 @@ export function ThemeCard({
             label={label + name}
             value={value[key]}
             onChange={(color) => {
-              const presetColors = presets[variant]?.[value.preset]?.colors;
-              if (key === "accent" && presetColors && value.colors) {
-                const nextColors = { ...value.colors };
-                for (const derived of ["focus", "link", "selection"] as const) {
-                  if (nextColors[derived] === presetColors[derived]) delete nextColors[derived];
-                }
-                patch({ [key]: color, colors: nextColors });
-              } else {
-                patch({ [key]: color });
-              }
+              onChange(
+                patchBaseColor(
+                  value,
+                  variant,
+                  key,
+                  color,
+                  originPresetRef.current[variant],
+                  manualKeysRef.current[variant],
+                ),
+              );
             }}
           />
         ))}
@@ -336,13 +476,15 @@ export function ThemeCard({
 
       <button
         type="button"
-        className="theme-customize flex items-center justify-between w-full border-0 border-t border-line rounded-none px-3 py-[7px] min-h-control-md text-xs text-muted bg-chrome cursor-[var(--control-cursor,default)] hover:text-strong"
+        data-no-press="true"
+        className="theme-customize flex items-center justify-between w-full border-0 border-t border-line rounded-none px-3 py-[7px] min-h-control-md text-xs text-muted bg-chrome cursor-[var(--control-cursor,default)] hover:bg-hover/65 hover:text-strong transition-colors duration-[80ms]"
         onClick={() => setAdvanced(!advanced)}
         aria-expanded={advanced}
       >
         <span>自定义高级颜色与字体（{label}）</span>
         <ChevronDown
           size={13}
+          aria-hidden="true"
           className={`transition-transform duration-[120ms] ${advanced ? "rotated rotate-180" : ""}`}
         />
       </button>
@@ -350,11 +492,17 @@ export function ThemeCard({
         <div className="theme-options p-3 border-t border-line">
           {colorGroups.map((group) => (
             <details
-              className="theme-color-group border-t border-line first:border-t-0"
+              className="group theme-color-group border-t border-line first:border-t-0"
               key={group.label}
             >
-              <summary className="py-[7px] text-sm font-medium cursor-[var(--control-cursor,default)] hover:text-link">
-                {group.label}
+              <summary className="flex items-center justify-between gap-2 py-[7px] text-sm font-medium list-none [&::-webkit-details-marker]:hidden cursor-[var(--control-cursor,default)] hover:text-link">
+                <span>{group.label}</span>
+                <ChevronRight
+                  size={13}
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                  className="text-muted shrink-0 transition-transform duration-[120ms] group-open:rotate-90"
+                />
               </summary>
               {group.entries.map(([key, name]) => {
                 const colorKey = key as ThemeColorKey;
@@ -372,9 +520,15 @@ export function ThemeCard({
             </details>
           ))}
           {terminalColorGroups.map((group) => (
-            <details className="theme-color-group border-t border-line" key={group.label}>
-              <summary className="py-[7px] text-sm font-medium cursor-[var(--control-cursor,default)] hover:text-link">
-                {group.label}
+            <details className="group theme-color-group border-t border-line" key={group.label}>
+              <summary className="flex items-center justify-between gap-2 py-[7px] text-sm font-medium list-none [&::-webkit-details-marker]:hidden cursor-[var(--control-cursor,default)] hover:text-link">
+                <span>{group.label}</span>
+                <ChevronRight
+                  size={13}
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                  className="text-muted shrink-0 transition-transform duration-[120ms] group-open:rotate-90"
+                />
               </summary>
               {group.entries.map(([key, name]) => {
                 const termKey = key as TerminalColorKey;
@@ -413,9 +567,12 @@ export function ThemeCard({
             disabled={
               !Object.keys(value.colors || {}).length && !Object.keys(value.terminal || {}).length
             }
-            onClick={() => patch({ colors: {}, terminal: {} })}
+            onClick={() => {
+              manualKeysRef.current[variant].clear();
+              patch({ colors: {}, terminal: {} });
+            }}
           >
-            <RotateCcw size={12} />
+            <RotateCcw size={12} aria-hidden="true" />
             恢复全部自动颜色
           </button>
           <div className="theme-advanced-grid grid grid-cols-1 md:grid-cols-3 gap-2.5 mb-2.5">
@@ -436,49 +593,33 @@ export function ThemeCard({
                 onChange={(e) => patch({ contrast: Number(e.target.value) })}
               />
             </label>
-            <div className="flex flex-col gap-1 text-xs font-medium text-strong">
-              <span>界面字体</span>
-              <InlineSelect
-                editable
-                aria-label={`${label}界面字体`}
-                value={value.fonts.ui}
-                placeholder="Inter + PingFang SC"
-                onValueChange={(next) => patch({ fonts: { ...value.fonts, ui: next } })}
-              >
-                <option value="Inter" />
-                <option value="Newsreader" />
-                <option value="PingFang SC" />
-                <option value="system-ui" />
-                <option value="Helvetica Neue" />
-              </InlineSelect>
-            </div>
-            <div className="flex flex-col gap-1 text-xs font-medium text-strong">
-              <span>代码字体</span>
-              <InlineSelect
-                editable
-                aria-label={`${label}代码字体`}
-                value={value.fonts.code}
-                placeholder="JetBrains Mono"
-                onValueChange={(next) => patch({ fonts: { ...value.fonts, code: next } })}
-              >
-                {codeFonts.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </InlineSelect>
-            </div>
+            <FontField
+              key={`${variant}-ui`}
+              label="界面字体"
+              ariaLabel={`${label}界面字体`}
+              value={value.fonts.ui}
+              placeholder="Inter + PingFang SC"
+              onChange={(next) => patch({ fonts: { ...value.fonts, ui: next } })}
+            >
+              <option value="Inter" />
+              <option value="Newsreader" />
+              <option value="PingFang SC" />
+              <option value="system-ui" />
+              <option value="Helvetica Neue" />
+            </FontField>
+            <FontField
+              key={`${variant}-code`}
+              label="代码字体"
+              ariaLabel={`${label}代码字体`}
+              value={value.fonts.code}
+              placeholder="JetBrains Mono"
+              onChange={(next) => patch({ fonts: { ...value.fonts, code: next } })}
+            >
+              {codeFonts.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </FontField>
           </div>
-          <label className="appearance-switch flex flex-row items-center justify-between gap-3 m-0 text-sm text-strong">
-            <span>半透明侧栏</span>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-checked={!value.opaqueWindows}
-              aria-label={`${label}半透明侧栏`}
-              className={SWITCH_BASE}
-              checked={!value.opaqueWindows}
-              onChange={(e) => patch({ opaqueWindows: !e.target.checked })}
-            />
-          </label>
         </div>
       </AnimatedDisclosure>
     </section>

@@ -184,12 +184,18 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				st := gate.Status()
 				cfg, err := Load(configPath)
-				if err == nil {
-					err = cfg.RequireManagedProxy(filepath.Dir(configPath))
+				if err != nil || cfg.Fingerprint() != st.Configuration {
+					if st.Mode != GateClosed {
+						gate.Close("配置已变更或无法读取，请重启环境并重新检测")
+					}
+					continue
 				}
-				if err != nil || cfg.Fingerprint() != gate.Status().Configuration {
-					gate.Close("配置已变更或无法读取，请重启环境并重新检测")
+				if err = cfg.RequireManagedProxy(filepath.Dir(configPath)); err != nil {
+					if st.Mode != GateClosed {
+						gate.Close("代理节点未应用，外网保持关闭")
+					}
 				}
 			}
 		}
@@ -203,17 +209,17 @@ func OpenGateClient(instanceDir string) (*GateClient, error) {
 	path := filepath.Join(instanceDir, gateRecordName)
 	if err := host.CheckPrivateFile(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("网络门槛控制记录不存在：%w", os.ErrNotExist)
+			return nil, fmt.Errorf("外网保护控制记录不存在：%w", os.ErrNotExist)
 		}
-		return nil, errors.New("网络门槛控制记录不可用，请停止并重启环境")
+		return nil, errors.New("外网保护控制记录不可用，请停止并重启环境")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) > 4096 {
-		return nil, errors.New("网络门槛控制记录不可读")
+		return nil, errors.New("外网保护控制记录不可读")
 	}
 	var record gateRecord
 	if json.Unmarshal(data, &record) != nil || len(record.Token) != 64 || record.RunID == "" || !filepath.IsAbs(record.Socket) {
-		return nil, errors.New("网络门槛控制记录无效")
+		return nil, errors.New("外网保护控制记录无效")
 	}
 	return &GateClient{record: record}, nil
 }
@@ -242,7 +248,7 @@ func (c *GateClient) request(ctx context.Context, command *gateCommand) (GateSta
 	req.Header.Set("Authorization", "Bearer "+c.record.Token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return state, errors.New("无法连接 VM 外网络门槛控制器")
+		return state, errors.New("无法连接外网保护控制器，请确认隔离环境已启动后重试")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -251,12 +257,12 @@ func (c *GateClient) request(ctx context.Context, command *gateCommand) (GateSta
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&message)
 		if message.Error == "" {
-			message.Error = "网络门槛操作被拒绝"
+			message.Error = "外网保护操作被拒绝"
 		}
 		return state, errors.New(message.Error)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 128<<10)).Decode(&state) != nil || state.RunID != c.record.RunID || state.Policy != SafetyPolicyVersion {
-		return GateStatus{}, errors.New("网络门槛状态不属于当前运行实例")
+		return GateStatus{}, errors.New("外网保护状态不属于当前运行实例")
 	}
 	return state, nil
 }

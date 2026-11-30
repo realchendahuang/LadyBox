@@ -1,10 +1,10 @@
 # Use LadyBox with an external Agent
 
-Start with [the complete Agent guide](docs/guide/agent.md). It covers locating the installed CLI, release download and checksum verification, platform installation, proxy setup, environment startup, settings, job tracking, and recovery.
+Start with [the complete Agent guide](docs/guide/agent.md). It covers locating the installed LadyBox CLI, release download and SHA-256 verification, platform installation, real CLI commands, desktop workbench setup, diagnostics, and recovery.
 
-Run `<installed LadyBox CLI> agent capabilities` to discover the protocol and supported input fields. Every `agent` command returns JSON. The source guide may describe functionality absent from a published release; detect support before configuring it.
+Locate the platform CLI binary (`cage` on macOS, `cage.exe` on Windows, `/usr/bin/ladybox` on Linux) and inspect the installation with `<CLI> version`, `<CLI> help`, `<CLI> doctor`, `<CLI> info`, and `<CLI> status` (alias of `list`). Set `LADYBOX_CONFIG` to target a custom profile; otherwise LadyBox defaults to `~/.ladybox/config.json`.
 
-The Agent uses the same configuration, native operations, and client preferences as the user interface. Use `agent routes` for the live HTTP route list, `agent request METHOD /api/PATH` for JSON or file operations, and `agent socket /api/PATH` for WebSocket NDJSON. Desktop configuration and selected workloads require an explicit scope and connection generation as described in the guide. Native credential operations stay inside the existing OS bridge.
+Real lifecycle and troubleshooting commands include `init`, `setup`, `up`, `stop` (`--keep-proxy`), `status`/`list`, `name`, `info`, `doctor`, `shell`, `run`, `claude`, `login`, `check`, `proxy-start`, `proxy-stop`, `update-tools`, `desktop`, `serve`, and `diagnostics --json /absolute/path/ladybox-diagnostics.zip`. Model providers, proxy subscriptions and node selection, multi-account management, browser settings, hotplug project folders, snapshots, and security checks are configured through the native LadyBox desktop workbench (`<CLI> desktop`), which shares the same `~/.ladybox/config.json` profile.
 
 Website entry points: [agent.md](https://realchendahuang.github.io/agent.md), [llms.txt](https://realchendahuang.github.io/llms.txt), [download helper](https://realchendahuang.github.io/agent-bootstrap.mjs).
 

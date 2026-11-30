@@ -13,7 +13,9 @@ export const isLinux =
 export const usesControl = !isMac;
 
 export const primaryModifier = (event: ModifierKeyState, control = usesControl): boolean =>
-  control ? event.ctrlKey && !event.altKey && !event.metaKey : event.metaKey;
+  control
+    ? event.ctrlKey && !event.altKey && !event.metaKey
+    : event.metaKey && !event.ctrlKey && !event.altKey;
 
 export const terminalModifier = (event: ModifierKeyState, control = usesControl): boolean =>
   control ? primaryModifier(event, true) && Boolean(event.shiftKey) : event.metaKey;
