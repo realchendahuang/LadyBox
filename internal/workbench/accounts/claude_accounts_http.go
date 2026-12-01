@@ -155,8 +155,14 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 			err = s.saveClaudeAccounts(list)
 		}
 		m.mu.Unlock()
+		if err == nil && input.Action == "update" && (input.BoundExitNode != nil || input.Enabled != nil) {
+			_, _ = s.SyncConcurrentAccountExits(c.Request.Context())
+		}
 	case "mark_banned", "unmark_banned", "archive", "restore", "remove":
 		err = s.mutateAccountLifecycle(c.Request.Context(), input.Action, input.ID)
+		if err == nil {
+			_, _ = s.SyncConcurrentAccountExits(c.Request.Context())
+		}
 	case "atomic_switch":
 		err = s.atomicSwitchAccount(c.Request.Context(), input.ID)
 	case "prepare_login":

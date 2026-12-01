@@ -22,9 +22,7 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
-	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
-	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -410,70 +408,9 @@ func (p *projectShare) stderrText() string {
 	return strings.TrimSpace(p.stderr.String())
 }
 
-// The local SFTP server owns the host authorization boundary for Linux mounts.
-// The remote shell receives only that directory's byte stream.
-func startProjectTransport(cmd *exec.Cmd, path string, logger *slog.Logger) (*projectShare, error) {
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		_ = output.Close()
-		return nil, err
-	}
-	stderr := &core.BoundedStderr{}
-	if cmd.Stderr == nil {
-		cmd.Stderr = stderr
-	}
-	share := &projectShare{
-		cmd:       cmd,
-		transport: projectTransport{output, input},
-		stderr:    stderr,
-		done:      make(chan struct{}),
-		stopCh:    make(chan struct{}),
-	}
-	if err = cmd.Start(); err != nil {
-		_ = share.transport.Close()
-		return nil, err
-	}
-	share.eg.Go(func() error {
-		defer close(share.done)
-		// Enforce host-side read-only protection on VCS metadata directories (.git/.hg/.sl/.jj)
-		// immediately from t=0 so no post-mount window exists even before guest checks complete.
-		serveErr := reversesshfs.ServeConfinedVirtual(share.transport, path, false, slices.Clone(mounts.BaseNames))
-		_ = share.transport.Close()
-		waitCh := make(chan error, 1)
-		go func() {
-			waitCh <- cmd.Wait()
-		}()
-		var waitErr error
-		select {
-		case waitErr = <-waitCh:
-		case <-share.stopCh:
-			share.terminate()
-			waitErr = <-waitCh
-		case <-time.After(500 * time.Millisecond):
-			share.terminate()
-			waitErr = <-waitCh
-		}
-		share.terminate()
-		if !share.closing.Load() {
-			errText := share.stderrText()
-			if waitErr != nil || serveErr != nil || errText != "" {
-				if logger != nil {
-					logger.Warn("project sshfs transport exited unexpectedly",
-						slog.String("path", path),
-						slog.Any("wait_error", waitErr),
-						slog.Any("serve_error", serveErr),
-						slog.String("stderr", errText),
-					)
-				}
-			}
-		}
-		return nil
-	})
-	return share, nil
+// Legacy SFTP fallback transport has been removed in the macOS-native VirtioFS build.
+func startProjectTransport(_ *exec.Cmd, _ string, _ *slog.Logger) (*projectShare, error) {
+	return nil, errors.New("当前 macOS 原生模式仅支持 VirtioFS 挂载，请重启环境或释放闲置项目槽位后重试")
 }
 
 // EnsureProjectShare mounts or validates a project share inside the running guest.

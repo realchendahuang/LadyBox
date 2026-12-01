@@ -107,7 +107,10 @@ func (s *Service) PrepareEnvironment() error {
 	if _, err := os.Stat(filepath.Join(s.profile, "environment.json")); os.IsNotExist(err) {
 		previous := s.Workspace()
 		if previous != "" {
-			if _, err := os.Stat(filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, previous), "lima.yaml")); err == nil {
+			prevDir := filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, previous))
+			if _, err := os.Stat(filepath.Join(prevDir, "vz.json")); err == nil {
+				path = previous
+			} else if _, err := os.Stat(filepath.Join(prevDir, "lima.yaml")); err == nil {
 				path = previous
 			}
 		}

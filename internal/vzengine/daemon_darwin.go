@@ -1,0 +1,568 @@
+//go:build darwin
+
+package vzengine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/netguard"
+	"github.com/sylvinus/agent-vm/internal/state"
+	"github.com/sylvinus/agent-vm/internal/vmname"
+)
+
+const offlineGateInitialReason = "未配置代理，当前处于离线隔离状态"
+
+var baseBuildingFakeIPRules = []netguard.Rule{
+	{Net: netip.MustParsePrefix("198.18.0.0/15")},
+	{Net: netip.MustParsePrefix("fc00::/18")},
+}
+
+// RunDaemon intercepts `<self> vz-hostagent <instance>` (and legacy `hostagent`
+// invocations) to run the native Apple Virtualization daemon for one VM instance.
+func RunDaemon(args []string) bool {
+	i := 0
+	for i < len(args) && args[i] == "--debug" {
+		i++
+	}
+	if i >= len(args) || (args[i] != "vz-hostagent" && args[i] != "hostagent") {
+		return false
+	}
+	rest := args[i+1:]
+	var instName, homeDir string
+	for j := 0; j < len(rest); j++ {
+		switch {
+		case rest[j] == "--home" && j+1 < len(rest):
+			homeDir = rest[j+1]
+			j++
+		case strings.HasPrefix(rest[j], "--home="):
+			homeDir = strings.TrimPrefix(rest[j], "--home=")
+		case strings.HasPrefix(rest[j], "-"):
+			// ignore unknown flags gracefully
+		default:
+			instName = rest[j]
+		}
+	}
+	if instName == "" {
+		fmt.Fprintln(os.Stderr, "vz-hostagent requires instance name")
+		os.Exit(2)
+	}
+	if homeDir == "" {
+		homeDir = os.Getenv("LIMA_HOME")
+	}
+	if homeDir == "" {
+		st, err := state.Default()
+		if err == nil {
+			homeDir = filepath.Join(string(st), "lima")
+		}
+	}
+	if err := runHostAgent(homeDir, instName); err != nil {
+		fmt.Fprintf(os.Stderr, "vz-hostagent failed: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+	return true
+}
+
+func runHostAgent(homeDir, instName string) error {
+	instDir := filepath.Join(homeDir, instName)
+	cfg, err := LoadInstanceConfig(instDir)
+	if err != nil {
+		return fmt.Errorf("load instance config: %w", err)
+	}
+
+	var diagStream *diagnostics.Stream
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: diagnostics.RedactAttr})).With("source", "vz-hostagent")
+	if cagePath := os.Getenv(cage.ConfigEnv); cagePath != "" {
+		store := diagnostics.New(filepath.Dir(cagePath))
+		diagStream = store.Stream("vz-hostagent", "warn")
+		diagnostics.SetDefault(store)
+		logger = slog.New(slog.NewMultiHandler(
+			store.SlogHandler(&slog.HandlerOptions{Level: slog.LevelInfo}).WithSource("vz-hostagent"),
+			slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: diagnostics.RedactAttr}),
+		))
+		defer diagStream.Close()
+	}
+
+	pidPath := filepath.Join(instDir, HostAgentPID)
+	if existing, _ := ReadPIDFile(pidPath); existing != 0 && existing != os.Getpid() {
+		return fmt.Errorf("vz-hostagent already running for %s (pid %d)", instName, existing)
+	}
+	if err := WritePIDFile(pidPath, os.Getpid()); err != nil {
+		return err
+	}
+	defer os.Remove(pidPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Configure network isolation (cage.Gate + per-account AccountEgressRouter or netguard).
+	netOpts := NetstackOptions{
+		SSHLocalPort: cfg.SSHLocalPort,
+		Logger:       logger,
+	}
+	if cfg.GuestIdentity != nil {
+		netOpts.GuestMAC = cfg.GuestIdentity.MACAddress
+		netOpts.GatewayMAC = cfg.GuestIdentity.GatewayMACAddress
+	}
+
+	st, err := state.Default()
+	if err != nil {
+		return fmt.Errorf("resolve default state dir: %w", err)
+	}
+	policy, err := netguard.Load(string(st))
+	if err != nil {
+		return fmt.Errorf("load netguard policy: %w", err)
+	}
+	netOpts.Outbound = policy.Allows
+	if len(policy.Domains) > 0 {
+		netOpts.DNSNames = policy.Name
+		netOpts.DNSAnswered = policy.Answered
+	}
+
+	var stopGateControl func()
+	var stopJobWatch func()
+	var stopResources func()
+	var shutdownOnce sync.Once
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+
+	triggerStop := func() {
+		shutdownOnce.Do(func() { cancel() })
+	}
+
+	if cagePath := os.Getenv(cage.ConfigEnv); cagePath != "" {
+		if stopJobWatch, err = cage.WatchJobStop(filepath.Dir(cagePath), os.Getenv(cage.JobEnv), triggerStop); err != nil {
+			return fmt.Errorf("start job stop watcher: %w", err)
+		}
+		defer stopJobWatch()
+
+		cageCfg, err := cage.Load(cagePath)
+		if err != nil {
+			return fmt.Errorf("load cage config: %w", err)
+		}
+		hasManagedProxy := cageCfg.RequireManagedProxy(filepath.Dir(cagePath)) == nil
+		if instName == vmname.Template+"-building" {
+			if hasManagedProxy {
+				netOpts.DNSNames, netOpts.DNSAnswered = nil, nil
+				probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
+				exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cageCfg)
+				cancelProbe()
+				if probeErr != nil {
+					return fmt.Errorf("构建基础镜像前出口检测失败: %w", probeErr)
+				}
+				if exitState, msg := exitpolicy.CheckBasicPolicy(cageCfg.ExitPolicy, exitIP, traceLoc); exitState != exitpolicy.Passed {
+					return fmt.Errorf("构建基础镜像前出口被拒绝: exit_ip=%s reason=%s", exitIP, msg)
+				}
+				eg, err := cage.NewEgress(cageCfg)
+				if err != nil {
+					return fmt.Errorf("init builder egress: %w", err)
+				}
+				netOpts.Outbound = eg.Allows
+				netOpts.DialContext = eg.DialContext
+				netOpts.DNSExchange = eg.ExchangeDNS
+			} else {
+				bp := baseBuildingOfflinePolicy(policy)
+				netOpts.Outbound = bp.Allows
+				if len(bp.Domains) > 0 {
+					netOpts.DNSNames = bp.Name
+					netOpts.DNSAnswered = bp.Answered
+				}
+			}
+		} else {
+			netOpts.DNSNames, netOpts.DNSAnswered = nil, nil
+			gate, err := cage.NewEgressGate(cageCfg)
+			if err != nil {
+				return fmt.Errorf("init egress gate: %w", err)
+			}
+			if !hasManagedProxy {
+				gate.Close(offlineGateInitialReason)
+			}
+			if stopGateControl, err = cage.StartGateControl(cagePath, instDir, gate); err != nil {
+				return fmt.Errorf("start gate control: %w", err)
+			}
+			defer stopGateControl()
+
+			router := cage.NewAccountEgressRouter(gate, cageCfg.DNSURL)
+			netOpts.AccountRouter = router
+			netOpts.DroppedIPv6 = gate.ObserveDroppedIPv6
+		}
+		if err := cageCfg.RecordRunning(filepath.Dir(homeDir), instName); err != nil {
+			logger.Warn("record running instance failed", "err", err)
+		}
+	}
+
+	netstack, err := StartNetstack(ctx, netOpts)
+	if err != nil {
+		return err
+	}
+	defer netstack.Close()
+
+	// Write ssh.config reflecting the active loopback SSH forward port.
+	if _, err := WriteSSHConfig(instDir, homeDir, cfg.WorkUser, netstack.SSHLocalPort()); err != nil {
+		return fmt.Errorf("write ssh.config: %w", err)
+	}
+
+	machine, err := StartMachine(ctx, homeDir, instDir, cfg, netstack, logger)
+	if err != nil {
+		return err
+	}
+
+	// Start dynamic memory balloon resource manager using native vsock proc reads!
+	if os.Getenv(cage.ConfigEnv) != "" {
+		stopResources = cage.StartResourceManager(
+			ctx,
+			instDir,
+			uint64(cfg.MemoryBytes),
+			cfg.CPUs,
+			func(rctx context.Context, path string) ([]byte, error) {
+				return readGuestProcViaVsock(rctx, machine.Vsock(), path)
+			},
+			machine.SetMemoryTarget,
+		)
+		defer stopResources()
+	}
+
+	// Serve ha.sock HTTP API (VirtioFS hotplug, vsock connect/reverse, suspend/stop, account routes).
+	haSockPath := filepath.Join(instDir, HostAgentSock)
+	_ = os.Remove(haSockPath)
+	haLn, err := net.Listen("unix", haSockPath)
+	if err != nil {
+		_ = machine.Stop(5 * time.Second)
+		return fmt.Errorf("listen ha.sock: %w", err)
+	}
+	_ = os.Chmod(haSockPath, 0o600)
+	defer func() {
+		_ = haLn.Close()
+		_ = os.Remove(haSockPath)
+	}()
+
+	var actionMu sync.Mutex
+	var suspended bool
+
+	mux := http.NewServeMux()
+	registerDaemonRoutes(mux, instName, cfg, machine, netstack, &actionMu, &suspended, triggerStop)
+	srv := &http.Server{Handler: mux}
+	go func() {
+		if err := srv.Serve(haLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Warn("ha.sock server exited", "err", err)
+		}
+	}()
+	defer func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(shutCtx)
+		shutCancel()
+	}()
+
+	// If resumed from suspend, immediately trigger guest smooth clock sync via vsock!
+	if machine.Resumed() {
+		go syncClockAfterResume(ctx, machine.Vsock(), logger)
+	}
+
+	// Wait for VM exit, OS signal, or API stop/suspend.
+	select {
+	case <-machine.Done():
+		logger.Info("VM exited")
+	case <-sigCh:
+		logger.Info("received termination signal; shutting down VM")
+		actionMu.Lock()
+		alreadySuspended := suspended
+		actionMu.Unlock()
+		if !alreadySuspended {
+			_ = machine.Stop(12 * time.Second)
+		}
+	case <-ctx.Done():
+		actionMu.Lock()
+		alreadySuspended := suspended
+		actionMu.Unlock()
+		if !alreadySuspended {
+			_ = machine.Stop(12 * time.Second)
+		}
+	}
+	return nil
+}
+
+func registerDaemonRoutes(
+	mux *http.ServeMux,
+	instName string,
+	cfg *InstanceConfig,
+	machine *Machine,
+	netstack *Netstack,
+	actionMu *sync.Mutex,
+	suspended *bool,
+	triggerStop func(),
+) {
+	writeJSON := func(w http.ResponseWriter, code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	writeErr := func(w http.ResponseWriter, code int, msg string) {
+		writeJSON(w, code, map[string]string{"message": msg})
+	}
+
+	// 1. VirtioFS 16-slot zero-restart hotplug (wire-compatible with workbench/projects/virtiofs_hotplug.go).
+	mux.HandleFunc("/v1/virtiofs/slots", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		writeJSON(w, http.StatusOK, machine.Hotplug().Slots())
+	})
+	mux.HandleFunc("/v1/virtiofs/mount", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req struct {
+			HostPath string `json:"host_path"`
+			ReadOnly bool   `json:"read_only"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid request JSON")
+			return
+		}
+		tag, err := machine.Hotplug().Mount(r.Context(), req.HostPath, req.ReadOnly)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrHotplugInvalidPath):
+				writeErr(w, http.StatusBadRequest, err.Error())
+			case errors.Is(err, ErrHotplugNoFreeSlots):
+				writeErr(w, http.StatusConflict, err.Error())
+			case errors.Is(err, ErrHotplugVMNotRunning):
+				writeErr(w, http.StatusServiceUnavailable, err.Error())
+			case errors.Is(err, ErrHotplugTimeout):
+				writeErr(w, http.StatusGatewayTimeout, err.Error())
+			default:
+				writeErr(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"tag": tag})
+	})
+	mux.HandleFunc("/v1/virtiofs/unmount", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req struct {
+			Tag      string `json:"tag"`
+			HostPath string `json:"host_path"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid request JSON")
+			return
+		}
+		if err := machine.Hotplug().Unmount(r.Context(), req.Tag, req.HostPath); err != nil {
+			if errors.Is(err, ErrHotplugSlotNotFound) {
+				writeErr(w, http.StatusNotFound, err.Error())
+			} else {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+
+	// 2. Native AF_VSOCK bidirectional bridge endpoints.
+	mux.HandleFunc("/v1/vsock/connect", machine.Vsock().HandleConnectHTTP)
+	mux.HandleFunc("/v1/vsock/reverse-target", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req struct {
+			HostAddr string `json:"host_addr"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid request JSON")
+			return
+		}
+		if err := machine.Vsock().SetReverseTarget(req.HostAddr); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"host_addr": machine.Vsock().ReverseTarget()})
+	})
+
+	// 3. Per-account concurrent multi-exit egress routes.
+	mux.HandleFunc("/v1/egress/routes", func(w http.ResponseWriter, r *http.Request) {
+		router := netstack.AccountRouter()
+		if router == nil {
+			writeErr(w, http.StatusServiceUnavailable, "account egress router unavailable")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, map[string]any{"routes": router.Routes()})
+		case http.MethodPost:
+			var req struct {
+				Routes []cage.AccountRouteSpec `json:"routes"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid request JSON")
+				return
+			}
+			if err := router.SetRoutes(req.Routes); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"routes": router.Routes()})
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
+	// 4. VZ status, native Suspend (SaveMachineState), and graceful Stop.
+	mux.HandleFunc("/v1/vz/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var routes []cage.AccountRouteStatus
+		if router := netstack.AccountRouter(); router != nil {
+			routes = router.Routes()
+		}
+		// Quick non-blocking vsock readiness probe (port 9001).
+		vsockReady := false
+		probeCtx, cancel := context.WithTimeout(r.Context(), 150*time.Millisecond)
+		if c, err := machine.Vsock().Dial(probeCtx, VsockPortRPC); err == nil {
+			vsockReady = true
+			_ = c.Close()
+		}
+		cancel()
+		writeJSON(w, http.StatusOK, DaemonStatus{
+			Instance:      instName,
+			PID:           os.Getpid(),
+			Running:       true,
+			BootMode:      machine.BootMode(),
+			Resumed:       machine.Resumed(),
+			RosettaActive: machine.RosettaActive(),
+			SSHLocalPort:  netstack.SSHLocalPort(),
+			VsockReady:    vsockReady,
+			ReverseTarget: machine.Vsock().ReverseTarget(),
+			AccountRoutes: routes,
+		})
+	})
+
+	mux.HandleFunc("/v1/vz/suspend", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		actionMu.Lock()
+		defer actionMu.Unlock()
+		if !cfg.FastSuspend {
+			writeErr(w, http.StatusBadRequest, "fast suspend is disabled")
+			return
+		}
+		if err := machine.Suspend(r.Context()); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		*suspended = true
+		writeJSON(w, http.StatusOK, map[string]bool{"suspended": true})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			triggerStop()
+		}()
+	})
+
+	mux.HandleFunc("/v1/vz/stop", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"stopping": true})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			triggerStop()
+		}()
+	})
+}
+
+func baseBuildingOfflinePolicy(base *netguard.Policy) *netguard.Policy {
+	p := &netguard.Policy{}
+	if base != nil {
+		p.Open = base.Open
+		p.Allow = append(p.Allow, base.Allow...)
+		p.Domains = append(p.Domains, base.Domains...)
+	}
+	p.Allow = append(p.Allow, baseBuildingFakeIPRules...)
+	return p
+}
+
+// readGuestProcViaVsock fetches /proc/meminfo, /proc/stat, or /proc/vmstat
+// from the guest over AF_VSOCK RPC (ws-sessiond port 9001) with zero SSH overhead.
+func readGuestProcViaVsock(ctx context.Context, bridge *VsockBridge, path string) ([]byte, error) {
+	c, err := bridge.Dial(ctx, VsockPortRPC)
+	if err != nil {
+		return nil, err
+	}
+	client := guestd.NewClient(c, c, c)
+	defer client.Close()
+
+	var resp struct {
+		Stdout string `json:"stdout"`
+		Code   int    `json:"code"`
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := client.Call(callCtx, "exec", map[string]any{
+		"cmd":  []string{"/bin/cat", path},
+		"user": "root",
+	}, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Code != 0 {
+		return nil, fmt.Errorf("read %s exited %d", path, resp.Code)
+	}
+	return []byte(resp.Stdout), nil
+}
+
+func syncClockAfterResume(ctx context.Context, bridge *VsockBridge, logger *slog.Logger) {
+	for attempt := 0; attempt < 10; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		c, err := bridge.Dial(dialCtx, VsockPortRPC)
+		cancel()
+		if err != nil {
+			time.Sleep(300 * time.Millisecond)
+			continue
+		}
+		client := guestd.NewClient(c, c, c)
+		callCtx, callCancel := context.WithTimeout(ctx, 3*time.Second)
+		err = client.Call(callCtx, "clock.sync", map[string]any{
+			"host_unix_ms": time.Now().UnixMilli(),
+		}, nil)
+		callCancel()
+		_ = client.Close()
+		if err == nil {
+			if logger != nil {
+				logger.Info("synced guest clock after instant VZ resume")
+			}
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}

@@ -19,11 +19,7 @@ func TestLicenses(t *testing.T) {
 	for _, want := range []string{
 		"MIT License", "Copyright (c) 2026 Sylvain Zimmer",
 		agentvm.Notice,
-		"github.com/lima-vm/lima/v2 ./third_party/lima: LICENSE",
-		"github.com/lima-vm/lima/v2 ./third_party/lima: NOTICE",
-		"github.com/lima-vm/sshocker ./third_party/sshocker: LICENSE",
 		"github.com/containers/gvisor-tap-vsock ./third_party/gvisor-tap-vsock: LICENSE",
-		"github.com/pkg/sftp ./third_party/sftp: LICENSE",
 		"golang.org/x/sys ",
 		"Go standard library",
 		"Apache License",

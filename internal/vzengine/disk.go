@@ -1,0 +1,421 @@
+package vzengine
+
+import (
+	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/lima-vm/go-qcow2reader"
+	"github.com/sylvinus/agent-vm/internal/cowdisk"
+)
+
+// ImageCandidate describes a SHA-512 verified Debian 13 arm64 disk image candidate.
+type ImageCandidate struct {
+	Location string `json:"location"`
+	Digest   string `json:"digest"` // sha512:<hex>
+	Variant  string `json:"variant,omitempty"`
+}
+
+// DefaultArm64DebianImages returns the pinned official Debian 13 arm64 genericcloud
+// fallback image plus mainland mirrors when no prebaked golden image is configured.
+func DefaultArm64DebianImages() []ImageCandidate {
+	const (
+		suffix = "trixie/20260712-2537/debian-13-genericcloud-arm64-20260712-2537.qcow2"
+		digest = "sha512:8543d795f2fde630eb66c492f245a8c1da19dedc636e0a8e7b3d0f95920e1a05aa911ef2d82d177d41cc53ced5fccbd2a3945d07fa5e15018914c4d864bb07ed"
+	)
+	return []ImageCandidate{
+		{Location: "https://cloud.debian.org/images/cloud/" + suffix, Digest: digest, Variant: "genericcloud"},
+		{Location: "https://mirrors.nju.edu.cn/debian-cdimage/cloud/" + suffix, Digest: digest, Variant: "genericcloud"},
+		{Location: "https://mirrors.ustc.edu.cn/debian-cdimage/cloud/" + suffix, Digest: digest, Variant: "genericcloud"},
+	}
+}
+
+// EnsureInstanceDisk ensures the instance root raw disk exists and is resized to
+// at least diskBytes. If a cached image already exists (including legacy Lima
+// cache), it converts qcow2 -> raw sparse once into cache and APFS-clones it in
+// milliseconds via cowdisk.CloneFile.
+func EnsureInstanceDisk(ctx context.Context, home, instDir string, diskBytes int64, candidates []ImageCandidate, log io.Writer) error {
+	diskPath := filepath.Join(instDir, DiskFile)
+	if info, err := os.Stat(diskPath); err == nil && info.Size() > 0 {
+		if diskBytes > info.Size() {
+			return os.Truncate(diskPath, diskBytes)
+		}
+		return nil
+	}
+	// Adopt legacy diffdisk name if present.
+	legacy := filepath.Join(instDir, LegacyDiffDisk)
+	if info, err := os.Stat(legacy); err == nil && info.Size() > 0 {
+		if err := os.Rename(legacy, diskPath); err != nil {
+			return err
+		}
+		if diskBytes > info.Size() {
+			return os.Truncate(diskPath, diskBytes)
+		}
+		return nil
+	}
+
+	if len(candidates) == 0 {
+		candidates = DefaultArm64DebianImages()
+	}
+
+	cacheDir := filepath.Join(home, "_cache")
+	if custom := strings.TrimSpace(os.Getenv("LIMA_CACHE_HOME")); custom != "" {
+		cacheDir = custom
+	}
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return err
+	}
+
+	rawBase, err := fetchAndConvertImage(ctx, cacheDir, candidates, log)
+	if err != nil {
+		return err
+	}
+	tmpDisk := diskPath + ".tmp"
+	_ = os.Remove(tmpDisk)
+	if _, err := cowdisk.CloneDiskCoWOnly(rawBase, tmpDisk); err != nil {
+		if copyErr := copySparseFile(rawBase, tmpDisk); copyErr != nil {
+			_ = os.Remove(tmpDisk)
+			return fmt.Errorf("instantiate root disk: %w", copyErr)
+		}
+	}
+	if info, err := os.Stat(tmpDisk); err == nil && diskBytes > info.Size() {
+		if err := os.Truncate(tmpDisk, diskBytes); err != nil {
+			_ = os.Remove(tmpDisk)
+			return err
+		}
+	}
+	return os.Rename(tmpDisk, diskPath)
+}
+
+// EnsureUserDataDisk ensures home/_disks/<diskName>/datadisk exists as a sparse
+// raw image of sizeGiB GiB (preserving existing Lima _disks layout).
+func EnsureUserDataDisk(home, diskName string, sizeGiB int) (string, error) {
+	if sizeGiB <= 0 {
+		sizeGiB = 32
+	}
+	dir := UserDataDiskDir(home, diskName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	dataPath := filepath.Join(dir, DataDiskFile)
+	targetSize := int64(sizeGiB) << 30
+	if info, err := os.Stat(dataPath); err == nil {
+		if info.Size() < targetSize {
+			if err := os.Truncate(dataPath, targetSize); err != nil {
+				return "", err
+			}
+		}
+		return dataPath, nil
+	}
+	f, err := os.OpenFile(dataPath, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return dataPath, nil
+		}
+		return "", err
+	}
+	if err := f.Truncate(targetSize); err != nil {
+		_ = f.Close()
+		_ = os.Remove(dataPath)
+		return "", err
+	}
+	return dataPath, f.Close()
+}
+
+func fetchAndConvertImage(ctx context.Context, cacheDir string, candidates []ImageCandidate, log io.Writer) (string, error) {
+	var lastErr error
+	for _, cand := range candidates {
+		wantHex, err := parseSHA512Digest(cand.Digest)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		rawCached := filepath.Join(cacheDir, wantHex[:24]+".raw")
+		if info, err := os.Stat(rawCached); err == nil && info.Size() > 0 {
+			return rawCached, nil
+		}
+
+		srcFile, cleanupSrc, err := downloadVerifiedImage(ctx, cacheDir, cand.Location, wantHex, log)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		tmpRaw := rawCached + ".tmp"
+		_ = os.Remove(tmpRaw)
+		convErr := convertToSparseRaw(srcFile, tmpRaw)
+		if cleanupSrc != nil {
+			cleanupSrc()
+		}
+		if convErr != nil {
+			_ = os.Remove(tmpRaw)
+			lastErr = convErr
+			continue
+		}
+		if err := os.Rename(tmpRaw, rawCached); err != nil {
+			_ = os.Remove(tmpRaw)
+			return "", err
+		}
+		return rawCached, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no valid Debian 13 arm64 image candidate available")
+	}
+	return "", lastErr
+}
+
+func parseSHA512Digest(digest string) (string, error) {
+	d := strings.TrimSpace(digest)
+	hexPart, ok := strings.CutPrefix(d, "sha512:")
+	if !ok || len(hexPart) != 128 {
+		return "", fmt.Errorf("invalid sha512 digest %q", digest)
+	}
+	if _, err := hex.DecodeString(hexPart); err != nil {
+		return "", fmt.Errorf("invalid sha512 hex %q: %w", digest, err)
+	}
+	return strings.ToLower(hexPart), nil
+}
+
+func downloadVerifiedImage(ctx context.Context, cacheDir, loc, wantSHA512 string, log io.Writer) (string, func(), error) {
+	if strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "file://") {
+		p := loc
+		if strings.HasPrefix(loc, "file://") {
+			u, err := url.Parse(loc)
+			if err != nil {
+				return "", nil, err
+			}
+			p = u.Path
+		}
+		if err := verifyFileSHA512(p, wantSHA512); err != nil {
+			return "", nil, err
+		}
+		return p, nil, nil
+	}
+
+	dlPath := filepath.Join(cacheDir, wantSHA512[:24]+".download")
+	if err := verifyFileSHA512(dlPath, wantSHA512); err == nil {
+		return dlPath, nil, nil
+	}
+
+	partPath := dlPath + ".part"
+	var offset int64
+	if st, err := os.Stat(partPath); err == nil && st.Size() > 0 {
+		offset = st.Size()
+	}
+
+	if log != nil {
+		_, _ = fmt.Fprintf(log, "正在下载 Debian 13 (arm64) 镜像: %s\n", loc)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loc, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
+	client := &http.Client{Timeout: 0}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+
+	flags := os.O_CREATE | os.O_WRONLY
+	if resp.StatusCode == http.StatusPartialContent && offset > 0 {
+		flags |= os.O_APPEND
+	} else if resp.StatusCode == http.StatusOK {
+		flags |= os.O_TRUNC
+		offset = 0
+	} else {
+		return "", nil, fmt.Errorf("image download HTTP %d from %s", resp.StatusCode, loc)
+	}
+
+	out, err := os.OpenFile(partPath, flags, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	written, copyErr := copyWithInactivityTimeout(ctx, out, resp.Body, 45*time.Second)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return "", nil, fmt.Errorf("download interrupted after %d bytes: %w", offset+written, copyErr)
+	}
+	if closeErr != nil {
+		return "", nil, closeErr
+	}
+	if err := verifyFileSHA512(partPath, wantSHA512); err != nil {
+		_ = os.Remove(partPath)
+		return "", nil, err
+	}
+	if err := os.Rename(partPath, dlPath); err != nil {
+		return "", nil, err
+	}
+	return dlPath, func() { _ = os.Remove(dlPath) }, nil
+}
+
+func verifyFileSHA512(path, wantHex string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha512.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if got != wantHex {
+		return fmt.Errorf("sha512 mismatch for %s: got %s want %s", filepath.Base(path), got[:16], wantHex[:16])
+	}
+	return nil
+}
+
+func copyWithInactivityTimeout(ctx context.Context, dst io.Writer, src io.Reader, idle time.Duration) (int64, error) {
+	buf := make([]byte, 128<<10)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		type readRes struct {
+			n   int
+			err error
+		}
+		ch := make(chan readRes, 1)
+		go func() {
+			n, err := src.Read(buf)
+			ch <- readRes{n: n, err: err}
+		}()
+		select {
+		case <-ctx.Done():
+			return total, ctx.Err()
+		case <-time.After(idle):
+			return total, errors.New("download inactivity timeout")
+		case res := <-ch:
+			if res.n > 0 {
+				nw, werr := dst.Write(buf[:res.n])
+				total += int64(nw)
+				if werr != nil {
+					return total, werr
+				}
+			}
+			if res.err != nil {
+				if errors.Is(res.err, io.EOF) {
+					return total, nil
+				}
+				return total, res.err
+			}
+		}
+	}
+}
+
+// convertToSparseRaw converts a qcow2 or raw disk image into a sparse raw file
+// (skipping all-zero blocks to preserve APFS sparse storage efficiency).
+func convertToSparseRaw(srcPath, dstPath string) error {
+	sf, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer sf.Close()
+
+	img, err := qcow2reader.Open(sf)
+	if err != nil {
+		return fmt.Errorf("open image %s: %w", srcPath, err)
+	}
+	defer img.Close()
+
+	totalSize := img.Size()
+	if totalSize <= 0 {
+		return fmt.Errorf("invalid image virtual size %d", totalSize)
+	}
+
+	df, err := os.OpenFile(dstPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer df.Close()
+
+	if err := df.Truncate(totalSize); err != nil {
+		return err
+	}
+
+	const chunkSize = 1 << 20 // 1 MiB
+	buf := make([]byte, chunkSize)
+	for offset := int64(0); offset < totalSize; offset += chunkSize {
+		n := int64(chunkSize)
+		if offset+n > totalSize {
+			n = totalSize - offset
+		}
+		rn, rerr := img.ReadAt(buf[:n], offset)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return fmt.Errorf("read image at %d: %w", offset, rerr)
+		}
+		if rn == 0 {
+			continue
+		}
+		if isAllZero(buf[:rn]) {
+			continue
+		}
+		if _, werr := df.WriteAt(buf[:rn], offset); werr != nil {
+			return fmt.Errorf("write raw at %d: %w", offset, werr)
+		}
+	}
+	return df.Sync()
+}
+
+func isAllZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func copySparseFile(src, dst string) error {
+	sf, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer sf.Close()
+	info, err := sf.Stat()
+	if err != nil {
+		return err
+	}
+	df, err := os.OpenFile(dst, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer df.Close()
+	if err := df.Truncate(info.Size()); err != nil {
+		return err
+	}
+	buf := make([]byte, 1<<20)
+	var offset int64
+	for {
+		n, rerr := sf.Read(buf)
+		if n > 0 {
+			if !isAllZero(buf[:n]) {
+				if _, werr := df.WriteAt(buf[:n], offset); werr != nil {
+					return werr
+				}
+			}
+			offset += int64(n)
+		}
+		if errors.Is(rerr, io.EOF) {
+			return nil
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+}

@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 var (
@@ -229,7 +229,7 @@ func (s *Service) hotplugClient() virtioFSHotplugClient {
 	if instDir == "" {
 		return nil
 	}
-	sockPath := filepath.Join(instDir, filenames.HostAgentSock)
+	sockPath := filepath.Join(instDir, vzengine.HostAgentSock)
 	if _, err := os.Stat(sockPath); err != nil {
 		return nil
 	}

@@ -537,6 +537,9 @@ func isDirNoYAML(d string) bool {
 	if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 		return false
 	}
+	if _, err := os.Stat(filepath.Join(d, "vz.json")); err == nil {
+		return false
+	}
 	_, err := os.Stat(filepath.Join(d, "lima.yaml"))
 	return err != nil
 }

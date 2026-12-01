@@ -618,6 +618,9 @@ func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
 		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前订阅中已找不到该节点，请重新绑定后再操作", label, bound)
 	}
 	if target.ID != selected.ID {
+		if s.hasActiveConcurrentExit(a.ID, target.ID) {
+			return nil
+		}
 		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点为 %q；请先切换到对应节点后再操作，避免同一出口 IP 触发关联风险", label, target.Name, selected.Name)
 	}
 	return nil

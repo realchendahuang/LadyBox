@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -433,7 +433,7 @@ func TestEnsureProjectShareHotplugVirtioFSAndImmediateRevokeOverUnixSocket(t *te
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	sockPath := filepath.Join(sockDir, filenames.HostAgentSock)
+	sockPath := filepath.Join(sockDir, vzengine.HostAgentSock)
 
 	pool := newFakeHotplugClient(16)
 	mux := http.NewServeMux()

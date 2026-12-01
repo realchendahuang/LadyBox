@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -38,7 +39,11 @@ func (h *dnsHandler) handle(w dns.ResponseWriter, r *dns.Msg, responseMessageSiz
 	m.SetReply(r)
 	m.RecursionAvailable = true
 	if h.exchange != nil {
-		answer, err := h.exchange(context.Background(), r)
+		ctx := context.Background()
+		if addr, ok := responseWriterRemoteIP(w); ok {
+			ctx = types.WithSourceIP(ctx, addr)
+		}
+		answer, err := h.exchange(ctx, r)
 		if err != nil {
 			m.SetRcode(r, dns.RcodeServerFailure)
 		} else {
@@ -55,6 +60,30 @@ func (h *dnsHandler) handle(w dns.ResponseWriter, r *dns.Msg, responseMessageSiz
 	if err := w.WriteMsg(m); err != nil {
 		log.Error(err)
 	}
+}
+
+func responseWriterRemoteIP(w dns.ResponseWriter) (addr netip.Addr, ok bool) {
+	if w == nil {
+		return netip.Addr{}, false
+	}
+	defer func() {
+		if recover() != nil {
+			addr, ok = netip.Addr{}, false
+		}
+	}()
+	ra := w.RemoteAddr()
+	if ra == nil {
+		return netip.Addr{}, false
+	}
+	host, _, err := net.SplitHostPort(ra.String())
+	if err != nil {
+		host = ra.String()
+	}
+	parsed, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return parsed.Unmap(), true
 }
 
 func (h *dnsHandler) handleTCP(w dns.ResponseWriter, r *dns.Msg) {

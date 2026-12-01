@@ -15,7 +15,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+	"github.com/sylvinus/agent-vm/internal/guestidentity"
 	"github.com/sylvinus/agent-vm/internal/host"
 )
 

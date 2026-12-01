@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 	"github.com/sylvinus/agent-vm/internal/desktop"
 )
 
@@ -215,7 +214,7 @@ func foldAll(p string) []string {
 			c, _, _ = strings.Cut(c, ":")
 			c = strings.TrimRight(c, ". ")
 		}
-		comps[i] = reversesshfs.FoldName(c)
+		comps[i] = FoldName(c)
 	}
 	return comps
 }

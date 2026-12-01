@@ -11,11 +11,14 @@ import pwd
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
 
 CLONE_NEWNS = 0x00020000
 CLONE_NEWUTS = 0x04000000
+CLONE_NEWNET = 0x40000000
+ACCOUNT_NETNS_MAP_PATH = Path("/etc/workbench/account-netns.json")
 MS_RDONLY = 0x1
 MS_REMOUNT = 0x20
 MS_BIND = 0x1000
@@ -556,6 +559,8 @@ def load_libc():
     libc = ctypes.CDLL("libc.so.6", use_errno=True)
     libc.unshare.argtypes = [ctypes.c_int]
     libc.unshare.restype = ctypes.c_int
+    libc.setns.argtypes = [ctypes.c_int, ctypes.c_int]
+    libc.setns.restype = ctypes.c_int
     libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p]
     libc.mount.restype = ctypes.c_int
     libc.umount2.argtypes = [ctypes.c_char_p, ctypes.c_int]
@@ -822,6 +827,85 @@ def mount_home_isolation(
             pass
 
 
+def load_account_netns_entry(account_id: str) -> dict | None:
+    try:
+        st = ACCOUNT_NETNS_MAP_PATH.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0:
+            return None
+        data = json.loads(ACCOUNT_NETNS_MAP_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        entry = data.get(account_id)
+        if not isinstance(entry, dict):
+            return None
+        ip = str(entry.get("ip", "")).strip()
+        gw = str(entry.get("gateway", "192.168.105.1")).strip()
+        if not re.fullmatch(r"192\.168\.105\.(?:1\d\d|2[0-4]\d)", ip):
+            return None
+        if not re.fullmatch(r"192\.168\.105\.\d{1,3}", gw):
+            return None
+        return {"ip": ip, "gateway": gw}
+    except Exception:
+        return None
+
+
+def detect_default_uplink_iface() -> str:
+    res = subprocess.run(
+        ["/usr/sbin/ip", "-4", "route", "show", "default"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if "dev" in parts:
+                idx = parts.index("dev")
+                if idx + 1 < len(parts):
+                    return parts[idx + 1]
+    return "eth0"
+
+
+def enter_account_netns(libc, account_id: str) -> None:
+    """Optionally attach the account process to a dedicated L2 ipvlan network
+    namespace so its source IP routes to its dedicated host Mihomo exit port."""
+    entry = load_account_netns_entry(account_id)
+    if not entry:
+        return
+    ip_addr = entry["ip"]
+    gateway = entry["gateway"]
+    short = hashlib.sha256(account_id.encode("ascii")).hexdigest()[:10]
+    ns_name = f"lb-{short}"
+    ns_path = Path("/run/netns") / ns_name
+    dev_name = f"ipv-{short[:8]}"
+    parent = detect_default_uplink_iface()
+
+    if not ns_path.exists():
+        subprocess.run(["/usr/sbin/ip", "netns", "add", ns_name], check=True, capture_output=True, timeout=5)
+        subprocess.run(
+            ["/usr/sbin/ip", "link", "add", dev_name, "link", parent, "type", "ipvlan", "mode", "l2"],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+        subprocess.run(
+            ["/usr/sbin/ip", "link", "set", dev_name, "netns", ns_name],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", "lo", "up"], check=True, capture_output=True, timeout=5)
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "addr", "add", f"{ip_addr}/24", "dev", dev_name], check=True, capture_output=True, timeout=5)
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", dev_name, "up"], check=True, capture_output=True, timeout=5)
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", gateway, "dev", dev_name], check=True, capture_output=True, timeout=5)
+
+    ns_fd = os.open(os.fsencode(ns_path), os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        check_call(libc.setns(ns_fd, CLONE_NEWNET), "setns-net")
+    finally:
+        os.close(ns_fd)
+
+
 def probe_namespace_support() -> int:
     if not sys.platform.startswith("linux") or os.geteuid() != 0:
         return 1
@@ -879,6 +963,9 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
 
     # Fail closed if private /tmp isolation cannot be established.
     mount_private_tmp(libc, target_uid, target_gid)
+
+    # Enter per-account dedicated network namespace when configured for concurrent multi-exit.
+    enter_account_netns(libc, account_id)
 
     os.initgroups(pw.pw_name, target_gid)
     os.setresgid(target_gid, target_gid, target_gid)

@@ -174,7 +174,24 @@ func (g *guestdSession) releaseClient(gen uint64) {
 }
 
 func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, *ssh.Session, error) {
-	// Ensure binary exists (and matches embedded digest for the remote architecture when available).
+	// Fast path: connect directly to guest ws-sessiond over native AF_VSOCK:9001 (zero SSH overhead).
+	if vsockCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond); true {
+		conn, err := pool.DialVsockRPC(vsockCtx)
+		cancel()
+		if err == nil {
+			client := guestd.NewClient(conn, conn, conn)
+			pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
+			var ping guestd.PingResult
+			pingErr := client.Call(pingCtx, "ping", nil, &ping)
+			pingCancel()
+			if pingErr == nil && ping.Protocol == guestd.ProtocolVersion {
+				return client, nil, nil
+			}
+			_ = client.Close()
+		}
+	}
+
+	// Fallback path: ensure binary exists and open persistent SSH stdio stream.
 	_ = g.ensureGuestdBinary(ctx, pool)
 
 	sess, err := pool.NewSession(ctx)

@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/net/proxy"
 )
@@ -1261,7 +1263,72 @@ func replaceQuietWithErrorLogLevel(args []string) []string {
 	return out
 }
 
+type vsockReverseTunnelHandle struct {
+	haSock  string
+	done    chan struct{}
+	closeMu sync.Mutex
+	closed  bool
+}
+
+func (h *vsockReverseTunnelHandle) Wait() error {
+	<-h.done
+	return nil
+}
+
+func (h *vsockReverseTunnelHandle) Close() error {
+	h.closeMu.Lock()
+	if h.closed {
+		h.closeMu.Unlock()
+		return nil
+	}
+	h.closed = true
+	h.closeMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = vzengine.SetVsockReverseTarget(ctx, h.haSock, "")
+	cancel()
+	close(h.done)
+	return nil
+}
+
+func (b *HostBridge) tryStartVsockReverseTunnel(ctx context.Context, guestPort int, hostAddr string) (TunnelHandle, bool) {
+	if b.guest == nil || guestPort != int(vzengine.VsockPortHostBridge) {
+		return nil, false
+	}
+	instDir := strings.TrimSpace(b.guest.InstanceDir())
+	if instDir == "" {
+		return nil, false
+	}
+	haSock := filepath.Join(instDir, vzengine.HostAgentSock)
+	if _, err := os.Stat(haSock); err != nil {
+		return nil, false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	st, err := vzengine.QueryDaemonStatus(checkCtx, haSock)
+	cancel()
+	if err != nil || st == nil || !st.Running || !st.VsockReady {
+		return nil, false
+	}
+	setCtx, setCancel := context.WithTimeout(ctx, 2*time.Second)
+	err = vzengine.SetVsockReverseTarget(setCtx, haSock, hostAddr)
+	setCancel()
+	if err != nil {
+		return nil, false
+	}
+	h := &vsockReverseTunnelHandle{
+		haSock: haSock,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		<-ctx.Done()
+		_ = h.Close()
+	}()
+	return h, true
+}
+
 func (b *HostBridge) startSSHTunnel(ctx context.Context, guestPort int, hostAddr string) (TunnelHandle, error) {
+	if handle, ok := b.tryStartVsockReverseTunnel(ctx, guestPort, hostAddr); ok {
+		return handle, nil
+	}
 	handle, err := b.startSSHTunnelOnce(ctx, guestPort, hostAddr)
 	if err == nil || ctx.Err() != nil || b.guest == nil {
 		return handle, err

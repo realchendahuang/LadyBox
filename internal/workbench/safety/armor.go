@@ -211,6 +211,9 @@ func primaryLangCode(tag string) string {
 
 func (s *Service) detectVZPlatform() bool {
 	if dir := s.instanceDir(); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, "vz.json")); err == nil {
+			return true
+		}
 		if raw, err := os.ReadFile(filepath.Join(dir, "lima.yaml")); err == nil {
 			text := string(raw)
 			if strings.Contains(text, "vmType: qemu") {

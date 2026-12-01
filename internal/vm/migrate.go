@@ -13,22 +13,16 @@ import (
 	"syscall"
 
 	continuityfs "github.com/containerd/continuity/fs"
-
-	"github.com/lima-vm/lima/v2/pkg/instance"
-	"github.com/lima-vm/lima/v2/pkg/limatype"
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
-	"github.com/lima-vm/lima/v2/pkg/osutil"
-	"github.com/lima-vm/lima/v2/pkg/store"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
-// OldVM is a VM agent-vm 0.2 left in another Lima home.
+// OldVM is a VM left in another state directory.
 type OldVM struct {
 	Name    string
 	Running bool
 }
 
-// FindOld lists the VMs named prefix* in the Lima home old, that a move
-// would take: those with a lima.yaml.
+// FindOld lists VMs named prefix* in old that contain a vz.json or legacy lima.yaml.
 func FindOld(old, prefix string) ([]OldVM, error) {
 	ents, err := os.ReadDir(old)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -43,61 +37,32 @@ func FindOld(old, prefix string) ([]OldVM, error) {
 			continue
 		}
 		dir := filepath.Join(old, e.Name())
-		if _, err := os.Stat(filepath.Join(dir, filenames.LimaYAML)); err != nil {
+		_, errVZ := os.Stat(filepath.Join(dir, vzengine.ConfigFile))
+		_, errLima := os.Stat(filepath.Join(dir, vzengine.LegacyLimaYAML))
+		if errVZ != nil && errLima != nil {
 			continue
 		}
-		pid, _ := store.ReadPIDFile(filepath.Join(dir, filenames.HostAgentPID))
+		pid, _ := vzengine.ReadPIDFile(filepath.Join(dir, vzengine.HostAgentPID))
 		out = append(out, OldVM{Name: e.Name(), Running: pid != 0})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
-// withLimaHome runs fn with LIMA_HOME set to home, as Lima's packages read
-// it, and puts it back.
-func withLimaHome(home string, fn func() error) error {
-	saved, had := os.LookupEnv("LIMA_HOME")
-	if err := os.Setenv("LIMA_HOME", home); err != nil {
-		return err
-	}
-	defer func() {
-		if had {
-			os.Setenv("LIMA_HOME", saved)
-		} else {
-			os.Unsetenv("LIMA_HOME")
-		}
-	}()
-	return fn()
-}
-
-// MoveOld moves the VM name from the Lima home old to the Lima home now, as
-// to: stopped first, through its hostagent, whichever Lima started it; then
-// its folder moved as Lima's rename moves one (no lock, pid, socket or
-// temporary file; vz's identifier emptied). Its shares and the rest of its
-// config go with it. Lima's own config in old (_config) does not.
+// MoveOld stops and migrates VM name from old to now under new name to.
 func MoveOld(ctx context.Context, old, now, name, to string) error {
 	src, dst := filepath.Join(old, name), filepath.Join(now, to)
-	if sock := filepath.Join(dst, filenames.LongestSock); len(sock) >= osutil.UnixPathMax {
-		return fmt.Errorf("its name is too long for %s: Lima's sockets there would need %d characters, more than %d", now, len(sock), osutil.UnixPathMax-1)
+	if sock := filepath.Join(dst, vzengine.LongestSock); len(sock) >= vzengine.UnixPathMax {
+		return fmt.Errorf("its name is too long for %s: sockets there would need %d characters, more than %d", now, len(sock), vzengine.UnixPathMax-1)
 	}
 	if _, err := os.Lstat(dst); err == nil {
 		return fmt.Errorf("%s already exists", dst)
 	}
-	err := withLimaHome(old, func() error {
-		inst, err := store.Inspect(ctx, name)
-		if err != nil {
-			return err
-		}
-		if inst.Status != limatype.StatusRunning {
-			return nil
-		}
-		if err := instance.StopGracefully(ctx, inst, false); err != nil {
+	eng := vzengine.NewEngine(old, old)
+	if st, err := eng.Get(ctx, name); err == nil && st.Status == "Running" {
+		if err := eng.Stop(ctx, name); err != nil {
 			return fmt.Errorf("could not stop it: %w", err)
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	if err := os.MkdirAll(now, 0o700); err != nil {
 		return err
@@ -108,29 +73,23 @@ func MoveOld(ctx context.Context, old, now, name, to string) error {
 			return err
 		}
 		if err := copyTree(src, dst); err != nil {
-			os.RemoveAll(dst)
+			_ = os.RemoveAll(dst)
 			return err
 		}
 		if err := os.RemoveAll(src); err != nil {
-			// The copy is whole: what is left of src is the leftover.
-			return fmt.Errorf("copied to %s, but %s could not be removed (%w): remove it, then run agent-vm again", dst, src, err)
+			return fmt.Errorf("copied to %s, but %s could not be removed (%w)", dst, src, err)
 		}
 	}
 	return tidyMoved(dst)
 }
 
-// tidyMoved removes from the moved folder what Lima's rename does not move,
-// and empties what it nullifies.
 func tidyMoved(dir string) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == dir {
 			return err
 		}
 		base := d.Name()
-		skip := slices.Contains(filenames.SkipOnClone, base)
-		for _, ext := range filenames.TmpFileSuffixes {
-			skip = skip || strings.HasSuffix(base, ext)
-		}
+		skip := slices.Contains(vzengine.SkipOnClone, base) || strings.HasSuffix(base, ".tmp") || strings.HasSuffix(base, ".pid")
 		switch {
 		case skip:
 			if err := os.RemoveAll(p); err != nil {
@@ -139,7 +98,7 @@ func tidyMoved(dir string) error {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
-		case slices.Contains(filenames.NullifyOnClone, base):
+		case slices.Contains(vzengine.NullifyOnClone, base):
 			info, err := os.Lstat(p)
 			if err != nil {
 				return err
@@ -160,8 +119,6 @@ func tidyMoved(dir string) error {
 	})
 }
 
-// copyTree copies src to dst, copy-on-write where the file system can, as
-// Lima's clone does.
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -187,6 +144,6 @@ func copyTree(src, dst string) error {
 		case d.Type().IsRegular():
 			return continuityfs.CopyFile(t, p)
 		}
-		return nil // sockets and the like are recreated
+		return nil
 	})
 }

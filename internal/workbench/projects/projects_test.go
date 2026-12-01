@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,11 +17,7 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
-	"github.com/lima-vm/sshocker/pkg/reversesshfs"
-	"github.com/pkg/sftp"
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guard"
-	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -410,90 +405,6 @@ func TestProjectSelectionKeepsExistingSharesAndPersistsGrants(t *testing.T) {
 	}
 }
 
-func TestLiveProjectTransportConfinesReadsAndAllowsGitWrites(t *testing.T) {
-	parent := t.TempDir()
-	root := filepath.Join(parent, "project")
-	if err := os.MkdirAll(filepath.Join(root, ".git"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(parent, "secret")
-	if err := os.WriteFile(outside, []byte("private"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(parent, filepath.Join(root, "escape")); err != nil {
-		t.Fatal(err)
-	}
-	server, conn := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = reversesshfs.ServeConfined(server, root, false, nil)
-	}()
-	client, err := sftp.NewClientPipe(conn, conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close(); _ = conn.Close(); <-done }()
-	file, err := client.Create(filepath.Join(root, "note.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = file.Write([]byte("shared")); err != nil {
-		t.Fatal(err)
-	}
-	_ = file.Close()
-	data, err := os.ReadFile(filepath.Join(root, "note.txt"))
-	if err != nil || string(data) != "shared" {
-		t.Fatal("project write did not reach the host")
-	}
-	for _, p := range []string{outside, filepath.Join(root, "escape", "secret")} {
-		f, err := client.Open(p)
-		if err == nil {
-			_ = f.Close()
-			t.Fatalf("read escaped selected project: %s", p)
-		}
-	}
-	if err := exerciseProjectGitWrites(client, filepath.ToSlash(root)); err != nil {
-		t.Fatal(err)
-	}
-	f, err := client.Open(filepath.Join(root, "note.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	got, err := io.ReadAll(f)
-	if err != nil || string(got) != "shared" {
-		t.Fatal("shared file read failed")
-	}
-}
-
-// Git writes temporary objects and lock files, then renames or removes them.
-func exerciseProjectGitWrites(client *sftp.Client, root string) error {
-	for _, dir := range []string{".git/objects/ab", ".git/refs/heads", ".git/logs/refs/heads", ".git/hooks", ".vscode", ".claude", ".hg/store"} {
-		if err := client.MkdirAll(root + "/" + dir); err != nil {
-			return err
-		}
-	}
-	for _, name := range []string{".git/config", ".git/index", ".git/HEAD", ".git/refs/heads/main", ".git/logs/refs/heads/main", ".git/objects/ab/object", ".git/hooks/pre-commit", ".env", ".vscode/settings.json", ".claude/settings.json", ".hg/store/data", "private.key"} {
-		file, err := client.Create(root + "/" + name + ".lock")
-		if err != nil {
-			return err
-		}
-		_, err = file.Write([]byte("git-write"))
-		closeErr := file.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if err = client.PosixRename(root+"/"+name+".lock", root+"/"+name); err != nil {
-			return err
-		}
-	}
-	return client.Remove(root + "/.git/objects/ab/object")
-}
-
 func TestProjectListComesFromSavedDirectories(t *testing.T) {
 	h := newProjectsHarness(t)
 	var expected []string
@@ -603,44 +514,6 @@ func TestProjectActionsResolveExplicitDirectoryWithoutSwitchingProject(t *testin
 	}
 }
 
-func TestGuardedWritesBlockGitHooks(t *testing.T) {
-	t.Setenv("AGENT_VM_GUARDED_WRITES", "deny")
-	stateDir := t.TempDir()
-	g, err := guard.Load(stateDir, "test-vm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prev := reversesshfs.Guard
-	reversesshfs.Guard = g.Allow
-	t.Cleanup(func() { reversesshfs.Guard = prev })
-
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, ".git", "hooks"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	server, conn := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = reversesshfs.ServeConfinedVirtual(server, root, false, nil)
-	}()
-	client, err := sftp.NewClientPipe(conn, conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close(); _ = conn.Close(); <-done }()
-
-	if _, err := client.Create("/.git/hooks/pre-commit"); err == nil {
-		t.Fatal("guarded .git/hooks/pre-commit write was allowed")
-	}
-	file, err := client.Create("/normal.txt")
-	if err != nil {
-		t.Fatalf("ordinary project file blocked: %v", err)
-	}
-	_, _ = file.Write([]byte("ok"))
-	_ = file.Close()
-}
-
 func TestProjectPathHelpersUseNormalizedEquality(t *testing.T) {
 	if !equalProjectPath("/tmp/demo/", "/tmp/demo") {
 		t.Fatal("equalProjectPath should normalize trailing slash")
@@ -683,56 +556,4 @@ func TestProjectPathHelpersUseNormalizedEquality(t *testing.T) {
 			t.Fatalf("strictRelativeSubpath case-insensitive child = (%q, %v), want (Sub/Nested, true)", rel, ok)
 		}
 	}
-}
-
-func TestSSHFSHostReadonlyNamesBlockGitWritesAndRenameImmediately(t *testing.T) {
-	root := t.TempDir()
-	for _, dir := range []string{
-		filepath.Join(root, ".git", "hooks"),
-		filepath.Join(root, ".git", "modules", "sub", "hooks"),
-		filepath.Join(root, ".hg"),
-	} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[core]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	server, conn := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = reversesshfs.ServeConfinedVirtual(server, root, false, slices.Clone(mounts.BaseNames))
-	}()
-	client, err := sftp.NewClientPipe(conn, conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close(); _ = conn.Close(); <-done }()
-
-	// Host-side readonlyNames must immediately reject .git writes, nested submodule hook writes, and .git renames.
-	for _, forbidden := range []string{
-		"/.git/hooks/pre-commit",
-		"/.git/config",
-		"/.git/modules/sub/hooks/post-checkout",
-		"/.hg/hgrc",
-	} {
-		if f, err := client.Create(forbidden); err == nil {
-			_ = f.Close()
-			t.Fatalf("host-side sshfs readonlyNames allowed write to %s", forbidden)
-		}
-	}
-	if err := client.PosixRename("/.git", "/.git.orig"); err == nil {
-		t.Fatal("host-side sshfs readonlyNames allowed renaming .git")
-	}
-
-	// Regular project files remain writable.
-	f, err := client.Create("/app.txt")
-	if err != nil {
-		t.Fatalf("regular file create failed: %v", err)
-	}
-	_, _ = f.Write([]byte("ok"))
-	_ = f.Close()
 }

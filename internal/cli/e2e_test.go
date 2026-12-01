@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lima-vm/lima/v2/pkg/instance"
-
 	"github.com/sylvinus/agent-vm/internal/state"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/vmname"
@@ -35,7 +33,8 @@ func TestE2E(t *testing.T) {
 		}
 		timeout = d
 	}
-	ctx := instance.WithWatchHostAgentTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	// Short: Lima's sockets live under it, at most 104 or 108 characters.
 	// AGENT_VM_E2E_DIR: where, when /tmp cannot hold the VMs' disks.
 	parent := os.Getenv("AGENT_VM_E2E_DIR")

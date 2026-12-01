@@ -285,6 +285,14 @@ func readLimaInstanceSSHPorts(instDir string, addPort func(int)) {
 			}
 		}
 	}
+	if raw, err := readBoundedFile(filepath.Join(instDir, "vz.json"), 256<<10); err == nil {
+		var vzCfg struct {
+			SSHLocalPort int `json:"ssh_local_port"`
+		}
+		if json.Unmarshal(raw, &vzCfg) == nil {
+			addPort(vzCfg.SSHLocalPort)
+		}
+	}
 	if raw, err := readBoundedFile(filepath.Join(instDir, "lima.yaml"), 256<<10); err == nil {
 		scanner := bufio.NewScanner(bytes.NewReader(raw))
 		for scanner.Scan() {

@@ -1,6 +1,6 @@
 // Command ws-sessiond is the unified static Go control-plane daemon running
-// inside the Debian 13 guest VM, serving NDJSON RPC requests over stdio (SSH)
-// or a local Unix domain socket.
+// inside the Debian 13 guest VM, serving NDJSON RPC, loopback TCP forwarding,
+// and reverse HostBridge over native AF_VSOCK (plus legacy --stdio/--socket).
 package main
 
 import (
@@ -9,26 +9,77 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/sylvinus/agent-vm/internal/guestd"
 )
 
 func main() {
-	stdio := flag.Bool("stdio", true, "Serve NDJSON RPC over stdin/stdout")
+	stdio := flag.Bool("stdio", false, "Serve NDJSON RPC over stdin/stdout")
 	sock := flag.String("socket", "", "Serve NDJSON RPC over a Unix domain socket path")
+	vsockRPC := flag.Uint("vsock-rpc", 0, "Serve NDJSON RPC over AF_VSOCK port (e.g. 9001)")
+	vsockDial := flag.Uint("vsock-dial", 0, "Serve loopback TCP forwarding over AF_VSOCK port (e.g. 9002)")
+	vsockBridge := flag.Uint("vsock-hostbridge", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host HostBridge (e.g. 18970)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Native AF_VSOCK daemon mode (systemd ws-sessiond.service).
+	if *vsockRPC > 0 || *vsockDial > 0 || *vsockBridge > 0 {
+		var wg sync.WaitGroup
+		errCh := make(chan error, 3)
+		if *vsockRPC > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := guestd.ServeVsockRPC(ctx, uint32(*vsockRPC)); err != nil && ctx.Err() == nil {
+					errCh <- fmt.Errorf("vsock-rpc: %w", err)
+				}
+			}()
+		}
+		if *vsockDial > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := guestd.ServeVsockDial(ctx, uint32(*vsockDial)); err != nil && ctx.Err() == nil {
+					errCh <- fmt.Errorf("vsock-dial: %w", err)
+				}
+			}()
+		}
+		if *vsockBridge > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := guestd.ServeVsockHostBridge(ctx, int(*vsockBridge), uint32(*vsockBridge)); err != nil && ctx.Err() == nil {
+					errCh <- fmt.Errorf("vsock-hostbridge: %w", err)
+				}
+			}()
+		}
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case err := <-errCh:
+			fmt.Fprintln(os.Stderr, err)
+			stop()
+			<-done
+			os.Exit(1)
+		case <-done:
+			return
+		}
+	}
+
 	var err error
 	if *sock != "" {
 		err = guestd.ServeUnix(ctx, *sock)
-	} else if *stdio {
+	} else if *stdio || flag.NFlag() == 0 {
 		err = guestd.ServeStream(ctx, os.Stdin, os.Stdout)
 	} else {
-		err = fmt.Errorf("specify --stdio or --socket")
+		err = fmt.Errorf("specify --stdio, --socket, or --vsock-* flags")
 	}
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, err)

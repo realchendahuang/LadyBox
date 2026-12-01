@@ -524,12 +524,16 @@ func (s *Service) handleRestoreSnapshot(c *gin.Context) {
 		wasRunning := s.IsVMRunning()
 		if wasRunning {
 			s.SetMessage("正在安全停止环境以准备回滚快照…")
-			if err := s.StopEnvironment(); err != nil {
+			if err := s.StopEnvironmentCold(); err != nil {
 				if s.log != nil {
 					s.log.Error("stop environment before snapshot restore failed", slog.Any("err", err))
 				}
 				return errors.New("停止环境失败，未修改现有磁盘，请稍后重试")
 			}
+		} else if instDir := s.InstanceDir(); instDir != "" {
+			// Discard any saved VZ suspend state so restoring userdata never resumes stale ext4 buffers.
+			_ = os.Remove(filepath.Join(instDir, "vz-state.vzmstate"))
+			_ = os.Remove(filepath.Join(instDir, "vz-state.json"))
 		}
 
 		exLock, err := acquireExclusiveStorageLock(s.profile)

@@ -181,4 +181,24 @@ networks: []
 	if shares, netOK := svc.InspectVMLayout(); !shares || !netOK {
 		t.Fatalf("redacted primary mount + pending_revoke failed: shares=%t netOK=%t", shares, netOK)
 	}
+
+	// 8. Native vz.json layout (camelCase mountPoint from spec.Mount) must pass InspectVMLayout and GuestWorkspaceDir.
+	_ = os.Remove(yamlPath)
+	vzJSON := fmt.Sprintf(`{
+  "schema_version": 1,
+  "mount_type": "virtiofs",
+  "mounts": [
+    {"location": %q, "mountPoint": "/home/devuser/Workspace", "writable": true},
+    {"location": %q, "mountPoint": %q, "writable": true}
+  ]
+}`, workspace, projectDir, guestProjectMP)
+	if err := os.WriteFile(filepath.Join(instanceDir, "vz.json"), []byte(vzJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if shares, netOK := svc.InspectVMLayout(); !shares || !netOK {
+		t.Fatalf("native vz.json layout failed: shares=%t netOK=%t", shares, netOK)
+	}
+	if got := svc.GuestWorkspaceDir(); got != "/home/devuser/Workspace" {
+		t.Fatalf("GuestWorkspaceDir from vz.json = %q, want /home/devuser/Workspace", got)
+	}
 }

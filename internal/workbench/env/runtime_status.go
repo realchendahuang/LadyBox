@@ -177,7 +177,7 @@ func (s *Service) handleStop(c *gin.Context) {
 
 func (s *Service) handleRestart(c *gin.Context) {
 	s.Launch(c, "restart", func() error {
-		if err := s.StopEnvironment(); err != nil {
+		if err := s.StopEnvironmentCold(); err != nil {
 			return err
 		}
 		s.SetMessage("正在重新启动隔离环境…")

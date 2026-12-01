@@ -271,12 +271,38 @@ func (s *Service) StopEnvironment() (returned error) {
 	if s.deps.Projects != nil {
 		s.deps.Projects.CloseProjectShares()
 	}
-	if _, err := os.Stat(filepath.Join(s.InstanceDir(), "lima.yaml")); os.IsNotExist(err) {
+	hasConfig := false
+	for _, name := range []string{"vz.json", "lima.yaml"} {
+		if _, err := os.Stat(filepath.Join(s.InstanceDir(), name)); err == nil {
+			hasConfig = true
+			break
+		}
+	}
+	if !hasConfig {
 		return nil
 	}
 	// Internal restarts keep the already validated core alive. Explicit stop
 	// releases it above only after the environment has stopped successfully.
 	return s.invokeCage("stop", "--keep-proxy")
+}
+
+// StopEnvironmentCold forces a clean ACPI cold shutdown and discards any saved
+// VZ suspend image so subsequent starts boot cleanly with updated hardware,
+// timezone/locale config, or restored userdata disks.
+func (s *Service) StopEnvironmentCold() error {
+	prev, hadPrev := os.LookupEnv("LADYBOX_COLD_STOP")
+	_ = os.Setenv("LADYBOX_COLD_STOP", "1")
+	err := s.StopEnvironment()
+	if hadPrev {
+		_ = os.Setenv("LADYBOX_COLD_STOP", prev)
+	} else {
+		_ = os.Unsetenv("LADYBOX_COLD_STOP")
+	}
+	if instDir := s.InstanceDir(); instDir != "" {
+		_ = os.Remove(filepath.Join(instDir, "vz-state.vzmstate"))
+		_ = os.Remove(filepath.Join(instDir, "vz-state.json"))
+	}
+	return err
 }
 
 // Apply persists validated settings and optionally restarts/rechecks the environment.
@@ -348,7 +374,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		if err = core.WritePrivate(filepath.Join(s.profile, "previous-profile.json"), core.SavedProfile{Config: old, Preferences: oldPrefs}); err != nil {
 			return err
 		}
-		if err = s.StopEnvironment(); err != nil {
+		if err = s.StopEnvironmentCold(); err != nil {
 			return err
 		}
 	}

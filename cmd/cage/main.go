@@ -30,8 +30,8 @@ import (
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
-	"github.com/sylvinus/agent-vm/internal/limaembed"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -122,14 +122,6 @@ func run() int {
 	if args[0] == "verify-vm-assets" {
 		if len(args) != 1 {
 			return 2
-		}
-		dir, err := os.MkdirTemp("", "cage-vm-assets-")
-		if err != nil {
-			return fail(err)
-		}
-		defer os.RemoveAll(dir)
-		if _, err := limaembed.WriteShare(dir); err != nil {
-			return fail(err)
 		}
 		guestdBin, err := guestd.Binary(runtime.GOARCH)
 		if err != nil {
@@ -405,10 +397,10 @@ func run() int {
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
 		os.Unsetenv(name)
 	}
-	// Lima's host-side image downloader follows system proxy settings/TUN.
-	// Guest traffic keeps the isolated hostagent hooks in limaembed.Run.
+	// Host-side image downloader follows system proxy settings/TUN.
+	// Guest traffic keeps the isolated vz-hostagent hooks in vzengine.RunDaemon.
 	http.DefaultTransport = hostproxy.NewTransport()
-	if limaembed.Run(args) {
+	if vzengine.RunDaemon(args) {
 		return 0
 	}
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

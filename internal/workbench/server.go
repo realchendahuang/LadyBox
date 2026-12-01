@@ -17,10 +17,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/guard"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/version"
 	"github.com/sylvinus/agent-vm/internal/workbench/accounts"
@@ -176,6 +174,11 @@ func newServer(opts serverOptions) *Server {
 			}
 			if s.ideSvc != nil {
 				s.ideSvc.ResetRuntimeCache()
+			}
+		},
+		OnAttached: func(ctx context.Context) {
+			if s.accountsSvc != nil {
+				_, _ = s.accountsSvc.SyncConcurrentAccountExits(ctx)
 			}
 		},
 		OnAppearanceSaved: func(ctx context.Context, variant, colorTheme string, colors map[string]string) {
@@ -931,14 +934,6 @@ func serve(configPath string, fullConfigPath string) (returned error) {
 	}
 	if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
 		_ = os.Setenv("AGENT_VM_NOTIFY", "0")
-	}
-	if reversesshfs.Guard == nil {
-		if g, err := guard.Load(filepath.Join(profile, "state"), filepath.Base(profile)); err == nil {
-			if os.Getenv("CAGE_INTERACTIVE_GUARD") != "1" {
-				g.Ask = func(context.Context, string, string) (bool, bool) { return false, true }
-			}
-			reversesshfs.Guard = g.Allow
-		}
 	}
 	lock, err := core.OpenControllerLock(profile, os.O_CREATE|os.O_RDWR)
 	if err != nil {

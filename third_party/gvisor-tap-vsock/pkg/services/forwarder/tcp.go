@@ -42,7 +42,10 @@ func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mute
 		if len(dialers) > 0 && dialers[0] != nil {
 			dial = dialers[0]
 		}
-		outbound, err := dialAllowed(outbound, "tcp", netip.AddrPortFrom(dst, r.ID().LocalPort), dial)
+		remoteAddr := r.ID().RemoteAddress
+		srcIP, _ := netip.AddrFromSlice(remoteAddr.AsSlice())
+		dialCtx := types.WithSourceIP(context.Background(), srcIP)
+		outbound, err := dialAllowedContext(dialCtx, outbound, "tcp", netip.AddrPortFrom(dst, r.ID().LocalPort), dial)
 		if err != nil {
 			log.Tracef("net.Dial() = %v", err)
 			r.Complete(true)
@@ -81,10 +84,14 @@ func linkLocal() *tcpip.Subnet {
 // Recheck the numeric destination after a potentially slow proxy handshake or
 // direct dial, before any guest payload can cross the new connection.
 func dialAllowed(policy types.Outbound, network string, dst netip.AddrPort, dial types.DialContext) (net.Conn, error) {
+	return dialAllowedContext(context.Background(), policy, network, dst, dial)
+}
+
+func dialAllowedContext(ctx context.Context, policy types.Outbound, network string, dst netip.AddrPort, dial types.DialContext) (net.Conn, error) {
 	if !policy.Allows(network, dst) {
 		return nil, errDestinationDenied
 	}
-	conn, err := dial(context.Background(), network, dst.String())
+	conn, err := dial(ctx, network, dst.String())
 	if err != nil {
 		return nil, err
 	}

@@ -7,8 +7,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/lima-vm/sshocker/pkg/reversesshfs"
 )
 
 type observedProjectReader struct {
@@ -53,10 +51,10 @@ func TestProjectShareCloseWaitsForTransportAndChild(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	finish := func() { releaseOnce.Do(func() { close(release) }) }
-	root := t.TempDir()
+	_ = t.TempDir()
 	share.eg.Go(func() error {
 		defer close(share.done)
-		_ = reversesshfs.ServeConfined(share.transport, root, false, nil)
+		_, _ = io.Copy(io.Discard, share.transport)
 		close(served)
 		share.stop()
 		_ = cmd.Wait()

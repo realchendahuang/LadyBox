@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	limaversion "github.com/lima-vm/lima/v2/pkg/version"
-
 	"github.com/sylvinus/agent-vm/internal/env"
 	"github.com/sylvinus/agent-vm/internal/gitguard"
 	"github.com/sylvinus/agent-vm/internal/guard"
@@ -102,8 +100,8 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 		d.line("ok", fmt.Sprintf("%d GiB free for the VMs", free))
 	}
 
-	d.section("Lima")
-	d.line("info", fmt.Sprintf("Lima %s, built in; its VMs in %s", strings.TrimPrefix(limaversion.Version, "v"), LimaHome(e.state)))
+	d.section("Virtualization")
+	d.line("info", fmt.Sprintf("Native macOS Virtualization.framework (vzengine); VMs in %s", LimaHome(e.state)))
 	for _, f := range vm.LimaOverrides(LimaHome(e.state)) {
 		d.line("fail", f+" adds to every VM's config: "+Command+" makes and starts no VM while it is there", "Move it out of the way.")
 	}

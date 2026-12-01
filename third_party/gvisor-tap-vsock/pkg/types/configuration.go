@@ -19,6 +19,25 @@ func (o Outbound) Allows(network string, dst netip.AddrPort) bool {
 
 type DialContext func(context.Context, string, string) (net.Conn, error)
 
+type sourceIPContextKey struct{}
+
+// WithSourceIP attaches the originating guest IP address to ctx for per-account egress routing.
+func WithSourceIP(ctx context.Context, addr netip.Addr) context.Context {
+	if !addr.IsValid() {
+		return ctx
+	}
+	return context.WithValue(ctx, sourceIPContextKey{}, addr.Unmap())
+}
+
+// SourceIPFromContext extracts the originating guest IP address if present.
+func SourceIPFromContext(ctx context.Context) (netip.Addr, bool) {
+	if ctx == nil {
+		return netip.Addr{}, false
+	}
+	addr, ok := ctx.Value(sourceIPContextKey{}).(netip.Addr)
+	return addr, ok && addr.IsValid()
+}
+
 type Configuration struct {
 	// DroppedIPv6 observes guest IPv6 payloads discarded at ingress by an
 	// IPv4-only stack. It does not receive frames when IPv6 is supported.

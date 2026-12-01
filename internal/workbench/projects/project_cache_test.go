@@ -1,12 +1,9 @@
 package projects
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,77 +71,22 @@ func TestEnsureProjectShareReusesVerifiedVirtioFSWithoutSSHFS(t *testing.T) {
 	}
 }
 
-func TestEnsureProjectShareEnablesFuseAllowOtherAndSurfacesSSHFSSstderr(t *testing.T) {
-	const stderrHelperEnv = "CAGE_TEST_SSHFS_STDERR"
-	if msg := os.Getenv(stderrHelperEnv); msg != "" {
-		_, _ = os.Stderr.WriteString(msg)
-		os.Exit(1)
+func TestEnsureProjectShareRejectsRemovedSFTPFallbackOnMacOS(t *testing.T) {
+	h := newProjectsHarness(t)
+	h.rt.SetReady(true)
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
+		if strings.Contains(cmd, "findmnt -n -o FSTYPE,SOURCE --mountpoint") {
+			return nil, nil
+		}
+		if strings.Contains(cmd, "unmount_tree") || strings.Contains(cmd, "sudo mkdir -p") {
+			return nil, nil
+		}
+		return nil, errors.New("not mounted")
 	}
-
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cases := []struct {
-		name        string
-		stderr      string
-		wantContain string
-	}{
-		{
-			name:        "fuse_user_allow_other",
-			stderr:      "fusermount3: option allow_other only allowed if 'user_allow_other' is set in /etc/fuse.conf\n",
-			wantContain: "user_allow_other",
-		},
-		{
-			name:        "generic_stderr",
-			stderr:      "sshfs: remote host reset connection\n",
-			wantContain: "sshfs: remote host reset connection",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newProjectsHarness(t)
-			h.rt.SetReady(true)
-			var logBuf bytes.Buffer
-			h.service.logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-
-			repo, _ := filepath.EvalSymlinks(t.TempDir())
-			var prepCommand string
-			h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
-				if strings.Contains(cmd, "findmnt -n -o FSTYPE,SOURCE --mountpoint") {
-					return nil, nil // not mounted via virtiofs yet
-				}
-				if strings.Contains(cmd, "unmount_tree") && !strings.Contains(cmd, "mount --move") {
-					return nil, nil // clean unmount before sshfs prep
-				}
-				if strings.Contains(cmd, "sudo mkdir -p") {
-					prepCommand = cmd
-					return nil, nil
-				}
-				return nil, errors.New("not mounted yet")
-			}
-			h.guest.sshCommandFn = func(ctx context.Context, _ ...string) *exec.Cmd {
-				cmd := exec.CommandContext(ctx, exe, "-test.run=^TestEnsureProjectShareEnablesFuseAllowOtherAndSurfacesSSHFSSstderr$")
-				cmd.Env = append(os.Environ(), stderrHelperEnv+"="+tc.stderr)
-				return cmd
-			}
-
-			err := h.service.EnsureProjectShare(repo)
-			if err == nil {
-				t.Fatal("expected EnsureProjectShare to fail when sshfs exits early")
-			}
-			if !strings.Contains(prepCommand, "user_allow_other") || !strings.Contains(prepCommand, "/etc/fuse.conf") {
-				t.Fatalf("guest prep command did not idempotently enable user_allow_other in /etc/fuse.conf: %q", prepCommand)
-			}
-			if !strings.Contains(err.Error(), tc.wantContain) {
-				t.Fatalf("expected error containing %q, got %q", tc.wantContain, err.Error())
-			}
-			if !strings.Contains(logBuf.String(), strings.TrimSpace(tc.stderr)) {
-				t.Fatalf("expected logger output to contain captured stderr %q, got %q", strings.TrimSpace(tc.stderr), logBuf.String())
-			}
-		})
+	err := h.service.EnsureProjectShare(repo)
+	if err == nil || !strings.Contains(err.Error(), "VirtioFS") {
+		t.Fatalf("expected VirtioFS-only error when hotplug unavailable, got %v", err)
 	}
 }
 

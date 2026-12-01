@@ -72,6 +72,7 @@ type Deps struct {
 	Auth      core.AuthProvider
 
 	OnBeforeStop            func()
+	OnAttached              func(ctx context.Context)
 	OnAppearanceSaved       func(ctx context.Context, variant, colorTheme string, colors map[string]string)
 	DiagnosticRuntimeExtras func() map[string]any
 	Shutdown                func()
@@ -572,49 +573,73 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	if err != nil {
 		return false, false
 	}
-	data, err := os.ReadFile(filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, workspace), "lima.yaml"))
-	if err != nil {
-		return false, false
+	instDir := filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, workspace))
+	type mountEntry struct {
+		Location   string `yaml:"location" json:"location"`
+		MountPoint string `yaml:"mountPoint" json:"mountPoint"`
+		Writable   bool   `yaml:"writable" json:"writable"`
+		SSHFS      struct {
+			Driver string `yaml:"sftpDriver" json:"-"`
+		} `yaml:"sshfs" json:"-"`
 	}
-	var spec struct {
-		Mounts []struct {
-			Location   string `yaml:"location"`
-			MountPoint string `yaml:"mountPoint"`
-			Writable   bool   `yaml:"writable"`
-			SSHFS      struct {
-				Driver string `yaml:"sftpDriver"`
-			} `yaml:"sshfs"`
-		} `yaml:"mounts"`
-		Networks  []any  `yaml:"networks"`
-		MountType string `yaml:"mountType"`
+	var mounts []mountEntry
+	var mountType string
+	netConfined := true
+
+	if data, err := os.ReadFile(filepath.Join(instDir, "vz.json")); err == nil {
+		var vzSpec struct {
+			Mounts    []mountEntry `json:"mounts"`
+			MountType string       `json:"mount_type"`
+		}
+		if json.Unmarshal(data, &vzSpec) != nil {
+			return false, false
+		}
+		mounts = vzSpec.Mounts
+		mountType = vzSpec.MountType
+		if mountType == "" {
+			mountType = "virtiofs"
+		}
+		netConfined = true
+	} else {
+		data, err := os.ReadFile(filepath.Join(instDir, "lima.yaml"))
+		if err != nil {
+			return false, false
+		}
+		var spec struct {
+			Mounts    []mountEntry `yaml:"mounts"`
+			Networks  []any        `yaml:"networks"`
+			MountType string       `yaml:"mountType"`
+		}
+		if yaml.Unmarshal(data, &spec) != nil {
+			return false, false
+		}
+		mounts = spec.Mounts
+		mountType = spec.MountType
+		netConfined = len(spec.Networks) == 0
 	}
-	if yaml.Unmarshal(data, &spec) != nil {
-		return false, false
-	}
-	netConfined := len(spec.Networks) == 0
-	if len(spec.Mounts) == 0 {
+	if len(mounts) == 0 {
 		return false, netConfined
 	}
 	workHome := "/home/devuser"
 	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
 		workHome = gp.WorkHomePath()
 	}
-	if spec.MountType == "reverse-sshfs" {
-		m := spec.Mounts[0]
-		shares := len(spec.Mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPrimaryPathsMatch(m.MountPoint, workspace, workHome) && m.Writable && m.SSHFS.Driver == "builtin"
+	if mountType == "reverse-sshfs" {
+		m := mounts[0]
+		shares := len(mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPrimaryPathsMatch(m.MountPoint, workspace, workHome) && m.Writable && m.SSHFS.Driver == "builtin"
 		return shares, netConfined
 	}
-	if spec.MountType != "virtiofs" {
+	if mountType != "virtiofs" {
 		return false, netConfined
 	}
-	primary := spec.Mounts[0]
+	primary := mounts[0]
 	if !hostPathsMatch(primary.Location, workspace) || !guestPrimaryPathsMatch(primary.MountPoint, workspace, workHome) || !primary.Writable {
 		return false, netConfined
 	}
 	allowed := s.authorizedProjectLocations()
 	seenLoc := map[string]struct{}{paths.Host(primary.Location): {}}
 	seenMP := map[string]struct{}{primary.MountPoint: {}}
-	for _, m := range spec.Mounts[1:] {
+	for _, m := range mounts[1:] {
 		if m.Location == "" || m.MountPoint == "" || !m.Writable {
 			return false, netConfined
 		}
@@ -635,13 +660,23 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 }
 
 // GuestWorkspaceDir returns the primary workspace path inside the guest VM.
-// New VMs mount it at <workHome>/Workspace; existing legacy VMs fall back to their recorded lima.yaml mountPoint.
+// New VMs mount it at <workHome>/Workspace; existing legacy VMs fall back to their recorded vz.json / lima.yaml mountPoint.
 func (s *Service) GuestWorkspaceDir() string {
 	workHome := "/home/devuser"
 	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
 		workHome = gp.WorkHomePath()
 	}
 	redacted := strings.TrimRight(workHome, "/") + "/Workspace"
+	if data, err := os.ReadFile(filepath.Join(s.InstanceDir(), "vz.json")); err == nil {
+		var vzSpec struct {
+			Mounts []struct {
+				MountPoint string `json:"mountPoint"`
+			} `json:"mounts"`
+		}
+		if json.Unmarshal(data, &vzSpec) == nil && len(vzSpec.Mounts) > 0 && vzSpec.Mounts[0].MountPoint != "" {
+			return vzSpec.Mounts[0].MountPoint
+		}
+	}
 	if data, err := os.ReadFile(filepath.Join(s.InstanceDir(), "lima.yaml")); err == nil {
 		var spec struct {
 			Mounts []struct {
@@ -832,6 +867,11 @@ func (s *Service) Attach() error {
 	}
 	if s.deps.Display != nil {
 		s.deps.Display.BackgroundBrowserViews()
+	}
+	if s.deps.OnAttached != nil {
+		syncCtx, syncCancel := context.WithTimeout(s.LifetimeContext(), 8*time.Second)
+		s.deps.OnAttached(syncCtx)
+		syncCancel()
 	}
 	s.publishStatus()
 	return nil

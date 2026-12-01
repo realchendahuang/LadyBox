@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -149,9 +150,43 @@ func NewPool(configPathFn func() string) *Pool {
 	return &Pool{configPathFn: configPathFn}
 }
 
-// DialTCP opens a direct-tcpip stream to guestAddr (e.g. "127.0.0.1:18500")
-// over the shared multiplexed SSH client.
+func (p *Pool) haSockPath() string {
+	if p == nil || p.configPathFn == nil {
+		return ""
+	}
+	cfg := strings.TrimSpace(p.configPathFn())
+	if cfg == "" {
+		return ""
+	}
+	sock := filepath.Join(filepath.Dir(cfg), vzengine.HostAgentSock)
+	if _, err := os.Stat(sock); err != nil {
+		return ""
+	}
+	return sock
+}
+
+// DialVsockRPC opens a native AF_VSOCK stream directly to guest ws-sessiond
+// RPC (port 9001) via ha.sock, bypassing SSH completely.
+func (p *Pool) DialVsockRPC(ctx context.Context) (net.Conn, error) {
+	sock := p.haSockPath()
+	if sock == "" {
+		return nil, errors.New("vz ha.sock unavailable")
+	}
+	return vzengine.DialVsockViaHASock(ctx, sock, vzengine.VsockPortRPC)
+}
+
+// DialTCP opens a stream to guestAddr (e.g. "127.0.0.1:18500"). On macOS with
+// native vzengine + ws-sessiond, it connects directly over AF_VSOCK:9002 with
+// zero SSH overhead, transparently falling back to multiplexed SSH if needed.
 func (p *Pool) DialTCP(ctx context.Context, guestAddr string) (net.Conn, error) {
+	if sock := p.haSockPath(); sock != "" {
+		dialCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		conn, err := vzengine.DialGuestTCPViaVsock(dialCtx, sock, guestAddr)
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+	}
 	client, err := p.ensureClient(ctx)
 	if err != nil {
 		return nil, err

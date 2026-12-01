@@ -108,7 +108,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 PLIST
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != - ]]; then sign+=(--timestamp --options runtime); fi
-"${sign[@]}" --entitlements third_party/lima/vz.entitlements "$bundle/Contents/Resources/cage"
+"${sign[@]}" --entitlements desktop/vz.entitlements "$bundle/Contents/Resources/cage"
 "${sign[@]}" "$bundle/Contents/Resources/mihomo"
 "${sign[@]}" "$bundle/Contents/Resources/CageUpdateInstaller"
 "${sign[@]}" "$bundle/Contents/MacOS/Cage"
