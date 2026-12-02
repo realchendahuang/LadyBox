@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +35,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/guestidentity"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/mounts/spec"
+	"github.com/sylvinus/agent-vm/internal/vmname"
 )
 
 var (
@@ -322,20 +322,22 @@ func (e *Engine) Clone(ctx context.Context, from, to string) error {
 		}
 	}()
 
-	// Copy root disk using instant APFS clonefile CoW!
-	srcDisk := filepath.Join(srcInst.Dir, DiskFile)
-	dstDisk := filepath.Join(dstDir, DiskFile)
-	if _, err := cowdisk.CloneDiskCoWOnly(srcDisk, dstDisk); err != nil {
-		if copyErr := copySparseFile(srcDisk, dstDisk); copyErr != nil {
-			return copyErr
-		}
+	// Clone root disk, vz-efi, and cached kernel files in a single batch with
+	// APFS clonefile CoW + cross-volume sparse fallback and deduplicated directory syncs.
+	clonePairs := [][2]string{
+		{filepath.Join(srcInst.Dir, DiskFile), filepath.Join(dstDir, DiskFile)},
 	}
-	// Copy vz-efi and cached kernel if present.
 	if efiSrc := filepath.Join(srcInst.Dir, VZEFI); fileExists(efiSrc) {
-		_, _ = cowdisk.CloneDiskCoWOnly(efiSrc, filepath.Join(dstDir, VZEFI))
+		clonePairs = append(clonePairs, [2]string{efiSrc, filepath.Join(dstDir, VZEFI)})
 	}
 	if kSrc := filepath.Join(srcInst.Dir, KernelDir); dirExists(kSrc) {
-		_ = copyDirCoW(kSrc, filepath.Join(dstDir, KernelDir))
+		kPairs, kErr := collectDirClonePairs(kSrc, filepath.Join(dstDir, KernelDir))
+		if kErr == nil {
+			clonePairs = append(clonePairs, kPairs...)
+		}
+	}
+	if err := cowdisk.CloneFilesBatchContext(ctx, clonePairs); err != nil {
+		return err
 	}
 
 	cfg, err := LoadInstanceConfig(srcInst.Dir)
@@ -347,7 +349,28 @@ func (e *Engine) Clone(ctx context.Context, from, to string) error {
 		return err
 	}
 	if cagePath := os.Getenv(cage.ConfigEnv); cagePath != "" {
-		if p, pErr := guestprofile.Load(filepath.Dir(cagePath)); pErr == nil && p != nil && p.Hostname != "" {
+		if cageCfg, cErr := cage.Load(cagePath); cErr == nil {
+			if cageCfg.Timezone != "" {
+				cfg.Timezone = cageCfg.Timezone
+			}
+			if p := cageCfg.GuestProfile; p != nil {
+				if p.Hostname != "" {
+					identity.Hostname = p.Hostname
+				}
+				if cfg.WorkUser == "" {
+					cfg.WorkUser = p.WorkUser()
+				}
+				if cfg.WorkHome == "" {
+					cfg.WorkHome = p.WorkHomePath()
+				}
+				if cfg.BrowserUser == "" {
+					cfg.BrowserUser = p.BrowserUser()
+				}
+				if cfg.BrowserHome == "" {
+					cfg.BrowserHome = p.BrowserHomePath()
+				}
+			}
+		} else if p, pErr := guestprofile.Load(filepath.Dir(cagePath)); pErr == nil && p != nil && p.Hostname != "" {
 			identity.Hostname = p.Hostname
 		}
 	}
@@ -525,22 +548,20 @@ func (e *Engine) Start(ctx context.Context, name string, log io.Writer) error {
 					}
 					_, _ = fmt.Fprintf(log, "隔离环境已就绪（模式=%s, vsock=直连, rosetta=%v）\n", mode, ds.RosettaActive)
 				}
-				// Ensure kernel cache & guest systemd optimizations in background.
-				go e.ensureGuestOptimizations(inst.Dir, cfg)
 				return nil
 			}
-			// Also accept SSH readiness (first boot before ws-sessiond.service is installed).
-			if ds.SSHLocalPort > 0 {
+			// Also accept SSH readiness on first boot before ws-sessiond.service is installed
+			// (while avoiding premature return when AF_VSOCK:9001 is actively bootstrapping).
+			if !ds.Bootstrapping && ds.SSHLocalPort > 0 {
 				if sshReady(ctx, ds.SSHLocalPort) {
 					if log != nil {
 						_, _ = fmt.Fprintf(log, "隔离环境已就绪（模式=%s, ssh=%d, rosetta=%v）\n", ds.BootMode, ds.SSHLocalPort, ds.RosettaActive)
 					}
-					go e.ensureGuestOptimizations(inst.Dir, cfg)
 					return nil
 				}
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(80 * time.Millisecond)
 	}
 	return fmt.Errorf("timed out waiting for VM %s to become ready", name)
 }
@@ -569,8 +590,28 @@ func (e *Engine) Suspend(ctx context.Context, name string) error {
 	return waitDaemonExit(dir, 15*time.Second)
 }
 
+type coldStopContextKey struct{}
+
+// WithColdStop marks ctx so Engine.Stop performs a clean ACPI shutdown (umounting
+// guest filesystems cleanly) instead of FastSuspend memory snapshot freezing.
+func WithColdStop(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, coldStopContextKey{}, true)
+}
+
+// IsColdStop reports whether ctx requests a cold shutdown bypassing FastSuspend.
+func IsColdStop(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(coldStopContextKey{}).(bool)
+	return v
+}
+
 // Stop stops a running VM. When FastSuspend is enabled on the instance and no
-// force-cold-stop env flag is set, Stop attempts a fast VZ suspend first and
+// force-cold-stop flag/context is set, Stop attempts a fast VZ suspend first and
 // falls back to graceful ACPI shutdown on any error.
 func (e *Engine) Stop(ctx context.Context, name string) error {
 	dir := filepath.Join(e.home, name)
@@ -583,9 +624,16 @@ func (e *Engine) Stop(ctx context.Context, name string) error {
 		return nil
 	}
 
-	// Support explicit cold shutdown (e.g. before snapshot rollback or config rebuild)
-	// via LADYBOX_COLD_STOP=1; otherwise prefer fast VZ suspend when enabled.
-	if os.Getenv("LADYBOX_COLD_STOP") != "1" {
+	forceCold := IsColdStop(ctx) || os.Getenv("LADYBOX_COLD_STOP") == "1" || name == vmname.Template+"-building"
+	if name == vmname.Template+"-building" {
+		kCtx, kCancel := context.WithTimeout(ctx, 20*time.Second)
+		_ = SyncKernelCache(kCtx, dir)
+		kCancel()
+	}
+
+	// Support explicit cold shutdown (e.g. setup base-building, snapshot rollback,
+	// or config rebuild); otherwise prefer fast VZ suspend when enabled.
+	if !forceCold {
 		if cfg, err := LoadInstanceConfig(dir); err == nil && cfg.FastSuspend {
 			suspCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			err := RequestDaemonSuspend(suspCtx, haSock)
@@ -614,14 +662,7 @@ func (e *Engine) Stop(ctx context.Context, name string) error {
 
 // Delete stops (cold) and removes an instance directory.
 func (e *Engine) Delete(ctx context.Context, name string) error {
-	prev := os.Getenv("LADYBOX_COLD_STOP")
-	_ = os.Setenv("LADYBOX_COLD_STOP", "1")
-	_ = e.Stop(ctx, name)
-	if prev == "" {
-		_ = os.Unsetenv("LADYBOX_COLD_STOP")
-	} else {
-		_ = os.Setenv("LADYBOX_COLD_STOP", prev)
-	}
+	_ = e.Stop(WithColdStop(ctx), name)
 	return os.RemoveAll(filepath.Join(e.home, name))
 }
 
@@ -647,6 +688,11 @@ func (e *Engine) Shell(ctx context.Context, name string, o ShellRequest) (int, e
 
 	script := buildGuestShellScript(o.Workdir, o.Args)
 	haSock := filepath.Join(inst.Dir, HostAgentSock)
+	if !isInteractiveShellRequest(o) && name != vmname.Template+"-building" {
+		if code, handled, execErr := tryShellViaVsockExecV2(ctx, haSock, cfg.WorkUser, script, o); handled {
+			return code, execErr
+		}
+	}
 	if code, handled, vsockErr := tryShellViaVsockPTY(ctx, haSock, cfg.WorkUser, script, o); handled {
 		return code, vsockErr
 	}
@@ -701,14 +747,142 @@ func buildGuestShellScript(workdir string, args []string) string {
 	return script
 }
 
-func shouldUseVsockPTY(o ShellRequest) bool {
+func isInteractiveShellRequest(o ShellRequest) bool {
 	if o.Interactive {
 		return true
 	}
-	if isTerminalFile(o.Stdout) && (o.Stdin == nil || isTerminalFile(o.Stdin)) {
+	return isTerminalFile(o.Stdout) && (o.Stdin == nil || isTerminalFile(o.Stdin))
+}
+
+func shouldUseVsockPTY(o ShellRequest) bool {
+	if isInteractiveShellRequest(o) {
 		return true
 	}
 	return o.Stdin == nil && o.Stderr == nil
+}
+
+const maxVsockShellStdinBytes = 512 << 10
+
+func tryShellViaVsockExecV2(ctx context.Context, haSock, workUser, script string, o ShellRequest) (int, bool, error) {
+	user := strings.TrimSpace(workUser)
+	// Never invoke vsock exec with an empty User (prevents escalating to root).
+	if user == "" || !isSocketFile(haSock) {
+		return 0, false, nil
+	}
+	if o.Stdin != nil {
+		// Streaming OS file descriptors (e.g. live pipe / terminal) stay on streaming transports.
+		if _, isOSFile := o.Stdin.(*os.File); isOSFile {
+			return 0, false, nil
+		}
+		if sized, ok := o.Stdin.(interface{ Len() int }); ok && sized.Len() > maxVsockShellStdinBytes {
+			return 0, false, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, true, err
+	}
+
+	dialCtx, dialCancel := context.WithTimeout(ctx, 2*time.Second)
+	rawConn, dialErr := DialVsockViaHASock(dialCtx, haSock, VsockPortRPC)
+	dialCancel()
+	if dialErr != nil {
+		if ctx.Err() != nil {
+			return 0, true, ctx.Err()
+		}
+		return 0, false, nil
+	}
+
+	client := guestd.NewClient(rawConn, rawConn, rawConn)
+	defer client.Close()
+
+	pingCtx, pingCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	var pingRes guestd.PingResult
+	pingErr := client.Call(pingCtx, "ping", nil, &pingRes)
+	pingCancel()
+	if pingErr != nil || !pingRes.HasCapability(guestd.CapExecV2) {
+		if ctx.Err() != nil {
+			return 0, true, ctx.Err()
+		}
+		return 0, false, nil
+	}
+
+	var stdinBytes []byte
+	var seeker io.Seeker
+	var startOffset int64
+	if o.Stdin != nil {
+		if sk, ok := o.Stdin.(io.Seeker); ok {
+			if pos, sErr := sk.Seek(0, io.SeekCurrent); sErr == nil {
+				seeker = sk
+				startOffset = pos
+			}
+		}
+		buf, readErr := io.ReadAll(io.LimitReader(o.Stdin, maxVsockShellStdinBytes+1))
+		if readErr != nil {
+			if seeker != nil {
+				_, _ = seeker.Seek(startOffset, io.SeekStart)
+				return 0, false, nil
+			}
+			return 0, true, readErr
+		}
+		if len(buf) > maxVsockShellStdinBytes {
+			if seeker != nil {
+				_, _ = seeker.Seek(startOffset, io.SeekStart)
+				return 0, false, nil
+			}
+			return 0, false, nil
+		}
+		stdinBytes = buf
+	}
+
+	var execEnv []string
+	if colorTerm, ok := os.LookupEnv("COLORTERM"); ok {
+		execEnv = append(execEnv, "COLORTERM="+colorTerm)
+	}
+	timeoutSec := 300
+	if dl, hasDL := ctx.Deadline(); hasDL {
+		rem := int(time.Until(dl).Seconds()) + 1
+		if rem > 0 && rem < timeoutSec {
+			timeoutSec = rem
+		} else if rem > timeoutSec {
+			timeoutSec = min(rem, 3600)
+		}
+	}
+
+	var execRes guestd.ExecResult
+	callErr := client.Call(ctx, "exec", guestd.ExecRequest{
+		User:       user,
+		Workdir:    o.Workdir,
+		Cmd:        []string{"/bin/sh", "-c", script},
+		Env:        execEnv,
+		Stdin:      stdinBytes,
+		TimeoutSec: timeoutSec,
+		MaxStdout:  16 << 20,
+		MaxStderr:  4 << 20,
+	}, &execRes)
+	if callErr != nil {
+		if ctx.Err() != nil {
+			return 0, true, ctx.Err()
+		}
+		if len(stdinBytes) == 0 {
+			return 0, false, nil
+		}
+		if seeker != nil {
+			if _, sErr := seeker.Seek(startOffset, io.SeekStart); sErr == nil {
+				return 0, false, nil
+			}
+		}
+		return 0, true, callErr
+	}
+
+	if o.Stdout != nil && len(execRes.Stdout) > 0 {
+		if _, wErr := o.Stdout.Write(execRes.Stdout); wErr != nil {
+			return execRes.Code, true, wErr
+		}
+	}
+	if o.Stderr != nil && len(execRes.Stderr) > 0 {
+		_, _ = o.Stderr.Write(execRes.Stderr)
+	}
+	return execRes.Code, true, nil
 }
 
 func terminalSizeFromShellIO(stdin io.Reader, stdout io.Writer) (cols, rows uint16, hasTTY bool) {
@@ -931,289 +1105,6 @@ func startShellStdinPump(dst io.Writer, stdin io.Reader) func() {
 	}
 }
 
-const wsSessiondServiceUnit = `[Unit]
-Description=Native Vsock Control Daemon
-After=local-fs.target
-Before=network.target ssh.service
-
-[Service]
-Type=simple
-ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-pty 9003
-Restart=always
-RestartSec=1
-
-[Install]
-WantedBy=multi-user.target
-`
-
-// ensureGuestOptimizations runs asynchronously after VM boot to:
-//  1. Deploy/update the embedded Linux arm64 ws-sessiond binary & systemd vsock service (--vsock-pty 9003)
-//  2. Enable fstrim.timer, disable redundant cloud-init runs, register Rosetta binfmt
-//  3. Extract /boot/vmlinuz-* + /boot/initrd.img-* + root PARTUUID into instDir/kernel/
-//     via AF_VSOCK RPC (file.read_raw) when ws-sessiond is already running, falling back
-//     to SSH only for first-boot bootstrap or legacy guests without ws-sessiond.
-func (e *Engine) ensureGuestOptimizations(instDir string, cfg *InstanceConfig) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-
-	haSock := filepath.Join(instDir, HostAgentSock)
-	sshCfg := filepath.Join(instDir, SSHConfig)
-	hasSSH := fileExists(sshCfg)
-
-	var rpc *persistentVsockRPC
-	if fileExists(haSock) || isSocketFile(haSock) {
-		candidate := newPersistentVsockRPC(func(dialCtx context.Context) (net.Conn, error) {
-			return DialVsockViaHASock(dialCtx, haSock, VsockPortRPC)
-		})
-		pingCtx, pingCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		if err := candidate.Call(pingCtx, "ping", nil, nil); err == nil {
-			rpc = candidate
-			defer rpc.Close()
-		} else {
-			_ = candidate.Close()
-		}
-		pingCancel()
-	}
-	if rpc == nil && !hasSSH {
-		return
-	}
-
-	runGuestScript := func(script string) ([]byte, error) {
-		if rpc != nil {
-			var res guestd.ExecResult
-			callCtx, callCancel := context.WithTimeout(ctx, 20*time.Second)
-			err := rpc.Call(callCtx, "exec", guestd.ExecRequest{
-				Script:     script,
-				TimeoutSec: 20,
-			}, &res)
-			callCancel()
-			if err == nil {
-				if res.Code != 0 {
-					return res.Stdout, fmt.Errorf("guest exec exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
-				}
-				return res.Stdout, nil
-			}
-		}
-		if !hasSSH {
-			return nil, errors.New("guest ssh.config unavailable")
-		}
-		return exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", script).Output()
-	}
-
-	// 1. Deploy embedded ws-sessiond (arm64 Linux ELF) and ensure systemd unit includes --vsock-pty 9003.
-	if bin, err := guestd.Binary("arm64"); err == nil && len(bin) > 0 {
-		wantSum := sha256.Sum256(bin)
-		wantHex := hex.EncodeToString(wantSum[:])
-		checkScript := `printf '%s\n' "$(sha256sum /usr/local/libexec/ws-sessiond 2>/dev/null | awk '{print $1}')"
-if grep -qF -- '--vsock-pty 9003' /etc/systemd/system/ws-sessiond.service 2>/dev/null; then
-  printf 'pty-ok\n'
-else
-  printf 'pty-missing\n'
-fi`
-		out, _ := runGuestScript(checkScript)
-		parts := strings.Split(strings.TrimSpace(string(out)), "\n")
-		gotHex := ""
-		ptyConfigured := false
-		if len(parts) >= 1 {
-			gotHex = strings.TrimSpace(parts[0])
-		}
-		if len(parts) >= 2 && strings.TrimSpace(parts[1]) == "pty-ok" {
-			ptyConfigured = true
-		}
-
-		if gotHex != wantHex {
-			if hasSSH {
-				installScript := `set -eu
-tmp=$(mktemp /tmp/.ws-sessiond.XXXXXX)
-trap 'rm -f "$tmp"' EXIT
-cat > "$tmp"
-chmod 0755 "$tmp"
-sudo install -D -m 0755 "$tmp" /usr/local/libexec/ws-sessiond
-sudo tee /etc/systemd/system/ws-sessiond.service >/dev/null <<'UNIT'
-` + wsSessiondServiceUnit + `UNIT
-sudo systemctl daemon-reload
-sudo systemctl enable --now ws-sessiond.service
-sudo systemctl restart ws-sessiond.service
-`
-				upCmd := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", installScript)
-				upCmd.Stdin = bytes.NewReader(bin)
-				if upCmd.Run() == nil {
-					// Re-attach vsock RPC after upgrading ws-sessiond so subsequent steps use fast vsock + file.read_raw.
-					if rpc == nil && isSocketFile(haSock) {
-						candidate := newPersistentVsockRPC(func(dialCtx context.Context) (net.Conn, error) {
-							return DialVsockViaHASock(dialCtx, haSock, VsockPortRPC)
-						})
-						if waitVsockRPCReady(ctx, candidate, 3*time.Second) {
-							rpc = candidate
-							defer rpc.Close()
-						} else {
-							_ = candidate.Close()
-						}
-					} else if rpc != nil {
-						_ = waitVsockRPCReady(ctx, rpc, 3*time.Second)
-					}
-				}
-			}
-		} else if !ptyConfigured {
-			unitUpdateScript := `set -eu
-sudo tee /etc/systemd/system/ws-sessiond.service >/dev/null <<'UNIT'
-` + wsSessiondServiceUnit + `UNIT
-sudo systemctl daemon-reload
-sudo systemctl enable ws-sessiond.service 2>/dev/null || true
-sudo systemctl restart --no-block ws-sessiond.service
-`
-			_, _ = runGuestScript(unitUpdateScript)
-			if rpc != nil {
-				_ = waitVsockRPCReady(ctx, rpc, 3*time.Second)
-			}
-		}
-	}
-
-	// 2. Persist userdata/virtiofs/rosetta mounts into /etc/fstab (so legacy Lima-migrated
-	// VMs mount cleanly without cloud-init), enable fstrim.timer & Rosetta binfmt_misc,
-	// and only then disable slow cloud-init on future cold boots.
-	var opt strings.Builder
-	opt.WriteString("set -eu\n")
-	opt.WriteString("sudo systemctl enable --now fstrim.timer 2>/dev/null || true\n")
-	for _, diskName := range cfg.AdditionalDisks {
-		label := "lima-" + diskName
-		mnt := "/mnt/lima-" + diskName
-		opt.WriteString(fmt.Sprintf(`if [ -b /dev/disk/by-label/%s ]; then
-  sudo mkdir -p %s
-  if ! grep -qF %s /etc/fstab 2>/dev/null; then
-    printf 'LABEL=%s %s ext4 defaults,discard,noatime,nofail 0 2\n' | sudo tee -a /etc/fstab >/dev/null
-  fi
-  mountpoint -q %s || sudo mount %s 2>/dev/null || true
-fi
-`, shellescape.Quote(label), shellescape.Quote(mnt), shellescape.Quote(mnt), label, mnt, shellescape.Quote(mnt), shellescape.Quote(mnt)))
-	}
-	for _, m := range cfg.Mounts {
-		if strings.TrimSpace(m.Location) == "" {
-			continue
-		}
-		mp := m.MountPoint
-		if mp == "" {
-			mp = m.Location
-		}
-		tag := MountTag(m.Location, mp)
-		opts := "ro,nofail"
-		if m.Writable {
-			opts = "rw,nofail"
-		}
-		opt.WriteString(fmt.Sprintf(`sudo mkdir -p %s
-if ! grep -qF %s /etc/fstab 2>/dev/null; then
-  printf '%s %s virtiofs %s 0 0\n' | sudo tee -a /etc/fstab >/dev/null
-fi
-mountpoint -q %s || sudo mount -t virtiofs -o %s %s %s 2>/dev/null || true
-`, shellescape.Quote(mp), shellescape.Quote(tag), tag, mp, opts, shellescape.Quote(mp), opts, shellescape.Quote(tag), shellescape.Quote(mp)))
-	}
-	opt.WriteString(`sudo mkdir -p /mnt/rosetta
-if ! grep -qF 'rosetta /mnt/rosetta' /etc/fstab 2>/dev/null; then
-  printf 'rosetta /mnt/rosetta virtiofs ro,nofail 0 0\n' | sudo tee -a /etc/fstab >/dev/null
-fi
-if ! mountpoint -q /mnt/rosetta 2>/dev/null; then
-  sudo mount -t virtiofs -o ro rosetta /mnt/rosetta 2>/dev/null || true
-fi
-if [ -x /mnt/rosetta/rosetta ]; then
-  sudo mkdir -p /etc/binfmt.d
-  sudo tee /etc/binfmt.d/rosetta.conf >/dev/null <<'BINFMT'
-:rosetta:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/mnt/rosetta/rosetta:OCF
-BINFMT
-  if [ -d /proc/sys/fs/binfmt_misc ] && [ ! -e /proc/sys/fs/binfmt_misc/rosetta ]; then
-    cat /etc/binfmt.d/rosetta.conf | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null 2>&1 || true
-  fi
-fi
-if [ -f /etc/systemd/system/ws-bind-userdata.service ]; then
-  sudo systemctl enable ws-bind-userdata.service 2>/dev/null || true
-fi
-sudo mkdir -p /etc/cloud && sudo touch /etc/cloud/cloud-init.disabled 2>/dev/null || true
-`)
-	_, _ = runGuestScript(opt.String())
-
-	// 3. Cache direct-boot kernel + initrd + root PARTUUID for future 2-3s VZLinuxBootLoader cold boots.
-	if !cfg.DirectKernel {
-		return
-	}
-	kDir := filepath.Join(instDir, KernelDir)
-	metaPath := filepath.Join(kDir, KernelMetaFile)
-	if _, err := loadVerifiedKernelMeta(metaPath, filepath.Join(kDir, KernelVmlinuz), filepath.Join(kDir, KernelInitrd)); err == nil {
-		return
-	}
-
-	probeScript := `set -eu
-kver=$(uname -r)
-vml="/boot/vmlinuz-${kver}"
-[ -r "$vml" ] || exit 1
-root_src=$(findmnt -n -o SOURCE / | head -n1)
-root_partuuid=$(blkid -s PARTUUID -o value "$root_src" 2>/dev/null || true)
-root_uuid=$(blkid -s UUID -o value "$root_src" 2>/dev/null || true)
-root_arg=""
-if [ -n "$root_partuuid" ]; then root_arg="PARTUUID=${root_partuuid}"; elif [ -n "$root_uuid" ]; then root_arg="UUID=${root_uuid}"; else root_arg="$root_src"; fi
-printf '%s\n%s\n' "$kver" "$root_arg"
-`
-	metaOut, err := runGuestScript(probeScript)
-	if err != nil {
-		return
-	}
-	lines := strings.Split(strings.TrimSpace(string(metaOut)), "\n")
-	if len(lines) < 2 || lines[0] == "" || lines[1] == "" {
-		return
-	}
-	kver, rootArg := strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
-	if err := os.MkdirAll(kDir, 0o700); err != nil {
-		return
-	}
-
-	readGuestBootFile := func(guestPath string) ([]byte, error) {
-		if rpc != nil {
-			if data, rpcErr := readGuestFileRawViaRPC(ctx, rpc, guestPath); rpcErr == nil && len(data) > 0 {
-				return data, nil
-			}
-		}
-		if !hasSSH {
-			return nil, errors.New("guest ssh.config unavailable")
-		}
-		b64Bytes, sshErr := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1",
-			fmt.Sprintf("sudo base64 %s", shellescape.Quote(guestPath))).Output()
-		if sshErr != nil || len(b64Bytes) == 0 {
-			if sshErr != nil {
-				return nil, sshErr
-			}
-			return nil, errors.New("empty ssh base64 output")
-		}
-		return base64.StdEncoding.DecodeString(strings.ReplaceAll(string(b64Bytes), "\n", ""))
-	}
-
-	decodedVml, err := readGuestBootFile("/boot/vmlinuz-" + kver)
-	if err != nil || len(decodedVml) < 1<<20 {
-		return
-	}
-	if err := writeFileAtomic(filepath.Join(kDir, KernelVmlinuz), decodedVml, 0o600); err != nil {
-		return
-	}
-	vmlHash := sha256.Sum256(decodedVml)
-
-	var irdHashHex string
-	if decodedIrd, irdErr := readGuestBootFile("/boot/initrd.img-" + kver); irdErr == nil && len(decodedIrd) > 100<<10 {
-		if err := writeFileAtomic(filepath.Join(kDir, KernelInitrd), decodedIrd, 0o600); err == nil {
-			h := sha256.Sum256(decodedIrd)
-			irdHashHex = hex.EncodeToString(h[:])
-		}
-	}
-
-	meta := BootKernelMeta{
-		KernelVersion: kver,
-		RootDevice:    rootArg,
-		Cmdline:       fmt.Sprintf("root=%s rw console=hvc0 quiet", rootArg),
-		VmlinuzSHA256: hex.EncodeToString(vmlHash[:]),
-		InitrdSHA256:  irdHashHex,
-		ExtractedAt:   time.Now().UTC(),
-	}
-	if raw, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = writeFileAtomic(metaPath, raw, 0o600)
-	}
-}
-
 const rawFileReadChunkBytes int64 = 16 << 20 // 16 MiB per RPC frame
 
 // readGuestFileRawViaRPC streams an allowlisted guest file (such as /boot/vmlinuz-*)
@@ -1336,28 +1227,29 @@ func dirExists(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-func copyDirCoW(src, dst string) error {
+func collectDirClonePairs(src, dst string) ([][2]string, error) {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var pairs [][2]string
 	for _, ent := range entries {
 		sp := filepath.Join(src, ent.Name())
 		dp := filepath.Join(dst, ent.Name())
 		if ent.IsDir() {
-			if err := copyDirCoW(sp, dp); err != nil {
-				return err
+			sub, err := collectDirClonePairs(sp, dp)
+			if err != nil {
+				return nil, err
 			}
+			pairs = append(pairs, sub...)
 			continue
 		}
-		if _, err := cowdisk.CloneDiskCoWOnly(sp, dp); err != nil {
-			if err := copySparseFile(sp, dp); err != nil {
-				return err
-			}
+		if ent.Type().IsRegular() {
+			pairs = append(pairs, [2]string{sp, dp})
 		}
 	}
-	return nil
+	return pairs, nil
 }

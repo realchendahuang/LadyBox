@@ -231,7 +231,7 @@ func TestBuildVZConfigDirectKernelISOAndPCIBudgetAndSaveRestorePrecheck(t *testi
 	}
 	defer ns.Close()
 
-	// 1. Without cached kernel/ -> EFI boot attaches cidata.iso (3 storage + 6 base + 6 mounts = 15 -> 13 hotplug = 28).
+	// 1. Without cached kernel/ -> EFI boot attaches cidata.iso (3 storage + 5 base [AudioOutput=false] + 6 mounts = 14 -> 14 hotplug = 28).
 	efiVmCfg, bootMode, _, cidataAttached, hotplugTags, err := assembleVZConfig(home, instDir, cfg, ns, nil)
 	if err != nil {
 		t.Fatalf("assembleVZConfig (efi) failed: %v", err)
@@ -242,8 +242,8 @@ func TestBuildVZConfigDirectKernelISOAndPCIBudgetAndSaveRestorePrecheck(t *testi
 	if gotStorage := len(efiVmCfg.StorageDevices()); gotStorage != 3 {
 		t.Fatalf("efi storage devices = %d, want 3 (root + userdata + cidata.iso)", gotStorage)
 	}
-	if len(hotplugTags) != 13 {
-		t.Fatalf("efi hotplugTags = %d, want 13 (28 - 15 non-hotplug)", len(hotplugTags))
+	if len(hotplugTags) != 14 {
+		t.Fatalf("efi hotplugTags = %d, want 14 (28 - 14 non-hotplug with AudioOutput=false)", len(hotplugTags))
 	}
 
 	// Verify vzConfigObjCPtr extracts non-nil VZVirtualMachineConfiguration* and CGo
@@ -253,7 +253,7 @@ func TestBuildVZConfigDirectKernelISOAndPCIBudgetAndSaveRestorePrecheck(t *testi
 	}
 	_ = validateVZSaveRestoreSupport(efiVmCfg)
 
-	// 2. Populate verified kernel/ -> direct-kernel skips cidata.iso (2 storage + 6 base + 6 mounts = 14 -> 14 hotplug = 28).
+	// 2. Populate verified kernel/ -> direct-kernel skips cidata.iso (2 storage + 5 base [AudioOutput=false] + 6 mounts = 13 -> 15 hotplug = 28).
 	kDir := filepath.Join(instDir, KernelDir)
 	if err := os.MkdirAll(kDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -292,8 +292,22 @@ func TestBuildVZConfigDirectKernelISOAndPCIBudgetAndSaveRestorePrecheck(t *testi
 	if gotStorage := len(dkVmCfg.StorageDevices()); gotStorage != 2 {
 		t.Fatalf("direct-kernel storage devices = %d, want 2 (cidata.iso skipped)", gotStorage)
 	}
-	if len(dkHotplugTags) != 14 {
-		t.Fatalf("direct-kernel hotplugTags = %d, want 14 (gained +1 slot from skipping cidata.iso)", len(dkHotplugTags))
+	if len(dkHotplugTags) != 15 {
+		t.Fatalf("direct-kernel hotplugTags = %d, want 15 (gained +1 from skipping cidata.iso and +1 from AudioOutput=false)", len(dkHotplugTags))
+	}
+
+	// 2b. Enabling AudioOutput consumes 1 PCI slot (15 -> 14 hotplug) and changes ConfigFingerprint.
+	audioCfg := *cfg
+	audioCfg.AudioOutput = true
+	if audioCfg.ConfigFingerprint() == cfg.ConfigFingerprint() {
+		t.Fatalf("expected ConfigFingerprint to differ when AudioOutput toggles")
+	}
+	_, _, _, _, audioHotplugTags, err := assembleVZConfig(home, instDir, &audioCfg, ns, nil)
+	if err != nil {
+		t.Fatalf("assembleVZConfig (AudioOutput=true) failed: %v", err)
+	}
+	if len(audioHotplugTags) != 14 {
+		t.Fatalf("AudioOutput=true direct-kernel hotplugTags = %d, want 14", len(audioHotplugTags))
 	}
 
 	// 3. Configuring > 20 static mounts exceeds 28 Virtio PCI slots -> buildVZConfig rejects upfront before Validate().

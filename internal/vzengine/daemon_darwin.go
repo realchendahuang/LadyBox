@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -225,19 +226,39 @@ func runHostAgent(homeDir, instName string) error {
 		return err
 	}
 
-	// Start dynamic memory balloon resource manager using persistent vsock RPC
-	// (zero-fork "resources.sample" with graceful "exec" fallback for legacy guestd).
-	if os.Getenv(cage.ConfigEnv) != "" {
-		stopResources = cage.StartResourceManager(
-			ctx,
-			instDir,
-			uint64(cfg.MemoryBytes),
-			cfg.CPUs,
-			machine.RPC().ReadGuestResources,
-			machine.SetMemoryTarget,
-		)
-		defer stopResources()
+	var resMu sync.Mutex
+	var resourcesStopped bool
+	var startResourcesOnce sync.Once
+	startResources := func() {
+		if os.Getenv(cage.ConfigEnv) == "" {
+			return
+		}
+		startResourcesOnce.Do(func() {
+			resMu.Lock()
+			defer resMu.Unlock()
+			if resourcesStopped {
+				return
+			}
+			stopResources = cage.StartResourceManager(
+				ctx,
+				instDir,
+				uint64(cfg.MemoryBytes),
+				cfg.CPUs,
+				machine.RPC().ReadGuestResources,
+				machine.SetMemoryTarget,
+			)
+		})
 	}
+	defer func() {
+		resMu.Lock()
+		resourcesStopped = true
+		stopFn := stopResources
+		stopResources = nil
+		resMu.Unlock()
+		if stopFn != nil {
+			stopFn()
+		}
+	}()
 
 	// Watch macOS IOKit system sleep/wake notifications so laptop lid wake
 	// immediately resynchronizes guest wall-clock time (works for both CLI & GUI).
@@ -265,9 +286,14 @@ func runHostAgent(homeDir, instName string) error {
 
 	var actionMu sync.Mutex
 	var suspended bool
+	var vsockReadyGate atomic.Bool
+	var bootstrapping atomic.Bool
+	if machine.Resumed() {
+		vsockReadyGate.Store(true)
+	}
 
 	mux := http.NewServeMux()
-	registerDaemonRoutes(mux, instName, cfg, machine, netstack, &actionMu, &suspended, triggerStop, logger)
+	registerDaemonRoutesWithGates(mux, instName, cfg, machine, netstack, &actionMu, &suspended, &vsockReadyGate, &bootstrapping, triggerStop, logger)
 	srv := &http.Server{Handler: mux}
 	go func() {
 		if err := srv.Serve(haLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -280,9 +306,18 @@ func runHostAgent(homeDir, instName string) error {
 		shutCancel()
 	}()
 
-	// If resumed from suspend, immediately trigger guest smooth clock sync via vsock!
 	if machine.Resumed() {
+		startResources()
 		go syncClockAfterResume(ctx, machine.RPC(), logger)
+		if cfg.DirectKernel {
+			go func() {
+				kCtx, kCancel := context.WithTimeout(ctx, 45*time.Second)
+				defer kCancel()
+				extractAndCacheGuestKernel(kCtx, homeDir, instDir, cfg, machine.RPC(), filepath.Join(instDir, SSHConfig), false, logger)
+			}()
+		}
+	} else {
+		go bootstrapColdBootGuest(ctx, homeDir, instDir, cfg, machine, netstack, &vsockReadyGate, &bootstrapping, startResources, logger)
 	}
 
 	// Wait for VM exit, OS signal, or API stop/suspend.
@@ -316,6 +351,22 @@ func registerDaemonRoutes(
 	netstack *Netstack,
 	actionMu *sync.Mutex,
 	suspended *bool,
+	triggerStop func(),
+	logger *slog.Logger,
+) {
+	registerDaemonRoutesWithGates(mux, instName, cfg, machine, netstack, actionMu, suspended, nil, nil, triggerStop, logger)
+}
+
+func registerDaemonRoutesWithGates(
+	mux *http.ServeMux,
+	instName string,
+	cfg *InstanceConfig,
+	machine *Machine,
+	netstack *Netstack,
+	actionMu *sync.Mutex,
+	suspended *bool,
+	vsockReadyGate *atomic.Bool,
+	bootstrapping *atomic.Bool,
 	triggerStop func(),
 	logger *slog.Logger,
 ) {
@@ -399,17 +450,26 @@ func registerDaemonRoutes(
 			return
 		}
 		var req struct {
-			HostAddr string `json:"host_addr"`
+			VsockPort uint32 `json:"vsock_port"`
+			HostAddr  string `json:"host_addr"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid request JSON")
 			return
 		}
-		if err := machine.Vsock().SetReverseTarget(req.HostAddr); err != nil {
+		port := req.VsockPort
+		if port == 0 {
+			port = VsockPortHostBridge
+		}
+		if err := machine.Vsock().SetReverseTargetForPort(port, req.HostAddr); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"host_addr": machine.Vsock().ReverseTarget()})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"vsock_port":      port,
+			"host_addr":       machine.Vsock().ReverseTargetForPort(port),
+			"reverse_targets": machine.Vsock().ReverseTargets(),
+		})
 	})
 
 	// 3. Per-account concurrent multi-exit egress routes.
@@ -450,27 +510,35 @@ func registerDaemonRoutes(
 		if router := netstack.AccountRouter(); router != nil {
 			routes = router.Routes()
 		}
-		// Quick non-blocking vsock readiness check (reuse persistent RPC stream when connected).
-		vsockReady := machine.RPC().IsConnected()
-		if !vsockReady {
-			probeCtx, cancel := context.WithTimeout(r.Context(), 150*time.Millisecond)
-			if c, err := machine.Vsock().Dial(probeCtx, VsockPortRPC); err == nil {
-				vsockReady = true
-				_ = c.Close()
+		// Quick non-blocking vsock readiness check, gated on synchronous cold-boot
+		// ws-sessiond hot-upgrade and mount/identity bootstrap completion.
+		gateOpen := vsockReadyGate == nil || vsockReadyGate.Load()
+		isBootstrapping := bootstrapping != nil && bootstrapping.Load()
+		vsockReady := false
+		if gateOpen {
+			vsockReady = machine.RPC().IsConnected()
+			if !vsockReady {
+				probeCtx, cancel := context.WithTimeout(r.Context(), 150*time.Millisecond)
+				if c, err := machine.Vsock().Dial(probeCtx, VsockPortRPC); err == nil {
+					vsockReady = true
+					_ = c.Close()
+				}
+				cancel()
 			}
-			cancel()
 		}
 		writeJSON(w, http.StatusOK, DaemonStatus{
-			Instance:      instName,
-			PID:           os.Getpid(),
-			Running:       true,
-			BootMode:      machine.BootMode(),
-			Resumed:       machine.Resumed(),
-			RosettaActive: machine.RosettaActive(),
-			SSHLocalPort:  netstack.SSHLocalPort(),
-			VsockReady:    vsockReady,
-			ReverseTarget: machine.Vsock().ReverseTarget(),
-			AccountRoutes: routes,
+			Instance:       instName,
+			PID:            os.Getpid(),
+			Running:        true,
+			BootMode:       machine.BootMode(),
+			Resumed:        machine.Resumed(),
+			RosettaActive:  machine.RosettaActive(),
+			SSHLocalPort:   netstack.SSHLocalPort(),
+			VsockReady:     vsockReady,
+			Bootstrapping:  isBootstrapping,
+			ReverseTarget:  machine.Vsock().ReverseTarget(),
+			ReverseTargets: machine.Vsock().ReverseTargets(),
+			AccountRoutes:  routes,
 		})
 	})
 

@@ -46,6 +46,7 @@ type InstanceConfig struct {
 	Rosetta         bool                    `json:"rosetta"`
 	FastSuspend     bool                    `json:"fast_suspend"`
 	DirectKernel    bool                    `json:"direct_kernel"`
+	AudioOutput     bool                    `json:"audio_output,omitempty"`
 	ImageURL        string                  `json:"image_url,omitempty"`
 	ImageDigest     string                  `json:"image_digest,omitempty"`
 }
@@ -98,6 +99,7 @@ func (c *InstanceConfig) ConfigFingerprint() string {
 		MAC             string       `json:"mac"`
 		Rosetta         bool         `json:"rosetta"`
 		DirectKernel    bool         `json:"direct_kernel"`
+		AudioOutput     bool         `json:"audio_output"`
 	}
 	mac := ""
 	if c.GuestIdentity != nil {
@@ -112,6 +114,7 @@ func (c *InstanceConfig) ConfigFingerprint() string {
 		MAC:             mac,
 		Rosetta:         c.Rosetta,
 		DirectKernel:    c.DirectKernel,
+		AudioOutput:     c.AudioOutput,
 	})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])

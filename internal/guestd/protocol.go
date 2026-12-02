@@ -10,6 +10,12 @@ import (
 
 const ProtocolVersion = 1
 
+const (
+	CapExecV2          = "exec_v2"
+	CapFileWriteAtomic = "file.write_atomic"
+	CapMaintBridge     = "maintbridge"
+)
+
 // Request is one NDJSON RPC frame from host to guestd.
 type Request struct {
 	ID     uint64          `json:"id"`
@@ -26,14 +32,29 @@ type Response struct {
 }
 
 type PingResult struct {
-	Protocol int    `json:"protocol"`
-	Version  string `json:"version"`
-	PID      int    `json:"pid"`
+	Protocol     int      `json:"protocol"`
+	Version      string   `json:"version"`
+	PID          int      `json:"pid"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// HasCapability reports whether PingResult advertises cap.
+func (p PingResult) HasCapability(cap string) bool {
+	for _, c := range p.Capabilities {
+		if c == cap {
+			return true
+		}
+	}
+	return false
 }
 
 type ExecRequest struct {
 	Script     string   `json:"script,omitempty"`
 	Cmd        []string `json:"cmd,omitempty"`
+	User       string   `json:"user,omitempty"`
+	Workdir    string   `json:"workdir,omitempty"`
+	Env        []string `json:"env,omitempty"`
+	Stdin      []byte   `json:"stdin,omitempty"`
 	TimeoutSec int      `json:"timeout_sec,omitempty"`
 	MaxStdout  int      `json:"max_stdout,omitempty"`
 	MaxStderr  int      `json:"max_stderr,omitempty"`
@@ -213,6 +234,22 @@ type FileReadRawResult struct {
 	SHA256     string `json:"sha256"`
 	Size       int64  `json:"size"`
 	EOF        bool   `json:"eof"`
+}
+
+// FileWriteAtomicMaxBytes is the maximum payload size for "file.write_atomic" (24 MiB).
+const FileWriteAtomicMaxBytes = 24 << 20
+
+// FileWriteAtomicRequest writes Data atomically to an allowlisted guest path.
+type FileWriteAtomicRequest struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+	Mode uint32 `json:"mode,omitempty"`
+}
+
+// FileWriteAtomicResult reports the written byte count and SHA-256 digest.
+type FileWriteAtomicResult struct {
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
 }
 
 // Native AF_VSOCK interactive PTY frame types ([1B type][4B big-endian length][payload]).

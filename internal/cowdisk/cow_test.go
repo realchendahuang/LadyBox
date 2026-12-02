@@ -179,3 +179,37 @@ func TestIsQCOW2AndAtomicReplace(t *testing.T) {
 		t.Fatalf("replaced content = %q", string(got))
 	}
 }
+
+func TestCloneFilesBatchContext(t *testing.T) {
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	dstDir := filepath.Join(dir, "dst")
+	_ = os.MkdirAll(filepath.Join(srcDir, "kernel"), 0o700)
+
+	files := map[string][]byte{
+		"disk":              bytes.Repeat([]byte("D"), 8192),
+		"vz-efi":            []byte("EFI-VARS-PAYLOAD"),
+		"kernel/vmlinuz":    bytes.Repeat([]byte("K"), 4096),
+		"kernel/initrd.img": bytes.Repeat([]byte("I"), 2048),
+		"kernel/boot.json":  []byte(`{"kernel_version":"6.12"}`),
+	}
+	var pairs [][2]string
+	for rel, content := range files {
+		sp := filepath.Join(srcDir, rel)
+		dp := filepath.Join(dstDir, rel)
+		if err := os.WriteFile(sp, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pairs = append(pairs, [2]string{sp, dp})
+	}
+
+	if err := CloneFilesBatchContext(context.Background(), pairs); err != nil {
+		t.Fatalf("CloneFilesBatchContext: %v", err)
+	}
+	for rel, want := range files {
+		got, err := os.ReadFile(filepath.Join(dstDir, rel))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("cloned %s mismatch: err=%v", rel, err)
+		}
+	}
+}

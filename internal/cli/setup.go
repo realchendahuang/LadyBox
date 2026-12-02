@@ -22,6 +22,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/version"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 const setupUsage = "Usage: agent-vm setup [--disk GB] [--memory GB] [--cpus N] [--preinstall=LIST]"
@@ -539,6 +540,19 @@ func (e *app) canResumeBuilding(previous *vm.Instance, cpus, memory, disk int) b
 	return previous.CPUs == cpus && previous.Memory == int64(memory)<<30 && previous.Disk == int64(disk)<<30
 }
 
+// stopVMCold performs a clean cold ACPI shutdown of name (never triggering
+// FastSuspend memory freezing that would leave a dirty ext4 journal on a template
+// disk), while preserving the exact Backend Stop + Get call sequence expected by tests.
+func (e *app) stopVMCold(ctx context.Context, name string) bool {
+	b, err := e.backend()
+	if err != nil {
+		return false
+	}
+	_ = b.Stop(vzengine.WithColdStop(ctx), name)
+	inst, err := b.Get(ctx, name)
+	return err == nil && inst.Status == vm.Stopped
+}
+
 // buildBase makes the base template: built as `building` (created, booted,
 // provisioned by the setup script and the user's, stopped), then swapped in
 // for the base and marked as ready. A setup that fails before the swap
@@ -580,7 +594,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	if isLadyBoxMode() {
 		if previous, err := b.Get(ctx, building); err == nil && e.canResumeBuilding(previous, cpus, memory, disk) {
 			if previous.Status == vm.Running {
-				resume = e.stopVM(ctx, building)
+				resume = e.stopVMCold(ctx, building)
 			} else {
 				resume = previous.Status == vm.Stopped
 			}
@@ -629,7 +643,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	stopBase := func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_ = b.Stop(stopCtx, building)
+		_ = b.Stop(vzengine.WithColdStop(stopCtx), building)
 	}
 
 	fmt.Fprintln(e.io.Stdout, "Creating base VM...")
@@ -690,8 +704,15 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		}
 	}
 
-	// Ready only once stopped: Lima clones only a stopped instance.
-	if !e.stopVM(ctx, building) {
+	// Synchronously extract/refresh building/kernel/ before cold-stopping so the
+	// cloned base template is guaranteed to have a verified direct-boot kernel
+	// matching any kernel/initramfs updates applied during setup.
+	kernelCtx, cancelKernel := context.WithTimeout(ctx, 25*time.Second)
+	_ = vzengine.SyncKernelCache(kernelCtx, filepath.Join(LimaHome(e.state), building))
+	cancelKernel()
+
+	// Ready only once cold-stopped (cleanly unmounting ext4 root disk without FastSuspend).
+	if !e.stopVMCold(ctx, building) {
 		fmt.Fprintf(e.io.Stderr, "Error: the new base VM is set up but did not stop: '%s stop %s', then '%s setup' again. The base from before is untouched.\n", Command, building, Command)
 		return 1
 	}

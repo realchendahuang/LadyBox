@@ -16,6 +16,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/vm/vmtest"
 	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 // setupRun runs setup against a fake, with the host's prerequisites taken
@@ -535,5 +536,34 @@ func TestSetupBaseSlimsGuestAndPrunesBaseTemplateArtifacts(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(baseDir, kept)); err != nil {
 			t.Errorf("expected essential base asset %s to be preserved, got err=%v", kept, err)
 		}
+	}
+}
+
+type coldStopObservingBackend struct {
+	*vmtest.Fake
+	stopColdFlags []bool
+}
+
+func (b *coldStopObservingBackend) Stop(ctx context.Context, name string) error {
+	b.stopColdFlags = append(b.stopColdFlags, vzengine.IsColdStop(ctx))
+	return b.Fake.Stop(ctx, name)
+}
+
+func TestSetupStopsBuildingWithColdStopContextPreservingCallLog(t *testing.T) {
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+	te := newTestEnv(t, vmtest.New())
+	obs := &coldStopObservingBackend{Fake: te.fake}
+	te.newBack = func() (vm.Backend, error) { return obs, nil }
+
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+		t.Fatalf("setup failed (%d): %s", code, te.out())
+	}
+	if len(obs.stopColdFlags) == 0 || !obs.stopColdFlags[0] {
+		t.Fatalf("expected setup to stop base-building with ColdStop=true, got %v", obs.stopColdFlags)
+	}
+	const wantPrefix = "delete base-building\ncreate base-building template:debian-13\nstart base-building\nshell base-building bash -l\nstop base-building\ndelete base\nclone base-building base\ndelete base-building"
+	if !strings.HasPrefix(te.fake.CallLog(), wantPrefix) {
+		t.Fatalf("CallLog order broken:\n%s", te.fake.CallLog())
 	}
 }

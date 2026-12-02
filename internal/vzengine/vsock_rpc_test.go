@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestd"
@@ -358,8 +361,11 @@ func TestBuildCIDataISOIncludesVsockPTYFlag(t *testing.T) {
 	if !strings.Contains(ud, "Description=Native Vsock Control Daemon") || strings.Contains(ud, "LadyBox Native Vsock") {
 		t.Fatalf("expected neutral ws-sessiond.service description in cidata user-data")
 	}
-	if !strings.Contains(wsSessiondServiceUnit, "--vsock-pty 9003") {
-		t.Fatalf("expected wsSessiondServiceUnit to enable --vsock-pty 9003")
+	if !strings.Contains(wsSessiondServiceUnit, "--vsock-pty 9003") || !strings.Contains(wsSessiondServiceUnit, "--vsock-maintbridge 18961") {
+		t.Fatalf("expected wsSessiondServiceUnit to enable --vsock-pty 9003 and --vsock-maintbridge 18961")
+	}
+	if !strings.Contains(ud, "--vsock-maintbridge 18961") {
+		t.Fatalf("expected cidata user-data to enable --vsock-maintbridge 18961")
 	}
 	if !strings.Contains(wsSessiondServiceUnit, "Description=Native Vsock Control Daemon") || strings.Contains(strings.ToLower(wsSessiondServiceUnit), "ladybox") {
 		t.Fatalf("expected neutral wsSessiondServiceUnit description without brand leak")
@@ -651,4 +657,324 @@ func TestSetVsockReverseTargetKeepAliveAndDialGuestTCPViaVsock(t *testing.T) {
 	if !bytes.Equal(gotEcho, echoPayload) {
 		t.Fatalf("echo = %q, want %q", string(gotEcho), string(echoPayload))
 	}
+}
+
+func TestVsockSCMRightsZeroRelayPassAndFallbacks(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("/tmp", "vz-scm-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+
+	// Simulated guest vsock endpoint using real AF_UNIX SOCK_STREAM socketpairs.
+	bridge := NewVsockBridge(nil, nil)
+	defer bridge.Close()
+
+	var dialFDCalls atomic.Int32
+	bridge.dialFDFn = func(ctx context.Context, port uint32) (int, error) {
+		dialFDCalls.Add(1)
+		fds, spErr := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if spErr != nil {
+			return -1, spErr
+		}
+		unix.CloseOnExec(fds[0])
+		unix.CloseOnExec(fds[1])
+		guestFile := os.NewFile(uintptr(fds[1]), "mock-guest-vsock")
+		guestConn, fcErr := net.FileConn(guestFile)
+		_ = guestFile.Close()
+		if fcErr != nil {
+			_ = unix.Close(fds[0])
+			return -1, fcErr
+		}
+		go func(c net.Conn, p uint32) {
+			defer c.Close()
+			_, _ = fmt.Fprintf(c, "PORT=%d\n", p)
+			_, _ = io.Copy(c, c)
+		}(guestConn, port)
+		return fds[0], nil
+	}
+
+	// 1. Unix ha.sock end-to-end SCM_RIGHTS zero-relay FD passing.
+	sockPath := filepath.Join(tmpDir, HostAgentSock)
+	rawLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var activeHASockConns atomic.Int32
+	ln := &trackingListener{
+		Listener: rawLn,
+		onOpen:   func() { activeHASockConns.Add(1) },
+		onClose:  func() { activeHASockConns.Add(-1) },
+	}
+	defer ln.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vsock/connect", bridge.HandleConnectHTTP)
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	conn, err := DialVsockViaHASock(context.Background(), sockPath, VsockPortRPC)
+	if err != nil {
+		t.Fatalf("DialVsockViaHASock (SCM_RIGHTS) failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Verify ha.sock carrier connection was closed immediately while direct vsock stream stays alive!
+	deadline := time.Now().Add(time.Second)
+	for activeHASockConns.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := activeHASockConns.Load(); got != 0 {
+		t.Fatalf("expected 0 resident ha.sock connections after SCM_RIGHTS pass, got %d", got)
+	}
+
+	br := bufio.NewReader(conn)
+	hdr, err := br.ReadString('\n')
+	if err != nil || hdr != "PORT=9001\n" {
+		t.Fatalf("unexpected direct stream header: %q (err=%v)", hdr, err)
+	}
+	payload := bytes.Repeat([]byte("scm-rights-zero-copy-"), 4096)
+	go func() { _, _ = conn.Write(payload) }()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(br, got); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("direct SCM_RIGHTS roundtrip mismatch: err=%v", err)
+	}
+
+	// 2. Fallback on non-Unix TCP transport (httptest.Server) with identical HandleConnectHTTP + dialVsockOverConn.
+	tcpSrv := httptest.NewServer(http.HandlerFunc(bridge.HandleConnectHTTP))
+	defer tcpSrv.Close()
+
+	tcpRaw, err := net.Dial("tcp", tcpSrv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackConn, err := dialVsockOverConn(context.Background(), tcpRaw, VsockPortPTY)
+	if err != nil {
+		t.Fatalf("non-Unix TCP fallback failed: %v", err)
+	}
+	defer fallbackConn.Close()
+
+	fbReader := bufio.NewReader(fallbackConn)
+	fbHdr, err := fbReader.ReadString('\n')
+	if err != nil || fbHdr != "PORT=9003\n" {
+		t.Fatalf("unexpected TCP fallback header: %q (err=%v)", fbHdr, err)
+	}
+
+	// 3. Orphan FD leak guard: extra FDs or zero-byte/error ReadMsgUnix must close received FDs promptly.
+	t.Run("orphan_fd_closed_on_extra_rights_or_missing_fd", func(t *testing.T) {
+		sp, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cFile := os.NewFile(uintptr(sp[0]), "c")
+		sFile := os.NewFile(uintptr(sp[1]), "s")
+		ucClient, _ := net.FileConn(cFile)
+		ucServer, _ := net.FileConn(sFile)
+		_ = cFile.Close()
+		_ = sFile.Close()
+		defer ucClient.Close()
+		defer ucServer.Close()
+
+		// Send 2 FDs in a single SCM_RIGHTS message; second FD must be closed immediately by receiver.
+		fdPair1, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fdPair2, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unix.Close(fdPair1[1])
+		defer unix.Close(fdPair2[1])
+
+		rights := unix.UnixRights(fdPair1[0], fdPair2[0])
+		_, _, err = ucServer.(*net.UnixConn).WriteMsgUnix([]byte{1}, rights, nil)
+		_ = unix.Close(fdPair1[0])
+		_ = unix.Close(fdPair2[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		keptFD, err := receiveVsockSCMFD(ucClient.(*net.UnixConn))
+		if err != nil {
+			t.Fatalf("receiveVsockSCMFD failed: %v", err)
+		}
+		defer unix.Close(keptFD)
+
+		// Peer of fdPair2[1] must observe immediate EOF because orphan fdPair2[0] copy was closed!
+		p2Peer := os.NewFile(uintptr(fdPair2[1]), "p2-peer")
+		p2Conn, _ := net.FileConn(p2Peer)
+		_ = p2Peer.Close()
+		defer p2Conn.Close()
+		_ = p2Conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		var one [1]byte
+		if _, rErr := p2Conn.Read(one[:]); rErr != io.EOF {
+			t.Fatalf("expected extra received FD to be closed (EOF on peer), got err=%v", rErr)
+		}
+	})
+}
+
+func TestMultiPortVsockReverseTargetsIsolationAndForwarding(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("/tmp", "vz-rev-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+
+	// Start two independent host loopback servers: HostBridge (18970) and MaintBridge (18961).
+	startEchoTagServer := func(tag string) string {
+		ln, lErr := net.Listen("tcp", "127.0.0.1:0")
+		if lErr != nil {
+			t.Fatal(lErr)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, aErr := ln.Accept()
+				if aErr != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					_, _ = io.WriteString(conn, tag+"\n")
+				}(c)
+			}
+		}()
+		return ln.Addr().String()
+	}
+
+	hostBridgeAddr := startEchoTagServer("HOSTBRIDGE-18970")
+	maintBridgeAddr := startEchoTagServer("MAINTBRIDGE-18961")
+
+	bridge := NewVsockBridge(nil, nil)
+	defer bridge.Close()
+
+	sockPath := filepath.Join(tmpDir, HostAgentSock)
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vsock/reverse-target", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			VsockPort uint32 `json:"vsock_port"`
+			HostAddr  string `json:"host_addr"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		port := req.VsockPort
+		if port == 0 {
+			port = VsockPortHostBridge
+		}
+		if err := bridge.SetReverseTargetForPort(port, req.HostAddr); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"vsock_port":      port,
+			"host_addr":       bridge.ReverseTargetForPort(port),
+			"reverse_targets": bridge.ReverseTargets(),
+		})
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	// Set default 18970 via SetVsockReverseTarget and 18961 via SetVsockReverseTargetForPort(instDir, ...).
+	if err := SetVsockReverseTarget(context.Background(), sockPath, hostBridgeAddr); err != nil {
+		t.Fatalf("SetVsockReverseTarget(18970): %v", err)
+	}
+	if err := SetVsockReverseTargetForPort(tmpDir, VsockPortMaintBridge, maintBridgeAddr); err != nil {
+		t.Fatalf("SetVsockReverseTargetForPort(18961): %v", err)
+	}
+
+	if got := bridge.ReverseTarget(); got != hostBridgeAddr {
+		t.Fatalf("ReverseTarget(18970) = %q, want %q", got, hostBridgeAddr)
+	}
+	if got := bridge.ReverseTargetForPort(VsockPortMaintBridge); got != maintBridgeAddr {
+		t.Fatalf("ReverseTargetForPort(18961) = %q, want %q", got, maintBridgeAddr)
+	}
+
+	// Verify live FD forwarding for both ports concurrently without cross-talk.
+	verifyPortForward := func(port uint32, wantLine string) {
+		sp, spErr := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if spErr != nil {
+			t.Fatal(spErr)
+		}
+		clientFile := os.NewFile(uintptr(sp[0]), "guest-rev")
+		clientConn, fcErr := net.FileConn(clientFile)
+		_ = clientFile.Close()
+		if fcErr != nil {
+			_ = unix.Close(sp[1])
+			t.Fatal(fcErr)
+		}
+		defer clientConn.Close()
+
+		var fwdDone sync.WaitGroup
+		fwdDone.Add(1)
+		go func() {
+			defer fwdDone.Done()
+			bridge.forwardReverseFD(port, sp[1])
+		}()
+		line, rErr := bufio.NewReader(clientConn).ReadString('\n')
+		_ = clientConn.Close()
+		fwdDone.Wait()
+		if rErr != nil || strings.TrimSpace(line) != wantLine {
+			t.Fatalf("reverse port %d got %q (err=%v), want %q", port, line, rErr, wantLine)
+		}
+	}
+	verifyPortForward(VsockPortHostBridge, "HOSTBRIDGE-18970")
+	verifyPortForward(VsockPortMaintBridge, "MAINTBRIDGE-18961")
+
+	// Clearing 18961 must NEVER clear 18970!
+	if err := SetVsockReverseTargetForPort(tmpDir, VsockPortMaintBridge, ""); err != nil {
+		t.Fatalf("clear 18961 failed: %v", err)
+	}
+	if bridge.ReverseTargetForPort(VsockPortMaintBridge) != "" {
+		t.Fatalf("expected 18961 target cleared")
+	}
+	if bridge.ReverseTarget() != hostBridgeAddr {
+		t.Fatalf("clearing 18961 clobbered 18970 target: got %q", bridge.ReverseTarget())
+	}
+	verifyPortForward(VsockPortHostBridge, "HOSTBRIDGE-18970")
+}
+
+type trackingListener struct {
+	net.Listener
+	onOpen  func()
+	onClose func()
+}
+
+func (l *trackingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if l.onOpen != nil {
+		l.onOpen()
+	}
+	return &trackingConn{Conn: c, onClose: l.onClose}, nil
+}
+
+type trackingConn struct {
+	net.Conn
+	closeOnce sync.Once
+	onClose   func()
+}
+
+func (c *trackingConn) Unwrap() net.Conn {
+	return c.Conn
+}
+
+func (c *trackingConn) Close() error {
+	err := c.Conn.Close()
+	c.closeOnce.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
+	return err
 }

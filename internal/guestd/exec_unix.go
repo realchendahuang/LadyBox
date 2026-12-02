@@ -9,7 +9,14 @@ import (
 )
 
 func configureExecProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureExecProcessGroupWithCred(cmd, nil)
+}
+
+func configureExecProcessGroupWithCred(cmd *exec.Cmd, cred *syscall.Credential) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Setpgid:    true,
+		Credential: cred,
+	}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil

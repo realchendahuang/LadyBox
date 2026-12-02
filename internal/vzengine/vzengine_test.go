@@ -5,10 +5,14 @@ package vzengine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -519,5 +523,300 @@ exit 9
 				t.Fatalf("SIGWINCH resize propagation failed: code=%d err=%v out=%q", codeW, wErr, winchOut.String())
 			}
 		}
+	}
+}
+
+func TestEngineShellNonTTYExecV2FastPathAndLegacyFallback(t *testing.T) {
+	shortHome, err := os.MkdirTemp("/tmp", "vzx2-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortHome) })
+
+	curUser, err := user.Current()
+	if err != nil || curUser == nil || curUser.Username == "" {
+		t.Skip("current OS user unavailable")
+	}
+
+	instDir := filepath.Join(shortHome, "vm-x2")
+	workDir := filepath.Join(shortHome, "proj")
+	_ = os.MkdirAll(instDir, 0o700)
+	_ = os.MkdirAll(workDir, 0o755)
+	realWorkDir, _ := filepath.EvalSymlinks(workDir)
+	if realWorkDir == "" {
+		realWorkDir = workDir
+	}
+
+	if err := SaveInstanceConfig(instDir, &InstanceConfig{
+		Name:         "vm-x2",
+		WorkUser:     curUser.Username,
+		WorkHome:     curUser.HomeDir,
+		SSHLocalPort: 24567,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePIDFile(filepath.Join(instDir, HostAgentPID), os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake ssh in PATH: must NOT be called when exec_v2 is supported, MUST be called on legacy fallback.
+	binDir := filepath.Join(shortHome, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	var sshMarkerPath = filepath.Join(shortHome, "ssh-called.txt")
+	fakeSSH := filepath.Join(binDir, "ssh")
+	sshScript := "#!/bin/sh\ncat > " + sshMarkerPath + "\nprintf 'LEGACY_SSH_FALLBACK'\nexit 19\n"
+	if err := os.WriteFile(fakeSSH, []byte(sshScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Start mock ha.sock serving live guestd.ServeStream over SCM_RIGHTS on port 9001.
+	var advertiseExecV2 atomic.Bool
+	advertiseExecV2.Store(true)
+	var rpcHits atomic.Int32
+
+	bridge := NewVsockBridge(nil, nil)
+	defer bridge.Close()
+	bridge.dialFDFn = func(ctx context.Context, port uint32) (int, error) {
+		if port != VsockPortRPC {
+			return -1, errors.New("unexpected vsock port")
+		}
+		rpcHits.Add(1)
+		sp, spErr := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		if spErr != nil {
+			return -1, spErr
+		}
+		syscall.CloseOnExec(sp[0])
+		syscall.CloseOnExec(sp[1])
+		srvFile := os.NewFile(uintptr(sp[1]), "srv")
+		srvConn, fcErr := net.FileConn(srvFile)
+		_ = srvFile.Close()
+		if fcErr != nil {
+			_ = syscall.Close(sp[0])
+			return -1, fcErr
+		}
+		if advertiseExecV2.Load() {
+			go func() {
+				defer srvConn.Close()
+				_ = guestd.ServeStream(context.Background(), srvConn, srvConn)
+			}()
+		} else {
+			go serveMockGuestdNDJSON(srvConn, func(req guestd.Request) (any, error) {
+				if req.Method == "ping" {
+					// Legacy ws-sessiond without Capabilities ("exec_v2")
+					return guestd.PingResult{Protocol: 1, Version: "0.1.0-legacy", PID: 99}, nil
+				}
+				return nil, errors.New("unexpected method")
+			})
+		}
+		return sp[0], nil
+	}
+
+	haSock := filepath.Join(instDir, HostAgentSock)
+	ln, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vz/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"instance":"vm-x2","pid":1,"running":true,"ssh_local_port":24567,"vsock_ready":true}`))
+	})
+	mux.HandleFunc("/v1/vsock/connect", bridge.HandleConnectHTTP)
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	eng := NewEngine(shortHome, shortHome)
+
+	// 1. Modern ws-sessiond (exec_v2): piped Stdin + Stdout + Stderr + Workdir executes via AF_VSOCK:9001 with ZERO ssh fork!
+	var stdout, stderr bytes.Buffer
+	code, err := eng.Shell(context.Background(), "vm-x2", ShellRequest{
+		Workdir: realWorkDir,
+		Args:    []string{"sh", "-c", `in=$(cat); printf 'OUT:%s:%s' "$(pwd -P)" "$in"; printf 'ERR_MSG' >&2; exit 5`},
+		Stdin:   strings.NewReader("probe-payload"),
+		Stdout:  &stdout,
+		Stderr:  &stderr,
+	})
+	if err != nil || code != 5 {
+		t.Fatalf("exec_v2 Shell = (code=%d, err=%v), want (5, nil)", code, err)
+	}
+	if stdout.String() != "OUT:"+realWorkDir+":probe-payload" || stderr.String() != "ERR_MSG" {
+		t.Fatalf("exec_v2 output mismatch: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if _, statErr := os.Stat(sshMarkerPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected external ssh NOT to be invoked when exec_v2 is supported")
+	}
+
+	// 2. Legacy ws-sessiond (no exec_v2 capability): seamlessly falls back to ssh with intact Stdin!
+	advertiseExecV2.Store(false)
+	var fbOut bytes.Buffer
+	codeFB, errFB := eng.Shell(context.Background(), "vm-x2", ShellRequest{
+		Args:   []string{"cat"},
+		Stdin:  strings.NewReader("preserved-stdin-for-ssh"),
+		Stdout: &fbOut,
+		Stderr: &fbOut,
+	})
+	if errFB != nil || codeFB != 19 || fbOut.String() != "LEGACY_SSH_FALLBACK" {
+		t.Fatalf("legacy fallback failed: code=%d err=%v out=%q", codeFB, errFB, fbOut.String())
+	}
+	gotSSHStdin, _ := os.ReadFile(sshMarkerPath)
+	if string(gotSSHStdin) != "preserved-stdin-for-ssh" {
+		t.Fatalf("expected full Stdin preserved on ssh fallback, got %q", string(gotSSHStdin))
+	}
+}
+
+func TestColdBootInitScriptKernelCmdlineAndBaseKernelBackfill(t *testing.T) {
+	// 1. Validate DirectKernel cmdline normalization & flags.
+	cmd := normalizeDirectKernelCmdline("root=PARTUUID=1234 rw console=hvc0 quiet", "PARTUUID=1234")
+	for _, flag := range []string{"loglevel=3", "systemd.show_status=auto", "rd.udev.log_level=3", "audit=0", "nowatchdog"} {
+		if !strings.Contains(cmd, flag) {
+			t.Fatalf("normalized cmdline %q missing %q", cmd, flag)
+		}
+	}
+	// Idempotent second pass must not duplicate flags.
+	if cmd2 := normalizeDirectKernelCmdline(cmd, "PARTUUID=1234"); cmd2 != cmd {
+		t.Fatalf("normalizeDirectKernelCmdline not idempotent: %q != %q", cmd2, cmd)
+	}
+
+	// 2. Validate buildColdBootInstanceInitScript bash syntax, brand neutrality, and required steps.
+	cfg := &InstanceConfig{
+		Name:            "ws-proj",
+		WorkUser:        "dev",
+		WorkHome:        "/home/dev",
+		BrowserUser:     "webuser",
+		BrowserHome:     "/home/webuser",
+		AdditionalDisks: []string{"userdata-1a2b3c4d"},
+		Rosetta:         true,
+	}
+	script := buildColdBootInstanceInitScript(cfg)
+	if strings.Contains(strings.ToLower(script), "ladybox") || strings.Contains(script, "lb-") {
+		t.Fatalf("cold-boot init script leaked brand identifier:\n%s", script)
+	}
+	for _, must := range []string{
+		"/dev/disk/by-id/virtio-lima-userdata-1a2b3c4d",
+		"mkfs.ext4 -F -L",
+		"/etc/workbench/userdata-homes.env",
+		"mount --bind",
+		"/mnt/rosetta",
+		"/etc/cloud/cloud-init.disabled",
+	} {
+		if !strings.Contains(script, must) {
+			t.Fatalf("cold-boot init script missing %q", must)
+		}
+	}
+	shCheck := exec.Command("bash", "-n")
+	shCheck.Stdin = strings.NewReader(script)
+	if out, err := shCheck.CombinedOutput(); err != nil {
+		t.Fatalf("buildColdBootInstanceInitScript invalid bash syntax: %v\n%s", err, out)
+	}
+
+	// 3. Validate atomic backfill of missing ../base/kernel/ from a workspace instance.
+	home := t.TempDir()
+	baseDir := filepath.Join(home, "base")
+	wsDir := filepath.Join(home, "workspace-1")
+	_ = os.MkdirAll(baseDir, 0o700)
+	_ = os.MkdirAll(filepath.Join(wsDir, KernelDir), 0o700)
+	_ = SaveInstanceConfig(baseDir, &InstanceConfig{Name: "base", DirectKernel: true})
+
+	vml := bytes.Repeat([]byte("VMLINUZ"), 1024)
+	ird := bytes.Repeat([]byte("INITRD"), 1024)
+	_ = os.WriteFile(filepath.Join(wsDir, KernelDir, KernelVmlinuz), vml, 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, KernelDir, KernelInitrd), ird, 0o600)
+	vSum, _ := fileSHA256(filepath.Join(wsDir, KernelDir, KernelVmlinuz))
+	iSum, _ := fileSHA256(filepath.Join(wsDir, KernelDir, KernelInitrd))
+	metaRaw := `{"kernel_version":"6.12.0-arm64","root_device":"PARTUUID=abcd","cmdline":"` + formatDirectKernelCmdline("PARTUUID=abcd") + `","vmlinuz_sha256":"` + vSum + `","initrd_sha256":"` + iSum + `"}`
+	_ = os.WriteFile(filepath.Join(wsDir, KernelDir, KernelMetaFile), []byte(metaRaw), 0o600)
+
+	backfillBaseKernelIfMissing(context.Background(), home, wsDir, nil)
+
+	gotMeta, err := loadVerifiedKernelMeta(
+		filepath.Join(baseDir, KernelDir, KernelMetaFile),
+		filepath.Join(baseDir, KernelDir, KernelVmlinuz),
+		filepath.Join(baseDir, KernelDir, KernelInitrd),
+	)
+	if err != nil || gotMeta.KernelVersion != "6.12.0-arm64" {
+		t.Fatalf("expected ../base/kernel/ atomically backfilled and verified, got meta=%+v err=%v", gotMeta, err)
+	}
+}
+
+func TestEnsureGuestSessiondViaRPCHotUpgradeAndReconnect(t *testing.T) {
+	binPayload := []byte("\x7fELF-mock-upgraded-ws-sessiond")
+	unitPayload := wsSessiondServiceUnit
+
+	var currentPID atomic.Int32
+	currentPID.Store(101)
+	var writtenBin atomic.Value
+	var writtenUnit atomic.Value
+	writtenBin.Store([]byte("stale"))
+	writtenUnit.Store([]byte("stale-unit"))
+
+	rpc := newPersistentVsockRPC(func(ctx context.Context) (net.Conn, error) {
+		c, s := net.Pipe()
+		pidSnap := int(currentPID.Load())
+		go serveMockGuestdNDJSON(s, func(req guestd.Request) (any, error) {
+			switch req.Method {
+			case "ping":
+				return guestd.PingResult{
+					Protocol:     1,
+					Version:      "0.1.8",
+					PID:          pidSnap,
+					Capabilities: []string{guestd.CapExecV2, guestd.CapFileWriteAtomic, guestd.CapMaintBridge},
+				}, nil
+			case "file.write_atomic":
+				var wr guestd.FileWriteAtomicRequest
+				if err := json.Unmarshal(req.Params, &wr); err != nil {
+					return nil, err
+				}
+				switch wr.Path {
+				case "/usr/local/libexec/ws-sessiond":
+					writtenBin.Store(append([]byte(nil), wr.Data...))
+				case "/etc/systemd/system/ws-sessiond.service":
+					writtenUnit.Store(append([]byte(nil), wr.Data...))
+				default:
+					return nil, errors.New("unexpected atomic write path")
+				}
+				sum := sha256.Sum256(wr.Data)
+				return guestd.FileWriteAtomicResult{
+					Bytes:  len(wr.Data),
+					SHA256: hex.EncodeToString(sum[:]),
+				}, nil
+			case "exec":
+				var er guestd.ExecRequest
+				_ = json.Unmarshal(req.Params, &er)
+				if strings.Contains(er.Script, "sha256sum /usr/local/libexec/ws-sessiond") {
+					bSum := sha256.Sum256(writtenBin.Load().([]byte))
+					uSum := sha256.Sum256(writtenUnit.Load().([]byte))
+					return guestd.ExecResult{
+						Code:   0,
+						Stdout: []byte(hex.EncodeToString(bSum[:]) + "\n" + hex.EncodeToString(uSum[:]) + "\n"),
+					}, nil
+				}
+				if strings.Contains(er.Script, "systemctl restart ws-sessiond.service") {
+					currentPID.Store(202)
+					return guestd.ExecResult{Code: 0}, nil
+				}
+				return guestd.ExecResult{Code: 0}, nil
+			default:
+				return nil, errors.New("unknown method")
+			}
+		})
+		return c, nil
+	})
+	defer rpc.Close()
+
+	if err := ensureGuestSessiondViaRPC(context.Background(), rpc, binPayload, unitPayload, nil); err != nil {
+		t.Fatalf("ensureGuestSessiondViaRPC failed: %v", err)
+	}
+	if !bytes.Equal(writtenBin.Load().([]byte), binPayload) {
+		t.Fatalf("binary not updated atomically")
+	}
+	if string(writtenUnit.Load().([]byte)) != unitPayload {
+		t.Fatalf("systemd unit not updated atomically")
+	}
+	var pingAfter guestd.PingResult
+	if err := rpc.Call(context.Background(), "ping", nil, &pingAfter); err != nil || pingAfter.PID != 202 {
+		t.Fatalf("expected rpc reconnected to restarted PID 202, got %+v (err=%v)", pingAfter, err)
 	}
 }

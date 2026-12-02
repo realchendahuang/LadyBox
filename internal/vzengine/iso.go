@@ -279,7 +279,7 @@ Before=network.target ssh.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-pty 9003
+ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-maintbridge 18961 --vsock-pty 9003
 Restart=always
 RestartSec=1
 

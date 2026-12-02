@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -414,13 +415,189 @@ func TestEmbeddedBinaryIsLinuxARM64ELF(t *testing.T) {
 	// Verify new flags/RPCs are compiled into the embedded Linux binary.
 	for _, marker := range []string{
 		"vsock-pty",
+		"vsock-maintbridge",
 		"writePTYFrame",
 		"incomplete /proc/vmstat: missing oom_kill",
 		"/proc/sys/vm/drop_caches",
 		"invalid file.read_raw request",
+		"invalid file.write_atomic request",
+		"exec_v2",
 	} {
 		if !bytes.Contains(bin, []byte(marker)) {
 			t.Fatalf("embedded ws-sessiond binary missing expected symbol/string %q", marker)
 		}
+	}
+}
+
+func TestPingCapabilitiesAndExecV2StdinWorkdirEnvUser(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	go func() {
+		_ = ServeStream(ctx, serverConn, serverConn)
+	}()
+
+	client := NewClient(clientConn, clientConn, clientConn)
+	defer client.Close()
+
+	var ping PingResult
+	if err := client.Call(ctx, "ping", nil, &ping); err != nil {
+		t.Fatalf("ping failed: %v", err)
+	}
+	for _, wantCap := range []string{CapExecV2, CapFileWriteAtomic, CapMaintBridge} {
+		if !ping.HasCapability(wantCap) {
+			t.Fatalf("ping capabilities %v missing %q", ping.Capabilities, wantCap)
+		}
+	}
+
+	curUser, err := user.Current()
+	if err != nil || curUser == nil || curUser.Username == "" {
+		t.Skip("current OS user unavailable")
+	}
+
+	workDir := t.TempDir()
+	realWorkDir, _ := filepath.EvalSymlinks(workDir)
+	if realWorkDir == "" {
+		realWorkDir = workDir
+	}
+
+	var res ExecResult
+	err = client.Call(ctx, "exec", ExecRequest{
+		User:    curUser.Username,
+		Workdir: realWorkDir,
+		Env:     []string{"CUSTOM_EXEC_V2=enabled"},
+		Stdin:   []byte("piped-stdin-line\n"),
+		Script:  `read -r line; printf 'USER=%s|WD=%s|ENV=%s|IN=%s' "$USER" "$(pwd -P)" "$CUSTOM_EXEC_V2" "$line"`,
+	}, &res)
+	if err != nil {
+		t.Fatalf("exec_v2 call failed: %v", err)
+	}
+	if res.Code != 0 {
+		t.Fatalf("exec_v2 exit code=%d stderr=%q", res.Code, string(res.Stderr))
+	}
+	wantOut := "USER=" + curUser.Username + "|WD=" + realWorkDir + "|ENV=enabled|IN=piped-stdin-line"
+	if string(res.Stdout) != wantOut {
+		t.Fatalf("exec_v2 stdout = %q, want %q", string(res.Stdout), wantOut)
+	}
+
+	// Non-existent user must fail cleanly.
+	if err := client.Call(ctx, "exec", ExecRequest{
+		User:   "nonexistent_user_xyz_99999",
+		Script: "true",
+	}, &res); err == nil {
+		t.Fatal("expected error for nonexistent user")
+	}
+	// Non-root switching to root must fail with permission denied.
+	if os.Geteuid() != 0 {
+		if err := client.Call(ctx, "exec", ExecRequest{
+			User:   "root",
+			Script: "true",
+		}, &res); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Fatalf("expected permission denied switching to root as non-root, got %v", err)
+		}
+	}
+}
+
+func TestFileWriteAtomicAllowlistAndSymlinkRejection(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. Allowed paths: /etc/workbench/*, /usr/local/libexec/ws-sessiond, /etc/systemd/system/ws-*.service
+	allowedCases := []struct {
+		path string
+		data []byte
+		mode uint32
+		want os.FileMode
+	}{
+		{"/etc/workbench/userdata-homes.env", []byte("WORK_USER=dev\n"), 0o644, 0o644},
+		{"/etc/workbench/account-netns.json", []byte(`{"v":1}`), 0, 0o644},
+		{"/usr/local/libexec/ws-sessiond", []byte("\x7fELF-mock-binary"), 0o755, 0o755},
+		{"/etc/systemd/system/ws-sessiond.service", []byte("[Unit]\nDescription=Test\n"), 0o644, 0o644},
+		{"/etc/systemd/system/ws-zram.service", []byte("[Service]\nType=oneshot\n"), 0o644, 0o644},
+	}
+	for _, tc := range allowedCases {
+		res, err := handleFileWriteAtomicWithRoot(root, FileWriteAtomicRequest{
+			Path: tc.path,
+			Data: tc.data,
+			Mode: tc.mode,
+		})
+		if err != nil {
+			t.Fatalf("allowed write %s failed: %v", tc.path, err)
+		}
+		sum := sha256.Sum256(tc.data)
+		if res.Bytes != len(tc.data) || res.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Fatalf("unexpected write result for %s: %+v", tc.path, res)
+		}
+		full := filepath.Join(root, strings.TrimPrefix(tc.path, "/"))
+		got, err := os.ReadFile(full)
+		if err != nil || !bytes.Equal(got, tc.data) {
+			t.Fatalf("written file %s mismatch: err=%v", tc.path, err)
+		}
+		st, err := os.Lstat(full)
+		if err != nil || st.Mode().Perm() != tc.want {
+			t.Fatalf("file %s mode=%v, want %v", tc.path, st.Mode().Perm(), tc.want)
+		}
+	}
+
+	// Overwriting an existing regular file atomically replaces content and mode.
+	updated := []byte("\x7fELF-upgraded-v2")
+	if _, err := handleFileWriteAtomicWithRoot(root, FileWriteAtomicRequest{
+		Path: "/usr/local/libexec/ws-sessiond",
+		Data: updated,
+		Mode: 0o755,
+	}); err != nil {
+		t.Fatalf("atomic overwrite failed: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "usr/local/libexec/ws-sessiond")); !bytes.Equal(got, updated) {
+		t.Fatal("atomic overwrite did not replace content")
+	}
+
+	// 2. Reject non-allowlisted paths, traversal, NUL, special mode bits.
+	outside := filepath.Join(root, "etc", "shadow")
+	_ = os.WriteFile(outside, []byte("secret"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(root, "etc/workbench/evil-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	rejected := []FileWriteAtomicRequest{
+		{Path: "", Data: []byte("x")},
+		{Path: "etc/workbench/rel", Data: []byte("x")},
+		{Path: "/etc/workbench/", Data: []byte("x")},
+		{Path: "/etc/workbench/nested/sub.json", Data: []byte("x")},
+		{Path: "/etc/workbench/../shadow", Data: []byte("x")},
+		{Path: "/etc/workbench/./foo", Data: []byte("x")},
+		{Path: "/etc/workbench/bad\x00name", Data: []byte("x")},
+		{Path: "/etc/passwd", Data: []byte("x")},
+		{Path: "/usr/local/libexec/other-bin", Data: []byte("x")},
+		{Path: "/etc/systemd/system/sshd.service", Data: []byte("x")},
+		{Path: "/etc/systemd/system/ws-.service", Data: []byte("x")},
+		{Path: "/etc/systemd/system/ws-foo.timer", Data: []byte("x")},
+		{Path: "/etc/workbench/setuid", Data: []byte("x"), Mode: 0o4755},
+		{Path: "/etc/workbench/evil-link", Data: []byte("overwrite-attempt")},
+	}
+	for _, req := range rejected {
+		if res, err := handleFileWriteAtomicWithRoot(root, req); err == nil {
+			t.Fatalf("expected forbidden write %+v to fail, got %+v", req.Path, res)
+		}
+	}
+	if gotShadow, _ := os.ReadFile(outside); string(gotShadow) != "secret" {
+		t.Fatalf("symlink target /etc/shadow was modified!")
+	}
+
+	// 3. Reject parent directory symlink escape (/etc/workbench -> /tmp/escape).
+	root2 := t.TempDir()
+	escapeDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root2, "etc"), 0o755)
+	if err := os.Symlink(escapeDir, filepath.Join(root2, "etc", "workbench")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handleFileWriteAtomicWithRoot(root2, FileWriteAtomicRequest{
+		Path: "/etc/workbench/escaped.json",
+		Data: []byte("bad"),
+	}); err == nil {
+		t.Fatal("expected parent directory symlink escape to be rejected")
 	}
 }

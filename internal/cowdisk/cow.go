@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // ErrCoWUnsupported reports that the filesystem/OS cannot perform an instant
@@ -60,11 +61,7 @@ func IsQCOW2(path string) (bool, error) {
 	return n == 4 && bytes.Equal(hdr[:], qcow2Magic), nil
 }
 
-// CloneDiskCoWOnly clones a regular disk image using only an instant filesystem
-// copy-on-write primitive (APFS clonefile on macOS, FICLONE reflink on Linux).
-// When the underlying filesystem or OS does not support instant CoW between src
-// and dst, ErrCoWUnsupported is returned without performing a full file copy.
-func CloneDiskCoWOnly(src, dst string) (CloneResult, error) {
+func cloneDiskCoWOnlyNoSync(src, dst string) (CloneResult, error) {
 	info, err := validateClonePaths(src, dst)
 	if err != nil {
 		return CloneResult{}, err
@@ -77,16 +74,26 @@ func CloneDiskCoWOnly(src, dst string) (CloneResult, error) {
 		return CloneResult{}, err
 	}
 	_ = os.Chmod(dst, 0o600)
+	return CloneResult{Method: method, Bytes: info.Size()}, nil
+}
+
+// CloneDiskCoWOnly clones a regular disk image using only an instant filesystem
+// copy-on-write primitive (APFS clonefile on macOS, FICLONE reflink on Linux).
+// When the underlying filesystem or OS does not support instant CoW between src
+// and dst, ErrCoWUnsupported is returned without performing a full file copy.
+func CloneDiskCoWOnly(src, dst string) (CloneResult, error) {
+	res, err := cloneDiskCoWOnlyNoSync(src, dst)
+	if err != nil {
+		return CloneResult{}, err
+	}
 	if err := SyncDir(filepath.Dir(dst)); err != nil {
 		_ = os.Remove(dst)
 		return CloneResult{}, err
 	}
-	return CloneResult{Method: method, Bytes: info.Size()}, nil
+	return res, nil
 }
 
-// CloneDiskSparseContext performs an atomic, sparse-aware, cancellable copy of
-// a regular disk image from src to dst without expanding zero-filled regions.
-func CloneDiskSparseContext(ctx context.Context, src, dst string) (CloneResult, error) {
+func cloneDiskSparseNoDirSync(ctx context.Context, src, dst string) (CloneResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -124,7 +131,7 @@ func CloneDiskSparseContext(ctx context.Context, src, dst string) (CloneResult, 
 	}
 
 	const (
-		readSize  = 1 << 20 // 1 MiB read buffer
+		readSize  = 1 << 20  // 1 MiB read buffer
 		blockSize = 64 << 10 // 64 KiB sparse hole granularity
 	)
 	buf := make([]byte, readSize)
@@ -181,10 +188,20 @@ func CloneDiskSparseContext(ctx context.Context, src, dst string) (CloneResult, 
 		return CloneResult{}, err
 	}
 	cleanup = false
+	return CloneResult{Method: "sparse-copy", Bytes: written}, nil
+}
+
+// CloneDiskSparseContext performs an atomic, sparse-aware, cancellable copy of
+// a regular disk image from src to dst without expanding zero-filled regions.
+func CloneDiskSparseContext(ctx context.Context, src, dst string) (CloneResult, error) {
+	res, err := cloneDiskSparseNoDirSync(ctx, src, dst)
+	if err != nil {
+		return CloneResult{}, err
+	}
 	if err := SyncDir(filepath.Dir(dst)); err != nil {
 		return CloneResult{}, err
 	}
-	return CloneResult{Method: "sparse-copy", Bytes: written}, nil
+	return res, nil
 }
 
 // CloneDiskCoWContext clones a regular disk image from src to dst using the host
@@ -210,4 +227,44 @@ func CloneDiskCoWContext(ctx context.Context, src, dst string) (CloneResult, err
 // to a sparse-aware file copy across filesystems or unsupported OSes.
 func CloneDiskCoW(src, dst string) (CloneResult, error) {
 	return CloneDiskCoWContext(context.Background(), src, dst)
+}
+
+// CloneFilesBatchContext clones multiple (src, dst) regular files using CoW
+// with sparse-copy fallback and flushes each unique destination parent
+// directory once at the end (eliminating redundant serial F_FULLFSYNC barriers
+// during multi-file VM cloning).
+func CloneFilesBatchContext(ctx context.Context, pairs [][2]string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	dirSet := make(map[string]struct{}, 2)
+	for _, p := range pairs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		src, dst := p[0], p[1]
+		if _, err := cloneDiskCoWOnlyNoSync(src, dst); err != nil {
+			if !errors.Is(err, ErrCoWUnsupported) {
+				return err
+			}
+			if _, sparseErr := cloneDiskSparseNoDirSync(ctx, src, dst); sparseErr != nil {
+				return sparseErr
+			}
+		}
+		dirSet[filepath.Clean(filepath.Dir(dst))] = struct{}{}
+	}
+	dirs := make([]string, 0, len(dirSet))
+	for d := range dirSet {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	for _, d := range dirs {
+		if err := SyncDir(d); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -209,3 +209,90 @@ func TestSwitchTxENOBUFSBackoffDoesNotDisconnect(t *testing.T) {
 		_ = time.Now()
 	})
 }
+
+type noopDiscardConn struct {
+	net.Conn
+}
+
+func (noopDiscardConn) Write(b []byte) (int, error)       { return len(b), nil }
+func (noopDiscardConn) Read([]byte) (int, error)          { return 0, net.ErrClosed }
+func (noopDiscardConn) Close() error                      { return nil }
+func (noopDiscardConn) LocalAddr() net.Addr               { return &net.UnixAddr{Name: "local", Net: "unixgram"} }
+func (noopDiscardConn) RemoteAddr() net.Addr              { return &net.UnixAddr{Name: "remote", Net: "unixgram"} }
+func (noopDiscardConn) SetDeadline(time.Time) error       { return nil }
+func (noopDiscardConn) SetReadDeadline(time.Time) error   { return nil }
+func (noopDiscardConn) SetWriteDeadline(time.Time) error  { return nil }
+
+type noopGatewayDevice struct {
+	mac tcpip.LinkAddress
+}
+
+func (g noopGatewayDevice) DeliverNetworkPacket(tcpip.NetworkProtocolNumber, *stack.PacketBuffer) {}
+func (g noopGatewayDevice) LinkAddress() tcpip.LinkAddress                                        { return g.mac }
+func (g noopGatewayDevice) IP() string                                                            { return "192.168.105.1" }
+
+func TestSwitchTxZeroAllocMultiSliceAndConcurrentRxTx(t *testing.T) {
+	gwMAC := tcpip.LinkAddress("\x5a\x94\xef\xe4\x0c\xdd")
+	guestMAC := tcpip.LinkAddress("\x5a\x94\xef\xe4\x0c\xee")
+
+	s := NewSwitch(false)
+	s.Connect(noopGatewayDevice{mac: gwMAC})
+	id, failed := s.connect(protocolConn{Conn: noopDiscardConn{}, protocolImpl: &bessProtocol{}})
+	require.False(t, failed)
+	s.camLock.Lock()
+	s.cam[guestMAC] = id
+	s.camLock.Unlock()
+
+	// Build a multi-chunk PacketBuffer (separate link header + payload views) so AsSlices() spans 2 slices.
+	hdrBytes := make([]byte, header.EthernetMinimumSize+20)
+	header.Ethernet(hdrBytes).Encode(&header.EthernetFields{
+		SrcAddr: gwMAC,
+		DstAddr: guestMAC,
+		Type:    header.IPv4ProtocolNumber,
+	})
+	bodyChunk := make([]byte, 1400)
+	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
+		ReserveHeaderBytes: len(hdrBytes),
+		Payload:            buffer.MakeWithData(bodyChunk),
+	})
+	copy(pkt.LinkHeader().Push(len(hdrBytes)), hdrBytes)
+	defer pkt.DecRef()
+	require.Equal(t, 2, len(pkt.AsSlices()))
+
+	allocs := testing.AllocsPerRun(200, func() {
+		if err := s.tx(pkt); err != nil {
+			t.Fatal(err)
+		}
+	})
+	require.Equal(t, float64(0), allocs, "expected 0 heap allocations per packet in Switch.txPkt")
+
+	// Concurrent RX (hitting RLock fast path on CAM) + TX + CAM() reader under -race.
+	rxFrame := make([]byte, header.EthernetMinimumSize+64)
+	header.Ethernet(rxFrame).Encode(&header.EthernetFields{
+		SrcAddr: guestMAC,
+		DstAddr: gwMAC,
+		Type:    header.IPv4ProtocolNumber,
+	})
+
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 250; i++ {
+				_ = s.tx(pkt)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			ctx := context.Background()
+			for i := 0; i < 250; i++ {
+				s.rxBuf(ctx, id, rxFrame)
+				if i%50 == 0 {
+					_ = s.CAM()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

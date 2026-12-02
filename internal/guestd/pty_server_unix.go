@@ -139,6 +139,14 @@ func resolvePTYUser(requested string) (*user.User, string, *syscall.Credential, 
 }
 
 func buildPTYEnv(u *user.User, shell string, switching bool, extra []string) []string {
+	return buildUserEnv(u, shell, switching, true, extra)
+}
+
+func buildExecEnv(u *user.User, shell string, switching bool, extra []string) []string {
+	return buildUserEnv(u, shell, switching, false, extra)
+}
+
+func buildUserEnv(u *user.User, shell string, switching bool, defaultTerm bool, extra []string) []string {
 	envMap := make(map[string]string, 16)
 	if !switching {
 		for _, kv := range os.Environ() {
@@ -173,7 +181,7 @@ func buildPTYEnv(u *user.User, shell string, switching bool, extra []string) []s
 	if shell != "" {
 		envMap["SHELL"] = shell
 	}
-	if envMap["TERM"] == "" {
+	if defaultTerm && envMap["TERM"] == "" {
 		envMap["TERM"] = "xterm-256color"
 	}
 

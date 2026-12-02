@@ -118,8 +118,8 @@ func (c *Client) writeLoop() {
 				if err == nil {
 					err = errors.New("guestd write timeout")
 				}
-				wreq.done <- err
 				_ = c.Close()
+				wreq.done <- err
 				return
 			}
 			wreq.done <- nil

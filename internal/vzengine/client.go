@@ -22,16 +22,18 @@ import (
 
 // DaemonStatus is returned by GET /v1/vz/status on ha.sock.
 type DaemonStatus struct {
-	Instance      string                    `json:"instance"`
-	PID           int                       `json:"pid"`
-	Running       bool                      `json:"running"`
-	BootMode      string                    `json:"boot_mode"`
-	Resumed       bool                      `json:"resumed"`
-	RosettaActive bool                      `json:"rosetta_active"`
-	SSHLocalPort  int                       `json:"ssh_local_port"`
-	VsockReady    bool                      `json:"vsock_ready"`
-	ReverseTarget string                    `json:"reverse_target,omitempty"`
-	AccountRoutes []cage.AccountRouteStatus `json:"account_routes,omitempty"`
+	Instance       string                    `json:"instance"`
+	PID            int                       `json:"pid"`
+	Running        bool                      `json:"running"`
+	BootMode       string                    `json:"boot_mode"`
+	Resumed        bool                      `json:"resumed"`
+	RosettaActive  bool                      `json:"rosetta_active"`
+	SSHLocalPort   int                       `json:"ssh_local_port"`
+	VsockReady     bool                      `json:"vsock_ready"`
+	Bootstrapping  bool                      `json:"bootstrapping,omitempty"`
+	ReverseTarget  string                    `json:"reverse_target,omitempty"`
+	ReverseTargets map[uint32]string         `json:"reverse_targets,omitempty"`
+	AccountRoutes  []cage.AccountRouteStatus `json:"account_routes,omitempty"`
 }
 
 func haHTTPClient(haSockPath string, timeout time.Duration) *http.Client {

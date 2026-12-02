@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf8"
@@ -31,8 +32,11 @@ import (
 
 const (
 	defaultMaxStdout     = 1 << 20
+	maxAllowedStdout     = 16 << 20
 	defaultMaxStderr     = 64 << 10
+	maxAllowedStderr     = 4 << 20
 	defaultExecTimout    = 30 * time.Second
+	maxExecTimeoutSec    = 3600
 	maxStreamConcurrency = 32
 )
 
@@ -63,7 +67,7 @@ func ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 8<<20)
+	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 
 	sem := make(chan struct{}, maxStreamConcurrency)
 
@@ -148,9 +152,10 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 	switch method {
 	case "ping":
 		return PingResult{
-			Protocol: ProtocolVersion,
-			Version:  version.Version,
-			PID:      os.Getpid(),
+			Protocol:     ProtocolVersion,
+			Version:      version.Version,
+			PID:          os.Getpid(),
+			Capabilities: []string{CapExecV2, CapFileWriteAtomic, CapMaintBridge},
 		}, nil
 	case "exec":
 		var req ExecRequest
@@ -211,6 +216,14 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			}
 		}
 		return handleFileReadRaw(req)
+	case "file.write_atomic":
+		var req FileWriteAtomicRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, errors.New("invalid file.write_atomic request")
+			}
+		}
+		return handleFileWriteAtomic(req)
 	case "claude.quotas":
 		var req ClaudeQuotasRequest
 		if len(params) > 0 {
@@ -258,17 +271,51 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	if !hasScript && !hasCmd {
 		return ExecResult{}, errors.New("empty script")
 	}
+	if hasCmd {
+		for _, arg := range req.Cmd {
+			if strings.ContainsRune(arg, 0) {
+				return ExecResult{}, errors.New("command contains NUL byte")
+			}
+		}
+	}
+	wd := strings.TrimSpace(req.Workdir)
+	if strings.ContainsRune(wd, 0) {
+		return ExecResult{}, errors.New("workdir contains NUL byte")
+	}
+
+	var (
+		targetUser *user.User
+		shell      string
+		cred       *syscall.Credential
+		switching  bool
+	)
+	if strings.TrimSpace(req.User) != "" {
+		var uErr error
+		targetUser, shell, cred, switching, uErr = resolvePTYUser(req.User)
+		if uErr != nil {
+			return ExecResult{}, uErr
+		}
+	}
+
 	timeout := defaultExecTimout
-	if req.TimeoutSec > 0 && req.TimeoutSec <= 300 {
-		timeout = time.Duration(req.TimeoutSec) * time.Second
+	if req.TimeoutSec > 0 {
+		sec := req.TimeoutSec
+		if sec > maxExecTimeoutSec {
+			sec = maxExecTimeoutSec
+		}
+		timeout = time.Duration(sec) * time.Second
 	}
 	maxOut := req.MaxStdout
-	if maxOut <= 0 || maxOut > defaultMaxStdout {
+	if maxOut <= 0 {
 		maxOut = defaultMaxStdout
+	} else if maxOut > maxAllowedStdout {
+		maxOut = maxAllowedStdout
 	}
 	maxErr := req.MaxStderr
-	if maxErr <= 0 || maxErr > defaultMaxStderr {
+	if maxErr <= 0 {
 		maxErr = defaultMaxStderr
+	} else if maxErr > maxAllowedStderr {
+		maxErr = maxAllowedStderr
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -279,7 +326,22 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	} else {
 		cmd = exec.CommandContext(runCtx, req.Cmd[0], req.Cmd[1:]...)
 	}
-	configureExecProcessGroup(cmd)
+	configureExecProcessGroupWithCred(cmd, cred)
+
+	if targetUser != nil || len(req.Env) > 0 {
+		cmd.Env = buildExecEnv(targetUser, shell, switching, req.Env)
+	}
+	if wd != "" {
+		cmd.Dir = wd
+	} else if targetUser != nil && targetUser.HomeDir != "" {
+		if st, statErr := os.Stat(targetUser.HomeDir); statErr == nil && st.IsDir() {
+			cmd.Dir = targetUser.HomeDir
+		}
+	}
+	if len(req.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(req.Stdin)
+	}
+
 	stdout := &boundedBuffer{limit: maxOut}
 	stderr := &boundedBuffer{limit: maxErr}
 	cmd.Stdout = stdout
@@ -294,6 +356,9 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 			code = cmd.ProcessState.ExitCode()
 		} else {
 			code = 1
+			if stderr.buf.Len() == 0 && runCtx.Err() == nil {
+				_, _ = stderr.Write([]byte(err.Error() + "\n"))
+			}
 		}
 		if code == 0 && runCtx.Err() != nil {
 			code = 1

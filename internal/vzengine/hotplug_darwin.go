@@ -457,17 +457,6 @@ type HotplugPool struct {
 }
 
 func newVirtualMachineWithHotplug(vmConfig *vz.VirtualMachineConfiguration, tags []string) (*vz.VirtualMachine, *HotplugPool, error) {
-	if len(tags) == 0 {
-		m, err := vz.NewVirtualMachine(vmConfig)
-		if err != nil {
-			return nil, nil, err
-		}
-		return m, &HotplugPool{
-			slots:     []VirtioFSSlotInfo{},
-			tagIndex:  map[string]int{},
-			opTimeout: defaultHotplugTimeout,
-		}, nil
-	}
 	vmCaptureMu.Lock()
 	runtime.LockOSThread()
 	capturing := bool(C.vzEngBeginCapture())
@@ -489,6 +478,13 @@ func newVirtualMachineWithHotplug(vmConfig *vz.VirtualMachineConfiguration, tags
 		if vmPtr != nil || queuePtr != nil {
 			C.vzEngRelease(vmPtr, queuePtr)
 		}
+		if len(tags) == 0 {
+			return machine, &HotplugPool{
+				slots:     []VirtioFSSlotInfo{},
+				tagIndex:  map[string]int{},
+				opTimeout: defaultHotplugTimeout,
+			}, nil
+		}
 		return machine, nil, nil
 	}
 
@@ -505,6 +501,18 @@ func newVirtualMachineWithHotplug(vmConfig *vz.VirtualMachineConfiguration, tags
 	}
 	runtime.SetFinalizer(pool, func(p *HotplugPool) { p.Close() })
 	return machine, pool, nil
+}
+
+func (p *HotplugPool) rawHandles() (unsafe.Pointer, unsafe.Pointer) {
+	if p == nil {
+		return nil, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, nil
+	}
+	return p.vmPtr, p.queuePtr
 }
 
 // Close releases retained ObjC handles.

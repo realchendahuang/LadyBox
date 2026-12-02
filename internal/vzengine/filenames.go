@@ -42,10 +42,11 @@ const (
 	UnixPathMax = 104
 
 	// Well-known AF_VSOCK ports between host vz-hostagent and guest ws-sessiond.
-	VsockPortRPC        uint32 = 9001  // Host -> Guest NDJSON RPC (ws-sessiond)
-	VsockPortDial       uint32 = 9002  // Host -> Guest loopback TCP forwarder (code-server/KasmVNC/browser-agent)
-	VsockPortPTY        uint32 = 9003  // Host -> Guest native interactive PTY (ws-sessiond --vsock-pty)
-	VsockPortHostBridge uint32 = 18970 // Guest -> Host reverse bridge (providers HostBridge)
+	VsockPortRPC         uint32 = 9001  // Host -> Guest NDJSON RPC (ws-sessiond)
+	VsockPortDial        uint32 = 9002  // Host -> Guest loopback TCP forwarder (code-server/KasmVNC/browser-agent)
+	VsockPortPTY         uint32 = 9003  // Host -> Guest native interactive PTY (ws-sessiond --vsock-pty)
+	VsockPortMaintBridge uint32 = 18961 // Guest -> Host reverse bridge (maintenanceProxy)
+	VsockPortHostBridge  uint32 = 18970 // Guest -> Host reverse bridge (providers HostBridge)
 
 	// Virtual subnet served by in-process gvisor-tap-vsock.
 	DefaultSubnet    = "192.168.105.0/24"

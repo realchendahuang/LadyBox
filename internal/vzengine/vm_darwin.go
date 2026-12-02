@@ -150,7 +150,8 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		return nil, fmt.Errorf("create VZVirtualMachine: %w", err)
 	}
 
-	vsockBridge := NewVsockBridge(vzVM, logger)
+	vmPtr, queuePtr := hotplug.rawHandles()
+	vsockBridge := newVsockBridgeWithHandles(vzVM, vmPtr, queuePtr, logger)
 	m := &Machine{
 		home:           home,
 		instDir:        instDir,
@@ -219,7 +220,8 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		}
 		m.vm = vzVM
 		m.hotplug = hotplug
-		m.vsock = NewVsockBridge(vzVM, logger)
+		rbVMPtr, rbQueuePtr := hotplug.rawHandles()
+		m.vsock = newVsockBridgeWithHandles(vzVM, rbVMPtr, rbQueuePtr, logger)
 		m.rpc = newBridgePersistentVsockRPC(m.vsock)
 		_ = m.vsock.StartReverseListener(ctx)
 		go m.watchState()
@@ -392,11 +394,13 @@ func assembleVZConfig(home, instDir string, cfg *InstanceConfig, netstack *Netst
 		vmCfg.SetSocketDevicesVirtualMachineConfiguration([]vz.SocketDeviceConfiguration{sockCfg})
 		vsockAttached = true
 	}
-	if outStream, err := vz.NewVirtioSoundDeviceHostOutputStreamConfiguration(); err == nil {
-		if soundCfg, err := vz.NewVirtioSoundDeviceConfiguration(); err == nil {
-			soundCfg.SetStreams(outStream)
-			vmCfg.SetAudioDevicesVirtualMachineConfiguration([]vz.AudioDeviceConfiguration{soundCfg})
-			soundAttached = true
+	if cfg.AudioOutput {
+		if outStream, err := vz.NewVirtioSoundDeviceHostOutputStreamConfiguration(); err == nil {
+			if soundCfg, err := vz.NewVirtioSoundDeviceConfiguration(); err == nil {
+				soundCfg.SetStreams(outStream)
+				vmCfg.SetAudioDevicesVirtualMachineConfiguration([]vz.AudioDeviceConfiguration{soundCfg})
+				soundAttached = true
+			}
 		}
 	}
 
@@ -482,10 +486,7 @@ func buildBootLoader(instDir string, cfg *InstanceConfig, logger *slog.Logger) (
 		initrd := filepath.Join(kDir, KernelInitrd)
 		metaPath := filepath.Join(kDir, KernelMetaFile)
 		if meta, err := loadVerifiedKernelMeta(metaPath, vmlinuz, initrd); err == nil {
-			cmdline := strings.TrimSpace(meta.Cmdline)
-			if cmdline == "" && meta.RootDevice != "" {
-				cmdline = fmt.Sprintf("root=%s rw console=hvc0 quiet", meta.RootDevice)
-			}
+			cmdline := normalizeDirectKernelCmdline(meta.Cmdline, meta.RootDevice)
 			opts := []vz.LinuxBootLoaderOption{}
 			if cmdline != "" {
 				opts = append(opts, vz.WithCommandLine(cmdline))

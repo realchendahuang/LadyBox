@@ -239,12 +239,23 @@ func ServeVsockHostBridge(ctx context.Context, localPort int, vsockPort uint32) 
 	}
 }
 
+const vsockRelayBufSize = 32 << 10
+
+var vsockRelayBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, vsockRelayBufSize)
+		return &b
+	},
+}
+
 func pipeBoth(a, b net.Conn) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		bufPtr := vsockRelayBufPool.Get().(*[]byte)
+		defer vsockRelayBufPool.Put(bufPtr)
+		_, _ = io.CopyBuffer(dst, src, *bufPtr)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}

@@ -78,11 +78,9 @@ func EnsureInstanceDisk(ctx context.Context, home, instDir string, diskBytes int
 	}
 	tmpDisk := diskPath + ".tmp"
 	_ = os.Remove(tmpDisk)
-	if _, err := cowdisk.CloneDiskCoWOnly(rawBase, tmpDisk); err != nil {
-		if copyErr := copySparseFile(rawBase, tmpDisk); copyErr != nil {
-			_ = os.Remove(tmpDisk)
-			return fmt.Errorf("instantiate root disk: %w", copyErr)
-		}
+	if _, err := cowdisk.CloneDiskCoWContext(ctx, rawBase, tmpDisk); err != nil {
+		_ = os.Remove(tmpDisk)
+		return fmt.Errorf("instantiate root disk: %w", err)
 	}
 	if info, err := os.Stat(tmpDisk); err == nil && diskBytes > info.Size() {
 		if err := os.Truncate(tmpDisk, diskBytes); err != nil {

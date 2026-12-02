@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -227,5 +228,50 @@ func TestStartNetstackWithTunedTCPStackCleanLifecycle(t *testing.T) {
 	}
 	if ns.SSHLocalPort() <= 0 {
 		t.Fatalf("expected bound SSHLocalPort, got %d", ns.SSHLocalPort())
+	}
+}
+
+func TestDgramSocketBufferTieredFallbackAndNoSilentSwallow(t *testing.T) {
+	// 1. Verify real socketpair achieves >= 1 MiB SO_RCVBUF and SO_SNDBUF on macOS.
+	sFile, cFile, err := createDgramSocketPair()
+	if err != nil {
+		t.Fatalf("createDgramSocketPair failed: %v", err)
+	}
+	defer sFile.Close()
+	defer cFile.Close()
+
+	for _, f := range []*os.File{sFile, cFile} {
+		rcv, rErr := syscall.GetsockoptInt(int(f.Fd()), syscall.SOL_SOCKET, syscall.SO_RCVBUF)
+		snd, sErr := syscall.GetsockoptInt(int(f.Fd()), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+		if rErr != nil || sErr != nil {
+			t.Fatalf("GetsockoptInt failed: rErr=%v sErr=%v", rErr, sErr)
+		}
+		if rcv < 1<<20 {
+			t.Fatalf("SO_RCVBUF = %d, expected >= 1 MiB", rcv)
+		}
+		if snd < 1<<20 {
+			t.Fatalf("SO_SNDBUF = %d, expected >= 1 MiB", snd)
+		}
+	}
+
+	// 2. Verify tiered fallback selects the highest supported tier when higher tiers return EINVAL.
+	var tried []int
+	chosen, err := setSocketBufTiered(func(sz int) error {
+		tried = append(tried, sz)
+		if sz > 4<<20 {
+			return syscall.EINVAL
+		}
+		return nil
+	}, dgramRcvBufTiers)
+	if err != nil {
+		t.Fatalf("setSocketBufTiered unexpected error: %v", err)
+	}
+	if chosen != 4<<20 || len(tried) != 3 || tried[0] != 8<<20 || tried[1] != 6<<20 || tried[2] != 4<<20 {
+		t.Fatalf("unexpected tier progression: chosen=%d tried=%v", chosen, tried)
+	}
+
+	// 3. Verify all-tiers failure returns explicit error instead of silently falling back to 4KB default.
+	if _, err := setSocketBufTiered(func(int) error { return syscall.EINVAL }, dgramRcvBufTiers); !errors.Is(err, syscall.EINVAL) {
+		t.Fatalf("expected EINVAL when all buffer tiers fail, got %v", err)
 	}
 }

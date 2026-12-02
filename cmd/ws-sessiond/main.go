@@ -22,15 +22,16 @@ func main() {
 	vsockDial := flag.Uint("vsock-dial", 0, "Serve loopback TCP forwarding over AF_VSOCK port (e.g. 9002)")
 	vsockPTY := flag.Uint("vsock-pty", 0, "Serve interactive PTY sessions over AF_VSOCK port (e.g. 9003)")
 	vsockBridge := flag.Uint("vsock-hostbridge", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host HostBridge (e.g. 18970)")
+	vsockMaintBridge := flag.Uint("vsock-maintbridge", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host MaintBridge (e.g. 18961)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	// Native AF_VSOCK daemon mode (systemd ws-sessiond.service).
-	if *vsockRPC > 0 || *vsockDial > 0 || *vsockPTY > 0 || *vsockBridge > 0 {
+	if *vsockRPC > 0 || *vsockDial > 0 || *vsockPTY > 0 || *vsockBridge > 0 || *vsockMaintBridge > 0 {
 		var wg sync.WaitGroup
-		errCh := make(chan error, 4)
+		errCh := make(chan error, 5)
 		if *vsockRPC > 0 {
 			wg.Add(1)
 			go func() {
@@ -64,6 +65,15 @@ func main() {
 				defer wg.Done()
 				if err := guestd.ServeVsockHostBridge(ctx, int(*vsockBridge), uint32(*vsockBridge)); err != nil && ctx.Err() == nil {
 					errCh <- fmt.Errorf("vsock-hostbridge: %w", err)
+				}
+			}()
+		}
+		if *vsockMaintBridge > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := guestd.ServeVsockHostBridge(ctx, int(*vsockMaintBridge), uint32(*vsockMaintBridge)); err != nil && ctx.Err() == nil {
+					errCh <- fmt.Errorf("vsock-maintbridge: %w", err)
 				}
 			}()
 		}

@@ -148,6 +148,22 @@ func (p *persistentVsockRPC) Call(ctx context.Context, method string, params any
 	return retryErr
 }
 
+// Reset drops the current cached RPC stream without permanently closing p so the
+// next Call dials a fresh vsock connection (e.g. after restarting ws-sessiond).
+func (p *persistentVsockRPC) Reset() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	c := p.client
+	p.client = nil
+	p.legacyNoResourcesSample = false
+	p.mu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
+}
+
 // Close shuts down the persistent vsock RPC connection.
 func (p *persistentVsockRPC) Close() error {
 	if p == nil {

@@ -360,45 +360,87 @@ func AccountGuestIP(slot int) (netip.Addr, error) {
 	return netip.AddrFrom4([4]byte{192, 168, 105, byte(AccountNamespaceIPBase + slot)}), nil
 }
 
+var (
+	dgramRcvBufTiers = []int{8 << 20, 6 << 20, 4 << 20, 2 << 20, 1 << 20}
+	dgramSndBufTiers = []int{4 << 20, 2 << 20, 1 << 20}
+)
+
+func setSocketBufTiered(setOpt func(size int) error, tiers []int) (int, error) {
+	var lastErr error
+	for _, sz := range tiers {
+		if err := setOpt(sz); err == nil {
+			return sz, nil
+		} else {
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("empty socket buffer tier list")
+	}
+	return 0, lastErr
+}
+
+func configureDgramSocketBuffers(fd int, rcvTiers, sndTiers []int) (rcvChosen, sndChosen int, err error) {
+	rcvChosen, err = setSocketBufTiered(func(sz int) error {
+		return syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_RCVBUF, sz)
+	}, rcvTiers)
+	if err != nil {
+		return 0, 0, fmt.Errorf("setsockopt SO_RCVBUF: %w", err)
+	}
+	sndChosen, err = setSocketBufTiered(func(sz int) error {
+		return syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_SNDBUF, sz)
+	}, sndTiers)
+	if err != nil {
+		return 0, 0, fmt.Errorf("setsockopt SO_SNDBUF: %w", err)
+	}
+	return rcvChosen, sndChosen, nil
+}
+
 func createDgramSocketPair() (server, client *os.File, err error) {
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	// Large socket buffers eliminate datagram drops under burst VNC/IDE traffic.
-	const (
-		sendBuf = 1 << 20
-		recvBuf = 4 << 20
-	)
+	// Tiered large socket buffers absorb 4 MiB TCP window bursts without ENOBUFS,
+	// and never swallow setsockopt errors into the tiny 2KB/4KB macOS defaults.
 	for _, fd := range fds {
-		_ = syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_SNDBUF, sendBuf)
-		_ = syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_RCVBUF, recvBuf)
 		syscall.CloseOnExec(fd)
+		if _, _, optErr := configureDgramSocketBuffers(fd, dgramRcvBufTiers, dgramSndBufTiers); optErr != nil {
+			_ = syscall.Close(fds[0])
+			_ = syscall.Close(fds[1])
+			return nil, nil, optErr
+		}
 	}
 	return os.NewFile(uintptr(fds[0]), "vz-net-host"), os.NewFile(uintptr(fds[1]), "vz-net-guest"), nil
 }
 
 const (
-	dgramENOBUFSMaxRetries   = 200
-	dgramENOBUFSRetryBackoff = 50 * time.Microsecond
+	dgramENOBUFSMaxRetries    = 10
+	dgramENOBUFSPollTimeoutMs = 1
+	dgramENOBUFSRetryBackoff  = 50 * time.Microsecond
 )
 
-// dgramRetryConn retries ENOBUFS briefly on macOS unixgram sockets and treats
-// closed connections cleanly for gvisor-tap-vsock's AcceptBess loop without
-// per-packet deadline syscalls.
+// dgramRetryConn retries ENOBUFS briefly on macOS unixgram sockets using
+// unix.Poll(POLLOUT, 1ms) and treats closed connections cleanly for
+// gvisor-tap-vsock's AcceptBess loop without per-packet deadline syscalls.
 type dgramRetryConn struct {
 	net.Conn
+	raw syscall.RawConn
 }
 
 func newDgramRetryConn(conn net.Conn) *dgramRetryConn {
+	var raw syscall.RawConn
 	if conn != nil {
 		_ = conn.SetReadDeadline(time.Time{})
+		if sc, ok := conn.(syscall.Conn); ok {
+			raw, _ = sc.SyscallConn()
+		}
 	}
-	return &dgramRetryConn{Conn: conn}
+	return &dgramRetryConn{Conn: conn, raw: raw}
 }
 
 // RetriesENOBUFS tells gvisor-tap-vsock's Switch.txBuf that ENOBUFS backoff
-// has already been performed by dgramRetryConn.Write, avoiding 200x200 retry
+// has already been performed by dgramRetryConn.Write, avoiding retry
 // amplification while allowing Switch to drop a single congested frame without
 // disconnecting the virtual NIC.
 func (c *dgramRetryConn) RetriesENOBUFS() bool { return true }
@@ -411,11 +453,26 @@ func (c *dgramRetryConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
+func (c *dgramRetryConn) waitWritable() {
+	if c.raw != nil {
+		polled := false
+		_ = c.raw.Control(func(fd uintptr) {
+			polled = true
+			fds := [1]unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+			_, _ = unix.Poll(fds[:], dgramENOBUFSPollTimeoutMs)
+		})
+		if polled {
+			return
+		}
+	}
+	time.Sleep(dgramENOBUFSRetryBackoff)
+}
+
 func (c *dgramRetryConn) Write(b []byte) (int, error) {
 	for attempt := 0; attempt < dgramENOBUFSMaxRetries; attempt++ {
 		n, err := c.Conn.Write(b)
 		if n == 0 && err != nil && errors.Is(err, syscall.ENOBUFS) {
-			time.Sleep(dgramENOBUFSRetryBackoff)
+			c.waitWritable()
 			continue
 		}
 		return n, err
