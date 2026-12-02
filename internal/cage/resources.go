@@ -139,21 +139,23 @@ func ParseResources(data []byte) (ResourceSample, error) {
 }
 
 type ResourceStatus struct {
-	Version      int             `json:"version"`
-	PID          int             `json:"pid"`
-	UpdatedAt    time.Time       `json:"updated_at"`
-	ObservedAt   time.Time       `json:"observed_at"`
-	Maximum      uint64          `json:"maximum_bytes"`
-	Target       uint64          `json:"target_bytes"`
-	CPUs         int             `json:"cpus"`
-	CPUPercent   float64         `json:"cpu_percent"`
-	Guest        *ResourceSample `json:"guest,omitempty"`
-	Pressure     bool            `json:"pressure"`
-	HostPressure bool            `json:"host_pressure"`
-	Error        string          `json:"error,omitempty"`
+	Version           int             `json:"version"`
+	PID               int             `json:"pid"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+	ObservedAt        time.Time       `json:"observed_at"`
+	Maximum           uint64          `json:"maximum_bytes"`
+	Target            uint64          `json:"target_bytes"`
+	CPUs              int             `json:"cpus"`
+	CPUPercent        float64         `json:"cpu_percent"`
+	Guest             *ResourceSample `json:"guest,omitempty"`
+	Pressure          bool            `json:"pressure"`
+	HostPressure      bool            `json:"host_pressure"`
+	HostPressureLevel int             `json:"host_pressure_level,omitempty"`
+	Error             string          `json:"error,omitempty"`
 }
 
-// memoryTarget grows immediately and reclaims only after sustained headroom.
+// memoryTarget grows immediately and reclaims after sustained headroom during
+// normal operation, or reclaims proactively when macOS signals memory pressure.
 // The requested target is not a measurement of the guest or host's resident RAM.
 type memoryPolicy struct {
 	maximum, target uint64
@@ -161,19 +163,76 @@ type memoryPolicy struct {
 }
 
 func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) uint64 {
-	const mib = uint64(1 << 20)
+	level := host.MemoryPressureNormal
+	if hostPressure {
+		level = host.MemoryPressureWarn
+	}
+	return p.nextWithLevel(now, s, level)
+}
+
+func (p *memoryPolicy) nextWithLevel(now time.Time, s ResourceSample, hostLevel int) uint64 {
+	const (
+		mib = uint64(1 << 20)
+		gib = uint64(1 << 30)
+	)
+	align64 := func(v uint64) uint64 {
+		return ((v + 64*mib - 1) / (64 * mib)) * (64 * mib)
+	}
 	used := s.Total - s.Available + s.SwapTotal - s.SwapFree
-	reserve := max(uint64(1<<30), used/4)
+	reserve := max(gib, used/4)
 	// Kernel bookkeeping and balloon pages are absent from MemTotal.
-	desired := min(p.maximum, max(min(uint64(2<<30), p.maximum), ((used+reserve+256*mib+255*mib)/(256*mib))*(256*mib)))
-	pressure := s.Available < max(uint64(512*mib), s.Total/8) || s.Stall >= 1
-	// Only an imminent out-of-memory condition justifies the whole budget at once.
-	severe := s.Available < max(uint64(256*mib), s.Total/16) || s.Stall >= 10
-	if pressure || desired > p.target {
+	desired := min(p.maximum, max(min(2*gib, p.maximum), ((used+reserve+256*mib+255*mib)/(256*mib))*(256*mib)))
+
+	if hostLevel >= host.MemoryPressureCritical {
 		p.idleSince = time.Time{}
-		if hostPressure {
+		if s.Stall >= 10 || s.Available < 256*mib {
 			return p.target
 		}
+		var pendingInflate uint64
+		if p.maximum > p.target && s.Balloon < p.maximum-p.target {
+			pendingInflate = (p.maximum - p.target) - s.Balloon
+		}
+		if s.Available <= 256*mib+pendingInflate {
+			return p.target
+		}
+		compact := min(p.maximum, align64(max(gib, used+max(384*mib, used/6))))
+		if compact >= p.target {
+			return p.target
+		}
+		availBudget := s.Available - 256*mib - pendingInflate
+		reclaim := (min(p.target-compact, availBudget) / (64 * mib)) * (64 * mib)
+		if reclaim == 0 {
+			return p.target
+		}
+		return max(compact, p.target-reclaim)
+	}
+
+	if hostLevel >= host.MemoryPressureWarn {
+		p.idleSince = time.Time{}
+		if s.Stall >= 10 || s.Available < 384*mib {
+			return p.target
+		}
+		var pendingInflate uint64
+		if p.maximum > p.target && s.Balloon < p.maximum-p.target {
+			pendingInflate = (p.maximum - p.target) - s.Balloon
+		}
+		if s.Available <= 384*mib+pendingInflate || desired >= p.target {
+			return p.target
+		}
+		step := max(512*mib, align64((p.target-desired)/2))
+		availBudget := s.Available - 384*mib - pendingInflate
+		reclaim := (min(p.target-desired, min(step, availBudget)) / (64 * mib)) * (64 * mib)
+		if reclaim == 0 {
+			return p.target
+		}
+		return max(desired, p.target-reclaim)
+	}
+
+	pressure := s.Available < max(512*mib, s.Total/8) || s.Stall >= 1
+	// Only an imminent out-of-memory condition justifies the whole budget at once.
+	severe := s.Available < max(256*mib, s.Total/16) || s.Stall >= 10
+	if pressure || desired > p.target {
+		p.idleSince = time.Time{}
 		if severe {
 			return p.maximum
 		}
@@ -181,7 +240,7 @@ func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) 
 			// Grow geometrically instead of jumping to the maximum: a short burst
 			// then stops at a modest target, a sustained one still reaches the
 			// maximum within a few two-second probes.
-			grown := p.target + max(uint64(2<<30), p.target/2)
+			grown := p.target + max(2*gib, p.target/2)
 			return min(p.maximum, max(desired, (grown+256*mib-1)/(256*mib)*(256*mib)))
 		}
 		return desired
@@ -211,7 +270,8 @@ func resourceStatusSignificantlyChanged(prev, next ResourceStatus) bool {
 		return true
 	}
 	if prev.Error != next.Error || prev.Target != next.Target || prev.Maximum != next.Maximum ||
-		prev.CPUs != next.CPUs || prev.Pressure != next.Pressure || prev.HostPressure != next.HostPressure {
+		prev.CPUs != next.CPUs || prev.Pressure != next.Pressure || prev.HostPressure != next.HostPressure ||
+		prev.HostPressureLevel != next.HostPressureLevel {
 		return true
 	}
 	if math.Abs(prev.CPUPercent-next.CPUPercent) >= 1.5 {
@@ -241,20 +301,67 @@ func resourceStatusSignificantlyChanged(prev, next ResourceStatus) bool {
 	return false
 }
 
+// ResourceOption customizes optional host memory-pressure hooks for StartResourceManagerWithOptions.
+type ResourceOption func(*resourceManagerConfig)
+
+type resourceManagerConfig struct {
+	pressureLevel       func() int
+	subscribePressure   func(context.Context) <-chan int
+	criticalCompactHook func(context.Context) error
+}
+
+// WithCriticalCompactHook registers an optional callback (such as guest page-cache
+// dropping) invoked with a 30s cooldown when host memory pressure reaches Critical (4)
+// before sampling and tightening the balloon target.
+func WithCriticalCompactHook(hook func(context.Context) error) ResourceOption {
+	return func(cfg *resourceManagerConfig) {
+		cfg.criticalCompactHook = hook
+	}
+}
+
+// WithMemoryPressureSource overrides the host memory-pressure level query and
+// event subscription channel (primarily for deterministic testing).
+func WithMemoryPressureSource(levelFn func() int, subscribeFn func(context.Context) <-chan int) ResourceOption {
+	return func(cfg *resourceManagerConfig) {
+		if levelFn != nil {
+			cfg.pressureLevel = levelFn
+		}
+		if subscribeFn != nil {
+			cfg.subscribePressure = subscribeFn
+		}
+	}
+}
+
 // StartResourceManager belongs to the VM hostagent, so closing a window cannot
 // strand a small balloon target. The read callback receives ResourceProbeScript
 // (a shell script fallback) and must return output formatted for ParseResources
 // (e.g. from guestd's zero-fork resources.sample RPC Raw field). stop joins the
 // loop before the driver stops.
 func StartResourceManager(parent context.Context, dir string, maximum uint64, cpus int, read func(ctx context.Context, probeScript string) ([]byte, error), set func(context.Context, uint64) error) func() {
+	return StartResourceManagerWithOptions(parent, dir, maximum, cpus, read, set)
+}
+
+// StartResourceManagerWithOptions starts the dynamic memory balloon manager with
+// optional host memory-pressure hooks while preserving full backward compatibility.
+func StartResourceManagerWithOptions(parent context.Context, dir string, maximum uint64, cpus int, read func(ctx context.Context, probeScript string) ([]byte, error), set func(context.Context, uint64) error, opts ...ResourceOption) func() {
+	cfg := resourceManagerConfig{
+		pressureLevel:     host.MemoryPressureLevel,
+		subscribePressure: host.SubscribeMemoryPressure,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		const (
-			activeProbeInterval = 2 * time.Second
-			idleProbeInterval   = 5 * time.Second
-			maxWriteSkipAge     = 8 * time.Second
+			activeProbeInterval     = 2 * time.Second
+			idleProbeInterval       = 5 * time.Second
+			maxWriteSkipAge         = 8 * time.Second
+			criticalCompactCooldown = 30 * time.Second
 		)
 		p := memoryPolicy{maximum: maximum, target: maximum}
 		status := ResourceStatus{Version: 1, PID: os.Getpid(), Maximum: maximum, Target: maximum, CPUs: cpus}
@@ -263,14 +370,46 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 		var lastError string
 		var lastWritten ResourceStatus
 		var lastWrittenAt time.Time
+		var lastCompactAt time.Time
+		pressureCh := cfg.subscribePressure(ctx)
 		timer := time.NewTimer(activeProbeInterval)
 		defer timer.Stop()
 		for {
+			eventLevel := 0
 			select {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+			case ev, ok := <-pressureCh:
+				if !ok {
+					pressureCh = nil
+					continue
+				}
+				eventLevel = ev
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 			}
+
+			hostLevel := cfg.pressureLevel()
+			if eventLevel > hostLevel {
+				hostLevel = eventLevel
+			}
+			if hostLevel < host.MemoryPressureNormal {
+				hostLevel = host.MemoryPressureNormal
+			}
+			if hostLevel >= host.MemoryPressureCritical && cfg.criticalCompactHook != nil {
+				if lastCompactAt.IsZero() || time.Since(lastCompactAt) >= criticalCompactCooldown {
+					compactCtx, compactCancel := context.WithTimeout(ctx, 3*time.Second)
+					_ = cfg.criticalCompactHook(compactCtx)
+					compactCancel()
+					lastCompactAt = time.Now()
+				}
+			}
+
 			probeCtx, finish := context.WithTimeout(ctx, 3*time.Second)
 			data, err := read(probeCtx, resourceProbe)
 			finish()
@@ -305,7 +444,12 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 			}
 			now := time.Now()
 			detail := ""
-			status.UpdatedAt, status.HostPressure = now, host.MemoryPressure()
+			if curLevel := cfg.pressureLevel(); curLevel > hostLevel {
+				hostLevel = curLevel
+			}
+			status.UpdatedAt = now
+			status.HostPressureLevel = hostLevel
+			status.HostPressure = hostLevel >= host.MemoryPressureWarn
 			target := p.target
 			if err != nil {
 				p.idleSince = time.Time{}
@@ -334,7 +478,7 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 				if previous.Boot != sample.Boot {
 					p.idleSince = time.Time{}
 				}
-				target = p.next(now, sample, status.HostPressure)
+				target = p.nextWithLevel(now, sample, hostLevel)
 				previous = sample
 			}
 			if ctx.Err() != nil {

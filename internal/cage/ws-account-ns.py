@@ -31,6 +31,7 @@ DEFAULT_STAGE_PARENT = Path("/run/ws-account-ns")
 
 _IANA_TZ_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,31}$")
 _LOCALE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}\.UTF-8$")
+_IPV4_RE = re.compile(r"^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$")
 
 HOSTNAME_STEMS = (
     "debian",
@@ -1012,6 +1013,100 @@ def mount_timezone_isolation(
     return mounted_any
 
 
+def mount_resolv_isolation(
+    libc,
+    gateway: str = "192.168.105.1",
+    *,
+    etc_resolv: Path = Path("/etc/resolv.conf"),
+    stage_parent: Path = DEFAULT_STAGE_PARENT,
+) -> bool:
+    """Materialize a private resolv.conf pointing at the account gateway (with EDNS0)
+    on tmpfs and read-only bind-mount it inside the calling process's private mount
+    namespace so processes in an isolated CLONE_NEWNET namespace do not hit the
+    unreachable 127.0.0.53 stub on their empty loopback interface.
+    """
+    if libc is None:
+        return False
+    gw = str(gateway).strip() if gateway is not None else ""
+    if not gw:
+        gw = "192.168.105.1"
+    if not _IPV4_RE.fullmatch(gw):
+        return False
+
+    bind_target: Path | None = None
+    try:
+        resolved = etc_resolv.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        bind_target = resolved
+    except FileNotFoundError:
+        try:
+            target_path = etc_resolv.resolve(strict=False) if etc_resolv.is_symlink() else etc_resolv
+            if not target_path.is_symlink() and target_path.is_dir():
+                return False
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                fd = os.open(
+                    os.fsencode(target_path),
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0),
+                    0o644,
+                )
+                os.close(fd)
+            except FileExistsError:
+                pass
+            resolved_target = target_path.resolve(strict=True)
+            if not resolved_target.is_file():
+                return False
+            bind_target = resolved_target
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+    resolv_stage: Path | None = None
+    mounted_stage = False
+    try:
+        stage_base = ensure_root_stage_parent(stage_parent)
+        resolv_stage = Path(tempfile.mkdtemp(prefix=".ws-dns-", dir=str(stage_base)))
+        check_call(
+            libc.mount(b"tmpfs", os.fsencode(resolv_stage), b"tmpfs", 0, b"mode=0755,size=64k"),
+            "stage-dns",
+        )
+        mounted_stage = True
+        stage_fd = _open_nofollow_dir(resolv_stage)
+        try:
+            write_owned_atomic_at(
+                stage_fd,
+                "resolv.conf",
+                f"nameserver {gw}\noptions edns0\n",
+                0o644,
+                0,
+                0,
+            )
+        finally:
+            os.close(stage_fd)
+        resolv_src = resolv_stage / "resolv.conf"
+        check_call(
+            libc.mount(os.fsencode(resolv_src), os.fsencode(bind_target), None, MS_BIND, None),
+            "bind resolv.conf",
+        )
+        check_call(
+            libc.mount(None, os.fsencode(bind_target), None, MS_BIND | MS_REMOUNT | MS_RDONLY, None),
+            "ro-bind resolv.conf",
+        )
+        return True
+    except (OSError, RuntimeError):
+        return False
+    finally:
+        if mounted_stage and resolv_stage is not None:
+            libc.umount2(os.fsencode(resolv_stage), MNT_DETACH)
+        if resolv_stage is not None:
+            try:
+                resolv_stage.rmdir()
+            except OSError:
+                pass
+
+
 def detect_default_uplink_iface() -> str:
     res = subprocess.run(
         ["/usr/sbin/ip", "-4", "route", "show", "default"],
@@ -1029,17 +1124,17 @@ def detect_default_uplink_iface() -> str:
     return "eth0"
 
 
-def enter_account_netns(libc, account_id: str, entry: dict | None = None) -> None:
+def enter_account_netns(libc, account_id: str, entry: dict | None = None) -> bool:
     """Optionally attach the account process to a dedicated L2 ipvlan network
     namespace so its source IP routes to its dedicated host Mihomo exit port."""
     if entry is None:
         entry = load_account_netns_entry(account_id)
     if not entry:
-        return
+        return False
     ip_addr = entry["ip"]
     gateway = entry["gateway"]
     short = hashlib.sha256(account_id.encode("ascii")).hexdigest()[:10]
-    ns_name = f"lb-{short}"
+    ns_name = f"ws-{short}"
     ns_path = Path("/run/netns") / ns_name
     dev_name = f"ipv-{short[:8]}"
     parent = detect_default_uplink_iface()
@@ -1068,6 +1163,7 @@ def enter_account_netns(libc, account_id: str, entry: dict | None = None) -> Non
         check_call(libc.setns(ns_fd, CLONE_NEWNET), "setns-net")
     finally:
         os.close(ns_fd)
+    return True
 
 
 def probe_namespace_support() -> int:
@@ -1135,8 +1231,11 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
     if netns_entry and netns_entry.get("timezone"):
         mount_timezone_isolation(libc, netns_entry["timezone"])
 
-    # Enter per-account dedicated network namespace when configured for concurrent multi-exit.
-    enter_account_netns(libc, account_id, entry=netns_entry)
+    # Enter per-account dedicated network namespace when configured for concurrent multi-exit,
+    # and isolate /etc/resolv.conf inside this private mount namespace so DNS queries target
+    # the host gateway instead of the root namespace's 127.0.0.53 stub.
+    if enter_account_netns(libc, account_id, entry=netns_entry) and netns_entry:
+        mount_resolv_isolation(libc, netns_entry.get("gateway", "192.168.105.1"))
 
     os.initgroups(pw.pw_name, target_gid)
     os.setresgid(target_gid, target_gid, target_gid)

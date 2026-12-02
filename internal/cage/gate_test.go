@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -326,5 +327,67 @@ func TestGateControlAuthenticationAndConfigInvalidation(t *testing.T) {
 	}
 	if g.Status().Mode != GateClosed {
 		t.Fatal("changed configuration retained network authorization")
+	}
+}
+
+func TestGateConnLockFreeFastPathConcurrentStreamsAndRevoke(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, reader, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = reader.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		_ = reader.Flush()
+		_, _ = io.Copy(conn, reader)
+	}))
+	defer proxy.Close()
+
+	cfg := DefaultConfig()
+	cfg.ProxyURL = proxy.URL
+	g, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close("test complete")
+	fixtureGrant(t, g)
+
+	const streams = 8
+	var wg sync.WaitGroup
+	for i := range streams {
+		conn, err := g.DialContext(context.Background(), "tcp", "1.1.1.1:443")
+		if err != nil {
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			defer conn.Close()
+			payload := []byte("fast-path-frame!")
+			buf := make([]byte, len(payload))
+			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			for range 64 {
+				if _, wErr := conn.Write(payload); wErr != nil {
+					t.Errorf("stream %d write: %v", id, wErr)
+					return
+				}
+				if _, rErr := io.ReadFull(conn, buf); rErr != nil {
+					t.Errorf("stream %d read: %v", id, rErr)
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	// Revocation publishes a new atomic snapshot immediately blocking subsequent I/O.
+	conn, err := g.DialContext(context.Background(), "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	g.Close("revoked")
+	if _, err := conn.Write([]byte("blocked")); err != ErrGateClosed {
+		t.Fatalf("expected ErrGateClosed after snapshot revocation, got %v", err)
 	}
 }

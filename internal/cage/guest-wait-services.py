@@ -33,7 +33,7 @@ def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, time
                         raise ValueError('Browser is starting')
             return
         except (OSError, ValueError, urllib.error.URLError):
-            time.sleep(1)
+            time.sleep(0.08)
     raise SystemExit('Browser or display service did not become ready. Inspect the guest service logs and retry.')
 
 

@@ -312,12 +312,36 @@ done
 # Pre-configure lightweight native kernel zram swap (25% RAM capped at 2 GiB, low
 # priority, zstd/lz4) so memory balloon tightening does not OOM-kill Chromium,
 # Claude Code, or code-server during transient spikes.
-install -d -m 0755 /etc/sysctl.d /usr/local/sbin
+install -d -m 0755 /etc/sysctl.d /etc/modules-load.d /usr/local/sbin
 cat > /etc/sysctl.d/99-ws-zram.conf <<'SYSCTL'
 vm.swappiness = 60
 vm.page-cluster = 0
 SYSCTL
 chmod 0644 /etc/sysctl.d/99-ws-zram.conf
+
+cat > /etc/modules-load.d/ws-tuning.conf <<'MODS'
+tcp_bbr
+MODS
+chmod 0644 /etc/modules-load.d/ws-tuning.conf
+
+cat > /etc/sysctl.d/99-ws-tuning.conf <<'TUNING_SYSCTL'
+net.core.rmem_max = 4194304
+net.core.wmem_max = 4194304
+net.ipv4.tcp_rmem = 4096 262144 4194304
+net.ipv4.tcp_wmem = 4096 262144 4194304
+net.core.default_qdisc = fq
+net.ipv4.tcp_fastopen = 3
+fs.inotify.max_user_watches = 524288
+fs.inotify.max_user_instances = 1024
+vm.dirty_background_ratio = 5
+vm.dirty_ratio = 15
+TUNING_SYSCTL
+chmod 0644 /etc/sysctl.d/99-ws-tuning.conf
+
+for bg_unit in apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer systemd-networkd-wait-online.service; do
+  systemctl disable --now "$bg_unit" 2>/dev/null || true
+  systemctl mask "$bg_unit" 2>/dev/null || ln -sf /dev/null "/etc/systemd/system/$bg_unit"
+done
 
 cat > /usr/local/sbin/ws-zram-setup <<'ZRAM_SCRIPT'
 #!/bin/sh
@@ -330,8 +354,16 @@ fi
 [ -w /proc/sys/vm/swappiness ] && printf '60\n' > /proc/sys/vm/swappiness || true
 [ -w /proc/sys/vm/page-cluster ] && printf '0\n' > /proc/sys/vm/page-cluster || true
 
-# Idempotent: keep any existing active swap (including ws-memory or pre-activated zram).
-if awk 'NR > 1 { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+if [ -w /proc/sys/net/ipv4/tcp_congestion_control ]; then
+  modprobe tcp_bbr 2>/dev/null || true
+  avail_cc="$(cat /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || true)"
+  case " $avail_cc " in
+    *" bbr "*) printf 'bbr\n' > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true ;;
+    *) printf 'cubic\n' > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true ;;
+  esac
+fi
+
+if grep -q '^/dev/zram0 ' /proc/swaps 2>/dev/null; then
   exit 0
 fi
 
@@ -548,7 +580,7 @@ elif [[ -n "$ROOT_UUID" ]]; then
   ROOT_ARG="UUID=${ROOT_UUID}"
 fi
 if [[ -n "$ROOT_ARG" ]]; then
-  CMDLINE="root=${ROOT_ARG} rw console=hvc0 quiet"
+  CMDLINE="root=${ROOT_ARG} rw console=hvc0 quiet loglevel=3 systemd.show_status=auto rd.udev.log_level=3 audit=0 nowatchdog"
 fi
 cat > "${KERNEL_OUT_DIR}/boot.json" <<BOOT_JSON
 {

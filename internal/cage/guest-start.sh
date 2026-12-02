@@ -11,7 +11,9 @@ done
 # international and CJK pages render naturally without synthetic missing-glyph tells.
 case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in
   zh*|*:zh*)
-    sudo rm -f /etc/fonts/conf.d/71-reject-cjk-fonts.conf
+    if [ -e /etc/fonts/conf.d/71-reject-cjk-fonts.conf ] || [ -L /etc/fonts/conf.d/71-reject-cjk-fonts.conf ]; then
+      sudo rm -f /etc/fonts/conf.d/71-reject-cjk-fonts.conf
+    fi
     cjk_face="Noto Sans CJK SC"
     cjk_serif="Noto Serif CJK SC"
     cjk_mono="Noto Sans Mono CJK SC"
@@ -22,7 +24,8 @@ case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in
         cjk_mono="Noto Sans Mono CJK TC"
         ;;
     esac
-    sudo tee /etc/fonts/conf.d/71-english-cjk-fallback.conf >/dev/null <<FONTCONFIG
+    cjk_tmp="$(mktemp)"
+    cat >"$cjk_tmp" <<FONTCONFIG
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
@@ -43,13 +46,35 @@ case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in
   </match>
 </fontconfig>
 FONTCONFIG
+    if ! cmp -s "$cjk_tmp" /etc/fonts/conf.d/71-english-cjk-fallback.conf 2>/dev/null; then
+      sudo install -d -m 0755 "$(dirname /etc/fonts/conf.d/71-english-cjk-fallback.conf)"
+      sudo install -m 0644 "$cjk_tmp" /etc/fonts/conf.d/71-english-cjk-fallback.conf
+    fi
+    rm -f "$cjk_tmp"
     ;;
   *)
-    sudo rm -f /etc/fonts/conf.d/71-english-cjk-fallback.conf /etc/fonts/conf.d/71-reject-cjk-fonts.conf
+    for cjk_stale in /etc/fonts/conf.d/71-english-cjk-fallback.conf /etc/fonts/conf.d/71-reject-cjk-fonts.conf; do
+      if [ -e "$cjk_stale" ] || [ -L "$cjk_stale" ]; then
+        sudo rm -f "$cjk_stale"
+      fi
+    done
     ;;
 esac
+cage_start_units_changed=0
+for cage_bg_unit in apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer systemd-networkd-wait-online.service; do
+  if [ "$(readlink "/etc/systemd/system/$cage_bg_unit" 2>/dev/null || true)" != "/dev/null" ]; then
+    sudo systemctl disable --now "$cage_bg_unit" 2>/dev/null || true
+    sudo systemctl mask "$cage_bg_unit" 2>/dev/null || sudo ln -sf /dev/null "/etc/systemd/system/$cage_bg_unit"
+    cage_start_units_changed=1
+  fi
+done
+if [ -e /etc/systemd/system/ws-memory.service ] || [ -L /etc/systemd/system/ws-memory.service ] || [ -e /usr/local/bin/ws-memory-start ]; then
+  sudo systemctl disable --now ws-memory.service 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/ws-memory.service /etc/systemd/system/multi-user.target.wants/ws-memory.service /usr/local/bin/ws-memory-start
+  cage_start_units_changed=1
+fi
 # Enforce mDNS/LLMNR off on every boot even if cloud-init/Lima ran after setup.
-if command -v resolvectl >/dev/null 2>&1; then
+if command -v resolvectl >/dev/null 2>&1 && [ ! -r /etc/systemd/resolved.conf.d/00-workbench-no-mdns.conf ]; then
   for iface in $(resolvectl status 2>/dev/null | sed -n -E 's/^Link +[0-9]+ \(([^)]+)\)/\1/p'); do
     sudo resolvectl mdns "$iface" no 2>/dev/null || true
     sudo resolvectl llmnr "$iface" no 2>/dev/null || true
@@ -59,15 +84,71 @@ if sudo test -f /root/.ws-image.json 2>/dev/null; then
   sudo chmod 0700 /root 2>/dev/null || true
   sudo chmod 0600 /root/.ws-image.json 2>/dev/null || true
 fi
-# Ensure existing/legacy instances benefit from lightweight zram0 swap, ext4
-# rootfs noatime+commit=30 tuning (never altering userdata disks), and a
-# sufficient /dev/shm floor for multi-tab Chromium on every start.
+# Ensure existing/legacy instances benefit from 4 MiB TCP buffers + BBR + inotify/dirty
+# sysctls, unified zstd zram0 swap, ext4 rootfs noatime+commit=30 tuning (never altering
+# userdata disks), and a sufficient /dev/shm floor for multi-tab Chromium on every start.
 if ! { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; }; then
-  sudo sysctl -q -w vm.swappiness=60 vm.page-cluster=0 2>/dev/null || true
-  if ! awk 'NR > 1 { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+  for cage_legacy_zram in /dev/zram[1-9]*; do
+    [ -b "$cage_legacy_zram" ] || continue
+    if awk -v dev="$cage_legacy_zram" 'NR > 1 && $1 == dev { exit ($4 == 0 ? 0 : 1) } END { exit 1 }' /proc/swaps 2>/dev/null; then
+      sudo swapoff "$cage_legacy_zram" 2>/dev/null || true
+    fi
+    if ! awk -v dev="$cage_legacy_zram" 'NR > 1 && $1 == dev { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+      cage_zram_num="${cage_legacy_zram#/dev/zram}"
+      if [ -w /sys/class/zram-control/hot_remove ]; then
+        printf '%s\n' "$cage_zram_num" | sudo tee /sys/class/zram-control/hot_remove >/dev/null 2>&1 || true
+      fi
+      if [ "$(cat /run/ws-zram-device 2>/dev/null || true)" = "$cage_legacy_zram" ]; then
+        sudo rm -f /run/ws-zram-device 2>/dev/null || true
+      fi
+    fi
+  done
+  cage_tuning_tmp="$(mktemp)"
+  cat >"$cage_tuning_tmp" <<'WS_TUNING_SYSCTL'
+net.core.rmem_max = 4194304
+net.core.wmem_max = 4194304
+net.ipv4.tcp_rmem = 4096 262144 4194304
+net.ipv4.tcp_wmem = 4096 262144 4194304
+net.core.default_qdisc = fq
+net.ipv4.tcp_fastopen = 3
+fs.inotify.max_user_watches = 524288
+fs.inotify.max_user_instances = 1024
+vm.dirty_background_ratio = 5
+vm.dirty_ratio = 15
+WS_TUNING_SYSCTL
+  if ! cmp -s "$cage_tuning_tmp" /etc/sysctl.d/99-ws-tuning.conf 2>/dev/null; then
+    sudo install -d -m 0755 /etc/sysctl.d
+    sudo install -m 0644 "$cage_tuning_tmp" /etc/sysctl.d/99-ws-tuning.conf 2>/dev/null || true
+    sudo sysctl --system >/dev/null 2>&1 || true
+  fi
+  rm -f "$cage_tuning_tmp"
+  if [ "$(cat /proc/sys/vm/swappiness 2>/dev/null || true)" != "60" ] || [ "$(cat /proc/sys/vm/page-cluster 2>/dev/null || true)" != "0" ]; then
+    sudo sysctl -q -w vm.swappiness=60 vm.page-cluster=0 2>/dev/null || true
+  fi
+  cage_cur_cc="$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true)"
+  if [ "$cage_cur_cc" != "bbr" ]; then
+    sudo modprobe tcp_bbr 2>/dev/null || true
+    cage_avail_cc="$(cat /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || true)"
+    case " $cage_avail_cc " in
+      *" bbr "*)
+        sudo sysctl -q -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || sudo sysctl -q -w net.ipv4.tcp_congestion_control=cubic 2>/dev/null || true
+        if [ ! -f /etc/modules-load.d/ws-tuning.conf ] || ! grep -qxF 'tcp_bbr' /etc/modules-load.d/ws-tuning.conf 2>/dev/null; then
+          sudo install -d -m 0755 /etc/modules-load.d
+          printf 'tcp_bbr\n' | sudo tee /etc/modules-load.d/ws-tuning.conf >/dev/null 2>&1 || true
+          sudo chmod 0644 /etc/modules-load.d/ws-tuning.conf 2>/dev/null || true
+        fi
+        ;;
+      *)
+        if [ -n "$cage_cur_cc" ] && [ "$cage_cur_cc" != "cubic" ]; then
+          sudo sysctl -q -w net.ipv4.tcp_congestion_control=cubic 2>/dev/null || true
+        fi
+        ;;
+    esac
+  fi
+  if ! grep -q '^/dev/zram0 ' /proc/swaps 2>/dev/null; then
     if [ -x /usr/local/sbin/ws-zram-setup ]; then
       sudo /usr/local/sbin/ws-zram-setup 2>/dev/null || true
-    else
+    elif ! awk 'NR > 1 { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
       if [ ! -e /sys/block/zram0 ]; then
         sudo modprobe zram num_devices=1 2>/dev/null || sudo modprobe zram 2>/dev/null || true
       fi
@@ -476,18 +557,28 @@ fi
 # Configure display geometry and Openbox window decoration according to LockStandardResolution.
 lock_std="${CAGE_LOCK_STANDARD_RESOLUTION:-0}"
 sudo install -d -m 0755 /etc/workbench /etc/systemd/system/ws-display.service.d
+cage_display_marker="$(mktemp)"
+rm -f "$cage_display_marker"
 # KasmVNC 1.5.2 requires -DisableBasicAuth alongside -noWebsocket + VncAuth so
 # VNCSConnST::getPerms grants read/write permissions to authenticated VNC clients.
 # Upgrade existing VMs in place while preserving custom geometry, continuations, and -hw3d flags,
 # and derive the lock-standard-resolution drop-in from the unit so -hw3d is never stripped.
-sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" python3 - <<'PYDISPLAY_UPGRADE'
+sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_DISPLAY_CHANGED_MARKER="$cage_display_marker" python3 - <<'PYDISPLAY_UPGRADE'
 import os, shlex, tempfile
 from pathlib import Path
 
 unit_path = Path(os.environ.get("CAGE_DISPLAY_UNIT", "/etc/systemd/system/ws-display.service"))
 dropin_path = Path(os.environ.get("CAGE_DISPLAY_DROPIN", "/etc/systemd/system/ws-display.service.d/10-standard-res.conf"))
+changed_marker = os.environ.get("CAGE_DISPLAY_CHANGED_MARKER", "")
 lock_std = os.environ.get("CAGE_LOCK_STANDARD_RESOLUTION", "0") == "1"
 fallback_exec = "/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 30 -CompareFB 1 -VideoOutTime 2 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0"
+
+def mark_changed():
+    if changed_marker:
+        try:
+            Path(changed_marker).write_text("1\n", encoding="utf-8")
+        except OSError:
+            pass
 
 def atomic_write(path, content, mode):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -505,6 +596,7 @@ def atomic_write(path, content, mode):
         except OSError:
             pass
         raise
+    mark_changed()
 
 def ensure_flags(cmd):
     try:
@@ -657,10 +749,23 @@ if unit_path.is_file():
 
 if lock_std:
     target_exec = lock_geometry(base_exec, "1920x1080") or lock_geometry(fallback_exec, "1920x1080")
-    atomic_write(dropin_path, f"[Service]\nExecStart=\nExecStart={target_exec}\n", 0o644)
+    desired_dropin = f"[Service]\nExecStart=\nExecStart={target_exec}\n"
+    existing_dropin = None
+    if dropin_path.is_file():
+        try:
+            existing_dropin = dropin_path.read_text(encoding="utf-8")
+        except OSError:
+            existing_dropin = None
+    if existing_dropin != desired_dropin:
+        atomic_write(dropin_path, desired_dropin, 0o644)
 PYDISPLAY_UPGRADE
+if [ -f "$cage_display_marker" ]; then
+  cage_start_units_changed=1
+  sudo rm -f "$cage_display_marker"
+fi
 if [ -f /etc/systemd/system/ws-audio.service ] && ! grep -q -- '/usr/local/bin/ws-log-run' /etc/systemd/system/ws-audio.service; then
   sudo sed -i 's|^ExecStart=/usr/bin/pulseaudio |ExecStart=/usr/local/bin/ws-log-run /usr/bin/pulseaudio |g' /etc/systemd/system/ws-audio.service
+  cage_start_units_changed=1
 fi
 if [ "$lock_std" = "1" ]; then
   ob_decor="yes"
@@ -668,12 +773,22 @@ if [ "$lock_std" = "1" ]; then
 else
   ob_decor="no"
   ob_max="yes"
-  sudo rm -f /etc/systemd/system/ws-display.service.d/10-standard-res.conf
+  if [ -e /etc/systemd/system/ws-display.service.d/10-standard-res.conf ]; then
+    sudo rm -f /etc/systemd/system/ws-display.service.d/10-standard-res.conf
+    cage_start_units_changed=1
+  fi
 fi
-sudo systemctl daemon-reload 2>/dev/null || true
-printf 'CAGE_LOCK_STANDARD_RESOLUTION=%s\n' "$lock_std" | sudo tee /etc/workbench/browser.env >/dev/null
-sudo chmod 0644 /etc/workbench/browser.env
-sudo tee /etc/workbench/openbox.xml >/dev/null <<OBXML
+if [ "$cage_start_units_changed" = "1" ]; then
+  sudo systemctl daemon-reload 2>/dev/null || true
+fi
+cage_browser_env_tmp="$(mktemp)"
+printf 'CAGE_LOCK_STANDARD_RESOLUTION=%s\n' "$lock_std" >"$cage_browser_env_tmp"
+if ! cmp -s "$cage_browser_env_tmp" /etc/workbench/browser.env 2>/dev/null; then
+  sudo install -m 0644 "$cage_browser_env_tmp" /etc/workbench/browser.env
+fi
+rm -f "$cage_browser_env_tmp"
+cage_ob_tmp="$(mktemp)"
+cat >"$cage_ob_tmp" <<OBXML
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
 <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
@@ -682,6 +797,10 @@ sudo tee /etc/workbench/openbox.xml >/dev/null <<OBXML
 <applications><application type="normal"><decor>${ob_decor}</decor><maximized>${ob_max}</maximized></application></applications>
 </openbox_config>
 OBXML
+if ! cmp -s "$cage_ob_tmp" /etc/workbench/openbox.xml 2>/dev/null; then
+  sudo install -m 0644 "$cage_ob_tmp" /etc/workbench/openbox.xml
+fi
+rm -f "$cage_ob_tmp"
 # Publish per-VM control credentials for the browser process and SSH owner only.
 sudo env CAGE_DISPLAY_SCALE="${CAGE_DISPLAY_SCALE:-2}" CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_WORKSPACE="$HOME/Workspace" CAGE_USER_HOME="$HOME" python3 - <<'PYCONTROL'
 import json, os, secrets, grp, tempfile

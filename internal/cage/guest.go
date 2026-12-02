@@ -299,26 +299,58 @@ printf 'Cage tool packages are ready; applying browser components.\n'
 }
 
 func (c Config) EnvironmentScript() string {
-	return fmt.Sprintf("export CAGE_TZ=%s\nexport CAGE_LOCALE=%s\nexport WS_LANGUAGE=%s\n", shellescape.Quote(c.Timezone), shellescape.Quote(c.Locale), shellescape.Quote(c.BrowserLanguage)) + guestEnv
+	const rawUpdateLocale = `sudo update-locale "LANG=$CAGE_LOCALE" "LC_ALL=$CAGE_LOCALE"`
+	const guardedUpdateLocale = `if [ ! -r /etc/default/locale ] || { ! grep -Fxq -- "LANG=$CAGE_LOCALE" /etc/default/locale 2>/dev/null && ! grep -Fxq -- "LANG=\"$CAGE_LOCALE\"" /etc/default/locale 2>/dev/null; } || { ! grep -Fxq -- "LC_ALL=$CAGE_LOCALE" /etc/default/locale 2>/dev/null && ! grep -Fxq -- "LC_ALL=\"$CAGE_LOCALE\"" /etc/default/locale 2>/dev/null; }; then
+  sudo update-locale "LANG=$CAGE_LOCALE" "LC_ALL=$CAGE_LOCALE"
+fi`
+	envBody := strings.Replace(guestEnv, rawUpdateLocale, guardedUpdateLocale, 1)
+	return fmt.Sprintf("export CAGE_TZ=%s\nexport CAGE_LOCALE=%s\nexport WS_LANGUAGE=%s\n", shellescape.Quote(c.Timezone), shellescape.Quote(c.Locale), shellescape.Quote(c.BrowserLanguage)) + envBody
 }
 
 func (c Config) StartScript() string {
-	profileSnippet := ""
+	profileSnippet := "cage_profile_changed=0\nif [ -e /etc/workbench/profile.json ]; then\n  sudo rm -f /etc/workbench/profile.json\n  cage_profile_changed=1\nfi\n"
 	if c.GuestProfile != nil {
 		if raw, err := c.GuestProfile.RuntimeJSON(); err == nil && len(raw) > 0 {
-			profileSnippet = "sudo install -d -m 0755 /etc/workbench\n" +
-				"sudo tee /etc/workbench/profile.json >/dev/null <<'CAGE_RUNTIME_PROFILE'\n" +
-				string(raw) + "\nCAGE_RUNTIME_PROFILE\nsudo chmod 0644 /etc/workbench/profile.json\n"
+			profileSnippet = "cage_profile_changed=0\nsudo install -d -m 0755 /etc/workbench\n" +
+				"cage_profile_tmp=\"$(mktemp)\"\n" +
+				"cat >\"$cage_profile_tmp\" <<'CAGE_RUNTIME_PROFILE'\n" +
+				string(raw) + "\nCAGE_RUNTIME_PROFILE\n" +
+				"if ! cmp -s \"$cage_profile_tmp\" /etc/workbench/profile.json 2>/dev/null; then\n" +
+				"  sudo install -m 0644 \"$cage_profile_tmp\" /etc/workbench/profile.json\n" +
+				"  cage_profile_changed=1\n" +
+				"fi\n" +
+				"rm -f \"$cage_profile_tmp\"\n"
 		}
 	}
-	body := c.EnvironmentScript() + "\n" + profileSnippet + componentStartScript()
-	return c.GuestProfile.Linux(markGuestStart(body))
+	req := RequiredGuestManifest()
+	precheck := fmt.Sprintf(`set -euo pipefail
+cage_components_current=0
+if [ -r /etc/workbench/components.json ] && \
+   grep -Fq %s /etc/workbench/components.json 2>/dev/null && \
+   grep -Fq '"protocol":1' /etc/workbench/components.json 2>/dev/null && \
+   [ -x /usr/bin/chromium ] && \
+   command -v Xkasmvnc >/dev/null 2>&1 && \
+   command -v openbox >/dev/null 2>&1 && \
+   [ -x /usr/local/libexec/ws-account-ns ] && \
+   [ -f /usr/local/lib/ws-browser-agent.mjs ] && \
+   [ -f /usr/local/lib/ws-wait-services.py ]; then
+  cage_components_current=1
+fi
+`, shellescape.Quote(`"revision":"`+req.Revision+`"`))
+	startBody := c.EnvironmentScript() + "\n" + profileSnippet +
+		"if [ \"${cage_components_current:-0}\" != \"1\" ] || [ \"${cage_profile_changed:-0}\" = \"1\" ]; then\n" +
+		componentProvisionScript() + "\nfi\n" + guestStart
+	return c.GuestProfile.Linux(precheck + markGuestStart(startBody))
 }
 
 func (c Config) SetupScript() string { return c.GuestProfile.Linux(GuestSetup) }
 
+func componentProvisionScript() string {
+	return APTBootstrapScript + "\n" + claudeAccountScript() + browserServices()
+}
+
 func componentStartScript() string {
-	return APTBootstrapScript + "\n" + claudeAccountScript() + browserServices() + "\n" + guestStart
+	return componentProvisionScript() + "\n" + guestStart
 }
 
 func markGuestStart(body string) string {
@@ -348,7 +380,8 @@ func (m GuestManifest) Current() bool {
 
 func guestDiagnostics() string {
 	return "sudo tee /usr/local/bin/ws-log-run >/dev/null <<'CAGE_LOG_RUN'\n" + diagnostics.GuestRunner() + "\nCAGE_LOG_RUN\nsudo chmod 0755 /usr/local/bin/ws-log-run\n" + `sudo install -d -m 0755 /etc/systemd/journald@workbench.conf.d
-sudo tee /etc/systemd/journald@workbench.conf.d/limits.conf >/dev/null <<'CAGE_JOURNAL'
+cage_jwb_tmp="$(mktemp)"
+cat >"$cage_jwb_tmp" <<'CAGE_JOURNAL'
 [Journal]
 Storage=persistent
 SystemMaxUse=10M
@@ -360,6 +393,10 @@ MaxFileSec=1day
 RateLimitIntervalSec=30s
 RateLimitBurst=200
 CAGE_JOURNAL
-sudo systemctl try-restart systemd-journald@workbench.service
+if ! cmp -s "$cage_jwb_tmp" /etc/systemd/journald@workbench.conf.d/limits.conf 2>/dev/null; then
+  sudo install -m 0644 "$cage_jwb_tmp" /etc/systemd/journald@workbench.conf.d/limits.conf
+  sudo systemctl try-restart systemd-journald@workbench.service 2>/dev/null || true
+fi
+rm -f "$cage_jwb_tmp"
 `
 }
