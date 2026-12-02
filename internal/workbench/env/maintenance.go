@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +23,8 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -181,7 +186,545 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, response.Body)
 }
 
-const maintenancePort = 18961
+const (
+	maintenancePort         = 18961
+	verifiedExitProbeEnv    = "LADYBOX_VERIFIED_EXIT_PROBE"
+	verifiedExitProbeMaxAge = 45 * time.Second
+	instantResumeRPCTimeout = 4 * time.Second
+)
+
+// Unexported test seams; nil/default in production.
+var (
+	probeExitIPWithLocFn      = cage.ProbeExitIPWithLoc
+	maintenanceNowFn          = time.Now
+	maintenanceHASockOverride func(configPath string) string
+	runOfflineGuestScriptFn   = runOfflineGuestScript
+	runMaintenanceSSHScriptFn = runMaintenanceSSHScript
+)
+
+type verifiedExitProbe struct {
+	ParentPID   int    `json:"ppid"`
+	JobID       string `json:"job_id,omitempty"`
+	VerifiedAt  int64  `json:"verified_at_ms"`
+	Fingerprint string `json:"fingerprint"`
+	ExitIP      string `json:"exit_ip"`
+	CountryCode string `json:"country_code"`
+}
+
+func encodeVerifiedExitProbe(cfg cage.Config, exitIP, countryCode string, verifiedAt time.Time, jobID string) (string, error) {
+	exitIP = strings.TrimSpace(exitIP)
+	countryCode = strings.TrimSpace(countryCode)
+	if exitIP == "" || verifiedAt.IsZero() {
+		return "", errors.New("incomplete verified exit probe")
+	}
+	if state, _ := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, countryCode); state != exitpolicy.Passed {
+		return "", errors.New("exit probe does not satisfy basic policy")
+	}
+	raw, err := json.Marshal(verifiedExitProbe{
+		ParentPID:   os.Getpid(),
+		JobID:       strings.TrimSpace(jobID),
+		VerifiedAt:  verifiedAt.UnixMilli(),
+		Fingerprint: cfg.Fingerprint(),
+		ExitIP:      exitIP,
+		CountryCode: countryCode,
+	})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func reusableVerifiedExitProbe(cfg cage.Config, now time.Time) (exitIP, countryCode string, ok bool) {
+	encoded := strings.TrimSpace(os.Getenv(verifiedExitProbeEnv))
+	if encoded == "" {
+		return "", "", false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", "", false
+	}
+	var p verifiedExitProbe
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", "", false
+	}
+	// Accept only when invoked by a direct child of the controller process that
+	// created the token (or in-process during unit tests).
+	sameProc := p.ParentPID > 0 && os.Getpid() == p.ParentPID
+	childProc := p.ParentPID > 0 && os.Getppid() == p.ParentPID
+	if !sameProc && !childProc {
+		return "", "", false
+	}
+	if p.JobID != "" {
+		envJob := strings.TrimSpace(os.Getenv(cage.JobEnv))
+		if childProc && envJob != p.JobID {
+			return "", "", false
+		}
+		if sameProc && envJob != "" && envJob != p.JobID {
+			return "", "", false
+		}
+	}
+	if p.VerifiedAt <= 0 {
+		return "", "", false
+	}
+	age := now.Sub(time.UnixMilli(p.VerifiedAt))
+	if age < -2*time.Second || age > verifiedExitProbeMaxAge {
+		return "", "", false
+	}
+	if p.Fingerprint == "" || p.Fingerprint != cfg.Fingerprint() {
+		return "", "", false
+	}
+	ip := strings.TrimSpace(p.ExitIP)
+	cc := strings.TrimSpace(p.CountryCode)
+	if ip == "" {
+		return "", "", false
+	}
+	if state, _ := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, ip, cc); state != exitpolicy.Passed {
+		return "", "", false
+	}
+	return ip, cc, true
+}
+
+func resolveMaintenanceHASock(configPath string) string {
+	if maintenanceHASockOverride != nil {
+		return maintenanceHASockOverride(configPath)
+	}
+	profile := filepath.Dir(configPath)
+	if profile == "" {
+		return ""
+	}
+	s := &Service{profile: profile, configPath: configPath}
+	instDir := strings.TrimSpace(s.InstanceDir())
+	if instDir == "" {
+		return ""
+	}
+	return filepath.Join(instDir, vzengine.HostAgentSock)
+}
+
+const instantResumeGuestProbeScript = `set -euo pipefail
+export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+work_home="${CAGE_RESUME_ROOT:-}$1"
+browser_home="${CAGE_RESUME_ROOT:-}$2"
+etc_dir="${CAGE_RESUME_ETC_DIR:-/etc/workbench}"
+ro_empty_dir="${CAGE_RESUME_RO_EMPTY_DIR:-/run/ws-ro-empty}"
+mountinfo_path="${CAGE_RESUME_MOUNTINFO:-/proc/self/mountinfo}"
+unit_dirs_raw="${CAGE_RESUME_UNIT_DIRS:-/etc/systemd/system:/run/systemd/system:/usr/lib/systemd/system:/lib/systemd/system}"
+
+run_root() {
+  if [ "$(id -u)" = 0 ]; then
+    "$@"
+  else
+    sudo -n "$@"
+  fi
+}
+
+run_root test -s "$etc_dir/components.json" || exit 10
+run_root test -s "$etc_dir/environment" || exit 11
+run_root test -s "$work_home/.config/workbench/browser-password" || exit 12
+run_root test -s "$browser_home/.vnc/passwd" || exit 13
+
+systemctl is-active --quiet ws-display ws-browser || exit 14
+IFS=':' read -r -a _unit_dirs <<< "$unit_dirs_raw"
+for _ud in "${_unit_dirs[@]+"${_unit_dirs[@]}"}"; do
+  if [ -n "$_ud" ] && [ -e "$_ud/ws-browser-agent.service" ]; then
+    systemctl is-active --quiet ws-browser-agent || exit 15
+    break
+  fi
+done
+
+is_ro_mountpoint() {
+  findmnt -n -o OPTIONS --mountpoint "$1" 2>/dev/null | tail -n 1 | tr ',' '\n' | grep -qx ro
+}
+
+bind_mask_ro() {
+  local src="$1" dst="$2"
+  if [ -L "$dst" ]; then
+    return 1
+  fi
+  if is_ro_mountpoint "$dst"; then
+    return 0
+  fi
+  run_root mount --bind "$src" "$dst" || return 1
+  run_root mount --make-private "$dst" 2>/dev/null || true
+  if ! run_root mount -o remount,ro,bind "$dst" || ! is_ro_mountpoint "$dst"; then
+    run_root umount "$dst" 2>/dev/null || run_root umount -l "$dst" 2>/dev/null || true
+    return 1
+  fi
+}
+
+protect_git_meta_dir() {
+  local meta="$1"
+  [ ! -L "$meta" ] && [ -d "$meta" ] || return 0
+  run_root install -d -m 0555 "$ro_empty_dir"
+  local hooks="$meta/hooks"
+  if [ -L "$hooks" ]; then
+    return 1
+  fi
+  if [ -e "$hooks" ]; then
+    [ -d "$hooks" ] || return 1
+    bind_mask_ro "$hooks" "$hooks" || return 1
+  else
+    run_root mkdir "$hooks" || return 1
+    if ! bind_mask_ro "$ro_empty_dir" "$hooks"; then
+      run_root rmdir "$hooks" 2>/dev/null || true
+      return 1
+    fi
+  fi
+  local cfg
+  for cfg in "$meta/config" "$meta/config.worktree"; do
+    if [ -L "$cfg" ]; then
+      return 1
+    fi
+    if [ -e "$cfg" ]; then
+      bind_mask_ro "$cfg" "$cfg" || return 1
+    fi
+  done
+}
+
+protect_git_subcontainer() {
+  local container="$1" depth="$2"
+  [ -e "$container" ] || [ -L "$container" ] || return 0
+  if [ -L "$container" ]; then
+    return 1
+  fi
+  [ -d "$container" ] || return 0
+  [ "$depth" -le 8 ] || return 0
+  local child
+  while IFS= read -r -d '' child; do
+    if [ -L "$child" ]; then
+      return 1
+    fi
+    [ -d "$child" ] || continue
+    if [ -e "$child/HEAD" ] || [ -e "$child/config" ] || [ -L "$child/config" ] || [ -e "$child/hooks" ] || [ -L "$child/hooks" ] || [ -e "$child/commondir" ] || [ -e "$child/gitdir" ] || [ -d "$child/objects" ] || [ -d "$child/refs" ]; then
+      protect_git_meta_dir "$child" || return 1
+      protect_git_subcontainer "$child/modules" $((depth + 1)) || return 1
+      protect_git_subcontainer "$child/worktrees" $((depth + 1)) || return 1
+    else
+      protect_git_subcontainer "$child" $((depth + 1)) || return 1
+    fi
+  done < <(find "$container" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print0 2>/dev/null)
+}
+
+protect_git_dir() {
+  local gitdir="$1"
+  [ ! -L "$gitdir" ] && [ -d "$gitdir" ] || return 0
+  protect_git_meta_dir "$gitdir" || return 1
+  protect_git_subcontainer "$gitdir/modules" 0 || return 1
+  protect_git_subcontainer "$gitdir/worktrees" 0 || return 1
+}
+
+protect_git_paths() {
+  local proj_dir="$1" gitdir
+  [ -d "$proj_dir" ] || return 0
+  if command -v findmnt >/dev/null 2>&1 && findmnt -n --mountpoint "$proj_dir" >/dev/null 2>&1; then
+    run_root mount --make-private "$proj_dir" 2>/dev/null || true
+  fi
+  while IFS= read -r -d '' gitdir; do
+    protect_git_dir "$gitdir" || exit 42
+  done < <(find "$proj_dir" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git -type d -print0 -prune 2>/dev/null)
+}
+
+unescape_mount_path() {
+  local s="$1"
+  local sentinel=$'\x01'
+  s="${s//\\134/$sentinel}"
+  s="${s//\\040/ }"
+  s="${s//\\011/$'\t'}"
+  s="${s//\\012/$'\n'}"
+  s="${s//$sentinel/\\}"
+  printf '%s' "$s"
+}
+
+ud_custom=""
+if [ -r "$etc_dir/userdata-homes.env" ]; then
+  while IFS= read -r _line; do
+    case "$_line" in
+      USERDATA_MOUNT=*)
+        _v="${_line#USERDATA_MOUNT=}"
+        _v="${_v#\"}"; _v="${_v%\"}"
+        _v="${_v#\'}"; _v="${_v%\'}"
+        ud_custom="${_v%/}"
+        ;;
+    esac
+  done < "$etc_dir/userdata-homes.env"
+fi
+
+is_ignored_mount() {
+  local p="${1%/}"
+  [ -n "$p" ] && [ "$p" != "/" ] || return 0
+  case "$p" in
+    /proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/run|/run/*|/tmp/lima|/tmp/lima/*|/mnt/lima-userdata|/mnt/lima-userdata/*|/mnt/lima-userdata-*|*/.git/hooks|*/.git/config|*/.git/config.worktree)
+      return 0
+      ;;
+  esac
+  if [ -n "$ud_custom" ] && { [ "$p" = "$ud_custom" ] || [[ "$p" == "$ud_custom/"* ]]; }; then
+    return 0
+  fi
+  return 1
+}
+
+seen_targets=$'\n'
+check_shared_dir() {
+  local d="${1%/}"
+  [ -n "$d" ] || return 0
+  if is_ignored_mount "$d"; then
+    return 0
+  fi
+  [ ! -L "$d" ] && [ -d "$d" ] || return 0
+  case "$seen_targets" in
+    *$'\n'"$d"$'\n'*) return 0 ;;
+  esac
+  seen_targets="${seen_targets}${d}"$'\n'
+  protect_git_paths "$d"
+}
+
+if [ -r "$mountinfo_path" ]; then
+  while IFS= read -r _mline; do
+    _before="${_mline%% - *}"
+    [ "$_before" != "$_mline" ] || continue
+    _after="${_mline#* - }"
+    _fstype="${_after%% *}"
+    if [ "$_fstype" = "virtiofs" ]; then
+      read -r _f1 _f2 _f3 _f4 _mp _rest <<< "$_before"
+      if [ -n "${_mp:-}" ]; then
+        check_shared_dir "$(unescape_mount_path "$_mp")"
+      fi
+    fi
+  done < "$mountinfo_path"
+fi
+
+check_shared_dir "$work_home/Workspace"
+if [ -d "$work_home/Projects" ] && [ ! -L "$work_home/Projects" ]; then
+  for _proj in "$work_home/Projects"/*; do
+    [ -e "$_proj" ] || continue
+    check_shared_dir "$_proj"
+  done
+fi
+
+b64_file() {
+  if [ -r "$1" ]; then
+    base64 < "$1" | tr -d '\r\n'
+  elif run_root test -r "$1" 2>/dev/null; then
+    run_root cat "$1" | base64 | tr -d '\r\n'
+  fi
+}
+
+printf 'COMPONENTS=%s\n' "$(b64_file "$etc_dir/components.json")"
+printf 'ENVIRONMENT=%s\n' "$(b64_file "$etc_dir/environment")"
+printf 'BROWSER_ENV=%s\n' "$(b64_file "$etc_dir/browser.env")"
+printf 'DISPLAY_SCALE=%s\n' "$(b64_file "$etc_dir/display-scale")"
+printf 'BROWSER_CONTROL=%s\n' "$(b64_file "$etc_dir/browser-control.json")"
+`
+
+func buildInstantResumeExecScript(workHome, browserHome string) string {
+	return "bash -c " + shellescape.Quote(instantResumeGuestProbeScript) + " _ " + shellescape.Quote(workHome) + " " + shellescape.Quote(browserHome)
+}
+
+func parseShellEnvMap(raw []byte) map[string]string {
+	out := make(map[string]string)
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "export ") {
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "export "))
+		}
+		k, v, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && ((v[0] == '\'' && v[len(v)-1] == '\'') || (v[0] == '"' && v[len(v)-1] == '"')) {
+			v = v[1 : len(v)-1]
+		}
+		if k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func collectEnvValues(m map[string]string, keys ...string) []string {
+	var vals []string
+	for _, k := range keys {
+		if v, ok := m[k]; ok && strings.TrimSpace(v) != "" {
+			vals = append(vals, strings.TrimSpace(v))
+		}
+	}
+	return vals
+}
+
+func allStringsEqual(vals []string, want string) bool {
+	for _, v := range vals {
+		if v != want {
+			return false
+		}
+	}
+	return true
+}
+
+func validateInstantResumeProbeOutput(stdout []byte, cfg cage.Config, wantScale, wantLockStd string) bool {
+	fields := make(map[string][]byte, 5)
+	for _, line := range strings.Split(strings.TrimSpace(string(stdout)), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if v == "" {
+			fields[k] = nil
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			return false
+		}
+		fields[k] = decoded
+	}
+
+	// 1. Validate /etc/workbench/components.json against RequiredGuestManifest().
+	compRaw := fields["COMPONENTS"]
+	if len(compRaw) == 0 {
+		return false
+	}
+	var manifest cage.GuestManifest
+	if err := json.Unmarshal(compRaw, &manifest); err != nil || !manifest.Current() {
+		return false
+	}
+
+	// 2. Validate timezone, locale, browser language, display scale, and lock_standard_resolution.
+	envRaw := fields["ENVIRONMENT"]
+	if len(envRaw) == 0 {
+		return false
+	}
+	envMap := parseShellEnvMap(envRaw)
+	browserEnvMap := parseShellEnvMap(fields["BROWSER_ENV"])
+
+	tzVals := collectEnvValues(envMap, "CAGE_TZ", "TZ")
+	if len(tzVals) == 0 || !allStringsEqual(tzVals, cfg.Timezone) {
+		return false
+	}
+	localeVals := collectEnvValues(envMap, "CAGE_LOCALE", "LANG", "LC_ALL")
+	if len(localeVals) == 0 || !allStringsEqual(localeVals, cfg.Locale) {
+		return false
+	}
+	if strings.TrimSpace(envMap["WS_LANGUAGE"]) != cfg.BrowserLanguage {
+		return false
+	}
+
+	var ctrlScale string
+	var ctrlLockStd string
+	if ctrlRaw := fields["BROWSER_CONTROL"]; len(ctrlRaw) > 0 {
+		var ctrl struct {
+			DisplayScale           *float64 `json:"display_scale"`
+			LockStandardResolution *bool    `json:"lock_standard_resolution"`
+		}
+		if json.Unmarshal(ctrlRaw, &ctrl) != nil {
+			return false
+		}
+		if ctrl.DisplayScale != nil {
+			ctrlScale = strconv.FormatFloat(*ctrl.DisplayScale, 'f', -1, 64)
+		}
+		if ctrl.LockStandardResolution != nil {
+			if *ctrl.LockStandardResolution {
+				ctrlLockStd = "1"
+			} else {
+				ctrlLockStd = "0"
+			}
+		}
+	}
+
+	var scaleVals []string
+	if ds := strings.TrimSpace(string(fields["DISPLAY_SCALE"])); ds != "" {
+		scaleVals = append(scaleVals, ds)
+	}
+	scaleVals = append(scaleVals, collectEnvValues(envMap, "CAGE_DISPLAY_SCALE")...)
+	scaleVals = append(scaleVals, collectEnvValues(browserEnvMap, "CAGE_DISPLAY_SCALE")...)
+	if ctrlScale != "" {
+		scaleVals = append(scaleVals, ctrlScale)
+	}
+	if len(scaleVals) == 0 || !allStringsEqual(scaleVals, wantScale) {
+		return false
+	}
+
+	// Prefer /etc/workbench/browser.env or /etc/workbench/environment because live
+	// resolution toggles update browser.env in place without rewriting browser-control.json.
+	lockVals := collectEnvValues(browserEnvMap, "CAGE_LOCK_STANDARD_RESOLUTION")
+	lockVals = append(lockVals, collectEnvValues(envMap, "CAGE_LOCK_STANDARD_RESOLUTION")...)
+	if len(lockVals) > 0 {
+		if !allStringsEqual(lockVals, wantLockStd) {
+			return false
+		}
+	} else if ctrlLockStd != "" {
+		if ctrlLockStd != wantLockStd {
+			return false
+		}
+	} else {
+		return false
+	}
+
+	return true
+}
+
+func tryInstantResumeGuestServices(ctx context.Context, configPath string, cfg cage.Config, scale, lockStd string, stdout io.Writer) bool {
+	haSock := resolveMaintenanceHASock(configPath)
+	if haSock == "" {
+		return false
+	}
+	if _, err := os.Stat(haSock); err != nil {
+		return false
+	}
+	checkCtx, cancelCheck := context.WithTimeout(ctx, 2*time.Second)
+	ds, err := vzengine.QueryDaemonStatus(checkCtx, haSock)
+	cancelCheck()
+	if err != nil || ds == nil || !ds.Running || !ds.Resumed || !ds.VsockReady {
+		return false
+	}
+
+	rpcCtx, cancelRPC := context.WithTimeout(ctx, instantResumeRPCTimeout)
+	defer cancelRPC()
+
+	conn, err := vzengine.DialVsockViaHASock(rpcCtx, haSock, vzengine.VsockPortRPC)
+	if err != nil {
+		return false
+	}
+	client := guestd.NewClient(conn, conn, conn)
+	defer func() { _ = client.Close() }()
+
+	workHome := "/home/devuser"
+	browserHome := "/home/webuser"
+	if cfg.GuestProfile != nil {
+		workHome = cfg.GuestProfile.WorkHomePath()
+		browserHome = cfg.GuestProfile.BrowserHomePath()
+	}
+
+	probeScript := buildInstantResumeExecScript(workHome, browserHome)
+	var res guestd.ExecResult
+	if err := client.Call(rpcCtx, "exec", guestd.ExecRequest{
+		Script:     probeScript,
+		Cmd:        []string{"/bin/bash", "--noprofile", "--norc", "-c", probeScript},
+		TimeoutSec: 4,
+	}, &res); err != nil || res.Code != 0 {
+		return false
+	}
+
+	if !validateInstantResumeProbeOutput(res.Stdout, cfg, scale, lockStd) {
+		return false
+	}
+
+	clockCtx, cancelClock := context.WithTimeout(ctx, 2*time.Second)
+	_ = vzengine.RequestDaemonClockSync(clockCtx, haSock)
+	cancelClock()
+
+	if stdout != nil {
+		_, _ = fmt.Fprintf(stdout, "Services ready (instant-resume). Timezone=%s Locale=%s Browser=%s\n", cfg.Timezone, cfg.Locale, cfg.BrowserLanguage)
+	}
+	return true
+}
 
 // The script and one-use local credential travel on SSH stdin, never argv.
 // APT_CONFIG is passed explicitly through sudo by the owned install scripts.
@@ -256,6 +799,9 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if err != nil {
 		return err
 	}
+	if tryInstantResumeGuestServices(ctx, configPath, cfg, scale, lockStd, stdout) {
+		return nil
+	}
 	startScript := "export CAGE_DISPLAY_SCALE=" + scale + " CAGE_LOCK_STANDARD_RESOLUTION=" + lockStd + "\n" + cfg.StartScript()
 	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, startScript, stdout, stderr, true)
 }
@@ -278,25 +824,34 @@ func runMaintenanceScriptWithConfig(ctx context.Context, configPath string, cfg 
 	profile := filepath.Dir(configPath)
 	if err := cfg.RequireManagedProxy(profile); err != nil {
 		if allowOffline {
-			return runOfflineGuestScript(ctx, configPath, cfg, script, stdout, stderr)
+			return runOfflineGuestScriptFn(ctx, configPath, cfg, script, stdout, stderr)
 		}
 		return err
 	}
-	probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
-	exitIP, traceLoc, probeErr := cage.ProbeExitIPWithLoc(probeCtx, cfg)
-	cancelProbe()
-	if probeErr != nil {
-		if allowOffline {
-			return runOfflineGuestScript(ctx, configPath, cfg, script, stdout, stderr)
+	exitIP, traceLoc, reused := reusableVerifiedExitProbe(cfg, maintenanceNowFn())
+	if !reused {
+		probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
+		var probeErr error
+		exitIP, traceLoc, probeErr = probeExitIPWithLocFn(probeCtx, cfg)
+		cancelProbe()
+		if probeErr != nil {
+			if allowOffline {
+				return runOfflineGuestScriptFn(ctx, configPath, cfg, script, stdout, stderr)
+			}
+			return fmt.Errorf("软件维护通道开启前出口校验失败: %w", probeErr)
 		}
-		return fmt.Errorf("软件维护通道开启前出口校验失败: %w", probeErr)
-	}
-	if state, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); state != exitpolicy.Passed {
-		if allowOffline {
-			return runOfflineGuestScript(ctx, configPath, cfg, script, stdout, stderr)
+		if state, msg := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, traceLoc); state != exitpolicy.Passed {
+			if allowOffline {
+				return runOfflineGuestScriptFn(ctx, configPath, cfg, script, stdout, stderr)
+			}
+			return fmt.Errorf("软件维护通道拒绝在不合规出口 (%s) 运行: %s", exitIP, msg)
 		}
-		return fmt.Errorf("软件维护通道拒绝在不合规出口 (%s) 运行: %s", exitIP, msg)
 	}
+	return runMaintenanceSSHScriptFn(ctx, configPath, cfg, script, stdout, stderr)
+}
+
+func runMaintenanceSSHScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
+	profile := filepath.Dir(configPath)
 	egress, err := cage.NewEgress(cfg)
 	if err != nil {
 		return err

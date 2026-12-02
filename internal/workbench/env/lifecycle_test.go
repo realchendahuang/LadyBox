@@ -1145,3 +1145,103 @@ func TestExitPolicyChangeHotAppliesWithoutRestartingVM(t *testing.T) {
 		t.Fatalf("expected Safety.RunSafetyCheck() called once for hot apply, got %d", safetyChecks)
 	}
 }
+
+func TestStartEnvironmentPassesShortLivedVerifiedExitProbeOnlyToUp(t *testing.T) {
+	h := newTestHarness(t)
+	if err := h.svc.PrepareEnvironment(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(h.svc.profile, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.svc.profile, "state", ".agent-vm-base-version"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := core.LoadConfig(h.svc.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ExitPolicy = cage.ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "JP"}.Normalized()
+	if err := core.WritePrivate(h.svc.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pretend managed proxy is already running on the bound physical interface so ActivateProxy is unnecessary.
+	h.proxy.physIface = ""
+	h.proxy.probeLoc = core.Location{
+		IP:          "203.0.113.77",
+		CountryCode: "JP",
+		Timezone:    cfg.Timezone,
+		ASN:         "AS2516 KDDI",
+	}
+
+	booted := false
+	var observedEnvDuringUp string
+	var secondProbeTriggered bool
+	origProbe := probeExitIPWithLocFn
+	origSSH := runMaintenanceSSHScriptFn
+	origHASock := maintenanceHASockOverride
+	t.Cleanup(func() {
+		probeExitIPWithLocFn = origProbe
+		runMaintenanceSSHScriptFn = origSSH
+		maintenanceHASockOverride = origHASock
+	})
+	maintenanceHASockOverride = func(string) string { return "" }
+	probeExitIPWithLocFn = func(context.Context, cage.Config) (string, string, error) {
+		secondProbeTriggered = true
+		return "203.0.113.77", "JP", nil
+	}
+	runMaintenanceSSHScriptFn = func(context.Context, string, cage.Config, string, io.Writer, io.Writer) error {
+		return nil
+	}
+
+	h.svc.runCageHook = func(args ...string) error {
+		if slices.Equal(args, []string{"up"}) {
+			observedEnvDuringUp = os.Getenv(verifiedExitProbeEnv)
+			if err := StartGuestServices(context.Background(), h.svc.configPath, io.Discard, io.Discard); err != nil {
+				return err
+			}
+			booted = true
+		}
+		return nil
+	}
+	h.svc.attachHook = func() error {
+		if !booted {
+			return errors.New("not started yet")
+		}
+		return nil
+	}
+
+	if err := h.svc.StartEnvironment(true); err != nil {
+		t.Fatalf("StartEnvironment failed: %v", err)
+	}
+	if observedEnvDuringUp == "" {
+		t.Fatal("expected LADYBOX_VERIFIED_EXIT_PROBE to be passed to cage up")
+	}
+	if secondProbeTriggered {
+		t.Fatal("StartGuestServices inside cage up should reuse verified exit probe without a second ProbeExitIPWithLoc call")
+	}
+	if leaked := os.Getenv(verifiedExitProbeEnv); leaked != "" {
+		t.Fatalf("LADYBOX_VERIFIED_EXIT_PROBE leaked into controller environment after StartEnvironment: %q", leaked)
+	}
+
+	// When ProbeLocation fails, LADYBOX_VERIFIED_EXIT_PROBE must NOT be set.
+	booted = false
+	observedEnvDuringUp = "stale"
+	t.Setenv(verifiedExitProbeEnv, "stale-inherited-value")
+	h.proxy.probeErr = errors.New("proxy unreachable")
+	h.svc.runCageHook = func(args ...string) error {
+		if slices.Equal(args, []string{"up"}) {
+			observedEnvDuringUp = os.Getenv(verifiedExitProbeEnv)
+			booted = true
+		}
+		return nil
+	}
+	if err := h.svc.StartEnvironment(true); err != nil {
+		t.Fatalf("StartEnvironment offline fallback failed: %v", err)
+	}
+	if observedEnvDuringUp != "" {
+		t.Fatalf("expected empty verified probe env when ProbeLocation failed, got %q", observedEnvDuringUp)
+	}
+}

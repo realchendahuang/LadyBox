@@ -2,14 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +22,9 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/cli"
 	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/sylvinus/agent-vm/internal/mounts/spec"
 	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -648,5 +655,161 @@ func TestOpenWorkbenchUsesPrivateHTMLRedirectWithoutExposingTicketInArgv(t *test
 	}
 	if strings.Contains(string(craftedHTML), `</script><img`) {
 		t.Fatalf("buildWorkbenchRedirectHTML failed to escape script tag:\n%s", craftedHTML)
+	}
+}
+
+func TestUpAndLoginSkipRedundantSSHRunTrueWhenVsockReadyAndSanitizeProbeEnv(t *testing.T) {
+	// Keep base path short under /tmp so macOS Unix domain socket ha.sock stays < 104 bytes.
+	rootDir, err := os.MkdirTemp("/tmp", "lb-u-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rootDir) })
+
+	profileDir := filepath.Join(rootDir, "p")
+	cfgPath := filepath.Join(profileDir, "config.json")
+	if err := initConfigFile(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+	t.Setenv("HOME", filepath.Join(rootDir, "h"))
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	origArgs := os.Args
+	origCLI := cliMainContextFn
+	origStartSvc := startGuestServicesFn
+	origVZStart := vzEngineStartFn
+	t.Cleanup(func() {
+		os.Args = origArgs
+		cliMainContextFn = origCLI
+		startGuestServicesFn = origStartSvc
+		vzEngineStartFn = origVZStart
+	})
+
+	var cliCalls [][]string
+	var svcCalls int
+	var vzStarts []string
+	var envInsideStartSvc string
+
+	cliMainContextFn = func(_ context.Context, args []string, _ cli.IO) int {
+		cliCalls = append(cliCalls, append([]string(nil), args...))
+		return 0
+	}
+	startGuestServicesFn = func(_ context.Context, _ string, _, _ io.Writer) error {
+		svcCalls++
+		envInsideStartSvc = os.Getenv(verifiedExitProbeEnv)
+		return nil
+	}
+	vzEngineStartFn = func(_ context.Context, _ *vzengine.Engine, name string, _ io.Writer) error {
+		vzStarts = append(vzStarts, name)
+		return nil
+	}
+
+	// 1. Before any VM exists on disk, `cage up` falls back to cli.MainContext(["run", "true"]) to clone base.
+	os.Args = []string{"cage", "up"}
+	if code, _, stderr := captureRun(t, run); code != 0 {
+		t.Fatalf("cage up (uncreated VM) failed: code=%d stderr=%q", code, stderr)
+	}
+	if len(cliCalls) != 1 || !slices.Equal(cliCalls[0], []string{"run", "true"}) || len(vzStarts) != 0 || svcCalls != 1 {
+		t.Fatalf("expected fallback cli run true on uncreated VM, got cli=%v vzStarts=%v svc=%d", cliCalls, vzStarts, svcCalls)
+	}
+
+	// Create valid VZ instance directory with primary transfer mount and userdata disk.
+	envDir := cage.EnvironmentDir(profileDir)
+	if err := os.MkdirAll(envDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	instName := cage.InstanceName(profileDir, envDir)
+	instDir := filepath.Join(profileDir, "state", "lima", instName)
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	vzCfg := &vzengine.InstanceConfig{
+		Name:      instName,
+		MountType: "virtiofs",
+		Mounts: []spec.Mount{{
+			Location:   envDir,
+			MountPoint: "/home/devuser/Workspace",
+			Writable:   true,
+		}},
+		AdditionalDisks: []string{"userdata"},
+	}
+	if err := vzengine.SaveInstanceConfig(instDir, vzCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Stopped existing VM with suspend snapshot: `cage up` starts directly via vzengine without `cli run true`!
+	if err := os.WriteFile(filepath.Join(instDir, vzengine.SuspendStateFile), []byte("vzmstate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(instDir, vzengine.SuspendMetaFile), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliCalls, vzStarts, svcCalls = nil, nil, 0
+	t.Setenv(verifiedExitProbeEnv, "forged-from-standalone-shell")
+
+	os.Args = []string{"cage", "up"}
+	if code, _, stderr := captureRun(t, run); code != 0 {
+		t.Fatalf("cage up (stopped suspended VM) failed: code=%d stderr=%q", code, stderr)
+	}
+	if len(cliCalls) != 0 || !slices.Equal(vzStarts, []string{instName}) || svcCalls != 1 {
+		t.Fatalf("expected direct vzengine.Start with 0 cli run true calls, got cli=%v vzStarts=%v svc=%d", cliCalls, vzStarts, svcCalls)
+	}
+	if envInsideStartSvc != "" {
+		t.Fatalf("standalone CLI cage up failed to strip forged %s: got %q", verifiedExitProbeEnv, envInsideStartSvc)
+	}
+
+	// 3. Running VM with VsockReady=true: `cage up` and `cage login` skip `run true` completely!
+	haSock := filepath.Join(instDir, vzengine.HostAgentSock)
+	if err := os.WriteFile(filepath.Join(instDir, vzengine.HostAgentPID), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vz/status", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(vzengine.DaemonStatus{
+			Instance:   instName,
+			PID:        os.Getpid(),
+			Running:    true,
+			Resumed:    true,
+			VsockReady: true,
+		})
+	})
+	ln, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	// Controller-managed child (valid CLAUDE_CAGE_JOB_ID) preserves verified exit probe env.
+	t.Setenv(cage.JobEnv, "0123456789abcdef")
+	t.Setenv(verifiedExitProbeEnv, "controller-issued-token")
+	cliCalls, vzStarts, svcCalls = nil, nil, 0
+	os.Args = []string{"cage", "up"}
+	if code, _, stderr := captureRun(t, run); code != 0 {
+		t.Fatalf("cage up (running vsock-ready VM) failed: code=%d stderr=%q", code, stderr)
+	}
+	if len(cliCalls) != 0 || len(vzStarts) != 0 || svcCalls != 1 {
+		t.Fatalf("expected 0 cli calls and 0 vz starts when already Running+VsockReady, got cli=%v vz=%v svc=%d", cliCalls, vzStarts, svcCalls)
+	}
+	if envInsideStartSvc != "controller-issued-token" {
+		t.Fatalf("controller-managed child lost %s: got %q", verifiedExitProbeEnv, envInsideStartSvc)
+	}
+
+	// `cage login` on Running+VsockReady VM skips `run true` and only invokes interactive login shell once.
+	cliCalls, vzStarts, svcCalls = nil, nil, 0
+	os.Args = []string{"cage", "login"}
+	if code, _, stderr := captureRun(t, run); code != 0 {
+		t.Fatalf("cage login (running vsock-ready VM) failed: code=%d stderr=%q", code, stderr)
+	}
+	if len(cliCalls) != 1 || cliCalls[0][0] != "run" || cliCalls[0][1] != "--tty" || len(vzStarts) != 0 || svcCalls != 1 {
+		t.Fatalf("expected cage login to skip `run true` and only invoke `--tty` login, got cli=%v vz=%v svc=%d", cliCalls, vzStarts, svcCalls)
 	}
 }
