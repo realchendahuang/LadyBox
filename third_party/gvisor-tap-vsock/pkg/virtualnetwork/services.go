@@ -1,6 +1,7 @@
 package virtualnetwork
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -20,7 +21,20 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap.IPPool) (http.Handler, error) {
+func isExpectedClosedErr(err error) bool {
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "endpoint is closed") ||
+		strings.Contains(msg, "operation aborted")
+}
+
+func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap.IPPool) (http.Handler, func(), error) {
 	var natLock sync.Mutex
 	translation := parseNATTable(configuration)
 
@@ -29,25 +43,33 @@ func addServices(configuration *types.Configuration, s *stack.Stack, ipPool *tap
 	udpForwarder := forwarder.UDP(s, translation, &natLock, configuration.Ec2MetadataAccess, configuration.Outbound)
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
 
-	dnsMux, err := dnsServer(configuration, s)
+	dnsMux, closeDNS, err := dnsServer(configuration, s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	dhcpMux, err := dhcpServer(configuration, s, ipPool)
+	dhcpMux, closeDHCP, err := dhcpServer(configuration, s, ipPool)
 	if err != nil {
-		return nil, err
+		closeDNS()
+		return nil, nil, err
 	}
 
-	forwarderMux, err := forwardHostVM(configuration, s)
+	forwarderMux, closeFwd, err := forwardHostVM(configuration, s)
 	if err != nil {
-		return nil, err
+		closeDHCP()
+		closeDNS()
+		return nil, nil, err
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/forwarder/", http.StripPrefix("/forwarder", forwarderMux))
 	mux.Handle("/dhcp/", http.StripPrefix("/dhcp", dhcpMux))
 	mux.Handle("/dns/", http.StripPrefix("/dns", dnsMux))
-	return mux, nil
+	cleanup := func() {
+		closeFwd()
+		closeDHCP()
+		closeDNS()
+	}
+	return mux, cleanup, nil
 }
 
 func parseNATTable(configuration *types.Configuration) map[tcpip.Address]tcpip.Address {
@@ -58,14 +80,14 @@ func parseNATTable(configuration *types.Configuration) map[tcpip.Address]tcpip.A
 	return translation
 }
 
-func dnsServer(configuration *types.Configuration, s *stack.Stack) (http.Handler, error) {
+func dnsServer(configuration *types.Configuration, s *stack.Stack) (http.Handler, func(), error) {
 	udpConn, err := gonet.DialUDP(s, &tcpip.FullAddress{
 		NIC:  1,
 		Addr: tcpip.AddrFrom4Slice(net.ParseIP(configuration.GatewayIP).To4()),
 		Port: uint16(53),
 	}, nil, ipv4.ProtocolNumber)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	tcpLn, err := gonet.ListenTCP(s, tcpip.FullAddress{
@@ -74,53 +96,60 @@ func dnsServer(configuration *types.Configuration, s *stack.Stack) (http.Handler
 		Port: uint16(53),
 	}, ipv4.ProtocolNumber)
 	if err != nil {
-		return nil, err
+		_ = udpConn.Close()
+		return nil, nil, err
 	}
 
 	server, err := dns.New(udpConn, tcpLn, configuration.DNS)
 	if err != nil {
-		return nil, err
+		_ = tcpLn.Close()
+		_ = udpConn.Close()
+		return nil, nil, err
 	}
 
 	server.SetPolicy(configuration.DNSNames, configuration.DNSAnswered)
 	server.SetExchange(configuration.DNSExchange)
 
 	go func() {
-		if err := server.Serve(); err != nil {
+		if err := server.Serve(); !isExpectedClosedErr(err) {
 			log.Error(err)
 		}
 	}()
 	go func() {
-		if err := server.ServeTCP(); err != nil {
+		if err := server.ServeTCP(); !isExpectedClosedErr(err) {
 			log.Error(err)
 		}
 	}()
-	return server.Mux(), nil
+	return server.Mux(), func() { _ = server.Close() }, nil
 }
 
-func dhcpServer(configuration *types.Configuration, s *stack.Stack, ipPool *tap.IPPool) (http.Handler, error) {
+func dhcpServer(configuration *types.Configuration, s *stack.Stack, ipPool *tap.IPPool) (http.Handler, func(), error) {
 	server, err := dhcp.New(configuration, s, ipPool)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	go func() {
-		log.Error(server.Serve())
+		if err := server.Serve(); !isExpectedClosedErr(err) {
+			log.Error(err)
+		}
 	}()
-	return server.Mux(), nil
+	return server.Mux(), func() { _ = server.Close() }, nil
 }
 
-func forwardHostVM(configuration *types.Configuration, s *stack.Stack) (http.Handler, error) {
+func forwardHostVM(configuration *types.Configuration, s *stack.Stack) (http.Handler, func(), error) {
 	fw := forwarder.NewPortsForwarder(s)
 	for local, remote := range configuration.Forwards {
 		if strings.HasPrefix(local, "udp:") {
 			if err := fw.Expose(types.UDP, strings.TrimPrefix(local, "udp:"), remote); err != nil {
-				return nil, err
+				_ = fw.Close()
+				return nil, nil, err
 			}
 		} else {
 			if err := fw.Expose(types.TCP, local, remote); err != nil {
-				return nil, err
+				_ = fw.Close()
+				return nil, nil, err
 			}
 		}
 	}
-	return fw.Mux(), nil
+	return fw.Mux(), func() { _ = fw.Close() }, nil
 }

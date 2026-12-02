@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/notification"
 	"github.com/containers/gvisor-tap-vsock/pkg/tap"
@@ -28,6 +29,9 @@ type VirtualNetwork struct {
 	networkSwitch *tap.Switch
 	servicesMux   http.Handler
 	ipPool        *tap.IPPool
+	captureFile   *os.File
+	closeServices func()
+	closeOnce     sync.Once
 }
 
 func (n *VirtualNetwork) SetNotificationSender(notificationSender *notification.NotificationSender) {
@@ -41,6 +45,7 @@ func New(configuration *types.Configuration) (*VirtualNetwork, error) {
 	}
 
 	var endpoint stack.LinkEndpoint
+	var captureFile *os.File
 
 	ipPool := tap.NewIPPool(subnet)
 	ipPool.Reserve(net.ParseIP(configuration.GatewayIP), configuration.GatewayMacAddress)
@@ -68,22 +73,31 @@ func New(configuration *types.Configuration) (*VirtualNetwork, error) {
 		}
 		endpoint, err = sniffer.NewWithWriter(tapEndpoint, fd, math.MaxUint32)
 		if err != nil {
+			_ = fd.Close()
 			return nil, fmt.Errorf("cannot create sniffer: %w", err)
 		}
+		captureFile = fd
 	} else {
 		endpoint = tapEndpoint
 	}
 
 	stack, err := createStack(configuration, endpoint)
 	if err != nil {
+		if captureFile != nil {
+			_ = captureFile.Close()
+		}
 		return nil, fmt.Errorf("cannot create network stack: %w", err)
 	}
 
 	if configuration.DroppedIPv6 != nil && stack.NetworkProtocolInstance(header.IPv6ProtocolNumber) == nil {
 		networkSwitch.SetDroppedIPv6(configuration.DroppedIPv6)
 	}
-	mux, err := addServices(configuration, stack, ipPool)
+	mux, closeServices, err := addServices(configuration, stack, ipPool)
 	if err != nil {
+		stack.Destroy()
+		if captureFile != nil {
+			_ = captureFile.Close()
+		}
 		return nil, fmt.Errorf("cannot add network services: %w", err)
 	}
 
@@ -93,7 +107,29 @@ func New(configuration *types.Configuration) (*VirtualNetwork, error) {
 		networkSwitch: networkSwitch,
 		servicesMux:   mux,
 		ipPool:        ipPool,
+		captureFile:   captureFile,
+		closeServices: closeServices,
 	}, nil
+}
+
+// Close shuts down attached network services and destroys the gVisor stack so
+// background TCP processor, DNS, and DHCP goroutines terminate cleanly.
+func (n *VirtualNetwork) Close() error {
+	if n == nil {
+		return nil
+	}
+	n.closeOnce.Do(func() {
+		if n.closeServices != nil {
+			n.closeServices()
+		}
+		if n.stack != nil {
+			n.stack.Destroy()
+		}
+		if n.captureFile != nil {
+			_ = n.captureFile.Close()
+		}
+	})
+	return nil
 }
 
 func (n *VirtualNetwork) BytesSent() uint64 {

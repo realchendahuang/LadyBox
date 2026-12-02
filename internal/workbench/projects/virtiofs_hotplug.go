@@ -734,6 +734,10 @@ func isGitProtectFailure(out []byte, err error) bool {
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 42 {
 		return true
 	}
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(err, &exitCoder) && exitCoder.ExitCode() == 42 {
+		return true
+	}
 	return false
 }
 

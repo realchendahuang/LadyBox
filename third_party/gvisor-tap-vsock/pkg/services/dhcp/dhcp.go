@@ -128,6 +128,13 @@ func (s *Server) Serve() error {
 	return s.Underlying.Serve()
 }
 
+func (s *Server) Close() error {
+	if s == nil || s.Underlying == nil {
+		return nil
+	}
+	return s.Underlying.Close()
+}
+
 func (s *Server) Mux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/leases", func(w http.ResponseWriter, _ *http.Request) {

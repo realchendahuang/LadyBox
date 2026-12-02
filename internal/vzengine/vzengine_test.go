@@ -491,10 +491,20 @@ func TestEngineShellEmptyUserGuardAndSSHFallbacks(t *testing.T) {
 				}
 			}()
 
+			stopWinch := make(chan struct{})
+			winchDone := make(chan struct{})
 			go func() {
+				defer close(winchDone)
 				select {
 				case <-readyOnce:
+				case <-stopWinch:
+					return
 				case <-time.After(2 * time.Second):
+				}
+				select {
+				case <-stopWinch:
+					return
+				default:
 				}
 				_ = pty.Setsize(ptmxW, &pty.Winsize{Cols: 148, Rows: 52})
 				_ = syscall.Kill(os.Getpid(), syscall.SIGWINCH)
@@ -517,6 +527,8 @@ exit 9
 				Stdout:      ttyW,
 				Interactive: true,
 			})
+			close(stopWinch)
+			<-winchDone
 			_ = ttyW.Close()
 			_ = ptmxW.Close()
 			<-drainDone

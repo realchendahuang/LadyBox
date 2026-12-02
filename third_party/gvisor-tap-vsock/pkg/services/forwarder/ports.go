@@ -67,6 +67,21 @@ func NewPortsForwarder(s *stack.Stack) *PortsForwarder {
 	}
 }
 
+func (f *PortsForwarder) Close() error {
+	if f == nil {
+		return nil
+	}
+	f.proxiesLock.Lock()
+	defer f.proxiesLock.Unlock()
+	for k, p := range f.proxies {
+		if p.underlying != nil {
+			_ = p.underlying.Close()
+		}
+		delete(f.proxies, k)
+	}
+	return nil
+}
+
 func (f *PortsForwarder) Expose(protocol types.TransportProtocol, local, remote string) error {
 	f.proxiesLock.Lock()
 	defer f.proxiesLock.Unlock()

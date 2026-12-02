@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -211,6 +212,8 @@ func TestDgramRetryConnZeroPerPacketDeadlineAndBoundedENOBUFS(t *testing.T) {
 }
 
 func TestStartNetstackWithTunedTCPStackCleanLifecycle(t *testing.T) {
+	baselineGoroutines := runtime.NumGoroutine()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -221,13 +224,24 @@ func TestStartNetstackWithTunedTCPStackCleanLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartNetstack failed (check TCP stack options): %v", err)
 	}
-	defer ns.Close()
 
 	if ns.VZFile() == nil {
+		ns.Close()
 		t.Fatalf("expected non-nil VZFile")
 	}
 	if ns.SSHLocalPort() <= 0 {
+		ns.Close()
 		t.Fatalf("expected bound SSHLocalPort, got %d", ns.SSHLocalPort())
+	}
+
+	ns.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baselineGoroutines+2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > baselineGoroutines+2 {
+		t.Fatalf("Netstack.Close leaked background goroutines: baseline=%d after=%d", baselineGoroutines, after)
 	}
 }
 

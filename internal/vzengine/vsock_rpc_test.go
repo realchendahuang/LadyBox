@@ -261,7 +261,10 @@ func TestReadGuestResourcesFallsBackToExecOnLegacyGuestd(t *testing.T) {
 	mu.Lock()
 	_ = lastServer.Close()
 	mu.Unlock()
-	time.Sleep(20 * time.Millisecond)
+	disconnectDeadline := time.Now().Add(time.Second)
+	for rpc.IsConnected() && time.Now().Before(disconnectDeadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	if _, err := rpc.ReadGuestResources(context.Background(), cage.ResourceProbeScript); err != nil {
 		t.Fatalf("post-upgrade ReadGuestResources failed: %v", err)

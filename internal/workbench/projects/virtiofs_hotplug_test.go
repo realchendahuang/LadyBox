@@ -1723,3 +1723,27 @@ func TestHotplugAndParentBindPreferVsockRPCAndFallbackToSSH(t *testing.T) {
 		t.Fatalf("expected SSH fallback for both mount and unmount when vsock is down, got %d calls", fallbackCalls)
 	}
 }
+
+type mockExitCodeError struct {
+	code int
+}
+
+func (e *mockExitCodeError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
+}
+
+func (e *mockExitCodeError) ExitCode() int {
+	return e.code
+}
+
+func TestIsGitProtectFailureRecognizesExitCoderInterface(t *testing.T) {
+	if !isGitProtectFailure(nil, &mockExitCodeError{code: 42}) {
+		t.Fatal("expected isGitProtectFailure to recognize ExitCode() == 42")
+	}
+	if !isGitProtectFailure(nil, fmt.Errorf("wrapped: %w", &mockExitCodeError{code: 42})) {
+		t.Fatal("expected isGitProtectFailure to recognize wrapped ExitCode() == 42")
+	}
+	if isGitProtectFailure(nil, &mockExitCodeError{code: 1}) {
+		t.Fatal("unexpected true for ExitCode() == 1 without WS_GIT_PROTECT_ERR marker")
+	}
+}

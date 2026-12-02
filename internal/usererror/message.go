@@ -51,6 +51,10 @@ func Display(action string, cause error, next string) error {
 	case *fs.PathError, *os.SyscallError, syscall.Errno, *exec.ExitError, net.Error:
 		return Wrap(action, cause, next)
 	}
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(cause, &exitCoder) {
+		return Wrap(action, cause, next)
+	}
 	if strings.IndexFunc(cause.Error(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
 		return cause
 	}
@@ -101,6 +105,10 @@ func Reason(err error) string {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return fmt.Sprintf("程序提前结束（退出码 %d），未返回可识别的原因", exit.ExitCode())
+	}
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(err, &exitCoder) {
+		return fmt.Sprintf("程序提前结束（退出码 %d），未返回可识别的原因", exitCoder.ExitCode())
 	}
 	return ""
 }

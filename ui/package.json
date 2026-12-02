@@ -18,7 +18,7 @@
     "format": "biome check --write src",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "test": "vitest run",
+    "test": "npm run prepare-ui && vitest run",
     "test:scripts": "node --test scripts/verify-build.test.mjs scripts/kasm-decoders.test.mjs scripts/cursor-fallback.test.mjs",
     "api:gen": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },

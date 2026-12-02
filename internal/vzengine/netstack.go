@@ -225,12 +225,14 @@ func StartNetstack(parent context.Context, opts NetstackOptions) (*Netstack, err
 
 	serverFile, vzFile, err := createDgramSocketPair()
 	if err != nil {
+		_ = vn.Close()
 		return nil, fmt.Errorf("create vz network socketpair: %w", err)
 	}
 	rawConn, err := net.FileConn(serverFile)
 	_ = serverFile.Close()
 	if err != nil {
 		_ = vzFile.Close()
+		_ = vn.Close()
 		return nil, fmt.Errorf("wrap netstack socketpair: %w", err)
 	}
 
@@ -267,6 +269,7 @@ func StartNetstack(parent context.Context, opts NetstackOptions) (*Netstack, err
 	if err != nil {
 		cancel()
 		_ = vzFile.Close()
+		_ = vn.Close()
 		return nil, fmt.Errorf("listen ssh forwarder: %w", err)
 	}
 	ns.sshLn = ln
@@ -322,6 +325,9 @@ func (n *Netstack) Close() {
 	}
 	if n.vzFile != nil {
 		_ = n.vzFile.Close()
+	}
+	if n.vn != nil {
+		_ = n.vn.Close()
 	}
 	if n.router != nil {
 		n.router.Close()
