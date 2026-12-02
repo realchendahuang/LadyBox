@@ -449,7 +449,7 @@ export default class RFB extends EventTargetMixin {
         if (this._rfbConnectionState !== 'connected') {
             return;
         }
-        if (this._supportsContinuousUpdates || this._continuousUpdates) {
+        if (this._supportsContinuousUpdates) {
             this._enabledContinuousUpdates = active;
             RFB.messages.enableContinuousUpdates(this._sock, active, 0, 0,
                                                  this._fbWidth, this._fbHeight);
@@ -2866,10 +2866,12 @@ export default class RFB extends EventTargetMixin {
                 first = !this._supportsContinuousUpdates;
                 this._supportsContinuousUpdates = true;
                 this._enabledContinuousUpdates = false;
-                if (first && !this._continuousUpdatesPaused) {
+                if (!this._continuousUpdatesPaused) {
                     this._enabledContinuousUpdates = true;
                     this._updateContinuousUpdates();
-                    Log.Info("Enabling continuous updates.");
+                    if (first) {
+                        Log.Info("Enabling continuous updates.");
+                    }
                 }
                 return true;
 

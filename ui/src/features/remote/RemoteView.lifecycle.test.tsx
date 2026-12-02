@@ -259,4 +259,44 @@ describe("RemoteView two-tier window switch recovery and deep background release
     });
     expect(rfbInstances).toHaveLength(3);
   });
+
+  it("shows captured snapshot and suppresses overlay on the very first frame when returning after >=15s", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => ({
+      drawImage: vi.fn(),
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext);
+
+    const { container } = render(
+      <MotionRoot reducedMotion="never">
+        <RemoteView visible={true} onStatus={vi.fn()} onFallback={vi.fn()} />
+      </MotionRoot>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const firstClient = rfbInstances[0];
+    if (!firstClient) throw new Error("expected first RFB client");
+    act(() => {
+      firstClient.emit("connect");
+    });
+
+    // Enter deep background >= 15s: snapshot is captured and session is released.
+    act(() => {
+      setHostWindowVisible(false);
+    });
+    act(() => {
+      vi.advanceTimersByTime(WINDOW_BACKGROUND_KEEPALIVE_MS);
+    });
+    expect(firstClient.disconnect).toHaveBeenCalledTimes(1);
+
+    // Synchronously check the immediate render upon returning to foreground (before async VNC reconnect resolves).
+    act(() => {
+      setHostWindowVisible(true);
+    });
+    const snapshotContainer = container.querySelector(".remote-canvas-snapshot");
+    const overlay = container.querySelector(".view-overlay");
+    expect(snapshotContainer?.className ?? "").not.toContain("hidden");
+    expect(snapshotContainer?.querySelector("canvas")).not.toBeNull();
+    expect(overlay?.className ?? "").toContain("opacity-0");
+  });
 });

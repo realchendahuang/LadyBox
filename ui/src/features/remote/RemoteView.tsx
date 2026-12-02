@@ -231,9 +231,12 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         snapshotBox.current.replaceChildren(captured);
         snapshotCanvas.current = captured;
         setHasResumeFrame(true);
+        setSuppressConnectingOverlay(!reducedMotion);
       } else {
         setHasResumeFrame(false);
+        setSuppressConnectingOverlay(false);
       }
+      setConnection("connecting");
       setSessionActive(false);
     }, delay);
     return () => clearTimeout(timer);
@@ -256,11 +259,14 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
   }, [streamingActive, connection]);
 
   useEffect(() => {
-    if (reducedMotion || connection !== "connecting" || !hasResumeFrame || !streamingActive) {
+    if (reducedMotion || connection !== "connecting" || !hasResumeFrame) {
       setSuppressConnectingOverlay(false);
       return undefined;
     }
     setSuppressConnectingOverlay(true);
+    if (!streamingActive) {
+      return undefined;
+    }
     const timer = setTimeout(() => {
       setSuppressConnectingOverlay(false);
     }, RESUME_OVERLAY_GRACE_MS);
@@ -574,7 +580,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       <div
         aria-hidden="true"
         className={`remote-canvas-snapshot pointer-events-none absolute inset-0 flex items-center justify-center ${
-          hasResumeFrame && connection !== "connected" ? "" : "hidden"
+          hasResumeFrame && (connection !== "connected" || !sessionActive) ? "" : "hidden"
         }`}
         ref={snapshotBox}
       />

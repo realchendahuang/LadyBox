@@ -181,4 +181,34 @@ describe("RFB local vsock encodings and setContinuousUpdates", () => {
     expect(Array.from(resumePkt)).toEqual([150, 1, 0, 0, 0, 0, 0x07, 0x80, 0x04, 0x38]);
     expect(Array.from(refreshPkt)).toEqual([3, 1, 0, 0, 0, 0, 0x07, 0x80, 0x04, 0x38]);
   });
+
+  it("re-enables continuous updates if a late EndOfContinuousUpdates arrives after a rapid pause/resume toggle", () => {
+    const { sock, packets } = createPacketRecorder([150]);
+    const fakeRfb = {
+      _rfbConnectionState: "connected",
+      _supportsContinuousUpdates: true,
+      _enabledContinuousUpdates: true,
+      _continuousUpdatesPaused: false,
+      _fbWidth: 1920,
+      _fbHeight: 1080,
+      _FBU: { rects: 0 },
+      _sock: sock,
+      _updateContinuousUpdates: (
+        RFB.prototype as unknown as { _updateContinuousUpdates: () => void }
+      )._updateContinuousUpdates,
+    };
+
+    // Rapid Cmd+Tab away and back before server's EndOfContinuousUpdates (msg 150) for `false` arrives.
+    RFB.prototype.setContinuousUpdates.call(fakeRfb, false);
+    RFB.prototype.setContinuousUpdates.call(fakeRfb, true);
+    packets.length = 0;
+
+    const normalMsg = (RFB.prototype as unknown as { _normalMsg: () => boolean })._normalMsg;
+    expect(normalMsg.call(fakeRfb)).toBe(true);
+    expect(fakeRfb._enabledContinuousUpdates).toBe(true);
+    expect(packets).toHaveLength(1);
+    const reenablePkt = packets[0];
+    if (!reenablePkt) throw new Error("expected EnableContinuousUpdates packet");
+    expect(Array.from(reenablePkt)).toEqual([150, 1, 0, 0, 0, 0, 0x07, 0x80, 0x04, 0x38]);
+  });
 });
