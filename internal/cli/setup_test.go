@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,11 +45,12 @@ func (te *testEnv) setupBase(args []string) int {
 
 func exportsOf(t *testing.T, stdin []string) map[string]string {
 	t.Helper()
-	if len(stdin) == 0 || !strings.HasSuffix(stdin[0], agentvm.SetupScript) {
+	wantTail := agentvm.SetupScript + baseCleanupScript
+	if len(stdin) == 0 || !strings.HasSuffix(stdin[0], wantTail) {
 		t.Fatalf("the setup script was not run: %q", stdin)
 	}
 	m := map[string]string{}
-	for _, l := range strings.Split(strings.TrimSuffix(stdin[0], agentvm.SetupScript), "\n") {
+	for _, l := range strings.Split(strings.TrimSuffix(stdin[0], wantTail), "\n") {
 		if k, v, ok := strings.Cut(strings.TrimPrefix(l, "export AGENT_VM_INSTALL_"), "="); ok {
 			m[k] = v
 		}
@@ -436,5 +438,102 @@ func TestSetupCanceledContextStillStopsBuildingVM(t *testing.T) {
 	}
 	if te.fake.VMs[building] == nil || te.fake.VMs[building].Status != vm.Stopped {
 		t.Fatalf("base-building remained running after cancellation: %+v", te.fake.VMs[building])
+	}
+}
+
+type diskPopulatingCloneBackend struct {
+	*vmtest.Fake
+	limaHome string
+}
+
+func (b *diskPopulatingCloneBackend) Clone(ctx context.Context, from, to string) error {
+	if err := b.Fake.Clone(ctx, from, to); err != nil {
+		return err
+	}
+	dst := filepath.Join(b.limaHome, to)
+	if err := os.MkdirAll(filepath.Join(dst, "kernel"), 0o700); err != nil {
+		return err
+	}
+	for rel, content := range map[string]string{
+		"vz.json":           `{"name":"base"}`,
+		"disk":              "root-disk-placeholder",
+		"vz-efi":            "efi-vars",
+		"kernel/vmlinuz":    "kernel-image",
+		"kernel/initrd.img": "initrd-image",
+		"kernel/boot.json":  `{"cmdline":"ro"}`,
+		"cidata.iso":        "cloud-init-seed-iso",
+		"ha.stdout.log":     "stdout-log",
+		"ha.stderr.log":     "stderr-log",
+		"serialv.log":       "serial-log",
+		"cage-running.json": `{"pid":12345}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dst, rel), []byte(content), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestSetupBaseSlimsGuestAndPrunesBaseTemplateArtifacts(t *testing.T) {
+	// 1. Validate baseCleanupScript syntax, brand-neutrality, APT index preservation, and fstrim.
+	if strings.Contains(strings.ToLower(baseCleanupScript), "ladybox") {
+		t.Fatalf("baseCleanupScript must not contain brand string 'ladybox':\n%s", baseCleanupScript)
+	}
+	for _, want := range []string{
+		"sudo apt-get clean",
+		"/tmp",
+		"/var/tmp",
+		"sudo fstrim -av 2>/dev/null || true",
+	} {
+		if !strings.Contains(baseCleanupScript, want) {
+			t.Fatalf("baseCleanupScript missing %q:\n%s", want, baseCleanupScript)
+		}
+	}
+	if strings.Contains(baseCleanupScript, "_Packages") || strings.Contains(baseCleanupScript, "/var/lib/dpkg") {
+		t.Fatalf("baseCleanupScript must preserve APT package lists and dpkg metadata:\n%s", baseCleanupScript)
+	}
+	cmd := exec.Command("bash", "-n")
+	cmd.Stdin = strings.NewReader(baseCleanupScript)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("baseCleanupScript invalid bash syntax: %v\n%s", err, out)
+	}
+
+	// 2. Verify swapBase removes ephemeral cidata.iso and logs from base/ while keeping clone-essential assets.
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+	te := newTestEnv(t, vmtest.New())
+	limaHome := LimaHome(te.state)
+	te.newBack = func() (vm.Backend, error) {
+		return &diskPopulatingCloneBackend{Fake: te.fake, limaHome: limaHome}, nil
+	}
+
+	t.Setenv("LADYBOX_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	if err := os.WriteFile(te.state.Path("setup.sh"), []byte("echo custom-provision\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var shellInputs []string
+	te.fake.ShellFunc = func(_ string, opts vm.ShellOpts) int {
+		b, _ := io.ReadAll(opts.Stdin)
+		shellInputs = append(shellInputs, string(b))
+		return 0
+	}
+
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+		t.Fatalf("setup failed (%d): %s", code, te.out())
+	}
+	if len(shellInputs) != 2 || !strings.HasSuffix(shellInputs[1], baseCleanupScript) {
+		t.Fatalf("expected custom LadyBox setup.sh to finish with baseCleanupScript; got %d shell calls", len(shellInputs))
+	}
+
+	baseDir := filepath.Join(limaHome, vmname.Template)
+	for _, removed := range []string{"cidata.iso", "ha.stdout.log", "ha.stderr.log", "serialv.log", "cage-running.json"} {
+		if _, err := os.Stat(filepath.Join(baseDir, removed)); !os.IsNotExist(err) {
+			t.Errorf("expected ephemeral artifact %s to be pruned from base/, got err=%v", removed, err)
+		}
+	}
+	for _, kept := range []string{"vz.json", "disk", "vz-efi", "kernel/vmlinuz", "kernel/initrd.img", "kernel/boot.json"} {
+		if _, err := os.Stat(filepath.Join(baseDir, kept)); err != nil {
+			t.Errorf("expected essential base asset %s to be preserved, got err=%v", kept, err)
+		}
 	}
 }

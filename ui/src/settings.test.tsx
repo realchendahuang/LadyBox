@@ -1312,4 +1312,111 @@ describe("SettingsPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mockApi).not.toHaveBeenCalledWith("/settings", expect.anything());
   });
+
+  it("hot-saves idle auto-suspend preference, normalizes disabled state, and supports search jump", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") {
+        return { id: "settings-idle-job-1" };
+      }
+      return {};
+    });
+
+    const onConfirm = vi.fn(async () => true);
+    const client = makeTestClient();
+    const { container, rerender } = render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true, job: { running: false } }}
+            initialSection="general"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("无活动且低负载时自动保存内存状态并休眠")).toBeInTheDocument();
+    const group = screen.getByRole("group", { name: "闲置自动休眠" });
+    const offBtn = screen.getByRole("button", { name: "关闭" });
+    const m15Btn = screen.getByRole("button", { name: "15 分钟" });
+    const m30Btn = screen.getByRole("button", { name: "30 分钟" });
+    expect(group).toContainElement(offBtn);
+    expect(offBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Selecting 30 分钟 marks dirty without requiring VM restart ("保存设置", not "保存并重启").
+    fireEvent.click(m30Btn);
+    expect(m30Btn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("有未保存修改")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "保存并重启" })).toBeNull();
+
+    // Switching back to 关闭 (0) when current omitted idle_suspend_minutes cleanly clears dirty state.
+    fireEvent.click(offBtn);
+    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+
+    // Selecting 15 分钟 and saving posts idle_suspend_minutes=15 with zero restart prompt.
+    fireEvent.click(m15Btn);
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith(
+        "/settings",
+        expect.objectContaining({ idle_suspend_minutes: 15 }),
+      );
+    });
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Job completes -> triggers onSaved(), then refreshed current (e.g. 45m) syncs into draft.
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{
+              ready: true,
+              vm_running: true,
+              job: { id: "settings-idle-job-1", running: false, settings_saved: true },
+            }}
+            initialSection="region"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings({ idle_suspend_minutes: 45 })}
+            status={{
+              ready: true,
+              vm_running: true,
+              job: { id: "settings-idle-job-1", running: false, settings_saved: true },
+            }}
+            initialSection="region"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("settings-search-open"));
+    fireEvent.change(await screen.findByTestId("settings-search-input"), {
+      target: { value: "自动休眠" },
+    });
+    fireEvent.click(screen.getByRole("option", { name: /闲置自动休眠/ }));
+    await waitFor(() => {
+      const targetRow = container.querySelector('[data-settings-search-id="general.idleSuspend"]');
+      expect(targetRow).not.toBeNull();
+      expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
+    });
+    expect(screen.getByRole("button", { name: "45 分钟" })).toHaveAttribute("aria-pressed", "true");
+  });
 });

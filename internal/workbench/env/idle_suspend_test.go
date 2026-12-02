@@ -2,8 +2,10 @@ package env
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -476,6 +478,193 @@ func TestIdleSuspendMonitorLoopAndCleanClose(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close hung waiting for idleSuspendLoop")
+	}
+}
+
+func TestIdleSuspendPreferencePrecedencePersistenceAndDynamicUpdate(t *testing.T) {
+	// 1. Precedence: runtime override > Preferences.IdleSuspendMinutes > LADYBOX_IDLE_SUSPEND_MINUTES.
+	t.Setenv(IdleSuspendMinutesEnv, "45")
+	h := newTestHarness(t)
+	if got := h.svc.IdleSuspendTimeout(); got != 45*time.Minute {
+		t.Fatalf("env fallback timeout = %v, want 45m", got)
+	}
+
+	prefs := h.svc.GetPreferences()
+	prefs.IdleSuspendMinutes = 30
+	h.svc.SetPreferences(prefs)
+	if got := h.svc.IdleSuspendTimeout(); got != 30*time.Minute {
+		t.Fatalf("preferences timeout = %v, want 30m", got)
+	}
+
+	// Resetting Preferences.IdleSuspendMinutes to 0 falls back to env (45m).
+	prefs.IdleSuspendMinutes = 0
+	h.svc.SetPreferences(prefs)
+	if got := h.svc.IdleSuspendTimeout(); got != 45*time.Minute {
+		t.Fatalf("preferences=0 fallback timeout = %v, want 45m", got)
+	}
+
+	// Explicit SetIdleSuspendTimeout runtime override takes top priority (including 0).
+	h.svc.SetIdleSuspendTimeout(15 * time.Minute)
+	if got := h.svc.IdleSuspendTimeout(); got != 15*time.Minute {
+		t.Fatalf("runtime override timeout = %v, want 15m", got)
+	}
+	h.svc.SetIdleSuspendTimeout(0)
+	if got := h.svc.IdleSuspendTimeout(); got != 0 {
+		t.Fatalf("runtime override disable = %v, want 0", got)
+	}
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Settings HTTP round-trip, legacy omission compatibility, validation,
+	// smooth idleSince reset on duration change, and live next-poll-cycle pickup.
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	disp := &inspectingFakeDisplay{}
+	h2 := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+	})
+	defer func() { _ = h2.svc.Close() }()
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 2, 16, 0, 0, 0, time.UTC)
+	advanceClock := func(d time.Duration) time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		now = now.Add(d)
+		return now
+	}
+	h2.svc.idle.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	h2.svc.idle.resourceReader = healthyLowCPUStatus
+
+	var stopCalls atomic.Int32
+	suspended := make(chan struct{}, 2)
+	h2.svc.idle.stopFn = func() error {
+		stopCalls.Add(1)
+		h2.svc.SetReady(false)
+		select {
+		case suspended <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	h2.svc.SetReady(true)
+
+	// Reject negative and excessive values on POST /api/settings.
+	for _, badBody := range []string{
+		`{"keyboard":"mac","dns_url":"https://1.1.1.1/dns-query","timezone":"Etc/UTC","locale":"en_US.UTF-8","browser_language":"en-US","idle_suspend_minutes":-5}`,
+		`{"keyboard":"mac","dns_url":"https://1.1.1.1/dns-query","timezone":"Etc/UTC","locale":"en_US.UTF-8","browser_language":"en-US","idle_suspend_minutes":9999999}`,
+	} {
+		w := h2.req(http.MethodPost, "/api/settings", h2.svc.origin, badBody, true, false)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("POST /api/settings with invalid idle_suspend_minutes (%s) = %d, want 400", badBody, w.Code)
+		}
+	}
+
+	// Save 60m via Apply and accumulate 25m of continuous idle.
+	cfg, err := core.LoadConfig(h2.svc.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p60 := h2.svc.GetPreferences()
+	p60.IdleSuspendMinutes = 60
+	if err := h2.svc.Apply(core.SavedProfile{Config: cfg, Preferences: p60}, false); err != nil {
+		t.Fatalf("Apply 60m: %v", err)
+	}
+	if h2.svc.evaluateIdleSuspend() {
+		t.Fatal("unexpected suspend on initial anchor")
+	}
+	advanceClock(25 * time.Minute)
+	if h2.svc.evaluateIdleSuspend() {
+		t.Fatal("unexpected suspend at 25m with 60m timeout")
+	}
+
+	// Shorten preference from 60m -> 15m via Apply: idleSince MUST reset smoothly
+	// rather than immediately suspending due to prior 25m idle accumulation.
+	p15 := h2.svc.GetPreferences()
+	p15.IdleSuspendMinutes = 15
+	if err := h2.svc.Apply(core.SavedProfile{Config: cfg, Preferences: p15}, false); err != nil {
+		t.Fatalf("Apply 15m: %v", err)
+	}
+	advanceClock(10 * time.Second)
+	if h2.svc.evaluateIdleSuspend() {
+		t.Fatal("shortening idle_suspend_minutes from 60m to 15m must reset idleSince, not suspend immediately")
+	}
+	if got := h2.svc.IdleSuspendState().IdleSince; got.IsZero() {
+		t.Fatal("expected idleSince to re-anchor at current tick after duration change")
+	}
+
+	// Verify workbench.json persisted idle_suspend_minutes=15 and reload works.
+	reloaded, err := loadPreferencesTolerant(h2.svc.profile)
+	if err != nil {
+		t.Fatalf("loadPreferencesTolerant: %v", err)
+	}
+	if reloaded.IdleSuspendMinutes != 15 {
+		t.Fatalf("persisted IdleSuspendMinutes = %d, want 15", reloaded.IdleSuspendMinutes)
+	}
+
+	// GET /api/settings exposes idle_suspend_minutes=15; legacy POST omitting the field preserves 15.
+	getW := h2.req(http.MethodGet, "/api/settings", "", "", true, false)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("GET /api/settings = %d", getW.Code)
+	}
+	var settingsMap map[string]any
+	if err := json.Unmarshal(getW.Body.Bytes(), &settingsMap); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := settingsMap["idle_suspend_minutes"].(float64); int(got) != 15 {
+		t.Fatalf("GET /api/settings idle_suspend_minutes = %v, want 15", settingsMap["idle_suspend_minutes"])
+	}
+	delete(settingsMap, "idle_suspend_minutes")
+	legacyBytes, _ := json.Marshal(settingsMap)
+	probeW := h2.req(http.MethodPost, "/api/settings", h2.svc.origin, string(legacyBytes), true, false)
+	if probeW.Code != http.StatusOK {
+		t.Fatalf("legacy POST /api/settings = %d: %s", probeW.Code, probeW.Body.String())
+	}
+	waitIdleJobDone(t, h2.svc)
+	if got := h2.svc.GetPreferences().IdleSuspendMinutes; got != 15 {
+		t.Fatalf("legacy POST /api/settings wiped IdleSuspendMinutes: got %d, want 15", got)
+	}
+
+	// Explicitly disable (0), start monitor loop with fast pollInterval, then enable via Apply
+	// and verify next poll cycle picks up the new preference without needing SetIdleSuspendTimeout.
+	p0 := h2.svc.GetPreferences()
+	p0.IdleSuspendMinutes = 0
+	if err := h2.svc.Apply(core.SavedProfile{Config: cfg, Preferences: p0}, false); err != nil {
+		t.Fatalf("Apply 0m: %v", err)
+	}
+	h2.svc.idle.mu.Lock()
+	h2.svc.idle.pollInterval = 15 * time.Millisecond
+	h2.svc.idle.mu.Unlock()
+	h2.svc.StartMonitors()
+
+	if err := h2.svc.Apply(core.SavedProfile{Config: cfg, Preferences: p15}, false); err != nil {
+		t.Fatalf("Apply 15m live: %v", err)
+	}
+	// Wait until background loop anchors idleSince on the next poll cycle.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if !h2.svc.IdleSuspendState().IdleSince.IsZero() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if h2.svc.IdleSuspendState().IdleSince.IsZero() {
+		t.Fatal("background loop did not anchor idleSince after enabling IdleSuspendMinutes in Apply")
+	}
+
+	advanceClock(15*time.Minute + time.Second)
+	select {
+	case <-suspended:
+	case <-time.After(time.Second):
+		t.Fatalf("background loop did not auto-suspend after advancing 15m; state=%+v", h2.svc.IdleSuspendState())
+	}
+	waitIdleJobDone(t, h2.svc)
+	if stopCalls.Load() != 1 {
+		t.Fatalf("stopCalls = %d, want 1", stopCalls.Load())
 	}
 }
 

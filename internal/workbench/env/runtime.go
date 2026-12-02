@@ -215,6 +215,11 @@ func loadPreferencesTolerant(profile string) (core.Preferences, error) {
 	if saved.Keyboard == "" {
 		saved.Keyboard = core.DefaultKeyboard()
 	}
+	if saved.IdleSuspendMinutes < 0 {
+		saved.IdleSuspendMinutes = 0
+	} else if saved.IdleSuspendMinutes > maxIdleSuspendMinutes {
+		saved.IdleSuspendMinutes = maxIdleSuspendMinutes
+	}
 	return saved, nil
 }
 
@@ -318,7 +323,12 @@ func (s *Service) SetProfilePaths(profile, configPath, exe string) {
 	s.exe = exe
 	s.mu.Unlock()
 }
-func (s *Service) SetPreferences(p core.Preferences) { s.mu.Lock(); s.preferences = p; s.mu.Unlock() }
+func (s *Service) SetPreferences(p core.Preferences) {
+	s.mu.Lock()
+	s.preferences = p
+	s.mu.Unlock()
+	s.idle.signal()
+}
 func (s *Service) SetCredentials(c core.GuestCredentials) {
 	s.mu.Lock()
 	s.credentials = c

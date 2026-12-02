@@ -84,6 +84,7 @@ type Job struct {
 type Preferences struct {
 	BalancedDisplay        bool   `json:"balanced_display"`
 	LockStandardResolution bool   `json:"lock_standard_resolution"`
+	IdleSuspendMinutes     int    `json:"idle_suspend_minutes,omitempty"`
 	Workspace              string `json:"workspace"`
 	BrowserHomeURL         string `json:"browser_home_url"`
 	ClaudeTerminalCommand  string `json:"claude_terminal_command"`

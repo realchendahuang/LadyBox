@@ -12137,6 +12137,9 @@
           "exit_policy": {
             "$ref": "#/components/schemas/Policy"
           },
+          "idle_suspend_minutes": {
+            "type": "integer"
+          },
           "keyboard": {
             "type": "string"
           },
@@ -12200,6 +12203,9 @@
           },
           "exit_policy": {
             "$ref": "#/components/schemas/PolicyRequest"
+          },
+          "idle_suspend_minutes": {
+            "type": "integer"
           },
           "keyboard": {
             "type": "string"

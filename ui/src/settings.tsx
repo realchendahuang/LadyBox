@@ -111,6 +111,7 @@ export interface SettingsValues {
   clock_12_hour?: boolean;
   balanced_display?: boolean;
   lock_standard_resolution?: boolean;
+  idle_suspend_minutes?: number;
   browser_home_url?: string;
   workspace?: string;
   [key: string]: unknown;
@@ -188,6 +189,13 @@ const LRU_LIMIT_OPTIONS: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }
   { value: "1", label: "1 个" },
   { value: "2", label: "2 个" },
   { value: "3", label: "3 个" },
+];
+
+const IDLE_SUSPEND_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "0", label: "关闭" },
+  { value: "15", label: "15 分钟" },
+  { value: "30", label: "30 分钟" },
+  { value: "60", label: "60 分钟" },
 ];
 
 const KEYBOARD_OPTIONS: ReadonlyArray<{ value: "mac" | "native"; label: string }> = [
@@ -318,9 +326,14 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function normalizeIdleSuspendMinutes(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+}
+
 function serializeSettingsValues(values: SettingsValues): string {
   return JSON.stringify({
     ...values,
+    idle_suspend_minutes: normalizeIdleSuspendMinutes(values.idle_suspend_minutes),
     browser_home_url: undefined,
     exit_policy: canonicalExitPolicy(values.exit_policy),
   });
@@ -704,6 +717,17 @@ export function SettingsPanel({
   const localeValue = draft.locale ?? "en_US.UTF-8";
   const browserLangValue = draft.browser_language ?? "en-US";
   const activeKeyboard = draft.keyboard === "native" ? "native" : "mac";
+  const activeIdleSuspendMinutes = normalizeIdleSuspendMinutes(draft.idle_suspend_minutes);
+  const idleSuspendOptions = useMemo(() => {
+    const activeVal = String(activeIdleSuspendMinutes);
+    if (IDLE_SUSPEND_OPTIONS.some((opt) => opt.value === activeVal)) {
+      return IDLE_SUSPEND_OPTIONS;
+    }
+    return [
+      ...IDLE_SUSPEND_OPTIONS,
+      { value: activeVal, label: `${activeIdleSuspendMinutes} 分钟` },
+    ];
+  }, [activeIdleSuspendMinutes]);
   const showFooter = changed || proxyDirty || resourceDirty || Boolean(status.job?.running);
 
   const renderNavItem = (id: SettingsSectionId, label: string, Icon: LucideIcon) => {
@@ -819,6 +843,20 @@ export function SettingsPanel({
                           value={String(lruLimit) as "1" | "2" | "3"}
                           options={LRU_LIMIT_OPTIONS}
                           onChange={(next) => setLruLimit(Number(next) as IdeLruLimit)}
+                        />
+                      </SettingsRow>
+
+                      <SettingsRow
+                        label="闲置自动休眠"
+                        meta="无活动且低负载时自动保存内存状态并休眠"
+                        searchId="general.idleSuspend"
+                      >
+                        <SettingsSegmented
+                          ariaLabel="闲置自动休眠"
+                          value={String(activeIdleSuspendMinutes)}
+                          options={idleSuspendOptions}
+                          disabled={busy}
+                          onChange={(next) => update("idle_suspend_minutes", Number(next))}
                         />
                       </SettingsRow>
                     </SettingsGroup>
