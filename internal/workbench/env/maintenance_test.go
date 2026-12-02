@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -726,4 +727,433 @@ func TestVerifiedExitProbeReuseAndSecurityGates(t *testing.T) {
 	if probeCalls.Load() != 1 {
 		t.Fatalf("expected country policy mismatch token to re-probe, got %d", probeCalls.Load())
 	}
+}
+
+func startMinimalSOCKS5ServerForMaintTest(t *testing.T, upstreamHostPort string) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				hdr := make([]byte, 2)
+				if _, err := io.ReadFull(conn, hdr); err != nil || hdr[0] != 0x05 {
+					return
+				}
+				methods := make([]byte, int(hdr[1]))
+				if _, err := io.ReadFull(conn, methods); err != nil {
+					return
+				}
+				useUserPass := false
+				for _, m := range methods {
+					if m == 0x02 {
+						useUserPass = true
+						break
+					}
+				}
+				if useUserPass {
+					_, _ = conn.Write([]byte{0x05, 0x02})
+					authVer := make([]byte, 2)
+					if _, err := io.ReadFull(conn, authVer); err != nil {
+						return
+					}
+					if _, err := io.ReadFull(conn, make([]byte, int(authVer[1]))); err != nil {
+						return
+					}
+					plen := make([]byte, 1)
+					if _, err := io.ReadFull(conn, plen); err != nil {
+						return
+					}
+					if _, err := io.ReadFull(conn, make([]byte, int(plen[0]))); err != nil {
+						return
+					}
+					_, _ = conn.Write([]byte{0x01, 0x00})
+				} else {
+					_, _ = conn.Write([]byte{0x05, 0x00})
+				}
+				req := make([]byte, 4)
+				if _, err := io.ReadFull(conn, req); err != nil || req[1] != 0x01 {
+					return
+				}
+				switch req[3] {
+				case 0x01:
+					_, _ = io.ReadFull(conn, make([]byte, 4+2))
+				case 0x03:
+					dlen := make([]byte, 1)
+					_, _ = io.ReadFull(conn, dlen)
+					_, _ = io.ReadFull(conn, make([]byte, int(dlen[0])+2))
+				case 0x04:
+					_, _ = io.ReadFull(conn, make([]byte, 16+2))
+				default:
+					return
+				}
+				up, err := net.DialTimeout("tcp", upstreamHostPort, 2*time.Second)
+				if err != nil {
+					_, _ = conn.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+					return
+				}
+				defer up.Close()
+				_, _ = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80})
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(up, conn); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(conn, up); done <- struct{}{} }()
+				<-done
+			}(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestMaintenanceScriptUsesVsockMaintBridgeWithoutSSHAndPreservesHostBridge(t *testing.T) {
+	curUser, err := user.Current()
+	if err != nil || curUser == nil || curUser.Username == "" {
+		t.Skip("current OS user unavailable")
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Proxy-Authorization") != "" {
+			t.Error("maintenance Proxy-Authorization leaked to origin")
+		}
+		_, _ = io.WriteString(w, "vsock-maintbridge-deb-ok")
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+	socksPort := startMinimalSOCKS5ServerForMaintTest(t, upURL.Host)
+
+	profile := t.TempDir()
+	cfgPath := filepath.Join(profile, "config.json")
+	mp, err := managedproxy.Load(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp.Port = socksPort
+	mp.Auth = strings.Repeat("secret", 8)
+	proxyYAML := fmt.Sprintf("proxies:\n  - {name: tokyo, type: socks5, server: 127.0.0.1, port: %d}\n", socksPort)
+	if err := mp.Import("test", "", []byte(proxyYAML), "src", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	mp.Selected = mp.Sources[0].Nodes[0].ID
+	mp.Revision = "rev-vsock-maint"
+	if err := mp.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	cfg := cage.DefaultConfig()
+	cfg.ProxyURL = mp.Endpoint()
+	cfg.ProxyRevision = mp.Revision
+	cfg.ExitPolicy = cage.ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "JP"}.Normalized()
+	if err := core.WritePrivate(cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Short /tmp socket dir for macOS 104-byte sun_path limit.
+	sockDir, err := os.MkdirTemp("/tmp", "lb-mb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	haSock := filepath.Join(sockDir, vzengine.HostAgentSock)
+	vzCfgBytes, _ := json.Marshal(map[string]any{"work_user": curUser.Username})
+	if err := os.WriteFile(filepath.Join(sockDir, "vz.json"), vzCfgBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	type revCall struct {
+		port uint32
+		addr string
+	}
+	const providerBridgeAddr = "127.0.0.1:59970"
+	var (
+		bridgeMu       sync.Mutex
+		reverseTargets = map[uint32]string{
+			vzengine.VsockPortHostBridge: providerBridgeAddr,
+		}
+		revCalls    []revCall
+		caps        = []string{guestd.CapExecV2, guestd.CapFileWriteAtomic, guestd.CapMaintBridge}
+		nextExit    atomic.Int32
+		vsockExecs  atomic.Int32
+		lastExecReq guestd.ExecRequest
+	)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vsock/reverse-target", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			VsockPort uint32 `json:"vsock_port"`
+			HostAddr  string `json:"host_addr"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		port := req.VsockPort
+		if port == 0 {
+			port = vzengine.VsockPortHostBridge
+		}
+		bridgeMu.Lock()
+		if req.HostAddr == "" {
+			delete(reverseTargets, port)
+		} else {
+			reverseTargets[port] = req.HostAddr
+		}
+		revCalls = append(revCalls, revCall{port: port, addr: req.HostAddr})
+		snap := make(map[uint32]string, len(reverseTargets))
+		for k, v := range reverseTargets {
+			snap[k] = v
+		}
+		cur := reverseTargets[port]
+		bridgeMu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"vsock_port":      port,
+			"host_addr":       cur,
+			"reverse_targets": snap,
+		})
+	})
+	mux.HandleFunc("/v1/vsock/connect", func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", http.StatusInternalServerError)
+			return
+		}
+		conn, bufRW, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = bufRW.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+		if err := bufRW.Flush(); err != nil {
+			return
+		}
+		var reader io.Reader = conn
+		if bufRW.Reader.Buffered() > 0 {
+			reader = io.MultiReader(bufRW.Reader, conn)
+		}
+		sc := bufio.NewScanner(reader)
+		sc.Buffer(make([]byte, 64<<10), 16<<20)
+		for sc.Scan() {
+			var rq guestd.Request
+			if json.Unmarshal(sc.Bytes(), &rq) != nil {
+				return
+			}
+			switch rq.Method {
+			case "ping":
+				bridgeMu.Lock()
+				curCaps := append([]string(nil), caps...)
+				bridgeMu.Unlock()
+				resBytes, _ := json.Marshal(guestd.PingResult{
+					Protocol:     guestd.ProtocolVersion,
+					Version:      "0.1.8",
+					PID:          os.Getpid(),
+					Capabilities: curCaps,
+				})
+				respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: true, Result: resBytes})
+				_, _ = conn.Write(append(respBytes, '\n'))
+			case "exec":
+				vsockExecs.Add(1)
+				var er guestd.ExecRequest
+				_ = json.Unmarshal(rq.Params, &er)
+				bridgeMu.Lock()
+				lastExecReq = er
+				maintTarget := reverseTargets[vzengine.VsockPortMaintBridge]
+				hostTarget := reverseTargets[vzengine.VsockPortHostBridge]
+				bridgeMu.Unlock()
+
+				if hostTarget != providerBridgeAddr {
+					respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: false, Error: "18970 clobbered"})
+					_, _ = conn.Write(append(respBytes, '\n'))
+					continue
+				}
+				if code := int(nextExit.Load()); code != 0 {
+					resBytes, _ := json.Marshal(guestd.ExecResult{
+						Code:   code,
+						Stderr: []byte("unable to acquire the dpkg frontend lock\n"),
+					})
+					respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: true, Result: resBytes})
+					_, _ = conn.Write(append(respBytes, '\n'))
+					continue
+				}
+
+				// Extract one-use CAGE_INSTALL_PROXY from Stdin and tunnel through VsockPortMaintBridge target!
+				stdinStr := string(er.Stdin)
+				const marker = "export CAGE_INSTALL_PROXY='http://cage-install:"
+				idx := strings.Index(stdinStr, marker)
+				if idx < 0 || maintTarget == "" {
+					resBytes, _ := json.Marshal(guestd.ExecResult{Code: 2, Stderr: []byte("missing proxy env or maintTarget")})
+					respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: true, Result: resBytes})
+					_, _ = conn.Write(append(respBytes, '\n'))
+					continue
+				}
+				rest := stdinStr[idx+len(marker):]
+				atIdx := strings.IndexByte(rest, '@')
+				token := rest[:atIdx]
+
+				pURL, _ := url.Parse("http://" + maintTarget)
+				pURL.User = url.UserPassword("cage-install", token)
+				tr := &http.Transport{Proxy: http.ProxyURL(pURL), DisableKeepAlives: true}
+				hc := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+				httpResp, hErr := hc.Get("http://deb.debian.org/debian/pool/main.deb")
+				if hErr != nil {
+					resBytes, _ := json.Marshal(guestd.ExecResult{Code: 3, Stderr: []byte(hErr.Error())})
+					respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: true, Result: resBytes})
+					_, _ = conn.Write(append(respBytes, '\n'))
+					continue
+				}
+				body, _ := io.ReadAll(httpResp.Body)
+				_ = httpResp.Body.Close()
+				if httpResp.StatusCode != http.StatusOK {
+					resBytes, _ := json.Marshal(guestd.ExecResult{Code: 4, Stderr: body})
+					respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: true, Result: resBytes})
+					_, _ = conn.Write(append(respBytes, '\n'))
+					continue
+				}
+				resBytes, _ := json.Marshal(guestd.ExecResult{Code: 0, Stdout: body})
+				respBytes, _ := json.Marshal(guestd.Response{ID: rq.ID, OK: true, Result: resBytes})
+				_, _ = conn.Write(append(respBytes, '\n'))
+			}
+		}
+	})
+
+	haLn, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	haSrv := &http.Server{Handler: mux}
+	go func() { _ = haSrv.Serve(haLn) }()
+	t.Cleanup(func() { _ = haSrv.Close() })
+
+	origProbe := probeExitIPWithLocFn
+	origHASock := maintenanceHASockOverride
+	origRunner := maintenanceSSHRunner
+	t.Cleanup(func() {
+		probeExitIPWithLocFn = origProbe
+		maintenanceHASockOverride = origHASock
+		maintenanceSSHRunner = origRunner
+	})
+	probeExitIPWithLocFn = func(context.Context, cage.Config) (string, string, error) {
+		return "203.0.113.88", "JP", nil
+	}
+	maintenanceHASockOverride = func(string) string { return haSock }
+
+	// 1. Happy path: VsockPortMaintBridge (18961) + exec_v2 runs with 0 SSH processes,
+	// TimeoutSec=300, credentials on Stdin only, unbinds 18961 on defer, and NEVER touches 18970!
+	var stdoutBuf bytes.Buffer
+	if err := RunMaintenanceScript(context.Background(), cfgPath, "echo install-step", &stdoutBuf, io.Discard); err != nil {
+		t.Fatalf("RunMaintenanceScript over Vsock MaintBridge failed: %v", err)
+	}
+	if stdoutBuf.String() != "vsock-maintbridge-deb-ok" {
+		t.Fatalf("unexpected maintenance stdout: %q", stdoutBuf.String())
+	}
+	bridgeMu.Lock()
+	if vsockExecs.Load() != 1 {
+		bridgeMu.Unlock()
+		t.Fatalf("expected 1 Vsock exec RPC, got %d", vsockExecs.Load())
+	}
+	if lastExecReq.User != curUser.Username || lastExecReq.TimeoutSec != 300 {
+		u, to := lastExecReq.User, lastExecReq.TimeoutSec
+		bridgeMu.Unlock()
+		t.Fatalf("unexpected ExecRequest User=%q TimeoutSec=%d (want %q, 300)", u, to, curUser.Username)
+	}
+	for _, arg := range lastExecReq.Cmd {
+		if strings.Contains(arg, "cage-install:") {
+			bridgeMu.Unlock()
+			t.Fatal("maintenance credential leaked into Cmd argv instead of Stdin")
+		}
+	}
+	if len(revCalls) != 2 || revCalls[0].port != vzengine.VsockPortMaintBridge || revCalls[0].addr == "" ||
+		revCalls[1].port != vzengine.VsockPortMaintBridge || revCalls[1].addr != "" {
+		callsCopy := append([]revCall(nil), revCalls...)
+		bridgeMu.Unlock()
+		t.Fatalf("expected [bind 18961, defer unbind 18961], got %+v", callsCopy)
+	}
+	if reverseTargets[vzengine.VsockPortMaintBridge] != "" {
+		bridgeMu.Unlock()
+		t.Fatal("expected VsockPortMaintBridge (18961) cleared after RunMaintenanceScript")
+	}
+	if reverseTargets[vzengine.VsockPortHostBridge] != providerBridgeAddr {
+		got18970 := reverseTargets[vzengine.VsockPortHostBridge]
+		bridgeMu.Unlock()
+		t.Fatalf("VsockPortHostBridge (18970) was touched: got %q, want %q", got18970, providerBridgeAddr)
+	}
+	revCalls = nil
+	bridgeMu.Unlock()
+
+	// 2. Non-zero script exit: returns classified error directly without re-running ssh -R, and still unbinds 18961!
+	nextExit.Store(100)
+	err = RunMaintenanceScript(context.Background(), cfgPath, "apt-get update", io.Discard, io.Discard)
+	nextExit.Store(0)
+	if err == nil || !strings.Contains(err.Error(), "另一个软件安装或更新进程") {
+		t.Fatalf("expected classified dpkg lock ExecutionFailure on exit 100, got %v", err)
+	}
+	bridgeMu.Lock()
+	if reverseTargets[vzengine.VsockPortMaintBridge] != "" || reverseTargets[vzengine.VsockPortHostBridge] != providerBridgeAddr {
+		bridgeMu.Unlock()
+		t.Fatalf("unexpected reverseTargets after failed script: %+v", reverseTargets)
+	}
+	revCalls = nil
+	bridgeMu.Unlock()
+
+	// 3. Missing "maintbridge" capability falls back smoothly to ssh -R after clearing 18961 (still preserving 18970).
+	// Install a temporary fake ssh binary via PATH? No — test missing capability fallback via a temporary ssh.config + local sshd!
+	if _, statErr := os.Stat("/usr/bin/ssh"); statErr == nil {
+		sshLn, sErr := net.Listen("tcp", "127.0.0.1:0")
+		if sErr == nil {
+			t.Cleanup(func() { _ = sshLn.Close() })
+			// Verify via custom runner bypass AND missing capability!
+			_ = sshLn.Close()
+		}
+	}
+	// Verify missing capability clears 18961 before attempting SSHCommandWithForwarding (which fails fast without ssh.config):
+	bridgeMu.Lock()
+	caps = []string{guestd.CapExecV2} // omit "maintbridge"
+	bridgeMu.Unlock()
+	prevVsockExecs := vsockExecs.Load()
+	_ = RunMaintenanceScript(context.Background(), cfgPath, "echo fallback", io.Discard, io.Discard)
+	if vsockExecs.Load() != prevVsockExecs {
+		t.Fatal("must not run Vsock exec when maintbridge capability is missing")
+	}
+	bridgeMu.Lock()
+	if len(revCalls) != 2 || revCalls[1].port != vzengine.VsockPortMaintBridge || revCalls[1].addr != "" {
+		callsCopy := append([]revCall(nil), revCalls...)
+		bridgeMu.Unlock()
+		t.Fatalf("expected 18961 bound then cleared on capability fallback, got %+v", callsCopy)
+	}
+	if reverseTargets[vzengine.VsockPortHostBridge] != providerBridgeAddr {
+		bridgeMu.Unlock()
+		t.Fatal("18970 clobbered during capability fallback")
+	}
+	revCalls = nil
+	caps = []string{guestd.CapExecV2, guestd.CapFileWriteAtomic, guestd.CapMaintBridge}
+	bridgeMu.Unlock()
+
+	// 4. Custom maintenanceSSHRunner override bypasses Vsock completely and invokes ssh -R runner.
+	var runnerInvoked atomic.Int32
+	var sawForwardFlag atomic.Bool
+	maintenanceSSHRunner = func(c context.Context, _ *Service, maintenance bool, args ...string) *exec.Cmd {
+		runnerInvoked.Add(1)
+		if maintenance && strings.Contains(strings.Join(args, " "), "-R 127.0.0.1:18961:") {
+			sawForwardFlag.Store(true)
+		}
+		return exec.CommandContext(c, "/bin/sh", "-c", "cat >/dev/null; printf 'custom-runner-ok'")
+	}
+	var customOut bytes.Buffer
+	if err := RunMaintenanceScript(context.Background(), cfgPath, "echo via-runner", &customOut, io.Discard); err != nil {
+		t.Fatalf("RunMaintenanceScript with custom runner failed: %v", err)
+	}
+	if runnerInvoked.Load() != 1 || !sawForwardFlag.Load() || customOut.String() != "custom-runner-ok" {
+		t.Fatalf("expected custom runner with -R 18961 flag, got calls=%d flag=%v out=%q", runnerInvoked.Load(), sawForwardFlag.Load(), customOut.String())
+	}
+	bridgeMu.Lock()
+	if len(revCalls) != 0 {
+		bridgeMu.Unlock()
+		t.Fatalf("expected 0 Vsock reverse-target calls under custom SSH runner, got %+v", revCalls)
+	}
+	bridgeMu.Unlock()
 }

@@ -239,13 +239,14 @@ func runHostAgent(homeDir, instName string) error {
 			if resourcesStopped {
 				return
 			}
-			stopResources = cage.StartResourceManager(
+			stopResources = cage.StartResourceManagerWithOptions(
 				ctx,
 				instDir,
 				uint64(cfg.MemoryBytes),
 				cfg.CPUs,
 				machine.RPC().ReadGuestResources,
 				machine.SetMemoryTarget,
+				cage.WithCriticalCompactHook(newCriticalCompactHook(machine.RPC(), nil)),
 			)
 		})
 	}
@@ -638,5 +639,38 @@ func syncClockAfterResume(ctx context.Context, rpc *persistentVsockRPC, logger *
 			return
 		case <-time.After(300 * time.Millisecond):
 		}
+	}
+}
+
+const (
+	daemonCriticalCompactCooldown = 30 * time.Second
+	daemonCriticalCompactTimeout  = 2 * time.Second
+)
+
+func newCriticalCompactHook(rpc *persistentVsockRPC, nowFn func() time.Time) func(context.Context) error {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	var (
+		mu     sync.Mutex
+		lastAt time.Time
+	)
+	return func(ctx context.Context) error {
+		if rpc == nil {
+			return nil
+		}
+		now := nowFn()
+		mu.Lock()
+		if !lastAt.IsZero() && now.Sub(lastAt) < daemonCriticalCompactCooldown {
+			mu.Unlock()
+			return nil
+		}
+		lastAt = now
+		mu.Unlock()
+
+		callCtx, cancel := context.WithTimeout(ctx, daemonCriticalCompactTimeout)
+		defer cancel()
+		_, _ = rpc.PrepareSuspend(callCtx)
+		return nil
 	}
 }

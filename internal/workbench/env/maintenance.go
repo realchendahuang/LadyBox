@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +28,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/guestconn"
 )
 
 // Only distribution/tool origins are reachable through this temporary channel.
@@ -187,10 +190,11 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	maintenancePort         = 18961
-	verifiedExitProbeEnv    = "LADYBOX_VERIFIED_EXIT_PROBE"
-	verifiedExitProbeMaxAge = 45 * time.Second
-	instantResumeRPCTimeout = 4 * time.Second
+	maintenancePort                = 18961
+	maintenanceVsockExecTimeoutSec = 300
+	verifiedExitProbeEnv           = "LADYBOX_VERIFIED_EXIT_PROBE"
+	verifiedExitProbeMaxAge        = 45 * time.Second
+	instantResumeRPCTimeout        = 4 * time.Second
 )
 
 // Unexported test seams; nil/default in production.
@@ -198,6 +202,7 @@ var (
 	probeExitIPWithLocFn      = cage.ProbeExitIPWithLoc
 	maintenanceNowFn          = time.Now
 	maintenanceHASockOverride func(configPath string) string
+	maintenanceSSHRunner      func(ctx context.Context, s *Service, maintenance bool, args ...string) *exec.Cmd
 	runOfflineGuestScriptFn   = runOfflineGuestScript
 	runMaintenanceSSHScriptFn = runMaintenanceSSHScript
 )
@@ -755,16 +760,152 @@ umask 022
 `, script)
 }
 
+func newMaintenanceService(profile, configPath string) (*Service, func()) {
+	s := &Service{profile: profile, configPath: configPath}
+	if runner := maintenanceSSHRunner; runner != nil {
+		s.sshRunner = func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd {
+			return runner(ctx, s, maintenance, args...)
+		}
+	}
+	s.sshPool = guestconn.NewPool(func() string {
+		if haSock := resolveMaintenanceHASock(configPath); haSock != "" {
+			return filepath.Join(filepath.Dir(haSock), "ssh.config")
+		}
+		dir := s.InstanceDir()
+		if dir == "" {
+			return ""
+		}
+		return filepath.Join(dir, "ssh.config")
+	})
+	cleanup := func() {
+		s.guestdRPC.close()
+		if s.sshPool != nil {
+			_ = s.sshPool.Close()
+		}
+	}
+	return s, cleanup
+}
+
+func resolveMaintenanceWorkUser(instDir string, cfg cage.Config) string {
+	if instDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(instDir, "vz.json")); err == nil {
+			var vzSpec struct {
+				WorkUser string `json:"work_user"`
+			}
+			if json.Unmarshal(raw, &vzSpec) == nil {
+				if u := strings.TrimSpace(vzSpec.WorkUser); u != "" && u != "root" {
+					return u
+				}
+			}
+		}
+		if u := readSSHConfigUser(filepath.Join(instDir, "ssh.config")); u != "" && u != "root" {
+			return u
+		}
+	}
+	if u := strings.TrimSpace(cfg.GuestProfile.WorkUser()); u != "" && u != "root" {
+		return u
+	}
+	return ""
+}
+
+func maintenanceExecTimeoutSec(ctx context.Context) int {
+	timeoutSec := maintenanceVsockExecTimeoutSec
+	if dl, ok := ctx.Deadline(); ok {
+		rem := int(time.Until(dl).Seconds()) + 1
+		if rem > timeoutSec {
+			if rem > 3600 {
+				rem = 3600
+			}
+			timeoutSec = rem
+		}
+	}
+	return timeoutSec
+}
+
+func execMaintenanceViaVsock(ctx context.Context, s *Service, workUser, command string, stdinPayload []byte) (guestd.ExecResult, bool, error) {
+	if s == nil || s.sshPool == nil || s.hasCustomSSHRunner() || workUser == "" || workUser == "root" {
+		return guestd.ExecResult{}, false, nil
+	}
+	client, caps, release, ok := s.guestdRPC.acquireVsockClient(ctx, s.sshPool)
+	if !ok {
+		return guestd.ExecResult{}, false, nil
+	}
+	if !slices.Contains(caps, guestd.CapExecV2) {
+		release()
+		return guestd.ExecResult{}, false, nil
+	}
+	var res guestd.ExecResult
+	callErr := client.Call(ctx, "exec", guestd.ExecRequest{
+		User:       workUser,
+		Cmd:        []string{"/bin/bash", "--noprofile", "--norc", "-c", command},
+		Stdin:      stdinPayload,
+		TimeoutSec: maintenanceExecTimeoutSec(ctx),
+		MaxStdout:  16 << 20,
+		MaxStderr:  4 << 20,
+	}, &res)
+	alive := client.Alive()
+	release()
+	if callErr != nil {
+		if !alive {
+			s.guestdRPC.close()
+		}
+		if ctx.Err() != nil {
+			return guestd.ExecResult{}, true, ctx.Err()
+		}
+		return guestd.ExecResult{}, false, nil
+	}
+	return res, true, nil
+}
+
 func runOfflineGuestScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
 	profile := filepath.Dir(configPath)
-	s := &Service{profile: profile, configPath: configPath}
+	s, closeSvc := newMaintenanceService(profile, configPath)
+	defer closeSvc()
+
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=ws-maint-op --property=User=devuser --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/devuser "
 	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(s.GuestWorkspaceDir()) + " /bin/bash -se"
-	cmd := s.SSHCommand(ctx, "-T", s.SSHTarget(), "--", command)
-	cmd.Stdin = strings.NewReader(offlineGuestScript(script))
+	stdinText := offlineGuestScript(script)
 	var output FailureOutput
-	cmd.Stdout = output.Writer(stdout)
-	cmd.Stderr = output.Writer(stderr)
+	outW := output.Writer(stdout)
+	errW := output.Writer(stderr)
+
+	if !s.hasCustomSSHRunner() {
+		if haSock := resolveMaintenanceHASock(configPath); haSock != "" {
+			if _, statErr := os.Stat(haSock); statErr == nil {
+				instDir := filepath.Dir(haSock)
+				if workUser := resolveMaintenanceWorkUser(instDir, cfg); workUser != "" && s.HasVsockGuestdCapability(ctx, guestd.CapExecV2) {
+					res, handled, execErr := execMaintenanceViaVsock(ctx, s, workUser, command, []byte(stdinText))
+					if handled {
+						if len(res.Stdout) > 0 {
+							_, _ = outW.Write(res.Stdout)
+						}
+						if len(res.Stderr) > 0 {
+							_, _ = errW.Write(res.Stderr)
+						}
+						if execErr == nil && res.Code == 0 {
+							return nil
+						}
+						if execErr == nil && res.Code != 0 {
+							execErr = &guestControlExitError{code: res.Code}
+						}
+						if ctx.Err() != nil {
+							cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+							defer finish()
+							_, _ = s.Guest(cleanup, "sudo systemctl stop ws-maint-op.service")
+							return ctx.Err()
+						}
+						core.NewDomainLogger(nil, "maintenance").Error("offline guest service start failed", slog.String("source", "maintenance"), slog.Any("error", execErr))
+						return core.ExecutionFailure("启动环境本地服务", execErr, output.String())
+					}
+				}
+			}
+		}
+	}
+
+	cmd := s.SSHCommand(ctx, "-T", s.SSHTarget(), "--", command)
+	cmd.Stdin = strings.NewReader(stdinText)
+	cmd.Stdout = outW
+	cmd.Stderr = errW
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
@@ -880,15 +1021,65 @@ func runMaintenanceSSHScript(ctx context.Context, configPath string, cfg cage.Co
 	stop := context.AfterFunc(ctx, func() { _ = server.Close(); proxy.close() })
 	defer stop()
 
-	s := &Service{profile: profile, configPath: configPath}
-	forward := fmt.Sprintf("127.0.0.1:%d:%s", maintenancePort, listener.Addr().String())
+	s, closeSvc := newMaintenanceService(profile, configPath)
+	defer closeSvc()
+
+	proxyAddr := listener.Addr().String()
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=ws-maint-op --property=User=devuser --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/devuser "
 	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(s.GuestWorkspaceDir()) + " /bin/bash -se"
-	cmd := s.SSHCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.SSHTarget(), "--", command)
-	cmd.Stdin = strings.NewReader(maintenanceScript(cage.DebianPrepareScript+"\n"+script, proxy.token))
+	stdinText := maintenanceScript(cage.DebianPrepareScript+"\n"+script, proxy.token)
 	var output FailureOutput
-	cmd.Stdout = output.Writer(stdout)
-	cmd.Stderr = output.Writer(stderr)
+	outW := output.Writer(stdout)
+	errW := output.Writer(stderr)
+
+	if !s.hasCustomSSHRunner() {
+		if haSock := resolveMaintenanceHASock(configPath); haSock != "" {
+			if _, statErr := os.Stat(haSock); statErr == nil {
+				instDir := filepath.Dir(haSock)
+				if workUser := resolveMaintenanceWorkUser(instDir, cfg); workUser != "" {
+					if setErr := vzengine.SetVsockReverseTargetForPort(instDir, vzengine.VsockPortMaintBridge, proxyAddr); setErr == nil {
+						clearMaintTarget := sync.OnceFunc(func() {
+							_ = vzengine.SetVsockReverseTargetForPort(instDir, vzengine.VsockPortMaintBridge, "")
+						})
+						defer clearMaintTarget()
+
+						if s.HasVsockGuestdCapability(ctx, guestd.CapMaintBridge) && s.HasVsockGuestdCapability(ctx, guestd.CapExecV2) {
+							res, handled, execErr := execMaintenanceViaVsock(ctx, s, workUser, command, []byte(stdinText))
+							if handled {
+								if len(res.Stdout) > 0 {
+									_, _ = outW.Write(res.Stdout)
+								}
+								if len(res.Stderr) > 0 {
+									_, _ = errW.Write(res.Stderr)
+								}
+								if execErr == nil && res.Code == 0 {
+									return nil
+								}
+								if execErr == nil && res.Code != 0 {
+									execErr = &guestControlExitError{code: res.Code}
+								}
+								if ctx.Err() != nil {
+									cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+									defer finish()
+									_, _ = s.Guest(cleanup, "sudo systemctl stop ws-maint-op.service")
+									return ctx.Err()
+								}
+								core.NewDomainLogger(nil, "maintenance").Error("software installation failed", slog.String("source", "maintenance"), slog.Any("error", execErr))
+								return core.ExecutionFailure("安装或更新环境软件", execErr, output.String())
+							}
+						}
+						clearMaintTarget()
+					}
+				}
+			}
+		}
+	}
+
+	forward := fmt.Sprintf("127.0.0.1:%d:%s", maintenancePort, proxyAddr)
+	cmd := s.SSHCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.SSHTarget(), "--", command)
+	cmd.Stdin = strings.NewReader(stdinText)
+	cmd.Stdout = outW
+	cmd.Stderr = errW
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)

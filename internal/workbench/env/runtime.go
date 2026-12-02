@@ -1,15 +1,18 @@
 package env
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -74,6 +78,7 @@ type Deps struct {
 	OnAppearanceSaved       func(ctx context.Context, variant, colorTheme string, colors map[string]string)
 	DiagnosticRuntimeExtras func() map[string]any
 	Shutdown                func()
+	SSHRunner               func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd
 }
 
 // Service owns workbench environment lifecycle, VM control, settings,
@@ -137,8 +142,10 @@ type Service struct {
 	idleBrowserAuditInterval time.Duration
 
 	// Unexported test seams; nil in production.
-	attachHook  func() error
-	runCageHook func(...string) error
+	attachHook       func() error
+	runCageHook      func(...string) error
+	sshRunner        func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd
+	workUserOverride *string
 }
 
 // New constructs a Service from Deps with loaded or default preferences.
@@ -498,7 +505,17 @@ func (s *Service) SSHCommandWithForwarding(ctx context.Context, args ...string) 
 	return s.sshCommandOptions(ctx, true, args...)
 }
 
+func (s *Service) hasCustomSSHRunner() bool {
+	return s != nil && (s.sshRunner != nil || s.deps.SSHRunner != nil)
+}
+
 func (s *Service) sshCommandOptions(ctx context.Context, maintenance bool, args ...string) *exec.Cmd {
+	if s.sshRunner != nil {
+		return s.sshRunner(ctx, maintenance, args...)
+	}
+	if s.deps.SSHRunner != nil {
+		return s.deps.SSHRunner(ctx, maintenance, args...)
+	}
 	cfg := filepath.Join(s.InstanceDir(), "ssh.config")
 	base := []string{"-q", "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
 	if maintenance {
@@ -512,6 +529,171 @@ func (s *Service) sshCommandOptions(ctx context.Context, maintenance bool, args 
 	cmd := exec.CommandContext(ctx, core.SSHExecutable(), base...)
 	cmd.Env = core.SSHEnvironment()
 	return cmd
+}
+
+type guestControlExitError struct {
+	code int
+}
+
+func (e *guestControlExitError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
+}
+
+func (e *guestControlExitError) ExitCode() int {
+	return e.code
+}
+
+func readSSHConfigUser(configPath string) string {
+	f, err := os.Open(configPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		idx := strings.IndexAny(line, " \t=")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:idx])
+		if !strings.EqualFold(key, "user") {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimLeft(line[idx:], " \t="))
+		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
+		if val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func (s *Service) resolveGuestWorkUser() string {
+	if s == nil {
+		return ""
+	}
+	if s.workUserOverride != nil {
+		u := strings.TrimSpace(*s.workUserOverride)
+		if u == "root" {
+			return ""
+		}
+		return u
+	}
+	instDir := strings.TrimSpace(s.InstanceDir())
+	hasVZCfg := false
+	if instDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(instDir, "vz.json")); err == nil {
+			hasVZCfg = true
+			var vzSpec struct {
+				WorkUser string `json:"work_user"`
+			}
+			if json.Unmarshal(raw, &vzSpec) == nil {
+				if u := strings.TrimSpace(vzSpec.WorkUser); u != "" && u != "root" {
+					return u
+				}
+			}
+		}
+		if u := readSSHConfigUser(filepath.Join(instDir, "ssh.config")); u != "" && u != "root" {
+			return u
+		}
+	}
+	if s.profile != "" {
+		gp, err := guestprofile.Load(s.profile)
+		if err != nil {
+			return ""
+		}
+		if gp != nil {
+			if u := strings.TrimSpace(gp.Username); u != "" && u != "root" {
+				return u
+			}
+		}
+		if hasVZCfg {
+			return "devuser"
+		}
+		if instDir != "" {
+			if _, err := os.Stat(filepath.Join(instDir, "ha.sock")); err == nil {
+				return "devuser"
+			}
+		}
+	}
+	return ""
+}
+
+func guestControlExecTimeoutSec(ctx context.Context) int {
+	timeoutSec := 300
+	if dl, ok := ctx.Deadline(); ok {
+		rem := int(time.Until(dl).Seconds()) + 2
+		if rem < 1 {
+			rem = 1
+		}
+		if rem > 3600 {
+			rem = 3600
+		}
+		timeoutSec = rem
+	}
+	return timeoutSec
+}
+
+func (s *Service) tryGuestControlViaVsock(ctx context.Context, workUser, script, diagnosticSource string, maxBytes int64) ([]byte, bool, error) {
+	if s == nil || s.sshPool == nil || s.hasCustomSSHRunner() || workUser == "" || workUser == "root" {
+		return nil, false, nil
+	}
+	const maxVsockStdoutCeiling int64 = 16 << 20
+	if maxBytes+1 > maxVsockStdoutCeiling {
+		return nil, false, nil
+	}
+	client, caps, release, ok := s.guestdRPC.acquireVsockClient(ctx, s.sshPool)
+	if !ok {
+		return nil, false, nil
+	}
+	if !slices.Contains(caps, guestd.CapExecV2) {
+		release()
+		return nil, false, nil
+	}
+
+	var res guestd.ExecResult
+	callErr := client.Call(ctx, "exec", guestd.ExecRequest{
+		User:       workUser,
+		Cmd:        []string{"/bin/bash", "--noprofile", "--norc", "-c", script},
+		TimeoutSec: guestControlExecTimeoutSec(ctx),
+		MaxStdout:  int(maxBytes + 1),
+	}, &res)
+	alive := client.Alive()
+	release()
+
+	if callErr != nil {
+		if !alive {
+			s.guestdRPC.close()
+		}
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if !alive || strings.Contains(callErr.Error(), "unknown method") {
+			return nil, false, nil
+		}
+		return nil, true, callErr
+	}
+
+	if diagnosticSource != "" && len(res.Stderr) > 0 {
+		var stderr core.FileControlStderr
+		_, _ = stderr.Write(res.Stderr)
+		if out := stderr.String(); out != "" {
+			_ = s.store().Record("warn", diagnosticSource, "guest control stderr: "+out)
+		}
+	}
+	if int64(len(res.Stdout)) > maxBytes {
+		return nil, true, errors.New("guest control response exceeded its limit")
+	}
+	if res.Code != 0 {
+		return nil, true, &guestControlExitError{code: res.Code}
+	}
+	return res.Stdout, true, nil
 }
 
 // DialGuestTCP opens a direct-tcpip stream into the guest VM over the shared
@@ -546,6 +728,13 @@ func (s *Service) GuestControlWithLimit(ctx context.Context, script, diagnosticS
 func (s *Service) guestControlWithLimit(ctx context.Context, script, diagnosticSource string, maxBytes int64) ([]byte, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultGuestControlLimit
+	}
+	if !s.hasCustomSSHRunner() {
+		if workUser := s.resolveGuestWorkUser(); workUser != "" {
+			if out, handled, err := s.tryGuestControlViaVsock(ctx, workUser, script, diagnosticSource, maxBytes); handled {
+				return out, err
+			}
+		}
 	}
 	// SSH enters the user's default shell. Run control scripts in Bash so
 	// zsh initialization cannot change their redirection or error behavior.

@@ -27,6 +27,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/host"
 )
 
 const sampleResourceRaw = `MemTotal: 4194304
@@ -977,4 +978,172 @@ func (c *trackingConn) Close() error {
 		}
 	})
 	return err
+}
+
+func TestCriticalCompactHookDropsGuestCachesWithCooldownAndBalloonLinkage(t *testing.T) {
+	const (
+		mib     = uint64(1 << 20)
+		gib     = uint64(1 << 30)
+		maximum = 8 * gib
+	)
+
+	var (
+		prepareCalls atomic.Int32
+		hangPrepare  atomic.Bool
+		failPrepare  atomic.Bool
+		cachesFreed  atomic.Bool
+	)
+
+	rpc := newPersistentVsockRPC(func(context.Context) (net.Conn, error) {
+		clientConn, serverConn := net.Pipe()
+		go func() {
+			defer serverConn.Close()
+			sc := bufio.NewScanner(serverConn)
+			for sc.Scan() {
+				var req guestd.Request
+				if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+					return
+				}
+				switch req.Method {
+				case "system.prepare_suspend":
+					prepareCalls.Add(1)
+					if hangPrepare.Load() {
+						time.Sleep(4 * time.Second)
+						return
+					}
+					if failPrepare.Load() {
+						resp, _ := json.Marshal(guestd.Response{ID: req.ID, OK: false, Error: "drop_caches busy"})
+						_, _ = serverConn.Write(append(resp, '\n'))
+						continue
+					}
+					cachesFreed.Store(true)
+					res, _ := json.Marshal(guestd.PrepareSuspendResult{Synced: true, CachesDropped: true})
+					resp, _ := json.Marshal(guestd.Response{ID: req.ID, OK: true, Result: res})
+					_, _ = serverConn.Write(append(resp, '\n'))
+				case "resources.sample":
+					// Before PrepareSuspend: 4.5 GiB clean PageCache masks available RAM (Available = 2.0 GiB).
+					// After PrepareSuspend drops clean PageCache: Available jumps to 6.5 GiB!
+					availKiB := uint64(2 * 1024 * 1024)
+					if cachesFreed.Load() {
+						availKiB = 6*1024*1024 + 512*1024
+					}
+					raw := fmt.Sprintf(
+						"MemTotal: 8257536\nMemAvailable: %d\nSwapTotal: 0\nSwapFree: 0\noom_kill 0\nballoon_inflate 0\nballoon_deflate 0\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\ncpu 100 0 50 900 10 0 0 0 0 0\nboot 12345678-1234-1234-1234-123456789012\npage_size 4096\n",
+						availKiB,
+					)
+					res, _ := json.Marshal(guestd.ResourcesSampleResult{Raw: raw})
+					resp, _ := json.Marshal(guestd.Response{ID: req.ID, OK: true, Result: res})
+					_, _ = serverConn.Write(append(resp, '\n'))
+				}
+			}
+		}()
+		return clientConn, nil
+	})
+	defer rpc.Close()
+
+	var nowMu sync.Mutex
+	curNow := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	advanceNow := func(d time.Duration) {
+		nowMu.Lock()
+		curNow = curNow.Add(d)
+		nowMu.Unlock()
+	}
+	hook := newCriticalCompactHook(rpc, func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return curNow
+	})
+
+	dir := t.TempDir()
+	evCh := make(chan int, 4)
+	var curLevel atomic.Int32
+	curLevel.Store(host.MemoryPressureNormal)
+	targets := make(chan uint64, 4)
+
+	stop := cage.StartResourceManagerWithOptions(
+		context.Background(),
+		dir,
+		maximum,
+		4,
+		rpc.ReadGuestResources,
+		func(_ context.Context, target uint64) error {
+			select {
+			case targets <- target:
+			default:
+			}
+			return nil
+		},
+		cage.WithMemoryPressureSource(
+			func() int { return int(curLevel.Load()) },
+			func(ctx context.Context) <-chan int {
+				out := make(chan int, 4)
+				go func() {
+					defer close(out)
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case v := <-evCh:
+							out <- v
+						}
+					}
+				}()
+				return out
+			},
+		),
+		cage.WithCriticalCompactHook(hook),
+	)
+	defer stop()
+
+	// 1. Trigger Critical pressure: PrepareSuspend runs FIRST, freeing guest PageCache so balloon compacts to 1920 MiB!
+	curLevel.Store(host.MemoryPressureCritical)
+	evCh <- host.MemoryPressureCritical
+
+	select {
+	case got := <-targets:
+		want := 1792 * mib // 1792 MiB (without PageCache drop, target could not go below 6400 MiB!)
+		if got != want {
+			t.Fatalf("critical target after page-cache drop = %d MiB, want %d MiB", got>>20, want>>20)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("StartResourceManagerWithOptions did not compact balloon on Critical pressure")
+	}
+	if prepareCalls.Load() != 1 {
+		t.Fatalf("expected 1 PrepareSuspend RPC call on initial Critical event, got %d", prepareCalls.Load())
+	}
+
+	// 2. Cooldown debounce (<30s): direct hook calls within 30s must NOT re-invoke PrepareSuspend.
+	advanceNow(10 * time.Second)
+	if err := hook(context.Background()); err != nil {
+		t.Fatalf("debounced hook returned error: %v", err)
+	}
+	advanceNow(19 * time.Second) // total 29s < 30s
+	if err := hook(context.Background()); err != nil {
+		t.Fatalf("debounced hook at 29s returned error: %v", err)
+	}
+	if prepareCalls.Load() != 1 {
+		t.Fatalf("expected 30s cooldown to suppress repeat PrepareSuspend, got %d calls", prepareCalls.Load())
+	}
+
+	// 3. Cooldown elapsed (>=30s): next call invokes PrepareSuspend, and ignores RPC errors cleanly.
+	advanceNow(2 * time.Second) // total 31s >= 30s
+	failPrepare.Store(true)
+	if err := hook(context.Background()); err != nil {
+		t.Fatalf("hook should ignore PrepareSuspend errors, got %v", err)
+	}
+	if prepareCalls.Load() != 2 {
+		t.Fatalf("expected PrepareSuspend invoked after >=30s cooldown, got %d", prepareCalls.Load())
+	}
+
+	// 4. Timeout bound (2s) & non-deadlocking shutdown: hanging guestd RPC returns within ~2s without blocking stop().
+	failPrepare.Store(false)
+	hangPrepare.Store(true)
+	advanceNow(31 * time.Second)
+	start := time.Now()
+	if err := hook(context.Background()); err != nil {
+		t.Fatalf("hanging hook returned error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3200*time.Millisecond {
+		t.Fatalf("expected 2s timeout on PrepareSuspend, took %v", elapsed)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,18 +19,22 @@ import (
 )
 
 const (
-	guestdPath        = "/usr/local/libexec/ws-sessiond"
-	guestdRetryDelay  = 20 * time.Second
-	guestdIdleTimeout = 60 * time.Second
+	guestdPath            = "/usr/local/libexec/ws-sessiond"
+	guestdRetryDelay      = 20 * time.Second
+	guestdVsockRetryDelay = 1 * time.Second
+	guestdIdleTimeout     = 60 * time.Second
 )
 
 // guestdSession manages one persistent NDJSON RPC stream to ws-sessiond
-// multiplexed over the shared guestconn.Pool SSH transport.
+// multiplexed over native AF_VSOCK (preferred) or the shared guestconn.Pool SSH transport.
 type guestdSession struct {
 	mu           sync.Mutex
 	client       *guestd.Client
 	sess         *ssh.Session
+	isVsock      bool
+	capabilities []string
 	retryAt      time.Time
+	vsockRetryAt time.Time
 	idle         *time.Timer
 	gen          uint64
 	closeGen     uint64
@@ -51,7 +56,10 @@ func (g *guestdSession) close() {
 	s := g.sess
 	g.client = nil
 	g.sess = nil
+	g.isVsock = false
+	g.capabilities = nil
 	g.retryAt = time.Time{}
+	g.vsockRetryAt = time.Time{}
 	g.uploadedHash = ""
 	g.mu.Unlock()
 	if c != nil {
@@ -77,6 +85,8 @@ func (g *guestdSession) closeIfIdle(expectedGen uint64) {
 	s := g.sess
 	g.client = nil
 	g.sess = nil
+	g.isVsock = false
+	g.capabilities = nil
 	g.mu.Unlock()
 	if c != nil {
 		_ = c.Close()
@@ -109,7 +119,7 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 	startCloseGen := g.closeGen
 	g.mu.Unlock()
 
-	client, sess, err := g.openGuestdStream(ctx, pool)
+	client, sess, caps, isVsock, err := g.openGuestdStream(ctx, pool)
 	if err != nil {
 		g.mu.Lock()
 		if g.closeGen == startCloseGen {
@@ -154,7 +164,12 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 	gen := g.gen
 	g.client = client
 	g.sess = sess
+	g.isVsock = isVsock
+	g.capabilities = caps
 	g.retryAt = time.Time{}
+	if isVsock {
+		g.vsockRetryAt = time.Time{}
+	}
 	g.inFlight++
 	if g.idle != nil {
 		g.idle.Stop()
@@ -162,6 +177,94 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 	}
 	g.mu.Unlock()
 	return client, func() { g.releaseClient(gen) }, nil
+}
+
+// acquireVsockClient returns a live native AF_VSOCK guestd client and its cached
+// ping capabilities without ever falling back to SSH session creation or binary upload.
+func (g *guestdSession) acquireVsockClient(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, []string, func(), bool) {
+	if pool == nil {
+		return nil, nil, nil, false
+	}
+	g.mu.Lock()
+	if g.client != nil && g.client.Alive() {
+		if !g.isVsock {
+			g.mu.Unlock()
+			return nil, nil, nil, false
+		}
+		g.inFlight++
+		if g.idle != nil {
+			g.idle.Stop()
+		}
+		c := g.client
+		caps := append([]string(nil), g.capabilities...)
+		gen := g.gen
+		g.mu.Unlock()
+		return c, caps, func() { g.releaseClient(gen) }, true
+	}
+	if time.Now().Before(g.vsockRetryAt) {
+		g.mu.Unlock()
+		return nil, nil, nil, false
+	}
+	startGen := g.gen
+	startCloseGen := g.closeGen
+	g.mu.Unlock()
+
+	client, caps, dialedSock, ok := g.openVsockGuestdStream(ctx, pool)
+	if !ok {
+		if dialedSock && ctx.Err() == nil {
+			g.mu.Lock()
+			if g.closeGen == startCloseGen {
+				g.vsockRetryAt = time.Now().Add(guestdVsockRetryDelay)
+			}
+			g.mu.Unlock()
+		}
+		return nil, nil, nil, false
+	}
+
+	g.mu.Lock()
+	if g.closeGen != startCloseGen {
+		g.mu.Unlock()
+		_ = client.Close()
+		return nil, nil, nil, false
+	}
+	if g.client != nil && g.client.Alive() {
+		if !g.isVsock {
+			g.mu.Unlock()
+			_ = client.Close()
+			return nil, nil, nil, false
+		}
+		existing := g.client
+		existingCaps := append([]string(nil), g.capabilities...)
+		g.inFlight++
+		if g.idle != nil {
+			g.idle.Stop()
+		}
+		gen := g.gen
+		g.mu.Unlock()
+		_ = client.Close()
+		return existing, existingCaps, func() { g.releaseClient(gen) }, true
+	}
+	if g.gen != startGen {
+		g.mu.Unlock()
+		_ = client.Close()
+		return nil, nil, nil, false
+	}
+	g.gen++
+	gen := g.gen
+	g.client = client
+	g.sess = nil
+	g.isVsock = true
+	g.capabilities = append([]string(nil), caps...)
+	g.retryAt = time.Time{}
+	g.vsockRetryAt = time.Time{}
+	g.inFlight++
+	if g.idle != nil {
+		g.idle.Stop()
+		g.idle = nil
+	}
+	outCaps := append([]string(nil), g.capabilities...)
+	g.mu.Unlock()
+	return client, outCaps, func() { g.releaseClient(gen) }, true
 }
 
 func (g *guestdSession) releaseClient(gen uint64) {
@@ -179,28 +282,29 @@ func (g *guestdSession) releaseClient(gen uint64) {
 	g.idle = time.AfterFunc(guestdIdleTimeout, func() { g.closeIfIdle(gen) })
 }
 
-func (g *guestdSession) openVsockGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, bool) {
+func (g *guestdSession) openVsockGuestdStream(ctx context.Context, pool *guestconn.Pool) (client *guestd.Client, caps []string, dialedSock bool, ok bool) {
 	vsockCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	conn, err := pool.DialVsockRPC(vsockCtx)
 	if err != nil {
-		return nil, false
+		dialedSock = err.Error() != "vz ha.sock unavailable"
+		return nil, nil, dialedSock, false
 	}
-	client := guestd.NewClient(conn, conn, conn)
+	c := guestd.NewClient(conn, conn, conn)
 	pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer pingCancel()
 	var ping guestd.PingResult
-	if err := client.Call(pingCtx, "ping", nil, &ping); err == nil && ping.Protocol == guestd.ProtocolVersion {
-		return client, true
+	if err := c.Call(pingCtx, "ping", nil, &ping); err == nil && ping.Protocol == guestd.ProtocolVersion {
+		return c, append([]string(nil), ping.Capabilities...), true, true
 	}
-	_ = client.Close()
-	return nil, false
+	_ = c.Close()
+	return nil, nil, true, false
 }
 
-func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, *ssh.Session, error) {
+func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, *ssh.Session, []string, bool, error) {
 	// Fast path: connect directly to guest ws-sessiond over native AF_VSOCK:9001 (zero SSH overhead).
-	if client, ok := g.openVsockGuestdStream(ctx, pool); ok {
-		return client, nil, nil
+	if client, caps, _, ok := g.openVsockGuestdStream(ctx, pool); ok {
+		return client, nil, caps, true, nil
 	}
 
 	// Fallback path: ensure binary exists and open persistent SSH stdio stream.
@@ -208,18 +312,18 @@ func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Po
 
 	sess, err := pool.NewSession(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	stdin, err := sess.StdinPipe()
 	if err != nil {
 		_ = sess.Close()
-		return nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	stdout, err := sess.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
 		_ = sess.Close()
-		return nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	stopStart := context.AfterFunc(ctx, func() {
 		_ = stdin.Close()
@@ -231,9 +335,9 @@ func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Po
 		_ = stdin.Close()
 		_ = sess.Close()
 		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
+			return nil, nil, nil, false, ctx.Err()
 		}
-		return nil, nil, startErr
+		return nil, nil, nil, false, startErr
 	}
 	closer := io.Closer(&guestdCloser{stdin: stdin, sess: sess})
 	client := guestd.NewClient(stdout, stdin, closer)
@@ -246,9 +350,9 @@ func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Po
 		if err == nil {
 			err = fmt.Errorf("unexpected guestd protocol %d", ping.Protocol)
 		}
-		return nil, nil, err
+		return nil, nil, nil, false, err
 	}
-	return client, sess, nil
+	return client, sess, append([]string(nil), ping.Capabilities...), false, nil
 }
 
 type guestdCloser struct {
@@ -398,7 +502,7 @@ func (g *guestdSession) ensureGuestdBinary(ctx context.Context, pool *guestconn.
 }
 
 // CallGuestRPC invokes a typed RPC method on the in-guest ws-sessiond daemon
-// over the multiplexed SSH transport.
+// over native AF_VSOCK (preferred) or the multiplexed SSH transport.
 func (s *Service) CallGuestRPC(ctx context.Context, method string, params any, out any) error {
 	client, release, err := s.guestdRPC.acquireClient(ctx, s.sshPool)
 	if err != nil {
@@ -410,4 +514,19 @@ func (s *Service) CallGuestRPC(ctx context.Context, method string, params any, o
 		s.guestdRPC.close()
 	}
 	return err
+}
+
+// HasVsockGuestdCapability reports whether the guest ws-sessiond is connected
+// over a direct native AF_VSOCK stream (without any custom test SSHRunner/fake
+// override) and advertises cap in its cached ping capabilities.
+func (s *Service) HasVsockGuestdCapability(ctx context.Context, cap string) bool {
+	if s == nil || s.sshPool == nil || s.hasCustomSSHRunner() || strings.TrimSpace(cap) == "" {
+		return false
+	}
+	_, caps, release, ok := s.guestdRPC.acquireVsockClient(ctx, s.sshPool)
+	if !ok {
+		return false
+	}
+	defer release()
+	return slices.Contains(caps, cap)
 }
