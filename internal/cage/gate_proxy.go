@@ -11,10 +11,24 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
 )
+
+var gateProxyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
+
+func copyWithGateProxyPool(dst io.Writer, src io.Reader) (int64, error) {
+	bufPtr := gateProxyBufPool.Get().(*[]byte)
+	defer gateProxyBufPool.Put(bufPtr)
+	return io.CopyBuffer(dst, struct{ io.Reader }{src}, *bufPtr)
+}
 
 // GateProxy adapts explicit HTTP proxy clients to the existing egress gate.
 // It never uses host DNS or a direct transport, and exposes no gate controls.
@@ -119,11 +133,17 @@ func GateProxyWithPeerCheck(gate *EgressGate, token string, peerCheck func(remot
 			go func() {
 				defer close(done)
 				// A client may signal end-of-request with FIN and still await a reply.
-				if _, err := io.Copy(upstream, buffer); err != nil || closeWrite(upstream) != nil {
+				if n := buffer.Reader.Buffered(); n > 0 {
+					if _, err := io.CopyN(upstream, buffer.Reader, int64(n)); err != nil {
+						_ = upstream.Close()
+						return
+					}
+				}
+				if _, err := copyWithGateProxyPool(upstream, client); err != nil || closeWrite(upstream) != nil {
 					_ = upstream.Close()
 				}
 			}()
-			_, _ = io.Copy(client, upstream)
+			_, _ = copyWithGateProxyPool(client, upstream)
 			_ = upstream.Close()
 			_ = client.Close()
 			<-done
@@ -150,7 +170,7 @@ func GateProxyWithPeerCheck(gate *EgressGate, token string, peerCheck func(remot
 			}
 		}
 		w.WriteHeader(response.StatusCode)
-		_, _ = io.Copy(w, response.Body)
+		_, _ = copyWithGateProxyPool(w, response.Body)
 	}), nil
 }
 

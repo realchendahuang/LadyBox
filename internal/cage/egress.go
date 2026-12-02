@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -23,13 +24,49 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-const maxDNSHostsPerIP = 32
+const (
+	maxDNSHostsPerIP          = 32
+	maxForwardDNSCacheEntries = 512
+	minForwardDNSCacheTTL     = 15 * time.Second
+	maxForwardDNSCacheTTL     = 300 * time.Second
+)
 
 type dnsHostEntry struct {
 	host      string
 	hosts     map[string]time.Time
 	ambiguous bool
 	expires   time.Time
+}
+
+type dnsCacheKey struct {
+	qname  string
+	qtype  uint16
+	qclass uint16
+}
+
+type dnsCacheEntry struct {
+	wire    []byte
+	expires time.Time
+}
+
+var connectReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(nil, 4096)
+	},
+}
+
+func acquireConnectReader(r io.Reader) *bufio.Reader {
+	br := connectReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br
+}
+
+func releaseConnectReader(br *bufio.Reader) {
+	if br == nil {
+		return
+	}
+	br.Reset(nil)
+	connectReaderPool.Put(br)
 }
 
 // Egress has one upstream and no direct fallback. It lives in the hostagent,
@@ -43,6 +80,8 @@ type Egress struct {
 	connect   proxy.ContextDialer
 	dnsMu     sync.Mutex
 	dnsHosts  map[netip.Addr]dnsHostEntry
+	dnsCache  map[dnsCacheKey]dnsCacheEntry
+	dnsNow    func() time.Time
 }
 
 // The SOCKS handshake runs on our socket so TCP half-close remains available
@@ -66,9 +105,28 @@ func NewEgress(c Config) (*Egress, error) {
 		dnsHostIP: dnsHostIP,
 		connect:   &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second},
 		dnsHosts:  make(map[netip.Addr]dnsHostEntry),
+		dnsCache:  make(map[dnsCacheKey]dnsCacheEntry),
 	}
-	e.client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: e.DialContext, ForceAttemptHTTP2: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") }}
+	e.client = &http.Client{
+		Timeout: 20 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               nil,
+			DialContext:         e.DialContext,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConns:        16,
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     90 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") },
+	}
 	return e, nil
+}
+
+func (e *Egress) nowDNS() time.Time {
+	if e.dnsNow != nil {
+		return e.dnsNow()
+	}
+	return time.Now()
 }
 
 func isBlockedLocalDomain(name string) bool {
@@ -286,8 +344,19 @@ type bufferedConn struct {
 	reader *bufio.Reader
 }
 
-func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
-func (c *bufferedConn) CloseWrite() error          { return closeWrite(c.Conn) }
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	if c.reader == nil {
+		return c.Conn.Read(p)
+	}
+	n, err := c.reader.Read(p)
+	if c.reader.Buffered() == 0 {
+		releaseConnectReader(c.reader)
+		c.reader = nil
+	}
+	return n, err
+}
+
+func (c *bufferedConn) CloseWrite() error { return closeWrite(c.Conn) }
 
 func closeWrite(c net.Conn) error {
 	if w, ok := c.(interface{ CloseWrite() error }); ok {
@@ -311,11 +380,120 @@ func proxyConnectionError(ctx context.Context, action string, err error) error {
 	return usererror.Wrap(action, err, "请检查代理；请求不会改为直连。")
 }
 
-// ClearDNSCache drops all cached IP->domain mappings (called on exit node switch).
+// ClearDNSCache drops all cached IP->domain mappings and forward DoH responses
+// (called on exit node switch or revocation).
 func (e *Egress) ClearDNSCache() {
 	e.dnsMu.Lock()
 	clear(e.dnsHosts)
+	clear(e.dnsCache)
 	e.dnsMu.Unlock()
+}
+
+func forwardDNSCacheKey(q *dns.Msg) (dnsCacheKey, bool) {
+	if q == nil || q.Opcode != dns.OpcodeQuery || len(q.Question) != 1 {
+		return dnsCacheKey{}, false
+	}
+	qname := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q.Question[0].Name), "."))
+	if !validProxyDomain(qname) || strings.HasSuffix(qname, ".invalid") {
+		return dnsCacheKey{}, false
+	}
+	qclass := q.Question[0].Qclass
+	if qclass == 0 {
+		qclass = dns.ClassINET
+	}
+	return dnsCacheKey{qname: qname, qtype: q.Question[0].Qtype, qclass: qclass}, true
+}
+
+func (e *Egress) lookupDNSCache(q *dns.Msg) (*dns.Msg, bool) {
+	key, ok := forwardDNSCacheKey(q)
+	if !ok {
+		return nil, false
+	}
+	now := e.nowDNS()
+	e.dnsMu.Lock()
+	entry, found := e.dnsCache[key]
+	if found && !now.Before(entry.expires) {
+		delete(e.dnsCache, key)
+		found = false
+	}
+	var cloned []byte
+	if found && len(entry.wire) >= 2 {
+		cloned = make([]byte, len(entry.wire))
+		copy(cloned, entry.wire)
+		binary.BigEndian.PutUint16(cloned[:2], q.Id)
+	}
+	e.dnsMu.Unlock()
+	if len(cloned) < 2 {
+		return nil, false
+	}
+	msg := new(dns.Msg)
+	if err := msg.Unpack(cloned); err != nil {
+		return nil, false
+	}
+	if key.qtype == dns.TypeA && len(msg.Answer) > 0 {
+		e.recordDNSHost(key.qname, msg.Answer)
+	}
+	return msg, true
+}
+
+func (e *Egress) storeDNSCache(q *dns.Msg, answer *dns.Msg) {
+	key, ok := forwardDNSCacheKey(q)
+	if !ok || answer == nil || answer.Rcode != dns.RcodeSuccess {
+		return
+	}
+	wire, err := answer.Pack()
+	if err != nil || len(wire) < 2 {
+		return
+	}
+	ttl := minForwardDNSCacheTTL
+	if len(answer.Answer) > 0 {
+		minRR := uint32(maxForwardDNSCacheTTL / time.Second)
+		hasRR := false
+		for _, rr := range answer.Answer {
+			if h := rr.Header(); h != nil {
+				if !hasRR || h.Ttl < minRR {
+					minRR = h.Ttl
+					hasRR = true
+				}
+			}
+		}
+		if hasRR {
+			ttl = max(minForwardDNSCacheTTL, min(maxForwardDNSCacheTTL, time.Duration(minRR)*time.Second))
+		}
+	}
+	storedWire := make([]byte, len(wire))
+	copy(storedWire, wire)
+
+	now := e.nowDNS()
+	expires := now.Add(ttl)
+	e.dnsMu.Lock()
+	defer e.dnsMu.Unlock()
+	if e.dnsCache == nil {
+		e.dnsCache = make(map[dnsCacheKey]dnsCacheEntry)
+	}
+	if _, exists := e.dnsCache[key]; !exists && len(e.dnsCache) >= maxForwardDNSCacheEntries {
+		for k, v := range e.dnsCache {
+			if !now.Before(v.expires) {
+				delete(e.dnsCache, k)
+			}
+		}
+		if len(e.dnsCache) >= maxForwardDNSCacheEntries {
+			var oldestKey dnsCacheKey
+			var oldestExp time.Time
+			hasOldest := false
+			for k, v := range e.dnsCache {
+				if !hasOldest || v.expires.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expires
+					hasOldest = true
+				}
+			}
+			if hasOldest {
+				delete(e.dnsCache, oldestKey)
+			}
+		}
+	}
+	e.dnsCache[key] = dnsCacheEntry{wire: storedWire, expires: expires}
 }
 
 // DialContext is used for all guest TCP connections and DoH. DNS names are
@@ -416,22 +594,31 @@ func (e *Egress) negotiateUpstream(ctx context.Context, conn net.Conn, addr stri
 	if err := req.Write(conn); err != nil {
 		return nil, proxyConnectionError(ctx, "发送代理 CONNECT 请求", err)
 	}
-	r := bufio.NewReader(conn)
+	r := acquireConnectReader(conn)
 	resp, err := http.ReadResponse(r, req)
 	if err != nil {
+		releaseConnectReader(r)
 		return nil, proxyConnectionError(ctx, "读取代理 CONNECT 响应", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		releaseConnectReader(r)
 		return nil, fmt.Errorf("代理拒绝 CONNECT 请求（HTTP %d）；请求不会改为直连", resp.StatusCode)
 	}
 	_ = conn.SetDeadline(time.Time{})
+	if r.Buffered() == 0 {
+		releaseConnectReader(r)
+		return conn, nil
+	}
 	return &bufferedConn{Conn: conn, reader: r}, nil
 }
 
 // ExchangeDNS forwards DNS wire messages over HTTPS via the same upstream.
 // It never calls the host resolver, even when the upstream fails.
 func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for _, question := range q.Question {
 		// The exit policy monitors IPv4 TCP only. Suppress AAAA as well as
 		// SVCB/HTTPS parameter records so ipv6hint and alpn="h3" QUIC hints
@@ -446,6 +633,9 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 			r.SetRcode(q, dns.RcodeNameError)
 			return r, nil
 		}
+	}
+	if cached, ok := e.lookupDNSCache(q); ok {
+		return cached, nil
 	}
 	wire, err := q.Pack()
 	if err != nil {
@@ -468,9 +658,12 @@ func (e *Egress) ExchangeDNS(ctx context.Context, q *dns.Msg) (*dns.Msg, error) 
 		if err == nil || !retry {
 			if err == nil && answer != nil {
 				answer = e.filterDNSResponse(q, answer)
-				if answer.Rcode == dns.RcodeSuccess && len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
-					qname := strings.ToLower(strings.TrimSuffix(q.Question[0].Name, "."))
-					e.recordDNSHost(qname, answer.Answer)
+				if answer.Rcode == dns.RcodeSuccess {
+					if len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
+						qname := strings.ToLower(strings.TrimSuffix(q.Question[0].Name, "."))
+						e.recordDNSHost(qname, answer.Answer)
+					}
+					e.storeDNSCache(q, answer)
 				}
 			}
 			return answer, err

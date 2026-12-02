@@ -11,7 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+var cloneStorageFile = func(src, dst string) error {
+	return unix.Clonefile(src, dst, 0)
+}
 
 // Copy cold VM disks without expanding their zero-filled regions. Hash the
 // written copy independently before switching any path used by the runtime.
@@ -107,6 +113,35 @@ func copyStorage(ctx context.Context, source, target string, report func(int64, 
 }
 
 func copyStorageFile(ctx context.Context, source, target string, info fs.FileInfo, buf, zero []byte, progress func(int)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if cloneErr := cloneStorageFile(source, target); cloneErr == nil {
+		clonedInfo, statErr := os.Lstat(target)
+		if statErr != nil {
+			_ = os.Remove(target)
+			return statErr
+		}
+		if !clonedInfo.Mode().IsRegular() || clonedInfo.Size() != info.Size() {
+			_ = os.Remove(target)
+			return errors.New("复制期间源文件大小发生变化，已取消迁移")
+		}
+		if err := os.Chmod(target, info.Mode().Perm()); err != nil {
+			_ = os.Remove(target)
+			return err
+		}
+		if err := os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
+			_ = os.Remove(target)
+			return err
+		}
+		if info.Size() > 0 {
+			progress(int(info.Size()))
+		}
+		return ctx.Err()
+	} else if !errors.Is(cloneErr, unix.EXDEV) && !errors.Is(cloneErr, unix.ENOTSUP) && !errors.Is(cloneErr, unix.ENOSYS) && !errors.Is(cloneErr, unix.EINVAL) {
+		return cloneErr
+	}
+
 	in, err := os.Open(source)
 	if err != nil {
 		return err

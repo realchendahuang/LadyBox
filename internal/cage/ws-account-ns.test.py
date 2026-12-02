@@ -893,6 +893,154 @@ class AccountNamespaceUnitTests(unittest.TestCase):
             self.assertEqual(etc_localtime.read_bytes(), b"TZif2-HOST")
             self.assertEqual(etc_timezone.read_text(encoding="utf-8"), "Etc/UTC\n")
 
+    def test_mount_resolv_isolation_binds_resolved_target_and_fallbacks(self):
+        ns = load_ns_module()
+
+        class RecordingResolvLibc(FakeLibc):
+            def __init__(self, stage_parent: Path):
+                super().__init__(stage_parent)
+                self.bound_resolv_contents: list[tuple[str, str, int]] = []
+
+            def mount(self, src, dst, fstype, flags, data):
+                if src is not None and dst is not None and fstype is None and (flags & ns.MS_BIND):
+                    src_path = Path(os.fsdecode(src))
+                    if src_path.is_file():
+                        self.bound_resolv_contents.append(
+                            (
+                                os.fsdecode(dst),
+                                src_path.read_text(encoding="utf-8"),
+                                stat.S_IMODE(src_path.stat().st_mode),
+                            )
+                        )
+                return super().mount(src, dst, fstype, flags, data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            stage_parent = root / "stage"
+            stage_parent.mkdir()
+            etc_dir = root / "etc"
+            etc_dir.mkdir()
+            run_resolve = root / "run/systemd/resolve"
+            run_resolve.mkdir(parents=True)
+
+            # 1. Debian 13 default: /etc/resolv.conf -> ../run/systemd/resolve/stub-resolv.conf (127.0.0.53).
+            stub_resolv = run_resolve / "stub-resolv.conf"
+            stub_resolv.write_text("nameserver 127.0.0.53\noptions edns0 trust-ad\n", encoding="utf-8")
+            etc_resolv = etc_dir / "resolv.conf"
+            etc_resolv.symlink_to("../run/systemd/resolve/stub-resolv.conf")
+
+            libc = RecordingResolvLibc(stage_parent)
+            ok = ns.mount_resolv_isolation(
+                libc,
+                "192.168.105.1",
+                etc_resolv=etc_resolv,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(len(libc.mounts), 3)
+            self.assertEqual(libc.mounts[0][2], b"tmpfs")
+            self.assertEqual(libc.mounts[1][1], os.fsencode(stub_resolv.resolve()))
+            self.assertEqual(libc.mounts[1][3], ns.MS_BIND)
+            self.assertEqual(
+                libc.mounts[2],
+                (None, os.fsencode(stub_resolv.resolve()), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            self.assertEqual(
+                libc.bound_resolv_contents,
+                [(str(stub_resolv.resolve()), "nameserver 192.168.105.1\noptions edns0\n", 0o644)],
+            )
+            self.assertEqual(len(libc.umounts), 1)
+            self.assertEqual(list(stage_parent.iterdir()), [])
+            # Host stub-resolv.conf must remain completely untouched on disk.
+            self.assertEqual(stub_resolv.read_text(encoding="utf-8"), "nameserver 127.0.0.53\noptions edns0 trust-ad\n")
+
+            # 2. Dangling symlink /etc/resolv.conf falls back cleanly to mounting over /etc/resolv.conf itself.
+            stub_resolv.unlink()
+            libc_dangling = RecordingResolvLibc(stage_parent)
+            ok_dangling = ns.mount_resolv_isolation(
+                libc_dangling,
+                "",
+                etc_resolv=etc_resolv,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok_dangling)
+            self.assertEqual(libc_dangling.mounts[1][1], os.fsencode(etc_resolv))
+            self.assertEqual(
+                libc_dangling.mounts[2],
+                (None, os.fsencode(etc_resolv), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            self.assertEqual(
+                libc_dangling.bound_resolv_contents,
+                [(str(etc_resolv), "nameserver 192.168.105.1\noptions edns0\n", 0o644)],
+            )
+            self.assertEqual(list(stage_parent.iterdir()), [])
+
+            # 3. Invalid gateway or None libc degrades gracefully without touching mounts.
+            libc_invalid = RecordingResolvLibc(stage_parent)
+            self.assertFalse(
+                ns.mount_resolv_isolation(
+                    libc_invalid,
+                    "192.168.105.1\nnameserver 8.8.8.8",
+                    etc_resolv=etc_resolv,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertFalse(
+                ns.mount_resolv_isolation(
+                    None,
+                    "192.168.105.1",
+                    etc_resolv=etc_resolv,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertEqual(libc_invalid.mounts, [])
+
+    def test_enter_account_netns_uses_neutral_ws_prefix(self):
+        ns = load_ns_module()
+        src_text = (HERE / "ws-account-ns.py").read_text(encoding="utf-8")
+        # Guest anti-fingerprinting: never include forbidden product prefixes.
+        for forbidden in ("lady" + "box", "lb" + "-"):
+            self.assertNotIn(forbidden, src_text.lower())
+
+        acct = "a" * 24
+        entry = {"ip": "192.168.105.100", "gateway": "192.168.105.1", "timezone": "", "locale": ""}
+        recorded_cmds: list[list[str]] = []
+        opened_paths: list[str] = []
+        setns_calls: list[tuple[int, int]] = []
+
+        class NetnsLibc:
+            def setns(self, fd, nstype):
+                setns_calls.append((fd, nstype))
+                return 0
+
+        def fake_run(cmd, **_kwargs):
+            recorded_cmds.append(list(cmd))
+            res = mock.Mock()
+            res.returncode = 0
+            res.stdout = "default via 192.168.105.1 dev eth0\n"
+            return res
+
+        def fake_open(path, _flags):
+            opened_paths.append(os.fsdecode(path))
+            return 99
+
+        with (
+            mock.patch.object(ns.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(ns.os, "open", side_effect=fake_open),
+            mock.patch.object(ns.os, "close"),
+            mock.patch.object(ns.Path, "exists", return_value=False),
+        ):
+            entered = ns.enter_account_netns(NetnsLibc(), acct, entry=entry)
+
+        self.assertTrue(entered)
+        self.assertFalse(ns.enter_account_netns(NetnsLibc(), acct, entry=None))
+        add_cmds = [cmd for cmd in recorded_cmds if len(cmd) >= 4 and cmd[1:3] == ["netns", "add"]]
+        self.assertEqual(len(add_cmds), 1)
+        ns_name = add_cmds[0][3]
+        self.assertTrue(ns_name.startswith("ws-"))
+        self.assertEqual(opened_paths, [f"/run/netns/{ns_name}"])
+        self.assertEqual(setns_calls, [(99, ns.CLONE_NEWNET)])
+
 
 if __name__ == "__main__":
     unittest.main()
