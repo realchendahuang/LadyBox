@@ -290,6 +290,11 @@ func runHostAgent(homeDir, instName string) error {
 	var bootstrapping atomic.Bool
 	if machine.Resumed() {
 		vsockReadyGate.Store(true)
+	} else {
+		// Hold Bootstrapping=true from cold-boot start until either AF_VSOCK:9001
+		// or the SSH fallback finishes ws-sessiond + userdata/$HOME mount init,
+		// preventing Engine.Start from returning while $HOME bind mounts are in flight.
+		bootstrapping.Store(true)
 	}
 
 	mux := http.NewServeMux()

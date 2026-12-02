@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -695,8 +696,11 @@ func TestColdBootInitScriptKernelCmdlineAndBaseKernelBackfill(t *testing.T) {
 		t.Fatalf("cold-boot init script leaked brand identifier:\n%s", script)
 	}
 	for _, must := range []string{
+		"/dev/disk/by-label/lima-userdata-1a2b3c4d",
 		"/dev/disk/by-id/virtio-lima-userdata-1a2b3c4d",
-		"mkfs.ext4 -F -L",
+		"blkid -p \"$real_dev\"",
+		"[ \"$probe_rc\" -eq 2 ] && [ -z \"$probe_out\" ]",
+		"mkfs.ext4 -L",
 		"/etc/workbench/userdata-homes.env",
 		"mount --bind",
 		"/mnt/rosetta",
@@ -706,11 +710,141 @@ func TestColdBootInitScriptKernelCmdlineAndBaseKernelBackfill(t *testing.T) {
 			t.Fatalf("cold-boot init script missing %q", must)
 		}
 	}
+	if strings.Contains(script, "mkfs.ext4 -F") {
+		t.Fatalf("cold-boot init script must never pass destructive -F to mkfs.ext4:\n%s", script)
+	}
+	// Verify by-label check strictly precedes by-id probing so partitioned disks with LABEL on vdb1 mount safely without probing whole disk.
+	idxByLabel := strings.Index(script, "[ -b /dev/disk/by-label/lima-userdata-1a2b3c4d ]")
+	idxByID := strings.Index(script, "[ -b /dev/disk/by-id/virtio-lima-userdata-1a2b3c4d ]")
+	if idxByLabel < 0 || idxByID < 0 || idxByLabel >= idxByID {
+		t.Fatalf("expected by-label check (%d) to strictly precede by-id fallback (%d)", idxByLabel, idxByID)
+	}
 	shCheck := exec.Command("bash", "-n")
 	shCheck.Stdin = strings.NewReader(script)
 	if out, err := shCheck.CombinedOutput(); err != nil {
 		t.Fatalf("buildColdBootInstanceInitScript invalid bash syntax: %v\n%s", err, out)
 	}
+
+	// Behavioral verification of userdata anti-misformatting guard across all 5 disk states:
+	// (a) existing by-label (e.g. partition vdb1), (b) partitioned whole disk (-part1 / PTTYPE=gpt),
+	// (c) blkid error rc=4/127, (d) unlabeled ext4 whole disk, (e) verified blank raw disk (rc=2, out="").
+	t.Run("userdata_disk_never_formats_partitioned_or_errored_devices", func(t *testing.T) {
+		runProbeCase := func(name string, hasByLabel, hasPartNode bool, blkidRC int, blkidOut, fsType string) (mounted string, mkfsCalled, e2labelCalled bool) {
+			t.Helper()
+			box := t.TempDir()
+			logFile := filepath.Join(box, "actions.log")
+			fakeRoot := filepath.Join(box, "root")
+			_ = os.MkdirAll(filepath.Join(fakeRoot, "dev/disk/by-label"), 0o755)
+			_ = os.MkdirAll(filepath.Join(fakeRoot, "dev/disk/by-id"), 0o755)
+			_ = os.MkdirAll(filepath.Join(fakeRoot, "etc"), 0o755)
+
+			// Extract the exact userdata disk probe + mount block and adapt device/mount paths for host sh.
+			adapted := script
+			if startIdx := strings.Index(adapted, "as_root udevadm settle"); startIdx >= 0 {
+				adapted = adapted[startIdx:]
+			}
+			adapted = strings.ReplaceAll(adapted, "/dev/disk/", fakeRoot+"/dev/disk/")
+			adapted = strings.ReplaceAll(adapted, "/mnt/lima-userdata-1a2b3c4d", fakeRoot+"/mnt/lima-userdata-1a2b3c4d")
+			adapted = strings.ReplaceAll(adapted, "/etc/fstab", fakeRoot+"/etc/fstab")
+			adapted = strings.ReplaceAll(adapted, "[ -b ", "[ -e ")
+
+			byIDFile := filepath.Join(fakeRoot, "dev/disk/by-id/virtio-lima-userdata-1a2b3c4d")
+			_ = os.WriteFile(byIDFile, nil, 0o600)
+			if hasByLabel {
+				_ = os.WriteFile(filepath.Join(fakeRoot, "dev/disk/by-label/lima-userdata-1a2b3c4d"), nil, 0o600)
+			}
+			if hasPartNode {
+				_ = os.WriteFile(byIDFile+"-part1", nil, 0o600)
+			}
+
+			fakeBin := filepath.Join(box, "bin")
+			_ = os.MkdirAll(fakeBin, 0o755)
+			_ = os.WriteFile(filepath.Join(fakeBin, "mkfs.ext4"), []byte("#!/bin/sh\nprintf 'MKFS:%s\\n' \"$*\" >> \"$ACTION_LOG\"\n"), 0o755)
+
+			harness := `#!/bin/sh
+set -eu
+as_root() { "$@"; }
+udevadm() { return 0; }
+mountpoint() { return 1; }
+readlink() { printf '%s\n' "$2"; }
+e2label() { printf 'E2LABEL:%s\n' "$*" >> "$ACTION_LOG"; return 0; }
+mount() {
+  if [ "$1" = "-o" ]; then
+    printf 'MOUNT:%s\n' "$3" >> "$ACTION_LOG"
+  fi
+  return 0
+}
+blkid() {
+  case "$*" in
+    *"-s TYPE"*) printf '%s\n' "$MOCK_FS_TYPE"; return 0 ;;
+    *"-s LABEL"*) printf '\n'; return 0 ;;
+    *)
+      [ -z "$MOCK_BLKID_OUT" ] || printf '%s\n' "$MOCK_BLKID_OUT"
+      return "$MOCK_BLKID_RC"
+      ;;
+  esac
+}
+` + adapted
+			// Truncate before rosetta/userdata-homes section so we test disk probe + mount cleanly.
+			if cutIdx := strings.Index(harness, "if mountpoint -q "+fakeRoot+"/mnt/lima-userdata-1a2b3c4d 2>/dev/null; then\n  ud_mnt="); cutIdx > 0 {
+				harness = harness[:cutIdx]
+			}
+			cmd := exec.Command("/bin/sh", "-c", harness)
+			cmd.Env = append(os.Environ(),
+				"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"ACTION_LOG="+logFile,
+				"MOCK_BLKID_RC="+strconv.Itoa(blkidRC),
+				"MOCK_BLKID_OUT="+blkidOut,
+				"MOCK_FS_TYPE="+fsType,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("case %s failed: %v\n%s", name, err, out)
+			}
+			rawActions, _ := os.ReadFile(logFile)
+			for _, line := range strings.Split(strings.TrimSpace(string(rawActions)), "\n") {
+				switch {
+				case strings.HasPrefix(line, "MKFS:"):
+					mkfsCalled = true
+				case strings.HasPrefix(line, "E2LABEL:"):
+					e2labelCalled = true
+				case strings.HasPrefix(line, "MOUNT:"):
+					mounted = strings.TrimPrefix(line, "MOUNT:")
+				}
+			}
+			return mounted, mkfsCalled, e2labelCalled
+		}
+
+		// Case A: by-label exists (e.g. partitioned /dev/vdb1) -> mounts by-label, NEVER runs mkfs or e2label!
+		mnt, mkfs, relabel := runProbeCase("existing_by_label", true, true, 0, `PTTYPE="gpt"`, "")
+		if mkfs || relabel || !strings.HasSuffix(mnt, "/dev/disk/by-label/lima-userdata-1a2b3c4d") {
+			t.Fatalf("existing_by_label: mnt=%q mkfs=%v relabel=%v", mnt, mkfs, relabel)
+		}
+		// Case B1: partition node (-part1) exists without label -> NEVER runs mkfs!
+		mnt, mkfs, _ = runProbeCase("partition_node_present", false, true, 2, "", "")
+		if mkfs || mnt != "" {
+			t.Fatalf("partition_node_present must never format: mnt=%q mkfs=%v", mnt, mkfs)
+		}
+		// Case B2: whole disk has GPT partition header (blkid -p rc=0, PTTYPE=gpt, TYPE="") -> NEVER runs mkfs!
+		mnt, mkfs, _ = runProbeCase("gpt_table_only", false, false, 0, `PTTYPE="gpt"`, "")
+		if mkfs || mnt != "" {
+			t.Fatalf("gpt_table_only must never format: mnt=%q mkfs=%v", mnt, mkfs)
+		}
+		// Case C: blkid fails with permission/I/O error (rc=4) -> NEVER runs mkfs!
+		mnt, mkfs, _ = runProbeCase("blkid_io_error_rc4", false, false, 4, "", "")
+		if mkfs || mnt != "" {
+			t.Fatalf("blkid_io_error_rc4 must never format: mnt=%q mkfs=%v", mnt, mkfs)
+		}
+		// Case D: whole disk already ext4 without label -> runs e2label + mounts, NEVER runs mkfs!
+		mnt, mkfs, relabel = runProbeCase("unlabeled_ext4", false, false, 0, `TYPE="ext4"`, "ext4")
+		if mkfs || !relabel || !strings.HasSuffix(mnt, "/dev/disk/by-id/virtio-lima-userdata-1a2b3c4d") {
+			t.Fatalf("unlabeled_ext4: mnt=%q mkfs=%v relabel=%v", mnt, mkfs, relabel)
+		}
+		// Case E: verified blank unpartitioned raw disk (rc=2, empty output) -> formats & mounts!
+		mnt, mkfs, _ = runProbeCase("verified_blank_raw_disk", false, false, 2, "", "")
+		if !mkfs || !strings.HasSuffix(mnt, "/dev/disk/by-id/virtio-lima-userdata-1a2b3c4d") {
+			t.Fatalf("verified_blank_raw_disk: expected mkfs + mount, got mnt=%q mkfs=%v", mnt, mkfs)
+		}
+	})
 
 	// 3. Validate atomic backfill of missing ../base/kernel/ from a workspace instance.
 	home := t.TempDir()
@@ -818,5 +952,112 @@ func TestEnsureGuestSessiondViaRPCHotUpgradeAndReconnect(t *testing.T) {
 	var pingAfter guestd.PingResult
 	if err := rpc.Call(context.Background(), "ping", nil, &pingAfter); err != nil || pingAfter.PID != 202 {
 		t.Fatalf("expected rpc reconnected to restarted PID 202, got %+v (err=%v)", pingAfter, err)
+	}
+}
+
+func TestColdBootSSHBootstrapHoldsBootstrappingGateUntilInitCompletes(t *testing.T) {
+	home := t.TempDir()
+	instDir := filepath.Join(home, "vm-cold-ssh")
+	_ = os.MkdirAll(instDir, 0o700)
+	_ = os.WriteFile(filepath.Join(instDir, SSHConfig), []byte("Host 127.0.0.1\n"), 0o600)
+
+	// Start a mock SSH banner listener so sshReady(ctx, port) returns true while AF_VSOCK:9001 is unreachable.
+	sshLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sshLn.Close()
+	go func() {
+		for {
+			c, aErr := sshLn.Accept()
+			if aErr != nil {
+				return
+			}
+			_, _ = c.Write([]byte("SSH-2.0-OpenSSH_9.6\r\n"))
+			_ = c.Close()
+		}
+	}()
+	sshPort := sshLn.Addr().(*net.TCPAddr).Port
+
+	// Fake ssh records when the cold-boot init script runs and blocks until test releases the gate.
+	binDir := filepath.Join(home, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	enteredPath := filepath.Join(home, "ssh-init-entered")
+	releasePath := filepath.Join(home, "ssh-init-release")
+	donePath := filepath.Join(home, "ssh-init-done")
+	fakeSSH := filepath.Join(binDir, "ssh")
+	// Fail ws-sessiond binary upload (exit 1 when stdin is non-empty or args mention install) so it exercises pure SSH initScript path deterministically.
+	sshScript := `#!/bin/sh
+case "$*" in
+  *"/tmp/.ws-sessiond."*) exit 1 ;;
+esac
+touch ` + enteredPath + `
+while [ ! -e ` + releasePath + ` ]; do sleep 0.02; done
+touch ` + donePath + `
+exit 0
+`
+	if err := os.WriteFile(fakeSSH, []byte(sshScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	machine := &Machine{
+		rpc: newPersistentVsockRPC(func(ctx context.Context) (net.Conn, error) {
+			return nil, errors.New("vsock 9001 unreachable on raw cloud image")
+		}),
+		doneCh: make(chan struct{}),
+	}
+	defer machine.rpc.Close()
+	ns := &Netstack{sshPort: sshPort}
+	cfg := &InstanceConfig{
+		Name:            "vm-cold-ssh",
+		WorkUser:        "dev",
+		WorkHome:        "/home/dev",
+		AdditionalDisks: []string{"userdata-raw"},
+	}
+
+	var vsockReady atomic.Bool
+	var bootstrapping atomic.Bool
+	bootstrapping.Store(true) // mirrors runHostAgent cold-boot initial state
+	var readyCalled atomic.Bool
+
+	doneBootstrap := make(chan struct{})
+	go func() {
+		defer close(doneBootstrap)
+		bootstrapColdBootGuest(context.Background(), home, instDir, cfg, machine, ns, &vsockReady, &bootstrapping, func() {
+			readyCalled.Store(true)
+		}, nil)
+	}()
+
+	// Wait until fake ssh enters initScript; bootstrapping MUST still be true!
+	deadline := time.Now().Add(5 * time.Second)
+	for !fileExists(enteredPath) && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !fileExists(enteredPath) {
+		t.Fatal("timed out waiting for SSH fallback initScript to start")
+	}
+	if !bootstrapping.Load() {
+		t.Fatal("expected bootstrapping=true while SSH fallback mount/identity init is still running")
+	}
+	if readyCalled.Load() {
+		t.Fatal("expected onReady not called before SSH fallback mount/identity init completes")
+	}
+
+	// Release initScript and verify bootstrapping clears to false only AFTER initScript finishes.
+	_ = os.WriteFile(releasePath, []byte("ok"), 0o600)
+	select {
+	case <-doneBootstrap:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for bootstrapColdBootGuest to complete")
+	}
+	if !fileExists(donePath) {
+		t.Fatal("expected SSH initScript to finish before bootstrapColdBootGuest returned")
+	}
+	if bootstrapping.Load() {
+		t.Fatal("expected bootstrapping=false after SSH fallback init completed")
+	}
+	if !readyCalled.Load() {
+		t.Fatal("expected onReady called after SSH fallback init completed")
 	}
 }

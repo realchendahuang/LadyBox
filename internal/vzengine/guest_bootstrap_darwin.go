@@ -104,6 +104,10 @@ func bootstrapColdBootGuest(
 	onReady func(),
 	logger *slog.Logger,
 ) {
+	if bootstrapping != nil {
+		bootstrapping.Store(true)
+		defer bootstrapping.Store(false)
+	}
 	rpc := machine.RPC()
 	sshCfg := filepath.Join(instDir, SSHConfig)
 
@@ -149,7 +153,6 @@ func bootstrapColdBootGuest(
 	}
 
 	if vsockConnected {
-		bootstrapping.Store(true)
 		bootCtx, bootCancel := context.WithTimeout(ctx, 30*time.Second)
 		if bin, err := guestd.Binary("arm64"); err == nil && len(bin) > 0 {
 			if upErr := ensureGuestSessiondViaRPC(bootCtx, rpc, bin, wsSessiondServiceUnit, logger); upErr != nil && logger != nil {
@@ -161,8 +164,10 @@ func bootstrapColdBootGuest(
 		}
 		bootCancel()
 
-		bootstrapping.Store(false)
 		vsockReadyGate.Store(true)
+		if bootstrapping != nil {
+			bootstrapping.Store(false)
+		}
 		if onReady != nil {
 			onReady()
 		}
@@ -178,6 +183,9 @@ func bootstrapColdBootGuest(
 
 	if !sshAvailable {
 		// Unblock readiness checks if neither came up within window.
+		if bootstrapping != nil {
+			bootstrapping.Store(false)
+		}
 		if onReady != nil {
 			onReady()
 		}
@@ -185,10 +193,8 @@ func bootstrapColdBootGuest(
 	}
 
 	// Fallback path: 9001 was completely unreachable (e.g. first boot of raw cloud image).
-	// Bootstrap ws-sessiond over SSH in background, then sync mounts and extract kernel.
-	if onReady != nil {
-		onReady()
-	}
+	// Keep bootstrapping=true until ws-sessiond deployment + userdata/$HOME mount init
+	// finish synchronously so Engine.Start never races concurrent $HOME bind mounts!
 	sshBootCtx, sshBootCancel := context.WithTimeout(ctx, 60*time.Second)
 	defer sshBootCancel()
 
@@ -196,21 +202,40 @@ func bootstrapColdBootGuest(
 		if err := installGuestSessiondViaSSH(sshBootCtx, sshCfg, bin, wsSessiondServiceUnit); err == nil {
 			rpc.Reset()
 			if waitVsockRPCReady(sshBootCtx, rpc, 5*time.Second) {
-				_ = syncGuestInstanceInitViaRPC(sshBootCtx, rpc, cfg)
+				if initErr := syncGuestInstanceInitViaRPC(sshBootCtx, rpc, cfg); initErr != nil && logger != nil {
+					logger.Warn("guest ssh-bootstrapped rpc init returned error", "err", initErr)
+				}
 				vsockReadyGate.Store(true)
+				if bootstrapping != nil {
+					bootstrapping.Store(false)
+				}
+				if onReady != nil {
+					onReady()
+				}
 				if cfg.DirectKernel {
-					extractAndCacheGuestKernel(sshBootCtx, homeDir, instDir, cfg, rpc, sshCfg, false, logger)
+					kCtx, kCancel := context.WithTimeout(ctx, 45*time.Second)
+					defer kCancel()
+					extractAndCacheGuestKernel(kCtx, homeDir, instDir, cfg, rpc, sshCfg, false, logger)
 				}
 				return
 			}
 		}
 	}
 
-	// Pure SSH fallback if ws-sessiond could not start.
+	// Pure SSH fallback if ws-sessiond could not start: still finish instance init
+	// synchronously BEFORE clearing bootstrapping so $HOME mounts are 100% ready.
 	initScript := buildColdBootInstanceInitScript(cfg)
 	_ = exec.CommandContext(sshBootCtx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", initScript).Run()
+	if bootstrapping != nil {
+		bootstrapping.Store(false)
+	}
+	if onReady != nil {
+		onReady()
+	}
 	if cfg.DirectKernel {
-		extractAndCacheGuestKernel(sshBootCtx, homeDir, instDir, cfg, nil, sshCfg, false, logger)
+		kCtx, kCancel := context.WithTimeout(ctx, 45*time.Second)
+		defer kCancel()
+		extractAndCacheGuestKernel(kCtx, homeDir, instDir, cfg, nil, sshCfg, false, logger)
 	}
 }
 
@@ -507,19 +532,34 @@ fi
 			qMnt := shellescape.Quote(mnt)
 			fstabLine := fmt.Sprintf("LABEL=%s %s ext4 defaults,discard,noatime,nofail 0 2", label, mnt)
 
-			b.WriteString(fmt.Sprintf(`dev_path=""
-if [ -b %s ]; then
-  dev_path=%s
-  if ! as_root blkid "$dev_path" >/dev/null 2>&1; then
-    as_root mkfs.ext4 -F -L %s "$dev_path" >/dev/null 2>&1
-  else
-    cur_lbl=$(as_root blkid -s LABEL -o value "$dev_path" 2>/dev/null || true)
-    if [ -z "$cur_lbl" ]; then
-      as_root e2label "$dev_path" %s 2>/dev/null || true
-    fi
-  fi
+			b.WriteString(fmt.Sprintf(`as_root udevadm settle --timeout=2 >/dev/null 2>&1 || true
+dev_path=""
+if mountpoint -q %s 2>/dev/null; then
+  :
 elif [ -b %s ]; then
   dev_path=%s
+elif [ -b %s ]; then
+  real_dev=$(readlink -f %s 2>/dev/null || printf '%%s' %s)
+  if ls %s-part* >/dev/null 2>&1 || [ -b "${real_dev}1" ] || [ -b "${real_dev}p1" ]; then
+    :
+  else
+    probe_rc=0
+    probe_out=$(as_root blkid -p "$real_dev" 2>/dev/null) || probe_rc=$?
+    if [ "$probe_rc" -eq 0 ]; then
+      fs_type=$(as_root blkid -p -s TYPE -o value "$real_dev" 2>/dev/null || true)
+      if [ "$fs_type" = "ext4" ]; then
+        cur_lbl=$(as_root blkid -p -s LABEL -o value "$real_dev" 2>/dev/null || true)
+        if [ -z "$cur_lbl" ]; then
+          as_root e2label "$real_dev" %s >/dev/null 2>&1 || true
+        fi
+        dev_path="$real_dev"
+      fi
+    elif [ "$probe_rc" -eq 2 ] && [ -z "$probe_out" ]; then
+      if as_root mkfs.ext4 -L %s "$real_dev" >/dev/null 2>&1; then
+        dev_path="$real_dev"
+      fi
+    fi
+  fi
 fi
 if [ -n "$dev_path" ]; then
   as_root mkdir -p %s
@@ -528,7 +568,7 @@ if [ -n "$dev_path" ]; then
   fi
   mountpoint -q %s || as_root mount -o discard,noatime "$dev_path" %s
 fi
-`, qByID, qByID, qLabel, qLabel, qByLabel, qByLabel, qMnt, qMnt, shellescape.Quote(fstabLine), qMnt, qMnt))
+`, qMnt, qByLabel, qByLabel, qByID, qByID, qByID, qByID, qLabel, qLabel, qMnt, qMnt, shellescape.Quote(fstabLine), qMnt, qMnt))
 
 			// Bind persistent userdata homes (work + browser) before mounting project VirtioFS shares.
 			if idx == 0 && strings.HasPrefix(diskName, "userdata") {

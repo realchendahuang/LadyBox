@@ -222,19 +222,44 @@ func buildCloudInitUserData(cfg *InstanceConfig, pubKey, hostname, machineID, ex
 	// Strip host.lima.internal if ever present.
 	run.WriteString("sed -i '/host\\.lima\\.internal/d' /etc/hosts 2>/dev/null || true\n")
 
-	// Mount additional persistent userdata disk(s) by virtio block identifier.
+	// Mount additional persistent userdata disk(s) safely: prefer existing LABEL,
+	// refuse to touch partitioned disks, and format only verified blank raw disks.
 	for _, diskName := range cfg.AdditionalDisks {
-		dev := "/dev/disk/by-id/virtio-lima-" + diskName
-		mnt := "/mnt/lima-" + diskName
-		run.WriteString(fmt.Sprintf(`if [ -b %q ]; then
-  if ! blkid %q >/dev/null 2>&1; then
-    mkfs.ext4 -F -L %q %q
+		label := "lima-" + diskName
+		byID := "/dev/disk/by-id/virtio-" + label
+		byLabel := "/dev/disk/by-label/" + label
+		mnt := "/mnt/" + label
+		run.WriteString(fmt.Sprintf(`udevadm settle --timeout=2 >/dev/null 2>&1 || true
+dev_path=""
+if mountpoint -q %q 2>/dev/null; then
+  :
+elif [ -b %q ]; then
+  dev_path=%q
+elif [ -b %q ]; then
+  real_dev=$(readlink -f %q 2>/dev/null || printf '%%s' %q)
+  if ls %q-part* >/dev/null 2>&1 || [ -b "${real_dev}1" ] || [ -b "${real_dev}p1" ]; then
+    :
+  else
+    probe_rc=0
+    probe_out=$(blkid -p "$real_dev" 2>/dev/null) || probe_rc=$?
+    if [ "$probe_rc" -eq 0 ]; then
+      fs_type=$(blkid -p -s TYPE -o value "$real_dev" 2>/dev/null || true)
+      if [ "$fs_type" = "ext4" ]; then
+        cur_lbl=$(blkid -p -s LABEL -o value "$real_dev" 2>/dev/null || true)
+        [ -n "$cur_lbl" ] || e2label "$real_dev" %q >/dev/null 2>&1 || true
+        dev_path="$real_dev"
+      fi
+    elif [ "$probe_rc" -eq 2 ] && [ -z "$probe_out" ]; then
+      mkfs.ext4 -L %q "$real_dev" && dev_path="$real_dev"
+    fi
   fi
-  mkdir -p %q
-  mountpoint -q %q || mount -o discard,noatime %q %q
-  grep -qF %q /etc/fstab || printf '%%s %%s ext4 defaults,discard,noatime,nofail 0 2\n' %q %q >> /etc/fstab
 fi
-`, dev, dev, "lima-"+diskName, dev, mnt, mnt, dev, mnt, mnt, dev, mnt))
+if [ -n "$dev_path" ]; then
+  mkdir -p %q
+  mountpoint -q %q || mount -o discard,noatime "$dev_path" %q
+  grep -qF %q /etc/fstab || printf 'LABEL=%%s %%s ext4 defaults,discard,noatime,nofail 0 2\n' %q %q >> /etc/fstab
+fi
+`, mnt, byLabel, byLabel, byID, byID, byID, byID, label, label, mnt, mnt, mnt, mnt, label, mnt))
 	}
 
 	// Mount static VirtioFS shares.
