@@ -1039,13 +1039,29 @@ def mount_resolv_isolation(
         if not resolved.is_file():
             return False
         bind_target = resolved
-    except OSError:
+    except FileNotFoundError:
         try:
-            if not etc_resolv.is_symlink() and etc_resolv.is_dir():
+            target_path = etc_resolv.resolve(strict=False) if etc_resolv.is_symlink() else etc_resolv
+            if not target_path.is_symlink() and target_path.is_dir():
                 return False
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                fd = os.open(
+                    os.fsencode(target_path),
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0),
+                    0o644,
+                )
+                os.close(fd)
+            except FileExistsError:
+                pass
+            resolved_target = target_path.resolve(strict=True)
+            if not resolved_target.is_file():
+                return False
+            bind_target = resolved_target
         except OSError:
             return False
-        bind_target = etc_resolv
+    except OSError:
+        return False
 
     resolv_stage: Path | None = None
     mounted_stage = False

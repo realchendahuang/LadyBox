@@ -902,16 +902,26 @@ class AccountNamespaceUnitTests(unittest.TestCase):
                 self.bound_resolv_contents: list[tuple[str, str, int]] = []
 
             def mount(self, src, dst, fstype, flags, data):
-                if src is not None and dst is not None and fstype is None and (flags & ns.MS_BIND):
-                    src_path = Path(os.fsdecode(src))
-                    if src_path.is_file():
-                        self.bound_resolv_contents.append(
-                            (
-                                os.fsdecode(dst),
-                                src_path.read_text(encoding="utf-8"),
-                                stat.S_IMODE(src_path.stat().st_mode),
+                if dst is not None and fstype is None and (flags & ns.MS_BIND):
+                    # Emulate Linux kernel do_mount LOOKUP_FOLLOW: target must resolve to an existing regular file.
+                    try:
+                        dst_real = Path(os.fsdecode(dst)).resolve(strict=True)
+                        if not dst_real.is_file():
+                            ns.ctypes.set_errno(errno.ENOENT)
+                            return -1
+                    except OSError:
+                        ns.ctypes.set_errno(errno.ENOENT)
+                        return -1
+                    if src is not None:
+                        src_path = Path(os.fsdecode(src))
+                        if src_path.is_file():
+                            self.bound_resolv_contents.append(
+                                (
+                                    os.fsdecode(dst),
+                                    src_path.read_text(encoding="utf-8"),
+                                    stat.S_IMODE(src_path.stat().st_mode),
+                                )
                             )
-                        )
                 return super().mount(src, dst, fstype, flags, data)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -954,8 +964,9 @@ class AccountNamespaceUnitTests(unittest.TestCase):
             # Host stub-resolv.conf must remain completely untouched on disk.
             self.assertEqual(stub_resolv.read_text(encoding="utf-8"), "nameserver 127.0.0.53\noptions edns0 trust-ad\n")
 
-            # 2. Dangling symlink /etc/resolv.conf falls back cleanly to mounting over /etc/resolv.conf itself.
-            stub_resolv.unlink()
+            # 2. Dangling symlink /etc/resolv.conf (missing parent + stub) materializes an empty mountpoint
+            # at the resolved target so Linux kernel LOOKUP_FOLLOW MS_BIND succeeds cleanly.
+            shutil.rmtree(run_resolve)
             libc_dangling = RecordingResolvLibc(stage_parent)
             ok_dangling = ns.mount_resolv_isolation(
                 libc_dangling,
@@ -964,15 +975,32 @@ class AccountNamespaceUnitTests(unittest.TestCase):
                 stage_parent=stage_parent,
             )
             self.assertTrue(ok_dangling)
-            self.assertEqual(libc_dangling.mounts[1][1], os.fsencode(etc_resolv))
+            self.assertTrue(stub_resolv.is_file())
+            self.assertEqual(stub_resolv.read_bytes(), b"")
+            self.assertEqual(libc_dangling.mounts[1][1], os.fsencode(stub_resolv.resolve()))
             self.assertEqual(
                 libc_dangling.mounts[2],
-                (None, os.fsencode(etc_resolv), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+                (None, os.fsencode(stub_resolv.resolve()), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
             )
             self.assertEqual(
                 libc_dangling.bound_resolv_contents,
-                [(str(etc_resolv), "nameserver 192.168.105.1\noptions edns0\n", 0o644)],
+                [(str(stub_resolv.resolve()), "nameserver 192.168.105.1\noptions edns0\n", 0o644)],
             )
+            self.assertEqual(list(stage_parent.iterdir()), [])
+
+            # 3. Missing non-symlink /etc/resolv.conf materializes 0-byte /etc/resolv.conf mountpoint and binds.
+            etc_resolv.unlink()
+            libc_missing = RecordingResolvLibc(stage_parent)
+            ok_missing = ns.mount_resolv_isolation(
+                libc_missing,
+                "192.168.105.1",
+                etc_resolv=etc_resolv,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok_missing)
+            self.assertTrue(etc_resolv.is_file() and not etc_resolv.is_symlink())
+            self.assertEqual(etc_resolv.read_bytes(), b"")
+            self.assertEqual(libc_missing.mounts[1][1], os.fsencode(etc_resolv.resolve()))
             self.assertEqual(list(stage_parent.iterdir()), [])
 
             # 3. Invalid gateway or None libc degrades gracefully without touching mounts.
