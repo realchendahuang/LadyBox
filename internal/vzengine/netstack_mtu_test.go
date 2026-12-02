@@ -4,8 +4,14 @@ package vzengine
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Code-Hex/vz/v3"
 )
@@ -92,5 +98,134 @@ func TestSelectSafeMTUFallbackTiers(t *testing.T) {
 	}
 	if got := selectSafeMTU(1500, nil); got != DefaultMTU {
 		t.Fatalf("sysctl-only 1500: got %d want %d", got, DefaultMTU)
+	}
+}
+
+type dgramObservedConn struct {
+	net.Conn
+	setReadDeadlineCalls atomic.Int32
+	writeCalls           atomic.Int32
+	closed               atomic.Int32
+
+	mu           sync.Mutex
+	failENOBUFS  int // <0 means always return ENOBUFS
+	returnClosed bool
+}
+
+func (c *dgramObservedConn) SetReadDeadline(t time.Time) error {
+	c.setReadDeadlineCalls.Add(1)
+	if c.Conn != nil {
+		return c.Conn.SetReadDeadline(t)
+	}
+	return nil
+}
+
+func (c *dgramObservedConn) Read(b []byte) (int, error) {
+	c.mu.Lock()
+	closed := c.returnClosed
+	c.mu.Unlock()
+	if closed {
+		return 0, net.ErrClosed
+	}
+	if len(b) > 0 {
+		b[0] = 0x7f
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (c *dgramObservedConn) Write(b []byte) (int, error) {
+	c.writeCalls.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failENOBUFS != 0 {
+		if c.failENOBUFS > 0 {
+			c.failENOBUFS--
+		}
+		return 0, syscall.ENOBUFS
+	}
+	return len(b), nil
+}
+
+func (c *dgramObservedConn) Close() error {
+	c.closed.Add(1)
+	if c.Conn != nil {
+		return c.Conn.Close()
+	}
+	return nil
+}
+
+func TestDgramRetryConnZeroPerPacketDeadlineAndBoundedENOBUFS(t *testing.T) {
+	obs := &dgramObservedConn{}
+	dgram := newDgramRetryConn(obs)
+
+	if got := obs.setReadDeadlineCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 SetReadDeadline call at construction, got %d", got)
+	}
+	if !dgram.RetriesENOBUFS() {
+		t.Fatalf("expected RetriesENOBUFS() == true")
+	}
+
+	buf := make([]byte, 64)
+	for i := 0; i < 500; i++ {
+		n, err := dgram.Read(buf)
+		if err != nil || n != 1 || buf[0] != 0x7f {
+			t.Fatalf("Read(%d) = (%d, %v), want (1, nil)", i, n, err)
+		}
+	}
+	if got := obs.setReadDeadlineCalls.Load(); got != 1 {
+		t.Fatalf("hot-path Read invoked SetReadDeadline %d extra times, want 0", got-1)
+	}
+
+	obs.mu.Lock()
+	obs.returnClosed = true
+	obs.mu.Unlock()
+	if _, err := dgram.Read(buf); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("expected closed Read error to wrap net.ErrClosed, got %v", err)
+	}
+
+	// Transient ENOBUFS succeeds after retry.
+	obs.mu.Lock()
+	obs.failENOBUFS = 4
+	obs.mu.Unlock()
+	obs.writeCalls.Store(0)
+	if n, err := dgram.Write([]byte("frame")); err != nil || n != 5 {
+		t.Fatalf("transient ENOBUFS Write = (%d, %v), want (5, nil)", n, err)
+	}
+	if got := obs.writeCalls.Load(); got != 5 {
+		t.Fatalf("transient ENOBUFS writeCalls = %d, want 5", got)
+	}
+
+	// Persistent ENOBUFS stops after dgramENOBUFSMaxRetries + 1 attempts and returns ENOBUFS.
+	obs.mu.Lock()
+	obs.failENOBUFS = -1
+	obs.mu.Unlock()
+	obs.writeCalls.Store(0)
+	if _, err := dgram.Write([]byte("frame")); !errors.Is(err, syscall.ENOBUFS) {
+		t.Fatalf("persistent ENOBUFS Write err = %v, want ENOBUFS", err)
+	}
+	if got := obs.writeCalls.Load(); got != dgramENOBUFSMaxRetries+1 {
+		t.Fatalf("persistent ENOBUFS writeCalls = %d, want %d", got, dgramENOBUFSMaxRetries+1)
+	}
+}
+
+func TestStartNetstackWithTunedTCPStackCleanLifecycle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ns, err := StartNetstack(ctx, NetstackOptions{
+		GuestMAC: "5a:94:ef:e4:0c:ee",
+		MTU:      DefaultMTU,
+	})
+	if err != nil {
+		t.Fatalf("StartNetstack failed (check TCP stack options): %v", err)
+	}
+	defer ns.Close()
+
+	if ns.VZFile() == nil {
+		t.Fatalf("expected non-nil VZFile")
+	}
+	if ns.SSHLocalPort() <= 0 {
+		t.Fatalf("expected bound SSHLocalPort, got %d", ns.SSHLocalPort())
 	}
 }

@@ -235,7 +235,7 @@ func StartNetstack(parent context.Context, opts NetstackOptions) (*Netstack, err
 	}
 
 	ctx, cancel := context.WithCancel(parent)
-	dgram := &dgramRetryConn{Conn: rawConn}
+	dgram := newDgramRetryConn(rawConn)
 
 	ns := &Netstack{
 		vn:        vn,
@@ -252,7 +252,7 @@ func StartNetstack(parent context.Context, opts NetstackOptions) (*Netstack, err
 		_ = dgram.Close()
 	}()
 	go func() {
-		if err := vn.AcceptBess(ctx, dgram); err != nil && ctx.Err() == nil && opts.Logger != nil {
+		if err := vn.AcceptBess(ctx, dgram); err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) && opts.Logger != nil {
 			opts.Logger.Warn("netstack datagram loop exited", "err", err)
 		}
 	}()
@@ -378,24 +378,44 @@ func createDgramSocketPair() (server, client *os.File, err error) {
 	return os.NewFile(uintptr(fds[0]), "vz-net-host"), os.NewFile(uintptr(fds[1]), "vz-net-guest"), nil
 }
 
+const (
+	dgramENOBUFSMaxRetries   = 200
+	dgramENOBUFSRetryBackoff = 50 * time.Microsecond
+)
+
 // dgramRetryConn retries ENOBUFS briefly on macOS unixgram sockets and treats
-// closed connections cleanly for gvisor-tap-vsock's AcceptBess loop.
+// closed connections cleanly for gvisor-tap-vsock's AcceptBess loop without
+// per-packet deadline syscalls.
 type dgramRetryConn struct {
 	net.Conn
 }
 
-func (c *dgramRetryConn) Read(b []byte) (int, error) {
-	if err := c.Conn.SetReadDeadline(time.Time{}); err != nil && errors.Is(err, net.ErrClosed) {
-		return 0, errors.New("dgramRetryConn closed")
+func newDgramRetryConn(conn net.Conn) *dgramRetryConn {
+	if conn != nil {
+		_ = conn.SetReadDeadline(time.Time{})
 	}
-	return c.Conn.Read(b)
+	return &dgramRetryConn{Conn: conn}
+}
+
+// RetriesENOBUFS tells gvisor-tap-vsock's Switch.txBuf that ENOBUFS backoff
+// has already been performed by dgramRetryConn.Write, avoiding 200x200 retry
+// amplification while allowing Switch to drop a single congested frame without
+// disconnecting the virtual NIC.
+func (c *dgramRetryConn) RetriesENOBUFS() bool { return true }
+
+func (c *dgramRetryConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil && errors.Is(err, net.ErrClosed) {
+		return n, fmt.Errorf("dgramRetryConn closed: %w", err)
+	}
+	return n, err
 }
 
 func (c *dgramRetryConn) Write(b []byte) (int, error) {
-	for attempt := 0; attempt < 200; attempt++ {
+	for attempt := 0; attempt < dgramENOBUFSMaxRetries; attempt++ {
 		n, err := c.Conn.Write(b)
 		if n == 0 && err != nil && errors.Is(err, syscall.ENOBUFS) {
-			time.Sleep(100 * time.Microsecond)
+			time.Sleep(dgramENOBUFSRetryBackoff)
 			continue
 		}
 		return n, err

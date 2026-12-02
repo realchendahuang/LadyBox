@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/notification"
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
@@ -127,6 +128,11 @@ func (e *Switch) tx(pkt *stack.PacketBuffer) error {
 	return e.txPkt(pkt)
 }
 
+const (
+	enobufsMaxRetries   = 200
+	enobufsRetryBackoff = 50 * time.Microsecond
+)
+
 func (e *Switch) txPkt(pkt *stack.PacketBuffer) error {
 	e.writeLock.Lock()
 	defer e.writeLock.Unlock()
@@ -155,12 +161,13 @@ func (e *Switch) txPkt(pkt *stack.PacketBuffer) error {
 				continue
 			}
 
-			err := e.txBuf(id, conn, buf)
+			sent, err := e.txBuf(id, conn, buf)
 			if err != nil {
 				return err
 			}
-
-			atomic.AddUint64(&e.Sent, uint64(size))
+			if sent {
+				atomic.AddUint64(&e.Sent, uint64(size))
+			}
 		}
 	} else {
 		e.camLock.RLock()
@@ -170,34 +177,49 @@ func (e *Switch) txPkt(pkt *stack.PacketBuffer) error {
 			return nil
 		}
 		e.camLock.RUnlock()
-		conn := e.conns[id]
-		err := e.txBuf(id, conn, buf)
+		conn, ok := e.conns[id]
+		if !ok {
+			return nil
+		}
+		sent, err := e.txBuf(id, conn, buf)
 		if err != nil {
 			return err
 		}
-		atomic.AddUint64(&e.Sent, uint64(size))
+		if sent {
+			atomic.AddUint64(&e.Sent, uint64(size))
+		}
 	}
 	return nil
 }
 
-func (e *Switch) txBuf(id int, conn protocolConn, buf []byte) error {
+func (e *Switch) txBuf(id int, conn protocolConn, buf []byte) (bool, error) {
 	if conn.protocolImpl.Stream() {
 		size := conn.protocolImpl.(streamProtocol).Buf()
 		conn.protocolImpl.(streamProtocol).Write(size, len(buf))
 		buf = append(size, buf...)
 	}
-	for {
-		if _, err := conn.Write(buf); err != nil {
-			if errors.Is(err, syscall.ENOBUFS) {
-				// socket buffer can be full keep retrying sending the same data
-				// again until it works or we get a different error
-				// https://github.com/containers/gvisor-tap-vsock/issues/367
-				continue
+	maxRetries := enobufsMaxRetries
+	if r, ok := conn.Conn.(interface{ RetriesENOBUFS() bool }); ok && r.RetriesENOBUFS() {
+		maxRetries = 0
+	}
+	for attempt := 0; ; attempt++ {
+		n, err := conn.Write(buf)
+		if err != nil {
+			if n == 0 && errors.Is(err, syscall.ENOBUFS) {
+				if attempt < maxRetries {
+					time.Sleep(enobufsRetryBackoff)
+					continue
+				}
+				// Transient socket buffer exhaustion: drop this single Ethernet frame
+				// rather than calling disconnect(), so TCP can retransmit without
+				// permanently severing the VM virtual NIC.
+				log.Debugf("dropping ethernet frame on connection %d after %d ENOBUFS retries", id, attempt)
+				return false, nil
 			}
 			e.disconnect(id, conn)
-			return err
+			return false, err
 		}
-		return nil
+		return true, nil
 	}
 }
 

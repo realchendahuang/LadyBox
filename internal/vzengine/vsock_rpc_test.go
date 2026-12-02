@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -399,4 +402,253 @@ func TestVsockPipeBidirectionalLargeStream(t *testing.T) {
 		t.Fatalf("stream data integrity mismatch: got %d bytes want %d", len(got), len(payload))
 	}
 	<-done
+}
+
+type readTrackingConn struct {
+	net.Conn
+	readCalls   atomic.Int32
+	lastReadLen atomic.Int32
+}
+
+func (c *readTrackingConn) Read(p []byte) (int, error) {
+	c.readCalls.Add(1)
+	c.lastReadLen.Store(int32(len(p)))
+	return c.Conn.Read(p)
+}
+
+func TestBufferedConnDrainsResidualBytesThenSwitchesToDirectPassthrough(t *testing.T) {
+	clientSide, serverSide := net.Pipe()
+	defer clientSide.Close()
+	defer serverSide.Close()
+
+	tracked := &readTrackingConn{Conn: clientSide}
+
+	// Simulate handshake + residual RFB greeting arriving in a single write so
+	// bufio.Reader buffers the residual bytes.
+	go func() {
+		_, _ = serverSide.Write([]byte("OK\nRFB 003.008\n"))
+	}()
+
+	br := acquireVsockReader(tracked)
+	line, err := br.ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "OK" {
+		t.Fatalf("handshake ReadString = %q, err = %v", line, err)
+	}
+	if br.Buffered() != len("RFB 003.008\n") {
+		t.Fatalf("expected %d residual buffered bytes, got %d", len("RFB 003.008\n"), br.Buffered())
+	}
+
+	bc := newBufferedConn(tracked, br, true)
+	if bc.direct.Load() {
+		t.Fatalf("expected direct == false while residual bytes remain")
+	}
+
+	callsBeforeDrain := tracked.readCalls.Load()
+
+	// Partial read of residual bytes must stay in-memory without touching tracked.Read.
+	part1 := make([]byte, 4)
+	n, err := bc.Read(part1)
+	if err != nil || string(part1[:n]) != "RFB " {
+		t.Fatalf("part1 Read = (%q, %v)", string(part1[:n]), err)
+	}
+	if bc.direct.Load() {
+		t.Fatalf("expected direct == false before residual bytes finish draining")
+	}
+	if tracked.readCalls.Load() != callsBeforeDrain {
+		t.Fatalf("expected 0 underlying Read calls while draining buffer")
+	}
+
+	// Drain remaining residual bytes ("003.008\n"): must release pooled reader immediately.
+	part2 := make([]byte, 8)
+	n, err = bc.Read(part2)
+	if err != nil || string(part2[:n]) != "003.008\n" {
+		t.Fatalf("part2 Read = (%q, %v)", string(part2[:n]), err)
+	}
+	if !bc.direct.Load() {
+		t.Fatalf("expected direct == true immediately once Buffered() == 0")
+	}
+	bc.mu.Lock()
+	rAfterDrain := bc.r
+	bc.mu.Unlock()
+	if rAfterDrain != nil {
+		t.Fatalf("expected pooled bufio.Reader released to nil after draining")
+	}
+
+	// Subsequent large Read must pass caller's 64 KiB slice directly to underlying Conn
+	// (NOT bufio's 4 KiB internal buffer).
+	largePayload := bytes.Repeat([]byte{0xab}, 64<<10)
+	go func() {
+		_, _ = serverSide.Write(largePayload)
+	}()
+	callerBuf := make([]byte, 64<<10)
+	n, err = bc.Read(callerBuf)
+	if err != nil || n != len(largePayload) {
+		t.Fatalf("direct Read = (%d, %v), want (%d, nil)", n, err, len(largePayload))
+	}
+	if got := tracked.lastReadLen.Load(); got != 64<<10 {
+		t.Fatalf("underlying Read received slice len %d, want caller 65536 (zero bufio copy)", got)
+	}
+}
+
+func TestBufferedConnConcurrentReadAndCloseRaceFree(t *testing.T) {
+	for iter := 0; iter < 20; iter++ {
+		c1, c2 := net.Pipe()
+		withResidual := iter%2 == 0
+		if withResidual {
+			go func() {
+				_, _ = c2.Write([]byte("OK\nresidual-bytes-in-buffer"))
+			}()
+		}
+		var br *bufio.Reader
+		if withResidual {
+			br = acquireVsockReader(c1)
+			_, _ = br.ReadString('\n')
+		} else {
+			br = acquireVsockReader(c1)
+		}
+		bc := newBufferedConn(c1, br, true)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 7)
+			for {
+				if _, err := bc.Read(buf); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			_ = bc.Close()
+			_ = bc.Close()
+		}()
+		wg.Wait()
+		_ = c2.Close()
+
+		bc.mu.Lock()
+		leakedReader := bc.r
+		bc.mu.Unlock()
+		if leakedReader != nil {
+			t.Fatalf("iter %d: expected bc.r == nil after Close", iter)
+		}
+	}
+}
+
+func TestSetVsockReverseTargetKeepAliveAndDialGuestTCPViaVsock(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("/tmp", "lb-vsock-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+
+	startMockHASock := func(name string, acceptCounter *atomic.Int32, lastTarget *atomic.Value) string {
+		sockPath := filepath.Join(tmpDir, name)
+		ln, err := net.Listen("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v1/vsock/reverse-target", func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				HostAddr string `json:"host_addr"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			lastTarget.Store(body.HostAddr)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		})
+		mux.HandleFunc("/v1/vsock/connect", func(w http.ResponseWriter, r *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+			_ = rw.Flush()
+			targetLine, err := rw.ReadString('\n')
+			if err != nil {
+				return
+			}
+			// Send OK\n and immediate greeting payload coalesced in one write.
+			_, _ = conn.Write([]byte("OK\nCONNECTED:" + strings.TrimSpace(targetLine) + "\n"))
+			_, _ = io.Copy(conn, rw)
+		})
+
+		srv := &http.Server{
+			Handler: mux,
+			ConnState: func(_ net.Conn, st http.ConnState) {
+				if st == http.StateNew {
+					acceptCounter.Add(1)
+				}
+			},
+		}
+		go func() { _ = srv.Serve(ln) }()
+		t.Cleanup(func() { _ = srv.Close() })
+		return sockPath
+	}
+
+	var acceptsA, acceptsB atomic.Int32
+	var targetA, targetB atomic.Value
+	sockA := startMockHASock("a.sock", &acceptsA, &targetA)
+	sockB := startMockHASock("b.sock", &acceptsB, &targetB)
+
+	for i := 0; i < 4; i++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", 41000+i)
+		if err := SetVsockReverseTarget(context.Background(), sockA, addr); err != nil {
+			t.Fatalf("SetVsockReverseTarget(sockA, %d): %v", i, err)
+		}
+	}
+	if err := SetVsockReverseTarget(context.Background(), sockB, "127.0.0.1:52000"); err != nil {
+		t.Fatalf("SetVsockReverseTarget(sockB): %v", err)
+	}
+	if got := acceptsA.Load(); got != 1 {
+		t.Fatalf("expected HTTP keep-alive to reuse 1 connection on sockA across 4 calls, got %d", got)
+	}
+	if got := acceptsB.Load(); got != 1 {
+		t.Fatalf("expected 1 connection on sockB, got %d", got)
+	}
+	if targetA.Load() != "127.0.0.1:41003" || targetB.Load() != "127.0.0.1:52000" {
+		t.Fatalf("unexpected reverse targets: A=%v B=%v", targetA.Load(), targetB.Load())
+	}
+
+	stream, err := DialGuestTCPViaVsock(context.Background(), sockA, "127.0.0.1:15900")
+	if err != nil {
+		t.Fatalf("DialGuestTCPViaVsock failed: %v", err)
+	}
+	defer stream.Close()
+
+	wantBanner := "CONNECTED:127.0.0.1:15900\n"
+	gotBanner := make([]byte, len(wantBanner))
+	if _, err := io.ReadFull(stream, gotBanner); err != nil {
+		t.Fatalf("read coalesced banner: %v", err)
+	}
+	if string(gotBanner) != wantBanner {
+		t.Fatalf("banner = %q, want %q", string(gotBanner), wantBanner)
+	}
+
+	bc, ok := stream.(*bufferedConn)
+	if !ok || !bc.direct.Load() {
+		t.Fatalf("expected DialGuestTCPViaVsock stream to switch to direct passthrough once banner drained")
+	}
+
+	echoPayload := []byte("zero-copy-passthrough-echo")
+	if _, err := stream.Write(echoPayload); err != nil {
+		t.Fatalf("write echo: %v", err)
+	}
+	gotEcho := make([]byte, len(echoPayload))
+	if _, err := io.ReadFull(stream, gotEcho); err != nil {
+		t.Fatalf("read echo: %v", err)
+	}
+	if !bytes.Equal(gotEcho, echoPayload) {
+		t.Fatalf("echo = %q, want %q", string(gotEcho), string(echoPayload))
+	}
 }
