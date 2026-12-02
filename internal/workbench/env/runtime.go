@@ -122,6 +122,7 @@ type Service struct {
 	monitors                *errgroup.Group
 	bgTasks                 errgroup.Group
 	activityCount           int
+	passiveActivityCount    int
 	activityIdle            chan struct{}
 	closeOnce               sync.Once
 	closeErr                error
@@ -905,7 +906,7 @@ func (s *Service) browserAuditDue(now time.Time) bool {
 	return last.IsZero() || now.Sub(last) >= interval
 }
 
-func (s *Service) attachUnderOpLock() bool {
+func (s *Service) runUnderMonitorOpLock(fn func()) bool {
 	s.mu.Lock()
 	if s.projectOperationWaiters > 0 || s.Busy() || !s.op.TryLock() {
 		s.mu.Unlock()
@@ -923,14 +924,20 @@ func (s *Service) attachUnderOpLock() bool {
 		}
 		s.mu.Unlock()
 	}()
-	if s.attachHook != nil {
-		if err := s.attachHook(); err == nil {
-			s.SetReady(true)
-		}
-		return true
-	}
-	_ = s.Attach()
+	fn()
 	return true
+}
+
+func (s *Service) attachUnderOpLock() bool {
+	return s.runUnderMonitorOpLock(func() {
+		if s.attachHook != nil {
+			if err := s.attachHook(); err == nil {
+				s.SetReady(true)
+			}
+			return
+		}
+		_ = s.Attach()
+	})
 }
 
 func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {

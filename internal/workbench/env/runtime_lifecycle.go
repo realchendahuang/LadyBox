@@ -710,7 +710,9 @@ func (s *Service) monitorNetworkTick(timing *monitorTiming) {
 	if s.deps.Safety != nil {
 		s.deps.Safety.MonitorSafety()
 		timing.stage("safety")
-		s.deps.Safety.RecoverNetwork()
+		s.runUnderMonitorOpLock(func() {
+			s.deps.Safety.RecoverNetwork()
+		})
 		timing.stage("recovery")
 	}
 	if s.deps.Proxy != nil {

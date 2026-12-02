@@ -58,6 +58,44 @@ func NewProxyBufferPool() httputil.BufferPool {
 
 type userActivityNotifierKey struct{}
 type userActivityNotifiedKey struct{}
+type passiveActivityKey struct{}
+
+// WithPassiveActivity marks a request context as a resident passive background
+// stream (such as /api/clipboard WS or SSE event listeners other than /api/control/ws)
+// so Close() still waits for stream cleanup without blocking idle auto-suspend
+// or Browser.Audit backoff.
+func WithPassiveActivity(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	return context.WithValue(ctx, passiveActivityKey{}, true)
+}
+
+// IsPassiveActivity reports whether ctx was tagged via WithPassiveActivity.
+func IsPassiveActivity(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(passiveActivityKey{}).(bool)
+	return v
+}
+
+// IsNonControlPassiveStream reports whether r is a passive background listener
+// stream NOT already accounted for by controlws.Hub.ClientCount() (namely
+// /api/clipboard WebSocket upgrades, /api/events, and /api/browser/events).
+func IsNonControlPassiveStream(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/events", "/api/browser/events":
+		return r.Method == http.MethodGet || r.Method == http.MethodHead
+	case "/api/clipboard":
+		return websocket.IsWebSocketUpgrade(r) || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	default:
+		return false
+	}
+}
 
 // WithUserActivityNotifier attaches a UserActivityNotifier to ctx so downstream
 // middleware and interactive WebSocket handlers can report explicit user activity
@@ -452,7 +490,11 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 		}
 
 		if cfg.BeginActivity != nil {
-			ctx, finish, err := cfg.BeginActivity(r.Context())
+			actParent := r.Context()
+			if IsNonControlPassiveStream(r) {
+				actParent = WithPassiveActivity(actParent)
+			}
+			ctx, finish, err := cfg.BeginActivity(actParent)
 			if err != nil {
 				AbortErrorCode(c, http.StatusServiceUnavailable, "updating", "后台正在更新，请重新打开 LadyBox。")
 				return

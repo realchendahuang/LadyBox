@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -993,5 +994,249 @@ func TestMonitorLoopSkipsStoppedVMBackoffsBrowserAuditAndReleasesOpLock(t *testi
 	case <-doneLoop:
 	case <-time.After(2 * time.Second):
 		t.Fatal("monitorLoop did not exit cleanly")
+	}
+}
+
+func TestIdleSuspendAndAuditBackoffWithControlWSAndResidentClipboardWS(t *testing.T) {
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	disp := &inspectingFakeDisplay{}
+	events := &countingFakeEvents{}
+	auditor := &countingAuditBrowser{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+		d.Events = events
+		d.Browser = auditor
+	})
+
+	var stopCalls atomic.Int32
+	h.svc.idle.stopFn = func() error {
+		stopCalls.Add(1)
+		h.svc.SetReady(false)
+		return nil
+	}
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+	h.svc.idle.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	h.svc.idle.resourceReader = healthyLowCPUStatus
+	h.svc.SetReady(true)
+	h.svc.SetIdleSuspendTimeout(15 * time.Minute)
+
+	const origin = "http://localhost:17777"
+	clipboardDrained := make(chan struct{})
+
+	r := gin.New()
+	r.Use(core.PlatformGuard(core.PlatformGuardConfig{
+		BeginActivity:  h.svc.BeginActivity,
+		CheckStorage:   h.svc.RequireStorageReady,
+		HasTrustedView: func(*gin.Context) bool { return true },
+	}))
+	r.GET("/api/control/ws", func(c *gin.Context) {
+		ws, err := core.UpgradeWebSocket(c, origin, false)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		events.clients.Add(1)
+		defer events.clients.Add(-1)
+		<-c.Request.Context().Done()
+	})
+	r.GET("/api/clipboard", func(c *gin.Context) {
+		ws, err := core.UpgradeWebSocket(c, origin, false)
+		if err != nil {
+			return
+		}
+		defer close(clipboardDrained)
+		defer ws.Close()
+		<-c.Request.Context().Done()
+	})
+	vncClosedOnServer := make(chan struct{})
+	r.GET("/api/vnc", func(c *gin.Context) {
+		release, _ := disp.AcquireBrowserView()
+		defer close(vncClosedOnServer)
+		defer release()
+		ws, err := core.UpgradeWebSocket(c, origin, false)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		for {
+			if _, _, rErr := ws.ReadMessage(); rErr != nil {
+				return
+			}
+		}
+	})
+
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	dialWS := func(path string) *websocket.Conn {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + path
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": []string{origin}})
+		if err != nil {
+			t.Fatalf("dial %s: %v", path, err)
+		}
+		return conn
+	}
+
+	// Open both resident LadyBox.app connections (/api/control/ws + /api/clipboard) and keep them open.
+	ctrlConn := dialWS("/api/control/ws")
+	defer ctrlConn.Close()
+	clipConn := dialWS("/api/clipboard")
+	defer clipConn.Close()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		h.svc.mu.Lock()
+		act, pass := h.svc.activityCount, h.svc.passiveActivityCount
+		h.svc.mu.Unlock()
+		if act == 2 && pass == 1 && events.ClientCount() == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// While /api/vnc is open, active browser view blocks idle_suspend.
+	vncConn := dialWS("/api/vnc")
+	advance(time.Minute)
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatal("must not suspend while /api/vnc is connected")
+	}
+	if got := h.svc.IdleSuspendState().LastActiveReason; got != "active_browser_views" {
+		t.Fatalf("LastActiveReason with VNC open = %q, want active_browser_views", got)
+	}
+
+	// Simulate window hidden >= 15s: /api/vnc disconnects, while /api/control/ws AND /api/clipboard stay connected!
+	_ = vncConn.Close()
+	select {
+	case <-vncClosedOnServer:
+	case <-time.After(time.Second):
+		t.Fatal("server VNC handler did not unwind after client close")
+	}
+	// Wait until PlatformGuard defer finish() decrements activityCount back to 2.
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		h.svc.mu.Lock()
+		act := h.svc.activityCount
+		h.svc.mu.Unlock()
+		if act == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if h.svc.hasActiveBrowserViews() {
+		t.Fatal("resident /api/control/ws + /api/clipboard must NOT report active browser views after VNC disconnects")
+	}
+
+	// Browser.Audit MUST back off to 30s despite resident /api/clipboard WS.
+	advance(time.Minute)
+	tk0 := h.svc.startMonitorTiming()
+	h.svc.monitorEnvironmentTick(tk0)
+	if got := auditor.calls.Load(); got != 1 {
+		t.Fatalf("Audit calls at anchor = %d, want 1", got)
+	}
+	for range 5 {
+		advance(5 * time.Second)
+		tk := h.svc.startMonitorTiming()
+		h.svc.monitorEnvironmentTick(tk)
+	}
+	if got := auditor.calls.Load(); got != 1 {
+		t.Fatalf("resident /api/clipboard defeated 30s Browser.Audit backoff: got %d calls", got)
+	}
+	advance(5 * time.Second) // reaches 30s
+	tk30 := h.svc.startMonitorTiming()
+	h.svc.monitorEnvironmentTick(tk30)
+	if got := auditor.calls.Load(); got != 2 {
+		t.Fatalf("Audit calls at 30s = %d, want 2", got)
+	}
+
+	// idle_suspend MUST anchor and trigger after 15m despite resident /api/control/ws + /api/clipboard.
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatal("unexpected suspend on first anchor tick")
+	}
+	if h.svc.IdleSuspendState().IdleSince.IsZero() {
+		t.Fatal("expected idleSince anchored with resident /api/control/ws + /api/clipboard")
+	}
+	advance(15 * time.Minute)
+	if !h.svc.evaluateIdleSuspend() {
+		t.Fatalf("expected auto-suspend after 15m with resident /api/control/ws + /api/clipboard; state=%+v", h.svc.IdleSuspendState())
+	}
+	waitIdleJobDone(t, h.svc)
+	if stopCalls.Load() != 1 {
+		t.Fatalf("stopCalls = %d, want 1", stopCalls.Load())
+	}
+
+	// Close() must still cancel LifetimeContext and wait for the passive /api/clipboard stream to drain.
+	if err := h.svc.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	select {
+	case <-clipboardDrained:
+	default:
+		t.Fatal("Close() returned before passive /api/clipboard stream finished draining")
+	}
+}
+
+type lockCheckingSafety struct {
+	fakeSafety
+	svc                    *Service
+	opFreeInMonitorSafety  bool
+	opHeldInRecoverNetwork bool
+	doneSetInRecover       bool
+	recoverCalls           int
+}
+
+func (s *lockCheckingSafety) MonitorSafety() {
+	s.fakeSafety.MonitorSafety()
+	if s.svc.op.TryLock() {
+		s.opFreeInMonitorSafety = true
+		s.svc.op.Unlock()
+	}
+}
+
+func (s *lockCheckingSafety) RecoverNetwork() {
+	s.recoverCalls++
+	s.opHeldInRecoverNetwork = !s.svc.op.TryLock()
+	if !s.opHeldInRecoverNetwork {
+		s.svc.op.Unlock()
+	}
+	s.doneSetInRecover = s.svc.NetworkMonitorDone() != nil
+}
+
+func TestMonitorNetworkTickRunsRecoverNetworkUnderShortOpLock(t *testing.T) {
+	checker := &lockCheckingSafety{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Safety = checker
+	})
+	checker.svc = h.svc
+
+	timing := h.svc.startMonitorTiming()
+	h.svc.monitorNetworkTick(timing)
+	if !checker.opFreeInMonitorSafety {
+		t.Fatal("MonitorSafety must run outside s.op lock")
+	}
+	if checker.recoverCalls != 1 || !checker.opHeldInRecoverNetwork || !checker.doneSetInRecover {
+		t.Fatalf("RecoverNetwork must run under short s.op lock with networkMonitorDone: calls=%d held=%v doneSet=%v",
+			checker.recoverCalls, checker.opHeldInRecoverNetwork, checker.doneSetInRecover)
+	}
+
+	// When a foreground operation already holds s.op, monitorNetworkTick yields RecoverNetwork without racing.
+	h.svc.op.Lock()
+	timing2 := h.svc.startMonitorTiming()
+	h.svc.monitorNetworkTick(timing2)
+	h.svc.op.Unlock()
+	if checker.recoverCalls != 1 {
+		t.Fatalf("expected RecoverNetwork skipped while foreground holds s.op, got %d calls", checker.recoverCalls)
 	}
 }

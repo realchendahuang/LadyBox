@@ -587,12 +587,16 @@ func TestPlatformGuardDecouplesReadOnlyPollingFromUserActivity(t *testing.T) {
 	const origin = "http://localhost:17777"
 	notifier := &stubActivityNotifier{}
 	var inFlight atomic.Int32
+	var passiveSeen atomic.Int32
 
 	r := gin.New()
 	r.Use(PlatformGuard(PlatformGuardConfig{
 		HasTrustedView: func(*gin.Context) bool { return true },
 		BeginActivity: func(parent context.Context) (context.Context, func(), error) {
 			inFlight.Add(1)
+			if IsPassiveActivity(parent) {
+				passiveSeen.Add(1)
+			}
 			ctx := WithUserActivityNotifier(parent, notifier)
 			return ctx, func() { inFlight.Add(-1) }, nil
 		},
@@ -600,6 +604,12 @@ func TestPlatformGuardDecouplesReadOnlyPollingFromUserActivity(t *testing.T) {
 	r.GET("/api/status", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	r.GET("/api/environment/resources", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"cpu": 1.2}) })
 	r.GET("/api/events", func(c *gin.Context) { c.String(http.StatusOK, "data: ping\n\n") })
+	r.GET("/api/clipboard", func(c *gin.Context) {
+		ws, err := UpgradeWebSocket(c, origin, false)
+		if err == nil {
+			_ = ws.Close()
+		}
+	})
 	r.POST("/api/settings", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	r.DELETE("/api/terminals/t1", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	r.GET("/api/control/ws", func(c *gin.Context) {
@@ -667,6 +677,19 @@ func TestPlatformGuardDecouplesReadOnlyPollingFromUserActivity(t *testing.T) {
 	_ = cWS.Close()
 	if got := notifier.calls.Load(); got != 2 {
 		t.Fatalf("/api/control/ws unexpectedly incremented NotifyUserActivity to %d, want 2", got)
+	}
+	// Only /api/events so far should have been tagged passive; /api/control/ws MUST NOT be tagged passive (already offset by ClientCount).
+	if got := passiveSeen.Load(); got != 1 {
+		t.Fatalf("expected passiveSeen=1 (/api/events only, excluding /api/control/ws), got %d", got)
+	}
+
+	clipWS := dialWS("/api/clipboard")
+	_ = clipWS.Close()
+	if got := notifier.calls.Load(); got != 2 {
+		t.Fatalf("/api/clipboard unexpectedly incremented NotifyUserActivity to %d, want 2", got)
+	}
+	if got := passiveSeen.Load(); got != 2 {
+		t.Fatalf("expected /api/clipboard WS tagged passive (passiveSeen=2), got %d", got)
 	}
 
 	vncWS := dialWS("/api/vnc")
