@@ -190,9 +190,18 @@ func (p *Pool) DialVsockPTY(ctx context.Context, req guestd.PTYStartRequest) (*g
 	return guestd.DialVsockPTY(ctx, rawConn, req)
 }
 
+func isGuestVsockTargetError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "guest vsock dial ") || strings.Contains(msg, "failed: ERR ")
+}
+
 // DialTCP opens a stream to guestAddr (e.g. "127.0.0.1:18500"). On macOS with
 // native vzengine + ws-sessiond, it connects directly over AF_VSOCK:9002 with
-// zero SSH overhead, transparently falling back to multiplexed SSH if needed.
+// zero SSH overhead, transparently falling back to multiplexed SSH only when
+// ha.sock or AF_VSOCK:9002 itself is unavailable.
 func (p *Pool) DialTCP(ctx context.Context, guestAddr string) (net.Conn, error) {
 	if sock := p.haSockPath(); sock != "" {
 		dialCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
@@ -200,6 +209,12 @@ func (p *Pool) DialTCP(ctx context.Context, guestAddr string) (net.Conn, error) 
 		cancel()
 		if err == nil {
 			return conn, nil
+		}
+		// When AF_VSOCK:9002 reached ws-sessiond and the guest-side target port
+		// actively refused/failed (e.g. lazy service not yet listening), return
+		// immediately instead of dialing an unneeded persistent SSH session.
+		if isGuestVsockTargetError(err) || ctx.Err() != nil {
+			return nil, err
 		}
 	}
 	client, err := p.ensureClient(ctx)

@@ -2184,3 +2184,43 @@ func TestRewriteRedirectLocationStrictOriginBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestIDEProxyHandlerStreamsLargeAssetViaBufferPool(t *testing.T) {
+	largeJS := bytes.Repeat([]byte("console.log('chunk');\n"), 5000) // ~110 KiB > 32 KiB BufferPool
+	guestSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(largeJS)
+	}))
+	defer guestSrv.Close()
+
+	rt := &mockRuntime{
+		profile: t.TempDir(),
+		origin:  "http://localhost:17777",
+		ready:   true,
+	}
+	svc := New(Deps{
+		Runtime:         rt,
+		IDEPort:         28889,
+		IDEOrigin:       "http://localhost:28889",
+		WorkbenchOrigin: "http://localhost:17777",
+		GuestBaseURL:    guestSrv.URL,
+		DialGuestIDE: func(ctx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", guestSrv.Listener.Addr().String())
+		},
+	})
+	defer svc.Close()
+
+	sessToken := svc.createSession("", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:28889/static/workbench.js", nil)
+	req.Host = "localhost:28889"
+	req.AddCookie(&http.Cookie{Name: svc.cookieName(), Value: sessToken})
+	w := httptest.NewRecorder()
+	svc.ProxyHandler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("IDE proxy status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if !bytes.Equal(w.Body.Bytes(), largeJS) {
+		t.Fatalf("IDE proxied large asset mismatch: got %d bytes, want %d bytes", w.Body.Len(), len(largeJS))
+	}
+}

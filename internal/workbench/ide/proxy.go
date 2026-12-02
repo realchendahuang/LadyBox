@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
 const (
@@ -333,6 +335,7 @@ func (s *Service) ProxyHandler() http.Handler {
 		proxy := &httputil.ReverseProxy{
 			Transport:     transport,
 			FlushInterval: -1,
+			BufferPool:    core.ProxyBufferPool(),
 			Rewrite: func(p *httputil.ProxyRequest) {
 				p.SetURL(target)
 				// RFC 6265 shares cookies across ports on localhost. Never forward

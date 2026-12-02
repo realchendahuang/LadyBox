@@ -272,7 +272,7 @@ func (s *Service) runIdleSuspendStop() error {
 
 func (s *Service) hasActiveNonControlStreams() bool {
 	s.mu.Lock()
-	activities := s.activityCount
+	activeStreams := max(0, s.activityCount-s.passiveActivityCount)
 	s.mu.Unlock()
 	controlClients := 0
 	if counter, ok := s.deps.Events.(core.EventSubscriberCounter); ok {
@@ -280,7 +280,7 @@ func (s *Service) hasActiveNonControlStreams() bool {
 			controlClients = n
 		}
 	}
-	return activities > controlClients
+	return activeStreams > controlClients
 }
 
 func (s *Service) hasActiveBrowserViews() bool {

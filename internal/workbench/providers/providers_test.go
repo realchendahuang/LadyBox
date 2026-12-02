@@ -2422,3 +2422,131 @@ func TestLoadStoreStateChecksPrivatePermissionsAndProtectsQuarantineBackup(t *te
 		t.Fatalf("quarantine backup has unsafe permissions %o, want 0600", perm)
 	}
 }
+
+func TestUpstreamTransportEnablesHTTP2ForHTTPSAndBridgeUsesBufferPool(t *testing.T) {
+	httpsTarget, err := ParseAndValidateBaseURL("https://api.anthropic.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpsTr, _ := buildUpstreamTransport(transportOptions{
+		Target:      httpsTarget,
+		NetworkMode: NetworkModeDirect,
+	})
+	defer httpsTr.CloseIdleConnections()
+	if !httpsTr.ForceAttemptHTTP2 {
+		t.Fatal("expected ForceAttemptHTTP2=true for HTTPS cloud upstream transport")
+	}
+
+	httpTarget, err := ParseAndValidateBaseURL("http://127.0.0.1:11434")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpTr, _ := buildUpstreamTransport(transportOptions{
+		Target:      httpTarget,
+		NetworkMode: NetworkModeDirect,
+	})
+	defer httpTr.CloseIdleConnections()
+	if httpTr.ForceAttemptHTTP2 {
+		t.Fatal("expected ForceAttemptHTTP2=false for plaintext loopback HTTP transport")
+	}
+
+	// Spin up a real HTTP/2 TLS upstream server and minimal SOCKS5 forwarder to prove end-to-end h2 negotiation + BufferPool streaming.
+	var sawProtoMajor atomic.Int32
+	largeSSE := strings.Repeat("data: {\"type\":\"content_block_delta\"}\n\n", 1500) // > 32 KiB BufferPool
+	h2Upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawProtoMajor.Store(int32(r.ProtoMajor))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, largeSSE)
+	}))
+	h2Upstream.EnableHTTP2 = true
+	h2Upstream.StartTLS()
+	defer h2Upstream.Close()
+
+	socksLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socksLn.Close()
+	go func() {
+		for {
+			c, accErr := socksLn.Accept()
+			if accErr != nil {
+				return
+			}
+			go func(clientConn net.Conn) {
+				defer clientConn.Close()
+				hdr := make([]byte, 3)
+				if _, err := io.ReadFull(clientConn, hdr); err != nil {
+					return
+				}
+				_, _ = clientConn.Write([]byte{0x05, 0x00})
+				req := make([]byte, 4)
+				if _, err := io.ReadFull(clientConn, req); err != nil {
+					return
+				}
+				switch req[3] {
+				case 0x01:
+					_, _ = io.CopyN(io.Discard, clientConn, 6)
+				case 0x03:
+					var l [1]byte
+					_, _ = io.ReadFull(clientConn, l[:])
+					_, _ = io.CopyN(io.Discard, clientConn, int64(l[0])+2)
+				case 0x04:
+					_, _ = io.CopyN(io.Discard, clientConn, 18)
+				}
+				upConn, err := net.Dial("tcp", h2Upstream.Listener.Addr().String())
+				if err != nil {
+					return
+				}
+				defer upConn.Close()
+				_, _ = clientConn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
+				done := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(upConn, clientConn)
+					close(done)
+				}()
+				_, _ = io.Copy(clientConn, upConn)
+				<-done
+			}(c)
+		}
+	}()
+
+	proxyURL, _ := url.Parse("socks5://" + socksLn.Addr().String())
+	baseTLS := h2Upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	baseTLS.InsecureSkipVerify = true
+
+	hb := newHostBridge(hostBridgeOptions{
+		ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+			return proxyURL, true, nil
+		},
+		TLSConfig: baseTLS,
+	})
+	cfg := hb.buildConfig(StoredProvider{
+		ID:          "prov-h2",
+		NetworkMode: NetworkModeProxy,
+		AuthMode:    AuthModeAPIKey,
+		APIKey:      "sk-ant-real",
+	}, httpsTarget, "bridge-tok-123", 0)
+	defer cfg.transport.CloseIdleConnections()
+
+	if cfg.proxy.BufferPool == nil {
+		t.Fatal("expected shared 32 KiB BufferPool attached to HostBridge ReverseProxy")
+	}
+	hb.active.Store(cfg)
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+	req.Header.Set("x-api-key", "bridge-tok-123")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	hb.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("HostBridge HTTPS HTTP/2 request failed: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if got := sawProtoMajor.Load(); got != 2 {
+		t.Fatalf("expected HTTP/2 (ProtoMajor=2) negotiated with HTTPS upstream, got ProtoMajor=%d", got)
+	}
+	if w.Body.String() != largeSSE {
+		t.Fatalf("SSE body mismatch: len=%d want=%d", w.Body.Len(), len(largeSSE))
+	}
+}

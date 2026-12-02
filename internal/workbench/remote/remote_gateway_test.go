@@ -510,3 +510,57 @@ func TestRemoteRoutePassesThroughProjectsDirectoriesLocally(t *testing.T) {
 		t.Fatalf("expected local route passthrough: code=%d called=%v", w.Code, called)
 	}
 }
+
+func TestRouteRemoteReusesSingleReverseProxyWithBufferPool(t *testing.T) {
+	largeBody := strings.Repeat("A", 96<<10) // 96 KiB > 32 KiB BufferPool chunk
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"payload":"`+largeBody+`"}`)
+	}))
+	defer upstream.Close()
+
+	svc := New(Deps{})
+	defer svc.Close()
+
+	p1 := svc.getReverseProxy()
+	p2 := svc.getReverseProxy()
+	if p1 == nil || p1 != p2 {
+		t.Fatalf("expected single reused *httputil.ReverseProxy instance, got p1=%p p2=%p", p1, p2)
+	}
+	if p1.BufferPool == nil {
+		t.Fatal("expected shared 32 KiB BufferPool attached to remote ReverseProxy")
+	}
+
+	gw := newDesktopGateway(nil, nil, nil)
+	connID := gw.SetActiveSessionForTest(context.Background(), &Session{
+		Origin:    upstream.URL,
+		Transport: upstream.Client().Transport,
+		Context:   context.Background(),
+	})
+	svc.desktop = gw
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		if svc.RouteRemote(c) {
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+
+	for i := range 3 {
+		req := httptest.NewRequest(http.MethodGet, "http://localhost:17777/api/status?connection="+connID, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("iter %d: RouteRemote status = %d, body=%s", i, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), largeBody) {
+			t.Fatalf("iter %d: proxied payload truncated (len=%d)", i, w.Body.Len())
+		}
+		if svc.getReverseProxy() != p1 {
+			t.Fatal("ReverseProxy instance changed across RouteRemote requests")
+		}
+	}
+}
