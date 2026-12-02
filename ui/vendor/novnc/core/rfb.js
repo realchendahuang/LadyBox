@@ -147,6 +147,7 @@ export default class RFB extends EventTargetMixin {
 
         this._supportsContinuousUpdates = false;
         this._enabledContinuousUpdates = false;
+        this._continuousUpdatesPaused = false;
 
         this._supportsSetDesktopSize = false;
         this._screenID = 0;
@@ -439,6 +440,26 @@ export default class RFB extends EventTargetMixin {
         this._sock.off('open');
         if (this._rfbRSAAESAuthenticationState !== null) {
             this._rfbRSAAESAuthenticationState.disconnect();
+        }
+    }
+
+    setContinuousUpdates(enabled) {
+        const active = Boolean(enabled);
+        this._continuousUpdatesPaused = !active;
+        if (this._rfbConnectionState !== 'connected') {
+            return;
+        }
+        if (this._supportsContinuousUpdates || this._continuousUpdates) {
+            this._enabledContinuousUpdates = active;
+            RFB.messages.enableContinuousUpdates(this._sock, active, 0, 0,
+                                                 this._fbWidth, this._fbHeight);
+            if (active && this._fbWidth > 0 && this._fbHeight > 0) {
+                RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+                                             this._fbWidth, this._fbHeight);
+            }
+        } else if (active && this._fbWidth > 0 && this._fbHeight > 0) {
+            RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+                                         this._fbWidth, this._fbHeight);
         }
     }
 
@@ -2458,7 +2479,6 @@ export default class RFB extends EventTargetMixin {
         encs.push(encodings.pseudoEncodingCompressLevel0 + this._compressionLevel);
         if (this._fbDepth == 24) {
             encs.push(encodings.pseudoEncodingQOI);
-            encs.push(encodings.pseudoEncodingWEBP);
             encs.push(encodings.pseudoEncodingTreatLosslessLevel9);
             encs.push(encodings.pseudoEncodingDynamicQualityMinLevel5);
             encs.push(encodings.pseudoEncodingDynamicQualityMaxLevel9);
@@ -2823,7 +2843,7 @@ export default class RFB extends EventTargetMixin {
         switch (msgType) {
             case 0:  // FramebufferUpdate
                 ret = this._framebufferUpdate();
-                if (ret && !this._enabledContinuousUpdates) {
+                if (ret && !this._enabledContinuousUpdates && !this._continuousUpdatesPaused) {
                     RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
                                                  this._fbWidth, this._fbHeight);
                 }
@@ -2846,13 +2866,10 @@ export default class RFB extends EventTargetMixin {
                 first = !this._supportsContinuousUpdates;
                 this._supportsContinuousUpdates = true;
                 this._enabledContinuousUpdates = false;
-                if (first) {
+                if (first && !this._continuousUpdatesPaused) {
                     this._enabledContinuousUpdates = true;
                     this._updateContinuousUpdates();
                     Log.Info("Enabling continuous updates.");
-                } else {
-                    // FIXME: We need to send a framebufferupdaterequest here
-                    // if we add support for turning off continuous updates
                 }
                 return true;
 
@@ -3390,7 +3407,7 @@ export default class RFB extends EventTargetMixin {
         this._fbHeight = height;
 
         this._display.resize(this._fbWidth, this._fbHeight);
-        if (sizeChanged && this._display instanceof CageBrowserDisplay && this._rfbConnectionState === 'connected') {
+        if (sizeChanged && this._display instanceof CageBrowserDisplay && this._rfbConnectionState === 'connected' && !this._continuousUpdatesPaused) {
             // Refresh unchanged regions too, so the stretched preview is fully replaced.
             // The server answers a full request with its screen layout, which arrives
             // here again at the same size; asking once more would never stop.
@@ -3676,7 +3693,7 @@ RFB.messages = {
     enableContinuousUpdates(sock, enable, x, y, width, height) {
         sock.sQpush8(150); // msg-type
 
-        sock.sQpush8(enable);
+        sock.sQpush8(enable ? 1 : 0);
 
         sock.sQpush16(x);
         sock.sQpush16(y);

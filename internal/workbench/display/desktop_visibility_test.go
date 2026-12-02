@@ -153,3 +153,73 @@ func TestDesktopFailedRestoreReleasesItsViewer(t *testing.T) {
 		t.Fatal("viewer leaked after failure")
 	}
 }
+
+func TestBrowserViewActiveCountAndKnownShownFastPath(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	var apiCalls int
+	var failNext bool
+	guestAPI := &fakeGuestAPI{
+		fn: func(ctx context.Context, token, method, path string, body []byte) ([]byte, error) {
+			apiCalls++
+			if failNext {
+				return nil, errors.New("guest visibility failed")
+			}
+			return []byte(`{"ok":true}`), nil
+		},
+	}
+	svc := New(Deps{
+		Runtime:  rt,
+		GuestAPI: guestAPI,
+	})
+
+	if svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 0 {
+		t.Fatalf("initial active browser views = (%v, %d), want (false, 0)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+
+	failNext = true
+	if _, err := svc.AcquireBrowserView(); err == nil {
+		t.Fatal("expected failed visibility restore error")
+	}
+	if svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 0 {
+		t.Fatalf("after failed acquire active views = (%v, %d), want (false, 0)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+
+	failNext = false
+	callsBeforeFirst := apiCalls
+	rel1, err := svc.AcquireBrowserView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 1 {
+		t.Fatalf("after 1st acquire active views = (%v, %d), want (true, 1)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+	if apiCalls != callsBeforeFirst+1 {
+		t.Fatalf("expected 1 visibility API call on cold acquire, got %d", apiCalls-callsBeforeFirst)
+	}
+
+	// Second acquire while known && shown must take 0ms fast path with zero GuestAPI calls.
+	rel2, err := svc.AcquireBrowserView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 2 {
+		t.Fatalf("after 2nd acquire active views = (%v, %d), want (true, 2)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+	if apiCalls != callsBeforeFirst+1 {
+		t.Fatalf("known && shown fast path triggered unexpected visibility API call (total=%d)", apiCalls)
+	}
+
+	// Release first viewer (including duplicate release idempotency) -> count drops to 1.
+	rel1()
+	rel1()
+	if !svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 1 {
+		t.Fatalf("after 1st release active views = (%v, %d), want (true, 1)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+
+	// Release last viewer -> count immediately drops to 0 so idle_suspend is unblocked.
+	rel2()
+	if svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 0 {
+		t.Fatalf("after all releases active views = (%v, %d), want (false, 0)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+}

@@ -34,6 +34,7 @@ declare module "*novnc/core/rfb" {
     focus(options?: FocusOptions): void;
     blur(): void;
     disconnect(): void;
+    setContinuousUpdates(enabled: boolean): void;
     sendKey(keysym: number, code: string | null, down?: boolean): void;
     sendCtrlAltDel(): void;
     clipboardPasteFrom(text: string): void;

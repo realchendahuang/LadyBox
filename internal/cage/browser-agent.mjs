@@ -141,6 +141,7 @@ const flags = [
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--enforce-webrtc-ip-permission-check",
   "--disable-session-crashed-bubble",
+  "--num-raster-threads=2",
   windowSizeFlag,
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
   `--lang=${primaryBrowserLanguage}`,
