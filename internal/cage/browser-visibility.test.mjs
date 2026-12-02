@@ -71,3 +71,29 @@ test("a newer browser viewer restores a hide that is already running", async () 
   assert.equal(state, "fullscreen");
   assert.equal(visibility.saved.size, 0);
 });
+
+test("unminimizing under Openbox accepts immediate maximized state without 1s polling timeout", async () => {
+  let state = "fullscreen";
+  const visibility = new BrowserVisibility(async (method, input) => {
+    if (method === "Browser.getWindowForTarget") return { windowId: 1, bounds: { windowState: state } };
+    if (method === "Browser.getWindowBounds") return { bounds: { windowState: state } };
+    if (method === "Browser.setWindowBounds") {
+      if (state === "minimized" && input.bounds.windowState === "normal") {
+        // Openbox maps unminimized normal windows straight to maximized.
+        state = "maximized";
+      } else {
+        state = input.bounds.windowState;
+      }
+    }
+    return {};
+  }, () => ["one"]);
+
+  await visibility.set(false);
+  assert.equal(state, "minimized");
+
+  const t0 = performance.now();
+  await visibility.set(true);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(state, "fullscreen");
+  assert.ok(elapsedMs < 150, `expected fast wakeup (<150ms), took ${elapsedMs.toFixed(1)}ms`);
+});

@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import RFB from "../../../.generated/novnc/core/rfb.js";
 import { api } from "../../api";
 import { runtimeSocketURL } from "../../client-context";
@@ -10,6 +10,7 @@ import {
   prepareClipboardPaste,
   sendImage,
 } from "../../image-transfer";
+import { useReducedMotionActive } from "../../motion";
 import { BTN_PRIMARY } from "../../panel-ui";
 import {
   type DisplaySizeSync,
@@ -70,8 +71,38 @@ interface DisplayResizeHandle {
 interface RFBExtended extends RFB {
   focus: () => void;
   disconnect: () => void;
+  setContinuousUpdates: (enabled: boolean) => void;
   addEventListener: EventTarget["addEventListener"];
   cageWheelSink?: (wheel: unknown) => Promise<boolean>;
+}
+
+export const TAB_SWITCH_KEEPALIVE_MS = 2_500;
+export const WINDOW_BACKGROUND_KEEPALIVE_MS = 15_000;
+const RESUME_OVERLAY_GRACE_MS = 180;
+
+function captureCanvasSnapshot(source: HTMLCanvasElement | null): HTMLCanvasElement | null {
+  if (!source || source.width <= 0 || source.height <= 0) return null;
+  try {
+    const snapshot = source.ownerDocument.createElement("canvas");
+    snapshot.width = source.width;
+    snapshot.height = source.height;
+    snapshot.className = source.className;
+    snapshot.style.cssText = source.style.cssText;
+    snapshot.setAttribute("aria-hidden", "true");
+    const ctx = snapshot.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0);
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
+function releaseCanvasElement(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  canvas.remove();
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
 /**
@@ -118,27 +149,28 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
   ref,
 ) {
   const windowVisible = useWindowVisibility();
+  const reducedMotion = useReducedMotionActive();
   const lockResolution = Boolean(fixedResolution);
-  const [keepAliveVisible, setKeepAliveVisible] = useState(visible);
-  useEffect(() => {
-    if (!windowVisible) {
-      setKeepAliveVisible(false);
-      return undefined;
-    }
-    if (visible) {
-      setKeepAliveVisible(true);
-      return undefined;
-    }
-    // Brief 2.5s keepalive during quick tab switches inside a visible window to avoid KasmVNC re-handshake flicker.
-    const timer = setTimeout(() => setKeepAliveVisible(false), 2500);
-    return () => clearTimeout(timer);
-  }, [visible, windowVisible]);
-  const screenVisible = keepAliveVisible && windowVisible;
+  const streamingActive = visible && windowVisible;
+  const interactiveVisible = streamingActive && focused;
+  const [sessionActive, setSessionActive] = useState(() => streamingActive);
+  const [connection, setConnection] = useState<"connecting" | "connected" | "disconnected">(
+    "connecting",
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [sizeError, setSizeError] = useState(false);
+  const [hasResumeFrame, setHasResumeFrame] = useState(false);
+  const [suppressConnectingOverlay, setSuppressConnectingOverlay] = useState(false);
+
   const box = useRef<HTMLDivElement>(null);
+  const snapshotBox = useRef<HTMLDivElement>(null);
+  const snapshotCanvas = useRef<HTMLCanvasElement | null>(null);
   const rfb = useRef<RFBExtended | null>(null);
+  const streamingPaused = useRef(false);
   const input = useRef<RemoteInputController | null>(null);
   const current = useRef({
-    visible: screenVisible && focused,
+    visible: interactiveVisible,
+    streaming: streamingActive,
     keyboard,
     systemClipboard,
     tabId,
@@ -148,7 +180,8 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
   });
   const displayResize = useRef<DisplayResizeHandle | null>(null);
   current.current = {
-    visible: screenVisible && focused,
+    visible: interactiveVisible,
+    streaming: streamingActive,
     keyboard,
     systemClipboard,
     tabId,
@@ -157,11 +190,88 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
     zoom,
   };
   const failures = useRef(0);
-  const [connection, setConnection] = useState<"connecting" | "connected" | "disconnected">(
-    "connecting",
-  );
-  const [attempt, setAttempt] = useState(0);
-  const [sizeError, setSizeError] = useState(false);
+
+  const clearResumeSnapshot = useCallback(() => {
+    if (snapshotCanvas.current) {
+      releaseCanvasElement(snapshotCanvas.current);
+      snapshotCanvas.current = null;
+    }
+    setHasResumeFrame(false);
+    setSuppressConnectingOverlay(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (snapshotCanvas.current) {
+        releaseCanvasElement(snapshotCanvas.current);
+        snapshotCanvas.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (streamingActive) {
+      setSessionActive(true);
+      return undefined;
+    }
+    if (!sessionActive || connection !== "connected") {
+      setSessionActive(false);
+      return undefined;
+    }
+    void reducedMotion;
+    const delay = windowVisible ? TAB_SWITCH_KEEPALIVE_MS : WINDOW_BACKGROUND_KEEPALIVE_MS;
+    const timer = setTimeout(() => {
+      const liveCanvas = box.current?.querySelector("canvas") ?? null;
+      const captured = captureCanvasSnapshot(liveCanvas);
+      if (snapshotCanvas.current) {
+        releaseCanvasElement(snapshotCanvas.current);
+        snapshotCanvas.current = null;
+      }
+      if (captured && snapshotBox.current) {
+        snapshotBox.current.replaceChildren(captured);
+        snapshotCanvas.current = captured;
+        setHasResumeFrame(true);
+        setSuppressConnectingOverlay(!reducedMotion);
+      } else {
+        setHasResumeFrame(false);
+        setSuppressConnectingOverlay(false);
+      }
+      setConnection("connecting");
+      setSessionActive(false);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [streamingActive, windowVisible, sessionActive, connection, reducedMotion]);
+
+  useEffect(() => {
+    if (connection !== "connected") return;
+    if (!streamingActive) {
+      if (!streamingPaused.current) {
+        streamingPaused.current = true;
+        rfb.current?.setContinuousUpdates?.(false);
+      }
+      return;
+    }
+    if (streamingPaused.current) {
+      streamingPaused.current = false;
+      rfb.current?.setContinuousUpdates?.(true);
+      displayResize.current?.update();
+    }
+  }, [streamingActive, connection]);
+
+  useEffect(() => {
+    if (reducedMotion || connection !== "connecting" || !hasResumeFrame) {
+      setSuppressConnectingOverlay(false);
+      return undefined;
+    }
+    setSuppressConnectingOverlay(true);
+    if (!streamingActive) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setSuppressConnectingOverlay(false);
+    }, RESUME_OVERLAY_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [connection, hasResumeFrame, streamingActive, reducedMotion]);
 
   useEffect(() => {
     void zoom;
@@ -186,7 +296,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
 
   useEffect(() => {
     void attempt;
-    if (!screenVisible) return undefined;
+    if (!sessionActive) return undefined;
     const container = box.current;
     if (!container) return undefined;
     let disposed = false;
@@ -202,6 +312,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
 
     const retry = () => {
       if (disposed) return;
+      clearResumeSnapshot();
       setConnection("disconnected");
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(
@@ -235,6 +346,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
           options as ConstructorParameters<typeof RFB>[2],
         ) as RFBExtended;
         rfb.current = client;
+        streamingPaused.current = false;
         keys = guestKeys(client.sendKey.bind(client));
         client.sendKey = keys.sendKey;
         client.scaleViewport = true;
@@ -246,7 +358,12 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         client.addEventListener("connect", () => {
           if (disposed || !client) return;
           failures.current = 0;
+          clearResumeSnapshot();
           setConnection("connected");
+          if (!current.current.streaming && !streamingPaused.current) {
+            streamingPaused.current = true;
+            client.setContinuousUpdates?.(false);
+          }
 
           const resize = () => {
             if (disposed || !sizeSync || standardResLocked) return;
@@ -433,32 +550,40 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       keys?.stop();
       client?.disconnect();
       rfb.current = null;
+      streamingPaused.current = false;
     };
-  }, [attempt, screenVisible, lockResolution]);
+  }, [attempt, sessionActive, lockResolution, clearResumeSnapshot]);
 
   useEffect(() => {
-    if (!visible || !screenVisible || connection !== "connected") return undefined;
+    if (!visible || !sessionActive || connection !== "connected") return undefined;
     displayResize.current?.retry();
     const frameId = requestAnimationFrame(() => {
       displayResize.current?.retry();
     });
     return () => cancelAnimationFrame(frameId);
-  }, [visible, screenVisible, connection]);
+  }, [visible, sessionActive, connection]);
 
   useEffect(() => {
-    if (focused && screenVisible && connection === "connected") {
+    if (focused && streamingActive && connection === "connected") {
       const timer = setTimeout(() => {
         if (!document.activeElement?.closest(".chrome")) rfb.current?.focus();
       }, 80);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [focused, screenVisible, connection]);
+  }, [focused, streamingActive, connection]);
 
   return (
     <div
       className={`remote-view absolute inset-0 ${visible ? "" : "concealed invisible pointer-events-none -z-10"}`}
     >
+      <div
+        aria-hidden="true"
+        className={`remote-canvas-snapshot pointer-events-none absolute inset-0 flex items-center justify-center ${
+          hasResumeFrame && (connection !== "connected" || !sessionActive) ? "" : "hidden"
+        }`}
+        ref={snapshotBox}
+      />
       <div
         className="remote-canvas h-full w-full flex items-center justify-center outline-none [&_.remote-text-input]:outline-none [&_.remote-text-input]:border-0 [&_.remote-text-input]:ring-0 [&_.remote-text-input:focus]:outline-none [&_.remote-text-input:focus-visible]:outline-none [&_canvas:focus]:outline-none [&_canvas:focus-visible]:outline-none"
         ref={box}
@@ -479,11 +604,23 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         </div>
       )}
       {connection !== "connected" && (
-        <div className="view-overlay absolute inset-0 flex flex-col items-center justify-center bg-paper text-ink">
+        <div
+          className={`view-overlay absolute inset-0 flex flex-col items-center justify-center text-ink ${
+            suppressConnectingOverlay
+              ? "opacity-0 pointer-events-none"
+              : hasResumeFrame && connection === "connecting"
+                ? "bg-paper/85 backdrop-blur-[1px]"
+                : "bg-paper"
+          } ${reducedMotion ? "" : "transition-opacity duration-150"}`}
+        >
           <RefreshCw
             size={18}
             strokeWidth={1.5}
-            className={connection === "connecting" ? "spin text-muted" : "text-muted"}
+            className={
+              connection === "connecting" && windowVisible && !reducedMotion
+                ? "spin text-muted"
+                : "text-muted"
+            }
           />
           <h3 className="font-serif text-md font-medium text-strong mt-3 mb-1">
             {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}

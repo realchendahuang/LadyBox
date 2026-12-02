@@ -445,3 +445,74 @@ func TestVNCBackpressureTimerReuseAndStallTimeout(t *testing.T) {
 		t.Fatal("expected stalled bounded input queue to time out and close VNC session")
 	}
 }
+
+type overlapGuestDialer struct {
+	fakeGuestExecutor
+	dialEntered chan struct{}
+	allowDial   chan struct{}
+}
+
+func (d *overlapGuestDialer) DialGuestTCP(ctx context.Context, _ string) (net.Conn, error) {
+	close(d.dialEntered)
+	select {
+	case <-d.allowDial:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	a, b := net.Pipe()
+	go func() {
+		_, _ = io.Copy(io.Discard, b)
+	}()
+	return a, nil
+}
+
+func TestVNCOverlapsColdVisibilityWakeupWithGuestDialAndTracksActiveViews(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+
+	dialer := &overlapGuestDialer{
+		dialEntered: make(chan struct{}),
+		allowDial:   make(chan struct{}),
+	}
+	visibilityEntered := make(chan struct{})
+	guestAPI := &fakeGuestAPI{
+		fn: func(ctx context.Context, token, method, path string, body []byte) ([]byte, error) {
+			if path == "/visibility" && strings.Contains(string(body), `"visible":true`) {
+				close(visibilityEntered)
+				// Prove DialGuestTCP started concurrently while /visibility is still in flight.
+				awaitSignal(t, dialer.dialEntered)
+				close(dialer.allowDial)
+			}
+			return []byte(`{"ok":true}`), nil
+		},
+	}
+
+	svc := New(Deps{Runtime: rt, Guest: dialer, GuestAPI: guestAPI})
+	const secret = "session-secret"
+	server := httptest.NewServer(newTestRouter(rt, svc, secret))
+	rt.setOrigin(server.URL)
+	defer server.Close()
+
+	headers := http.Header{
+		"Origin": {server.URL},
+		"Cookie": {(&http.Cookie{Name: core.SessionCookieName(server.URL), Value: secret}).String()},
+	}
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/vnc"
+	ws, _, err := websocket.DefaultDialer.Dial(wsURL, headers)
+	if err != nil {
+		t.Fatalf("ws dial /api/vnc failed: %v", err)
+	}
+	awaitSignal(t, visibilityEntered)
+	if !svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 1 {
+		t.Fatalf("expected active browser view during live VNC session, got (%v, %d)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+
+	_ = ws.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for svc.HasActiveBrowserViews() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 0 {
+		t.Fatalf("expected active browser views to drop to 0 on WS close, got (%v, %d)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+}

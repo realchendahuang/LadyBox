@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -48,24 +49,64 @@ func (s *Service) vnc(c *gin.Context) {
 		core.AbortError(c, http.StatusConflict, "环境尚未就绪")
 		return
 	}
+
+	const address = "127.0.0.1:15900"
+	dialer, ok := s.deps.Guest.(core.GuestTCPDialer)
+	if !ok || s.browserViews.isKnownShown() {
+		release, err := s.AcquireBrowserView()
+		if err != nil {
+			core.RequestError(c, s.logger, err)
+			return
+		}
+		defer release()
+		if !ok {
+			core.AbortError(c, http.StatusBadGateway, "隔离环境画面通道未就绪")
+			return
+		}
+		remote, err := dialer.DialGuestTCP(c.Request.Context(), address)
+		if err != nil || remote == nil {
+			core.AbortError(c, http.StatusBadGateway, "画面连接暂时不可用")
+			return
+		}
+		defer remote.Close()
+		s.StreamVNC(c, remote, remote, func() { _ = remote.Close() })
+		return
+	}
+
+	// Cold / deep-background wakeup: overlap guest browser visibility restoration
+	// (:18500 /visibility) with Vsock TCP dial (:15900) to avoid serializing their RTTs.
+	dialCtx, cancelDial := context.WithCancel(c.Request.Context())
+	defer cancelDial()
+	type dialResult struct {
+		conn net.Conn
+		err  error
+	}
+	dialCh := make(chan dialResult, 1)
+	go func() {
+		conn, err := dialer.DialGuestTCP(dialCtx, address)
+		dialCh <- dialResult{conn: conn, err: err}
+	}()
+
 	release, err := s.AcquireBrowserView()
 	if err != nil {
+		cancelDial()
+		if res := <-dialCh; res.conn != nil {
+			_ = res.conn.Close()
+		}
 		core.RequestError(c, s.logger, err)
 		return
 	}
 	defer release()
 
-	address := "127.0.0.1:15900"
-	dialer, ok := s.deps.Guest.(core.GuestTCPDialer)
-	if !ok {
-		core.AbortError(c, http.StatusBadGateway, "隔离环境画面通道未就绪")
-		return
-	}
-	remote, err := dialer.DialGuestTCP(c.Request.Context(), address)
-	if err != nil || remote == nil {
+	res := <-dialCh
+	if res.err != nil || res.conn == nil {
+		if res.conn != nil {
+			_ = res.conn.Close()
+		}
 		core.AbortError(c, http.StatusBadGateway, "画面连接暂时不可用")
 		return
 	}
+	remote := res.conn
 	defer remote.Close()
 	s.StreamVNC(c, remote, remote, func() { _ = remote.Close() })
 }
