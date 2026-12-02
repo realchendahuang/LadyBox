@@ -123,6 +123,10 @@ func createStack(configuration *types.Configuration, endpoint stack.LinkEndpoint
 		},
 	})
 
+	if err := configureTCPStack(s); err != nil {
+		return nil, err
+	}
+
 	if err := s.CreateNIC(1, endpoint); err != nil {
 		return nil, errors.New(err.String())
 	}
@@ -155,4 +159,49 @@ func createStack(configuration *types.Configuration, endpoint stack.LinkEndpoint
 	})
 
 	return s, nil
+}
+
+func configureTCPStack(s *stack.Stack) error {
+	const (
+		tcpMinBufferSize     = 4 << 10 // 4 KiB
+		tcpDefaultBufferSize = 1 << 20 // 1 MiB
+		tcpMaxBufferSize     = 4 << 20 // 4 MiB
+	)
+	sendRange := tcpip.TCPSendBufferSizeRangeOption{
+		Min:     tcpMinBufferSize,
+		Default: tcpDefaultBufferSize,
+		Max:     tcpMaxBufferSize,
+	}
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &sendRange); err != nil {
+		return fmt.Errorf("set tcp send buffer range: %s", err)
+	}
+	recvRange := tcpip.TCPReceiveBufferSizeRangeOption{
+		Min:     tcpMinBufferSize,
+		Default: tcpDefaultBufferSize,
+		Max:     tcpMaxBufferSize,
+	}
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &recvRange); err != nil {
+		return fmt.Errorf("set tcp receive buffer range: %s", err)
+	}
+	sack := tcpip.TCPSACKEnabled(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); err != nil {
+		return fmt.Errorf("enable tcp sack: %s", err)
+	}
+	moderate := tcpip.TCPModerateReceiveBufferOption(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); err != nil {
+		return fmt.Errorf("enable tcp moderate receive buffer: %s", err)
+	}
+	recovery := tcpip.TCPRecovery(tcpip.TCPRACKLossDetection)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); err != nil {
+		return fmt.Errorf("set tcp rack recovery: %s", err)
+	}
+	delay := tcpip.TCPDelayEnabled(false)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &delay); err != nil {
+		return fmt.Errorf("set tcp nodelay: %s", err)
+	}
+	cc := tcpip.CongestionControlOption("cubic")
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &cc); err != nil {
+		return fmt.Errorf("set tcp cubic congestion control: %s", err)
+	}
+	return nil
 }

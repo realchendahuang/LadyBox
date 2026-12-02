@@ -4,7 +4,10 @@ package vzengine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
@@ -273,6 +277,28 @@ func pipeBidirectional(a, b net.Conn) {
 	wg.Wait()
 }
 
+const vsockReaderBufferSize = 4096
+
+var vsockReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(nil, vsockReaderBufferSize)
+	},
+}
+
+func acquireVsockReader(r io.Reader) *bufio.Reader {
+	br := vsockReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br
+}
+
+func releaseVsockReader(br *bufio.Reader) {
+	if br == nil {
+		return
+	}
+	br.Reset(nil)
+	vsockReaderPool.Put(br)
+}
+
 // DialVsockViaHASock opens a direct raw stream to guest AF_VSOCK port via ha.sock.
 func DialVsockViaHASock(ctx context.Context, haSockPath string, port uint32) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
@@ -290,20 +316,23 @@ func DialVsockViaHASock(ctx context.Context, haSockPath string, port uint32) (ne
 		_ = raw.Close()
 		return nil, err
 	}
-	br := bufio.NewReader(raw)
+	br := acquireVsockReader(raw)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
+		releaseVsockReader(br)
 		_ = raw.Close()
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
+		releaseVsockReader(br)
 		_ = raw.Close()
 		return nil, fmt.Errorf("vsock connect port %d rejected (%d): %s", port, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
+	_ = resp.Body.Close()
 	_ = raw.SetDeadline(time.Time{})
-	return &bufferedConn{Conn: raw, r: br}, nil
+	return newBufferedConn(raw, br, true), nil
 }
 
 // DialGuestTCPViaVsock opens a direct stream to guest loopback address (e.g.
@@ -323,19 +352,44 @@ func DialGuestTCPViaVsock(ctx context.Context, haSockPath, guestAddr string) (ne
 		_ = conn.Close()
 		return nil, err
 	}
-	br := bufio.NewReader(conn)
+	br := acquireVsockReader(conn)
 	line, err := br.ReadString('\n')
 	if err != nil {
+		releaseVsockReader(br)
 		_ = conn.Close()
 		return nil, err
 	}
 	line = strings.TrimSpace(line)
 	if line != "OK" {
+		releaseVsockReader(br)
 		_ = conn.Close()
 		return nil, fmt.Errorf("guest vsock dial %s failed: %s", guestAddr, line)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return &bufferedConn{Conn: conn, r: br}, nil
+	return newBufferedConn(conn, br, true), nil
+}
+
+type vsockHASockContextKey struct{}
+
+var vsockControlHTTPClient = &http.Client{
+	Timeout: 5 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     30 * time.Second,
+		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			sockPath, _ := dialCtx.Value(vsockHASockContextKey{}).(string)
+			if sockPath == "" {
+				return nil, errors.New("missing ha.sock path in request context")
+			}
+			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dialCtx, "unix", sockPath)
+		},
+	},
+}
+
+func vsockControlEndpointURL(haSockPath, requestPath string) string {
+	sum := sha256.Sum256([]byte(haSockPath))
+	return "http://" + hex.EncodeToString(sum[:16]) + ".vz-hostagent" + requestPath
 }
 
 // SetVsockReverseTarget updates the host target for Guest->Host vsock:18970 via ha.sock.
@@ -346,19 +400,14 @@ func SetVsockReverseTarget(ctx context.Context, haSockPath, hostAddr string) err
 	if err != nil {
 		return err
 	}
-	tr := &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dialCtx, "unix", haSockPath)
-		},
-	}
-	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/vsock/reverse-target", strings.NewReader(string(payload)))
+	reqCtx := context.WithValue(ctx, vsockHASockContextKey{}, haSockPath)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, vsockControlEndpointURL(haSockPath, "/v1/vsock/reverse-target"), bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
+	req.Host = "vz-hostagent"
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	resp, err := vsockControlHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -367,14 +416,88 @@ func SetVsockReverseTarget(ctx context.Context, haSockPath, hostAddr string) err
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("set vsock reverse target failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
 }
 
 type bufferedConn struct {
 	net.Conn
-	r *bufio.Reader
+	direct atomic.Bool
+	mu     sync.Mutex
+	r      *bufio.Reader
+	pooled bool
+}
+
+func newBufferedConn(conn net.Conn, br *bufio.Reader, pooled bool) *bufferedConn {
+	if bc, ok := conn.(*bufferedConn); ok && bc.direct.Load() {
+		conn = bc.Conn
+	}
+	if br == nil || br.Buffered() == 0 {
+		if pooled && br != nil {
+			releaseVsockReader(br)
+		}
+		c := &bufferedConn{Conn: conn}
+		c.direct.Store(true)
+		return c
+	}
+	return &bufferedConn{
+		Conn:   conn,
+		r:      br,
+		pooled: pooled,
+	}
+}
+
+func (c *bufferedConn) releaseReaderLocked() {
+	if c.r != nil {
+		if c.pooled {
+			releaseVsockReader(c.r)
+		} else {
+			c.r.Reset(nil)
+		}
+		c.r = nil
+		c.pooled = false
+	}
+	c.direct.Store(true)
 }
 
 func (c *bufferedConn) Read(p []byte) (int, error) {
-	return c.r.Read(p)
+	if c.direct.Load() {
+		return c.Conn.Read(p)
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	c.mu.Lock()
+	if c.r == nil {
+		c.mu.Unlock()
+		return c.Conn.Read(p)
+	}
+	if c.r.Buffered() == 0 {
+		c.releaseReaderLocked()
+		c.mu.Unlock()
+		return c.Conn.Read(p)
+	}
+	// Because c.r.Buffered() > 0 and len(p) > 0, bufio.Reader.Read copies strictly
+	// from its internal buffer slice without blocking on c.Conn.Read.
+	n, err := c.r.Read(p)
+	if c.r.Buffered() == 0 {
+		c.releaseReaderLocked()
+	}
+	c.mu.Unlock()
+	return n, err
+}
+
+func (c *bufferedConn) Close() error {
+	err := c.Conn.Close()
+	c.mu.Lock()
+	c.releaseReaderLocked()
+	c.mu.Unlock()
+	return err
+}
+
+func (c *bufferedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
 }

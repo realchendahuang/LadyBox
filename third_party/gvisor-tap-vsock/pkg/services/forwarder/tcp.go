@@ -17,10 +17,13 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 )
 
-const linkLocalSubnet = "169.254.0.0/16"
+const (
+	linkLocalSubnet = "169.254.0.0/16"
+	maxInFlightTCP  = 512
+)
 
 func TCP(s *stack.Stack, nat map[tcpip.Address]tcpip.Address, natLock *sync.Mutex, ec2MetadataAccess bool, outbound types.Outbound, dialers ...types.DialContext) *tcp.Forwarder {
-	return tcp.NewForwarder(s, 0, 10, func(r *tcp.ForwarderRequest) {
+	return tcp.NewForwarder(s, 0, maxInFlightTCP, func(r *tcp.ForwarderRequest) {
 		localAddress := r.ID().LocalAddress
 
 		if (!ec2MetadataAccess) && linkLocal().Contains(localAddress) {

@@ -70,13 +70,39 @@ func (s *Service) vnc(c *gin.Context) {
 	s.StreamVNC(c, remote, remote, func() { _ = remote.Close() })
 }
 
-const vncStreamBufferSize = 128 << 10 // 128 KiB pooled VNC frame buffer
+const (
+	vncStreamBufferSize          = 128 << 10 // 128 KiB pooled VNC frame buffer
+	vncMaxQueuedInputBytes       = 8 << 20
+	vncInputStallTimeout         = time.Second
+	vncWriteDeadlineWindow       = 10 * time.Second
+	vncWriteDeadlineRefreshFloor = 5 * time.Second
+)
 
 var vncStreamBufPool = sync.Pool{
 	New: func() any {
 		b := make([]byte, vncStreamBufferSize)
 		return &b
 	},
+}
+
+func newStoppedVNCTimer() *time.Timer {
+	t := time.NewTimer(time.Hour)
+	stopVNCTimer(t)
+	return t
+}
+
+func stopVNCTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func resetVNCTimer(t *time.Timer, d time.Duration) {
+	stopVNCTimer(t)
+	t.Reset(d)
 }
 
 // StreamVNC bridges a WebSocket client connection to a bidirectional RFB transport,
@@ -137,10 +163,15 @@ func (s *Service) StreamVNC(c *gin.Context, reader io.Reader, writer io.Writer, 
 		bufPtr := vncStreamBufPool.Get().(*[]byte)
 		defer vncStreamBufPool.Put(bufPtr)
 		buf := *bufPtr
+		var writeDeadline time.Time
 		for {
 			n, readErr := reader.Read(buf)
 			if n > 0 {
-				_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				now := time.Now()
+				if writeDeadline.IsZero() || writeDeadline.Sub(now) < vncWriteDeadlineRefreshFloor {
+					writeDeadline = now.Add(vncWriteDeadlineWindow)
+					_ = ws.SetWriteDeadline(writeDeadline)
+				}
 				if writeErr := ws.WriteMessage(websocket.BinaryMessage, buf[:n]); writeErr != nil {
 					return writeErr
 				}
@@ -151,26 +182,36 @@ func (s *Service) StreamVNC(c *gin.Context, reader io.Reader, writer io.Writer, 
 		}
 	})
 
+	inputTimer := newStoppedVNCTimer()
+	defer stopVNCTimer(inputTimer)
+
 	for {
 		kind, data, readErr := ws.ReadMessage()
 		if readErr != nil {
 			return
 		}
 		if kind == websocket.BinaryMessage {
-			if queuedBytes.Add(int64(len(data))) > 8<<20 {
+			if queuedBytes.Add(int64(len(data))) > vncMaxQueuedInputBytes {
 				s.logger.Warn("input byte limit reached", slog.String("source", "display-transport"))
 				return
 			}
-			// Allow short input bursts to drain. A stalled guest still has a
-			// bounded queue and cannot hide a client disconnect indefinitely.
-			timer := time.NewTimer(time.Second)
+			// Fast path: enqueue immediately with zero allocations and zero timer
+			// resets whenever the bounded input channel has room.
 			select {
 			case input <- data:
-				timer.Stop()
+				continue
+			default:
+			}
+			// Allow short input bursts to drain. A stalled guest still has a
+			// bounded queue and cannot hide a client disconnect indefinitely.
+			resetVNCTimer(inputTimer, vncInputStallTimeout)
+			select {
+			case input <- data:
+				stopVNCTimer(inputTimer)
 			case <-gctx.Done():
-				timer.Stop()
+				stopVNCTimer(inputTimer)
 				return
-			case <-timer.C:
+			case <-inputTimer.C:
 				s.logger.Warn("input stalled: bounded queue did not drain", slog.String("source", "display-transport"))
 				return
 			}
