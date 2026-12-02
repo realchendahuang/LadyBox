@@ -30,6 +30,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -484,27 +485,29 @@ func run() int {
 		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", "24", "--preinstall=node,python,chromium,gh,claude,code-server,code-claude"}, args[1:]...)
 	}
 	if args[0] == "up" || args[0] == "login" {
-		result := cli.MainContext(ctx, []string{"run", "true"}, cli.Stdio())
+		sanitizeVerifiedExitProbeForCLI(profile)
+		result := ensureEnvironmentUp(ctx, profile, state)
 		if result != 0 {
 			return result
 		}
-		if err := workbench.StartGuestServices(ctx, path, os.Stdout, os.Stderr); err != nil {
+		if err := startGuestServicesFn(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
 		fmt.Println("LadyBox local services are ready. Open LadyBox or run ladybox desktop to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
 		if args[0] == "login" {
-			return cli.MainContext(ctx, []string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
+			return cliMainContextFn(ctx, []string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
 		}
 		return 0
 	}
 	if args[0] == "update-tools" {
-		if result := cli.MainContext(ctx, []string{"run", "true"}, cli.Stdio()); result != 0 {
+		sanitizeVerifiedExitProbeForCLI(profile)
+		if result := ensureEnvironmentUp(ctx, profile, state); result != 0 {
 			return result
 		}
 		if err := workbench.RunMaintenanceScript(ctx, path, cage.ToolsUpdateScript(), os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
-		if err := workbench.StartGuestServices(ctx, path, os.Stdout, os.Stderr); err != nil {
+		if err := startGuestServicesFn(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -538,7 +541,218 @@ func failUsage(err error) int {
 	return 2
 }
 
-var cliJobIDRe = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+const verifiedExitProbeEnv = "LADYBOX_VERIFIED_EXIT_PROBE"
+
+var (
+	cliJobIDRe           = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+	cliMainContextFn     = cli.MainContext
+	startGuestServicesFn = workbench.StartGuestServices
+	vzEngineStartFn      = func(ctx context.Context, engine *vzengine.Engine, name string, log io.Writer) error {
+		return engine.Start(ctx, name, log)
+	}
+)
+
+func sanitizeVerifiedExitProbeForCLI(profile string) {
+	if os.Getenv(verifiedExitProbeEnv) == "" {
+		return
+	}
+	var rec *core.ControlFile
+	if client, err := core.OpenController(profile); err == nil {
+		copyRec := client.Record
+		rec = &copyRec
+		client.Close()
+	}
+	if !isControllerManagedChild(rec) {
+		os.Unsetenv(verifiedExitProbeEnv)
+	}
+}
+
+func lockEnvironmentVM(ctx context.Context, stateDir, name string) (func(), error) {
+	lockDir := filepath.Join(stateDir, "locks")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(lockDir, name), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			_ = f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func sameEnvironmentHostPath(a, b string) bool {
+	na := paths.Host(filepath.Clean(a))
+	nb := paths.Host(filepath.Clean(b))
+	if paths.Equal(na, nb) {
+		return true
+	}
+	ra, ea := paths.Resolve(a)
+	rb, eb := paths.Resolve(b)
+	if ea == nil && ra != "" && paths.Equal(paths.Host(ra), nb) {
+		return true
+	}
+	if eb == nil && rb != "" && paths.Equal(na, paths.Host(rb)) {
+		return true
+	}
+	return ea == nil && eb == nil && ra != "" && rb != "" && paths.Equal(paths.Host(ra), paths.Host(rb))
+}
+
+func instHasPrimaryTransferMount(profile, directory string, inst *vzengine.InstanceState) bool {
+	if inst == nil || inst.MountType != "virtiofs" || len(inst.Mounts) == 0 {
+		return false
+	}
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(profile); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
+	wantPrimaryMP := strings.TrimRight(workHome, "/") + "/Workspace"
+	legacyMP := core.GuestPath(directory)
+	for _, m := range inst.Mounts {
+		if !m.Writable {
+			continue
+		}
+		mpOK := m.MountPoint == wantPrimaryMP || m.MountPoint == legacyMP
+		if mpOK && sameEnvironmentHostPath(m.Location, directory) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPendingProjectRevoke(profile string) bool {
+	raw, err := os.ReadFile(filepath.Join(profile, "projects.json"))
+	if err != nil {
+		return false
+	}
+	var saved struct {
+		PendingRevoke []string `json:"pending_revoke"`
+	}
+	if json.Unmarshal(raw, &saved) != nil {
+		return false
+	}
+	return len(saved.PendingRevoke) > 0
+}
+
+func allConfiguredProjectsInStaticMounts(profile string, inst *vzengine.InstanceState) bool {
+	var saved struct {
+		Paths []string `json:"paths"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(profile, "projects.json")); err == nil {
+		_ = json.Unmarshal(raw, &saved)
+	}
+	var prefs struct {
+		Workspace string `json:"workspace"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(profile, "workbench.json")); err == nil {
+		_ = json.Unmarshal(raw, &prefs)
+	}
+	candidates := append(saved.Paths, prefs.Workspace)
+	for _, rawPath := range candidates {
+		p := strings.TrimSpace(rawPath)
+		if p == "" {
+			continue
+		}
+		fi, err := os.Stat(p)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		matched := false
+		for _, m := range inst.Mounts {
+			if m.Writable && sameEnvironmentHostPath(m.Location, p) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func regularFileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
+
+// ensureEnvironmentUp ensures this profile's persistent VZ instance is running
+// without spawning redundant `ssh true` round-trips when native VZ/vsock is ready.
+func ensureEnvironmentUp(ctx context.Context, profile, stateDir string) int {
+	directory := cage.EnvironmentDir(profile)
+	targetName := cage.InstanceName(profile, directory)
+
+	unlock, lockErr := lockEnvironmentVM(ctx, stateDir, targetName)
+	if lockErr != nil {
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	engine := vzengine.NewEngine(filepath.Join(stateDir, "lima"), stateDir)
+	instances, err := engine.List(ctx)
+	if err != nil {
+		unlock()
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	var target *vzengine.InstanceState
+	for _, inst := range instances {
+		if inst.Name == targetName {
+			target = inst
+			continue
+		}
+		if inst.Status == "Running" {
+			unlock()
+			return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+		}
+	}
+
+	if target == nil || target.ConfigErr != nil || target.Orphaned || !instHasPrimaryTransferMount(profile, directory, target) {
+		unlock()
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	if target.Status == "Running" {
+		unlock()
+		if target.VsockReady {
+			return 0
+		}
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	if target.Status == "Stopped" {
+		hasFileMounts := regularFileExists(filepath.Join(stateDir, "file-mounts."+targetName))
+		hasSuspendImage := regularFileExists(filepath.Join(target.Dir, vzengine.SuspendStateFile)) &&
+			regularFileExists(filepath.Join(target.Dir, vzengine.SuspendMetaFile))
+		coldBootReady := len(target.AdditionalDisks) > 0 && allConfiguredProjectsInStaticMounts(profile, target)
+		if !hasPendingProjectRevoke(profile) && !hasFileMounts && (hasSuspendImage || coldBootReady) {
+			startErr := vzEngineStartFn(ctx, engine, targetName, os.Stdout)
+			unlock()
+			if startErr != nil {
+				return fail(startErr)
+			}
+			return 0
+		}
+	}
+
+	unlock()
+	return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+}
 
 func isControllerManagedChild(rec *core.ControlFile) bool {
 	if rec != nil && rec.PID > 0 && os.Getppid() == rec.PID {

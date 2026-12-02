@@ -72,6 +72,23 @@ func (s *Service) invokeCage(args ...string) error {
 	return s.runCage(args...)
 }
 
+func (s *Service) invokeCageUpWithVerifiedProbe(token string) error {
+	prev, hadPrev := os.LookupEnv(verifiedExitProbeEnv)
+	if token != "" {
+		_ = os.Setenv(verifiedExitProbeEnv, token)
+	} else {
+		_ = os.Unsetenv(verifiedExitProbeEnv)
+	}
+	defer func() {
+		if hadPrev {
+			_ = os.Setenv(verifiedExitProbeEnv, prev)
+		} else {
+			_ = os.Unsetenv(verifiedExitProbeEnv)
+		}
+	}()
+	return s.invokeCage("up")
+}
+
 // StartEnvironment starts the configured guest environment, optionally syncing timezone/locale.
 func (s *Service) StartEnvironment(syncTimezone bool) error {
 	if s.deps.Display != nil {
@@ -139,6 +156,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 			}
 		}
 	}
+	var verifiedProbeToken string
 	if hasManagedProxy {
 		s.mu.Lock()
 		preferences := s.preferences
@@ -147,8 +165,12 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		s.SetMessage("正在验证代理出口…")
 		var loc core.Location
 		var probeErr error
+		var probeVerifiedAt time.Time
 		if s.deps.Proxy != nil {
 			loc, probeErr = s.deps.Proxy.ProbeLocation(s.OperationContext(), cfg)
+			if probeErr == nil {
+				probeVerifiedAt = maintenanceNowFn()
+			}
 		}
 		if s.OperationContext().Err() != nil {
 			return s.OperationContext().Err()
@@ -190,6 +212,14 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		} else if probeErr != nil {
 			s.SetMessage("代理出口无法通过检查，正在启动离线环境…")
 		}
+		if s.deps.Proxy != nil && probeErr == nil && loc.IP != "" {
+			observed := exitLocation(loc)
+			if within, _ := cfg.ExitPolicy.Evaluate(loc.IP, &observed); within == cage.CheckPassed {
+				if tok, tokErr := encodeVerifiedExitProbe(cfg, loc.IP, loc.CountryCode, probeVerifiedAt, s.jobs.execution().id); tokErr == nil {
+					verifiedProbeToken = tok
+				}
+			}
+		}
 	}
 	if _, err = os.Stat(filepath.Join(s.profile, "state", ".agent-vm-base-version")); os.IsNotExist(err) {
 		s.SetMessage("首次准备 Linux 环境与开发工具，可能需要数分钟…")
@@ -202,7 +232,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		defer job.setSetupProgress(nil)
 	}
 	s.SetMessage("正在启动浏览器与共享文件…")
-	if err = s.invokeCage("up"); err != nil {
+	if err = s.invokeCageUpWithVerifiedProbe(verifiedProbeToken); err != nil {
 		return err
 	}
 	s.clearPendingRevokedProjects()

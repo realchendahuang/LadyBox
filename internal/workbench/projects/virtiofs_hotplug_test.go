@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -13,9 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -1472,5 +1476,250 @@ func TestOnProjectsChangedCallbackFiredOnRemoveAndSave(t *testing.T) {
 	removeProjectRequest(t, h, a, http.StatusOK)
 	if len(calls) != 2 || !slices.Equal(calls[1], []string{a, b}) {
 		t.Fatalf("expected OnProjectsChanged([a b]) on group remove, got %v", calls)
+	}
+}
+
+type customInstDirGuest struct {
+	*fakeGuest
+	instDir string
+}
+
+func (g *customInstDirGuest) InstanceDir() string {
+	return g.instDir
+}
+
+func TestHotplugAndParentBindPreferVsockRPCAndFallbackToSSH(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "lb-hpv-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, vzengine.HostAgentSock)
+
+	h := newProjectsHarness(t)
+	h.rt.SetReady(true)
+	// Create a guestprofile so resolveGuestWorkUser() resolves a custom work username ("alice99").
+	if _, err := guestprofile.CreateForPlatform(h.profile, guestprofile.Options{
+		Username:        "alice99",
+		BrowserUsername: "clairew35",
+	}, "linux"); err != nil {
+		t.Fatal(err)
+	}
+	// Do NOT set hotplugClientOverride: exercise the real production ha.sock + AF_VSOCK RPC path!
+	h.service.deps.Guest = &customInstDirGuest{fakeGuest: h.guest, instDir: sockDir}
+
+	pool := newFakeHotplugClient(16)
+	var vsockEnabled atomic.Bool
+	vsockEnabled.Store(true)
+	var failGitProtect atomic.Bool
+
+	var mu sync.Mutex
+	mountedDirs := map[string]string{}
+	var vsockScripts []string
+	var sshMountOrUmountCalls int
+
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "sub-app")
+	for _, dir := range []string{
+		filepath.Join(parent, ".git", "hooks"),
+		filepath.Join(child, ".git", "hooks"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parentGuest := h.service.CLIWorkspace(parent)
+	childGuest := h.service.CLIWorkspace(child)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/virtiofs/slots", func(w http.ResponseWriter, r *http.Request) {
+		st, _ := pool.Slots(r.Context())
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(st)
+	})
+	mux.HandleFunc("/v1/virtiofs/mount", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			HostPath string `json:"host_path"`
+			ReadOnly bool   `json:"read_only"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		tag, err := pool.Mount(r.Context(), req.HostPath, req.ReadOnly)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"tag": tag})
+	})
+	mux.HandleFunc("/v1/virtiofs/unmount", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Tag      string `json:"tag"`
+			HostPath string `json:"host_path"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if err := pool.Unmount(r.Context(), req.Tag, req.HostPath); err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("/v1/vsock/connect", func(w http.ResponseWriter, r *http.Request) {
+		if !vsockEnabled.Load() {
+			http.Error(w, "vsock unavailable", http.StatusBadGateway)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", http.StatusInternalServerError)
+			return
+		}
+		conn, bufRW, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = bufRW.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+		if err := bufRW.Flush(); err != nil {
+			return
+		}
+		// Serve one NDJSON RPC stream inspecting the incoming "exec" request.
+		dec := json.NewDecoder(io.MultiReader(bufRW.Reader, conn))
+		enc := json.NewEncoder(conn)
+		for {
+			var rpcReq guestd.Request
+			if err := dec.Decode(&rpcReq); err != nil {
+				return
+			}
+			var execReq guestd.ExecRequest
+			_ = json.Unmarshal(rpcReq.Params, &execReq)
+			script := execReq.Script
+
+			mu.Lock()
+			vsockScripts = append(vsockScripts, script)
+			var res guestd.ExecResult
+			switch {
+			case failGitProtect.Load():
+				res = guestd.ExecResult{
+					Code:   42,
+					Stderr: []byte("WS_GIT_PROTECT_ERR: refusing symlink at .git/hooks\n"),
+				}
+			case strings.Contains(script, " _ hotplug ") && strings.Contains(script, parentGuest):
+				mountedDirs[parentGuest] = "ladybox-hot-00"
+			case strings.Contains(script, " _ bind ") && strings.Contains(script, childGuest):
+				mountedDirs[childGuest] = "ladybox-hot-00[/sub-app]"
+			case strings.Contains(script, "unmount_tree") && !strings.Contains(script, "mount --move"):
+				if strings.Contains(script, childGuest) {
+					delete(mountedDirs, childGuest)
+				}
+				if strings.Contains(script, parentGuest) {
+					delete(mountedDirs, parentGuest)
+				}
+			}
+			mu.Unlock()
+
+			rawRes, _ := json.Marshal(res)
+			_ = enc.Encode(guestd.Response{ID: rpcReq.ID, OK: true, Result: rawRes})
+		}
+	})
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if isAtomicHotplugMountCmd(cmd) || isAtomicBindMountCmd(cmd) || isUnmountTreeCmd(cmd) {
+			sshMountOrUmountCalls++
+			switch {
+			case isAtomicHotplugMountCmd(cmd) && strings.Contains(cmd, parentGuest):
+				mountedDirs[parentGuest] = "ladybox-hot-00"
+			case isUnmountTreeCmd(cmd) && strings.Contains(cmd, parentGuest):
+				delete(mountedDirs, parentGuest)
+			}
+			return nil, nil
+		}
+		if isVerifyVirtioFSCmd(cmd) {
+			for dir, src := range mountedDirs {
+				if strings.Contains(cmd, "--mountpoint "+dir+" ") || strings.Contains(cmd, "--mountpoint '"+dir+"' ") {
+					return []byte("virtiofs " + src + "\n"), nil
+				}
+			}
+			return nil, nil
+		}
+		return nil, nil
+	}
+
+	// 1. Hotplug mount + child bind mount + remove unmount ALL execute via AF_VSOCK RPC (0 SSH mount/unmount calls).
+	for _, p := range []string{parent, child} {
+		if err := h.service.rememberSharedProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.service.EnsureProjectShare(parent); err != nil {
+		t.Fatalf("EnsureProjectShare(parent) over vsock failed: %v", err)
+	}
+	if err := h.service.EnsureProjectShare(child); err != nil {
+		t.Fatalf("EnsureProjectShare(child) bind over vsock failed: %v", err)
+	}
+
+	mu.Lock()
+	if sshMountOrUmountCalls != 0 {
+		t.Fatalf("expected 0 SSH mount/unmount calls when AF_VSOCK is ready, got %d", sshMountOrUmountCalls)
+	}
+	if len(vsockScripts) != 2 || !strings.Contains(vsockScripts[0], "alice99") {
+		t.Fatalf("expected 2 vsock exec scripts resolving custom work user alice99, got %d scripts", len(vsockScripts))
+	}
+	mu.Unlock()
+
+	// Remove child then parent: unmountGuestProjectDir must also use AF_VSOCK RPC.
+	removeProjectRequest(t, h, child, http.StatusOK)
+	removeProjectRequest(t, h, parent, http.StatusOK)
+	mu.Lock()
+	if sshMountOrUmountCalls != 0 {
+		t.Fatalf("expected 0 SSH unmount calls on remove when AF_VSOCK is ready, got %d", sshMountOrUmountCalls)
+	}
+	if len(vsockScripts) < 4 {
+		t.Fatalf("expected vsock unmount scripts to run on project removal, got %d total vsock calls", len(vsockScripts))
+	}
+	mu.Unlock()
+
+	// 2. Git protection failure (exit 42) over AF_VSOCK aborts closed immediately and releases slot without SSH retry.
+	failGitProtect.Store(true)
+	if err := h.service.EnsureProjectShare(parent); !errors.Is(err, errGitProtectFailed) {
+		t.Fatalf("expected errGitProtectFailed from vsock exit 42, got %v", err)
+	}
+	if pool.available() != 16 {
+		t.Fatalf("expected hotplug slot released after vsock git protect failure, available=%d", pool.available())
+	}
+	mu.Lock()
+	if sshMountOrUmountCalls != 0 {
+		t.Fatalf("git protect failure over vsock must NOT retry over SSH, got %d SSH calls", sshMountOrUmountCalls)
+	}
+	mu.Unlock()
+	failGitProtect.Store(false)
+
+	// 3. When AF_VSOCK is unavailable, hotplug mount and unmount seamlessly fall back to SSH!
+	vsockEnabled.Store(false)
+	if err := h.service.rememberSharedProject(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.service.EnsureProjectShare(parent); err != nil {
+		t.Fatalf("EnsureProjectShare SSH fallback failed: %v", err)
+	}
+	removeProjectRequest(t, h, parent, http.StatusOK)
+	mu.Lock()
+	fallbackCalls := sshMountOrUmountCalls
+	mu.Unlock()
+	if fallbackCalls < 2 {
+		t.Fatalf("expected SSH fallback for both mount and unmount when vsock is down, got %d calls", fallbackCalls)
 	}
 }
