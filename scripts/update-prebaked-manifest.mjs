@@ -3,13 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const ARCH_MAP = {
-  amd64: "x86_64",
-  x86_64: "x86_64",
   arm64: "aarch64",
   aarch64: "aarch64",
 };
 
-const VALID_LIMA_ARCHES = new Set(["aarch64", "x86_64"]);
+const VALID_GUEST_ARCHES = new Set(["aarch64"]);
 
 export function parseSha512File(raw) {
   const token = String(raw || "").trim().split(/\s+/)[0] || "";
@@ -44,7 +42,7 @@ export function validateManifest(manifest, { requireImages = false } = {}) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new Error(`Manifest image entry at index ${i} must be an object`);
     }
-    if (!VALID_LIMA_ARCHES.has(entry.arch)) {
+    if (!VALID_GUEST_ARCHES.has(entry.arch)) {
       throw new Error(`Unsupported manifest image arch: ${entry.arch}`);
     }
     if (seen.has(entry.arch)) {
@@ -84,8 +82,8 @@ export function buildUpdatedManifest(existing, options) {
   };
 
   for (const item of options.entries || []) {
-    const limaArch = ARCH_MAP[item.arch];
-    if (!limaArch) {
+    const guestArch = ARCH_MAP[item.arch];
+    if (!guestArch) {
       throw new Error(`Unsupported image arch: ${item.arch}`);
     }
     if (!String(item.location || "").startsWith("https://")) {
@@ -96,13 +94,13 @@ export function buildUpdatedManifest(existing, options) {
     }
     const digest = parseSha512File(item.sha512);
     const entry = {
-      arch: limaArch,
+      arch: guestArch,
       location: item.location,
       ...(item.mirrorUrl ? { mirror_url: item.mirrorUrl } : {}),
       digest,
       variant: item.variant || "ladybox-prebaked",
     };
-    const idx = next.images.findIndex((x) => x.arch === limaArch);
+    const idx = next.images.findIndex((x) => x.arch === guestArch);
     if (idx >= 0) {
       next.images[idx] = entry;
     } else {

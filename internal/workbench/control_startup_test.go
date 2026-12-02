@@ -70,11 +70,18 @@ func TestControllerStartsAfterProbeReleasesLock(t *testing.T) {
 		c, err := core.ConnectController(profile)
 		if err == nil {
 			defer c.Close()
-			status, err := c.Call("POST", "/api/handoff", map[string]string{"token": c.Record.Token}, nil)
-			if err != nil || status != http.StatusOK {
-				t.Fatalf("shutdown: HTTP %d, %v", status, err)
+			// A monitor may briefly own the operation lock during readiness; retry HTTP 409.
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				status, err := c.Call("POST", "/api/handoff", map[string]string{"token": c.Record.Token}, nil)
+				if err == nil && status == http.StatusOK {
+					return
+				}
+				if err != nil || status != http.StatusConflict || time.Now().After(deadline) {
+					t.Fatalf("shutdown: HTTP %d, %v", status, err)
+				}
+				time.Sleep(20 * time.Millisecond)
 			}
-			return
 		}
 		select {
 		case err := <-done:

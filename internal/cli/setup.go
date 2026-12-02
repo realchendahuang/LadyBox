@@ -95,9 +95,6 @@ var software = []string{"python", "node", "ruby", "rust", "golang", "docker", "c
 // most use on the host).
 var defaultSoftware = []string{"python", "node", "docker", "chromium", "gh", "claude", "opencode", "codex", "vibe", "mcp-chrome"}
 
-// skipPrereqs is for tests, on hosts without KVM.
-var skipPrereqs = false
-
 type install map[string]bool
 
 func (in install) set(names ...string) {
@@ -220,9 +217,6 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 	}
 
 	fmt.Fprintf(e.io.Stdout, "Starting %s setup...\n", Command)
-	if !skipPrereqs && (!host.LinuxPrereqs(e.io.Stderr) || !host.WindowsPrereqs(e.io.Stdout, e.io.Stderr)) {
-		return 1
-	}
 	if !preinstallSeen && e.ui.CanAsk() {
 		disk, memory, cpus = e.wizard(in, disk, memory, cpus, memorySeen)
 	}
@@ -306,7 +300,7 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 		}
 	}
 	if d := filepath.Join(LimaHome(e.state), vmname.Template); isDirNoYAML(d) {
-		fmt.Fprintf(w, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
+		fmt.Fprintf(w, "Detected partial VM state at %s (no vz.json or lima.yaml): cleaning up.\n", d)
 		if err := os.RemoveAll(d); err != nil {
 			fmt.Fprintf(w, "Error: could not remove %s: %v\n", d, err)
 			return false
@@ -523,9 +517,6 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		return 1
 	}
 	defer unlockSetup()
-	if !(&start{app: e, ctx: ctx}).limaOverridesOK() {
-		return 1
-	}
 	if err := policiesErr(e.state); err != nil {
 		fmt.Fprintf(e.io.Stderr, "Error: %v\n", err)
 		return 1
@@ -539,7 +530,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	// A build an earlier setup left, finished or not, is not this one's unless
 	// it completed Create+Start cleanly with matching resource specs.
 	if d := filepath.Join(LimaHome(e.state), building); isDirNoYAML(d) {
-		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
+		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no vz.json or lima.yaml): cleaning up.\n", d)
 		e.clearBuildingReady()
 		if err := os.RemoveAll(d); err != nil {
 			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", d, err)
@@ -605,7 +596,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	fmt.Fprintln(e.io.Stdout, "Creating base VM...")
 	none := []vm.Mount{}
 	if !resume && !windowed(func(w io.Writer) error {
-		return b.Create(ctx, building, buildingTemplate, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
+		return b.Create(ctx, building, buildingTemplate, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none}, w)
 	}) {
 		e.clearBuildingReady()
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
@@ -620,8 +611,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 			stopBase()
 		}
 		ha := filepath.Join(LimaHome(e.state), building, "ha.stderr.log")
-		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
-		host.WindowsStartHint(e.io.Stderr, logPath, ha)
+		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nVM log: %s\n", logPath, ha)
 		return 1
 	}
 	e.writeBuildingReady(cpus, memory, disk)

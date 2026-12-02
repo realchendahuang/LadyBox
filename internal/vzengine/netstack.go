@@ -15,22 +15,36 @@ import (
 	"github.com/containers/gvisor-tap-vsock/pkg/virtualnetwork"
 	"github.com/inetaf/tcpproxy"
 	"github.com/miekg/dns"
+	"golang.org/x/sys/unix"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
+)
+
+const (
+	// highMTUFrameHeadroom leaves generous Ethernet header + VLAN + FCS + kernel slack
+	// when probing PreferredHighMTU (4000 + 160 = 4160 bytes).
+	highMTUFrameHeadroom = 160
+	// fallbackMediumMTU is an intermediate MTU safe even on 2048-byte maxdgram sockets
+	// (1900 + 64 = 1964 <= 2048, well above Ethernet+VLAN+FCS overhead).
+	fallbackMediumMTU      = 1900
+	mediumMTUFrameHeadroom = 64
+	// ethernetFrameOverhead covers 14B Ethernet header + 4B VLAN tag + 4B FCS.
+	ethernetFrameOverhead = 22
 )
 
 // Netstack runs an in-process gvisor-tap-vsock virtual network directly coupled
 // to Apple Virtualization's VZFileHandleNetworkDeviceAttachment via an
 // AF_UNIX SOCK_DGRAM socketpair (zero external usernet daemon or SCM_RIGHTS).
 type Netstack struct {
-	vn         *virtualnetwork.VirtualNetwork
-	vzFile     *os.File
-	dgramConn  net.Conn
-	sshLn      net.Listener
-	sshPort    int
-	cancel     context.CancelFunc
-	router     *cage.AccountEgressRouter
-	logger     *slog.Logger
+	vn        *virtualnetwork.VirtualNetwork
+	vzFile    *os.File
+	dgramConn net.Conn
+	sshLn     net.Listener
+	sshPort   int
+	mtu       int
+	cancel    context.CancelFunc
+	router    *cage.AccountEgressRouter
+	logger    *slog.Logger
 }
 
 // NetstackOptions configures the isolated IPv4-only virtual network stack.
@@ -38,6 +52,7 @@ type NetstackOptions struct {
 	GuestMAC      string
 	GatewayMAC    string
 	SSHLocalPort  int
+	MTU           int
 	Outbound      types.Outbound
 	DialContext   types.DialContext
 	DNSExchange   func(context.Context, *dns.Msg) (*dns.Msg, error)
@@ -46,6 +61,104 @@ type NetstackOptions struct {
 	DNSAnswered   func(string, []net.IP)
 	AccountRouter *cage.AccountEgressRouter
 	Logger        *slog.Logger
+}
+
+// ResolveSafeMTU probes the host AF_UNIX SOCK_DGRAM transport (reading
+// net.local.dgram.maxdgram, applying the production SO_SNDBUF/SO_RCVBUF tuning,
+// verifying VZFileHandleNetworkDeviceAttachment MTU support, and transmitting
+// full-size Ethernet frames bidirectionally) to choose the highest MTU with zero
+// EMSGSIZE packet loss.
+func ResolveSafeMTU() int {
+	sysctlMax := readLocalDgramMaxDgram()
+	serverFile, vzFile, err := createDgramSocketPair()
+	if err != nil {
+		return selectSafeMTU(sysctlMax, nil)
+	}
+	defer serverFile.Close()
+	defer vzFile.Close()
+
+	// Verify effective kernel socket buffer limits after setsockopt.
+	sndA, _ := syscall.GetsockoptInt(int(serverFile.Fd()), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+	sndB, _ := syscall.GetsockoptInt(int(vzFile.Fd()), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+	rcvA, _ := syscall.GetsockoptInt(int(serverFile.Fd()), syscall.SOL_SOCKET, syscall.SO_RCVBUF)
+	rcvB, _ := syscall.GetsockoptInt(int(vzFile.Fd()), syscall.SOL_SOCKET, syscall.SO_RCVBUF)
+	minSnd := min(sndA, sndB)
+	minRcv := min(rcvA, rcvB)
+
+	probe := func(mtu, frameBytes int) bool {
+		if minSnd > 0 && minSnd < frameBytes {
+			return false
+		}
+		if minRcv > 0 && minRcv < frameBytes*2 {
+			return false
+		}
+		if !probeVZAttachmentMTU(vzFile, mtu) {
+			return false
+		}
+		return probeDgramRoundTrip(serverFile, vzFile, frameBytes)
+	}
+	return selectSafeMTU(sysctlMax, probe)
+}
+
+func readLocalDgramMaxDgram() int {
+	v, err := unix.SysctlUint32("net.local.dgram.maxdgram")
+	if err != nil {
+		return 0
+	}
+	return int(v)
+}
+
+func selectSafeMTU(sysctlMaxDgram int, probe func(mtu, frameBytes int) bool) int {
+	type candidate struct {
+		mtu        int
+		frameBytes int
+	}
+	candidates := []candidate{
+		{mtu: PreferredHighMTU, frameBytes: PreferredHighMTU + highMTUFrameHeadroom},
+		{mtu: fallbackMediumMTU, frameBytes: fallbackMediumMTU + mediumMTUFrameHeadroom},
+	}
+	for _, c := range candidates {
+		if probe != nil {
+			if probe(c.mtu, c.frameBytes) {
+				return c.mtu
+			}
+			continue
+		}
+		if sysctlMaxDgram >= c.frameBytes {
+			return c.mtu
+		}
+	}
+	return DefaultMTU
+}
+
+func probeDgramRoundTrip(a, b *os.File, frameBytes int) bool {
+	if a == nil || b == nil || frameBytes <= 0 {
+		return false
+	}
+	if !probeDgramOneWay(int(a.Fd()), int(b.Fd()), frameBytes) {
+		return false
+	}
+	return probeDgramOneWay(int(b.Fd()), int(a.Fd()), frameBytes)
+}
+
+func probeDgramOneWay(sendFD, recvFD, frameBytes int) bool {
+	tv := syscall.Timeval{Sec: 1, Usec: 0}
+	_ = syscall.SetsockoptTimeval(recvFD, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv)
+	_ = syscall.SetsockoptTimeval(sendFD, syscall.SOL_SOCKET, syscall.SO_SNDTIMEO, &tv)
+
+	payload := make([]byte, frameBytes)
+	payload[0] = 0x5a
+	payload[frameBytes-1] = 0xa5
+	n, err := syscall.Write(sendFD, payload)
+	if err != nil || n != frameBytes {
+		return false
+	}
+	recvBuf := make([]byte, frameBytes+64)
+	m, err := syscall.Read(recvFD, recvBuf)
+	if err != nil || m != frameBytes {
+		return false
+	}
+	return recvBuf[0] == 0x5a && recvBuf[frameBytes-1] == 0xa5
 }
 
 // StartNetstack initializes the in-process gvisor-tap-vsock network stack,
@@ -72,9 +185,20 @@ func StartNetstack(parent context.Context, opts NetstackOptions) (*Netstack, err
 		dnsEx = opts.AccountRouter.ExchangeDNS
 	}
 
+	mtu := opts.MTU
+	if mtu <= 0 {
+		mtu = ResolveSafeMTU()
+	}
+	if opts.Logger != nil {
+		opts.Logger.Info("resolved virtual network MTU",
+			"mtu", mtu,
+			"sysctl_maxdgram", readLocalDgramMaxDgram(),
+		)
+	}
+
 	cfg := &types.Configuration{
 		Debug:             false,
-		MTU:               DefaultMTU,
+		MTU:               mtu,
 		Subnet:            DefaultSubnet,
 		GatewayIP:         DefaultGatewayIP,
 		GatewayMacAddress: gatewayMAC,
@@ -117,6 +241,7 @@ func StartNetstack(parent context.Context, opts NetstackOptions) (*Netstack, err
 		vn:        vn,
 		vzFile:    vzFile,
 		dgramConn: dgram,
+		mtu:       mtu,
 		cancel:    cancel,
 		router:    opts.AccountRouter,
 		logger:    opts.Logger,
@@ -156,6 +281,14 @@ func (n *Netstack) VZFile() *os.File { return n.vzFile }
 
 // SSHLocalPort returns the active loopback TCP port forwarding to guest:22.
 func (n *Netstack) SSHLocalPort() int { return n.sshPort }
+
+// MTU returns the active virtual subnet MTU negotiated for this netstack.
+func (n *Netstack) MTU() int {
+	if n == nil || n.mtu <= 0 {
+		return DefaultMTU
+	}
+	return n.mtu
+}
 
 // DialGuestTCP opens a TCP stream directly into the guest IPv4 stack via gvisor.
 func (n *Netstack) DialGuestTCP(ctx context.Context, guestAddr string) (net.Conn, error) {

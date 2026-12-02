@@ -336,7 +336,7 @@ type Deps struct {
 	Logger    *slog.Logger
 }
 
-// Service owns workbench PTY/ConPTY terminal creation, lifecycle, WebSocket streaming,
+// Service owns workbench PTY terminal creation, lifecycle, WebSocket streaming,
 // login link handling, and guest Claude account snapshot/usage probing.
 type Service struct {
 	deps        Deps
@@ -473,7 +473,7 @@ func (s *Service) cliWorkspace(ws string) string {
 
 func (s *Service) startSession(cmd *exec.Cmd, workspace, kind string, selection core.ClaudeSelection, finished func()) (*TerminalSession, error) {
 	return s.startSessionWithPTY(cmd, workspace, kind, selection, finished, func() (core.TerminalPTY, error) {
-		return startTerminal(cmd, 100, 30)
+		return core.StartTerminalPTY(cmd, 100, 30)
 	})
 }
 
@@ -931,7 +931,6 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 		tmuxSession = tmuxSessionName(sessionID)
 		script = wrapTmuxTerminalScript(tmuxSession, script)
 	}
-	cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-tt", s.deps.Guest.SSHTarget(), "--", script)
 	if input.RequestContext != nil && s.deps.Mobile != nil && !s.deps.Mobile.MobileAuthorized(input.RequestContext) {
 		return nil, core.ErrMobileLocked
 	}
@@ -943,8 +942,9 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	if conversation != nil {
 		cliSessionID = conversation.ID
 	}
-	session, err := s.startSessionWithMetadata(sessionID, "", cmd, workspace, input.Kind, selection, providerID, cliSessionID, tmuxSession, finished, func() (core.TerminalPTY, error) {
-		return startTerminal(cmd, 100, 30)
+	session, err := s.startSessionWithMetadata(sessionID, "", nil, workspace, input.Kind, selection, providerID, cliSessionID, tmuxSession, finished, func() (core.TerminalPTY, error) {
+		file, _, startErr := s.startGuestTerminalPTY(script, 100, 30)
+		return file, startErr
 	})
 	if err == nil && conversation != nil {
 		session.SetConversation(conversation.ID, conversation.Connection)

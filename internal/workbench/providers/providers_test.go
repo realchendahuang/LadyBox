@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -115,9 +114,6 @@ func (g *testGuest) SSHCommand(ctx context.Context, args ...string) *exec.Cmd {
 		return fn(ctx, args...)
 	}
 	// Default test double: read stdin (verifying stdin delivery works) and report IDE_RESTARTED=1.
-	if runtime.GOOS == "windows" {
-		return exec.CommandContext(ctx, "cmd", "/c", "echo IDE_RESTARTED=1")
-	}
 	return exec.CommandContext(ctx, "/bin/sh", "-c", "cat >/dev/null; printf 'IDE_RESTARTED=1\\n'")
 }
 func (g *testGuest) SSHCommandWithForwarding(ctx context.Context, args ...string) *exec.Cmd {
@@ -275,7 +271,7 @@ func TestStorePersistenceRedactionAndKeyPreservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected store file persisted: %v", err)
 	}
-	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("expected 0600 store permissions, got %o", st.Mode().Perm())
 	}
 
@@ -937,9 +933,6 @@ func TestActivationDeactivationDeleteAndBridgeLifecycle(t *testing.T) {
 }
 
 func TestSSHTunnelReadinessAndCleanShutdown(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix sh helper test")
-	}
 	markerPath := filepath.Join(t.TempDir(), "eof-exit.txt")
 	var capturedArgs []string
 	var argsMu sync.Mutex
@@ -1026,9 +1019,6 @@ func TestSSHTunnelReadinessAndCleanShutdown(t *testing.T) {
 }
 
 func TestSSHTunnelCloseFallsBackWhenPeerIgnoresEOF(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix sh helper test")
-	}
 	cmdCtx, cmdCancel := context.WithCancel(context.Background())
 	// Process ignores stdin EOF and traps INT so Close must fall back cleanly to cancel/kill.
 	cmd := exec.CommandContext(cmdCtx, "/bin/sh", "-c", "trap '' INT; exec sleep 30")
@@ -1459,9 +1449,6 @@ func TestProviderLifecycleUpdateExtraEnvPreservationRollbacksAndLoadValidation(t
 }
 
 func TestGuestSyncProviderPythonPreTrustAndShlexQuoting(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix python3 test")
-	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 unavailable")
 	}
@@ -1911,13 +1898,7 @@ func TestHotReloadFailureConvergesReconcileResetsAndGuestEnvPermissions0640(t *t
 	guest := &testGuest{}
 	guest.sshCmdFn = func(ctx context.Context, args ...string) *exec.Cmd {
 		if failNextSync.Load() {
-			if runtime.GOOS == "windows" {
-				return exec.CommandContext(ctx, "cmd", "/c", "exit 1")
-			}
 			return exec.CommandContext(ctx, "/bin/sh", "-c", "cat >/dev/null; exit 1")
-		}
-		if runtime.GOOS == "windows" {
-			return exec.CommandContext(ctx, "cmd", "/c", "echo IDE_RESTARTED=1")
 		}
 		return exec.CommandContext(ctx, "/bin/sh", "-c", "cat >/dev/null; printf 'IDE_RESTARTED=1\\n'")
 	}
@@ -2367,10 +2348,6 @@ func TestHostBridgeLoopbackPathAllowlistDeleteBlockConcurrencyAndBodyTimeout(t *
 }
 
 func TestLoadStoreStateChecksPrivatePermissionsAndProtectsQuarantineBackup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permission bits test")
-	}
-
 	// 1. World-readable (0644) claude-providers.json must be refused without loading or quarantining.
 	profile := t.TempDir()
 	storePath := filepath.Join(profile, storeFileName)

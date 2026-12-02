@@ -42,7 +42,7 @@ func loadPrebakedManifest() (PrebakedImageManifest, error) {
 
 func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]vzengine.ImageCandidate, error) {
 	arch := strings.TrimSpace(e.Arch)
-	if arch != "aarch64" && arch != "arm64" && arch != "x86_64" && arch != "amd64" {
+	if arch != "aarch64" && arch != "arm64" {
 		return nil, fmt.Errorf("unsupported prebaked image architecture %q", e.Arch)
 	}
 	d := digest.Digest(strings.TrimSpace(e.Digest))

@@ -22,8 +22,7 @@ export type AppUpdatePhase =
   | "ready"
   | "current"
   | "failed"
-  | "waiting"
-  | "manual";
+  | "waiting";
 
 export interface AppUpdateState {
   phase: AppUpdatePhase | (string & {});
@@ -162,7 +161,7 @@ export function useAppUpdates(): UseAppUpdatesResult {
     if (next?.phase === "failed") {
       setStartupFailure(next.message || "上次应用更新未完成");
     }
-    if (!next || ["idle", "current", "failed", "waiting", "manual"].includes(next.phase)) {
+    if (!next || ["idle", "current", "failed", "waiting"].includes(next.phase)) {
       void run("check");
     }
   }, [available, statusQuery.isFetched, statusQuery.data, run]);
@@ -209,7 +208,7 @@ export function useAppUpdates(): UseAppUpdatesResult {
           ? parsedRetry
           : lastCheck.current + interval;
       if (
-        ["idle", "current", "failed", "waiting", "available", "manual"].includes(phase) &&
+        ["idle", "current", "failed", "waiting", "available"].includes(phase) &&
         Date.now() >= deadline
       ) {
         void run("check");
@@ -247,12 +246,8 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
   const { state, run, available, startupFailure, coolingDown } = updates;
   const busy = ACTIVE_PHASES.has(state.phase);
   const failed = state.phase === "failed";
-  // A platform that installs packages itself reports "manual" with the newer
-  // version; the button then opens the release page instead of installing.
-  const manual = state.phase === "manual";
   const visible = Boolean(
-    state.latestVersion &&
-      ["available", "ready", "failed", "manual", ...ACTIVE_PHASES].includes(state.phase),
+    state.latestVersion && ["available", "ready", "failed", ...ACTIVE_PHASES].includes(state.phase),
   );
   const announcedFailure = useRef("");
   const [failure, setFailure] = useState("");
@@ -293,9 +288,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           ? "正在准备更新"
           : coolingDown || failed
             ? "重试更新"
-            : manual
-              ? "查看新版本"
-              : "下载更新";
+            : "下载更新";
 
   const hint = coolingDown
     ? `${state.message || "更新源请求受限"}（将于 ${new Date(state.retryAt || "").toLocaleString()} 后恢复自动检查，点击可立即手动重试）`
@@ -303,9 +296,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       ? `${state.message || "更新未完成"}，点击重试`
       : busy
         ? label
-        : manual
-          ? `新版本 ${state.latestVersion} 已发布。${state.message ? `${state.message.trim().replace(/[。.!！]+$/, "")}。` : ""}点击打开发布页面。`
-          : `更新至 ${state.latestVersion}。请先保存工作，点击后将自动停止环境、安装并重启。`;
+        : `更新至 ${state.latestVersion}。请先保存工作，点击后将自动停止环境、安装并重启。`;
 
   const showDownloadPercent = downloading && percent !== null;
   const circumference = 2 * Math.PI * 15;
@@ -330,13 +321,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           disabled={busy}
           onClick={() => {
             setFailure("");
-            if (manual) {
-              void native("appReference", { kind: "releases" }).catch((error: unknown) =>
-                setFailure(errorMessage(error)),
-              );
-            } else {
-              void run("install", { manual: true });
-            }
+            void run("install", { manual: true });
           }}
         >
           {showDownloadPercent ? (

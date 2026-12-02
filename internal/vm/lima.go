@@ -8,9 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vmname"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
@@ -23,12 +21,6 @@ type Lima struct {
 	home   string
 }
 
-var (
-	limaHomeMu   sync.Mutex
-	limaHomeSet  string
-	userLimaHome string
-)
-
 // MaxName is the longest VM name whose sockets fit under home.
 func MaxName(home string) int {
 	stable := os.Getenv("CAGE_LOGICAL_LIMA_HOME")
@@ -37,69 +29,26 @@ func MaxName(home string) int {
 
 // NewLima creates a native macOS Virtualization.framework backend storing VMs under home.
 func NewLima(home, stateDir string) (*Lima, error) {
-	limaHomeMu.Lock()
-	defer limaHomeMu.Unlock()
-	if cur := os.Getenv("LIMA_HOME"); cur != limaHomeSet {
-		userLimaHome = cur
-	}
-	if err := os.Setenv("LIMA_HOME", home); err != nil {
-		return nil, err
-	}
-	limaHomeSet = home
 	return &Lima{
 		engine: vzengine.NewEngine(home, stateDir),
 		home:   home,
 	}, nil
 }
 
-// UserLimaHome returns the user's original LIMA_HOME before NewLima ran.
-func UserLimaHome() string {
-	limaHomeMu.Lock()
-	defer limaHomeMu.Unlock()
-	if limaHomeSet == "" {
-		return os.Getenv("LIMA_HOME")
-	}
-	return userLimaHome
-}
-
-// Confined verifies every share is confined to its declared host folder.
+// Confined verifies every VirtioFS share declares an explicit host folder.
 func Confined(inst *Instance) error {
 	if len(inst.Mounts) == 0 {
 		return nil
 	}
-	switch inst.MountType {
-	case ReverseSSHFS:
-		for _, m := range inst.Mounts {
-			if m.SSHFS == nil || m.SSHFS.SFTPDriver != "builtin" {
-				return fmt.Errorf("%w: the share of %s is not served by the builtin SFTP server", ErrUnconfined, m.Location)
-			}
-		}
-		return nil
-	case VirtioFS:
-		for _, m := range inst.Mounts {
-			if strings.TrimSpace(m.Location) == "" {
-				return fmt.Errorf("%w: virtiofs share has an empty host location", ErrUnconfined)
-			}
-			if m.SSHFS != nil && len(m.SSHFS.ReadonlyNames) > 0 {
-				return fmt.Errorf("%w: virtiofs share %s cannot enforce readonlyNames", ErrUnconfined, m.Location)
-			}
-		}
-		return nil
-	default:
-		return fmt.Errorf("%w: the mount type is %q, not %s or %s", ErrUnconfined, inst.MountType, ReverseSSHFS, VirtioFS)
+	if inst.MountType != "" && inst.MountType != VirtioFS {
+		return fmt.Errorf("%w: the mount type is %q, not %s", ErrUnconfined, inst.MountType, VirtioFS)
 	}
-}
-
-// LimaOverrides checks for legacy global override files under home/_config.
-func LimaOverrides(home string) []string {
-	var out []string
-	for _, f := range []string{"default.yaml", "override.yaml"} {
-		p := filepath.Join(home, vzengine.ConfigDir, f)
-		if _, err := os.Lstat(p); err == nil {
-			out = append(out, paths.Host(p))
+	for _, m := range inst.Mounts {
+		if strings.TrimSpace(m.Location) == "" {
+			return fmt.Errorf("%w: virtiofs share has an empty host location", ErrUnconfined)
 		}
 	}
-	return out
+	return nil
 }
 
 func toInstance(st *vzengine.InstanceState) *Instance {

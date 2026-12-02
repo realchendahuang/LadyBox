@@ -35,14 +35,6 @@ var pcGuestOUIs = [][3]byte{
 	{0xdc, 0xa6, 0x32}, // Broadcom / Workstation
 }
 
-var appleGuestOUIs = [][3]byte{
-	{0xf0, 0x18, 0x98}, // Apple, Inc.
-	{0x3c, 0x22, 0xfb}, // Apple, Inc.
-	{0xa4, 0x83, 0xe7}, // Apple, Inc.
-	{0xbc, 0xd0, 0x74}, // Apple, Inc.
-	{0xe0, 0xb5, 0x5f}, // Apple, Inc.
-}
-
 var gatewayOUIs = [][3]byte{
 	{0x00, 0x1e, 0xbd}, // Cisco
 	{0xc0, 0x25, 0xe9}, // TP-Link
@@ -54,8 +46,8 @@ var gatewayOUIs = [][3]byte{
 // Persist its result at creation; reconnecting must reuse the saved identity.
 func New() (*Identity, error) { return generateForOS(rand.Reader, "") }
 
-// NewForOS generates an OS-matched hostname and vendor-OUI MAC pair ("darwin",
-// "linux", or "windows") without setting the virtual-NIC locally-administered bit.
+// NewForOS generates a guest hostname and vendor-OUI MAC pair without setting
+// the virtual-NIC locally-administered bit.
 func NewForOS(osName string) (*Identity, error) { return generateForOS(rand.Reader, osName) }
 
 func generate(random io.Reader) (*Identity, error) { return generateForOS(random, "") }
@@ -72,11 +64,7 @@ func generateForOS(random io.Reader, osName string) (*Identity, error) {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 
-	ouis := pcGuestOUIs[:]
-	if strings.EqualFold(osName, "darwin") || strings.EqualFold(osName, "macos") {
-		ouis = appleGuestOUIs[:]
-	}
-	guestOUI := ouis[int(b[16])%len(ouis)]
+	guestOUI := pcGuestOUIs[int(b[16])%len(pcGuestOUIs)]
 	gwOUI := gatewayOUIs[int(b[22])%len(gatewayOUIs)]
 	guestBytes := []byte{guestOUI[0], guestOUI[1], guestOUI[2], b[19], b[20], b[21]}
 	gatewayBytes := []byte{gwOUI[0], gwOUI[1], gwOUI[2], b[25], b[26], b[27]}

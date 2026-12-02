@@ -13,7 +13,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -183,7 +182,6 @@ CAGE_VERSIONS`)
 	if coreBin, err := managedproxy.CorePath(); err == nil {
 		probeCtx, done := context.WithTimeout(ctx, 2*time.Second)
 		cmd := exec.CommandContext(probeCtx, coreBin, "-v")
-		host.HideCommandWindow(cmd)
 		b, e := cmd.Output()
 		done()
 		if e == nil {

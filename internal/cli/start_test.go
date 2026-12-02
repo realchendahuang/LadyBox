@@ -71,29 +71,17 @@ type startEnv struct {
 
 func newStartEnv(t *testing.T, answers ...string) *startEnv {
 	t.Helper()
-	// These tests use a fake VM; the host running them need not have KVM.
-	savedPrereqs := skipPrereqs
-	skipPrereqs = true
-	t.Cleanup(func() { skipPrereqs = savedPrereqs })
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
-	// Host-spelled, as AbsDir spells the callers' folders: mixed
-	// separators never compare on Windows.
 	home = paths.Host(home)
 	t.Setenv("HOME", home)
-	// Go reads the home from USERPROFILE on Windows, not HOME.
-	t.Setenv("USERPROFILE", home)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.Unsetenv("GIT_CONFIG_GLOBAL")
 	os.Unsetenv("XDG_CONFIG_HOME")
-	// On Windows the temporary folder is under LOCALAPPDATA, which no project may be in.
-	t.Setenv("APPDATA", "")
-	t.Setenv("LOCALAPPDATA", "")
 	t.Setenv("AGENT_VM_UNSAFE_WRITABLE_GIT", "")
 	t.Setenv("AGENT_VM_UNSAFE_DISABLE_SECURITY_PROMPTS", "")
-	t.Setenv("AGENT_VM_SSHFS_CACHE", "")
 	t.Setenv("TERM", "")
 	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[safe]\n\tbareRepository = explicit\n"), 0o644)
 	proj := home + "/proj"
@@ -132,12 +120,12 @@ func TestCageProjectGitWritesAndStoppedMountMigration(t *testing.T) {
 	se := newStartEnv(t)
 	se.base()
 	if code := se.run("run", "true"); code != 0 {
-		t.Fatalf("initial protected mount: %d %s", code, se.out())
+		t.Fatalf("initial mount: %d %s", code, se.out())
 	}
 	name := vmname.Name(se.proj)
 	inst := se.fake.VMs[name]
-	if inst == nil || len(inst.Mounts) != 1 || unprotected(inst, nil) != "" {
-		t.Fatal("initial mount did not protect Git")
+	if inst == nil || len(inst.Mounts) != 1 || inst.MountType != vm.VirtioFS {
+		t.Fatal("initial mount did not use VirtioFS")
 	}
 	inst.Status = vm.Stopped
 	configPath := filepath.Join(se.home, "cage-config.json")
@@ -155,13 +143,6 @@ func TestCageProjectGitWritesAndStoppedMountMigration(t *testing.T) {
 	inst = se.fake.VMs[name]
 	if len(inst.Mounts) != 1 || !inst.Mounts[0].Writable || vm.Confined(inst) != nil {
 		t.Fatal("Cage lost the writable, confined project mount")
-	}
-	if inst.Mounts[0].SSHFS != nil {
-		for _, n := range inst.Mounts[0].SSHFS.ReadonlyNames {
-			if n == ".git" {
-				t.Fatal("Cage retained Git write protection")
-			}
-		}
 	}
 	if code := se.run("run", "true"); code != 0 {
 		t.Fatalf("Cage reuse required confirmation: %d %s", code, se.out())
@@ -255,8 +236,7 @@ func TestStartNewVM(t *testing.T) {
 		t.Errorf("calls:\n%s", se.fake.CallLog())
 	}
 	v := se.fake.VMs[name]
-	if v.Status != vm.Running || v.MountType != vm.ReverseSSHFS || len(v.Mounts) != 1 || !v.Mounts[0].Writable ||
-		v.Mounts[0].SSHFS == nil || strings.Join(v.Mounts[0].SSHFS.ReadonlyNames, ",") != ".git,.hg,.sl,.jj" || v.Mounts[0].SSHFS.Cache == nil || *v.Mounts[0].SSHFS.Cache {
+	if v.Status != vm.Running || v.MountType != vm.VirtioFS || len(v.Mounts) != 1 || !v.Mounts[0].Writable {
 		t.Errorf("VM: %+v %+v", v, v.Mounts)
 	}
 	if len(se.g.payloads) != 1 || se.g.payloads[0] != "TOKEN='x'\n" {
@@ -293,7 +273,7 @@ func TestStartOrphaned(t *testing.T) {
 	}
 	v := se.fake.VMs[name]
 	v.Status, v.Orphaned = vm.Broken, true
-	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "left running without Lima's host agent") ||
+	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "left running without its host agent") ||
 		!strings.HasPrefix(se.fake.CallLog(), "stop "+name) || !strings.Contains(se.fake.CallLog(), "start "+name) || v.Status != vm.Running {
 		t.Errorf("orphaned: %s\n%s", se.out(), se.fake.CallLog())
 	}
@@ -425,26 +405,9 @@ func TestStartFailures(t *testing.T) {
 	}
 }
 
-// A VM from a 0.1.0 base (no record of what built it): told how to replace
-// it, not started; --reset does.
-func TestStartFrom01(t *testing.T) {
-	se := newStartEnv(t)
-	se.base()
-	name := vmname.Name(se.proj)
-	se.fake.VMs[name] = &vm.Instance{Name: name, Status: vm.Stopped}
-	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "comes from a base built by agent-vm 0.1.0") || se.fake.CallLog() != "" {
-		t.Errorf("0.1.0: %s\n%s", se.out(), se.fake.CallLog())
-	}
-	if se.run("--reset", "run", "true") != 0 {
-		t.Errorf("--reset: %s", se.out())
-	}
-}
-
 func TestStartRefusesHome(t *testing.T) {
 	se := newStartEnv(t)
 	se.base()
-	// Go reads the home from USERPROFILE on Windows, not HOME.
-	t.Setenv("USERPROFILE", se.home)
 	t.Chdir(se.home)
 	t.Setenv("PWD", se.home)
 	if se.run("shell") != 1 || !strings.Contains(se.out(), "refusing to share "+se.home+" with a VM: it is, or contains, your home directory") {
@@ -453,13 +416,13 @@ func TestStartRefusesHome(t *testing.T) {
 	if strings.Contains(se.fake.CallLog(), "clone") {
 		t.Error("cloned anyway")
 	}
-	// The user's own Lima home: its _config/user key logs into their VMs.
-	key := filepath.Join(se.home, ".lima", "_config")
+	// The VM state directory must never be shared.
+	key := filepath.Join(LimaHome(se.state), "_config")
 	os.MkdirAll(key, 0o755)
 	t.Chdir(key)
 	t.Setenv("PWD", key)
-	if se.run("shell") != 1 || !strings.Contains(se.out(), "is inside Lima's state") {
-		t.Errorf("~/.lima: %s", se.out())
+	if se.run("shell") != 1 || !strings.Contains(se.out(), "is inside") {
+		t.Errorf("vm state dir: %s", se.out())
 	}
 }
 
@@ -487,7 +450,6 @@ func TestStartSelfDir(t *testing.T) {
 		!strings.Contains(se.out(), "Continuing: --unsafe-disable-security-prompts.") {
 		t.Errorf("self, prompts off: %s", se.out())
 	}
-	t.Setenv("USERPROFILE", se.home)
 	t.Chdir(se.home)
 	t.Setenv("PWD", se.home)
 	if se.run("--unsafe-disable-security-prompts", "shell") != 1 || !strings.Contains(se.out(), "your home directory") {
@@ -554,56 +516,34 @@ func TestBeforeBootAll(t *testing.T) {
 	}
 }
 
-// The verdicts on a VM's shares: confined first, then the names or the
-// read-only mode.
+// The verdicts on a VM's shares: VirtioFS confinement and read-only enforcement.
 func TestShareVerdicts(t *testing.T) {
-	b := func(names ...string) *vm.SSHFS { return &vm.SSHFS{SFTPDriver: "builtin", ReadonlyNames: names} }
 	inst := func(mt string, ms ...vm.Mount) *vm.Instance { return &vm.Instance{MountType: mt, Mounts: ms} }
-	rs := vm.ReverseSSHFS
 	for _, c := range []struct {
-		inst          *vm.Instance
-		names         []string
-		unprot, notRO string
+		inst  *vm.Instance
+		notRO string
 	}{
-		{inst(rs, vm.Mount{Location: "/p", SSHFS: b(".git", ".hg")}), []string{".git"}, "", ""},
-		{inst(rs, vm.Mount{Location: "/p", SSHFS: b(".git", ".hg", "tools")}), []string{".git", ".hg"}, "", ""},
-		{inst(rs, vm.Mount{Location: "/p", SSHFS: b(".git")}), []string{".git", "tools"}, "lacks the read-only names", ""},
-		{inst(rs, vm.Mount{Location: "/p", SSHFS: b()}), nil, "lacks the read-only names", ""},
-		{inst(rs, vm.Mount{Location: "/p", Writable: true, SSHFS: b(".git", ".hg", ".sl", ".jj")}), nil, "", "a writable share of /p"},
-		{inst(rs, vm.Mount{Location: "/p", SSHFS: b("tools")}), nil, "lacks the read-only names", ""},
-		{inst(rs, vm.Mount{Location: "/p", SSHFS: &vm.SSHFS{ReadonlyNames: []string{".git"}}}), nil, "not served by the builtin SFTP server", "not served by the builtin SFTP server"},
-		{inst(vm.VirtioFS, vm.Mount{Location: "/p", Writable: true}), nil, "cannot keep names read-only", "a writable share of /p"},
-		{inst(vm.VirtioFS, vm.Mount{Location: "/p"}), nil, "cannot keep names read-only", ""},
-		{inst("9p", vm.Mount{Location: "/p", SSHFS: b(".git")}), nil, "the mount type", "the mount type"},
+		{inst(vm.VirtioFS, vm.Mount{Location: "/p", Writable: true}), "a writable share of /p"},
+		{inst(vm.VirtioFS, vm.Mount{Location: "/p"}), ""},
+		{inst("9p", vm.Mount{Location: "/p"}), "the mount type"},
 	} {
-		if got := unprotected(c.inst, c.names); c.unprot == "" && got != "" || !strings.Contains(got, c.unprot) {
-			t.Errorf("unprotected %+v %v: %q", c.inst.Mounts, c.names, got)
-		}
 		if got := notReadOnly(c.inst); c.notRO == "" && got != "" || !strings.Contains(got, c.notRO) {
 			t.Errorf("notReadOnly %+v: %q", c.inst.Mounts, got)
 		}
 	}
 }
 
-// Lima's own config: its override files refuse everything; a VM config it
-// cannot read is said, nothing touched.
-func TestStartLimaConfig(t *testing.T) {
+// A VM config the backend cannot read is reported without modifying the VM.
+func TestStartConfigErr(t *testing.T) {
 	se := newStartEnv(t)
 	se.base()
 	name := vmname.Name(se.proj)
 	if se.run("run", "true") != 0 {
 		t.Fatalf("first run: %s", se.out())
 	}
-	cfg := paths.Host(filepath.Join(se.home, ".agent-vm", "lima", "_config"))
-	os.MkdirAll(cfg, 0o755)
-	os.WriteFile(cfg+"/default.yaml", []byte("cpus: 8\n"), 0o644)
 	se.fake.Calls = nil
-	if se.run("run", "true") != 1 || !strings.Contains(se.out(), cfg+"/default.yaml adds to every VM's config") || se.fake.CallLog() != "" {
-		t.Errorf("default.yaml: %s\n%s", se.out(), se.fake.CallLog())
-	}
-	os.Remove(cfg + "/default.yaml")
-	se.fake.VMs[name].Status, se.fake.VMs[name].ConfigErr = vm.Broken, errors.New("field `mounts[1].sshfs.sftpDriver` must be `builtin`")
-	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "Lima cannot read the config of VM '"+name+"':\n  field `mounts[1]") {
+	se.fake.VMs[name].Status, se.fake.VMs[name].ConfigErr = vm.Broken, errors.New("corrupt vz.json")
+	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "cannot read the config of VM '"+name+"':\n  corrupt vz.json") {
 		t.Errorf("unreadable: %s", se.out())
 	}
 	if strings.Contains(se.fake.CallLog(), "start") || strings.Contains(se.fake.CallLog(), "edit") {
@@ -618,11 +558,10 @@ func TestStartHooksCases(t *testing.T) {
 	name := vmname.Name(se.proj)
 	git := func(args ...string) { exec.Command("git", append([]string{"-C", se.proj}, args...)...).Run() }
 	git("init", "-q")
-	names := func() string { return strings.Join(se.fake.VMs[name].Mounts[0].SSHFS.ReadonlyNames, ",") }
 
-	// A plain name, no terminal: protected (yes by default), started.
+	// A plain name, no terminal: starts without abort.
 	git("config", "core.hooksPath", "tools/hooks")
-	if se.run("run", "true") != 0 || names() != ".git,.hg,.sl,.jj,tools" {
+	if se.run("run", "true") != 0 {
 		t.Errorf("plain name, no terminal: %s", se.out())
 	}
 	// A name the shares cannot carry: aborted without a terminal, nothing
@@ -636,35 +575,18 @@ func TestStartHooksCases(t *testing.T) {
 	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "Warning: git's core.hooksPath is") || strings.Contains(se.fake.CallLog(), "stop") {
 		t.Errorf("bad name, running: %s\n%s", se.out(), se.fake.CallLog())
 	}
-	// --readonly: nothing asked, the hooks names still given.
+	// --readonly: nothing asked.
 	git("config", "core.hooksPath", "tools/hooks")
 	git("config", "core.fsmonitor", "./mon.sh")
 	se.fake.VMs[name].Status = vm.Stopped
-	if se.run("--readonly", "run", "true") != 0 || strings.Contains(se.out(), "Warning: git on this machine uses these") || names() != ".git,.hg,.sl,.jj,tools" {
-		t.Errorf("--readonly: %s %s", se.out(), names())
+	if se.run("--readonly", "run", "true") != 0 || strings.Contains(se.out(), "Warning: git on this machine uses these") {
+		t.Errorf("--readonly: %s", se.out())
 	}
 	// A config risk alone: aborted without a terminal, nothing touched.
 	git("config", "--unset", "core.hooksPath")
 	se.fake.VMs[name].Status = vm.Stopped
 	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "core.fsmonitor = ./mon.sh") || se.fake.CallLog() != "" {
 		t.Errorf("config risk: %s\n%s", se.out(), se.fake.CallLog())
-	}
-	git("config", "--unset", "core.fsmonitor")
-	// sshfs's cache: on with AGENT_VM_SSHFS_CACHE=1, off again without; a
-	// running VM differing only by it is left alone.
-	cache := func() bool { c := se.fake.VMs[name].Mounts[0].SSHFS.Cache; return c == nil || *c }
-	t.Setenv("AGENT_VM_SSHFS_CACHE", "1")
-	se.fake.VMs[name].Status = vm.Stopped
-	if se.run("run", "true") != 0 || !cache() {
-		t.Errorf("cache on: %s", se.out())
-	}
-	t.Setenv("AGENT_VM_SSHFS_CACHE", "")
-	if se.run("run", "true") != 0 || strings.Contains(se.fake.CallLog(), "stop") || strings.Contains(se.out(), "Warning") {
-		t.Errorf("running, cache differs: %s\n%s", se.out(), se.fake.CallLog())
-	}
-	se.fake.VMs[name].Status = vm.Stopped
-	if se.run("run", "true") != 0 || cache() {
-		t.Errorf("cache off: %s", se.out())
 	}
 }
 
@@ -697,16 +619,13 @@ func TestStartHooksQuestions(t *testing.T) {
 	if se.run("--unsafe-disable-security-prompts", "run", "true") != 0 || !strings.Contains(se.out(), "Continuing: --unsafe-disable-security-prompts.") {
 		t.Errorf("prompts off: %s", se.out())
 	}
-	// A plain name, asked; a yes protects it.
+	// A plain name, asked; a yes accepts it.
 	exec.Command("git", "-C", se.proj, "config", "core.hooksPath", "tools/hooks").Run()
 	se.fake.VMs[vmname.Name(se.proj)].Status = vm.Stopped
 	se3 := &startEnv{testEnv: newTestEnv(t, se.fake, "y\n"), g: se.g, home: se.home, proj: se.proj}
 	se3.state = se.state
-	if se3.run("run", "true") != 0 || strings.Join(se.fake.VMs[vmname.Name(se.proj)].Mounts[0].SSHFS.ReadonlyNames, ",") != ".git,.hg,.sl,.jj,tools" {
+	if se3.run("run", "true") != 0 {
 		t.Errorf("tools: %s %+v", se3.out(), se.fake.VMs[vmname.Name(se.proj)].Mounts)
-	}
-	if !strings.Contains(se3.out(), "Making .git, .hg, .sl, .jj, tools read-only for VM") || !strings.Contains(se3.out(), "every 'tools' in the project is read-only") {
-		t.Errorf("not said: %s", se3.out())
 	}
 	// Declined: what is under tools is a risk again, said with the hooks.
 	exec.Command("git", "-C", se.proj, "config", "core.fsmonitor", "tools/fsmon.sh").Run()
@@ -752,83 +671,28 @@ func TestStartRepairsLostShare(t *testing.T) {
 	}
 }
 
-func TestStartOlderNames(t *testing.T) {
-	se := newStartEnv(t)
-	se.base()
-	se.run("run", "true")
-	exec.Command("git", "-C", se.proj, "init", "-q").Run()
-	exec.Command("git", "-C", se.proj, "config", "core.hooksPath", ".husky/_").Run()
-	// Running, no terminal: a risk to accept, refused by default.
-	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "runs with an older list of read-only names (it needs .git, .hg, .sl, .jj, .husky)") {
-		t.Errorf("older names: %s", se.out())
-	}
-	se2 := &startEnv{testEnv: newTestEnv(t, se.fake, "y\n"), g: se.g, home: se.home, proj: se.proj}
-	se2.state = se.state
-	if se2.run("run", "true") != 0 || strings.Join(se.fake.VMs[vmname.Name(se.proj)].Mounts[0].SSHFS.ReadonlyNames, ",") != ".git,.hg,.sl,.jj,.husky" {
-		t.Errorf("restarted: %s %s", se2.out(), se.fake.CallLog())
-	}
-}
-
-// A VM whose shares leave .git writable: protected before it boots when
-// stopped; when running, a restart offered (stop, edit, start, in that
-// order), refused without a terminal.
-func TestStartGitStale(t *testing.T) {
-	se := newStartEnv(t)
-	se.base()
-	name := vmname.Name(se.proj)
-	se.run("run", "true")
-	unprotect := func() {
-		for i := range se.fake.VMs[name].Mounts {
-			se.fake.VMs[name].Mounts[i].SSHFS.ReadonlyNames = nil
-		}
-	}
-	unprotect()
-	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "is running with .git writable") || !strings.Contains(se.out(), "Aborted. 'agent-vm stop'") ||
-		strings.Contains(se.fake.CallLog(), "stop") {
-		t.Errorf("running, no terminal: %s\n%s", se.out(), se.fake.CallLog())
-	}
-	if se.run("--unsafe-disable-security-prompts", "run", "true") != 0 || !strings.Contains(se.out(), "Continuing") || strings.Contains(se.fake.CallLog(), "stop") {
-		t.Errorf("running, prompts off: %s\n%s", se.out(), se.fake.CallLog())
-	}
-	se2 := &startEnv{testEnv: newTestEnv(t, se.fake, "y\n"), g: se.g, home: se.home, proj: se.proj}
-	se2.state = se.state
-	if se2.run("run", "true") != 0 || !strings.HasPrefix(se.fake.CallLog(), "stop "+name+"\nedit "+name+"\nstart "+name) {
-		t.Errorf("running, restarted: %s\n%s", se2.out(), se.fake.CallLog())
-	}
-	// Stopped: protected before its one start.
-	unprotect()
-	se.fake.VMs[name].Status = vm.Stopped
-	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "Making every .git read-only for VM") ||
-		!strings.HasPrefix(se.fake.CallLog(), "edit "+name+"\nstart "+name) || strings.Count(se.fake.CallLog(), "start ") != 1 {
-		t.Errorf("stopped: %s\n%s", se.out(), se.fake.CallLog())
-	}
-}
-
-// Left writable on purpose: a warning on every start, the shares still the
-// confined server's, without the names. Only "1" counts.
+// Left writable on purpose: a warning on every start; only "1" counts.
 func TestStartWritableGit(t *testing.T) {
 	se := newStartEnv(t)
 	se.base()
 	name := vmname.Name(se.proj)
 	se.run("run", "true")
-	// Running and protected: kept so until it stops.
 	if se.run("--unsafe-writable-git", "run", "true") != 0 || !strings.Contains(se.out(), "WARNING: --unsafe-writable-git") ||
-		!strings.Contains(se.out(), "keeps .git read-only until it stops") || strings.Contains(se.fake.CallLog(), "stop") {
+		strings.Contains(se.fake.CallLog(), "stop") {
 		t.Errorf("running: %s\n%s", se.out(), se.fake.CallLog())
 	}
 	se.fake.VMs[name].Status = vm.Stopped
 	t.Setenv("AGENT_VM_UNSAFE_WRITABLE_GIT", "1")
-	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "WARNING: AGENT_VM_UNSAFE_WRITABLE_GIT=1") || !strings.Contains(se.out(), "Making .git writable for VM") {
+	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "WARNING: AGENT_VM_UNSAFE_WRITABLE_GIT=1") {
 		t.Errorf("stopped: %s", se.out())
 	}
-	m := se.fake.VMs[name].Mounts[0]
-	if se.fake.VMs[name].MountType != vm.ReverseSSHFS || m.SSHFS == nil || m.SSHFS.SFTPDriver != "builtin" || len(m.SSHFS.ReadonlyNames) != 0 {
-		t.Errorf("shares: %+v %+v", se.fake.VMs[name], m.SSHFS)
+	if se.fake.VMs[name].MountType != vm.VirtioFS {
+		t.Errorf("shares: %+v", se.fake.VMs[name])
 	}
-	// Anything but 1: protected again (stopped, so no question).
+	// Anything but 1: no opt-out warning.
 	t.Setenv("AGENT_VM_UNSAFE_WRITABLE_GIT", "yes")
 	se.fake.VMs[name].Status = vm.Stopped
-	if se.run("run", "true") != 0 || strings.Contains(se.out(), "WARNING") || len(se.fake.VMs[name].Mounts[0].SSHFS.ReadonlyNames) == 0 {
+	if se.run("run", "true") != 0 || strings.Contains(se.out(), "WARNING") {
 		t.Errorf("yes: %s", se.out())
 	}
 	t.Setenv("AGENT_VM_UNSAFE_WRITABLE_GIT", "")
@@ -1023,23 +887,11 @@ func TestCagePersistsAuthorizedProjectMountsWhenVirtiofsSupported(t *testing.T) 
 	}
 	name := vmname.Name(se.proj)
 	inst := se.fake.VMs[name]
-	wantVirtioFS := vm.SupportsVirtioFS(context.Background(), true)
-	if !wantVirtioFS {
-		if inst.MountType != vm.ReverseSSHFS || len(inst.Mounts) != 1 {
-			t.Fatalf("expected reverse-sshfs fallback on unsupported host, got %+v", inst)
-		}
-		return
-	}
 	if inst.MountType != vm.VirtioFS {
 		t.Fatalf("expected virtiofs mountType, got %q", inst.MountType)
 	}
 	if len(inst.Mounts) != 2 {
 		t.Fatalf("expected root + 1 valid project mount (skipping missing and .git), got %+v", inst.Mounts)
-	}
-	for _, m := range inst.Mounts {
-		if m.SSHFS != nil {
-			t.Fatalf("expected nil SSHFS config for virtiofs mount: %+v", m)
-		}
 	}
 	wantMP := guestprofile.LinuxProjectPath("/home/devuser", validRepo)
 	if inst.Mounts[1].Location != paths.Host(validRepo) || inst.Mounts[1].MountPoint != wantMP || !inst.Mounts[1].Writable {

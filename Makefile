@@ -5,23 +5,16 @@
 #   make clean        clean build outputs
 
 GO ?= go
-GOOS ?= $(shell $(GO) env GOOS)
-GOARCH ?= $(shell $(GO) env GOARCH)
-VERSION ?= $(shell tr -d '\r\n' < VERSION)
-
-ifeq ($(GOARCH),amd64)
-GUEST_ARCH := x86_64
-else ifeq ($(GOARCH),arm64)
+GOOS := darwin
+GOARCH := arm64
 GUEST_ARCH := aarch64
-else
-GUEST_ARCH := $(GOARCH)
-endif
+VERSION ?= $(shell tr -d '\r\n' < VERSION)
 
 GUESTD_ASSETS := internal/guestd/assets
 LDFLAGS := -s -w \
 	-X github.com/sylvinus/agent-vm/internal/version.Version=$(VERSION)
 CGO_ENABLED ?= 1
-GO_BUILD := CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -ldflags "$(LDFLAGS)"
+GO_BUILD := CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags "$(LDFLAGS)"
 
 .PHONY: all agent-vm ladybox cage cage-ui cage-ui-ci assets test test-go check-openapi clean
 

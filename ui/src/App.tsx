@@ -355,7 +355,7 @@ export function AppContent() {
     onOpenSettingsSection: setBrowserSettingsSection,
   });
 
-  const { startEnvironment, closeTab, stop, restartEnvironment, cancelAutomaticExit, stopAndQuit } =
+  const { startEnvironment, closeTab, stop, cancelAutomaticExit, stopAndQuit } =
     useEnvironmentActions({
       queryClient,
       setupProgress: Boolean(setupProgress),
@@ -433,15 +433,6 @@ export function AppContent() {
         ideStore.setActiveSessionId("");
         ideStore.setActiveProject(path);
       }
-      const targetFolders = latestGroups.find(
-        (group) => group.workspace === path || group.folders.includes(path),
-      )?.folders || [path];
-      const isTemporaryMount =
-        latestStatus?.project_mount_modes?.[path] === "sshfs" ||
-        targetFolders.some((folder) => latestStatus?.project_mount_modes?.[folder] === "sshfs");
-      if (latestStatus?.virtiofs_upgrade_available && isTemporaryMount) {
-        notify("项目已连接；点击侧栏「重启提速」可切换原生高速直通");
-      }
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.ide.sessions() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.ide.status() }),
@@ -452,7 +443,7 @@ export function AppContent() {
       }
       closeProjectDialog();
     },
-    [refreshSettings, refreshStatus, queryClient, notify, setSelectedProject, closeProjectDialog],
+    [refreshSettings, refreshStatus, queryClient, setSelectedProject, closeProjectDialog],
   );
 
   const updateSettingsCache = useCallback(
@@ -731,9 +722,6 @@ export function AppContent() {
                       ready={Boolean(status.ready)}
                       running={running}
                       busy={busy}
-                      projectMountModes={status.project_mount_modes}
-                      virtiofsUpgradeAvailable={Boolean(status.virtiofs_upgrade_available)}
-                      onRestartEnvironment={restartEnvironment}
                       keyboard={status.keyboard}
                       systemClipboard={browser.capabilities?.systemClipboard !== false}
                       setupProxy={setupProxy}

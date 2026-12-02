@@ -44,14 +44,12 @@ describe("api & native client", () => {
   beforeEach(() => {
     resetDiagnosticsStateForTest();
     setClientContext({ mode: "local", connection_id: "local-conn" });
-    delete window.cageNativeBridge;
     delete window.webkit;
   });
 
   afterEach(() => {
     globalThis.fetch = savedFetch;
     globalThis.XMLHttpRequest = savedXMLHttpRequest;
-    delete window.cageNativeBridge;
     delete window.webkit;
     vi.restoreAllMocks();
   });
@@ -81,16 +79,16 @@ describe("api & native client", () => {
     expect(calls).toBe(1);
   });
 
-  it("survives transient WebKit messageHandlers via cageNativeBridge", async () => {
+  it("routes native calls through macOS WKWebView messageHandlers.cage", async () => {
     const calls: Array<Record<string, unknown>> = [];
-    Object.defineProperty(window, "webkit", {
-      configurable: true,
-      get: () => ({ messageHandlers: {} }),
-    });
-    window.cageNativeBridge = {
-      postMessage: async (request) => {
-        calls.push(request);
-        return "clipboard text";
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async (request) => {
+            calls.push(request);
+            return "clipboard text";
+          },
+        },
       },
     };
 
@@ -173,10 +171,14 @@ describe("api & native client", () => {
   it("bounds 401 retries to a single renewal attempt", async () => {
     let attempts = 0;
     let renewals = 0;
-    window.cageNativeBridge = {
-      postMessage: async () => {
-        renewals++;
-        return { url: `${window.location.origin}/#test-ticket` };
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async () => {
+            renewals++;
+            return { url: `${window.location.origin}/#test-ticket` };
+          },
+        },
       },
     };
     globalThis.fetch = vi.fn(async (input) => {
@@ -193,10 +195,14 @@ describe("api & native client", () => {
 
   it("reconnects without sending a ticket to a mismatched origin", async () => {
     const actions: unknown[] = [];
-    window.cageNativeBridge = {
-      postMessage: async (req) => {
-        actions.push(req.action);
-        return { url: "http://localhost:19999/#secret-ticket" };
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async (req) => {
+            actions.push(req.action);
+            return { url: "http://localhost:19999/#secret-ticket" };
+          },
+        },
       },
     };
     globalThis.fetch = vi.fn(async (input) => {
@@ -240,8 +246,12 @@ describe("api & native client", () => {
   it("supports typed openapi-fetch client middleware with 401 retry and connection headers", async () => {
     setClientContext({ mode: "local", connection_id: "gen-42" });
     let attempts = 0;
-    window.cageNativeBridge = {
-      postMessage: async () => ({ url: `${window.location.origin}/#ticket-42` }),
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async () => ({ url: `${window.location.origin}/#ticket-42` }),
+        },
+      },
     };
     globalThis.fetch = vi.fn(async (input) => {
       const url =
@@ -268,7 +278,7 @@ describe("api & native client", () => {
         projects: [],
         ready: true,
         safety: {},
-        storage_recovery: { repair_allowed: false, required: false },
+        storage_recovery: { required: false },
         vm_running: true,
         workspace: "",
         job: { id: "", kind: "", running: false, message: "" },
@@ -307,10 +317,14 @@ describe("api & native client", () => {
 
   it("routes readClipboard and writeClipboard through native bridge when available", async () => {
     const calls: unknown[] = [];
-    window.cageNativeBridge = {
-      postMessage: async (req) => {
-        calls.push(req);
-        return req.action === "clipboardRead" ? "hello" : true;
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async (req) => {
+            calls.push(req);
+            return req.action === "clipboardRead" ? "hello" : true;
+          },
+        },
       },
     };
 
@@ -325,8 +339,12 @@ describe("api & native client", () => {
   it("uploads files with progress reporting, abort handling, and 401 renewal", async () => {
     let attempts = 0;
     const progressCalls: Array<[number, number]> = [];
-    window.cageNativeBridge = {
-      postMessage: async () => ({ url: `${window.location.origin}/#upload-ticket` }),
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async () => ({ url: `${window.location.origin}/#upload-ticket` }),
+        },
+      },
     };
     globalThis.fetch = vi.fn(async () => jsonResponse({}));
 

@@ -68,7 +68,7 @@ test('applies the four bump policies to stable and prerelease versions', () => {
 });
 
 test('reserves existing tags including future draft tags and ignores noncanonical tags', () => {
-  const tags = ['windows-preview-20261102', 'v0.2.0-alpha.1', 'v0.2.0-alpha.10', 'v0.2.0-alpha.2', 'v999.0', 'v01.0.0', 'v900.0.0+build', '2.0.0'];
+  const tags = ['preview-20261102', 'v0.2.0-alpha.1', 'v0.2.0-alpha.10', 'v0.2.0-alpha.2', 'v999.0', 'v01.0.0', 'v900.0.0+build', '2.0.0'];
   assert.equal(nextVersion('0.1.0-alpha.1', 'prerelease', tags), '0.2.0-alpha.11');
   assert.equal(nextVersion('0.1.0-alpha.1', 'patch', tags), '0.2.0');
   assert.equal(nextVersion('0.1.0-alpha.1', 'prerelease', [...tags, 'v0.2.0']), '0.2.1-alpha.1');
@@ -135,14 +135,16 @@ test('metadata CLI reads the repository root even from a different working direc
   const root = fileURLToPath(new URL('../', import.meta.url));
   const version = readFileSync(join(root, 'VERSION'), 'utf8').trim();
   const output = join(destination, 'artifacts', 'release-build.json');
-  const result = spawnSync(process.execPath, [modulePath, 'metadata', 'linux', output], { cwd: destination, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [modulePath, 'metadata', 'macos', output], { cwd: destination, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), {
-    schema: 1, platform: 'linux', version,
+    schema: 1, platform: 'macos', version,
     commitSha: execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   });
-  const invalidOutput = join(destination, 'invalid.json');
-  const invalid = spawnSync(process.execPath, [modulePath, 'metadata', 'unknown', invalidOutput], { cwd: destination, encoding: 'utf8' });
-  assert.notEqual(invalid.status, 0);
-  assert.equal(existsSync(invalidOutput), false);
+  for (const unsupported of ['unknown', 'linux', 'windows']) {
+    const invalidOutput = join(destination, `invalid-${unsupported}.json`);
+    const invalid = spawnSync(process.execPath, [modulePath, 'metadata', unsupported, invalidOutput], { cwd: destination, encoding: 'utf8' });
+    assert.notEqual(invalid.status, 0);
+    assert.equal(existsSync(invalidOutput), false);
+  }
 });

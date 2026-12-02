@@ -14,11 +14,7 @@ import {
   type ThemeVariant,
   themeCatalog,
 } from "./appearance-state";
-import {
-  CODE_FONT_SUGGESTIONS,
-  FontSizeInput,
-  installedLinuxCodeFonts,
-} from "./features/appearance/FontControls";
+import { CODE_FONT_SUGGESTIONS, FontSizeInput } from "./features/appearance/FontControls";
 import { ThemeCard } from "./features/appearance/ThemeEditor";
 import { ThemeLibrary } from "./features/appearance/ThemeLibrary";
 import {
@@ -30,7 +26,6 @@ import {
 } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
 import { BTN_TEXT, ERROR_BANNER, SWITCH_BASE } from "./panel-helpers";
-import { isLinux } from "./platform";
 
 const APPEARANCE_MODE_OPTIONS: ReadonlyArray<{ value: AppearanceMode; label: string }> = [
   { value: "light", label: "浅色" },
@@ -47,7 +42,6 @@ const REDUCED_MOTION_OPTIONS: ReadonlyArray<{ value: ReducedMotionPreference; la
 /** Settings page for theme selection, typography scale, translucency, and motion options. */
 export function AppearanceSettings() {
   const { appearance, theme, variant, loading, saving, error, update, retry } = useAppearance();
-  const [codeFonts, setCodeFonts] = useState<string[]>(isLinux ? [] : CODE_FONT_SUGGESTIONS);
   const [editingVariant, setEditingVariant] = useState<ThemeVariant>(variant);
   const [themeError, setThemeError] = useState("");
   const [presetSwitchToken, setPresetSwitchToken] = useState(0);
@@ -55,10 +49,6 @@ export function AppearanceSettings() {
   useEffect(() => {
     setEditingVariant(variant);
   }, [variant]);
-
-  useEffect(() => {
-    if (isLinux) void installedLinuxCodeFonts().then(setCodeFonts);
-  }, []);
 
   const patch = (delta: Partial<AppearanceConfig>) =>
     update((previous) => ({ ...previous, ...delta }));
@@ -245,7 +235,7 @@ export function AppearanceSettings() {
               onPatchVariant={(key, value) =>
                 patch(key === "dark" ? { darkTheme: value } : { lightTheme: value })
               }
-              codeFonts={codeFonts}
+              codeFonts={CODE_FONT_SUGGESTIONS}
             />
 
             <ThemeLibrary

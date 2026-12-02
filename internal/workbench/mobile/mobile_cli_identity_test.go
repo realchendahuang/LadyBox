@@ -1,5 +1,3 @@
-//go:build !windows
-
 package mobile
 
 import (
@@ -21,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,9 +120,6 @@ func TestMobileCLIHistoryStaysAtBoundProvider(t *testing.T) {
 			}
 			launch := shellescape.Quote(binary) + " --bare"
 			if mode == "ccs-bearer" || official {
-				if runtime.GOOS != "darwin" {
-					t.Skip("native auth fixture requires macOS sandbox-exec to deny keychain and personal-home reads")
-				}
 				realHome, err := os.UserHomeDir()
 				if err != nil {
 					t.Fatal(err)

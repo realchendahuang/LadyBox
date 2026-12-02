@@ -26,8 +26,7 @@ func newBox(t *testing.T) *box {
 		t.Skip("no git")
 	}
 	root, _ := filepath.EvalSymlinks(t.TempDir())
-	// Host-spelled, as the callers pass their folders: mixed separators
-	// never compare on Windows.
+	// Host-spelled, matching what callers pass for project folders.
 	root = paths.Host(root)
 	b := &box{t: t, root: root, home: root + "/home", proj: root + "/home/proj", sb: root + "/sb"}
 	b.state = b.home + "/.agent-vm"

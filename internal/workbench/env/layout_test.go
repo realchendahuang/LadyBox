@@ -11,7 +11,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-func TestInspectVMLayoutSupportsVirtioFSAndReverseSSHFS(t *testing.T) {
+func TestInspectVMLayoutRequiresVirtioFS(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -121,36 +121,21 @@ networks:
 		t.Fatalf("non-empty networks not flagged: shares=%t netOK=%t", shares, netOK)
 	}
 
-	// 5. Legacy single builtin reverse-sshfs layout remains accepted.
-	revYAML := fmt.Sprintf(`mountType: reverse-sshfs
-mounts:
-  - location: %s
-    mountPoint: %s
-    writable: true
-    sshfs:
-      sftpDriver: builtin
-networks: []
-`, workspace, core.GuestPath(workspace))
-	if err := os.WriteFile(yamlPath, []byte(revYAML), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if shares, netOK := svc.InspectVMLayout(); !shares || !netOK {
-		t.Fatalf("legacy reverse-sshfs failed: shares=%t netOK=%t", shares, netOK)
-	}
-
-	// 6. Unsupported 9p mountType must be rejected.
-	ninePYAML := fmt.Sprintf(`mountType: 9p
+	// 5. Unsupported mount types (reverse-sshfs, 9p) must be rejected.
+	for _, mt := range []string{"reverse-sshfs", "9p"} {
+		badYAML := fmt.Sprintf(`mountType: %s
 mounts:
   - location: %s
     mountPoint: %s
     writable: true
 networks: []
-`, workspace, core.GuestPath(workspace))
-	if err := os.WriteFile(yamlPath, []byte(ninePYAML), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if shares, _ := svc.InspectVMLayout(); shares {
-		t.Fatal("unsupported 9p mountType unexpectedly accepted")
+`, mt, workspace, core.GuestPath(workspace))
+		if err := os.WriteFile(yamlPath, []byte(badYAML), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if shares, _ := svc.InspectVMLayout(); shares {
+			t.Fatalf("unsupported %s mountType unexpectedly accepted", mt)
+		}
 	}
 
 	// 7. Redacted primary mountPoint (/home/devuser/Workspace) and pending_revoke virtiofs mounts remain accepted without cutting network.

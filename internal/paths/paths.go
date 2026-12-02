@@ -1,28 +1,15 @@
 // Package paths compares and joins host paths as agent-vm's checks need:
-// textually, as `cd` does, and whatever the case where the file system
-// ignores it.
-//
-// Host paths are spelled with / separators everywhere: on Windows, C:/Users/me
-// (Host), which Go's file functions take as they take C:\Users\me.
+// textually, as `cd` does, and case-insensitively on macOS APFS.
 package paths
 
 import (
 	"os"
-	"runtime"
 	"strings"
 	"unicode/utf8"
 )
 
-// Windows reports whether host paths are Windows ones, with a drive. A
-// variable, for tests.
-var Windows = func() bool { return runtime.GOOS == "windows" }
-
-// Host is p, as the OS gave it, in agent-vm's spelling: / separators on
-// Windows, as is elsewhere.
+// Host returns p in agent-vm's canonical slash-separated host spelling.
 func Host(p string) string {
-	if Windows() {
-		return strings.ReplaceAll(p, `\`, "/")
-	}
 	return p
 }
 
@@ -35,39 +22,27 @@ func Home() string {
 	return Host(h)
 }
 
-// Real is p with its links resolved (including directory junctions), spelled as
-// Host does.
+// Real is p with its symlinks resolved, spelled as Host does.
 func Real(p string) (string, error) {
 	r, err := Resolve(p)
 	return Host(r), err
 }
 
-// volume is the length of p's drive ("C:"), 0 when it has none or this is
-// not Windows.
-func volume(p string) int {
-	if Windows() && len(p) >= 2 && p[1] == ':' && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z') {
-		return 2
-	}
-	return 0
-}
-
-// IsAbs reports whether p is absolute: it starts with /, after its drive
-// on Windows (C:/x).
+// IsAbs reports whether p is absolute (starts with /).
 func IsAbs(p string) bool {
-	return strings.HasPrefix(p[volume(p):], "/")
+	return strings.HasPrefix(p, "/")
 }
 
-// Root is p's root: "/", or its drive's ("C:/") on Windows.
-func Root(p string) string {
-	return p[:volume(p)] + "/"
+// Root returns the POSIX root ("/").
+func Root(_ string) string {
+	return "/"
 }
 
 // Join is dir/p, with "." and ".." resolved in the text, as `cd` does: a
 // path that only goes through dir on its way out of it (../x) names a file
-// outside. The root ("/", "C:/") when nothing is left: ".." stops there.
+// outside. "/" when nothing is left: ".." stops there.
 func Join(dir, p string) string {
-	v := volume(dir)
-	drive, out := dir[:v], strings.TrimSuffix(dir[v:], "/")
+	out := strings.TrimSuffix(dir, "/")
 	for _, comp := range strings.Split(p, "/") {
 		switch comp {
 		case "", ".":
@@ -82,9 +57,9 @@ func Join(dir, p string) string {
 		}
 	}
 	if out == "" {
-		return drive + "/"
+		return "/"
 	}
-	return drive + out
+	return out
 }
 
 // Abs is p made absolute against dir, as Join, an absolute p against its
@@ -97,30 +72,15 @@ func Abs(dir, p string) string {
 	return Join(dir, p)
 }
 
-// Guest is the host path p as 0.2 spelled it, which is the path the VM sees
-// it at, and which VM names hash: as is, but for Windows, where Git Bash
-// spelled C:\Users\x as /c/Users/x.
+// Guest returns the guest path corresponding to the host path p.
 func Guest(p string) string {
-	if volume(p) == 0 {
-		return p
-	}
-	return "/" + strings.ToLower(p[:1]) + strings.ReplaceAll(p[2:], `\`, "/")
+	return p
 }
 
-// FromGitBash is p, on Windows, with Git Bash's spelling of a drive (/c/x,
-// as 0.2's volumes file has it) made a drive again (C:/x); as is
-// elsewhere.
-func FromGitBash(p string) string {
-	if !Windows() || len(p) < 2 || p[0] != '/' || !('a' <= p[1]|0x20 && p[1]|0x20 <= 'z') || (len(p) > 2 && p[2] != '/') {
-		return p
-	}
-	return strings.ToUpper(p[1:2]) + ":" + Join("/", p[2:])
-}
-
-// NoCase reports whether this host's file systems ignore case by default:
-// macOS, Windows. A variable, for tests.
+// NoCase reports whether this host's file system ignores case by default
+// (true on macOS). A variable, for tests.
 var NoCase = func() bool {
-	return runtime.GOOS == "darwin" || Windows()
+	return true
 }
 
 // Fold is s as the file system compares it: lowercased where case is

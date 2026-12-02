@@ -78,7 +78,7 @@ func (w *Window) show(line string) {
 	if i := strings.LastIndexByte(line, '\r'); i >= 0 {
 		line = line[i+1:]
 	}
-	// Lima logs `time="…" level=info msg="…" key=value`: the message is
+	// Structured logs `time="…" level=info msg="…" key=value`: the message is
 	// what fits and what says something.
 	if strings.HasPrefix(line, "time=") {
 		if _, m, ok := strings.Cut(line, ` msg="`); ok {

@@ -11,7 +11,7 @@ const { privateKey } = generateKeyPairSync("ed25519", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 });
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   const f = await createWorkbench({
     viewport: { width: 1280, height: 1100 },
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },

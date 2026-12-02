@@ -2,23 +2,11 @@
   "version": "0.1.8-rc",
   "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.8-rc",
   "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-macos-arm64.dmg",
-  "windowsDownloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-windows-amd64-setup.exe",
-  "linuxDownloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-linux-amd64.deb",
   "platforms": {
     "macos": {
       "version": "0.1.8-rc",
       "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.8-rc",
       "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-macos-arm64.dmg"
-    },
-    "windows": {
-      "version": "0.1.8-rc",
-      "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.8-rc",
-      "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-windows-amd64-setup.exe"
-    },
-    "linux": {
-      "version": "0.1.8-rc",
-      "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.8-rc",
-      "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-linux-amd64.deb"
     }
   }
 }

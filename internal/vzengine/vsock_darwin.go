@@ -247,12 +247,23 @@ func (b *VsockBridge) HandleConnectHTTP(w http.ResponseWriter, r *http.Request) 
 	pipeBidirectional(clientConn, vsockConn)
 }
 
+const vsockCopyBufferSize = 128 << 10 // 128 KiB pooled relay buffer
+
+var vsockCopyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, vsockCopyBufferSize)
+		return &b
+	},
+}
+
 func pipeBidirectional(a, b net.Conn) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		bufPtr := vsockCopyBufPool.Get().(*[]byte)
+		defer vsockCopyBufPool.Put(bufPtr)
+		_, _ = io.CopyBuffer(dst, src, *bufPtr)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}

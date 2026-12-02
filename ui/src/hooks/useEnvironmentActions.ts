@@ -29,7 +29,7 @@ export interface UseEnvironmentActionsOptions {
 }
 
 /**
- * Environment lifecycle actions (start, stop, restart, quit-after-stop) and
+ * Environment lifecycle actions (start, stop, quit-after-stop) and
  * isolated browser tab closing for the unified code-server workbench.
  */
 export function useEnvironmentActions({
@@ -46,7 +46,6 @@ export function useEnvironmentActions({
   const confirm = useOverlayStore((state) => state.confirm);
   const setQuitting = useOverlayStore((state) => state.setQuitting);
 
-  const restartingRef = useRef(false);
   const stoppingRef = useRef(false);
   const closingTabRef = useRef(false);
 
@@ -123,24 +122,6 @@ export function useEnvironmentActions({
     }
   }, [confirm, setupProgress, action, refreshStatus]);
 
-  const restartEnvironment = useCallback(async () => {
-    if (restartingRef.current) return;
-    restartingRef.current = true;
-    try {
-      const ok = await confirm({
-        title: "重启隔离环境以切换原生直通挂载？",
-        body: "将安全重启隔离环境以应用原生 virtiofs 高速挂载。重启期间工作区会短暂断开并在几秒内自动恢复。",
-        confirm: "立即重启",
-        pendingLabel: "正在重启…",
-      });
-      if (ok !== true) return;
-      await action("/restart", {});
-      void refreshStatus();
-    } finally {
-      restartingRef.current = false;
-    }
-  }, [confirm, action, refreshStatus]);
-
   const cancelAutomaticExit = useCallback(() => {
     quitAfterStopRef.current = null;
     setQuitting(null);
@@ -186,7 +167,6 @@ export function useEnvironmentActions({
     startEnvironment,
     closeTab,
     stop,
-    restartEnvironment,
     cancelAutomaticExit,
     stopAndQuit,
   };

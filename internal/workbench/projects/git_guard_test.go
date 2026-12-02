@@ -7,15 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestGitOverrideSafelyQuotesSpacesAndShellMetacharacters(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX bash execution test")
-	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -106,9 +102,6 @@ func TestGitOverrideSafelyQuotesSpacesAndShellMetacharacters(t *testing.T) {
 }
 
 func TestGitOverrideNonDefaultAccountDoesNotTouchGlobalEnv(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX bash execution test")
-	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}

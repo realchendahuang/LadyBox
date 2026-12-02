@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -198,40 +197,11 @@ var detectSystemThemeVariant = defaultDetectSystemThemeVariant
 func defaultDetectSystemThemeVariant() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	switch runtime.GOOS {
-	case "darwin":
-		out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle").Output()
-		if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "dark") {
-			return "dark"
-		}
-		return "light"
-	case "windows":
-		out, err := exec.CommandContext(ctx, "reg.exe", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, "/v", "AppsUseLightTheme").Output()
-		if err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				if !strings.Contains(line, "AppsUseLightTheme") {
-					continue
-				}
-				fields := strings.Fields(line)
-				if len(fields) > 0 && strings.EqualFold(fields[len(fields)-1], "0x0") {
-					return "dark"
-				}
-			}
-		}
-		return "light"
-	case "linux":
-		out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "color-scheme").Output()
-		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
-			return "dark"
-		}
-		out, err = exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "gtk-theme").Output()
-		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
-			return "dark"
-		}
-		return "light"
-	default:
-		return "light"
+	out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle").Output()
+	if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "dark") {
+		return "dark"
 	}
+	return "light"
 }
 
 func normalizeThemeVariant(raw string) string {

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -66,14 +65,11 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 
 	var tabs []map[string]json.RawMessage
 	if err := json.Unmarshal(state["tabs"], &tabs); err != nil {
-		if !paths.Windows() {
-			if !downloadsChanged {
-				return body, nil
-			}
-			state["downloads"], _ = json.Marshal(downloads)
-			return json.Marshal(state)
+		if !downloadsChanged {
+			return body, nil
 		}
-		return nil, errors.New("浏览器标签状态无效")
+		state["downloads"], _ = json.Marshal(downloads)
+		return json.Marshal(state)
 	}
 	if s.deps.Projects == nil {
 		return nil, errors.New("无法读取项目列表")

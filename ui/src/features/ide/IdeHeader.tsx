@@ -9,7 +9,6 @@ import {
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { isKeyboardModality } from "../../focus-modality";
 import { BTN_ICON } from "../../panel-ui";
-import { shortcut } from "../../platform";
 import type { IdeLayoutMode } from "../../stores/ide";
 import { projectName } from "../../workspace-state";
 import { ProviderIcon } from "../providers/providerIcons";
@@ -171,7 +170,7 @@ export function IdeHeader({
             className="claude-spring-press inline-flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-md border border-ds-card-border text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,pointer)] disabled:opacity-45 bg-transparent text-ink hover:bg-hover hover:text-strong hover:border-[var(--claude-border-strong)]"
             disabled={!activeProject}
             onClick={onToggleTerminal}
-            title={shortcut("显示 / 隐藏内置终端 ⌘J")}
+            title="显示 / 隐藏内置终端 ⌘J"
           >
             <SquareTerminal size={13} strokeWidth={1.65} aria-hidden="true" />
             <span>终端</span>
@@ -188,7 +187,7 @@ export function IdeHeader({
           disabled={modePending || !activeProject}
           onClick={onToggleLayoutMode}
           aria-pressed={layoutMode === "ide"}
-          title={shortcut(layoutMode === "pure" ? "切换完整 IDE ⌘⇧E" : "返回纯净对话 ⌘⇧E")}
+          title={layoutMode === "pure" ? "切换完整 IDE ⌘⇧E" : "返回纯净对话 ⌘⇧E"}
         >
           {layoutMode === "pure" ? (
             <>

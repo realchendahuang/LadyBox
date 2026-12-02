@@ -4,13 +4,13 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const capture = process.env.CAGE_TEST_CAPTURE;
 if (capture) await mkdir(capture, { recursive: true });
-for (const platform of ["darwin", "win32", "linux"]) {
+for (const platform of ["darwin"]) {
   const { page, state, browser, errors } = await createWorkbench({
     clientContext: { mode: "local", connection_id: "local", client_platform: platform,
       server_platform: platform, connection: { state: "disconnected" } },
     beforeNavigate: async (page, state) => {
       await page.addInitScript(value => Object.defineProperty(navigator, "platform", { get: () => value }),
-        platform === "darwin" ? "MacIntel" : platform === "win32" ? "Win32" : "Linux x86_64");
+        "MacIntel");
       state.status.ready = state.status.vm_running = true;
       state.tabs = [{ id: "existing-web", kind: "web", title: "原有网页", url: "https://example.test/" }];
       state.active = "existing-web";

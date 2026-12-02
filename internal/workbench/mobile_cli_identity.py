@@ -121,33 +121,7 @@ def route_values(env):
     return {k: v for k, v in env.items() if k.startswith(("ANTHROPIC_", "CLAUDE_"))
             or k.lower() in ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "node_extra_ca_certs",
                              "ssl_cert_file", "ssl_cert_dir", "node_tls_reject_unauthorized",
-                             "home", "xdg_config_home", "appdata", "userprofile")}
-
-
-def windows_registry_settings():
-    if os.name != "nt":
-        return []
-    import winreg
-    result = []
-    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
-            try:
-                with winreg.OpenKey(hive, r"SOFTWARE\Policies\ClaudeCode", 0, winreg.KEY_READ | view) as key:
-                    text, kind = winreg.QueryValueEx(key, "Settings")
-                if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) or not isinstance(text, str) or len(text.encode()) > 1 << 20:
-                    raise Unverified()
-                if kind == winreg.REG_EXPAND_SZ:
-                    text = winreg.ExpandEnvironmentStrings(text)
-                policy = json.loads(text)
-                if not isinstance(policy, dict):
-                    raise Unverified()
-                if policy not in result:
-                    result.append(policy)
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError):
-                raise Unverified()
-    return result
+                             "home", "xdg_config_home")}
 
 
 def validate_shared_mcp(args, extra_paths=(), config_env=None, workspace=None):
@@ -208,12 +182,11 @@ def managed_settings():
     # Cage installs terminal presentation and a default permission mode here.
     # These values do not select a provider. Check every policy fragment before
     # allowing it, and bind its contents along with the user configuration.
-    directory = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ClaudeCode" if os.name == "nt" else Path("/etc/claude-code")
+    directory = Path("/etc/claude-code")
     paths = [directory / "managed-settings.json"]
     paths.extend(sorted((directory / "managed-settings.d").glob("*.json")))
     policies = []
-    values = windows_registry_settings()
-    values.extend(read_settings(path) for path in paths if path.exists())
+    values = [read_settings(path) for path in paths if path.exists()]
     for policy in values:
         permissions = policy.get("permissions", {})
         if (policy.keys() - {"permissions", "tui", "channelsEnabled"} or not isinstance(permissions, dict)
@@ -225,8 +198,8 @@ def managed_settings():
 
 
 def shared_channels_disabled():
-    directory = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ClaudeCode" if os.name == "nt" else Path("/etc/claude-code")
-    policies = windows_registry_settings()
+    directory = Path("/etc/claude-code")
+    policies = []
     for path in [directory / "managed-settings.json", *sorted((directory / "managed-settings.d").glob("*.json"))]:
         if path.exists():
             policies.append(read_settings(path))
@@ -253,7 +226,7 @@ def freeze_settings(env, settings, snapshot):
             effective.get("NODE_TLS_REJECT_UNAUTHORIZED") == "0" or
             any(effective.get(k) for k in ("ANTHROPIC_PROFILE", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_FEDERATION_RULE_ID")) or
             any(k in route_settings and route_settings[k] != env.get(k) for k in
-                ("HOME", "XDG_CONFIG_HOME", "APPDATA", "USERPROFILE", "CLAUDE_CONFIG_DIR"))):
+                ("HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"))):
         raise Unverified()
     # User and CCS settings are captured once. Both auth status and the real
     # turn read the identical anonymous file rather than reopening mutable
@@ -262,11 +235,8 @@ def freeze_settings(env, settings, snapshot):
     snapshot.flush()
     snapshot.seek(0)
     fd = snapshot.fileno()
-    # Unix reopens this inherited descriptor. Windows reads the private path;
-    # it must not inherit the file handle into later CLI/proxy descendants.
-    os.set_inheritable(fd, os.name != "nt")
-    source = str(Path(snapshot.name).resolve()) if os.name == "nt" else "/dev/fd/" + str(fd)
-    flags = ["--setting-sources", "", "--settings", source]
+    os.set_inheritable(fd, True)
+    flags = ["--setting-sources", "", "--settings", "/dev/fd/" + str(fd)]
     return config, settings, route_env, route_settings, flags, policies
 
 
@@ -292,7 +262,7 @@ def resolve_actual_context(binary, prefix, args, env, settings, snapshot):
     env = {key: value for key, value in env.items() if not key.upper().startswith("CAGE_")}
     effective = {**route_env, **route_settings}
     fd = snapshot.fileno()
-    status = subprocess.run([binary, *flags, "auth", "status"], env=env, pass_fds=() if os.name == "nt" else (fd,),
+    status = subprocess.run([binary, *flags, "auth", "status"], env=env, pass_fds=(fd,),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12)
     snapshot.seek(0)
     info = json.loads(status.stdout)
@@ -368,7 +338,7 @@ def official_turn(helper_path, account, args, snapshot, sid, resume, verify_only
 
 
 def bind(session_id, resume, material):
-    directory = Path(os.environ["CAGE_CLI_STATE_ROOT"]).parent / "mobile-cli-identities" if os.name == "nt" else Path.home() / ".local/share/workbench/mobile-cli-identities"
+    directory = Path.home() / ".local/share/workbench/mobile-cli-identities"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / session_id
     serialized = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()

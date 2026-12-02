@@ -1,5 +1,6 @@
 """Guest-side Claude terminal discovery and authenticated local channel bridge."""
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ import time
 import uuid
 
 _controller_context = {**os.environ, **globals().get("_controller_context", {})}
-PRIVATE_MODE = 0o777 if os.name == "nt" and _controller_context.get("CAGE_REMOTE_APP_CONTAINER") == "1" else 0o700
+PRIVATE_MODE = 0o700
 _runtime = None
 
 
@@ -35,23 +36,15 @@ def client_runtime():
     return _runtime
 
 
-if os.name == "nt":
-    _platform = runpy.run_path(Path(__file__).with_name("windows_cli_platform.py"), init_globals={"_controller_context": _controller_context})
-    fcntl = _platform["FileLock"]
-else:
-    import fcntl
-
 def process_fingerprint(pid):
-    if os.name == "nt":
-        return _platform["process_fingerprint"](pid)
     return subprocess.run(["ps", "-o", "lstart=,comm=", "-p", str(pid)], capture_output=True, text=True, timeout=2).stdout
 
+
 def terminate_cli(pid, force=False):
-    if os.name == "nt":
-        return _platform["terminate_cli"](pid, force)
     return os.kill(int(pid), signal.SIGKILL if force else signal.SIGTERM)
 
-ROOT = Path(_controller_context["CAGE_CLI_STATE_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/cli-channels"
+
+ROOT = Path.home() / ".local/share/workbench/cli-channels"
 PROMPT_LIMIT = 32 << 10
 REPLY_LIMIT = 128 << 10
 HISTORY_LIMIT = 448 << 10
@@ -89,8 +82,6 @@ def state_file(connection):
 
 
 def live(pid):
-    if os.name == "nt":
-        return _platform["process_live"](pid)
     try:
         os.kill(int(pid), 0)
         return True
@@ -103,13 +94,11 @@ def config_directory(account):
         return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
     if not re.fullmatch(r"[0-9a-f]{24}", account):
         raise ValueError("invalid account")
-    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-accounts"
+    root = Path.home() / ".local/share/workbench/claude-accounts"
     return root / account / "config"
 
 
 def workspace_within(path, root):
-    if os.name == "nt":
-        path, root = path.replace("\\", "/").lower(), root.replace("\\", "/").lower()
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
@@ -413,9 +402,6 @@ def hook(connection):
 
 
 def migrate_cage_policy():
-    if os.name == "nt":
-        # Organizational Windows policy is never rewritten by a GUI user.
-        return None
     path = Path("/etc/claude-code/managed-settings.json")
     original = {"permissions": {"defaultMode": "bypassPermissions"}, "tui": "fullscreen"}
     if sys.platform != "linux":
@@ -557,21 +543,12 @@ def purge_session(request):
 
 def launch(request):
     _runtime = client_runtime()
-    if os.name == "nt" and request.get("ccs_profile"):
-        return _platform["launch_ccs_parent"](request, globals())
     policy_available = migrate_cage_policy()
     connection = identifier(request["id"])
     folder = ROOT / connection
     folder.mkdir(parents=True, exist_ok=True, mode=PRIVATE_MODE)
     prefix = request["prefix"]
-    if os.name == "nt":
-        account_id = request.get("account") or "default"
-        os.environ["CLAUDE_CONFIG_DIR"] = str(config_directory(account_id))
-        if request.get("subject"):
-            _controller_context["WS_CLI_SUBJECT"] = request["subject"]
-        prefix = [_controller_context["WS_CLI_BINARY"]]
-        request["prefix"] = prefix
-    elif len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run":
+    if len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run":
         os.environ["CLAUDE_CONFIG_DIR"] = str(config_directory(prefix[4]))
         _controller_context["WS_CLI_SUBJECT"] = prefix[1].split("=", 1)[1]
     elif request.get("config"):
@@ -584,12 +561,9 @@ def launch(request):
     command = _runtime["command_text"](__file__, ["hook", connection])
     events = ("SessionStart", "UserPromptSubmit", "MessageDisplay", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd")
     handler = {"type": "command", "command": command, "timeout": 5}
-    if os.name == "nt":
-        argv = _runtime["command"](__file__, ["hook", connection])
-        handler = {"type": "command", "command": argv[0], "args": argv[1:], "timeout": 5}
     settings = {"hooks": {event: [{"hooks": [handler.copy()]}] for event in events}}
     prefix = request["prefix"]
-    helper_info = (_controller_context["CAGE_CLI_ACCOUNT_HELPER"], account_id) if os.name == "nt" else ((prefix[2], prefix[4]) if len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run" else None)
+    helper_info = (prefix[2], prefix[4]) if len(prefix) == 5 and Path(prefix[2]).name == "ws-cli-account" and prefix[3] == "run" else None
     if helper_info:
         account = runpy.run_path(helper_info[0])
         if not account["has_status_line"](account["profile"](helper_info[1])):
@@ -613,7 +587,7 @@ def launch(request):
         for sent in state.get("sent", []):
             sent["interrupted"] = True
         try:
-            policy = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ClaudeCode/managed-settings.json" if os.name == "nt" else Path("/Library/Application Support/ClaudeCode/managed-settings.json") if sys.platform == "darwin" else Path("/etc/claude-code/managed-settings.json")
+            policy = Path("/etc/claude-code/managed-settings.json")
             managed = read_json(policy, {})
             state["blocked"] = isinstance(managed, dict) and managed.get("channelsEnabled") is False
         except (OSError, ValueError):
@@ -629,8 +603,6 @@ def launch(request):
     args += ["--resume", session_id] if request.get("resume") else ["--session-id", session_id]
     if state.get("handoff_permission_mode") == "manual":
         args += ["--permission-mode", "manual"]
-    if os.name == "nt":
-        return _platform["launch_cli"](args, request, connection, state_file)
     # Managed account wrappers need their private launch state until they reach
     # the official executable; the ordinary direct launch crosses that boundary here.
     managed = len(request["prefix"]) == 5 and request["prefix"][3] == "run"
@@ -772,8 +744,6 @@ def serve(connection):
 def main():
     os.umask(0o077)
     mode, argument = sys.argv[1:3]
-    if mode == "ccs-live" and os.name == "nt":
-        return _platform["launch_ccs_live"](argument, globals())
     if mode == "serve":
         return serve(argument)
     if mode == "hook":

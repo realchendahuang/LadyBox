@@ -9,12 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf16"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/cli"
@@ -53,9 +51,9 @@ func TestEntryDropsInheritedUnsafeSwitchesBeforeDispatch(t *testing.T) {
 
 func TestGuestServiceStartStreamsScriptAndPreservesInteractiveInput(t *testing.T) {
 	script := cage.DefaultConfig().StartScript()
-	t.Logf("service payload: %d bytes, %d UTF-16 code units", len(script), len(utf16.Encode([]rune(script))))
-	if len(utf16.Encode([]rune(script))) <= 32767 {
-		t.Fatal("fixture no longer exercises the Windows command-line limit")
+	t.Logf("service payload: %d bytes", len(script))
+	if len(script) <= 32767 {
+		t.Fatal("fixture no longer exercises large script streaming")
 	}
 	input := strings.NewReader("interactive input must remain available")
 	var output, stderr bytes.Buffer
@@ -64,7 +62,7 @@ func TestGuestServiceStartStreamsScriptAndPreservesInteractiveInput(t *testing.T
 		if !slices.Equal(args, []string{"run", "bash", "-s"}) {
 			t.Fatalf("unexpected service command: %q", args)
 		}
-		// Use a real child process to verify transport on Windows without
+		// Use a real child process to verify stdin script transport without
 		// executing guest provisioning against the host filesystem.
 		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestGuestServiceScriptCaptureProcess$", "--"}, args...)...)
 		cmd.Env = append(os.Environ(), "CAGE_TEST_SCRIPT_CAPTURE=1")
@@ -203,15 +201,19 @@ func TestHelpListsRealCommandsAndPlatformBinaries(t *testing.T) {
 		"ladybox info",
 		"ladybox update-tools",
 		"/Applications/LadyBox.app/Contents/Resources/cage",
-		`D:\LadyBox\resources\cage.exe`,
-		"/usr/bin/ladybox",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("help output missing %q:\n%s", want, stdout)
 		}
 	}
-	if strings.Contains(stdout, "through the specified proxy") {
-		t.Errorf("help output still mentions outdated proxy requirement for setup:\n%s", stdout)
+	for _, unwanted := range []string{
+		`D:\LadyBox\resources\cage.exe`,
+		"/usr/bin/ladybox",
+		"through the specified proxy",
+	} {
+		if strings.Contains(stdout, unwanted) {
+			t.Errorf("help output still contains outdated text %q:\n%s", unwanted, stdout)
+		}
 	}
 }
 
@@ -509,13 +511,10 @@ func TestOpenWorkbenchSanitizesAndDoesNotBlock(t *testing.T) {
 	if err := openWorkbench("--bad-flag"); err == nil {
 		t.Fatal("expected flag-like address to be rejected")
 	}
-	if runtime.GOOS == "windows" {
-		return
-	}
 
 	// Fast failure must not leak secret URL fragment in error message.
 	secret := "super-secret-ticket-99999"
-	err := startDetachedBrowser("sh", []string{"-c", "exit 7", "sh", "http://localhost:1234/#" + secret}, 2*time.Second)
+	err := runBrowserWithTimeout("sh", []string{"-c", "exit 7", "sh", "http://localhost:1234/#" + secret}, 2*time.Second)
 	if err == nil {
 		t.Fatal("expected non-zero launcher error")
 	}
@@ -523,13 +522,13 @@ func TestOpenWorkbenchSanitizesAndDoesNotBlock(t *testing.T) {
 		t.Fatalf("browser launcher error leaked ticket: %q", err.Error())
 	}
 
-	// A blocking browser launcher must return after grace without hanging.
+	// A blocking browser launcher must time out without hanging.
 	start := time.Now()
-	if err := startDetachedBrowser("sh", []string{"-c", "sleep 0.6"}, 100*time.Millisecond); err != nil {
-		t.Fatalf("detached browser returned unexpected error: %v", err)
+	if err := runBrowserWithTimeout("sh", []string{"-c", "sleep 0.6"}, 100*time.Millisecond); err == nil {
+		t.Fatal("expected timeout error for slow browser launcher")
 	}
 	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
-		t.Fatalf("detached browser blocked too long: %v", elapsed)
+		t.Fatalf("browser launcher blocked too long: %v", elapsed)
 	}
 }
 

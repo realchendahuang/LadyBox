@@ -142,3 +142,32 @@ func TestEngineListAndInspect(t *testing.T) {
 		t.Fatalf("unexpected List result: %+v err=%v", list, err)
 	}
 }
+
+func TestResolveImageCacheDir(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "lima")
+
+	t.Run("default_ignores_legacy_lima_cache_home", func(t *testing.T) {
+		t.Setenv("LADYBOX_IMAGE_CACHE_DIR", "")
+		t.Setenv("CAGE_LIMA_CACHE_DIR", "")
+		t.Setenv("LIMA_CACHE_HOME", "/should/not/be/used")
+		if got, want := resolveImageCacheDir(home), filepath.Join(home, "_cache"); got != want {
+			t.Fatalf("resolveImageCacheDir = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls_back_to_cage_lima_cache_dir", func(t *testing.T) {
+		t.Setenv("LADYBOX_IMAGE_CACHE_DIR", "")
+		t.Setenv("CAGE_LIMA_CACHE_DIR", " /custom/legacy-cache ")
+		if got, want := resolveImageCacheDir(home), "/custom/legacy-cache"; got != want {
+			t.Fatalf("resolveImageCacheDir = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ladybox_image_cache_dir_takes_precedence", func(t *testing.T) {
+		t.Setenv("LADYBOX_IMAGE_CACHE_DIR", " /custom/ladybox-cache ")
+		t.Setenv("CAGE_LIMA_CACHE_DIR", "/custom/legacy-cache")
+		if got, want := resolveImageCacheDir(home), "/custom/ladybox-cache"; got != want {
+			t.Fatalf("resolveImageCacheDir = %q, want %q", got, want)
+		}
+	})
+}

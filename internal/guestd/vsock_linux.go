@@ -182,6 +182,31 @@ func handleVsockDial(ctx context.Context, conn net.Conn) {
 	pipeBoth(conn, dst)
 }
 
+// ServeVsockPTY accepts AF_VSOCK connections on port (default 9003) and serves
+// framed interactive PTY sessions concurrently without SSH subprocess overhead.
+func ServeVsockPTY(ctx context.Context, port uint32) error {
+	ln, err := listenVsock(port)
+	if err != nil {
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		go func(c net.Conn) {
+			_ = ServePTYConn(ctx, c)
+		}(conn)
+	}
+}
+
 // ServeVsockHostBridge listens on guest 127.0.0.1:<localPort> and tunnels every
 // accepted connection over AF_VSOCK (CID=HOST, port=vsockPort) directly into
 // host vzengine's VsockBridge -> providers HostBridge (replaces ssh -R!).

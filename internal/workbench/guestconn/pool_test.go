@@ -8,12 +8,16 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -173,5 +177,77 @@ func TestPoolMultiplexesMultipleTCPStreamsOverSingleSSHConnection(t *testing.T) 
 
 	if got := handshakes.Load(); got != 1 {
 		t.Fatalf("expected 1 multiplexed SSH handshake across 5 streams, got %d", got)
+	}
+}
+
+func TestPoolDialVsockPTYViaHASock(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-gcpty-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	haSock := filepath.Join(dir, vzengine.HostAgentSock)
+	ln, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/vsock/connect" || r.URL.Query().Get("port") != fmt.Sprintf("%d", vzengine.VsockPortPTY) {
+				http.Error(w, "unexpected endpoint", http.StatusBadRequest)
+				return
+			}
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+			if err := rw.Flush(); err != nil {
+				_ = conn.Close()
+				return
+			}
+			go func() {
+				_ = guestd.ServePTYConn(context.Background(), conn)
+			}()
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	cfgPath := filepath.Join(dir, vzengine.SSHConfig)
+	pool := NewPool(func() string { return cfgPath })
+	defer pool.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ptyConn, err := pool.DialVsockPTY(ctx, guestd.PTYStartRequest{
+		Command: []string{"/bin/sh", "-c", "printf 'hello-vsock-pty\\n'; exit 0"},
+		Cols:    100,
+		Rows:    30,
+	})
+	if err != nil {
+		t.Fatalf("DialVsockPTY failed: %v", err)
+	}
+	defer ptyConn.Close()
+
+	out, err := io.ReadAll(ptyConn)
+	if err != nil {
+		t.Fatalf("read pty output: %v", err)
+	}
+	if !strings.Contains(string(out), "hello-vsock-pty") {
+		t.Fatalf("unexpected pty output: %q", string(out))
+	}
+	code, err := ptyConn.Wait()
+	if err != nil || code != 0 {
+		t.Fatalf("pty Wait() = (%d, %v), want (0, nil)", code, err)
 	}
 }

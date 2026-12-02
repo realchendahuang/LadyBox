@@ -23,7 +23,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
-	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/netguard"
 	"github.com/sylvinus/agent-vm/internal/state"
 	"github.com/sylvinus/agent-vm/internal/vmname"
@@ -226,22 +225,31 @@ func runHostAgent(homeDir, instName string) error {
 		return err
 	}
 
-	// Start dynamic memory balloon resource manager using native vsock proc reads!
+	// Start dynamic memory balloon resource manager using persistent vsock RPC
+	// (zero-fork "resources.sample" with graceful "exec" fallback for legacy guestd).
 	if os.Getenv(cage.ConfigEnv) != "" {
 		stopResources = cage.StartResourceManager(
 			ctx,
 			instDir,
 			uint64(cfg.MemoryBytes),
 			cfg.CPUs,
-			func(rctx context.Context, path string) ([]byte, error) {
-				return readGuestProcViaVsock(rctx, machine.Vsock(), path)
-			},
+			machine.RPC().ReadGuestResources,
 			machine.SetMemoryTarget,
 		)
 		defer stopResources()
 	}
 
-	// Serve ha.sock HTTP API (VirtioFS hotplug, vsock connect/reverse, suspend/stop, account routes).
+	// Watch macOS IOKit system sleep/wake notifications so laptop lid wake
+	// immediately resynchronizes guest wall-clock time (works for both CLI & GUI).
+	if stopWakeWatch, wakeErr := StartSystemWakeWatcher(func() {
+		go syncClockAfterResume(ctx, machine.RPC(), logger)
+	}); wakeErr != nil {
+		logger.Warn("macOS system wake watcher unavailable", "err", wakeErr)
+	} else {
+		defer stopWakeWatch()
+	}
+
+	// Serve ha.sock HTTP API (VirtioFS hotplug, vsock connect/reverse, suspend/stop, clock-sync, account routes).
 	haSockPath := filepath.Join(instDir, HostAgentSock)
 	_ = os.Remove(haSockPath)
 	haLn, err := net.Listen("unix", haSockPath)
@@ -259,7 +267,7 @@ func runHostAgent(homeDir, instName string) error {
 	var suspended bool
 
 	mux := http.NewServeMux()
-	registerDaemonRoutes(mux, instName, cfg, machine, netstack, &actionMu, &suspended, triggerStop)
+	registerDaemonRoutes(mux, instName, cfg, machine, netstack, &actionMu, &suspended, triggerStop, logger)
 	srv := &http.Server{Handler: mux}
 	go func() {
 		if err := srv.Serve(haLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -274,7 +282,7 @@ func runHostAgent(homeDir, instName string) error {
 
 	// If resumed from suspend, immediately trigger guest smooth clock sync via vsock!
 	if machine.Resumed() {
-		go syncClockAfterResume(ctx, machine.Vsock(), logger)
+		go syncClockAfterResume(ctx, machine.RPC(), logger)
 	}
 
 	// Wait for VM exit, OS signal, or API stop/suspend.
@@ -309,6 +317,7 @@ func registerDaemonRoutes(
 	actionMu *sync.Mutex,
 	suspended *bool,
 	triggerStop func(),
+	logger *slog.Logger,
 ) {
 	writeJSON := func(w http.ResponseWriter, code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -441,14 +450,16 @@ func registerDaemonRoutes(
 		if router := netstack.AccountRouter(); router != nil {
 			routes = router.Routes()
 		}
-		// Quick non-blocking vsock readiness probe (port 9001).
-		vsockReady := false
-		probeCtx, cancel := context.WithTimeout(r.Context(), 150*time.Millisecond)
-		if c, err := machine.Vsock().Dial(probeCtx, VsockPortRPC); err == nil {
-			vsockReady = true
-			_ = c.Close()
+		// Quick non-blocking vsock readiness check (reuse persistent RPC stream when connected).
+		vsockReady := machine.RPC().IsConnected()
+		if !vsockReady {
+			probeCtx, cancel := context.WithTimeout(r.Context(), 150*time.Millisecond)
+			if c, err := machine.Vsock().Dial(probeCtx, VsockPortRPC); err == nil {
+				vsockReady = true
+				_ = c.Close()
+			}
+			cancel()
 		}
-		cancel()
 		writeJSON(w, http.StatusOK, DaemonStatus{
 			Instance:      instName,
 			PID:           os.Getpid(),
@@ -460,6 +471,28 @@ func registerDaemonRoutes(
 			VsockReady:    vsockReady,
 			ReverseTarget: machine.Vsock().ReverseTarget(),
 			AccountRoutes: routes,
+		})
+	})
+
+	mux.HandleFunc("/v1/vz/clock-sync", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		syncCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		res, err := machine.RPC().SyncClock(syncCtx)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "guest clock sync failed: "+err.Error())
+			return
+		}
+		if logger != nil {
+			logger.Info("synced guest clock via ha.sock request", "delta_ms", res.DeltaMs, "method", res.Method)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"delta_ms": res.DeltaMs,
+			"method":   res.Method,
 		})
 	})
 
@@ -510,59 +543,27 @@ func baseBuildingOfflinePolicy(base *netguard.Policy) *netguard.Policy {
 	return p
 }
 
-// readGuestProcViaVsock fetches /proc/meminfo, /proc/stat, or /proc/vmstat
-// from the guest over AF_VSOCK RPC (ws-sessiond port 9001) with zero SSH overhead.
-func readGuestProcViaVsock(ctx context.Context, bridge *VsockBridge, path string) ([]byte, error) {
-	c, err := bridge.Dial(ctx, VsockPortRPC)
-	if err != nil {
-		return nil, err
+func syncClockAfterResume(ctx context.Context, rpc *persistentVsockRPC, logger *slog.Logger) {
+	if rpc == nil {
+		return
 	}
-	client := guestd.NewClient(c, c, c)
-	defer client.Close()
-
-	var resp struct {
-		Stdout string `json:"stdout"`
-		Code   int    `json:"code"`
-	}
-	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if err := client.Call(callCtx, "exec", map[string]any{
-		"cmd":  []string{"/bin/cat", path},
-		"user": "root",
-	}, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Code != 0 {
-		return nil, fmt.Errorf("read %s exited %d", path, resp.Code)
-	}
-	return []byte(resp.Stdout), nil
-}
-
-func syncClockAfterResume(ctx context.Context, bridge *VsockBridge, logger *slog.Logger) {
 	for attempt := 0; attempt < 10; attempt++ {
 		if ctx.Err() != nil {
 			return
 		}
-		dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		c, err := bridge.Dial(dialCtx, VsockPortRPC)
-		cancel()
-		if err != nil {
-			time.Sleep(300 * time.Millisecond)
-			continue
-		}
-		client := guestd.NewClient(c, c, c)
 		callCtx, callCancel := context.WithTimeout(ctx, 3*time.Second)
-		err = client.Call(callCtx, "clock.sync", map[string]any{
-			"host_unix_ms": time.Now().UnixMilli(),
-		}, nil)
+		res, err := rpc.SyncClock(callCtx)
 		callCancel()
-		_ = client.Close()
 		if err == nil {
 			if logger != nil {
-				logger.Info("synced guest clock after instant VZ resume")
+				logger.Info("synced guest clock after wake/resume", "delta_ms", res.DeltaMs, "method", res.Method)
 			}
 			return
 		}
-		time.Sleep(300 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 }

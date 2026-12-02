@@ -199,3 +199,45 @@ func TestMemoryPolicyGrowsGraduallyAndReclaimsQuickly(t *testing.T) {
 		t.Fatalf("idle reclamation left %d after %d seconds", p.target, elapsed)
 	}
 }
+
+func TestResourceManagerHandlesResumedVMWithPreInflatedBalloon(t *testing.T) {
+	dir := t.TempDir()
+	gib := uint64(1 << 30)
+	maximum := 8 * gib
+	// Simulate a VM resumed from suspend where virtio-balloon already inflated 5 GiB
+	// and Linux reduced /proc/meminfo MemTotal from ~7.8 GiB down to ~2.8 GiB.
+	const sampleRaw = "MemTotal: 2936012\nMemAvailable: 2097152\nSwapTotal: 0\nSwapFree: 0\noom_kill 0\nballoon_inflate 1310720\nballoon_deflate 0\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\ncpu 100 0 50 900 10 0 0 0 0 0\nboot 12345678-1234-1234-1234-123456789012\npage_size 4096\n"
+
+	parsed, err := ParseResources([]byte(sampleRaw))
+	if err != nil {
+		t.Fatalf("ParseResources failed: %v", err)
+	}
+	if parsed.Balloon != 5*gib {
+		t.Fatalf("expected 5 GiB balloon, got %d", parsed.Balloon)
+	}
+
+	stop := StartResourceManager(context.Background(), dir, maximum, 4, func(_ context.Context, probeScript string) ([]byte, error) {
+		if probeScript != ResourceProbeScript {
+			t.Errorf("unexpected probe script passed to callback")
+		}
+		return []byte(sampleRaw), nil
+	}, func(context.Context, uint64) error { return nil })
+	defer stop()
+
+	deadline := time.Now().Add(6 * time.Second)
+	var status ResourceStatus
+	var readErr error
+	for time.Now().Before(deadline) {
+		status, readErr = ReadResourceStatus(dir)
+		if readErr == nil && status.Guest != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if readErr != nil || status.Error != "" || status.Guest == nil {
+		t.Fatalf("resumed VM with pre-inflated balloon failed resource probe: status=%+v err=%v", status, readErr)
+	}
+	if status.Guest.Total != parsed.Total || status.Guest.Balloon != 5*gib {
+		t.Fatalf("unexpected guest memory after resume: %+v", status.Guest)
+	}
+}

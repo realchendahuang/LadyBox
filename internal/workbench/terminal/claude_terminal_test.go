@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,9 +36,6 @@ func setupFakeBashProfile(t *testing.T, home, binDir, interactiveShellScript str
 }
 
 func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	binDir := filepath.Join(dir, "bin")
@@ -176,9 +172,6 @@ func TestClaudeLoginOutputNeverEntersReconnectHistory(t *testing.T) {
 }
 
 func TestManagedTerminalPreservesTheSelectedProfileInTheGuestShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	managed := strings.Repeat("a", 24)
 	cases := []struct {
 		name    string
@@ -264,9 +257,6 @@ func TestClaudeTerminalSourceSurvivesAdoptingAnIndependentProfile(t *testing.T) 
 }
 
 func TestDefaultClaudeProbeUsesRegularLoginEnvironment(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	home := t.TempDir()
 	showEnv := filepath.Join(home, "show-environment")
 	writeTestExecutable(t, showEnv, "#!/bin/sh\nprintf 'shell-route|%s|%s|%s\\n' \"$HOME\" \"$1\" \"$2\"\n")
@@ -285,9 +275,6 @@ func TestDefaultClaudeProbeUsesRegularLoginEnvironment(t *testing.T) {
 }
 
 func TestManagedShellTerminalScriptPreservesActiveAccountConfigDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	baseDir := t.TempDir()
 	home := filepath.Join(baseDir, "home")
 	binDir := filepath.Join(baseDir, "bin")
@@ -338,9 +325,6 @@ func TestProviderTerminalScriptsLoadEnvFromFileWithoutLeakingBridgeTokenInArgv(t
 }
 
 func TestProviderClaudeWrapperReloadsRotatedTokenFromEnvFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	binDir := filepath.Join(dir, "bin")
@@ -366,9 +350,6 @@ func TestProviderClaudeWrapperReloadsRotatedTokenFromEnvFile(t *testing.T) {
 }
 
 func TestProviderEnvExportsStrictKeyValueBlocksShellInjectionAndSymlinks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	marker := filepath.Join(dir, "pwned")
@@ -432,9 +413,6 @@ func TestProviderEnvExportsStrictKeyValueBlocksShellInjectionAndSymlinks(t *test
 }
 
 func TestProviderClaudeWrapperClearsAllExtraEnvAndConfigDirAcrossShells(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	binDir := filepath.Join(dir, "bin")
@@ -534,9 +512,6 @@ func TestClaudeLoginConfirmTimeoutExceedsGuestRefreshProbe(t *testing.T) {
 }
 
 func TestProviderClaudeShimPreventsInfiniteRecursionOnSlashesSymlinksAndDot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	pbin := filepath.Join(home, ".local", "share", "workbench", "provider-bin")
@@ -618,9 +593,6 @@ func TestProviderClaudeShimPreventsInfiniteRecursionOnSlashesSymlinksAndDot(t *t
 }
 
 func TestProviderTerminalRcfilePinsProviderBinAheadOfBashrcAndMiseAcrossShells(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	work := filepath.Join(dir, "work")
@@ -721,9 +693,6 @@ PROMPT_COMMAND="_fake_mise_hook"
 }
 
 func TestProviderWrapperDynamicallyUnsetsArbitraryAnthropicAndClaudeCodeVars(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	binDir := filepath.Join(dir, "bin")
@@ -781,9 +750,6 @@ printf '%s\n%s\n%s\n' "$out_init" "$out_shim_cleared" "$out_func_cleared"
 }
 
 func TestProviderTerminalZdotdirPinsProviderBinInNonInteractiveAndInteractiveZsh(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	zshPath, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh not installed on host")
@@ -937,9 +903,6 @@ precmd_functions+=(_fake_mise_zsh_hook)
 }
 
 func TestProviderClaudeBashSubcommandDoesNotTriggerRecursionExit127(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	work := filepath.Join(dir, "work")
@@ -1010,9 +973,6 @@ printf 'TOP_TOK=%s\n' "${ANTHROPIC_AUTH_TOKEN:-}"
 }
 
 func TestProviderBashRCCompatibleWithSetU(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	for _, tc := range []struct {
 		name   string
 		bashrc string
@@ -1072,9 +1032,6 @@ func TestProviderBashRCCompatibleWithSetU(t *testing.T) {
 }
 
 func TestProviderZdotdirRestoresOriginalDuringDelegationAndRunsZlogout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	zshPath, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh not installed on host")

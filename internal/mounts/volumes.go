@@ -30,8 +30,7 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 		return nil
 	}
 	w := func(format string, a ...any) { fmt.Fprintf(warn, "Warning: "+format+"\n", a...) }
-	// Mount points are guest paths: the project's is its own path, as
-	// paths.Guest spells it (/c/Users/me/proj on Windows).
+	// Mount points are guest paths: the project's is its own path.
 	guestDir := paths.Guest(dir)
 	projMP := paths.Join("/", guestDir)
 	seen := map[string]bool{}
@@ -52,12 +51,11 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 			w("Mount entry '%s' (from ~/.agent-vm/volumes) contains a control character, skipping.", raw)
 			continue
 		}
-		line = hideDrives(line)
 		// After an explicit mode, a 4th field limits the entry to the
 		// projects it matches. An empty one is refused, not read as "no
 		// filter": an entry meant for one project would go in every one.
 		if before := line[:max(strings.LastIndexByte(line, ':'), 0)]; strings.Contains(line, ":") && (strings.HasSuffix(before, ":ro") || strings.HasSuffix(before, ":rw")) {
-			filter := showDrives(line[strings.LastIndexByte(line, ':')+1:])
+			filter := line[strings.LastIndexByte(line, ':')+1:]
 			line = before
 			if filter == "" {
 				w("Mount entry '%s' (from ~/.agent-vm/volumes) has an empty project filter; refusing to mount it in every project. Skipping.", raw)
@@ -67,7 +65,7 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 				continue
 			}
 		}
-		src, dst, mode, entry := line, "", "ro", showDrives(line)
+		src, dst, mode, entry := line, "", "ro", line
 		if strings.HasSuffix(line, ":ro") || strings.HasSuffix(line, ":rw") {
 			mode = line[len(line)-2:]
 			line = line[:len(line)-3]
@@ -77,8 +75,7 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 		} else {
 			src = line
 		}
-		// On Windows: C:\x as C:/x, and 0.2's Git Bash spelling, /c/x, as C:/x.
-		src, dst = paths.FromGitBash(paths.Host(showDrives(src))), showDrives(dst)
+		src = paths.Host(src)
 		// A ':' left in the destination is a field out of place: read as a
 		// destination, the entry would go in every project, its filter lost.
 		if strings.Contains(dst, ":") {
@@ -111,8 +108,8 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 			continue
 		}
 		// Where the VM sees it. At the project or above it, it would hide
-		// the project; at another entry's place, Lima would merge the two
-		// into one share, with the second one's mode.
+		// the project; at another entry's place, duplicate mount targets
+		// would collide.
 		mp := dst
 		if mp == "" {
 			mp = paths.Guest(src)
@@ -157,31 +154,6 @@ func FilterNonCredentialEntries(entries []Entry, refs []Ref, warn io.Writer) []E
 	return out
 }
 
-// driveColon stands for a drive's colon (C:/) while a line is cut at its
-// other colons: control characters are refused before.
-const driveColon = "\x01"
-
-// hideDrives is line with, on Windows, the colon of each field starting
-// with a drive (C:/x, C:\x) made driveColon; line as is elsewhere.
-func hideDrives(line string) string {
-	if !paths.Windows() {
-		return line
-	}
-	var b strings.Builder
-	for i := 0; i < len(line); i++ {
-		if line[i] == ':' && i >= 1 && ('a' <= line[i-1]|0x20 && line[i-1]|0x20 <= 'z') && (i == 1 || line[i-2] == ':') &&
-			i+1 < len(line) && (line[i+1] == '/' || line[i+1] == '\\') {
-			b.WriteString(driveColon)
-			continue
-		}
-		b.WriteByte(line[i])
-	}
-	return b.String()
-}
-
-// showDrives undoes hideDrives.
-func showDrives(s string) string { return strings.ReplaceAll(s, driveColon, ":") }
-
 // RWDirs are the folders of entries the VM can write besides the project:
 // shares that are rw and directories.
 func RWDirs(entries []Entry) []string {
@@ -208,9 +180,7 @@ func Matches(filter, dir, home string, warn io.Writer) bool {
 	if filter == "~" || strings.HasPrefix(filter, "~/") {
 		filter = home + filter[1:]
 	}
-	// On Windows, C:\x as C:/x (a backslash is no escape there), and 0.2's
-	// /c/x as C:/x.
-	filter = paths.FromGitBash(paths.Host(filter))
+	filter = paths.Host(filter)
 	if filter != paths.Root(filter) {
 		filter = strings.TrimSuffix(filter, "/")
 	}
@@ -283,7 +253,7 @@ func globRe(p string) (*regexp.Regexp, error) {
 
 // ProjectMountpoint makes, on the host, the mount point of a relative
 // destination rel, inside the project dir: a folder, or an empty file for a
-// file source src. virtiofs and 9p make mount points before the project is
+// file source src. virtiofs makes mount points before the project is
 // mounted, and --readonly refuses the guest's write. No component may be
 // ".." or a symlink: the agent can write the project. Made without following
 // links (env.MkdirIn), since the VM could swap one in after the check.

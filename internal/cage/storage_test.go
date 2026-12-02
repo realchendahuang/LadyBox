@@ -5,9 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -99,7 +97,7 @@ func TestStorageRefusesBusyAndRollsBackCancelledCopy(t *testing.T) {
 	}
 	lease.Close()
 	instance := filepath.Join(profile, "state", "lima", "vm")
-	pid := filepath.Join(instance, "qemu.pid")
+	pid := filepath.Join(instance, "ha.pid")
 	writeStorageFixture(t, pid, []byte(strconv.Itoa(os.Getpid())))
 	if _, err = MoveStorage(context.Background(), profile, target, storageExpectation(t, profile), nil); err == nil {
 		t.Fatal("running VM admitted")
@@ -202,9 +200,6 @@ func TestStorageAcrossMountedVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(testDir) })
-	if runtime.GOOS == "windows" && strings.EqualFold(filepath.VolumeName(profile), filepath.VolumeName(testDir)) {
-		t.Fatal("CAGE_TEST_STORAGE_VOLUME must be on a different drive from the temporary profile")
-	}
 	data := make([]byte, 2<<20)
 	copy(data[len(data)-32:], []byte("second volume"))
 	rel := filepath.Join("lima", "guest", "disk")

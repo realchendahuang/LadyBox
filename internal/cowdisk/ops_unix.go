@@ -1,5 +1,3 @@
-//go:build !windows
-
 package cowdisk
 
 import (

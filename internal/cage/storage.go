@@ -9,10 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/paths"
@@ -40,8 +38,6 @@ type storageMove struct {
 	// Previous anchor is retained when the old storage is a directory.
 	// If it was a link, only the link is discarded after commit.
 	PreviousCustom bool
-	Runtime        string            `json:",omitempty"`
-	Transition     StorageTransition `json:",omitempty"`
 }
 
 func readStorageRecord(profile string) (storageRecord, error) {
@@ -84,11 +80,7 @@ func writeStorageJSON(path string, value any) error {
 }
 
 func sameStoragePath(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
 // Resolve the existing prefix too: both a new data directory and an offline
@@ -124,7 +116,7 @@ func StoragePathsOverlap(a, b string) bool {
 	return StorageContains(a, b) || StorageContains(b, a)
 }
 
-// Resolve the application folder, including macOS bundles and Windows resources.
+// Resolve the application folder, including macOS .app bundles.
 func runningApplicationDir() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -139,9 +131,6 @@ func runningApplicationDir() (string, error) {
 		if strings.EqualFold(filepath.Ext(parent), ".app") {
 			return parent, nil
 		}
-	}
-	if strings.EqualFold(filepath.Base(dir), "resources") {
-		return filepath.Dir(dir), nil
 	}
 	return dir, nil
 }
@@ -231,11 +220,6 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 			break
 		}
 	}
-	if _, err := os.Stat(filepath.Join(profile, "windows-guest.json")); err == nil {
-		loc.HasEnvironment = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return loc, err
-	}
 	return loc, nil
 }
 
@@ -264,10 +248,6 @@ func AcquireStorageUse(profile string) (*os.File, StorageLocation, error) {
 }
 
 func openStorageLock(profile string, exclusive bool) (*os.File, error) {
-	return openStorageLockWithRuntime(context.Background(), profile, exclusive, nil)
-}
-
-func openStorageLockWithRuntime(ctx context.Context, profile string, exclusive bool, runtime StorageRuntime) (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(profile, "environment-storage.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -291,14 +271,14 @@ func openStorageLockWithRuntime(ctx context.Context, profile string, exclusive b
 		f.Close()
 		// Acquire exclusively before attempting recovery, then reacquire a
 		// shared lease. Recheck the journal once more under the new lease.
-		w, err := openStorageLockWithRuntime(ctx, profile, true, runtime)
+		w, err := openStorageLock(profile, true)
 		if err != nil {
 			return nil, err
 		}
 		w.Close()
-		return openStorageLockWithRuntime(ctx, profile, false, runtime)
+		return openStorageLock(profile, false)
 	}
-	if err = recoverStorageWithRuntime(ctx, profile, runtime); err != nil {
+	if err = recoverStorage(profile); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -310,10 +290,10 @@ func ValidateStorageTarget(profile, directory string) error {
 	if err != nil {
 		return err
 	}
-	return validateStorageTarget(profile, directory, app, runtime.GOOS)
+	return validateStorageTarget(profile, directory, app)
 }
 
-func validateStorageTarget(profile, directory, app, platform string) error {
+func validateStorageTarget(profile, directory, app string) error {
 	if _, err := os.Readlink(storageAnchor(profile)); err == nil {
 		r, err := readStorageRecord(profile)
 		if err != nil {
@@ -323,14 +303,14 @@ func validateStorageTarget(profile, directory, app, platform string) error {
 			return errors.New("当前环境使用手动配置的目录链接。请先恢复原目录，再使用 LadyBox 迁移")
 		}
 	}
-	if !filepath.IsAbs(directory) || filepath.Clean(directory) == filepath.VolumeName(directory)+string(os.PathSeparator) {
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) == "/" {
 		return errors.New("请选择本地磁盘上的专用绝对路径，不能使用磁盘根目录")
 	}
 	target, err := StoragePhysicalPath(directory)
 	if err != nil {
 		return err
 	}
-	// Check the actual mount, including junctions and symlinked parents.
+	// Check the actual mount, including symlinked parents.
 	existing := target
 	for {
 		if _, err = os.Stat(existing); err == nil {
@@ -357,13 +337,7 @@ func validateStorageTarget(profile, directory, app, platform string) error {
 	if err != nil {
 		return err
 	}
-	private = append(private, profile, EnvironmentDir(profile))
-	appData := windowsApplicationDataDirectory(app, platform)
-	// Windows reserves this one data folder beside its program files. The
-	// installer preserves it by file ownership during update and uninstall.
-	if appData == "" || !sameStoragePath(directory, appData) {
-		private = append(private, app)
-	}
+	private = append(private, profile, EnvironmentDir(profile), app)
 	for _, p := range private {
 		real, e := StoragePhysicalPath(p)
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
@@ -455,20 +429,11 @@ func stoppedStorage(source string) error {
 }
 
 func MoveStorage(ctx context.Context, profile, directory string, expected StorageLocation, report func(copied, total int64)) (loc StorageLocation, err error) {
-	return MoveStorageWithRuntime(ctx, profile, directory, expected, nil, report)
-}
-
-func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expected StorageLocation, runtime StorageRuntime, report func(copied, total int64)) (loc StorageLocation, err error) {
-	lock, err := openStorageLockWithRuntime(ctx, profile, true, runtime)
+	lock, err := openStorageLock(profile, true)
 	if err != nil {
 		return loc, err
 	}
 	defer lock.Close()
-	if _, bindingErr := os.Stat(filepath.Join(profile, "windows-guest.json")); bindingErr == nil && runtime == nil {
-		return loc, errors.New("Windows 客机迁移需要同步更新系统管理助手的磁盘绑定")
-	} else if bindingErr != nil && !errors.Is(bindingErr, os.ErrNotExist) {
-		return loc, bindingErr
-	}
 	loc, err = getStorageLocation(profile)
 	if err != nil {
 		return loc, err
@@ -512,35 +477,6 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		next.Backups = append(next.Backups, backup)
 	}
 	move := storageMove{Next: next, PreviousCustom: loc.Custom}
-	var excluded []string
-	if runtime != nil {
-		snapshot, snapshotErr := runtime.Snapshot(ctx, src)
-		if snapshotErr != nil {
-			return loc, snapshotErr
-		}
-		backup := anchorBackup
-		if loc.Custom {
-			backup = src
-		}
-		move.Runtime = runtime.Name()
-		move.Transition = StorageTransition{ID: id, Source: src, Destination: filepath.Join(directory, "state"), Backup: backup, State: snapshot.State}
-		if move.Runtime == "" || !json.Valid(snapshot.State) {
-			return loc, errors.New("客机存储事务缺少有效的恢复信息")
-		}
-		for _, retained := range snapshot.Backups {
-			if !filepath.IsAbs(retained) || StoragePathsOverlap(retained, directory) {
-				return loc, errors.New("客机备份路径与迁移目标冲突")
-			}
-			move.Next.Backups = append(move.Next.Backups, retained)
-		}
-		next = move.Next
-		for _, path := range snapshot.Excluded {
-			if !filepath.IsAbs(path) || sameStoragePath(path, src) || !StorageContains(src, path) {
-				return loc, errors.New("客机管理文件超出当前存储目录")
-			}
-		}
-		excluded = snapshot.Excluded
-	}
 	if err = host.EnsurePrivateDir(directory); err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return loc, fmt.Errorf("无法将目标目录设为仅当前用户可访问。请选择自己新建且可以修改权限的空文件夹：%w", err)
@@ -556,10 +492,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 	// Recovery only removes files under the newly claimed target with a
 	// matching random identity. It never recursively removes an old copy.
 	defer func() {
-		// A cancelled copy still needs bounded time to restore its VM binding.
-		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
-		defer cancel()
-		if recErr := recoverStorageWithRuntime(recovery, profile, runtime); recErr != nil {
+		if recErr := recoverStorage(profile); recErr != nil {
 			err = errors.Join(err, fmt.Errorf("恢复迁移：%w", recErr))
 		}
 	}()
@@ -576,13 +509,8 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		_ = os.Remove(destState)
 		return loc, err
 	}
-	if runtime != nil {
-		if err = runtime.Begin(ctx, move.Transition); err != nil {
-			return loc, err
-		}
-	}
 	if info != nil {
-		if err = copyStorageExcluding(ctx, src, destState, excluded, report); err != nil {
+		if err = copyStorage(ctx, src, destState, report); err != nil {
 			return loc, err
 		}
 	}
@@ -592,14 +520,6 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 	}
 	if err = syncStorageDir(directory); err != nil {
 		return loc, err
-	}
-	if err = ctx.Err(); err != nil {
-		return loc, err
-	}
-	if runtime != nil {
-		if err = runtime.Switch(ctx, move.Transition); err != nil {
-			return loc, err
-		}
 	}
 	if err = ctx.Err(); err != nil {
 		return loc, err
@@ -630,7 +550,7 @@ func claimStorageTarget(dir, id string) error {
 	return errors.Join(err, f.Close())
 }
 
-func recoverStorageWithRuntime(ctx context.Context, profile string, runtime StorageRuntime) error {
+func recoverStorage(profile string) error {
 	journal := filepath.Join(profile, pendingFile)
 	b, err := os.ReadFile(journal)
 	if err != nil {
@@ -644,12 +564,6 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 	if !validStorageID(next.ID) || !filepath.IsAbs(next.Directory) {
 		return errors.New("存储迁移记录损坏")
 	}
-	if p.Runtime != "" && (runtime == nil || runtime.Name() != p.Runtime) {
-		return ErrStorageRuntimeRecovery
-	}
-	if p.Runtime != "" && (p.Transition.ID != next.ID || !sameStoragePath(p.Transition.Destination, filepath.Join(next.Directory, "state")) || !filepath.IsAbs(p.Transition.Source) || !filepath.IsAbs(p.Transition.Backup) || !json.Valid(p.Transition.State)) {
-		return errors.New("客机存储恢复记录损坏")
-	}
 	r, err := readStorageRecord(profile)
 	if err != nil {
 		return err
@@ -659,11 +573,6 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 	anchor := storageAnchor(profile)
 	dest := filepath.Join(next.Directory, "state")
 	if r.ID == next.ID {
-		if p.Runtime != "" {
-			if err = runtime.Recover(ctx, p.Transition, true); err != nil {
-				return err
-			}
-		}
 		if token, e := os.ReadFile(filepath.Join(dest, storageMarker)); e == nil && string(token) == next.ID {
 			if err = os.Remove(filepath.Join(dest, storageMarker)); err != nil {
 				return err
@@ -689,11 +598,6 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 			}
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return e
-		}
-		if p.Runtime != "" {
-			if err = runtime.Recover(ctx, p.Transition, false); err != nil {
-				return err
-			}
 		}
 		// Disconnected destination disks never prevent resuming the old copy.
 		marker := filepath.Join(next.Directory, storageMarker)

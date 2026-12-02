@@ -51,9 +51,6 @@ export interface IdeWorkspaceViewProps {
   ready: boolean;
   running?: boolean;
   busy: boolean;
-  projectMountModes?: Readonly<Record<string, string>>;
-  virtiofsUpgradeAvailable?: boolean;
-  onRestartEnvironment?: () => Promise<void> | void;
   keyboard?: "mac" | "native";
   systemClipboard?: boolean;
   setupProxy?: boolean;
@@ -108,9 +105,6 @@ export function IdeWorkspaceView({
   ready,
   running = true,
   busy,
-  projectMountModes,
-  virtiofsUpgradeAvailable = false,
-  onRestartEnvironment,
   keyboard = "mac",
   systemClipboard = true,
   setupProxy = false,
@@ -413,11 +407,7 @@ export function IdeWorkspaceView({
               sessionsError={
                 sessionsQuery.error ? sessionsQuery.error.message : sessionsData?.error || ""
               }
-              running={running}
               busy={busy}
-              projectMountModes={projectMountModes}
-              virtiofsUpgradeAvailable={virtiofsUpgradeAvailable}
-              onRestartEnvironment={onRestartEnvironment}
               onNewConversation={(proj) => void newConversation(proj)}
               onSelectProject={(proj) => void selectProject(proj)}
               onSelectSession={(proj, sessId) => void openSession(proj, sessId)}

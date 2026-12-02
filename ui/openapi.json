@@ -11614,11 +11614,6 @@
       },
       "RecoverStorageRequest": {
         "type": "object",
-        "properties": {
-          "repair": {
-            "type": "boolean"
-          }
-        },
         "additionalProperties": false
       },
       "RemoteEntry": {
@@ -12525,9 +12520,6 @@
           "storage_recovery": {
             "$ref": "#/components/schemas/StorageRecoveryView"
           },
-          "virtiofs_upgrade_available": {
-            "type": "boolean"
-          },
           "vm_running": {
             "type": "boolean"
           },
@@ -12564,16 +12556,12 @@
           "error": {
             "type": "string"
           },
-          "repair_allowed": {
-            "type": "boolean"
-          },
           "required": {
             "type": "boolean"
           }
         },
         "required": [
-          "required",
-          "repair_allowed"
+          "required"
         ],
         "additionalProperties": false
       },

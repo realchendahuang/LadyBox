@@ -67,10 +67,7 @@ func EnsureInstanceDisk(ctx context.Context, home, instDir string, diskBytes int
 		candidates = DefaultArm64DebianImages()
 	}
 
-	cacheDir := filepath.Join(home, "_cache")
-	if custom := strings.TrimSpace(os.Getenv("LIMA_CACHE_HOME")); custom != "" {
-		cacheDir = custom
-	}
+	cacheDir := resolveImageCacheDir(home)
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return err
 	}
@@ -94,6 +91,16 @@ func EnsureInstanceDisk(ctx context.Context, home, instDir string, diskBytes int
 		}
 	}
 	return os.Rename(tmpDisk, diskPath)
+}
+
+func resolveImageCacheDir(home string) string {
+	if custom := strings.TrimSpace(os.Getenv("LADYBOX_IMAGE_CACHE_DIR")); custom != "" {
+		return custom
+	}
+	if legacy := strings.TrimSpace(os.Getenv("CAGE_LIMA_CACHE_DIR")); legacy != "" {
+		return legacy
+	}
+	return filepath.Join(home, "_cache")
 }
 
 // EnsureUserDataDisk ensures home/_disks/<diskName>/datadisk exists as a sparse

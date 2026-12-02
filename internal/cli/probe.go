@@ -34,7 +34,7 @@ p="$1/.agent-vm-write-probe.$$"; touch "$p" 2>/dev/null || exit 1; rm -f "$p"`
 //   - says whether the project's runtime script is there;
 //   - writes into the project, a real write removed at once, not `test -w`:
 //     after a mode change the guest's fstab still shows the old one;
-//   - "lost" when the share is not mounted (sshfs died, or never mounted),
+//   - "lost" when the share is not mounted (VirtioFS share disconnected, or never mounted),
 //     where the VM writes on its own disk: the guest does not see the file
 //     put in the project just before. Not for a scratch VM, which shares
 //     nothing.

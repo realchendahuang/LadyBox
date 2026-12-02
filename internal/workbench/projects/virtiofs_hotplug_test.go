@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -193,7 +192,6 @@ func TestStrictRelativeSubpathSecurity(t *testing.T) {
 func TestEnsureProjectShareReusesParentVirtioFSBindAndProtectsGit(t *testing.T) {
 	h := newProjectsHarness(t)
 	h.rt.SetReady(true)
-	h.service.supportsVirtioFSFn = func() bool { return true }
 	hp := newFakeHotplugClient(16)
 	h.service.hotplugClientOverride = hp
 
@@ -277,9 +275,6 @@ func TestEnsureProjectShareReusesParentVirtioFSBindAndProtectsGit(t *testing.T) 
 	if modes[parent] != "virtiofs" || modes[child] != "virtiofs" {
 		t.Fatalf("expected both parent and child to report virtiofs mode: %+v", modes)
 	}
-	if h.service.VirtioFSUpgradeAvailable() {
-		t.Fatal("expected VirtioFSUpgradeAvailable=false when parent & child use virtiofs")
-	}
 }
 
 func TestEnsureProjectShareRejectsSymlinkEscapeFromParentVirtioFS(t *testing.T) {
@@ -337,7 +332,6 @@ func TestEnsureProjectShareRejectsSymlinkEscapeFromParentVirtioFS(t *testing.T) 
 func TestRemoveParentProjectCleansUpAndRemountsDependentBindChild(t *testing.T) {
 	h := newProjectsHarness(t)
 	h.rt.SetReady(true)
-	h.service.supportsVirtioFSFn = func() bool { return true }
 	hp := newFakeHotplugClient(4)
 	h.service.hotplugClientOverride = hp
 
@@ -423,10 +417,6 @@ func TestRemoveParentProjectCleansUpAndRemountsDependentBindChild(t *testing.T) 
 }
 
 func TestEnsureProjectShareHotplugVirtioFSAndImmediateRevokeOverUnixSocket(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix socket test runs on POSIX hosts")
-	}
-
 	// Use a short directory under /tmp to stay well below macOS's 104-byte sun_path limit.
 	sockDir, err := os.MkdirTemp("/tmp", "lb-ha-")
 	if err != nil {
@@ -499,7 +489,6 @@ func TestEnsureProjectShareHotplugVirtioFSAndImmediateRevokeOverUnixSocket(t *te
 
 	h := newProjectsHarness(t)
 	h.rt.SetReady(true)
-	h.service.supportsVirtioFSFn = func() bool { return true }
 	h.service.hotplugClientOverride = newHASockVirtioFSClient(sockPath)
 
 	repo, err := filepath.EvalSymlinks(t.TempDir())
@@ -564,9 +553,6 @@ func TestEnsureProjectShareHotplugVirtioFSAndImmediateRevokeOverUnixSocket(t *te
 	if modes := h.service.ProjectMountModes(); modes[repo] != "virtiofs" {
 		t.Fatalf("expected virtiofs mode, got %+v", modes)
 	}
-	if h.service.VirtioFSUpgradeAvailable() {
-		t.Fatal("expected VirtioFSUpgradeAvailable=false for hotplug virtiofs")
-	}
 
 	// Remove project: must unmount in guest AND release hotplug slot with zero pending_revoke.
 	body, _ := json.Marshal(map[string]string{"workspace": repo})
@@ -589,16 +575,15 @@ func TestEnsureProjectShareHotplugVirtioFSAndImmediateRevokeOverUnixSocket(t *te
 	}
 }
 
-func TestEnsureProjectShareHotplugRollbackAndFullSlotFallback(t *testing.T) {
-	t.Run("guest mount failure releases allocated hotplug slot and falls back to sshfs", func(t *testing.T) {
+func TestEnsureProjectShareHotplugRollbackAndFullSlotErrors(t *testing.T) {
+	t.Run("guest mount failure releases allocated hotplug slot and rejects without sshfs", func(t *testing.T) {
 		h := newProjectsHarness(t)
 		h.rt.SetReady(true)
 		hp := newFakeHotplugClient(2)
 		h.service.hotplugClientOverride = hp
 
 		repo, _ := filepath.EvalSymlinks(t.TempDir())
-		sshfsAttempted := false
-		preSSHFSUnmount := false
+		unmounted := false
 		h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
 			if isVerifyVirtioFSCmd(cmd) {
 				return nil, nil
@@ -607,28 +592,21 @@ func TestEnsureProjectShareHotplugRollbackAndFullSlotFallback(t *testing.T) {
 				return nil, errors.New("mount: special device ladybox-hot-00 does not exist")
 			}
 			if isUnmountTreeCmd(cmd) {
-				preSSHFSUnmount = true
+				unmounted = true
 				return nil, nil
 			}
 			if strings.Contains(cmd, "/etc/fuse.conf") {
-				sshfsAttempted = true
-				return nil, nil
+				t.Fatalf("must not touch /etc/fuse.conf after sshfs removal: %s", cmd)
 			}
 			return nil, errors.New("not mounted yet")
 		}
-		h.guest.sshCommandFn = func(ctx context.Context, _ ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, "false")
-		}
 
 		err := h.service.EnsureProjectShare(repo)
-		if err == nil {
-			t.Fatal("expected fallback sshfs command ('false') to fail in test")
+		if err == nil || !strings.Contains(err.Error(), "VirtioFS") {
+			t.Fatalf("expected VirtioFS-only error after hotplug guest mount failure, got %v", err)
 		}
-		if !preSSHFSUnmount {
-			t.Fatal("expected sshfs fallback to invoke unified unmountGuestProjectDir before prep")
-		}
-		if !sshfsAttempted {
-			t.Fatal("expected fallback to sshfs after hotplug guest mount failure")
+		if !unmounted {
+			t.Fatal("expected cleanup unmountGuestProjectDir after hotplug guest mount failure")
 		}
 		if hp.available() != 2 {
 			t.Fatalf("hotplug slot leaked after guest mount failure: available=%d want=2", hp.available())
@@ -638,15 +616,14 @@ func TestEnsureProjectShareHotplugRollbackAndFullSlotFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("atomic stage probe failure rolls back in script, releases slot, and falls back to sshfs", func(t *testing.T) {
+	t.Run("atomic stage probe failure rolls back in script, releases slot, and returns error", func(t *testing.T) {
 		h := newProjectsHarness(t)
 		h.rt.SetReady(true)
 		hp := newFakeHotplugClient(2)
 		h.service.hotplugClientOverride = hp
 
 		repo, _ := filepath.EvalSymlinks(t.TempDir())
-		unmountedBeforeSSHFS := false
-		sshfsAttempted := false
+		unmounted := false
 		h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
 			switch {
 			case isAtomicHotplugMountCmd(cmd):
@@ -654,32 +631,29 @@ func TestEnsureProjectShareHotplugRollbackAndFullSlotFallback(t *testing.T) {
 			case isVerifyVirtioFSCmd(cmd):
 				return nil, nil
 			case isUnmountTreeCmd(cmd):
-				unmountedBeforeSSHFS = true
+				unmounted = true
 				return nil, nil
 			case strings.Contains(cmd, "/etc/fuse.conf"):
-				sshfsAttempted = true
+				t.Fatalf("must not touch /etc/fuse.conf after sshfs removal: %s", cmd)
 				return nil, nil
 			default:
 				return nil, nil
 			}
 		}
-		h.guest.sshCommandFn = func(ctx context.Context, _ ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, "false")
-		}
 
-		_ = h.service.EnsureProjectShare(repo)
-		if !unmountedBeforeSSHFS {
-			t.Fatal("expected unified guest unmount before sshfs fallback")
+		err := h.service.EnsureProjectShare(repo)
+		if err == nil || !strings.Contains(err.Error(), "VirtioFS") {
+			t.Fatalf("expected VirtioFS-only error after probe failure, got %v", err)
+		}
+		if !unmounted {
+			t.Fatal("expected unified guest unmount after probe failure")
 		}
 		if hp.available() != 2 {
 			t.Fatalf("hotplug slot leaked after probe failure: available=%d want=2", hp.available())
 		}
-		if !sshfsAttempted {
-			t.Fatal("expected fallback to sshfs after probe failure")
-		}
 	})
 
-	t.Run("exhausted hotplug pool degrades cleanly to sshfs", func(t *testing.T) {
+	t.Run("exhausted hotplug pool returns VirtioFS error cleanly", func(t *testing.T) {
 		h := newProjectsHarness(t)
 		h.rt.SetReady(true)
 		hp := newFakeHotplugClient(1)
@@ -691,24 +665,19 @@ func TestEnsureProjectShareHotplugRollbackAndFullSlotFallback(t *testing.T) {
 		h.service.hotplugClientOverride = hp
 
 		repo, _ := filepath.EvalSymlinks(t.TempDir())
-		sshfsAttempted := false
 		h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
 			if isAtomicHotplugMountCmd(cmd) {
 				t.Fatalf("should not attempt guest virtiofs mount when pool is full: %s", cmd)
 			}
 			if strings.Contains(cmd, "/etc/fuse.conf") {
-				sshfsAttempted = true
-				return nil, nil
+				t.Fatalf("must not touch /etc/fuse.conf when pool is full: %s", cmd)
 			}
 			return nil, nil
 		}
-		h.guest.sshCommandFn = func(ctx context.Context, _ ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, "false")
-		}
 
-		_ = h.service.EnsureProjectShare(repo)
-		if !sshfsAttempted {
-			t.Fatal("expected clean fallback to sshfs when all hotplug slots are full")
+		err := h.service.EnsureProjectShare(repo)
+		if err == nil || !strings.Contains(err.Error(), "VirtioFS") {
+			t.Fatalf("expected VirtioFS-only error when all hotplug slots are full, got %v", err)
 		}
 	})
 }
@@ -1075,16 +1044,12 @@ func TestEnsureProjectShareGitProtectFailureAbortsWithoutSSHFSFallback(t *testin
 		t.Fatal(err)
 	}
 
-	sshfsCalled := false
 	h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
 		if isVerifyVirtioFSCmd(cmd) {
 			return nil, nil
 		}
 		if isAtomicHotplugMountCmd(cmd) {
 			return []byte("WS_GIT_PROTECT_ERR: refusing symlink at .git/hooks\n"), errors.New("exit status 42")
-		}
-		if strings.Contains(cmd, "/etc/fuse.conf") {
-			sshfsCalled = true
 		}
 		return nil, nil
 	}
@@ -1093,15 +1058,12 @@ func TestEnsureProjectShareGitProtectFailureAbortsWithoutSSHFSFallback(t *testin
 	if !errors.Is(err, errGitProtectFailed) {
 		t.Fatalf("expected errGitProtectFailed, got %v", err)
 	}
-	if sshfsCalled {
-		t.Fatal("git protection failure must abort immediately without falling back to sshfs")
-	}
 	if hp.available() != 2 {
 		t.Fatalf("hotplug slot leaked after git protection failure: available=%d", hp.available())
 	}
 }
 
-func TestHotplugMountTimeoutTriggersIdempotentAsyncCleanupAndFallsBack(t *testing.T) {
+func TestHotplugMountTimeoutTriggersIdempotentAsyncCleanup(t *testing.T) {
 	h := newProjectsHarness(t)
 	h.rt.SetReady(true)
 	hp := newFakeHotplugClient(2)
@@ -1115,16 +1077,10 @@ func TestHotplugMountTimeoutTriggersIdempotentAsyncCleanupAndFallsBack(t *testin
 	h.service.hotplugClientOverride = hp
 
 	h.guest.guestFn = func(_ context.Context, cmd string) ([]byte, error) {
-		if isVerifyVirtioFSCmd(cmd) {
-			return nil, nil
-		}
-		if isUnmountTreeCmd(cmd) || strings.Contains(cmd, "/etc/fuse.conf") {
+		if isVerifyVirtioFSCmd(cmd) || isUnmountTreeCmd(cmd) {
 			return nil, nil
 		}
 		return nil, errors.New("not mounted")
-	}
-	h.guest.sshCommandFn = func(ctx context.Context, _ ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "false")
 	}
 
 	_ = h.service.EnsureProjectShare(repo)
@@ -1139,9 +1095,6 @@ func TestHotplugMountTimeoutTriggersIdempotentAsyncCleanupAndFallsBack(t *testin
 }
 
 func TestAtomicGitProtectScriptBehaviorWithStubTools(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("bash script test runs on POSIX")
-	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}

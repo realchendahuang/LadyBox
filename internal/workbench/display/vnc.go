@@ -70,6 +70,15 @@ func (s *Service) vnc(c *gin.Context) {
 	s.StreamVNC(c, remote, remote, func() { _ = remote.Close() })
 }
 
+const vncStreamBufferSize = 128 << 10 // 128 KiB pooled VNC frame buffer
+
+var vncStreamBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, vncStreamBufferSize)
+		return &b
+	},
+}
+
 // StreamVNC bridges a WebSocket client connection to a bidirectional RFB transport,
 // bounding queued client input and tearing down both sides cleanly on disconnect or error.
 func (s *Service) StreamVNC(c *gin.Context, reader io.Reader, writer io.Writer, closeTransport func()) {
@@ -125,7 +134,9 @@ func (s *Service) StreamVNC(c *gin.Context, reader io.Reader, writer io.Writer, 
 
 	g.Go(func() error {
 		defer closeStreams()
-		buf := make([]byte, 64<<10)
+		bufPtr := vncStreamBufPool.Get().(*[]byte)
+		defer vncStreamBufPool.Put(bufPtr)
+		buf := *bufPtr
 		for {
 			n, readErr := reader.Read(buf)
 			if n > 0 {

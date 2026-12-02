@@ -93,7 +93,6 @@ type Service struct {
 	gitGuardCacheProjects        int
 	gitGuardCacheSecrets         int
 	gitGuardCacheIdentity        int
-	nonVZHardwareCache           hardwareRealismCacheEntry
 	lastMonitorState             map[string]string
 }
 
@@ -482,7 +481,6 @@ func (s *Service) ClearExitObservations() {
 	s.lastTraceVerifiedIP = ""
 	s.lastTraceConfig = ""
 	s.consecutiveExitProbeFailures = 0
-	s.nonVZHardwareCache = hardwareRealismCacheEntry{}
 	s.mu.Unlock()
 	s.publishSafety()
 }

@@ -140,7 +140,7 @@ func (c *Client) readLoop(r io.Reader) {
 	}()
 
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 8<<20)
+	scanner.Buffer(make([]byte, 64<<10), 128<<20)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {

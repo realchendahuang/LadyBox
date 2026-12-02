@@ -15,7 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -62,10 +61,8 @@ ladybox diagnostics --json PATH.zip   Export a redacted diagnostic bundle
 ladybox version       Print this build's version. --min VERSION fails if older
 ladybox licenses      Print third-party license notices
 
-Platform CLI binaries:
-  macOS:   /Applications/LadyBox.app/Contents/Resources/cage
-  Windows: D:\LadyBox\resources\cage.exe (or %LOCALAPPDATA%\Programs\LadyBox\resources\cage.exe)
-  Linux:   /usr/bin/ladybox (compatible alias: /usr/bin/claude-cage)
+CLI binary (Apple Silicon macOS):
+  /Applications/LadyBox.app/Contents/Resources/cage
 
 Configuration: ~/.ladybox/config.json (override LADYBOX_CONFIG).
 Each configuration directory is an independent LadyBox profile.
@@ -123,7 +120,7 @@ func run() int {
 		if len(args) != 1 {
 			return 2
 		}
-		guestdBin, err := guestd.Binary(runtime.GOARCH)
+		guestdBin, err := guestd.Binary("arm64")
 		if err != nil {
 			return fail(err)
 		}
@@ -131,9 +128,6 @@ func run() int {
 			return fail(errors.New("embedded ws-sessiond asset is not a Linux ELF binary"))
 		}
 		return 0
-	}
-	if err := host.ConfigureWindowsRuntime(); err != nil {
-		return fail(err)
 	}
 	path := os.Getenv(cage.ConfigEnv)
 	if path == "" {
@@ -161,9 +155,6 @@ func run() int {
 			return 1
 		}
 		return 0
-	}
-	if args[0] == "isolate-profile" {
-		return runIsolateProfile(filepath.Dir(path), args[1:])
 	}
 	if args[0] == "diagnostics" {
 		rest, connection, err := extractConnectionFlag(args)
@@ -371,6 +362,7 @@ func run() int {
 	os.Setenv(cage.ConfigEnv, path)
 	profile := filepath.Dir(path)
 	state := filepath.Join(profile, "state")
+	os.Unsetenv("LADYBOX_IMAGE_CACHE_DIR")
 	os.Unsetenv("CAGE_LIMA_CACHE_DIR")
 	os.Unsetenv("CAGE_LOGICAL_LIMA_HOME")
 	lease, location, err := cage.AcquireStorageUse(profile)
@@ -380,7 +372,7 @@ func run() int {
 	defer lease.Close()
 	// Keep image caches on the same volume the initialization page shows,
 	// including the default location. The saved path survives app updates.
-	os.Setenv("CAGE_LIMA_CACHE_DIR", filepath.Join(location.Directory, "cache", "lima"))
+	os.Setenv("LADYBOX_IMAGE_CACHE_DIR", filepath.Join(location.Directory, "cache", "lima"))
 	if location.Custom {
 		// Resolve the profile prefix once, as Lima did before migration.
 		// Keep state itself logical so its original disk and socket paths survive.
@@ -527,8 +519,8 @@ func run() int {
 	return cli.MainContext(ctx, args, cli.Stdio())
 }
 
-// Service assets exceed Windows' command-line limit. Give only this internal
-// invocation a script stream; interactive login and ordinary run keep stdin.
+// Stream large guest service setup scripts over stdin so interactive login and
+// ordinary run keep stdin untouched.
 func runGuestServiceStart(script string, stdio cli.IO, invoke func([]string, cli.IO) int) int {
 	stdio.Stdin = strings.NewReader(script)
 	return invoke([]string{"run", "bash", "-s"}, stdio)
@@ -705,7 +697,6 @@ func parseStopArgs(args []string) ([]string, bool, error) {
 }
 
 var (
-	openBrowserGraceTimeout   = 2 * time.Second
 	openDarwinTimeout         = 5 * time.Second
 	launchFileCleanupDelay    = 30 * time.Second
 	launchFileStaleAge        = 2 * time.Minute
@@ -879,19 +870,7 @@ func writeWorkbenchRedirectFile(profileDir, address string) (htmlPath, fileURL s
 }
 
 func defaultLaunchBrowser(target string) error {
-	if runtime.GOOS == "windows" {
-		cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-		if err := cmd.Start(); err != nil {
-			return errors.New("failed to launch browser via rundll32.exe")
-		}
-		_ = cmd.Process.Release()
-		return nil
-	}
-	if runtime.GOOS == "darwin" {
-		return runBrowserWithTimeout("open", []string{target}, openDarwinTimeout)
-	}
-	return startDetachedBrowser("xdg-open", []string{target}, openBrowserGraceTimeout)
+	return runBrowserWithTimeout("open", []string{target}, openDarwinTimeout)
 }
 
 func defaultScheduleLaunchFileCleanup(profileDir, htmlPath string) {
@@ -959,35 +938,6 @@ func runBrowserWithTimeout(command string, args []string, timeout time.Duration)
 		return fmt.Errorf("failed to launch browser via %s", command)
 	}
 	return nil
-}
-
-// startDetachedBrowser starts a browser launcher such as xdg-open without
-// blocking indefinitely if the desktop environment keeps xdg-open attached to
-// the spawned browser process. Immediate launch failures within grace are still
-// reported with sanitized errors that never leak URL fragments or tickets.
-func startDetachedBrowser(command string, args []string, grace time.Duration) error {
-	cmd := exec.Command(command, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("failed to launch browser via %s", command)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(grace)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				return fmt.Errorf("browser launcher %s exited with status %d", command, exitErr.ExitCode())
-			}
-			return fmt.Errorf("browser launcher %s failed", command)
-		}
-		return nil
-	case <-timer.C:
-		return nil
-	}
 }
 
 var relayGraceTimeout = 10 * time.Second

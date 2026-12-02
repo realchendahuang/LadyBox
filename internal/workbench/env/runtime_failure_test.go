@@ -9,31 +9,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-func TestRunCagePreservesOriginalVMError(t *testing.T) {
-	if os.Getenv("CAGE_TEST_START_FAILURE_HELPER") == "1" {
-		fmt.Fprintln(os.Stderr, "Error: QEMU 启动失败：WHPX: Failed to enable nested virtualization, hr=80370302 token=private-test-token")
-		fmt.Fprintln(os.Stderr, "Error: Failed to start base VM. Full log: local diagnostic logs")
-		os.Exit(7)
-	}
-	t.Setenv("CAGE_TEST_START_FAILURE_HELPER", "1")
-	h := newTestHarness(t)
-	if err := core.WritePrivate(h.svc.profile+string(os.PathSeparator)+"environment.json", map[string]string{"directory": t.TempDir()}); err != nil {
-		t.Fatal(err)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.svc.exe = exe
-	if _, err := h.svc.SubmitJob("setup", func() error { return h.svc.runCage("-test.run=^TestRunCagePreservesOriginalVMError$") }); err != nil {
-		t.Fatal(err)
-	}
-	job := awaitJobIdle(t, &h.svc.jobs)
-	if !strings.Contains(job.Error, "80370302") || strings.Contains(job.Error, "private-test-token") || !strings.Contains(job.Log, "Failed to start base VM") {
-		t.Fatalf("lost or exposed the original error: %+v", job)
-	}
-}
-
 func TestRunCageExplainsCommonFailure(t *testing.T) {
 	if output := os.Getenv("CAGE_TEST_READABLE_FAILURE"); output != "" {
 		fmt.Fprintln(os.Stderr, output)

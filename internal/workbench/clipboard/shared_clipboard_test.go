@@ -20,16 +20,16 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-func TestLinuxClipboardCommandFitsWindowsProcessLimit(t *testing.T) {
+func TestLinuxClipboardCommandStaysBounded(t *testing.T) {
 	rt := newFakeRuntime(t)
 	svc := New(Deps{Runtime: rt, Guest: &fakeGuestExecutor{}})
 	command, _, err := svc.clipboardCommand(t.Context(), "stream", clipboardFileSelection{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 给 SSH 路径、选项和 Windows 参数转义留足空间，防止脚本增长后重现启动失败。
+	// 给 SSH 路径与 shell 转义留足空间，防止嵌入脚本无节制增长。
 	if len(strings.Join(command.Args, " ")) > 24<<10 {
-		t.Fatal("Linux 客机剪贴板命令过长，可能超过 Windows 进程限制")
+		t.Fatal("Linux 客机剪贴板命令过长")
 	}
 
 	// 校验实际命令里的载荷，确保运行的是随当前后端发布的完整脚本，且启用 Python -I 隔离模式。

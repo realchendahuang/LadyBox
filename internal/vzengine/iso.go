@@ -273,13 +273,13 @@ fi
 	run.WriteString(`if [ -x /usr/local/libexec/ws-sessiond ]; then
   cat > /etc/systemd/system/ws-sessiond.service <<'UNIT'
 [Unit]
-Description=LadyBox Native Vsock Control Daemon
+Description=Native Vsock Control Daemon
 After=local-fs.target
 Before=network.target ssh.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970
+ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-pty 9003
 Restart=always
 RestartSec=1
 

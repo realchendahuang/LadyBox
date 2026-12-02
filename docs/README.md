@@ -9,11 +9,9 @@
 | 你要做什么 | 从这里开始 |
 |---|---|
 | 让自己的 Agent 下载、校验、安装与排查 LadyBox | [Agent 使用指南](guide/agent.md) |
-| 选择 macOS、Windows、Linux 安装包，启动隔离环境、按需配置代理并添加第一个项目 | [开始使用](getting-started.md) |
-| 了解统一 Debian 13 隔离环境与自动设备身份 | [隔离环境的设备身份与配置](guest-profile.md) |
+| 在 Apple Silicon macOS 上安装、一键启动隔离环境、按需配置代理并添加第一个项目 | [开始使用](getting-started.md) |
+| 了解内置 Debian 13 ARM64 隔离环境与自动设备身份 | [隔离环境的设备身份与配置](guest-profile.md) |
 | 查看快捷键、文件保存、关闭与退出行为 | [日常使用](getting-started.md#日常使用) |
-| 在 Windows 上安装、使用和更新 | [Windows 支持](windows.md) |
-| 在 Linux 上安装、使用和更新 | [Linux 支持](linux.md) |
 | 升级应用、更新环境工具或卸载 | [升级与卸载](getting-started.md#升级与卸载) |
 | 查看首个内测版本的能力与验收范围 | [0.1.0-alpha.1 发行说明](releases/0.1.0-alpha.1.md) |
 | 排查下载、启动、联网与授权问题 | [常见问题与恢复](troubleshooting.md) |

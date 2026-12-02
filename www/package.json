@@ -2,7 +2,7 @@
   "name": "ladybox-website",
   "version": "0.1.8",
   "private": true,
-  "description": "LadyBox project website and macOS, Windows and Linux downloads",
+  "description": "LadyBox project website and Apple Silicon macOS downloads",
   "license": "MIT",
   "type": "module",
   "scripts": {

@@ -113,7 +113,6 @@ class ChannelTests(unittest.TestCase):
                 channel.launch({"id": str(uuid.uuid4()), "prefix": ["claude"], "additional_directories": [str(directory / "missing")]})
             execute.assert_not_called()
 
-    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_bound_directory_reaches_isolated_child_and_host_write(self):
         default = Path(self.project)
         default.mkdir()

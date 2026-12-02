@@ -539,17 +539,15 @@ func TestProjectPathHelpersUseNormalizedEquality(t *testing.T) {
 	if rel, ok := strictRelativeSubpath(proj, sibling); ok || rel != "" {
 		t.Fatalf("strictRelativeSubpath sibling prefix = (%q, %v), want (\"\", false)", rel, ok)
 	}
-	prevWin, prevNoCase := paths.Windows, paths.NoCase
-	paths.Windows = func() bool { return true }
+	prevNoCase := paths.NoCase
 	paths.NoCase = func() bool { return true }
 	t.Cleanup(func() {
-		paths.Windows = prevWin
 		paths.NoCase = prevNoCase
 	})
-	if !equalProjectPath(`c:\Users\Dev\Proj`, `C:/users/dev/proj`) {
-		t.Fatal("equalProjectPath should match Windows paths case-insensitively")
+	if !equalProjectPath(`/Users/Dev/Proj`, `/users/dev/proj`) {
+		t.Fatal("equalProjectPath should match case-insensitive paths")
 	}
-	// On case-insensitive host FS (macOS/Windows), mixed-case lookup resolves and matches.
+	// On case-insensitive host FS (macOS APFS), mixed-case lookup resolves and matches.
 	lowerProj := filepath.Join(base, "project")
 	if _, err := os.Stat(lowerProj); err == nil {
 		if rel, ok := strictRelativeSubpath(lowerProj, child); !ok || rel != "Sub/Nested" {

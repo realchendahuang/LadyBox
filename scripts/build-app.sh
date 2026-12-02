@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "$(uname -s)" != Darwin ]]; then echo 'LadyBox.app must be built on macOS.' >&2; exit 1; fi
+if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then echo 'LadyBox.app must be built on Apple Silicon macOS (darwin/arm64).' >&2; exit 1; fi
 case "${1:-}" in ''|--install) ;; *) echo 'Usage: scripts/build-app.sh [--install]' >&2; exit 2 ;; esac
 bundle_id=io.github.realchendahuang.ladybox
 app_name='LadyBox'
@@ -51,8 +51,8 @@ install_stage=''
 trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
 bundle="$build_stage/LadyBox.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$bundle/Contents/Resources/zh_CN.lproj" "$bundle/Contents/Resources/en.lproj"
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework QuartzCore -framework WebKit -framework Security -framework UserNotifications desktop/NativeBridgeContract.gen.swift desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift -o "$bundle/Contents/MacOS/Cage"
-swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
+swiftc -O -target arm64-apple-macosx14.0 -parse-as-library -framework Cocoa -framework QuartzCore -framework WebKit -framework Security -framework UserNotifications desktop/NativeBridgeContract.gen.swift desktop/Cage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift -o "$bundle/Contents/MacOS/Cage"
+swiftc -O -target arm64-apple-macosx14.0 -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
 cp _output/bin/cage "$bundle/Contents/Resources/cage"
 cp _output/proxy-core/mihomo "$bundle/Contents/Resources/mihomo"
 for executable in "$bundle/Contents/MacOS/Cage" "$bundle/Contents/Resources/CageUpdateInstaller" "$bundle/Contents/Resources/cage" "$bundle/Contents/Resources/mihomo"; do

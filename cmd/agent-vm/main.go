@@ -1,5 +1,5 @@
-// Command agent-vm runs AI coding agents in a disposable Linux VM per
-// project, with Lima built in.
+// Command agent-vm runs AI coding agents in an isolated Apple Silicon Linux VM
+// backed by internal/vzengine (Apple Virtualization.framework).
 package main
 
 import (

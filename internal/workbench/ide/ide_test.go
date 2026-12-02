@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -115,7 +114,6 @@ func (m *mockProjects) ProjectAdditionalDirectories(string) ([]string, error) { 
 func (m *mockProjects) ProjectErrors() []core.ProjectShareError               { return nil }
 func (m *mockProjects) ProjectShareCount() int                                { return len(m.authorized) }
 func (m *mockProjects) ProjectMountModes() map[string]string                  { return nil }
-func (m *mockProjects) VirtioFSUpgradeAvailable() bool                        { return false }
 func (m *mockProjects) CLIWorkspace(raw string) string                        { return "/workspace/" + filepath.Base(raw) }
 func (m *mockProjects) ConnectProject(w string, _ bool) (string, error)       { return w, nil }
 func (m *mockProjects) EnsureProjectShare(path string) error {
@@ -2064,9 +2062,6 @@ assert.deepEqual(posted, [
 }
 
 func TestGuestSyncThemePythonCleansStaleManagedColorKeysAndPreservesUserKeys(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix python3 test")
-	}
 	pyPath, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 unavailable")

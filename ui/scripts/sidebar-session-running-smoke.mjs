@@ -4,7 +4,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const output = process.env.CAGE_TEST_CAPTURE || "/tmp/cage-sidebar-session-running";
 await mkdir(output, {recursive:true});
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   const sessions = [
     {id:"external",title:"其他窗口中的会话，设置界面字体和设计，保留长标题的省略显示",running:true,pinned:true},
     {id:"owned",title:"Lady Box 中已打开的会话",running:true,active:true},

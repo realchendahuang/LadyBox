@@ -35,7 +35,7 @@ const downloads = [
 let records = downloads;
 const output = process.env.CAGE_DOWNLOAD_CAPTURE || "/tmp/cage-download-panel";
 await fs.mkdir(output, { recursive: true });
-for (const platform of ["darwin", "win32", "linux"]) {
+for (const platform of ["darwin"]) {
   const calls = [];
   const { browser, page, state, errors } = await createWorkbench({
     clientContext: {

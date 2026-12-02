@@ -44,15 +44,6 @@ func (p *Profile) Linux(script string) string {
 	script = strings.ReplaceAll(script, "2880x1800", fmt.Sprintf("%dx%d", p.DisplayWidth, p.DisplayHeight))
 	script = strings.ReplaceAll(script, "-geometry 1440x900 ", fmt.Sprintf("-geometry %dx%d ", p.DisplayWidth, p.DisplayHeight))
 	script = strings.ReplaceAll(script, "--window-size=1440,900", fmt.Sprintf("--window-size=%d,%d", p.BrowserWidth, p.BrowserHeight))
-	if p.GPUBackend == "virgl" {
-		script = strings.ReplaceAll(script, "/usr/bin/Xkasmvnc :77 -geometry ", "/usr/bin/Xkasmvnc :77 -hw3d -drinode /dev/dri/renderD128 -geometry ")
-		script = strings.ReplaceAll(script, `Xkasmvnc "$DISPLAY" -geometry `, `Xkasmvnc "$DISPLAY" -hw3d -drinode /dev/dri/renderD128 -geometry `)
-		// Dependencies and both accounts must exist before checking DRI3.
-		marker := "# Apply privacy defaults via recommended policy so Chromium does not advertise"
-		if !strings.Contains(script, "# CAGE_VIRGL_SETUP") {
-			script = strings.Replace(script, marker, p.virGLSetup()+"\n"+marker, 1)
-		}
-	}
 	manifestName, _ := json.Marshal(p.ExtensionName)
 	script = strings.ReplaceAll(script, `"name": "Browser Workspace Panes"`, `"name": `+string(manifestName))
 	// The unpacked extension ID is derived from its path. Give each new
@@ -72,24 +63,6 @@ func (p *Profile) Linux(script string) string {
 		script = strings.ReplaceAll(script, `"--no-first-run",`, `"--no-first-run", `+fmt.Sprintf("%q", flag)+",")
 	}
 	return script
-}
-
-func (p *Profile) virGLSetup() string {
-	return `# CAGE_VIRGL_SETUP
-cage_vnc_help=$(/usr/bin/Xkasmvnc -help 2>&1 || true)
-if ! printf '%s' "$cage_vnc_help" | grep -qi drinode; then
-  echo 'This guest needs KasmVNC with DRI3 drinode support; select a newer Linux image.' >&2
-  exit 1
-fi
-test -c /dev/dri/renderD128 || { echo 'VirGL render node is unavailable in this guest.' >&2; exit 1; }
-sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends libgl1-mesa-dri libegl1 mesa-vulkan-drivers
-cage_render_group=$(stat -c %G /dev/dri/renderD128)
-getent group "$cage_render_group" >/dev/null
-sudo usermod -a -G "$cage_render_group" ` + p.Username + `
-sudo usermod -a -G "$cage_render_group" ` + p.BrowserUsername + `
-sudo -u ` + p.BrowserUsername + ` test -r /dev/dri/renderD128
-sudo -u ` + p.BrowserUsername + ` test -w /dev/dri/renderD128
-`
 }
 
 var linuxHomePaths = regexp.MustCompile(`/home/(webuser|devuser)([/\s"']|$)`)

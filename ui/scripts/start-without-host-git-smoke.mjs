@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   for (const install of [false, true]) {
     let gitRequests = 0;
     const f = await createWorkbench({

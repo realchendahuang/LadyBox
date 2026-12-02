@@ -382,7 +382,7 @@ func TestDomainBridgeHelpers(t *testing.T) {
 	if ClaudeIdentityHash(" User@Example.com ", "Org") != ClaudeIdentityHash("user@example.com", " Org ") {
 		t.Fatal("ClaudeIdentityHash normalization failed")
 	}
-	if !CLIWorkspaceWithin(`C:\Work\Sub`, `c:\work`, true) || CLIWorkspaceWithin(`/home/other`, `/home/dev`, false) {
+	if !CLIWorkspaceWithin(`/home/dev/sub`, `/home/dev`) || CLIWorkspaceWithin(`/home/other`, `/home/dev`) {
 		t.Fatal("CLIWorkspaceWithin failed")
 	}
 

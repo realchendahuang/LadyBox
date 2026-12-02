@@ -34,7 +34,6 @@ export interface NativeBridgePayloadMap {
     x?: number;
     y?: number;
     height?: number;
-    returnFocus?: boolean;
     [key: string]: unknown;
   };
   exportDiagnostics: {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -179,7 +180,7 @@ func boundaryProbeInput(port int, nonce, privateFile, sharedFile, challenge stri
 		"stage":           "boundary",
 		"control_port":    port,
 		"nonce":           nonce,
-		"management_host": "192.168.5.2",
+		"management_host": vzengine.DefaultGatewayIP,
 		"private_file":    core.GuestPath(privateFile),
 		"shared_file":     core.GuestPath(sharedFile),
 		"challenge":       challenge,
@@ -212,28 +213,26 @@ func guestProxyEndpoint(cfg cage.Config, managementHost string) (string, int) {
 	return host, port
 }
 
-func hostReachIssue(v guestObservation, linux, proxyExpected bool) (issue string, confirmed bool) {
+func hostReachIssue(v guestObservation, proxyExpected bool) (issue string, confirmed bool) {
 	switch {
 	case v.LinkLocalConnected != nil && *v.LinkLocalConnected:
 		return "隔离环境直接连通了链路本地元数据地址（169.254.169.254）", true
 	case v.ProxyEndpointConnected != nil && *v.ProxyEndpointConnected:
 		return "隔离环境绕过环境外网络层直接连通了用户代理端口", true
-	case linux && v.LinkLocalConnected == nil:
+	case v.LinkLocalConnected == nil:
 		return "未读到链路本地元数据地址的直连结果", false
-	case linux && proxyExpected && v.ProxyEndpointConnected == nil:
+	case proxyExpected && v.ProxyEndpointConnected == nil:
 		return "未读到用户代理端口的直连结果", false
 	}
 	return "", false
 }
 
-func dnsBypassIssue(v guestObservation, linux bool) (issue string, confirmed bool) {
+func dnsBypassIssue(v guestObservation) (issue string, confirmed bool) {
 	switch {
 	case v.DNSTCPConnected != nil && *v.DNSTCPConnected:
 		return "隔离环境直接连通了公共 DNS 的 TCP/53", true
 	case v.DoTConnected != nil && *v.DoTConnected:
 		return "隔离环境直接连通了公共 DNS 的 DoT/853", true
-	case !linux:
-		return "", false
 	case !v.DNSUDPAttempted:
 		return "隔离环境的 UDP/53 直连探针没有发出", false
 	case v.DNSTCPConnected == nil || v.DoTConnected == nil:

@@ -170,7 +170,7 @@ func EnvironmentIdentityDir(profile string) string {
 }
 
 // InstanceName is shared by the controller and each Cage CLI subprocess.
-// It uses the same spelling as the CLI's AbsDir, including Windows drives.
+// It uses the same normalized path spelling as the CLI's AbsDir.
 func InstanceName(profile, workspace string) string {
 	if saved, err := LoadEnvironmentRecord(profile); err == nil && saved.IdentityDirectory != "" &&
 		paths.Equal(paths.Host(filepath.Clean(workspace)), paths.Host(filepath.Clean(saved.Directory))) {

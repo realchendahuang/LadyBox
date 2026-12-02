@@ -2,21 +2,15 @@
 import hashlib
 import os
 from pathlib import Path
-import runpy
 import shlex
 import stat
-import subprocess
 import sys
 import tempfile
 
 _KEYS = ("CAGE_CLI_STATE_ROOT", "WS_CLI_ACCOUNT_ROOT", "WS_CLI_SHARED_ROOT",
-         "CAGE_CLI_ACCOUNT_HELPER", "WS_CLI_BINARY", "WS_CLI_SUBJECT", "CAGE_REMOTE_APP_CONTAINER")
+         "CAGE_CLI_ACCOUNT_HELPER", "WS_CLI_BINARY", "WS_CLI_SUBJECT")
 
-_context = {**os.environ, **globals().get("_controller_context", {})}
-_remote_windows = os.name == "nt" and _context.get("CAGE_REMOTE_APP_CONTAINER") == "1"
-# Python 3.13's Windows 0700 ACL omits the package SID. Inherit the existing
-# package-private ACL instead; this does not grant access to any other identity.
-PRIVATE_MODE = 0o777 if _remote_windows else 0o700
+PRIVATE_MODE = 0o700
 
 
 class RuntimePathConflict(ValueError):
@@ -27,11 +21,10 @@ class RuntimePathConflict(ValueError):
 
 def root():
     owner = hashlib.sha256(str(Path.home()).encode()).hexdigest()[:16]
-    temporary = Path.home() / "Temp" if _remote_windows else Path(tempfile.gettempdir())
-    directory = temporary / ("runtime-" + owner)
+    directory = Path(tempfile.gettempdir()) / ("runtime-" + owner)
     directory.mkdir(mode=PRIVATE_MODE, exist_ok=True)
     info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Private runtime directory unavailable")
     return directory
 
@@ -44,36 +37,27 @@ _SENSITIVE_PATH_TAGS = ("cage", _BRAND_TAG, "agent-vm", "lima", "workbench", "cl
 def path(value):
     """Alias an existing owned integration path without moving its contents."""
     target = Path(value)
-    if _remote_windows:
-        return str(target)
     if not any(tag in str(target).lower() for tag in _SENSITIVE_PATH_TAGS):
         return str(target)
     if not target.exists():
         return str(Path(path(target.parent)) / target.name) if target.parent != target else str(target)
-    if os.name == "nt" and target.is_file() and not any(tag in target.name.lower() for tag in _SENSITIVE_PATH_TAGS):
-        return str(Path(path(target.parent)) / target.name)
     directory = root() / "paths"
     directory.mkdir(mode=PRIVATE_MODE, exist_ok=True)
     name = hashlib.sha256(str(target.absolute()).encode()).hexdigest()[:32]
-    if target.is_file() and target.suffix.lower() in (".exe", ".dll", ".json", ".py"):
+    if target.is_file() and target.suffix.lower() in (".json", ".py"):
         name += target.suffix.lower()
     alias = directory / name
     if not alias.exists():
         try:
-            if os.name == "nt":
-                platform = runpy.run_path(Path(__file__).with_name("windows_cli_platform.py"))
-                platform["resource_link"](alias, target)
-            else:
-                alias.symlink_to(target.absolute(), target_is_directory=target.is_dir())
+            alias.symlink_to(target.absolute(), target_is_directory=target.is_dir())
         except FileExistsError:
             pass
-    if alias.resolve() != target.resolve() and not (os.name == "nt" and alias.is_file() and os.path.samefile(alias, target)):
+    if alias.resolve() != target.resolve():
         raise RuntimePathConflict(alias, target)
     return str(alias)
 
 
 def python():
-    # A directory junction preserves Python's adjacent DLLs and standard library.
     return str(Path(path(Path(sys.executable).parent)) / Path(sys.executable).name)
 
 
@@ -102,11 +86,10 @@ def command(script, args=()):
 
 
 def command_text(script, args=()):
-    argv = command(script, args)
-    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+    return shlex.join(command(script, args))
 
 
-_LEAKED_PROXY_MARKERS = ("cage-install:", "192.168.5.2", "10.0.2.2", "192.168.127.1", "192.168.64.1")
+_LEAKED_PROXY_MARKERS = ("cage-install:", "192.168.105.1", "10.0.2.2", "192.168.127.1", "192.168.64.1")
 _PROXY_ENV_KEYS = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "GRPC_PROXY"}
 
 

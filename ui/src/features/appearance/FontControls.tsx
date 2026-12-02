@@ -2,29 +2,6 @@ import { type ReactNode, useEffect, useState } from "react";
 import { INPUT_BASE } from "../../panel-helpers";
 
 export const CODE_FONT_SUGGESTIONS = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco"];
-const LINUX_CODE_FONT_SUGGESTIONS = [
-  "Sarasa Mono SC",
-  "Noto Sans Mono CJK SC",
-  "Noto Sans Mono",
-  "JetBrains Mono",
-  "Ubuntu Mono",
-  "DejaVu Sans Mono",
-];
-
-/** Probes locally installed monospace fonts on Linux hosts via the CSS FontFace API. */
-export async function installedLinuxCodeFonts(): Promise<string[]> {
-  const results = await Promise.all(
-    LINUX_CODE_FONT_SUGGESTIONS.map(async (name) => {
-      try {
-        await new FontFace(name, `local("${name}")`).load();
-        return name;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return results.filter((name): name is string => Boolean(name));
-}
 
 /** Labelled two-column appearance setting row. */
 export function SettingRow({ label, children }: { label: string; children: ReactNode }) {

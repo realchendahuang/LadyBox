@@ -37,19 +37,10 @@ type Candidate struct {
 }
 
 func archiveName(version, goos, goarch string) (string, error) {
-	switch {
-	case goos == "darwin" && goarch == "arm64":
+	if goos == "darwin" && goarch == "arm64" {
 		return "LadyBox-" + version + "-macos-arm64.dmg", nil
-	case goos == "windows" && goarch == "amd64":
-		return "LadyBox-" + version + "-windows-amd64-setup.exe", nil
-	// Linux only learns that a newer package exists; the system installs it.
-	case goos == "linux" && goarch == "amd64":
-		return "LadyBox-" + version + "-linux-amd64.deb", nil
-	case goos == "android" && goarch == "arm64":
-		return "LadyBox-" + version + "-android-arm64.apk", nil
-	default:
-		return "", errors.New("此平台尚无 LadyBox 应用内更新发行包")
 	}
+	return "", errors.New("此平台尚无 LadyBox 应用内更新发行包")
 }
 
 func Select(releases []Release, current, goos, goarch string) (*Candidate, error) {

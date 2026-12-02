@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
@@ -58,7 +57,7 @@ func (d *DesktopLocal) cleanupBaseContext() context.Context {
 
 func (d *DesktopLocal) available() bool {
 	info, err := os.Stat(d.executable)
-	return filepath.IsAbs(d.executable) && err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0111 != 0)
+	return filepath.IsAbs(d.executable) && err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
 }
 
 func localControl(ctx context.Context, c *core.ControllerClient, action string, input DesktopLocalRequest) (DesktopLocalReply, error) {
@@ -367,7 +366,7 @@ func (d *DesktopLocal) localSession(life, bootstrap context.Context, c *core.Con
 	}
 	var m RemoteEntry
 	status, err = c.CallContext(bootstrap, http.MethodGet, "/api/remote/manifest", nil, &m)
-	if err != nil || status != http.StatusOK || m.InstanceID != view.InstanceID || m.APIProtocol != core.RemoteAPIProtocol || m.Origin != c.Origin || m.Platform != runtime.GOOS {
+	if err != nil || status != http.StatusOK || m.InstanceID != view.InstanceID || m.APIProtocol != core.RemoteAPIProtocol || m.Origin != c.Origin || m.Platform != "darwin" {
 		return nil, errors.New("本机工作台版本或环境身份不符")
 	}
 	manifest := core.PublicManifest{
@@ -452,7 +451,7 @@ func (d *DesktopLocal) Release(ctx context.Context, expected DesktopLocalStatus,
 		}
 	}
 	// Unlike a cold selector probe, this explicit release may query an existing
-	// local container engine to verify that its workload actually stopped.
+	// local VM runtime to verify that its workload actually stopped.
 	if _, err := os.Lstat(filepath.Join(d.profile, "control.json")); !os.IsNotExist(err) || !core.ControllerLockFree(d.profile) {
 		return errors.New("本机控制服务状态已变化，请重新确认")
 	}

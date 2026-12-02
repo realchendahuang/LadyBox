@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -130,9 +129,6 @@ func TestConfigValidateStrictTimezoneAndLocale(t *testing.T) {
 }
 
 func TestConfigLoadChecksPrivateFilePermissionsAndSymlinks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix mode test")
-	}
 	dir := t.TempDir()
 	raw, err := json.Marshal(DefaultConfig())
 	if err != nil {

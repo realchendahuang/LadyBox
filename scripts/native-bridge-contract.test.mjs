@@ -48,18 +48,6 @@ function extractSwitchCases(source, switchHeader) {
   return actions;
 }
 
-function extractLinuxActions(source) {
-  const start = source.indexOf('gboolean cage_bridge_received(');
-  assert.notEqual(start, -1, 'Missing cage_bridge_received in cage-bridge.c');
-  const end = source.indexOf('\n}\n', start);
-  const body = source.slice(start, end === -1 ? source.length : end);
-  const actions = new Set();
-  for (const match of body.matchAll(/!strcmp\(\s*name\s*,\s*"([^"]+)"\s*\)/g)) {
-    if (match[1]) actions.add(match[1]);
-  }
-  return actions;
-}
-
 function walkUiFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);

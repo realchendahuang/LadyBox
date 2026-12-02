@@ -11,9 +11,9 @@ const url = `http://127.0.0.1:${vite.httpServer.address().port}`;
 const screenshots = fileURLToPath(new URL("../../output/project-folders/", import.meta.url));
 await mkdir(screenshots, {recursive:true});
 try {
-  for (const platform of ["darwin","windows","linux"]) {
-    const a = platform === "windows" ? "C:/Projects/frontend" : "/projects/frontend";
-    const b = platform === "windows" ? "C:/Projects/backend" : "/projects/backend";
+  for (const platform of ["darwin"]) {
+    const a = "/projects/frontend";
+    const b = "/projects/backend";
     const fixture = await createWorkbench({url,
       clientContext:{mode:"local",connection_id:"local",client_platform:platform,server_platform:platform,connection:{state:"disconnected"}},
       beforeNavigate:async (_page,state) => {

@@ -13,8 +13,6 @@ import {
 const repository = 'realchendahuang/LadyBox';
 const base = `/repos/${repository}`;
 const currentVersion = (await readFile(new URL('../VERSION', import.meta.url), 'utf8')).trim();
-const windowsDependencies = JSON.parse(await readFile(new URL('../packaging/windows/dependencies.json', import.meta.url), 'utf8'));
-const linuxDependencies = JSON.parse(await readFile(new URL('../packaging/linux/dependencies.json', import.meta.url), 'utf8'));
 const macCoreVersion = (await readFile(new URL('./fetch-proxy-core.sh', import.meta.url), 'utf8')).match(/^version=(v[\d.]+)$/m)[1];
 const digest = value => createHash('sha256').update(value).digest('hex');
 const copy = value => structuredClone(value);
@@ -151,7 +149,7 @@ async function repositoryFixture(t) {
 async function uploadFiles(root, version) {
   const directory = join(root, 'publish');
   await mkdir(directory);
-  const names = [`LadyBox-${version}-macos-arm64.dmg`, `LadyBox-${version}-windows-amd64-setup.exe`, `LadyBox-${version}-linux-amd64.deb`];
+  const names = [`LadyBox-${version}-macos-arm64.dmg`, `mihomo-${macCoreVersion}-source.tar.gz`];
   for (const name of names) await writeFile(join(directory, name), `fixture ${name}`);
   await writeFile(join(directory, 'SHA256SUMS'), names.map(name => `${digest(`fixture ${name}`)}  ${name}\n`).join(''));
   return releaseFiles(directory);
@@ -265,8 +263,6 @@ async function artifactFixture(t) {
   const commitSha = 'a'.repeat(40);
   const packages = {
     macos: { [`LadyBox-${currentVersion}-macos-arm64.dmg`]: 'mac installer', [`mihomo-${macCoreVersion}-source.tar.gz`]: 'same core source' },
-    windows: { [`LadyBox-${currentVersion}-windows-amd64-setup.exe`]: 'windows installer', [`mihomo-${windowsDependencies.mihomo.version}-source.tar.gz`]: 'same core source', [`qemu-${windowsDependencies.qemu.version}-windows-full-source.zip`]: 'complete qemu source' },
-    linux: { [`LadyBox-${currentVersion}-linux-amd64.deb`]: 'linux installer', [linuxDependencies.mihomoSource.file]: 'same core source' },
   };
   for (const [platform, entries] of Object.entries(packages)) {
     const directory = join(root, platform);
@@ -278,10 +274,10 @@ async function artifactFixture(t) {
   return { directory: root, output: join(root, 'assembled'), version: currentVersion, commitSha };
 }
 
-test('all three platform identities are required before any assets are assembled', async t => {
+test('macOS platform identity is required before any assets are assembled', async t => {
   for (const kind of ['missing metadata', 'different commit', 'different version']) await t.test(kind, async t => {
     const f = await artifactFixture(t);
-    const path = join(f.directory, 'linux', 'build-metadata.json');
+    const path = join(f.directory, 'macos', 'build-metadata.json');
     if (kind === 'missing metadata') await rm(path);
     else {
       const metadata = JSON.parse(await readFile(path, 'utf8'));
@@ -295,18 +291,18 @@ test('all three platform identities are required before any assets are assembled
   });
 });
 
-test('assembly accepts matching platforms but excludes metadata from public assets', async t => {
+test('assembly accepts matching macOS artifacts but excludes metadata from public assets', async t => {
   const f = await artifactFixture(t);
   const result = await assembleRelease(f);
-  assert.ok(result.assets.includes(`LadyBox-${currentVersion}-linux-amd64.deb`));
+  assert.ok(result.assets.includes(`LadyBox-${currentVersion}-macos-arm64.dmg`));
   assert.ok(!result.assets.some(name => name.includes('metadata')));
-  assert.ok((await releaseFiles(f.output)).length > 3);
+  assert.equal((await releaseFiles(f.output)).length, 3);
 });
 
 test('an installer for an unsupported version cannot enter the public release', async t => {
   const f = await artifactFixture(t);
-  const wrong = 'LadyBox-99999.0.0-linux-amd64.deb';
-  const path = join(f.directory, 'linux');
+  const wrong = 'LadyBox-99999.0.0-macos-arm64.dmg';
+  const path = join(f.directory, 'macos');
   await writeFile(join(path, wrong), 'wrong version');
   const manifest = await readFile(join(path, 'SHA256SUMS'), 'utf8');
   await writeFile(join(path, 'SHA256SUMS'), manifest + `${digest('wrong version')}  ${wrong}\n`);

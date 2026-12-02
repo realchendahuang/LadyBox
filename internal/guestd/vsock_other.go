@@ -18,3 +18,7 @@ func ServeVsockDial(context.Context, uint32) error {
 func ServeVsockHostBridge(context.Context, int, uint32) error {
 	return errors.New("AF_VSOCK hostbridge is Linux-only")
 }
+
+func ServeVsockPTY(context.Context, uint32) error {
+	return errors.New("AF_VSOCK PTY server is Linux-only")
+}

@@ -137,8 +137,6 @@ func startMockGuestdSSHPool(t *testing.T, onExec mockExecHandler) *guestconn.Poo
 
 func TestNormalizeGuestArch(t *testing.T) {
 	cases := map[string]string{
-		"x86_64":  "amd64",
-		"amd64":   "amd64",
 		"aarch64": "arm64",
 		"arm64":   "arm64",
 		"ARM64V8": "arm64",
@@ -149,14 +147,16 @@ func TestNormalizeGuestArch(t *testing.T) {
 			t.Fatalf("normalizeGuestArch(%q) = (%q, %v), want (%q, nil)", raw, got, err, want)
 		}
 	}
-	if _, err := normalizeGuestArch("riscv64"); err == nil {
-		t.Fatal("expected error for unsupported arch riscv64")
+	for _, unsupported := range []string{"x86_64", "amd64", "riscv64"} {
+		if _, err := normalizeGuestArch(unsupported); err == nil {
+			t.Fatalf("expected error for unsupported arch %s", unsupported)
+		}
 	}
 }
 
 func TestEnsureGuestdBinaryUsesRemoteArchAndClearsHashOnClose(t *testing.T) {
 	var mu sync.Mutex
-	remoteArch := "x86_64"
+	remoteArch := "aarch64"
 	remoteHash := ""
 	var uploaded [][]byte
 	var checkCalls int
@@ -182,33 +182,28 @@ func TestEnsureGuestdBinaryUsesRemoteArchAndClearsHashOnClose(t *testing.T) {
 	})
 
 	var requestedArches []string
-	amd64Bin := []byte("ELF-FAKE-AMD64-BINARY")
 	arm64Bin := []byte("ELF-FAKE-ARM64-BINARY")
 	sess := &guestdSession{
 		binaryLoader: func(arch string) ([]byte, error) {
 			requestedArches = append(requestedArches, arch)
-			switch arch {
-			case "amd64":
-				return amd64Bin, nil
-			case "arm64":
+			if arch == "arm64" {
 				return arm64Bin, nil
-			default:
-				return nil, fmt.Errorf("missing %s", arch)
 			}
+			return nil, fmt.Errorf("missing %s", arch)
 		},
 	}
 
-	// 1. Remote is x86_64: must pick amd64 binary regardless of host runtime.GOARCH.
+	// 1. Remote is aarch64: must pick arm64 binary and upload it.
 	if err := sess.ensureGuestdBinary(context.Background(), pool); err != nil {
 		t.Fatalf("first ensureGuestdBinary failed: %v", err)
 	}
-	if len(requestedArches) != 1 || requestedArches[0] != "amd64" {
-		t.Fatalf("expected binaryLoader called with amd64, got %+v", requestedArches)
+	if len(requestedArches) != 1 || requestedArches[0] != "arm64" {
+		t.Fatalf("expected binaryLoader called with arm64, got %+v", requestedArches)
 	}
 	mu.Lock()
-	if len(uploaded) != 1 || !bytes.Equal(uploaded[0], amd64Bin) {
+	if len(uploaded) != 1 || !bytes.Equal(uploaded[0], arm64Bin) {
 		mu.Unlock()
-		t.Fatalf("expected amd64 binary uploaded, got %d uploads", len(uploaded))
+		t.Fatalf("expected arm64 binary uploaded, got %d uploads", len(uploaded))
 	}
 	firstChecks := checkCalls
 	mu.Unlock()
@@ -227,7 +222,7 @@ func TestEnsureGuestdBinaryUsesRemoteArchAndClearsHashOnClose(t *testing.T) {
 	// 3. close() clears uploadedHash (simulating VM rebuild to a fresh guest); next call re-checks & uploads!
 	sess.close()
 	mu.Lock()
-	remoteArch = "aarch64"
+	remoteArch = "arm64"
 	remoteHash = ""
 	mu.Unlock()
 

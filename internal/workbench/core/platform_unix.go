@@ -1,12 +1,9 @@
-//go:build !windows
-
 package core
 
 import (
 	"errors"
 	"os"
 	"os/exec"
-	"runtime"
 	"syscall"
 )
 
@@ -56,8 +53,5 @@ func SSHEnvironment() []string {
 
 // DefaultKeyboard returns the platform default keyboard mode.
 func DefaultKeyboard() string {
-	if runtime.GOOS == "darwin" {
-		return "mac"
-	}
-	return "native"
+	return "mac"
 }

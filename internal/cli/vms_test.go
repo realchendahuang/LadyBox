@@ -180,7 +180,7 @@ func TestDestroyAll(t *testing.T) {
 		t.Errorf("none left: %q", te.out())
 	}
 	te.fake.Err = errors.New("broken")
-	if te.run("destroy-all") != 1 || !strings.Contains(te.out(), "could not query Lima") {
+	if te.run("destroy-all") != 1 || !strings.Contains(te.out(), "could not query VM backend") {
 		t.Errorf("a backend that fails: %s", te.out())
 	}
 }
@@ -195,8 +195,8 @@ func TestList(t *testing.T) {
 		t.Errorf("no VM: %q", te.out())
 	}
 	te.fake.VMs[here] = &vm.Instance{Name: here, Status: vm.Running, SSHAddress: "127.0.0.1", SSHLocalPort: 60022,
-		VMType: "qemu", Arch: "aarch64", CPUs: 2, Memory: 4 << 30, Disk: 10 << 30, Dir: filepath.Join(proj, "lima", here)}
-	te.fake.VMs["base"] = &vm.Instance{Name: "base", Status: vm.Stopped, VMType: "qemu", Arch: "aarch64", CPUs: 1, Memory: 2 << 30, Disk: 10 << 30}
+		VMType: "vz", Arch: "aarch64", CPUs: 2, Memory: 4 << 30, Disk: 10 << 30, Dir: filepath.Join(proj, "lima", here)}
+	te.fake.VMs["base"] = &vm.Instance{Name: "base", Status: vm.Stopped, VMType: "vz", Arch: "aarch64", CPUs: 1, Memory: 2 << 30, Disk: 10 << 30}
 	os.WriteFile(te.state.Path(state.BaseVersion), []byte("1759000000\n"), 0o644)
 	os.WriteFile(te.state.Path(state.BaseBuiltBy), []byte("0.2.1\n"), 0o644)
 	os.WriteFile(te.state.Marker(state.BuiltByOf, here), []byte("0.2.0\n"), 0o644)
@@ -228,7 +228,7 @@ func TestList(t *testing.T) {
 		t.Errorf("list:\n%s", te.out())
 	}
 	te.fake.Err = errors.New("broken")
-	if te.run("list") != 1 || !strings.Contains(te.out(), "could not query Lima") {
+	if te.run("list") != 1 || !strings.Contains(te.out(), "could not query VM backend") {
 		t.Errorf("failing backend: %s", te.out())
 	}
 }

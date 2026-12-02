@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -197,8 +196,8 @@ func (s *Service) Context() core.ClientContext {
 		ctx = core.ClientContext{
 			Mode:           "local",
 			ConnectionID:   "local",
-			ClientPlatform: runtime.GOOS,
-			ServerPlatform: runtime.GOOS,
+			ClientPlatform: "darwin",
+			ServerPlatform: "darwin",
 			State:          core.ConnectionState{State: "disconnected"},
 		}
 	}

@@ -18,7 +18,7 @@ type TryLocker interface {
 	TryLock() bool
 }
 
-// TerminalPTY abstracts a platform PTY/ConPTY process stream used by terminals and safety probes.
+// TerminalPTY abstracts a host PTY process stream used by terminals and safety probes.
 type TerminalPTY interface {
 	io.ReadWriteCloser
 	Resize(cols, rows uint16) error
@@ -240,7 +240,6 @@ type ProjectResolver interface {
 	ProjectErrors() []ProjectShareError
 	ProjectShareCount() int
 	ProjectMountModes() map[string]string
-	VirtioFSUpgradeAvailable() bool
 	CLIWorkspace(raw string) string
 	ConnectProject(workspace string, add bool) (string, error)
 	EnsureProjectShare(path string) error
@@ -315,7 +314,7 @@ type AccountManager interface {
 	ClaudeExitBindingErrorByID(id string) error
 	ResolveActiveGuestAccount(id string) (guestID string, err error)
 	DiscoverableGuestIDs() ([]string, error)
-	MatchGuestConfigAccount(configPath string, windows bool) (selection ClaudeSelection, label string, ok bool)
+	MatchGuestConfigAccount(configPath string) (selection ClaudeSelection, label string, ok bool)
 	AccountLabel(id string) string
 	DefaultClaudeSubject(ctx context.Context) string
 	ValidateClaudeSelection(selection ClaudeSelection) error

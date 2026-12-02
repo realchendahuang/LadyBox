@@ -11,7 +11,6 @@ import {
   sendImage,
 } from "../../image-transfer";
 import { BTN_PRIMARY } from "../../panel-ui";
-import { installLocalCursorFallback } from "../../remote-cursor";
 import {
   type DisplaySizeSync,
   displayGeometry,
@@ -220,7 +219,6 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         const options = {
           credentials: { password: password || "" },
           cageBrowserDisplay: true,
-          cageCursorFallback: false,
           // The Linux browser scrolls its page by the distance of a trackpad
           // gesture. A menu or a second pane declines it and gets wheel steps.
           cageWheelSink:
@@ -239,7 +237,6 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         rfb.current = client;
         keys = guestKeys(client.sendKey.bind(client));
         client.sendKey = keys.sendKey;
-        installLocalCursorFallback(client._cursor, false);
         client.scaleViewport = true;
         client.resizeSession = false;
         client.background = resolveRemoteCanvasBackground(container);

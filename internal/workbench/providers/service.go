@@ -270,7 +270,7 @@ func readControlFilePorts(controlJSONPath string, addPort func(int)) {
 	addPort(parseOriginPort(cf.IDEOrigin))
 }
 
-func readLimaInstanceSSHPorts(instDir string, addPort func(int)) {
+func readInstanceSSHPorts(instDir string, addPort func(int)) {
 	if strings.TrimSpace(instDir) == "" {
 		return
 	}
@@ -354,7 +354,7 @@ func (s *Service) forbiddenLoopbackPorts() []int {
 		if entries, err := os.ReadDir(filepath.Join(prof, "state", "lima")); err == nil {
 			for _, ent := range entries {
 				if ent.IsDir() && !strings.HasPrefix(ent.Name(), "_") {
-					readLimaInstanceSSHPorts(filepath.Join(prof, "state", "lima", ent.Name()), addPort)
+					readInstanceSSHPorts(filepath.Join(prof, "state", "lima", ent.Name()), addPort)
 				}
 			}
 		}
@@ -367,7 +367,7 @@ func (s *Service) forbiddenLoopbackPorts() []int {
 		}
 	}
 	if s.deps.Guest != nil {
-		readLimaInstanceSSHPorts(s.deps.Guest.InstanceDir(), addPort)
+		readInstanceSSHPorts(s.deps.Guest.InstanceDir(), addPort)
 	}
 	return ports
 }

@@ -14,7 +14,6 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/env"
 	"github.com/sylvinus/agent-vm/internal/gitguard"
-	"github.com/sylvinus/agent-vm/internal/guard"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/netguard"
@@ -102,44 +101,16 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 
 	d.section("Virtualization")
 	d.line("info", fmt.Sprintf("Native macOS Virtualization.framework (vzengine); VMs in %s", LimaHome(e.state)))
-	for _, f := range vm.LimaOverrides(LimaHome(e.state)) {
-		d.line("fail", f+" adds to every VM's config: "+Command+" makes and starts no VM while it is there", "Move it out of the way.")
-	}
 	protects := !writableGitOptOut(false)
 	if cageWritableGit() {
 		d.line("info", "LadyBox projects allow Git writes within the shared directories")
-	} else if protects {
-		d.line("ok", "every .git is read-only for the VMs (sshfs.readonlyNames)")
-	} else {
+	} else if !protects {
 		d.line("warn", "AGENT_VM_UNSAFE_WRITABLE_GIT=1: the VMs can write .git, and git on this machine runs what .git/config and hooks name",
-			"Unset it to keep .git read-only.")
-	}
-	var prereqs bytes.Buffer
-	switch runtime.GOOS {
-	case "linux":
-		if host.LinuxPrereqs(&prereqs) {
-			d.line("ok", "QEMU and /dev/kvm are usable")
-		} else {
-			d.line("fail", "QEMU or KVM is not usable", strings.Split(strings.TrimSuffix(prereqs.String(), "\n"), "\n")...)
-		}
-	case "windows":
-		if host.WindowsPrereqs(&prereqs, &prereqs) {
-			d.line("ok", "QEMU is installed")
-		} else {
-			d.line("fail", "QEMU is not usable", strings.Split(strings.TrimSuffix(prereqs.String(), "\n"), "\n")...)
-		}
-		d.line("info", "QEMU also needs the 'Windows Hypervisor Platform' feature, which only an administrator can check or turn on",
-			"Without it, VMs fail to start with a WHPX error. An administrator runs, once, then reboots:", host.WHPXOn)
+			"Unset it to receive host git-risk checks.")
 	}
 
 	d.section("Base template")
 	b, berr := e.readOnlyBackend()
-	if !isLadyBoxMode() {
-		if vms, old := e.unmovedOld(); len(vms) > 0 {
-			d.line("info", fmt.Sprintf("%d VM(s) of agent-vm 0.2 in %s, not moved yet", len(vms), old),
-				"The next "+Command+" command that starts or removes a VM offers to move them.")
-		}
-	}
 	getVM := func(name string) (*vm.Instance, error) {
 		if berr != nil {
 			return nil, berr
@@ -154,7 +125,7 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 	_, merr := os.Stat(e.state.Path(state.BaseVersion))
 	switch {
 	case err != nil:
-		d.line("warn", "could not query Lima")
+		d.line("warn", "could not query VM backend")
 	case base != nil && merr == nil:
 		if built, perr := strconv.ParseInt(e.state.Read(state.BaseVersion), 10, 64); perr == nil {
 			d.line("ok", fmt.Sprintf("%s is ready, built %s", vmname.Template, time.Unix(built, 0).Format("2006-01-02")))
@@ -165,11 +136,7 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 			d.line("ok", vmname.Template+" is ready")
 		}
 		if _, err := os.Stat(e.state.Path(state.BaseBuiltBy)); err != nil {
-			if isLadyBoxMode() {
-				d.line("warn", "the base template is missing its build version metadata", "'"+Command+" setup' rebuilds the base VM.")
-			} else {
-				d.line("warn", "the base template was built by agent-vm 0.1.0, without what the shares that keep .git read-only need", "'"+Command+" setup' rebuilds it, then '--reset' the VMs made from it.")
-			}
+			d.line("warn", "the base template is missing its build version metadata", "'"+Command+" setup' rebuilds the base VM.")
 		}
 	case base != nil:
 		d.line("fail", vmname.Template+" exists but its setup did not complete", "Run '"+Command+" setup' again.")
@@ -182,9 +149,6 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 		keys := len(unique(env.Names(string(content))))
 		fi, serr := os.Stat(e.state.Path("env"))
 		switch {
-		case runtime.GOOS == "windows":
-			// Permission bits mean little there: the file's ACL protects it.
-			d.line("info", fmt.Sprintf("env: %d key(s)", keys))
 		case serr == nil && fi.Mode().Perm()&0o077 == 0:
 			d.line("ok", fmt.Sprintf("env: %d key(s), private to you (mode %o)", keys, fi.Mode().Perm()))
 		case serr == nil:
@@ -197,7 +161,7 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 	} else {
 		d.line("info", "env: none ("+Command+" env set KEY VALUE)")
 	}
-	for _, f := range []string{"volumes", "setup.sh", "runtime.sh", guard.FileName} {
+	for _, f := range []string{"volumes", "setup.sh", "runtime.sh"} {
 		if _, err := os.Stat(e.state.Path(f)); err == nil {
 			d.line("info", f+": present")
 		}
@@ -287,7 +251,7 @@ func (d *doctor) directory(ctx context.Context, dir string, protects bool, getVM
 	inst, err := getVM(name)
 	switch {
 	case err != nil:
-		d.line("warn", "could not query Lima")
+		d.line("warn", "could not query VM backend")
 	case inst == nil:
 		d.line("info", name+" will be created on the first "+Command+" command here")
 	case inst.ConfigErr != nil:
@@ -295,7 +259,7 @@ func (d *doctor) directory(ctx context.Context, dir string, protects bool, getVM
 		if isLadyBoxMode() {
 			hint = "Stop the environment in LadyBox or recreate the VM after backing up data."
 		}
-		d.line("fail", "Lima cannot read the config of "+name, inst.ConfigErr.Error(), hint)
+		d.line("fail", "cannot read the config of "+name, inst.ConfigErr.Error(), hint)
 	default:
 		if e.staleState(name) == "1" {
 			hint := "'" + Command + " --reset <command>' re-clones it."
@@ -318,26 +282,14 @@ func (d *doctor) directory(ctx context.Context, dir string, protects bool, getVM
 			d.line("warn", "running with a share the host does not confine: "+confined.Error(),
 				"The next start (after '"+Command+" stop') sets its shares back.")
 		case inst.Orphaned:
-			d.line("warn", "running without Lima's host agent, cut off", "'"+Command+" stop' stops it, and so does the next "+Command+" command here that starts a VM.")
+			d.line("warn", "running without its host agent, cut off", "'"+Command+" stop' stops it, and so does the next "+Command+" command here that starts a VM.")
 		case inst.Status == vm.Broken:
-			d.line("warn", "Broken: Lima cannot say whether it runs")
+			d.line("warn", "Broken: cannot say whether it runs")
 		default:
 			d.line("info", "stopped")
 		}
-		protected := len(inst.Mounts) > 0 && unprotected(inst, nil) == ""
-		current := unprotected(inst, names) == ""
-		switch {
-		case cageWritableGit() && !protected:
+		if cageWritableGit() {
 			d.line("info", "its shares allow Git writes in LadyBox projects")
-		case protected && !current:
-			d.line("warn", "its shares keep .git read-only, but not all of "+strings.Join(names, ", "),
-				"The next start (after '"+Command+" stop' if it runs) fixes that.")
-		case protected:
-			d.line("ok", "its shares keep every .git read-only")
-		case !protects:
-			d.line("warn", "its shares leave .git writable (AGENT_VM_UNSAFE_WRITABLE_GIT=1)")
-		default:
-			d.line("warn", "its shares leave .git writable", "The next start (after '"+Command+" stop' if it runs) fixes that.")
 		}
 	}
 	for _, h := range scan.Hooks {
@@ -350,26 +302,12 @@ func (d *doctor) directory(ctx context.Context, dir string, protects bool, getVM
 		case rel == ".":
 			what = "git runs hooks from the project directory itself (core.hooksPath)"
 		case inRepo == ".":
-			what = "git runs hooks from " + rel + ", which no read-only name covers (core.hooksPath)"
+			what = "git runs hooks from " + rel + " (core.hooksPath)"
 		}
-		hn, ok := gitguard.HooksName(inRepo)
-		current := false
-		if inst != nil {
-			current = unprotected(inst, names) == ""
-		}
-		switch {
-		case !ok:
-			d.line("warn", what+", which the VM can write",
-				Command+" can only keep a folder inside a share read-only, by a name without quotes or backslashes: point core.hooksPath to one.")
-		case !protects:
-			d.line("warn", what+", which the VM can write", Command+" keeps it read-only when it keeps .git read-only (see above).")
-		case inst == nil:
-			d.line("info", fmt.Sprintf("%s: every '%s' in the project will be read-only for the VM", what, hn))
-		case current:
-			d.line("ok", fmt.Sprintf("%s: every '%s' in the project is read-only for the VM", what, hn))
-		default:
-			d.line("warn", what+", which the VM can still write",
-				fmt.Sprintf("The next start (after '%s stop' if it runs) makes every '%s' in the project read-only.", Command, hn))
+		if !protects {
+			d.line("warn", what+", which the VM can write")
+		} else {
+			d.line("warn", what+", which the VM can write", "Point core.hooksPath outside the shared folders to prevent host hook execution.")
 		}
 	}
 	if risks := scan.Risks(names); len(risks) > 0 {

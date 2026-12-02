@@ -25,9 +25,7 @@ export interface SendFilesResult {
 }
 
 export const shellFilePaths = (paths: readonly string[]): string =>
-  `${paths
-    .map((path) => `'${path.replaceAll("'", /^[A-Za-z]:\\/.test(path) ? "''" : "'\\''")}'`)
-    .join(" ")} `;
+  `${paths.map((path) => `'${path.replaceAll("'", "'\\''")}'`).join(" ")} `;
 
 // Both native selection handles and browser File objects use the same guest
 // upload window. A failed batch is canceled before it can be delivered.

@@ -14,7 +14,6 @@ import (
 func TestProjectAuthorizationProtectsCredentials(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	credentials := filepath.Join(home, ".ssh")
 	siblingState := filepath.Join(home, ".ladybox", "state")
 	for _, directory := range []string{credentials, siblingState} {
@@ -47,7 +46,6 @@ func TestProjectAuthorizationProtectsCredentials(t *testing.T) {
 func TestProjectRestoreRevalidatesExistingCredentialGrant(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	h := newProjectsHarness(t)
 	credentials := filepath.Join(home, ".ssh")
 	if err := os.Mkdir(credentials, 0700); err != nil {

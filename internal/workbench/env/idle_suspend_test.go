@@ -1,0 +1,512 @@
+package env
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/workbench/core"
+)
+
+type inspectingFakeDisplay struct {
+	mu          sync.Mutex
+	activeViews int
+}
+
+func (d *inspectingFakeDisplay) AcquireBrowserView() (func(), error) {
+	d.mu.Lock()
+	d.activeViews++
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		d.activeViews--
+		d.mu.Unlock()
+	}, nil
+}
+func (d *inspectingFakeDisplay) ResetBrowserViews()      {}
+func (d *inspectingFakeDisplay) BackgroundBrowserViews() {}
+func (d *inspectingFakeDisplay) StreamVNC(*gin.Context, io.Reader, io.Writer, func()) {
+}
+func (d *inspectingFakeDisplay) HasActiveBrowserViews() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.activeViews > 0
+}
+func (d *inspectingFakeDisplay) setActive(n int) {
+	d.mu.Lock()
+	d.activeViews = n
+	d.mu.Unlock()
+}
+
+type countingFakeEvents struct {
+	fakeEvents
+	clients atomic.Int32
+}
+
+func (e *countingFakeEvents) ClientCount() int {
+	return int(e.clients.Load())
+}
+
+func healthyLowCPUStatus() (cage.ResourceStatus, error) {
+	return cage.ResourceStatus{
+		Version:    1,
+		UpdatedAt:  time.Now(),
+		CPUPercent: 1.5,
+		Guest: &cage.ResourceSample{
+			Total:     4 << 30,
+			Available: 3 << 30,
+		},
+	}, nil
+}
+
+func waitIdleJobDone(t *testing.T, s *Service) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if !s.Busy() {
+			s.idle.mu.Lock()
+			suspending := s.idle.suspending
+			s.idle.mu.Unlock()
+			if !suspending {
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for idle-suspend job to finish; job=%+v", s.Snapshot())
+}
+
+func TestParseIdleSuspendMinutesAndEnvDefault(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", 0},
+		{"0", 0},
+		{"-10", 0},
+		{"abc", 0},
+		{"1.5", 0},
+		{"15", 15 * time.Minute},
+		{" 30 ", 30 * time.Minute},
+		{"99999999", maxIdleSuspendMinutes * time.Minute},
+	}
+	for _, tc := range cases {
+		if got := parseIdleSuspendMinutes(tc.raw); got != tc.want {
+			t.Errorf("parseIdleSuspendMinutes(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	hDefault := newTestHarness(t)
+	if got := hDefault.svc.IdleSuspendTimeout(); got != 0 {
+		t.Fatalf("default idle suspend timeout = %v, want 0 (disabled)", got)
+	}
+	if hDefault.svc.IdleSuspendState().Enabled {
+		t.Fatalf("expected idle suspend disabled by default")
+	}
+
+	t.Setenv(IdleSuspendMinutesEnv, "20")
+	hEnabled := newTestHarness(t)
+	if got := hEnabled.svc.IdleSuspendTimeout(); got != 20*time.Minute {
+		t.Fatalf("env idle suspend timeout = %v, want 20m", got)
+	}
+	if !hEnabled.svc.IdleSuspendState().Enabled {
+		t.Fatalf("expected idle suspend enabled when env is 20")
+	}
+}
+
+func TestIdleSuspendTriggersStopEnvironmentAfterContinuousIdle(t *testing.T) {
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	disp := &inspectingFakeDisplay{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+	})
+
+	// Create vz.json so StopEnvironment invokes cage stop --keep-proxy.
+	instDir := h.svc.InstanceDir()
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(instDir, "vz.json"), []byte(`{"name":"test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var cageCalls [][]string
+	h.svc.runCageHook = func(args ...string) error {
+		mu.Lock()
+		cageCalls = append(cageCalls, append([]string(nil), args...))
+		mu.Unlock()
+		return nil
+	}
+
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	h.svc.idle.nowFn = func() time.Time { return now }
+	h.svc.idle.resourceReader = healthyLowCPUStatus
+	h.svc.SetReady(true)
+	h.svc.SetIdleSuspendTimeout(15 * time.Minute)
+
+	// First idle observation anchors idleSince.
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatalf("must not suspend on first idle tick")
+	}
+	st := h.svc.IdleSuspendState()
+	if !st.IdleSince.Equal(now) {
+		t.Fatalf("idleSince = %v, want %v", st.IdleSince, now)
+	}
+
+	// Just short of the threshold: still no suspend.
+	now = now.Add(14*time.Minute + 59*time.Second)
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatalf("must not suspend before configured timeout")
+	}
+
+	// Cross threshold: submits idle-suspend job and invokes StopEnvironment().
+	now = now.Add(time.Second)
+	if !h.svc.evaluateIdleSuspend() {
+		t.Fatalf("expected idle suspend to trigger at 15m")
+	}
+	waitIdleJobDone(t, h.svc)
+
+	mu.Lock()
+	calls := slices.Clone(cageCalls)
+	mu.Unlock()
+	if len(calls) != 1 || !slices.Equal(calls[0], []string{"stop", "--keep-proxy"}) {
+		t.Fatalf("unexpected cage stop calls: %v", calls)
+	}
+	if h.svc.IsReady() {
+		t.Fatalf("expected service ready=false after auto-suspend")
+	}
+	if got := h.svc.IdleSuspendState().SuspendCount; got != 1 {
+		t.Fatalf("SuspendCount = %d, want 1", got)
+	}
+
+	// Subsequent evaluations while stopped must remain no-ops.
+	now = now.Add(30 * time.Minute)
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatalf("must not re-trigger auto-suspend while VM is not ready")
+	}
+}
+
+func TestIdleSuspendResetsTimerOnAnyActivity(t *testing.T) {
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	disp := &inspectingFakeDisplay{}
+	events := &countingFakeEvents{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+		d.Events = events
+	})
+
+	var stopCalls atomic.Int32
+	h.svc.idle.stopFn = func() error {
+		stopCalls.Add(1)
+		h.svc.SetReady(false)
+		return nil
+	}
+
+	var cpuPercent float64 = 1.0
+	var cpuErr error
+	var cpuStatusErr string
+	var hasGuest = true
+
+	now := time.Date(2026, 12, 2, 13, 0, 0, 0, time.UTC)
+	h.svc.idle.nowFn = func() time.Time { return now }
+	h.svc.idle.resourceReader = func() (cage.ResourceStatus, error) {
+		if cpuErr != nil {
+			return cage.ResourceStatus{}, cpuErr
+		}
+		var g *cage.ResourceSample
+		if hasGuest {
+			g = &cage.ResourceSample{Total: 4 << 30, Available: 3 << 30}
+		}
+		return cage.ResourceStatus{
+			Version:    1,
+			UpdatedAt:  now,
+			CPUPercent: cpuPercent,
+			Error:      cpuStatusErr,
+			Guest:      g,
+		}, nil
+	}
+	h.svc.SetReady(true)
+	h.svc.SetIdleSuspendTimeout(15 * time.Minute)
+
+	// Helper: accumulate 14 minutes of idle, introduce an activity, clear it,
+	// and verify the timer was completely reset.
+	assertResetsOn := func(name string, activate func(), deactivate func(), wantReason string) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			h.svc.SetReady(true)
+			h.svc.SetIdleSuspendTimeout(15 * time.Minute)
+
+			if h.svc.evaluateIdleSuspend() {
+				t.Fatalf("unexpected suspend on baseline tick")
+			}
+			now = now.Add(14 * time.Minute)
+			if h.svc.evaluateIdleSuspend() {
+				t.Fatalf("unexpected suspend at 14m")
+			}
+
+			activate()
+			now = now.Add(2 * time.Minute) // total would be 16m if not reset
+			if h.svc.evaluateIdleSuspend() {
+				t.Fatalf("must not suspend while %s is active", name)
+			}
+			st := h.svc.IdleSuspendState()
+			if !st.IdleSince.IsZero() {
+				t.Fatalf("idleSince not reset during %s: %v", name, st.IdleSince)
+			}
+			if wantReason != "" && st.LastActiveReason != wantReason {
+				t.Fatalf("LastActiveReason = %q, want %q", st.LastActiveReason, wantReason)
+			}
+
+			deactivate()
+			// Re-anchor idle timer after activity ends.
+			now = now.Add(10 * time.Second)
+			if h.svc.evaluateIdleSuspend() {
+				t.Fatalf("must not suspend immediately after %s ends", name)
+			}
+			now = now.Add(14 * time.Minute)
+			if h.svc.evaluateIdleSuspend() {
+				t.Fatalf("must not suspend only 14m after %s ended", name)
+			}
+			if stopCalls.Load() != 0 {
+				t.Fatalf("unexpected stop call during %s", name)
+			}
+		})
+	}
+
+	assertResetsOn("live_terminal",
+		func() { h.terminals.live = true },
+		func() { h.terminals.live = false },
+		"active_terminals",
+	)
+	assertResetsOn("mobile_turn",
+		func() { h.mobile.activeTurns = true },
+		func() { h.mobile.activeTurns = false },
+		"active_mobile_turns",
+	)
+	assertResetsOn("browser_view",
+		func() { disp.setActive(1) },
+		func() { disp.setActive(0) },
+		"active_browser_views",
+	)
+	var finishActivity func()
+	assertResetsOn("non_control_stream",
+		func() {
+			events.clients.Store(1)
+			_, done1, err := h.svc.BeginActivity(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, done2, err := h.svc.BeginActivity(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			finishActivity = func() {
+				done2()
+				done1()
+				events.clients.Store(0)
+			}
+		},
+		func() { finishActivity() },
+		"active_browser_views",
+	)
+	assertResetsOn("running_storage_migration_job",
+		func() { h.setJobForTest(Job{ID: "mig", Kind: "storage", Running: true}) },
+		func() { h.setJobForTest(Job{}) },
+		"job_running",
+	)
+	assertResetsOn("operation_lock_held_for_snapshot",
+		func() { h.svc.op.Lock() },
+		func() { h.svc.op.Unlock() },
+		"operation_in_progress",
+	)
+	assertResetsOn("high_cpu_load",
+		func() { cpuPercent = 18.4 },
+		func() { cpuPercent = 1.2 },
+		"cpu_active",
+	)
+	assertResetsOn("cpu_observation_missing",
+		func() { cpuErr = errors.New("expired") },
+		func() { cpuErr = nil },
+		"cpu_observation_unavailable",
+	)
+	assertResetsOn("cpu_observation_error",
+		func() { cpuStatusErr = "probe failed" },
+		func() { cpuStatusErr = "" },
+		"cpu_observation_unhealthy",
+	)
+	assertResetsOn("cpu_guest_sample_nil",
+		func() { hasGuest = false },
+		func() { hasGuest = true },
+		"cpu_observation_unhealthy",
+	)
+
+	// Pure Control WS subscriber alone (activityCount == ClientCount) must NOT block idle suspend.
+	events.clients.Store(1)
+	_, doneWS, err := h.svc.BeginActivity(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doneWS()
+
+	// Explicit NotifyUserActivity resets an accumulated idle window.
+	now = now.Add(time.Minute)
+	h.svc.evaluateIdleSuspend() // anchors idleSince = now
+	now = now.Add(10 * time.Minute)
+	h.svc.NotifyUserActivity()
+	now = now.Add(10 * time.Minute)
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatalf("must not suspend 10m after NotifyUserActivity")
+	}
+	// Now advance full 15m from the re-anchored tick with only the Control WS open.
+	now = now.Add(15 * time.Minute)
+	if !h.svc.evaluateIdleSuspend() {
+		t.Fatalf("expected auto-suspend after 15m continuous idle with only control WS connected")
+	}
+	waitIdleJobDone(t, h.svc)
+	if stopCalls.Load() != 1 {
+		t.Fatalf("stopCalls = %d, want 1", stopCalls.Load())
+	}
+}
+
+func TestIdleSuspendAbortsIfActivityArrivesDuringJobDispatch(t *testing.T) {
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	disp := &inspectingFakeDisplay{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+	})
+
+	var stopCalls atomic.Int32
+	h.svc.idle.stopFn = func() error {
+		stopCalls.Add(1)
+		return nil
+	}
+	now := time.Date(2026, 12, 2, 14, 0, 0, 0, time.UTC)
+	h.svc.idle.nowFn = func() time.Time { return now }
+	h.svc.idle.resourceReader = healthyLowCPUStatus
+	h.svc.SetReady(true)
+	h.svc.SetIdleSuspendTimeout(10 * time.Minute)
+
+	// Hold s.op so the submitted idle-suspend job queues behind it, then make a
+	// terminal active before releasing s.op.
+	h.svc.op.Lock()
+	submitted := h.svc.triggerIdleSuspend(10*time.Minute, now.UnixNano())
+	if !submitted {
+		h.svc.op.Unlock()
+		t.Fatalf("expected triggerIdleSuspend to enqueue job")
+	}
+	h.terminals.live = true
+	h.svc.op.Unlock()
+
+	waitIdleJobDone(t, h.svc)
+	if stopCalls.Load() != 0 {
+		t.Fatalf("idle suspend must abort when terminal became active before op lock acquired; stopCalls=%d", stopCalls.Load())
+	}
+	if got := h.svc.IdleSuspendState().LastActiveReason; got != "active_terminals" {
+		t.Fatalf("LastActiveReason = %q, want active_terminals", got)
+	}
+}
+
+func TestIdleSuspendMonitorLoopAndCleanClose(t *testing.T) {
+	t.Setenv(IdleSuspendMinutesEnv, "")
+	disp := &inspectingFakeDisplay{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+	})
+
+	suspended := make(chan struct{}, 1)
+	h.svc.idle.stopFn = func() error {
+		h.svc.SetReady(false)
+		select {
+		case suspended <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	h.svc.idle.resourceReader = healthyLowCPUStatus
+	h.svc.SetReady(true)
+
+	// StartMonitors with timeout=0 (disabled): idleSuspendLoop parks cleanly.
+	h.svc.StartMonitors()
+
+	// Exercise concurrent runtime mutations to verify zero races.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				h.svc.NotifyUserActivity()
+				_ = h.svc.IdleSuspendState()
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Dynamically enable with a short timeout and confirm background trigger fires.
+	h.svc.SetIdleSuspendTimeout(40 * time.Millisecond)
+
+	select {
+	case <-suspended:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("background idleSuspendLoop did not trigger auto-suspend; state=%+v", h.svc.IdleSuspendState())
+	}
+	waitIdleJobDone(t, h.svc)
+
+	// Close must drain idleSuspendLoop cleanly and promptly.
+	closed := make(chan error, 1)
+	go func() {
+		closed <- h.svc.Close()
+	}()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close hung waiting for idleSuspendLoop")
+	}
+}
+
+func TestLockStandardResolutionUpgradesLegacyKasmVNCFrameRate(t *testing.T) {
+	h := newTestHarness(t)
+	script, err := h.svc.buildLockStandardResolutionScript(false)
+	if err != nil {
+		t.Fatalf("buildLockStandardResolutionScript: %v", err)
+	}
+	// Verify fallbackExec and ensure_flags tune legacy FrameRate 60 -> 30 + CompareFB 1 + VideoOutTime 2.
+	for _, want := range []string{"-FrameRate 30", "-CompareFB 1", "-VideoOutTime 2", "-TreatLossless 9"} {
+		if !containsString(script, want) {
+			t.Fatalf("lock standard resolution script missing tuned KasmVNC flag %q", want)
+		}
+	}
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func containsString(haystack, needle string) bool {
+	return len(needle) == 0 || len(haystack) >= len(needle) && indexOf(haystack, needle) >= 0
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+var _ core.DisplayViewController = (*inspectingFakeDisplay)(nil)

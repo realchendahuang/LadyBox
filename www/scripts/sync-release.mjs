@@ -11,13 +11,7 @@ import { parseArgs } from "node:util";
 const repository = "realchendahuang/LadyBox";
 const repoURL = `https://github.com/${repository}`;
 const apiURL = `https://api.github.com/repos/${repository}/releases`;
-const sourceArchive = (name) =>
-  /^mihomo-v[\d.]+-source\.tar\.gz$/.test(name) ||
-  /^cage-macos-guest-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-source\.tar\.gz$/.test(name) ||
-  /^qemu-[0-9a-f]{40}-source\.tar\.gz$/.test(name) ||
-  /^qemu-keycodemapdb-[0-9a-f]{40}-source\.tar\.gz$/.test(name) ||
-  /^qemu-\d+\.\d+\.\d+-cage-changes-source\.tar\.gz$/.test(name) ||
-  /^qemu-\d+\.\d+\.\d+-windows-full-source\.(?:tar\.)?(?:gz|xz|bz2|zst|zip|7z|tar)$/.test(name);
+const sourceArchive = (name) => /^mihomo-v[\d.]+-source\.tar\.gz$/.test(name);
 
 export async function request(url, timeout = 180_000, { fetchImpl = fetch } = {}) {
   const target = new URL(url);
@@ -70,14 +64,7 @@ export async function publicManifestRelease(tag, fetchImpl = fetch) {
     names.set(match[2], match[1].toLowerCase());
   }
   const version = tag.slice(1);
-  const allowed = (name) =>
-    [
-      `LadyBox-${version}-macos-arm64.dmg`,
-      `LadyBox-${version}-windows-amd64-setup.exe`,
-      `LadyBox-${version}-windows-amd64-setup-unsigned.exe`,
-      `LadyBox-${version}-linux-amd64.deb`,
-      `LadyBox-${version}-android-arm64.apk`,
-    ].includes(name) || sourceArchive(name);
+  const allowed = (name) => name === `LadyBox-${version}-macos-arm64.dmg` || sourceArchive(name);
   if ([...names.keys()].some((name) => !allowed(name)))
     throw new Error("Unexpected public release asset");
   const assets = [
@@ -95,7 +82,7 @@ export async function publicManifestRelease(tag, fetchImpl = fetch) {
       signal: AbortSignal.timeout(180_000),
     });
     const size = Number(response.headers.get("content-length"));
-    const maximum = (sourceArchive(name) ? 2048 : 512) * 1024 * 1024;
+    const maximum = 512 * 1024 * 1024;
     if (!response.ok || !Number.isSafeInteger(size) || size <= 0 || size > maximum)
       throw new Error(`Missing or incomplete public asset: ${name}`);
     assets.push({
@@ -118,9 +105,7 @@ export function releaseAssets(release) {
   const version = release.tag_name.slice(1);
   const names = [`LadyBox-${version}-macos-arm64.dmg`, "SHA256SUMS"];
   const assets = names.map((name) => release.assets.find((asset) => asset.name === name));
-  const source = release.assets.find((asset) =>
-    /^mihomo-v[\d.]+-source\.tar\.gz$/.test(asset.name),
-  );
+  const source = release.assets.find((asset) => sourceArchive(asset.name));
   assets.push(source);
   for (const asset of assets) {
     if (
@@ -142,19 +127,11 @@ export function releaseAssets(release) {
     }
   }
   if (assets[1].size > 64 * 1024) throw new Error("Checksum file is too large");
-  const windows = optionalAsset(release, `LadyBox-${version}-windows-amd64-setup.exe`);
-  const linux = optionalAsset(release, `LadyBox-${version}-linux-amd64.deb`);
-  const android = optionalAsset(release, `LadyBox-${version}-android-arm64.apk`);
-  const guestSource = optionalAsset(release, `cage-macos-guest-${version}-source.tar.gz`);
   return {
     version,
     archive: assets[0],
     checksums: assets[1],
     source,
-    windows,
-    linux,
-    android,
-    guestSource,
   };
 }
 
@@ -185,127 +162,53 @@ export function checksumFor(text, asset) {
 }
 
 export function releaseMetadata(release, text) {
-  const { version, archive, source, windows, linux, android } = releaseAssets(release);
+  const { version, archive, source } = releaseAssets(release);
   checksumFor(text, archive);
   checksumFor(text, source);
-  const metadata = {
+  return {
     version,
     releaseURL: `${repoURL}/releases/tag/v${version}`,
     downloadURL: archive.browser_download_url,
   };
-  for (const [key, asset] of [
-    ["windowsDownloadURL", windows],
-    ["linuxDownloadURL", linux],
-    ["androidDownloadURL", android],
-  ]) {
-    if (!asset) continue;
-    try {
-      checksumFor(text, asset);
-      metadata[key] = asset.browser_download_url;
-    } catch {
-      // A partial platform upload must not hide other verified downloads.
-    }
-  }
-  if (!metadata.windowsDownloadURL && release.prerelease) {
-    const unsigned = optionalAsset(release, `LadyBox-${version}-windows-amd64-setup-unsigned.exe`);
-    const qemu = release.assets.find((asset) =>
-      /^qemu-[0-9a-f]{40}-source\.tar\.gz$/.test(asset.name),
-    );
-    if (unsigned && qemu && optionalAsset(release, qemu.name)) {
-      try {
-        checksumFor(text, unsigned);
-        checksumFor(text, qemu);
-        metadata.windowsPreview = {
-          version,
-          releaseURL: metadata.releaseURL,
-          downloadURL: unsigned.browser_download_url,
-        };
-      } catch {
-        // An incomplete unsigned upload must not hide other platform downloads.
-      }
-    }
-  }
-  return metadata;
 }
 
-const platformSuffixes = {
-  macos: "macos-arm64.dmg",
-  windows: "windows-amd64-setup.exe",
-  linux: "linux-amd64.deb",
-  android: "android-arm64.apk",
-};
-
-// Each platform keeps its own version and release notes, including when a
-// newer release contains packages for only some platforms.
 export function platformMetadata(release, text) {
   if (release.draft || !/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.tag_name)) return {};
   const version = release.tag_name.slice(1);
   const releaseURL = `${repoURL}/releases/tag/${release.tag_name}`;
-  const platforms = {};
-  for (const [platform, suffix] of Object.entries(platformSuffixes)) {
-    let asset = optionalAsset(release, `LadyBox-${version}-${suffix}`);
-    let unsigned = false;
-    if (!asset && platform === "windows" && release.prerelease) {
-      asset = optionalAsset(release, `LadyBox-${version}-windows-amd64-setup-unsigned.exe`);
-      unsigned = !!asset;
-    }
-    if (!asset) continue;
-    try {
-      checksumFor(text, asset);
-      if (platform === "macos") {
-        const source = release.assets.find((item) =>
-          /^mihomo-v[\d.]+-source\.tar\.gz$/.test(item.name),
-        );
-        if (!source || !optionalAsset(release, source.name)) continue;
-        checksumFor(text, source);
-      }
-      if (unsigned) {
-        const source = release.assets.find((item) =>
-          /^qemu-[0-9a-f]{40}-source\.tar\.gz$/.test(item.name),
-        );
-        if (!source || !optionalAsset(release, source.name)) continue;
-        checksumFor(text, source);
-      }
-      platforms[platform] = {
+  const asset = optionalAsset(release, `LadyBox-${version}-macos-arm64.dmg`);
+  const source = release.assets.find((item) => sourceArchive(item.name));
+  if (!asset || !source || !optionalAsset(release, source.name)) return {};
+  try {
+    checksumFor(text, asset);
+    checksumFor(text, source);
+    return {
+      macos: {
         version,
         releaseURL,
         downloadURL: asset.browser_download_url,
-        ...(unsigned ? { unsigned: true } : {}),
-      };
-    } catch {
-      // Incomplete uploads do not displace a previous verified package.
-    }
+      },
+    };
+  } catch {
+    return {};
   }
-  return platforms;
 }
 
 export async function resolvePlatforms(releases, readChecksums = checksumText) {
-  const platforms = {};
   for (const release of releases) {
     if (release.draft || !/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.tag_name)) continue;
     const version = release.tag_name.slice(1);
-    const needed = Object.entries(platformSuffixes).some(
-      ([platform, suffix]) =>
-        !platforms[platform] &&
-        (optionalAsset(release, `LadyBox-${version}-${suffix}`) ||
-          (platform === "windows" &&
-            release.prerelease &&
-            optionalAsset(release, `LadyBox-${version}-windows-amd64-setup-unsigned.exe`))),
-    );
-    if (!needed) continue;
-    let available;
+    if (!optionalAsset(release, `LadyBox-${version}-macos-arm64.dmg`)) continue;
     try {
-      available = platformMetadata(release, await readChecksums(release));
+      const available = platformMetadata(release, await readChecksums(release));
+      if (available.macos) return available;
     } catch (error) {
       console.warn(
-        `Skipping unavailable platform packages in ${release.tag_name}: ${error.message}`,
+        `Skipping unavailable macOS package in ${release.tag_name}: ${error.message}`,
       );
-      continue;
     }
-    for (const [platform, entry] of Object.entries(available)) platforms[platform] ||= entry;
-    if (Object.keys(platforms).length === Object.keys(platformSuffixes).length) break;
   }
-  return platforms;
+  return {};
 }
 
 async function publishedReleases() {
@@ -373,8 +276,6 @@ async function main() {
   let releases;
   if (values.tag) {
     release = await (await request(`${apiURL}/tags/${encodeURIComponent(values.tag)}`)).json();
-    // Keep explicit-tag artifact verification independent of release discovery.
-    // Website builds still retain older packages for missing platforms.
     releases = values["archive-directory"] ? [release] : await publishedReleases();
     const index = releases.findIndex((item) => item.tag_name === release.tag_name);
     releases = index < 0 ? [release] : [release, ...releases.slice(index + 1)];
@@ -390,7 +291,7 @@ async function main() {
     });
     if (!release) throw new Error("No complete public LadyBox release is available");
   }
-  const { version, archive, source, guestSource } = releaseAssets(release);
+  const { version, archive, source } = releaseAssets(release);
   const text = await checksumText(release);
   const digest = checksumFor(text, archive);
   const sourceDigest = checksumFor(text, source);
@@ -401,17 +302,7 @@ async function main() {
   if (values["archive-directory"]) {
     await download(archive, digest, values["archive-directory"]);
     await download(source, sourceDigest, values["archive-directory"]);
-    if (guestSource)
-      await download(guestSource, checksumFor(text, guestSource), values["archive-directory"]);
     await writeFile(join(values["archive-directory"], "SHA256SUMS"), text);
-    for (const url of [
-      metadata.windowsDownloadURL || metadata.windowsPreview?.downloadURL,
-      metadata.linuxDownloadURL,
-      metadata.androidDownloadURL,
-    ].filter(Boolean)) {
-      const asset = release.assets.find((asset) => asset.browser_download_url === url);
-      await download(asset, checksumFor(text, asset), values["archive-directory"]);
-    }
   }
   const output = resolve(values.output);
   await mkdir(dirname(output), { recursive: true });

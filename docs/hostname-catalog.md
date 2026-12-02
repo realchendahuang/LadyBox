@@ -35,13 +35,13 @@ Every choice uses `crypto/rand`; numeric/alphabet choices use rejection sampling
 The generated values are public identifiers, not authentication secrets.
 
 This is a mixture of common default-name shapes and model-inspired custom names.
-The Windows `DESKTOP-` shape is documented by
+The `DESKTOP-` shape is documented by
 [Dell](https://www.dell.com/support/kbdoc/en-us/000137111/computer-name-shows-as-desktop-xxxxxx-on-dell-systems-that-ship-with-windows-10).
 A motherboard model does not determine a machine's hostname. A sampled name is
 not a claim about its SMBIOS, CPU, operating system, or actual physical hardware.
-The generator is shared by Linux containers and Lima guests; it does not select
-an operating-system-specific hardware profile. Native Windows Setup continues
-to generate its own name. Existing persisted hostnames remain valid and stable.
+The generator runs for the built-in Debian 13 ARM64 guest and does not select
+an operating-system-specific hardware profile. Existing persisted hostnames
+remain valid and stable.
 
 All data is embedded. Creation performs no network requests, inspects no host
 hardware, and installs no drivers. Malformed embedded catalog data is an error.
@@ -65,7 +65,6 @@ python3 scripts/update-hostname-catalog.py \
 
 The compiler uses only the Python standard library and makes no network calls.
 It rejects XML entity/DOCTYPE declarations, limits input size, deduplicates model
-records, and writes the CSV and source manifest deterministically. Check the
-resulting model names and aliases, update the snapshot counts above, and run the
-`guestidentity` tests. Regenerate `patches/lima/0037-random-guest-identity.patch`
-when updating this bundled Lima extension.
+records, and writes `hardware.csv` and `hostname-sources.json` into
+`internal/guestidentity/` deterministically. Check the resulting model names and
+aliases, update the snapshot counts above, and run `go test ./internal/guestidentity`.

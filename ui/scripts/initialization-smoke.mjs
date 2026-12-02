@@ -5,10 +5,10 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const evidence = process.env.CAGE_INITIALIZATION_EVIDENCE;
 if (evidence) await fs.mkdir(evidence, { recursive: true });
 
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   let starts = 0, rejectComplete = true;
   let directory = "/preview/cage-state";
-  const initialDirectory = platform === "windows" ? "/preview/Lady Box/CageData" : directory;
+  const initialDirectory = directory;
   const fixture = await createWorkbench({
     initialization: { required: true, tracked: true, started: false },
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform },

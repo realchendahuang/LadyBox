@@ -28,7 +28,6 @@ import {
   ERROR_BANNER,
   INPUT_MD,
 } from "./panel-ui";
-import { isMac, isWindows } from "./platform";
 import { ProjectRecovery } from "./project-recovery";
 import { SafetyMessage } from "./safety-message";
 import { useOverlayStore } from "./stores";
@@ -711,13 +710,7 @@ export function ProjectDialog({
                       void runGitScan(trimmed);
                     }
                   }}
-                  placeholder={
-                    isWindows
-                      ? "C:/Users/你的名字/Projects/my-project"
-                      : isMac
-                        ? "/Users/你的名字/Projects/my-project"
-                        : "/home/你的名字/Projects/my-project"
-                  }
+                  placeholder="/Users/你的名字/Projects/my-project"
                   disabled={busy}
                   spellCheck={false}
                   autoComplete="off"

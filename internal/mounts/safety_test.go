@@ -10,7 +10,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
-// What Lima cannot mount, or 0.2 refused: said why.
+// What cannot be mounted as a VM share: said why.
 func TestUnmountable(t *testing.T) {
 	for dir, want := range map[string]string{
 		"/home/me/proj":     "",
@@ -89,10 +89,8 @@ func TestCredentialLocation(t *testing.T) {
 	for _, d := range []string{".ssh/keys", ".config/gcloud", "Library/Keychains", ".local/share/keyrings", ".local/src", ".sshx", "work/.ssh-notes", ".mozilla"} {
 		os.MkdirAll(filepath.Join(s.home, d), 0o755)
 	}
-	os.MkdirAll(filepath.Join(s.root, "appdata", "app"), 0o755)
-	t.Setenv("APPDATA", filepath.Join(s.root, "appdata"))
-	t.Setenv("LOCALAPPDATA", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
+	os.MkdirAll(filepath.Join(s.root, "xdgconfig", "app"), 0o755)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(s.root, "xdgconfig"))
 	os.Symlink(s.home+"/.ssh", s.proj+"/lnk")
 	refs := s.refs()
 	for _, c := range []struct {
@@ -109,7 +107,7 @@ func TestCredentialLocation(t *testing.T) {
 		{s.home + "/.local/share", true},
 		{s.home + "/.local/share/keyrings", true},
 		{s.proj + "/lnk", true},
-		{s.root + "/appdata/app", true},
+		{s.root + "/xdgconfig/app", true},
 		{s.proj, false},
 		{s.proj + "/sub", false},
 		{s.home + "/.local/src", false},

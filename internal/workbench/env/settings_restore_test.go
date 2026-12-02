@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -108,22 +107,20 @@ func TestApplyAndRestoreEnforceConfigAndWorkspaceValidation(t *testing.T) {
 		})
 	}
 
-	if runtime.GOOS != "windows" {
-		target := filepath.Join(t.TempDir(), "real.json")
-		validBytes, _ := json.Marshal(core.SavedProfile{Config: baseCfg, Preferences: basePrefs})
-		if err := os.WriteFile(target, validBytes, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.Remove(prevPath)
-		if err := os.Symlink(target, prevPath); err != nil {
-			t.Fatal(err)
-		}
-		w := h.req(http.MethodPost, "/api/restore", h.svc.origin, "{}", true, false)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("POST /api/restore accepted symlink previous-profile.json: %d %s", w.Code, w.Body.String())
-		}
-		_ = os.Remove(prevPath)
+	target := filepath.Join(t.TempDir(), "real.json")
+	validBytes, _ := json.Marshal(core.SavedProfile{Config: baseCfg, Preferences: basePrefs})
+	if err := os.WriteFile(target, validBytes, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	_ = os.Remove(prevPath)
+	if err := os.Symlink(target, prevPath); err != nil {
+		t.Fatal(err)
+	}
+	w := h.req(http.MethodPost, "/api/restore", h.svc.origin, "{}", true, false)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/restore accepted symlink previous-profile.json: %d %s", w.Code, w.Body.String())
+	}
+	_ = os.Remove(prevPath)
 
 	// Valid previous-profile.json restores cleanly via Apply while preserving the managed endpoint.
 	validWorkspace := t.TempDir()

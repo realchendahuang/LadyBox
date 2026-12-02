@@ -41,7 +41,6 @@ import {
 } from "../motion";
 import { NetworkLatency, useNetworkLatency } from "../network-latency";
 import { BTN_ICON } from "../panel-ui";
-import { shortcut } from "../platform";
 import type { NetworkStateResult } from "../safety-state";
 import { useOverlayStore, useWorkbenchStore } from "../stores";
 import type { ProxyState, WorkbenchSettings, WorkbenchStatus } from "../types/workbench";
@@ -428,7 +427,7 @@ export function WorkbenchTopBar({
           className={`${BTN_ICON} w-7 h-7 min-h-7 rounded-sm text-muted hover:text-strong`}
           onClick={onToggleSidebar}
           aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
-          title={shortcut(sidebarCollapsed ? "展开侧栏 ⌘B" : "收起侧栏 ⌘B")}
+          title={sidebarCollapsed ? "展开侧栏 ⌘B" : "收起侧栏 ⌘B"}
           aria-pressed={!sidebarCollapsed}
         >
           {sidebarCollapsed ? (

@@ -43,7 +43,7 @@ func TestCustomHomesAndPlatformGraphics(t *testing.T) {
 	if p.Linux(script) != script {
 		t.Fatal("custom home rendering changed on reconnect")
 	}
-	for _, o := range []Options{{WorkHome: "/root/private"}, {BrowserHome: "/home/a/../b"}, {WorkHome: "/home/same", BrowserHome: "/home/same"}, {Username: "alex", BrowserUsername: "sam", WorkHome: "/home/sam"}, {AudioModel: "missing"}, {AudioModel: "ur22c", AudioDescription: "other"}, {GPUBackend: "virgl", GraphicsBackend: "vulkan"}} {
+	for _, o := range []Options{{WorkHome: "/root/private"}, {BrowserHome: "/home/a/../b"}, {WorkHome: "/home/same", BrowserHome: "/home/same"}, {Username: "alex", BrowserUsername: "sam", WorkHome: "/home/sam"}, {AudioModel: "missing"}, {AudioModel: "ur22c", AudioDescription: "other"}, {GPUBackend: "virgl"}, {GraphicsBackend: "metal"}, {GraphicsBackend: "d3d11"}} {
 		if _, err := New(o); err == nil {
 			t.Fatalf("accepted incompatible profile %+v", o)
 		}
@@ -51,10 +51,10 @@ func TestCustomHomesAndPlatformGraphics(t *testing.T) {
 	for _, item := range []struct {
 		backend, platform string
 		allowed           bool
-	}{{"metal", "darwin", true}, {"metal", "linux", false}, {"d3d11", "windows", true}, {"d3d11", "darwin", false}, {"vulkan", "linux", true}, {"vulkan", "windows", false}, {"opengl", "linux", true}} {
+	}{{"metal", "darwin", false}, {"metal", "linux", false}, {"d3d11", "windows", false}, {"vulkan", "linux", true}, {"vulkan", "windows", false}, {"opengl", "linux", true}, {"software", "linux", true}} {
 		err := (Options{GraphicsBackend: item.backend}).ValidatePlatform(item.platform)
 		if (err == nil) != item.allowed {
-			t.Fatal("incorrect platform/backend applicability")
+			t.Fatalf("ValidatePlatform(%q, %q) err=%v want allowed=%v", item.backend, item.platform, err, item.allowed)
 		}
 	}
 }

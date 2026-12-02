@@ -1,6 +1,6 @@
-// Headed Chromium check; on Linux, run on an isolated DISPLAY. Browser data and
-// the controller listener use a temporary directory, never the user's profile.
-// CAGE_TEST_BROWSER_PATH can select a local Chromium on macOS or Windows.
+// Headed Chromium check; inside the Linux guest, run on an isolated DISPLAY.
+// Browser data and the controller listener use a temporary directory, never the
+// user's profile. CAGE_TEST_BROWSER_PATH can select a local Chromium on macOS.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

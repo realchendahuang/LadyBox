@@ -306,7 +306,7 @@ func (s *Service) validateSavedProfile(v core.SavedProfile) (core.SavedProfile, 
 		return v, err
 	}
 	if v.Preferences.Keyboard == "" {
-		v.Preferences.Keyboard = defaultKeyboard()
+		v.Preferences.Keyboard = core.DefaultKeyboard()
 	} else if v.Preferences.Keyboard != "mac" && v.Preferences.Keyboard != "native" {
 		return v, errors.New("请选择 Mac 或原生 Linux 按键习惯")
 	}

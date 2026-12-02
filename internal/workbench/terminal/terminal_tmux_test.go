@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +41,8 @@ func (g *tmuxFakeGuest) Guest(_ context.Context, script string) ([]byte, error) 
 	return nil, nil
 }
 
-func (g *tmuxFakeGuest) SSHTarget() string { return "devuser@127.0.0.1" }
+func (g *tmuxFakeGuest) SSHTarget() string   { return "devuser@127.0.0.1" }
+func (g *tmuxFakeGuest) InstanceDir() string { return "" }
 
 func (g *tmuxFakeGuest) SSHCommand(ctx context.Context, args ...string) *exec.Cmd {
 	g.mu.Lock()
@@ -84,9 +84,6 @@ func (p *noopTerminalPTY) Close() error {
 }
 
 func TestWrapTmuxTerminalScriptSyntaxAndFallback(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell syntax check")
-	}
 	inner := terminalScript("/home/devuser/project", "claude", "claude --continue")
 	wrapped := wrapTmuxTerminalScript("ws-deadbeef00112233", inner)
 	if !strings.Contains(wrapped, "tmux -L ws-term") || !strings.Contains(wrapped, "ws-deadbeef00112233") {

@@ -27,7 +27,6 @@ type StatusResponse struct {
 	ProjectError              string                   `json:"project_error"`
 	ProjectErrors             []core.ProjectShareError `json:"project_errors"`
 	ProjectMountModes         map[string]string        `json:"project_mount_modes,omitempty"`
-	VirtioFSUpgradeAvailable  bool                     `json:"virtiofs_upgrade_available,omitempty"`
 	StorageRecovery           core.StorageRecoveryView `json:"storage_recovery"`
 	Keyboard                  string                   `json:"keyboard"`
 	AutoTimezone              bool                     `json:"auto_timezone"`
@@ -43,11 +42,9 @@ type StatusResponse struct {
 func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, running bool) StatusResponse {
 	var projectErrors []core.ProjectShareError
 	var projectMountModes map[string]string
-	var virtioFSUpgradeAvailable bool
 	if s.deps.Projects != nil {
 		projectErrors = s.deps.Projects.ProjectErrors()
 		projectMountModes = s.deps.Projects.ProjectMountModes()
-		virtioFSUpgradeAvailable = s.deps.Projects.VirtioFSUpgradeAvailable()
 	}
 	var loc *core.Location
 	var netErr string
@@ -76,7 +73,6 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		ProjectError:              projectError,
 		ProjectErrors:             projectErrors,
 		ProjectMountModes:         projectMountModes,
-		VirtioFSUpgradeAvailable:  virtioFSUpgradeAvailable,
 		StorageRecovery:           s.storageRecoveryStatusLocked(),
 		Keyboard:                  s.preferences.Keyboard,
 		AutoTimezone:              s.preferences.AutoTimezone,

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -59,9 +58,6 @@ func TestStreamPreservesManagedProducerSeverity(t *testing.T) {
 }
 
 func TestGuestRunnerDistinguishesRequestedStopFromFailure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Linux guest process contract")
-	}
 	python, err := exec.Command("uv", "python", "find").Output()
 	if err != nil {
 		t.Skip("uv Python unavailable")

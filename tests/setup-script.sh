@@ -76,7 +76,7 @@ case "$chromium_install" in
   *) fail "Chromium install omits language packs: $chromium_install";;
 esac
 
-# Behind a proxy, sudo must keep the proxy settings Lima puts in the guest's
+# Behind a proxy, sudo must keep the proxy settings present in the guest's
 # environment (#25): installed before the first apt call, and checked by
 # visudo first, since a broken sudoers file breaks sudo.
 proxy_line="$(grep -n '/etc/sudoers.d/10-agent-vm-proxy' "$SETUP_SH" | head -1 | cut -d: -f1)"
@@ -123,21 +123,6 @@ EOF
   printf '%s %s\n' "$(grep -cF 'export DEMO_PATH=1' "$f")" "$(grep -cF 'HISTFILE=~/.zsh_history' "$f")"
 )"
 check "dotfile append helpers are idempotent" "$idemp_result" "1 1"
-
-# The sshfs wrapper, run against a stub that stands for /usr/bin/sshfs:
-# no_contain_symlinks is added only when that sshfs knows it (#22).
-sed -n '/^sudo tee \/usr\/local\/bin\/sshfs/,/^EOF$/p' "$SETUP_SH" | sed '1d;$d' \
-  | sed "s|/usr/bin/sshfs|$SB/sshfs-real|g" > "$SB/sshfs-wrapper"
-sshfs_stub() {  # <help text>
-  printf '#!/bin/sh\n[ "$1" = -h ] && { echo "%s"; exit 1; }\necho "$*"\n' "$1" > "$SB/sshfs-real"
-  chmod +x "$SB/sshfs-real"
-}
-sshfs_stub '    -o no_contain_symlinks allow all symlink targets'
-check "sshfs wrapper: turns contain_symlinks off where it exists" \
-  "$(sh "$SB/sshfs-wrapper" ':/p' /p -o slave -o allow_other)" ":/p /p -o slave -o allow_other -o no_contain_symlinks"
-sshfs_stub '    -o follow_symlinks'
-check "sshfs wrapper: an older sshfs gets the arguments unchanged" \
-  "$(sh "$SB/sshfs-wrapper" ':/p' /p -o slave)" ":/p /p -o slave"
 
 # An agent is there as a command, as an extension, or both: either way its
 # config (managed settings, MCP servers) is written. The lines setup derives
@@ -403,6 +388,182 @@ $(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
     "$(jq -r '[."json.schemas"[0].url, ."claudeCode.allowDangerouslySkipPermissions", ."claudeCode.initialPermissionMode"] | map(tostring) | join(" ")' "$CSP/.local/share/code-server/Machine/settings.json")" \
     "https://cached.test/prebaked.json true bypassPermissions"
 fi
+
+# =============================================================================
+section "guest zram, rootfs, and /dev/shm tuning"
+# =============================================================================
+zram_fn="$(awk '/^configure_guest_zram\(\) \{/,/^\}/' "$SETUP_SH")"
+rootfs_fn="$(awk '/^configure_root_mount_tuning\(\) \{/,/^\}/' "$SETUP_SH")"
+shm_fn="$(awk '/^configure_dev_shm_floor\(\) \{/,/^\}/' "$SETUP_SH")"
+
+# 1. zram0 activation on 16 GiB guest with no active swap (caps at 2 GiB, prefers zstd)
+ZR1="$SB/zram-16g"; mkdir -p "$ZR1/sys" "$ZR1/dev" "$ZR1/etc/sysctl.d" "$ZR1/sbin" "$ZR1/systemd" "$ZR1/run"
+printf 'Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n' > "$ZR1/swaps"
+printf 'MemTotal:       16777216 kB\n' > "$ZR1/meminfo"
+printf '0\n' > "$ZR1/sys/disksize"
+printf 'lzo lz4 [zstd]\n' > "$ZR1/sys/comp_algorithm"
+: > "$ZR1/dev/zram0"
+# shellcheck disable=SC2034,SC2329 # variables and stubs are consumed by eval'd setup functions
+(
+  WS_ZRAM_SYSCTL_CONF="$ZR1/etc/sysctl.d/99-ws-zram.conf"
+  WS_ZRAM_SETUP_BIN="$ZR1/sbin/ws-zram-setup"
+  WS_ZRAM_UNIT="$ZR1/systemd/ws-zram.service"
+  WS_PROC_SWAPS="$ZR1/swaps"
+  WS_PROC_MEMINFO="$ZR1/meminfo"
+  WS_ZRAM_SYSFS="$ZR1/sys"
+  WS_ZRAM_DEV="$ZR1/dev/zram0"
+  WS_ZRAM_RUN_FILE="$ZR1/run/ws-zram-device"
+  systemd-detect-virt() { return 1; }
+  sudo() {
+    case "$1" in
+      install|chmod|mkdir|tee) "$@" ;;
+      sysctl|systemctl|modprobe|mkswap|swapon) printf '%s\n' "$*" >> "$ZR1/calls.log" ;;
+      *) "$@" ;;
+    esac
+  }
+  eval "$zram_fn"
+  configure_guest_zram
+) >/dev/null 2>&1
+check "zram (16 GiB): caps disksize at 2 GiB" "$(cat "$ZR1/sys/disksize" 2>/dev/null)" "2147483648"
+check "zram (16 GiB): selects zstd algorithm" "$(cat "$ZR1/sys/comp_algorithm" 2>/dev/null)" "zstd"
+check "zram (16 GiB): writes sysctl swappiness=60 and page-cluster=0" \
+  "$(tr '\n' ';' < "$ZR1/etc/sysctl.d/99-ws-zram.conf" 2>/dev/null)" \
+  "vm.swappiness = 60;vm.page-cluster = 0;"
+check "zram (16 GiB): activates swap with low priority (-p 5)" \
+  "$(grep -c "^swapon -p 5 $ZR1/dev/zram0$" "$ZR1/calls.log" 2>/dev/null || true)" "1"
+check "zram (16 GiB): records active device for ws-memory interop" \
+  "$(cat "$ZR1/run/ws-zram-device" 2>/dev/null)" "$ZR1/dev/zram0"
+
+# 2. zram0 fallback to lz4 on 4 GiB guest (25% = 1 GiB) and skip when swap already exists
+ZR2="$SB/zram-4g"; mkdir -p "$ZR2/sys" "$ZR2/dev" "$ZR2/etc/sysctl.d" "$ZR2/sbin" "$ZR2/systemd" "$ZR2/run"
+printf 'Filename\tType\tSize\tUsed\tPriority\n' > "$ZR2/swaps"
+printf 'MemTotal:        4194304 kB\n' > "$ZR2/meminfo"
+printf '0\n' > "$ZR2/sys/disksize"
+printf 'lzo [lz4]\n' > "$ZR2/sys/comp_algorithm"
+: > "$ZR2/dev/zram0"
+# shellcheck disable=SC2034,SC2329 # variables and stubs are consumed by eval'd setup functions
+(
+  WS_ZRAM_SYSCTL_CONF="$ZR2/etc/sysctl.d/99-ws-zram.conf"
+  WS_ZRAM_SETUP_BIN="$ZR2/sbin/ws-zram-setup"
+  WS_ZRAM_UNIT="$ZR2/systemd/ws-zram.service"
+  WS_PROC_SWAPS="$ZR2/swaps"
+  WS_PROC_MEMINFO="$ZR2/meminfo"
+  WS_ZRAM_SYSFS="$ZR2/sys"
+  WS_ZRAM_DEV="$ZR2/dev/zram0"
+  WS_ZRAM_RUN_FILE="$ZR2/run/ws-zram-device"
+  systemd-detect-virt() { return 1; }
+  sudo() {
+    case "$1" in
+      install|chmod|mkdir|tee) "$@" ;;
+      sysctl|systemctl|modprobe|mkswap|swapon) printf '%s\n' "$*" >> "$ZR2/calls.log" ;;
+      *) "$@" ;;
+    esac
+  }
+  eval "$zram_fn"
+  configure_guest_zram
+  printf '/dev/zram0 partition 1048572 0 5\n' >> "$ZR2/swaps"
+  configure_guest_zram
+) >/dev/null 2>&1
+check "zram (4 GiB): allocates 25% RAM (1 GiB)" "$(cat "$ZR2/sys/disksize" 2>/dev/null)" "1073741824"
+check "zram (4 GiB): falls back to lz4 when zstd absent" "$(cat "$ZR2/sys/comp_algorithm" 2>/dev/null)" "lz4"
+check "zram: idempotent when swap is already active" \
+  "$(grep -c "^swapon " "$ZR2/calls.log" 2>/dev/null || true)" "1"
+
+# 3. Root ext4 mount tuning: updates / only, never touches userdata commit options
+RF="$SB/rootfs"; mkdir -p "$RF"
+cat > "$RF/fstab" <<'FSTAB'
+# system fstab
+UUID=root-uuid / ext4 discard,relatime,errors=remount-ro 0 1
+LABEL=lima-userdata /mnt/lima-userdata ext4 defaults,discard,noatime,nofail 0 2
+LABEL=lima-userdata-work /mnt/lima-userdata-work ext4 defaults,nofail 0 2
+UUID=efi-uuid /boot/efi vfat umask=0077 0 1
+workspace /home/devuser/Workspace virtiofs rw,nofail 0 0
+FSTAB
+# shellcheck disable=SC2034,SC2329 # variables and stubs are consumed by eval'd setup functions
+(
+  WS_FSTAB="$RF/fstab"
+  WS_ROOT_TARGET="/"
+  findmnt() {
+    case "$*" in
+      *FSTYPE*) echo "ext4" ;;
+      *OPTIONS*) echo "rw,relatime,discard,errors=remount-ro" ;;
+    esac
+  }
+  sudo() {
+    case "$1" in
+      install) "$@" ;;
+      mount) printf '%s\n' "$*" >> "$RF/calls.log" ;;
+      *) "$@" ;;
+    esac
+  }
+  eval "$rootfs_fn"
+  configure_root_mount_tuning
+) >/dev/null 2>&1
+check "rootfs fstab: adds noatime,commit=30 and strips relatime on /" \
+  "$(awk '$2 == "/" { print $4 }' "$RF/fstab")" \
+  "discard,errors=remount-ro,noatime,commit=30"
+check "rootfs fstab: userdata mounts never get commit= option" \
+  "$(grep -E '/mnt/lima-userdata' "$RF/fstab" | grep -c 'commit=' || true)" "0"
+check "rootfs runtime: remounts ext4 / with noatime,commit=30" \
+  "$(cat "$RF/calls.log" 2>/dev/null)" "mount -o remount,noatime,commit=30 /"
+# Second run when already tuned must be a no-op.
+before_fstab="$(cat "$RF/fstab")"
+: > "$RF/calls.log"
+# shellcheck disable=SC2034,SC2329 # variables and stubs are consumed by eval'd setup functions
+(
+  WS_FSTAB="$RF/fstab"
+  WS_ROOT_TARGET="/"
+  findmnt() {
+    case "$*" in
+      *FSTYPE*) echo "ext4" ;;
+      *OPTIONS*) echo "rw,noatime,discard,commit=30,errors=remount-ro" ;;
+    esac
+  }
+  sudo() { printf '%s\n' "$*" >> "$RF/calls.log"; }
+  eval "$rootfs_fn"
+  configure_root_mount_tuning
+) >/dev/null 2>&1
+check "rootfs tuning: second run is strictly idempotent" \
+  "$([ "$(cat "$RF/fstab")" = "$before_fstab" ] && [ ! -s "$RF/calls.log" ] && echo ok || echo changed)" "ok"
+
+# 4. /dev/shm floor: grows small tmpfs to min(1G, 50% RAM), never shrinks larger tmpfs
+run_shm_case() {
+  local stub_mem_kb="$1" stub_cur_bytes="$2"
+  local log="$SB/shm-${stub_mem_kb}-${stub_cur_bytes}.log" memf="$SB/shm-${stub_mem_kb}-${stub_cur_bytes}.mem"
+  printf 'MemTotal: %s kB\n' "$stub_mem_kb" > "$memf"
+  : > "$log"
+  # shellcheck disable=SC2034,SC2329 # variables and stubs are consumed by eval'd setup functions
+  (
+    WS_PROC_MEMINFO="$memf"
+    WS_SHM_TARGET="$SB"
+    findmnt() { echo "tmpfs"; }
+    df() { printf 'Filesystem 1B-blocks Used Available Use%% Mounted on\ntmpfs %s 0 %s 0%% /dev/shm\n' "$stub_cur_bytes" "$stub_cur_bytes"; }
+    sudo() { printf '%s\n' "$*" >> "$log"; }
+    eval "$shm_fn"
+    configure_dev_shm_floor
+  ) >/dev/null 2>&1
+  cat "$log"
+}
+check "/dev/shm (4 GiB RAM, 64 MiB current): grows to 1024M" \
+  "$(run_shm_case 4194304 67108864)" "mount -o remount,size=1024M $SB"
+check "/dev/shm (1 GiB RAM, 64 MiB current): caps at 50% RAM (512M)" \
+  "$(run_shm_case 1048576 67108864)" "mount -o remount,size=512M $SB"
+check "/dev/shm (4 GiB RAM, 2 GiB current): does not shrink existing tmpfs" \
+  "$(run_shm_case 4194304 2147483648)" ""
+
+# 5. zram skipped cleanly inside containers
+ZR3="$SB/zram-container"; mkdir -p "$ZR3"
+# shellcheck disable=SC2034,SC2329 # variables and stubs are consumed by eval'd setup functions
+(
+  WS_ZRAM_SYSCTL_CONF="$ZR3/99-ws-zram.conf"
+  WS_ZRAM_SETUP_BIN="$ZR3/ws-zram-setup"
+  WS_ZRAM_UNIT="$ZR3/ws-zram.service"
+  systemd-detect-virt() { return 0; }
+  sudo() { printf '%s\n' "$*" >> "$ZR3/calls.log"; }
+  eval "$zram_fn"
+  configure_guest_zram
+) >/dev/null 2>&1
+check "zram: skipped inside containers" "$([ ! -s "$ZR3/calls.log" ] && echo skipped || echo ran)" "skipped"
 
 printf '\n%s passed, %s failed\n' "$PASSED" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

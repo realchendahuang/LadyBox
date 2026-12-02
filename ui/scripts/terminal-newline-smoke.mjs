@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
+for (const platform of ["MacIntel"]) {
   const inputs = [];
   let releaseClipboard;
   const { browser, page, errors } = await createWorkbench({

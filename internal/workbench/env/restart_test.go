@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-func TestStatusResponseIncludesMountModesAndVirtioFSUpgrade(t *testing.T) {
+func TestStatusResponseIncludesMountModes(t *testing.T) {
 	h := newTestHarness(t)
 
-	// Empty mount modes / false upgrade flag should be omitted from JSON.
+	// Empty mount modes should be omitted from JSON.
 	w := h.req(http.MethodGet, "/api/status", h.svc.origin, "", true, false)
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /api/status failed: %d %s", w.Code, w.Body.String())
@@ -26,16 +26,11 @@ func TestStatusResponseIncludesMountModesAndVirtioFSUpgrade(t *testing.T) {
 	if _, exists := raw["project_mount_modes"]; exists {
 		t.Fatalf("expected project_mount_modes omitted when empty, got %v", raw["project_mount_modes"])
 	}
-	if _, exists := raw["virtiofs_upgrade_available"]; exists {
-		t.Fatalf("expected virtiofs_upgrade_available omitted when false, got %v", raw["virtiofs_upgrade_available"])
-	}
 
 	h.projects.mu.Lock()
 	h.projects.mountModes = map[string]string{
 		"/tmp/repo-a": "virtiofs",
-		"/tmp/repo-b": "sshfs",
 	}
-	h.projects.virtioFSUpgrade = true
 	h.projects.mu.Unlock()
 
 	w = h.req(http.MethodGet, "/api/status", h.svc.origin, "", true, false)
@@ -46,10 +41,7 @@ func TestStatusResponseIncludesMountModesAndVirtioFSUpgrade(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}
-	if !status.VirtioFSUpgradeAvailable {
-		t.Fatal("expected virtiofs_upgrade_available=true in status response")
-	}
-	if status.ProjectMountModes["/tmp/repo-a"] != "virtiofs" || status.ProjectMountModes["/tmp/repo-b"] != "sshfs" {
+	if status.ProjectMountModes["/tmp/repo-a"] != "virtiofs" {
 		t.Fatalf("unexpected project_mount_modes: %+v", status.ProjectMountModes)
 	}
 }

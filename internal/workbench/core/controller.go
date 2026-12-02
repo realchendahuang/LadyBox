@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -468,7 +467,7 @@ func ControllerVMOwners(profile string) ([]string, error) {
 // and loopback TCP listener before allowing an explicit stop-and-update takeover on macOS.
 func IdentifyLegacyController(profile string, record ControlFile) (LegacyProcessIdentity, error) {
 	refused := errors.New("无法确认旧后台进程身份，未停止任何进程。请保留现有环境并重试更新。")
-	if runtime.GOOS != "darwin" || record.PID <= 1 || record.PID == os.Getpid() {
+	if record.PID <= 1 || record.PID == os.Getpid() {
 		return LegacyProcessIdentity{}, refused
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

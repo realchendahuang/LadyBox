@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -173,9 +172,6 @@ func TestRefusesSymlinkForWriteAndExport(t *testing.T) {
 	}
 }
 func TestGuestRunnerSharesRedactionAndExitStatus(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("guest runner executes on Linux; POSIX shell fixture")
-	}
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv unavailable")
 	}
@@ -326,25 +322,23 @@ func TestRedactAlignsWithSlogFieldsRelativeQueryKeysAndPrefixlessTokens(t *testi
 	}
 
 	// Verify GuestRunner Python re compiles and applies all updated patterns cleanly.
-	if runtime.GOOS != "windows" {
-		if _, err := exec.LookPath("python3"); err == nil {
-			script := filepath.Join(t.TempDir(), "runner.py")
-			_ = os.WriteFile(script, []byte(GuestRunner()), 0o600)
-			cmd := exec.Command("python3", script, "/bin/sh", "-c",
-				`printf 'x-goog-api-key: pyGoogKey9988\nGET /v1/test?key=pyRelSecret77&x=1\nAIzaSyDummyGoogleKey1234567890abcdefghi AKIAIOSFODNN7EXAMPLE\nsafe-marker\n'`)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("GuestRunner python3 execution failed: %v\n%s", err, out)
+	if _, err := exec.LookPath("python3"); err == nil {
+		script := filepath.Join(t.TempDir(), "runner.py")
+		_ = os.WriteFile(script, []byte(GuestRunner()), 0o600)
+		cmd := exec.Command("python3", script, "/bin/sh", "-c",
+			`printf 'x-goog-api-key: pyGoogKey9988\nGET /v1/test?key=pyRelSecret77&x=1\nAIzaSyDummyGoogleKey1234567890abcdefghi AKIAIOSFODNN7EXAMPLE\nsafe-marker\n'`)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("GuestRunner python3 execution failed: %v\n%s", err, out)
+		}
+		text := string(out)
+		for _, leaked := range []string{"pyGoogKey9988", "pyRelSecret77", "AIzaSyDummyGoogleKey1234567890abcdefghi", "AKIAIOSFODNN7EXAMPLE"} {
+			if strings.Contains(text, leaked) {
+				t.Fatalf("GuestRunner leaked %q: %s", leaked, text)
 			}
-			text := string(out)
-			for _, leaked := range []string{"pyGoogKey9988", "pyRelSecret77", "AIzaSyDummyGoogleKey1234567890abcdefghi", "AKIAIOSFODNN7EXAMPLE"} {
-				if strings.Contains(text, leaked) {
-					t.Fatalf("GuestRunner leaked %q: %s", leaked, text)
-				}
-			}
-			if !strings.Contains(text, "safe-marker") {
-				t.Fatalf("GuestRunner dropped safe output: %s", text)
-			}
+		}
+		if !strings.Contains(text, "safe-marker") {
+			t.Fatalf("GuestRunner dropped safe output: %s", text)
 		}
 	}
 }

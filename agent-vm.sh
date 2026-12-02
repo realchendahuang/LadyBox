@@ -36,15 +36,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 dir="$(CDPATH= cd -P -- "$(dirname "$src")" >/dev/null && pwd)"
 
-# Windows (Git Bash): agent-vm.exe.
-exe=""
-case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=.exe ;; esac
-
-if [ -f "$dir/agent-vm$exe" ]; then
-  exec "$dir/agent-vm$exe" "$@"
+if [ -f "$dir/agent-vm" ]; then
+  exec "$dir/agent-vm" "$@"
 fi
 
-bin="$dir/_output/bin/agent-vm$exe"
+bin="$dir/_output/bin/agent-vm"
 head="$(git -C "$dir" rev-parse HEAD 2>/dev/null || echo none)"
 if [ ! -x "$bin" ] || [ "$(cat "$dir/_output/built-from" 2>/dev/null)" != "$head" ]; then
   echo "agent-vm: building (Go needed, and on macOS the Xcode command line tools; a few minutes the first time)..." >&2

@@ -29,15 +29,15 @@ const zhCopy = {
   tagline: "守住本机文件、凭据与账号边界",
   intro:
     "在电脑本地运行独立的 Debian 13 隔离环境，将无外框双栏工作区、自定义模型供应商、持久终端、隔离浏览器与受管代理核心收拢在同一窗口里。",
-  requirements: "macOS · Windows · Linux",
+  requirements: "Apple Silicon · macOS 14+",
   artAlt: "LadyBox 独立隔离环境主视觉",
   why: "为什么需要 LadyBox",
   whyText:
     "在日常使用 Claude Code 与隔离浏览时，账号会话、模型密钥、网络出口与宿主机文件往往互相牵连。LadyBox 将工作空间放入独立的 Debian 13 隔离环境：同时支持官方订阅与自定义模型供应商物理隔离切换，默认离线或经受管代理出站，并通过零重启目录共享、前置 Git 隐私扫描与只读遮罩守住宿主机边界。",
   keyFeatures: [
-    "无外框 code-server 承载官方 anthropic.claude-code 双栏工作区，按 ⌘⇧E / Ctrl+Shift+E 一键切换完整 IDE，也保留经典多标签终端模式与抽屉式隔离浏览器",
+    "无外框 code-server 承载官方 anthropic.claude-code 双栏工作区，按 ⌘⇧E 一键切换完整 IDE，也保留经典多标签终端模式与抽屉式隔离浏览器",
     "「设置 → 模型供应商」内置 Magpie 本机网关免代理直连及 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设，宿主机零密钥单端口安全桥接并与官方订阅物理隔离",
-    "macOS 原生 16 槽位 VirtioFS 零重启热插拔与父目录复用，移除热插拔项目即时释放授权；搭配前置 Git 隐私扫描与 .git/hooks 只读遮罩",
+    "原生 16 槽位 VirtioFS 零重启热插拔与父目录复用，移除热插拔项目即时释放授权；搭配前置 Git 隐私扫描与 .git/hooks 只读遮罩",
     "内置 Mihomo 受管代理与动态满分安全评分、单环境多账号专属出口隔离，以及秒级环境快照回滚",
   ] as readonly string[],
   whyNote:
@@ -46,7 +46,7 @@ const zhCopy = {
   features: [
     [
       "无外框 Claude Code 双栏工作区",
-      "默认以无外框 code-server 承载官方 anthropic.claude-code 扩展进行纯净对话，按 ⌘⇧E（Windows / Linux 为 Ctrl+Shift+E）一键切换完整 IDE；也支持经典多标签 tmux 终端备选模式与抽屉式隔离浏览器预览。",
+      "默认以无外框 code-server 承载官方 anthropic.claude-code 扩展进行纯净对话，按 ⌘⇧E 一键切换完整 IDE；也支持经典多标签 tmux 终端备选模式与抽屉式隔离浏览器预览。",
     ],
     [
       "自定义模型供应商与零密钥安全桥接",
@@ -54,7 +54,7 @@ const zhCopy = {
     ],
     [
       "零重启热插拔与项目隐私防护",
-      "macOS 原生支持 16 槽位 VirtioFS 零重启热插拔与父目录挂载复用，移除热插拔项目即时释放授权不断网；添加项目前自动完成 Git 隐私扫描、脱敏宿主机用户名路径，并默认对 .git/hooks 与 .git/config 挂载只读遮罩。",
+      "原生支持 16 槽位 VirtioFS 零重启热插拔与父目录挂载复用，移除热插拔项目即时释放授权不断网；添加项目前自动完成 Git 隐私扫描、脱敏宿主机用户名路径，并默认对 .git/hooks 与 .git/config 挂载只读遮罩。",
     ],
     [
       "安全评分与网络防泄露",
@@ -66,7 +66,7 @@ const zhCopy = {
     ],
     [
       "预烘焙 Debian 13 与秒级快照",
-      "三端统一运行预烘焙精简 Debian 13 环境，预装官方 Debian Chromium、code-server、Node.js 24、Python 3、Docker CE、Git、gh、mise 与 Claude Code；基于写时复制提供秒级快照回滚与平滑时钟同步。",
+      "基于 Apple Silicon 原生虚拟化运行预烘焙精简 Debian 13 ARM64 环境，预装官方 Debian Chromium、code-server、Node.js 24、Python 3、Docker CE、Git、gh、mise 与 Claude Code；基于 APFS 写时复制提供秒级快照回滚与平滑时钟同步。",
     ],
   ] as ReadonlyArray<readonly [string, string]>,
   evidenceTitle: "安全防护与三路网络核验",
@@ -139,9 +139,9 @@ const zhCopy = {
   downloadText:
     "安装包随附原生 WebView 桌面壳、工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时自动拉取经 SHA-512 校验的预烘焙 Debian 13 官方镜像。",
   downloadNote:
-    "支持 Apple Silicon Mac（macOS 14+）、Windows 10 22H2 / 11 x64 与 Debian 12 / Ubuntu 22.04 / 24.04 x86_64；Intel Mac、Windows ARM64 与 Linux ARM64 暂不支持。",
+    "支持 Apple Silicon Mac（macOS 14+）；Intel Mac 及其他桌面平台暂不支持。",
   updateNote:
-    "macOS 与已签名 Windows 版本支持应用内更新；Windows 未签名预览版与 Linux 使用安装包手动更新。更新与卸载均保留个人数据与虚拟磁盘。",
+    "支持应用内自动检查、Apple 签名校验与平滑更新。更新与卸载均保留个人数据与虚拟磁盘。",
   docsTitle: "文档与贡献",
   communityText: "欢迎提交 Issue 或 Pull Request 一起改进 LadyBox。",
   docs: [

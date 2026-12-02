@@ -3238,9 +3238,7 @@ export interface components {
         PurityRequest: {
             node_id?: string;
         };
-        RecoverStorageRequest: {
-            repair?: boolean;
-        };
+        RecoverStorageRequest: Record<string, never>;
         RemoteEntry: {
             api_protocol: number;
             capabilities: {
@@ -3478,13 +3476,11 @@ export interface components {
             ready: boolean;
             safety: components["schemas"]["SafetySnapshot"];
             storage_recovery: components["schemas"]["StorageRecoveryView"];
-            virtiofs_upgrade_available?: boolean;
             vm_running: boolean;
             workspace: string;
         };
         StorageRecoveryView: {
             error?: string;
-            repair_allowed: boolean;
             required: boolean;
         };
         SwitchRequest: {

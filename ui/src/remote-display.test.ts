@@ -14,15 +14,15 @@ describe("remote-display", () => {
   });
 
   it("normal size preserves logical pixels; zoom changes workspace, large displays retain aspect ratio", () => {
-    expect(displayGeometry({ width: 1000, height: 700 }, { desktop: true })).toEqual({
+    expect(displayGeometry({ width: 1000, height: 700 })).toEqual({
       width: 2000,
       height: 1400,
     });
-    expect(displayGeometry({ width: 1000, height: 700 }, { desktop: true, zoom: 1.25 })).toEqual({
+    expect(displayGeometry({ width: 1000, height: 700 }, { zoom: 1.25 })).toEqual({
       width: 1600,
       height: 1120,
     });
-    expect(displayGeometry({ width: 5000, height: 3000 }, { desktop: true })).toEqual({
+    expect(displayGeometry({ width: 5000, height: 3000 })).toEqual({
       width: 8192,
       height: 4915,
     });
@@ -31,60 +31,61 @@ describe("remote-display", () => {
       width: 240,
       height: 360,
     });
-    expect(
-      displayGeometry({ width: 1000, height: 700 }, { desktop: true, zoom: 1.25, density: 1.5 }),
-    ).toEqual({ width: 1200, height: 840 });
+    expect(displayGeometry({ width: 1000, height: 700 }, { zoom: 1.25, density: 1.5 })).toEqual({
+      width: 1200,
+      height: 840,
+    });
     expect(displayGeometry({ width: 0, height: 700 })).toBeNull();
   });
 
   it("a guest that follows its viewer renders one pixel per screen pixel", () => {
     const size = { width: 1000, height: 700 };
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 2 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 2 })).toEqual({
       width: 2000,
       height: 1400,
       scale: 2,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 1 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 1 })).toEqual({
       width: 1000,
       height: 700,
       scale: 1,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 1.5 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 1.5 })).toEqual({
       width: 1500,
       height: 1050,
       scale: 1.5,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 2, zoom: 1.25 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 2, zoom: 1.25 })).toEqual({
       width: 2000,
       height: 1400,
       scale: 2.5,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 1, zoom: 0.75 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 1, zoom: 0.75 })).toEqual({
       width: 1000,
       height: 700,
       scale: 0.75,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 2, zoom: 0.9 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 2, zoom: 0.9 })).toEqual({
       width: 2000,
       height: 1400,
       scale: 1.796875,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 2, density: 1.5 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 2, density: 1.5 })).toEqual({
       width: 1500,
       height: 1050,
       scale: 1.5,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 1, density: 1.5 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 1, density: 1.5 })).toEqual({
       width: 1000,
       height: 700,
       scale: 1,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 3 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 3 })).toEqual({
       width: 2000,
       height: 1400,
       scale: 2,
     });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: 0.5 })).toEqual({
+    expect(displayGeometry(size, { pixelRatio: 0.5 })).toEqual({
       width: 1000,
       height: 700,
       scale: 1,
@@ -94,10 +95,12 @@ describe("remote-display", () => {
       height: 300,
       scale: 1.25,
     });
-    expect(
-      displayGeometry({ width: 5000, height: 3000 }, { desktop: true, pixelRatio: 2 }),
-    ).toEqual({ width: 8192, height: 4915, scale: 1.640625 });
-    expect(displayGeometry(size, { desktop: true, pixelRatio: undefined })).toEqual({
+    expect(displayGeometry({ width: 5000, height: 3000 }, { pixelRatio: 2 })).toEqual({
+      width: 8192,
+      height: 4915,
+      scale: 1.640625,
+    });
+    expect(displayGeometry(size, { pixelRatio: undefined })).toEqual({
       width: 2000,
       height: 1400,
     });
@@ -257,28 +260,5 @@ describe("remote-display", () => {
     } finally {
       sync.dispose();
     }
-  });
-
-  it("native desktop honors its actual DPI instead of silently doubling 100% and 125% guests", () => {
-    for (const density of [1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
-      expect(displayGeometry({ width: 1200, height: 800 }, { desktop: true, density })).toEqual({
-        width: 1200 * density,
-        height: 800 * density,
-      });
-    }
-  });
-
-  it("automatic desktop fits the window at native readable scale and bounds large allocations", () => {
-    expect(
-      displayGeometry({ width: 1200, height: 800 }, { desktop: true, zoom: "auto", density: 1 }),
-    ).toEqual({ width: 1200, height: 800 });
-    const large = displayGeometry(
-      { width: 6000, height: 4000 },
-      { desktop: true, zoom: "auto", density: 3 },
-    );
-    expect(large).not.toBeNull();
-    if (!large) return;
-    expect(large.width * large.height).toBeLessThanOrEqual(12_000_000);
-    expect(Math.abs(large.width / large.height - 1.5)).toBeLessThan(0.002);
   });
 });

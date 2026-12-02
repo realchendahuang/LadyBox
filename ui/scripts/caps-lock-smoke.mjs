@@ -148,31 +148,31 @@ const expectKeys = (result, expected, label, qemu) => {
 const press = (sym) => [[sym, true], [sym, false]];
 
 try {
-  const windows = await fixture("Win32");
+  const mac = await fixture("MacIntel");
   for (const qemu of [false, true]) {
     const suffix = qemu ? "QEMU" : "RFB";
-    const run = (remoteCapsLock, sequence) => windows.evaluate((value) => probe.run(value), { remoteCapsLock, qemu, sequence });
+    const run = (remoteCapsLock, sequence) => mac.evaluate((value) => probe.run(value), { remoteCapsLock, qemu, sequence });
     const missing = await run(true, keyPair("A", "KeyA"));
     assert.equal(missing.observed[0].caps, false, "Missing native state defaults to false in a real KeyboardEvent");
     expectKeys(missing, [...press(0xffe5), ...press(65)], `negative control: omitted lock state wrongly toggles CapsLock (${suffix})`, qemu);
 
     const on = await run(true, keyPair("A", "KeyA", true));
     assert.equal(on.observed[0].caps, true);
-    expectKeys(on, press(65), `Windows CapsLock on stays on (${suffix})`, qemu);
+    expectKeys(on, press(65), `macOS CapsLock on stays on (${suffix})`, qemu);
     const off = await run(false, keyPair("a", "KeyA", false));
     assert.equal(off.observed[0].caps, false);
-    expectKeys(off, press(97), `Windows CapsLock off stays off (${suffix})`, qemu);
+    expectKeys(off, press(97), `macOS CapsLock off stays off (${suffix})`, qemu);
 
     expectKeys(await run(false, keyPair("A", "KeyA", true)), [...press(0xffe5), ...press(65)],
-      `Windows local CapsLock on resynchronizes stale remote off (${suffix})`, qemu);
+      `macOS local CapsLock on resynchronizes stale remote off (${suffix})`, qemu);
     expectKeys(await run(true, keyPair("a", "KeyA", false)), [...press(0xffe5), ...press(97)],
-      `Windows local CapsLock off resynchronizes stale remote on (${suffix})`, qemu);
+      `macOS local CapsLock off resynchronizes stale remote on (${suffix})`, qemu);
 
     expectKeys(await run(false, [
       ...keyPair("CapsLock", "CapsLock", true), { feedback: true }, ...keyPair("A", "KeyA", true),
       ...keyPair("CapsLock", "CapsLock", false), { feedback: false }, ...keyPair("a", "KeyA", false),
     ]), [...press(0xffe5), ...press(65), ...press(0xffe5), ...press(97)],
-    `Windows CapsLock on/off sequence has no extra toggles after LED replies (${suffix})`, qemu);
+    `macOS CapsLock on/off sequence has no extra toggles after LED replies (${suffix})`, qemu);
 
     for (const caps of [false, true]) {
       const letter = caps ? "a" : "A";
@@ -183,18 +183,8 @@ try {
       ]);
       assert.ok(shifted.observed.every((event) => event.caps === caps && event.shift));
       expectKeys(shifted, [[0xffe1, true], ...press(letter.codePointAt(0)), [0xffe1, false]],
-        `Windows ${caps ? "CapsLock+Shift lowercase" : "Shift uppercase"} preserves modifiers (${suffix})`, qemu);
+        `macOS ${caps ? "CapsLock+Shift lowercase" : "Shift uppercase"} preserves modifiers (${suffix})`, qemu);
     }
-  }
-  await windows.evaluate(() => probe.input.dispose());
-  await windows.close();
-
-  const mac = await fixture("MacIntel");
-  for (const caps of [true, false]) {
-    const letter = caps ? "A" : "a";
-    const result = await mac.evaluate((value) => probe.run(value), { remoteCapsLock: caps, sequence: keyPair(letter, "KeyA", caps) });
-    assert.equal(result.observed[0].caps, caps);
-    expectKeys(result, press(letter.codePointAt(0)), `existing macOS native payload preserves CapsLock ${caps ? "on" : "off"}`, false);
   }
   await mac.evaluate(() => probe.input.dispose());
   await mac.close();
@@ -203,7 +193,7 @@ try {
     passed: true,
     checks,
     coverage: "Real Chromium KeyboardEvent, production installRemoteInput native-event bridge, noVNC keyboard, RFB lock synchronization, and final wire encoding; in-memory transport only.",
-    limitation: "Native Windows/GTK/AppKit event production, physical keyboard LED state, and remote X11 application behavior require separate runtime acceptance. Mac platform detection is simulated in Chromium, not WebKit.",
+    limitation: "Native AppKit event production, physical keyboard LED state, and remote X11 application behavior require separate runtime acceptance. Mac platform detection is simulated in Chromium, not WebKit.",
   }, null, 2));
 } finally {
   await browser.close();

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 const { browser, page, errors } = await createWorkbench();
-const windowsRuntime = process.env.CAGE_RESOURCE_RUNTIME === "hyperv";
 let allocation = { automatic: true, memory_gib: 12, cpus: 5 };
 let rejectSave = false;
 const saves = [];
@@ -14,7 +13,7 @@ await page.route("**/api/environment/resources", async (route) => {
     if (body.allocation) allocation = body.allocation.automatic ? { automatic: true, memory_gib: 12, cpus: 5 } : body.allocation;
     return route.fulfill({ json: { ok: true } });
   }
-  return route.fulfill({ json: { ...allocation, ...(windowsRuntime ? { runtime: "hyperv", min_memory_gib: 4, min_cpus: 2 } : {}), running: false, recommended_memory_bytes: 12 * 2 ** 30, recommended_cpus: 5, max_memory_gib: 12, max_cpus: 5 } });
+  return route.fulfill({ json: { ...allocation, runtime: "vz", running: false, recommended_memory_bytes: 12 * 2 ** 30, recommended_cpus: 5, max_memory_gib: 12, max_cpus: 5 } });
 });
 async function open() {
   await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -25,14 +24,6 @@ try {
   await open();
   assert.equal(await page.getByRole("button", { name: "保存资源配置", exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole("button", { name: "恢复默认", exact: true }).isDisabled(), true);
-  if (windowsRuntime) {
-    assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).getAttribute("min"), "4");
-    assert.equal(await page.getByLabel("CPU 逻辑核心数", { exact: true }).getAttribute("min"), "2");
-    await page.getByLabel("内存上限（GiB）", { exact: true }).fill("3");
-    await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
-    assert.equal(saves.length, 0);
-
-  }
   await page.getByLabel("内存上限（GiB）", { exact: true }).fill("4");
   await page.getByLabel("CPU 逻辑核心数", { exact: true }).fill("2");
   assert.equal(await page.getByText("没有未保存的修改", { exact: true }).count(), 0);

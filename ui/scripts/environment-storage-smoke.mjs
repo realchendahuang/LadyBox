@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-const platform = process.env.CAGE_STORAGE_PLATFORM || "windows";
+const platform = "darwin";
 const { browser, page, state, errors } = await createWorkbench({
   viewport: { width: Number(process.env.CAGE_STORAGE_WIDTH || 1280), height: 850 },
   clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
 });
 try {
   state.status.local_vm_storage = true;
-  const windows = platform === "windows";
-  let location = { directory: windows ? "C:\\Users\\demo\\.ladybox\\state" : "/home/demo/.ladybox/state", has_environment: false };
+  let location = { directory: "/Users/demo/.ladybox/state", has_environment: false };
   const writes = [];
-  const destination = windows ? "D:\\开发工具\\Cage 环境" : "/Volumes/开发工具/Lady Box 环境";
-  const occupied = windows ? "E:\\occupied" : "/mnt/occupied";
-  const migrated = windows ? "E:\\Cage 环境" : "/mnt/Lady Box 环境";
+  const destination = "/Volumes/开发工具/Lady Box 环境";
+  const occupied = "/Volumes/occupied";
+  const migrated = "/Volumes/Lady Box 环境";
   await page.route("**/api/environment/storage", (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: location });
     const input = route.request().postDataJSON();

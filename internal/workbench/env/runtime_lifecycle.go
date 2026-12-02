@@ -12,6 +12,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -299,8 +300,8 @@ func (s *Service) StopEnvironmentCold() error {
 		_ = os.Unsetenv("LADYBOX_COLD_STOP")
 	}
 	if instDir := s.InstanceDir(); instDir != "" {
-		_ = os.Remove(filepath.Join(instDir, "vz-state.vzmstate"))
-		_ = os.Remove(filepath.Join(instDir, "vz-state.json"))
+		_ = os.Remove(filepath.Join(instDir, vzengine.SuspendStateFile))
+		_ = os.Remove(filepath.Join(instDir, vzengine.SuspendMetaFile))
 	}
 	return err
 }
@@ -447,9 +448,9 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 
 // buildLockStandardResolutionScript builds the guest shell script for toggling
 // LockStandardResolution live. It renders through GuestProfile.Linux so random
-// browser usernames and VirGL -hw3d flags are respected, preserves existing
-// ws-display.service -PasswordFile/-hw3d flags in place, and idempotently
-// ensures both -DisableBasicAuth and -SendCutText=0 are present in both directions.
+// browser usernames are respected, preserves existing ws-display.service
+// -PasswordFile flags in place, and idempotently ensures both
+// -DisableBasicAuth and -SendCutText=0 are present in both directions.
 func (s *Service) buildLockStandardResolutionScript(lock bool) (string, error) {
 	lockVal := "0"
 	decor := "no"
@@ -461,7 +462,7 @@ func (s *Service) buildLockStandardResolutionScript(lock bool) (string, error) {
 		maximized = "no"
 		removeDropinCmd = ":"
 	}
-	fallbackExec := `/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0`
+	fallbackExec := `/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 30 -CompareFB 1 -VideoOutTime 2 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0`
 	rawScript := fmt.Sprintf(`set -euo pipefail
 sudo install -d -m 0755 /etc/workbench /etc/systemd/system/ws-display.service.d
 sudo env CAGE_LOCK_STANDARD_RESOLUTION=%s CAGE_FALLBACK_EXEC='%s' python3 - <<'PYDISPLAY'
@@ -549,7 +550,9 @@ def ensure_flags(cmd):
             tokens.append("-DisableBasicAuth")
     cleaned = []
     has_sendcut = False
-    for tok in tokens:
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
         if tok == "-SendCutText=0":
             if not has_sendcut:
                 cleaned.append(tok)
@@ -558,8 +561,15 @@ def ensure_flags(cmd):
             if not has_sendcut:
                 cleaned.append("-SendCutText=0")
                 has_sendcut = True
+        elif tok == "-FrameRate" and i + 1 < len(tokens) and tokens[i + 1] == "60":
+            cleaned.extend(["-FrameRate", "30"])
+            i += 2
+            continue
+        elif tok == "-FrameRate=60":
+            cleaned.extend(["-FrameRate", "30"])
         else:
             cleaned.append(tok)
+        i += 1
     if not has_sendcut:
         if "-DisableBasicAuth" in cleaned:
             cleaned.insert(cleaned.index("-DisableBasicAuth") + 1, "-SendCutText=0")
@@ -567,6 +577,17 @@ def ensure_flags(cmd):
             cleaned.insert(cleaned.index("-noWebsocket") + 1, "-SendCutText=0")
         else:
             cleaned.append("-SendCutText=0")
+    has_tuning_profile = any(
+        t in ("-FrameRate", "-DynamicQualityMin") or t.startswith("-FrameRate=") or t.startswith("-DynamicQualityMin=")
+        for t in cleaned
+    )
+    if has_tuning_profile:
+        if not any(t == "-CompareFB" or t.startswith("-CompareFB=") for t in cleaned):
+            insert_at = cleaned.index("-FrameRate") + 2 if "-FrameRate" in cleaned and cleaned.index("-FrameRate") + 1 < len(cleaned) else len(cleaned)
+            cleaned[insert_at:insert_at] = ["-CompareFB", "1"]
+        if not any(t == "-VideoOutTime" or t.startswith("-VideoOutTime=") for t in cleaned):
+            insert_at = cleaned.index("-CompareFB") + 2 if "-CompareFB" in cleaned and cleaned.index("-CompareFB") + 1 < len(cleaned) else len(cleaned)
+            cleaned[insert_at:insert_at] = ["-VideoOutTime", "2"]
     return shlex.join(cleaned)
 
 def lock_geometry(cmd, geom="1920x1080"):

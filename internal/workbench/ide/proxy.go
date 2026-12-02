@@ -161,10 +161,9 @@ window.addEventListener("message",function(ev){
     applyMode(d.mode);
   }
 });
-var isMac=/Mac/i.test((navigator&&navigator.platform)||"");
 window.addEventListener("keydown",function(ev){
   if(!ev||ev.isComposing)return;
-  var primary=isMac?(ev.metaKey&&!ev.ctrlKey&&!ev.altKey):(ev.ctrlKey&&!ev.metaKey&&!ev.altKey);
+  var primary=ev.metaKey&&!ev.ctrlKey&&!ev.altKey;
   if(!primary)return;
   var k=(ev.key||"").toLowerCase();
   var action="";

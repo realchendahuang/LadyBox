@@ -6,41 +6,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-	"unicode"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
-	"golang.org/x/sync/errgroup"
 )
 
 var _ core.ProjectResolver = (*Service)(nil)
 
 // ErrJobsClosed matches workbench shutdown error when shares are modified during teardown.
 var ErrJobsClosed = errors.New("后台正在更新，请重新打开 LadyBox。")
-
-// Fallback sshfs cache timings balance host-edit visibility (auto_cache checks host mtime)
-// with fast directory scans and git status on hot-added or non-virtiofs shares.
-const (
-	sshfsDirCacheSeconds      = 10
-	sshfsMetadataCacheSeconds = 5
-)
 
 // OpenProjectRequest binds POST /api/projects/open request bodies.
 type OpenProjectRequest struct {
@@ -71,14 +58,13 @@ type Deps struct {
 	OnProjectsChanged func(removed []string)
 }
 
-// Service owns project authorizations, groups, and host-to-guest SFTP transports.
+// Service owns project authorizations, groups, and host-to-guest VirtioFS project mounts.
 type Service struct {
 	deps                  Deps
 	logger                *slog.Logger
 	mu                    sync.Mutex
 	projectShares         map[string]*projectShare
 	projectErrors         []core.ProjectShareError
-	supportsVirtioFSFn    func() bool
 	hotplugClientOverride virtioFSHotplugClient
 	cleanupWG             sync.WaitGroup
 }
@@ -95,7 +81,7 @@ func New(deps Deps) *Service {
 	}
 }
 
-// Close terminates all active SFTP project shares.
+// Close terminates all active project shares.
 func (s *Service) Close() error {
 	s.CloseProjectShares()
 	return nil
@@ -340,39 +326,18 @@ func (s *Service) openProject(c *gin.Context) {
 	c.JSON(http.StatusOK, OpenProjectResponse{Workspace: workspace})
 }
 
-type projectTransport struct {
-	io.ReadCloser
-	io.WriteCloser
-}
-
-func (p projectTransport) Close() error { _ = p.ReadCloser.Close(); return p.WriteCloser.Close() }
-
 type projectShare struct {
-	cmd            *exec.Cmd
-	transport      projectTransport
-	stderr         *core.BoundedStderr
 	done           chan struct{}
-	stopCh         chan struct{}
-	stopOnce       sync.Once
-	eg             errgroup.Group
 	once           sync.Once
-	closing        atomic.Bool
-	detach         func()
 	virtiofs       bool
 	guestDir       string
 	hotplugTag     string
 	parentBindFrom string
 }
 
-func (p *projectShare) terminate() {
+func (p *projectShare) stop() {
 	p.once.Do(func() {
-		if p.cmd != nil && p.cmd.Process != nil {
-			_ = p.cmd.Process.Kill()
-		}
-		if p.transport.ReadCloser != nil {
-			_ = p.transport.Close()
-		}
-		if p.cmd == nil && p.transport.ReadCloser == nil && p.done != nil {
+		if p.done != nil {
 			select {
 			case <-p.done:
 			default:
@@ -382,35 +347,11 @@ func (p *projectShare) terminate() {
 	})
 }
 
-func (p *projectShare) stop() {
-	p.closing.Store(true)
-	if p.stopCh != nil {
-		p.stopOnce.Do(func() { close(p.stopCh) })
-	}
-	p.terminate()
-}
-
 func (p *projectShare) close() {
 	p.stop()
 	if p.done != nil {
 		<-p.done
 	}
-	_ = p.eg.Wait()
-	if p.detach != nil {
-		p.detach()
-	}
-}
-
-func (p *projectShare) stderrText() string {
-	if p == nil || p.stderr == nil {
-		return ""
-	}
-	return strings.TrimSpace(p.stderr.String())
-}
-
-// Legacy SFTP fallback transport has been removed in the macOS-native VirtioFS build.
-func startProjectTransport(_ *exec.Cmd, _ string, _ *slog.Logger) (*projectShare, error) {
-	return nil, errors.New("当前 macOS 原生模式仅支持 VirtioFS 挂载，请重启环境或释放闲置项目槽位后重试")
 }
 
 // EnsureProjectShare mounts or validates a project share inside the running guest.
@@ -465,7 +406,7 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 	}
 	probeName := filepath.Base(probe.Name())
 	probeGuest := strings.TrimRight(guestDir, "/") + "/" + probeName
-	// 1. Reuse an already-mounted direct or bind virtiofs share (e.g. static lima.yaml or prior session after cage serve restart).
+	// 1. Reuse an already-mounted direct or bind virtiofs share (e.g. static vz.json or prior session after cage serve restart).
 	if virtiofsReady, mountSource, err := s.verifyVirtioFSProjectMount(ctx, quoted, probeGuest, challenge); err != nil {
 		return err
 	} else if virtiofsReady {
@@ -526,104 +467,9 @@ func (s *Service) EnsureProjectShare(path string) (returned error) {
 		s.mu.Unlock()
 		return nil
 	}
-	// 4. Fallback: optimized reverse-sshfs transport (non-macOS, legacy VM without hotplug slots, or pool full).
-	// Unmount any stale .git submounts and residual virtiofs/bind/FUSE mount cleanly before preparing target dir.
+	// Unmount any stale residual virtiofs/bind mount before returning the VirtioFS-only error.
 	s.unmountGuestProjectDir(ctx, guestDir)
-	// Also ensure user_allow_other is enabled in /etc/fuse.conf idempotently so
-	// existing running VMs can mount fallback sshfs shares with -o allow_other.
-	prepCmd := "if ! grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null && ! sudo -n grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null; then printf '\\nuser_allow_other\\n' | sudo -n tee -a /etc/fuse.conf >/dev/null; fi && " +
-		"sudo mkdir -p " + quoted + " && sudo chown \"$(id -u):$(id -g)\" " + quoted
-	if _, err = s.deps.Guest.Guest(ctx, prepCmd); err != nil {
-		s.logger.Warn("prepare guest project directory failed", slog.String("path", path), slog.Any("error", err))
-		return errors.New("无法在 LadyBox 中准备项目目录")
-	}
-	// Present shared files as owned by the guest user. Host UID/GID values differ
-	// across platforms and otherwise make Git reject an explicitly shared repo.
-	script := "exec sshfs :/ " + quoted + " -o " + projectShareOptions()
-	cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-T", s.deps.Guest.SSHTarget(), "--", script)
-	share, err := startProjectTransport(cmd, path, s.logger)
-	if err != nil {
-		return err
-	}
-	share.guestDir = guestDir
-	for {
-		if _, err = s.deps.Guest.Guest(ctx, "mountpoint -q "+quoted+" && test \"$(cat "+shellescape.Quote(probeGuest)+")\" = "+shellescape.Quote(challenge)); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			share.close()
-			if stderrText := share.stderrText(); stderrText != "" {
-				s.logger.Warn("project sshfs mount timed out", slog.String("path", path), slog.String("stderr", stderrText))
-			}
-			return errors.New("项目文件夹连接超时，原有环境与会话保持运行")
-		case <-share.done:
-			share.close()
-			stderrText := share.stderrText()
-			s.logger.Error("project sshfs mount failed", slog.String("path", path), slog.String("stderr", stderrText))
-			return sshfsExitFailure(stderrText)
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	// Host-side ServeConfinedVirtual already enforces mounts.BaseNames (.git/.hg/.sl/.jj)
-	// read-only from t=0 across all depths and blocks renaming .git itself, so no post-mount
-	// guest bind-mask window exists (and mkdir inside host-enforced read-only .git is neither
-	// needed nor permitted).
-	s.mu.Lock()
-	if s.projectShares == nil {
-		s.projectShares = map[string]*projectShare{}
-	}
-	s.projectShares[path] = share
-	s.mu.Unlock()
-	return nil
-}
-
-func sshfsExitFailure(stderrText string) error {
-	trimmed := strings.TrimSpace(stderrText)
-	if trimmed == "" {
-		return errors.New("项目文件夹未能连接，原有环境与会话保持运行")
-	}
-	lower := strings.ToLower(trimmed)
-	switch {
-	case strings.Contains(lower, "user_allow_other") || strings.Contains(lower, "fuse.conf"):
-		return errors.New("项目文件夹未能连接：隔离环境 FUSE 未启用 user_allow_other，请重试或重启环境，原有环境与会话保持运行")
-	case strings.Contains(lower, "sshfs") && (strings.Contains(lower, "not found") || strings.Contains(lower, "no such file")):
-		return errors.New("项目文件夹未能连接：隔离环境缺少 sshfs 组件，请更新或重启环境，原有环境与会话保持运行")
-	case strings.Contains(lower, "permission denied"):
-		return errors.New("项目文件夹未能连接：隔离环境挂载权限不足，请检查目录权限或重启环境，原有环境与会话保持运行")
-	case strings.Contains(lower, "mountpoint is not empty"):
-		return errors.New("项目文件夹未能连接：隔离环境挂载点非空，请重启环境后重试，原有环境与会话保持运行")
-	case strings.Contains(lower, "transport endpoint is not connected"):
-		return errors.New("项目文件夹未能连接：残留挂载点未释放，请重试或重启环境，原有环境与会话保持运行")
-	default:
-		if summary := summarizeSSHFSStderr(trimmed); summary != "" {
-			return fmt.Errorf("项目文件夹未能连接（%s），原有环境与会话保持运行", summary)
-		}
-		return errors.New("项目文件夹未能连接，原有环境与会话保持运行")
-	}
-}
-
-func summarizeSSHFSStderr(stderrText string) string {
-	for _, rawLine := range strings.Split(stderrText, "\n") {
-		var b strings.Builder
-		for _, r := range rawLine {
-			if unicode.IsControl(r) {
-				b.WriteByte(' ')
-			} else {
-				b.WriteRune(r)
-			}
-		}
-		line := strings.Join(strings.Fields(b.String()), " ")
-		if line == "" {
-			continue
-		}
-		runes := []rune(line)
-		if len(runes) > 160 {
-			return string(runes[:160]) + "…"
-		}
-		return line
-	}
-	return ""
+	return errors.New("当前 macOS 原生模式仅支持 VirtioFS 挂载，请重启环境或释放闲置项目槽位后重试")
 }
 
 var gitScanSkipDirs = map[string]struct{}{
@@ -711,16 +557,6 @@ func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir
 	return false, "", nil
 }
 
-func projectShareOptions() string {
-	return fmt.Sprintf(
-		`slave,allow_other,auto_cache,dir_cache=yes,dcache_timeout=%d,entry_timeout=%d,attr_timeout=%d,negative_timeout=%d,nodev,nosuid,uid="$(id -u)",gid="$(id -g)"`,
-		sshfsDirCacheSeconds,
-		sshfsMetadataCacheSeconds,
-		sshfsMetadataCacheSeconds,
-		sshfsMetadataCacheSeconds,
-	)
-}
-
 type sharedProjects struct {
 	Paths         []string            `json:"paths"`
 	Groups        []core.ProjectGroup `json:"groups,omitempty"`
@@ -743,7 +579,7 @@ func (s *Service) ProjectShareCount() int {
 	return len(s.projectShares)
 }
 
-// ProjectMountModes returns the active mount transport ("virtiofs" or "sshfs")
+// ProjectMountModes returns the active mount transport ("virtiofs")
 // for each live shared project path.
 func (s *Service) ProjectMountModes() map[string]string {
 	s.mu.Lock()
@@ -761,46 +597,12 @@ func (s *Service) ProjectMountModes() map[string]string {
 			continue
 		default:
 		}
-		if share.virtiofs {
-			modes[p] = "virtiofs"
-		} else {
-			modes[p] = "sshfs"
-		}
+		modes[p] = "virtiofs"
 	}
 	if len(modes) == 0 {
 		return nil
 	}
 	return modes
-}
-
-// VirtioFSUpgradeAvailable reports whether the host supports native virtiofs
-// and at least one live shared project is currently mounted via fallback sshfs.
-func (s *Service) VirtioFSUpgradeAvailable() bool {
-	hasSSHFS := false
-	s.mu.Lock()
-	for _, share := range s.projectShares {
-		if share == nil || share.virtiofs {
-			continue
-		}
-		select {
-		case <-share.done:
-			continue
-		default:
-			hasSSHFS = true
-		}
-		if hasSSHFS {
-			break
-		}
-	}
-	supportsFn := s.supportsVirtioFSFn
-	s.mu.Unlock()
-	if !hasSSHFS {
-		return false
-	}
-	if supportsFn != nil {
-		return supportsFn()
-	}
-	return vm.SupportsVirtioFS(context.Background(), true)
 }
 
 func (s *Service) setProjectError(path string, err error) {

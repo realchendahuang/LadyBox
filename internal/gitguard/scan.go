@@ -27,7 +27,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
-// Spelling is dir as git spells it: the physical path, C:/... on Windows.
+// Spelling is dir as git spells it: the physical path.
 func Spelling(dir string) (string, bool) {
 	p, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -791,7 +791,7 @@ func Scan(ctx context.Context, shares []string, home string) *Result {
 // a name the shares cannot carry.
 func HooksName(rel string) (string, bool) {
 	name, _, _ := strings.Cut(rel, "/")
-	// Nothing JSON would escape on its way into Lima's config either.
+	// Nothing JSON would escape in the VM config either.
 	if rel == "." || name == "" || strings.ContainsAny(name, "\"\\\u2028\u2029") || strings.IndexFunc(name, unprintable) >= 0 || !utf8.ValidString(name) {
 		return "", false
 	}

@@ -31,7 +31,6 @@ import { useWindowVisibility } from "./window-visibility";
 export interface StorageRecoveryInfo {
   required?: boolean;
   error?: string;
-  repair_allowed?: boolean;
 }
 
 export interface EnvironmentStorageLocation {
@@ -88,12 +87,7 @@ function getErrorMessage(error: unknown): string {
 /** Returns whether a snapshot method uses copy-on-write cloning rather than a full copy. */
 export function isCowSnapshotMethod(method?: string): boolean {
   const normalized = (method || "").trim().toLowerCase();
-  return (
-    normalized === "apfs-clonefile" ||
-    normalized === "apfs-clone" ||
-    normalized === "ficlone" ||
-    normalized === "reflink"
-  );
+  return normalized === "apfs-clonefile" || normalized === "apfs-clone";
 }
 
 /** Maps backend snapshot cloning methods into natural Chinese labels without raw identifiers. */
@@ -322,11 +316,11 @@ export function EnvironmentStorage({
     activeQueryClient,
   );
 
-  const recoverMutation = useMutation<{ id: string }, Error, boolean>(
+  const recoverMutation = useMutation<{ id: string }, Error, void>(
     {
-      mutationFn: (repair) =>
+      mutationFn: () =>
         unwrapApi(
-          apiClient.POST("/api/environment/storage/recover", { body: { repair } }),
+          apiClient.POST("/api/environment/storage/recover", { body: {} }),
           "/environment/storage/recover",
           "POST",
         ),
@@ -431,9 +425,9 @@ export function EnvironmentStorage({
     });
   };
 
-  const recover = (repair: boolean) => {
+  const recover = () => {
     if (busy) return;
-    recoverMutation.mutate(repair);
+    recoverMutation.mutate();
   };
 
   const triggerVaultBounce = () => {
@@ -489,42 +483,16 @@ export function EnvironmentStorage({
               <SafetyMessage message={recovery.error} />
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className={BTN_QUIET}
-                disabled={busy}
-                onClick={() => recover(false)}
-              >
-                {recoverMutation.isPending && recoverMutation.variables === false && (
+              <button type="button" className={BTN_QUIET} disabled={busy} onClick={recover}>
+                {recoverMutation.isPending && (
                   <LoaderCircle
                     size={12}
                     className="spin motion-reduce:animate-none"
                     aria-hidden="true"
                   />
                 )}
-                {recoverMutation.isPending && recoverMutation.variables === false
-                  ? "正在恢复…"
-                  : "重试恢复"}
+                {recoverMutation.isPending ? "正在恢复…" : "重试恢复"}
               </button>
-              {recovery.repair_allowed && (
-                <button
-                  type="button"
-                  className={BTN_QUIET}
-                  disabled={busy}
-                  onClick={() => recover(true)}
-                >
-                  {recoverMutation.isPending && recoverMutation.variables === true && (
-                    <LoaderCircle
-                      size={12}
-                      className="spin motion-reduce:animate-none"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {recoverMutation.isPending && recoverMutation.variables === true
-                    ? "正在修复…"
-                    : "修复并恢复"}
-                </button>
-              )}
             </div>
           </div>
         ) : (

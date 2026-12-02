@@ -204,9 +204,6 @@ func (b *projectBridge) ProjectShareCount() int { return b.s.projectsSvc.Project
 func (b *projectBridge) ProjectMountModes() map[string]string {
 	return b.s.projectsSvc.ProjectMountModes()
 }
-func (b *projectBridge) VirtioFSUpgradeAvailable() bool {
-	return b.s.projectsSvc.VirtioFSUpgradeAvailable()
-}
 func (b *projectBridge) CLIWorkspace(raw string) string { return b.s.projectsSvc.CLIWorkspace(raw) }
 func (b *projectBridge) ConnectProject(workspace string, add bool) (string, error) {
 	return b.s.projectsSvc.ConnectProject(workspace, add)
@@ -295,8 +292,8 @@ func (b *accountBridge) ResolveActiveGuestAccount(id string) (string, error) {
 func (b *accountBridge) DiscoverableGuestIDs() ([]string, error) {
 	return b.s.accountsSvc.DiscoverableGuestIDs()
 }
-func (b *accountBridge) MatchGuestConfigAccount(configPath string, windows bool) (core.ClaudeSelection, string, bool) {
-	return b.s.accountsSvc.MatchGuestConfigAccount(configPath, windows)
+func (b *accountBridge) MatchGuestConfigAccount(configPath string) (core.ClaudeSelection, string, bool) {
+	return b.s.accountsSvc.MatchGuestConfigAccount(configPath)
 }
 func (b *accountBridge) AccountLabel(id string) string { return b.s.accountsSvc.AccountLabel(id) }
 func (b *accountBridge) DefaultClaudeSubject(ctx context.Context) string {

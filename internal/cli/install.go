@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"syscall"
 
@@ -23,13 +22,10 @@ import (
 
 // `install` puts agent-vm on the PATH: a link to this executable in
 // AGENT_VM_BIN_DIR (default ~/.local/bin), or a copy where links cannot be
-// made (Windows without the symlink privilege). Safe to re-run.
+// made. Safe to re-run.
 
 // binName is the file install makes.
 func binName() string {
-	if runtime.GOOS == "windows" {
-		return "agent-vm.exe"
-	}
 	return "agent-vm"
 }
 
@@ -127,7 +123,7 @@ func (e *app) earlier(link string) bool {
 			return true
 		}
 		_, err := os.Stat(link)
-		return errors.Is(err, fs.ErrNotExist) && (filepath.Base(t) == "agent-vm" || filepath.Base(t) == "agent-vm.exe")
+		return errors.Is(err, fs.ErrNotExist) && filepath.Base(t) == "agent-vm"
 	}
 	h := sha256Of(link)
 	return h != "" && h == strings.TrimSpace(e.state.Read(installedCopy))
@@ -135,8 +131,7 @@ func (e *app) earlier(link string) bool {
 
 var rcSourcesRe = regexp.MustCompile(`(?m)^[^#\n]*agent-vm\.sh`)
 
-// onPath reports whether dir is on PATH, compared as the file system does
-// (C:\x and c:/x/ are one folder on Windows).
+// onPath reports whether dir is on PATH, compared as the file system does.
 func onPath(dir string) bool {
 	norm := func(p string) string { return strings.TrimSuffix(paths.Host(p), "/") }
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
@@ -219,18 +214,12 @@ func (e *app) installCmd(ctx context.Context, args []string) int {
 		fmt.Fprintf(w, "Installed %s, a copy of %s (links are not allowed here: %v)\n", link, exe, serr)
 	}
 	if !onPath(dir) {
-		if paths.Windows() {
-			fmt.Fprintf(w, "%s is not on your PATH. Add it from PowerShell, then open a new terminal:\n  [Environment]::SetEnvironmentVariable('Path', '%s;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')\n",
-				dir, strings.ReplaceAll(dir, "'", "''"))
-		} else {
-			fmt.Fprintf(w, "%s is not on your PATH. Add this line to your shell rc:\n  export PATH=\"%s:$PATH\"\n", dir, dir)
-		}
+		fmt.Fprintf(w, "%s is not on your PATH. Add this line to your shell rc:\n  export PATH=\"%s:$PATH\"\n", dir, dir)
 	}
 	if rcSourcesUs() {
 		fmt.Fprintln(w, "Your shell rc still sources agent-vm.sh, which this agent-vm replaces: remove that line.")
 	}
 	fmt.Fprintf(w, "\nagent-vm %s installed.\n", version.Version)
-	// Looking only: installing must not move 0.2's VMs, which stops running ones.
 	if b, err := e.readOnlyBackend(); err == nil {
 		if base, err := b.Get(ctx, vmname.Template); err == nil && base != nil {
 			if _, err := os.Stat(e.state.Path(state.BaseVersion)); err == nil {
@@ -252,12 +241,10 @@ func (e *app) installCmd(ctx context.Context, args []string) int {
 var symlink = os.Symlink
 
 // symlinkUnsupported reports whether err says that links cannot be made
-// here (Windows without the privilege, a file system without them), where a
-// copy does the work, as opposed to a failure a copy would meet too (a
-// read-only folder, a full disk).
+// here (a file system without them), where a copy does the work, as opposed
+// to a failure a copy would meet too (a read-only folder, a full disk).
 func symlinkUnsupported(err error) bool {
-	const errPrivilegeNotHeld = syscall.Errno(1314) // Windows
-	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EPERM) || errors.Is(err, errPrivilegeNotHeld)
+	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EPERM)
 }
 
 // copyFile copies src to dst through a temporary file in dst's folder,

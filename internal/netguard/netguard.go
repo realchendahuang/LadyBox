@@ -1,8 +1,8 @@
 // Package netguard decides what a VM may reach on the network: the internet,
 // never this machine, its local networks or the other VMs (through this
 // machine's loopback, where their ports are forwarded), unless the user
-// allows it in ~/.agent-vm/network. It runs in the hostagent, where every
-// connection the guest opens is made (Lima's per-instance netstack).
+// allows it in ~/.agent-vm/network. It runs in the in-process VM netstack,
+// where every connection the guest opens is made.
 package netguard
 
 import (
@@ -226,7 +226,7 @@ func offHost(a netip.Addr, interfaceAddrs func() ([]net.Addr, error)) bool {
 }
 
 // Name reports whether the guest may resolve name: with Domains, those and
-// their subdomains only. That includes host.lima.internal and the VM's own
+// their subdomains only. That includes internal host aliases and the VM's own
 // name, which then get NXDOMAIN from the resolver.
 func (p *Policy) Name(name string) bool {
 	if p.Open || len(p.Domains) == 0 {

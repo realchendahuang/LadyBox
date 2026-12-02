@@ -95,7 +95,7 @@ func TestValidateRejectsUnsafeIdentity(t *testing.T) {
 }
 
 func TestNewForOSGatewayMACIsUnicastGloballyOrLocallyAdministered(t *testing.T) {
-	for _, osName := range []string{"linux", "darwin", "windows"} {
+	for _, osName := range []string{"linux", "linux/arm64", ""} {
 		identity, err := NewForOS(osName)
 		if err != nil {
 			t.Fatalf("%s: %v", osName, err)

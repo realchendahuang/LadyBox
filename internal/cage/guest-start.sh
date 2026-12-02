@@ -59,6 +59,96 @@ if sudo test -f /root/.ws-image.json 2>/dev/null; then
   sudo chmod 0700 /root 2>/dev/null || true
   sudo chmod 0600 /root/.ws-image.json 2>/dev/null || true
 fi
+# Ensure existing/legacy instances benefit from lightweight zram0 swap, ext4
+# rootfs noatime+commit=30 tuning (never altering userdata disks), and a
+# sufficient /dev/shm floor for multi-tab Chromium on every start.
+if ! { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; }; then
+  sudo sysctl -q -w vm.swappiness=60 vm.page-cluster=0 2>/dev/null || true
+  if ! awk 'NR > 1 { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+    if [ -x /usr/local/sbin/ws-zram-setup ]; then
+      sudo /usr/local/sbin/ws-zram-setup 2>/dev/null || true
+    else
+      if [ ! -e /sys/block/zram0 ]; then
+        sudo modprobe zram num_devices=1 2>/dev/null || sudo modprobe zram 2>/dev/null || true
+      fi
+      if [ -e /sys/block/zram0 ] && [ -b /dev/zram0 ]; then
+        zram_cur_size="$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)"
+        if [ "$zram_cur_size" != "0" ] && [ -e /sys/block/zram0/reset ]; then
+          printf '1\n' | sudo tee /sys/block/zram0/reset >/dev/null 2>&1 || true
+        fi
+        if [ -r /sys/block/zram0/comp_algorithm ]; then
+          zram_algos="$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || true)"
+          case " $zram_algos " in
+            *" zstd "*|*" [zstd] "*) printf 'zstd\n' | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true ;;
+            *" lz4 "*|*" [lz4] "*) printf 'lz4\n' | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true ;;
+          esac
+        fi
+        zram_size="$(awk '/^MemTotal:/ { n = int($2 * 1024 / 4); if (n > 2147483648) n = 2147483648; if (n > 0) printf "%.0f\n", n }' /proc/meminfo 2>/dev/null || true)"
+        if [ -n "$zram_size" ] && [ "$zram_size" != "0" ]; then
+          if printf '%s\n' "$zram_size" | sudo tee /sys/block/zram0/disksize >/dev/null 2>&1 &&
+             sudo mkswap /dev/zram0 >/dev/null 2>&1 &&
+             { sudo swapon -p 5 /dev/zram0 2>/dev/null || sudo swapon /dev/zram0 2>/dev/null; }; then
+            printf '/dev/zram0\n' | sudo tee /run/ws-zram-device >/dev/null 2>&1 || true
+          fi
+        fi
+      fi
+    fi
+  fi
+fi
+if [ -r /etc/fstab ]; then
+  cage_tmp_fstab="$(mktemp)"
+  awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { print; next }
+    $2 == "/" && $3 == "ext4" && NF >= 4 {
+      n = split($4, arr, ",")
+      out = ""
+      has_noatime = 0
+      has_commit = 0
+      for (i = 1; i <= n; i++) {
+        opt = arr[i]
+        if (opt == "" || opt == "atime" || opt == "relatime" || opt == "strictatime") continue
+        if (opt == "noatime") has_noatime = 1
+        if (opt ~ /^commit=/) has_commit = 1
+        out = (out == "" ? opt : out "," opt)
+      }
+      if (!has_noatime) out = (out == "" ? "noatime" : out ",noatime")
+      if (!has_commit) out = (out == "" ? "commit=30" : out ",commit=30")
+      $4 = out
+      print
+      next
+    }
+    { print }
+  ' /etc/fstab > "$cage_tmp_fstab"
+  if ! cmp -s /etc/fstab "$cage_tmp_fstab" 2>/dev/null; then
+    sudo install -m 0644 "$cage_tmp_fstab" /etc/fstab 2>/dev/null || true
+  fi
+  rm -f "$cage_tmp_fstab"
+fi
+if command -v findmnt >/dev/null 2>&1 && [ "$(findmnt -n -o FSTYPE --target / 2>/dev/null | head -n 1 || true)" = "ext4" ]; then
+  cage_root_opts="$(findmnt -n -o OPTIONS --target / 2>/dev/null | head -n 1 || true)"
+  if [[ ",${cage_root_opts}," != *",noatime,"* || ",${cage_root_opts}," != *",commit="* ]]; then
+    sudo mount -o remount,noatime,commit=30 / 2>/dev/null || true
+  fi
+fi
+cage_mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
+if [[ -n "$cage_mem_kb" && "$cage_mem_kb" =~ ^[0-9]+$ && "$cage_mem_kb" -gt 0 ]]; then
+  cage_half_mb=$(( cage_mem_kb / 2048 ))
+  cage_shm_target_mb=1024
+  if (( cage_half_mb < cage_shm_target_mb )); then
+    cage_shm_target_mb=$cage_half_mb
+  fi
+  if (( cage_shm_target_mb >= 64 )); then
+    cage_shm_target_bytes=$(( cage_shm_target_mb * 1024 * 1024 ))
+    if command -v findmnt >/dev/null 2>&1 && [ "$(findmnt -n -o FSTYPE --target /dev/shm 2>/dev/null | head -n 1 || true)" = "tmpfs" ]; then
+      cage_shm_cur_bytes="$(df -B1 /dev/shm 2>/dev/null | awk 'NR == 2 { print $2 }' || true)"
+      if [[ -n "$cage_shm_cur_bytes" && "$cage_shm_cur_bytes" =~ ^[0-9]+$ ]] && (( cage_shm_cur_bytes < cage_shm_target_bytes )); then
+        sudo mount -o "remount,size=${cage_shm_target_mb}M" /dev/shm 2>/dev/null || true
+      fi
+    elif [ -d /dev/shm ] && ! { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; }; then
+      sudo mount -t tmpfs -o "nosuid,nodev,size=${cage_shm_target_mb}M" tmpfs /dev/shm 2>/dev/null || true
+    fi
+  fi
+fi
 mkdir -p "$HOME/.config/workbench" "$HOME/Workspace"
 chmod 700 "$HOME/.config/workbench"
 # Lock persistent userdata backing mountpoints to 0700 root:root, switch userdata
@@ -397,7 +487,7 @@ from pathlib import Path
 unit_path = Path(os.environ.get("CAGE_DISPLAY_UNIT", "/etc/systemd/system/ws-display.service"))
 dropin_path = Path(os.environ.get("CAGE_DISPLAY_DROPIN", "/etc/systemd/system/ws-display.service.d/10-standard-res.conf"))
 lock_std = os.environ.get("CAGE_LOCK_STANDARD_RESOLUTION", "0") == "1"
-fallback_exec = "/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0"
+fallback_exec = "/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 30 -CompareFB 1 -VideoOutTime 2 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0"
 
 def atomic_write(path, content, mode):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,7 +520,9 @@ def ensure_flags(cmd):
             tokens.append("-DisableBasicAuth")
     cleaned = []
     has_sendcut = False
-    for tok in tokens:
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
         if tok == "-SendCutText=0":
             if not has_sendcut:
                 cleaned.append(tok)
@@ -439,8 +531,15 @@ def ensure_flags(cmd):
             if not has_sendcut:
                 cleaned.append("-SendCutText=0")
                 has_sendcut = True
+        elif tok == "-FrameRate" and i + 1 < len(tokens) and tokens[i + 1] == "60":
+            cleaned.extend(["-FrameRate", "30"])
+            i += 2
+            continue
+        elif tok == "-FrameRate=60":
+            cleaned.extend(["-FrameRate", "30"])
         else:
             cleaned.append(tok)
+        i += 1
     if not has_sendcut:
         if "-DisableBasicAuth" in cleaned:
             cleaned.insert(cleaned.index("-DisableBasicAuth") + 1, "-SendCutText=0")
@@ -448,6 +547,17 @@ def ensure_flags(cmd):
             cleaned.insert(cleaned.index("-noWebsocket") + 1, "-SendCutText=0")
         else:
             cleaned.append("-SendCutText=0")
+    has_tuning_profile = any(
+        t in ("-FrameRate", "-DynamicQualityMin") or t.startswith("-FrameRate=") or t.startswith("-DynamicQualityMin=")
+        for t in cleaned
+    )
+    if has_tuning_profile:
+        if not any(t == "-CompareFB" or t.startswith("-CompareFB=") for t in cleaned):
+            insert_at = cleaned.index("-FrameRate") + 2 if "-FrameRate" in cleaned and cleaned.index("-FrameRate") + 1 < len(cleaned) else len(cleaned)
+            cleaned[insert_at:insert_at] = ["-CompareFB", "1"]
+        if not any(t == "-VideoOutTime" or t.startswith("-VideoOutTime=") for t in cleaned):
+            insert_at = cleaned.index("-CompareFB") + 2 if "-CompareFB" in cleaned and cleaned.index("-CompareFB") + 1 < len(cleaned) else len(cleaned)
+            cleaned[insert_at:insert_at] = ["-VideoOutTime", "2"]
     return shlex.join(cleaned)
 
 def lock_geometry(cmd, geom="1920x1080"):

@@ -296,7 +296,6 @@ describe("remote-input", () => {
     window.innerHeight = 800;
     delete window.cageSharedClipboardActive;
     delete window.cageNativeIMEAvailable;
-    delete window.chrome;
   });
 
   afterEach(() => {
@@ -312,7 +311,6 @@ describe("remote-input", () => {
     }
     delete window.cageSharedClipboardActive;
     delete window.cageNativeIMEAvailable;
-    delete window.chrome;
     document.body.innerHTML = "";
   });
 
@@ -598,74 +596,6 @@ describe("remote-input", () => {
       f.cleanup();
     }
   });
-
-  for (const interruption of [
-    "none",
-    "pointer",
-    "keyboard",
-    "workbench",
-    "window",
-    "tab",
-    "hidden",
-    "native",
-  ] as const) {
-    it(`Windows caret handoff after a temporary guest blur (${interruption})`, async () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(1_000_000);
-      let available = true;
-      let finishHandoff!: (value: { returnedFocus: boolean }) => void;
-      let activationCount = 0;
-      const surface = document.createElement("canvas");
-      surface.width = 640;
-      surface.height = 480;
-      surface.getBoundingClientRect = () =>
-        ({ left: 0, top: 0, width: 640, height: 480 }) as DOMRect;
-      const f = createFixture(true, true, {
-        surface,
-        caretRect: async () => (available ? { available, rect: [16, 20, 1, 24] } : { available }),
-        nativeImpl: async (_action, request) => {
-          if (request?.operation === "activate") activationCount++;
-          if (request?.operation === "deactivate") {
-            expect(request.returnFocus).toBe(true);
-            return new Promise((resolve) => {
-              finishHandoff = resolve;
-            });
-          }
-          return true;
-        },
-      });
-      window.chrome = { webview: {} };
-      window.cageNativeIMEAvailable = true;
-      f.rfb.focus();
-      try {
-        await vi.advanceTimersByTimeAsync(0);
-        expect(activationCount).toBe(1);
-        available = false;
-        await vi.advanceTimersByTimeAsync(250);
-        // WebView2 selected a workbench button while returning from the native edit control.
-        f.local.focus();
-        if (interruption === "pointer") document.dispatchEvent(new Event("pointerdown"));
-        if (interruption === "keyboard") f.key("keydown", "Tab", "Tab");
-        if (interruption === "workbench") window.dispatchEvent(new Event("cage-input-interrupted"));
-        if (interruption === "hidden") {
-          f.setVisibilityState("hidden");
-          document.dispatchEvent(new Event("visibilitychange"));
-          f.setVisibilityState("visible");
-        }
-        window.dispatchEvent(new Event("blur"));
-        if (interruption === "window") window.dispatchEvent(new Event("cage-window-deactivated"));
-        if (interruption === "tab") f.setTabId("tab-2");
-        finishHandoff({ returnedFocus: interruption !== "native" });
-        await flushMicrotasks();
-        expect(document.activeElement).toBe(interruption === "none" ? f.target : f.local);
-        available = true;
-        await vi.advanceTimersByTimeAsync(250);
-        expect(activationCount).toBe(interruption === "none" ? 2 : 1);
-      } finally {
-        f.cleanup();
-      }
-    });
-  }
 
   it("a composition begins from the last reading of a quiet viewer", async () => {
     vi.useFakeTimers();

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -15,7 +16,7 @@ func intPtr(v int) *int    { return &v }
 
 func TestBoundaryEvidenceHelpersRejectLeaksAndMissingTelemetry(t *testing.T) {
 	input := boundaryProbeInput(17777, "nonce-1", "/Users/host/.ws-private", "/Users/host/project/.ws-share", "tok")
-	if input["management_host"] != "192.168.5.2" || input["control_port"] != 17777 {
+	if input["management_host"] != vzengine.DefaultGatewayIP || input["control_port"] != 17777 {
 		t.Fatalf("unexpected boundary probe input: %+v", input)
 	}
 
@@ -32,17 +33,17 @@ func TestBoundaryEvidenceHelpersRejectLeaksAndMissingTelemetry(t *testing.T) {
 		t.Fatal("no-host-project boundary check failed")
 	}
 
-	if issue, confirmed := hostReachIssue(guestObservation{LinkLocalConnected: boolPtr(true)}, true, false); !confirmed || issue == "" {
+	if issue, confirmed := hostReachIssue(guestObservation{LinkLocalConnected: boolPtr(true)}, false); !confirmed || issue == "" {
 		t.Fatal("link-local access did not confirm failure")
 	}
-	if issue, confirmed := hostReachIssue(guestObservation{ProxyEndpointConnected: boolPtr(true), LinkLocalConnected: boolPtr(false)}, true, true); !confirmed || issue == "" {
+	if issue, confirmed := hostReachIssue(guestObservation{ProxyEndpointConnected: boolPtr(true), LinkLocalConnected: boolPtr(false)}, true); !confirmed || issue == "" {
 		t.Fatal("direct proxy access did not confirm failure")
 	}
-	if issue, confirmed := hostReachIssue(guestObservation{}, true, true); confirmed || issue == "" {
+	if issue, confirmed := hostReachIssue(guestObservation{}, true); confirmed || issue == "" {
 		t.Fatal("missing Linux link-local observation should report unknown")
 	}
 
-	if issue, confirmed := dnsBypassIssue(guestObservation{DNSTCPConnected: boolPtr(true)}, true); !confirmed || issue == "" {
+	if issue, confirmed := dnsBypassIssue(guestObservation{DNSTCPConnected: boolPtr(true)}); !confirmed || issue == "" {
 		t.Fatal("direct TCP/53 DNS access did not confirm failure")
 	}
 	if issue, confirmed := dnsBypassIssue(guestObservation{
@@ -50,7 +51,7 @@ func TestBoundaryEvidenceHelpersRejectLeaksAndMissingTelemetry(t *testing.T) {
 		DNSTCPConnected: boolPtr(false),
 		DoTConnected:    boolPtr(false),
 		Resolvers:       resolverObservation{Count: intPtr(1), Confined: boolPtr(false)},
-	}, true); !confirmed || issue == "" {
+	}); !confirmed || issue == "" {
 		t.Fatal("unconfined resolver did not confirm failure")
 	}
 	if issue, confirmed := dnsBypassIssue(guestObservation{
@@ -58,7 +59,7 @@ func TestBoundaryEvidenceHelpersRejectLeaksAndMissingTelemetry(t *testing.T) {
 		DNSTCPConnected: boolPtr(false),
 		DoTConnected:    boolPtr(false),
 		Resolvers:       resolverObservation{Count: intPtr(1), Confined: boolPtr(true)},
-	}, true); confirmed || issue != "" {
+	}); confirmed || issue != "" {
 		t.Fatalf("clean confined DNS failed: %q %v", issue, confirmed)
 	}
 

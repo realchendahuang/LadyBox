@@ -74,9 +74,6 @@ func (s *start) ensureRunningLocked() error {
 		s.warnf("Error: %v", err)
 		return errStop
 	}
-	if !s.limaOverridesOK() {
-		return errStop
-	}
 	warnDomains(s.state, s.io.Stderr)
 	// Two VMs set to one port: the second would fail to start.
 	if o.SSHPort > 0 {
@@ -119,10 +116,10 @@ func (s *start) ensureRunningLocked() error {
 			return errStop
 		}
 	}
-	// A run interrupted while Lima made it leaves a folder without lima.yaml.
+	// A run interrupted during creation leaves a folder without vz.json or lima.yaml.
 	// Under the VM's lock: no other run is making it now.
 	if d := filepath.Join(LimaHome(s.state), s.name); isDirNoYAML(d) {
-		s.warnf("Detected partial VM state at %s (no lima.yaml): cleaning up.", d)
+		s.warnf("Detected partial VM state at %s (no vz.json or lima.yaml): cleaning up.", d)
 		if err := os.RemoveAll(d); err != nil {
 			s.warnf("Error: could not remove %s:\n%v", d, err)
 			return errStop
@@ -130,7 +127,7 @@ func (s *start) ensureRunningLocked() error {
 	}
 	inst, err := s.get(s.name)
 	if err != nil {
-		s.warnf("Error: could not query Lima: %v", err)
+		s.warnf("Error: could not query VM backend: %v", err)
 		return errStop
 	}
 	// Existing VMs have their own disks and do not need the template to run.
@@ -138,7 +135,7 @@ func (s *start) ensureRunningLocked() error {
 	if inst == nil || o.Reset {
 		base, err := s.get(vmname.Template)
 		if err != nil {
-			s.warnf("Error: could not query Lima: %v", err)
+			s.warnf("Error: could not query VM backend: %v", err)
 			return errStop
 		}
 		if s.configErr(base) {
@@ -161,16 +158,15 @@ func (s *start) ensureRunningLocked() error {
 	if !o.Reset && s.configErr(inst) {
 		return errStop
 	}
-	// Lima's hostagent died under it: the VM is cut off, and blocks its next
-	// start.
+	// The hostagent died under it: the VM is cut off, and blocks its next start.
 	if inst != nil && inst.Orphaned {
-		s.warnf("Warning: VM '%s' was left running without Lima's host agent, cut off: stopping it.", s.name)
+		s.warnf("Warning: VM '%s' was left running without its host agent, cut off: stopping it.", s.name)
 		if !s.stopVM(s.ctx, s.name) {
 			s.warnf("Error: could not stop VM '%s'. See '%s list'.", s.name, Command)
 			return errStop
 		}
 		if inst, err = s.get(s.name); err != nil {
-			s.warnf("Error: could not query Lima: %v", err)
+			s.warnf("Error: could not query VM backend: %v", err)
 			return errStop
 		}
 	}
@@ -180,17 +176,6 @@ func (s *start) ensureRunningLocked() error {
 			return errStop
 		}
 		inst = nil
-	}
-
-	// 0.1.0 recorded no version for its bases, and their VMs have no sshfs,
-	// which the shares need; 0.2 migrated them in place.
-	if inst != nil && !o.Scratch && !exists(s.state.Marker(state.BuiltByOf, s.name)) && !exists(s.state.Marker(state.SSHFSOf, s.name)) {
-		if isLadyBoxMode() {
-			s.warnf("Error: VM '%s' comes from an older base without the sshfs its shares need. Run '%s setup' to rebuild the base VM.", s.name, Command)
-		} else {
-			s.warnf("Error: VM '%s' comes from a base built by agent-vm 0.1.0, without the sshfs its shares need. Run '%s setup', then '%s --reset <command>' here.", s.name, Command, Command)
-		}
-		return errStop
 	}
 
 	isNew := inst == nil
@@ -206,20 +191,13 @@ func (s *start) ensureRunningLocked() error {
 			return errStop
 		}
 		s.created = true
-		for _, k := range []string{state.BuiltByOf, state.SSHFSOf} {
-			os.Remove(s.state.Marker(k, s.name))
-		}
+		os.Remove(s.state.Marker(state.BuiltByOf, s.name))
 		if marks.builtBy != nil {
 			if err := s.state.Write(state.BuiltByOf+s.name, marks.builtBy); err != nil {
 				s.warnf("Error: could not record which %s built the base of VM '%s': %v", Command, s.name, err)
 				s.dropNew()
 				return errStop
 			}
-		} else if s.protect {
-			// 0.1.0's bases have no sshfs for the protected shares.
-			s.warnf("Error: the base VM was built by agent-vm 0.1.0, without what the shares that keep .git read-only need. Run '%s setup' to build a new one.", Command)
-			s.dropNew()
-			return errStop
 		}
 		// Configured before its first start. A clone that could not be holds
 		// nothing yet: it goes, and the next run starts over.
@@ -265,12 +243,11 @@ func (s *start) ensureRunningLocked() error {
 		}
 	}
 
-	// The shares Lima has, against those asked: a stopped VM is changed
-	// before it boots, so nothing starting with it gets a writable window; a
-	// running one keeps its shares until stopped, or is offered a restart.
+	// The shares configured for the VM against those asked: a stopped VM is
+	// changed before it boots; a running one keeps its shares until stopped.
 	wasRunning := s.running()
 	if inst, err = s.get(s.name); err != nil || inst == nil {
-		s.warnf("Error: could not query Lima: %v", err)
+		s.warnf("Error: could not query VM backend: %v", err)
 		return errStop
 	}
 	want, _, wantType := s.desiredMounts(wantWritable)
@@ -286,45 +263,8 @@ func (s *start) ensureRunningLocked() error {
 			return errStop
 		}
 	}
-	wasProtected := len(inst.Mounts) > 0 && unprotected(inst, nil) == ""
-	gitStale := !o.Scratch && wasProtected != s.protect
-	namesStale := s.protect && wasProtected && unprotected(inst, s.names) != ""
 	stale := sharesDiffer(inst, want, wantType)
-	if !o.ReadOnly && wasRunning && s.protect && (gitStale || namesStale) {
-		if gitStale {
-			s.warnf("Warning: VM '%s' is running with .git writable, so the agent can still write .git.", s.name)
-		} else {
-			s.warnf("Warning: VM '%s' runs with an older list of read-only names (it needs %s), so the agent can still write the new ones.", s.name, strings.Join(s.names, ", "))
-		}
-		if _, off := s.promptsDisabledBy(); !off && s.ui.CanAsk() && s.ui.AskYN("Restart it now to apply them? Sessions using it are cut.", true) {
-			if err := s.stopToChange(); err != nil {
-				return err
-			}
-			wasRunning = false
-		} else if !s.confirmUnsafe() {
-			s.warnf("Aborted. '%s stop', then run again.", Command)
-			return errStop
-		}
-	}
-	switch {
-	case gitStale && wasRunning && !s.protect:
-		s.warnf("Note: VM '%s' keeps .git read-only until it stops.", s.name)
-	case !wasRunning && stale:
-		switch {
-		case gitStale && s.protect:
-			fmt.Fprintf(s.io.Stdout, "Making every .git read-only for VM '%s'...\n", s.name)
-		case gitStale:
-			if cageWritableGit() {
-				fmt.Fprintf(s.io.Stdout, "Enabling Git writes in LadyBox projects for VM '%s'...\n", s.name)
-			} else {
-				s.warnf("Making .git writable for VM '%s' (%s)...", s.name, map[bool]string{true: "--unsafe-writable-git", false: "AGENT_VM_UNSAFE_WRITABLE_GIT=1"}[o.UnsafeWritableGit])
-			}
-		case namesStale:
-			fmt.Fprintf(s.io.Stdout, "Making %s read-only for VM '%s'...\n", strings.Join(s.names, ", "), s.name)
-		}
-		if gitStale || namesStale {
-			fmt.Fprint(s.io.Stdout, s.notes)
-		}
+	if !wasRunning && stale {
 		if !isNew {
 			switch {
 			case !wantWritable && !allReadOnly(inst):
@@ -351,23 +291,12 @@ func (s *start) boot() error {
 	if err := s.beforeBoot(); err != nil {
 		return err
 	}
-	// Existing environments also require KVM. Otherwise Lima silently falls
-	// back to software emulation after a host loses virtualization support.
-	if !skipPrereqs && !host.LinuxPrereqs(s.io.Stderr) {
-		return errStop
-	}
-	// Windows: QEMU's folder on PATH (winget does not put it there), for the
-	// hostagent this starts.
-	if !host.WindowsPrereqs(s.io.Stdout, s.io.Stderr) {
-		return errStop
-	}
 	fmt.Fprintf(s.io.Stdout, "Starting VM '%s'...\n", s.name)
 	b, _ := s.backend()
 	var log bytes.Buffer
 	if err := s.startVM(s.ctx, b, s.name, &log); err != nil {
 		ha := paths.Host(filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
-		s.warnf("Error: Failed to start VM '%s'.\n--- Lima's output ---\n%s%v\nFull log: %s", s.name, log.String(), err, ha)
-		host.WindowsStartHint(s.io.Stderr, ha)
+		s.warnf("Error: Failed to start VM '%s'.\n--- VM output ---\n%s%v\nFull log: %s", s.name, log.String(), err, ha)
 		return errStop
 	}
 	s.recordPolicy()
@@ -467,7 +396,7 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		if probe = s.probe(guest, payload, guestEnv, guestRuntime); probe.writable != want {
 			switch {
 			case probe.writable == "lost":
-				s.warnf("Error: the project share did not mount in VM '%s':\n  %s\nLima's log: %s", s.name, s.dir, filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
+				s.warnf("Error: the project share did not mount in VM '%s':\n  %s\nVM log: %s", s.name, s.dir, filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
 			case wantWritable:
 				if isLadyBoxMode() {
 					s.warnf("Error: project directory is still not writable inside the VM:\n  %s\nThe host mount failed to attach. Run '%s stop' and restart the environment.", s.dir, Command)
@@ -480,12 +409,11 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 			return errStop
 		}
 	}
-	// --readonly is claimed once every share Lima has is read-only: the
-	// builtin SFTP server enforces it on the host.
+	// --readonly is claimed once every VirtioFS share is read-only on the host.
 	if o.ReadOnly {
 		inst, _ := s.get(s.name)
 		if inst == nil {
-			s.warnf("Error: --readonly cannot hold: could not read Lima's config for VM '%s'.", s.name)
+			s.warnf("Error: --readonly cannot hold: could not read VM config for '%s'.", s.name)
 			return errStop
 		}
 		why := notReadOnly(inst)

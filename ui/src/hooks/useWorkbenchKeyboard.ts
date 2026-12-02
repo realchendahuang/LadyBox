@@ -176,7 +176,6 @@ export function useWorkbenchKeyboard({
       }
       const action = typeof data.action === "string" ? data.action : "";
       if (!action) return;
-      window.dispatchEvent(new Event("cage-input-interrupted"));
       if (action === "settings") {
         const liveOverlay = useOverlayStore.getState();
         const liveWorkbench = useWorkbenchStore.getState();
@@ -267,8 +266,6 @@ export function useWorkbenchKeyboard({
     };
 
     const key = (event: KeyboardEvent) => {
-      // Workbench shortcuts can stop the event before remote input sees it.
-      window.dispatchEvent(new Event("cage-input-interrupted"));
       if (document.querySelector("[data-environment-dialog]") || !primaryModifier(event)) return;
       const k = event.key.toLowerCase();
       const plainMod = !event.shiftKey && !event.altKey;
@@ -373,7 +370,6 @@ export function useWorkbenchKeyboard({
     };
 
     const handleWorkbenchAction = async (command: string): Promise<boolean | undefined> => {
-      window.dispatchEvent(new Event("cage-input-interrupted"));
       if (command === "zoomIn" || command === "zoomOut" || command === "zoomReset") {
         // Defer to native shell pageZoom.
         return false;

@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -147,9 +146,6 @@ func TestMaintenanceClosesTLSConnectionsAndRefusesBusinessHosts(t *testing.T) {
 }
 
 func TestMaintenanceScriptUsesPrivateTemporaryConfiguration(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the installer Bash script runs in the Linux guest, not the Windows host")
-	}
 	shell, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash not available")
@@ -170,17 +166,16 @@ printf '%s' "$CAGE_APT_CONFIG"
 }
 
 func TestOfflineGuestScriptStripsProxyEnvAndRunMaintenanceRequiresProxy(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		if shell, err := exec.LookPath("bash"); err == nil {
-			command := exec.Command(shell, "-se")
-			command.Env = append(os.Environ(),
-				"HTTP_PROXY=http://127.0.0.1:9999",
-				"HTTPS_PROXY=http://127.0.0.1:9999",
-				"ALL_PROXY=socks5://127.0.0.1:9999",
-				"CAGE_INSTALL_PROXY=http://cage-install:secret@127.0.0.1:18961",
-				"CAGE_APT_CONFIG=/tmp/bad.conf",
-			)
-			command.Stdin = strings.NewReader(offlineGuestScript(`test -z "${HTTP_PROXY:-}"
+	if shell, err := exec.LookPath("bash"); err == nil {
+		command := exec.Command(shell, "-se")
+		command.Env = append(os.Environ(),
+			"HTTP_PROXY=http://127.0.0.1:9999",
+			"HTTPS_PROXY=http://127.0.0.1:9999",
+			"ALL_PROXY=socks5://127.0.0.1:9999",
+			"CAGE_INSTALL_PROXY=http://cage-install:secret@127.0.0.1:18961",
+			"CAGE_APT_CONFIG=/tmp/bad.conf",
+		)
+		command.Stdin = strings.NewReader(offlineGuestScript(`test -z "${HTTP_PROXY:-}"
 test -z "${HTTPS_PROXY:-}"
 test -z "${ALL_PROXY:-}"
 test -z "${CAGE_INSTALL_PROXY:-}"
@@ -188,13 +183,12 @@ test -z "${CAGE_APT_CONFIG:-}"
 test "$(umask)" = 0022
 printf 'offline-ok'
 `))
-			out, err := command.Output()
-			if err != nil {
-				t.Fatalf("offlineGuestScript failed: %v", err)
-			}
-			if string(out) != "offline-ok" {
-				t.Fatalf("unexpected offlineGuestScript output: %q", string(out))
-			}
+		out, err := command.Output()
+		if err != nil {
+			t.Fatalf("offlineGuestScript failed: %v", err)
+		}
+		if string(out) != "offline-ok" {
+			t.Fatalf("unexpected offlineGuestScript output: %q", string(out))
 		}
 	}
 

@@ -47,7 +47,7 @@ func ProjectRel(dir, target string) (string, bool) {
 	if err != nil || pdir == "" {
 		return "", false
 	}
-	// From the root: "", or the drive on Windows ("C:").
+	// Start from the filesystem root.
 	root := paths.Root(target)
 	cur, hops := strings.TrimSuffix(root, "/"), 0
 	rest := strings.TrimPrefix(target, root) + "/"

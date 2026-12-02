@@ -69,8 +69,8 @@ test "$(cage_semver_to_dpkg '2.103.3')" = '2.103.3'
 	}
 }
 
-func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
-	p, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", WorkHome: "/home/projects", BrowserHome: "/home/browsing", GPUBackend: "virgl", GraphicsBackend: "opengl"})
+func TestCustomHomesAndOpenGLGraphics(t *testing.T) {
+	p, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", WorkHome: "/home/projects", BrowserHome: "/home/browsing", GraphicsBackend: "opengl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +80,7 @@ func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
 		t.Fatal("initial browser account does not use the selected home")
 	}
 	for name, script := range map[string]string{"setup": c.SetupScript(), "start": c.StartScript()} {
-		dependencies := strings.Index(script, "apt-get install -y --no-install-recommends openbox")
-		dri := strings.Index(script, "# CAGE_VIRGL_SETUP")
-		if dependencies < 0 || dri <= dependencies {
-			t.Fatalf("%s checks DRI3 before installing KasmVNC", name)
-		}
-		for _, want := range []string{"/home/projects", "/home/browsing", "--use-angle=gl", "/usr/bin/Xkasmvnc :77 -hw3d -drinode /dev/dri/renderD128"} {
+		for _, want := range []string{"/home/projects", "/home/browsing", "--use-angle=gl"} {
 			if !strings.Contains(script, want) {
 				t.Fatalf("%s misses the configured graphics/home path %q", name, want)
 			}

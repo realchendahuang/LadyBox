@@ -22,10 +22,8 @@ import {
   useState,
 } from "react";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
-import { VirtiofsUpgradeCard } from "../../components/VirtiofsUpgradeCard";
 import { isKeyboardModality } from "../../focus-modality";
 import { BTN_ICON } from "../../panel-ui";
-import { shortcut } from "../../platform";
 import { useIdeStore } from "../../stores/ide";
 import { projectName } from "../../workspace-state";
 import { ProviderIconBadge } from "../providers/providerIcons";
@@ -110,11 +108,7 @@ export interface IdeSidebarProps {
   providerSwitching?: boolean;
   sessionsLoading?: boolean;
   sessionsError?: string;
-  running?: boolean;
   busy?: boolean;
-  projectMountModes?: Readonly<Record<string, string>>;
-  virtiofsUpgradeAvailable?: boolean;
-  onRestartEnvironment?: () => Promise<void> | void;
   onNewConversation: (project?: string) => void;
   onSelectProject: (project: string) => void;
   onSelectSession: (project: string, sessionId: string) => void;
@@ -147,10 +141,7 @@ export function IdeSidebar({
   providerSwitching = false,
   sessionsLoading = false,
   sessionsError = "",
-  running = true,
   busy = false,
-  virtiofsUpgradeAvailable = false,
-  onRestartEnvironment,
   onNewConversation,
   onSelectProject,
   onSelectSession,
@@ -262,7 +253,7 @@ export function IdeSidebar({
           className="claude-spring-press w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-md border border-ds-card-border bg-paper dark:bg-chrome text-strong text-sm font-medium hover:enabled:bg-hover disabled:opacity-45 disabled:cursor-default cursor-[var(--control-cursor,pointer)]"
           disabled={busy || !activeProject}
           onClick={() => onNewConversation()}
-          title={activeProject ? shortcut("新建对话 ⌘N") : "请先添加工作项目"}
+          title={activeProject ? "新建对话 ⌘N" : "请先添加工作项目"}
         >
           <span className="flex items-center gap-2 min-w-0">
             <MessageSquarePlus
@@ -273,9 +264,7 @@ export function IdeSidebar({
             />
             <span className="truncate">新建对话</span>
           </span>
-          <kbd className="text-2xs text-subtle font-mono tabular-nums font-normal shrink-0">
-            {shortcut("⌘N").split(" ").at(-1)}
-          </kbd>
+          <kbd className="text-2xs text-subtle font-mono tabular-nums font-normal shrink-0">⌘N</kbd>
         </button>
       </div>
 
@@ -516,10 +505,6 @@ export function IdeSidebar({
             </button>
           )}
         </div>
-
-        {running && !busy && virtiofsUpgradeAvailable && (
-          <VirtiofsUpgradeCard busy={busy} onRestart={onRestartEnvironment} />
-        )}
       </div>
 
       {projectMenu && (
@@ -847,7 +832,7 @@ export function IdeSidebar({
           className="w-full flex items-center justify-between min-h-control-sm h-control-sm px-2 gap-2 border-0 rounded-md bg-transparent text-xs text-ink transition-colors duration-[60ms] hover:bg-hover cursor-[var(--control-cursor,pointer)]"
           onClick={onOpenSettings}
           aria-label="设置"
-          title={shortcut("设置 ⌘,")}
+          title="设置 ⌘,"
         >
           <span className="flex items-center gap-2 min-w-0">
             <Settings
@@ -858,9 +843,7 @@ export function IdeSidebar({
             />
             <span className="truncate">设置</span>
           </span>
-          <kbd className="text-2xs text-subtle font-mono tabular-nums font-normal shrink-0">
-            {shortcut("⌘,").split(" ").at(-1)}
-          </kbd>
+          <kbd className="text-2xs text-subtle font-mono tabular-nums font-normal shrink-0">⌘,</kbd>
         </button>
       </div>
     </aside>

@@ -12,7 +12,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
-var hostUserHomePathRe = regexp.MustCompile(`^/(?:Users|home|[a-z]/Users)/([^/]+)(/.*)?$`)
+var hostUserHomePathRe = regexp.MustCompile(`^/(?:Users|home)/([^/]+)(/.*)?$`)
 
 // IsRedactedHomePath reports whether hostDirectory sits under a host user's home
 // directory outside system temp folders and should use a redacted guest path.

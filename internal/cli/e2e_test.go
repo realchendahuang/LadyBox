@@ -1,4 +1,4 @@
-//go:build e2e && !windows
+//go:build e2e
 
 package cli
 
@@ -52,7 +52,6 @@ func TestE2E(t *testing.T) {
 	os.Unsetenv("GIT_CONFIG_GLOBAL")
 	os.Unsetenv("XDG_CONFIG_HOME")
 	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[safe]\n\tbareRepository = explicit\n"), 0o644)
-	skipPrereqs = true // for hosts without KVM: QEMU emulates
 
 	run := func(dir string, args ...string) (int, string) {
 		t.Helper()
@@ -159,7 +158,7 @@ func TestE2E(t *testing.T) {
 		return driver
 	}
 	orphaned := orphan() != 0
-	if code, out := run(proj, "run", "true"); code != 0 || orphaned != strings.Contains(out, "left running without Lima's host agent") {
+	if code, out := run(proj, "run", "true"); code != 0 || orphaned != strings.Contains(out, "left running without its host agent") {
 		t.Errorf("run on an orphaned VM: %d %s", code, out)
 	}
 	driver := orphan()

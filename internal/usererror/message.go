@@ -13,7 +13,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"syscall"
 	"unicode"
@@ -88,7 +87,7 @@ func Reason(err error) string {
 		return "系统拒绝访问所需文件或目录"
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
 		return "所需文件或程序不存在"
-	case errors.Is(err, syscall.ENOSPC) || runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(112)) || errors.Is(err, syscall.Errno(39))):
+	case errors.Is(err, syscall.ENOSPC):
 		return "磁盘剩余空间不足"
 	case errors.Is(err, syscall.EROFS):
 		return "目标磁盘为只读，无法写入"

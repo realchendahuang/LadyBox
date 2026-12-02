@@ -388,8 +388,8 @@ func TestDiagnosticGuestOutputLimitAllowsOver64KiBJSONAndBoundsExcess(t *testing
 	// 1. A ~120 KiB diagnostic JSON payload (exceeding the 64 KiB standard GuestControl limit)
 	// must be rejected by defaultGuestControlLimit and accepted by diagnosticGuestControlLimit.
 	payloadGen := `import json, sys
-units = {u: "active" for u in ("ws-ide", "ws-display", "ws-window-manager", "ws-browser", "ws-audio", "lima-guestagent")}
-logs = "\n".join(f"=== {u} ===\n" + ("2026-11-30T05:00:00Z ok line\n" * 700) for u in ("ws-ide", "ws-display", "ws-window-manager", "ws-browser", "ws-audio", "lima-guestagent"))
+units = {u: "active" for u in ("ws-ide", "ws-display", "ws-window-manager", "ws-browser", "ws-audio", "ws-sessiond")}
+logs = "\n".join(f"=== {u} ===\n" + ("2026-11-30T05:00:00Z ok line\n" * 700) for u in ("ws-ide", "ws-display", "ws-window-manager", "ws-browser", "ws-audio", "ws-sessiond"))
 sys.stdout.buffer.write(json.dumps({"units": units, "logs": logs}).encode("utf-8"))`
 
 	if _, err := runBoundedCommandOutput(exec.Command("python3", "-c", payloadGen), defaultGuestControlLimit); err == nil {
@@ -483,7 +483,7 @@ subprocess.run = _fake_run
 				t.Fatalf("output is not valid JSON (%d bytes): %v", len(raw), err)
 			}
 			logs, units := parseGuestDiagnosticOutput(raw)
-			for _, u := range []string{"ws-ide", "ws-display", "ws-window-manager", "ws-browser", "ws-audio", "lima-guestagent"} {
+			for _, u := range []string{"ws-ide", "ws-display", "ws-window-manager", "ws-browser", "ws-audio", "ws-sessiond"} {
 				if units[u] != "active" {
 					t.Fatalf("missing or corrupted unit state for %s: %+v", u, units)
 				}

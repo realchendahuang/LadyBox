@@ -24,22 +24,11 @@ func (f FileMount) Line() string {
 	return strings.Join([]string{f.Src, f.Staging, f.BindSrc, f.BindDst}, "|")
 }
 
-// CacheOn is sshfs's cache mode asked from the shell: on with
-// AGENT_VM_SSHFS_CACHE=1, never from the project. With it, a file the host
-// adds, deletes or extends shows as it was for up to 20 seconds, and an
-// agent writing back what it read would undo the host's change; it is off
-// on the writable shares otherwise.
-func CacheOn() bool { return os.Getenv("AGENT_VM_SSHFS_CACHE") == "1" }
-
 // Shares is what Build is given.
 type Shares struct {
 	VM       string
-	Dir      string // the project
-	Writable bool   // false for --readonly, every share
-	// Names are read-only on every share (none with .git left writable).
-	// Every share is served by the builtin SFTP server: the one confined to
-	// its folder (vm.Confined).
-	Names    []string
+	Dir      string  // the project
+	Writable bool    // false for --readonly, every share
 	Entries  []Entry // see Entries
 	StateDir string  // where single files are staged
 	Warn     io.Writer
@@ -50,15 +39,7 @@ type Shares struct {
 // writable volume holding the project would be a second way to write it).
 func Build(s Shares) ([]vm.Mount, []FileMount) {
 	w := func(format string, a ...any) { fmt.Fprintf(s.Warn, format+"\n", a...) }
-	opts := func(writable bool) *vm.SSHFS {
-		o := &vm.SSHFS{SFTPDriver: "builtin", ReadonlyNames: append([]string(nil), s.Names...)}
-		if writable && !CacheOn() {
-			off := false
-			o.Cache = &off
-		}
-		return o
-	}
-	out := []vm.Mount{{Location: s.Dir, MountPoint: paths.Guest(s.Dir), Writable: s.Writable, SSHFS: opts(s.Writable)}}
+	out := []vm.Mount{{Location: s.Dir, MountPoint: paths.Guest(s.Dir), Writable: s.Writable}}
 	var files []FileMount
 	idx := 0
 	for _, e := range s.Entries {
@@ -88,7 +69,7 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 				bind = paths.Guest(e.Src)
 			}
 			files = append(files, FileMount{Src: e.Src, Staging: staged, BindSrc: mp + "/" + filepath.Base(e.Src), BindDst: bind})
-			out = append(out, vm.Mount{Location: dir, MountPoint: mp, SSHFS: opts(false)})
+			out = append(out, vm.Mount{Location: dir, MountPoint: mp})
 			idx++
 			continue
 		}
@@ -108,7 +89,7 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 		if mp == "" {
 			mp = paths.Guest(e.Src)
 		}
-		out = append(out, vm.Mount{Location: e.Src, MountPoint: mp, Writable: writable, SSHFS: opts(writable)})
+		out = append(out, vm.Mount{Location: e.Src, MountPoint: mp, Writable: writable})
 	}
 	return out, files
 }

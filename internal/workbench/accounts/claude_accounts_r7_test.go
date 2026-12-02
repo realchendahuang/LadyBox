@@ -3,7 +3,6 @@ package accounts
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/host"
@@ -13,35 +12,33 @@ func TestLoadClaudeAccountsChecksPrivateFileAndSameFileQuarantine(t *testing.T) 
 	h := newTestHarness(t)
 	acctPath := filepath.Join(h.runtime.Profile(), "claude-accounts.json")
 
-	// 1. World-readable claude-accounts.json must be rejected without quarantining (Unix).
-	if runtime.GOOS != "windows" {
-		if err := os.WriteFile(acctPath, []byte(`{"accounts":[]}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.svc.loadClaudeAccounts(); err == nil {
-			t.Fatal("loadClaudeAccounts accepted world-readable 0644 file")
-		}
-		if matches, _ := filepath.Glob(acctPath + ".corrupt.*"); len(matches) != 0 {
-			t.Fatalf("world-readable file should not be quarantined: %v", matches)
-		}
-		_ = os.Remove(acctPath)
-
-		// 2. Symlink claude-accounts.json must be rejected without quarantining.
-		target := filepath.Join(h.runtime.Profile(), "real-accounts.json")
-		if err := os.WriteFile(target, []byte(`{`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, acctPath); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.svc.loadClaudeAccounts(); err == nil {
-			t.Fatal("loadClaudeAccounts accepted symlink")
-		}
-		if _, err := os.Lstat(acctPath); err != nil {
-			t.Fatalf("symlink was unexpectedly removed: %v", err)
-		}
-		_ = os.Remove(acctPath)
+	// 1. World-readable claude-accounts.json must be rejected without quarantining.
+	if err := os.WriteFile(acctPath, []byte(`{"accounts":[]}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := h.svc.loadClaudeAccounts(); err == nil {
+		t.Fatal("loadClaudeAccounts accepted world-readable 0644 file")
+	}
+	if matches, _ := filepath.Glob(acctPath + ".corrupt.*"); len(matches) != 0 {
+		t.Fatalf("world-readable file should not be quarantined: %v", matches)
+	}
+	_ = os.Remove(acctPath)
+
+	// 2. Symlink claude-accounts.json must be rejected without quarantining.
+	target := filepath.Join(h.runtime.Profile(), "real-accounts.json")
+	if err := os.WriteFile(target, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, acctPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.loadClaudeAccounts(); err == nil {
+		t.Fatal("loadClaudeAccounts accepted symlink")
+	}
+	if _, err := os.Lstat(acctPath); err != nil {
+		t.Fatalf("symlink was unexpectedly removed: %v", err)
+	}
+	_ = os.Remove(acctPath)
 
 	// 3. SameFile guard: quarantineCorruptAccountsJSON must not clobber a concurrently replaced valid file.
 	if err := os.WriteFile(acctPath, []byte(`{`), 0o600); err != nil {

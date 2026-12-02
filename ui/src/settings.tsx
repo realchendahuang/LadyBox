@@ -45,7 +45,6 @@ import {
   SWITCH_BASE,
   useActiveQueryClient,
 } from "./panel-helpers";
-import { isMac, shortcut } from "./platform";
 import type { ProxySettingsStatus } from "./proxy-settings";
 import { SafetyMessage } from "./safety-message";
 import { canonicalExitPolicy } from "./safety-state";
@@ -221,9 +220,7 @@ const PRESET_BROWSER_LANGUAGES: ReadonlyArray<readonly [string, string]> = [
 
 export interface WorkbenchShortcutItem {
   label: string;
-  mac: string;
-  nonMac?: string;
-  macOnly?: boolean;
+  keyText: string;
 }
 
 export interface WorkbenchShortcutGroup {
@@ -237,49 +234,41 @@ export const WORKBENCH_SHORTCUT_GROUPS: ReadonlyArray<WorkbenchShortcutGroup> = 
     scope: "common",
     title: "通用",
     items: [
-      { label: "打开 / 关闭设置", mac: "⌘," },
-      { label: "搜索设置", mac: "⌘K" },
-      { label: "显示 / 隐藏侧栏", mac: "⌘B" },
-      { label: "打开项目", mac: "⌘O" },
-      { label: "缩放（放大 / 缩小 / 重置）", mac: "⌘±0", nonMac: "Ctrl++ / - / 0" },
-      { label: "关闭窗口（保留环境）", mac: "⇧⌘W", macOnly: true },
-      { label: "重载应用界面", mac: "⌥⌘R", macOnly: true },
+      { label: "打开 / 关闭设置", keyText: "⌘," },
+      { label: "搜索设置", keyText: "⌘K" },
+      { label: "显示 / 隐藏侧栏", keyText: "⌘B" },
+      { label: "打开项目", keyText: "⌘O" },
+      { label: "缩放（放大 / 缩小 / 重置）", keyText: "⌘±0" },
+      { label: "关闭窗口（保留环境）", keyText: "⇧⌘W" },
+      { label: "重载应用界面", keyText: "⌥⌘R" },
     ],
   },
   {
     scope: "workspace",
     title: "工作区与内置终端",
     items: [
-      { label: "新建对话", mac: "⌘N" },
-      { label: "切换完整 IDE / 纯净对话", mac: "⌘⇧E" },
-      { label: "显示 / 隐藏内置终端", mac: "⌘J" },
-      { label: "新建内置终端", mac: "⌘⇧↵" },
+      { label: "新建对话", keyText: "⌘N" },
+      { label: "切换完整 IDE / 纯净对话", keyText: "⌘⇧E" },
+      { label: "显示 / 隐藏内置终端", keyText: "⌘J" },
+      { label: "新建内置终端", keyText: "⌘⇧↵" },
     ],
   },
   {
     scope: "browser",
     title: "隔离浏览器抽屉",
     items: [
-      { label: "新建网页", mac: "⌘T" },
-      { label: "新建无痕网页", mac: "⌘⇧N" },
-      { label: "聚焦地址栏", mac: "⌘L" },
-      { label: "刷新当前网页", mac: "⌘R" },
-      { label: "关闭当前网页", mac: "⌘W" },
+      { label: "新建网页", keyText: "⌘T" },
+      { label: "新建无痕网页", keyText: "⌘⇧N" },
+      { label: "聚焦地址栏", keyText: "⌘L" },
+      { label: "刷新当前网页", keyText: "⌘R" },
+      { label: "关闭当前网页", keyText: "⌘W" },
     ],
   },
 ];
 
-/** Returns workbench shortcut groups filtered and formatted for the target platform. */
-export function getVisibleWorkbenchShortcuts(mac = isMac) {
-  return WORKBENCH_SHORTCUT_GROUPS.map((group) => ({
-    ...group,
-    items: group.items
-      .filter((item) => !item.macOnly || mac)
-      .map((item) => ({
-        label: item.label,
-        keyText: mac ? item.mac : (item.nonMac ?? shortcut(item.mac, true)),
-      })),
-  }));
+/** Returns workbench shortcut groups for macOS. */
+export function getVisibleWorkbenchShortcuts() {
+  return WORKBENCH_SHORTCUT_GROUPS;
 }
 
 function SettingsSectionFallback() {

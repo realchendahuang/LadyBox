@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
+
+	"github.com/sylvinus/agent-vm/internal/guestd"
 )
 
 // Machine wraps a live Apple Virtualization.framework Linux VM with:
@@ -36,6 +38,7 @@ type Machine struct {
 	vm            *vz.VirtualMachine
 	hotplug       *HotplugPool
 	vsock         *VsockBridge
+	rpc           *persistentVsockRPC
 	netstack      *Netstack
 	bootMode      string
 	rosettaActive bool
@@ -64,13 +67,15 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		return nil, fmt.Errorf("create VZVirtualMachine: %w", err)
 	}
 
+	vsockBridge := NewVsockBridge(vzVM, logger)
 	m := &Machine{
 		home:          home,
 		instDir:       instDir,
 		cfg:           cfg,
 		vm:            vzVM,
 		hotplug:       hotplug,
-		vsock:         NewVsockBridge(vzVM, logger),
+		vsock:         vsockBridge,
+		rpc:           newBridgePersistentVsockRPC(vsockBridge),
 		netstack:      netstack,
 		bootMode:      bootMode,
 		rosettaActive: rosettaActive,
@@ -105,6 +110,7 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		// Clean invalid/stale suspend state and rebuild fresh VM for clean cold boot.
 		_ = os.Remove(statePath)
 		_ = os.Remove(metaPath)
+		_ = m.rpc.Close()
 		m.vsock.Close()
 		if m.hotplug != nil {
 			m.hotplug.Close()
@@ -116,11 +122,13 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		m.vm = vzVM
 		m.hotplug = hotplug
 		m.vsock = NewVsockBridge(vzVM, logger)
+		m.rpc = newBridgePersistentVsockRPC(m.vsock)
 		_ = m.vsock.StartReverseListener(ctx)
 		go m.watchState()
 	}
 
 	if err := vzVM.Start(); err != nil {
+		_ = m.rpc.Close()
 		m.vsock.Close()
 		if m.hotplug != nil {
 			m.hotplug.Close()
@@ -215,6 +223,11 @@ func buildVZConfig(home, instDir string, cfg *InstanceConfig, netstack *Netstack
 	if err != nil {
 		return nil, "", false, nil, fmt.Errorf("NewFileHandleNetworkDeviceAttachment: %w", err)
 	}
+	if mtu := netstack.MTU(); mtu > DefaultMTU {
+		if mtuErr := netAtt.SetMaximumTransmissionUnit(mtu); mtuErr != nil {
+			return nil, "", false, nil, fmt.Errorf("SetMaximumTransmissionUnit(%d): %w", mtu, mtuErr)
+		}
+	}
 	netDev, err := vz.NewVirtioNetworkDeviceConfiguration(netAtt)
 	if err != nil {
 		return nil, "", false, nil, err
@@ -260,7 +273,7 @@ func buildVZConfig(home, instDir string, cfg *InstanceConfig, netstack *Netstack
 	if err != nil {
 		return nil, "", false, nil, err
 	}
-	if cfg.Rosetta && runtime.GOARCH == "arm64" {
+	if cfg.Rosetta {
 		if rosettaDev, ok := tryAttachRosetta(logger); ok {
 			fsDevs = append(fsDevs, rosettaDev)
 			rosettaActive = true
@@ -447,13 +460,55 @@ func validateSuspendState(home, instDir string, cfg *InstanceConfig, bootMode st
 		return false
 	}
 	if len(cfg.AdditionalDisks) > 0 {
-		udPath := filepath.Join(UserDataDiskDir(home, cfg.AdditionalDisks[0]), DataDiskFile)
-		if udInfo, err := os.Stat(udPath); err != nil || udInfo.Size() != meta.UserDataSize || udInfo.ModTime().Unix() != meta.UserDataMod {
-			if logger != nil {
-				logger.Info("invalidating stale suspend state due to userdata disk change (e.g. snapshot rollback)")
+		if len(meta.AdditionalDisks) > 0 {
+			if len(meta.AdditionalDisks) != len(cfg.AdditionalDisks) {
+				if logger != nil {
+					logger.Info("invalidating stale suspend state due to additional disk count mismatch",
+						"saved", len(meta.AdditionalDisks), "configured", len(cfg.AdditionalDisks))
+				}
+				return false
 			}
-			return false
+			for i, diskName := range cfg.AdditionalDisks {
+				saved := meta.AdditionalDisks[i]
+				if saved.Name != diskName || saved.Size < 0 {
+					if logger != nil {
+						logger.Info("invalidating stale suspend state due to additional disk order/name change",
+							"index", i, "saved", saved.Name, "configured", diskName)
+					}
+					return false
+				}
+				udPath := filepath.Join(UserDataDiskDir(home, diskName), DataDiskFile)
+				udInfo, statErr := os.Stat(udPath)
+				if statErr != nil || udInfo.Size() != saved.Size || udInfo.ModTime().Unix() != saved.ModUnix {
+					if logger != nil {
+						logger.Info("invalidating stale suspend state due to additional disk change (e.g. snapshot rollback)",
+							"disk", diskName)
+					}
+					return false
+				}
+			}
+		} else {
+			// Backward compatibility for legacy single-disk suspend metadata.
+			if len(cfg.AdditionalDisks) > 1 {
+				if logger != nil {
+					logger.Info("invalidating legacy suspend state lacking multi-disk metadata",
+						"configured", len(cfg.AdditionalDisks))
+				}
+				return false
+			}
+			udPath := filepath.Join(UserDataDiskDir(home, cfg.AdditionalDisks[0]), DataDiskFile)
+			if udInfo, err := os.Stat(udPath); err != nil || udInfo.Size() != meta.UserDataSize || udInfo.ModTime().Unix() != meta.UserDataMod {
+				if logger != nil {
+					logger.Info("invalidating stale suspend state due to userdata disk change (e.g. snapshot rollback)")
+				}
+				return false
+			}
 		}
+	} else if len(meta.AdditionalDisks) > 0 {
+		if logger != nil {
+			logger.Info("invalidating stale suspend state due to removed additional disks")
+		}
+		return false
 	}
 	return true
 }
@@ -494,6 +549,9 @@ func (m *Machine) Hotplug() *HotplugPool { return m.hotplug }
 // Vsock returns the native AF_VSOCK bridge.
 func (m *Machine) Vsock() *VsockBridge { return m.vsock }
 
+// RPC returns the persistent AF_VSOCK NDJSON RPC client bound to ws-sessiond:9001.
+func (m *Machine) RPC() *persistentVsockRPC { return m.rpc }
+
 // SetMemoryTarget adjusts the Virtio memory balloon target size in bytes.
 func (m *Machine) SetMemoryTarget(ctx context.Context, target uint64) error {
 	if err := ctx.Err(); err != nil {
@@ -517,9 +575,215 @@ func (m *Machine) SetMemoryTarget(ctx context.Context, target uint64) error {
 	return errors.New("memory balloon unavailable")
 }
 
-// Suspend compresses idle guest memory via balloon, pauses the VM, atomically
-// writes vz-state.vzmstate + vz-state.meta.json, and cleanly stops the VM so
-// the next Start instant-resumes in ~1-2s.
+const (
+	suspendBalloonMaxWait        = 2500 * time.Millisecond
+	suspendBalloonPollInterval   = 100 * time.Millisecond
+	suspendBalloonLegacyWait     = 600 * time.Millisecond
+	suspendBalloonStableDelta    = uint64(32 << 20)  // 32 MiB
+	suspendAvailConvergedCeiling = uint64(192 << 20) // 192 MiB
+	suspendMinTargetBytes        = uint64(1024 << 20)
+)
+
+type suspendPrepDeps struct {
+	prepareSuspend  func(ctx context.Context) (*guestd.PrepareSuspendResult, error)
+	setMemoryTarget func(ctx context.Context, target uint64) error
+	sampleResources func(ctx context.Context) (*guestd.ResourcesSampleResult, error)
+	maxWait         time.Duration
+	pollInterval    time.Duration
+	legacyWait      time.Duration
+}
+
+func absDiffU64(a, b uint64) uint64 {
+	if a >= b {
+		return a - b
+	}
+	return b - a
+}
+
+// squeezeBalloonBeforeSuspend flushes guest dirty buffers & drops clean page
+// cache via "system.prepare_suspend", shrinks the Virtio memory balloon target,
+// and dynamically polls "resources.sample" until balloon reclamation converges
+// (or maxWait expires) before VZ Pause snapshots memory to disk.
+func squeezeBalloonBeforeSuspend(ctx context.Context, memBytes uint64, deps suspendPrepDeps, logger *slog.Logger) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	maxWait := deps.maxWait
+	if maxWait <= 0 {
+		maxWait = suspendBalloonMaxWait
+	}
+	pollInterval := deps.pollInterval
+	if pollInterval <= 0 {
+		pollInterval = suspendBalloonPollInterval
+	}
+	legacyWait := deps.legacyWait
+	if legacyWait <= 0 {
+		legacyWait = suspendBalloonLegacyWait
+	}
+
+	start := time.Now()
+	var cachesDropped bool
+	var baseline *guestd.ResourcesSampleResult
+
+	if deps.prepareSuspend != nil {
+		prepCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		prepRes, prepErr := deps.prepareSuspend(prepCtx)
+		cancel()
+		if prepErr == nil && prepRes != nil {
+			cachesDropped = prepRes.CachesDropped
+			baseline = &guestd.ResourcesSampleResult{
+				MemTotalBytes:     prepRes.MemTotalBytes,
+				MemAvailableBytes: prepRes.MemAvailableBytes,
+				BalloonBytes:      prepRes.BalloonBytes,
+			}
+		} else if prepErr != nil && logger != nil {
+			logger.Info("guest system.prepare_suspend skipped", "err", prepErr)
+		}
+	}
+
+	if memBytes <= suspendMinTargetBytes || deps.setMemoryTarget == nil {
+		return ctx.Err()
+	}
+	if err := deps.setMemoryTarget(ctx, suspendMinTargetBytes); err != nil {
+		if logger != nil {
+			logger.Warn("set balloon target before suspend failed", "err", err)
+		}
+		return ctx.Err()
+	}
+
+	// If no resource sampler is wired, fall back to a brief bounded settle delay.
+	if deps.sampleResources == nil {
+		select {
+		case <-time.After(legacyWait):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	wantBalloon := memBytes - suspendMinTargetBytes
+	deadline := time.Now().Add(maxWait)
+	legacyDeadline := time.Now().Add(legacyWait)
+	prev := baseline
+	var latest *guestd.ResourcesSampleResult
+	stableCount := 0
+	anySampleOK := false
+
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case now := <-ticker.C:
+			if !now.Before(deadline) {
+				if logger != nil && latest != nil {
+					logger.Info("suspend balloon wait reached cap",
+						"elapsed_ms", time.Since(start).Milliseconds(),
+						"balloon_mib", latest.BalloonBytes>>20,
+						"avail_mib", latest.MemAvailableBytes>>20,
+						"caches_dropped", cachesDropped,
+					)
+				}
+				return nil
+			}
+			sampleCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+			curr, err := deps.sampleResources(sampleCtx)
+			cancel()
+			if err != nil || curr == nil {
+				// Older ws-sessiond without resources.sample: keep the legacy 600ms
+				// settle budget instead of stalling up to 2.5s.
+				if !anySampleOK && !now.Before(legacyDeadline) {
+					return nil
+				}
+				continue
+			}
+			anySampleOK = true
+			latest = curr
+
+			// Reached full requested balloon target (within 32 MiB).
+			if curr.BalloonBytes+suspendBalloonStableDelta >= wantBalloon {
+				if logger != nil {
+					logger.Info("suspend balloon reached target",
+						"elapsed_ms", time.Since(start).Milliseconds(),
+						"balloon_mib", curr.BalloonBytes>>20,
+						"avail_mib", curr.MemAvailableBytes>>20,
+						"caches_dropped", cachesDropped,
+					)
+				}
+				return nil
+			}
+
+			if prev != nil {
+				balloonDelta := absDiffU64(curr.BalloonBytes, prev.BalloonBytes)
+				availDelta := absDiffU64(curr.MemAvailableBytes, prev.MemAvailableBytes)
+				if balloonDelta < suspendBalloonStableDelta {
+					stableCount++
+					availConverged := curr.MemAvailableBytes > 0 &&
+						curr.MemAvailableBytes <= suspendAvailConvergedCeiling &&
+						availDelta < suspendBalloonStableDelta
+					if stableCount >= 2 || availConverged {
+						if logger != nil {
+							logger.Info("suspend balloon converged early",
+								"elapsed_ms", time.Since(start).Milliseconds(),
+								"balloon_mib", curr.BalloonBytes>>20,
+								"avail_mib", curr.MemAvailableBytes>>20,
+								"caches_dropped", cachesDropped,
+							)
+						}
+						return nil
+					}
+				} else {
+					stableCount = 0
+				}
+			}
+			prev = curr
+		}
+	}
+}
+
+func captureSuspendStateMeta(home, instDir string, cfg *InstanceConfig, sshPort int, bootMode string, rosettaActive bool) SuspendStateMeta {
+	meta := SuspendStateMeta{
+		ConfigHash:    cfg.ConfigFingerprint(),
+		SSHLocalPort:  sshPort,
+		BootMode:      bootMode,
+		RosettaActive: rosettaActive,
+		SavedAt:       time.Now().UTC(),
+	}
+	if info, err := os.Stat(filepath.Join(instDir, DiskFile)); err == nil {
+		meta.DiskSize = info.Size()
+		meta.DiskModUnix = info.ModTime().Unix()
+	}
+	if len(cfg.AdditionalDisks) > 0 {
+		disks := make([]SuspendDiskState, 0, len(cfg.AdditionalDisks))
+		for i, diskName := range cfg.AdditionalDisks {
+			udPath := filepath.Join(UserDataDiskDir(home, diskName), DataDiskFile)
+			if udInfo, err := os.Stat(udPath); err == nil {
+				disks = append(disks, SuspendDiskState{
+					Name:    diskName,
+					Size:    udInfo.Size(),
+					ModUnix: udInfo.ModTime().Unix(),
+				})
+				if i == 0 {
+					meta.UserDataSize = udInfo.Size()
+					meta.UserDataMod = udInfo.ModTime().Unix()
+				}
+			} else {
+				disks = append(disks, SuspendDiskState{
+					Name: diskName,
+					Size: -1,
+				})
+			}
+		}
+		meta.AdditionalDisks = disks
+	}
+	return meta
+}
+
+// Suspend drops clean guest page cache, squeezes idle guest memory via balloon
+// until convergence, pauses the VM, atomically writes vz-state.vzmstate +
+// vz-state.meta.json, and cleanly stops the VM so the next Start instant-resumes.
 func (m *Machine) Suspend(ctx context.Context) error {
 	if m.vm == nil || m.vm.State() != vz.VirtualMachineStateRunning {
 		return errors.New("VM is not running")
@@ -528,15 +792,14 @@ func (m *Machine) Suspend(ctx context.Context) error {
 		return errors.New("VM cannot pause in current state")
 	}
 
-	// Best-effort balloon squeeze before saving state to keep snapshot small and fast.
-	minTarget := uint64(1024 << 20)
-	if uint64(m.cfg.MemoryBytes) > minTarget {
-		_ = m.SetMemoryTarget(ctx, minTarget)
-		select {
-		case <-time.After(600 * time.Millisecond):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	var prepDeps suspendPrepDeps
+	prepDeps.setMemoryTarget = m.SetMemoryTarget
+	if m.rpc != nil {
+		prepDeps.prepareSuspend = m.rpc.PrepareSuspend
+		prepDeps.sampleResources = m.rpc.SampleResources
+	}
+	if err := squeezeBalloonBeforeSuspend(ctx, uint64(m.cfg.MemoryBytes), prepDeps, m.logger); err != nil {
+		return err
 	}
 
 	if err := m.vm.Pause(); err != nil {
@@ -562,29 +825,19 @@ func (m *Machine) Suspend(ctx context.Context) error {
 		return err
 	}
 
-	meta := SuspendStateMeta{
-		ConfigHash:    m.cfg.ConfigFingerprint(),
-		SSHLocalPort:  m.netstack.SSHLocalPort(),
-		BootMode:      m.bootMode,
-		RosettaActive: m.rosettaActive,
-		SavedAt:       time.Now().UTC(),
-	}
-	if info, err := os.Stat(filepath.Join(m.instDir, DiskFile)); err == nil {
-		meta.DiskSize = info.Size()
-		meta.DiskModUnix = info.ModTime().Unix()
-	}
-	if len(m.cfg.AdditionalDisks) > 0 {
-		udPath := filepath.Join(UserDataDiskDir(m.home, m.cfg.AdditionalDisks[0]), DataDiskFile)
-		if udInfo, err := os.Stat(udPath); err == nil {
-			meta.UserDataSize = udInfo.Size()
-			meta.UserDataMod = udInfo.ModTime().Unix()
-		}
-	}
+	meta := captureSuspendStateMeta(m.home, m.instDir, m.cfg, m.netstack.SSHLocalPort(), m.bootMode, m.rosettaActive)
 	if raw, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(m.instDir, SuspendMetaFile), raw, 0o600)
+		metaPath := filepath.Join(m.instDir, SuspendMetaFile)
+		tmpMeta := metaPath + ".tmp"
+		if os.WriteFile(tmpMeta, raw, 0o600) == nil {
+			_ = os.Rename(tmpMeta, metaPath)
+		}
 	}
 
 	// Stop paused VM process cleanly; state is safely persisted on disk.
+	if m.rpc != nil {
+		_ = m.rpc.Close()
+	}
 	m.vsock.Close()
 	if m.hotplug != nil {
 		m.hotplug.Close()
@@ -601,6 +854,9 @@ func (m *Machine) Stop(timeout time.Duration) error {
 		return nil
 	}
 	defer func() {
+		if m.rpc != nil {
+			_ = m.rpc.Close()
+		}
 		m.vsock.Close()
 		if m.hotplug != nil {
 			m.hotplug.Close()

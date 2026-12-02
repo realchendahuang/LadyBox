@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, native, nativeAvailable, normalizeURL } from "./api";
+import { api, normalizeURL } from "./api";
 import { setClientContext, useClientContextStore } from "./client-context";
 import { resetDiagnosticsStateForTest } from "./diagnostics";
 
@@ -13,13 +13,11 @@ describe("api facade", () => {
     resetDiagnosticsStateForTest();
     useClientContextStore.getState().reset();
     setClientContext({ mode: "local", connection_id: "local-conn" });
-    delete window.cageNativeBridge;
     delete window.webkit;
   });
 
   afterEach(() => {
     globalThis.fetch = savedFetch;
-    delete window.cageNativeBridge;
     delete window.webkit;
     useClientContextStore.getState().reset();
     vi.restoreAllMocks();
@@ -59,28 +57,6 @@ describe("api facade", () => {
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
     expect(calls).toBe(1);
-  });
-
-  it("Linux native calls survive WebKit's transient messageHandlers objects", async () => {
-    const calls: Array<Record<string, unknown>> = [];
-    globalThis.fetch = vi.fn(() => {
-      throw new Error("unexpected request");
-    });
-    Object.defineProperty(window, "webkit", {
-      configurable: true,
-      get: () => ({ messageHandlers: {} }),
-    });
-    window.cageNativeBridge = {
-      postMessage: async (request) => {
-        calls.push(request);
-        return "clipboard text";
-      },
-    };
-
-    expect(nativeAvailable()).toBe(true);
-    expect(await native("clipboardRead")).toBe("clipboard text");
-    expect(calls.length).toBe(1);
-    expect(calls[0]?.action).toBe("clipboardRead");
   });
 
   it("expired concurrent requests renew once and accept the rejected stop exactly once", async () => {
@@ -146,10 +122,14 @@ describe("api facade", () => {
   it("a rejected renewed session has a bounded retry", async () => {
     let attempts = 0;
     let renewals = 0;
-    window.cageNativeBridge = {
-      postMessage: async () => {
-        renewals++;
-        return { url: `${window.location.origin}/#test-ticket` };
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async () => {
+            renewals++;
+            return { url: `${window.location.origin}/#test-ticket` };
+          },
+        },
       },
     };
     globalThis.fetch = vi.fn(async (path) => {
@@ -165,10 +145,14 @@ describe("api facade", () => {
 
   it("a new control address reconnects without sending a ticket to the old origin", async () => {
     const actions: unknown[] = [];
-    window.cageNativeBridge = {
-      postMessage: async ({ action }) => {
-        actions.push(action);
-        return { url: "http://localhost:19999/#test-ticket" };
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async ({ action }) => {
+            actions.push(action);
+            return { url: "http://localhost:19999/#test-ticket" };
+          },
+        },
       },
     };
     globalThis.fetch = vi.fn(async (path) => {

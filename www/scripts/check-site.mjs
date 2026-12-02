@@ -137,61 +137,36 @@ for (const code of codes) {
     `${code}: platform dialog has no accessible title`,
   );
 
-  for (const platform of ["macOS", "Windows", "Linux"]) {
-    assert.ok(html.includes(`data-platform="${platform}"`), `${code}: missing ${platform} choice`);
-  }
-  for (const removed of ["Android", "iOS"]) {
+  assert.ok(html.includes('data-platform="macOS"'), `${code}: missing macOS choice`);
+  for (const removed of ["Windows", "Linux", "Android", "iOS"]) {
     assert.ok(
       !html.includes(`data-platform="${removed}"`),
-      `${code}: unshipped ${removed} choice must not be advertised`,
+      `${code}: removed ${removed} choice must not be advertised`,
     );
   }
 
-  const windowsLinks = [...html.matchAll(/href="([^"]*windows-amd64-setup\.exe)"/g)].map(
-    (match) => match[1],
-  );
-  assert.deepEqual(
-    windowsLinks,
-    downloads.windows && !downloads.windows.unsigned
-      ? [downloads.windows.downloadURL, downloads.windows.downloadURL]
-      : [],
-    `${code}: Windows download must match the verified optional release metadata`,
-  );
-  for (const [suffix, url] of [
-    ["linux-amd64.deb", downloads.linux?.downloadURL],
-    [
-      "windows-amd64-setup-unsigned.exe",
-      downloads.windows?.unsigned ? downloads.windows.downloadURL : undefined,
-    ],
+  for (const forbidden of [
+    "windows-amd64-setup.exe",
+    "windows-amd64-setup-unsigned.exe",
+    "linux-amd64.deb",
+    "android-arm64.apk",
   ]) {
-    const links = [...html.matchAll(/href="([^"]+)"/g)]
-      .map((match) => match[1])
-      .filter((link) => link.endsWith(suffix));
-    assert.deepEqual(
-      links,
-      url ? [url, url] : [],
-      `${code}: ${suffix} must match verified metadata`,
-    );
+    assert.ok(!html.includes(forbidden), `${code}: legacy ${forbidden} link must not remain`);
   }
-  for (const [name, key] of Object.entries({
-    macOS: "macos",
-    Windows: "windows",
-    Linux: "linux",
-  })) {
-    const entry = downloads[key];
-    if (!entry) continue;
-    const article = html.match(
-      new RegExp(`<article\\b[^>]*data-platform="${name}"[^>]*>([\\s\\S]*?)<\\/article>`),
-    )?.[1];
-    assert.ok(
-      article?.includes(` · v${entry.version}</bdi>`),
-      `${code}: ${name} version must match its package`,
-    );
-    assert.ok(
-      article?.includes(`href="${entry.releaseURL}"`),
-      `${code}: ${name} notes must match its package`,
-    );
-  }
+
+  const macEntry = downloads.macos;
+  assert.ok(macEntry, `${code}: macOS release metadata is missing`);
+  const article = html.match(
+    /<article\b[^>]*data-platform="macOS"[^>]*>([\s\S]*?)<\/article>/,
+  )?.[1];
+  assert.ok(
+    article?.includes(` · v${macEntry.version}</bdi>`),
+    `${code}: macOS version must match its package`,
+  );
+  assert.ok(
+    article?.includes(`href="${macEntry.releaseURL}"`),
+    `${code}: macOS notes must match its package`,
+  );
 }
 assert.ok(!fs.existsSync(path.join(dist, "en/index.html")), "Old English page still present");
 console.log(

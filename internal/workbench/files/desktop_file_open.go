@@ -12,12 +12,10 @@ import (
 	"os/exec"
 	pathpkg "path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -64,7 +62,7 @@ func (s *Service) resolveDesktopProjectFile(guest string, projects []string) (st
 		}
 		for _, root := range roots {
 			root = strings.TrimRight(root, "/")
-			if !core.CLIWorkspaceWithin(guest, root, false) {
+			if !core.CLIWorkspaceWithin(guest, root) {
 				continue
 			}
 			mapped := strings.TrimRight(core.GuestPath(project), "/") + guest[len(root):]
@@ -208,38 +206,11 @@ func desktopOpenCall(client *core.ControllerClient, input map[string]string, out
 	return nil
 }
 
-func windowsExplorerSelectCmdLine(path string) string {
-	// explorer.exe parses /select,"<path>" correctly even when <path> contains
-	// spaces or commas, whereas passing "/select,"+path as one argv element causes
-	// Go to quote the entire argument ("/select,C:\My Docs\a.txt") which explorer ignores.
-	clean := strings.ReplaceAll(path, `"`, `\"`)
-	return `explorer.exe /select,"` + clean + `"`
-}
-
-func hostFileCommand(platform, path, action string, directory bool) *exec.Cmd {
-	switch platform {
-	case "darwin":
-		if action == "reveal" {
-			return exec.Command("/usr/bin/open", "-R", "--", path)
-		}
-		return exec.Command("/usr/bin/open", "--", path)
-	case "windows":
-		if action == "reveal" {
-			cmd := exec.Command("explorer.exe", "/select,", path)
-			applyWindowsRevealCmdLine(cmd, windowsExplorerSelectCmdLine(path))
-			return cmd
-		}
-		if directory {
-			return exec.Command("explorer.exe", path)
-		}
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", path)
-	default:
-		if action == "reveal" {
-			uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
-			return exec.Command("gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems", "[\""+uri+"\"]", "")
-		}
-		return exec.Command("gio", "open", path)
+func hostFileCommand(path, action string) *exec.Cmd {
+	if action == "reveal" {
+		return exec.Command("/usr/bin/open", "-R", "--", path)
 	}
+	return exec.Command("/usr/bin/open", "--", path)
 }
 
 var (
@@ -290,23 +261,13 @@ func effectiveHostFileAction(path, action string, info os.FileInfo) string {
 	return "open"
 }
 
-func defaultExecHostFileCommand(path, action string, directory bool) error {
+func defaultExecHostFileCommand(path, action string, _ bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	command := hostFileCommand(runtime.GOOS, path, action, directory)
+	command := hostFileCommand(path, action)
 	cmd := exec.CommandContext(ctx, command.Path, command.Args[1:]...)
-	if runtime.GOOS == "windows" && action == "reveal" {
-		applyWindowsRevealCmdLine(cmd, windowsExplorerSelectCmdLine(path))
-	}
-	host.HideCommandWindow(cmd)
 	if err := cmd.Run(); err != nil {
-		if runtime.GOOS != "linux" || action != "reveal" {
-			return errors.New("无法打开本机文件或文件管理器，请检查默认应用和文件权限")
-		}
-		fallback := exec.CommandContext(ctx, "gio", "open", filepath.Dir(path))
-		if fallback.Run() != nil {
-			return errors.New("无法打开本机文件管理器，请检查桌面环境和文件权限")
-		}
+		return errors.New("无法打开本机文件或文件管理器，请检查默认应用和文件权限")
 	}
 	return nil
 }

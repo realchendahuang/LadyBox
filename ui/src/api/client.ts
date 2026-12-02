@@ -22,7 +22,6 @@ export interface NativeBridge {
 
 declare global {
   interface Window {
-    cageNativeBridge?: NativeBridge;
     webkit?: {
       messageHandlers?: {
         cage?: NativeBridge;
@@ -46,7 +45,7 @@ let sessionRenewal: Promise<void> | null = null;
 
 function nativeBridge(): NativeBridge | undefined {
   if (typeof globalThis.window === "undefined") return undefined;
-  return globalThis.window.cageNativeBridge || globalThis.window.webkit?.messageHandlers?.cage;
+  return globalThis.window.webkit?.messageHandlers?.cage;
 }
 
 export function nativeAvailable(): boolean {

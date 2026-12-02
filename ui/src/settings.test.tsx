@@ -235,7 +235,7 @@ describe("SettingsPanel", () => {
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/environment/resources") {
         return {
-          runtime: "lima",
+          runtime: "vz",
           running: true,
           automatic: true,
           memory_gib: 6,
@@ -354,8 +354,8 @@ describe("SettingsPanel", () => {
       expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
     });
 
-    // Cmd/Ctrl+K toggles dialog back open and Escape closes it without closing SettingsPanel.
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    // Cmd+K toggles dialog back open and Escape closes it without closing SettingsPanel.
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(await screen.findByTestId("settings-search-dialog")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("settings-search-input"), { target: { value: "Magpie" } });
     expect(screen.getByRole("option", { name: /添加与切换自定义供应商/ })).toBeInTheDocument();
@@ -371,7 +371,7 @@ describe("SettingsPanel", () => {
       }
       if (path === "/environment/resources") {
         return {
-          runtime: "lima",
+          runtime: "vz",
           running: false,
           automatic: true,
           memory_gib: 8,
@@ -471,7 +471,7 @@ describe("SettingsPanel", () => {
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/environment/resources") {
         return {
-          runtime: "lima",
+          runtime: "vz",
           running: false,
           automatic: true,
           memory_gib: 8,
@@ -691,7 +691,7 @@ describe("SettingsPanel", () => {
     mockApi.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
       if (path === "/environment/resources") {
         return {
-          runtime: "lima",
+          runtime: "vz",
           running: true,
           automatic: false,
           memory_gib: 8,
@@ -1095,13 +1095,13 @@ describe("SettingsPanel", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("renders scoped workbench shortcuts with complete platform-accurate entries", () => {
-    const macGroups = getVisibleWorkbenchShortcuts(true);
-    const macCommon = macGroups.find((g) => g.scope === "common")?.items ?? [];
-    const macWorkspace = macGroups.find((g) => g.scope === "workspace")?.items ?? [];
-    const macBrowser = macGroups.find((g) => g.scope === "browser")?.items ?? [];
+  it("renders scoped macOS workbench shortcuts with complete entries", () => {
+    const groups = getVisibleWorkbenchShortcuts();
+    const common = groups.find((g) => g.scope === "common")?.items ?? [];
+    const workspace = groups.find((g) => g.scope === "workspace")?.items ?? [];
+    const browser = groups.find((g) => g.scope === "browser")?.items ?? [];
 
-    expect(macCommon).toEqual(
+    expect(common).toEqual(
       expect.arrayContaining([
         { label: "搜索设置", keyText: "⌘K" },
         { label: "显示 / 隐藏侧栏", keyText: "⌘B" },
@@ -1110,7 +1110,7 @@ describe("SettingsPanel", () => {
         { label: "重载应用界面", keyText: "⌥⌘R" },
       ]),
     );
-    expect(macWorkspace).toEqual(
+    expect(workspace).toEqual(
       expect.arrayContaining([
         { label: "新建对话", keyText: "⌘N" },
         { label: "切换完整 IDE / 纯净对话", keyText: "⌘⇧E" },
@@ -1118,27 +1118,12 @@ describe("SettingsPanel", () => {
         { label: "新建内置终端", keyText: "⌘⇧↵" },
       ]),
     );
-    expect(macBrowser).toEqual(
+    expect(browser).toEqual(
       expect.arrayContaining([
         { label: "新建无痕网页", keyText: "⌘⇧N" },
         { label: "聚焦地址栏", keyText: "⌘L" },
         { label: "刷新当前网页", keyText: "⌘R" },
       ]),
-    );
-
-    const winGroups = getVisibleWorkbenchShortcuts(false);
-    const winCommon = winGroups.find((g) => g.scope === "common")?.items ?? [];
-    const winBrowser = winGroups.find((g) => g.scope === "browser")?.items ?? [];
-    expect(winCommon.some((item) => item.keyText.includes("⌥"))).toBe(false);
-    expect(winCommon.some((item) => item.label === "重载应用界面")).toBe(false);
-    expect(winCommon).toEqual(
-      expect.arrayContaining([
-        { label: "搜索设置", keyText: "Ctrl+K" },
-        { label: "显示 / 隐藏侧栏", keyText: "Ctrl+B" },
-      ]),
-    );
-    expect(winBrowser).toEqual(
-      expect.arrayContaining([{ label: "刷新当前网页", keyText: "Ctrl+R" }]),
     );
 
     render(

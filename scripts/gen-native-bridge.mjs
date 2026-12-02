@@ -6,16 +6,6 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const schemaPath = join(root, "desktop", "native-bridge.schema.json");
 
-function pascalCase(str) {
-  return str.charAt(0).toUpperCase() + str.slice(1);
-}
-
-function screamingSnake(str) {
-  return str
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .toUpperCase();
-}
-
 function propToTsType(prop, defs) {
   if (!prop || typeof prop !== "object") return "unknown";
   if (prop.$ref && prop.$ref.startsWith("#/$defs/")) {

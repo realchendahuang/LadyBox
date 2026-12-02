@@ -281,15 +281,14 @@ func (f *fakeProxy) IncompleteExitSamples(string, error, core.NetworkObservation
 }
 
 type fakeProjects struct {
-	mu              sync.Mutex
-	paths           []string
-	groups          []core.ProjectGroup
-	errors          []core.ProjectShareError
-	mountModes      map[string]string
-	virtioFSUpgrade bool
-	ensureErr       error
-	closedShares    int
-	restored        int
+	mu           sync.Mutex
+	paths        []string
+	groups       []core.ProjectGroup
+	errors       []core.ProjectShareError
+	mountModes   map[string]string
+	ensureErr    error
+	closedShares int
+	restored     int
 }
 
 func (f *fakeProjects) ProjectPaths() ([]string, error) {
@@ -326,12 +325,7 @@ func (f *fakeProjects) ProjectMountModes() map[string]string {
 	}
 	return out
 }
-func (f *fakeProjects) VirtioFSUpgradeAvailable() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.virtioFSUpgrade
-}
-func (f *fakeProjects) CLIWorkspace(raw string) string                   { return raw }
+func (f *fakeProjects) CLIWorkspace(raw string) string { return raw }
 func (f *fakeProjects) ConnectProject(ws string, _ bool) (string, error) { return ws, nil }
 func (f *fakeProjects) EnsureProjectShare(string) error                  { return f.ensureErr }
 func (f *fakeProjects) RestoreProjectShares()                            { f.mu.Lock(); f.restored++; f.mu.Unlock() }
@@ -853,7 +847,6 @@ func TestBuildLockStandardResolutionScriptUsesGuestProfileAndPreservesFlags(t *t
 	gp, err := guestprofile.CreateForPlatform(h.svc.profile, guestprofile.Options{
 		Username:        "alice99",
 		BrowserUsername: "clairew35",
-		GPUBackend:      "virgl",
 	}, "linux")
 	if err != nil {
 		t.Fatal(err)
@@ -868,7 +861,6 @@ func TestBuildLockStandardResolutionScriptUsesGuestProfileAndPreservesFlags(t *t
 	}
 	for _, want := range []string{
 		gp.BrowserHomePath() + "/.vnc/passwd",
-		"-hw3d -drinode /dev/dri/renderD128",
 		"-DisableBasicAuth",
 		"-SendCutText=0",
 		"-geometry 1920x1080",
@@ -904,7 +896,6 @@ func TestBuildLockStandardResolutionScriptPythonExecStartCases(t *testing.T) {
 	gp, err := guestprofile.CreateForPlatform(h.svc.profile, guestprofile.Options{
 		Username:        "alice99",
 		BrowserUsername: "clairew35",
-		GPUBackend:      "virgl",
 	}, "linux")
 	if err != nil {
 		t.Fatal(err)
@@ -947,15 +938,15 @@ func TestBuildLockStandardResolutionScriptPythonExecStartCases(t *testing.T) {
 	}{
 		{
 			name: "continuation_lines_and_eol_noWebsocket_and_geometry_equals",
-			unit: "[Unit]\nDescription=Display\n[Service]\nExecStart=/usr/local/bin/ws-log-run \\\n  /usr/bin/Xkasmvnc :77 -hw3d \\\n  # inline comment\n  -geometry=1440x900 \\\n  -PasswordFile " + gp.BrowserHomePath() + "/.vnc/passwd \\\n  -noWebsocket\nRestart=always\n",
+			unit: "[Unit]\nDescription=Display\n[Service]\nExecStart=/usr/local/bin/ws-log-run \\\n  /usr/bin/Xkasmvnc :77 -depth 24 \\\n  # inline comment\n  -geometry=1440x900 \\\n  -PasswordFile " + gp.BrowserHomePath() + "/.vnc/passwd \\\n  -noWebsocket\nRestart=always\n",
 			lock: "1",
 			wantUnit: []string{
-				"ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -hw3d -geometry=1440x900 -PasswordFile " + gp.BrowserHomePath() + "/.vnc/passwd -noWebsocket -DisableBasicAuth -SendCutText=0",
+				"ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -depth 24 -geometry=1440x900 -PasswordFile " + gp.BrowserHomePath() + "/.vnc/passwd -noWebsocket -DisableBasicAuth -SendCutText=0",
 				"Restart=always",
 			},
 			wantDrop: []string{
 				"[Service]\nExecStart=\nExecStart=",
-				"-hw3d",
+				"-depth 24",
 				"-geometry 1920x1080",
 				"-DisableBasicAuth",
 				"-SendCutText=0",
@@ -974,11 +965,11 @@ func TestBuildLockStandardResolutionScriptPythonExecStartCases(t *testing.T) {
 			},
 		},
 		{
-			name: "missing_unit_uses_virgl_fallback_exec",
+			name: "missing_unit_uses_fallback_exec",
 			unit: "",
 			lock: "1",
 			wantDrop: []string{
-				"-hw3d -drinode /dev/dri/renderD128 -geometry 1920x1080",
+				"/usr/bin/Xkasmvnc :77 -geometry 1920x1080",
 				gp.BrowserHomePath() + "/.vnc/passwd",
 				"-DisableBasicAuth",
 				"-SendCutText=0",
@@ -1001,7 +992,7 @@ func TestBuildLockStandardResolutionScriptPythonExecStartCases(t *testing.T) {
 				`-name "unterminated`,
 			},
 			wantDrop: []string{
-				"-hw3d -drinode /dev/dri/renderD128 -geometry 1920x1080",
+				"/usr/bin/Xkasmvnc :77 -geometry 1920x1080",
 				gp.BrowserHomePath() + "/.vnc/passwd",
 				"-DisableBasicAuth",
 				"-SendCutText=0",

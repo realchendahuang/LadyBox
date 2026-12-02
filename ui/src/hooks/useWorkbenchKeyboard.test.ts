@@ -1,7 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { native } from "../api";
-import { isMac } from "../platform";
 import { useOverlayStore, useWorkbenchStore } from "../stores";
 import { useWorkbenchKeyboard } from "./useWorkbenchKeyboard";
 
@@ -12,8 +11,8 @@ vi.mock("../api", () => ({
 function modEvent(key: string, shiftKey = false, altKey = false): KeyboardEvent {
   return new KeyboardEvent("keydown", {
     key,
-    metaKey: isMac,
-    ctrlKey: !isMac,
+    metaKey: true,
+    ctrlKey: false,
     shiftKey,
     altKey,
     bubbles: true,
@@ -469,8 +468,8 @@ describe("useWorkbenchKeyboard", () => {
 
     const repeatClose = new KeyboardEvent("keydown", {
       key: "w",
-      metaKey: isMac,
-      ctrlKey: !isMac,
+      metaKey: true,
+      ctrlKey: false,
       repeat: true,
       bubbles: true,
       cancelable: true,

@@ -191,7 +191,7 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			UnixTimeMs: time.Now().UnixMilli(),
 			Timezone:   os.Getenv("TZ"),
 		}, nil
-	case "clock.slew":
+	case "clock.slew", "clock.sync":
 		var req ClockSlewRequest
 		if len(params) > 0 {
 			if err := json.Unmarshal(params, &req); err != nil {
@@ -199,6 +199,18 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			}
 		}
 		return handleClockSlew(ctx, req)
+	case "resources.sample":
+		return handleResourcesSample()
+	case "system.prepare_suspend":
+		return handlePrepareSuspend()
+	case "file.read_raw":
+		var req FileReadRawRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, errors.New("invalid file.read_raw request")
+			}
+		}
+		return handleFileReadRaw(req)
 	case "claude.quotas":
 		var req ClaudeQuotasRequest
 		if len(params) > 0 {
@@ -241,7 +253,9 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
-	if strings.TrimSpace(req.Script) == "" {
+	hasScript := strings.TrimSpace(req.Script) != ""
+	hasCmd := len(req.Cmd) > 0 && strings.TrimSpace(req.Cmd[0]) != ""
+	if !hasScript && !hasCmd {
 		return ExecResult{}, errors.New("empty script")
 	}
 	timeout := defaultExecTimout
@@ -259,7 +273,12 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "/bin/bash", "--noprofile", "--norc", "-c", req.Script)
+	var cmd *exec.Cmd
+	if hasScript {
+		cmd = exec.CommandContext(runCtx, "/bin/bash", "--noprofile", "--norc", "-c", req.Script)
+	} else {
+		cmd = exec.CommandContext(runCtx, req.Cmd[0], req.Cmd[1:]...)
+	}
 	configureExecProcessGroup(cmd)
 	stdout := &boundedBuffer{limit: maxOut}
 	stderr := &boundedBuffer{limit: maxErr}

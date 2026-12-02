@@ -4,7 +4,6 @@ export interface DisplayDimensions {
 }
 
 export interface DisplayGeometryOptions {
-  desktop?: boolean;
   zoom?: number | "auto";
   density?: number;
   pixelRatio?: number;
@@ -24,33 +23,20 @@ export interface DisplayGeometrySize {
 // keeps three quarters of those pixels in each direction.
 export function displayGeometry(
   { width, height }: DisplayDimensions,
-  { desktop = false, zoom = 1, density = 2, pixelRatio }: DisplayGeometryOptions = {},
+  { zoom = 1, density = 2, pixelRatio }: DisplayGeometryOptions = {},
 ): DisplayGeometrySize | null {
-  if (width < (desktop ? 320 : 160) || height < 240) return null;
+  if (width < 160 || height < 240) return null;
   const follow = typeof pixelRatio === "number" && pixelRatio > 0;
-  const automatic = desktop && zoom === "auto" && !follow;
   const zoomFactor = typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
-  let scale =
-    !follow && desktop && Number.isFinite(density) && density >= 1 && density <= 8
-      ? density
-      : density === 1.5
-        ? 1.5
-        : 2;
+  let scale = density === 1.5 ? 1.5 : 2;
   let ratio = scale / zoomFactor;
   if (follow) ratio = Math.max(1, (Math.max(1, Math.min(2, pixelRatio)) * scale) / 2);
-  // Native Windows uses guest DPI; Linux follows the host screen density.
-  // Only native automatic mode limits allocation to twelve million pixels.
-  const limit = Math.min(
-    1,
-    8192 / (width * ratio),
-    8192 / (height * ratio),
-    automatic ? Math.sqrt(12_000_000 / (width * height * ratio * ratio)) : 1,
-  );
+  const limit = Math.min(1, 8192 / (width * ratio), 8192 / (height * ratio));
   // Chromium applies a density in steps of 1/64.
   if (follow) scale = Math.round(Math.max(0.75, Math.min(4, ratio * limit * zoomFactor)) * 64) / 64;
   return {
-    width: Math.max(desktop ? 320 : Math.ceil(160 * scale), Math.floor(width * ratio * limit)),
-    height: Math.max(desktop ? 240 : Math.ceil(240 * scale), Math.floor(height * ratio * limit)),
+    width: Math.max(Math.ceil(160 * scale), Math.floor(width * ratio * limit)),
+    height: Math.max(Math.ceil(240 * scale), Math.floor(height * ratio * limit)),
     ...(follow ? { scale } : {}),
   };
 }

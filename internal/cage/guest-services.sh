@@ -125,13 +125,148 @@ AUDIOUNIT
   sudo systemctl enable --now ws-audio 2>/dev/null || true
   sudo systemctl restart ws-audio 2>/dev/null || true
 fi
+# Pre-configure lightweight native kernel zram swap (25% RAM capped at 2 GiB, low
+# priority, zstd/lz4) and ext4 rootfs / /dev/shm tuning for both new and upgraded VMs.
+if ! { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; }; then
+  sudo install -d -m 0755 /etc/sysctl.d /usr/local/sbin
+  sudo tee /etc/sysctl.d/99-ws-zram.conf >/dev/null <<'ZRAM_SYSCTL'
+vm.swappiness = 60
+vm.page-cluster = 0
+ZRAM_SYSCTL
+  sudo chmod 0644 /etc/sysctl.d/99-ws-zram.conf
+  sudo sysctl -q -w vm.swappiness=60 vm.page-cluster=0 2>/dev/null || true
+  sudo tee /usr/local/sbin/ws-zram-setup >/dev/null <<'ZRAM_SCRIPT'
+#!/bin/sh
+set -eu
+
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; then
+  exit 0
+fi
+
+[ -w /proc/sys/vm/swappiness ] && printf '60\n' > /proc/sys/vm/swappiness || true
+[ -w /proc/sys/vm/page-cluster ] && printf '0\n' > /proc/sys/vm/page-cluster || true
+
+if awk 'NR > 1 { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+  exit 0
+fi
+
+if [ ! -e /sys/block/zram0 ]; then
+  modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+fi
+if [ ! -e /sys/block/zram0 ] || [ ! -b /dev/zram0 ]; then
+  exit 0
+fi
+
+cur_size="$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)"
+if [ "$cur_size" != "0" ]; then
+  echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+fi
+
+if [ -r /sys/block/zram0/comp_algorithm ] && [ -w /sys/block/zram0/comp_algorithm ]; then
+  algos="$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || true)"
+  case " $algos " in
+    *" zstd "*|*" [zstd] "*) echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true ;;
+    *" lz4 "*|*" [lz4] "*) echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true ;;
+  esac
+fi
+
+size="$(awk '/^MemTotal:/ { n = int($2 * 1024 / 4); if (n > 2147483648) n = 2147483648; if (n > 0) printf "%.0f\n", n }' /proc/meminfo 2>/dev/null || true)"
+if [ -z "$size" ] || [ "$size" = "0" ]; then
+  exit 0
+fi
+
+echo "$size" > /sys/block/zram0/disksize
+mkswap /dev/zram0 >/dev/null
+swapon -p 5 /dev/zram0 2>/dev/null || swapon /dev/zram0
+mkdir -p /run
+printf '/dev/zram0\n' > /run/ws-zram-device 2>/dev/null || true
+ZRAM_SCRIPT
+  sudo chmod 0755 /usr/local/sbin/ws-zram-setup
+  sudo tee /etc/systemd/system/ws-zram.service >/dev/null <<'ZRAM_UNIT'
+[Unit]
+Description=Lightweight ZRAM Compressed Swap
+ConditionVirtualization=!container
+After=local-fs.target systemd-modules-load.service
+Before=swap.target multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ws-zram-setup
+ExecStop=/bin/sh -c 'if grep -q "^/dev/zram0 " /proc/swaps 2>/dev/null; then swapoff /dev/zram0; fi; if [ -w /sys/block/zram0/reset ]; then echo 1 > /sys/block/zram0/reset; fi'
+
+[Install]
+WantedBy=multi-user.target
+ZRAM_UNIT
+  sudo chmod 0644 /etc/systemd/system/ws-zram.service
+  sudo systemctl daemon-reload 2>/dev/null || true
+  sudo systemctl enable ws-zram.service 2>/dev/null || true
+  sudo /usr/local/sbin/ws-zram-setup 2>/dev/null || true
+fi
+
+# Optimize ext4 root filesystem mount options (noatime,commit=30) without altering userdata disks.
+if [ -r /etc/fstab ]; then
+  cage_tmp_fstab="$(mktemp)"
+  awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { print; next }
+    $2 == "/" && $3 == "ext4" && NF >= 4 {
+      n = split($4, arr, ",")
+      out = ""
+      has_noatime = 0
+      has_commit = 0
+      for (i = 1; i <= n; i++) {
+        opt = arr[i]
+        if (opt == "" || opt == "atime" || opt == "relatime" || opt == "strictatime") continue
+        if (opt == "noatime") has_noatime = 1
+        if (opt ~ /^commit=/) has_commit = 1
+        out = (out == "" ? opt : out "," opt)
+      }
+      if (!has_noatime) out = (out == "" ? "noatime" : out ",noatime")
+      if (!has_commit) out = (out == "" ? "commit=30" : out ",commit=30")
+      $4 = out
+      print
+      next
+    }
+    { print }
+  ' /etc/fstab > "$cage_tmp_fstab"
+  if ! cmp -s /etc/fstab "$cage_tmp_fstab" 2>/dev/null; then
+    sudo install -m 0644 "$cage_tmp_fstab" /etc/fstab 2>/dev/null || true
+  fi
+  rm -f "$cage_tmp_fstab"
+fi
+if command -v findmnt >/dev/null 2>&1 && [ "$(findmnt -n -o FSTYPE --target / 2>/dev/null | head -n 1 || true)" = "ext4" ]; then
+  cage_root_opts="$(findmnt -n -o OPTIONS --target / 2>/dev/null | head -n 1 || true)"
+  if [[ ",${cage_root_opts}," != *",noatime,"* || ",${cage_root_opts}," != *",commit="* ]]; then
+    sudo mount -o remount,noatime,commit=30 / 2>/dev/null || true
+  fi
+fi
+
+# Ensure /dev/shm has at least 512M-1G (capped at 50% RAM) so multi-tab Chromium does not crash.
+cage_mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
+if [[ -n "$cage_mem_kb" && "$cage_mem_kb" =~ ^[0-9]+$ && "$cage_mem_kb" -gt 0 ]]; then
+  cage_half_mb=$(( cage_mem_kb / 2048 ))
+  cage_shm_target_mb=1024
+  if (( cage_half_mb < cage_shm_target_mb )); then
+    cage_shm_target_mb=$cage_half_mb
+  fi
+  if (( cage_shm_target_mb >= 64 )); then
+    cage_shm_target_bytes=$(( cage_shm_target_mb * 1024 * 1024 ))
+    if command -v findmnt >/dev/null 2>&1 && [ "$(findmnt -n -o FSTYPE --target /dev/shm 2>/dev/null | head -n 1 || true)" = "tmpfs" ]; then
+      cage_shm_cur_bytes="$(df -B1 /dev/shm 2>/dev/null | awk 'NR == 2 { print $2 }' || true)"
+      if [[ -n "$cage_shm_cur_bytes" && "$cage_shm_cur_bytes" =~ ^[0-9]+$ ]] && (( cage_shm_cur_bytes < cage_shm_target_bytes )); then
+        sudo mount -o "remount,size=${cage_shm_target_mb}M" /dev/shm 2>/dev/null || true
+      fi
+    fi
+  fi
+fi
+
 sudo tee /etc/systemd/system/ws-display.service >/dev/null <<'UNIT'
 [Unit]
 Description=Virtual browser display
 [Service]
 User=webuser
 ExecStartPre=/usr/bin/rm -f /home/webuser/.vnc/display.sock
-ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
+ExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1440x900 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 30 -CompareFB 1 -VideoOutTime 2 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0
 LogNamespace=workbench
 Restart=on-failure
 UNIT

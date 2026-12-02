@@ -8,39 +8,36 @@
 
 | 需要准备 | 说明 |
 |---|---|
-| 支持的平台与虚拟化 | Apple Silicon Mac 需要 macOS 14+；Windows 10 22H2 / 11 x64 需要启用「Windows 虚拟机监控程序平台」；Debian 12 / Ubuntu 22.04 / 24.04 x86_64 主机需要 KVM。三端统一运行预烘焙 Debian 13 隔离环境，详见 [Debian 13 隔离环境](guide/guest-systems.md)。Intel Mac、Windows ARM64 和 Linux ARM64 暂不支持。 |
+| 支持的平台与虚拟化 | 仅支持 **Apple Silicon Mac（macOS 14+，`arm64`）**，基于 Apple `Virtualization.framework` 运行预烘焙 Debian 13 ARM64 隔离环境，详见 [Debian 13 隔离环境](guide/guest-systems.md)。不支持 Intel Mac、Windows 或 Linux 桌面宿主。 |
 | 可用的代理（官方登录 / 代理联网前准备） | 启动本地离线隔离环境或通过「设置 → 模型供应商」连接宿主机本机网关（如 Magpie）均不强制要求配置代理；登录官方 Claude 账号、访问 `claude.ai` 或经代理调用云端服务前，请准备 Clash / Mihomo YAML 订阅、本地 YAML，或自己的 HTTP / SOCKS5 / SSH 节点。LadyBox 随附代理核心，不提供代理服务。 |
 | 模型接入方式（二选一，互不绑定） | 既可在「设置 → 模型供应商」启用 Magpie 本机路由（免外网代理）或 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设接口（真实密钥仅留存宿主机，无需官方订阅），也可在配置代理后于 LadyBox 内完成个人官方 Claude 订阅授权（宿主机已有登录不会自动导入）。 |
 
-首次创建环境时会拉取经过 SHA-512 校验的预烘焙 Debian 13 官方镜像并准备运行组件，请保持网络可用并留出足够磁盘空间；随后启动直接复用已有环境与个人数据磁盘。
+首次创建环境时会拉取经过 SHA-512 校验的预烘焙 Debian 13 ARM64 官方镜像并准备运行组件，请保持网络可用并留出足够磁盘空间；随后启动直接复用已有环境与个人数据磁盘。
 
 ## 1. 安装应用
 
-在[项目主页](https://realchendahuang.github.io/#download)点击「下载应用」，选择 macOS、Windows 或 Linux。也可直接查看 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)。各平台的可下载版本与校验清单以对应 Release 为准。
+在[项目主页](https://realchendahuang.github.io/#download)点击「下载应用」，或直接前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`。
 
-| 平台 | 安装方式 |
-|---|---|
-| macOS | 下载 Apple Silicon `.dmg`，打开后将 **LadyBox** 拖入 Applications（应用程序），再从「应用程序」启动（`/Applications/LadyBox.app`；本地源码构建安装位于 `~/Applications/LadyBox.app`）。 |
-| Windows | 下载 x64 `.exe` 安装器，运行后从开始菜单打开 LadyBox（首次安装默认目录为 `D:\LadyBox` 或 `%LOCALAPPDATA%\Programs\LadyBox`）。可信签名包支持校验发布者身份；标明「未签名」的预览包仅用于手动安装测试，不支持自动安装更新。详见 [Windows 指南](windows.md)。 |
-| Linux | 下载 x86_64 `.deb`，使用 `sudo apt install ./LadyBox-<版本>-linux-amd64.deb` 安装（APT 会自动补齐 GTK、WebKitGTK 等应用依赖；运行本机隔离环境前另需按需安装 `qemu-system-x86 qemu-utils ovmf openssh-client iproute2 git` 等虚拟化组件），再从应用菜单打开 LadyBox（CLI 命令为 `/usr/bin/ladybox`，系统包名为 `claude-cage`）。详见 [Linux 指南](linux.md)。 |
+1. 打开 Apple Silicon `.dmg`，将 **LadyBox** 拖入 Applications（应用程序）。
+2. 从「应用程序」启动 `/Applications/LadyBox.app`（本地源码构建安装位于 `~/Applications/LadyBox.app`）。
 
-无需预先安装 Go、Node.js、Docker 或 Clash。签名、公证和平台验证情况以该安装包的 Release 说明为准。如果系统拒绝打开，先按[安装问题](troubleshooting.md#下载或安装受阻)核对版本与来源。以下代理、环境和项目操作三端通用。
+无需预先安装 Go、Node.js、Docker 或 Clash。签名、公证和验证范围以对应 Release 说明为准。如果系统拒绝打开，先按[安装问题](troubleshooting.md#下载或安装受阻)核对版本与来源。
 
 ### 选择环境存储位置
 
-首次打开 LadyBox 时，可在启动环境前点击「选择存储位置」确认隔离环境的存放目录。Windows 安装器选择的是程序目录；如果希望将镜像下载缓存与虚拟磁盘放在单独的本地磁盘，请在存储设置中修改为专用空文件夹（例如 `D:\LadyBoxData`）并保存，再启动隔离环境。macOS 和 Linux 使用相同流程。
+首次打开 LadyBox 时，可在启动环境前点击「选择存储位置」确认隔离环境的存放目录。默认设置下，环境数据与虚拟磁盘位于用户主目录的 `~/.ladybox/state`，配置与本地凭据保存在 `~/.ladybox/`。如果希望将镜像下载缓存与虚拟磁盘放在单独的本地或外接 APFS 卷，请在存储设置中修改为专用空文件夹并保存，再启动隔离环境。
 
-默认设置下，环境数据与虚拟磁盘位于用户主目录的 `~/.ladybox/state`，配置与本地凭据保存在 `~/.ladybox/`。请选用支持私有文件权限和稀疏文件的本地磁盘：Windows 使用 NTFS，Linux 使用 ext4、XFS 或 Btrfs，macOS 使用已启用所有权的 APFS 卷（外接盘请在 Finder 的「显示简介」中取消勾选「忽略此宗卷的所有权」）。
+请选用支持私有文件权限、稀疏文件与写时复制的已启用所有权 APFS 卷（外接盘请在 Finder 的「显示简介」中取消勾选「忽略此宗卷的所有权」）。
 
 已有环境可在「设置 → 资源与存储」中迁移存储位置。迁移前先保存终端中的工作，选择空文件夹并确认。LadyBox 会停止环境、复制并校验数据后切换目录；手动启动并核对文件和登录状态正常后，再清理面板显示的旧备份以释放空间。目标盘需具备足够可用空间，使用外接盘时每次启动前都要接回原盘。
 
 ### 首次启动下载什么
 
-三端统一使用预烘焙 Debian 13（`trixie`）隔离环境，初始虚拟磁盘容量上限为 24 GB（配合独立持久化个人数据磁盘）。若环境需要补齐基础镜像或工具链，下载清单如下：
+LadyBox 运行预烘焙 Debian 13（`trixie`）ARM64 隔离环境，初始虚拟磁盘容量上限为 24 GB（配合独立持久化个人数据磁盘）。若环境需要补齐基础镜像或工具链，下载清单如下：
 
 | 内容 | 来源与用途 |
 |---|---|
-| Debian 13 预烘焙 / 基础镜像 | 按处理器架构（`arm64` / `amd64`）下载一份，使用 LadyBox 固定的 SHA-512 摘要校验。预烘焙镜像已包含 Chromium、`code-server`（含官方 `anthropic.claude-code` 扩展）、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code。 |
+| Debian 13 ARM64 预烘焙 / 基础镜像 | 下载一份 `arm64` 镜像，使用 LadyBox 固定的 SHA-512 摘要校验。预烘焙镜像已包含 Chromium、`code-server`（含官方 `anthropic.claude-code` 扩展）、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code。 |
 | Linux 软件包 | Debian 官方源与连通性探测通过的备用镜像（南大、中科大）提供系统依赖、多语种字体与 KasmVNC（`Xkasmvnc`），保留 Debian 签名与摘要校验。 |
 | Node.js 与工具管理器 | 增量更新或工具维护时，Node.js 24 通过 NodeSource 获取，`mise` 与 Claude Code 校验官方摘要后安装。 |
 
@@ -79,7 +76,7 @@ LadyBox 支持两条互不绑定的模型使用路径：
 
 点击左侧「项目」标题旁的加号，点击「添加本机项目…」选择主机上的项目文件夹。macOS（Apple Virtualization）预置 16 个原生 VirtioFS 热插拔槽位，运行中新增项目**零重启**即时生效，若已挂载其父目录则自动复用父目录共享不额外占槽；添加前工作台会自动执行 Git 隐私体检，提示潜在的宿主机邮箱、凭据与 `.env` 泄露风险，自动脱敏宿主机用户名路径并支持在隔离环境内覆写提交身份，挂载后默认对 `.git/hooks` 与 `.git/config` 施加只读遮罩。
 
-离线模式下即可添加项目、使用普通终端、预览隔离环境内的 `localhost` 服务，以及通过「设置 → 模型供应商」接入本机 Magpie 网关直接开始对话；使用云端模型预设或官方 Claude 订阅时，按第 3 步完成对应模型供应商或代理配置即可。选中项目后可在默认的无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区直接开展对话（按 `⌘⇧E` / `Ctrl+Shift+E` 可一键切换完整 IDE），也可点击项目右侧的终端图标新建经典 Claude 终端或普通终端。「设置 → 通用 → 启动命令」可自定义新建 Claude 终端的默认参数（例如 `claude --continue`）。
+离线模式下即可添加项目、使用普通终端、预览隔离环境内的 `localhost` 服务，以及通过「设置 → 模型供应商」接入本机 Magpie 网关直接开始对话；使用云端模型预设或官方 Claude 订阅时，按第 3 步完成对应模型供应商或代理配置即可。选中项目后可在默认的无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区直接开展对话（按 `⌘⇧E` 可一键切换完整 IDE），也可点击项目右侧的终端图标新建经典 Claude 终端或普通终端。「设置 → 通用 → 启动命令」可自定义新建 Claude 终端的默认参数（例如 `claude --continue`）。
 
 需要同时管理多个官方订阅时，打开「设置 → Claude 账号」登记账号、查看五小时 / 七天额度、配置专属出口节点与调度策略，详见[多账号与额度](guide/accounts.md)；随时可在顶栏或设置中与自定义模型供应商无损切换。
 
@@ -89,11 +86,11 @@ LadyBox 支持两条互不绑定的模型使用路径：
 
 ### 工作区模式、项目与终端
 
-LadyBox 默认提供「Claude 纯净」模式：以无外框 `code-server` 承载官方 `anthropic.claude-code` 扩展打造双栏工作区，按 `⌘⇧E`（Windows / Linux 为 `Ctrl+Shift+E`）可一键展开或收起完整 VS Code IDE（文件树、编辑器与内置终端），右侧随时拉出隔离浏览器抽屉；也可在「设置 → 通用」调整多项目热驻留保活上限（1–3 个），或切换为「经典终端」（多标签终端 + 分栏浏览器）备选模式。
+LadyBox 默认提供「Claude 纯净」模式：以无外框 `code-server` 承载官方 `anthropic.claude-code` 扩展打造双栏工作区，按 `⌘⇧E` 可一键展开或收起完整 VS Code IDE（文件树、编辑器与内置终端），右侧随时拉出隔离浏览器抽屉；也可在「设置 → 通用」调整多项目热驻留保活上限（1–3 个），或切换为「经典终端」（多标签终端 + 分栏浏览器）备选模式。
 
-左侧「项目」列出已授权的本机文件夹，列表随配置持久保存；目录通过 `virtiofs` 实时挂载到隔离环境（macOS 支持 16 槽位原生热插拔与父目录复用，移除热插拔项目即刻卸载并释放宿主机授权不断网），文件改动双向即时可见。终端在隔离环境内由独立 `tmux`（`ws-term` socket）托管，重开窗口后仍存活的会话会自动重连。检测到终端输出本地服务地址（如 `localhost:<port>`）时，可一键分栏在隔离浏览器中预览。
+左侧「项目」列出已授权的本机文件夹，列表随配置持久保存；目录通过 Apple `Virtualization.framework` 原生 `virtiofs` 实时挂载到隔离环境（支持 16 槽位原生热插拔与父目录复用，移除热插拔项目即刻卸载并释放宿主机授权不断网），文件改动双向即时可见。终端在隔离环境内由独立 `tmux`（`ws-term` socket）托管，重开窗口后仍存活的会话会自动重连。检测到终端输出本地服务地址（如 `localhost:<port>`）时，可一键分栏在隔离浏览器中预览。
 
-鼠标移入终端行或键盘聚焦后，可置顶、重命名或删除终端。无论处于 Claude 双栏模式还是经典终端模式，均可按 `⌘⇧↵`（Windows / Linux 为 `Ctrl+Shift+Enter`）快速弹出新建终端。浏览器标签支持右键或 `Shift+F10` 打开菜单、拖动排序与列表搜索；macOS 使用 `⌘1–9` 切换标签、`⌘R` 刷新隔离浏览器（重载应用界面使用 `⌥⌘R`），Windows / Linux 对应使用 `Ctrl`。
+鼠标移入终端行或键盘聚焦后，可置顶、重命名或删除终端。无论处于 Claude 双栏模式还是经典终端模式，均可按 `⌘⇧↵` 快速弹出新建终端。浏览器标签支持右键或 `Shift+F10` 打开菜单、拖动排序与列表搜索；使用 `⌘1–9` 切换标签、`⌘R` 刷新隔离浏览器（重载应用界面使用 `⌥⌘R`）。
 
 ### 浏览器设置、双栏抽屉、无痕与扩展
 
@@ -101,7 +98,7 @@ LadyBox 默认提供「Claude 纯净」模式：以无外框 `code-server` 承�
 
 在 Claude 双栏工作区中，可随时展开右侧隔离浏览器抽屉：支持多标签切换、点击 `+` 新建标签页、点击 `×` 关闭标签页与查看下载列表；离线或外网未放行时，访问外部网站会显示拦截提示并引导配置代理，同时支持直接输入 `http://localhost:<端口>` 预览隔离环境内的本地开发服务。
 
-点击地址栏右侧的无痕开关或按 `⌘⇧N`（Windows / Linux 为 `Ctrl+Shift+N`）开启无痕标签。无痕会话与普通网页的 Cookie 和网站存储隔离，关闭最后一个无痕标签或停止环境后清理。详情见[浏览器与网站数据](guide/browser.md)。
+点击地址栏右侧的无痕开关或按 `⌘⇧N` 开启无痕标签。无痕会话与普通网页的 Cookie 和网站存储隔离，关闭最后一个无痕标签或停止环境后清理。详情见[浏览器与网站数据](guide/browser.md)。
 
 ### 浏览器上传与下载
 
@@ -122,7 +119,7 @@ LadyBox 默认提供「Claude 纯净」模式：以无外框 `code-server` 承�
 
 ### 按键与剪贴板
 
-在「设置 → 通用」可切换按键习惯：Mac 模式将网页的 `⌘F`、`⌘Z`、`⌘⇧Z` 等映射为隔离环境对应的 Ctrl 组合，终端内 `Ctrl+C` 中断命令、`⌘C` 复制选中文本；Windows 和 Linux 默认使用 Ctrl 习惯，终端复制粘贴使用 `Ctrl+Shift+C / V`。
+在「设置 → 通用」可切换客机按键映射习惯：默认 Mac 模式将网页的 `⌘F`、`⌘Z`、`⌘⇧Z` 等映射为隔离环境（Debian Linux）对应的 Ctrl 组合，终端内 `Ctrl+C` 中断命令、`⌘C` 复制选中文本；也可按需切换为标准 Ctrl 习惯。
 
 在 Claude Code 与终端的多行输入中，按 `Shift+Enter` 换行、`Enter` 提交。本机与隔离浏览器支持文字、图片与文件双向剪贴板同步，也可直接将本机截图、图片、文档拖入工作区或粘贴到终端（自动保存附件并插入安全路径，单图上限 20 MB、4000 万像素，普通文件单文件上限 2 GB）。
 
@@ -148,7 +145,7 @@ LadyBox 运行轻量的 Debian 13 Linux 隔离环境，没有完整桌面。浏�
 
 - 未配置代理时，正式隔离环境以离线模式运行，外网保持关闭且绝不回退宿主机直连或主机 DNS；配置并应用代理后，对外 TCP 在主机侧虚拟网卡出口统一交给受管代理核心，DNS 经同一代理转为 DoH，代理失效时不回退主机直连或主机 DNS。
 - 隔离环境公网 IPv6、普通 UDP、ICMP，以及到宿主机和局域网的直连默认受限；当前公网出站支持 IPv4 TCP。管理通信、`virtiofs` 文件共享与 KasmVNC 本地显示使用受限内部通道。
-- 代理凭据与自定义模型供应商的真实 API Key 均仅保存在宿主机私有配置中（`0600`），不传入隔离环境。启用自定义供应商时，宿主机单源回环反向代理仅经受管 SSH 反向隧道（客机 `127.0.0.1:18970`）转发至当前配置的单一上游目标，不开放宿主机或局域网任意访问。终端通道禁用本机转义、代理转发与主机环境变量继承。
+- 代理凭据与自定义模型供应商的真实 API Key 均仅保存在宿主机私有配置中（`0600`），不传入隔离环境。启用自定义供应商时，宿主机单源回环反向代理经 `ws-sessiond` 的 `AF_VSOCK` 反向通道（客机 `127.0.0.1:18970`）仅转发至当前配置的单一上游目标，不开放宿主机或局域网任意访问。终端通道禁用本机转义、代理转发与主机环境变量继承。
 - 工作台控制接口只监听本机 loopback，原生应用自动换取会话；接口校验 Host、Origin 与会话，外部网页不能直接调用管理操作。
 - 授权打开的项目目录及下载暂存目录通过 `virtiofs` 共享到同一隔离环境。修改与删除共享文件会直接影响宿主机，请做好版本控制与备份；不要将 LadyBox 私有配置目录或程序目录添加为共享项目。
 
@@ -156,10 +153,10 @@ LadyBox 运行轻量的 Debian 13 Linux 隔离环境，没有完整桌面。浏�
 
 ## 升级与卸载
 
-本节替换与卸载步骤适用于 macOS。Windows 用户见 [Windows 更新与卸载](windows.md#更新与卸载)，Linux 用户见 [Linux 更新与卸载](linux.md#更新与卸载)。环境组件与工具更新在三端共用的「设置 → 维护与诊断」中操作。
+环境组件与工具更新在「设置 → 维护与诊断」中操作；应用升级与卸载步骤如下：
 
 安装、重装、更新和卸载均保留个人数据。默认配置目录为 `~/.ladybox/`，包含本地配置、代理与账号记录及虚拟磁盘记录；更换应用安装位置不会更换默认数据目录。若已有环境却再次出现首次初始化界面，请先按[配置与数据目录检查](troubleshooting.md#已有环境却再次显示初始化)核对路径，切勿清空原目录。
 
-macOS 正式签名版本支持应用内检查并更新：检查与下载优先使用当前配置的网络策略，安装前经 SHA-256 与 Apple Developer ID 签名校验，并在你确认后停止环境、完成替换并重启。手动替换应用或卸载前，请先保存文件、停止环境并退出 LadyBox，再将 `LadyBox.app` 移到废纸篓。删除应用不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。
+正式签名版本支持应用内检查并更新：检查与下载优先使用当前配置的网络策略，安装前经 SHA-256 与 Apple Developer ID 签名校验，并在你确认后停止环境、完成替换并重启。手动替换应用或卸载前，请先保存文件、停止环境并退出 LadyBox，再将 `LadyBox.app` 移到废纸篓。删除应用不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。
 
 下一步：[常见问题与恢复](troubleshooting.md)

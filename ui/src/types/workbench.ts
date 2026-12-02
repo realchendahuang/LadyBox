@@ -70,8 +70,6 @@ export interface WorkbenchStatus extends Omit<ControlStatusPayload, "job" | "loc
   environment_directory?: string;
   projects?: string[];
   project_groups?: ProjectGroup[];
-  project_mount_modes?: Record<string, string>;
-  virtiofs_upgrade_available?: boolean;
   local_vm_storage?: boolean;
   keyboard?: "mac" | "native";
   can_restore?: boolean;

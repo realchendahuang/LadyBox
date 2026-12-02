@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -26,7 +25,7 @@ func TestCloneDiskCoW(t *testing.T) {
 	if res.Bytes != int64(len(payload)) {
 		t.Fatalf("bytes = %d, want %d", res.Bytes, len(payload))
 	}
-	if runtime.GOOS == "darwin" && res.Method != "apfs-clonefile" && res.Method != "sparse-copy" {
+	if res.Method != "apfs-clonefile" && res.Method != "sparse-copy" {
 		t.Fatalf("unexpected darwin clone method %q", res.Method)
 	}
 
@@ -121,15 +120,13 @@ func TestCloneDiskSparsePreservesHolesAndSize(t *testing.T) {
 	if _, err := out.ReadAt(tail, logicalSize-64); err != nil || !bytes.Equal(tail, make([]byte, 64)) {
 		t.Fatalf("tail not zeroed: err=%v", err)
 	}
-	// On Unix sparse-capable filesystems, allocated blocks must stay far smaller than 64 MiB.
-	if runtime.GOOS != "windows" {
-		alloc, err := AllocatedBytes(dst)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if alloc >= 4<<20 {
-			t.Fatalf("expected sparse allocation << 64 MiB, got %d bytes", alloc)
-		}
+	// On APFS sparse-capable filesystems, allocated blocks must stay far smaller than 64 MiB.
+	alloc, err := AllocatedBytes(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alloc >= 4<<20 {
+		t.Fatalf("expected sparse allocation << 64 MiB, got %d bytes", alloc)
 	}
 }
 

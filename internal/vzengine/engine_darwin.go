@@ -682,56 +682,141 @@ func (e *Engine) Shell(ctx context.Context, name string, o ShellRequest) (int, e
 	return 0, nil
 }
 
+const wsSessiondServiceUnit = `[Unit]
+Description=Native Vsock Control Daemon
+After=local-fs.target
+Before=network.target ssh.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-pty 9003
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+`
+
 // ensureGuestOptimizations runs asynchronously after VM boot to:
-//  1. Deploy/update the embedded Linux arm64 ws-sessiond binary & systemd vsock service
+//  1. Deploy/update the embedded Linux arm64 ws-sessiond binary & systemd vsock service (--vsock-pty 9003)
 //  2. Enable fstrim.timer, disable redundant cloud-init runs, register Rosetta binfmt
 //  3. Extract /boot/vmlinuz-* + /boot/initrd.img-* + root PARTUUID into instDir/kernel/
-//     so future cold boots use VZLinuxBootLoader (2-3s direct kernel boot, no UEFI/GRUB!).
+//     via AF_VSOCK RPC (file.read_raw) when ws-sessiond is already running, falling back
+//     to SSH only for first-boot bootstrap or legacy guests without ws-sessiond.
 func (e *Engine) ensureGuestOptimizations(instDir string, cfg *InstanceConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
+	haSock := filepath.Join(instDir, HostAgentSock)
 	sshCfg := filepath.Join(instDir, SSHConfig)
-	if !fileExists(sshCfg) {
+	hasSSH := fileExists(sshCfg)
+
+	var rpc *persistentVsockRPC
+	if fileExists(haSock) || isSocketFile(haSock) {
+		candidate := newPersistentVsockRPC(func(dialCtx context.Context) (net.Conn, error) {
+			return DialVsockViaHASock(dialCtx, haSock, VsockPortRPC)
+		})
+		pingCtx, pingCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		if err := candidate.Call(pingCtx, "ping", nil, nil); err == nil {
+			rpc = candidate
+			defer rpc.Close()
+		} else {
+			_ = candidate.Close()
+		}
+		pingCancel()
+	}
+	if rpc == nil && !hasSSH {
 		return
 	}
 
-	// 1. Deploy embedded ws-sessiond (arm64 Linux ELF) and enable systemd vsock daemon.
+	runGuestScript := func(script string) ([]byte, error) {
+		if rpc != nil {
+			var res guestd.ExecResult
+			callCtx, callCancel := context.WithTimeout(ctx, 20*time.Second)
+			err := rpc.Call(callCtx, "exec", guestd.ExecRequest{
+				Script:     script,
+				TimeoutSec: 20,
+			}, &res)
+			callCancel()
+			if err == nil {
+				if res.Code != 0 {
+					return res.Stdout, fmt.Errorf("guest exec exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+				}
+				return res.Stdout, nil
+			}
+		}
+		if !hasSSH {
+			return nil, errors.New("guest ssh.config unavailable")
+		}
+		return exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", script).Output()
+	}
+
+	// 1. Deploy embedded ws-sessiond (arm64 Linux ELF) and ensure systemd unit includes --vsock-pty 9003.
 	if bin, err := guestd.Binary("arm64"); err == nil && len(bin) > 0 {
 		wantSum := sha256.Sum256(bin)
 		wantHex := hex.EncodeToString(wantSum[:])
-		checkCmd := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1",
-			"sha256sum /usr/local/libexec/ws-sessiond 2>/dev/null | awk '{print $1}'")
-		out, _ := checkCmd.Output()
-		if strings.TrimSpace(string(out)) != wantHex {
-			installScript := `set -eu
+		checkScript := `printf '%s\n' "$(sha256sum /usr/local/libexec/ws-sessiond 2>/dev/null | awk '{print $1}')"
+if grep -qF -- '--vsock-pty 9003' /etc/systemd/system/ws-sessiond.service 2>/dev/null; then
+  printf 'pty-ok\n'
+else
+  printf 'pty-missing\n'
+fi`
+		out, _ := runGuestScript(checkScript)
+		parts := strings.Split(strings.TrimSpace(string(out)), "\n")
+		gotHex := ""
+		ptyConfigured := false
+		if len(parts) >= 1 {
+			gotHex = strings.TrimSpace(parts[0])
+		}
+		if len(parts) >= 2 && strings.TrimSpace(parts[1]) == "pty-ok" {
+			ptyConfigured = true
+		}
+
+		if gotHex != wantHex {
+			if hasSSH {
+				installScript := `set -eu
 tmp=$(mktemp /tmp/.ws-sessiond.XXXXXX)
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp"
 chmod 0755 "$tmp"
 sudo install -D -m 0755 "$tmp" /usr/local/libexec/ws-sessiond
 sudo tee /etc/systemd/system/ws-sessiond.service >/dev/null <<'UNIT'
-[Unit]
-Description=LadyBox Native Vsock Control Daemon
-After=local-fs.target
-Before=network.target ssh.service
-
-[Service]
-Type=simple
-ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970
-Restart=always
-RestartSec=1
-
-[Install]
-WantedBy=multi-user.target
-UNIT
+` + wsSessiondServiceUnit + `UNIT
 sudo systemctl daemon-reload
 sudo systemctl enable --now ws-sessiond.service
 sudo systemctl restart ws-sessiond.service
 `
-			upCmd := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", installScript)
-			upCmd.Stdin = bytes.NewReader(bin)
-			_ = upCmd.Run()
+				upCmd := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", installScript)
+				upCmd.Stdin = bytes.NewReader(bin)
+				if upCmd.Run() == nil {
+					// Re-attach vsock RPC after upgrading ws-sessiond so subsequent steps use fast vsock + file.read_raw.
+					if rpc == nil && isSocketFile(haSock) {
+						candidate := newPersistentVsockRPC(func(dialCtx context.Context) (net.Conn, error) {
+							return DialVsockViaHASock(dialCtx, haSock, VsockPortRPC)
+						})
+						if waitVsockRPCReady(ctx, candidate, 3*time.Second) {
+							rpc = candidate
+							defer rpc.Close()
+						} else {
+							_ = candidate.Close()
+						}
+					} else if rpc != nil {
+						_ = waitVsockRPCReady(ctx, rpc, 3*time.Second)
+					}
+				}
+			}
+		} else if !ptyConfigured {
+			unitUpdateScript := `set -eu
+sudo tee /etc/systemd/system/ws-sessiond.service >/dev/null <<'UNIT'
+` + wsSessiondServiceUnit + `UNIT
+sudo systemctl daemon-reload
+sudo systemctl enable ws-sessiond.service 2>/dev/null || true
+sudo systemctl restart --no-block ws-sessiond.service
+`
+			_, _ = runGuestScript(unitUpdateScript)
+			if rpc != nil {
+				_ = waitVsockRPCReady(ctx, rpc, 3*time.Second)
+			}
 		}
 	}
 
@@ -794,7 +879,7 @@ if [ -f /etc/systemd/system/ws-bind-userdata.service ]; then
 fi
 sudo mkdir -p /etc/cloud && sudo touch /etc/cloud/cloud-init.disabled 2>/dev/null || true
 `)
-	_ = exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", opt.String()).Run()
+	_, _ = runGuestScript(opt.String())
 
 	// 3. Cache direct-boot kernel + initrd + root PARTUUID for future 2-3s VZLinuxBootLoader cold boots.
 	if !cfg.DirectKernel {
@@ -805,10 +890,10 @@ sudo mkdir -p /etc/cloud && sudo touch /etc/cloud/cloud-init.disabled 2>/dev/nul
 	if _, err := loadVerifiedKernelMeta(metaPath, filepath.Join(kDir, KernelVmlinuz), filepath.Join(kDir, KernelInitrd)); err == nil {
 		return
 	}
+
 	probeScript := `set -eu
 kver=$(uname -r)
 vml="/boot/vmlinuz-${kver}"
-ird="/boot/initrd.img-${kver}"
 [ -r "$vml" ] || exit 1
 root_src=$(findmnt -n -o SOURCE / | head -n1)
 root_partuuid=$(blkid -s PARTUUID -o value "$root_src" 2>/dev/null || true)
@@ -817,7 +902,7 @@ root_arg=""
 if [ -n "$root_partuuid" ]; then root_arg="PARTUUID=${root_partuuid}"; elif [ -n "$root_uuid" ]; then root_arg="UUID=${root_uuid}"; else root_arg="$root_src"; fi
 printf '%s\n%s\n' "$kver" "$root_arg"
 `
-	metaOut, err := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", probeScript).Output()
+	metaOut, err := runGuestScript(probeScript)
 	if err != nil {
 		return
 	}
@@ -829,29 +914,41 @@ printf '%s\n%s\n' "$kver" "$root_arg"
 	if err := os.MkdirAll(kDir, 0o700); err != nil {
 		return
 	}
-	vmlBytes, err := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1",
-		fmt.Sprintf("sudo base64 /boot/vmlinuz-%s", shellescape.Quote(kver))).Output()
-	if err != nil || len(vmlBytes) == 0 {
-		return
+
+	readGuestBootFile := func(guestPath string) ([]byte, error) {
+		if rpc != nil {
+			if data, rpcErr := readGuestFileRawViaRPC(ctx, rpc, guestPath); rpcErr == nil && len(data) > 0 {
+				return data, nil
+			}
+		}
+		if !hasSSH {
+			return nil, errors.New("guest ssh.config unavailable")
+		}
+		b64Bytes, sshErr := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1",
+			fmt.Sprintf("sudo base64 %s", shellescape.Quote(guestPath))).Output()
+		if sshErr != nil || len(b64Bytes) == 0 {
+			if sshErr != nil {
+				return nil, sshErr
+			}
+			return nil, errors.New("empty ssh base64 output")
+		}
+		return base64.StdEncoding.DecodeString(strings.ReplaceAll(string(b64Bytes), "\n", ""))
 	}
-	decodedVml, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(vmlBytes), "\n", ""))
+
+	decodedVml, err := readGuestBootFile("/boot/vmlinuz-" + kver)
 	if err != nil || len(decodedVml) < 1<<20 {
 		return
 	}
-	vmlDst := filepath.Join(kDir, KernelVmlinuz)
-	if err := os.WriteFile(vmlDst, decodedVml, 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Join(kDir, KernelVmlinuz), decodedVml, 0o600); err != nil {
 		return
 	}
 	vmlHash := sha256.Sum256(decodedVml)
 
 	var irdHashHex string
-	if irdBytes, err := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1",
-		fmt.Sprintf("sudo base64 /boot/initrd.img-%s", shellescape.Quote(kver))).Output(); err == nil && len(irdBytes) > 0 {
-		if decodedIrd, decErr := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(irdBytes), "\n", "")); decErr == nil && len(decodedIrd) > 100<<10 {
-			if err := os.WriteFile(filepath.Join(kDir, KernelInitrd), decodedIrd, 0o600); err == nil {
-				h := sha256.Sum256(decodedIrd)
-				irdHashHex = hex.EncodeToString(h[:])
-			}
+	if decodedIrd, irdErr := readGuestBootFile("/boot/initrd.img-" + kver); irdErr == nil && len(decodedIrd) > 100<<10 {
+		if err := writeFileAtomic(filepath.Join(kDir, KernelInitrd), decodedIrd, 0o600); err == nil {
+			h := sha256.Sum256(decodedIrd)
+			irdHashHex = hex.EncodeToString(h[:])
 		}
 	}
 
@@ -864,8 +961,84 @@ printf '%s\n%s\n' "$kver" "$root_arg"
 		ExtractedAt:   time.Now().UTC(),
 	}
 	if raw, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = os.WriteFile(metaPath, raw, 0o600)
+		_ = writeFileAtomic(metaPath, raw, 0o600)
 	}
+}
+
+const rawFileReadChunkBytes int64 = 16 << 20 // 16 MiB per RPC frame
+
+// readGuestFileRawViaRPC streams an allowlisted guest file (such as /boot/vmlinuz-*)
+// over AF_VSOCK RPC using "file.read_raw" with per-chunk SHA-256 verification.
+func readGuestFileRawViaRPC(ctx context.Context, rpc *persistentVsockRPC, guestPath string) ([]byte, error) {
+	if rpc == nil {
+		return nil, errors.New("vsock rpc unavailable")
+	}
+	var out bytes.Buffer
+	var offset int64
+	for {
+		var res guestd.FileReadRawResult
+		req := guestd.FileReadRawRequest{
+			Path:   guestPath,
+			Offset: offset,
+			Limit:  rawFileReadChunkBytes,
+		}
+		if err := rpc.Call(ctx, "file.read_raw", req, &res); err != nil {
+			return nil, err
+		}
+		chunk, err := base64.StdEncoding.DecodeString(res.DataBase64)
+		if err != nil {
+			return nil, fmt.Errorf("decode file.read_raw chunk for %s: %w", guestPath, err)
+		}
+		if res.SHA256 != "" {
+			sum := sha256.Sum256(chunk)
+			if hex.EncodeToString(sum[:]) != res.SHA256 {
+				return nil, fmt.Errorf("file.read_raw chunk sha256 mismatch for %s at offset %d", guestPath, offset)
+			}
+		}
+		if out.Cap() == 0 && res.Size > 0 && res.Size <= 256<<20 {
+			out.Grow(int(res.Size))
+		}
+		_, _ = out.Write(chunk)
+		offset += int64(len(chunk))
+		if res.EOF || len(chunk) == 0 {
+			break
+		}
+	}
+	return out.Bytes(), nil
+}
+
+func waitVsockRPCReady(ctx context.Context, rpc *persistentVsockRPC, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return false
+		}
+		pingCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+		err := rpc.Call(pingCtx, "ping", nil, nil)
+		cancel()
+		if err == nil {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return false
+}
+
+func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func isSocketFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && (info.Mode()&os.ModeSocket) != 0
 }
 
 func waitDaemonExit(dir string, timeout time.Duration) error {

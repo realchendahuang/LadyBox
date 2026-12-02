@@ -107,6 +107,25 @@ func RequestDaemonStop(ctx context.Context, haSockPath string) error {
 	return nil
 }
 
+// RequestDaemonClockSync requests an immediate guest wall-clock synchronization
+// via ha.sock (POST /v1/vz/clock-sync), e.g. after host sleep/wake.
+func RequestDaemonClockSync(ctx context.Context, haSockPath string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/vz/clock-sync", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := haHTTPClient(haSockPath, 8*time.Second).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("vz clock-sync HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
 // SyncAccountRoutes updates live per-account source-IP -> Mihomo egress routes via ha.sock.
 func SyncAccountRoutes(ctx context.Context, haSockPath string, routes []cage.AccountRouteSpec) error {
 	payload, err := json.Marshal(struct {

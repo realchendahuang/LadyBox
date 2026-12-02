@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -85,7 +84,7 @@ func decodeHostAgentError(body []byte, status int) string {
 }
 
 func (c *haSockVirtioFSClient) Slots(ctx context.Context) (*virtioFSSlotsResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://lima-hostagent/v1/virtiofs/slots", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vz-hostagent/v1/virtiofs/slots", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +122,7 @@ func (c *haSockVirtioFSClient) Mount(ctx context.Context, hostPath string, readO
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://lima-hostagent/v1/virtiofs/mount", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/virtiofs/mount", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +174,7 @@ func (c *haSockVirtioFSClient) Unmount(ctx context.Context, tag, hostPath string
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://lima-hostagent/v1/virtiofs/unmount", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/virtiofs/unmount", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -222,7 +221,7 @@ func (s *Service) hotplugClient() virtioFSHotplugClient {
 	if injected != nil {
 		return injected
 	}
-	if runtime.GOOS != "darwin" || s.deps.Guest == nil {
+	if s.deps.Guest == nil {
 		return nil
 	}
 	instDir := strings.TrimSpace(s.deps.Guest.InstanceDir())
@@ -702,12 +701,12 @@ func (s *Service) tryMountHotplugVirtioFS(ctx context.Context, hostPath, guestDi
 	tag, err := client.Mount(ctx, hostPath, false)
 	if err != nil {
 		if errors.Is(err, errHotplugUnsupported) {
-			s.logger.Debug("virtiofs hotplug unsupported by running hostagent; falling back",
+			s.logger.Debug("virtiofs hotplug unsupported by running hostagent",
 				slog.String("path", hostPath),
 				slog.Any("error", err),
 			)
 		} else {
-			s.logger.Warn("virtiofs hotplug slot allocation failed; falling back to sshfs",
+			s.logger.Warn("virtiofs hotplug slot allocation failed",
 				slog.String("path", hostPath),
 				slog.Any("error", err),
 			)
@@ -731,7 +730,7 @@ func (s *Service) tryMountHotplugVirtioFS(ctx context.Context, hostPath, guestDi
 			)
 			return nil, errGitProtectFailed
 		}
-		s.logger.Warn("guest mount for virtiofs hotplug slot failed; released slot and falling back",
+		s.logger.Warn("guest mount for virtiofs hotplug slot failed; slot released",
 			slog.String("path", hostPath),
 			slog.String("tag", tag),
 			slog.Any("error", err),
@@ -827,7 +826,7 @@ func (s *Service) recoverParentBindFrom(ctx context.Context, hostPath, baseTag, 
 		}
 	}
 
-	// 3. Fallback: match persisted authorized paths (e.g. static lima.yaml parent virtiofs mount).
+	// 3. Fallback: match persisted authorized paths (e.g. static vz.json parent virtiofs mount).
 	if paths, err := s.ProjectPaths(); err == nil {
 		bestParent := ""
 		bestRel := ""

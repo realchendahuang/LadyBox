@@ -216,7 +216,7 @@ footer a:hover,
 }
 .download-dialog {
   --dialog-padding: 30px;
-  width: min(980px, calc(100% - 32px));
+  width: min(480px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   padding: var(--dialog-padding);
@@ -265,7 +265,7 @@ body:has(.download-dialog[open]) {
 }
 .platform-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .platform-option {

@@ -300,7 +300,7 @@ func (s *Service) RunSafetyCheck() error {
 			}
 			set("filesystem_boundary", cage.CheckFailed, strings.Join(reasons, "；"), "请重启环境使磁盘隔离和目录授权生效")
 		}
-		hostIssue, hostConfirmed := hostReachIssue(boundary, true, cfg.ProxyURL != "")
+		hostIssue, hostConfirmed := hostReachIssue(boundary, cfg.ProxyURL != "")
 		if !boundary.ManagementConnected && !hostConfirmed && hostIssue == "" {
 			set("management_boundary", cage.CheckPassed, "隔离环境无法直连宿主管理端口与代理端口", "")
 		} else if boundary.ManagementConnected || hostConfirmed {
@@ -375,7 +375,7 @@ func (s *Service) RunSafetyCheck() error {
 		}
 	}
 
-	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary, true)
+	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary)
 	if networkErr == nil && network.DNS.Status == 200 && !boundary.PublicDNSAnswered && dnsIssue == "" {
 		set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
 	} else if dnsConfirmed || (boundaryErr == nil && boundary.PublicDNSAnswered) {

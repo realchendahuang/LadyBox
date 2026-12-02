@@ -1,5 +1,3 @@
-//go:build !windows
-
 package workbench
 
 import (
@@ -22,7 +20,7 @@ func transferMountServer(t *testing.T, stale bool, mode string) *Server {
 	if mode == "current" {
 		_ = core.WritePrivate(filepath.Join(s.profile, "state", ".agent-vm-base-version"), "test")
 	}
-	_ = os.WriteFile(filepath.Join(instanceDir, "lima.yaml"), []byte(fmt.Sprintf("mountType: reverse-sshfs\nmounts:\n  - location: %s\n    mountPoint: %s\n    writable: true\n    sshfs:\n      sftpDriver: builtin\nnetworks: []\n", workspace, core.GuestPath(workspace))), 0600)
+	_ = os.WriteFile(filepath.Join(instanceDir, "vz.json"), []byte(fmt.Sprintf(`{"mount_type":"virtiofs","mounts":[{"location":%q,"mountPoint":%q,"writable":true}]}`, workspace, core.GuestPath(workspace))), 0600)
 	_ = core.WritePrivate(filepath.Join(instanceDir, "cage-running.json"), map[string]any{"pid": os.Getpid()})
 	_ = stale
 	return s

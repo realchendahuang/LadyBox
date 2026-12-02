@@ -31,6 +31,10 @@ func ResourceLimits() (memoryGiB, cpus int) {
 	return host.Cap("memory", memoryGiB, io.Discard), host.Cap("cpus", cpus, io.Discard)
 }
 
+// ResourceProbeScript is the legacy shell script passed to StartResourceManager's
+// read callback for guests that do not yet expose the zero-fork resources.sample RPC.
+const ResourceProbeScript = resourceProbe
+
 const resourceProbe = `LC_ALL=C awk '
 FILENAME=="/proc/meminfo" { if (/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/) print $1,$2 }
 FILENAME=="/proc/vmstat" { if (/^(oom_kill|balloon_inflate|balloon_deflate) /) print $1,$2 }
@@ -53,6 +57,12 @@ type ResourceSample struct {
 }
 
 func parseResources(data []byte) (ResourceSample, error) {
+	return ParseResources(data)
+}
+
+// ParseResources parses the normalized guest procfs observation emitted by either
+// guestd's zero-fork resources.sample RPC (Raw field) or ResourceProbeScript.
+func ParseResources(data []byte) (ResourceSample, error) {
 	var s ResourceSample
 	var inflated, deflated, pageSize uint64
 	seen := map[string]bool{}
@@ -232,8 +242,11 @@ func resourceStatusSignificantlyChanged(prev, next ResourceStatus) bool {
 }
 
 // StartResourceManager belongs to the VM hostagent, so closing a window cannot
-// strand a small balloon target. stop joins the loop before the driver stops.
-func StartResourceManager(parent context.Context, dir string, maximum uint64, cpus int, read func(context.Context, string) ([]byte, error), set func(context.Context, uint64) error) func() {
+// strand a small balloon target. The read callback receives ResourceProbeScript
+// (a shell script fallback) and must return output formatted for ParseResources
+// (e.g. from guestd's zero-fork resources.sample RPC Raw field). stop joins the
+// loop before the driver stops.
+func StartResourceManager(parent context.Context, dir string, maximum uint64, cpus int, read func(ctx context.Context, probeScript string) ([]byte, error), set func(context.Context, uint64) error) func() {
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
@@ -269,7 +282,13 @@ func StartResourceManager(parent context.Context, dir string, maximum uint64, cp
 				}
 				if err == nil {
 					if previous.Boot != sample.Boot {
-						bootTotal = sample.Total
+						if sample.Balloon > 0 && sample.Balloon <= maximum && sample.Total <= maximum-sample.Balloon {
+							// Resumed VM or restarted hostagent where Linux virtio-balloon
+							// already subtracted inflated balloon pages from MemTotal.
+							bootTotal = sample.Total + sample.Balloon
+						} else {
+							bootTotal = sample.Total
+						}
 					}
 					// Some Linux kernels keep MemTotal constant while balloon pages
 					// count as used. Subtract them once, also accepting kernels that

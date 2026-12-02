@@ -6,10 +6,10 @@
 #   scripts/licenses            rewrite THIRD_PARTY_LICENSES
 #   scripts/licenses --check    fail when it is out of date
 #
-# The modules are those of `go list -deps` for the binary on Linux, macOS and
-# Windows and for the guest agent embedded in it, with the Makefile's tags.
-# Needs go and a module cache (go mod download). Run it again after a change
-# of go.mod or third_party/.
+# The modules are those of `go list -deps` for the Apple Silicon macOS
+# binaries (`darwin/arm64`) and the embedded Linux ARM64 guest daemon
+# (`linux/arm64` `./cmd/ws-sessiond`). Needs go and a module cache
+# (go mod download). Run it again after a change of go.mod or third_party/.
 
 set -euo pipefail
 

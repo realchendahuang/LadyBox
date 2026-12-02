@@ -47,7 +47,7 @@ def digest(value):
 
 
 def safe(path):
-    """lstat every existing component; never accept links or Windows junctions."""
+    """lstat every existing component; never accept symlinks."""
     if not path.is_absolute() or ".." in path.parts:
         raise Refused("unsafe_path")
     for part in (path, *path.parents):
@@ -55,7 +55,7 @@ def safe(path):
             info = part.lstat()
         except FileNotFoundError:
             continue
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if stat.S_ISLNK(info.st_mode):
             raise Refused("unsafe_path")
 
 
@@ -116,7 +116,7 @@ def snapshot(path):
         if relative != "." and (current.name.lower() in PROTECTED_NAMES or current.suffix.lower() in {".img", ".vhdx", ".vmdk", ".qcow2"}):
             raise Refused("protected_data")
         info = current.lstat()
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if stat.S_ISLNK(info.st_mode):
             raise Refused("unsafe_path")
         directory = stat.S_ISDIR(info.st_mode)
         if not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
@@ -156,40 +156,28 @@ def running_roles():
     """Inspect command lines privately; return only affected categories."""
     roles = set()
     try:
-        if os.name == "nt":
-            executable = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-            result = subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-Command",
-                                     "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine) -Compress"],
-                                    env={**os.environ, "PSModulePath": str(executable.parent / "Modules")},
-                                    capture_output=True, text=True, encoding="utf-8", timeout=15, check=True)
-            rows = json.loads(result.stdout.lstrip("\ufeff"))
-            if not isinstance(rows, list) or not rows:
-                return None
-            processes = [(row["ProcessId"], row["Name"], row.get("CommandLine")) for row in rows]
-        else:
-            output = subprocess.check_output(["/bin/ps", "-axo", "pid=,comm=,args="], text=True, timeout=10)
-            processes = []
-            # comm can contain spaces on macOS; use a separate PID/comm query.
-            commands = subprocess.check_output(["/bin/ps", "-axo", "pid=,comm="], text=True, timeout=10)
-            names = {int(row.split(None, 1)[0]): row.split(None, 1)[1] for row in commands.splitlines() if len(row.split(None, 1)) == 2}
-            for row in output.splitlines():
-                fields = row.strip().split(None, 1)
-                if len(fields) == 2:
-                    processes.append((int(fields[0]), names.get(int(fields[0]), ""), fields[1]))
-            if not processes:
-                return None
+        output = subprocess.check_output(["/bin/ps", "-axo", "pid=,comm=,args="], text=True, timeout=10)
+        processes = []
+        commands = subprocess.check_output(["/bin/ps", "-axo", "pid=,comm="], text=True, timeout=10)
+        names = {int(row.split(None, 1)[0]): row.split(None, 1)[1] for row in commands.splitlines() if len(row.split(None, 1)) == 2}
+        for row in output.splitlines():
+            fields = row.strip().split(None, 1)
+            if len(fields) == 2:
+                processes.append((int(fields[0]), names.get(int(fields[0]), ""), fields[1]))
+        if not processes:
+            return None
         for pid, command, args in processes:
             if pid == os.getpid():
                 continue
-            name = command.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+            name = command.rsplit("/", 1)[-1].lower()
             if name in {"claude", "claude-code"}:
                 roles.add("cli")
-            if any(part in name for part in ("chromium", "google chrome", "chrome", "msedge")):
+            if any(part in name for part in ("chromium", "google chrome", "chrome")):
                 roles.add("browser")
             if name in {"node", "bun"}:
                 if args is None:
                     return None
-                if "@anthropic-ai/claude-code" in args.replace("\\", "/") or re.search(r"(?:^|[/\s])claude(?:-code)?(?:\.exe)?(?:\s|$)", args):
+                if "@anthropic-ai/claude-code" in args or re.search(r"(?:^|[/\s])claude(?:-code)?(?:\s|$)", args):
                     roles.add("cli")
         return roles
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
@@ -200,19 +188,10 @@ def private_directory(path):
     safe(path)
     if path.exists():
         info = path.stat()
-        if not path.is_dir() or os.name != "nt" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        if not path.is_dir() or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise Refused("unavailable")
         return
     path.mkdir(mode=0o700)
-    if os.name == "nt":
-        executable = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        script = "$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true,$false); $acl.SetOwner($sid); foreach($id in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.Principal.FileSystemAccessRule]::new($id,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}; Set-Acl -LiteralPath $env:MAINTENANCE_DIRECTORY -AclObject $acl"
-        try:
-            subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-Command", script], env={**os.environ, "MAINTENANCE_DIRECTORY": str(path), "PSModulePath": str(executable.parent / "Modules")},
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15, check=True)
-        except subprocess.CalledProcessError as error:
-            error.add_note(error.stderr.decode(errors="replace"))
-            raise
 
 
 def write_manifest(path, value):
@@ -233,10 +212,6 @@ def move_cache(source, destination):
     """Same-filesystem rename without replacement; pin POSIX parent directories."""
     safe(source)
     safe(destination)
-    if os.name == "nt":
-        # Windows rename refuses an existing destination, including directories.
-        os.rename(source, destination)
-        return
 
     def directory_fd(path):
         descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
@@ -255,6 +230,8 @@ def move_cache(source, destination):
         destination_fd = directory_fd(destination.parent)
         try:
             native = ctypes.CDLL(None, use_errno=True)
+            # Production runs inside the Linux ARM64 guest (renameat2); macOS
+            # unit tests also execute move_cache directly on the host (renameatx_np).
             name = "renameatx_np" if sys.platform == "darwin" else "renameat2"
             rename = getattr(native, name)
             rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
@@ -281,7 +258,7 @@ def directory_bytes(path):
             info = current.lstat()
         except OSError:
             return
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if stat.S_ISLNK(info.st_mode):
             return
         seen += 1
         if stat.S_ISDIR(info.st_mode):
@@ -336,7 +313,7 @@ def safe_purge_tree(directory, recovery_root):
         if item_budget[0] >= per_item_limit or total_visited >= total_limit or depth > 36:
             raise Refused("too_large")
         info = current.lstat()
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if stat.S_ISLNK(info.st_mode):
             raise Refused("unsafe_path")
         if info.st_dev != root_dev:
             raise Refused("unsafe_path")
@@ -704,29 +681,14 @@ class Maintenance:
 
 
 def production(request):
-    system = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
-    browser_profiles = None
-    browser_home = None
-    if system == "linux":
-        if os.geteuid() != 0:
-            raise Refused("requires_local_service")
-        home = Path("/home/devuser")
-        browser_home = Path("/home/webuser")
-        browser = browser_home / "profile/Default"
-        browser_profiles = browser_home / "profiles"
-        accounts = home / ".local/share/workbench/claude-accounts"
-    else:
-        home = Path.home()
-        if system == "macos":
-            browser = home / "Library/Application Support/Workbench/Browser/Default"
-            accounts = home / ".local/share/workbench/claude-accounts"
-        else:
-            profile = request.get("profile", "")
-            if not re.fullmatch(r"[0-9a-f]{16}", profile):
-                raise Refused("invalid_profile")
-            browser = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData/Local"))) / "Workbench/Browser/Profile/Default"
-            accounts = home / "Workbench/CLI" / profile / "accounts"
-    return Maintenance(home, system, browser, None, accounts, browser_profiles=browser_profiles, browser_home=browser_home)
+    if os.geteuid() != 0:
+        raise Refused("requires_local_service")
+    home = Path("/home/devuser")
+    browser_home = Path("/home/webuser")
+    browser = browser_home / "profile/Default"
+    browser_profiles = browser_home / "profiles"
+    accounts = home / ".local/share/workbench/claude-accounts"
+    return Maintenance(home, "linux", browser, None, accounts, browser_profiles=browser_profiles, browser_home=browser_home)
 
 
 def main():
@@ -746,15 +708,10 @@ def main():
             lock = service.recovery / ".operation-lock"
             safe(lock)
             # Kernel locks survive cancellation without leaving a stale busy flag.
-            descriptor = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            descriptor = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             with os.fdopen(descriptor, "r+b") as stream:
-                if os.name == "nt":
-                    import msvcrt
-                    stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if action == "clean":
                     result = service.clean(request)
                 elif action == "restore":

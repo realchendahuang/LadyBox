@@ -20,8 +20,7 @@ import (
 var BaseNames = []string{".git", ".hg", ".sl", ".jj"}
 
 // UnderName reports whether the relative path rel goes through one of names
-// (BaseNames when nil), matched as the SFTP server does: per component,
-// whatever the case.
+// (BaseNames when nil), matched per component, case-insensitively.
 func UnderName(rel string, names []string) bool {
 	if names == nil {
 		names = BaseNames
@@ -49,13 +48,12 @@ const homeRef = "your home directory"
 
 // Refs are the locations no share may reach: the home folder (dotfiles,
 // SSH keys, every other project), agent-vm itself (the host runs its
-// files), agent-vm's state (every VM's env) and Lima's homes, agent-vm's
-// and the user's own (the VMs' SSH key and disks, its _config adding
-// mounts to every VM).
-func Refs(home, self, state string, limaHomes ...string) []Ref {
+// files), agent-vm's state (every VM's env) and VM instance homes
+// (the VMs' SSH keys and disks).
+func Refs(home, self, state string, vmHomes ...string) []Ref {
 	refs := []Ref{{"your home directory", home}, {SelfRef, self}, {"agent-vm's state", state}}
-	for _, h := range limaHomes {
-		refs = append(refs, Ref{"Lima's state", h})
+	for _, h := range vmHomes {
+		refs = append(refs, Ref{"VM state", h})
 	}
 	var out []Ref
 	for _, r := range refs {
@@ -101,15 +99,15 @@ func UnsafeLocation(dir string, refs []Ref) (string, bool) {
 }
 
 // GitDirShare says why dir must not be a writable share: it is, or is
-// inside, a repository's own folder: a .git or .hg (by name, as the SFTP
-// server matches them), or a bare repository (HEAD, objects/ and refs/, as
-// git finds one). The read-only names apply below a share's root, so such a
-// share would be writable whole, hooks and config included.
+// inside, a repository's own folder: a .git or .hg, or a bare repository
+// (HEAD, objects/ and refs/, as git finds one). The read-only names apply
+// below a share's root, so such a share would be writable whole, hooks and
+// config included.
 func GitDirShare(dir string) (string, bool) {
 	if p, err := paths.Real(dir); err == nil {
 		dir = p
 	}
-	// dir and each folder above it, the root ("/", "C:/") excepted.
+	// dir and each folder above it, the root ("/") excepted.
 	root := paths.Root(dir)
 	for a := strings.TrimSuffix(dir, "/"); a+"/" != root; {
 		if isFile(a+"/HEAD") && isDir(a+"/objects") && isDir(a+"/refs") {
@@ -135,14 +133,14 @@ func GitDirShare(dir string) (string, bool) {
 var credentialRel = []string{
 	".ssh", ".aws", ".gnupg", ".pki", ".kube", ".docker", ".azure", ".oci", ".terraform.d",
 	".claude", ".anthropic",
-	".config", ".password-store", ".1password", ".op", ".mozilla", ".thunderbird", ".var", "snap",
-	".local/share/keyrings", ".local/share/gnome-keyring", ".local/share/kwalletd",
-	"Library", "AppData",
+	".config", ".password-store", ".1password", ".op", ".mozilla", ".thunderbird",
+	".local/share/keyrings",
+	"Library",
 }
 
 // credentialAbs are the environment variables naming a folder of that kind
 // outside the home folder's defaults.
-var credentialAbs = []string{"APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"}
+var credentialAbs = []string{"XDG_CONFIG_HOME"}
 
 // CredentialLocation says why dir must not be shared with a VM: it is,
 // contains or is inside a folder of credentials or applications' data under
@@ -206,13 +204,11 @@ func UnsafeProject(dir string, refs []Ref) (string, bool) {
 	return GitDirShare(dir)
 }
 
-// Unmountable says why Lima cannot be given dir as a share: with whitespace
-// the mount fails silently, leaving a bare, root-owned mount point; a quote,
-// a backslash or a control character are refused as 0.2 refused them; and
-// what Lima would read as another path (Unwritable).
+// Unmountable says why dir cannot be mounted as a share: whitespace, a quote,
+// a backslash, a control character, or values rejected by Unwritable.
 func Unmountable(dir string) (string, bool) {
 	if strings.IndexFunc(dir, unicode.IsSpace) >= 0 {
-		return "contains whitespace, which Lima cannot mount", true
+		return "contains whitespace, which cannot be mounted", true
 	}
 	if strings.ContainsAny(dir, "\"\\") || strings.IndexFunc(dir, unicode.IsControl) >= 0 {
 		return "contains a quote, a backslash or a control character", true
@@ -220,12 +216,11 @@ func Unmountable(dir string) (string, bool) {
 	return Unwritable(dir)
 }
 
-// Unwritable says why s cannot go into Lima's config as written: Lima
-// expands Go templates in share paths ({{.Home}} is the home folder), and a
-// byte that is not UTF-8 becomes U+FFFD on the way.
+// Unwritable says why s cannot go into VM config as written: Go template
+// syntax ({{) and invalid UTF-8 bytes are rejected.
 func Unwritable(s string) (string, bool) {
 	if strings.Contains(s, "{{") {
-		return "contains {{, which Lima reads as a template", true
+		return "contains {{, which is reserved as a template", true
 	}
 	if !utf8.ValidString(s) {
 		return "is not valid UTF-8", true

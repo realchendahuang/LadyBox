@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -20,67 +19,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-const (
-	gitGuardScanCacheTTL    = 3 * time.Minute
-	hardwareRealismCacheTTL = 3 * time.Minute
-)
-
-type hardwareRealismCacheEntry struct {
-	checkedAt time.Time
-	verified  bool
-	leaked    bool
-}
-
-func hasQEMUDMILeak(leaks []string) bool {
-	for _, item := range leaks {
-		if strings.EqualFold(strings.TrimSpace(item), "dmi:QEMU") {
-			return true
-		}
-	}
-	return false
-}
-
-// checkNonVZHardwareRealism verifies real guest device.system evidence on non-VZ
-// platforms before awarding hardware realism points. Returns (verified, leaked):
-// verified is true only when device.system succeeded and reported no dmi:QEMU leak.
-func (s *Service) checkNonVZHardwareRealism(ctx context.Context, vmRunning bool) (verified bool, leaked bool) {
-	if !vmRunning || s.deps.Guest == nil {
-		return false, false
-	}
-	s.mu.Lock()
-	entry := s.nonVZHardwareCache
-	s.mu.Unlock()
-	if !entry.checkedAt.IsZero() && time.Since(entry.checkedAt) < hardwareRealismCacheTTL {
-		return entry.verified, entry.leaked
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var machine DeviceSystemObservation
-	observed := false
-	if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
-		if err := rpc.CallGuestRPC(probeCtx, "device.system", nil, &machine); err == nil {
-			observed = true
-		}
-	}
-	if !observed {
-		if data, err := s.deps.Guest.Guest(probeCtx, deviceSystemProbe); err == nil && json.Unmarshal(data, &machine) == nil {
-			observed = true
-		}
-	}
-	if !observed {
-		return false, false
-	}
-	leaked = hasQEMUDMILeak(machine.SandboxLeaks)
-	verified = !leaked
-	s.mu.Lock()
-	s.nonVZHardwareCache = hardwareRealismCacheEntry{
-		checkedAt: time.Now(),
-		verified:  verified,
-		leaked:    leaked,
-	}
-	s.mu.Unlock()
-	return verified, leaked
-}
+const gitGuardScanCacheTTL = 3 * time.Minute
 
 // ArmorModule represents one Layer A (base) or Layer B (upgradeable) armor score card.
 type ArmorModule struct {
@@ -209,24 +148,6 @@ func primaryLangCode(tag string) string {
 	return strings.ToLower(parts[0])
 }
 
-func (s *Service) detectVZPlatform() bool {
-	if dir := s.instanceDir(); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "vz.json")); err == nil {
-			return true
-		}
-		if raw, err := os.ReadFile(filepath.Join(dir, "lima.yaml")); err == nil {
-			text := string(raw)
-			if strings.Contains(text, "vmType: qemu") {
-				return false
-			}
-			if strings.Contains(text, "vmType: vz") {
-				return true
-			}
-		}
-	}
-	return runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
-}
-
 func (s *Service) countActiveClaudeSessions() int {
 	if s.deps.Terminal == nil {
 		return 0
@@ -330,13 +251,12 @@ func (s *Service) InvalidateGitGuardCache() {
 	s.invalidateGitGuardCache()
 }
 
-// InvalidateArmorCaches clears both git-guard project scan and non-VZ hardware
-// realism caches so subsequent armor evaluations reflect changes immediately.
+// InvalidateArmorCaches clears the git-guard project scan cache so subsequent
+// armor evaluations reflect changes immediately.
 func (s *Service) InvalidateArmorCaches() {
 	s.mu.Lock()
 	s.gitGuardCacheAt = time.Time{}
 	s.gitGuardCacheKey = ""
-	s.nonVZHardwareCache = hardwareRealismCacheEntry{}
 	s.mu.Unlock()
 }
 
@@ -438,7 +358,6 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		suggestedLang = strings.TrimSpace(loc.SuggestedBrowserLanguage)
 	}
 	exitClass := classifyExitClass(exitASN)
-	isVZ := s.detectVZPlatform()
 	vmRunning := s.vmRunning()
 
 	var alerts []ArmorAlert
@@ -999,57 +918,20 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		ActionRoute:   "accounts",
 	})
 
-	// B4: Display & Hardware Realism (+4 on Apple Silicon VZ, +6 on QEMU/Linux/Windows)
-	b4Max := 6
-	b4Desc := "锁定标准 1920×1080 窗口分辨率（+4 分），启用标准桌面硬件标识（+2 分）"
-	if isVZ {
-		b4Max = 4
-		b4Desc = "锁定标准 1920×1080 窗口分辨率（+4 分；Apple Silicon 底层虚拟化不开放硬件标识自定义）"
-	}
-	b4ResPts := 0
-	if prefs.LockStandardResolution {
-		b4ResPts = 4
-	}
-	b4HwPts := 0
-	b4HwVerified := false
-	b4HwLeaked := false
-	if !isVZ {
-		b4HwVerified, b4HwLeaked = s.checkNonVZHardwareRealism(ctx, vmRunning)
-		if b4HwVerified {
-			b4HwPts = 2
-		}
-	}
-	b4Earned := b4ResPts + b4HwPts
+	// B4: Display & Hardware Realism (+4 on Apple Silicon VZ)
+	const b4Max = 4
+	const b4Desc = "锁定标准 1920×1080 窗口分辨率（+4 分；Apple Silicon 底层虚拟化不开放硬件标识自定义）"
+	b4Earned := 0
 	b4Status := "available"
 	b4Action := "lock_standard_resolution"
 	b4ActionLabel := "开启 1920×1080 锁定（+4 分）"
 	b4Evidence := "当前为窗口自适应清晰模式；开启「锁定标准 1920×1080 分辨率」可立即 +4 分"
-	if b4ResPts == 4 {
+	if prefs.LockStandardResolution {
+		b4Earned = 4
 		b4Action = ""
 		b4ActionLabel = ""
-		if isVZ {
-			b4Status = "active"
-			b4Evidence = "已锁定标准 1920×1080 分辨率与标准窗口边框（+4 / 4 分）；Apple Silicon 底层虚拟化不计硬件标识分"
-		} else if b4HwVerified {
-			b4Status = "active"
-			b4Evidence = "已锁定标准 1920×1080 分辨率，且实测标准桌面硬件标识已生效（+6 / 6 分）"
-		} else if b4HwLeaked {
-			b4Status = "warning"
-			b4Evidence = "已锁定标准 1920×1080 分辨率（+4 分），但实测仍暴露默认虚拟化硬件标识，硬件标识项未计分"
-		} else {
-			b4Status = "partial"
-			b4Evidence = "已锁定标准 1920×1080 分辨率（+4 分）；启动隔离环境并完成硬件标识核验后可再 +2 分"
-		}
-	} else if !isVZ {
-		if b4HwVerified {
-			b4Status = "partial"
-			b4Evidence = "实测标准桌面硬件标识已生效（+2 分）；锁定 1920×1080 分辨率可再 +4 分"
-		} else if b4HwLeaked {
-			b4Status = "warning"
-			b4Evidence = "实测仍暴露默认虚拟化硬件标识（硬件标识项未计分）；开启「锁定标准 1920×1080 分辨率」可先 +4 分"
-		} else {
-			b4Evidence = "开启「锁定标准 1920×1080 分辨率」可 +4 分；启动隔离环境并核验标准硬件标识后可再 +2 分"
-		}
+		b4Status = "active"
+		b4Evidence = "已锁定标准 1920×1080 分辨率与标准窗口边框（+4 / 4 分）；Apple Silicon 底层虚拟化不计硬件标识分"
 	}
 	upgradeModules = append(upgradeModules, ArmorModule{
 		ID:           "display_hardware",
@@ -1187,13 +1069,10 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		tier = "ready"
 	}
 
-	platformNote := ""
+	var platformNote string
 	if offlineLocalMode {
-		platformNote = "当前处于" + modeLabel + "（无外网出口且未登录官方订阅账号），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。"
-		if isVZ {
-			platformNote += "Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。"
-		}
-	} else if isVZ {
+		platformNote = "当前处于" + modeLabel + "（无外网出口且未登录官方订阅账号），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。"
+	} else {
 		platformNote = "Apple Silicon 系统底层虚拟化限制了部分硬件标识自定义，本机安全评分上限为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。"
 	}
 

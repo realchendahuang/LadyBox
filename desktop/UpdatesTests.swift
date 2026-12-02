@@ -177,29 +177,14 @@ enum UpdatesTests {
         let probe = resources.appendingPathComponent("cage")
         try Data(script.utf8).write(to: probe)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: probe.path)
-        #if arch(x86_64)
-        // Real Intel bundles must never invoke the ARM64-only update channel.
-        // The standalone process fixture below still verifies its retry protocol.
-        let manualBundle = root.appendingPathComponent("manual.app")
-        let manualResources = manualBundle.appendingPathComponent("Contents/Resources")
-        try CageUpdateFiles.privateDirectory(manualResources)
-        try FileManager.default.copyItem(at: probe, to: manualResources.appendingPathComponent("cage"))
-        let info: [String: Any] = ["CFBundleIdentifier": cageUpdateBundleID, "CFBundlePackageType": "APPL", "CageVersion": "0.0.0"]
-        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-        try plist.write(to: manualBundle.appendingPathComponent("Contents/Info.plist"))
-        let manual = CageAppUpdater(bundleURL: manualBundle, onChange: { _ in }, quit: {}, reconnect: {})
-        for action in ["check", "install", "status"] {
-            try expect(manual.handle(action)["phase"] as? String == "manual", "Intel bundle uses independent package updates")
-        }
-        try expect(!FileManager.default.fileExists(atPath: countFile.path), "Intel bundle launched the incompatible update channel")
-        #endif
         var received: [String: Any] = [:]
         let limited = CageAppUpdater(bundleURL: probeBundle, onChange: { received = $0 }, quit: {}, reconnect: {})
         _ = limited.handle("check")
         let deadline = Date().addingTimeInterval(5)
-        while received["phase"] as? String != "failed" && Date() < deadline { _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-        // Drain the process-exit callback as well as the streamed failed state.
-        _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        while (received["phase"] as? String != "failed" || limited.hasActiveWorkerForTesting) && Date() < deadline {
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        try expect(!limited.hasActiveWorkerForTesting, "native process-exit handling cleared worker before failed state settled")
         try expect(limited.handle("status")["retryAt"] as? String == retryAt, "native process-exit handling retained server retry deadline")
         _ = limited.handle("check"); _ = limited.handle("install")
         let invocationData = try Data(contentsOf: countFile)
@@ -269,13 +254,12 @@ enum UpdatesTests {
             try expect(recheckUpdater.hasPreparedUpdate, "prepared seeded before retry")
             _ = recheckUpdater.handle("install")
             let dl1 = Date().addingTimeInterval(5)
-            while latestState["phase"] as? String != "waiting" && Date() < dl1 {
+            while (latestState["phase"] as? String != "waiting" || recheckUpdater.hasActiveWorkerForTesting) && Date() < dl1 {
                 _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }
             try expect(!recheckUpdater.hasPreparedUpdate, "missing prepared update cleared on retry")
             try expect(latestState["phase"] as? String == "waiting", "waiting phase preserved from check probe")
-            // Drain the process-exit callback so self.worker is cleared before Case 2.
-            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.15))
+            try expect(!recheckUpdater.hasActiveWorkerForTesting, "worker cleared before Case 2 starts")
 
             // Case 2: prepared.app exists on disk but fails verifyApp -> clears prepared and re-checks
             let corruptDir = root.appendingPathComponent("profile/updates/verified-corrupt", isDirectory: true)
@@ -292,10 +276,10 @@ enum UpdatesTests {
             )
             _ = recheckUpdater.handle("install")
             let dl2 = Date().addingTimeInterval(5)
-            while (recheckUpdater.hasPreparedUpdate || latestState["phase"] as? String != "waiting") && Date() < dl2 {
+            while (recheckUpdater.hasPreparedUpdate || latestState["phase"] as? String != "waiting" || recheckUpdater.hasActiveWorkerForTesting) && Date() < dl2 {
                 _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }
-            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.15))
+            try expect(!recheckUpdater.hasActiveWorkerForTesting, "worker cleared after Case 2 check probe")
             try expect(!recheckUpdater.hasPreparedUpdate, "corrupt prepared update cleared after verifyApp failure")
             let recordedArgs = try String(contentsOf: argsFile, encoding: .utf8)
             try expect(recordedArgs.components(separatedBy: "app-update check").count >= 3, "both stale prepared retries fell back to app-update check")
@@ -345,10 +329,10 @@ enum UpdatesTests {
             try expect(updaterA.hasActiveInstallerForTesting, "exited helper seeded before confirmStop")
             updaterA.triggerPrepareEnvironmentForTesting(stop: false)
             let dlA = Date().addingTimeInterval(5)
-            while (!observedPhasesA.contains("waiting") || updaterA.hasPreparedUpdate) && Date() < dlA {
+            while (!observedPhasesA.contains("waiting") || updaterA.hasPreparedUpdate || updaterA.hasActiveWorkerForTesting) && Date() < dlA {
                 _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }
-            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+            try expect(!updaterA.hasActiveWorkerForTesting, "worker cleared after confirmStop retry")
             try expect(!updaterA.hasActiveInstallerForTesting, "exited helper detached synchronously on confirmStop retry")
             // Expected phase sequence includes "installing" (from prepareEnvironment), "ready" (awaiting stop),
             // and a SECOND "installing" (from beginInstallation() immediately after abortInstaller()).
@@ -448,10 +432,9 @@ enum UpdatesTests {
             let deferred = stopUpdater.prepareForTermination { terminationFinished = true }
             try expect(deferred, "prepareForTermination returns true while prepare-update --stop is active")
             let termDeadline = Date().addingTimeInterval(5)
-            while !terminationFinished && Date() < termDeadline {
+            while (!terminationFinished || stopUpdater.hasActiveWorkerForTesting) && Date() < termDeadline {
                 _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }
-            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
             try expect(terminationFinished, "prepareForTermination completed after stopping prepare-update --stop")
             try expect(Darwin.kill(recordedPID, 0) != 0, "prepare-update --stop process terminated with no orphan left behind")
             try expect(!stopUpdater.hasActiveWorkerForTesting, "worker cleared after prepare-update --stop exited")

@@ -1,5 +1,4 @@
-// Package vmname names the VM of a project directory, as 0.2 did but for
-// its prefix: the VMs it made are moved under those names (FromOld).
+// Package vmname names the VM of a project directory.
 package vmname
 
 import (
@@ -16,10 +15,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/paths"
 )
 
-// OldPrefix began every name 0.2 gave its VMs, in a Lima home it shared
-// with the user's: agent-vm's own has no use for it (see FromOld).
-const OldPrefix = "agent-vm-"
-
 // Template is the base VM every project's VM is cloned from. No project VM
 // has its name: theirs end with a hash.
 const Template = "base"
@@ -27,16 +22,15 @@ const Template = "base"
 // The names Scratch makes.
 var scratchRe = regexp.MustCompile(`^[A-Za-z0-9-]+-scratch-[0-9a-f]{8}$`)
 
-// Limit is the instance-name length supported by one Lima home. Zero
-// selects Lima's normal 76-byte cap.
+// Limit is the instance-name length cap for one VM home. Zero selects the
+// normal 76-byte cap.
 type Limit int
 
 // Name is the VM of the project dir, spelled as `pwd` spells it: the name
 // hashes that string, so /tmp/ and /tmp give one VM and a symlink to the
 // project another. <base>-<hash>, base the folder's name with every run of
 // other characters than ASCII letters and digits made one "-" ("project"
-// when nothing is left), and hash 8 hex digits of the path's SHA-256. On
-// Windows, the path as Git Bash spelled it (/c/...), as 0.2 hashed it.
+// when nothing is left), and hash 8 hex digits of the path's SHA-256.
 func Name(dir string) string { return Limit(0).Name(dir) }
 
 func (limit Limit) Name(dir string) string {
@@ -63,25 +57,9 @@ func (limit Limit) fit(b, suffix string) string {
 	return b + suffix
 }
 
-// FromOld is the name of the VM 0.2 named old: without OldPrefix, its base
-// template Template, cut as Name cuts a name too long here.
-func FromOld(old string) string { return Limit(0).FromOld(old) }
-
-func (limit Limit) FromOld(old string) string {
-	if old == OldPrefix+"base" {
-		return Template
-	}
-	n := strings.TrimPrefix(old, OldPrefix)
-	if i := strings.LastIndexByte(n, '-'); i > 0 {
-		return limit.fit(n[:i], n[i:])
-	}
-	return n
-}
-
 // Scratch is a new name for a --scratch VM started in dir: its own, so it is
-// never the folder's VM and several can run at once. Short enough for Lima:
-// 76 characters, and a socket path under the Lima home of at most 104 on
-// macOS.
+// never the folder's VM and several can run at once. Short enough for a
+// macOS Unix socket path of at most 104 bytes.
 func Scratch(dir string) (string, error) { return Limit(0).Scratch(dir) }
 
 func (limit Limit) Scratch(dir string) (string, error) {

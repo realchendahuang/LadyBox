@@ -37,14 +37,9 @@ func TestInfo(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	// Go reads the home from USERPROFILE on Windows, not HOME.
-	t.Setenv("USERPROFILE", home)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.Unsetenv("GIT_CONFIG_GLOBAL")
 	os.Unsetenv("XDG_CONFIG_HOME")
-	// On Windows the temporary folder is under LOCALAPPDATA, which no project may be in.
-	t.Setenv("APPDATA", "")
-	t.Setenv("LOCALAPPDATA", "")
 	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[safe]\n\tbareRepository = explicit\n"), 0o644)
 	// Host-spelled, as AbsDir spells info's folders.
 	proj := paths.Host(filepath.Join(home, "proj"))
@@ -111,7 +106,6 @@ func TestInfo(t *testing.T) {
 func TestInfoLadyBoxModeHidesLegacyProjectEnv(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	t.Setenv("LADYBOX_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	proj := paths.Host(filepath.Join(home, "proj"))
 	if err := os.MkdirAll(proj, 0o755); err != nil {

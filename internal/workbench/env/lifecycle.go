@@ -67,6 +67,10 @@ func (s *Service) StartMonitors() {
 		s.monitorLoop(ctx)
 		return nil
 	})
+	g.Go(func() error {
+		s.idleSuspendLoop(ctx)
+		return nil
+	})
 }
 
 // BeginClose seals workbench admission and cancels service work without waiting.
@@ -106,6 +110,7 @@ func (s *Service) BeginActivity(parent context.Context) (context.Context, func()
 	lifetime := s.lifetimeContextLocked()
 	s.activityCount++
 	s.mu.Unlock()
+	s.idle.noteActivity()
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(lifetime, cancel)
 	done := func() {

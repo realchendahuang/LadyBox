@@ -55,18 +55,26 @@ type BootKernelMeta struct {
 	ExtractedAt   time.Time `json:"extracted_at"`
 }
 
+// SuspendDiskState records size and mtime of one attached disk at suspend time.
+type SuspendDiskState struct {
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	ModUnix int64  `json:"mod_unix"`
+}
+
 // SuspendStateMeta validates whether vz-state.vzmstate can be safely restored
 // without hardware/config/disk drift.
 type SuspendStateMeta struct {
-	ConfigHash    string    `json:"config_hash"`
-	DiskSize      int64     `json:"disk_size"`
-	DiskModUnix   int64     `json:"disk_mod_unix"`
-	UserDataSize  int64     `json:"userdata_size,omitempty"`
-	UserDataMod   int64     `json:"userdata_mod_unix,omitempty"`
-	SSHLocalPort  int       `json:"ssh_local_port"`
-	BootMode      string    `json:"boot_mode"` // "direct-kernel" or "efi"
-	RosettaActive bool      `json:"rosetta_active"`
-	SavedAt       time.Time `json:"saved_at"`
+	ConfigHash      string             `json:"config_hash"`
+	DiskSize        int64              `json:"disk_size"`
+	DiskModUnix     int64              `json:"disk_mod_unix"`
+	UserDataSize    int64              `json:"userdata_size,omitempty"`
+	UserDataMod     int64              `json:"userdata_mod_unix,omitempty"`
+	AdditionalDisks []SuspendDiskState `json:"additional_disks,omitempty"`
+	SSHLocalPort    int                `json:"ssh_local_port"`
+	BootMode        string             `json:"boot_mode"` // "direct-kernel" or "efi"
+	RosettaActive   bool               `json:"rosetta_active"`
+	SavedAt         time.Time          `json:"saved_at"`
 }
 
 // ConfigFingerprint computes a deterministic hash of VM hardware geometry
@@ -206,13 +214,13 @@ func LoadInstanceConfig(instDir string) (*InstanceConfig, error) {
 }
 
 type legacyLimaYAML struct {
-	Arch            string `yaml:"arch"`
-	CPUs            int    `yaml:"cpus"`
-	Memory          string `yaml:"memory"`
-	Disk            string `yaml:"disk"`
-	MountType       string `yaml:"mountType"`
-	Timezone        string `yaml:"timezone"`
-	SSH             struct {
+	Arch      string `yaml:"arch"`
+	CPUs      int    `yaml:"cpus"`
+	Memory    string `yaml:"memory"`
+	Disk      string `yaml:"disk"`
+	MountType string `yaml:"mountType"`
+	Timezone  string `yaml:"timezone"`
+	SSH       struct {
 		LocalPort int `yaml:"localPort"`
 	} `yaml:"ssh"`
 	User struct {

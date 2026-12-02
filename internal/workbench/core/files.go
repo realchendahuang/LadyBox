@@ -222,10 +222,7 @@ func StripPNGMetadata(data []byte) ([]byte, error) {
 }
 
 // CLIWorkspaceWithin reports whether path is equal to or nested inside root.
-func CLIWorkspaceWithin(path, root string, foldCase bool) bool {
-	if foldCase {
-		path, root = strings.ToLower(strings.ReplaceAll(path, "\\", "/")), strings.ToLower(strings.ReplaceAll(root, "\\", "/"))
-	}
+func CLIWorkspaceWithin(path, root string) bool {
 	return root != "" && (path == root || strings.HasPrefix(path, strings.TrimRight(root, "/")+"/"))
 }
 
@@ -404,7 +401,7 @@ func WritePrivate(path string, v any) error {
 }
 
 // PrivateProjectDirectories resolves all protected Cage/storage paths for profile,
-// including physical targets behind symlinks or Windows junctions.
+// including physical targets behind symlinks.
 func PrivateProjectDirectories(profile string) ([]string, error) {
 	directories, err := cage.StoragePrivatePaths(profile)
 	if err != nil {

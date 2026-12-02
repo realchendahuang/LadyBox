@@ -25,24 +25,17 @@ _runtime = runpy.run_path(runtime_path, init_globals={"_controller_context": _co
 PRIVATE_MODE = _runtime.get("PRIVATE_MODE", 0o700)
 
 
-if os.name == "nt":
-    platform_path = Path(__file__).with_name("windows_cli_platform.py")
-    if not platform_path.exists():
-        platform_path = Path(__file__).parent.parent / "workbench/windows_cli_platform.py"
-    _platform = runpy.run_path(platform_path, init_globals={"_controller_context": _controller_context})
-    fcntl = _platform["FileLock"]
-else:
-    import fcntl
+import fcntl
 
 SHIM = "/usr/local/lib/ws-cli-bin"
-OPEN = "/usr/local/libexec/ws-cli/bin/ws-open" if sys.platform == "darwin" else "/usr/local/bin/ws-open"
+OPEN = "/usr/local/bin/ws-open"
 HELPER = "/usr/local/bin/ws-cli-account"
 NS_RUNNER = "/usr/local/libexec/ws-account-ns"
 DEFAULT = "default"
 
 
 def shared_root():
-    return Path(_controller_context["WS_CLI_SHARED_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-shared"
+    return Path.home() / ".local/share/workbench/claude-shared"
 
 
 class SharedResourceConflict(ValueError):
@@ -60,8 +53,7 @@ class SubscriptionStatusTimeout(SubscriptionStatusError):
 def profile(account_id):
     if account_id != DEFAULT and not re.fullmatch("[0-9a-f]{24}", account_id):
         raise ValueError("invalid account ID")
-    root = Path(_controller_context["WS_CLI_ACCOUNT_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-accounts"
-    return root / account_id
+    return Path.home() / ".local/share/workbench/claude-accounts" / account_id
 
 
 def in_account_namespace(base):
@@ -117,8 +109,6 @@ def cli_environment(base):
     # Executing the real binary must never recurse into the terminal's claude shim.
     path = [p for p in env.get("PATH", os.defpath).split(os.pathsep) if p and p != SHIM]
     env["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), *path])
-    if sys.platform == "darwin" and Path("/usr/local/libexec/ws-cli/bin/claude").is_file():
-        env["PATH"] = "/usr/local/libexec/ws-cli/bin:/usr/local/bin:" + env["PATH"]
     if base.name == DEFAULT:
         # Let Claude resolve its normal ~/.claude.json and ~/.claude itself.
         # Preserve provider variables: an API-authenticated shell is not a
@@ -143,10 +133,9 @@ def cli_environment(base):
 
 
 def identity(binary, env, cwd, settings=(), timeout=10, pass_fds=()):
-    sink = subprocess.PIPE if _controller_context.get("CAGE_REMOTE_APP_CONTAINER") == "1" else subprocess.DEVNULL
     try:
         result = subprocess.run([_runtime["path"](binary), *settings, "auth", "status"], cwd=cwd, env=env, timeout=timeout,
-                                stdin=sink, stdout=subprocess.PIPE, stderr=sink, pass_fds=pass_fds)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=pass_fds)
     except subprocess.TimeoutExpired as error:
         raise SubscriptionStatusTimeout("Subscription status timed out") from error
     # Exit code 1 with JSON is the CLI's documented logged-out response. Any
@@ -195,7 +184,7 @@ def recover_login(binary, target, source_id, expected):
     destination = config_directory(target) / ".credentials.json"
     for path in (source, target, config_directory(source), config_directory(target), credential):
         info = path.lstat()
-        if path.is_symlink() or (os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+        if path.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("unexpected login file permissions")
     if not credential.is_file():
         raise ValueError("file-backed login required")
@@ -447,15 +436,9 @@ def query_usage(binary, env, base, expected):
 def has_status_line(base):
     # Preserve existing user, project and managed status lines, including an
     # explicit disable. If a settings file is unreadable, defer to Claude.
-    if os.name == "nt":
-        policy = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ClaudeCode"
-    elif sys.platform == "darwin":
-        policy = Path("/Library/Application Support/ClaudeCode")
-    else:
-        policy = Path("/etc/claude-code")
+    policy = Path("/etc/claude-code")
     paths = [config_directory(base) / "settings.json", policy / "managed-settings.json"]
-    if os.name != "nt":
-        paths.extend((policy / "managed-settings.d").glob("*.json"))
+    paths.extend((policy / "managed-settings.d").glob("*.json"))
     for folder in (Path.cwd(), *Path.cwd().parents):
         paths += [folder / ".claude/settings.json", folder / ".claude/settings.local.json"]
     for path in paths:
@@ -498,7 +481,7 @@ def shared_profile_resources(base):
         fcntl.flock(lock, fcntl.LOCK_EX)
         conflict = "账号的技能或指令与共用资料同名冲突，请先核对 ~/.claude 中的对应文件；原文件已保留"
         def check(local, shared):
-            if (local.is_symlink() or os.name == "nt" and local.is_junction()):
+            if local.is_symlink():
                 if local.resolve() != shared.resolve():
                     raise SharedResourceConflict(conflict)
             elif local.exists() and shared.exists():
@@ -508,7 +491,7 @@ def shared_profile_resources(base):
                 elif not (local.is_file() and shared.is_file() and local.read_bytes() == shared.read_bytes()):
                     raise SharedResourceConflict(conflict)
         def merge(local, shared):
-            if (local.is_symlink() or os.name == "nt" and local.is_junction()):
+            if local.is_symlink():
                 if local.resolve() == shared.resolve():
                     return
                 raise SharedResourceConflict(conflict)
@@ -538,10 +521,7 @@ def shared_profile_resources(base):
                 else:
                     shared.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
             local.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
-            if os.name == "nt":
-                _platform["resource_link"](local, shared)
-            else:
-                local.symlink_to(shared, target_is_directory=shared.is_dir())
+            local.symlink_to(shared, target_is_directory=shared.is_dir())
         # claude.ai downloads skills into skills/synced. Keep that subtree
         # account-specific; link only locally installed skill entries.
         local, shared = config / "skills", common / "skills"
@@ -583,16 +563,16 @@ def shared_memory_path(memory):
         return _runtime["path"](memory)
     except _runtime["RuntimePathConflict"] as error:
         alias = error.alias
-    if alias.is_symlink() or not alias.is_dir() or os.name == "nt" and alias.is_junction():
+    if alias.is_symlink() or not alias.is_dir():
         raise SharedResourceConflict("项目记忆的运行路径异常，原数据已保留，请同步环境组件后重试")
-    if os.name != "nt" and alias.stat().st_uid != os.getuid():
+    if alias.stat().st_uid != os.getuid():
         raise SharedResourceConflict("项目记忆的运行路径归属异常，原数据已保留，请检查目录权限")
     # Inspect the entire tree before copying. A conflicting note must never be
     # overwritten, and links must not redirect recovery outside this directory.
     entries = sorted(alias.rglob("*"))
     for source in entries:
         destination = memory / source.relative_to(alias)
-        if source.is_symlink() or os.name == "nt" and source.is_junction() or destination.is_symlink():
+        if source.is_symlink() or destination.is_symlink():
             raise SharedResourceConflict("项目记忆包含异常链接，原数据已保留，请先核对记忆目录")
         if source.is_dir():
             conflict = destination.exists() and not destination.is_dir()
@@ -645,7 +625,7 @@ def shared_launch_arguments_locked(base, args, settings_fd):
         memory.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
         # Retain pre-existing account notes. Colliding files remain in their
         # original directory and block automatic consolidation until reviewed.
-        if own_memory != memory and own_memory.exists() and not (own_memory.is_symlink() or os.name == "nt" and own_memory.is_junction()):
+        if own_memory != memory and own_memory.exists() and not own_memory.is_symlink():
             sources = [source for source in own_memory.rglob("*") if source.is_file()]
             for source in sources:
                 destination = memory / source.relative_to(own_memory)
@@ -664,10 +644,7 @@ def shared_launch_arguments_locked(base, args, settings_fd):
             if backup.exists():
                 backup = backup.with_name(backup.name + "-" + str(time.time_ns()))
             own_memory.rename(backup)
-            if os.name == "nt":
-                _platform["resource_link"](own_memory, memory)
-            else:
-                own_memory.symlink_to(memory, target_is_directory=True)
+            own_memory.symlink_to(memory, target_is_directory=True)
     else:
         memory = own_memory
         memory.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
@@ -811,7 +788,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 print(json.dumps(changed_identity() if mode == "usage" else {"logged_in": False}))
                 return 0
             raise ValueError("not the default subscription configuration")
-    binary = os.environ.get("WS_CLI_BINARY") if os.name == "nt" else shutil.which("claude", path=env["PATH"])
+    binary = shutil.which("claude", path=env["PATH"])
     if not binary:
         raise ValueError("Claude is not installed")
     if mode == "recover-login":
@@ -839,8 +816,7 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         print(json.dumps(summary))
         return 0
     if mode == "login":
-        if os.name != "nt":
-            env["BROWSER"] = _runtime["launcher"](OPEN, executable=True, arguments=["--login-id", account_id])
+        env["BROWSER"] = _runtime["launcher"](OPEN, executable=True, arguments=["--login-id", account_id])
         # Set the handler before spawning so SSH/window closure also disposes
         # the ephemeral browser and its cookies.
         def interrupted(_signum, _frame):
@@ -850,11 +826,10 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         signal.signal(signal.SIGTERM, interrupted)
         try:
             (base / "quota.json").unlink(missing_ok=True)
-            return subprocess.call([_runtime["path"](binary), "auth", "login", *([] if os.name == "nt" else ["--claudeai"])], cwd=Path.home(), env=env)
+            return subprocess.call([_runtime["path"](binary), "auth", "login", "--claudeai"], cwd=Path.home(), env=env)
         finally:
-            if os.name != "nt":
-                subprocess.run([OPEN, "--login-id", account_id, "--finish-login"], env=os.environ, timeout=8, check=False,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run([OPEN, "--login-id", account_id, "--finish-login"], env=os.environ, timeout=8, check=False,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if mode == "run":
         if resources_shared_enabled(base):
             shared_profile_resources(base)
@@ -877,8 +852,6 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         # The private profile is ready. Claude and its tools must create files
         # in the shared project using the user's usual umask.
         os.umask(original_umask)
-        if os.name == "nt":
-            return subprocess.call([_runtime["path"](binary), *rest], env=env)
         aliased = _runtime["path"](binary)
         os.execve(binary, [aliased, *rest], env)
     raise ValueError("unknown operation")

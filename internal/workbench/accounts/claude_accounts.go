@@ -1132,17 +1132,16 @@ func (s *Service) DiscoverableGuestIDs() ([]string, error) {
 }
 
 // MatchGuestConfigAccount matches a guest config directory path against known accounts.
-func (s *Service) MatchGuestConfigAccount(configPath string, windows bool) (core.ClaudeSelection, string, bool) {
+func (s *Service) MatchGuestConfigAccount(configPath string) (core.ClaudeSelection, string, bool) {
 	s.state.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	s.state.mu.Unlock()
 	if err != nil {
 		return core.ClaudeSelection{}, "", false
 	}
-	normalized := strings.ReplaceAll(configPath, "\\", "/")
 	for _, account := range list.Accounts {
 		gid := account.guestID()
-		if strings.Contains(normalized, "/claude-accounts/"+gid+"/") || (windows && strings.HasSuffix(strings.ToLower(normalized), "/accounts/"+gid+"/config")) {
+		if strings.Contains(configPath, "/claude-accounts/"+gid+"/") {
 			return core.ClaudeSelection{
 				ID:      account.ID,
 				GuestID: gid,

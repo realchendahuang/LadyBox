@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -22,7 +21,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
-	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/guestconn"
@@ -115,6 +113,7 @@ type Service struct {
 	guestdRPC      guestdSession
 	sshPool        *guestconn.Pool
 	cache          *cacheMaintenance
+	idle           idleSuspendController
 
 	networkMonitorDone      chan struct{}
 	projectOperationWaiters int
@@ -166,6 +165,7 @@ func New(deps Deps) *Service {
 		onChange: s.publishStatus,
 	}
 	s.cache = &cacheMaintenance{execute: s.runCacheMaintenance}
+	s.idle.initFromEnv()
 	s.sshPool = guestconn.NewPool(func() string {
 		dir := s.InstanceDir()
 		if dir == "" {
@@ -179,7 +179,7 @@ func New(deps Deps) *Service {
 
 func defaultPreferences() core.Preferences {
 	return core.Preferences{
-		Keyboard:        defaultKeyboard(),
+		Keyboard:        core.DefaultKeyboard(),
 		AutoTimezone:    true,
 		BalancedDisplay: true,
 	}
@@ -213,7 +213,7 @@ func loadPreferencesTolerant(profile string) (core.Preferences, error) {
 		return defaults, nil
 	}
 	if saved.Keyboard == "" {
-		saved.Keyboard = defaultKeyboard()
+		saved.Keyboard = core.DefaultKeyboard()
 	}
 	return saved, nil
 }
@@ -494,7 +494,6 @@ func (s *Service) sshCommandOptions(ctx context.Context, maintenance bool, args 
 	base = append(base, args...)
 	cmd := exec.CommandContext(ctx, core.SSHExecutable(), base...)
 	cmd.Env = core.SSHEnvironment()
-	host.HideCommandWindow(cmd)
 	return cmd
 }
 
@@ -578,9 +577,6 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 		Location   string `yaml:"location" json:"location"`
 		MountPoint string `yaml:"mountPoint" json:"mountPoint"`
 		Writable   bool   `yaml:"writable" json:"writable"`
-		SSHFS      struct {
-			Driver string `yaml:"sftpDriver" json:"-"`
-		} `yaml:"sshfs" json:"-"`
 	}
 	var mounts []mountEntry
 	var mountType string
@@ -623,11 +619,6 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	workHome := "/home/devuser"
 	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
 		workHome = gp.WorkHomePath()
-	}
-	if mountType == "reverse-sshfs" {
-		m := mounts[0]
-		shares := len(mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPrimaryPathsMatch(m.MountPoint, workspace, workHome) && m.Writable && m.SSHFS.Driver == "builtin"
-		return shares, netConfined
 	}
 	if mountType != "virtiofs" {
 		return false, netConfined
@@ -710,7 +701,7 @@ func (s *Service) authorizedProjectLocations() []string {
 			list = append(list, ws)
 		}
 	}
-	// VirtioFS shares removed while the VM is running remain listed in lima.yaml
+	// VirtioFS shares removed while the VM is running remain listed in vz.json
 	// until the next VM restart; accept pending_revoke entries here so removing a
 	// project does not immediately trip InspectVMLayout and sever networking.
 	list = append(list, saved.PendingRevoke...)
@@ -917,7 +908,6 @@ func (s *Service) runCage(args ...string) error {
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, s.exe, args...)
-	host.HideCommandWindow(cmd)
 	cmd.Dir = s.EnvironmentDir()
 	if cmd.Dir == "" {
 		cmd.Dir = s.profile
@@ -947,12 +937,6 @@ func (s *Service) runCage(args ...string) error {
 		snap := s.jobs.snapshot()
 		if p := snap.SetupProgress; p != nil && p.Label != "" {
 			action = strings.TrimPrefix(p.Label, "正在")
-		}
-		// CLI failures can include the original QEMU stderr before a generic footer.
-		for _, line := range strings.Split(snap.Log, "\n") {
-			if _, reason, ok := strings.Cut(line, "Error: QEMU 启动失败："); ok {
-				return fmt.Errorf("%s失败：%s。已有项目与个人数据已保留，仍无法启动时请在设置中导出诊断包。", action, reason)
-			}
 		}
 		if packageErr := packageInstallFailure(s.log, action, errors.Join(ctx.Err(), err), snap.Log); packageErr != nil {
 			return packageErr

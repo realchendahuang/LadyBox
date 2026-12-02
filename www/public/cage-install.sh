@@ -1,6 +1,6 @@
 #!/bin/sh
 # LadyBox download/installation plan. No application or profile is changed.
-# sh cage-install.sh plan [--version TAG] [--platform darwin-arm64|win32-amd64|linux-amd64]
+# sh cage-install.sh plan [--version TAG] [--platform darwin-arm64]
 # sh cage-install.sh download --destination /absolute/path [--version TAG]
 set -eu
 if ! command -v node >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then

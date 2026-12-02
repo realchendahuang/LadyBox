@@ -190,31 +190,5 @@
     "buildRevision": "138dd08f366936338fef1c4487dec4cbcf753727",
     "workingTreeModified": true,
     "applicationBinarySHA256": "346137ffc7d05b86b9efbb0fd770db6ef44fc0c93fe5627e3224a9d78ff4e68a"
-  },
-  {
-    "id": "windows-native-download",
-    "file": "windows-native-download.png",
-    "title": "Windows 原生应用首次下载镜像的进度",
-    "chapter": "installation",
-    "version": "0.1.5-alpha.2（测试构建）",
-    "platform": "Windows 11 x64 原生应用",
-    "capturedAt": "2026-11-06",
-    "width": 750,
-    "height": 320,
-    "sha256": "40250ad548a0160855361909518249a8b81fc81bdeb8744d79156e120d7d55c9",
-    "source": "隔离数据下的 Windows 实机验收；版本由画面与测试安装包记录核对"
-  },
-  {
-    "id": "windows-native-storage",
-    "file": "windows-native-storage.png",
-    "title": "Windows 原生应用的版本与环境维护",
-    "chapter": "maintenance",
-    "version": "0.1.5-alpha.2（测试构建）",
-    "platform": "Windows 11 x64 原生应用",
-    "capturedAt": "2026-11-06",
-    "width": 1259,
-    "height": 759,
-    "sha256": "c5d9f6deb5308a49209e49e2f52cd06f30f26217e15157c60f145cd1a608e36f",
-    "source": "隔离数据下的 Windows 实机验收；版本由画面与测试安装包记录核对"
   }
 ]

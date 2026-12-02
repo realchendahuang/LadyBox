@@ -11,7 +11,7 @@ import {
 } from "react";
 import { isKeyboardModality } from "../../focus-modality";
 import { isReducedMotionActive, MOTION_EASE } from "../../motion";
-import { primaryModifier, shortcut } from "../../platform";
+import { primaryModifier } from "../../platform";
 
 export interface SettingsSearchEntry {
   section: string;
@@ -258,7 +258,7 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: "resources",
     sectionLabel: "隔离环境",
     label: "资源与存储",
-    keywords: "resources storage memory cpu lima disk",
+    keywords: "resources storage memory cpu vz vm disk",
   },
   {
     section: "resources",
@@ -569,7 +569,7 @@ export function SettingsSearch({ onSelect }: SettingsSearchProps) {
           <span className="truncate">搜索设置</span>
         </span>
         <kbd className="shrink-0 text-[11px] px-1.5 py-0.5 rounded-xs border border-ds-hairline bg-chrome/80 font-mono tabular-nums text-subtle">
-          {shortcut("⌘K")}
+          ⌘K
         </kbd>
       </button>
 

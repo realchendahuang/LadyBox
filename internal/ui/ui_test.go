@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const para = "An agent could write .git/config or .git/hooks in your projects, and git on this machine would run them, even when your editor or shell prompt calls git.\n\n  brew unlink lima 2>/dev/null; brew install sylvinus/tap/lima-sylvinus with a long command line that must stay whole\nshort\n" +
+const para = "An agent could write .git/config or .git/hooks in your projects, and git on this machine would run them, even when your editor or shell prompt calls git.\n\n  cage doctor --fix 2>/dev/null; cage start --project /path/to/repo with a long command line that must stay whole\nshort\n" +
 	"averyveryveryveryveryveryveryveryveryveryveryveryveryveryveryveryveryveryverylongword and then some more words after it\n"
 
 func TestWrap(t *testing.T) {
@@ -18,14 +18,14 @@ func TestWrap(t *testing.T) {
 		if !strings.Contains(got, "agent") || !strings.Contains(got, "\n\n") || !strings.Contains(got, "short\n") {
 			t.Errorf("Wrap(%d) missing expected text:\n%s", w, got)
 		}
-		if w >= 24 && !strings.Contains(got, "brew unlink lima 2>/dev/null;") {
+		if w >= 24 && !strings.Contains(got, "cage doctor --fix 2>/dev/null;") {
 			t.Errorf("Wrap(%d) broke short prefix unexpectedly:\n%s", w, got)
 		}
 	}
 }
 
 func TestBox(t *testing.T) {
-	for _, title := range []string{"Lima cannot keep .git read-only", strings.Repeat("t", 80)} {
+	for _, title := range []string{"Cannot keep .git read-only", strings.Repeat("t", 80)} {
 		var b bytes.Buffer
 		u := &UI{Stderr: &b, Width: 72}
 		u.Box(title, para)

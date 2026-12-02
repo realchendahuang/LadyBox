@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guard"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/netguard"
@@ -22,38 +21,25 @@ import (
 )
 
 // shares is what the VM gets now: the project and the volumes, writable or
-// not, with the read-only names when .git is protected; nothing for a
-// scratch VM. The mount type that goes with them is reverse-sshfs: with the
-// read-only names, it is what enforces them; without, the builtin SFTP
-// server still serves the shares alone.
-//
-// Built once per mode and names, so its warnings show once.
+// not; nothing for a scratch VM. Built once per mode, so its warnings show once.
 func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
 	if s.opts.Scratch {
 		return []vm.Mount{}, nil
 	}
-	n := s.names
-	if !s.protect {
-		n = []string{}
-	}
-	key := fmt.Sprint(writable, n)
+	key := fmt.Sprint(writable)
 	if s.built != nil && s.builtKey == key {
 		return s.built, s.builtFiles
 	}
 	s.built, s.builtFiles = mounts.Build(mounts.Shares{
-		VM: s.name, Dir: s.dir, Writable: writable, Names: n,
+		VM: s.name, Dir: s.dir, Writable: writable,
 		Entries: s.entries(s.dir, s.io.Stderr), StateDir: string(s.state), Warn: s.io.Stderr,
 	})
 	s.builtKey = key
 	return s.built, s.builtFiles
 }
 
-// desiredMounts builds the VM's mounts along with the resolved mountType.
-// In persistent Cage desktop mode (LADYBOX_CONFIG != "" and !s.protect), when
-// the host supports virtiofs for the share set (macOS VZ always; Linux KVM
-// with Rust virtiofsd when all shares are writable), the workspace and valid
-// authorized projects from projects.json / workbench.json are mounted via
-// virtiofs; otherwise confined builtin reverse-sshfs is used.
+// cagePrimaryMountPoint returns the guest mount point for the primary transfer
+// workspace inside Cage VMs.
 func (s *start) cagePrimaryMountPoint() string {
 	configPath := os.Getenv(cage.ConfigEnv)
 	if configPath == "" {
@@ -87,26 +73,22 @@ func (s *start) primaryGuestDir(inst *vm.Instance) string {
 	return paths.Guest(s.dir)
 }
 
+// desiredMounts builds the VM's VirtioFS mounts. In Cage desktop mode, the
+// primary transfer workspace mountpoint is redacted and valid authorized
+// projects from projects.json / workbench.json are mounted alongside it.
 func (s *start) desiredMounts(writable bool) ([]vm.Mount, []mounts.FileMount, string) {
 	ms, files := s.shares(writable)
-	if os.Getenv(cage.ConfigEnv) != "" && len(ms) > 0 {
-		// Redact the primary transfer workspace mountpoint inside Cage VMs so the
-		// host username and .ladybox-downloads path never enter the guest.
-		ms = append([]vm.Mount(nil), ms...)
-		ms[0].MountPoint = s.cagePrimaryMountPoint()
-	}
-	if !cageWritableGit() || s.protect || len(ms) == 0 {
-		return ms, files, vm.ReverseSSHFS
+	if len(ms) == 0 {
+		return ms, files, vm.VirtioFS
 	}
 	combined := append([]vm.Mount(nil), ms...)
-	if !s.opts.ReadOnly {
-		combined = append(combined, s.cageProjectMounts(ms)...)
-	}
-	if !vm.SupportsVirtioFS(s.ctx, vm.AllWritable(combined)) {
-		return ms, files, vm.ReverseSSHFS
-	}
-	for i := range combined {
-		combined[i].SSHFS = nil
+	if os.Getenv(cage.ConfigEnv) != "" {
+		// Redact the primary transfer workspace mountpoint inside Cage VMs so the
+		// host username and .ladybox-downloads path never enter the guest.
+		combined[0].MountPoint = s.cagePrimaryMountPoint()
+		if !s.opts.ReadOnly {
+			combined = append(combined, s.cageProjectMounts(combined)...)
+		}
 	}
 	return combined, files, vm.VirtioFS
 }
@@ -348,26 +330,21 @@ func (s *start) stopToChange() error {
 	return nil
 }
 
-// beforeBoot fails unless what Lima would boot the stopped VM with is what
-// agent-vm set: every share with the read-only names when protected, no
-// share for a scratch VM.
+// beforeBoot fails unless what the VM would boot with matches what agent-vm
+// set: VirtioFS confinement, read-only under --readonly, and no shares for a
+// scratch VM.
 func (s *start) beforeBoot() error {
 	inst, err := s.get(s.name)
 	if err != nil || inst == nil {
-		s.warnf("Error: could not read Lima's config for VM '%s', so what it would boot with is not known.", s.name)
+		s.warnf("Error: could not read VM config for '%s', so what it would boot with is not known.", s.name)
 		return errStop
 	}
-	// Each that applies, none in place of another: --readonly with .git
-	// protected must hold both.
 	var whys []string
 	if s.opts.Scratch && len(inst.Mounts) > 0 {
 		whys = append(whys, "a share, though a scratch VM gets none")
 	}
 	if err := vm.Confined(inst); err != nil {
 		whys = append(whys, err.Error())
-	}
-	if s.protect && !s.opts.Scratch {
-		whys = append(whys, unprotected(inst, s.names))
 	}
 	if s.opts.ReadOnly {
 		whys = append(whys, notReadOnly(inst))
@@ -385,62 +362,23 @@ func (s *start) beforeBoot() error {
 	return nil
 }
 
-// policiesErr is what the hostagent would stop on in the network and
-// guarded files: said here, where the user sees it, not in Lima's log.
+// policiesErr validates the host network policy before booting a VM.
 func policiesErr(st state.Dir) error {
-	if _, err := netguard.Load(string(st)); err != nil {
-		return err
-	}
-	_, err := guard.Load(string(st), "")
+	_, err := netguard.Load(string(st))
 	return err
 }
 
-// configErr says so when Lima cannot read inst's config.
+// configErr reports when the VM backend cannot read inst's config.
 func (s *start) configErr(inst *vm.Instance) bool {
 	if inst == nil || inst.ConfigErr == nil {
 		return false
 	}
 	if isLadyBoxMode() {
-		s.warnf("Error: Lima cannot read the config of VM '%s':\n  %v\nCheck the VM configuration or recreate the environment in LadyBox.", inst.Name, inst.ConfigErr)
+		s.warnf("Error: cannot read the config of VM '%s':\n  %v\nCheck the VM configuration or recreate the environment in LadyBox.", inst.Name, inst.ConfigErr)
 	} else {
-		s.warnf("Error: Lima cannot read the config of VM '%s':\n  %v\n'%s --reset <command>' re-clones it.", inst.Name, inst.ConfigErr, Command)
+		s.warnf("Error: cannot read the config of VM '%s':\n  %v\n'%s --reset <command>' re-clones it.", inst.Name, inst.ConfigErr, Command)
 	}
 	return true
-}
-
-// limaOverridesOK says so when Lima's default.yaml or override.yaml would
-// add to what agent-vm sets for every VM.
-func (s *start) limaOverridesOK() bool {
-	found := vm.LimaOverrides(LimaHome(s.state))
-	for _, f := range found {
-		s.warnf("Error: %s adds to every VM's config (shares, mount type...): %s makes and starts no VM while it is there. Move it out of the way.", f, Command)
-	}
-	return len(found) == 0
-}
-
-// The verdicts on a VM's shares, "" when they hold. Each starts from
-// vm.Confined: only the builtin SFTP server over reverse-sshfs enforces
-// anything on the host.
-
-// unprotected says why inst's shares leave .git writable: not confined, or
-// a share without one of names (mounts.BaseNames when nil; more is no less
-// safe).
-func unprotected(inst *vm.Instance, names []string) string {
-	if err := vm.Confined(inst); err != nil {
-		return err.Error()
-	}
-	if inst.MountType != vm.ReverseSSHFS {
-		return fmt.Sprintf("the mount type is %q, which cannot keep names read-only", inst.MountType)
-	}
-	if names == nil {
-		names = mounts.BaseNames
-	}
-	for _, m := range inst.Mounts {
-		if slices.ContainsFunc(names, func(n string) bool { return !slices.Contains(m.SSHFS.ReadonlyNames, n) }) {
-			return "the share of " + m.Location + " lacks the read-only names"
-		}
-	}
-	return ""
 }
 
 // notReadOnly says why inst's shares are not all read-only on the host.
@@ -456,8 +394,7 @@ func notReadOnly(inst *vm.Instance) string {
 	return ""
 }
 
-// sharesDiffer reports whether inst's shares differ from want/wantType,
-// filling in Lima's SFTP defaults when reverse-sshfs is used.
+// sharesDiffer reports whether inst's shares differ from want/wantType.
 func sharesDiffer(inst *vm.Instance, want []vm.Mount, wantType string) bool {
 	if len(inst.Mounts) == 0 && len(want) == 0 {
 		return false
@@ -465,29 +402,7 @@ func sharesDiffer(inst *vm.Instance, want []vm.Mount, wantType string) bool {
 	if inst.MountType != wantType {
 		return true
 	}
-	if wantType == vm.VirtioFS {
-		return !reflect.DeepEqual(inst.Mounts, want)
-	}
-	norm := func(ms []vm.Mount) []vm.Mount {
-		out := make([]vm.Mount, len(ms))
-		for i, m := range ms {
-			o := vm.SSHFS{}
-			if m.SSHFS != nil {
-				o = *m.SSHFS
-			}
-			if o.Cache == nil {
-				on := true
-				o.Cache = &on
-			}
-			if len(o.ReadonlyNames) == 0 {
-				o.ReadonlyNames = nil
-			}
-			m.SSHFS = &o
-			out[i] = m
-		}
-		return out
-	}
-	return !reflect.DeepEqual(norm(inst.Mounts), norm(want))
+	return !reflect.DeepEqual(inst.Mounts, want)
 }
 
 // allReadOnly reports whether every share of inst is read-only.

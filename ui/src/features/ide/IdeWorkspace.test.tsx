@@ -357,54 +357,6 @@ describe("IdeWorkspaceView", () => {
     expect(frameAfterClose?.className.split(/\s+/)).not.toContain("invisible");
   });
 
-  it("renders VirtioFS upgrade card and sshfs tooltip in IdeSidebar when upgrade is available", async () => {
-    const onRestartEnvironment = vi.fn();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <IdeWorkspaceView
-          ideStatus={{
-            available: true,
-            running: true,
-            mode: "pure",
-            origin: "http://localhost:18444",
-            port: 18444,
-            active_project: "/host/alpha",
-            active_account_id: "default",
-          }}
-          selectedProject="/host/alpha"
-          sidebarCollapsed={false}
-          settingsOpen={false}
-          ready
-          running
-          busy={false}
-          projectMountModes={{ "/host/alpha": "virtiofs", "/host/beta": "sshfs" }}
-          virtiofsUpgradeAvailable
-          onRestartEnvironment={onRestartEnvironment}
-          accounts={[]}
-          browserTabs={[]}
-          onOpenProject={vi.fn()}
-          onManageAccounts={vi.fn()}
-          onOpenSettings={vi.fn()}
-          onNotify={vi.fn()}
-          onFallbackClipboard={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "beta" })).toBeInTheDocument();
-    });
-    expect(screen.getByRole("button", { name: "alpha" })).toHaveAttribute("title", "/host/alpha");
-    expect(screen.getByRole("button", { name: "beta" })).toHaveAttribute("title", "/host/beta");
-
-    const restartBtn = screen.getByRole("button", { name: "重启提速" });
-    fireEvent.click(restartBtn);
-    expect(onRestartEnvironment).toHaveBeenCalledTimes(1);
-  });
-
   it("opens grouped official subscription and custom provider menu from sidebar trigger", async () => {
     const onManageProviders = vi.fn();
     const onManageAccounts = vi.fn();

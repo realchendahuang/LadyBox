@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContent } from "./App";
@@ -243,8 +243,6 @@ function mockReadyWorkspaceApi(options?: {
   proxy?: unknown;
   networkMode?: "open" | "closed";
   projects?: string[];
-  virtiofsUpgrade?: boolean;
-  mountModes?: Record<string, string>;
   ideAvailable?: boolean;
   extra?: (path: string, body?: unknown) => unknown;
 }) {
@@ -274,8 +272,6 @@ function mockReadyWorkspaceApi(options?: {
           name: p.split("/").pop() || p,
           folders: [p],
         })),
-        project_mount_modes: options?.mountModes,
-        virtiofs_upgrade_available: Boolean(options?.virtiofsUpgrade),
         safety: {
           gate: {
             mode: networkMode,
@@ -699,106 +695,6 @@ describe("AppContent unified code-server workbench", () => {
     expect(screen.getByRole("button", { name: "环境状态：重启中" })).toBeInTheDocument();
   });
 
-  it("confirms and executes VirtioFS restart upgrade from IdeSidebar", async () => {
-    mockReadyWorkspaceApi({
-      projects: ["/workspace/hot-project"],
-      mountModes: { "/workspace/hot-project": "sshfs" },
-      virtiofsUpgrade: true,
-      extra: (path) => (path === "/restart" ? { id: "job-restart-1" } : undefined),
-    });
-
-    renderApp();
-
-    const restartBtn = await screen.findByRole("button", { name: "重启提速" });
-    fireEvent.click(restartBtn);
-
-    const dialog = await screen.findByRole("dialog", { name: "重启隔离环境以切换原生直通挂载？" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "立即重启" }));
-
-    await waitFor(() => {
-      expect(mockApi).toHaveBeenCalledWith("/restart", {});
-    });
-  });
-
-  it("notifies with gentle toast when a newly opened project uses temporary sshfs mount", async () => {
-    let opened = false;
-    mockApi.mockImplementation(async (path: string) => {
-      if (path === "/settings") return { timezone: "UTC" };
-      if (path === "/proxy") return { active: true, selected: "node-1" };
-      if (path === "/status") {
-        return {
-          ready: true,
-          vm_running: true,
-          workspace: opened ? "/workspace/hot-project" : "/workspace/app",
-          projects: opened ? ["/workspace/app", "/workspace/hot-project"] : ["/workspace/app"],
-          project_mount_modes: opened
-            ? { "/workspace/app": "virtiofs", "/workspace/hot-project": "sshfs" }
-            : { "/workspace/app": "virtiofs" },
-          virtiofs_upgrade_available: opened,
-          job: { running: false },
-        };
-      }
-      if (path === "/ide/status") {
-        return {
-          available: true,
-          running: true,
-          mode: "pure",
-          origin: "http://localhost:18444",
-          port: 18444,
-          active_project: opened ? "/workspace/hot-project" : "/workspace/app",
-          active_account_id: "default",
-        };
-      }
-      if (path === "/ide/projects/sessions") {
-        return {
-          active_project: opened ? "/workspace/hot-project" : "/workspace/app",
-          projects: [
-            {
-              workspace: "/workspace/app",
-              name: "app",
-              guest_folder: "/home/dev/Projects/app",
-              sessions: [],
-            },
-          ],
-        };
-      }
-      if (path === "/ide/ticket") {
-        return {
-          url: "http://localhost:18444/?ticket=tok",
-          origin: "http://localhost:18444",
-          port: 18444,
-          project: "/workspace/app",
-          guest_folder: "/home/dev/Projects/app",
-          mode: "pure",
-          expires_at: "2026-11-29T12:05:00Z",
-        };
-      }
-      if (path === "/providers") return { active_mode: "subscription", providers: [], presets: [] };
-      if (path === "/browser/tabs") return { tabs: [] };
-      return {};
-    });
-
-    renderApp();
-
-    await waitFor(() => {
-      expect(document.title).toBe("app · LadyBox");
-    });
-
-    await act(async () => {
-      useOverlayStore.getState().openProjectDialog("");
-    });
-
-    const openBtn = await screen.findByRole("button", { name: "mock-open-hot-project" });
-    opened = true;
-    fireEvent.click(openBtn);
-
-    await waitFor(() => {
-      expect(
-        screen.getByText("项目已连接；点击侧栏「重启提速」可切换原生高速直通"),
-      ).toBeInTheDocument();
-    });
-  });
-
   it("invalidates IDE viewport pool when VM stops and cleans pool + activeProject when removing last project", async () => {
     let ready = true;
     let projects = ["/workspace/app"];
@@ -945,7 +841,7 @@ describe("AppContent unified code-server workbench", () => {
     });
   });
 
-  it("syncs active connection_id to macOS cageConnection bridge, opens ProjectDialog on stopped Terrarium project click, and hides ladybox desktop command on non-Linux FatalBootScreen", async () => {
+  it("syncs active connection_id to macOS cageConnection bridge, opens ProjectDialog on stopped Terrarium project click, and renders FatalBootScreen cleanly", async () => {
     const postMessage = vi.fn();
     const prevWebkit = (window as unknown as { webkit?: unknown }).webkit;
     (window as unknown as { webkit?: unknown }).webkit = {
@@ -994,7 +890,7 @@ describe("AppContent unified code-server workbench", () => {
       fireEvent.click(projectBtn);
       expect(await screen.findByTestId("project-dialog")).toBeInTheDocument();
 
-      // 3. Fatal boot screen renders cleanly without forcing Linux CLI command on macOS/Windows
+      // 3. Fatal boot screen renders cleanly without CLI startup prompt
       act(() => {
         useWorkbenchStore.getState().setFatal("连接已断开");
       });

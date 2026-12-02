@@ -514,7 +514,7 @@ func TestBuildArmorReportScoreConsistencyModesAndEdgeCases(t *testing.T) {
 					t.Fatalf("expected full offline B2 score for Etc/UTC, got %+v", m)
 				}
 			case "display_hardware":
-				if h.svc.detectVZPlatform() && m.MaxPoints != 4 {
+				if m.MaxPoints != 4 {
 					t.Fatalf("Apple Silicon display_hardware.MaxPoints = %d, want 4", m.MaxPoints)
 				}
 			}
@@ -568,108 +568,6 @@ func TestBuildArmorReportScoreConsistencyModesAndEdgeCases(t *testing.T) {
 	})
 }
 
-type fakeDeviceSystemGuest struct {
-	core.GuestExecutor
-	instDir string
-	obs     DeviceSystemObservation
-	err     error
-}
-
-func (g *fakeDeviceSystemGuest) InstanceDir() string { return g.instDir }
-
-func (g *fakeDeviceSystemGuest) CallGuestRPC(_ context.Context, method string, _ any, out any) error {
-	if method != "device.system" {
-		return errors.New("unexpected rpc")
-	}
-	if g.err != nil {
-		return g.err
-	}
-	raw, _ := json.Marshal(g.obs)
-	return json.Unmarshal(raw, out)
-}
-
-func TestBuildArmorReportNonVZHardwareScoreRequiresDeviceSystemEvidence(t *testing.T) {
-	findB4 := func(rep ArmorReport) ArmorModule {
-		for _, m := range rep.UpgradeModules {
-			if m.ID == "display_hardware" {
-				return m
-			}
-		}
-		t.Fatal("missing display_hardware module")
-		return ArmorModule{}
-	}
-
-	makeCase := func(running bool, leaks []string, rpcErr error) ArmorModule {
-		h := newSafetyHarness(t)
-		instDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(instDir, "lima.yaml"), []byte("vmType: qemu\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		h.rt.vmRunning.Store(running)
-		h.svc.deps.Guest = &fakeDeviceSystemGuest{
-			GuestExecutor: h.svc.deps.Guest,
-			instDir:       instDir,
-			obs:           DeviceSystemObservation{Hostname: "WORK-PC", Username: "dev", Home: "/home/dev", SandboxLeaks: leaks},
-			err:           rpcErr,
-		}
-		h.prefs.SetPreferences(core.Preferences{LockStandardResolution: false})
-		return findB4(h.svc.BuildArmorReport(context.Background()))
-	}
-
-	// 1. Non-VZ with clean device.system (no dmi:QEMU) earns +2 hardware points.
-	clean := makeCase(true, nil, nil)
-	if clean.MaxPoints != 6 || clean.EarnedPoints != 2 || clean.Status != "partial" {
-		t.Fatalf("clean non-VZ hardware module = %+v, want Max=6 Earned=2 Status=partial", clean)
-	}
-
-	// 2. Non-VZ with dmi:QEMU leak must NOT earn hardware points.
-	leaked := makeCase(true, []string{"dmi:QEMU"}, nil)
-	if leaked.MaxPoints != 6 || leaked.EarnedPoints != 0 || leaked.Status != "warning" {
-		t.Fatalf("leaked non-VZ hardware module = %+v, want Max=6 Earned=0 Status=warning", leaked)
-	}
-
-	// 3. Non-VZ while VM is stopped must NOT earn unverified hardware points.
-	stopped := makeCase(false, nil, nil)
-	if stopped.MaxPoints != 6 || stopped.EarnedPoints != 0 {
-		t.Fatalf("stopped non-VZ hardware module = %+v, want Max=6 Earned=0", stopped)
-	}
-}
-
-func TestNonVZHardwareCacheIsInstanceScopedAndClearedOnClearExitObservations(t *testing.T) {
-	h := newSafetyHarness(t)
-	instDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(instDir, "lima.yaml"), []byte("vmType: qemu\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.rt.vmRunning.Store(true)
-	fakeGuest := &fakeDeviceSystemGuest{
-		GuestExecutor: h.svc.deps.Guest,
-		instDir:       instDir,
-		obs:           DeviceSystemObservation{Hostname: "WORK-PC", SandboxLeaks: []string{"dmi:QEMU"}},
-	}
-	h.svc.deps.Guest = fakeGuest
-
-	// First check observes leak and caches it on this Service instance.
-	verified, leaked := h.svc.checkNonVZHardwareRealism(context.Background(), true)
-	if verified || !leaked {
-		t.Fatalf("first check = (verified=%v, leaked=%v), want (false, true)", verified, leaked)
-	}
-
-	// Simulate DMI fix before cache TTL expires: cached value still returned until ClearExitObservations.
-	fakeGuest.obs.SandboxLeaks = nil
-	verifiedCached, leakedCached := h.svc.checkNonVZHardwareRealism(context.Background(), true)
-	if verifiedCached || !leakedCached {
-		t.Fatalf("expected cached leak before ClearExitObservations, got (verified=%v, leaked=%v)", verifiedCached, leakedCached)
-	}
-
-	// ClearExitObservations must invalidate the instance cache immediately.
-	h.svc.ClearExitObservations()
-	verifiedFresh, leakedFresh := h.svc.checkNonVZHardwareRealism(context.Background(), true)
-	if !verifiedFresh || leakedFresh {
-		t.Fatalf("after ClearExitObservations = (verified=%v, leaked=%v), want (true, false)", verifiedFresh, leakedFresh)
-	}
-}
-
 type dynamicArmorProjects struct {
 	*fakeProjects
 	mu sync.Mutex
@@ -684,9 +582,6 @@ func (p *dynamicArmorProjects) ProjectPaths() ([]string, error) {
 func TestArmorCacheTTLAndInvalidation(t *testing.T) {
 	if gitGuardScanCacheTTL != 3*time.Minute {
 		t.Fatalf("gitGuardScanCacheTTL = %v, want 3m", gitGuardScanCacheTTL)
-	}
-	if hardwareRealismCacheTTL != 3*time.Minute {
-		t.Fatalf("hardwareRealismCacheTTL = %v, want 3m", hardwareRealismCacheTTL)
 	}
 
 	h := newSafetyHarness(t)
@@ -718,34 +613,15 @@ func TestArmorCacheTTLAndInvalidation(t *testing.T) {
 		t.Fatalf("expected immediate rescan on project add, got total=%d secrets=%d", totalAdded, secretsAdded)
 	}
 
-	// 3. Removing .env and calling InvalidateArmorCaches() reflects changes immediately (also clears hardware cache).
+	// 3. Removing .env and calling InvalidateArmorCaches() reflects changes immediately.
 	if err := os.Remove(filepath.Join(projA, ".env")); err != nil {
 		t.Fatal(err)
 	}
-	instDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(instDir, "lima.yaml"), []byte("vmType: qemu\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.rt.vmRunning.Store(true)
-	fakeGuest := &fakeDeviceSystemGuest{
-		GuestExecutor: h.svc.deps.Guest,
-		instDir:       instDir,
-		obs:           DeviceSystemObservation{Hostname: "WORK-PC", SandboxLeaks: []string{"dmi:QEMU"}},
-	}
-	h.svc.deps.Guest = fakeGuest
-	if verified, leaked := h.svc.checkNonVZHardwareRealism(context.Background(), true); verified || !leaked {
-		t.Fatalf("expected leaked hardware cached, got (%v, %v)", verified, leaked)
-	}
-	fakeGuest.obs.SandboxLeaks = nil
-
 	h.svc.InvalidateArmorCaches()
 
 	_, secretsCleared, _ := h.svc.scanAuthorizedProjectsGitGuard(context.Background())
 	if secretsCleared != 0 {
 		t.Fatalf("expected InvalidateArmorCaches to clear git-guard cache, got secrets=%d", secretsCleared)
-	}
-	if verified, leaked := h.svc.checkNonVZHardwareRealism(context.Background(), true); !verified || leaked {
-		t.Fatalf("expected InvalidateArmorCaches to clear hardware realism cache, got (%v, %v)", verified, leaked)
 	}
 }
 

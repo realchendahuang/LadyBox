@@ -15,7 +15,6 @@ declare module "*novnc/core/rfb" {
     shared?: boolean;
     wsProtocols?: string[];
     cageBrowserDisplay?: boolean;
-    cageCursorFallback?: boolean;
     cageWheelSink?: (wheel: Record<string, unknown>) => Promise<boolean>;
   }
 

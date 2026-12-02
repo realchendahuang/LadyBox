@@ -14,14 +14,12 @@ describe("client-context", () => {
   beforeEach(() => {
     localStorage.clear();
     useClientContextStore.getState().reset();
-    delete window.cageNativeBridge;
     delete window.webkit;
     setClientContext({ mode: "local", connection_id: "first", instance_id: "instance-one" });
   });
 
   afterEach(() => {
     globalThis.fetch = savedFetch;
-    delete window.cageNativeBridge;
     delete window.webkit;
     useClientContextStore.getState().reset();
     vi.restoreAllMocks();

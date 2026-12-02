@@ -2,7 +2,6 @@ package agentvm
 
 import (
 	"os/exec"
-	"runtime"
 	"testing"
 )
 
@@ -19,9 +18,6 @@ func TestInstaller(t *testing.T) {
 
 func runScript(t *testing.T, script string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("runs in a Linux guest, or on macOS and Linux")
-	}
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")

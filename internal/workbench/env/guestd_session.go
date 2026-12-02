@@ -123,7 +123,9 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 	if g.closeGen != startCloseGen {
 		g.mu.Unlock()
 		_ = client.Close()
-		_ = sess.Close()
+		if sess != nil {
+			_ = sess.Close()
+		}
 		return nil, nil, errors.New("guestd session closed during connect")
 	}
 	if g.client != nil && g.client.Alive() {
@@ -135,13 +137,17 @@ func (g *guestdSession) acquireClient(ctx context.Context, pool *guestconn.Pool)
 		gen := g.gen
 		g.mu.Unlock()
 		_ = client.Close()
-		_ = sess.Close()
+		if sess != nil {
+			_ = sess.Close()
+		}
 		return existing, func() { g.releaseClient(gen) }, nil
 	}
 	if g.gen != startGen {
 		g.mu.Unlock()
 		_ = client.Close()
-		_ = sess.Close()
+		if sess != nil {
+			_ = sess.Close()
+		}
 		return nil, nil, errors.New("guestd session closed during connect")
 	}
 	g.gen++
@@ -173,22 +179,28 @@ func (g *guestdSession) releaseClient(gen uint64) {
 	g.idle = time.AfterFunc(guestdIdleTimeout, func() { g.closeIfIdle(gen) })
 }
 
+func (g *guestdSession) openVsockGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, bool) {
+	vsockCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	conn, err := pool.DialVsockRPC(vsockCtx)
+	if err != nil {
+		return nil, false
+	}
+	client := guestd.NewClient(conn, conn, conn)
+	pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer pingCancel()
+	var ping guestd.PingResult
+	if err := client.Call(pingCtx, "ping", nil, &ping); err == nil && ping.Protocol == guestd.ProtocolVersion {
+		return client, true
+	}
+	_ = client.Close()
+	return nil, false
+}
+
 func (g *guestdSession) openGuestdStream(ctx context.Context, pool *guestconn.Pool) (*guestd.Client, *ssh.Session, error) {
 	// Fast path: connect directly to guest ws-sessiond over native AF_VSOCK:9001 (zero SSH overhead).
-	if vsockCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond); true {
-		conn, err := pool.DialVsockRPC(vsockCtx)
-		cancel()
-		if err == nil {
-			client := guestd.NewClient(conn, conn, conn)
-			pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
-			var ping guestd.PingResult
-			pingErr := client.Call(pingCtx, "ping", nil, &ping)
-			pingCancel()
-			if pingErr == nil && ping.Protocol == guestd.ProtocolVersion {
-				return client, nil, nil
-			}
-			_ = client.Close()
-		}
+	if client, ok := g.openVsockGuestdStream(ctx, pool); ok {
+		return client, nil, nil
 	}
 
 	// Fallback path: ensure binary exists and open persistent SSH stdio stream.
@@ -257,8 +269,6 @@ func (c *guestdCloser) Close() error {
 
 func normalizeGuestArch(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "x86_64", "amd64":
-		return "amd64", nil
 	case "aarch64", "arm64", "arm64v8":
 		return "arm64", nil
 	default:

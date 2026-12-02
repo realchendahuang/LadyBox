@@ -34,15 +34,11 @@ func setupRun(t *testing.T, args ...string) (*testEnv, int, []string) {
 	return te, code, stdin
 }
 
-// setupBase is setup without the host's prerequisites, which a test host
-// may lack.
+// setupBase runs setup with cleared buffers.
 func (te *testEnv) setupBase(args []string) int {
 	te.stdout.Reset()
 	te.stderr.Reset()
 	te.fake.Calls = nil
-	saved := skipPrereqs
-	skipPrereqs = true
-	defer func() { skipPrereqs = saved }()
 	return te.main(context.Background(), args)
 }
 
@@ -288,14 +284,6 @@ func TestSetupBase(t *testing.T) {
 	if _, err := os.Stat(te.state.Path(state.BaseVersion)); err != nil || te.fake.VMs[vmname.Template] == nil {
 		t.Error("a failed setup took the base from before")
 	}
-	// Lima's override.yaml: nothing made.
-	cfg := filepath.Join(LimaHome(te.state), "_config")
-	os.MkdirAll(cfg, 0o755)
-	os.WriteFile(filepath.Join(cfg, "override.yaml"), []byte("mounts: []\n"), 0o644)
-	te.fake.Calls = nil
-	if te.setupBase([]string{"setup", "--preinstall=none"}) != 1 || !strings.Contains(te.out(), "override.yaml adds to every VM's config") || te.fake.CallLog() != "" {
-		t.Errorf("override.yaml: %s\n%s", te.out(), te.fake.CallLog())
-	}
 }
 
 func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
@@ -440,9 +428,6 @@ func TestSetupCanceledContextStillStopsBuildingVM(t *testing.T) {
 		cancel()
 		return 130
 	}
-	saved := skipPrereqs
-	skipPrereqs = true
-	t.Cleanup(func() { skipPrereqs = saved })
 	if code := te.main(ctx, []string{"setup", "--preinstall=none"}); code != 1 {
 		t.Fatalf("canceled setup returned %d", code)
 	}

@@ -20,6 +20,7 @@ func main() {
 	sock := flag.String("socket", "", "Serve NDJSON RPC over a Unix domain socket path")
 	vsockRPC := flag.Uint("vsock-rpc", 0, "Serve NDJSON RPC over AF_VSOCK port (e.g. 9001)")
 	vsockDial := flag.Uint("vsock-dial", 0, "Serve loopback TCP forwarding over AF_VSOCK port (e.g. 9002)")
+	vsockPTY := flag.Uint("vsock-pty", 0, "Serve interactive PTY sessions over AF_VSOCK port (e.g. 9003)")
 	vsockBridge := flag.Uint("vsock-hostbridge", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host HostBridge (e.g. 18970)")
 	flag.Parse()
 
@@ -27,9 +28,9 @@ func main() {
 	defer stop()
 
 	// Native AF_VSOCK daemon mode (systemd ws-sessiond.service).
-	if *vsockRPC > 0 || *vsockDial > 0 || *vsockBridge > 0 {
+	if *vsockRPC > 0 || *vsockDial > 0 || *vsockPTY > 0 || *vsockBridge > 0 {
 		var wg sync.WaitGroup
-		errCh := make(chan error, 3)
+		errCh := make(chan error, 4)
 		if *vsockRPC > 0 {
 			wg.Add(1)
 			go func() {
@@ -45,6 +46,15 @@ func main() {
 				defer wg.Done()
 				if err := guestd.ServeVsockDial(ctx, uint32(*vsockDial)); err != nil && ctx.Err() == nil {
 					errCh <- fmt.Errorf("vsock-dial: %w", err)
+				}
+			}()
+		}
+		if *vsockPTY > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := guestd.ServeVsockPTY(ctx, uint32(*vsockPTY)); err != nil && ctx.Err() == nil {
+					errCh <- fmt.Errorf("vsock-pty: %w", err)
 				}
 			}()
 		}

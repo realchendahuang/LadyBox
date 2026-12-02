@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -171,9 +170,6 @@ func TestExportRedactsLegacyProxyMessages(t *testing.T) {
 }
 
 func TestGuestRunnerRedactsProxyAddresses(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("guest runner executes on Linux; POSIX shell fixture")
-	}
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv unavailable")
 	}

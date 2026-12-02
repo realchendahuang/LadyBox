@@ -15,12 +15,9 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 损坏 超时 下载
 
 | 现象 | 处理方式 |
 | --- | --- |
-| GitHub 404 或没有安装包 | 从[官网下载区](https://realchendahuang.github.io/#download)选择平台，核对 Release 附件与 `SHA256SUMS`。源码压缩包不能直接安装。 |
-| Mac 提示损坏、无法验证或不支持 | 确认设备为 Apple Silicon 且系统为 macOS 14+，重新下载完整 `.dmg` 并核对校验值；不要盲目关闭系统安全校验。 |
-| Windows 提示未知发布者 | 确认是否为明确标注的未签名预览包并阅读对应发行说明；切勿将其视作正式签名版本。 |
-| Windows 启动隔离环境失败 | 检查 BIOS / UEFI 虚拟化开关和「Windows 虚拟机监控程序平台」，启用后重启电脑，保留 WHPX 错误原文。 |
-| Linux 无法启动 | 确认 x86_64、受支持发行版、WebKitGTK 4.1 依赖与 `/dev/kvm` 读写权限（用户加入 `kvm` 组后需重新登录桌面）。 |
-| 缺少代理核心 | 重新安装对应平台的完整安装包，不要仅单独复制命令行二进制文件。 |
+| GitHub 404 或没有安装包 | 从[官网下载区](https://realchendahuang.github.io/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 并核对 `SHA256SUMS`。源码压缩包不能直接安装。 |
+| Mac 提示损坏、无法验证或不支持 | 确认设备为 Apple Silicon（`arm64`）且系统为 macOS 14+，重新下载完整 `.dmg` 并核对校验值；不要盲目关闭系统安全校验。 |
+| 缺少代理核心 | 重新安装完整的 `LadyBox.app` 安装包，不要仅单独复制命令行二进制文件。 |
 
 ## 准备环境卡住或反复下载
 
@@ -98,14 +95,8 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 损坏 超时 下载
 在「设置 → 维护与诊断」点击「导出诊断包」保存脱敏 ZIP（默认名 `ladybox-diagnostics.zip`）。图形界面无法打开时，可使用安装包内的命令行直接导出：
 
 ```sh
-# macOS（应用程序目录；源码本机安装为 ~/Applications/LadyBox.app/...）
+# 应用程序目录安装（源码本机安装位于 ~/Applications/LadyBox.app/...）
 "/Applications/LadyBox.app/Contents/Resources/cage" diagnostics --json /absolute/path/ladybox-diagnostics.zip
-
-# Linux
-/usr/bin/ladybox diagnostics --json /absolute/path/ladybox-diagnostics.zip
-
-# Windows（PowerShell，若安装在 D:\LadyBox 请替换为对应路径）
-& "$env:LOCALAPPDATA\Programs\LadyBox\resources\cage.exe" diagnostics --json C:\Temp\ladybox-diagnostics.zip
 ```
 
 向 [GitHub Issues](https://github.com/realchendahuang/LadyBox/issues) 反馈问题时，请附上 LadyBox 版本、操作系统版本、处理器架构、复现步骤、期望结果与错误原文。分享前请仔细核对诊断包与截图，遮盖账号邮箱、出口 IP、本机路径、代理凭据与授权链接；切勿上传整个 `~/.ladybox/`、完整订阅文件或项目源码。

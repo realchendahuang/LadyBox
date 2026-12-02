@@ -272,7 +272,7 @@ final class CageWebView: WKWebView {
 }
 
 /// Separate WKScriptMessageHandler for macOS inline titlebar drag & double-click
-/// gestures, isolated from the cross-platform `cage` bridge contract.
+/// gestures, isolated from the main `cage` bridge contract.
 private final class CageTitlebarMessageHandler: NSObject, WKScriptMessageHandler {
     private let expectedPort: () -> Int
     private let onGesture: (String) -> Void
@@ -297,7 +297,7 @@ private final class CageTitlebarMessageHandler: NSObject, WKScriptMessageHandler
 }
 
 /// Separate WKScriptMessageHandler for syncing active connection_id to macOS native
-/// menu actions (e.g. menu-bar diagnostic export), isolated from the cross-platform
+/// menu actions (e.g. menu-bar diagnostic export), isolated from the main
 /// `cage` bridge contract.
 private final class CageConnectionMessageHandler: NSObject, WKScriptMessageHandler {
     private let expectedPort: () -> Int
@@ -545,7 +545,6 @@ enum CageShellPolicy {
         case check
         case install
         case cancelAndDismiss
-        case openReleases
     }
 
     struct ManualUpdateSheetModel: Equatable {
@@ -1066,17 +1065,6 @@ enum CageShellPolicy {
                 indeterminate: false,
                 primaryTitle: "重新检查",
                 primaryAction: .check,
-                secondaryTitle: "关闭",
-                secondaryAction: .dismiss
-            )
-        case "manual":
-            return ManualUpdateSheetModel(
-                title: "需手动下载更新",
-                detail: message.isEmpty ? "当前构建不支持应用内自动更新，请前往 GitHub Releases 下载最新安装包。" : message,
-                progress: nil,
-                indeterminate: false,
-                primaryTitle: "前往发布页",
-                primaryAction: .openReleases,
                 secondaryTitle: "关闭",
                 secondaryAction: .dismiss
             )
@@ -2420,7 +2408,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             && !appUpdater.hasPreparedUpdate
             && phase != "available"
             && phase != "ready"
-            && phase != "manual"
         let nextState = shouldStartCheck ? appUpdater.handle("check") : appUpdater.handle("status")
         presentManualUpdateSheet(with: nextState)
     }
@@ -2621,9 +2608,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             }
         case .cancelAndDismiss:
             _ = appUpdater?.handle("cancel")
-            dismissManualUpdateSheet()
-        case .openReleases:
-            openReleases()
             dismissManualUpdateSheet()
         }
     }

@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -310,9 +309,6 @@ func TestIDESessionsAITitlePriorityLargeJSONLTurnEndedAndUTF8Preview(t *testing.
 }
 
 func TestServeStreamEOFCancelsInFlightExecAndKillsProcessGroup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix bash process group test")
-	}
 	clientConn, serverConn := net.Pipe()
 	serveDone := make(chan error, 1)
 	go func() {
@@ -349,9 +345,6 @@ func TestServeStreamEOFCancelsInFlightExecAndKillsProcessGroup(t *testing.T) {
 }
 
 func TestHandleExecTimeoutKillsGrandchildProcessGroup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix bash process group test")
-	}
 	start := time.Now()
 	res, err := handleExec(context.Background(), ExecRequest{
 		Script:     "sleep 30 & wait",

@@ -151,9 +151,8 @@ type GuestCredentials struct {
 
 // StorageRecoveryView describes whether environment storage recovery is required.
 type StorageRecoveryView struct {
-	Required      bool   `json:"required"`
-	Error         string `json:"error,omitempty"`
-	RepairAllowed bool   `json:"repair_allowed"`
+	Required bool   `json:"required"`
+	Error    string `json:"error,omitempty"`
 }
 
 // EmbeddedAssets holds embedded helper scripts and prompt templates owned by

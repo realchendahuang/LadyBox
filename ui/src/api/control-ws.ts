@@ -67,8 +67,6 @@ export interface ControlStatusPayload {
   location?: Record<string, unknown>;
   network_error?: string;
   project_error?: string;
-  project_mount_modes?: Record<string, string>;
-  virtiofs_upgrade_available?: boolean;
   environment_update_required?: boolean;
   environment_update_error?: string;
   data?: Record<string, unknown>;

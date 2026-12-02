@@ -5,7 +5,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const output = new URL("../../output/about-settings/", import.meta.url);
 await fs.mkdir(output, { recursive: true });
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   const build = { version: "0.1.7", commit: "a".repeat(40), modified: true };
   const remoteContext = { mode: "remote", connection_id: "remote-test", instance_id: "test-instance", client_platform: platform, server_platform: "linux", connection: { state: "connected" } };
   const nativeCalls = [];
