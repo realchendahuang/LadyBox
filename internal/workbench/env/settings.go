@@ -232,11 +232,16 @@ func (s *Service) proposedSettings(c *gin.Context) (core.SavedProfile, bool) {
 	s.mu.Lock()
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.LockStandardResolution = s.preferences.LockStandardResolution
+	input.IdleSuspendMinutes = s.preferences.IdleSuspendMinutes
 	input.BlockHostingASN = s.preferences.BlockHostingASN
 	input.Clock12Hour = s.preferences.Clock12Hour
 	input.BrowserHomeURL = s.preferences.EffectiveBrowserHomeURL()
 	s.mu.Unlock()
 	if !core.ReadJSON(c, &input) {
+		return core.SavedProfile{}, false
+	}
+	if err := validateIdleSuspendMinutes(input.IdleSuspendMinutes); err != nil {
+		core.RequestError(c, s.log, err)
 		return core.SavedProfile{}, false
 	}
 	old, err := s.loadConfigOrRecover()
@@ -294,7 +299,9 @@ func (s *Service) handleSaveSettings(c *gin.Context) {
 		s.mu.Lock()
 		v.Preferences.BrowserHomeURL = s.preferences.BrowserHomeURL
 		s.mu.Unlock()
-		return s.Apply(v, true)
+		err := s.Apply(v, true)
+		s.idle.signal()
+		return err
 	})
 }
 
@@ -303,6 +310,9 @@ const maxSavedProfileBytes = 256 << 10
 func (s *Service) validateSavedProfile(v core.SavedProfile) (core.SavedProfile, error) {
 	v.Config.ExitPolicy = v.Config.ExitPolicy.Normalized()
 	if err := v.Config.Validate(); err != nil {
+		return v, err
+	}
+	if err := validateIdleSuspendMinutes(v.Preferences.IdleSuspendMinutes); err != nil {
 		return v, err
 	}
 	if v.Preferences.Keyboard == "" {
@@ -358,6 +368,7 @@ func (s *Service) handleRestore(c *gin.Context) {
 		if err := s.Apply(v, false); err != nil {
 			return err
 		}
+		s.idle.signal()
 		return s.StartEnvironment(false)
 	})
 }

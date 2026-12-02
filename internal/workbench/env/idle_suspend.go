@@ -52,7 +52,11 @@ type browserViewCounter interface {
 // while holding idleSuspendController.mu.
 type idleSuspendController struct {
 	mu               sync.Mutex
-	timeout          time.Duration
+	overrideSet      bool
+	overrideTimeout  time.Duration
+	envCaptured      bool
+	envTimeout       time.Duration
+	appliedTimeout   time.Duration
 	pollInterval     time.Duration
 	cpuThreshold     float64
 	idleSince        time.Time
@@ -68,6 +72,13 @@ type idleSuspendController struct {
 	nowFn          func() time.Time
 	resourceReader func() (cage.ResourceStatus, error)
 	stopFn         func() error
+}
+
+func validateIdleSuspendMinutes(minutes int) error {
+	if minutes < 0 || minutes > maxIdleSuspendMinutes {
+		return fmt.Errorf("闲置自动休眠时长必须在 0 到 %d 分钟之间", maxIdleSuspendMinutes)
+	}
+	return nil
 }
 
 func parseIdleSuspendMinutes(raw string) time.Duration {
@@ -86,14 +97,69 @@ func parseIdleSuspendMinutes(raw string) time.Duration {
 }
 
 func (c *idleSuspendController) initFromEnv() {
+	envTimeout := parseIdleSuspendMinutes(os.Getenv(IdleSuspendMinutesEnv))
 	c.mu.Lock()
-	c.timeout = parseIdleSuspendMinutes(os.Getenv(IdleSuspendMinutesEnv))
+	c.envCaptured = true
+	c.envTimeout = envTimeout
+	c.appliedTimeout = envTimeout
 	c.pollInterval = defaultIdleSuspendPollInterval
 	c.cpuThreshold = defaultIdleSuspendCPUThreshold
 	if c.notify == nil {
 		c.notify = make(chan struct{}, 1)
 	}
 	c.mu.Unlock()
+}
+
+// effectiveIdleSuspendTimeout resolves the active idle auto-suspend timeout:
+//  1. Explicit runtime override set via SetIdleSuspendTimeout;
+//  2. Persisted Preferences.IdleSuspendMinutes (> 0);
+//  3. LADYBOX_IDLE_SUSPEND_MINUTES environment variable fallback (default 0 / disabled).
+//
+// Whenever the resolved timeout changes (enabled from disabled, disabled, or
+// duration changed), idleSince is smoothly reset so a shorter timeout never
+// triggers an unexpected immediate suspend from accumulated idle time.
+func (s *Service) effectiveIdleSuspendTimeout() time.Duration {
+	// Read s.preferences outside s.idle.mu to strictly respect the leaf-lock invariant.
+	s.mu.Lock()
+	prefMinutes := s.preferences.IdleSuspendMinutes
+	s.mu.Unlock()
+
+	s.idle.mu.Lock()
+	envCaptured := s.idle.envCaptured
+	s.idle.mu.Unlock()
+	var uncapturedEnv time.Duration
+	if !envCaptured {
+		uncapturedEnv = parseIdleSuspendMinutes(os.Getenv(IdleSuspendMinutesEnv))
+	}
+
+	s.idle.mu.Lock()
+	defer s.idle.mu.Unlock()
+
+	var timeout time.Duration
+	switch {
+	case s.idle.overrideSet:
+		timeout = s.idle.overrideTimeout
+	case prefMinutes > 0:
+		if prefMinutes > maxIdleSuspendMinutes {
+			prefMinutes = maxIdleSuspendMinutes
+		}
+		timeout = time.Duration(prefMinutes) * time.Minute
+	case s.idle.envCaptured:
+		timeout = s.idle.envTimeout
+	default:
+		timeout = uncapturedEnv
+	}
+
+	if timeout != s.idle.appliedTimeout {
+		s.idle.appliedTimeout = timeout
+		s.idle.idleSince = time.Time{}
+		if timeout <= 0 {
+			s.idle.lastActiveReason = "disabled"
+		} else if s.idle.lastActiveReason == "disabled" {
+			s.idle.lastActiveReason = ""
+		}
+	}
+	return timeout
 }
 
 func (c *idleSuspendController) now() time.Time {
@@ -139,7 +205,9 @@ func (s *Service) SetIdleSuspendTimeout(timeout time.Duration) {
 		timeout = 0
 	}
 	s.idle.mu.Lock()
-	s.idle.timeout = timeout
+	s.idle.overrideSet = true
+	s.idle.overrideTimeout = timeout
+	s.idle.appliedTimeout = timeout
 	s.idle.idleSince = time.Time{}
 	if timeout == 0 {
 		s.idle.lastActiveReason = "disabled"
@@ -156,9 +224,7 @@ func (s *Service) SetIdleSuspendTimeout(timeout time.Duration) {
 // IdleSuspendTimeout returns the currently configured idle auto-suspend duration.
 // Zero indicates idle auto-suspend is disabled.
 func (s *Service) IdleSuspendTimeout() time.Duration {
-	s.idle.mu.Lock()
-	defer s.idle.mu.Unlock()
-	return s.idle.timeout
+	return s.effectiveIdleSuspendTimeout()
 }
 
 // NotifyUserActivity records explicit user activity and resets the idle timer.
@@ -172,11 +238,12 @@ func (s *Service) NotifyUserActivity() {
 
 // IdleSuspendState returns a point-in-time snapshot of the idle auto-suspend tracker.
 func (s *Service) IdleSuspendState() IdleSuspendStatus {
+	timeout := s.effectiveIdleSuspendTimeout()
 	s.idle.mu.Lock()
 	defer s.idle.mu.Unlock()
 	return IdleSuspendStatus{
-		Enabled:          s.idle.timeout > 0,
-		Timeout:          s.idle.timeout,
+		Enabled:          timeout > 0,
+		Timeout:          timeout,
 		IdleSince:        s.idle.idleSince,
 		LastActiveReason: s.idle.lastActiveReason,
 		SuspendCount:     s.idle.suspendCount,
@@ -306,18 +373,18 @@ func (s *Service) idleActiveReason(inIdleSuspendJob bool) string {
 // evaluateIdleSuspend performs one conservative idle check and submits an
 // idle-suspend job once continuous inactivity meets or exceeds the configured timeout.
 func (s *Service) evaluateIdleSuspend() bool {
-	s.idle.mu.Lock()
-	timeout := s.idle.timeout
-	suspending := s.idle.suspending
-	s.idle.mu.Unlock()
+	timeout := s.effectiveIdleSuspendTimeout()
 
+	s.idle.mu.Lock()
+	suspending := s.idle.suspending
 	if timeout <= 0 {
-		s.idle.mu.Lock()
 		s.idle.idleSince = time.Time{}
 		s.idle.lastActiveReason = "disabled"
 		s.idle.mu.Unlock()
 		return false
 	}
+	s.idle.mu.Unlock()
+
 	if suspending {
 		return false
 	}
@@ -331,11 +398,13 @@ func (s *Service) evaluateIdleSuspend() bool {
 		return false
 	}
 
+	// Re-resolve timeout outside s.idle.mu in case settings changed while checking activity.
+	timeout = s.effectiveIdleSuspendTimeout()
 	lastAct := s.idle.lastActivityNano.Load()
 	shouldTrigger := false
 
 	s.idle.mu.Lock()
-	if s.idle.timeout <= 0 || s.idle.suspending {
+	if timeout <= 0 || s.idle.appliedTimeout != timeout || s.idle.suspending {
 		s.idle.mu.Unlock()
 		return false
 	}
@@ -345,7 +414,7 @@ func (s *Service) evaluateIdleSuspend() bool {
 		s.idle.mu.Unlock()
 		return false
 	}
-	if now.Sub(s.idle.idleSince) >= s.idle.timeout {
+	if now.Sub(s.idle.idleSince) >= timeout {
 		s.idle.suspending = true
 		shouldTrigger = true
 	}
@@ -374,6 +443,10 @@ func (s *Service) triggerIdleSuspend(timeout time.Duration, submittedAtNano int6
 			resetSuspending(abortedReason)
 		}()
 
+		if s.effectiveIdleSuspendTimeout() <= 0 {
+			abortedReason = "disabled"
+			return nil
+		}
 		if s.idle.lastActivityNano.Load() > submittedAtNano {
 			abortedReason = "recent_user_activity"
 			return nil
@@ -414,8 +487,8 @@ func (s *Service) triggerIdleSuspend(timeout time.Duration, submittedAtNano int6
 
 func (s *Service) idleSuspendLoop(ctx context.Context) {
 	for {
+		timeout := s.effectiveIdleSuspendTimeout()
 		s.idle.mu.Lock()
-		timeout := s.idle.timeout
 		interval := s.idle.pollInterval
 		if interval <= 0 {
 			interval = defaultIdleSuspendPollInterval
@@ -429,15 +502,6 @@ func (s *Service) idleSuspendLoop(ctx context.Context) {
 		notify := s.idle.notify
 		s.idle.mu.Unlock()
 
-		if timeout <= 0 {
-			select {
-			case <-ctx.Done():
-				return
-			case <-notify:
-				continue
-			}
-		}
-
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
@@ -447,7 +511,9 @@ func (s *Service) idleSuspendLoop(ctx context.Context) {
 			timer.Stop()
 			continue
 		case <-timer.C:
-			s.evaluateIdleSuspend()
+			if s.effectiveIdleSuspendTimeout() > 0 {
+				s.evaluateIdleSuspend()
+			}
 		}
 	}
 }

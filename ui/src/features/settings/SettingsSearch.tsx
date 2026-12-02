@@ -43,6 +43,13 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     section: "general",
     sectionLabel: "通用",
+    setting: "general.idleSuspend",
+    label: "闲置自动休眠",
+    keywords: "idle auto suspend sleep hibernate 空闲 闲置 自动休眠 省电 内存休眠",
+  },
+  {
+    section: "general",
+    sectionLabel: "通用",
     setting: "general.keyboard",
     label: "键盘映射",
     keywords: "keyboard mapping mac native keymap",

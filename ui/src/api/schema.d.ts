@@ -3377,6 +3377,7 @@ export interface components {
             clock_12_hour: boolean;
             dns_url: string;
             exit_policy: components["schemas"]["Policy"];
+            idle_suspend_minutes?: number;
             keyboard: string;
             locale: string;
             lock_standard_resolution: boolean;
@@ -3393,6 +3394,7 @@ export interface components {
             clock_12_hour?: boolean;
             dns_url?: string;
             exit_policy?: components["schemas"]["PolicyRequest"];
+            idle_suspend_minutes?: number;
             keyboard?: string;
             locale?: string;
             lock_standard_resolution?: boolean;

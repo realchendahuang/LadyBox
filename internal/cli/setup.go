@@ -264,6 +264,49 @@ func dirAllocatedBytes(dir string) (int64, error) {
 	return total, err
 }
 
+// baseCleanupScript runs idempotently at the end of base-building provisioning
+// before stopping and cloning to base. It clears temporary build debris and APT
+// .deb download caches while preserving APT package index lists (/var/lib/apt/lists)
+// and dpkg metadata needed for offline dependency repair, then punches sparse
+// blocks via fstrim. Keep brand-neutral (no "ladybox" string).
+const baseCleanupScript = `
+sudo apt-get clean 2>/dev/null || true
+sudo rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/archives/partial/* /var/lib/apt/lists/partial/* 2>/dev/null || true
+sudo find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name '.X11-unix' ! -name '.ICE-unix' ! -name '.XIM-unix' ! -name '.font-unix' ! -name 'systemd-private-*' -exec rm -rf -- {} + 2>/dev/null || true
+sync || true
+sudo fstrim -av 2>/dev/null || true
+`
+
+// baseTemplateEphemeralFiles lists first-boot cloud-init and runtime log/state
+// artifacts inside the cloned base/ instance directory that are never needed when
+// cloning downstream VMs (vz.json, disk, vz-efi, kernel/, etc. are preserved).
+var baseTemplateEphemeralFiles = []string{
+	"cidata.iso",
+	"ha.stdout.log",
+	"ha.stderr.log",
+	"serialv.log",
+	"vz-state.vzmstate",
+	"vz-state.meta.json",
+	"boot-session.tmp",
+	"cage-resources.json",
+	"cage-gate.json",
+	"cage-gate.sock",
+	"ssh.config",
+	"ha.pid",
+	"ha.sock",
+}
+
+func pruneBaseTemplateDir(baseDir string, warn io.Writer) {
+	// The clone copies the build's running record. The base never runs, and a
+	// record whose PID is later reused would hold every configuration change.
+	if err := os.Remove(filepath.Join(baseDir, "cage-running.json")); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(warn, "Warning: could not remove the copied running record from the base VM: %v\n", err)
+	}
+	for _, name := range baseTemplateEphemeralFiles {
+		_ = os.Remove(filepath.Join(baseDir, name))
+	}
+}
+
 func requiredSwapGiB(buildingBytes int64) int {
 	if buildingBytes <= 0 {
 		return 0
@@ -316,11 +359,7 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 		fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; '%s setup' again builds another.\n", vmname.Template, err, building, Command)
 		return false
 	}
-	// The clone copies the build's running record. The base never runs, and a
-	// record whose PID is later reused would hold every configuration change.
-	if err := os.Remove(filepath.Join(LimaHome(e.state), vmname.Template, "cage-running.json")); err != nil && !os.IsNotExist(err) {
-		fmt.Fprintf(w, "Warning: could not remove the copied running record from the base VM: %v\n", err)
-	}
+	pruneBaseTemplateDir(filepath.Join(LimaHome(e.state), vmname.Template), w)
 	// The version last: it says the base can be cloned.
 	if err := e.state.Write(state.BaseBuiltBy, []byte(version.Version+"\n")); err != nil {
 		fmt.Fprintf(w, "Error: could not record the version that built the base: %v\nThe base VM is not marked ready: '%s setup' again.\n", err, Command)
@@ -621,7 +660,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	fmt.Fprintln(e.io.Stdout, "Installing packages inside VM...")
 	if !windowed(func(w io.Writer) error {
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{"bash", "-l"},
-			Stdin: strings.NewReader(cageInstallEnv() + in.exports() + agentvm.SetupScript), Stdout: w, Stderr: w})
+			Stdin: strings.NewReader(cageInstallEnv() + in.exports() + agentvm.SetupScript + baseCleanupScript), Stdout: w, Stderr: w})
 		if err == nil && code != 0 {
 			err = fmt.Errorf("exit status %d", code)
 		}
@@ -635,13 +674,15 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	if user, ok := readRegular(e.state.Path("setup.sh")); ok {
 		fmt.Fprintf(e.io.Stdout, "Running custom setup from %s...\n", e.state.Path("setup.sh"))
 		shell := "zsh"
+		customStdin := env.StripCR(user)
 		if os.Getenv(cage.ConfigEnv) != "" {
 			// Cage owns this script and its Bash functions. A guest's default
 			// login shell must not change their syntax or reserved variables.
 			shell = "bash"
+			customStdin += "\n" + baseCleanupScript
 		}
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{shell, "-l"},
-			Stdin: strings.NewReader(env.StripCR(user)), Stdout: e.io.Stdout, Stderr: e.io.Stderr})
+			Stdin: strings.NewReader(customStdin), Stdout: e.io.Stdout, Stderr: e.io.Stderr})
 		if err != nil || code != 0 {
 			fmt.Fprintln(e.io.Stderr, "Error: Custom setup script failed.")
 			stopBase()
