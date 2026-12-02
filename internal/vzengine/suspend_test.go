@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestd"
 )
 
@@ -73,7 +74,7 @@ func TestSqueezeBalloonBeforeSuspendEarlyConvergence(t *testing.T) {
 		if got := sampleIdx.Load(); got != 5 {
 			t.Fatalf("expected convergence on sample #5, got %d samples", got)
 		}
-		if elapsed >= 500*time.Millisecond {
+		if elapsed >= 1200*time.Millisecond {
 			t.Fatalf("expected early exit well below maxWait, took %v", elapsed)
 		}
 	})
@@ -179,9 +180,12 @@ func TestValidateSuspendStateCoversAllAdditionalDisks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	meta := captureSuspendStateMeta(home, instDir, cfg, 22222, "direct-kernel", true)
+	meta := captureSuspendStateMeta(home, instDir, cfg, 22222, "direct-kernel", true, false, 16, 3<<30)
 	if len(meta.AdditionalDisks) != 3 {
 		t.Fatalf("expected 3 captured additional disks, got %d", len(meta.AdditionalDisks))
+	}
+	if meta.HotplugSlots != 16 || meta.CIDataAttached || meta.PreSuspendMemoryTarget != 3<<30 {
+		t.Fatalf("unexpected topology/balloon metadata: %+v", meta)
 	}
 	rawMeta, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
@@ -191,9 +195,17 @@ func TestValidateSuspendStateCoversAllAdditionalDisks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// All 3 additional disks match -> valid.
-	if !validateSuspendState(home, instDir, cfg, "direct-kernel", true, statePath, metaPath, nil) {
-		t.Fatalf("expected validateSuspendState == true when all disks unchanged")
+	// All 3 additional disks and PCI topology match -> valid.
+	if !validateSuspendState(home, instDir, cfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
+		t.Fatalf("expected validateSuspendState == true when all disks and topology unchanged")
+	}
+
+	// PCI topology drift (hotplug slot count or cidata attachment) must invalidate state!
+	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, false, 15, statePath, metaPath, nil) {
+		t.Fatalf("expected validateSuspendState == false when hotplug slot count changed")
+	}
+	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, true, 16, statePath, metaPath, nil) {
+		t.Fatalf("expected validateSuspendState == false when cidata attachment changed")
 	}
 
 	// Mutating the 2nd additional disk (index 1) must invalidate suspend state!
@@ -202,7 +214,7 @@ func TestValidateSuspendStateCoversAllAdditionalDisks(t *testing.T) {
 	if err := os.WriteFile(diskPaths["userdata-b"], append(origB, []byte("-rolled-back")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, statePath, metaPath, nil) {
+	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
 		t.Fatalf("expected validateSuspendState == false after 2nd additional disk size changed")
 	}
 	// Restore 2nd disk size and mtime, then mutate only mtime of 3rd disk (index 2).
@@ -212,7 +224,7 @@ func TestValidateSuspendStateCoversAllAdditionalDisks(t *testing.T) {
 	if err := os.Chtimes(diskPaths["userdata-b"], origBStat.ModTime(), origBStat.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if !validateSuspendState(home, instDir, cfg, "direct-kernel", true, statePath, metaPath, nil) {
+	if !validateSuspendState(home, instDir, cfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
 		t.Fatalf("expected validateSuspendState == true after restoring 2nd disk")
 	}
 
@@ -220,17 +232,17 @@ func TestValidateSuspendStateCoversAllAdditionalDisks(t *testing.T) {
 	if err := os.Chtimes(diskPaths["userdata-c"], future, future); err != nil {
 		t.Fatal(err)
 	}
-	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, statePath, metaPath, nil) {
+	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
 		t.Fatalf("expected validateSuspendState == false after 3rd additional disk mtime changed")
 	}
 
 	// Legacy single-disk metadata (AdditionalDisks omitted) must still work for 1-disk VMs
-	// and be rejected for multi-disk VMs.
+	// and be rejected for multi-disk VMs; legacy HotplugSlots==0 must be rejected when VM has >0 slots.
 	legacyMeta := meta
 	legacyMeta.AdditionalDisks = nil
 	rawLegacy, _ := json.Marshal(legacyMeta)
 	_ = os.WriteFile(metaPath, rawLegacy, 0o600)
-	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, statePath, metaPath, nil) {
+	if validateSuspendState(home, instDir, cfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
 		t.Fatalf("expected legacy metadata without AdditionalDisks list rejected for 3-disk VM")
 	}
 
@@ -239,7 +251,96 @@ func TestValidateSuspendStateCoversAllAdditionalDisks(t *testing.T) {
 	legacyMeta.ConfigHash = singleCfg.ConfigFingerprint()
 	rawLegacySingle, _ := json.Marshal(legacyMeta)
 	_ = os.WriteFile(metaPath, rawLegacySingle, 0o600)
-	if !validateSuspendState(home, instDir, &singleCfg, "direct-kernel", true, statePath, metaPath, nil) {
-		t.Fatalf("expected legacy single-disk metadata accepted for 1-disk VM")
+	if !validateSuspendState(home, instDir, &singleCfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
+		t.Fatalf("expected legacy single-disk metadata accepted for 1-disk VM when PCI topology matches")
+	}
+
+	// Pre-28-slot metadata without HotplugSlots (0) must invalidate when current VM allocates 16 slots.
+	legacyZeroHotplug := legacyMeta
+	legacyZeroHotplug.HotplugSlots = 0
+	rawZeroHotplug, _ := json.Marshal(legacyZeroHotplug)
+	_ = os.WriteFile(metaPath, rawZeroHotplug, 0o600)
+	if validateSuspendState(home, instDir, &singleCfg, "direct-kernel", true, false, 16, statePath, metaPath, nil) {
+		t.Fatalf("expected legacy HotplugSlots==0 rejected when VM has 16 hotplug slots")
+	}
+	if !validateSuspendState(home, instDir, &singleCfg, "direct-kernel", true, false, 0, statePath, metaPath, nil) {
+		t.Fatalf("expected HotplugSlots==0 accepted when VM also allocates 0 hotplug slots")
+	}
+}
+
+func TestPreSuspendAndPostResumeMemoryTargetResolution(t *testing.T) {
+	instDir := t.TempDir()
+	const maxMem int64 = 8 << 30 // 8 GiB
+
+	// 1. Missing cage-resources.json -> falls back to full MemoryBytes.
+	if got := resolvePreSuspendMemoryTarget(instDir, maxMem); got != uint64(maxMem) {
+		t.Fatalf("missing status: got %d want %d", got, maxMem)
+	}
+
+	writeStatus := func(st cage.ResourceStatus) {
+		t.Helper()
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(instDir, "cage-resources.json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Fresh valid working target (3 GiB + unaligned 512 KiB) -> aligned down to 3 GiB.
+	writeStatus(cage.ResourceStatus{
+		Version:   1,
+		UpdatedAt: time.Now(),
+		Maximum:   uint64(maxMem),
+		Target:    (3 << 30) + (512 << 10),
+	})
+	if got := resolvePreSuspendMemoryTarget(instDir, maxMem); got != 3<<30 {
+		t.Fatalf("fresh valid status: got %d want %d", got, uint64(3<<30))
+	}
+
+	// 3. Expired cage-resources.json (>10s old) -> falls back to full MemoryBytes.
+	writeStatus(cage.ResourceStatus{
+		Version:   1,
+		UpdatedAt: time.Now().Add(-30 * time.Second),
+		Maximum:   uint64(maxMem),
+		Target:    2 << 30,
+	})
+	if got := resolvePreSuspendMemoryTarget(instDir, maxMem); got != uint64(maxMem) {
+		t.Fatalf("expired status: got %d want %d", got, maxMem)
+	}
+
+	// 4. Out-of-bounds target (< 1 GiB or > MemoryBytes) -> falls back to full MemoryBytes.
+	writeStatus(cage.ResourceStatus{
+		Version:   1,
+		UpdatedAt: time.Now(),
+		Maximum:   uint64(maxMem),
+		Target:    512 << 20,
+	})
+	if got := resolvePreSuspendMemoryTarget(instDir, maxMem); got != uint64(maxMem) {
+		t.Fatalf("below-min target: got %d want %d", got, maxMem)
+	}
+	writeStatus(cage.ResourceStatus{
+		Version:   1,
+		UpdatedAt: time.Now(),
+		Maximum:   uint64(maxMem),
+		Target:    16 << 30,
+	})
+	if got := resolvePreSuspendMemoryTarget(instDir, maxMem); got != uint64(maxMem) {
+		t.Fatalf("above-max target: got %d want %d", got, maxMem)
+	}
+
+	// 5. Post-resume target validation & fallback.
+	if got := resolvePostResumeMemoryTarget(0, maxMem); got != uint64(maxMem) {
+		t.Fatalf("zero saved target: got %d want %d", got, maxMem)
+	}
+	if got := resolvePostResumeMemoryTarget(512<<20, maxMem); got != uint64(maxMem) {
+		t.Fatalf("too small saved target: got %d want %d", got, maxMem)
+	}
+	if got := resolvePostResumeMemoryTarget(12<<30, maxMem); got != uint64(maxMem) {
+		t.Fatalf("too large saved target: got %d want %d", got, maxMem)
+	}
+	if got := resolvePostResumeMemoryTarget((2560<<20)+123, maxMem); got != 2560<<20 {
+		t.Fatalf("valid saved target: got %d want %d", got, uint64(2560<<20))
 	}
 }

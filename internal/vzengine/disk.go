@@ -192,7 +192,15 @@ func parseSHA512Digest(digest string) (string, error) {
 	return strings.ToLower(hexPart), nil
 }
 
+const defaultImageDownloadIdleTimeout = 45 * time.Second
+
+var errDownloadInactivityTimeout = errors.New("download inactivity timeout")
+
 func downloadVerifiedImage(ctx context.Context, cacheDir, loc, wantSHA512 string, log io.Writer) (string, func(), error) {
+	return downloadVerifiedImageWithIdle(ctx, cacheDir, loc, wantSHA512, defaultImageDownloadIdleTimeout, log)
+}
+
+func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA512 string, idleTimeout time.Duration, log io.Writer) (string, func(), error) {
 	if strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "file://") {
 		p := loc
 		if strings.HasPrefix(loc, "file://") {
@@ -223,7 +231,10 @@ func downloadVerifiedImage(ctx context.Context, cacheDir, loc, wantSHA512 string
 		_, _ = fmt.Fprintf(log, "正在下载 Debian 13 (arm64) 镜像: %s\n", loc)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loc, nil)
+	reqCtx, cancelReq := context.WithCancelCause(ctx)
+	defer cancelReq(nil)
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, loc, nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -251,7 +262,7 @@ func downloadVerifiedImage(ctx context.Context, cacheDir, loc, wantSHA512 string
 	if err != nil {
 		return "", nil, err
 	}
-	written, copyErr := copyWithInactivityTimeout(ctx, out, resp.Body, 45*time.Second)
+	written, copyErr := copyStreamWithInactivityTimeout(ctx, out, resp.Body, idleTimeout, cancelReq)
 	closeErr := out.Close()
 	if copyErr != nil {
 		return "", nil, fmt.Errorf("download interrupted after %d bytes: %w", offset+written, copyErr)
@@ -286,43 +297,90 @@ func verifyFileSHA512(path, wantHex string) error {
 	return nil
 }
 
+// copyWithInactivityTimeout streams src into dst using a single reusable idle
+// timer and child CancelCause context (zero per-chunk goroutine or channel allocations).
 func copyWithInactivityTimeout(ctx context.Context, dst io.Writer, src io.Reader, idle time.Duration) (int64, error) {
+	return copyStreamWithInactivityTimeout(ctx, dst, src, idle, nil)
+}
+
+func copyStreamWithInactivityTimeout(
+	ctx context.Context,
+	dst io.Writer,
+	src io.Reader,
+	idle time.Duration,
+	onAbort func(cause error),
+) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	readCtx, cancelRead := context.WithCancelCause(ctx)
+	defer cancelRead(nil)
+
+	stopAbort := context.AfterFunc(readCtx, func() {
+		cause := context.Cause(readCtx)
+		if onAbort != nil {
+			onAbort(cause)
+			return
+		}
+		if dl, ok := src.(interface{ SetReadDeadline(time.Time) error }); ok {
+			_ = dl.SetReadDeadline(time.Now())
+			return
+		}
+		if c, ok := src.(io.Closer); ok {
+			_ = c.Close()
+		}
+	})
+	defer stopAbort()
+
+	var timer *time.Timer
+	if idle > 0 {
+		timer = time.AfterFunc(idle, func() {
+			cancelRead(errDownloadInactivityTimeout)
+		})
+		defer timer.Stop()
+	}
+
 	buf := make([]byte, 128<<10)
 	var total int64
 	for {
-		if err := ctx.Err(); err != nil {
-			return total, err
+		if err := readCtx.Err(); err != nil {
+			return total, resolveDownloadAbortErr(ctx, readCtx, err)
 		}
-		type readRes struct {
-			n   int
-			err error
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			if timer != nil {
+				timer.Reset(idle)
+			}
+			nw, werr := dst.Write(buf[:n])
+			total += int64(nw)
+			if werr != nil {
+				return total, werr
+			}
+			if nw != n {
+				return total, io.ErrShortWrite
+			}
 		}
-		ch := make(chan readRes, 1)
-		go func() {
-			n, err := src.Read(buf)
-			ch <- readRes{n: n, err: err}
-		}()
-		select {
-		case <-ctx.Done():
-			return total, ctx.Err()
-		case <-time.After(idle):
-			return total, errors.New("download inactivity timeout")
-		case res := <-ch:
-			if res.n > 0 {
-				nw, werr := dst.Write(buf[:res.n])
-				total += int64(nw)
-				if werr != nil {
-					return total, werr
-				}
+		if rerr != nil {
+			if readCtx.Err() != nil {
+				return total, resolveDownloadAbortErr(ctx, readCtx, rerr)
 			}
-			if res.err != nil {
-				if errors.Is(res.err, io.EOF) {
-					return total, nil
-				}
-				return total, res.err
+			if errors.Is(rerr, io.EOF) {
+				return total, nil
 			}
+			return total, rerr
 		}
 	}
+}
+
+func resolveDownloadAbortErr(parentCtx, readCtx context.Context, fallback error) error {
+	if err := parentCtx.Err(); err != nil {
+		return err
+	}
+	if cause := context.Cause(readCtx); cause != nil {
+		return cause
+	}
+	return fallback
 }
 
 // convertToSparseRaw converts a qcow2 or raw disk image into a sparse raw file

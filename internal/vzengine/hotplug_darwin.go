@@ -107,6 +107,46 @@ static char *vzEngCopyCString(NSString *s) {
 	return utf8 ? strdup(utf8) : NULL;
 }
 
+typedef BOOL (*vzEngValidateSaveRestoreFn)(id, SEL, NSError **);
+
+static bool vzEngValidateSaveRestoreSupport(void *cfgPtr, char **errOut) {
+	if (cfgPtr == NULL) {
+		if (errOut != NULL) *errOut = strdup("nil VZVirtualMachineConfiguration");
+		return false;
+	}
+	@autoreleasepool {
+		@try {
+			id cfg = (id)cfgPtr;
+			SEL sel = sel_registerName("validateSaveRestoreSupportWithError:");
+			if (![cfg respondsToSelector:sel]) {
+				if (errOut != NULL) *errOut = strdup("validateSaveRestoreSupportWithError: unsupported on this host");
+				return false;
+			}
+			NSError *nsErr = nil;
+			vzEngValidateSaveRestoreFn fn = (vzEngValidateSaveRestoreFn)[cfg methodForSelector:sel];
+			if (fn == NULL) {
+				if (errOut != NULL) *errOut = strdup("validateSaveRestoreSupportWithError: method implementation unavailable");
+				return false;
+			}
+			BOOL ok = fn(cfg, sel, &nsErr);
+			if (!ok) {
+				if (errOut != NULL) {
+					NSString *desc = nsErr != nil ? [nsErr localizedDescription] : @"configuration does not support save/restore";
+					*errOut = vzEngCopyCString(desc);
+				}
+				return false;
+			}
+			return true;
+		} @catch (NSException *ex) {
+			if (errOut != NULL) {
+				NSString *msg = [NSString stringWithFormat:@"%@: %@", ex.name ?: @"NSException", ex.reason ?: @"unknown error"];
+				*errOut = vzEngCopyCString(msg);
+			}
+			return false;
+		}
+	}
+}
+
 typedef struct {
 	os_unfair_lock lock;
 	int refcount;
@@ -282,6 +322,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -292,9 +333,9 @@ import (
 )
 
 const (
-	HotplugSlotCount       = 16
-	HotplugTagPrefix       = "ladybox-hot-"
-	defaultHotplugTimeout  = 4 * time.Second
+	HotplugSlotCount      = 16
+	HotplugTagPrefix      = "ladybox-hot-"
+	defaultHotplugTimeout = 4 * time.Second
 )
 
 var (
@@ -323,16 +364,22 @@ type VirtioFSSlotsStatus struct {
 	Slots     []VirtioFSSlotInfo `json:"slots"`
 }
 
-func hotplugTags() []string {
-	tags := make([]string, HotplugSlotCount)
-	for i := range HotplugSlotCount {
+func hotplugTags(slotCount int) []string {
+	if slotCount <= 0 {
+		return nil
+	}
+	if slotCount > HotplugSlotCount {
+		slotCount = HotplugSlotCount
+	}
+	tags := make([]string, slotCount)
+	for i := range slotCount {
 		tags[i] = fmt.Sprintf("%s%02d", HotplugTagPrefix, i)
 	}
 	return tags
 }
 
-func appendHotplugDevices(mounts []vz.DirectorySharingDeviceConfiguration) ([]vz.DirectorySharingDeviceConfiguration, []string, error) {
-	tags := hotplugTags()
+func appendHotplugDevices(mounts []vz.DirectorySharingDeviceConfiguration, slotCount int) ([]vz.DirectorySharingDeviceConfiguration, []string, error) {
+	tags := hotplugTags(slotCount)
 	for _, tag := range tags {
 		cfg, err := vz.NewVirtioFileSystemDeviceConfiguration(tag)
 		if err != nil {
@@ -343,7 +390,61 @@ func appendHotplugDevices(mounts []vz.DirectorySharingDeviceConfiguration) ([]vz
 	return mounts, tags, nil
 }
 
-// HotplugPool manages the 16 pre-allocated VZVirtioFileSystemDevice slots on a
+func vzConfigObjCPtr(vmCfg *vz.VirtualMachineConfiguration) unsafe.Pointer {
+	if vmCfg == nil {
+		return nil
+	}
+	rv := reflect.ValueOf(vmCfg)
+	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+		return nil
+	}
+	elem := rv.Elem()
+	if elem.Kind() != reflect.Struct {
+		return nil
+	}
+	ptrField := elem.FieldByName("pointer")
+	if !ptrField.IsValid() {
+		ptrField = elem.FieldByName("Pointer")
+	}
+	if !ptrField.IsValid() || ptrField.Kind() != reflect.Ptr || ptrField.IsNil() {
+		return nil
+	}
+	inner := ptrField.Elem()
+	if inner.Kind() != reflect.Struct {
+		return nil
+	}
+	raw := inner.FieldByName("_ptr")
+	if !raw.IsValid() || raw.Kind() != reflect.UnsafePointer {
+		return nil
+	}
+	return raw.UnsafePointer()
+}
+
+// validateVZSaveRestoreSupport preflights -[VZVirtualMachineConfiguration validateSaveRestoreSupportWithError:]
+// via Objective-C runtime (guarded by respondsToSelector:).
+func validateVZSaveRestoreSupport(vmCfg *vz.VirtualMachineConfiguration) error {
+	cfgPtr := vzConfigObjCPtr(vmCfg)
+	if cfgPtr == nil {
+		return errors.New("VZVirtualMachineConfiguration pointer unavailable")
+	}
+	var errOut *C.char
+	ok := bool(C.vzEngValidateSaveRestoreSupport(cfgPtr, &errOut))
+	runtime.KeepAlive(vmCfg)
+	var msg string
+	if errOut != nil {
+		msg = C.GoString(errOut)
+		C.free(unsafe.Pointer(errOut))
+	}
+	if ok {
+		return nil
+	}
+	if msg == "" {
+		msg = "configuration does not support save/restore"
+	}
+	return errors.New(msg)
+}
+
+// HotplugPool manages the pre-allocated VZVirtioFileSystemDevice slots on a
 // running macOS VZVirtualMachine.
 type HotplugPool struct {
 	mu        sync.Mutex
@@ -358,7 +459,14 @@ type HotplugPool struct {
 func newVirtualMachineWithHotplug(vmConfig *vz.VirtualMachineConfiguration, tags []string) (*vz.VirtualMachine, *HotplugPool, error) {
 	if len(tags) == 0 {
 		m, err := vz.NewVirtualMachine(vmConfig)
-		return m, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		return m, &HotplugPool{
+			slots:     []VirtioFSSlotInfo{},
+			tagIndex:  map[string]int{},
+			opTimeout: defaultHotplugTimeout,
+		}, nil
 	}
 	vmCaptureMu.Lock()
 	runtime.LockOSThread()
@@ -418,15 +526,18 @@ func (p *HotplugPool) Close() {
 	}
 }
 
-// Slots returns a snapshot of all 16 hotplug slots.
+// Slots returns a snapshot of all configured hotplug slots.
 func (p *HotplugPool) Slots() VirtioFSSlotsStatus {
 	if p == nil {
-		return VirtioFSSlotsStatus{Supported: false}
+		return VirtioFSSlotsStatus{
+			Supported: false,
+			Slots:     []VirtioFSSlotInfo{},
+		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := VirtioFSSlotsStatus{
-		Supported: !p.closed,
+		Supported: !p.closed && len(p.slots) > 0,
 		Total:     len(p.slots),
 		Slots:     make([]VirtioFSSlotInfo, len(p.slots)),
 	}

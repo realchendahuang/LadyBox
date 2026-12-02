@@ -15,15 +15,20 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/mattn/go-isatty"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/cowdisk"
@@ -620,8 +625,13 @@ func (e *Engine) Delete(ctx context.Context, name string) error {
 	return os.RemoveAll(filepath.Join(e.home, name))
 }
 
-// Shell executes a command inside the running VM (using OpenSSH over the
-// in-process loopback forwarder for interactive/TTY fidelity, or vsock RPC).
+var (
+	termMakeRaw = term.MakeRaw
+	termRestore = term.Restore
+)
+
+// Shell executes a command inside the running VM, preferring native AF_VSOCK PTY
+// (port 9003 via ha.sock) when available and seamlessly falling back to OpenSSH.
 func (e *Engine) Shell(ctx context.Context, name string, o ShellRequest) (int, error) {
 	inst, err := e.Get(ctx, name)
 	if err != nil {
@@ -635,17 +645,10 @@ func (e *Engine) Shell(ctx context.Context, name string, o ShellRequest) (int, e
 		return 0, err
 	}
 
-	cd := "true"
-	if o.Workdir != "" {
-		cd = "cd " + shellescape.Quote(o.Workdir) + " || exit 1"
-	}
-	script := cd + " ; exec \"$SHELL\" -l"
-	if len(o.Args) > 0 {
-		q := make([]string, len(o.Args))
-		for i, a := range o.Args {
-			q[i] = shellescape.Quote(a)
-		}
-		script += " -c " + shellescape.Quote(strings.Join(q, " "))
+	script := buildGuestShellScript(o.Workdir, o.Args)
+	haSock := filepath.Join(inst.Dir, HostAgentSock)
+	if code, handled, vsockErr := tryShellViaVsockPTY(ctx, haSock, cfg.WorkUser, script, o); handled {
+		return code, vsockErr
 	}
 
 	sshCfg := filepath.Join(inst.Dir, SSHConfig)
@@ -680,6 +683,252 @@ func (e *Engine) Shell(ctx context.Context, name string, o ShellRequest) (int, e
 		return 0, err
 	}
 	return 0, nil
+}
+
+func buildGuestShellScript(workdir string, args []string) string {
+	cd := "true"
+	if workdir != "" {
+		cd = "cd " + shellescape.Quote(workdir) + " || exit 1"
+	}
+	script := cd + " ; exec \"$SHELL\" -l"
+	if len(args) > 0 {
+		q := make([]string, len(args))
+		for i, a := range args {
+			q[i] = shellescape.Quote(a)
+		}
+		script += " -c " + shellescape.Quote(strings.Join(q, " "))
+	}
+	return script
+}
+
+func shouldUseVsockPTY(o ShellRequest) bool {
+	if o.Interactive {
+		return true
+	}
+	if isTerminalFile(o.Stdout) && (o.Stdin == nil || isTerminalFile(o.Stdin)) {
+		return true
+	}
+	return o.Stdin == nil && o.Stderr == nil
+}
+
+func terminalSizeFromShellIO(stdin io.Reader, stdout io.Writer) (cols, rows uint16, hasTTY bool) {
+	for _, candidate := range []any{stdout, stdin} {
+		f, ok := candidate.(*os.File)
+		if !ok || !isatty.IsTerminal(f.Fd()) {
+			continue
+		}
+		hasTTY = true
+		if w, h, err := term.GetSize(int(f.Fd())); err == nil && w > 0 && h > 0 {
+			return uint16(min(w, 65535)), uint16(min(h, 65535)), true
+		}
+	}
+	return 0, 0, hasTTY
+}
+
+func tryShellViaVsockPTY(ctx context.Context, haSock, workUser, script string, o ShellRequest) (int, bool, error) {
+	user := strings.TrimSpace(workUser)
+	// Strictly refuse empty User so vsock PTY never drops into a root shell.
+	if user == "" || !isSocketFile(haSock) || !shouldUseVsockPTY(o) {
+		return 0, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, true, err
+	}
+
+	cols, rows, hasTTY := terminalSizeFromShellIO(o.Stdin, o.Stdout)
+
+	if stdinFile, ok := o.Stdin.(*os.File); ok && isatty.IsTerminal(stdinFile.Fd()) && (o.Interactive || isTerminalFile(o.Stdout)) {
+		stdinFD := int(stdinFile.Fd())
+		oldState, rawErr := termMakeRaw(stdinFD)
+		if rawErr != nil {
+			// Cannot safely switch stdin to raw mode; fall back to external ssh.
+			return 0, false, nil
+		}
+		restored := false
+		restoreTerm := func() {
+			if !restored {
+				restored = true
+				_ = termRestore(stdinFD, oldState)
+			}
+		}
+		defer restoreTerm()
+	}
+
+	var ptyEnv []string
+	if termVal := strings.TrimSpace(os.Getenv("TERM")); termVal != "" {
+		ptyEnv = append(ptyEnv, "TERM="+termVal)
+	}
+	if colorTerm, ok := os.LookupEnv("COLORTERM"); ok {
+		ptyEnv = append(ptyEnv, "COLORTERM="+colorTerm)
+	}
+
+	dialCtx, dialCancel := context.WithTimeout(ctx, 2*time.Second)
+	rawConn, dialErr := DialVsockViaHASock(dialCtx, haSock, VsockPortPTY)
+	if dialErr != nil {
+		dialCancel()
+		if ctx.Err() != nil {
+			return 0, true, ctx.Err()
+		}
+		return 0, false, nil
+	}
+	ptyConn, hsErr := guestd.DialVsockPTY(dialCtx, rawConn, guestd.PTYStartRequest{
+		User:    user,
+		Workdir: o.Workdir,
+		Command: []string{"/bin/sh", "-c", script},
+		Env:     ptyEnv,
+		Cols:    cols,
+		Rows:    rows,
+	})
+	dialCancel()
+	if hsErr != nil {
+		_ = rawConn.Close()
+		if ctx.Err() != nil {
+			return 0, true, ctx.Err()
+		}
+		return 0, false, nil
+	}
+	defer ptyConn.Close()
+
+	stopCtx := context.AfterFunc(ctx, func() {
+		_ = ptyConn.Signal(int(syscall.SIGTERM))
+		_ = ptyConn.Close()
+	})
+	defer stopCtx()
+
+	if hasTTY {
+		winchCh := make(chan os.Signal, 1)
+		signal.Notify(winchCh, syscall.SIGWINCH)
+		winchDone := make(chan struct{})
+		defer func() {
+			signal.Stop(winchCh)
+			close(winchDone)
+		}()
+		go func() {
+			for {
+				select {
+				case <-winchDone:
+					return
+				case <-winchCh:
+					if c, r, _ := terminalSizeFromShellIO(o.Stdin, o.Stdout); c > 0 && r > 0 {
+						_ = ptyConn.Resize(c, r)
+					}
+				}
+			}
+		}()
+	}
+
+	outWriter := o.Stdout
+	if outWriter == nil {
+		outWriter = io.Discard
+	}
+	outDone := make(chan struct{})
+	go func() {
+		defer close(outDone)
+		_, _ = io.Copy(outWriter, ptyConn)
+	}()
+
+	stopStdin := startShellStdinPump(ptyConn, o.Stdin)
+	defer stopStdin()
+
+	code, waitErr := ptyConn.Wait()
+	stopStdin()
+	select {
+	case <-outDone:
+	case <-time.After(250 * time.Millisecond):
+	}
+	_ = ptyConn.Close()
+	<-outDone
+
+	if waitErr != nil {
+		if ctx.Err() != nil {
+			return 0, true, ctx.Err()
+		}
+		return 0, true, waitErr
+	}
+	return code, true, nil
+}
+
+// startShellStdinPump forwards stdin to dst and cleanly interrupts the read loop
+// via a wakeup pipe + poll(2) when the remote PTY exits (preventing leaked stdin
+// reader goroutines or macOS tty fdMu close deadlocks).
+func startShellStdinPump(dst io.Writer, stdin io.Reader) func() {
+	if stdin == nil {
+		return func() {}
+	}
+	stdinFile, ok := stdin.(*os.File)
+	if !ok {
+		go func() {
+			_, _ = io.Copy(dst, stdin)
+		}()
+		return func() {}
+	}
+	wakeR, wakeW, err := os.Pipe()
+	if err != nil {
+		go func() {
+			_, _ = io.Copy(dst, stdin)
+		}()
+		return func() {}
+	}
+
+	stdinFD := int(stdinFile.Fd())
+	wakeFD := int(wakeR.Fd())
+	done := make(chan struct{})
+	var stopOnce sync.Once
+
+	go func() {
+		defer close(done)
+		defer wakeR.Close()
+		buf := make([]byte, 32<<10)
+		fds := []unix.PollFd{
+			{Fd: int32(stdinFD), Events: unix.POLLIN},
+			{Fd: int32(wakeFD), Events: unix.POLLIN},
+		}
+		for {
+			fds[0].Revents = 0
+			fds[1].Revents = 0
+			nPoll, pollErr := unix.Poll(fds, -1)
+			if pollErr != nil {
+				if errors.Is(pollErr, syscall.EINTR) {
+					continue
+				}
+				return
+			}
+			if nPoll <= 0 {
+				continue
+			}
+			if fds[1].Revents != 0 {
+				return
+			}
+			if fds[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) != 0 {
+				rn, rerr := syscall.Read(stdinFD, buf)
+				if rn > 0 {
+					if _, werr := dst.Write(buf[:rn]); werr != nil {
+						return
+					}
+				}
+				if rerr != nil {
+					if errors.Is(rerr, syscall.EINTR) || errors.Is(rerr, syscall.EAGAIN) {
+						continue
+					}
+					return
+				}
+				if rn == 0 {
+					return
+				}
+			}
+			if fds[0].Revents&unix.POLLNVAL != 0 {
+				return
+			}
+		}
+	}()
+
+	return func() {
+		stopOnce.Do(func() {
+			_ = wakeW.Close()
+			<-done
+			runtime.KeepAlive(stdinFile)
+		})
+	}
 }
 
 const wsSessiondServiceUnit = `[Unit]

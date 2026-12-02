@@ -19,6 +19,12 @@ import (
 	"github.com/sylvinus/agent-vm/internal/mounts/spec"
 )
 
+// MaxVirtioPCIDevices is the hard Virtio PCI device limit on Apple
+// Virtualization.framework's virtual PCI bus. Exceeding 28 Virtio devices still
+// passes VZVirtualMachineConfiguration.Validate() yet fails VZVirtualMachine.Start()
+// with VZErrorDomain Code=1.
+const MaxVirtioPCIDevices = 28
+
 // InstanceConfig is the native macOS VZ configuration persisted as vz.json.
 type InstanceConfig struct {
 	SchemaVersion   int                     `json:"schema_version"`
@@ -65,16 +71,19 @@ type SuspendDiskState struct {
 // SuspendStateMeta validates whether vz-state.vzmstate can be safely restored
 // without hardware/config/disk drift.
 type SuspendStateMeta struct {
-	ConfigHash      string             `json:"config_hash"`
-	DiskSize        int64              `json:"disk_size"`
-	DiskModUnix     int64              `json:"disk_mod_unix"`
-	UserDataSize    int64              `json:"userdata_size,omitempty"`
-	UserDataMod     int64              `json:"userdata_mod_unix,omitempty"`
-	AdditionalDisks []SuspendDiskState `json:"additional_disks,omitempty"`
-	SSHLocalPort    int                `json:"ssh_local_port"`
-	BootMode        string             `json:"boot_mode"` // "direct-kernel" or "efi"
-	RosettaActive   bool               `json:"rosetta_active"`
-	SavedAt         time.Time          `json:"saved_at"`
+	ConfigHash             string             `json:"config_hash"`
+	DiskSize               int64              `json:"disk_size"`
+	DiskModUnix            int64              `json:"disk_mod_unix"`
+	UserDataSize           int64              `json:"userdata_size,omitempty"`
+	UserDataMod            int64              `json:"userdata_mod_unix,omitempty"`
+	AdditionalDisks        []SuspendDiskState `json:"additional_disks,omitempty"`
+	SSHLocalPort           int                `json:"ssh_local_port"`
+	BootMode               string             `json:"boot_mode"` // "direct-kernel" or "efi"
+	RosettaActive          bool               `json:"rosetta_active"`
+	HotplugSlots           int                `json:"hotplug_slots"`
+	CIDataAttached         bool               `json:"cidata_attached"`
+	PreSuspendMemoryTarget uint64             `json:"pre_suspend_memory_target,omitempty"`
+	SavedAt                time.Time          `json:"saved_at"`
 }
 
 // ConfigFingerprint computes a deterministic hash of VM hardware geometry
