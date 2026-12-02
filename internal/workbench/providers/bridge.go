@@ -333,11 +333,12 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 		tlsCfg = opts.TLSConfig.Clone()
 	}
 
+	enableHTTP2 := opts.Target.URL != nil && strings.EqualFold(opts.Target.URL.Scheme, "https")
 	tr := &http.Transport{
 		Proxy:                 nil,
 		DialContext:           dialContext,
 		TLSClientConfig:       tlsCfg,
-		ForceAttemptHTTP2:     false,
+		ForceAttemptHTTP2:     enableHTTP2,
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   8,
 		MaxConnsPerHost:       maxBridgeConnsPerHost,
@@ -755,6 +756,7 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 	rp := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1, // Immediate flush for Anthropic SSE event streams.
+		BufferPool:    core.ProxyBufferPool(),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			joinedPath, err := joinUpstreamPath(target.URL.Path, pr.In.URL.Path)
 			if err != nil {

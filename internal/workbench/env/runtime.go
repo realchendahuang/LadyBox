@@ -132,6 +132,9 @@ type Service struct {
 	diagnosticWindow time.Time
 	diagnosticCount  int
 
+	lastBrowserAuditAt       time.Time
+	idleBrowserAuditInterval time.Duration
+
 	// Unexported test seams; nil in production.
 	attachHook  func() error
 	runCageHook func(...string) error
@@ -306,6 +309,9 @@ func (s *Service) IsReady() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.re
 func (s *Service) SetReady(ready bool) {
 	s.mu.Lock()
 	s.ready = ready
+	if !ready {
+		s.lastBrowserAuditAt = time.Time{}
+	}
 	s.mu.Unlock()
 	s.publishStatus()
 }
@@ -857,6 +863,7 @@ func (s *Service) Attach() error {
 	s.mu.Lock()
 	s.credentials = credentials
 	s.ready = true
+	s.lastBrowserAuditAt = s.monitorNow()
 	s.mu.Unlock()
 	if s.deps.Projects != nil {
 		s.deps.Projects.RestoreProjectShares()
@@ -878,6 +885,54 @@ func (s *Service) Attach() error {
 	return nil
 }
 
+const defaultIdleBrowserAuditInterval = 30 * time.Second
+
+func (s *Service) monitorNow() time.Time {
+	return s.idle.now()
+}
+
+func (s *Service) browserAuditDue(now time.Time) bool {
+	if s.hasActiveBrowserViews() {
+		return true
+	}
+	s.mu.Lock()
+	last := s.lastBrowserAuditAt
+	interval := s.idleBrowserAuditInterval
+	s.mu.Unlock()
+	if interval <= 0 {
+		interval = defaultIdleBrowserAuditInterval
+	}
+	return last.IsZero() || now.Sub(last) >= interval
+}
+
+func (s *Service) attachUnderOpLock() bool {
+	s.mu.Lock()
+	if s.projectOperationWaiters > 0 || s.Busy() || !s.op.TryLock() {
+		s.mu.Unlock()
+		return false
+	}
+	done := make(chan struct{})
+	s.networkMonitorDone = done
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.op.Unlock()
+		close(done)
+		if s.networkMonitorDone == done {
+			s.networkMonitorDone = nil
+		}
+		s.mu.Unlock()
+	}()
+	if s.attachHook != nil {
+		if err := s.attachHook(); err == nil {
+			s.SetReady(true)
+		}
+		return true
+	}
+	_ = s.Attach()
+	return true
+}
+
 func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {
 	if s.Busy() {
 		timing.result = "job_running"
@@ -887,13 +942,36 @@ func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {
 	wasReady := s.ready
 	s.mu.Unlock()
 	if !wasReady {
-		_ = s.Attach()
+		if s.attachHook == nil && !s.IsVMRunning() {
+			timing.result = "vm_stopped"
+			return false
+		}
+		if !s.attachUnderOpLock() {
+			if s.Busy() {
+				timing.result = "job_running"
+			} else {
+				timing.result = "operation_lock_busy"
+			}
+			return false
+		}
 	} else if s.deps.Browser != nil {
-		checkCtx, cancel := s.ControlContext()
-		_, err := s.deps.Browser.Audit(checkCtx)
-		cancel()
-		if err != nil {
-			s.SetReady(false)
+		now := s.monitorNow()
+		if s.browserAuditDue(now) {
+			checkCtx, cancel := s.ControlContext()
+			_, err := s.deps.Browser.Audit(checkCtx)
+			cancel()
+			if err != nil {
+				if !s.Busy() && s.op.TryLock() {
+					if !s.Busy() {
+						s.SetReady(false)
+					}
+					s.op.Unlock()
+				}
+			} else {
+				s.mu.Lock()
+				s.lastBrowserAuditAt = s.monitorNow()
+				s.mu.Unlock()
+			}
 		}
 	}
 	timing.stage("environment_health")

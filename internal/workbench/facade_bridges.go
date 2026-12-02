@@ -158,6 +158,13 @@ func (b *browserBridge) BrowserStateForHost(body []byte) ([]byte, error) {
 
 type displayBridge struct{ s *Server }
 
+func (b *displayBridge) target() any {
+	if b == nil || b.s == nil || b.s.displaySvc == nil {
+		return nil
+	}
+	return b.s.displaySvc
+}
+
 func (b *displayBridge) AcquireBrowserView() (func(), error) {
 	return b.s.displaySvc.AcquireBrowserView()
 }
@@ -165,6 +172,12 @@ func (b *displayBridge) ResetBrowserViews()      { b.s.displaySvc.ResetBrowserVi
 func (b *displayBridge) BackgroundBrowserViews() { b.s.displaySvc.BackgroundBrowserViews() }
 func (b *displayBridge) StreamVNC(c *gin.Context, reader io.Reader, writer io.Writer, closeTransport func()) {
 	b.s.displaySvc.StreamVNC(c, reader, writer, closeTransport)
+}
+func (b *displayBridge) HasActiveBrowserViews() bool {
+	return core.InspectActiveBrowserViews(b.target())
+}
+func (b *displayBridge) ActiveBrowserViewCount() int {
+	return core.CountActiveBrowserViews(b.target())
 }
 
 type filesBridge struct{ s *Server }
@@ -372,6 +385,8 @@ var (
 	_ core.GuestAPIExecutor      = (*browserBridge)(nil)
 	_ core.BrowserController     = (*browserBridge)(nil)
 	_ core.DisplayViewController = (*displayBridge)(nil)
+	_ core.BrowserViewInspector  = (*displayBridge)(nil)
+	_ core.BrowserViewCounter    = (*displayBridge)(nil)
 	_ core.FilesBridge           = (*filesBridge)(nil)
 	_ core.ProjectResolver       = (*projectBridge)(nil)
 	_ core.TerminalInspector     = (*terminalBridge)(nil)

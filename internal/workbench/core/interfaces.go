@@ -37,6 +37,54 @@ type EventSubscriberCounter interface {
 	ClientCount() int
 }
 
+// UserActivityNotifier is an optional interface implemented by RuntimeContext /
+// lifecycle services that record explicit user interaction for idle auto-suspend.
+type UserActivityNotifier interface {
+	NotifyUserActivity()
+}
+
+// BrowserViewInspector is an optional interface implemented by DisplayViewController
+// implementations that report whether any browser/desktop view is currently active.
+type BrowserViewInspector interface {
+	HasActiveBrowserViews() bool
+}
+
+// BrowserViewCounter is an optional interface implemented by DisplayViewController
+// implementations that report the active browser/desktop view count.
+type BrowserViewCounter interface {
+	ActiveBrowserViewCount() int
+}
+
+// InspectActiveBrowserViews queries a DisplayViewController or underlying display
+// service via duck-typed BrowserViewInspector / BrowserViewCounter assertions.
+func InspectActiveBrowserViews(target any) bool {
+	if target == nil {
+		return false
+	}
+	if inspector, ok := target.(BrowserViewInspector); ok {
+		return inspector.HasActiveBrowserViews()
+	}
+	if counter, ok := target.(BrowserViewCounter); ok {
+		return counter.ActiveBrowserViewCount() > 0
+	}
+	return false
+}
+
+// CountActiveBrowserViews queries a DisplayViewController or underlying display
+// service via duck-typed BrowserViewCounter / BrowserViewInspector assertions.
+func CountActiveBrowserViews(target any) int {
+	if target == nil {
+		return 0
+	}
+	if counter, ok := target.(BrowserViewCounter); ok {
+		return counter.ActiveBrowserViewCount()
+	}
+	if inspector, ok := target.(BrowserViewInspector); ok && inspector.HasActiveBrowserViews() {
+		return 1
+	}
+	return 0
+}
+
 // GuestTCPDialer is an optional interface implemented by GuestExecutor backends
 // supporting persistent multiplexed SSH direct-tcpip forwarding without per-dial subprocesses.
 type GuestTCPDialer interface {

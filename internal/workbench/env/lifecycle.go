@@ -101,6 +101,8 @@ func (s *Service) CloseBackground() {
 }
 
 // BeginActivity registers a stream or long-lived child operation so Close waits for cleanup.
+// In-flight request lifetime tracking is intentionally decoupled from idle-suspend user
+// activity so background read-only UI polling never resets idleSince.
 func (s *Service) BeginActivity(parent context.Context) (context.Context, func(), error) {
 	s.mu.Lock()
 	if s.closing {
@@ -110,8 +112,7 @@ func (s *Service) BeginActivity(parent context.Context) (context.Context, func()
 	lifetime := s.lifetimeContextLocked()
 	s.activityCount++
 	s.mu.Unlock()
-	s.idle.noteActivity()
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(core.WithUserActivityNotifier(parent, s))
 	stop := context.AfterFunc(lifetime, cancel)
 	done := func() {
 		stop()

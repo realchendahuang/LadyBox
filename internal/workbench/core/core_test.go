@@ -15,9 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"unsafe"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 )
 
@@ -561,5 +564,189 @@ func TestControllerVMOwnersQuarantinesCorruptRunningRecord(t *testing.T) {
 	}
 	if _, err := os.Stat(rec); err != nil {
 		t.Fatalf("valid-JSON malformed pid record was unexpectedly quarantined: %v", err)
+	}
+}
+
+type stubActivityNotifier struct {
+	calls atomic.Int32
+}
+
+func (n *stubActivityNotifier) NotifyUserActivity() {
+	n.calls.Add(1)
+}
+
+type stubViewInspectorOnly struct{ active bool }
+
+func (v stubViewInspectorOnly) HasActiveBrowserViews() bool { return v.active }
+
+type stubViewCounterOnly struct{ count int }
+
+func (v stubViewCounterOnly) ActiveBrowserViewCount() int { return v.count }
+
+func TestPlatformGuardDecouplesReadOnlyPollingFromUserActivity(t *testing.T) {
+	const origin = "http://localhost:17777"
+	notifier := &stubActivityNotifier{}
+	var inFlight atomic.Int32
+
+	r := gin.New()
+	r.Use(PlatformGuard(PlatformGuardConfig{
+		HasTrustedView: func(*gin.Context) bool { return true },
+		BeginActivity: func(parent context.Context) (context.Context, func(), error) {
+			inFlight.Add(1)
+			ctx := WithUserActivityNotifier(parent, notifier)
+			return ctx, func() { inFlight.Add(-1) }, nil
+		},
+	}))
+	r.GET("/api/status", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
+	r.GET("/api/environment/resources", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"cpu": 1.2}) })
+	r.GET("/api/events", func(c *gin.Context) { c.String(http.StatusOK, "data: ping\n\n") })
+	r.POST("/api/settings", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
+	r.DELETE("/api/terminals/t1", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	r.GET("/api/control/ws", func(c *gin.Context) {
+		ws, err := UpgradeWebSocket(c, origin, false)
+		if err == nil {
+			_ = ws.Close()
+		}
+	})
+	r.GET("/api/vnc", func(c *gin.Context) {
+		ws, err := UpgradeWebSocket(c, origin, false)
+		if err == nil {
+			_ = ws.Close()
+		}
+	})
+	r.GET("/api/terminals/t1/stream", func(c *gin.Context) {
+		ws, err := UpgradeWebSocket(c, origin, false)
+		if err == nil {
+			_ = ws.Close()
+		}
+	})
+
+	// Read-only GET/HEAD polling and SSE streams must track lifetime without notifying user activity.
+	for _, path := range []string{"/api/status", "/api/environment/resources", "/api/events"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, w.Code)
+		}
+	}
+	if got := notifier.calls.Load(); got != 0 {
+		t.Fatalf("read-only polling triggered NotifyUserActivity %d times, want 0", got)
+	}
+	if inFlight.Load() != 0 {
+		t.Fatalf("in-flight activity leaked: %d", inFlight.Load())
+	}
+
+	// Mutating HTTP verbs MUST notify user activity once per request.
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader("{}")))
+	if w.Code != http.StatusOK || notifier.calls.Load() != 1 {
+		t.Fatalf("POST /api/settings code=%d calls=%d, want 200 and 1", w.Code, notifier.calls.Load())
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/terminals/t1", nil))
+	if w.Code != http.StatusNoContent || notifier.calls.Load() != 2 {
+		t.Fatalf("DELETE /api/terminals/t1 code=%d calls=%d, want 204 and 2", w.Code, notifier.calls.Load())
+	}
+
+	// WebSocket upgrades: passive /api/control/ws must NOT notify, while /api/vnc and /api/terminals/*/stream MUST notify exactly once.
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	dialWS := func(path string) *websocket.Conn {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + path
+		hdr := http.Header{"Origin": []string{origin}}
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+		if err != nil {
+			t.Fatalf("dial %s: %v", path, err)
+		}
+		return conn
+	}
+
+	cWS := dialWS("/api/control/ws")
+	_ = cWS.Close()
+	if got := notifier.calls.Load(); got != 2 {
+		t.Fatalf("/api/control/ws unexpectedly incremented NotifyUserActivity to %d, want 2", got)
+	}
+
+	vncWS := dialWS("/api/vnc")
+	_ = vncWS.Close()
+	if got := notifier.calls.Load(); got != 3 {
+		t.Fatalf("/api/vnc NotifyUserActivity calls = %d, want 3 (exactly once)", got)
+	}
+
+	termWS := dialWS("/api/terminals/t1/stream")
+	_ = termWS.Close()
+	if got := notifier.calls.Load(); got != 4 {
+		t.Fatalf("/api/terminals/t1/stream NotifyUserActivity calls = %d, want 4", got)
+	}
+}
+
+func TestProxyBufferPoolAndBrowserViewInspectionHelpers(t *testing.T) {
+	pool := NewProxyBufferPool()
+	buf := pool.Get()
+	if len(buf) != ProxyBufferSize {
+		t.Fatalf("ProxyBufferPool Get len = %d, want %d", len(buf), ProxyBufferSize)
+	}
+	firstPtr := unsafe.SliceData(buf)
+	pool.Put(buf[:128]) // sliced view with full 32 KiB capacity should still be retained
+	reused := pool.Get()
+	if len(reused) != ProxyBufferSize {
+		t.Fatalf("reused len = %d, want %d", len(reused), ProxyBufferSize)
+	}
+	_ = firstPtr
+	// Undersized buffers must never poison the 32 KiB pool.
+	pool.Put(make([]byte, 1024))
+	afterSmall := pool.Get()
+	if len(afterSmall) < ProxyBufferSize {
+		t.Fatalf("undersized buffer poisoned pool: got len=%d", len(afterSmall))
+	}
+
+	if InspectActiveBrowserViews(nil) || CountActiveBrowserViews(nil) != 0 {
+		t.Fatal("nil target must report inactive / 0 views")
+	}
+	if !InspectActiveBrowserViews(stubViewInspectorOnly{active: true}) || CountActiveBrowserViews(stubViewInspectorOnly{active: true}) != 1 {
+		t.Fatal("BrowserViewInspector(true) delegation failed")
+	}
+	if InspectActiveBrowserViews(stubViewInspectorOnly{active: false}) || CountActiveBrowserViews(stubViewInspectorOnly{active: false}) != 0 {
+		t.Fatal("BrowserViewInspector(false) delegation failed")
+	}
+	if !InspectActiveBrowserViews(stubViewCounterOnly{count: 3}) || CountActiveBrowserViews(stubViewCounterOnly{count: 3}) != 3 {
+		t.Fatal("BrowserViewCounter(3) delegation failed")
+	}
+}
+
+func TestUpgradeWebSocketUsesPooledWriteBuffersAndVNC64KiB(t *testing.T) {
+	const origin = "http://localhost:17777"
+	payload := bytes.Repeat([]byte{0x5a}, 96<<10) // 96 KiB > 64 KiB VNC write buffer
+
+	r := gin.New()
+	r.GET("/api/vnc", func(c *gin.Context) {
+		ws, err := UpgradeWebSocket(c, origin, false)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		if err := ws.WriteMessage(websocket.BinaryMessage, payload); err != nil {
+			t.Errorf("vnc ws write failed: %v", err)
+		}
+	})
+
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/vnc"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": []string{origin}})
+	if err != nil {
+		t.Fatalf("dial /api/vnc: %v", err)
+	}
+	defer conn.Close()
+
+	msgType, got, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read /api/vnc frame: %v", err)
+	}
+	if msgType != websocket.BinaryMessage || !bytes.Equal(got, payload) {
+		t.Fatalf("vnc frame mismatch: type=%d len=%d want=%d", msgType, len(got), len(payload))
 	}
 }

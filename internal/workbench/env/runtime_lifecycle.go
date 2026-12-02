@@ -737,7 +737,7 @@ func (f *monitorLogFilter) shouldRecord(timing *monitorTiming, ready bool, ready
 	}
 	stateChanged := !f.initialized || timing.result != f.lastResult || readyChanged || ready != f.lastReady
 	slow := duration >= slowMonitorTickThreshold
-	anomaly := timing.result != "completed" && timing.result != "job_running"
+	anomaly := timing.result != "completed" && timing.result != "job_running" && timing.result != "vm_stopped"
 	f.initialized = true
 	f.lastResult = timing.result
 	f.lastReady = ready
@@ -745,12 +745,22 @@ func (f *monitorLogFilter) shouldRecord(timing *monitorTiming, ready bool, ready
 }
 
 // monitorLoop runs environment health polling and network/safety checks
-// sequentially on a single 5s schedule, eliminating dual-ticker s.op lock
-// contention and steady-state disk log churn.
+// sequentially on a single 5s schedule without holding s.op across slow
+// guest or public-network HTTP probes, and skips guest/attach work while
+// the VM is stopped.
 func (s *Service) monitorLoop(ctx context.Context) {
 	s.runUnifiedMonitor(ctx, 5*time.Second, func(timing *monitorTiming) bool {
 		readyChanged := s.monitorEnvironmentTick(timing)
 		if ctx.Err() != nil {
+			return readyChanged
+		}
+		switch timing.result {
+		case "vm_stopped":
+			if s.deps.Proxy != nil && !s.StorageRecoveryStatus().Required {
+				s.deps.Proxy.RefreshProxySubscriptions(s.LifetimeContext())
+			}
+			return readyChanged
+		case "job_running", "operation_lock_busy", "project_operations_waiting":
 			return readyChanged
 		}
 		if s.deps.Safety != nil {
@@ -771,7 +781,10 @@ func (s *Service) runUnifiedMonitor(ctx context.Context, interval time.Duration,
 		yielded := s.projectOperationWaiters > 0
 		acquired := !yielded && s.op.TryLock()
 		if acquired {
-			s.networkMonitorDone = make(chan struct{})
+			// Release s.op immediately after confirming no exclusive foreground
+			// operation holds it so slow network/guest probes never block s.op;
+			// mutating steps (such as initial Attach) acquire s.op briefly as needed.
+			s.op.Unlock()
 		}
 		s.mu.Unlock()
 
@@ -780,9 +793,6 @@ func (s *Service) runUnifiedMonitor(ctx context.Context, interval time.Duration,
 			skipped = 0
 			readyChanged = tick(timing)
 			s.mu.Lock()
-			s.op.Unlock()
-			close(s.networkMonitorDone)
-			s.networkMonitorDone = nil
 			ready := s.ready
 			s.mu.Unlock()
 			duration := time.Since(timing.started)
