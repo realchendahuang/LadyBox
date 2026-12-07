@@ -1,9 +1,9 @@
 import {
   ArrowRight,
-  Box,
   ChevronDown,
   ChevronRight,
   Clock3,
+  Columns2,
   Cpu,
   FileText,
   Globe2,
@@ -14,22 +14,29 @@ import {
   PanelLeftOpen,
   Plug,
   Power,
+  Search,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   UsersRound,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AppUpdateButton, type UseAppUpdatesResult } from "../app-updates";
 import { useAppearance } from "../appearance";
 import type { ClaudeAccountProfile } from "../claude-accounts";
 import { EnvironmentClock } from "../environment-clock";
 import { EnvironmentShield } from "../environment-shield";
-import { selectMoodImage } from "../features/box-status/boxAssets";
-import { LADY_BOX_MOODS, type LadyBoxMood } from "../features/box-status/boxStateMachine";
+import { selectSpriteImage } from "../features/box-status/boxAssets";
+import {
+  LADY_BOX_MOODS,
+  type LadyBoxMood,
+  type LadyBoxPlayfulPose,
+  pickTapPose,
+} from "../features/box-status/boxStateMachine";
 import { useBoxResources } from "../features/box-status/useBoxResources";
 import type { IdeStatus } from "../features/ide/useIdeWorkspace";
 import type { ClaudeProvidersState } from "../features/providers/types";
-import { ArmorCenterModal } from "../features/safety/ArmorCenterModal";
+import { deriveSafetyOverviewState } from "../features/safety/safetyHelpers";
 import { useArmorReport } from "../features/safety/useArmorReport";
 import { isKeyboardModality } from "../focus-modality";
 import {
@@ -40,12 +47,22 @@ import {
   useReducedMotionActive,
 } from "../motion";
 import { NetworkLatency, useNetworkLatency } from "../network-latency";
-import { BTN_ICON } from "../panel-ui";
+import { BTN_ICON, GLASS_ELEVATED } from "../panel-ui";
 import type { NetworkStateResult } from "../safety-state";
-import { useOverlayStore, useWorkbenchStore } from "../stores";
+import { useNativeOverlayMask, useOverlayStore, useWorkbenchStore } from "../stores";
+import type { BrowserDisplayMode } from "../stores/ide";
+import type { WorkspaceTab } from "../stores/workspace";
 import type { ProxyState, WorkbenchSettings, WorkbenchStatus } from "../types/workbench";
 import { LadyBoxMark } from "./LadyBoxMark";
+import {
+  TONE_ICON_STROKE,
+  ToneGlassSurfaceContext,
+  ToneKbd,
+  ToneLiquidLayer,
+  TonePortal,
+} from "./tone";
 import { WarmRayMark } from "./WarmRayMark";
+import { WorkbenchTabStrip } from "./WorkbenchTabStrip";
 
 export interface WorkbenchTopBarProps {
   status: WorkbenchStatus;
@@ -57,20 +74,36 @@ export interface WorkbenchTopBarProps {
   network: NetworkStateResult;
   boxMood?: LadyBoxMood;
   setupProxy?: boolean;
+  showSidebarToggle?: boolean;
   sidebarCollapsed: boolean;
   appUpdates: UseAppUpdatesResult;
   browserTabCount?: number;
   browserActive?: boolean;
+  browserDisplayMode?: BrowserDisplayMode;
+  showUnifiedTabs?: boolean;
+  activeProjectLabel?: string;
+  browserTabs?: readonly WorkspaceTab[];
+  activeBrowserTabId?: string;
   claudeAccounts?: readonly ClaudeAccountProfile[];
   providersState?: ClaudeProvidersState;
   ideStatus?: IdeStatus;
   onToggleSidebar: () => void;
   onBrandClick: () => void;
+  onSelectWorkspace?: () => void;
+  onSelectBrowserTab?: (tabId: string) => void;
+  onNewBrowserTab?: () => void;
+  onNewIncognitoBrowserTab?: () => void;
+  onCloseBrowserTab?: (tab: WorkspaceTab) => void;
+  onCloseOtherBrowserTabs?: (keepTabId: string) => void;
+  onReloadBrowserTab?: (tabId: string) => void;
+  onSetBrowserDisplayMode?: (mode: BrowserDisplayMode) => void;
+  onCopyBrowserUrl?: (url: string) => void;
   onToggleBrowser?: () => void;
   onOpenBrowser?: () => void;
   onOpenClaudeWeb?: () => void;
   onOpenAccounts?: () => void;
   onOpenProviders?: () => void;
+  onOpenCommandPalette?: () => void;
   onStart?: () => Promise<void>;
   onStop: () => Promise<void>;
 }
@@ -84,6 +117,28 @@ function formatGB(bytes: number | undefined): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
   const gb = bytes / 1024 ** 3;
   return `${gb >= 10 ? gb.toFixed(0) : gb.toFixed(1)} GB`;
+}
+
+function formatCompactRegion(country: string): string {
+  const trimmed = country.trim();
+  if (!trimmed) return "";
+  const aliases: Record<string, string> = {
+    "United States": "US",
+    "United States of America": "US",
+    "United Kingdom": "UK",
+    "South Korea": "KR",
+    "Hong Kong": "HK",
+    "New Zealand": "NZ",
+  };
+  return aliases[trimmed] ?? trimmed;
+}
+
+function formatShortTimezone(timezone?: string): string {
+  const raw = (timezone || "").trim();
+  if (!raw) return "";
+  const parts = raw.split("/");
+  const city = parts[parts.length - 1] || raw;
+  return city.replace(/_/g, " ");
 }
 
 function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
@@ -110,20 +165,36 @@ export function WorkbenchTopBar({
   network,
   boxMood,
   setupProxy = false,
+  showSidebarToggle = false,
   sidebarCollapsed,
   appUpdates,
   browserTabCount = 0,
   browserActive = false,
+  browserDisplayMode = "docked",
+  showUnifiedTabs = false,
+  activeProjectLabel = "",
+  browserTabs = [],
+  activeBrowserTabId,
   claudeAccounts = [],
   providersState,
   ideStatus,
   onToggleSidebar,
   onBrandClick,
+  onSelectWorkspace,
+  onSelectBrowserTab,
+  onNewBrowserTab,
+  onNewIncognitoBrowserTab,
+  onCloseBrowserTab,
+  onCloseOtherBrowserTabs,
+  onReloadBrowserTab,
+  onSetBrowserDisplayMode,
+  onCopyBrowserUrl,
   onToggleBrowser,
   onOpenBrowser,
   onOpenClaudeWeb,
   onOpenAccounts,
   onOpenProviders,
+  onOpenCommandPalette,
   onStart,
   onStop,
 }: WorkbenchTopBarProps) {
@@ -135,54 +206,45 @@ export function WorkbenchTopBar({
   const openSettings = useWorkbenchStore((state) => state.openSettings);
   const openManagementPage = useWorkbenchStore((state) => state.openManagementPage);
 
-  const setSafetyOpen = useOverlayStore((state) => state.setSafetyOpen);
+  const openSafetyCenter = useOverlayStore((state) => state.openSafetyCenter);
   const setDetails = useOverlayStore((state) => state.setDetails);
-  const openProjectDialog = useOverlayStore((state) => state.openProjectDialog);
 
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [armorOpen, setArmorOpen] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({
+    top: 45,
+    right: 10,
+  });
+  const [heroTapPose, setHeroTapPose] = useState<LadyBoxPlayfulPose | null>(null);
+  const heroTapCountRef = useRef(0);
+  const heroTapTimerRef = useRef<number | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const popoverId = useId();
+
+  useEffect(() => {
+    return () => {
+      if (heroTapTimerRef.current !== null) {
+        window.clearTimeout(heroTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleHeroTap = useCallback(() => {
+    heroTapCountRef.current += 1;
+    setHeroTapPose(pickTapPose(heroTapCountRef.current));
+    if (heroTapTimerRef.current !== null) {
+      window.clearTimeout(heroTapTimerRef.current);
+    }
+    heroTapTimerRef.current = window.setTimeout(() => {
+      heroTapTimerRef.current = null;
+      setHeroTapPose(null);
+    }, 2200);
+  }, []);
 
   const armorQuery = useArmorReport(Boolean(windowVisible && !connectionError), {
     poll: Boolean(running && !settingsOpen && windowVisible && !connectionError),
   });
   const armorReport = armorQuery.data ?? null;
-  const armorHighAlerts =
-    armorReport?.active_alerts?.filter((a) => a.severity === "high").length ?? 0;
-
-  const navigateArmorRoute = useCallback(
-    (route: string) => {
-      setArmorOpen(false);
-      switch (route) {
-        case "proxy":
-          openSettings("network");
-          break;
-        case "accounts":
-          if (onOpenAccounts) onOpenAccounts();
-          else openManagementPage("claude-accounts");
-          break;
-        case "projects":
-          openProjectDialog("");
-          break;
-        case "safety":
-          setSafetyOpen(true);
-          break;
-        case "general":
-          openSettings("general");
-          break;
-        case "region":
-        case "settings":
-          openSettings("region");
-          break;
-        default:
-          openSettings("general");
-          break;
-      }
-    },
-    [onOpenAccounts, openManagementPage, openProjectDialog, openSettings, setSafetyOpen],
-  );
 
   const healthy = Boolean(status.ready && network.mode === "open" && !connectionError);
   const latencyEnabled = Boolean(
@@ -213,12 +275,38 @@ export function WorkbenchTopBar({
   const moodMeta = LADY_BOX_MOODS[resolvedMood] ?? LADY_BOX_MOODS.ready_idle;
   const reducedMotion = useReducedMotionActive(reducedMotionMode(appearance));
   const animateSprites = windowVisible && !settingsOpen && !reducedMotion;
-  const moodSprite = selectMoodImage(resolvedMood, { animated: animateSprites });
+  const moodSprite = selectSpriteImage(heroTapPose ?? resolvedMood, { animated: animateSprites });
 
   const closePopover = useCallback((restoreFocus = false) => {
     setPopoverOpen(false);
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
+
+  useNativeOverlayMask(popoverOpen);
+
+  useEffect(() => {
+    if (settingsOpen && popoverOpen) {
+      setPopoverOpen(false);
+    }
+  }, [settingsOpen, popoverOpen]);
+
+  useLayoutEffect(() => {
+    if (!popoverOpen) return undefined;
+    const updatePosition = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        setPopoverPos({
+          top: Math.round(rect.bottom + 7),
+          right: Math.max(10, Math.round(window.innerWidth - rect.right)),
+        });
+      } else {
+        setPopoverPos({ top: 45, right: 10 });
+      }
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [popoverOpen]);
 
   useEffect(() => {
     if (!popoverOpen) return undefined;
@@ -328,7 +416,26 @@ export function WorkbenchTopBar({
               : "离线运行中"
             : runtimeLabel || moodMeta.label;
 
-  const compactRegion = running && !busy && !connectionError ? status.location?.country || "" : "";
+  const popoverStatusSubtitle = connectionError
+    ? "请检查后台连接"
+    : busy
+      ? "请稍候"
+      : !running
+        ? "隔离虚拟机已休眠"
+        : healthy
+          ? "隔离虚拟机已就绪"
+          : offlineRunning
+            ? customProviderActive
+              ? "本机模型桥接就绪"
+              : "仅本地工作区可用"
+            : "等待网络与环境检查";
+
+  const compactRegion =
+    running && !busy && !connectionError ? formatCompactRegion(status.location?.country || "") : "";
+  const shortTimezone = formatShortTimezone(settings.timezone);
+  const providerSummary = customProviderActive
+    ? [activeProviderName || "自定义供应商", activeProviderModel].filter(Boolean).join(" · ")
+    : "官方订阅";
 
   const exitSummary = status.network_error
     ? "出口待确认"
@@ -343,19 +450,28 @@ export function WorkbenchTopBar({
       : "";
 
   const safetyTag = connectionError
-    ? { label: "连接中断", tone: "text-danger" }
+    ? { label: "连接中断", tone: "text-[var(--tone-danger-ink)]" }
     : !running
-      ? { label: "未启动", tone: "text-muted" }
+      ? { label: "未启动", tone: "text-[var(--tone-ink-muted)]" }
       : network.mode === "open"
-        ? { label: "已放行", tone: "text-success" }
+        ? { label: "已放行", tone: "text-[var(--tone-success-ink)]" }
         : network.mode === "checking"
-          ? { label: "自检中", tone: "text-accent" }
+          ? { label: "自检中", tone: "text-[var(--tone-accent-ink)]" }
           : setupProxy
-            ? { label: "离线模式", tone: "text-muted" }
-            : { label: "未放行", tone: "text-warning" };
+            ? { label: "离线模式", tone: "text-[var(--tone-ink-muted)]" }
+            : { label: "未放行", tone: "text-[var(--tone-warning-ink)]" };
 
   const canWake = !running && !busy && !startRequest && !connectionError;
   const browserReady = Boolean(status.ready && !busy && !connectionError);
+  const unifiedTabsActive = Boolean(
+    showUnifiedTabs &&
+      browserReady &&
+      onSelectWorkspace &&
+      onSelectBrowserTab &&
+      onNewBrowserTab &&
+      onCloseBrowserTab,
+  );
+  const isSplitBrowser = Boolean(browserActive && browserDisplayMode === "docked");
   const browserBadge = connectionError
     ? "离线"
     : busy
@@ -418,77 +534,695 @@ export function WorkbenchTopBar({
       : `${memPct}%`;
   const showResources = Boolean(running && (cpuPct !== null || memPct !== null));
 
+  const popoverOverlay = (
+    <AnimatePresence>
+      {popoverOpen && (
+        <>
+          {/* Full-viewport click-capture scrim ensures clicks over IDE iframe / VNC canvas dismiss reliably */}
+          <div
+            className="fixed inset-0 z-[39] bg-transparent macos-titlebar-no-drag"
+            data-macos-no-drag="true"
+            aria-hidden="true"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              closePopover(false);
+            }}
+          />
+
+          <div
+            data-macos-no-drag="true"
+            style={{ top: popoverPos.top, right: popoverPos.right }}
+            className="macos-titlebar-no-drag fixed z-[var(--tone-z-dock,40)] w-[356px] max-w-[calc(100vw-20px)]"
+          >
+            <m.div
+              ref={popoverRef}
+              id={popoverId}
+              role="dialog"
+              tabIndex={-1}
+              aria-label="LadyBox 控制中心"
+              data-macos-no-drag="true"
+              data-tone-glass-host=""
+              data-tone-glass-shadow="css"
+              data-tone-glass-preset="dialog"
+              data-tone-glass-surface="true"
+              initial={{ opacity: 0, y: -6, scale: 0.975 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={{ duration: 0.16, ease: MOTION_EASE }}
+              className={`box-control-popover ${GLASS_ELEVATED} tn-prose-cjk relative w-full max-h-[calc(100dvh-56px)] overflow-visible rounded-[28px] focus:outline-none`}
+            >
+              <ToneLiquidLayer preset="dialog" />
+              <div className="relative z-10 max-h-[calc(100dvh-56px)] overflow-y-auto overscroll-contain rounded-[inherit] p-2.5 flex flex-col gap-2">
+                <ToneGlassSurfaceContext.Provider value={true}>
+                  {/* 1. Mini Glass-Box Hero Header + Primary Power Control */}
+                  <div className="flex items-center gap-3 rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 p-2.5">
+                    <button
+                      type="button"
+                      onClick={handleHeroTap}
+                      title="轻敲玻璃盒互动"
+                      aria-label="轻敲玻璃盒互动"
+                      className="tone-pressable relative flex-none w-[48px] h-[48px] p-0 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] overflow-hidden flex items-center justify-center cursor-[var(--control-cursor,pointer)] hover:border-[var(--tone-border-hover)]"
+                    >
+                      <span className="pointer-events-none absolute top-1 left-1 w-2 h-2 border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-tl-[2px]" />
+                      <span className="pointer-events-none absolute top-1 right-1 w-2 h-2 border-t border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-tr-[2px]" />
+                      <span className="pointer-events-none absolute bottom-1 left-1 w-2 h-2 border-b border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-bl-[2px]" />
+                      <span className="pointer-events-none absolute bottom-1 right-1 w-2 h-2 border-b border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-br-[2px]" />
+                      <img
+                        src={moodSprite}
+                        alt=""
+                        className="w-[40px] h-[40px] object-contain select-none"
+                        draggable={false}
+                      />
+                    </button>
+
+                    <div className="flex-1 min-w-0 grid gap-0.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                            busy || moodMeta.scanning || resolvedMood === "working"
+                              ? "dh-dot-pulse"
+                              : ""
+                          }`}
+                          style={{
+                            backgroundColor: connectionError
+                              ? "var(--tone-danger)"
+                              : offlineRunning
+                                ? customProviderActive
+                                  ? "var(--tone-success)"
+                                  : "var(--tone-info)"
+                                : moodMeta.auraColor,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate font-semibold text-[13px] leading-tight text-[var(--tone-ink)]">
+                          {busy && status.job?.message ? status.job.message : popoverStatusTitle}
+                        </span>
+                      </div>
+                      <span className="truncate text-[11px] leading-tight text-[var(--tone-ink-muted)] pl-3">
+                        {popoverStatusSubtitle}
+                      </span>
+                    </div>
+
+                    {!running && !busy && onStart ? (
+                      <button
+                        type="button"
+                        className="tone-press dh-press inline-flex items-center justify-center gap-1 h-7 px-3 rounded-full border border-transparent bg-[var(--tone-primary)] hover:enabled:bg-[var(--tone-primary-hover)] text-[var(--tone-ink-on-primary)] text-xs font-medium whitespace-nowrap shadow-[var(--tone-shadow-xs)] cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default shrink-0"
+                        disabled={!canWake}
+                        onClick={() => {
+                          closePopover(false);
+                          void onStart();
+                        }}
+                        title="启动隔离虚拟机"
+                      >
+                        <Power
+                          size={12}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          aria-hidden="true"
+                        />
+                        <span>启动</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="tone-press dh-press inline-flex items-center justify-center gap-1 h-7 px-3 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:border-[var(--tone-danger-border)] hover:enabled:text-[var(--tone-danger-ink)] text-[var(--tone-ink)] text-xs font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default shrink-0"
+                        disabled={
+                          Boolean(startRequest) ||
+                          (!running && !busy) ||
+                          (status.job?.kind === "stop" && busy)
+                        }
+                        onClick={() => {
+                          closePopover(false);
+                          void onStop();
+                        }}
+                        title="手动停止虚拟机，释放内存与 CPU"
+                      >
+                        <Power
+                          size={12}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          aria-hidden="true"
+                        />
+                        <span>停止</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 2. Box Capabilities & Environment Telemetry Rows */}
+                  <div className="rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 overflow-hidden divide-y divide-[var(--tone-border-subtle)]">
+                    {/* Row 1: Isolated Browser + claude.ai Shortcut */}
+                    <div className="flex items-center min-h-[40px] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)]">
+                      <button
+                        type="button"
+                        className="flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent cursor-[var(--control-cursor,default)] disabled:opacity-55 disabled:cursor-default"
+                        disabled={!browserReady || (!onOpenBrowser && !onToggleBrowser)}
+                        onClick={() => {
+                          closePopover(false);
+                          (onOpenBrowser ?? onToggleBrowser)?.();
+                        }}
+                      >
+                        <Globe2
+                          size={14}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className={
+                            browserReady
+                              ? "text-[var(--tone-ink)] shrink-0"
+                              : "text-[var(--tone-ink-muted)] shrink-0"
+                          }
+                          aria-hidden="true"
+                        />
+                        <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                          隔离浏览器
+                        </span>
+                      </button>
+                      {browserReady ? (
+                        onOpenClaudeWeb && !offlineRunning && !setupProxy ? (
+                          <div className="mr-2.5 flex items-center gap-1.5 flex-none">
+                            {browserTabCount > 0 && (
+                              <span className="font-sans tone-tabular dh-tabular text-xs text-[var(--tone-ink-muted)] whitespace-nowrap">
+                                {browserBadge}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className="tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[length:var(--tone-text-2xs)] font-medium text-[var(--tone-ink)] cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-instant)]"
+                              onClick={() => {
+                                closePopover(false);
+                                onOpenClaudeWeb();
+                              }}
+                            >
+                              <WarmRayMark
+                                size={11}
+                                className="text-[var(--tone-accent)] shrink-0"
+                              />
+                              <span>claude.ai</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="font-sans tone-tabular dh-tabular text-xs text-[var(--tone-ink-muted)] shrink-0 mr-1 whitespace-nowrap">
+                              {browserBadge}
+                            </span>
+                            <ChevronRight
+                              size={13}
+                              strokeWidth={TONE_ICON_STROKE}
+                              absoluteStrokeWidth
+                              className="text-[var(--tone-ink-faint)] shrink-0 mr-3 pointer-events-none"
+                              aria-hidden="true"
+                            />
+                          </>
+                        )
+                      ) : (
+                        <span className="text-xs text-[var(--tone-ink-faint)] shrink-0 mr-3 whitespace-nowrap">
+                          {browserBadge}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Row 2: Claude Accounts */}
+                    <button
+                      type="button"
+                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      onClick={() => {
+                        closePopover(false);
+                        if (onOpenAccounts) onOpenAccounts();
+                        else openSettings("claude-accounts");
+                      }}
+                    >
+                      <UsersRound
+                        size={14}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-muted)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                        Claude 账号
+                      </span>
+                      <span className="flex-1 min-w-0 flex items-center justify-end gap-1.5">
+                        <span
+                          className="text-xs text-[var(--tone-ink-muted)] truncate"
+                          title={accountSummary}
+                        >
+                          {accountSummary}
+                        </span>
+                        {typeof fiveHourPct === "number" && (
+                          <span className="font-sans tone-tabular dh-tabular text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                            5h {fiveHourPct}%
+                          </span>
+                        )}
+                      </span>
+                      <ChevronRight
+                        size={13}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {/* Row 2.5: Custom Model Providers */}
+                    <button
+                      type="button"
+                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      onClick={() => {
+                        closePopover(false);
+                        if (onOpenProviders) onOpenProviders();
+                        else openSettings("providers");
+                      }}
+                    >
+                      <Plug
+                        size={14}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className={
+                          customProviderActive
+                            ? "text-[var(--tone-success)] shrink-0"
+                            : "text-[var(--tone-ink-muted)] shrink-0"
+                        }
+                        aria-hidden="true"
+                      />
+                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                        模型供应商
+                      </span>
+                      <span className="flex-1 min-w-0 flex items-center justify-end gap-1.5">
+                        {customProviderActive && (
+                          <span
+                            className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--tone-success)] shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span
+                          className={`text-xs truncate ${
+                            customProviderActive
+                              ? "text-[var(--tone-ink)] font-medium"
+                              : "text-[var(--tone-ink-muted)]"
+                          }`}
+                          title={providerSummary}
+                        >
+                          {providerSummary}
+                        </span>
+                      </span>
+                      <ChevronRight
+                        size={13}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {/* Row 3: Safety Airlock */}
+                    <button
+                      type="button"
+                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      onClick={() => {
+                        closePopover(false);
+                        openSafetyCenter("checks");
+                      }}
+                    >
+                      {healthy ? (
+                        <ShieldCheck
+                          size={14}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="text-[var(--tone-success)] shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Shield
+                          size={14}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="text-[var(--tone-ink-muted)] shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                        网络安全
+                      </span>
+                      <span
+                        className={`flex-1 min-w-0 text-right text-xs font-medium whitespace-nowrap ${safetyTag.tone}`}
+                      >
+                        {safetyTag.label}
+                      </span>
+                      <ChevronRight
+                        size={13}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {/* Row 4: Proxy Exit & Live Latency */}
+                    <div className="flex items-center min-h-[40px] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)]">
+                      <button
+                        type="button"
+                        className="flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent cursor-[var(--control-cursor,default)]"
+                        onClick={() => {
+                          closePopover(false);
+                          openSettings("network", setupProxy ? "add-proxy-source" : "");
+                        }}
+                      >
+                        <MapPin
+                          size={14}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="text-[var(--tone-ink-muted)] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                          代理出口
+                        </span>
+                        {exitSummary ? (
+                          <span
+                            className="flex-1 min-w-0 text-right tone-tabular text-xs text-[var(--tone-ink-muted)] truncate"
+                            title={exitSummary}
+                          >
+                            {exitSummary}
+                          </span>
+                        ) : !latencyEnabled ? (
+                          <span className="flex-1 min-w-0 text-right text-xs text-[var(--tone-ink-faint)] whitespace-nowrap">
+                            {setupProxy ? "未配置" : "未选择"}
+                          </span>
+                        ) : null}
+                      </button>
+                      {latencyEnabled ? (
+                        <div className="pr-2.5 flex-none tone-tabular text-[var(--tone-ink-muted)]">
+                          <NetworkLatency
+                            key={`${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
+                            enabled={latencyEnabled}
+                            revision={proxy?.revision}
+                            selected={proxy?.selected}
+                          />
+                        </div>
+                      ) : (
+                        <ChevronRight
+                          size={13}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="text-[var(--tone-ink-faint)] shrink-0 mr-3 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+
+                    {/* Row 5: Environment Clock & Timezone */}
+                    <button
+                      type="button"
+                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      onClick={() => {
+                        closePopover(false);
+                        openSettings("region");
+                      }}
+                    >
+                      <Clock3
+                        size={14}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-muted)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                        环境时间
+                      </span>
+                      <span className="flex-1 min-w-0 flex items-center justify-end gap-1.5">
+                        {shortTimezone && (
+                          <span
+                            className="text-xs text-[var(--tone-ink-muted)] truncate"
+                            title={settings.timezone}
+                          >
+                            {shortTimezone}
+                          </span>
+                        )}
+                        <span className="tone-tabular text-xs text-[var(--tone-ink)] shrink-0 whitespace-nowrap">
+                          <EnvironmentClock
+                            timezone={settings.timezone}
+                            clock12Hour={Boolean(settings.clock_12_hour)}
+                            active={popoverOpen && windowVisible && !settingsOpen}
+                          />
+                        </span>
+                      </span>
+                      <ChevronRight
+                        size={13}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+
+                  {/* 3. Live Hardware Resources (100% Opaque Subtle Card) */}
+                  {showResources && (
+                    <button
+                      type="button"
+                      className="w-full rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] hover:bg-[var(--tone-bg-hover)] hover:border-[var(--tone-border-hover)] px-3 py-2.5 flex flex-col gap-2 text-left transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,default)]"
+                      onClick={() => {
+                        closePopover(false);
+                        openSettings("resources");
+                      }}
+                      title="资源配额"
+                    >
+                      {cpuPct !== null && (
+                        <div className="grid gap-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                              <Cpu
+                                size={12}
+                                strokeWidth={TONE_ICON_STROKE}
+                                absoluteStrokeWidth
+                                aria-hidden="true"
+                              />
+                              CPU
+                            </span>
+                            <span className="font-sans tone-tabular dh-tabular text-[var(--tone-ink)] font-semibold shrink-0 whitespace-nowrap">
+                              {cpuPct}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[var(--tone-bg-muted)] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-[width] duration-[var(--tone-dur-surface)]"
+                              style={{
+                                width: `${cpuPct}%`,
+                                backgroundColor:
+                                  cpuPct >= 85 ? "var(--tone-danger)" : "var(--tone-primary)",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {memPct !== null && (
+                        <div
+                          className="grid gap-1 min-w-0"
+                          title={
+                            balloonedMemory && memUsedLabel && memTotalLabel && memConfiguredLabel
+                              ? `已用 ${memUsedLabel} / 弹性池 ${memTotalLabel}（上限 ${memConfiguredLabel}）`
+                              : undefined
+                          }
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                              <MemoryStick
+                                size={12}
+                                strokeWidth={TONE_ICON_STROKE}
+                                absoluteStrokeWidth
+                                aria-hidden="true"
+                              />
+                              <span>内存</span>
+                              {balloonedMemory && memConfiguredLabel && (
+                                <span className="font-sans tone-tabular dh-tabular text-[11px] text-[var(--tone-ink-faint)]">
+                                  配额上限 {memConfiguredLabel}
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-sans tone-tabular dh-tabular text-[var(--tone-ink)] font-semibold shrink-0 whitespace-nowrap">
+                              {memDisplayLabel}
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[var(--tone-bg-muted)] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-[width] duration-[var(--tone-dur-surface)]"
+                              style={{
+                                width: `${memPct}%`,
+                                backgroundColor:
+                                  memPct >= 85 ? "var(--tone-danger)" : "var(--tone-success)",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </button>
+                  )}
+
+                  {/* 4. Footer Links */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5 px-0.5">
+                    {status.job?.log ? (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 h-7 px-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                        onClick={() => {
+                          closePopover(false);
+                          setDetails(true);
+                        }}
+                      >
+                        <FileText
+                          size={12}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          aria-hidden="true"
+                        />
+                        <span>操作详情</span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+
+                    <button
+                      type="button"
+                      className="group inline-flex items-center gap-1.5 h-7 px-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-xs font-medium text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      onClick={() => {
+                        closePopover(false);
+                        openManagementPage("box-status");
+                      }}
+                    >
+                      <LadyBoxMark className="w-4 h-4 rounded-[4px]" />
+                      <span>环境状态与分享</span>
+                      <ArrowRight
+                        size={12}
+                        strokeWidth={TONE_ICON_STROKE}
+                        absoluteStrokeWidth
+                        className="text-[var(--tone-ink-muted)] transition-transform duration-150 group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </ToneGlassSurfaceContext.Provider>
+              </div>
+            </m.div>
+          </div>
+        </>
+      )}
+    </AnimatePresence>
+  );
+
   return (
-    <header className="workbench-topbar macos-titlebar-drag relative h-[38px] min-h-[38px] flex items-center justify-between gap-2 px-2.5 bg-transparent text-ink select-none flex-none z-30">
-      {/* Left zone: sidebar toggle + brand mark */}
+    <header
+      data-tone-glass-edge="bar"
+      className="workbench-topbar macos-titlebar-drag tone-chrome-glass-bar dh-chrome-glass-bar relative h-[var(--tone-titlebar-h,38px)] min-h-[var(--tone-titlebar-h,38px)] flex items-center justify-between gap-2 px-2.5 border-b border-[var(--tone-rail)] text-[var(--tone-ink)] select-none flex-none z-[var(--tone-z-header,30)]"
+    >
+      {/* Left zone: sidebar toggle (workspace only) + brand mark */}
       <div className="workbench-topbar-left flex items-center gap-1 min-w-0 flex-none">
-        <button
-          type="button"
-          className={`${BTN_ICON} w-7 h-7 min-h-7 rounded-sm text-muted hover:text-strong`}
-          onClick={onToggleSidebar}
-          aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
-          title={sidebarCollapsed ? "展开侧栏 ⌘B" : "收起侧栏 ⌘B"}
-          aria-pressed={!sidebarCollapsed}
-        >
-          {sidebarCollapsed ? (
-            <PanelLeftOpen size={15} strokeWidth={1.5} aria-hidden="true" />
-          ) : (
-            <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
-          )}
-        </button>
+        {showSidebarToggle && (
+          <button
+            type="button"
+            className={`${BTN_ICON} w-7 h-7 min-h-7 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
+            onClick={onToggleSidebar}
+            aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+            title={sidebarCollapsed ? "展开侧栏 ⌘B" : "收起侧栏 ⌘B"}
+            aria-pressed={!sidebarCollapsed}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen
+                size={15}
+                strokeWidth={TONE_ICON_STROKE}
+                absoluteStrokeWidth
+                aria-hidden="true"
+              />
+            ) : (
+              <PanelLeftClose
+                size={15}
+                strokeWidth={TONE_ICON_STROKE}
+                absoluteStrokeWidth
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        )}
 
         <button
           type="button"
-          className="workbench-brand inline-flex items-center gap-1.5 h-7 px-1.5 rounded-sm border-0 bg-transparent font-serif font-medium text-[14px] tracking-[-0.01em] text-strong transition-colors duration-[60ms] hover:bg-hover cursor-[var(--control-cursor,default)]"
+          aria-label="LadyBox"
+          className="workbench-brand inline-flex items-center gap-1.5 h-7 px-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent font-sans font-semibold text-[length:var(--tone-text-caption)] tracking-[-0.02em] text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,default)]"
           onClick={onBrandClick}
         >
           <LadyBoxMark className="w-[18px] h-[18px] flex-none" />
-          <span className="truncate">LadyBox</span>
+          <span className={`truncate ${unifiedTabsActive ? "max-[1080px]:hidden" : ""}`}>
+            LadyBox
+          </span>
         </button>
       </div>
 
-      {/* Center zone: quiet macOS drag region (shows subtle progress only while busy) */}
-      <div className="workbench-topbar-center flex-1 min-w-0 flex items-center justify-center px-2 pointer-events-none">
-        <AnimatePresence mode="wait" initial={false}>
-          {busy && status.job?.message && (
-            <m.div
-              key={status.job.message}
-              initial={{ opacity: 0, y: -3 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -3 }}
-              transition={{ duration: 0.15, ease: MOTION_EASE }}
-              className="pointer-events-auto max-w-[min(360px,42vw)]"
-            >
-              {status.job.log ? (
-                <button
-                  type="button"
-                  onClick={() => setDetails(true)}
-                  className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper/85 dark:bg-chrome/85 text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)] max-w-full"
-                  title="查看操作详情"
-                >
-                  <LoaderCircle
-                    size={11}
-                    strokeWidth={1.75}
-                    className="spin shrink-0 text-accent"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{status.job.message}</span>
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper/75 dark:bg-chrome/75 text-xs text-muted max-w-full">
-                  <LoaderCircle
-                    size={11}
-                    strokeWidth={1.75}
-                    className="spin shrink-0 text-accent"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{status.job.message}</span>
-                </span>
-              )}
-            </m.div>
-          )}
-        </AnimatePresence>
-      </div>
+      {/* Center zone: unified Workspace + Browser tab strip when active, otherwise quiet drag region */}
+      {unifiedTabsActive &&
+      onSelectWorkspace &&
+      onSelectBrowserTab &&
+      onNewBrowserTab &&
+      onCloseBrowserTab ? (
+        <WorkbenchTabStrip
+          projectLabel={activeProjectLabel}
+          browserTabs={browserTabs}
+          activeBrowserTabId={activeBrowserTabId}
+          browserActive={browserActive}
+          browserDisplayMode={browserDisplayMode}
+          onSelectWorkspace={onSelectWorkspace}
+          onSelectBrowserTab={onSelectBrowserTab}
+          onNewBrowserTab={onNewBrowserTab}
+          onNewIncognitoBrowserTab={onNewIncognitoBrowserTab}
+          onCloseBrowserTab={onCloseBrowserTab}
+          onCloseOtherBrowserTabs={onCloseOtherBrowserTabs}
+          onReloadBrowserTab={onReloadBrowserTab}
+          onSetBrowserDisplayMode={onSetBrowserDisplayMode}
+          onCopyBrowserUrl={onCopyBrowserUrl}
+        />
+      ) : (
+        <div className="workbench-topbar-center flex-1 min-w-0 flex items-center justify-center px-2 pointer-events-none">
+          <AnimatePresence mode="wait" initial={false}>
+            {busy && status.job?.message && (
+              <m.div
+                key={status.job.message}
+                initial={{ opacity: 0, y: -3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.15, ease: MOTION_EASE }}
+                className="pointer-events-auto max-w-[min(360px,42vw)]"
+              >
+                {status.job.log ? (
+                  <button
+                    type="button"
+                    onClick={() => setDetails(true)}
+                    className="tone-glass-lens tone-glass-interactive inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] cursor-[var(--control-cursor,default)] max-w-full"
+                    title="操作详情"
+                  >
+                    <LoaderCircle
+                      size={11}
+                      strokeWidth={TONE_ICON_STROKE}
+                      absoluteStrokeWidth
+                      className="spin shrink-0 text-[var(--tone-accent)]"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{status.job.message}</span>
+                  </button>
+                ) : (
+                  <span className="tone-glass-lens inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs text-[var(--tone-ink-muted)] max-w-full">
+                    <LoaderCircle
+                      size={11}
+                      strokeWidth={TONE_ICON_STROKE}
+                      absoluteStrokeWidth
+                      className="spin shrink-0 text-[var(--tone-accent)]"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{status.job.message}</span>
+                  </span>
+                )}
+              </m.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Right zone: optional app update badge + runtime-only isolated browser button + LadyBox status pill */}
       <div className="workbench-topbar-right relative flex items-center gap-1.5 flex-none">
@@ -496,42 +1230,86 @@ export function WorkbenchTopBar({
 
         {armorReport &&
           (() => {
-            const armorScoreLabel =
-              armorReport.max_achievable_score > 0 && armorReport.max_achievable_score < 100
-                ? `${armorReport.total_score}/${armorReport.max_achievable_score} 分`
-                : `${armorReport.total_score} 分`;
+            const safetyPill = deriveSafetyOverviewState(armorReport);
+            const isDanger = safetyPill.tone === "danger";
+            const isOk = safetyPill.tone === "ok";
             return (
               <button
                 type="button"
-                className={`topbar-armor-pill claude-spring-press inline-flex items-center gap-1 h-[26px] px-2.5 rounded-full border text-xs tabular-nums whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[80ms] ${
-                  armorReport.tier === "degraded" || armorHighAlerts > 0
-                    ? "bg-danger/10 border-danger/35 text-danger hover:bg-danger/15"
-                    : armorReport.tier === "hardened"
-                      ? "bg-success/10 border-success/30 text-success hover:bg-success/15"
-                      : "bg-paper/82 dark:bg-chrome/82 border-ds-card-border text-ink hover:bg-paper dark:hover:bg-chrome hover:border-[var(--claude-border-strong)] hover:text-strong"
-                }`}
+                className="topbar-armor-pill tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full border text-xs text-[var(--tone-ink)] tone-tabular dh-tabular whitespace-nowrap cursor-[var(--control-cursor,default)]"
                 onClick={() => {
                   closePopover(false);
-                  setArmorOpen(true);
+                  openSafetyCenter("overview");
                 }}
-                aria-label={`安全评分：${armorScoreLabel}`}
-                title={`点击打开安全检查与评分（${armorReport.total_score} / ${armorReport.max_achievable_score} 分）`}
+                aria-label={safetyPill.pillAriaLabel}
+                title={`${safetyPill.headline} · 打开安全中心`}
               >
-                {armorReport.tier === "hardened" ? (
-                  <ShieldCheck size={12.5} strokeWidth={1.75} aria-hidden="true" />
+                {isDanger ? (
+                  <ShieldAlert
+                    size={13}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    className="text-[var(--tone-danger)] shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : isOk ? (
+                  <ShieldCheck
+                    size={13}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    className="text-[var(--tone-success)] shrink-0"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <Shield size={12.5} strokeWidth={1.75} aria-hidden="true" />
+                  <Shield
+                    size={13}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    className={
+                      safetyPill.tone === "warning"
+                        ? "text-[var(--tone-warning)] shrink-0"
+                        : "text-[var(--tone-ink-muted)] shrink-0"
+                    }
+                    aria-hidden="true"
+                  />
                 )}
-                <span className="text-xs font-medium leading-none">{armorScoreLabel}</span>
-                {armorHighAlerts > 0 && (
+                <span className="tone-tabular text-xs font-medium leading-none text-[var(--tone-ink)]">
+                  {safetyPill.pillLabel}
+                </span>
+                {isDanger && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-danger shrink-0"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-danger)] shrink-0"
                     aria-hidden="true"
                   />
                 )}
               </button>
             );
           })()}
+
+        {onOpenCommandPalette && running && status.ready && !connectionError && (
+          <button
+            type="button"
+            data-testid="topbar-command-palette"
+            className="topbar-command-pill tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex items-center gap-1 h-[26px] px-2 rounded-full border text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-micro)]"
+            onClick={() => {
+              closePopover(false);
+              onOpenCommandPalette();
+            }}
+            aria-label="全局命令面板"
+            title="全局命令面板 ⌘K"
+          >
+            <Search
+              size={12}
+              strokeWidth={TONE_ICON_STROKE}
+              absoluteStrokeWidth
+              className="shrink-0"
+              aria-hidden="true"
+            />
+            <ToneKbd className="border-0 bg-transparent shadow-none px-0 h-auto min-w-0 text-[11px]">
+              ⌘K
+            </ToneKbd>
+          </button>
+        )}
 
         <AnimatePresence initial={false}>
           {browserReady && (onToggleBrowser || onOpenBrowser) && (
@@ -542,32 +1320,72 @@ export function WorkbenchTopBar({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}
               transition={{ duration: 0.14, ease: MOTION_EASE }}
-              className={`topbar-browser-button claude-spring-press inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full border text-xs tabular-nums whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[80ms] ${
-                browserActive
-                  ? "bg-selected border-[var(--claude-border-strong)] text-strong font-medium shadow-xs"
-                  : "bg-paper/82 dark:bg-chrome/82 border-ds-card-border text-ink hover:bg-paper dark:hover:bg-chrome hover:border-[var(--claude-border-strong)] hover:text-strong"
+              className={`topbar-browser-button tone-press dh-press inline-flex items-center gap-1.5 h-[26px] ${
+                unifiedTabsActive ? "px-2" : "px-2.5"
+              } rounded-full border text-xs tone-tabular dh-tabular whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-micro)] ${
+                (unifiedTabsActive ? isSplitBrowser : browserActive)
+                  ? "tone-glass-pill-active dh-glass-pill-active text-[var(--tone-ink)] font-medium"
+                  : "tone-glass-lens tone-glass-interactive text-[var(--tone-ink)]"
               }`}
               onClick={() => {
                 closePopover(false);
                 (onToggleBrowser ?? onOpenBrowser)?.();
               }}
-              aria-pressed={browserActive}
+              aria-pressed={unifiedTabsActive ? isSplitBrowser : browserActive}
               aria-label={
-                browserTabCount > 0 ? `隔离浏览器（${browserTabCount} 个标签页）` : "隔离浏览器"
+                unifiedTabsActive
+                  ? isSplitBrowser
+                    ? "收起分屏浏览器"
+                    : "分屏对照浏览器"
+                  : browserTabCount > 0
+                    ? `隔离浏览器（${browserTabCount} 个标签页）`
+                    : "隔离浏览器"
               }
-              title="打开或切换隔离浏览器"
+              title={
+                unifiedTabsActive
+                  ? isSplitBrowser
+                    ? "收起右侧分屏"
+                    : "与工作区分屏对照"
+                  : "隔离浏览器"
+              }
             >
-              <Globe2
-                size={13}
-                strokeWidth={1.6}
-                className={browserActive ? "text-accent shrink-0" : "text-muted shrink-0"}
-                aria-hidden="true"
-              />
-              <span className="text-xs font-medium leading-none max-[600px]:hidden">浏览器</span>
-              {browserTabCount > 0 && (
-                <span className="px-1.5 py-[1px] rounded-full bg-chrome-dark/85 text-2xs font-mono tabular-nums text-ink leading-tight">
-                  {browserTabCount}
-                </span>
+              {unifiedTabsActive ? (
+                <>
+                  <Columns2
+                    size={13}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    className={
+                      isSplitBrowser
+                        ? "text-[var(--tone-ink)] shrink-0"
+                        : "text-[var(--tone-ink-muted)] shrink-0"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-medium leading-none max-[900px]:hidden">分屏</span>
+                </>
+              ) : (
+                <>
+                  <Globe2
+                    size={13}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    className={
+                      browserActive
+                        ? "text-[var(--tone-ink)] shrink-0"
+                        : "text-[var(--tone-ink-muted)] shrink-0"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-medium leading-none max-[600px]:hidden">
+                    浏览器
+                  </span>
+                  {browserTabCount > 0 && (
+                    <span className="px-1.5 py-[1px] rounded-full bg-[var(--tone-bg-muted)] text-[length:var(--tone-text-2xs)] tone-tabular dh-tabular text-[var(--tone-ink)] leading-tight">
+                      {browserTabCount}
+                    </span>
+                  )}
+                </>
               )}
             </m.button>
           )}
@@ -576,553 +1394,77 @@ export function WorkbenchTopBar({
         <button
           ref={triggerRef}
           type="button"
-          className={`box-status-pill claude-spring-press group inline-flex items-center gap-1.5 h-[26px] pl-2 pr-2 rounded-full border text-xs tabular-nums whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[80ms] ${
+          className={`box-status-pill tone-press dh-press group inline-flex items-center gap-1.5 h-[26px] pl-2.5 pr-2 rounded-full border text-xs tone-tabular dh-tabular whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-micro)] ${
             popoverOpen
-              ? "bg-paper dark:bg-chrome border-[var(--claude-border-strong)] text-strong shadow-xs"
-              : "bg-paper/88 dark:bg-chrome/88 border-ds-card-border text-ink hover:bg-paper dark:hover:bg-chrome hover:border-[var(--claude-border-strong)] hover:text-strong"
+              ? "tone-glass-pill-active dh-glass-pill-active text-[var(--tone-ink)]"
+              : "tone-glass-lens tone-glass-interactive text-[var(--tone-ink)]"
           }`}
           onClick={() => setPopoverOpen((prev) => !prev)}
           aria-haspopup="dialog"
           aria-expanded={popoverOpen}
           aria-controls={popoverId}
           aria-label={`环境状态：${pillLabel}`}
-          title={`打开 LadyBox 控制中心（${moodMeta.label}）`}
+          title={`控制中心 · ${moodMeta.label}`}
         >
-          {/* Crisp high-contrast status dot (replaces blurry 14px downscaled avatar) */}
           <span
-            className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+            className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
               busy ||
               moodMeta.scanning ||
               resolvedMood === "working" ||
               resolvedMood === "overloaded"
-                ? "claude-thinking-pulse"
+                ? "dh-dot-pulse"
                 : ""
             }`}
             style={{
               backgroundColor: connectionError
-                ? "var(--danger)"
+                ? "var(--tone-danger)"
                 : offlineRunning
                   ? customProviderActive
-                    ? "var(--success)"
-                    : "var(--claude-sky)"
+                    ? "var(--tone-success)"
+                    : "var(--tone-info)"
                   : moodMeta.auraColor,
             }}
             aria-hidden="true"
           />
 
-          <span className="font-medium text-xs text-strong leading-none">{pillLabel}</span>
+          <span className="font-medium text-xs text-[var(--tone-ink)] leading-none">
+            {pillLabel}
+          </span>
 
-          <span className="h-2.5 w-px bg-line/90 shrink-0" aria-hidden="true" />
+          <span className="h-2.5 w-px bg-[var(--tone-border)] shrink-0" aria-hidden="true" />
 
           <EnvironmentShield size={12} healthy={healthy} />
 
           {compactRegion && (
-            <span className="text-xs text-muted truncate max-w-[64px] max-[780px]:hidden">
+            <span className="text-xs text-[var(--tone-ink-muted)] truncate max-w-[92px] max-[780px]:hidden">
               {compactRegion}
             </span>
           )}
 
           {delayMs !== null && latencyEnabled && (
-            <span className="font-mono text-2xs text-muted tabular-nums max-[680px]:hidden">
+            <span className="font-sans tone-tabular dh-tabular text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)] max-[680px]:hidden">
               {delayMs} ms
             </span>
           )}
 
           <ChevronDown
             size={12}
-            strokeWidth={1.75}
-            className={`text-muted shrink-0 transition-transform duration-150 ${
-              popoverOpen ? "rotate-180 text-strong" : "group-hover:text-strong"
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
+            className={`text-[var(--tone-ink-muted)] shrink-0 transition-transform duration-[var(--tone-dur-control)] ${
+              popoverOpen
+                ? "rotate-180 text-[var(--tone-ink)]"
+                : "group-hover:text-[var(--tone-ink)]"
             }`}
             aria-hidden="true"
           />
         </button>
 
-        {/* Control Center Popover */}
-        <AnimatePresence>
-          {popoverOpen && (
-            <>
-              {/* Full-viewport click-capture scrim ensures clicks over IDE iframe / VNC canvas dismiss reliably */}
-              <div
-                className="fixed inset-0 z-[39] bg-transparent macos-titlebar-no-drag"
-                data-macos-no-drag="true"
-                aria-hidden="true"
-                onPointerDown={(event) => {
-                  event.stopPropagation();
-                  closePopover(false);
-                }}
-              />
-
-              <m.div
-                ref={popoverRef}
-                id={popoverId}
-                role="dialog"
-                tabIndex={-1}
-                aria-label="LadyBox 控制中心"
-                data-macos-no-drag="true"
-                initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -5, scale: 0.98 }}
-                transition={{ duration: 0.16, ease: MOTION_EASE }}
-                className="box-control-popover macos-titlebar-no-drag absolute right-0 top-[calc(100%+7px)] z-40 w-[336px] max-w-[calc(100vw-20px)] max-h-[calc(100vh-56px)] overflow-y-auto rounded-xl border border-[var(--claude-border-strong)] bg-paper dark:bg-chrome p-2.5 shadow-popover text-ink flex flex-col gap-2 focus:outline-none"
-              >
-                {/* 1. Mini Glass-Box Hero Header + Primary Power Control */}
-                <div className="flex items-center gap-2.5 rounded-lg border border-ds-card-border bg-ds-card dark:bg-chrome-dark/65 p-2.5">
-                  <span
-                    className="relative flex-none w-[46px] h-[46px] rounded-md border border-ds-card-border bg-paper dark:bg-chrome overflow-hidden flex items-center justify-center"
-                    aria-hidden="true"
-                  >
-                    <img
-                      src={moodSprite}
-                      alt=""
-                      className="w-[40px] h-[40px] object-contain select-none"
-                      draggable={false}
-                    />
-                  </span>
-
-                  <div className="flex-1 min-w-0 grid gap-0.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                          busy || moodMeta.scanning || resolvedMood === "working"
-                            ? "claude-thinking-pulse"
-                            : ""
-                        }`}
-                        style={{
-                          backgroundColor: connectionError
-                            ? "var(--danger)"
-                            : offlineRunning
-                              ? customProviderActive
-                                ? "var(--success)"
-                                : "var(--claude-sky)"
-                              : moodMeta.auraColor,
-                        }}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate font-medium text-xs text-strong">
-                        {busy && status.job?.message ? status.job.message : popoverStatusTitle}
-                      </span>
-                    </div>
-                  </div>
-
-                  {!running && !busy && onStart ? (
-                    <button
-                      type="button"
-                      className="claude-spring-press inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-md border border-transparent bg-[var(--claude-btn-clay-bg)] hover:enabled:bg-[var(--claude-clay-emphasized)] text-[var(--claude-btn-clay-fg)] text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default shrink-0"
-                      disabled={!canWake}
-                      onClick={() => {
-                        closePopover(false);
-                        void onStart();
-                      }}
-                    >
-                      <Power size={12} strokeWidth={1.65} aria-hidden="true" />
-                      <span>启动</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="claude-spring-press inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-md border border-ds-card-border bg-paper dark:bg-chrome hover:enabled:bg-hover hover:enabled:border-[var(--claude-border-strong)] text-ink hover:enabled:text-strong text-xs font-medium whitespace-nowrap cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default shrink-0"
-                      disabled={
-                        Boolean(startRequest) ||
-                        (!running && !busy) ||
-                        (status.job?.kind === "stop" && busy)
-                      }
-                      onClick={() => {
-                        closePopover(false);
-                        void onStop();
-                      }}
-                      title="停止隔离环境"
-                    >
-                      <Power size={12} strokeWidth={1.65} aria-hidden="true" />
-                      <span>停止</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Box Capabilities & Environment Telemetry Rows */}
-                <div className="rounded-lg border border-ds-card-border bg-paper dark:bg-chrome-dark/35 overflow-hidden divide-y divide-ds-hairline">
-                  {/* Row 1: Isolated Browser + claude.ai Shortcut */}
-                  <div className="flex items-center min-h-[42px] hover:bg-hover/65 transition-colors duration-[60ms]">
-                    <button
-                      type="button"
-                      className="flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent cursor-[var(--control-cursor,default)] disabled:opacity-55 disabled:cursor-default"
-                      disabled={!browserReady || (!onOpenBrowser && !onToggleBrowser)}
-                      onClick={() => {
-                        closePopover(false);
-                        (onOpenBrowser ?? onToggleBrowser)?.();
-                      }}
-                    >
-                      <Globe2
-                        size={15}
-                        strokeWidth={1.6}
-                        className={browserReady ? "text-accent shrink-0" : "text-muted shrink-0"}
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1 min-w-0 text-xs font-medium text-strong truncate">
-                        隔离浏览器
-                      </span>
-                    </button>
-                    {browserReady ? (
-                      onOpenClaudeWeb && !offlineRunning && !setupProxy ? (
-                        <div className="mr-2.5 flex items-center gap-1.5 flex-none">
-                          {browserTabCount > 0 && (
-                            <span className="text-xs text-muted tabular-nums">{browserBadge}</span>
-                          )}
-                          <button
-                            type="button"
-                            className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-full border border-ds-card-border bg-ds-card dark:bg-chrome hover:bg-paper hover:border-[var(--claude-border-strong)] text-2xs font-medium text-ink hover:text-strong cursor-[var(--control-cursor,default)] transition-colors duration-[60ms]"
-                            onClick={() => {
-                              closePopover(false);
-                              onOpenClaudeWeb();
-                            }}
-                          >
-                            <WarmRayMark size={11} className="text-accent shrink-0" />
-                            <span>claude.ai</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <span className="text-xs text-muted shrink-0 mr-1 tabular-nums">
-                            {browserBadge}
-                          </span>
-                          <ChevronRight
-                            size={13}
-                            strokeWidth={1.65}
-                            className="text-subtle shrink-0 mr-3 pointer-events-none"
-                            aria-hidden="true"
-                          />
-                        </>
-                      )
-                    ) : (
-                      <span className="text-xs text-subtle shrink-0 mr-3">{browserBadge}</span>
-                    )}
-                  </div>
-
-                  {/* Row 2: Claude Accounts */}
-                  <button
-                    type="button"
-                    className="w-full min-h-[42px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-hover transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                    onClick={() => {
-                      closePopover(false);
-                      if (onOpenAccounts) onOpenAccounts();
-                      else openSettings("claude-accounts");
-                    }}
-                  >
-                    <UsersRound
-                      size={15}
-                      strokeWidth={1.6}
-                      className="text-muted shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1 min-w-0 text-xs font-medium text-strong truncate">
-                      Claude 账号
-                    </span>
-                    <span className="text-xs text-muted truncate max-w-[140px]">
-                      {accountSummary}
-                    </span>
-                    {typeof fiveHourPct === "number" && (
-                      <span className="font-mono text-2xs text-muted tabular-nums shrink-0">
-                        5h {fiveHourPct}%
-                      </span>
-                    )}
-                    <ChevronRight
-                      size={13}
-                      strokeWidth={1.65}
-                      className="text-subtle shrink-0"
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {/* Row 2.5: Custom Model Providers */}
-                  <button
-                    type="button"
-                    className="w-full min-h-[42px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-hover transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                    onClick={() => {
-                      closePopover(false);
-                      if (onOpenProviders) onOpenProviders();
-                      else openSettings("providers");
-                    }}
-                  >
-                    <Plug
-                      size={15}
-                      strokeWidth={1.6}
-                      className={
-                        customProviderActive ? "text-success shrink-0" : "text-muted shrink-0"
-                      }
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1 min-w-0 text-xs font-medium text-strong truncate">
-                      模型供应商
-                    </span>
-                    <span className="text-xs text-muted truncate max-w-[140px]">
-                      {customProviderActive
-                        ? [activeProviderName || "自定义供应商", activeProviderModel]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : "官方订阅"}
-                    </span>
-                    {customProviderActive && (
-                      <span className="text-xs font-medium text-[color-mix(in_srgb,var(--success)_52%,var(--ink))] shrink-0">
-                        使用中
-                      </span>
-                    )}
-                    <ChevronRight
-                      size={13}
-                      strokeWidth={1.65}
-                      className="text-subtle shrink-0"
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {/* Row 3: Safety Airlock */}
-                  <button
-                    type="button"
-                    className="w-full min-h-[42px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-hover transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                    onClick={() => {
-                      closePopover(false);
-                      setSafetyOpen(true);
-                    }}
-                  >
-                    {healthy ? (
-                      <ShieldCheck
-                        size={15}
-                        strokeWidth={1.65}
-                        className="text-success shrink-0"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Shield
-                        size={15}
-                        strokeWidth={1.6}
-                        className="text-muted shrink-0"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="flex-1 min-w-0 text-xs font-medium text-strong truncate">
-                      网络安全
-                    </span>
-                    <span className={`text-xs font-medium shrink-0 ${safetyTag.tone}`}>
-                      {safetyTag.label}
-                    </span>
-                    <ChevronRight
-                      size={13}
-                      strokeWidth={1.65}
-                      className="text-subtle shrink-0"
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {/* Row 4: Proxy Exit & Live Latency */}
-                  <div className="flex items-center min-h-[42px] hover:bg-hover/65 transition-colors duration-[60ms]">
-                    <button
-                      type="button"
-                      className="flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent cursor-[var(--control-cursor,default)]"
-                      onClick={() => {
-                        closePopover(false);
-                        openSettings("network", setupProxy ? "add-proxy-source" : "");
-                      }}
-                    >
-                      <MapPin
-                        size={15}
-                        strokeWidth={1.6}
-                        className="text-muted shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1 min-w-0 text-xs font-medium text-strong truncate">
-                        代理出口
-                      </span>
-                      {exitSummary ? (
-                        <span className="text-xs text-muted truncate max-w-[140px]">
-                          {exitSummary}
-                        </span>
-                      ) : !latencyEnabled ? (
-                        <span className="text-xs text-subtle shrink-0">
-                          {setupProxy ? "未配置" : "未选择"}
-                        </span>
-                      ) : null}
-                    </button>
-                    {latencyEnabled ? (
-                      <div className="pr-2 flex-none text-muted">
-                        <NetworkLatency
-                          key={`${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
-                          enabled={latencyEnabled}
-                          revision={proxy?.revision}
-                          selected={proxy?.selected}
-                        />
-                      </div>
-                    ) : (
-                      <ChevronRight
-                        size={13}
-                        strokeWidth={1.65}
-                        className="text-subtle shrink-0 mr-3 pointer-events-none"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-
-                  {/* Row 5: Environment Clock & Timezone */}
-                  <button
-                    type="button"
-                    className="w-full min-h-[42px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-hover transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                    onClick={() => {
-                      closePopover(false);
-                      openSettings("region");
-                    }}
-                  >
-                    <Clock3
-                      size={15}
-                      strokeWidth={1.6}
-                      className="text-muted shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1 min-w-0 text-xs font-medium text-strong truncate">
-                      环境时间
-                    </span>
-                    <span className="text-xs text-muted truncate max-w-[110px]">
-                      {settings.timezone}
-                    </span>
-                    <span className="text-muted shrink-0">
-                      <EnvironmentClock
-                        timezone={settings.timezone}
-                        clock12Hour={Boolean(settings.clock_12_hour)}
-                        active={popoverOpen && windowVisible && !settingsOpen}
-                      />
-                    </span>
-                    <ChevronRight
-                      size={13}
-                      strokeWidth={1.65}
-                      className="text-subtle shrink-0"
-                      aria-hidden="true"
-                    />
-                  </button>
-                </div>
-
-                {/* 3. Live Hardware Resources (single-column stacked rows so labels never wrap or truncate) */}
-                {showResources && (
-                  <button
-                    type="button"
-                    className="w-full rounded-lg border border-ds-card-border bg-ds-card/70 dark:bg-chrome-dark/45 hover:bg-hover px-3 py-2.5 flex flex-col gap-2.5 text-left transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                    onClick={() => {
-                      closePopover(false);
-                      openSettings("resources");
-                    }}
-                    title="调整隔离环境 CPU 与内存配额"
-                  >
-                    {cpuPct !== null && (
-                      <div className="grid gap-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-1.5 text-muted shrink-0 whitespace-nowrap">
-                            <Cpu size={12} strokeWidth={1.65} aria-hidden="true" />
-                            CPU
-                          </span>
-                          <span className="font-mono tabular-nums text-strong font-medium shrink-0 whitespace-nowrap">
-                            {cpuPct}%
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-chrome-dark overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-[width] duration-300"
-                            style={{
-                              width: `${cpuPct}%`,
-                              backgroundColor: cpuPct >= 85 ? "var(--danger)" : "var(--accent)",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {memPct !== null && (
-                      <div
-                        className="grid gap-1 min-w-0"
-                        title={
-                          balloonedMemory && memUsedLabel && memTotalLabel && memConfiguredLabel
-                            ? `已用 ${memUsedLabel} / 当前弹性池 ${memTotalLabel}（配额上限 ${memConfiguredLabel}）`
-                            : undefined
-                        }
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-1.5 text-muted shrink-0 whitespace-nowrap">
-                            <MemoryStick size={12} strokeWidth={1.65} aria-hidden="true" />
-                            内存
-                          </span>
-                          <span className="font-mono tabular-nums text-strong font-medium shrink-0 whitespace-nowrap">
-                            {memDisplayLabel}
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-chrome-dark overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-[width] duration-300"
-                            style={{
-                              width: `${memPct}%`,
-                              backgroundColor: memPct >= 85 ? "var(--danger)" : "var(--success)",
-                            }}
-                          />
-                        </div>
-                        {balloonedMemory && memConfiguredLabel && (
-                          <div className="text-[11px] text-subtle tabular-nums text-right">
-                            配额上限 {memConfiguredLabel}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </button>
-                )}
-
-                {/* 4. Footer Links */}
-                <div className="flex items-center justify-between gap-2 pt-0.5 px-0.5">
-                  {status.job?.log ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 h-7 px-2 rounded-sm border-0 bg-transparent text-xs text-muted hover:text-strong hover:bg-hover transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                      onClick={() => {
-                        closePopover(false);
-                        setDetails(true);
-                      }}
-                    >
-                      <FileText size={12} strokeWidth={1.65} aria-hidden="true" />
-                      <span>操作详情</span>
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-sm border-0 bg-transparent text-xs font-medium text-ink hover:text-strong hover:bg-hover transition-colors duration-[60ms] cursor-[var(--control-cursor,default)]"
-                    onClick={() => {
-                      closePopover(false);
-                      openManagementPage("box-status");
-                    }}
-                  >
-                    <Box size={13} strokeWidth={1.6} className="text-muted" aria-hidden="true" />
-                    <span>环境状态与分享</span>
-                    <ArrowRight
-                      size={12}
-                      strokeWidth={1.65}
-                      className="text-muted"
-                      aria-hidden="true"
-                    />
-                  </button>
-                </div>
-              </m.div>
-            </>
-          )}
-        </AnimatePresence>
+        {/* Control Center Popover portaled outside header backdrop-filter root */}
+        <TonePortal>{popoverOverlay}</TonePortal>
       </div>
 
       {busy && <div className="progress-line" />}
-      <AnimatePresence>
-        {armorOpen && armorReport && (
-          <ArmorCenterModal
-            key="armor-center-modal"
-            report={armorReport}
-            refreshing={armorQuery.isFetching}
-            onRefresh={() => void armorQuery.refetch()}
-            onNavigate={navigateArmorRoute}
-            onClose={() => setArmorOpen(false)}
-          />
-        )}
-      </AnimatePresence>
     </header>
   );
 }

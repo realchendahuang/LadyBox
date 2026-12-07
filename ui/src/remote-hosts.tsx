@@ -12,7 +12,7 @@ import {
   setClientContext,
 } from "./client-context";
 import logo from "./logo.png";
-import { BTN_BASE, ERROR_BANNER } from "./panel-ui";
+import { BTN_BASE, BTN_PRIMARY, ERROR_BANNER } from "./panel-ui";
 import { useWorkbenchStore } from "./stores";
 import { useWindowVisibility } from "./window-visibility";
 
@@ -174,7 +174,7 @@ export function ClientRoot({ children }: ClientRootProps) {
   }, [windowVisible, sessionReady, isHealthyLocalConnected, refresh]);
 
   return (
-    <div className="client-shell h-screen flex flex-col min-w-0">
+    <div className="client-shell min-h-dvh h-dvh flex flex-col min-w-0 bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink,var(--dh-ink))]">
       {error && (
         <div
           className={`${ERROR_BANNER} client-error flex items-center gap-2.5 justify-between m-2.5 [:root[data-macos-titlebar='inline']_&]:mt-11 text-sm`}
@@ -192,8 +192,8 @@ export function ClientRoot({ children }: ClientRootProps) {
         </LocalEnvironment>
       ) : (
         !error && (
-          <div className="client-loading flex-1 flex items-center justify-center gap-2.5 text-muted text-base">
-            <LoaderCircle className="spin" size={18} aria-hidden="true" />
+          <div className="client-loading flex-1 flex items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-base">
+            <LoaderCircle className="spin" size={18} strokeWidth={1.5} aria-hidden="true" />
             正在连接 LadyBox…
           </div>
         )
@@ -354,24 +354,26 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
   if (waitingForLocal) {
     return (
       <div
-        className="client-loading flex-1 flex items-center justify-center gap-2.5 text-muted text-base"
+        className="client-loading flex-1 flex items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-base"
         role="status"
       >
-        <LoaderCircle className="spin" size={18} aria-hidden="true" />
+        <LoaderCircle className="spin" size={18} strokeWidth={1.5} aria-hidden="true" />
         正在打开 LadyBox 工作台…
       </div>
     );
   }
 
   return (
-    <main className="environment-picker tn-prose-cjk flex-1 min-w-0 overflow-auto grid place-items-center py-6 px-5 bg-paper">
-      <div className="w-[min(100%,460px)] px-7 py-[26px] border border-[var(--claude-border-strong)] rounded-xl bg-paper shadow-modal">
+    <main className="environment-picker bg-[var(--tone-bg)] tn-prose-cjk flex-1 min-w-0 overflow-auto grid place-items-center py-6 px-5">
+      <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] w-[min(100%,460px)] px-7 py-[26px] rounded-[var(--tone-radius-2xl,16px)]">
         <img className="environment-logo w-8 h-8 object-contain mb-3" src={logo} alt="" />
-        <h1 className="font-serif text-[20px] font-medium tracking-[-0.01em] mt-0 mb-1.5 text-strong">
+        <h1 className="text-[20px] font-semibold tracking-[-0.02em] mt-0 mb-1.5 text-[var(--tone-ink,var(--dh-ink))]">
           {localLost ? "重新连接本机工作台" : "本机工作台连接未完成"}
         </h1>
         {localStatus?.known && localStatus.available === false && !localStatus.service_running && (
-          <p className="text-sm leading-normal mt-0 mb-3.5 text-muted">本机运行组件不可用。</p>
+          <p className="text-sm leading-normal mt-0 mb-3.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+            本机运行组件不可用。
+          </p>
         )}
         {displayError && (
           <p className={ERROR_BANNER} role="alert">
@@ -381,7 +383,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
         <div className="environment-actions flex items-center flex-wrap gap-2 mt-3">
           <button
             type="button"
-            className={`${BTN_BASE} inline-flex items-center justify-center gap-1.5`}
+            className={`${BTN_PRIMARY} inline-flex items-center justify-center gap-1.5`}
             disabled={
               busy ||
               (localStatus?.available === false &&
@@ -390,7 +392,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
             }
             onClick={() => void connectLocal()}
           >
-            <Computer size={16} aria-hidden="true" />
+            <Computer size={16} strokeWidth={1.5} aria-hidden="true" />
             重新连接本机
           </button>
         </div>

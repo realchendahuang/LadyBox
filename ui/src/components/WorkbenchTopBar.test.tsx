@@ -103,11 +103,10 @@ describe("WorkbenchTopBar", () => {
     useOverlayStore.getState().reset();
   });
 
-  it("renders sidebar toggle, brand button, and sleeping pill with direct start action even without proxy", () => {
+  it("hides sidebar toggle while stopped, and renders brand button and sleeping pill with direct start action even without proxy", () => {
     const { props } = renderTopBar({ setupProxy: true });
 
-    fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
-    expect(props.onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /侧栏/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "LadyBox" }));
     expect(props.onBrandClick).toHaveBeenCalledTimes(1);
@@ -119,9 +118,15 @@ describe("WorkbenchTopBar", () => {
     expect(screen.getByRole("img", { name: "LadyBox 环境" })).toBeInTheDocument();
 
     fireEvent.click(pill);
-    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
+    const controlCenter = screen.getByRole("dialog", { name: "LadyBox 控制中心" });
+    expect(controlCenter).toBeInTheDocument();
+    expect(controlCenter).toHaveClass("dh-chrome-glass-elevated");
+    expect(document.querySelector("header.workbench-topbar")).toHaveClass("dh-chrome-glass-bar");
+    expect(document.querySelector("header.workbench-topbar")?.contains(controlCenter)).toBe(false);
     expect(screen.getAllByText("未启动").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Asia/Tokyo")).toBeInTheDocument();
+    const tzLabel = screen.getByText("Tokyo");
+    expect(tzLabel).toBeInTheDocument();
+    expect(tzLabel).toHaveAttribute("title", "Asia/Tokyo");
 
     fireEvent.click(screen.getByRole("button", { name: "启动" }));
     expect(props.onStart).toHaveBeenCalledTimes(1);
@@ -155,10 +160,11 @@ describe("WorkbenchTopBar", () => {
     expect(screen.getByText("离线模式")).toBeInTheDocument();
   });
 
-  it("renders runtime-only topbar browser button, healthy shield, region, live latency, and Control Center actions when running", () => {
+  it("renders runtime-only topbar browser button, sidebar toggle, healthy shield, region, live latency, and Control Center actions when running", () => {
     mockDelay.delayMs = 42;
     const { props } = renderTopBar({
       running: true,
+      showSidebarToggle: true,
       runtimeLabel: "运行中",
       boxMood: "ready_idle",
       browserTabCount: 2,
@@ -183,6 +189,10 @@ describe("WorkbenchTopBar", () => {
         job: { running: false },
       },
     });
+
+    // Workspace-only sidebar toggle
+    fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
+    expect(props.onToggleSidebar).toHaveBeenCalledTimes(1);
 
     // Runtime-only topbar browser button with tab count badge
     const topbarBrowserBtn = screen.getByRole("button", { name: "隔离浏览器（2 个标签页）" });
@@ -213,10 +223,11 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(screen.getByRole("button", { name: /Claude 账号/ }));
     expect(props.onOpenAccounts).toHaveBeenCalledTimes(1);
 
-    // Open safety panel from popover
+    // Open safety panel from popover -> lands directly on unified Safety Center checks tab
     fireEvent.click(pill);
     fireEvent.click(screen.getByRole("button", { name: /网络安全/ }));
     expect(useOverlayStore.getState().safetyOpen).toBe(true);
+    expect(useOverlayStore.getState().safetyTab).toBe("checks");
     expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
 
     // Reopen and navigate to full status page
@@ -241,15 +252,15 @@ describe("WorkbenchTopBar", () => {
     expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
   });
 
-  it("routes ArmorCenterModal projects/general/region actions to ProjectDialog and exact settings sections", () => {
+  it("opens unified Safety Center on overview tab when clicking topbar status pill", () => {
     const client = createAppQueryClient();
     const armorReport: ArmorReport = {
       total_score: 72,
-      max_achievable_score: 98,
+      max_achievable_score: 96,
       base_score: 60,
       base_max_score: 60,
       upgrade_score: 12,
-      upgrade_max_score: 38,
+      upgrade_max_score: 36,
       tier: "ready",
       summary_tag: "测试",
       platform_note: "",
@@ -266,23 +277,12 @@ describe("WorkbenchTopBar", () => {
         {
           id: "display_hardware",
           layer: "upgrade",
-          title: "浏览器与硬件高拟真",
+          title: "显示与硬件环境拟真",
           description: "标准分辨率",
-          earned_points: 2,
-          max_points: 6,
-          status: "partial",
+          earned_points: 0,
+          max_points: 4,
+          status: "available",
           evidence: "前往通用页",
-          action_route: "settings",
-        },
-        {
-          id: "timezone_locale",
-          layer: "upgrade",
-          title: "时区与地域一致",
-          description: "时区与语言",
-          earned_points: 4,
-          max_points: 8,
-          status: "partial",
-          evidence: "前往时区页",
           action_route: "settings",
         },
       ],
@@ -304,25 +304,12 @@ describe("WorkbenchTopBar", () => {
       </QueryClientProvider>,
     );
 
-    const armorBtn = screen.getByRole("button", { name: "安全评分：72/98 分" });
-    expect(armorBtn).toHaveTextContent("72/98 分");
+    const safetyPill = screen.getByRole("button", { name: "安全状态：需处理" });
+    expect(safetyPill).toHaveTextContent("需处理");
 
-    // projects -> opens ProjectDialog, NOT settings("resources")
-    fireEvent.click(armorBtn);
-    fireEvent.click(screen.getByRole("button", { name: /前往项目授权/ }));
-    expect(useOverlayStore.getState().projectDialog).toEqual({ path: "" });
-    expect(useWorkbenchStore.getState().settingsOpen).toBe(false);
-
-    // display_hardware -> opens settings("general")
-    fireEvent.click(armorBtn);
-    fireEvent.click(screen.getByRole("button", { name: /前往通用与显示/ }));
-    expect(useWorkbenchStore.getState().settingsOpen).toBe(true);
-    expect(useWorkbenchStore.getState().settingsSection).toBe("general");
-
-    // timezone_locale -> opens settings("region")
-    fireEvent.click(armorBtn);
-    fireEvent.click(screen.getByRole("button", { name: /前往语言与时区/ }));
-    expect(useWorkbenchStore.getState().settingsSection).toBe("region");
+    fireEvent.click(safetyPill);
+    expect(useOverlayStore.getState().safetyOpen).toBe(true);
+    expect(useOverlayStore.getState().safetyTab).toBe("overview");
   });
 
   it("displays active custom provider bridge status in topbar pill and Control Center row", () => {
@@ -413,13 +400,13 @@ describe("WorkbenchTopBar", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("formats safety score pill as score/max when max_achievable_score < 100 and score-only on full 100 scale", () => {
+  it("renders score-free status pills (已守护 / N 项建议 / 外网已拦截) instead of gaming score fractions", () => {
     const baseReport: ArmorReport = {
-      total_score: 68,
+      total_score: 72,
       max_achievable_score: 72,
       base_score: 60,
       base_max_score: 60,
-      upgrade_score: 8,
+      upgrade_score: 12,
       upgrade_max_score: 12,
       tier: "hardened",
       summary_tag: "离线模式",
@@ -428,44 +415,88 @@ describe("WorkbenchTopBar", () => {
       exit_country: "",
       exit_asn: "",
       exit_class: "",
-      timezone: "Asia/Shanghai",
-      browser_language: "zh-CN",
+      timezone: "Asia/Singapore",
+      browser_language: "en-US",
       concurrent_sessions: 1,
       generated_at: "2026-11-30T00:00:00Z",
-      base_modules: [],
+      base_modules: [
+        {
+          id: "airlock_protocol",
+          layer: "base",
+          title: "代理与协议隔离",
+          description: "零直连",
+          earned_points: 18,
+          max_points: 18,
+          status: "active",
+          evidence: "已就位",
+        },
+      ],
       upgrade_modules: [],
       active_alerts: [],
     };
 
-    const client = createAppQueryClient();
-    client.setQueryData(queryKeys.safety.armor(), baseReport);
-    const { unmount } = render(
-      <QueryClientProvider client={client}>
+    const okClient = createAppQueryClient();
+    okClient.setQueryData(queryKeys.safety.armor(), baseReport);
+    const { unmount: unmountOk } = render(
+      <QueryClientProvider client={okClient}>
         <WorkbenchTopBar {...buildProps()} />
       </QueryClientProvider>,
     );
 
-    const offlinePill = screen.getByRole("button", { name: "安全评分：68/72 分" });
-    expect(offlinePill).toHaveTextContent("68/72 分");
-    unmount();
+    const okPill = screen.getByRole("button", { name: "安全状态：已守护" });
+    expect(okPill).toHaveTextContent("已守护");
+    expect(okPill).not.toHaveTextContent("分");
+    unmountOk();
 
-    const fullClient = createAppQueryClient();
-    fullClient.setQueryData(queryKeys.safety.armor(), {
+    const blockedClient = createAppQueryClient();
+    blockedClient.setQueryData(queryKeys.safety.armor(), {
       ...baseReport,
-      total_score: 92,
-      max_achievable_score: 100,
-      upgrade_score: 32,
-      upgrade_max_score: 40,
+      tier: "ready",
+      block_hosting_asn: true,
+      active_alerts: [
+        {
+          code: "hosting_exit_blocked",
+          severity: "high",
+          title: "当前机房出口已被拦截",
+          detail: "已拦截",
+        },
+      ],
+    });
+    const { unmount: unmountBlocked } = render(
+      <QueryClientProvider client={blockedClient}>
+        <WorkbenchTopBar {...buildProps()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "安全状态：外网已拦截" })).toHaveTextContent(
+      "外网已拦截",
+    );
+    unmountBlocked();
+
+    const suggestionClient = createAppQueryClient();
+    suggestionClient.setQueryData(queryKeys.safety.armor(), {
+      ...baseReport,
+      tier: "solid",
+      upgrade_modules: [
+        {
+          id: "account_exit_escort",
+          layer: "upgrade",
+          title: "账号与出口协同防护",
+          description: "绑定节点",
+          earned_points: 4,
+          max_points: 8,
+          status: "partial",
+          evidence: "建议绑定专属节点",
+        },
+      ],
     });
     render(
-      <QueryClientProvider client={fullClient}>
+      <QueryClientProvider client={suggestionClient}>
         <WorkbenchTopBar {...buildProps()} />
       </QueryClientProvider>,
     );
-
-    const fullPill = screen.getByRole("button", { name: "安全评分：92 分" });
-    expect(fullPill).toHaveTextContent("92 分");
-    expect(fullPill).not.toHaveTextContent("92/100");
+    expect(screen.getByRole("button", { name: "安全状态：1 项建议" })).toHaveTextContent(
+      "1 项建议",
+    );
   });
 
   it("labels ballooned guest memory denominator as elastic pool with quota ceiling and omits label when fixed", () => {
@@ -530,5 +561,31 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "环境状态：运行中" }));
     expect(screen.getByText("2.0 GB / 8.0 GB")).toBeInTheDocument();
     expect(screen.queryByText(/弹性池/)).not.toBeInTheDocument();
+  });
+
+  it("renders subtle ⌘K command pill only when running and ready with onOpenCommandPalette", () => {
+    const onOpenCommandPalette = vi.fn();
+    const { unmount } = renderTopBar({ onOpenCommandPalette });
+    expect(screen.queryByRole("button", { name: "全局命令面板" })).not.toBeInTheDocument();
+    unmount();
+
+    renderTopBar({
+      running: true,
+      runtimeLabel: "运行中",
+      network: { mode: "open", label: "安全放行" },
+      status: {
+        ready: true,
+        vm_running: true,
+        workspace: "/workspace/demo",
+        projects: ["/workspace/demo"],
+        job: { running: false },
+      },
+      onOpenCommandPalette,
+    });
+
+    const cmdBtn = screen.getByRole("button", { name: "全局命令面板" });
+    expect(cmdBtn).toHaveTextContent("⌘K");
+    fireEvent.click(cmdBtn);
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
   });
 });

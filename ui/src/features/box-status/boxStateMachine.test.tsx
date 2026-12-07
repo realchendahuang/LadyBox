@@ -7,6 +7,7 @@ import { SetupProgress } from "../../setup-progress";
 import type { WorkbenchStatus } from "../../types/workbench";
 import * as boxShareCard from "./BoxShareCard";
 import { BoxStatusPage } from "./BoxStatusPage";
+import { getBoxTimePhase, getBoxWhisper, getShareCardWhisper } from "./boxAmbiance";
 import {
   LADY_BOX_ALL_ASSETS,
   LADY_BOX_ASSETS,
@@ -15,7 +16,7 @@ import {
   selectSpriteImage,
 } from "./boxAssets";
 import { deriveBoxState, LADY_BOX_PLAYFUL_ORDER, pickTapPose } from "./boxStateMachine";
-import { LadyBoxTerrarium } from "./LadyBoxTerrarium";
+import { LadyBoxTerrarium, resolveSelectedProxyNodeLabel } from "./LadyBoxTerrarium";
 
 function makeStatus(overrides: Partial<WorkbenchStatus> = {}): WorkbenchStatus {
   return {
@@ -222,10 +223,12 @@ describe("LadyBoxTerrarium", () => {
     expect(screen.getByText("已授权项目")).toBeInTheDocument();
     expect(screen.getByText("网络代理")).toBeInTheDocument();
     expect(screen.getByText("Japan · Tokyo")).toBeInTheDocument();
+    expect(screen.getByText("盒子里认真干活中")).toBeInTheDocument();
 
     const glassBtn = screen.getByRole("button", { name: /当前状态：/ });
     fireEvent.click(glassBtn);
     expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText("探头看看你～")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "LadyBox 隔离环境实时状态视窗" })).toHaveAttribute(
       "data-box-sprite",
       "peeking",
@@ -301,9 +304,9 @@ describe("LadyBoxTerrarium", () => {
     expect(screen.getByText("安全桥接 · Magpie 本机路由")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "切换预览" })).toBeNull();
     // Active custom provider bridge must use success stroke, never danger red
-    const dangerConduits = container.querySelectorAll('line[stroke="var(--danger)"]');
+    const dangerConduits = container.querySelectorAll('line[stroke="var(--tone-danger)"]');
     expect(dangerConduits).toHaveLength(0);
-    expect(container.querySelector('line[stroke="var(--success)"]')).not.toBeNull();
+    expect(container.querySelector('line[stroke="var(--tone-success)"]')).not.toBeNull();
   });
 
   it("suppresses tap spark burst when animateSprites is false", () => {
@@ -326,7 +329,7 @@ describe("LadyBoxTerrarium", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /当前状态：/ }));
-    expect(container.querySelector(".border-\\[var\\(--claude-clay\\)\\]\\/70")).toBeNull();
+    expect(container.querySelector(".border-\\[var\\(--tone-accent\\)\\]\\/70")).toBeNull();
   });
 
   it("hides browser tab pill when environment is stopped and renders it only while running", () => {
@@ -375,6 +378,77 @@ describe("LadyBoxTerrarium", () => {
     fireEvent.click(screen.getByRole("button", { name: /2 网页/ }));
     expect(onOpenBrowser).toHaveBeenCalledTimes(1);
   });
+
+  it("adapts time-of-day whispers and reacts with peeking sprite while dragging a Finder folder over the mail tray", () => {
+    expect(getBoxTimePhase(new Date(2026, 0, 1, 8, 0))).toBe("morning");
+    expect(getBoxTimePhase(new Date(2026, 0, 1, 14, 0))).toBe("afternoon");
+    expect(getBoxTimePhase(new Date(2026, 0, 1, 19, 0))).toBe("evening");
+    expect(getBoxTimePhase(new Date(2026, 0, 1, 23, 30))).toBe("night");
+    expect(getBoxWhisper("sleeping", "night")).toContain("夜深");
+    expect(getShareCardWhisper("ready_idle", "night")).not.toContain("轻敲");
+
+    const derived = deriveBoxState({
+      status: makeStatus({ vm_running: false, ready: false }),
+      network: { mode: "stopped", label: "环境已停止" },
+    });
+    const client = createAppQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AppearanceProvider>
+          <LadyBoxTerrarium
+            derived={derived}
+            runtimeLabel="未启动"
+            projects={[]}
+            compact
+            dragProjectHover
+            animateSprites={false}
+          />
+        </AppearanceProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("region", { name: "LadyBox 隔离环境实时状态视窗" })).toHaveAttribute(
+      "data-box-sprite",
+      "peeking",
+    );
+    expect(screen.getByText("松手投递到盒子里")).toBeInTheDocument();
+    expect(screen.getByText("松手就能递进盒子里啦")).toBeInTheDocument();
+  });
+
+  it("renders Option A borderless centerpiece stage with Liquid Glass wake pill and zero outer card box", () => {
+    const onWakeStart = vi.fn();
+    const derived = deriveBoxState({
+      status: makeStatus({ vm_running: false, ready: false }),
+      network: { mode: "stopped", label: "环境已停止" },
+    });
+    const client = createAppQueryClient();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <AppearanceProvider>
+          <LadyBoxTerrarium
+            derived={derived}
+            runtimeLabel="未启动"
+            projects={["/Users/demo/LadyBox"]}
+            compact
+            animateSprites={false}
+            onWakeStart={onWakeStart}
+          />
+        </AppearanceProvider>
+      </QueryClientProvider>,
+    );
+
+    const stage = screen.getByRole("region", { name: "LadyBox 隔离环境实时状态视窗" });
+    expect(stage.className).toContain("bg-transparent");
+    expect(stage.className).toContain("border-0");
+    expect(stage.className).not.toContain("dh-card");
+    expect(container.querySelector('svg[viewBox="0 0 240 248"]')).toBeNull();
+
+    const wakeText = screen.getByText("轻点唤醒");
+    expect(wakeText.closest("[data-tone-glass-surface='true']")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "启动隔离环境" }));
+    expect(onWakeStart).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("SetupProgress & BoxStatusPage regressions", () => {
@@ -398,8 +472,8 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
 
     const currentStep = screen.getByText("系统软件").closest("li");
     expect(currentStep).toHaveAttribute("data-stage-state", "failed");
-    expect(currentStep?.className).toContain("border-danger");
-    expect(currentStep?.className).toContain("text-danger");
+    expect(currentStep?.className).toContain("--tone-danger");
+    expect(currentStep?.className).toContain("--tone-danger-ink");
 
     fireEvent.click(screen.getByRole("button", { name: "配置代理" }));
     expect(onConfigureProxy).toHaveBeenCalledTimes(1);
@@ -598,5 +672,71 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
     } finally {
       useWorkbenchStore.getState().reset();
     }
+  });
+
+  it("resolves 24-char hex proxy.selected against sources[].nodes[] and renders configured CPU/memory quota cleanly when stopped", () => {
+    const hexId = "b10fc77cb493698307f59786";
+    expect(resolveSelectedProxyNodeLabel({ selected: hexId })).toBe("已选代理节点");
+    expect(
+      resolveSelectedProxyNodeLabel({
+        selected: hexId,
+        sources: [{ id: "s1", name: "Sub", nodes: [{ id: hexId, name: "BWG Reality" }] }],
+      }),
+    ).toBe("BWG Reality");
+
+    const client = createAppQueryClient();
+    client.setQueryData(["ladybox", "environment", "resources"], {
+      running: false,
+      automatic: true,
+      cpus: 4,
+      memory_gib: 8,
+      runtime: "vz",
+    });
+    client.setQueryData(["ladybox", "proxy"], {
+      active: true,
+      selected: hexId,
+      port: 17896,
+      sources: [{ id: "s1", name: "Sub", nodes: [{ id: hexId, name: "BWG Reality" }] }],
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <AppearanceProvider>
+          <BoxStatusPage
+            status={makeStatus({ vm_running: false, ready: false, location: undefined })}
+            proxy={{
+              active: true,
+              selected: hexId,
+              port: 17896,
+              sources: [{ id: "s1", name: "Sub", nodes: [{ id: hexId, name: "BWG Reality" }] }],
+            }}
+            network={{ mode: "stopped", label: "环境已停止" }}
+            runtimeLabel="未启动"
+            setupProxy={false}
+            projects={["/Users/demo/LadyBox"]}
+            projectGroups={[]}
+            browserTabs={[]}
+            claudeProfiles={{ accounts: [] } as never}
+            windowVisible={false}
+            onBackToWorkspace={vi.fn()}
+            onStartEnvironment={vi.fn().mockResolvedValue(undefined)}
+            onStopEnvironment={vi.fn().mockResolvedValue(undefined)}
+            onOpenProject={vi.fn()}
+            onOpenBrowser={vi.fn().mockResolvedValue(undefined)}
+            onOpenSafety={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onOpenAccounts={vi.fn()}
+            onNotify={vi.fn()}
+          />
+        </AppearanceProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("节点 · BWG Reality")).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(hexId))).toBeNull();
+    expect(screen.getByText(":17896")).toBeInTheDocument();
+    expect(screen.getByText("4 核 CPU · 8.0 GB 内存")).toBeInTheDocument();
+    expect(screen.getByText("自动配额")).toBeInTheDocument();
+    expect(screen.queryByText(/CPU —/)).toBeNull();
   });
 });

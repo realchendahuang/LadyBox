@@ -30,7 +30,7 @@ describe("resolveRemoteCanvasBackground", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     const container = document.createElement("div");
     document.body.appendChild(container);
-    expect(resolveRemoteCanvasBackground(container)).toBe("#262624");
+    expect(resolveRemoteCanvasBackground(container)).toBe("#09090b");
     container.remove();
   });
 
@@ -43,7 +43,7 @@ describe("resolveRemoteCanvasBackground", () => {
     });
     const container = document.createElement("div");
     document.body.appendChild(container);
-    expect(resolveRemoteCanvasBackground(container)).toBe("#faf9f5");
+    expect(resolveRemoteCanvasBackground(container)).toBe("#ffffff");
     container.remove();
   });
 
@@ -55,7 +55,7 @@ describe("resolveRemoteCanvasBackground", () => {
     });
     const container = document.createElement("div");
     document.body.appendChild(container);
-    expect(resolveRemoteCanvasBackground(container)).toBe("#262624");
+    expect(resolveRemoteCanvasBackground(container)).toBe("#09090b");
     container.remove();
   });
 });

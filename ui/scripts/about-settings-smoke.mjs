@@ -30,7 +30,7 @@ for (const platform of ["darwin"]) {
   try {
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "关于", exact: true }).click();
-    const about = page.getByRole("region", { name: "关于 Lady Box", exact: true });
+    const about = page.getByRole("region", { name: "关于 LadyBox", exact: true });
     await about.getByText("0.1.7", { exact: true }).waitFor();
     await about.getByText("aaaaaaaaaaaa", { exact: true }).waitFor();
     assert.equal(checks, 0, "opening About must not trigger an online check");

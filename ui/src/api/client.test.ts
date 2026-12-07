@@ -161,6 +161,7 @@ describe("api & native client", () => {
       return (
         error instanceof ApiError &&
         error.status === 409 &&
+        error.code === "busy" &&
         error.recovery === "wait_job" &&
         error.message === "另一个操作正在执行，请稍后再试"
       );

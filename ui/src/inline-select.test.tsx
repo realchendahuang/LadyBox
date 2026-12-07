@@ -103,12 +103,17 @@ describe("InlineSelect", () => {
     fireEvent.click(toggleBtn);
 
     const listbox = screen.getByRole("listbox", { name: "默认模型选项" });
+    expect(listbox).toHaveClass("dh-chrome-glass");
     expect(listbox.className).toContain("font-mono");
     expect(listbox.className).toContain("text-xs");
     expect(screen.getByText("接口返回")).toBeInTheDocument();
     expect(screen.getByText("预设参考")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("option", { name: "group/deepseek-v4.1-flash" }));
+    const firstOption = screen.getByRole("option", { name: "group/deepseek-v4.1-flash" });
+    fireEvent.keyDown(firstOption, { key: "Enter", keyCode: 229 });
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    fireEvent.click(firstOption);
     expect(onValueChange).toHaveBeenCalledWith("group/deepseek-v4.1-flash");
   });
 });

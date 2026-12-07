@@ -1,10 +1,11 @@
 import { TerminalSquare } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { AgentIcon } from "./agent-icon";
+import { ToneGlassSurface, TonePortal } from "./components/tone";
 import { isKeyboardModality } from "./focus-modality";
 import { animatePopover } from "./motion";
-import { BTN_MENU_ITEM } from "./panel-ui";
+import { BTN_MENU_ITEM, GLASS_ELEVATED } from "./panel-ui";
+import { useNativeOverlayMask } from "./stores/native-overlay";
 
 export type TerminalKindChoice = "shell" | "claude";
 
@@ -25,6 +26,8 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
   const close = useRef(onClose);
   const [coords, setCoords] = useState({ top: -9999, left: -9999 });
   close.current = onClose;
+
+  useNativeOverlayMask(Boolean(choice));
 
   useLayoutEffect(() => {
     const node = menu.current;
@@ -65,6 +68,7 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
       if (!node.contains(target) && !anchor.contains(target)) dismiss(false);
     };
     const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();
@@ -103,37 +107,40 @@ export function TerminalMenu({ choice, busy = false, onClose, onSelect }: Termin
     };
   }, [choice]);
 
-  return createPortal(
-    <div
-      ref={menu}
-      id="terminal-create-menu"
-      tabIndex={-1}
-      className="menu terminal-create-menu fixed z-40 min-w-[164px] w-max max-w-[calc(100vw-16px)] bg-paper dark:bg-chrome border border-ds-card-border rounded-md p-1.5 shadow-popover text-ink focus:outline-none [&>button>svg]:text-muted [&>button>svg]:flex-none"
-      style={{ top: coords.top, left: coords.left }}
-      role="menu"
-      aria-label="新建终端"
-    >
-      <button
-        type="button"
-        className={BTN_MENU_ITEM}
-        role="menuitem"
-        disabled={busy}
-        onClick={() => onSelect("shell")}
+  return (
+    <TonePortal>
+      <ToneGlassSurface
+        ref={menu}
+        id="terminal-create-menu"
+        tabIndex={-1}
+        variant="elevated"
+        rounded="lg"
+        className={`menu terminal-create-menu ${GLASS_ELEVATED} fixed z-40 min-w-[164px] w-max max-w-[calc(100vw-16px)] p-1 focus:outline-none [&>button>svg]:text-[var(--tone-ink-muted)] [&>button>svg]:flex-none`}
+        style={{ top: coords.top, left: coords.left }}
+        role="menu"
+        aria-label="新建终端"
       >
-        <TerminalSquare size={14} />
-        普通终端
-      </button>
-      <button
-        type="button"
-        className={BTN_MENU_ITEM}
-        role="menuitem"
-        disabled={busy}
-        onClick={() => onSelect("claude")}
-      >
-        <AgentIcon size={14} />
-        Claude 终端
-      </button>
-    </div>,
-    document.body,
+        <button
+          type="button"
+          className={BTN_MENU_ITEM}
+          role="menuitem"
+          disabled={busy}
+          onClick={() => onSelect("shell")}
+        >
+          <TerminalSquare size={14} strokeWidth={1.5} />
+          普通终端
+        </button>
+        <button
+          type="button"
+          className={BTN_MENU_ITEM}
+          role="menuitem"
+          disabled={busy}
+          onClick={() => onSelect("claude")}
+        >
+          <AgentIcon size={14} />
+          Claude 终端
+        </button>
+      </ToneGlassSurface>
+    </TonePortal>
   );
 }

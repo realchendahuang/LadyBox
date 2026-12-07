@@ -37,6 +37,7 @@ export function useBrowserActions({
   onOpenSettingsSection,
 }: UseBrowserActionsOptions) {
   const setManagementPage = useWorkbenchStore((state) => state.setManagementPage);
+  const openSettings = useWorkbenchStore((state) => state.openSettings);
   const setBrowserDrawerOpen = useIdeStore((state) => state.setBrowserDrawerOpen);
 
   const setTabs = useWorkspaceStore((state) => state.setTabs);
@@ -147,9 +148,15 @@ export function useBrowserActions({
   const openBrowserSettings = useCallback(
     (section = "general") => {
       onOpenSettingsSection?.(section);
-      setManagementPage("browser-settings");
+      const intentMap: Record<string, string> = {
+        privacy: "browser.privacy",
+        extensions: "browser.extensions",
+        appearance: "browser.tabLayout",
+        about: "browser.about",
+      };
+      openSettings("browser", intentMap[section] || "");
     },
-    [onOpenSettingsSection, setManagementPage],
+    [onOpenSettingsSection, openSettings],
   );
 
   const openInternalPage = useCallback(

@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Activity } from "lucide-react";
+import { Activity, Power } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { useControlWSConnected } from "./api/control-ws";
@@ -7,7 +7,7 @@ import { queryKeys } from "./api/query-client";
 import { ResourceEquipmentBay } from "./features/resources/ResourceEquipmentBay";
 import { SettingsGroup } from "./features/settings/SettingsPrimitives";
 import { m, SPRING_SNAPPY } from "./motion";
-import { ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
+import { ERROR_BANNER, isImeComposing, useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import { type ConfirmDialogOptions, type ConfirmDialogResult, useWorkbenchStore } from "./stores";
 
@@ -62,6 +62,7 @@ export interface ResourceSettingsProps {
     job?: { running?: boolean };
   };
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
+  onStopEnvironment?: () => void | Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -78,7 +79,12 @@ function getErrorMessage(error: unknown): string {
 }
 
 /** Configures guest VM memory/CPU limits via interactive equipment cards and displays live telemetry. */
-export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceSettingsProps) {
+export function ResourceSettings({
+  status,
+  onConfirm,
+  onStopEnvironment,
+  onDirtyChange,
+}: ResourceSettingsProps) {
   const activeQueryClient = useActiveQueryClient();
   const [actionError, setActionError] = useState("");
   const [draft, setDraft] = useState<ResourceAllocationDraft | null>(null);
@@ -170,15 +176,30 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     activeQueryClient,
   );
 
-  const applyMutation = useMutation<unknown, Error, void>(
+  const applyMutation = useMutation<unknown, Error, ResourceAllocationDraft | undefined>(
     {
-      mutationFn: () =>
+      mutationFn: (allocation) =>
         unwrapApi(
-          apiClient.POST("/api/environment/resources", { body: {} }),
+          apiClient.POST("/api/environment/resources", {
+            body: allocation
+              ? {
+                  allocation: {
+                    automatic: allocation.automatic,
+                    memory_gib: allocation.memory_gib === "" ? undefined : allocation.memory_gib,
+                    cpus: allocation.cpus === "" ? undefined : allocation.cpus,
+                  },
+                  restart: true,
+                }
+              : {},
+          }),
           "/environment/resources",
           "POST",
         ),
-      onSuccess: () => setActionError(""),
+      onSuccess: () => {
+        setActionError("");
+        setSaved(true);
+        void activeQueryClient.invalidateQueries({ queryKey: queryKeys.environment.resources() });
+      },
       onError: (failure) => setActionError(getErrorMessage(failure)),
     },
     activeQueryClient,
@@ -195,13 +216,28 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
     if (
       !(await onConfirm({
         title: "重启并应用已保存的资源配置？",
-        body: "正在运行的命令会结束，浏览器会重启。请先保存内容；项目文件和登录数据保留。手动暂停的网络仍保持暂停。",
+        body: "运行中的命令将中断，项目文件与登录数据保留。",
         confirm: "重启并应用",
       }))
     ) {
       return;
     }
-    applyMutation.mutate();
+    applyMutation.mutate(undefined);
+  };
+
+  const saveAndRestart = async () => {
+    if (!draft) return;
+    if (
+      !(await onConfirm({
+        title: "保存算力配额并立即重启环境？",
+        body: "运行中的命令将中断，新配额会在环境重启后立即生效，项目文件与登录数据保留。",
+        confirm: "保存并重启",
+      }))
+    ) {
+      return;
+    }
+    setSaved(false);
+    applyMutation.mutate(draft);
   };
 
   const rawObservation = data?.observation;
@@ -308,19 +344,32 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
       : null;
 
   return (
-    <div className="resource-settings space-y-7">
+    <div className="resource-settings tn-prose-cjk space-y-7">
       <section className="settings-group" aria-label="计算资源">
         <div className="flex items-center justify-between gap-2 px-1 mb-3 min-h-[22px]">
-          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">算力配置</h3>
+          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+            算力配置
+          </h3>
           {data?.runtime && (
-            <span className="text-2xs font-mono uppercase tracking-[0.04em] text-subtle">
+            <span className="text-2xs font-mono uppercase tracking-[0.04em] text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
               {data.runtime}
             </span>
           )}
         </div>
 
         {ready && draft && data ? (
-          <form className="resource-allocation m-0" onSubmit={save}>
+          <form
+            className="resource-allocation m-0"
+            onSubmit={save}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                (event.nativeEvent.isComposing || isImeComposing(event))
+              ) {
+                event.preventDefault();
+              }
+            }}
+          >
             <ResourceEquipmentBay
               data={data}
               draft={draft}
@@ -331,11 +380,12 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
               onEdit={edit}
               onReset={reset}
               onApplyRestart={() => void apply()}
+              onSaveAndRestart={() => void saveAndRestart()}
             />
           </form>
         ) : (
           <div
-            className="rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] px-5 py-6 text-xs text-muted"
+            className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-6 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
             role="status"
           >
             {resourceError ? "读取失败" : "读取算力配置中…"}
@@ -348,37 +398,57 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
           title="实时负载"
           ariaLabel="运行状态"
           action={
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
-              <Activity size={12} strokeWidth={1.65} aria-hidden="true" />
-              运行中
-            </span>
+            <div className="inline-flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tone-success-ink,var(--dh-success-ink))]">
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))] shrink-0"
+                  aria-hidden="true"
+                />
+                <Activity size={12} strokeWidth={1.5} aria-hidden="true" />
+                运行中
+              </span>
+              {onStopEnvironment && (
+                <button
+                  type="button"
+                  className="tone-press dh-press inline-flex items-center gap-1 h-7 px-3 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:border-[var(--tone-danger-border)] hover:enabled:text-[var(--tone-danger-ink)] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] transition-colors cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default"
+                  disabled={Boolean(status.job?.running)}
+                  title="手动停止虚拟机，释放内存与 CPU"
+                  onClick={() => void onStopEnvironment()}
+                >
+                  <Power size={12} strokeWidth={1.5} aria-hidden="true" />
+                  <span>停止虚拟机</span>
+                </button>
+              )}
+            </div>
           }
         >
-          <div className="grid grid-cols-3 max-[640px]:grid-cols-1 divide-x max-[640px]:divide-x-0 max-[640px]:divide-y divide-ds-hairline">
+          <div className="grid grid-cols-3 max-[640px]:grid-cols-1 divide-x max-[640px]:divide-x-0 max-[640px]:divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))]">
             <div className="px-5 py-4 min-w-0 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 <span>内存用量</span>
                 {memPct !== null && (
-                  <span className="font-mono tabular-nums text-subtle">{memPct}%</span>
+                  <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                    {memPct}%
+                  </span>
                 )}
               </div>
-              <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+              <div className="font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
                 {usedMemBytes !== null && guest
                   ? ballooned
                     ? `已用 ${formatGb(usedMemBytes)}`
                     : `${formatGb(usedMemBytes)} / ${formatGb(guest.total_bytes)}`
                   : "采样中…"}
               </div>
-              <div className="h-1.5 w-full rounded-full bg-chrome-dark overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
                 <m.div
-                  className="h-full rounded-full bg-[linear-gradient(90deg,var(--claude-mineral),var(--claude-clay))]"
+                  className="h-full rounded-full bg-[var(--tone-primary,var(--dh-primary))]"
                   animate={{ width: `${memPct ?? 0}%` }}
                   transition={SPRING_SNAPPY}
                 />
               </div>
               {ballooned && guest && configuredMemBytes && (
                 <div
-                  className="text-xs text-subtle tabular-nums leading-[1.45]"
+                  className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] font-sans tone-tabular dh-tabular tabular-nums leading-[1.45]"
                   title={`已用 ${formatGb(usedMemBytes ?? undefined)} / 当前弹性池 ${formatGb(guest.total_bytes)}（上限 ${formatGb(configuredMemBytes)}）`}
                 >
                   当前弹性池 {formatGb(guest.total_bytes)}（上限 {formatGb(configuredMemBytes)}）
@@ -387,18 +457,20 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
             </div>
 
             <div className="px-5 py-4 min-w-0 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 <span>CPU 负载</span>
                 {observation?.cpus && (
-                  <span className="font-mono tabular-nums text-subtle">{observation.cpus} 核</span>
+                  <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                    {observation.cpus} 核
+                  </span>
                 )}
               </div>
-              <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+              <div className="font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
                 {cpuPct !== null ? `${cpuPct}%` : "采样中…"}
               </div>
-              <div className="h-1.5 w-full rounded-full bg-chrome-dark overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
                 <m.div
-                  className="h-full rounded-full bg-[var(--claude-clay)]"
+                  className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))]"
                   animate={{ width: `${cpuPct ?? 0}%` }}
                   transition={SPRING_SNAPPY}
                 />
@@ -406,8 +478,10 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
             </div>
 
             <div className="px-5 py-4 min-w-0 space-y-2">
-              <div className="text-xs text-muted">当前生效配额</div>
-              <div className="font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+              <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                当前生效配额
+              </div>
+              <div className="font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
                 {[
                   formatGb(data.configured_memory_bytes),
                   Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "",
@@ -415,17 +489,27 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }: ResourceS
                   .filter(Boolean)
                   .join(" · ")}
               </div>
-              {data.restart_required && <div className="text-xs text-subtle">待重启生效</div>}
+              {data.restart_required && (
+                <div className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                  待重启生效
+                </div>
+              )}
             </div>
           </div>
 
           {(guest?.oom_kills ?? 0) > 0 && (
-            <p className="m-0 px-5 py-2.5 text-xs text-warning" role="status">
+            <p
+              className="m-0 px-5 py-2.5 text-xs text-[var(--tone-warning-ink,var(--dh-warning-ink))] font-sans tone-tabular dh-tabular tabular-nums"
+              role="status"
+            >
               累计因内存不足被中止 {guest?.oom_kills} 次
             </p>
           )}
           {(observation?.pressure || observation?.host_pressure) && (
-            <p className="m-0 px-5 py-2.5 text-xs text-muted" role="status">
+            <p
+              className="m-0 px-5 py-2.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+              role="status"
+            >
               {observation.host_pressure ? "宿主机内存紧张" : "隔离环境内存紧张"}
             </p>
           )}

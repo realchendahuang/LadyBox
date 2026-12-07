@@ -34,7 +34,7 @@ export function mountDesktopApp(container: HTMLElement | null): void {
           <Suspense
             fallback={
               <div
-                className="client-loading h-dvh grid place-items-center text-muted text-sm"
+                className="client-loading bg-[var(--tone-bg)] min-h-dvh h-dvh grid place-items-center text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-[length:var(--tone-text-base,var(--dh-text-base))]"
                 role="status"
               >
                 正在打开工作台…

@@ -12,6 +12,12 @@ import {
   useAppearanceStore,
 } from "./stores";
 
+export {
+  GLASS_CLARITY_OPTIONS,
+  TONE_GLASS_CLARITY_OPTIONS,
+  type ToneGlassClarity,
+} from "./appearance-state";
+
 export interface AppearanceContextValue {
   appearance: AppearanceConfig;
   theme: ThemeConfig;
@@ -135,11 +141,20 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
       document,
     );
     if (nativeAvailable()) {
-      void native("appearance", payload as unknown as Record<string, unknown>).catch(() => {
-        useAppearanceStore
-          .getState()
-          .setError("外观已应用到工作台，原生窗口未能同步，请重新打开 LadyBox。");
-      });
+      void native("appearance", payload as unknown as Record<string, unknown>)
+        .then(() => {
+          if (typeof globalThis.matchMedia === "function") {
+            const matchedDark = globalThis.matchMedia("(prefers-color-scheme: dark)").matches;
+            if (useAppearanceStore.getState().systemDark !== matchedDark) {
+              useAppearanceStore.getState().setSystemDark(matchedDark);
+            }
+          }
+        })
+        .catch(() => {
+          useAppearanceStore
+            .getState()
+            .setError("外观已应用到工作台，原生窗口未能同步，请重新打开 LadyBox。");
+        });
     }
   }, [value.appearance, systemDark, systemReduced]);
 

@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Puzzle, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ExternalLink, Puzzle, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { api, uploadFile } from "./api";
 import { queryKeys } from "./api/query-client";
-import { BTN_BASE, BTN_PRIMARY } from "./panel-ui";
-import { getClientContext } from "./stores";
+import { TONE_ICON_STROKE, ToneSwitch } from "./components/tone";
+import { BTN_ICON, BTN_QUIET, BTN_QUIET_DANGER, BTN_SM_PRIMARY, ERROR_BANNER } from "./panel-ui";
+import { getClientContext, useWorkspaceStore } from "./stores";
 
 export interface BrowserExtensionItem {
   id: string;
@@ -43,15 +44,8 @@ export interface BrowserExtensionsProps {
   onOpenPage: (page: { url?: string; kind?: string; id?: string }) => Promise<unknown> | unknown;
   onInternal: (mode: string, id?: string) => Promise<unknown> | unknown;
   onConfirm: (options: ConfirmExtensionOptions) => Promise<boolean>;
+  embedded?: boolean;
 }
-
-const PILL_BTN_CLASS =
-  "inline-flex items-center justify-center gap-1.5 px-3.5 py-[5px] min-h-control-md text-sm font-[450] border border-ds-card-border rounded-pill bg-paper text-ink whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover hover:enabled:border-line disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1";
-
-const PILL_PRIMARY_CLASS =
-  "primary inline-flex items-center justify-center gap-1.5 px-3.5 py-[5px] min-h-control-md text-sm font-medium border border-button rounded-pill bg-button text-button-ink whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-[color-mix(in_srgb,var(--button)_86%,var(--button-ink))] hover:enabled:border-transparent disabled:opacity-100 disabled:bg-[color-mix(in_srgb,var(--button)_14%,var(--chrome))] disabled:border-[color-mix(in_srgb,var(--button)_22%,var(--line))] disabled:text-[color-mix(in_srgb,var(--ink)_70%,var(--paper))] disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1";
-
-const CARD_CLASS = "border border-ds-card-border rounded-lg bg-ds-card px-4 py-3.5 mt-2.5 min-w-0";
 
 function Permissions({
   item,
@@ -61,29 +55,38 @@ function Permissions({
   expanded?: boolean;
 }) {
   const permissions = [...(item.permissions || []), ...(item.hostPermissions || [])];
+  if (!expanded && permissions.length === 0) return null;
   return (
     <details
-      className="extension-permissions my-2 text-muted text-[11.5px]"
+      className="extension-permissions mt-2 text-[var(--tone-ink-muted)] text-xs"
       open={expanded || undefined}
     >
-      <summary className="cursor-[var(--control-cursor,default)] text-strong py-0.5 tabular-nums">
+      <summary className="cursor-[var(--control-cursor,pointer)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] py-0.5 font-sans tone-tabular tabular-nums select-none">
         权限与网站访问{permissions.length ? `（${permissions.length}）` : ""}
       </summary>
       {permissions.length ? (
-        <ul className="my-1.5 pl-[18px] max-h-[150px] overflow-auto break-words leading-[1.5] list-disc">
+        <ul className="my-1.5 pl-4 max-h-[140px] overflow-auto break-words leading-[1.55] list-disc text-[11.5px]">
           {permissions.map((value) => (
             <li key={value}>{value}</li>
           ))}
         </ul>
       ) : (
-        <p>未声明额外权限。</p>
+        <p className="my-1 text-[11.5px]">无额外权限</p>
       )}
     </details>
   );
 }
 
-export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: BrowserExtensionsProps) {
+export function BrowserExtensions({
+  onOpenPage,
+  onInternal,
+  onConfirm,
+  embedded = false,
+}: BrowserExtensionsProps) {
   const queryClient = useQueryClient();
+  const browserCapabilities = useWorkspaceStore((state) => state.browser.capabilities);
+  const supportsInternalPages = browserCapabilities?.internalPages !== false;
+  const supportsExtensions = browserCapabilities?.extensions !== false;
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState("");
   const [preview, setPreview] = useState<ExtensionPreview | null>(null);
@@ -97,6 +100,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
   const {
     data: items = null,
     error: listError,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: extensionsKey,
@@ -182,7 +186,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
       mode === "remove" &&
       !(await onConfirm({
         title: "移除此扩展？",
-        body: "扩展将从 LadyBox 浏览器中移除，且不可撤销（如需恢复请重新上传扩展包）。",
+        body: "移除后需重新上传 ZIP 包恢复。",
         confirm: "移除扩展",
         danger: true,
       }))
@@ -212,30 +216,73 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
   const error = actionError || (listError instanceof Error ? listError.message : "");
 
   return (
-    <div className="browser-extensions">
-      <div className="browser-setting-actions flex items-center flex-wrap gap-2">
-        <button
-          type="button"
-          className={PILL_PRIMARY_CLASS}
-          disabled={Boolean(busy || preview)}
-          onClick={() => file.current?.click()}
-        >
-          <Upload size={14} />
-          添加 ZIP 扩展
-        </button>
-        <button
-          type="button"
-          className={PILL_BTN_CLASS}
-          aria-label="刷新扩展"
-          disabled={Boolean(busy)}
-          onClick={() => {
-            setActionError("");
-            void refetch();
-          }}
-        >
-          <RefreshCw size={14} />
-        </button>
+    <div className={`browser-extensions ${embedded ? "px-5 py-4 space-y-3" : "space-y-3"}`}>
+      {/* Top action bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-[var(--tone-ink-muted)] font-sans tone-tabular tabular-nums">
+          {items === null ? "正在读取扩展…" : `已安装 ${items.length} 个扩展`}
+        </span>
+        <div className="flex items-center flex-wrap gap-1.5">
+          {supportsExtensions && (
+            <>
+              <button
+                type="button"
+                className={`${BTN_SM_PRIMARY} h-8 px-3`}
+                disabled={Boolean(busy || preview)}
+                onClick={() => file.current?.click()}
+              >
+                <Upload size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                <span>添加 ZIP 扩展</span>
+              </button>
+              <button
+                type="button"
+                className={`${BTN_QUIET} h-8 px-2.5`}
+                onClick={() =>
+                  void onOpenPage({ url: "https://chromewebstore.google.com/", kind: "web" })
+                }
+              >
+                <ExternalLink size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                <span>扩展商店</span>
+              </button>
+            </>
+          )}
+          {supportsInternalPages && (
+            <button
+              type="button"
+              className={`${BTN_QUIET} h-8 px-2.5`}
+              onClick={() => void onInternal("extensions")}
+            >
+              <ExternalLink size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+              <span>Chromium 管理页</span>
+            </button>
+          )}
+          {supportsExtensions && (
+            <button
+              type="button"
+              className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-8 h-8 min-h-8 rounded-md`}
+              aria-label="刷新扩展"
+              title="刷新扩展列表"
+              disabled={Boolean(busy)}
+              onClick={() => {
+                setActionError("");
+                void refetch();
+              }}
+            >
+              <RefreshCw
+                size={13.5}
+                strokeWidth={TONE_ICON_STROKE}
+                className={isFetching ? "spin" : ""}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+        </div>
       </div>
+
+      {!supportsExtensions && (
+        <p className="text-xs text-[var(--tone-ink-muted)] m-0">当前浏览器模式暂不支持 ZIP 扩展</p>
+      )}
+
       <input
         ref={file}
         type="file"
@@ -244,22 +291,45 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
         onChange={select}
         aria-label="选择扩展 ZIP"
       />
+
       {error && (
-        <p className="browser-settings-error text-danger text-sm my-1" role="alert">
+        <div className={`${ERROR_BANNER} mt-0`} role="alert">
           {error}
+        </div>
+      )}
+
+      {busy === "upload" && (
+        <p role="status" className="text-xs text-[var(--tone-ink-muted)] m-0">
+          正在读取并校验扩展包…
         </p>
       )}
-      {busy === "upload" && <p role="status">正在读取扩展包…</p>}
+
+      {/* Pending install confirmation card */}
       {preview && (
-        <section className={`extension-install-preview ${CARD_CLASS}`} aria-label="确认扩展安装">
-          <h3 className="text-base font-[550] m-0 text-strong">确认安装 {preview.name}</h3>
-          <p>版本 {preview.version}</p>
-          {preview.description && <p>{preview.description}</p>}
+        <section
+          className="extension-install-preview rounded-xl border border-[var(--tone-accent-border)] bg-[var(--tone-accent-soft)]/50 p-4 space-y-2.5"
+          aria-label="确认扩展安装"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="m-0 text-sm font-semibold text-[var(--tone-ink)]">
+              确认安装 {preview.name}
+            </h4>
+            {preview.version && (
+              <span className="px-2 py-0.5 rounded-full bg-[var(--tone-bg-surface)] border border-[var(--tone-border)] text-[11px] font-sans tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+                v{preview.version}
+              </span>
+            )}
+          </div>
+          {preview.description && (
+            <p className="m-0 text-xs text-[var(--tone-ink-muted)] leading-relaxed">
+              {preview.description}
+            </p>
+          )}
           <Permissions item={preview} expanded />
-          <div className="browser-setting-actions flex items-center flex-wrap gap-2">
+          <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
-              className={PILL_PRIMARY_CLASS}
+              className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
               disabled={Boolean(busy)}
               onClick={() => void act("install")}
             >
@@ -267,7 +337,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
             </button>
             <button
               type="button"
-              className={PILL_BTN_CLASS}
+              className={`${BTN_QUIET} h-8 px-3`}
               disabled={Boolean(busy)}
               onClick={() => void cancel()}
             >
@@ -276,95 +346,102 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }: Browser
           </div>
         </section>
       )}
-      <div className="browser-setting-heading flex items-center justify-between gap-2.5 mt-3 mb-2">
-        <h3 className="text-base font-[550] m-0 text-strong">
-          已安装的扩展{items ? `（${items.length}）` : ""}
-        </h3>
-      </div>
+
+      {/* Installed extensions list */}
       {items === null && !error ? (
-        <p role="status">正在读取扩展…</p>
+        <div className="space-y-2">
+          <div className="h-14 w-full rounded-lg dh-skeleton" />
+        </div>
       ) : items?.length === 0 ? (
-        <div className="extension-empty grid justify-items-start gap-1.5 px-3.5 py-4 border border-dashed border-ds-card-border rounded-lg text-muted">
-          <Puzzle size={20} />
-          <strong className="text-strong text-base">暂无扩展</strong>
+        <div className="extension-empty flex flex-col items-center justify-center gap-1.5 py-7 px-4 rounded-xl border border-dashed border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-center text-[var(--tone-ink-muted)]">
+          <Puzzle
+            size={19}
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
+            className="opacity-60"
+            aria-hidden="true"
+          />
+          <strong className="text-xs font-medium text-[var(--tone-ink)]">暂无已安装扩展</strong>
+          <span className="text-[11.5px] text-[var(--tone-ink-faint)]">
+            支持导入 Chrome 扩展 ZIP 包，自动隔离在当前账号分区内运行
+          </span>
         </div>
       ) : (
-        items?.map((item) => (
-          <article className={`extension-item ${CARD_CLASS}`} key={item.id}>
-            <div className="browser-setting-heading flex items-center justify-between flex-wrap gap-2.5 mt-0 mb-2">
-              <div className="min-w-0 break-words">
-                <strong className="text-strong">{item.name}</strong>
-                <span className="extension-version inline-block ml-1.5 text-muted text-xs">
-                  {item.version}
-                </span>
+        <div className="rounded-xl border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] divide-y divide-[var(--tone-glass-nested-border)] overflow-hidden">
+          {items?.map((item) => (
+            <article className="extension-item px-4 py-3.5 bg-transparent" key={item.id}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <strong className="text-[13.5px] font-medium text-[var(--tone-ink)]">
+                      {item.name}
+                    </strong>
+                    {item.version && (
+                      <span className="px-1.5 py-px rounded-xs bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] text-[10.5px] font-sans tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+                        v{item.version}
+                      </span>
+                    )}
+                  </div>
+                  {item.description && (
+                    <p className="m-0 text-xs text-[var(--tone-ink-muted)] leading-relaxed">
+                      {item.description}
+                    </p>
+                  )}
+                  {item.error && (
+                    <p role="alert" className="m-0 text-xs text-[var(--tone-danger-ink)]">
+                      {item.error}
+                    </p>
+                  )}
+                  <Permissions item={item} />
+                </div>
+
+                <div className="flex items-center gap-2 flex-none pt-0.5">
+                  <ToneSwitch
+                    aria-label={`启用 ${item.name}`}
+                    checked={Boolean(item.enabled)}
+                    disabled={Boolean(busy) || item.mayDisable === false}
+                    onCheckedChange={() => void act(item.enabled ? "disable" : "enable", item.id)}
+                  />
+                </div>
               </div>
-              <label className="extension-enable inline-flex items-center gap-1.5 text-muted text-[11.5px] whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  className="accent-focus w-3.5 h-3.5 flex-none"
-                  aria-label={`启用 ${item.name}`}
-                  checked={Boolean(item.enabled)}
-                  disabled={Boolean(busy) || item.mayDisable === false}
-                  onChange={() => void act(item.enabled ? "disable" : "enable", item.id)}
-                />
-                {item.enabled ? "已启用" : "已停用"}
-              </label>
-            </div>
-            {item.description && <p>{item.description}</p>}
-            {item.error && (
-              <p role="alert" className="browser-settings-error text-danger">
-                {item.error}
-              </p>
-            )}
-            <Permissions item={item} />
-            <div className="extension-item-footer flex items-center justify-between flex-wrap gap-2">
-              <span className="text-xs text-muted break-words">{item.id}</span>
-              <div className="browser-setting-actions flex items-center flex-wrap gap-2">
-                {item.optionsUrl && (
+
+              <div className="mt-2.5 pt-2 border-t border-[var(--tone-border-subtle)] flex items-center justify-between flex-wrap gap-2">
+                <span className="text-[11px] text-[var(--tone-ink-faint)] font-mono truncate max-w-[260px]">
+                  {item.id}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {item.optionsUrl && (
+                    <button
+                      type="button"
+                      className={`${BTN_QUIET} h-7 px-2.5`}
+                      disabled={Boolean(busy) || !item.enabled}
+                      onClick={() => void act("options", item.id)}
+                    >
+                      <SlidersHorizontal
+                        size={12}
+                        strokeWidth={TONE_ICON_STROKE}
+                        aria-hidden="true"
+                      />
+                      <span>扩展选项</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className={PILL_BTN_CLASS}
-                    disabled={Boolean(busy) || !item.enabled}
-                    onClick={() => void act("options", item.id)}
+                    className={
+                      item.managed ? `${BTN_QUIET_DANGER} h-7 px-2.5` : `${BTN_QUIET} h-7 px-2.5`
+                    }
+                    disabled={Boolean(busy) || item.mayDisable === false}
+                    onClick={() => void act("remove", item.id)}
                   >
-                    扩展选项
+                    <Trash2 size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                    <span>{item.managed ? "移除" : "管理"}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  className={PILL_BTN_CLASS}
-                  disabled={Boolean(busy) || item.mayDisable === false}
-                  onClick={() => void act("remove", item.id)}
-                >
-                  <Trash2 size={14} />
-                  {item.managed ? "移除" : "管理"}
-                </button>
+                </div>
               </div>
-            </div>
-          </article>
-        ))
+            </article>
+          ))}
+        </div>
       )}
-      <div className="browser-settings-links flex items-center flex-wrap gap-2 border-t border-ds-hairline pt-3 mt-3.5">
-        <button
-          type="button"
-          className={`${PILL_BTN_CLASS} text-strong`}
-          onClick={() => void onInternal("extensions")}
-        >
-          <ExternalLink size={15} />
-          Chromium 扩展管理
-        </button>
-        <button
-          type="button"
-          className={`${PILL_BTN_CLASS} text-strong`}
-          onClick={() =>
-            void onOpenPage({ url: "https://chromewebstore.google.com/", kind: "web" })
-          }
-        >
-          <ExternalLink size={15} />
-          打开扩展商店
-        </button>
-      </div>
-      <span className="hidden" data-marker={`${BTN_BASE} ${BTN_PRIMARY}`} />
     </div>
   );
 }

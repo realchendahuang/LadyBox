@@ -6,6 +6,7 @@ import { BTN_BASE, BTN_DANGER, BTN_PRIMARY, ERROR_BANNER, JOB_LOG } from "../pan
 import { SafetyMessage } from "../safety-message";
 import { useOverlayStore, useWorkbenchStore } from "../stores";
 import type { WorkbenchRemoteHandle, WorkbenchStatus } from "../types/workbench";
+import { TONE_ICON_STROKE } from "./tone";
 
 export interface WorkbenchDialogsProps {
   status?: WorkbenchStatus;
@@ -15,8 +16,8 @@ export interface WorkbenchDialogsProps {
 }
 
 /**
- * Renders shared confirmation, quitting, text-transfer, and job-detail dialogs
- * driven by `useOverlayStore`.
+ * Shared confirmation, quitting, text-transfer, and job-detail dialogs
+ * driven by `useOverlayStore` with Liquid Glass floating chrome and opaque inner controls.
  */
 export function WorkbenchDialogs({
   status,
@@ -76,7 +77,9 @@ export function WorkbenchDialogs({
           >
             <div className="modal-body overflow-auto">
               {dialog.body && (
-                <p className="leading-[1.55] text-base text-ink m-0">{dialog.body}</p>
+                <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+                  {dialog.body}
+                </p>
               )}
               {dialog.error && (
                 <div className={ERROR_BANNER} role="alert">
@@ -113,20 +116,30 @@ export function WorkbenchDialogs({
           >
             <div className="modal-body overflow-auto" role={quitting.error ? "alert" : "status"}>
               {(quitting.error || connectionError) && (
-                <p className="leading-[1.55] text-base text-ink m-0">
-                  {quitting.error || "正在恢复工作台连接，恢复后会继续确认停止结果。"}
+                <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+                  {quitting.error || "正在重连工作台…"}
                 </p>
               )}
               {!quitting.error && (
-                <p className="leading-[1.55] text-base text-ink m-0 flex items-center gap-1.5">
-                  <LoaderCircle
-                    size={16}
-                    strokeWidth={1.5}
-                    className="spin shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{status?.job?.running ? status.job.message : "正在确认环境已停止…"}</span>
-                </p>
+                <div className="flex flex-col gap-3">
+                  <p className="leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0 flex items-center gap-2">
+                    <LoaderCircle
+                      size={15}
+                      strokeWidth={TONE_ICON_STROKE}
+                      absoluteStrokeWidth
+                      className="spin shrink-0 text-[var(--tone-accent)]"
+                      aria-hidden="true"
+                    />
+                    <span>{status?.job?.running ? status.job.message : "正在停止环境…"}</span>
+                  </p>
+                  <div
+                    role="progressbar"
+                    aria-label="正在停止环境"
+                    className="setup-meter setup-meter-active h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]"
+                  >
+                    <span className="block h-full rounded-[inherit] bg-[var(--tone-primary)] motion-reduce:transition-none" />
+                  </div>
+                </div>
               )}
             </div>
           </Modal>
@@ -158,10 +171,14 @@ export function WorkbenchDialogs({
             }
           >
             <div className="modal-body overflow-auto">
-              <p className="leading-[1.55] text-base text-ink m-0">{transfer.message}</p>
+              {transfer.message && (
+                <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+                  {transfer.message}
+                </p>
+              )}
               <textarea
                 aria-label="待传递文本"
-                className="transfer-text block w-full min-h-[140px] resize-y mt-2.5 border border-[var(--claude-border-strong)] rounded-md px-3 py-2 bg-input text-ink text-sm leading-[1.55] transition-[border-color,box-shadow] duration-[80ms] focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30"
+                className="transfer-text border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] block w-full min-h-[140px] resize-y mt-2.5 rounded-[var(--tone-radius-md)] px-3 py-2 text-[var(--tone-ink)] text-[length:var(--tone-text-caption)] leading-[1.55] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-visible:outline-none focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)]"
                 value={transfer.text}
                 onChange={(event) => updateTransferText(event.target.value)}
               />
@@ -174,7 +191,7 @@ export function WorkbenchDialogs({
         {details && status && (
           <Modal key="details-dialog" title="操作详情" wide onClose={() => setDetails(false)}>
             <div className="modal-body overflow-auto">
-              <p className="leading-[1.55] text-base text-ink m-0">
+              <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
                 <SafetyMessage message={status.job?.message} />
               </p>
               {status.job?.error && (

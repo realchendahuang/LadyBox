@@ -53,6 +53,7 @@ export interface ControlHeartbeatPayload {
 export interface ControlStatusPayload {
   ready: boolean;
   vm_running: boolean;
+  browser_mode?: "host-native" | "vnc" | (string & {});
   workspace?: string;
   job: {
     id?: string;

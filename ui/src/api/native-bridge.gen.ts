@@ -25,7 +25,8 @@ export type NativeBridgeAction =
   | "chooseFolder"
   | "refreshSession"
   | "reconnect"
-  | "quitNow";
+  | "quitNow"
+  | "notify";
 
 export interface NativeBridgePayloadMap {
   remoteInput: {
@@ -110,4 +111,11 @@ export interface NativeBridgePayloadMap {
   refreshSession: Record<string, never>;
   reconnect: Record<string, never>;
   quitNow: Record<string, never>;
+  notify: {
+    id: string;
+    title: string;
+    body: string;
+    project?: string;
+    session_id?: string;
+  };
 }

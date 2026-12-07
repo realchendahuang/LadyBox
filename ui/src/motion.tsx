@@ -1,7 +1,7 @@
 import { type AnimationPlaybackControlsWithThen, animate as animateElement } from "motion";
 import {
   AnimatePresence,
-  domAnimation,
+  domMax,
   LayoutGroup,
   LazyMotion,
   MotionConfig,
@@ -13,6 +13,8 @@ import {
   type CSSProperties,
   createContext,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
   useContext,
   useEffect,
   useSyncExternalStore,
@@ -24,11 +26,74 @@ export { AnimatePresence, LayoutGroup, m };
 export type MotionEase = readonly [number, number, number, number];
 export type ReducedMotionMode = "always" | "never" | "user";
 
-export const MOTION_EASE: MotionEase = [0.22, 1, 0.36, 1];
-export const SPRING_SNAPPY: Transition = { type: "spring", stiffness: 520, damping: 36, mass: 0.7 };
+/** Unified Tone UI motion durations (seconds) — 1:1 parity with CSS `--tone-dur-*` ladder. */
+export const TONE_DURATIONS = {
+  instant: 0.075,
+  micro: 0.11,
+  control: 0.16,
+  surface: 0.22,
+  sheet: 0.3,
+  spring: 0.36,
+  roll: 0.44,
+} as const;
+
+export const MOTION_EASE: MotionEase = [0.23, 1, 0.32, 1];
+export const TONE_EASE_OUT: MotionEase = MOTION_EASE;
+export const TONE_EASE_DRAWER: MotionEase = [0.32, 0.72, 0, 1];
+export const DH_EASE_OUT: MotionEase = MOTION_EASE;
+export const DH_EASE_DRAWER: MotionEase = TONE_EASE_DRAWER;
+export const SPRING_SNAPPY: Transition = { type: "spring", stiffness: 520, damping: 38, mass: 0.9 };
 export const SPRING_PRESS: Transition = { type: "spring", stiffness: 620, damping: 30, mass: 0.6 };
-export const SPRING_MODAL: Transition = { type: "spring", stiffness: 460, damping: 34, mass: 0.75 };
-export const TRANSITION_PAGE: Transition = { duration: 0.2, ease: MOTION_EASE };
+export const SPRING_MODAL: Transition = { type: "spring", stiffness: 420, damping: 34, mass: 0.85 };
+/** Snappy spring (k=520, c=38, m=0.9, zeta=0.878) — exact match for CSS `--tone-ease-spring-snappy`. */
+export const TONE_SPRING_SNAPPY: Transition = {
+  type: "spring",
+  stiffness: 520,
+  damping: 38,
+  mass: 0.9,
+};
+/** Gentle settling spring (k=320, c=34, m=1, zeta=0.950) — exact match for CSS `--tone-ease-spring-soft`. */
+export const TONE_SPRING_GENTLE: Transition = {
+  type: "spring",
+  stiffness: 320,
+  damping: 34,
+  mass: 1,
+};
+/** Micro-tactile detent spring (k=500, c=30, m=0.8, zeta=0.750) — exact match for CSS `--tone-ease-spring-tactile`. */
+export const TONE_SPRING_TACTILE: Transition = {
+  type: "spring",
+  stiffness: 500,
+  damping: 30,
+  mass: 0.8,
+};
+/** Damped fluid spring (k=420, c=34, m=0.85, zeta=0.900) — exact match for CSS `--tone-ease-spring`. */
+export const TONE_SPRING_FLUID: Transition = {
+  type: "spring",
+  stiffness: 420,
+  damping: 34,
+  mass: 0.85,
+};
+export const DH_SPRING_SNAPPY: Transition = TONE_SPRING_SNAPPY;
+export const DH_SPRING_GENTLE: Transition = TONE_SPRING_GENTLE;
+export const DH_SPRING_TACTILE: Transition = TONE_SPRING_TACTILE;
+/** Standard enter transition (160ms = `--tone-dur-control`). */
+export const TONE_ENTER_TRANSITION: Transition = {
+  duration: TONE_DURATIONS.control,
+  ease: TONE_EASE_OUT,
+};
+/** Standard exit transition (110ms = `--tone-dur-micro`; exit faster than enter). */
+export const TONE_EXIT_TRANSITION: Transition = {
+  duration: TONE_DURATIONS.micro,
+  ease: TONE_EASE_OUT,
+};
+/** Calm opacity fallback under `prefers-reduced-motion: reduce` (120ms). */
+export const TONE_REDUCED_TRANSITION: Transition = {
+  duration: 0.12,
+  ease: "easeOut",
+};
+export const DH_ENTER_TRANSITION: Transition = TONE_ENTER_TRANSITION;
+export const DH_EXIT_TRANSITION: Transition = TONE_EXIT_TRANSITION;
+export const TRANSITION_PAGE: Transition = { duration: 0.18, ease: MOTION_EASE };
 export const TRANSITION_POPOVER: Transition = { duration: 0.14, ease: MOTION_EASE };
 export const TRANSITION_DISCLOSURE: Transition = { duration: 0.2, ease: MOTION_EASE };
 
@@ -51,6 +116,12 @@ export function isReducedMotionActive(mode: ReducedMotionMode = "user"): boolean
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+export function isWindowCurrentlyVisible(): boolean {
+  if (typeof document === "undefined") return true;
+  if (document.documentElement?.dataset.windowVisible === "false") return false;
+  return document.visibilityState !== "hidden";
+}
+
 export interface AnimatePopoverOptions {
   y?: number;
   scale?: number;
@@ -61,7 +132,7 @@ export function animatePopover(
   node: HTMLElement | null | undefined,
   { y = -4, scale = 0.975, duration = 0.14 }: AnimatePopoverOptions = {},
 ): AnimationPlaybackControlsWithThen | null {
-  if (!node || isReducedMotionActive("user")) return null;
+  if (!node || isReducedMotionActive("user") || !isWindowCurrentlyVisible()) return null;
   return animateElement(
     node,
     { opacity: [0, 1], y: [y, 0], scale: [scale, 1] },
@@ -81,7 +152,14 @@ const PRESS_TARGET_SELECTOR = [
 const PRESS_SKIP_SELECTOR = [
   "[data-no-press]",
   '[data-press-handled="true"]',
-  ".claude-spring-press",
+  ".tone-press",
+  ".tone-pressable",
+  ".tone-glass-interactive",
+  ".tone-glass-btn",
+  ".dh-press",
+  ".dh-pressable",
+  ".dh-glass-interactive",
+  ".dh-glass-btn",
   ".inline-select-trigger",
   ".settings-collapsible-trigger",
   ".theme-customize",
@@ -157,6 +235,40 @@ export function useReducedMotionActive(mode?: ReducedMotionMode): boolean {
   return osReduced;
 }
 
+/**
+ * Zero-rerender pointer specular glint handler for Liquid Glass interactive controls.
+ * Writes `--dh-glint-x`, `--dh-glint-y`, `--dh-glint-o` directly on fine mouse pointers.
+ */
+export function useGlassGlint(enabled = true) {
+  const reduced = useReducedMotionActive();
+  const active = enabled && !reduced;
+
+  const onPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      if (!active || event.pointerType !== "mouse" || !isWindowCurrentlyVisible()) return;
+      const el = event.currentTarget;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const x = `${Math.round(((event.clientX - rect.left) / rect.width) * 1000) / 10}%`;
+      const y = `${Math.round(((event.clientY - rect.top) / rect.height) * 1000) / 10}%`;
+      el.style.setProperty("--tone-glint-x", x);
+      el.style.setProperty("--tone-glint-y", y);
+      el.style.setProperty("--tone-glint-o", "1");
+      el.style.setProperty("--dh-glint-x", x);
+      el.style.setProperty("--dh-glint-y", y);
+      el.style.setProperty("--dh-glint-o", "1");
+    },
+    [active],
+  );
+
+  const onPointerLeave = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    event.currentTarget.style.setProperty("--tone-glint-o", "0");
+    event.currentTarget.style.setProperty("--dh-glint-o", "0");
+  }, []);
+
+  return { onPointerMove, onPointerLeave };
+}
+
 export interface MotionRootProps {
   reducedMotion?: ReducedMotionMode;
   children: ReactNode;
@@ -204,7 +316,7 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType !== "touch") return;
-      if (isReducedMotionActive(reducedMotion)) return;
+      if (isReducedMotionActive(reducedMotion) || !isWindowCurrentlyVisible()) return;
       const origin = event.target instanceof Element ? event.target : null;
       const candidate = origin?.closest(PRESS_TARGET_SELECTOR);
       if (!(candidate instanceof HTMLElement) || shouldSkipPress(candidate)) return;
@@ -223,6 +335,21 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
       );
       activeControls.set(candidate, pressAnim);
 
+      const isGlassInteractive = candidate.classList.contains("tone-glass-interactive");
+      if (isGlassInteractive) {
+        const rect = candidate.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const px = `${Math.round(((event.clientX - rect.left) / rect.width) * 1000) / 10}%`;
+          const py = `${Math.round(((event.clientY - rect.top) / rect.height) * 1000) / 10}%`;
+          candidate.style.setProperty("--tone-press-x", px);
+          candidate.style.setProperty("--tone-press-y", py);
+          candidate.style.setProperty("--tone-press-o", "1");
+          candidate.style.setProperty("--tone-glint-x", px);
+          candidate.style.setProperty("--tone-glint-y", py);
+          candidate.style.setProperty("--tone-glint-o", "1");
+        }
+      }
+
       let released = false;
       const finish = () => {
         if (released) return;
@@ -231,6 +358,10 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
         window.removeEventListener("pointercancel", finish, true);
         candidate.removeEventListener("pointerleave", finish);
         candidate.removeEventListener("blur", finish);
+        if (isGlassInteractive) {
+          candidate.style.setProperty("--tone-press-o", "0");
+          candidate.style.setProperty("--tone-glint-o", "0");
+        }
         release(candidate);
       };
 
@@ -248,7 +379,7 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
 
   return (
     <ReducedMotionContext.Provider value={reducedMotion}>
-      <LazyMotion features={domAnimation}>
+      <LazyMotion features={domMax}>
         <MotionConfig reducedMotion={reducedMotion} transition={TRANSITION_PAGE}>
           {children}
         </MotionConfig>
@@ -256,6 +387,9 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
     </ReducedMotionContext.Provider>
   );
 }
+
+/** Canonical Tone UI alias for `MotionRoot`. */
+export const ToneMotionRoot = MotionRoot;
 
 const slideVariants: Variants = {
   initial: (direction: number) => ({
@@ -369,17 +503,39 @@ export interface AnimatedPillProps {
   transition?: Transition;
 }
 
-export function AnimatedPill({ layoutId, className = "motion-pill" }: AnimatedPillProps) {
+export function AnimatedPill({
+  layoutId,
+  className = "motion-pill",
+  transition = TONE_SPRING_SNAPPY,
+}: AnimatedPillProps) {
+  const reduced = useReducedMotionActive();
   const base =
-    "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] transition-colors duration-150 ease-out " +
-    (className.includes("motion-pill--elevated")
-      ? "bg-[var(--claude-bg-elevated)] shadow-xs ring-1 ring-inset ring-ds-card-border/75"
-      : className.includes("motion-pill--tab")
-        ? "bg-paper shadow-[var(--shadow-xs),inset_0_0_0_1px_var(--ds-card-border,var(--line))]"
-        : className.includes("motion-pill--surface")
-          ? "bg-paper shadow-xs"
-          : "bg-selected");
+    "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] transition-opacity duration-100 [[data-tone-lens-moving='true']_&]:opacity-0 " +
+    (className.includes("motion-pill--subtle")
+      ? "bg-[var(--tone-bg-selected)]"
+      : className.includes("motion-pill--primary")
+        ? "bg-[var(--tone-primary)] shadow-[var(--tone-shadow-xs)]"
+        : className.includes("motion-pill--glass")
+          ? "tone-glass-pill-active dh-glass-pill-active"
+          : "tone-glass-pill-active");
+  if (reduced || !isWindowCurrentlyVisible()) {
+    return (
+      <span
+        data-pill-id={layoutId}
+        data-tone-glass-highlight=""
+        className={`${base} ${className}`.trim()}
+        aria-hidden="true"
+      />
+    );
+  }
   return (
-    <span data-pill-id={layoutId} className={`${base} ${className}`.trim()} aria-hidden="true" />
+    <m.span
+      layoutId={layoutId}
+      transition={transition}
+      data-pill-id={layoutId}
+      data-tone-glass-highlight=""
+      className={`${base} ${className}`.trim()}
+      aria-hidden="true"
+    />
   );
 }

@@ -16,10 +16,10 @@ export function EnvironmentShield({
   return (
     <Icon
       size={size}
-      className={`environment-shield shrink-0 ${healthy ? "healthy text-success" : ""} ${className}`.trim()}
+      className={`environment-shield shrink-0 ${healthy ? "healthy text-[var(--tone-success)]" : ""} ${className}`.trim()}
       role="img"
       aria-label={healthy ? "环境运行正常，网络检查通过" : "LadyBox 环境"}
-      strokeWidth={1.65}
+      strokeWidth={1.5}
     />
   );
 }

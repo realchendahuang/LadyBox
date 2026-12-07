@@ -92,7 +92,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     expect(afterAccent.colors.focus).toBeUndefined();
     expect(afterAccent.colors.link).toBeUndefined();
     expect(afterAccent.colors.selection).toBeUndefined();
-    expect(themeVariables(afterAccent, "light")["--accent-ink"]).toBe("#141413");
+    expect(themeVariables(afterAccent, "light")["--accent-ink"]).toBe("#09090b");
 
     // Subsequent surface edit (even after preset became "custom") clears untouched codex surface/ink colors
     // while keeping manual overrides intact.
@@ -339,11 +339,12 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     }
   });
 
-  it("synchronizes both light and dark opaqueWindows from top-level 窗口半透明 switch", async () => {
+  it("synchronizes both light and dark opaqueWindows and dhSurface from 窗口材质 segmented control", async () => {
     useAppearanceStore.setState({
       appearance: {
         ...normalizeAppearance(structuredClone(defaultAppearance)),
         mode: "light",
+        dhSurface: "liquid-glass",
         lightTheme: { ...defaultAppearance.lightTheme, opaqueWindows: false },
         darkTheme: { ...defaultAppearance.darkTheme, opaqueWindows: false },
       },
@@ -358,19 +359,22 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       </QueryClientProvider>,
     );
 
-    const topSwitch = screen.getByRole("switch", { name: "窗口半透明" });
-    expect(topSwitch).toBeChecked();
+    const glassBtn = screen.getByRole("button", { name: "液态玻璃" });
+    const solidBtn = screen.getByRole("button", { name: "纯色" });
+    expect(glassBtn).toHaveAttribute("aria-pressed", "true");
     await act(async () => {
-      fireEvent.click(topSwitch);
+      fireEvent.click(solidBtn);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     const updated = useAppearanceStore.getState().appearance;
+    expect(updated.dhSurface).toBe("crisp");
     expect(updated.lightTheme.opaqueWindows).toBe(true);
     expect(updated.darkTheme.opaqueWindows).toBe(true);
+    expect(screen.getByRole("button", { name: "磨砂" })).toBeDisabled();
     expect(useAppearanceStore.getState().saving).toBe(false);
   });
 
-  it("renders hairline SVG chevron indicators for all 5 advanced color groups and true-red delete button in ThemeLibrary", () => {
+  it("renders hairline SVG chevron indicators for all 4 active UI color groups (without obsolete terminal ANSI groups) and true-red delete button in ThemeLibrary", () => {
     const customLight = {
       ...structuredClone(defaultAppearance.lightTheme),
       preset: "custom",
@@ -409,7 +413,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /自定义高级颜色与字体/ }));
     const summaries = container.querySelectorAll(".theme-color-group > summary");
-    expect(summaries).toHaveLength(5);
+    expect(summaries).toHaveLength(3);
     for (const summary of summaries) {
       expect(summary.className).toContain("list-none");
       expect(summary.querySelector("svg")).not.toBeNull();
@@ -418,5 +422,89 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     const deleteBtn = screen.getByRole("button", { name: "删除" });
     expect(deleteBtn.className).toContain("text-danger");
     expect(deleteBtn.className).not.toContain("text-ink");
+  });
+
+  it("exposes Tone UI v12 material/glass clarity, accent, and LadyBox/Code Server/Claude typography controls with IME guard", async () => {
+    useAppearanceStore.setState({
+      appearance: normalizeAppearance(structuredClone(defaultAppearance)),
+      loading: false,
+    });
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <MotionRoot reducedMotion="always">
+          <AppearanceSettings />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "液态玻璃" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "磨砂" })).not.toBeDisabled();
+    // Dead/placebo controls are removed from UI.
+    expect(screen.queryByRole("button", { name: "紧凑" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "流畅" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "指针光标" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "字体平滑" })).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "磨砂" }));
+      fireEvent.click(screen.getByRole("button", { name: "翠绿" }));
+      fireEvent.click(screen.getByRole("button", { name: "增大Claude 对话字号" }));
+      fireEvent.click(screen.getByRole("button", { name: "增大代码与终端字号" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const updated = useAppearanceStore.getState().appearance;
+    expect(updated.glassClarity).toBe("frosted");
+    expect(updated.dhAccent).toBe("emerald");
+    expect(updated.claudeFontSize).toBe(15);
+    expect(updated.codeFontSize).toBe(13);
+
+    const claudeFontCombo = screen.getByRole("combobox", { name: "Claude 对话字体" });
+    const codeFontCombo = screen.getByRole("combobox", { name: "代码与终端字体" });
+    await act(async () => {
+      fireEvent.change(claudeFontCombo, { target: { value: "PingFang SC" } });
+      fireEvent.change(codeFontCombo, { target: { value: "Menlo" } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const afterFonts = useAppearanceStore.getState().appearance;
+    expect(afterFonts.lightTheme.fonts.claude).toBe("PingFang SC");
+    expect(afterFonts.darkTheme.fonts.claude).toBe("PingFang SC");
+    expect(afterFonts.lightTheme.fonts.code).toBe("Menlo");
+    expect(afterFonts.darkTheme.fonts.code).toBe("Menlo");
+
+    // Reset typography restores defaults across both variants.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "恢复默认字体" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const resetState = useAppearanceStore.getState().appearance;
+    expect(resetState.claudeFontSize).toBe(defaultAppearance.claudeFontSize);
+    expect(resetState.codeFontSize).toBe(defaultAppearance.codeFontSize);
+    expect(resetState.lightTheme.fonts.claude).toBe("");
+    expect(resetState.lightTheme.fonts.code).toBe("");
+
+    // Switching to solid disables glass clarity presets.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "纯色" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(useAppearanceStore.getState().appearance.dhSurface).toBe("crisp");
+    expect(screen.getByRole("button", { name: "磨砂" })).toBeDisabled();
+
+    // IME composition Enter (keyCode 229) must NOT blur/commit FontSizeInput prematurely.
+    const onChange = vi.fn();
+    render(<FontSizeInput label="测试字号" value={14} min={12} max={18} onChange={onChange} />);
+    const input = screen.getByLabelText("测试字号");
+    input.focus();
+    const blurSpy = vi.spyOn(input, "blur");
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(blurSpy).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(blurSpy).toHaveBeenCalledTimes(1);
   });
 });

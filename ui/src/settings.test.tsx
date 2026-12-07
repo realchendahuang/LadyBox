@@ -12,7 +12,7 @@ import {
   SettingsPanel,
   type SettingsValues,
 } from "./settings";
-import { useClientContextStore } from "./stores";
+import { IDE_LRU_LIMIT_UNLIMITED, useClientContextStore, useIdeStore } from "./stores";
 
 const mockApi = vi.fn();
 
@@ -25,6 +25,10 @@ vi.mock("./api", () => ({
     }),
     POST: async (url: string, options?: { body?: unknown }) => ({
       data: await mockApi(url.replace(/^\/api/, ""), options?.body ?? {}),
+      response: { ok: true, status: 200 },
+    }),
+    DELETE: async (url: string) => ({
+      data: await mockApi(url.replace(/^\/api/, ""), { _method: "DELETE" }),
       response: { ok: true, status: 200 },
     }),
   },
@@ -562,7 +566,7 @@ describe("SettingsPanel", () => {
     const onStartEnvironment = vi.fn();
     const client = makeTestClient();
 
-    const { rerender } = render(
+    const { container, rerender } = render(
       <QueryClientProvider client={client}>
         <MotionRoot reducedMotion="always">
           <SettingsPanel
@@ -580,8 +584,9 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("未配置代理")).toBeInTheDocument();
+    expect(await screen.findByText("未配置代理")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "添加节点来源" })).toBeInTheDocument();
+    expect(container.querySelectorAll(".proxy-summary")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "直接启动离线环境" }));
     expect(onStartEnvironment).toHaveBeenCalledTimes(1);
 
@@ -605,7 +610,7 @@ describe("SettingsPanel", () => {
 
     expect(screen.queryByText(/当前环境处于离线模式/)).toBeNull();
 
-    // Proxy ready and stopped banner
+    // Proxy ready and stopped consolidates into a single status card
     rerender(
       <QueryClientProvider client={client}>
         <MotionRoot reducedMotion="always">
@@ -623,7 +628,8 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("代理已就绪")).toBeInTheDocument();
+    expect(await screen.findByText("代理已就绪")).toBeInTheDocument();
+    expect(container.querySelectorAll(".proxy-summary")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "立即启动环境" }));
     expect(onStartEnvironment).toHaveBeenCalledTimes(2);
   });
@@ -677,8 +683,8 @@ describe("SettingsPanel", () => {
   });
 
   it("clarifies balloon memory pool vs cap, marks recommended allocation as 默认, supports cache purge, and refines zh-CN copy", async () => {
-    expect(getPresetDisplayName("codex", "light")).toBe("默认 · Claude 暖纸");
-    expect(getPresetDisplayName("codex", "dark")).toBe("默认 · Claude 炭灰");
+    expect(getPresetDisplayName("codex", "light")).toBe("默认 · 大黄纯白");
+    expect(getPresetDisplayName("codex", "dark")).toBe("默认 · 大黄曜石");
 
     const clockView = render(<EnvironmentClock timezone="Asia/Singapore" />);
     expect(clockView.container.querySelector("time")?.textContent).toMatch(
@@ -950,7 +956,7 @@ describe("SettingsPanel", () => {
       );
       const viewport = container.querySelector(".diagnostic-fallback-viewport");
       expect(viewport).not.toBeNull();
-      expect(viewport?.className).toContain("bg-paper");
+      expect(viewport?.className).toContain("bg-[var(--dh-bg)]");
       expect(viewport?.className).toContain("overflow-y-auto");
       expect(viewport?.className).toContain("fixed");
       expect(screen.getByRole("heading", { name: "工作台显示遇到异常" })).toBeInTheDocument();
@@ -1339,7 +1345,7 @@ describe("SettingsPanel", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("无活动且低负载时自动保存内存状态并休眠")).toBeInTheDocument();
+    expect(screen.queryByText("无活动且低负载时自动保存内存状态并休眠")).toBeNull();
     const group = screen.getByRole("group", { name: "闲置自动休眠" });
     const offBtn = screen.getByRole("button", { name: "关闭" });
     const m15Btn = screen.getByRole("button", { name: "15 分钟" });
@@ -1418,5 +1424,187 @@ describe("SettingsPanel", () => {
       expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
     });
     expect(screen.getByRole("button", { name: "45 分钟" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("renders extended resident project limit choices with clear contextual descriptions and search jump", async () => {
+    useIdeStore.getState().reset();
+    const client = makeTestClient();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true }}
+            initialSection="general"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("同时驻留项目")).toBeInTheDocument();
+    const group = screen.getByRole("group", { name: "同时驻留项目数量" });
+    for (const label of ["1 个", "2 个", "3 个", "5 个", "8 个", "不限"]) {
+      expect(group).toContainElement(screen.getByRole("button", { name: label }));
+    }
+    expect(screen.getByRole("button", { name: "2 个" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("默认 · 保留 2 个项目，切回免重载")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "5 个" }));
+    expect(useIdeStore.getState().lruLimit).toBe(5);
+    expect(screen.getByText("同时保留 5 个项目，内存占用较高")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "不限" }));
+    expect(useIdeStore.getState().lruLimit).toBe(IDE_LRU_LIMIT_UNLIMITED);
+    expect(screen.getByText("不回收已打开项目，持续占用内存")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("settings-search-open"));
+    fireEvent.change(await screen.findByTestId("settings-search-input"), {
+      target: { value: "保活" },
+    });
+    fireEvent.click(screen.getByRole("option", { name: /同时驻留项目/ }));
+    await waitFor(() => {
+      const targetRow = container.querySelector('[data-settings-search-id="general.lruLimit"]');
+      expect(targetRow).not.toBeNull();
+      expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
+    });
+
+    useIdeStore.getState().reset();
+  });
+
+  it("supports new general preferences, DoH presets, virtual Git identity card, maintenance restore, and native about updater", async () => {
+    mockApi.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
+      if (path === "/settings") return { id: "settings-prefs-job-1" };
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, port: 17896, sources: [] };
+      }
+      if (path === "/projects/git-override" && !body) {
+        return { configured: true, name: "BoxDev", email: "boxdev@users.noreply.github.com" };
+      }
+      if (path === "/projects/git-override" && body?._method === "DELETE") {
+        return { cleared: true };
+      }
+      if (path === "/projects/git-override" && body) {
+        return { applied: true, name: body.name, email: body.email, target: "~/.gitconfig" };
+      }
+      if (path === "/environment/versions") {
+        return { controller: { version: "0.1.9" }, components: { status: "current" }, tools: {} };
+      }
+      if (path === "/diagnostics") return { bytes: 1024, files: 1 };
+      if (path === "/client/about") return { version: "0.1.9", commit: "abcdef123456" };
+      return {};
+    });
+
+    const appUpdateRun = vi.fn(async () => {});
+    const appUpdates = {
+      available: true,
+      startupFailure: "",
+      coolingDown: false,
+      state: { phase: "available", latestVersion: "0.2.0" },
+      run: appUpdateRun,
+    };
+
+    const testClient = makeTestClient();
+    const onClose = vi.fn();
+    const onSaved = vi.fn();
+    const onConfirm = vi.fn(async () => true);
+    const { rerender } = render(
+      <QueryClientProvider client={testClient}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{
+              ready: true,
+              vm_running: true,
+              browser_mode: "host-native",
+              can_restore: true,
+            }}
+            appUpdates={appUpdates}
+            initialSection="general"
+            onClose={onClose}
+            onSaved={onSaved}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    // Host-native mode hides VNC-only keyboard mapping.
+    expect(screen.queryByRole("group", { name: "键盘映射" })).toBeNull();
+
+    // Update new general preferences -> hot save without VM restart prompt.
+    fireEvent.click(screen.getByRole("button", { name: "完整 IDE" }));
+    fireEvent.click(screen.getByRole("button", { name: "保留运行并退出" }));
+    fireEvent.click(screen.getByRole("switch", { name: "启动时自动拉起环境" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Claude 回复完成通知" }));
+
+    expect(screen.queryByRole("button", { name: "保存并重启" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith(
+        "/settings",
+        expect.objectContaining({
+          default_ide_mode: "ide",
+          quit_behavior: "keep",
+          auto_start_environment: true,
+          notify_completed: false,
+        }),
+      );
+      expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+    });
+
+    // Complete settings job so fieldset leaves busy state.
+    rerender(
+      <QueryClientProvider client={testClient}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings({
+              default_ide_mode: "ide",
+              quit_behavior: "keep",
+              auto_start_environment: true,
+              notify_completed: false,
+            })}
+            status={{
+              ready: true,
+              vm_running: true,
+              browser_mode: "host-native",
+              can_restore: true,
+              job: { id: "settings-prefs-job-1", running: false, settings_saved: true },
+            }}
+            appUpdates={appUpdates}
+            initialSection="general"
+            onClose={onClose}
+            onSaved={onSaved}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+
+    // Network section exposes DoH preset buttons and Virtual Git Identity card.
+    fireEvent.click(screen.getByRole("button", { name: "网络与代理" }));
+    const quad9Btn = await screen.findByRole("button", { name: "Quad9" });
+    await waitFor(() => expect(quad9Btn).toBeEnabled());
+    fireEvent.click(quad9Btn);
+    expect(screen.getByLabelText("加密 DNS")).toHaveValue("https://dns.quad9.net/dns-query");
+    expect(await screen.findByLabelText("虚拟 Git 姓名")).toHaveValue("BoxDev");
+    expect(screen.getByLabelText("虚拟 Git 邮箱")).toHaveValue("boxdev@users.noreply.github.com");
+    fireEvent.click(screen.getByRole("button", { name: "清除虚拟身份" }));
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/projects/git-override", { _method: "DELETE" });
+    });
+
+    // Maintenance section hosts 配置回退 (moved from resources).
+    fireEvent.click(screen.getByRole("button", { name: "维护与诊断" }));
+    expect(await screen.findByRole("button", { name: "恢复上一配置" })).toBeEnabled();
+
+    // About section integrates native app updater button.
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    const installBtn = await screen.findByRole("button", { name: "更新至 v0.2.0" });
+    fireEvent.click(installBtn);
+    expect(appUpdateRun).toHaveBeenCalledWith("install", { manual: true });
   });
 });

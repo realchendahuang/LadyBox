@@ -11,7 +11,7 @@ import {
   sendImage,
 } from "../../image-transfer";
 import { useReducedMotionActive } from "../../motion";
-import { BTN_PRIMARY } from "../../panel-ui";
+import { BTN_PRIMARY, GLASS_BAR, GLASS_ELEVATED } from "../../panel-ui";
 import {
   type DisplaySizeSync,
   displayGeometry,
@@ -118,15 +118,20 @@ export function resolveRemoteCanvasBackground(
     return resolvedBg;
   }
   const root = doc.documentElement;
-  const paper = getComputedStyle(root).getPropertyValue("--paper").trim();
+  const computedRoot = getComputedStyle(root);
+  const paper = computedRoot.getPropertyValue("--paper").trim();
   if (paper) return paper;
+  const toneBg = computedRoot.getPropertyValue("--tone-bg").trim();
+  if (toneBg) return toneBg;
+  const dhBg = computedRoot.getPropertyValue("--dh-bg").trim();
+  if (dhBg) return dhBg;
   const theme = root.dataset.theme;
   const isDark =
     theme === "dark" ||
     (theme !== "light" &&
       typeof matchMedia === "function" &&
       matchMedia("(prefers-color-scheme: dark)").matches);
-  return isDark ? "#262624" : "#faf9f5";
+  return isDark ? "#09090b" : "#ffffff";
 }
 
 /**
@@ -590,13 +595,13 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       />
       {sizeError && connection === "connected" && (
         <div
-          className="remote-size-warning connection-banner absolute top-0 inset-x-0 z-[2] flex items-center gap-2 px-3 py-1.5 bg-surface border-b border-line text-xs text-ink"
+          className={`remote-size-warning connection-banner ${GLASS_BAR} absolute top-0 inset-x-0 z-[2] flex items-center gap-2 px-3 py-1.5 border-b text-xs`}
           role="alert"
         >
-          画面尺寸未能同步，显示比例可能不准确。
+          画面比例待同步
           <button
             type="button"
-            className="border-0 bg-transparent text-link text-xs p-0 cursor-[var(--control-cursor,default)] hover:underline"
+            className="border-0 bg-transparent text-[var(--tone-accent-ink)] text-xs p-0 cursor-[var(--control-cursor,default)] hover:underline"
             onClick={() => displayResize.current?.retry()}
           >
             重试调整
@@ -609,31 +614,39 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
             suppressConnectingOverlay
               ? "opacity-0 pointer-events-none"
               : hasResumeFrame && connection === "connecting"
-                ? "bg-paper/85 backdrop-blur-[1px]"
-                : "bg-paper"
+                ? "bg-[color-mix(in_srgb,var(--tone-bg)_72%,transparent)]"
+                : "bg-[var(--tone-bg)]"
           } ${reducedMotion ? "" : "transition-opacity duration-150"}`}
         >
-          <RefreshCw
-            size={18}
-            strokeWidth={1.5}
-            className={
-              connection === "connecting" && windowVisible && !reducedMotion
-                ? "spin text-muted"
-                : "text-muted"
-            }
-          />
-          <h3 className="font-serif text-md font-medium text-strong mt-3 mb-1">
-            {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
-          </h3>
-          {connection === "disconnected" && (
-            <button
-              type="button"
-              className={`${BTN_PRIMARY} mt-2`}
-              onClick={() => setAttempt((value) => value + 1)}
-            >
-              重新连接画面
-            </button>
-          )}
+          <div
+            className={`flex flex-col items-center justify-center ${
+              hasResumeFrame && connection === "connecting"
+                ? `${GLASS_ELEVATED} px-5 py-4 rounded-xl border-[var(--tone-border-strong)]`
+                : ""
+            }`}
+          >
+            <RefreshCw
+              size={18}
+              strokeWidth={1.5}
+              className={
+                connection === "connecting" && windowVisible && !reducedMotion
+                  ? "spin text-muted"
+                  : "text-muted"
+              }
+            />
+            <h3 className="text-md font-semibold tracking-[-0.015em] text-strong mt-3 mb-1">
+              {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
+            </h3>
+            {connection === "disconnected" && (
+              <button
+                type="button"
+                className={`${BTN_PRIMARY} mt-2`}
+                onClick={() => setAttempt((value) => value + 1)}
+              >
+                重新连接画面
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

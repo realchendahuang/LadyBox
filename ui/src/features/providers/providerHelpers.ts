@@ -154,3 +154,70 @@ export function countModelOverrides(models?: {
   if (models.small_fast_model?.trim()) count += 1;
   return count;
 }
+
+/** Reports whether a provider Base URL targets Anthropic's official API domain. */
+export function isAnthropicOfficialUrl(raw: string | undefined | null): boolean {
+  const parsed = parseProviderBaseUrl(raw);
+  const host = parsed.hostname.toLowerCase();
+  return host === "api.anthropic.com" || host.endsWith(".anthropic.com");
+}
+
+/**
+ * Collects deduplicated candidate model IDs for quick model hot-switching on a provider:
+ * current active model -> discovered `/v1/models` cache -> tier overrides -> preset suggestions.
+ */
+export function collectProviderModelCandidates(
+  provider:
+    | {
+        preset_id?: string;
+        default_model?: string;
+        opus_model?: string;
+        sonnet_model?: string;
+        haiku_model?: string;
+        small_fast_model?: string;
+        cached_models?: readonly string[];
+      }
+    | null
+    | undefined,
+  presets: readonly {
+    id: string;
+    suggested_models?: readonly string[];
+    default_models?: {
+      default_model?: string;
+      opus_model?: string;
+      sonnet_model?: string;
+      haiku_model?: string;
+      small_fast_model?: string;
+    };
+  }[] = [],
+  activeModel?: string,
+): string[] {
+  if (!provider) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw?: string) => {
+    const clean = (raw ?? "").trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+  push(activeModel);
+  push(provider.default_model);
+  for (const m of provider.cached_models ?? []) push(m);
+  push(provider.opus_model);
+  push(provider.sonnet_model);
+  push(provider.haiku_model);
+  push(provider.small_fast_model);
+  if (provider.preset_id) {
+    const preset = presets.find((item) => item.id === provider.preset_id);
+    if (preset) {
+      for (const m of preset.suggested_models ?? []) push(m);
+      push(preset.default_models?.default_model);
+      push(preset.default_models?.opus_model);
+      push(preset.default_models?.sonnet_model);
+      push(preset.default_models?.haiku_model);
+      push(preset.default_models?.small_fast_model);
+    }
+  }
+  return out;
+}

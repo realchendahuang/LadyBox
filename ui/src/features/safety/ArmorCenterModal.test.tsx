@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { apiClient } from "../../api";
 import { createAppQueryClient } from "../../api/query-client";
 import { ProxyConnectionsTab } from "../proxy/ProxyConnectionsTab";
 import { ArmorCenterModal } from "./ArmorCenterModal";
@@ -8,15 +9,14 @@ import type { ArmorReport } from "./useArmorReport";
 
 const sampleReport: ArmorReport = {
   total_score: 76,
-  max_achievable_score: 98,
+  max_achievable_score: 96,
   base_score: 60,
   base_max_score: 60,
   upgrade_score: 16,
-  upgrade_max_score: 38,
+  upgrade_max_score: 36,
   tier: "ready",
-  summary_tag: "JP机房 · Asia/Singapore",
-  platform_note:
-    "Apple Silicon 虚拟化框架（VZ）暂不支持自定义底层 SMBIOS 字段，本机真实安全评分上限为 98 分。",
+  summary_tag: "JP 机房 · Asia/Singapore",
+  platform_note: "",
   exit_ip: "198.51.100.10",
   exit_country: "JP",
   exit_asn: "AS14061 DigitalOcean",
@@ -42,15 +42,15 @@ const sampleReport: ArmorReport = {
     {
       id: "display_hardware",
       layer: "upgrade",
-      title: "浏览器与硬件高拟真",
+      title: "显示与硬件环境拟真",
       description: "标准分辨率",
       earned_points: 0,
-      max_points: 6,
+      max_points: 4,
       status: "available",
-      evidence: "开启锁定标准 1920×1080 分辨率可立即 +4 分",
+      evidence: "开启「锁定标准显示器分辨率（1920×1080）」减少窗口指纹差异",
       action_route: "settings",
       apply_action: "lock_standard_resolution",
-      apply_label: "开启 1920×1080 锁定（+4分）",
+      apply_label: "锁定 1920×1080 分辨率",
     },
     {
       id: "exit_purity",
@@ -60,7 +60,7 @@ const sampleReport: ArmorReport = {
       earned_points: 4,
       max_points: 12,
       status: "partial",
-      evidence: "当前为机房段，更换住宅出口可再 +8 分",
+      evidence: "当前为机房段，更换住宅出口更稳",
       action_route: "proxy",
     },
   ],
@@ -68,15 +68,15 @@ const sampleReport: ArmorReport = {
     {
       code: "hosting_exit_ip",
       severity: "warning",
-      title: "当前出口属于机房/数据中心段",
-      detail: "可在节点纯净度矩阵中筛选更优节点",
+      title: "当前出口属于机房 / 数据中心段",
+      detail: "可在「设置 → 网络与代理」中筛选更优节点",
       action_route: "proxy",
     },
   ],
 };
 
-describe("ArmorCenterModal & Network Radar", () => {
-  it("renders honest 98-max score, active alerts, upgrade cards, and route navigation", () => {
+describe("ArmorCenterModal (Safety Center Overview) & Network Radar", () => {
+  it("renders score-free status overview, deduplicates alert-covered modules, and passes precision searchId targets", () => {
     const onNavigate = vi.fn();
     const onClose = vi.fn();
     const onRefresh = vi.fn();
@@ -92,33 +92,106 @@ describe("ArmorCenterModal & Network Radar", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("76")).toBeInTheDocument();
-    expect(screen.getByText("/ 98 分")).toBeInTheDocument();
-    const scoreBar = screen.getByRole("progressbar", { name: "安全防护综合评分进度" });
-    expect(scoreBar).toHaveAttribute("aria-valuenow", "76");
-    expect(scoreBar).toHaveAttribute("aria-valuemax", "98");
-    expect(screen.getByText("当前出口属于机房/数据中心段")).toBeInTheDocument();
-    expect(screen.getByText("开启 1920×1080 锁定（+4分）")).toBeInTheDocument();
-    // Dynamic upgrade denominator (98 - 60 = 38) instead of hardcoded / 40
-    expect(screen.getByText("已获 +16 / 38 分")).toBeInTheDocument();
-    // Both apply_action AND action_route render together without swallowing each other
-    expect(screen.getByRole("button", { name: /前往通用与显示/ })).toBeInTheDocument();
+    // Zero gaming scores or score progress bars
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/\/ 96 分/)).toBeNull();
+    expect(screen.getByText("核心防线运行正常")).toBeInTheDocument();
+    expect(screen.getByText("当前出口属于机房 / 数据中心段")).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole("button", { name: /前往节点体检/ })[0] as HTMLElement);
+    // exit_purity is already covered by hosting_exit_ip alert -> must NOT duplicate as a second card
+    expect(screen.queryByText("出口 IP 纯净度")).toBeNull();
+
+    // Uncovered upgrade card renders with both 1-click apply and precision settings jump
+    expect(screen.getByText("锁定 1920×1080 分辨率")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "一键应用建议" })).toBeInTheDocument();
+    expect(screen.getByText("已就位防线")).toBeInTheDocument();
+    expect(screen.getByText("建议优化")).toBeInTheDocument();
+    // Both the advisory warning alert and uncovered upgrade live inside the unified 建议优化 group
+    const optGroup = screen.getByRole("region", { name: "建议优化" });
+    expect(optGroup).toHaveTextContent("当前出口属于机房 / 数据中心段");
+    expect(optGroup).toHaveTextContent("显示与硬件环境拟真");
+
+    fireEvent.click(screen.getByRole("button", { name: /通用设置/ }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onNavigate).toHaveBeenCalledWith("proxy");
+    expect(onNavigate).toHaveBeenCalledWith("general", "general.lockStandardResolution");
   });
 
-  it("renders dynamic offline/local-provider scoring mode label and not_applicable modules cleanly", () => {
+  it("makes guarded defense tiles expandable to inspect live evidence and disable reversible settings", async () => {
+    const postSpy = vi.spyOn(apiClient, "POST").mockResolvedValue({
+      data: {
+        applied: true,
+        message: "已关闭「锁定标准显示器分辨率（1920×1080）」",
+        report: { ...sampleReport, lock_standard_resolution: false },
+      },
+      response: new Response(null, { status: 200 }),
+    } as never);
+    try {
+      const onNavigate = vi.fn();
+      const client = createAppQueryClient();
+      const guardedReport: ArmorReport = {
+        ...sampleReport,
+        lock_standard_resolution: true,
+        host_native_browser: false,
+        upgrade_modules: [
+          {
+            id: "display_hardware",
+            layer: "upgrade",
+            title: "显示与硬件环境拟真",
+            description: "标准分辨率",
+            earned_points: 4,
+            max_points: 4,
+            status: "active",
+            evidence: "已开启「锁定标准显示器分辨率（1920×1080）」（可在「设置 → 通用」随时关闭）",
+            action_route: "settings",
+          },
+        ],
+        active_alerts: [],
+      };
+
+      render(
+        <QueryClientProvider client={client}>
+          <ArmorCenterModal
+            report={guardedReport}
+            onRefresh={vi.fn()}
+            onNavigate={onNavigate}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByText("安全防线全部就位")).toBeInTheDocument();
+
+      // Expand guarded tile -> live evidence & 1-click disable appear
+      const tileBtn = screen.getByRole("button", { name: /显示与硬件环境拟真/ });
+      expect(tileBtn).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(tileBtn);
+      expect(tileBtn).toHaveAttribute("aria-expanded", "true");
+      expect(
+        screen.getByText(
+          "已开启「锁定标准显示器分辨率（1920×1080）」（可在「设置 → 通用」随时关闭）",
+        ),
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "关闭 1920×1080 锁定" }));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("/api/safety/armor/apply", {
+          body: { action: "lock_standard_resolution", enable: false },
+        });
+      });
+
+      // Expand base guarded tile -> offers in-place checks view jump
+      fireEvent.click(screen.getByRole("button", { name: /代理与协议隔离/ }));
+      fireEvent.click(screen.getByRole("button", { name: "查看实测证据" }));
+      expect(onNavigate).toHaveBeenCalledWith("safety", undefined);
+    } finally {
+      postSpy.mockRestore();
+    }
+  });
+
+  it("renders dynamic offline/local-provider mode label and not_applicable modules cleanly", () => {
     const client = createAppQueryClient();
     const offlineReport: ArmorReport = {
       ...sampleReport,
-      total_score: 52,
-      max_achievable_score: 64,
-      base_score: 46,
-      base_max_score: 50,
-      upgrade_score: 6,
-      upgrade_max_score: 14,
       scoring_mode: "local_provider",
       mode_label: "自定义供应商模式",
       upgrade_modules: [
@@ -149,47 +222,119 @@ describe("ArmorCenterModal & Network Radar", () => {
     );
 
     expect(screen.getByText("自定义供应商模式")).toBeInTheDocument();
-    expect(screen.getByText("46 / 50 分")).toBeInTheDocument();
-    expect(screen.getByText("已获 +6 / 14 分")).toBeInTheDocument();
+    expect(screen.getByText("安全防线全部就位")).toBeInTheDocument();
     expect(screen.getByText("当前模式不适用")).toBeInTheDocument();
   });
 
-  it("keeps offline score summary and display_hardware card free of explanatory platform notes", () => {
+  it("routes timezone/browser mismatch alerts to region and Anthropic direct alert to providers with exact searchIds", () => {
+    const onNavigate = vi.fn();
     const client = createAppQueryClient();
-    const offlineVzReport: ArmorReport = {
+    const alertRouteReport: ArmorReport = {
       ...sampleReport,
-      total_score: 68,
-      max_achievable_score: 72,
-      base_score: 60,
-      base_max_score: 60,
-      upgrade_score: 8,
-      upgrade_max_score: 12,
-      scoring_mode: "offline",
-      mode_label: "离线隔离模式",
-      platform_note:
-        "当前处于离线隔离模式（无外网出口且未登录官方订阅账号），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 72 分（基础 60 + 进阶 12）。Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。",
-      upgrade_modules: [
+      upgrade_modules: [],
+      base_modules: [],
+      active_alerts: [
         {
-          id: "display_hardware",
-          layer: "upgrade",
-          title: "显示与硬件环境拟真",
-          description: "标准分辨率",
-          earned_points: 0,
-          max_points: 4,
-          status: "available",
-          evidence: "当前为窗口自适应清晰模式；开启「锁定标准 1920×1080 分辨率」可立即 +4 分",
+          code: "timezone_exit_mismatch",
+          severity: "warning",
+          title: "隔离环境时区与出口地区时区不一致",
+          detail: "请同步时区",
           action_route: "settings",
-          apply_action: "lock_standard_resolution",
-          apply_label: "开启 1920×1080 锁定（+4 分）",
+        },
+        {
+          code: "browser_settings_mismatch",
+          severity: "warning",
+          title: "浏览器时区或语言与系统设置不一致",
+          detail: "请检查网页语言与时区",
+          action_route: "settings",
+        },
+        {
+          code: "anthropic_api_direct_host_ip",
+          severity: "high",
+          title: "Anthropic 官方接口当前未设置为「经代理」",
+          detail: "请在模型供应商开启经代理",
+          action_route: "providers",
         },
       ],
-      active_alerts: [],
     };
 
     render(
       <QueryClientProvider client={client}>
         <ArmorCenterModal
-          report={offlineVzReport}
+          report={alertRouteReport}
+          onRefresh={vi.fn()}
+          onNavigate={onNavigate}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const regionBtns = screen.getAllByRole("button", { name: /语言与时区/ });
+    expect(regionBtns).toHaveLength(2);
+    fireEvent.click(regionBtns[0] as HTMLElement);
+    expect(onNavigate).toHaveBeenLastCalledWith("region", "region.autoTimezone");
+
+    fireEvent.click(regionBtns[1] as HTMLElement);
+    expect(onNavigate).toHaveBeenLastCalledWith("region", "region.browserLanguage");
+
+    fireEvent.click(screen.getByRole("button", { name: /模型供应商/ }));
+    expect(onNavigate).toHaveBeenLastCalledWith("providers", "providers.custom");
+  });
+
+  it("runs real POST /api/safety/check when clicking 重新实测 in running mode and starts env when stopped", async () => {
+    const postSpy = vi.spyOn(apiClient, "POST").mockResolvedValue({
+      data: {},
+      response: new Response(null, { status: 200 }),
+    } as never);
+    try {
+      const client = createAppQueryClient();
+      const { rerender } = render(
+        <QueryClientProvider client={client}>
+          <ArmorCenterModal
+            report={sampleReport}
+            running={true}
+            ready={true}
+            onRefresh={vi.fn()}
+            onNavigate={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "重新实测" }));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("/api/safety/check");
+      });
+
+      const onStartEnvironment = vi.fn().mockResolvedValue(undefined);
+      const onClose = vi.fn();
+      rerender(
+        <QueryClientProvider client={client}>
+          <ArmorCenterModal
+            report={sampleReport}
+            running={false}
+            onStartEnvironment={onStartEnvironment}
+            onRefresh={vi.fn()}
+            onNavigate={vi.fn()}
+            onClose={onClose}
+          />
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "启动并实测" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onStartEnvironment).toHaveBeenCalledTimes(1);
+    } finally {
+      postSpy.mockRestore();
+    }
+  });
+
+  it("uses balanced lg modal width with non-shrinking scroll sections and interactive guardian companion", () => {
+    const client = createAppQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ArmorCenterModal
+          report={sampleReport}
           onRefresh={vi.fn()}
           onNavigate={vi.fn()}
           onClose={vi.fn()}
@@ -197,71 +342,131 @@ describe("ArmorCenterModal & Network Radar", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("离线隔离模式")).toBeInTheDocument();
-    expect(screen.queryByText(/当前处于离线隔离模式（无外网出口且未登录官方订阅账号）/)).toBeNull();
-    expect(screen.queryByText(/附注：/)).toBeNull();
+    const dialog = screen.getByRole("dialog", { name: "安全中心" });
+    expect(dialog).toHaveClass("lg");
+    expect(dialog.className).toContain("w-[min(780px,100%)]");
+
+    const body = dialog.querySelector(".armor-center-body");
+    expect(body).not.toBeNull();
+    expect(body?.className).toContain("[&>*]:shrink-0");
+
+    const guardianBtn = screen.getByRole("button", { name: /安全护盾：.*轻点与小守卫互动/ });
+    fireEvent.click(guardianBtn);
+    expect(screen.getByText("每一道隔离边界我都帮你盯着呢 ✦")).toBeInTheDocument();
   });
 
-  it("resolves granular general/region/projects routes for modules and alerts", () => {
-    const onNavigate = vi.fn();
-    const onClose = vi.fn();
-    const client = createAppQueryClient();
-    const routedReport: ArmorReport = {
-      ...sampleReport,
-      upgrade_modules: [
-        {
-          id: "display_hardware",
-          layer: "upgrade",
-          title: "浏览器与硬件高拟真",
-          description: "标准分辨率",
-          earned_points: 2,
-          max_points: 6,
-          status: "partial",
-          evidence: "需前往通用页检查显示配置",
-          action_route: "settings",
-        },
-        {
-          id: "timezone_locale",
-          layer: "upgrade",
-          title: "时区与地域一致",
-          description: "时区与语言",
-          earned_points: 4,
-          max_points: 8,
-          status: "partial",
-          evidence: "需前往语言与时区对齐",
-          action_route: "settings",
-        },
-      ],
-      active_alerts: [
-        {
-          code: "git_secret_leak",
-          severity: "high",
-          title: "已授权项目发现密钥泄露隐患",
-          detail: "请前往项目授权检查",
-          action_route: "projects",
-        },
-      ],
-    };
+  it("excludes disable_hosting_shield from batch apply, deduplicates blocked exit card, and submits enable=false", async () => {
+    const postSpy = vi.spyOn(apiClient, "POST").mockResolvedValue({
+      data: {
+        applied: true,
+        message: "已关闭「拦截机房 / VPN 出口」",
+        report: { ...sampleReport, block_hosting_asn: false, active_alerts: [] },
+      },
+      response: new Response(null, { status: 200 }),
+    } as never);
+    try {
+      const client = createAppQueryClient();
+      const blockedReport: ArmorReport = {
+        ...sampleReport,
+        block_hosting_asn: true,
+        upgrade_modules: [
+          {
+            id: "exit_purity",
+            layer: "upgrade",
+            title: "出口 IP 纯净度",
+            description: "原生与住宅",
+            earned_points: 0,
+            max_points: 12,
+            status: "warning",
+            evidence:
+              "当前出口（US 机房 · AS14061）已被「拦截机房 / VPN 出口」规则拦截，外网已暂停",
+            action_route: "proxy",
+            apply_action: "disable_hosting_shield",
+            apply_label: "关闭机房拦截",
+          },
+        ],
+        active_alerts: [
+          {
+            code: "hosting_exit_blocked",
+            severity: "high",
+            title: "当前机房出口已被「拦截机房 / VPN 出口」拦截",
+            detail: "当前出口（US 机房 · AS14061）已被「拦截机房 / VPN 出口」规则拦截，外网已暂停",
+            action_route: "proxy",
+            apply_action: "disable_hosting_shield",
+            apply_label: "关闭机房拦截",
+          },
+        ],
+      };
 
-    render(
-      <QueryClientProvider client={client}>
-        <ArmorCenterModal
-          report={routedReport}
-          onRefresh={vi.fn()}
-          onNavigate={onNavigate}
-          onClose={onClose}
-        />
-      </QueryClientProvider>,
-    );
+      render(
+        <QueryClientProvider client={client}>
+          <ArmorCenterModal
+            report={blockedReport}
+            onRefresh={vi.fn()}
+            onNavigate={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
 
-    fireEvent.click(screen.getByRole("button", { name: /前往项目授权/ }));
-    expect(onNavigate).toHaveBeenLastCalledWith("projects");
+      expect(screen.getByText("当前机房出口已被拦截")).toBeInTheDocument();
+      // Must NOT show batch-apply CTA, must NOT duplicate status banner, and must NOT duplicate exit_purity card.
+      expect(screen.queryByRole("button", { name: /一键应用/ })).toBeNull();
+      expect(screen.queryByLabelText("出口拦截策略状态")).toBeNull();
+      expect(screen.queryByText("出口 IP 纯净度")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /前往通用与显示/ }));
-    expect(onNavigate).toHaveBeenLastCalledWith("general");
+      fireEvent.click(screen.getByRole("button", { name: "关闭机房拦截" }));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("/api/safety/armor/apply", {
+          body: { action: "disable_hosting_shield", enable: false },
+        });
+      });
+    } finally {
+      postSpy.mockRestore();
+    }
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /前往语言与时区/ }));
-    expect(onNavigate).toHaveBeenLastCalledWith("region");
+  it("surfaces a 1-click disable strip when block_hosting_asn is enabled without an active block alert", async () => {
+    const postSpy = vi.spyOn(apiClient, "POST").mockResolvedValue({
+      data: {
+        applied: true,
+        message: "已关闭「拦截机房 / VPN 出口」",
+        report: { ...sampleReport, block_hosting_asn: false, active_alerts: [] },
+      },
+      response: new Response(null, { status: 200 }),
+    } as never);
+    try {
+      const client = createAppQueryClient();
+      const activeGuardReport: ArmorReport = {
+        ...sampleReport,
+        block_hosting_asn: true,
+        exit_class: "residential",
+        upgrade_modules: [],
+        active_alerts: [],
+      };
+
+      render(
+        <QueryClientProvider client={client}>
+          <ArmorCenterModal
+            report={activeGuardReport}
+            onRefresh={vi.fn()}
+            onNavigate={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByText("已开启「拦截机房 / VPN 出口」")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "关闭机房拦截" }));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("/api/safety/armor/apply", {
+          body: { action: "disable_hosting_shield", enable: false },
+        });
+      });
+    } finally {
+      postSpy.mockRestore();
+    }
   });
 
   it("clusters Claude core, Auth/KYC, and Telemetry domains with EgressGate block counters", () => {
@@ -305,7 +510,7 @@ describe("ArmorCenterModal & Network Radar", () => {
     );
 
     expect(screen.getByText(/网络防泄露雷达/)).toBeInTheDocument();
-    expect(screen.getByText(/UDP 7 · IPv6 3 · DNS 1 · 直连 \/ TCP 0/)).toBeInTheDocument();
+    expect(screen.getByText(/UDP 7 · IPv6 3 · DNS 1 · (?:直连 \/ )?TCP 0/)).toBeInTheDocument();
     expect(screen.getByText("Claude 核心")).toBeInTheDocument();
     expect(screen.getByText("认证 / KYC")).toBeInTheDocument();
     expect(screen.getByText("遥测 / 风控")).toBeInTheDocument();

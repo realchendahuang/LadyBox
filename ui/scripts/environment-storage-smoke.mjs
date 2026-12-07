@@ -10,15 +10,15 @@ try {
   state.status.local_vm_storage = true;
   let location = { directory: "/Users/demo/.ladybox/state", has_environment: false };
   const writes = [];
-  const destination = "/Volumes/开发工具/Lady Box 环境";
+  const destination = "/Volumes/开发工具/LadyBox 环境";
   const occupied = "/Volumes/occupied";
-  const migrated = "/Volumes/Lady Box 环境";
+  const migrated = "/Volumes/LadyBox 环境";
   await page.route("**/api/environment/storage", (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: location });
     const input = route.request().postDataJSON();
     writes.push(input);
     const rejected = input.directory.endsWith("occupied");
-    const job = { kind: "storage", id: String(writes.length), running: !rejected && input.migrate, error: rejected ? "目录必须为空" : "", message: "正在复制并校验虚拟磁盘，请保持 Lady Box 开启。" };
+    const job = { kind: "storage", id: String(writes.length), running: !rejected && input.migrate, error: rejected ? "目录必须为空" : "", message: "正在复制并校验虚拟磁盘，请保持 LadyBox 开启。" };
     state.status.job = job;
     if (!rejected && !job.running) location = { ...location, directory: input.directory, backup: location.has_environment ? location.directory : "" };
     return route.fulfill({ json: job });

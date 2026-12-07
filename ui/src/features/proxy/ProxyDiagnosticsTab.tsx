@@ -1,5 +1,5 @@
 import { RefreshCw, Square } from "lucide-react";
-import { BTN_BASE, INPUT_BASE } from "../../panel-helpers";
+import { BTN_BASE, INPUT_BASE, isImeComposing } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import type { ProxySettingsStatus, ProxyView } from "./types";
 
@@ -41,14 +41,16 @@ export function ProxyDiagnosticsTab({
   return (
     <>
       {proxy.version && (
-        <div className="text-xs text-muted mb-2 font-mono">核心 {proxy.version}</div>
+        <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] mb-2 font-sans tone-tabular dh-tabular tabular-nums">
+          核心 {proxy.version}
+        </div>
       )}
       <div
-        className="proxy-diagnostics max-h-[200px] overflow-y-auto px-3 py-2.5 border border-ds-card-border rounded-md bg-ds-card font-mono text-[11px] leading-[1.55] mb-2.5 [overflow-wrap:anywhere]"
+        className="proxy-diagnostics tone-code-surface dh-code-surface max-h-[200px] overflow-y-auto tone-scrollbar px-3 py-2.5 leading-[1.55] tone-tabular dh-tabular tabular-nums mb-2.5 [overflow-wrap:anywhere]"
         role="log"
       >
         {logs.length === 0 ? (
-          <div className="text-subtle">暂无代理核心日志</div>
+          <div className="text-[var(--tone-ink-faint,var(--dh-ink-faint))]">暂无代理核心日志</div>
         ) : (
           (() => {
             const counts = new Map<string, number>();
@@ -61,7 +63,7 @@ export function ProxyDiagnosticsTab({
         )}
       </div>
       <div className="proxy-port-row flex items-end flex-wrap gap-2.5">
-        <label className="flex flex-col gap-[5px] text-sm font-medium mb-0 text-ink w-[140px]">
+        <label className="flex flex-col gap-[5px] text-xs font-medium mb-0 text-[var(--tone-ink,var(--dh-ink))] w-[140px]">
           独立代理端口
           <input
             type="number"
@@ -69,7 +71,12 @@ export function ProxyDiagnosticsTab({
             max="65535"
             value={port}
             onChange={(e) => onPortChange(e.target.value)}
-            className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.nativeEvent.isComposing || isImeComposing(e))) {
+                e.preventDefault();
+              }
+            }}
+            className={`${INPUT_BASE} w-full h-[32px] px-2.5 py-1 text-sm font-sans font-normal tone-tabular dh-tabular tabular-nums`}
           />
         </label>
         <div className="proxy-toolbar flex items-center gap-1.5 m-0 flex-wrap">
@@ -84,7 +91,7 @@ export function ProxyDiagnosticsTab({
                 status.vm_running &&
                 !(await onConfirm({
                   title: "更换代理端口并重启环境？",
-                  body: "端口变化需要重启环境，当前终端会结束。",
+                  body: "端口变更需重启环境生效。",
                   confirm: "更换并重启",
                 }))
               ) {
@@ -93,7 +100,7 @@ export function ProxyDiagnosticsTab({
               onMutate("restart", { port: Number(port) });
             }}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={13} strokeWidth={1.5} />
             应用端口并重启核心
           </button>
           <button
@@ -103,7 +110,7 @@ export function ProxyDiagnosticsTab({
             title={stopDisabledReason}
             onClick={() => onMutate("stop")}
           >
-            <Square size={13} />
+            <Square size={13} strokeWidth={1.5} />
             停止核心
           </button>
         </div>

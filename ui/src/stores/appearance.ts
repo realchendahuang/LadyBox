@@ -4,6 +4,7 @@ import {
   defaultAppearance,
   isHighContrastTheme,
   normalizeAppearance,
+  resolveClaudeFontFamily,
   type ThemeConfig,
   type ThemeVariant,
   themeVariables,
@@ -48,6 +49,7 @@ export interface NativeAppearancePayload {
 
 interface ThemeSwitchState {
   signature: string;
+  appliedKeys: Set<string>;
   raf1?: number;
   raf2?: number;
   fallbackTimer?: ReturnType<typeof setTimeout>;
@@ -65,7 +67,11 @@ function cancelPendingSwitchCleanup(win: Window | null, state: ThemeSwitchState 
   state.fallbackTimer = undefined;
 }
 
-function buildThemeSignature(variant: ThemeVariant, theme: ThemeConfig): string {
+function buildThemeSignature(
+  variant: ThemeVariant,
+  theme: ThemeConfig,
+  appearance: Pick<AppearanceConfig, "dhAccent" | "dhSurface">,
+): string {
   return JSON.stringify([
     variant,
     theme.preset,
@@ -75,6 +81,8 @@ function buildThemeSignature(variant: ThemeVariant, theme: ThemeConfig): string 
     theme.contrast,
     theme.opaqueWindows,
     theme.colors,
+    appearance.dhAccent,
+    appearance.dhSurface,
   ]);
 }
 
@@ -86,7 +94,14 @@ export function applyAppearanceToDocument(
 ): { variant: ThemeVariant; variables: Record<string, string>; payload: NativeAppearancePayload } {
   const variant = getEffectiveVariant(appearance, systemDark);
   const theme = variant === "dark" ? appearance.darkTheme : appearance.lightTheme;
-  const variables = themeVariables(theme, variant);
+  const variables = themeVariables(theme, variant, {
+    dhAccent: appearance.dhAccent,
+    dhRadius: appearance.dhRadius,
+    dhDensity: appearance.dhDensity,
+    dhSurface: appearance.dhSurface,
+    dhMotion: appearance.dhMotion,
+    glassClarity: appearance.glassClarity,
+  });
   const highContrast = isHighContrastTheme(theme);
   const translucent = !theme.opaqueWindows && !highContrast;
   const payload: NativeAppearancePayload = {
@@ -99,7 +114,7 @@ export function applyAppearanceToDocument(
 
   if (doc?.documentElement) {
     const root = doc.documentElement;
-    const nextSignature = buildThemeSignature(variant, theme);
+    const nextSignature = buildThemeSignature(variant, theme, appearance);
     const prevState = documentThemeSwitchState.get(doc);
     const isThemeSwitch = Boolean(prevState && prevState.signature !== nextSignature);
     const win = doc.defaultView;
@@ -111,39 +126,99 @@ export function applyAppearanceToDocument(
       }
     }
 
+    const nextKeys = new Set(Object.keys(variables));
+    if (prevState?.appliedKeys) {
+      for (const prevKey of prevState.appliedKeys) {
+        if (!nextKeys.has(prevKey)) {
+          root.style.removeProperty(prevKey);
+        }
+      }
+    }
     for (const [key, value] of Object.entries(variables)) {
       if (root.style.getPropertyValue(key) !== value) {
         root.style.setProperty(key, value);
       }
     }
+    if (!("--tone-canvas-base" in variables)) {
+      root.style.removeProperty("--tone-canvas-base");
+    }
+    if (!("--tone-canvas-mesh" in variables)) {
+      root.style.removeProperty("--tone-canvas-mesh");
+    }
     const uiFontSize = `${appearance.uiFontSize}px`;
     if (root.style.getPropertyValue("--ui-font-size") !== uiFontSize) {
       root.style.setProperty("--ui-font-size", uiFontSize);
     }
+    if (root.style.getPropertyValue("--dh-ui-font-size") !== uiFontSize) {
+      root.style.setProperty("--dh-ui-font-size", uiFontSize);
+    }
+    if (root.style.getPropertyValue("--tone-ui-font-size") !== uiFontSize) {
+      root.style.setProperty("--tone-ui-font-size", uiFontSize);
+    }
+    if (appearance.uiFontSize >= 13 && appearance.uiFontSize <= 16) {
+      const fontSizeAttr = String(appearance.uiFontSize);
+      root.dataset.dhFontSize = fontSizeAttr;
+      root.dataset.toneFontSize = fontSizeAttr;
+    } else {
+      delete root.dataset.dhFontSize;
+      delete root.dataset.toneFontSize;
+    }
     const codeFontSize = `${appearance.codeFontSize}px`;
     if (root.style.getPropertyValue("--code-font-size") !== codeFontSize) {
       root.style.setProperty("--code-font-size", codeFontSize);
+    }
+    const claudeFontSize = `${appearance.claudeFontSize}px`;
+    if (root.style.getPropertyValue("--claude-font-size") !== claudeFontSize) {
+      root.style.setProperty("--claude-font-size", claudeFontSize);
+    }
+    const claudeFontFamily = resolveClaudeFontFamily(theme.fonts?.claude, theme.fonts?.ui);
+    if (root.style.getPropertyValue("--claude-font-family") !== claudeFontFamily) {
+      root.style.setProperty("--claude-font-family", claudeFontFamily);
     }
     const controlCursor = appearance.pointerCursors ? "pointer" : "default";
     if (root.style.getPropertyValue("--control-cursor") !== controlCursor) {
       root.style.setProperty("--control-cursor", controlCursor);
     }
     root.dataset.theme = variant;
+    root.dataset.toneMode = variant;
+    root.classList.toggle("dark", variant === "dark");
+    root.dataset.dhAccent = appearance.dhAccent;
+    root.dataset.dhRadius = appearance.dhRadius;
+    root.dataset.dhDensity = appearance.dhDensity;
+    root.dataset.dhSurface = appearance.dhSurface;
+    root.dataset.dhMotion = appearance.dhMotion;
+    root.dataset.toneMotion = appearance.dhMotion ?? "crisp";
+    root.dataset.toneDensity =
+      appearance.dhDensity === "micro" ? "dense" : (appearance.dhDensity ?? "comfortable");
+    root.dataset.toneSurface =
+      !translucent || appearance.dhSurface !== "liquid-glass" ? "solid" : "liquid-glass";
+    root.dataset.toneGlassClarity = appearance.glassClarity ?? "regular";
     root.dataset.highContrast = String(highContrast);
     root.dataset.translucent = String(translucent);
     root.dataset.fontSmoothing = String(appearance.fontSmoothing);
     root.dataset.reducedMotion = String(
       appearance.reducedMotion === "on" || (appearance.reducedMotion === "system" && systemReduced),
     );
-    if ((win as (Window & { cageNativeIMEAvailable?: boolean }) | null)?.cageNativeIMEAvailable) {
+    const nativeWin = win as
+      | (Window & {
+          cageNativeIMEAvailable?: boolean;
+          cageNativeVibrancy?: boolean;
+          ladyboxBrowser?: { available?: boolean };
+        })
+      | null;
+    if (
+      nativeWin?.cageNativeIMEAvailable ||
+      nativeWin?.cageNativeVibrancy ||
+      nativeWin?.ladyboxBrowser?.available
+    ) {
       root.dataset.nativeVibrancy = "true";
     }
     root.style.colorScheme = variant;
 
     if (!prevState) {
-      documentThemeSwitchState.set(doc, { signature: nextSignature });
+      documentThemeSwitchState.set(doc, { signature: nextSignature, appliedKeys: nextKeys });
     } else if (isThemeSwitch) {
-      const nextState: ThemeSwitchState = { signature: nextSignature };
+      const nextState: ThemeSwitchState = { signature: nextSignature, appliedKeys: nextKeys };
       documentThemeSwitchState.set(doc, nextState);
 
       const finishSwitch = () => {
@@ -173,8 +248,11 @@ export function applyAppearanceToDocument(
       prevState.raf2 === undefined &&
       prevState.fallbackTimer === undefined
     ) {
+      prevState.appliedKeys = nextKeys;
       // Preserve in-flight cleanup state on same-signature re-renders; otherwise clear any stray flag.
       delete root.dataset.themeSwitching;
+    } else {
+      prevState.appliedKeys = nextKeys;
     }
   }
 

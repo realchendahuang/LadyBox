@@ -293,6 +293,39 @@ describe("useWorkbenchKeyboard", () => {
     expect(onToggleTerminal).not.toHaveBeenCalled();
   });
 
+  it("ignores sidebar toggle shortcuts and commands when workspace is inactive", async () => {
+    const onToggleSidebar = vi.fn();
+    renderHook(() =>
+      useWorkbenchKeyboard({
+        status: { ready: false, vm_running: false, job: { running: false } },
+        busy: false,
+        running: false,
+        storageRecovery: false,
+        workspaceActive: false,
+        ideOrigin: "http://127.0.0.1:18444",
+        remoteRef: { current: null },
+        quitAfterStopRef: { current: null },
+        stopAndQuit: vi.fn(async () => {}),
+        onToggleSidebar,
+      }),
+    );
+
+    act(() => {
+      window.dispatchEvent(modEvent("b"));
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18444",
+          data: { type: "ladybox:shortcut", action: "toggleSidebar" },
+        }),
+      );
+    });
+    await act(async () => {
+      await window.cageWorkbenchAction?.("toggleSidebar");
+    });
+
+    expect(onToggleSidebar).not.toHaveBeenCalled();
+  });
+
   it("gates closeTab/newTab pass-through by ideLayoutMode, supports drawer Mod+Shift+N incognito, and warns on storage/snapshot/update quit jobs", async () => {
     const onNewDrawerTab = vi.fn(async () => {});
     const onNewDrawerIncognitoTab = vi.fn(async () => {});
@@ -565,5 +598,91 @@ describe("useWorkbenchKeyboard", () => {
       await useOverlayStore.getState().finishDialog(true);
     });
     expect(native).toHaveBeenCalledWith("quitNow");
+  });
+
+  it("opens command palette / settings search at 0ms on Mod+K and ignores IME-composing keydowns", () => {
+    const onNewTerminal = vi.fn();
+    renderHook(() =>
+      useWorkbenchKeyboard({
+        status: { ready: true, vm_running: true, job: { running: false } },
+        busy: false,
+        running: true,
+        storageRecovery: false,
+        workspaceActive: true,
+        remoteRef: { current: null },
+        quitAfterStopRef: { current: null },
+        stopAndQuit: vi.fn(async () => {}),
+        onNewTerminal,
+      }),
+    );
+
+    // IME composing Enter must NOT trigger shortcut handlers
+    const composingEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      metaKey: true,
+      shiftKey: true,
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(composingEnter);
+    });
+    expect(onNewTerminal).not.toHaveBeenCalled();
+
+    // Mod+K opens Settings search synchronously (0ms) when Settings is closed
+    act(() => {
+      window.dispatchEvent(modEvent("k"));
+    });
+    expect(useWorkbenchStore.getState().settingsOpen).toBe(true);
+    expect(useWorkbenchStore.getState().settingsIntent).toBe("search");
+  });
+
+  it("invokes onOpenCommandPalette synchronously across workspace, management pages, and settings when wired", async () => {
+    const onOpenCommandPalette = vi.fn();
+    useWorkbenchStore.getState().setManagementPage("box-status");
+
+    renderHook(() =>
+      useWorkbenchKeyboard({
+        status: { ready: true, vm_running: true, job: { running: false } },
+        busy: false,
+        running: true,
+        storageRecovery: false,
+        workspaceActive: false,
+        ideOrigin: "http://127.0.0.1:18444",
+        remoteRef: { current: null },
+        quitAfterStopRef: { current: null },
+        stopAndQuit: vi.fn(async () => {}),
+        onOpenCommandPalette,
+      }),
+    );
+
+    act(() => {
+      window.dispatchEvent(modEvent("k"));
+    });
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useWorkbenchStore.getState().openSettings("appearance");
+    });
+    act(() => {
+      window.dispatchEvent(modEvent("k"));
+    });
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18444",
+          data: { type: "ladybox:shortcut", action: "commandPalette" },
+        }),
+      );
+    });
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      await window.cageWorkbenchAction?.("commandPalette");
+    });
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(4);
   });
 });

@@ -15,10 +15,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { TONE_ICON_STROKE, TonePortal } from "./components/tone";
 import { isKeyboardModality } from "./focus-modality";
-import { animatePopover, isReducedMotionActive, MOTION_EASE } from "./motion";
+import {
+  animatePopover,
+  isReducedMotionActive,
+  isWindowCurrentlyVisible,
+  MOTION_EASE,
+} from "./motion";
+import { isImeComposing } from "./panel-helpers";
 import { useSelectPopup } from "./select-popup";
+import { useNativeOverlayMask } from "./stores/native-overlay";
 
 interface OptionChildProps {
   value?: string | number;
@@ -113,6 +120,7 @@ export function InlineSelect({
       : options;
   const visible = open && !disabled && filtered.length > 0;
   const shouldMount = visible || rendered;
+  useNativeOverlayMask(shouldMount);
   const active = filtered.findIndex((item) => item.value === cursor && !item.disabled);
   const handleDismiss = useCallback(() => setOpen(false), []);
   const position = useSelectPopup(visible, control, list, filtered.length, handleDismiss);
@@ -132,7 +140,7 @@ export function InlineSelect({
 
     if (!rendered) return undefined;
     const node = list.current;
-    if (!node || isReducedMotionActive("user")) {
+    if (!node || isReducedMotionActive("user") || !isWindowCurrentlyVisible()) {
       setRendered(false);
       return undefined;
     }
@@ -205,7 +213,7 @@ export function InlineSelect({
 
   const keydown = (event: KeyboardEvent<HTMLElement>) => {
     const key = event.key;
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || isImeComposing(event)) return;
     if (key === "Tab") {
       setOpen(false);
     } else if (key === "Escape" && open) {
@@ -255,10 +263,12 @@ export function InlineSelect({
       ref={list}
       id={visible ? id : undefined}
       role="listbox"
+      data-tone-glass-surface="true"
+      data-tone-glass-tier="floating"
       aria-hidden={!visible || undefined}
       tabIndex={-1}
       aria-label={`${props["aria-label"] || ""}选项`}
-      className={`inline-select-list fixed z-[10000] grid gap-0.5 box-border m-0 p-1 max-h-[min(15rem,36vh)] overflow-auto border border-[var(--claude-border-strong)] rounded-md bg-[var(--claude-bg-elevated)] text-ink font-normal leading-[1.4] text-start shadow-popover overscroll-contain focus:outline-none ${
+      className={`inline-select-list tone-glass-floating tone-chrome-glass dh-chrome-glass fixed z-[10000] grid gap-0.5 box-border m-0 p-1.5 max-h-[min(15rem,36vh)] overflow-auto border rounded-[16px] text-[var(--tone-ink)] font-normal leading-[1.4] text-start overscroll-contain focus:outline-none ${
         popupClassName || "text-sm"
       } ${visible ? "" : "pointer-events-none"}`.trim()}
       style={popupStyle}
@@ -270,7 +280,7 @@ export function InlineSelect({
         <Fragment key={`${item.group ?? ""}:${item.value}`}>
           {item.group && item.group !== filtered[index - 1]?.group && (
             <span
-              className="inline-select-group px-2 pt-[5px] pb-0.5 text-muted font-sans text-xs font-semibold tracking-[0.01em]"
+              className="inline-select-group px-2 pt-[5px] pb-0.5 text-[var(--tone-ink-faint)] font-sans text-[length:var(--tone-text-xs)] font-semibold tracking-[0.01em]"
               aria-hidden="true"
             >
               {item.group}
@@ -285,12 +295,13 @@ export function InlineSelect({
             data-active={index === active || undefined}
             aria-disabled={item.disabled}
             aria-selected={item === selected}
-            className="flex items-center justify-between gap-2 min-h-[28px] px-2 py-1 rounded-xs break-words cursor-[var(--control-cursor,default)] transition-colors duration-[60ms] aria-[selected=true]:font-medium aria-[selected=true]:text-strong data-[active]:bg-hover aria-[disabled=true]:text-muted aria-[disabled=true]:opacity-60 focus:outline-none"
+            className="flex items-center justify-between gap-2 min-h-[28px] px-2.5 py-1 rounded-[10px] break-words cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-instant)] aria-[selected=true]:font-medium aria-[selected=true]:text-[var(--tone-ink)] data-[active]:bg-[var(--tone-bg-hover)] aria-[disabled=true]:text-[var(--tone-ink-muted)] aria-[disabled=true]:opacity-60 focus:outline-none"
             onPointerMove={() => {
               if (!item.disabled && cursor !== item.value) setCursor(item.value);
             }}
             onClick={() => choose(item, false)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || isImeComposing(event)) return;
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 choose(item, true);
@@ -301,7 +312,14 @@ export function InlineSelect({
               {editable && item.label !== item.value ? `${item.value} · ` : ""}
               {item.label}
             </span>
-            {item === selected && <Check size={13} aria-hidden="true" />}
+            {item === selected && (
+              <Check
+                size={13}
+                strokeWidth={TONE_ICON_STROKE}
+                absoluteStrokeWidth
+                aria-hidden="true"
+              />
+            )}
           </span>
         </Fragment>
       ))}
@@ -311,7 +329,7 @@ export function InlineSelect({
   return (
     <span
       ref={root}
-      className={`inline-select inline-flex flex-col min-w-0 max-w-full text-ink ${className ?? ""}`.trim()}
+      className={`inline-select inline-flex flex-col min-w-0 max-w-full text-[var(--tone-ink)] ${className ?? ""}`.trim()}
     >
       {editable ? (
         <span className="relative flex items-center w-full min-w-0">
@@ -330,7 +348,7 @@ export function InlineSelect({
             value={stringValue}
             className={`w-full min-w-0 h-control-md pl-2.5 ${
               options.length > 0 ? "pr-8" : "pr-2.5"
-            } border border-[var(--claude-border-strong)] rounded-md bg-input text-strong text-base font-normal transition-[border-color,background-color,color,box-shadow] duration-[80ms] hover:enabled:border-[var(--claude-border-primary)] focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30 disabled:opacity-45`}
+            } border border-[var(--tone-border-control)] rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-input)] text-[var(--tone-ink)] text-base font-normal transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-hover)] focus-visible:outline-none focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] disabled:opacity-45`}
             onKeyDown={keydown}
             onClick={show}
             onChange={(event) => {
@@ -351,12 +369,14 @@ export function InlineSelect({
                 if (visible) setOpen(false);
                 else show();
               }}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-xs border-0 bg-transparent text-muted hover:enabled:text-strong hover:enabled:bg-hover cursor-[var(--control-cursor,pointer)] disabled:opacity-35 disabled:cursor-default"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-[var(--tone-radius-xs)] border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,pointer)] disabled:opacity-35 disabled:cursor-default"
             >
               <ChevronDown
                 size={13}
+                strokeWidth={TONE_ICON_STROKE}
+                absoluteStrokeWidth
                 aria-hidden="true"
-                className={`transition-transform duration-150 motion-reduce:transition-none ${
+                className={`transition-transform duration-[var(--tone-dur-control)] motion-reduce:transition-none ${
                   visible ? "rotate-180" : ""
                 }`}
               />
@@ -377,7 +397,7 @@ export function InlineSelect({
           aria-expanded={visible}
           aria-controls={visible ? id : undefined}
           aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
-          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md h-control-md px-2.5 border border-[var(--claude-border-strong)] rounded-md bg-input text-strong text-sm font-normal leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color,color,box-shadow] duration-150 hover:enabled:bg-hover hover:enabled:border-[var(--claude-border-primary)] aria-[expanded=true]:border-focus aria-[expanded=true]:ring-2 aria-[expanded=true]:ring-focus/25 disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30 [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-muted [&>svg]:transition-transform [&>svg]:duration-150 aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
+          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md h-control-md px-3 border border-[var(--tone-border-control)] rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-input)] text-[var(--tone-ink)] text-sm font-normal leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-hover)] aria-[expanded=true]:border-[var(--tone-accent)] aria-[expanded=true]:shadow-[var(--tone-shadow-focus)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-[var(--tone-ink-muted)] [&>svg]:transition-transform [&>svg]:duration-[var(--tone-dur-control)] aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
           onKeyDown={keydown}
           onClick={() => {
             if (open) setOpen(false);
@@ -385,10 +405,15 @@ export function InlineSelect({
           }}
         >
           <span>{displayLabel ?? selected?.label ?? stringValue}</span>
-          <ChevronDown size={13} aria-hidden="true" />
+          <ChevronDown
+            size={13}
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
+            aria-hidden="true"
+          />
         </button>
       )}
-      {shouldMount && createPortal(listbox, document.body)}
+      {shouldMount && <TonePortal>{listbox}</TonePortal>}
     </span>
   );
 }

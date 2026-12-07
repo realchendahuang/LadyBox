@@ -23,10 +23,16 @@ export interface WorkbenchSettings {
   browser_home_url?: string;
   timezone?: string;
   auto_timezone?: boolean;
+  auto_browser_language?: boolean;
   clock_12_hour?: boolean;
   keyboard?: string;
   lock_standard_resolution?: boolean;
   block_hosting_asn?: boolean;
+  quit_behavior?: "ask" | "stop" | "keep" | (string & {});
+  notify_waiting_permission?: boolean;
+  notify_completed?: boolean;
+  auto_start_environment?: boolean;
+  default_ide_mode?: "pure" | "ide" | (string & {});
   [key: string]: unknown;
 }
 
@@ -65,6 +71,7 @@ export interface WorkbenchLocation {
 export interface WorkbenchStatus extends Omit<ControlStatusPayload, "job" | "location"> {
   ready: boolean;
   vm_running: boolean;
+  browser_mode?: "host-native" | "vnc" | (string & {});
   workspace?: string;
   environment_identity_directory?: string;
   environment_directory?: string;
@@ -110,6 +117,13 @@ export interface WorkbenchRemoteHandle {
   transfer: () => void;
   receiveCopy?: (value: ReceiveCopyPayload) => Promise<void> | undefined;
   closeNativeTab?: () => void;
+  syncSize?: () => void;
+  openDevTools?: () => void;
+  findInPage?: (
+    text: string,
+    opts?: { forward?: boolean; findNext?: boolean; matchCase?: boolean },
+  ) => void;
+  stopFindInPage?: () => void;
 }
 
 export interface TailscaleMonitorState {

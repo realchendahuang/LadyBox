@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Fragment } from "react";
 import type { components } from "../../api/schema";
+import { ToneGlassBar } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import {
   BTN_BASE,
@@ -23,6 +24,8 @@ import {
   BTN_TEXT,
   ERROR_BANNER,
   FIELD_HELP,
+  isImeComposing,
+  STATUS_BADGE,
 } from "../../panel-helpers";
 import { SafetyMessage } from "../../safety-message";
 import { SettingsSegmented } from "../settings/SettingsPrimitives";
@@ -111,11 +114,14 @@ export function ProxyNodesTab({
     <>
       {showRouteCard && (
         <section
-          className="proxy-route border border-ds-card-border rounded-lg px-5 py-4 mb-3.5 bg-[var(--claude-bg-elevated)] shadow-xs"
+          className="proxy-route tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] px-5 py-4 mb-3.5"
           aria-labelledby="proxy-route-title"
         >
           <div className="proxy-route-heading flex justify-between items-center gap-2 max-[640px]:items-start max-[640px]:flex-col">
-            <h4 id="proxy-route-title" className="m-0 text-base font-medium text-strong">
+            <h4
+              id="proxy-route-title"
+              className="m-0 text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]"
+            >
               连接链路
             </h4>
             <SettingsSegmented
@@ -153,18 +159,20 @@ export function ProxyNodesTab({
                 >
                   {route.length > 1 && (
                     <span
-                      className={`proxy-hop-number grid place-items-center w-5 h-5 mb-[5px] flex-none border rounded-full text-xs ${
-                        final ? "bg-button border-button text-button-ink" : "border-line text-muted"
+                      className={`proxy-hop-number grid place-items-center w-5 h-5 mb-[5px] flex-none border rounded-full text-xs tone-tabular dh-tabular tabular-nums ${
+                        final
+                          ? "bg-[var(--tone-primary,var(--dh-primary))] border-[var(--tone-primary,var(--dh-primary))] text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
+                          : "border-[var(--tone-border,var(--dh-border))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                       }`}
                       aria-hidden="true"
                     >
                       {index + 1}
                     </span>
                   )}
-                  <div className="proxy-hop-control flex-1 min-w-0 [&_.inline-select]:block [&_.inline-select]:w-full [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:text-left [&_.inline-select-trigger]:h-[30px] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-md [&_.inline-select-trigger]:bg-input [&_.inline-select-trigger]:text-ink [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal">
+                  <div className="proxy-hop-control flex-1 min-w-0 [&_.inline-select]:block [&_.inline-select]:w-full [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:text-left [&_.inline-select-trigger]:h-[32px] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-border,var(--dh-border))] [&_.inline-select-trigger]:rounded-[var(--tone-radius-md,8px)] [&_.inline-select-trigger]:bg-[var(--tone-bg-input,var(--dh-bg-input))] [&_.inline-select-trigger]:text-[var(--tone-ink,var(--dh-ink))] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal">
                     <label
                       htmlFor={`proxy-hop-${index}`}
-                      className="block mt-0 mx-0 mb-[3px] text-xs font-medium text-muted"
+                      className="block mt-0 mx-0 mb-[3px] text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                     >
                       {label}
                     </label>
@@ -207,7 +215,7 @@ export function ProxyNodesTab({
                       title={`移除${label}`}
                       onClick={() => onRouteDraftChange(route.filter((_, i) => i !== index))}
                     >
-                      <X size={14} />
+                      <X size={14} strokeWidth={1.5} />
                     </button>
                   )}
                 </li>
@@ -222,17 +230,17 @@ export function ProxyNodesTab({
               disabled={busy || route.length >= allNodes.length}
               onClick={() => onRouteDraftChange([...route.slice(0, -1), "", exitHopId])}
             >
-              <Plus size={13} />
+              <Plus size={13} strokeWidth={1.5} />
               添加中转
             </button>
           )}
 
           {route.length > 1 && (
             <section
-              className="proxy-route-preview flex items-center flex-wrap gap-[5px] border-t border-line pt-2 text-xs text-muted [overflow-wrap:anywhere]"
+              className="proxy-route-preview flex items-center flex-wrap gap-[5px] border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] [overflow-wrap:anywhere]"
               aria-label="待应用链路"
             >
-              <Route size={13} aria-hidden="true" />
+              <Route size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>LadyBox</span>
               {(() => {
                 const seen = new Map<string, number>();
@@ -242,13 +250,15 @@ export function ProxyNodesTab({
                   seen.set(base, occurrence);
                   return (
                     <Fragment key={`preview-${base}#${occurrence}`}>
-                      <ArrowRight size={11} aria-hidden="true" />
-                      <strong className="text-strong font-medium">{routeName(id)}</strong>
+                      <ArrowRight size={11} strokeWidth={1.5} aria-hidden="true" />
+                      <strong className="text-[var(--tone-ink,var(--dh-ink))] font-medium">
+                        {routeName(id)}
+                      </strong>
                     </Fragment>
                   );
                 });
               })()}
-              <ArrowRight size={11} aria-hidden="true" />
+              <ArrowRight size={11} strokeWidth={1.5} aria-hidden="true" />
               <span>目标网站</span>
             </section>
           )}
@@ -257,14 +267,19 @@ export function ProxyNodesTab({
 
       {allNodes.length > 0 && (
         <div className="proxy-toolbar flex items-center gap-1.5 my-2 flex-wrap [&_.inline-select]:max-w-[150px]">
-          <label className="proxy-search flex flex-row flex-1 min-w-[140px] items-center gap-1.5 m-0 px-2.5 h-control-md border border-[var(--claude-border-strong)] rounded-md bg-input text-muted transition-[border-color,box-shadow] duration-[80ms] hover:border-[var(--claude-border-primary)] focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/30">
-            <Search size={13} />
+          <label className="proxy-search flex flex-row flex-1 min-w-[140px] items-center gap-1.5 m-0 px-2.5 h-control-md border border-[var(--tone-border,var(--dh-border))] rounded-[var(--tone-radius-md,8px)] bg-[var(--tone-bg-input,var(--dh-bg-input))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro,110ms)] hover:border-[var(--tone-border-hover,var(--dh-border-hover))] focus-within:border-[var(--tone-accent,var(--dh-accent))] focus-within:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]">
+            <Search size={13} strokeWidth={1.5} />
             <input
               aria-label="搜索节点"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.nativeEvent.isComposing || isImeComposing(e))) {
+                  e.preventDefault();
+                }
+              }}
               placeholder="搜索节点、来源或协议"
-              className="flex-1 min-w-0 h-full border-0 p-0 m-0 bg-transparent shadow-none text-sm text-ink outline-none placeholder:text-subtle"
+              className="flex-1 min-w-0 h-full border-0 p-0 m-0 bg-transparent shadow-none text-sm text-[var(--tone-ink,var(--dh-ink))] outline-none placeholder:text-[var(--tone-ink-faint,var(--dh-ink-faint))]"
             />
           </label>
           {proxy.sources.length > 0 && (
@@ -293,9 +308,14 @@ export function ProxyNodesTab({
             </InlineSelect>
           )}
           {measuring && onCancelMeasure ? (
-            <button type="button" className={`${BTN_BASE} tabular-nums`} onClick={onCancelMeasure}>
+            <button
+              type="button"
+              className={`${BTN_BASE} tone-tabular dh-tabular tabular-nums`}
+              onClick={onCancelMeasure}
+            >
               <LoaderCircle
                 size={13}
+                strokeWidth={1.5}
                 className="spin motion-reduce:animate-none"
                 aria-hidden="true"
               />
@@ -315,11 +335,11 @@ export function ProxyNodesTab({
                     ? "请先应用代理节点并启动代理核心后再测速"
                     : !nodes.length
                       ? "当前筛选结果为空，无法测速"
-                      : "检测 HTTP 往返延迟（不阻塞页面操作）"
+                      : "检测 HTTP 往返延迟"
               }
               onClick={() => void onMeasure(nodes.map((n) => n.id))}
             >
-              <Activity size={13} />
+              <Activity size={13} strokeWidth={1.5} />
               测速
             </button>
           )}
@@ -327,11 +347,12 @@ export function ProxyNodesTab({
             <button
               type="button"
               className={BTN_BASE}
-              title="取消当前正在进行的纯净度体检"
+              title="取消正在进行的纯净度体检"
               onClick={onCancelProbePurity}
             >
               <LoaderCircle
                 size={13}
+                strokeWidth={1.5}
                 className="spin motion-reduce:animate-none"
                 aria-hidden="true"
               />
@@ -351,16 +372,20 @@ export function ProxyNodesTab({
                       ? "请先应用代理节点并启动代理核心后再体检"
                       : probingPurityId
                         ? "正在体检其他节点，请稍候"
-                        : "体检当前出口的 Claude 友好度、三路一致与住宅/机房属性"
+                        : "体检当前出口纯净度"
                 }
                 onClick={() => {
                   if (proxy.selected) void onProbePurity(proxy.selected);
                 }}
               >
                 {probingPurityId === proxy.selected ? (
-                  <LoaderCircle size={13} className="spin motion-reduce:animate-none" />
+                  <LoaderCircle
+                    size={13}
+                    strokeWidth={1.5}
+                    className="spin motion-reduce:animate-none"
+                  />
                 ) : (
-                  <ShieldCheck size={13} />
+                  <ShieldCheck size={13} strokeWidth={1.5} />
                 )}
                 纯净度体检
               </button>
@@ -372,7 +397,7 @@ export function ProxyNodesTab({
             disabled={busy}
             onClick={() => onOpenAddSource("url")}
           >
-            <Plus size={13} />
+            <Plus size={13} strokeWidth={1.5} />
             添加来源
           </button>
         </div>
@@ -391,23 +416,33 @@ export function ProxyNodesTab({
             : "",
         ].filter(Boolean);
         return (
-          <div className="mb-2 rounded-lg border border-ds-card-border bg-paper px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-lg,10px)] mb-2 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
               <span
-                className={`px-2 py-0.5 rounded-full font-mono tabular-nums text-xs ${
+                className={`${STATUS_BADGE} px-2 py-0.5 rounded-full font-sans tone-tabular tabular-nums ${
                   selectedPurity.verdict === "recommended"
-                    ? "bg-success/15 text-success"
+                    ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
                     : selectedPurity.verdict === "blocked"
-                      ? "bg-danger/15 text-danger"
-                      : "bg-warning/15 text-warning"
+                      ? "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
+                      : "bg-[var(--tone-warning-soft,var(--dh-warning-soft))] text-[var(--tone-warning-ink,var(--dh-warning-ink))]"
                 }`}
               >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    selectedPurity.verdict === "recommended"
+                      ? "bg-[var(--tone-success,var(--dh-success))]"
+                      : selectedPurity.verdict === "blocked"
+                        ? "bg-[var(--tone-danger,var(--dh-danger))]"
+                        : "bg-[var(--tone-warning,var(--dh-warning))]"
+                  }`}
+                  aria-hidden="true"
+                />
                 {isFullPurity
                   ? `完整体检 ${selectedPurity.purity_score}/100`
                   : `仅测连通 ${selectedPurity.purity_score}/60`}
               </span>
               {selectedPurity.country_code && (
-                <span className="text-strong font-medium">
+                <span className="text-[var(--tone-ink,var(--dh-ink))] font-medium">
                   {selectedPurity.country_code}
                   {selectedPurity.exit_class === "residential"
                     ? " · 住宅 ISP"
@@ -418,10 +453,12 @@ export function ProxyNodesTab({
                         : ""}
                 </span>
               )}
-              <span className="text-muted truncate">{selectedPurity.summary}</span>
+              <span className="text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate">
+                {selectedPurity.summary}
+              </span>
             </div>
             {latencyParts.length > 0 && (
-              <span className="text-2xs text-muted tabular-nums shrink-0">
+              <span className="text-2xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums shrink-0">
                 {latencyParts.join(" · ")}
               </span>
             )}
@@ -430,69 +467,78 @@ export function ProxyNodesTab({
       })()}
 
       {!allNodes.length ? (
-        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-3 border border-dashed border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)]/60 text-center">
-          <Download size={20} className="text-muted" aria-hidden="true" />
-          <strong className="block text-sm font-medium text-strong">添加第一份代理来源</strong>
+        <div className="proxy-empty border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] flex flex-col items-center justify-center py-7 px-5 gap-3 !border-dashed rounded-[var(--tone-radius-xl,12px)] text-center">
+          <Download
+            size={20}
+            strokeWidth={1.5}
+            className="text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+            aria-hidden="true"
+          />
+          <strong className="block text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">
+            添加第一份代理来源
+          </strong>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button type="button" className={BTN_PRIMARY} onClick={() => onOpenAddSource("url")}>
-              <Globe2 size={14} aria-hidden="true" />
+              <Globe2 size={14} strokeWidth={1.5} aria-hidden="true" />
               导入订阅链接
             </button>
             <button type="button" className={BTN_BASE} onClick={() => onOpenAddSource("file")}>
-              <FileText size={14} aria-hidden="true" />
+              <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
               导入配置文件
             </button>
             <button type="button" className={BTN_BASE} onClick={() => onOpenAddSource("manual")}>
-              <Plus size={14} aria-hidden="true" />
+              <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
               手动添加节点
             </button>
           </div>
         </div>
       ) : (
-        <div className="proxy-node-list max-h-[280px] overflow-y-auto border border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)] shadow-xs">
+        <div className="proxy-node-list tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] max-h-[300px] overflow-y-auto overflow-x-hidden tone-scrollbar">
           {nodes.map((n) => {
             const isSelectedExit = n.id === exitHopId;
             const isTransit = transitHopIds.includes(n.id);
             return (
               <div
-                className={`proxy-node flex items-center border-b border-ds-hairline last:border-b-0 pr-4 gap-1.5 ${
-                  isSelectedExit ? "selected bg-selected" : ""
+                className={`proxy-node flex items-center border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))] last:border-b-0 pr-3.5 gap-1.5 transition-colors duration-[var(--tone-dur-instant,75ms)] ${
+                  isSelectedExit
+                    ? "selected bg-[var(--tone-bg-selected,var(--dh-bg-selected))]"
+                    : ""
                 }`}
                 key={n.id}
               >
                 <button
                   type="button"
-                  className="proxy-node-choice flex justify-start items-center gap-2 flex-1 min-w-0 min-h-[32px] py-1 px-2.5 border-0 rounded-none bg-transparent text-left text-inherit cursor-[var(--control-cursor,pointer)] enabled:hover:bg-hover disabled:cursor-default"
+                  className="proxy-node-choice flex justify-start items-center gap-2.5 flex-1 min-w-0 min-h-[36px] py-1.5 px-3 border-0 rounded-none bg-transparent text-left text-inherit cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-instant,75ms)] enabled:hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] disabled:cursor-default"
                   disabled={busy || !proxy.core_available || isTransit}
-                  title={isTransit ? "此节点已用作中转" : "选为最终出口，点击应用代理后生效"}
+                  title={isTransit ? "此节点已用作中转" : "选为最终出口"}
                   onClick={() => updateHop(route.length - 1, n.id)}
                   aria-pressed={isSelectedExit}
                   aria-label={`选择节点 ${n.name}`}
                 >
                   <span
-                    className={`proxy-radio w-3.5 h-3.5 border rounded-full shrink-0 grid place-items-center ${
+                    className={`proxy-radio w-3.5 h-3.5 border rounded-full shrink-0 grid place-items-center transition-[background-color,border-color] duration-[var(--tone-dur-instant,75ms)] ${
                       isSelectedExit
-                        ? "bg-button border-button text-button-ink"
-                        : "border-[color-mix(in_srgb,currentColor_32%,transparent)]"
+                        ? "bg-[var(--tone-primary,var(--dh-primary))] border-[var(--tone-primary,var(--dh-primary))] text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
+                        : "border-[var(--tone-border-strong,var(--dh-border-strong))]"
                     }`}
                   >
-                    {isSelectedExit && <Check size={10} />}
+                    {isSelectedExit && <Check size={10} strokeWidth={1.5} absoluteStrokeWidth />}
                   </span>
                   <strong
-                    className="proxy-node-name text-sm font-medium text-strong overflow-hidden text-ellipsis whitespace-nowrap"
+                    className="proxy-node-name text-sm font-medium text-[var(--tone-ink,var(--dh-ink))] overflow-hidden text-ellipsis whitespace-nowrap"
                     title={n.name}
                   >
                     {n.name}
                   </strong>
                   <small
-                    className="proxy-node-meta ml-auto max-w-[140px] truncate text-muted text-xs max-[640px]:hidden"
+                    className="proxy-node-meta ml-auto max-w-[140px] truncate text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-xs max-[640px]:hidden"
                     title={`${n.source} · ${n.type.toUpperCase()}`}
                   >
                     {n.source} · {n.type.toUpperCase()}
                   </small>
                 </button>
                 {savedRoute.includes(n.id) && (
-                  <span className="proxy-node-role py-px px-1.5 rounded-sm bg-chrome-dark text-muted text-xs whitespace-nowrap">
+                  <span className="proxy-node-role py-px px-1.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-xs whitespace-nowrap">
                     {n.id === proxy.selected ? "出口" : "中转"}
                   </span>
                 )}
@@ -511,26 +557,32 @@ export function ProxyNodesTab({
                     : "仅测连通 ";
                   return (
                     <span
-                      className={`py-px px-1.5 rounded-sm text-xs font-mono tabular-nums whitespace-nowrap ${
+                      className={`${STATUS_BADGE} py-px px-2 rounded-full font-sans tone-tabular tabular-nums ${
                         nodePurity.verdict === "recommended"
-                          ? "bg-success/15 text-success"
+                          ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
                           : nodePurity.verdict === "blocked"
-                            ? "bg-danger/15 text-danger"
-                            : "bg-chrome-dark text-muted"
+                            ? "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
+                            : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                       }`}
-                      title={
-                        isFull
-                          ? `完整体检（满分 100）：${nodePurity.summary}`
-                          : `仅测连通（满分 60；应用为当前出口后可测完整 100 分纯净度）：${nodePurity.summary}`
-                      }
+                      title={nodePurity.summary}
                     >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          nodePurity.verdict === "recommended"
+                            ? "bg-[var(--tone-success,var(--dh-success))]"
+                            : nodePurity.verdict === "blocked"
+                              ? "bg-[var(--tone-danger,var(--dh-danger))]"
+                              : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+                        }`}
+                        aria-hidden="true"
+                      />
                       {classPrefix}
                       {nodePurity.purity_score}/{isFull ? 100 : 60}
                     </span>
                   );
                 })()}
                 {delays[n.id] && (
-                  <span className="proxy-delay text-xs text-muted tabular-nums whitespace-nowrap text-right">
+                  <span className="proxy-delay text-xs font-sans text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums whitespace-nowrap text-right">
                     {delays[n.id]}
                   </span>
                 )}
@@ -545,6 +597,7 @@ export function ProxyNodesTab({
                     >
                       <LoaderCircle
                         size={12}
+                        strokeWidth={1.5}
                         className="spin motion-reduce:animate-none"
                         aria-hidden="true"
                       />
@@ -560,8 +613,8 @@ export function ProxyNodesTab({
                           : !proxy.running
                             ? "请先启动代理核心后再体检"
                             : probingPurityId
-                              ? "正在体检中，请先等待完成或取消体检"
-                              : "检测此节点的 Claude 友好度与纯净度"
+                              ? "正在体检中，请稍候"
+                              : "体检纯净度"
                       }
                       disabled={busy || !proxy.running || Boolean(probingPurityId)}
                       onClick={() => void onProbePurity(n.id)}
@@ -569,11 +622,12 @@ export function ProxyNodesTab({
                       {probingPurityId === n.id ? (
                         <LoaderCircle
                           size={12}
+                          strokeWidth={1.5}
                           className="spin motion-reduce:animate-none"
                           aria-hidden="true"
                         />
                       ) : (
-                        <ShieldCheck size={13} aria-hidden="true" />
+                        <ShieldCheck size={13} strokeWidth={1.5} aria-hidden="true" />
                       )}
                     </button>
                   ))}
@@ -588,7 +642,7 @@ export function ProxyNodesTab({
                         ? "请先启动代理核心后再测速"
                         : measuring
                           ? "正在测速中，请稍候"
-                          : "检测此节点的 HTTP 往返延迟"
+                          : "测速"
                   }
                   disabled={busy || !proxy.running || measuring}
                   onClick={() => void onMeasure([n.id])}
@@ -596,11 +650,12 @@ export function ProxyNodesTab({
                   {measuringIds?.has(n.id) ? (
                     <LoaderCircle
                       size={12}
+                      strokeWidth={1.5}
                       className="spin motion-reduce:animate-none"
                       aria-hidden="true"
                     />
                   ) : (
-                    <Activity size={13} aria-hidden="true" />
+                    <Activity size={13} strokeWidth={1.5} aria-hidden="true" />
                   )}
                 </button>
               </div>
@@ -627,14 +682,19 @@ export function ProxyNodesTab({
       )}
 
       {allNodes.length > 0 && (
-        <div
-          className={`proxy-apply-bar proxy-route-actions sticky bottom-2 z-10 mt-3 flex items-center justify-between gap-2.5 rounded-lg border px-4 py-2.5 backdrop-blur-md transition-[border-color,box-shadow,background-color] duration-150 max-[640px]:items-start max-[640px]:flex-col ${
+        <ToneGlassBar
+          as="div"
+          edge="floating"
+          className={`proxy-apply-bar proxy-route-actions tone-floating-bar sticky bottom-2 z-[var(--tone-z-sticky,20)] mt-3 flex items-center justify-between gap-2.5 pl-4 pr-2 py-2 transition-[border-color,box-shadow,background-color] duration-[var(--tone-dur-control,160ms)] max-[640px]:rounded-2xl max-[640px]:px-3.5 max-[640px]:items-start max-[640px]:flex-col ${
             routeChanged || !proxy.active
-              ? "border-[color-mix(in_srgb,var(--accent)_42%,var(--ds-card-border))] bg-[color-mix(in_srgb,var(--claude-bg-elevated)_94%,transparent)] shadow-sm"
-              : "border-ds-card-border bg-[color-mix(in_srgb,var(--claude-bg-elevated)_90%,transparent)] shadow-xs"
+              ? "border-[var(--tone-border-strong,var(--dh-border-strong))] shadow-[var(--tone-shadow-sm,var(--dh-shadow-sm))]"
+              : "border-[var(--tone-glass-border,var(--dh-border))] shadow-[var(--tone-shadow-xs,var(--dh-shadow-xs))]"
           }`}
         >
-          <span aria-live="polite" className="min-w-0 flex-1 truncate text-xs text-muted">
+          <span
+            aria-live="polite"
+            className="min-w-0 flex-1 truncate text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+          >
             {routeChanged
               ? `待应用：${route.map(routeName).join(" → ")}`
               : !proxy.active && exitHopId
@@ -647,7 +707,7 @@ export function ProxyNodesTab({
             {routeDraft !== null && (
               <button
                 type="button"
-                className={BTN_BASE}
+                className={`${BTN_BASE} rounded-full`}
                 disabled={busy}
                 onClick={() => onRouteDraftChange(null)}
               >
@@ -656,21 +716,21 @@ export function ProxyNodesTab({
             )}
             <button
               type="button"
-              className={routeChanged || !proxy.active ? BTN_PRIMARY : BTN_BASE}
+              className={`${routeChanged || !proxy.active ? BTN_PRIMARY : BTN_BASE} rounded-full`}
               disabled={busy || !proxy.core_available || !routeValid}
               onClick={() => void onApplyRoute(route)}
             >
               {pending === "route" ? (
-                <LoaderCircle size={13} className="spin" />
+                <LoaderCircle size={13} strokeWidth={1.5} className="spin" />
               ) : !routeChanged && proxy.active ? (
-                <RefreshCw size={13} />
+                <RefreshCw size={13} strokeWidth={1.5} />
               ) : (
-                <Check size={13} />
+                <Check size={13} strokeWidth={1.5} />
               )}
               {routeChanged || !proxy.active ? "应用代理" : "重新应用"}
             </button>
           </div>
-        </div>
+        </ToneGlassBar>
       )}
 
       {allNodes.length > 0 && proxy.route_error && (

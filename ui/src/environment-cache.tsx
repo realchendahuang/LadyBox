@@ -8,6 +8,7 @@ import {
   BTN_QUIET,
   BTN_QUIET_DANGER,
   ERROR_BANNER,
+  STATUS_BADGE,
   useActiveQueryClient,
 } from "./panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
@@ -185,14 +186,14 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
           ? "永久清理恢复批次并释放空间？"
           : "恢复这批缓存？",
       body: cleaning
-        ? `将移动 ${choices.length} 项缓存（${formatCacheSize(
+        ? `移入恢复批次（${choices.length} 项 · ${formatCacheSize(
             choices.reduce((total, item) => total + item.bytes, 0),
-          )}）到恢复批次，账户与项目文件保留。`
+          )}），账号与项目保留。`
         : purging
           ? batchBytes && batchBytes > 0
-            ? `将永久删除此批已归档缓存（预计释放 ${formatCacheSize(batchBytes)}）且无法恢复，账号与项目文件不受影响。`
-            : "将永久删除此批已归档缓存以释放磁盘空间，删除后无法恢复，账号与项目文件不受影响。"
-          : "仅恢复此批缓存，现有数据不会被覆盖。",
+            ? `预计释放 ${formatCacheSize(batchBytes)}，删除后无法恢复。`
+            : "永久删除归档缓存，无法恢复。"
+          : "仅恢复此批缓存，不覆盖现有数据。",
       confirm: cleaning ? "清理缓存" : purging ? "永久清理" : "恢复缓存",
       danger: purging,
     });
@@ -210,28 +211,45 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       data-settings-search-highlighted={highlighted ? "true" : undefined}
       aria-label="环境清理"
       aria-busy={working}
-      className={`environment-cache h-full flex flex-col rounded-xl border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
-        highlighted ? "ring-2 ring-inset ring-focus/45" : ""
+      className={`environment-cache tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] h-full flex flex-col overflow-hidden ${
+        highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45" : ""
       }`}
     >
       <div className="p-5 flex-1 flex flex-col">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex-none w-9 h-9 rounded-md border border-ds-hairline/80 bg-chrome/65 dark:bg-chrome-dark/65 flex items-center justify-center text-accent">
-              <Trash2 size={16} strokeWidth={1.55} aria-hidden="true" />
+            <div className="flex-none w-9 h-9 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] flex items-center justify-center text-[var(--tone-ink,var(--dh-ink))]">
+              <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
-            <div className="text-[14px] font-medium text-strong truncate min-w-0">环境缓存</div>
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+                环境缓存
+              </div>
+              <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] mt-0.5 leading-[1.4]">
+                仅清理可重建缓存，项目文件与账号凭据始终保留
+              </div>
+            </div>
           </div>
 
           <span
-            className={`flex-none px-2 py-0.5 rounded-full text-xs font-medium border ${
+            className={`flex-none ${STATUS_BADGE} px-2 py-0.5 rounded-full font-sans tone-tabular dh-tabular tabular-nums ${
               inventory
-                ? "text-[var(--claude-clay-ink)] bg-[color-mix(in_srgb,var(--claude-clay)_12%,transparent)] border-[color-mix(in_srgb,var(--claude-clay)_24%,transparent)] font-mono tabular-nums"
+                ? "text-[var(--tone-ink,var(--dh-ink))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]"
                 : status.ready
-                  ? "text-[var(--claude-mineral-deep)] dark:text-[color-mix(in_srgb,var(--success)_62%,var(--ink))] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]"
-                  : "text-muted bg-chrome-dark/70 border-ds-hairline"
+                  ? "text-[var(--tone-success-ink,var(--dh-success-ink))] bg-[var(--tone-success-soft,var(--dh-success-soft))]"
+                  : "text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]"
             }`}
           >
+            {!inventory && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  status.ready
+                    ? "bg-[var(--tone-success,var(--dh-success))]"
+                    : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+                }`}
+                aria-hidden="true"
+              />
+            )}
             {inventory ? formatCacheSize(totalBytes) : status.ready ? "可扫描" : "需启动环境"}
           </span>
         </div>
@@ -247,6 +265,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
               {scanning && (
                 <LoaderCircle
                   size={12}
+                  strokeWidth={1.5}
                   className="spin motion-reduce:animate-none"
                   aria-hidden="true"
                 />
@@ -260,13 +279,14 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                   selected.length
                     ? `${BTN_PRIMARY} min-h-control-md h-8 px-3.5 py-1 text-xs`
                     : `${BTN_QUIET} h-8 px-3`
-                } tabular-nums`}
+                } tone-tabular dh-tabular tabular-nums`}
                 disabled={disabled || !selected.length}
                 onClick={() => mutate("clean")}
               >
                 {cleaning && (
                   <LoaderCircle
                     size={12}
+                    strokeWidth={1.5}
                     className="spin motion-reduce:animate-none"
                     aria-hidden="true"
                   />
@@ -281,9 +301,11 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       </div>
 
       {inventory && (
-        <div className="border-t border-ds-hairline/80 divide-y divide-ds-hairline/80 bg-paper/45 dark:bg-chrome-dark/30">
+        <div className="border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]">
           {!visibleItems.length && (
-            <div className="px-5 py-3.5 text-xs text-muted">无可清理缓存</div>
+            <div className="px-5 py-3.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              无可清理缓存
+            </div>
           )}
 
           {visibleItems.map((item) => {
@@ -293,17 +315,17 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
             return (
               <label
                 key={item.id}
-                className={`check-line cache-item flex items-start justify-between gap-4 px-5 py-3 transition-colors duration-[60ms] ${
+                className={`check-line cache-item flex items-start justify-between gap-4 px-5 py-3 transition-colors duration-[var(--tone-dur-instant,75ms)] ${
                   blocked
-                    ? "cursor-default bg-chrome/25 dark:bg-chrome-dark/20"
-                    : "cursor-[var(--control-cursor,default)] hover:bg-hover/40"
+                    ? "cursor-default bg-[var(--tone-bg-muted,var(--dh-bg-muted))]/40"
+                    : "cursor-[var(--control-cursor,default)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))]"
                 }`}
               >
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
                   <input
                     type="checkbox"
                     aria-label={item.title}
-                    className="flex-none w-3.5 h-3.5 mt-0.5 accent-accent"
+                    className="flex-none w-3.5 h-3.5 mt-0.5 accent-[var(--tone-accent,var(--dh-accent))]"
                     checked={selected.includes(item.id)}
                     disabled={disabled || blocked}
                     onChange={(event) =>
@@ -316,28 +338,35 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[13px] font-medium text-strong truncate">
+                      <span className="text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
                         {item.title}
                       </span>
                       {item.state === "blocked" && (
-                        <span className="flex-none px-1.5 py-px rounded-full text-[11px] font-medium text-warning bg-[color-mix(in_srgb,var(--warning)_12%,transparent)] border border-[color-mix(in_srgb,var(--warning)_26%,transparent)]">
+                        <span className="flex-none inline-flex items-center gap-1 px-2 py-px rounded-full text-[11px] font-medium text-[var(--tone-warning-ink,var(--dh-warning-ink))] bg-[var(--tone-warning-soft,var(--dh-warning-soft))]">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[var(--tone-warning,var(--dh-warning))]"
+                            aria-hidden="true"
+                          />
                           暂不可清理
                         </span>
                       )}
                     </div>
-                    <div className="text-xs font-mono text-muted truncate" title={item.location}>
+                    <div
+                      className="text-xs font-mono text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate"
+                      title={item.location}
+                    >
                       {item.location}
                     </div>
                     {showBlockedReason && (
-                      <p className="m-0 mt-1 text-xs leading-[1.5] text-warning text-pretty">
+                      <p className="m-0 mt-1 text-xs leading-[1.5] text-[var(--tone-warning-ink,var(--dh-warning-ink))] tone-wrap-phrase dh-wrap-phrase">
                         {reasonText}
                       </p>
                     )}
                   </div>
                 </div>
-                <div className="text-right whitespace-nowrap text-xs font-mono tabular-nums text-strong">
+                <div className="text-right whitespace-nowrap text-xs font-sans font-medium tone-tabular dh-tabular tabular-nums text-[var(--tone-ink,var(--dh-ink))]">
                   {formatCacheSize(item.bytes)}
-                  <span className="block text-xs text-muted font-sans font-normal">
+                  <span className="block text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-normal">
                     {item.files} 项
                   </span>
                 </div>
@@ -350,16 +379,16 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
               className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
               aria-label="受保护资料"
             >
-              <span className="inline-flex items-center gap-1.5 font-medium text-strong">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink,var(--dh-ink))]">
                 <ShieldCheck
                   size={13}
-                  strokeWidth={1.65}
-                  className="text-success"
+                  strokeWidth={1.5}
+                  className="text-[var(--tone-success,var(--dh-success))]"
                   aria-hidden="true"
                 />
                 自动保留
               </span>
-              <span className="text-muted text-right tabular-nums">
+              <span className="text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-right tone-tabular dh-tabular tabular-nums">
                 {inventory.protected.map((item) => `${item.title} ${item.present}`).join(" · ")}
               </span>
             </section>
@@ -374,8 +403,8 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                 className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="font-medium text-strong">恢复批次</div>
-                  <div className="text-muted tabular-nums mt-0.5">
+                  <div className="font-medium text-[var(--tone-ink,var(--dh-ink))]">恢复批次</div>
+                  <div className="text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums mt-0.5">
                     {new Date(batch.created_at * 1000).toLocaleString("zh-CN")} · {batch.count} 项
                     {typeof batch.bytes === "number" && batch.bytes > 0
                       ? ` · ${formatCacheSize(batch.bytes)}`
@@ -392,11 +421,12 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                     {restoringThis ? (
                       <LoaderCircle
                         size={12}
+                        strokeWidth={1.5}
                         className="spin motion-reduce:animate-none"
                         aria-hidden="true"
                       />
                     ) : (
-                      <RotateCcw size={12} strokeWidth={1.65} aria-hidden="true" />
+                      <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
                     )}
                     {restoringThis ? "恢复中…" : "恢复"}
                   </button>
@@ -409,11 +439,12 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                     {purgingThis ? (
                       <LoaderCircle
                         size={12}
+                        strokeWidth={1.5}
                         className="spin motion-reduce:animate-none"
                         aria-hidden="true"
                       />
                     ) : (
-                      <Trash2 size={12} strokeWidth={1.65} aria-hidden="true" />
+                      <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
                     )}
                     {purgingThis ? "清理中…" : "永久清理释放空间"}
                   </button>
@@ -427,7 +458,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       {result && (
         <div
           role="status"
-          className="cache-result border-t border-ds-hairline/80 px-5 py-3 bg-chrome/45 text-xs text-strong space-y-1"
+          className="cache-result border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] px-5 py-3 bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-xs text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums space-y-1"
         >
           <div className="font-medium">
             {result.status === "partial"

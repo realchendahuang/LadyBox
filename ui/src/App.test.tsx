@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContent } from "./App";
@@ -438,7 +438,10 @@ describe("AppContent unified code-server workbench", () => {
     await waitFor(() => {
       expect(screen.getByText("启动 LadyBox 隔离环境")).toBeInTheDocument();
     });
+    expect(screen.getByRole("heading", { name: "启动 LadyBox 隔离环境" })).toHaveClass("sr-only");
+    expect(screen.queryByText("LADYBOX")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "环境状态：未启动" })).toBeInTheDocument();
+    expect(screen.getAllByText("未启动")).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "启动隔离环境" }));
     await waitFor(() => {
@@ -692,6 +695,10 @@ describe("AppContent unified code-server workbench", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "正在重启 LadyBox 环境" })).toBeInTheDocument();
     });
+    expect(screen.getByRole("heading", { name: "正在重启 LadyBox 环境" })).not.toHaveClass(
+      "sr-only",
+    );
+    expect(screen.queryByText("LADYBOX")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "环境状态：重启中" })).toBeInTheDocument();
   });
 
@@ -795,8 +802,27 @@ describe("AppContent unified code-server workbench", () => {
     });
   });
 
-  it("navigates between unified code-server workspace, box-status, and standalone browser-settings while keeping warm IDE iframes alive", async () => {
-    mockReadyWorkspaceApi({ projects: ["/workspace/app"] });
+  it("navigates between unified code-server workspace, box-status, full-stage browser tabs, and unified browser settings while keeping warm IDE iframes alive", async () => {
+    mockReadyWorkspaceApi({
+      projects: ["/workspace/app"],
+      extra: (path) => {
+        if (path === "/browser/tabs") {
+          return {
+            active: "tab-docs",
+            tabs: [
+              {
+                id: "tab-docs",
+                kind: "web",
+                title: "Claude Docs",
+                url: "https://docs.anthropic.com/",
+                favicon: "https://docs.anthropic.com/favicon.ico",
+              },
+            ],
+          };
+        }
+        return undefined;
+      },
+    });
 
     renderApp();
 
@@ -804,14 +830,31 @@ describe("AppContent unified code-server workbench", () => {
       expect(document.title).toBe("app · LadyBox");
       expect(useIdeStore.getState().pool).toHaveLength(1);
     });
+    expect(screen.getByRole("button", { name: "收起侧栏" })).toBeInTheDocument();
 
-    // 1. Clicking LadyBox brand button opens box-status while keeping warm IDE pool alive
+    // 1. Clicking a topbar browser tab opens full-stage browser while keeping warm IDE pool alive
+    const topbarTab = await screen.findByRole("tab", { name: "Claude Docs" });
+    fireEvent.click(topbarTab);
+    await waitFor(() => {
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(useIdeStore.getState().browserDisplayMode).toBe("full");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+    // Clicking pinned workspace tab returns smoothly to workspace without reloading IDE
+    fireEvent.click(screen.getByRole("tab", { name: "工作区 app" }));
+    await waitFor(() => {
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+
+    // 2. Clicking LadyBox brand button opens box-status while keeping warm IDE pool alive
     fireEvent.click(screen.getByRole("button", { name: "LadyBox" }));
     await waitFor(() => {
       expect(useWorkbenchStore.getState().managementPage).toBe("box-status");
       expect(document.title).toBe("环境状态 · LadyBox");
       expect(useIdeStore.getState().pool).toHaveLength(1);
     });
+    expect(screen.queryByRole("button", { name: /侧栏/ })).not.toBeInTheDocument();
 
     // Clicking "返回工作区" returns straight to code-server
     fireEvent.click(await screen.findByRole("button", { name: "返回工作区" }));
@@ -819,25 +862,20 @@ describe("AppContent unified code-server workbench", () => {
       expect(useWorkbenchStore.getState().managementPage).toBe("");
       expect(document.title).toBe("app · LadyBox");
     });
+    expect(screen.getByRole("button", { name: "收起侧栏" })).toBeInTheDocument();
 
-    // 2. Opening Browser Settings from drawer toolbar renders standalone BrowserSettingsPage without any classic mode
+    // 3. Opening Browser Settings from browser overflow menu opens unified SettingsPanel on "browser" section
     act(() => {
+      useIdeStore.getState().setBrowserDisplayMode("docked");
       useIdeStore.getState().setBrowserDrawerOpen(true);
     });
-    fireEvent.click(await screen.findByRole("button", { name: "浏览器设置" }));
+    fireEvent.click(await screen.findByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器设置" }));
     await waitFor(() => {
-      expect(useWorkbenchStore.getState().managementPage).toBe("browser-settings");
-      expect(document.title).toBe("浏览器设置 · LadyBox");
-      expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();
-      expect(useIdeStore.getState().pool).toHaveLength(1);
-    });
-
-    // Clicking "返回工作区" restores code-server with browser drawer open
-    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
-    await waitFor(() => {
+      expect(useWorkbenchStore.getState().settingsOpen).toBe(true);
+      expect(useWorkbenchStore.getState().settingsSection).toBe("browser");
       expect(useWorkbenchStore.getState().managementPage).toBe("");
-      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
-      expect(document.title).toBe("app · LadyBox");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
     });
   });
 
@@ -885,8 +923,9 @@ describe("AppContent unified code-server workbench", () => {
         expect(postMessage).toHaveBeenCalledWith({ connection_id: "remote-conn-42" });
       });
 
-      // 2. Clicking a Terrarium project chip while stopped opens ProjectDialog
+      // 2. Clicking a Terrarium project chip while stopped opens ProjectDialog, and sidebar toggle stays hidden
       const projectBtn = await screen.findByRole("button", { name: "app" });
+      expect(screen.queryByRole("button", { name: /侧栏/ })).not.toBeInTheDocument();
       fireEvent.click(projectBtn);
       expect(await screen.findByTestId("project-dialog")).toBeInTheDocument();
 
@@ -899,5 +938,69 @@ describe("AppContent unified code-server workbench", () => {
     } finally {
       (window as unknown as { webkit?: unknown }).webkit = prevWebkit;
     }
+  });
+
+  it("opens GlobalCommandPalette via topbar ⌘K pill or Mod+K and routes ladybox:notification-click to target session", async () => {
+    mockReadyWorkspaceApi({
+      projects: ["/workspace/app"],
+      extra: (path) => {
+        if (path === "/ide/projects/sessions") {
+          return {
+            active_project: "/workspace/app",
+            projects: [
+              {
+                workspace: "/workspace/app",
+                name: "app",
+                guest_folder: "/home/dev/Projects/app",
+                sessions: [
+                  {
+                    id: "sess-target",
+                    title: "审查出口指纹",
+                    updated_at: Math.floor(Date.now() / 1000) - 60,
+                    activity: "completed",
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        return undefined;
+      },
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(document.title).toBe("app · LadyBox");
+    });
+
+    // 1. Subtle ⌘K pill in WorkbenchTopBar opens GlobalCommandPalette synchronously
+    fireEvent.click(screen.getByRole("button", { name: "全局命令面板" }));
+    const palette = screen.getByRole("dialog", { name: "全局命令面板" });
+    expect(palette).toBeInTheDocument();
+    expect(within(palette).getByText("审查出口指纹")).toBeInTheDocument();
+
+    // Pressing Mod+K toggles GlobalCommandPalette closed
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByRole("dialog", { name: "全局命令面板" })).not.toBeInTheDocument();
+
+    // 2. Clicking a macOS native notification while on BoxStatusPage focuses the target session in IDE workspace
+    act(() => {
+      useWorkbenchStore.getState().setManagementPage("box-status");
+    });
+    expect(useWorkbenchStore.getState().managementPage).toBe("box-status");
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("ladybox:notification-click", {
+          detail: { project: "/workspace/app", sessionId: "sess-target" },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().managementPage).toBe("");
+      expect(useIdeStore.getState().activeSessionId).toBe("sess-target");
+    });
   });
 });

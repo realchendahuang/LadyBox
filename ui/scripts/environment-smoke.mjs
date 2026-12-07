@@ -27,9 +27,9 @@ try {
   assert.equal(await page.locator(".recent-projects").count(), 0);
   await shot("stopped");
   await page
-    .getByRole("button", { name: "启动 Lady Box 环境", exact: true })
+    .getByRole("button", { name: "启动 LadyBox 环境", exact: true })
     .click();
-  await page.getByRole("heading", { name: "Lady Box 环境已就绪" }).waitFor();
+  await page.getByRole("heading", { name: "LadyBox 环境已就绪" }).waitFor();
   await page.getByText("环境运行正常", { exact: true }).waitFor();
   assert.ok(
     (await page
@@ -71,7 +71,7 @@ try {
     starts,
   );
   await page.reload();
-  await page.getByRole("heading", { name: "Lady Box 环境已就绪" }).waitFor();
+  await page.getByRole("heading", { name: "LadyBox 环境已就绪" }).waitFor();
   await page.getByRole("button", { name: /^打开浏览器/ }).click();
   await page.getByRole("button", { name: "新建网页", exact: true }).click();
   await page.waitForFunction(
@@ -86,7 +86,7 @@ try {
   await shot("offline");
   state.status.ready = false;
   state.status.vm_running = false;
-  await page.getByRole("heading", { name: "先启动 Lady Box 环境" }).waitFor();
+  await page.getByRole("heading", { name: "先启动 LadyBox 环境" }).waitFor();
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
   await page.setViewportSize({ width: 820, height: 558 });
   await shot("minimum");

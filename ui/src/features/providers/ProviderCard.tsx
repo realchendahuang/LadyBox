@@ -60,10 +60,8 @@ export function ProviderCard({
     <article
       data-provider-id={provider.id}
       data-active={active ? "true" : undefined}
-      className={`rounded-lg border p-4 flex flex-col gap-3 min-w-0 transition-[border-color,background-color,box-shadow] duration-[120ms] ${
-        active
-          ? "border-[color-mix(in_srgb,var(--success)_58%,var(--line))] ring-1 ring-inset ring-[color-mix(in_srgb,var(--success)_24%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,var(--claude-bg-elevated))] shadow-xs"
-          : "border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs hover:border-[var(--claude-border-strong)]"
+      className={`tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-hover-card dh-hover-card rounded-[var(--tone-radius-xl,12px)] p-4 flex flex-col gap-3 min-w-0 transition-[border-color] duration-[var(--tone-dur-micro,110ms)] ${
+        active ? "!border-[var(--tone-border-strong,var(--dh-border-strong))]" : ""
       }`}
     >
       {/* Row 1: Identity + active pill + network route badge */}
@@ -80,15 +78,15 @@ export function ProviderCard({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0">
               <h4
-                className="m-0 text-[13.5px] font-medium text-strong truncate leading-[1.35]"
+                className="m-0 text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate leading-[1.35]"
                 title={provider.name}
               >
                 {provider.name}
               </h4>
               {active && (
-                <span className="shrink-0 inline-flex items-center gap-1.5 h-[20px] px-2 rounded-full bg-[color-mix(in_srgb,var(--success)_13%,transparent)] text-[color-mix(in_srgb,var(--success)_52%,var(--ink))] text-[11px] font-medium leading-none">
+                <span className="shrink-0 inline-flex items-center gap-1.5 h-[20px] px-2 rounded-full bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))] text-[11px] font-medium leading-none">
                   <span
-                    className="w-[5px] h-[5px] rounded-full bg-success shadow-[0_0_0_2px_color-mix(in_srgb,var(--success)_24%,transparent)]"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))]"
                     aria-hidden="true"
                   />
                   使用中
@@ -96,7 +94,7 @@ export function ProviderCard({
               )}
             </div>
             <div
-              className="mt-0.5 text-xs font-mono text-muted truncate leading-[1.35]"
+              className="mt-0.5 text-xs font-mono text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate leading-[1.35]"
               title={provider.base_url}
             >
               {parsedUrl.hostLabel || provider.base_url}
@@ -105,10 +103,10 @@ export function ProviderCard({
         </div>
 
         <span
-          className={`shrink-0 inline-flex items-center h-5 px-1.5 rounded-[5px] text-[11px] font-medium leading-none ${
+          className={`shrink-0 inline-flex items-center h-5 px-2 rounded-full text-[11px] font-medium leading-none ${
             networkBadge.isLocal
-              ? "bg-[color-mix(in_srgb,var(--claude-sky)_14%,transparent)] text-[color-mix(in_srgb,var(--claude-sky)_50%,var(--ink))]"
-              : "bg-ds-control-bg text-muted"
+              ? "bg-[var(--tone-info-soft,var(--dh-info-soft))] text-[var(--tone-info-ink,var(--dh-info-ink))]"
+              : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
           }`}
         >
           {networkBadge.label}
@@ -121,7 +119,7 @@ export function ProviderCard({
           <div className="flex items-center flex-wrap gap-1.5 min-w-0">
             {provider.default_model && (
               <span
-                className="inline-flex items-center max-w-full px-1.5 py-0.5 rounded-[5px] bg-chrome dark:bg-chrome-dark border border-ds-hairline font-mono text-[11px] text-ink truncate"
+                className="inline-flex items-center max-w-full px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] font-mono text-[11px] text-[var(--tone-ink,var(--dh-ink))] truncate"
                 title={`默认模型：${provider.default_model}`}
               >
                 {provider.default_model}
@@ -129,7 +127,7 @@ export function ProviderCard({
             )}
             {overrideCount > 0 && (
               <span
-                className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-ds-control-bg text-[11px] text-muted tabular-nums"
+                className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[11px] font-sans text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums"
                 title="已配置 Opus / Sonnet / Haiku / 轻量快速模型映射"
               >
                 +{overrideCount} 档映射
@@ -139,44 +137,50 @@ export function ProviderCard({
         )}
 
         <div className="flex items-center justify-between gap-2 min-w-0 text-xs">
-          <span className="inline-flex items-center gap-1.5 min-w-0 text-muted">
+          <span className="inline-flex items-center gap-1.5 min-w-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             <span
-              className={`w-[6px] h-[6px] rounded-full shrink-0 ${
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 provider.has_api_key
-                  ? "bg-success shadow-[0_0_0_2px_color-mix(in_srgb,var(--success)_20%,transparent)]"
-                  : "bg-subtle/60"
+                  ? "bg-[var(--tone-success,var(--dh-success))]"
+                  : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]/60"
               }`}
               aria-hidden="true"
             />
-            <span className="truncate">
+            <span className="truncate font-sans tone-tabular tabular-nums">
               {provider.has_api_key
                 ? provider.api_key_preview
                   ? `密钥 ${provider.api_key_preview}`
                   : "密钥已配置"
                 : networkBadge.isLocal
-                  ? "免密钥 / 未配置"
-                  : "未配置密钥"}
+                  ? "免密钥"
+                  : "未配密钥"}
             </span>
           </span>
 
           {testResult && (
             <span
-              className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[11px] font-medium tabular-nums max-w-[54%] truncate ${
+              className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-sans font-medium tone-tabular dh-tabular tabular-nums max-w-[54%] truncate ${
                 testResult.ok
-                  ? "bg-[color-mix(in_srgb,var(--success)_12%,transparent)] text-[color-mix(in_srgb,var(--success)_52%,var(--ink))]"
-                  : "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[color-mix(in_srgb,var(--danger)_48%,var(--ink))]"
+                  ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
+                  : "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
               }`}
               title={testResult.message || (testResult.ok ? "接口探测连通" : "连接测试失败")}
             >
               {testResult.ok ? (
                 <>
-                  <Check size={11} strokeWidth={2.2} className="shrink-0" aria-hidden="true" />
+                  <Check size={11} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
                   <span className="truncate">{latencyText || "已连通"}</span>
                 </>
               ) : (
-                <span className="truncate">
-                  {testResult.message ? `失败 · ${testResult.message}` : "连接失败"}
-                </span>
+                <>
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-danger,var(--dh-danger))] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {testResult.message ? `失败 · ${testResult.message}` : "连接失败"}
+                  </span>
+                </>
               )}
             </span>
           )}
@@ -184,16 +188,18 @@ export function ProviderCard({
       </div>
 
       {/* Row 3: Action bar */}
-      <div className="mt-auto pt-2.5 border-t border-ds-hairline/80 flex items-center justify-between gap-2">
+      <div className="mt-auto pt-2.5 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] flex items-center justify-between gap-2">
         {!active ? (
           <button
             type="button"
-            className={`${BTN_QUIET} text-strong`}
+            className={`${BTN_QUIET} text-[var(--tone-ink,var(--dh-ink))]`}
             disabled={busy || activating}
             onClick={() => onActivate(provider)}
             aria-label={`启用 ${provider.name}`}
           >
-            {activating && <LoaderCircle size={12} className="spin" aria-hidden="true" />}
+            {activating && (
+              <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
+            )}
             <span>{activating ? "切换中…" : "启用"}</span>
           </button>
         ) : (
@@ -209,9 +215,9 @@ export function ProviderCard({
             aria-label={`测试连接 ${provider.name}`}
           >
             {testing ? (
-              <LoaderCircle size={12} className="spin" aria-hidden="true" />
+              <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
             ) : (
-              <Unplug size={12} strokeWidth={1.65} aria-hidden="true" />
+              <Unplug size={12} strokeWidth={1.5} aria-hidden="true" />
             )}
             <span>{testing ? "测试中…" : "测试连接"}</span>
           </button>
@@ -224,18 +230,18 @@ export function ProviderCard({
             aria-label={`编辑 ${provider.name}`}
             title="编辑供应商"
           >
-            <Pencil size={13} strokeWidth={1.65} aria-hidden="true" />
+            <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />
           </button>
 
           <button
             type="button"
-            className={`${BTN_ICON} hover:enabled:text-danger`}
+            className={`${BTN_ICON} hover:enabled:text-[var(--tone-danger,var(--dh-danger))] hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))]`}
             disabled={busy}
             onClick={() => onDelete(provider)}
             aria-label={`删除 ${provider.name}`}
             title="删除供应商"
           >
-            <Trash2 size={13} strokeWidth={1.65} aria-hidden="true" />
+            <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
       </div>

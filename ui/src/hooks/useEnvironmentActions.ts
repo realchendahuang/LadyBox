@@ -102,8 +102,8 @@ export function useEnvironmentActions({
     [action, setTabs, setBrowser],
   );
 
-  const stop = useCallback(async () => {
-    if (stoppingRef.current) return;
+  const stop = useCallback(async (): Promise<boolean> => {
+    if (stoppingRef.current) return false;
     stoppingRef.current = true;
     try {
       const ok = await confirm({
@@ -114,9 +114,10 @@ export function useEnvironmentActions({
         confirm: setupProgress ? "停止安装" : "停止环境",
         pendingLabel: "正在停止…",
       });
-      if (ok !== true) return;
-      await action("/stop", {});
+      if (ok !== true) return false;
+      const requested = await action("/stop", {});
       void refreshStatus();
+      return Boolean(requested);
     } finally {
       stoppingRef.current = false;
     }

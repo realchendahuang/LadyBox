@@ -193,11 +193,11 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
             选择本机文件
           </button>
         ) : (
-          <label className="field flex flex-col gap-1.5 text-sm font-medium text-strong">
+          <label className="field flex flex-col gap-1.5 text-sm font-medium text-[var(--tone-ink)]">
             选择本机文件
             <input
               type="file"
-              className="w-full text-sm text-ink file:mr-2.5 file:px-3 file:py-1 file:border file:border-ds-card-border file:rounded-pill file:bg-paper file:text-ink file:text-xs"
+              className="w-full text-sm text-[var(--tone-ink)] file:mr-2.5 file:px-3 file:py-1 file:border file:border-[var(--tone-glass-nested-border)] file:rounded-pill file:bg-[var(--tone-glass-nested-bg)] file:text-[var(--tone-ink)] file:text-xs hover:file:bg-[var(--tone-glass-nested-fill)]"
               multiple={request.multiple}
               disabled={Boolean(progress)}
               onChange={(event) => void select(Array.from(event.target.files || []))}
@@ -206,12 +206,12 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
         )}
         {progress && (
           <>
-            <p role="status">
+            <p role="status" className="font-sans tone-tabular tabular-nums">
               {progress}
               {nativeAvailable() ? "" : ` · ${percent}%`}
             </p>
             <progress
-              className="w-full accent-accent"
+              className="w-full accent-[var(--tone-accent)]"
               aria-label="文件传递进度"
               max="100"
               value={nativeAvailable() ? undefined : percent}

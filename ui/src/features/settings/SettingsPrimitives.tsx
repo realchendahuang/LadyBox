@@ -9,7 +9,16 @@ import {
   useRef,
   useState,
 } from "react";
-import { AnimatedPill, LayoutGroup } from "../../motion";
+import {
+  TONE_ICON_STROKE,
+  ToneLiquidLens,
+  ToneSwitch,
+  type ToneSwitchProps,
+  triggerToneHaptic,
+  triggerToneSound,
+  useToneMotionEnabled,
+} from "../../components/tone";
+import { LayoutGroup, m, TONE_SPRING_SNAPPY } from "../../motion";
 
 const SettingsSearchTargetContext = createContext<string | null>(null);
 
@@ -35,12 +44,12 @@ export interface SettingsPageHeaderProps {
   actions?: ReactNode;
 }
 
-/** Top-level settings heading row with unified sans typography across Chinese and mixed-script titles. */
+/** Top-level settings heading row with unified Tone UI v12 sans typography. */
 export function SettingsPageHeader({ title, actions }: SettingsPageHeaderProps) {
   return (
-    <header className="flex items-end justify-between gap-4 pb-5 border-b border-ds-hairline/75">
+    <header className="flex items-end justify-between gap-4 pb-5 border-b border-[var(--tone-border,var(--dh-border))]">
       <div className="min-w-0">
-        <h2 className="font-sans m-0 text-[28px] leading-[1.2] font-medium tracking-[-0.014em] text-strong">
+        <h2 className="tone-display-heading dh-display-heading font-sans m-0 text-[length:var(--tone-text-2xl,24px)] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink,var(--dh-ink))]">
           {title}
         </h2>
       </div>
@@ -58,7 +67,7 @@ export interface SettingsGroupProps {
   children: ReactNode;
 }
 
-/** Elevated warm card container with unified 12px radius and calm hairline dividers. */
+/** Razor-clean architectural neutral settings card with hairline dividers. */
 export function SettingsGroup({
   title,
   action,
@@ -79,7 +88,9 @@ export function SettingsGroup({
       {(title || action) && (
         <div className="flex items-center justify-between gap-3 px-1 mb-3 min-h-[22px]">
           {title ? (
-            <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">{title}</h3>
+            <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              {title}
+            </h3>
           ) : (
             <span />
           )}
@@ -87,8 +98,8 @@ export function SettingsGroup({
         </div>
       )}
       <div
-        className={`@container rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs divide-y divide-ds-hairline/80 overflow-hidden ${
-          highlighted ? "ring-2 ring-inset ring-focus/45" : ""
+        className={`tone-card dh-card border border-[var(--tone-border)] rounded-[20px] bg-[var(--tone-bg-surface)] @container divide-y divide-[var(--tone-border-subtle)] overflow-hidden ${
+          highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45" : ""
         }`}
       >
         {children}
@@ -123,11 +134,16 @@ export function SettingsRow({
   const highlighted = Boolean(highlightedProp ?? contextHighlighted);
 
   const labelNode = htmlFor ? (
-    <label htmlFor={htmlFor} className="block text-[13.5px] font-medium text-strong leading-[1.4]">
+    <label
+      htmlFor={htmlFor}
+      className="block text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] leading-[1.4]"
+    >
       {label}
     </label>
   ) : (
-    <span className="block text-[13.5px] font-medium text-strong leading-[1.4]">{label}</span>
+    <span className="block text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] leading-[1.4]">
+      {label}
+    </span>
   );
 
   return (
@@ -136,15 +152,19 @@ export function SettingsRow({
       tabIndex={searchId ? -1 : undefined}
       data-settings-search-id={searchId}
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={`settings-row min-h-[58px] px-5 py-3.5 text-sm ${
+      className={`settings-row min-h-[54px] px-5 py-3 text-sm transition-[background-color,box-shadow] duration-[var(--tone-dur-instant,75ms)] ${
         responsiveStack
           ? "flex flex-col items-stretch gap-2.5 @[640px]:flex-row @[640px]:items-center @[640px]:justify-between @[640px]:gap-6"
           : "flex items-center justify-between gap-6 max-[560px]:flex-wrap max-[560px]:gap-2.5"
-      } ${highlighted ? "bg-hover/65 ring-1 ring-inset ring-focus/35" : ""} ${className}`.trim()}
+      } ${highlighted ? "bg-[var(--tone-bg-hover,var(--dh-bg-hover))] ring-1 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/35" : ""} ${className}`.trim()}
     >
       <div className="min-w-0 flex-1">
         {labelNode}
-        {meta && <div className="mt-0.5 text-xs text-muted leading-[1.5] break-words">{meta}</div>}
+        {meta && (
+          <div className="mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] leading-[1.5] tone-wrap-phrase dh-wrap-phrase">
+            {meta}
+          </div>
+        )}
       </div>
       <div
         className={`flex items-center gap-2 flex-none min-w-0 max-w-full ${
@@ -170,20 +190,33 @@ export interface SettingsSegmentedProps<T extends string> {
   options: ReadonlyArray<SegmentedOption<T>>;
   onChange: (value: T) => void;
   disabled?: boolean;
+  surface?: "subtle" | "glass";
+  tone?: "primary" | "surface";
   className?: string;
 }
 
-/** Segmented switcher with concentric 8px/4px geometry, spring pill, and arrow-key navigation. */
+/** WebGL2 Liquid Glass pill segmented switcher matching canonical ToneSegmentedControl. */
 export function SettingsSegmented<T extends string>({
   ariaLabel,
   value,
   options,
   onChange,
   disabled = false,
+  surface = "glass",
+  tone = "surface",
   className = "",
 }: SettingsSegmentedProps<T>) {
   const pillGroupId = useId();
+  const [hoveredValue, setHoveredValue] = useState<string | null>(null);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const selectOption = (next: T) => {
+    if (next !== value) {
+      triggerToneHaptic("selection");
+      triggerToneSound("tick");
+    }
+    onChange(next);
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (disabled || options.length <= 1) return;
@@ -201,49 +234,111 @@ export function SettingsSegmented<T extends string>({
     event.preventDefault();
     const target = options[nextIndex];
     if (target) {
-      onChange(target.value);
+      selectOption(target.value);
       buttonRefs.current[nextIndex]?.focus();
     }
   };
+
+  const motionEnabled = useToneMotionEnabled();
+  const useGlassPill = surface === "glass";
+  const isSolidTone = tone === "primary";
+
+  const activePillClass = `pointer-events-none absolute inset-0 transition-opacity duration-100 [[data-tone-lens-moving='true']_&]:opacity-0 ${
+    useGlassPill ? "rounded-full" : "rounded-[var(--tone-radius-sm,6px)]"
+  } ${
+    isSolidTone
+      ? "bg-[var(--tone-primary)] shadow-[var(--tone-shadow-xs)]"
+      : "tone-glass-pill-active"
+  }`;
+
+  const buttons = options.map((option, index) => {
+    const selected = option.value === value;
+    const hovered = hoveredValue === option.value && !selected && !disabled;
+    return (
+      <button
+        key={option.value}
+        ref={(node) => {
+          buttonRefs.current[index] = node;
+        }}
+        type="button"
+        aria-pressed={selected}
+        disabled={disabled}
+        onMouseEnter={() => {
+          if (!disabled) setHoveredValue(option.value);
+        }}
+        onClick={() => selectOption(option.value)}
+        onKeyDown={(event) => handleKeyDown(event, index)}
+        className={`tone-pressable dh-press relative z-0 min-h-[26px] px-3 py-0.5 border-0 ${
+          useGlassPill ? "rounded-full" : "rounded-[var(--tone-radius-sm,6px)]"
+        } text-xs leading-[1.25] whitespace-nowrap tone-tabular tabular-nums cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-micro,110ms)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] disabled:opacity-45 disabled:cursor-default ${
+          selected
+            ? isSolidTone
+              ? "text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] font-medium"
+              : "text-[var(--tone-ink,var(--dh-ink))] font-medium"
+            : "bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:not-disabled:text-[var(--tone-ink,var(--dh-ink))]"
+        }`}
+      >
+        {hovered &&
+          (motionEnabled ? (
+            <m.span
+              layoutId={`segmented-hover-${pillGroupId}`}
+              transition={TONE_SPRING_SNAPPY}
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 bg-black/[0.04] dark:bg-white/[0.07] ${
+                useGlassPill ? "rounded-full" : "rounded-[var(--tone-radius-sm,6px)]"
+              }`}
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 bg-black/[0.04] dark:bg-white/[0.07] ${
+                useGlassPill ? "rounded-full" : "rounded-[var(--tone-radius-sm,6px)]"
+              }`}
+            />
+          ))}
+        {selected &&
+          (motionEnabled ? (
+            <m.span
+              layoutId={`segmented-${pillGroupId}`}
+              data-pill-id={`segmented-${pillGroupId}`}
+              data-tone-glass-highlight=""
+              transition={TONE_SPRING_SNAPPY}
+              aria-hidden="true"
+              className={activePillClass}
+            />
+          ) : (
+            <span
+              data-pill-id={`segmented-${pillGroupId}`}
+              data-tone-glass-highlight=""
+              aria-hidden="true"
+              className={activePillClass}
+            />
+          ))}
+        <span className="relative z-10">{option.label}</span>
+      </button>
+    );
+  });
 
   return (
     <LayoutGroup id={pillGroupId}>
       <fieldset
         aria-label={ariaLabel}
-        className={`inline-flex items-center m-0 p-1 min-w-0 rounded-md bg-[var(--claude-tab-track-bg)] border border-ds-card-border/80 gap-0.5 ${className}`.trim()}
+        data-tone-glass-host=""
+        onMouseLeave={() => setHoveredValue(null)}
+        className={`relative inline-flex items-center m-0 p-1 min-w-0 gap-0.5 border-0 select-none ${
+          useGlassPill ? "rounded-full" : "rounded-[var(--tone-radius-md,8px)]"
+        } bg-black/[0.055] dark:bg-white/[0.08] ${className}`.trim()}
       >
-        {options.map((option, index) => {
-          const selected = option.value === value;
-          return (
-            <button
-              key={option.value}
-              ref={(node) => {
-                buttonRefs.current[index] = node;
-              }}
-              type="button"
-              aria-pressed={selected}
-              disabled={disabled}
-              onClick={() => onChange(option.value)}
-              onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`claude-spring-press relative z-0 min-h-[26px] px-3 py-0.5 border-0 rounded-xs text-xs leading-[1.25] whitespace-nowrap cursor-[var(--control-cursor,pointer)] focus-visible:outline-offset-1 disabled:opacity-45 disabled:cursor-default ${
-                selected
-                  ? "text-[var(--claude-tab-active-fg)] font-medium"
-                  : "bg-transparent text-muted hover:not-disabled:text-strong"
-              }`}
-            >
-              {selected && (
-                <AnimatedPill
-                  layoutId={`segmented-${pillGroupId}`}
-                  className="motion-pill--elevated"
-                />
-              )}
-              <span className="relative z-10">{option.label}</span>
-            </button>
-          );
-        })}
+        <ToneLiquidLens value={value} disabled={disabled || !motionEnabled} />
+        {buttons}
       </fieldset>
     </LayoutGroup>
   );
+}
+
+/** WebGL2 Liquid Glass toggle switch for settings rows and dialogs. */
+export function SettingsSwitch(props: ToneSwitchProps) {
+  return <ToneSwitch {...props} />;
 }
 
 export interface SettingsCollapsibleProps {
@@ -255,7 +350,7 @@ export interface SettingsCollapsibleProps {
   children: ReactNode;
 }
 
-/** Rounded 12px elevated disclosure card with smooth CSS grid-template-rows transition. */
+/** Opaque disclosure card with smooth CSS grid-template-rows transition. */
 export function SettingsCollapsible({
   title,
   badge,
@@ -296,8 +391,8 @@ export function SettingsCollapsible({
       ref={ref}
       data-settings-search-id={searchId}
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={`rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
-        highlighted ? "ring-2 ring-inset ring-focus/40" : ""
+      className={`tone-card dh-card border border-[var(--tone-border)] rounded-[20px] bg-[var(--tone-bg-surface)] overflow-hidden ${
+        highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/40" : ""
       } ${className}`.trim()}
       aria-label={title}
     >
@@ -306,29 +401,30 @@ export function SettingsCollapsible({
         data-no-press="true"
         aria-expanded={open}
         onClick={toggle}
-        className="settings-collapsible-trigger w-full flex items-center justify-between gap-3 px-5 min-h-[52px] py-3 border-0 bg-transparent text-[13.5px] font-medium text-strong text-left cursor-[var(--control-cursor,pointer)] hover:bg-hover/55 focus-visible:outline-offset-[-2px] transition-colors duration-[80ms]"
+        className="settings-collapsible-trigger w-full flex items-center justify-between gap-3 px-5 min-h-[50px] py-3 border-0 bg-transparent text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] text-left cursor-[var(--control-cursor,pointer)] hover:bg-[var(--tone-bg-hover)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] transition-colors duration-[var(--tone-dur-micro,110ms)]"
       >
         <span>{title}</span>
-        <span className="flex items-center gap-2 text-xs text-muted flex-none">
+        <span className="flex items-center gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums flex-none">
           {badge}
           <ChevronDown
             size={15}
-            strokeWidth={1.65}
-            className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
+            className={`transition-transform duration-[var(--tone-dur-control,160ms)] ${open ? "rotate-180" : ""}`}
             aria-hidden="true"
           />
         </span>
       </button>
       <div
         ref={contentRef}
-        className="claude-accordion-panel"
+        className="dh-accordion-panel"
         data-open={open ? "true" : "false"}
         aria-hidden={!open}
       >
         <div className="min-h-0 overflow-hidden">
           {hasMounted && (
             <div
-              className={`border-t border-ds-hairline/80 p-5 transition-opacity duration-150 ${
+              className={`border-t border-[var(--tone-border-subtle)] p-5 transition-opacity duration-[var(--tone-dur-control,160ms)] ${
                 open ? "opacity-100" : "opacity-0"
               }`}
             >
@@ -354,14 +450,20 @@ export interface SettingsMetricGridProps {
 /** Three-column live telemetry metric strip designed to sit inside a SettingsGroup. */
 export function SettingsMetricGrid({ items }: SettingsMetricGridProps) {
   return (
-    <div className="grid grid-cols-3 max-[560px]:grid-cols-1 divide-x max-[560px]:divide-x-0 max-[560px]:divide-y divide-ds-hairline/80">
+    <div className="grid grid-cols-3 max-[560px]:grid-cols-1 divide-x max-[560px]:divide-x-0 max-[560px]:divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))]">
       {items.map((item) => (
         <div key={item.label} className="px-5 py-4 min-w-0">
-          <div className="text-xs text-muted">{item.label}</div>
-          <div className="mt-1 font-serif text-[19px] leading-tight font-medium text-strong tabular-nums truncate">
+          <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+            {item.label}
+          </div>
+          <div className="mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
             {item.value}
           </div>
-          {item.meta && <div className="mt-0.5 text-xs text-muted truncate">{item.meta}</div>}
+          {item.meta && (
+            <div className="mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums truncate">
+              {item.meta}
+            </div>
+          )}
         </div>
       ))}
     </div>

@@ -10,7 +10,14 @@ import {
 } from "lucide-react";
 import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useRef } from "react";
 import { InlineSelect } from "../../inline-select";
-import { BTN_BASE, BTN_ICON, BTN_PRIMARY, INPUT_BASE, TEXTAREA_BASE } from "../../panel-helpers";
+import {
+  BTN_BASE,
+  BTN_ICON,
+  BTN_PRIMARY,
+  INPUT_BASE,
+  isImeComposing,
+  TEXTAREA_BASE,
+} from "../../panel-helpers";
 import { ProxyYAMLInput } from "../../proxy-yaml-input";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import { SettingsSegmented } from "../settings/SettingsPrimitives";
@@ -100,10 +107,10 @@ export function ProxySourcesTab({
   return (
     <>
       <div className="proxy-toolbar flex items-center gap-1.5 my-2 flex-wrap">
-        <span className="mr-auto text-muted text-xs tabular-nums">
+        <span className="mr-auto text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums">
           {proxy.sources.length} 个来源 · {nodeCount} 个节点
         </span>
-        <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-muted">
+        <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
           <input
             type="checkbox"
             checked={hostRefresh}
@@ -120,7 +127,7 @@ export function ProxySourcesTab({
             onModeChange("url");
           }}
         >
-          <Plus size={13} />
+          <Plus size={13} strokeWidth={1.5} />
           添加来源
         </button>
       </div>
@@ -129,31 +136,34 @@ export function ProxySourcesTab({
         const usage = usageLabel(src.usage);
         return (
           <div
-            className="proxy-source flex items-center gap-2.5 py-2.5 border-b border-ds-hairline"
+            className="proxy-source flex items-center gap-2.5 py-2.5 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))]"
             key={src.id}
           >
             <div className="flex-1 min-w-0 [overflow-wrap:anywhere]">
-              <strong className="block text-base text-strong">{src.name}</strong>
-              <small className="block text-muted text-xs tabular-nums mt-0.5">
+              <strong className="block text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">
+                {src.name}
+              </strong>
+              <small className="block text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums mt-0.5">
                 {src.remote ? src.host : "本地导入"} · {src.nodes.length} 节点 ·{" "}
-                {src.interval_hours && src.remote ? `每 ${src.interval_hours}h 更新` : "手动更新"}
-                {" · "}更新于 {new Date(src.updated_at).toLocaleString()}
+                {src.interval_hours && src.remote ? `每 ${src.interval_hours}h` : "手动"}
+                {" · "}
+                {new Date(src.updated_at).toLocaleString()}
                 {usage && ` · ${usage}`}
               </small>
               {src.error && (
-                <span className="proxy-source-error text-xs text-danger block mt-1">
+                <span className="proxy-source-error text-xs text-[var(--tone-danger-ink,var(--dh-danger-ink))] block mt-1">
                   {src.error}
                 </span>
               )}
               {src.skipped && src.skipped.length > 0 && (
                 <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
-                  <summary className="cursor-[var(--control-cursor,default)] text-muted tabular-nums">
-                    已导入 {src.nodes.length} 个节点，跳过 {src.skipped.length} 个 · 查看原因
+                  <summary className="cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
+                    跳过 {src.skipped.length} 个 · 查看原因
                   </summary>
                   <ul className="mt-1 mb-0 pl-[18px]">
                     {src.skipped.map((issue) => (
                       <li key={issue.index}>
-                        第 {issue.index} 个节点
+                        #{issue.index}
                         {issue.name && `「${issue.name}」`}
                         {issue.type && `（${issue.type}）`}：{issue.reason}
                       </li>
@@ -176,7 +186,7 @@ export function ProxySourcesTab({
                     })
                   }
                 >
-                  <RefreshCw size={13} />
+                  <RefreshCw size={13} strokeWidth={1.5} />
                 </button>
               )}
               <button
@@ -195,11 +205,11 @@ export function ProxySourcesTab({
                   onModeChange("url");
                 }}
               >
-                <Pencil size={13} />
+                <Pencil size={13} strokeWidth={1.5} />
               </button>
               <button
                 type="button"
-                className={BTN_ICON}
+                className={`${BTN_ICON} hover:enabled:text-[var(--tone-danger,var(--dh-danger))] hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))]`}
                 disabled={busy}
                 aria-label={`删除 ${src.name}`}
                 onClick={async () => {
@@ -207,8 +217,8 @@ export function ProxySourcesTab({
                     await onConfirm({
                       title: `删除来源「${src.name}」？`,
                       body: src.nodes.some((n) => n.id === proxy.selected)
-                        ? "当前节点来自此来源。删除后 LadyBox 会保持离线，直到你选择其他节点。"
-                        : "将移除此来源及其节点，本地项目文件不受影响。",
+                        ? "当前出口来自此来源，删除后将暂停联网。"
+                        : "将移除此来源及其节点。",
                       confirm: "删除来源",
                       danger: true,
                     })
@@ -217,7 +227,7 @@ export function ProxySourcesTab({
                   }
                 }}
               >
-                <Trash2 size={13} />
+                <Trash2 size={13} strokeWidth={1.5} />
               </button>
             </div>
           </div>
@@ -225,8 +235,8 @@ export function ProxySourcesTab({
       })}
 
       {proxy.sources.length === 0 && !form && (
-        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-3 border border-dashed border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)]/60 text-center">
-          <Download size={20} className="text-muted" aria-hidden="true" />
+        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-3 border border-dashed border-[var(--tone-border,var(--dh-border))] rounded-[var(--tone-radius-xl,12px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-center">
+          <Download size={20} strokeWidth={1.5} className="text-muted" aria-hidden="true" />
           <strong className="block text-sm font-medium text-strong">尚未添加代理来源</strong>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
@@ -238,7 +248,7 @@ export function ProxySourcesTab({
                 onModeChange("url");
               }}
             >
-              <Globe2 size={14} aria-hidden="true" />
+              <Globe2 size={14} strokeWidth={1.5} aria-hidden="true" />
               导入订阅链接
             </button>
             <button
@@ -250,7 +260,7 @@ export function ProxySourcesTab({
                 onModeChange("file");
               }}
             >
-              <FileText size={14} aria-hidden="true" />
+              <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
               导入配置文件
             </button>
             <button
@@ -262,7 +272,7 @@ export function ProxySourcesTab({
                 onModeChange("manual");
               }}
             >
-              <Plus size={14} aria-hidden="true" />
+              <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
               手动添加节点
             </button>
           </div>
@@ -272,8 +282,13 @@ export function ProxySourcesTab({
       {form && (
         <form
           ref={formRef}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.nativeEvent.isComposing || isImeComposing(event))) {
+              event.preventDefault();
+            }
+          }}
           onSubmit={handleFormSubmit}
-          className="proxy-import mt-3 px-5 py-4 border border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)] shadow-xs [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-ds-card-border [&_.inline-select-trigger]:rounded-md [&_.inline-select-trigger]:bg-input [&_.inline-select-trigger]:text-ink [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal"
+          className="proxy-import tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] mt-3 px-5 py-4 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-glass-nested-border)] [&_.inline-select-trigger]:rounded-[var(--tone-radius-md,8px)] [&_.inline-select-trigger]:bg-[var(--tone-glass-nested-bg)] [&_.inline-select-trigger]:text-[var(--tone-ink,var(--dh-ink))] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal"
         >
           <h4 className="mt-0 mx-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
           {!form.id && (
@@ -431,7 +446,7 @@ export function ProxySourcesTab({
                     max="65535"
                     value={manual.port}
                     onChange={(e) => onManualChange({ ...manual, port: e.target.value })}
-                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal tone-tabular tabular-nums`}
                   />
                 </label>
               </div>
@@ -557,6 +572,7 @@ export function ProxySourcesTab({
               {busy && (
                 <LoaderCircle
                   size={13}
+                  strokeWidth={1.5}
                   className="spin motion-reduce:animate-none"
                   aria-hidden="true"
                 />

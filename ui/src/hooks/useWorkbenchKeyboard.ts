@@ -1,5 +1,6 @@
 import { type MutableRefObject, useEffect, useRef } from "react";
 import { native } from "../api";
+import { getNativeBrowserBridge } from "../native-browser";
 import { primaryModifier } from "../platform";
 import { useOverlayStore, useWorkbenchStore, type WorkspaceTab } from "../stores";
 import type { WorkbenchRemoteHandle, WorkbenchStatus } from "../types/workbench";
@@ -18,6 +19,7 @@ export interface UseWorkbenchKeyboardOptions {
   remoteRef: MutableRefObject<WorkbenchRemoteHandle | null>;
   quitAfterStopRef: MutableRefObject<{ id: string | null } | null>;
   stopAndQuit: () => Promise<void>;
+  quitBehavior?: "ask" | "stop" | "keep" | (string & {});
   workspaceActive?: boolean;
   ideLayoutMode?: "pure" | "ide";
   browserDrawerOpen?: boolean;
@@ -32,6 +34,7 @@ export interface UseWorkbenchKeyboardOptions {
   onNewDrawerIncognitoTab?: () => unknown;
   onCloseDrawerTab?: (tab: WorkspaceTab) => unknown;
   onReloadBrowser?: (tabId: string) => unknown;
+  onOpenCommandPalette?: () => void;
 }
 
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i;
@@ -57,6 +60,7 @@ export function useWorkbenchKeyboard({
   remoteRef,
   quitAfterStopRef,
   stopAndQuit,
+  quitBehavior = "ask",
   workspaceActive = false,
   ideLayoutMode = "pure",
   browserDrawerOpen = false,
@@ -71,6 +75,7 @@ export function useWorkbenchKeyboard({
   onNewDrawerIncognitoTab,
   onCloseDrawerTab,
   onReloadBrowser,
+  onOpenCommandPalette,
 }: UseWorkbenchKeyboardOptions): void {
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const managementPage = useWorkbenchStore((state) => state.managementPage);
@@ -115,15 +120,14 @@ export function useWorkbenchKeyboard({
     };
 
     const hasTopDialog = () => Boolean(document.querySelector('[role="dialog"]'));
-    const hasBlockingOverlay = () =>
+    const hasModalOverlay = () =>
       hasTopDialog() ||
-      settingsOpen ||
-      Boolean(managementPage) ||
       Boolean(transfer) ||
       Boolean(dialog) ||
       details ||
       safetyOpen ||
       Boolean(projectDialog);
+    const hasBlockingOverlay = () => hasModalOverlay() || settingsOpen || Boolean(managementPage);
 
     const toggleSidebar = () => {
       if (onToggleSidebar) {
@@ -176,6 +180,26 @@ export function useWorkbenchKeyboard({
       }
       const action = typeof data.action === "string" ? data.action : "";
       if (!action) return;
+      if (action === "commandPalette" || action === "searchSettings") {
+        const liveOverlay = useOverlayStore.getState();
+        const liveWorkbench = useWorkbenchStore.getState();
+        if (
+          !liveOverlay.projectDialog &&
+          !liveOverlay.dialog &&
+          !liveOverlay.transfer &&
+          !liveOverlay.details &&
+          !liveOverlay.safetyOpen &&
+          !hasTopDialog()
+        ) {
+          if (onOpenCommandPalette) {
+            onOpenCommandPalette();
+          } else if (!liveWorkbench.settingsOpen) {
+            openSettings("keyboard", "search");
+          }
+          window.dispatchEvent(new CustomEvent("ladybox:command-palette"));
+        }
+        return;
+      }
       if (action === "settings") {
         const liveOverlay = useOverlayStore.getState();
         const liveWorkbench = useWorkbenchStore.getState();
@@ -189,7 +213,7 @@ export function useWorkbenchKeyboard({
         return;
       }
       if (action === "toggleSidebar") {
-        if (!hasTopDialog() && !settingsOpen && !managementPage && !dialog) {
+        if (workspaceActive && !hasTopDialog() && !settingsOpen && !managementPage && !dialog) {
           toggleSidebar();
         }
         return;
@@ -266,6 +290,7 @@ export function useWorkbenchKeyboard({
     };
 
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (document.querySelector("[data-environment-dialog]") || !primaryModifier(event)) return;
       const k = event.key.toLowerCase();
       const plainMod = !event.shiftKey && !event.altKey;
@@ -286,6 +311,21 @@ export function useWorkbenchKeyboard({
         }
         return;
       }
+      if (
+        k === "k" &&
+        plainMod &&
+        (onOpenCommandPalette ? !hasModalOverlay() : !settingsOpen && !hasBlockingOverlay())
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (onOpenCommandPalette) {
+          onOpenCommandPalette();
+        } else {
+          openSettings("keyboard", "search");
+        }
+        window.dispatchEvent(new CustomEvent("ladybox:command-palette"));
+        return;
+      }
       if (k === "," && plainMod && !projectDialog && !hasTopDialog()) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -304,12 +344,6 @@ export function useWorkbenchKeyboard({
         }
         return;
       }
-      if (k === "b" && plainMod) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        toggleSidebar();
-        return;
-      }
       if (k === "o" && plainMod) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -317,6 +351,12 @@ export function useWorkbenchKeyboard({
         return;
       }
       if (!workspaceActive) return;
+      if (k === "b" && plainMod) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        toggleSidebar();
+        return;
+      }
 
       let handle: (() => unknown) | undefined;
       if (k === "enter" && shiftMod && onNewTerminal) {
@@ -338,11 +378,21 @@ export function useWorkbenchKeyboard({
           handle = () => onReloadBrowser(activeDrawerBrowserTab.id);
         } else if (k === "l" && plainMod) {
           handle = () => {
+            void getNativeBrowserBridge()?.blur();
             const input = document.querySelector<HTMLInputElement>(
-              '.ide-browser-drawer input[aria-label="抽屉浏览器地址栏"]',
+              '.ide-browser-pane input[data-browser-address-input], .ide-browser-drawer input[aria-label="抽屉浏览器地址栏"]',
             );
             input?.focus();
             input?.select();
+          };
+        } else if (k === "f" && plainMod && getNativeBrowserBridge()) {
+          handle = () => {
+            void getNativeBrowserBridge()?.blur();
+            window.dispatchEvent(new Event("ladybox-browser-find"));
+          };
+        } else if (k === "i" && event.altKey && !event.shiftKey && getNativeBrowserBridge()) {
+          handle = () => {
+            remoteRef.current?.openDevTools?.();
           };
         }
       }
@@ -378,7 +428,7 @@ export function useWorkbenchKeyboard({
         if (quitAfterStopRef.current) {
           void confirm({
             title: "正在停止环境",
-            body: "隔离环境仍在停止中。可以继续等待停止完成后自动退出，或立即仅退出桌面应用（后台停止任务会继续完成）。",
+            body: "环境停止中，后台任务会继续完成。",
             confirm: "继续等待",
             secondary: "仅退出桌面应用",
           }).then((choice) => {
@@ -399,8 +449,8 @@ export function useWorkbenchKeyboard({
             title: "退出 LadyBox",
             body:
               connectionError || fatal
-                ? "工作台连接已中断，暂时无法确认环境状态。仍在运行的后台任务会继续。"
-                : "工作台正在连接中，暂时无法确认环境状态。仍在运行的后台任务会继续。",
+                ? "连接中断，后台任务会继续运行。"
+                : "正在连接，后台任务会继续运行。",
             confirm: "仅退出桌面应用",
           }).then((confirmed) => {
             if (confirmed) void native("quitNow");
@@ -408,28 +458,41 @@ export function useWorkbenchKeyboard({
           return true;
         }
         const activeJobKind = status?.job?.running ? status.job.kind || "" : "";
+        const hasSensitiveJob =
+          activeJobKind === "storage" ||
+          activeJobKind === "snapshot" ||
+          activeJobKind === "update" ||
+          activeJobKind === "environment-update";
+        if (!hasSensitiveJob && quitBehavior === "keep") {
+          await native("quitNow");
+          return true;
+        }
+        if (!hasSensitiveJob && quitBehavior === "stop") {
+          await stopAndQuit();
+          return true;
+        }
         const quitDialogCopy =
           activeJobKind === "storage"
             ? {
                 title: "正在调整环境存储，确认退出？",
-                body: "当前正在执行环境存储迁移或维护任务。此时停止环境可能中断磁盘写入并导致存储异常，建议等待完成，或选择「保留运行并退出」让后台继续完成。",
+                body: "存储维护中，停止环境可能损坏写入数据。",
                 danger: true,
               }
             : activeJobKind === "snapshot"
               ? {
                   title: "正在执行环境快照任务，确认退出？",
-                  body: "当前正在创建或恢复环境快照。此时停止环境会中断快照写入并可能留下不完整状态，建议等待完成，或选择「保留运行并退出」让后台继续执行。",
+                  body: "快照进行中，停止环境会中断快照写入。",
                   danger: true,
                 }
               : activeJobKind === "update" || activeJobKind === "environment-update"
                 ? {
                     title: "正在更新环境组件，确认退出？",
-                    body: "当前正在更新隔离环境组件。此时停止环境会中断升级流程，建议等待更新完成，或选择「保留运行并退出」让后台继续执行。",
+                    body: "组件更新中，停止环境会中断升级。",
                     danger: true,
                   }
                 : {
                     title: "退出 LadyBox",
-                    body: "退出前请保存文件和设置。可以保留环境，让后台任务继续运行；下次打开会重新连接。",
+                    body: "保留运行可让后台任务继续执行。",
                     danger: false,
                   };
         void confirm({
@@ -451,6 +514,46 @@ export function useWorkbenchKeyboard({
         if (command === "closeTab") document.dispatchEvent(new Event("cage-close-modal"));
         return true;
       }
+      if (command === "focusAddressBar") {
+        if (hasBlockingOverlay()) return true;
+        if (workspaceActive && browserDrawerOpen) {
+          void getNativeBrowserBridge()?.blur();
+          const input = document.querySelector<HTMLInputElement>(
+            '.ide-browser-pane input[data-browser-address-input], .ide-browser-drawer input[aria-label="抽屉浏览器地址栏"]',
+          );
+          input?.focus();
+          input?.select();
+        }
+        return true;
+      }
+      if (command === "findInPage") {
+        if (hasBlockingOverlay()) return true;
+        if (workspaceActive && browserDrawerOpen && getNativeBrowserBridge()) {
+          void getNativeBrowserBridge()?.blur();
+          window.dispatchEvent(new Event("ladybox-browser-find"));
+        }
+        return true;
+      }
+      if (command === "openBrowserDevTools") {
+        if (hasBlockingOverlay()) return true;
+        if (workspaceActive && browserDrawerOpen) {
+          remoteRef.current?.openDevTools?.();
+        }
+        return true;
+      }
+      if (command === "newIncognitoTab") {
+        if (hasBlockingOverlay()) return true;
+        if (
+          workspaceActive &&
+          browserDrawerOpen &&
+          !busy &&
+          status?.ready &&
+          onNewDrawerIncognitoTab
+        ) {
+          await Promise.resolve(onNewDrawerIncognitoTab());
+        }
+        return true;
+      }
       if (command === "reload") {
         if (hasBlockingOverlay() || busy) return true;
         if (
@@ -461,6 +564,17 @@ export function useWorkbenchKeyboard({
           onReloadBrowser
         ) {
           await onReloadBrowser(activeDrawerBrowserTab.id);
+        }
+        return true;
+      }
+      if (command === "commandPalette" || command === "searchSettings") {
+        if (!hasModalOverlay()) {
+          if (onOpenCommandPalette) {
+            onOpenCommandPalette();
+          } else if (!settingsOpen) {
+            openSettings("keyboard", "search");
+          }
+          window.dispatchEvent(new CustomEvent("ladybox:command-palette"));
         }
         return true;
       }
@@ -475,7 +589,7 @@ export function useWorkbenchKeyboard({
         return true;
       }
       if (command === "toggleSidebar") {
-        if (!hasTopDialog() && !settingsOpen && !managementPage && !dialog) {
+        if (workspaceActive && !hasTopDialog() && !settingsOpen && !managementPage && !dialog) {
           toggleSidebar();
         }
         return true;
@@ -603,6 +717,7 @@ export function useWorkbenchKeyboard({
     confirm,
     openProjectDialog,
     stopAndQuit,
+    quitBehavior,
     workspaceActive,
     ideLayoutMode,
     browserDrawerOpen,
@@ -617,5 +732,6 @@ export function useWorkbenchKeyboard({
     onNewDrawerIncognitoTab,
     onCloseDrawerTab,
     onReloadBrowser,
+    onOpenCommandPalette,
   ]);
 }

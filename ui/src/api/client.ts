@@ -92,6 +92,8 @@ async function responseError(
     httpErrorMessage(path, response.status, text, contentType, method),
     response.status,
     recovery,
+    undefined,
+    structured.code || "",
   );
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { needsProxySetup } from "./onboarding-state";
 
 describe("onboarding-state", () => {
-  it("only an applied Lady Box node completes setup", () => {
+  it("only an applied LadyBox node completes setup", () => {
     expect(needsProxySetup({}, {}, {})).toBe(true);
     expect(needsProxySetup({}, {}, { active: false, selected: "node" })).toBe(true);
     expect(needsProxySetup({}, {}, { active: true, selected: "node" })).toBe(false);

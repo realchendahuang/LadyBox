@@ -2,7 +2,10 @@ import { create } from "zustand";
 import { clientStorageKey } from "./client-context";
 
 export type IdeLayoutMode = "pure" | "ide";
-export type IdeLruLimit = 1 | 2 | 3;
+export type BrowserDisplayMode = "docked" | "full";
+export const IDE_LRU_LIMIT_UNLIMITED = 0 as const;
+export const IDE_LRU_LIMIT_VALUES = [1, 2, 3, 5, 8, IDE_LRU_LIMIT_UNLIMITED] as const;
+export type IdeLruLimit = (typeof IDE_LRU_LIMIT_VALUES)[number];
 
 export interface IdeViewportEntry {
   project: string;
@@ -14,10 +17,74 @@ export interface IdeViewportEntry {
 }
 
 const LRU_STORAGE_KEY = "cage-ide-lru-limit";
+const DRAWER_WIDTH_STORAGE_KEY = "cage-ide-browser-drawer-width";
+const BROWSER_PREFERRED_MODE_STORAGE_KEY = "cage-ide-browser-preferred-mode";
+export const DEFAULT_BROWSER_DRAWER_WIDTH = 520;
+export const MIN_BROWSER_DRAWER_WIDTH = 340;
+export const MAX_BROWSER_DRAWER_WIDTH = 960;
+
+function normalizeBrowserDisplayMode(value: unknown): BrowserDisplayMode {
+  return value === "docked" ? "docked" : "full";
+}
+
+function readStoredBrowserPreferredMode(): BrowserDisplayMode {
+  try {
+    const raw = globalThis.localStorage?.getItem(
+      clientStorageKey(BROWSER_PREFERRED_MODE_STORAGE_KEY),
+    );
+    if (!raw) return "full";
+    return normalizeBrowserDisplayMode(JSON.parse(raw));
+  } catch {
+    return "full";
+  }
+}
+
+function writeStoredBrowserPreferredMode(mode: BrowserDisplayMode): void {
+  try {
+    globalThis.localStorage?.setItem(
+      clientStorageKey(BROWSER_PREFERRED_MODE_STORAGE_KEY),
+      JSON.stringify(mode),
+    );
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function clampDrawerWidth(value: unknown): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_BROWSER_DRAWER_WIDTH;
+  return Math.max(MIN_BROWSER_DRAWER_WIDTH, Math.min(MAX_BROWSER_DRAWER_WIDTH, Math.round(num)));
+}
+
+function readStoredDrawerWidth(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(clientStorageKey(DRAWER_WIDTH_STORAGE_KEY));
+    if (!raw) return DEFAULT_BROWSER_DRAWER_WIDTH;
+    return clampDrawerWidth(JSON.parse(raw));
+  } catch {
+    return DEFAULT_BROWSER_DRAWER_WIDTH;
+  }
+}
+
+function writeStoredDrawerWidth(width: number): void {
+  try {
+    globalThis.localStorage?.setItem(
+      clientStorageKey(DRAWER_WIDTH_STORAGE_KEY),
+      JSON.stringify(width),
+    );
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
 
 function clampLruLimit(value: unknown): IdeLruLimit {
-  if (value === 1 || value === "1") return 1;
-  if (value === 3 || value === "3") return 3;
+  if (value === IDE_LRU_LIMIT_UNLIMITED || value === "0" || value === "unlimited") {
+    return IDE_LRU_LIMIT_UNLIMITED;
+  }
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (parsed === 1 || parsed === 2 || parsed === 3 || parsed === 5 || parsed === 8) {
+    return parsed;
+  }
   return 2;
 }
 
@@ -50,10 +117,10 @@ export function stableIdeFrameName(project: string): string {
 
 function evictPoolToLimit(
   pool: IdeViewportEntry[],
-  limit: number,
+  limit: IdeLruLimit,
   protectedProject: string,
 ): IdeViewportEntry[] {
-  if (pool.length <= limit) return pool;
+  if (limit === IDE_LRU_LIMIT_UNLIMITED || pool.length <= limit) return pool;
   const remaining = [...pool];
   while (remaining.length > limit) {
     let victimIdx = -1;
@@ -90,6 +157,10 @@ export interface IdeStoreState {
   activeSessionId: string;
   collapsedProjects: Record<string, boolean>;
   browserDrawerOpen: boolean;
+  browserDrawerWidth: number;
+  browserDrawerExpanded: boolean;
+  browserDisplayMode: BrowserDisplayMode;
+  browserPreferredMode: BrowserDisplayMode;
   lruLimit: IdeLruLimit;
   pool: IdeViewportEntry[];
   setLayoutMode: (mode: IdeLayoutMode) => void;
@@ -98,6 +169,10 @@ export interface IdeStoreState {
   toggleProjectCollapsed: (project: string) => void;
   setProjectCollapsed: (project: string, collapsed: boolean) => void;
   setBrowserDrawerOpen: (open: boolean) => void;
+  setBrowserDrawerWidth: (width: number, persist?: boolean) => void;
+  setBrowserDrawerExpanded: (expanded: boolean) => void;
+  setBrowserDisplayMode: (mode: BrowserDisplayMode) => void;
+  setBrowserPreferredMode: (mode: BrowserDisplayMode, persist?: boolean) => void;
   setLruLimit: (limit: IdeLruLimit) => void;
   ensurePoolEntry: (
     project: string,
@@ -113,6 +188,8 @@ export interface IdeStoreState {
 }
 
 const initialStoredLru = readStoredLruLimit();
+const initialStoredDrawerWidth = readStoredDrawerWidth();
+const initialStoredPreferredMode = readStoredBrowserPreferredMode();
 
 export const useIdeStore = create<IdeStoreState>()((set) => ({
   layoutMode: "pure",
@@ -120,6 +197,10 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
   activeSessionId: "",
   collapsedProjects: {},
   browserDrawerOpen: false,
+  browserDrawerWidth: initialStoredDrawerWidth,
+  browserDrawerExpanded: false,
+  browserDisplayMode: "docked",
+  browserPreferredMode: initialStoredPreferredMode,
   lruLimit: initialStoredLru,
   pool: [],
 
@@ -146,6 +227,26 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
     })),
 
   setBrowserDrawerOpen: (browserDrawerOpen) => set({ browserDrawerOpen }),
+
+  setBrowserDrawerWidth: (rawWidth, persist = true) => {
+    const browserDrawerWidth = clampDrawerWidth(rawWidth);
+    if (persist) writeStoredDrawerWidth(browserDrawerWidth);
+    set({ browserDrawerWidth, browserDrawerExpanded: false });
+  },
+
+  setBrowserDrawerExpanded: (browserDrawerExpanded) => set({ browserDrawerExpanded }),
+
+  setBrowserDisplayMode: (browserDisplayMode) =>
+    set({
+      browserDisplayMode,
+      browserDrawerExpanded: browserDisplayMode === "full",
+    }),
+
+  setBrowserPreferredMode: (rawMode, persist = true) => {
+    const browserPreferredMode = normalizeBrowserDisplayMode(rawMode);
+    if (persist) writeStoredBrowserPreferredMode(browserPreferredMode);
+    set({ browserPreferredMode });
+  },
 
   setLruLimit: (rawLimit) => {
     const lruLimit = clampLruLimit(rawLimit);
@@ -228,6 +329,10 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
       activeSessionId: "",
       collapsedProjects: {},
       browserDrawerOpen: false,
+      browserDrawerWidth: DEFAULT_BROWSER_DRAWER_WIDTH,
+      browserDrawerExpanded: false,
+      browserDisplayMode: "docked",
+      browserPreferredMode: "full",
       lruLimit: 2,
       pool: [],
     });

@@ -44,6 +44,7 @@ describe("TerminalMenu", () => {
 
     const menu = screen.getByRole("menu", { name: "新建终端" });
     expect(menu).toBeInTheDocument();
+    expect(menu).toHaveClass("dh-chrome-glass-elevated");
     expect(anchor).toHaveAttribute("aria-expanded", "true");
     expect(anchor).toHaveAttribute("aria-controls", "terminal-create-menu");
 

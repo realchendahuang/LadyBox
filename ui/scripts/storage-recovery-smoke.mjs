@@ -32,7 +32,7 @@ try {
   await page.route("**/api/diagnostics", route => route.fulfill({ json: { bytes: 2048, files: 2 } }));
   await page.reload();
   await page.getByRole("heading", { name: "环境存储需要恢复", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "启动 Lady Box 环境", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).count(), 0);
   await page.getByRole("button", { name: "恢复环境存储", exact: true }).click();
   const panel = page.getByRole("region", { name: "本机环境存储", exact: true });
   const retry = panel.getByRole("button", { name: "重试恢复", exact: true });
@@ -68,8 +68,8 @@ try {
   await page.waitForFunction(() => !document.querySelector(".environment-storage input")?.disabled);
   assert.equal(await retry.count(), 0);
   await page.getByRole("button", { name: "返回工作台", exact: true }).first().click();
-  await page.getByRole("button", { name: "启动 Lady Box 环境", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector(".welcome h1")?.textContent === "Lady Box 环境已就绪");
+  await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".welcome h1")?.textContent === "LadyBox 环境已就绪");
   assert.equal(state.requests.filter(request => request.path === "/start").length, 1);
   assert.deepEqual(errors, []);
   console.log(`Storage recovery login, settings, failure cause, duplicate rejection, diagnostics, preparation and normal start passed (${page.viewportSize().width}px)`);
