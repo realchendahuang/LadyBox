@@ -16,7 +16,7 @@
 
 ## 1. 安装应用
 
-在[项目主页](https://realchendahuang.github.io/#download)点击「下载应用」，或直接前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`。
+在[项目主页](https://ladybox.chendahuang.com/#download)点击「下载应用」，或直接前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`。
 
 1. 打开 Apple Silicon `.dmg`，将 **LadyBox** 拖入 Applications（应用程序）。
 2. 从「应用程序」启动 `/Applications/LadyBox.app`（本地源码构建安装位于 `~/Applications/LadyBox.app`）。
@@ -38,7 +38,7 @@ LadyBox 运行预烘焙 Debian 13（`trixie`）ARM64 隔离环境，初始虚拟
 | 内容 | 来源与用途 |
 |---|---|
 | Debian 13 ARM64 预烘焙 / 基础镜像 | 下载一份 `arm64` 镜像，使用 LadyBox 固定的 SHA-512 摘要校验。预烘焙镜像已包含 Chromium、`code-server`（含官方 `anthropic.claude-code` 扩展）、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code。 |
-| Linux 软件包 | Debian 官方源与连通性探测通过的备用镜像（南大、中科大）提供系统依赖、多语种字体与 KasmVNC（`Xkasmvnc`），保留 Debian 签名与摘要校验。 |
+| Linux 软件包 | Debian 官方源与连通性探测通过的备用镜像（南大、中科大）提供系统依赖、多语种字体与备选 KasmVNC 组件，保留 Debian 签名与摘要校验。 |
 | Node.js 与工具管理器 | 增量更新或工具维护时，Node.js 24 通过 NodeSource 获取，`mise` 与 Claude Code 校验官方摘要后安装。 |
 
 首次创建基础环境会自动选择可用下载来源，无需手动补缓存（未配置代理时也可使用宿主机网络完成预烘焙 Debian 13 镜像下载与首次基础环境准备）；正式隔离环境启动后，隔离环境内的工具更新（Claude Code、Chromium、`code-server` 与扩展等）严格仅经已应用的托管代理出站（离线或未配置代理时自动禁用，永不回退宿主机直连），后续启动直接复用已有环境。
@@ -141,10 +141,10 @@ LadyBox 默认提供「Claude 纯净」模式：以无外框 `code-server` 承�
 
 ## 网络与数据边界
 
-LadyBox 运行轻量的 Debian 13 Linux 隔离环境，没有完整桌面。浏览器页面在隔离环境内执行，本机原生窗口呈现工作台、终端与隔离画面；Chromium 以普通用户运行并保留自身沙箱。
+LadyBox 运行轻量的 Debian 13 Linux 隔离环境（无完整桌面），并由 Electron 桌面壳承载宿主机原生内嵌隔离 Chromium（`WebContentsView`）提供高帧率隔离浏览体验（同时保留客机 VNC 路径作为兼容备选）：
 
-- 未配置代理时，正式隔离环境以离线模式运行，外网保持关闭且绝不回退宿主机直连或主机 DNS；配置并应用代理后，对外 TCP 在主机侧虚拟网卡出口统一交给受管代理核心，DNS 经同一代理转为 DoH，代理失效时不回退主机直连或主机 DNS。
-- 隔离环境公网 IPv6、普通 UDP、ICMP，以及到宿主机和局域网的直连默认受限；当前公网出站支持 IPv4 TCP。管理通信、`virtiofs` 文件共享与 KasmVNC 本地显示使用受限内部通道。
+- 未配置代理时，隔离环境与内嵌隔离浏览器均以离线模式运行，外网保持关闭且绝不回退宿主机直连或主机 DNS；内嵌隔离 Chromium 强制禁用本地 DNS 解析（`MAP * ~NOTFOUND`）、QUIC 与非代理 WebRTC UDP，全部流量经宿主机 Go Fail-Closed 代理严格按账号出口代理，仅白名单允许 VM `localhost` 预览与 OAuth 回调经 `AF_VSOCK` 透传。
+- 隔离环境公网 IPv6、普通 UDP、ICMP，以及到宿主机和局域网的直连默认受限；当前公网出站支持 IPv4 TCP。管理通信与 `virtiofs` 文件共享使用受限内部通道。
 - 代理凭据与自定义模型供应商的真实 API Key 均仅保存在宿主机私有配置中（`0600`），不传入隔离环境。启用自定义供应商时，宿主机单源回环反向代理经 `ws-sessiond` 的 `AF_VSOCK` 反向通道（客机 `127.0.0.1:18970`）仅转发至当前配置的单一上游目标，不开放宿主机或局域网任意访问。终端通道禁用本机转义、代理转发与主机环境变量继承。
 - 工作台控制接口只监听本机 loopback，原生应用自动换取会话；接口校验 Host、Origin 与会话，外部网页不能直接调用管理操作。
 - 授权打开的项目目录及下载暂存目录通过 `virtiofs` 共享到同一隔离环境。修改与删除共享文件会直接影响宿主机，请做好版本控制与备份；不要将 LadyBox 私有配置目录或程序目录添加为共享项目。
@@ -157,6 +157,6 @@ LadyBox 运行轻量的 Debian 13 Linux 隔离环境，没有完整桌面。浏�
 
 安装、重装、更新和卸载均保留个人数据。默认配置目录为 `~/.ladybox/`，包含本地配置、代理与账号记录及虚拟磁盘记录；更换应用安装位置不会更换默认数据目录。若已有环境却再次出现首次初始化界面，请先按[配置与数据目录检查](troubleshooting.md#已有环境却再次显示初始化)核对路径，切勿清空原目录。
 
-正式签名版本支持应用内检查并更新：检查与下载优先使用当前配置的网络策略，安装前经 SHA-256 与 Apple Developer ID 签名校验，并在你确认后停止环境、完成替换并重启。手动替换应用或卸载前，请先保存文件、停止环境并退出 LadyBox，再将 `LadyBox.app` 移到废纸篓。删除应用不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。
+升级应用时，请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 Apple Silicon `.dmg` 安装包，先保存文件、停止环境并退出 LadyBox，再用新版 `LadyBox.app` 替换原应用（Electron 桌面壳的应用内自动热更新将在后续版本接入）。卸载时将 `LadyBox.app` 移到废纸篓即可，不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。
 
 下一步：[常见问题与恢复](troubleshooting.md)

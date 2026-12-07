@@ -27,13 +27,8 @@ try {
     const option = dialog.locator('[data-platform="macOS"]');
     await option.getByRole("heading", { name: "macOS", exact: true }).waitFor();
     assert.equal(await option.locator("a.button").getAttribute("href"), mac.downloadURL);
-    assert.ok(
-      (await option.locator(".platform-status").textContent()).includes(`v${mac.version}`),
-    );
-    assert.equal(
-      await option.locator("a.text-link").first().getAttribute("href"),
-      mac.releaseURL,
-    );
+    assert.ok((await option.locator(".platform-status").textContent()).includes(`v${mac.version}`));
+    assert.equal(await option.locator("a.text-link").first().getAttribute("href"), mac.releaseURL);
     const bounds = await dialog.boundingBox();
     assert.ok(
       bounds.x >= 0 && bounds.x + bounds.width <= width + 1,

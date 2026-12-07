@@ -1,133 +1,208 @@
 <div align="center">
 
+<img src="assets/ladybox-hero.png" alt="LadyBox" width="340" />
+
 <h1>LadyBox</h1>
 
-**独立、安全的本机 Claude 隔离工作区**
+**An isolated, anti-leak native macOS workbench for Claude Code.**
 
-把 Claude 放进独立隔离环境，守住本机文件、凭据与账号边界
+Run Claude Code inside a dedicated Apple Silicon Debian 13 VM with an embedded anti-leak Chromium browser, zero-key model provider bridge, and multi-account proxy isolation — keeping your host files, credentials, and accounts cleanly separated.
 
-<img src="assets/ladybox-hero.png" alt="LadyBox" width="360" />
+<p>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-[![Release](https://img.shields.io/github/v/release/realchendahuang/LadyBox?include_prereleases)](https://github.com/realchendahuang/LadyBox/releases) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<p>
+  <a href="https://github.com/realchendahuang/LadyBox/releases"><img src="https://img.shields.io/github/v/release/realchendahuang/LadyBox?include_prereleases&style=flat-square&color=d97757" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/realchendahuang/LadyBox/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/realchendahuang/LadyBox/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white" alt="Apple Silicon macOS 14+" />
+  <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27+" />
+  <img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 45" />
+  <a href="https://github.com/realchendahuang/LadyBox/stargazers"><img src="https://img.shields.io/github/stars/realchendahuang/LadyBox?style=flat-square&color=eab308" alt="GitHub Stars" /></a>
+</p>
 
-**[项目主页](https://realchendahuang.github.io/) · [下载应用](https://realchendahuang.github.io/#download) · [使用文档](docs/README.md) · [常见问题](docs/troubleshooting.md)**
+**[Website](https://ladybox.chendahuang.com/) · [Download](https://ladybox.chendahuang.com/#download) · [Documentation](docs/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](SECURITY.md)**
 
 </div>
 
-## 为什么选择 LadyBox
+---
 
-LadyBox 为日常使用 Claude Code 与隔离浏览提供一套开箱即用的桌面工作台：在电脑本地运行独立的 Debian 13 隔离环境，将无外框双栏工作区、自定义模型供应商桥接、持久终端、隔离浏览器与受管代理核心收拢在同一个原生窗口里，让模型密钥、账号会话、网络出口与宿主机保持清晰边界。
+## Why LadyBox
 
-## 核心能力
+Running AI coding agents directly on your daily host machine tangles together **local files, SSH/API credentials, account sessions, and network exits**. LadyBox gives you a single, polished macOS desktop workbench backed by an isolated Apple Silicon Linux VM (`Virtualization.framework`):
 
-- **无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区。** 默认以无外框 `code-server` 承载官方 `anthropic.claude-code` 扩展进行纯净对话，按 `⌘⇧E` 一键切换完整 VS Code IDE；同时保留经典多标签 `tmux` 终端作为备选模式，搭配抽屉式隔离浏览器识别本地服务一键分栏预览。
-- **自定义模型供应商与宿主机零密钥安全桥接。** 内置「设置 → 模型供应商」工作室，提供 **Magpie 本机路由**（免外网代理直连）以及 DeepSeek、智谱 GLM、MiniMax、Moonshot Kimi、阿里云百炼、火山方舟、OpenRouter、Anthropic API 与自定义接口共 10 项预设；真实 API Key 仅留存宿主机，经 `AF_VSOCK` 单端口受控桥接转发至隔离环境，并与官方订阅账号物理隔离。
-- **零重启原生 VirtioFS 热插拔与项目隐私防护。** 基于 Apple `Virtualization.framework` 原生支持 16 槽位 VirtioFS 零重启热插拔与父目录挂载复用，移除热插拔项目即时释放授权不断网；添加项目前自动扫描宿主机邮箱、凭据与 `.env` 泄露风险，脱敏宿主机用户名路径，支持在隔离环境内覆写提交身份，并默认对 `.git/hooks` 与 `.git/config` 挂载只读遮罩。
-- **开箱即用的 Debian 13 ARM64 隔离环境。** 专为 Apple Silicon Mac（macOS 14+）打造，通过 Apple `Virtualization.framework` 运行预烘焙的精简 Debian 13 ARM64 环境，内置官方 Debian Chromium、`code-server`、完整多语种字体与音频输出，预装 Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code。
-- **动态满分安全评分与网络防泄露。** 内置 Mihomo 代理核心与动态满分安全评分（自动排除离线模式、Magpie 等本机供应商及 Apple Silicon 虚拟化下不适用的检测项），自动保障强制代理隔离、UDP / IPv6 阻断、加密 DNS 与宿主路径脱敏，并提供节点纯净度体检与实时连接拦截监控。
-- **单环境多账号隔离、秒级快照与平滑时钟。** 每个官方 Claude 订阅拥有独立浏览器资料与运行空间，支持绑定专属出口节点、出口 IP 风险账本提醒、五小时 / 七天额度查询与一键切号，详见[多账号与额度](docs/guide/accounts.md)；同时支持基于 APFS 写时复制的秒级环境快照回滚与平滑时钟同步。
+- **Zero host leakage by default**: boots into offline mode with no external internet and zero direct host fallback; when a proxy is applied, traffic is fail-closed through a managed Mihomo core.
+- **Native-speed isolated browsing**: ditches blurry VNC pixel streaming in favor of a host-native embedded Chromium (`WebContentsView`) locked down against DNS, QUIC, and WebRTC leaks.
+- **Official subscriptions & custom APIs side-by-side**: switch cleanly between isolated official Claude accounts and 10 custom model provider presets whose API keys never enter the VM.
+- **Built for daily engineering flow**: frameless dual-pane `code-server` + official `anthropic.claude-code`, instant IDE toggle (`⌘⇧E`), Git Diff review & revert drawer, cross-account session handoff, and a global command palette (`⌘K`).
 
-隔离浏览器的无痕会话、Cookie、扩展与双栏抽屉预览，以及外观主题、算力配置、存储迁移与工具更新，见[完整使用文档](docs/README.md)。
+---
 
-<details>
-<summary>底层实现与架构细节</summary>
+## Core Capabilities
 
-- **原生 Apple `Virtualization.framework` 与零重启热插拔**：专为 Apple Silicon Mac（`darwin/arm64`）构建，运行预烘焙 Debian 13（`trixie`）ARM64 镜像，配合按实例区分的独立 `userdata` 持久化磁盘；预置 16 槽位原生 `virtiofs` 热插拔并支持父目录 `mount --bind` 复用，移除热插拔或复用项目时在客机即时卸载并立即释放宿主机授权不断网（静态启动挂载则在移除后进入待释放队列，于下次重启彻底收回）。
-- **宿主机零密钥 `AF_VSOCK` 单端口安全桥接**：自定义模型供应商的真实 API Key 仅保存在宿主机私有配置（`~/.ladybox/claude-providers.json`，`0600`），绝不进入客机文件系统、环境变量或诊断包；启用后由宿主机单源回环反向代理配合 `ws-sessiond` 的 `AF_VSOCK` 反向转发通道（客机 `127.0.0.1:18970`）仅转发至当前配置的单一上游目标，并为每个供应商分配独立客机配置目录，与官方订阅账号物理隔离。
-- **多账号命名空间隔离**：每个官方 Claude 订阅使用独立 Chromium Profile（`/home/webuser/profiles/<id>`）与 `ws-account-ns` 命名空间，结合持久化 Exit IP 风险账本与专属出口节点绑定（Fail-Closed 执行）。
-- **秒级快照与时钟校准**：基于 `userdata` 磁盘 APFS `clonefile` 写时复制提供秒级快照与一键回滚，并通过 `ws-sessiond`（`AF_VSOCK`）平滑 `adjtime` 校准替代硬跳秒。
-- **网络检查与隔离边界**：未配置代理时外网默认关闭；应用代理后对外 TCP 经 `gvisor-tap-vsock` 虚拟网卡出口统一交给受管代理核心出站，DNS 通过同一代理转为 DoH，代理失效时不回退主机直连或主机 DNS；公网 UDP、IPv6、ICMP 及到主机与局域网的直连默认阻断。
+| Area | What LadyBox Delivers |
+| --- | --- |
+| **Dual-Pane Claude Code & IDE** | Frameless `code-server` hosting the official `anthropic.claude-code` extension for distraction-free chat; press `⌘⇧E` to expand the full VS Code IDE. Includes a **Git Diff review & single-file revert drawer**, **cross-account/provider session handoff** (with automatic secret redaction), **drag-and-drop attachments** (auto-excluded via `.git/info/exclude`), **global command palette (`⌘K`)**, persistent `tmux` terminals, and native completion/permission notifications. |
+| **Host-Native Isolated Chromium** | Embedded Electron `WebContentsView` delivers crisp, high-refresh-rate rendering with zero VNC compression. Hardened with `host-resolver-rules: MAP * ~NOTFOUND`, disabled QUIC & non-proxied WebRTC UDP, and a fail-closed loopback sinkhole (`127.0.0.1:1`). All public traffic routes per-account through Go's `HostBrowserProxy`, while allowlisted VM `localhost` previews and OAuth callbacks tunnel over `AF_VSOCK`. Supports incognito sessions, Cookie controls, and Manifest V3 extensions. |
+| **Zero-Key Model Provider Studio** | Built-in **Settings → Model Providers** with 10 presets: **Magpie Local Router** (direct without an external proxy), DeepSeek, Zhipu GLM, MiniMax, Moonshot Kimi, Alibaba Bailian, Volcengine Ark, OpenRouter, Anthropic API, and Custom endpoints. Real API keys stay strictly on the host (`~/.ladybox/claude-providers.json`, `0600`), bridged via a single-target `AF_VSOCK` reverse proxy and physically isolated from official subscriptions. |
+| **Zero-Restart VirtioFS & Git Guard** | Native Apple `Virtualization.framework` 16-slot `virtiofs` hotplug with parent-directory reuse — add or revoke project folders live without restarting the VM or dropping network sessions. Pre-mount Git privacy scanner detects leaked host emails, credentials, and `.env` secrets, masks host usernames, supports a **guest-only virtual Git identity**, and mounts `.git/hooks` and `.git/config` read-only by default. |
+| **Apple Silicon Debian 13 & Snapshots** | Pre-baked, slim **Debian 13 (`trixie`) ARM64** image preinstalled with `code-server`, Node.js 24, Python 3, Docker CE, Git, `gh`, `mise`, `tmux`, and Claude Code. Powered by zero-relay `AF_VSOCK` (`SCM_RIGHTS`), **APFS `clonefile` instant CoW snapshots** with one-click rollback, idle auto-suspend, and smooth `adjtime` clock synchronization. |
+| **Dynamic Security & IP Intelligence** | Managed **Mihomo** proxy core with dynamic security scoring, three-way anti-leak verification (host proxy, guest terminal, isolated browser), encrypted DoH DNS, UDP/IPv6/LAN blocking, live connection monitor, and **multi-source IP intelligence** combining `ipquery.io` (datacenter/proxy/VPN/Tor/risk score) with authoritative RIR `RDAP` (native vs. broadcast IP detection). |
+| **Single-VM Multi-Account Isolation** | Each official Claude subscription gets its own Chromium partition and Linux `ws-account-ns` network namespace, optional dedicated exit-node binding (fail-closed), persistent Exit IP risk ledger, 5-hour / 7-day quota visibility, and one-click switching. |
 
-</details>
+---
 
-## 快速开始
+## Architecture & Isolation Boundaries
 
-安装并打开 LadyBox，无需先配置代理即可直接启动隔离环境，**2 步**即可开展本地开发或开始使用 Claude Code：
+```mermaid
+flowchart LR
+  subgraph Host["macOS Host (Apple Silicon · macOS 14+)"]
+    Shell["Electron 45 Desktop Shell\nTone UI Workbench + Command Palette"]
+    Browser["Host-Native Isolated Chromium\n(WebContentsView · Per-Account Partition)"]
+    GoCtrl["Go Control Plane (cage)\nHostBrowserProxy · Zero-Key Model Bridge · Git Guard"]
+    Mihomo["Managed Mihomo Core\nPer-Account Exits · Encrypted DoH"]
+    Secrets["Host-Only Secrets (0600)\nProxy Creds · Provider API Keys"]
+  end
 
-1. **一键启动隔离环境（默认离线可用）**：确认存储位置后直接点击「启动隔离环境」，等待预烘焙 Debian 13 ARM64 镜像就绪（进度与日志可在「操作详情」查看，后续启动直接复用原环境与个人数据磁盘）。未配置代理时外网默认保持关闭、零本机直连泄露，你已可热插拔添加本机项目、使用双栏工作区与持久终端，并在隔离浏览器中预览 `localhost` 服务。
-2. **按需接入模型供应商或配置代理节点**：
-   - **使用自定义模型供应商（无需官方订阅）**：前往「设置 → 模型供应商」，启用 **Magpie 本机路由**即可免外网代理直连本机网关使用 Claude Code；也可配置 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设接口，真实密钥仅保存在宿主机并通过 `AF_VSOCK` 单端口安全桥接转发。
-   - **使用官方 Claude 订阅或隔离上网**：需要登录官方 Claude 账号、访问 `claude.ai` 或经代理调用云端服务时，前往「设置 → 网络与代理」导入 Clash / Mihomo YAML 订阅、本地配置或手动填写 HTTP / SOCKS5 / SSH 节点，选中最终出口并点击「应用代理」（首次在运行中启用代理将按提示重启环境并执行三路网络与隔离检查；需要中转时可配置链式代理）。详见[网络与代理](docs/guide/network.md)。
+  subgraph VM["Apple Virtualization.framework (Debian 13 ARM64)"]
+    Sessiond["ws-sessiond\nAF_VSOCK Control · PTY · Clock Sync"]
+    Workspace["code-server + anthropic.claude-code\ntmux · Node 24 · Python 3 · Docker CE"]
+    NetNS["ws-account-ns\nPer-Account Netns + Fail-Closed Egress"]
+    Disk["APFS CoW userdata Disk\nInstant Snapshots · 16-Slot VirtioFS"]
+  end
 
-无论采用自定义模型供应商还是官方订阅，完成对应配置后即可直接在无外框双栏工作区（按 `⌘⇧E` 可一键展开完整 IDE）或经典 Claude 终端中开始对话，随时点击「添加项目」授权本机文件夹。完整步骤见[开始使用](docs/getting-started.md)。
-
-如果你习惯让外部 Agent 协助完成下载校验、安装与环境检查，也可以直接复制以下指令（完整说明见 [AGENT-USE.md](AGENT-USE.md) 与 [Agent 使用指南](https://realchendahuang.github.io/docs/agent/)）：
-
-```text
-请阅读 https://realchendahuang.github.io/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。
+  Shell <-->|"Loopback HTTP / WS\n(Origin + Session Checked)"| GoCtrl
+  Browser -->|"Fail-Closed Proxy\n(MAP * ~NOTFOUND)"| GoCtrl
+  GoCtrl <-->|"AF_VSOCK\n(Zero-Relay SCM_RIGHTS)"| Sessiond
+  GoCtrl -->|"Single-Target Bridge\n(Keys Never Enter VM)"| Secrets
+  GoCtrl -->|"Account-Routed Egress"| Mihomo
+  VM <-->|"gvisor-tap-vsock\n(IPv4 TCP Only · No Host Fallback)"| Mihomo
+  Sessiond --- Workspace
+  Workspace --- NetNS
+  Workspace --- Disk
 ```
 
-> LadyBox 内置代理核心与宿主机模型供应商桥接，不提供代理服务、模型额度或 Claude 账户。本地离线开发及接入本机网关（如 Magpie）无需配置外网代理或官方订阅；需要登录官方 Claude 账号或经代理访问云端服务前，请自备可用的 Clash / Mihomo YAML 订阅、本地配置或 HTTP / SOCKS5 / SSH 节点，以及对应的账号或 API Key。
-
-## 下载与安装
-
-LadyBox 专精支持 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 Apple `Virtualization.framework` 运行内置 Debian 13 ARM64 隔离环境。不支持 Intel Mac、Windows 或 Linux 桌面宿主。详见[入门指南](docs/getting-started.md)。
-
-1. 从[项目主页下载区](https://realchendahuang.github.io/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg`（或从源码构建：`bash scripts/build-app.sh`）。
-2. 打开 `.dmg`，将 **LadyBox** 拖入 **Applications（应用程序）** 后从「应用程序」启动。
-3. 打开应用直接点击「启动隔离环境」即可开始本地体验与热插拔添加项目；可前往「设置 → 模型供应商」接入本机 Magpie 网关或自定义云端模型，或前往「设置 → 网络与代理」配置节点以登录官方 Claude 订阅并联网。
-
-安装包随附原生 macOS WebKit 桌面壳、工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时可选择存储目录，自动拉取经 SHA-512 校验的预烘焙 Debian 13 ARM64 官方镜像（[镜像构建说明](deploy/image/README.md)）。
-
-源码、安装包、版本说明与 `SHA256SUMS` 校验文件均公开于 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)。功能与验证范围以对应发行说明为准。
-
-正式签名版本支持应用内检查并更新（经 SHA-256 与 Apple Developer ID 签名校验）。更新前请保存并停止运行中的任务，个人数据与虚拟磁盘会继续保留，详见[维护、资源与数据](docs/guide/maintenance.md)。
-
-## 使用前了解这些边界
-
-- **共享目录实时生效**：授权共享的项目目录中，修改与删除会直接影响本机原文件。请配合版本控制或备份使用，并及时核对提交结果。
-- **同环境项目共享基础空间**：同一份 LadyBox 配置下的项目共用一个 Debian 13 隔离环境、工具链与文件系统，项目之间不单独划分虚拟机。
-- **网络出站约束**：未配置代理时隔离环境以离线模式运行（外网默认关闭、绝不回退宿主机直连）；应用代理后默认公网出站支持 IPv4 TCP，DNS 经同一受管代理转发；公网 UDP、IPv6、ICMP 以及到宿主机与局域网的直连默认受限（启用自定义模型供应商时，仅通过宿主机受控单端口桥接转发至当前配置的单一上游目标，不开放任意宿主机或局域网访问）。
-- **客观评估安全检查**：安全评分与网络检查反映当前配置与实时采样证据，无法承诺账户不受第三方平台限制，也不能替代完整的安全审计。
-
-详细机制见[网络与数据边界](docs/getting-started.md#网络与数据边界)。
-
-## 文档与贡献
-
-面向用户的文档总入口见[使用文档导航](docs/README.md)。
-
-| 你要做什么 | 从这里开始 |
-|---|---|
-| 让自己的 Agent 下载、校验、安装和排查 LadyBox | [Agent 使用指南](https://realchendahuang.github.io/docs/agent/) |
-| 第一次安装、一键启动环境、按需配置代理与添加项目 | [安装与首次启动](https://realchendahuang.github.io/docs/installation/) |
-| 了解 Debian 13 隔离环境与自动设备身份 | [Debian 13 隔离环境](https://realchendahuang.github.io/docs/guest-systems/) |
-| 了解存储迁移、算力配置、快照与升级卸载 | [维护、资源与数据](https://realchendahuang.github.io/docs/maintenance/) |
-| 添加多个订阅、查看额度与一键切号 | [多账号与额度](https://realchendahuang.github.io/docs/accounts/) |
-| 了解每一项设置及何时生效 | [设置参考](https://realchendahuang.github.io/docs/settings/) |
-| 处理下载、启动、联网和登录问题 | [故障排查](https://realchendahuang.github.io/docs/troubleshooting/) |
-| 了解项目目录、终端、文件与关闭退出行为 | [项目、终端与文件](https://realchendahuang.github.io/docs/workbench/) |
-| 报告可复现问题 | [GitHub Issues](https://github.com/realchendahuang/LadyBox/issues) |
-| 提交修复、功能实现或文档改进 | [贡献指南](.github/CONTRIBUTING.md) |
-
-欢迎提交 Issue 或 Pull Request 一起改进 LadyBox。
-
-## 来源与许可
-
-LadyBox 基于 [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) 和 [agent-vm](https://github.com/sylvinus/agent-vm) 二次开发。
-
-项目主许可为 [MIT](LICENSE)。随附组件保留各自许可，Mihomo 作为独立可执行文件按 GPL-3.0 分发；请同时参阅 [NOTICE](NOTICE) · [第三方许可](THIRD_PARTY_LICENSES) · [noVNC](ui/vendor/novnc/LICENSE.txt)。
-
-LadyBox 是独立社区项目，与 Anthropic 无隶属关系。
-
-## 参考与致谢
-
-感谢以下项目为 LadyBox 提供基础能力或设计参考：
-
-- [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) & [agent-vm](https://github.com/sylvinus/agent-vm)：本项目的二次开发底座。
-- [Code-Hex/vz](https://github.com/Code-Hex/vz)：Apple `Virtualization.framework` Go 绑定，驱动内置 Debian 13 ARM64 虚拟机与 `AF_VSOCK` / `virtiofs`。
-- [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock)：虚拟机网络隔离能力。
-- [go-qcow2reader](https://github.com/lima-vm/go-qcow2reader)：Debian 13 `qcow2` 云镜像读取与转换。
-- [noVNC](https://github.com/novnc/noVNC)：浏览器中的远程画面与交互。
-- [Mihomo](https://github.com/MetaCubeX/mihomo)：内置代理核心。
-- [code-server](https://github.com/coder/code-server)：工作台内置编辑器引擎。
-- [AIO Sandbox](https://github.com/agent-infra/sandbox)：工作环境和交互体验参考。
-- [claude-switcher](https://github.com/YOURSJEYO/claude-switcher) 和 [Claude-Guardian](https://github.com/DUNHKpcc/Claude-Guardian)：网络检查与安全诊断方法参考。
-- [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup)：只读盘点、保护用户资料与可恢复缓存清理的流程参考；独立实现。
-
 <details>
-<summary>内部命名与底层依赖边界</summary>
+<summary>Implementation & internal architecture notes</summary>
 
-- **命名分层**：产品对外统一为 **LadyBox**；内部后台 CLI、原生桥接与历史兼容符号保留 `cage`；Go Module 路径保留上游基础 `github.com/sylvinus/agent-vm`。
-- **底层引擎与兼容边界**：虚拟化引擎由 `internal/vzengine` 基于 Apple `Virtualization.framework` + `AF_VSOCK` + 原生 `virtiofs` 实现，`third_party/` 仅保留定制打补丁的 `gvisor-tap-vsock` 虚拟网络栈；旧实例目录 `~/.ladybox/state/lima/<name>/` 与 `lima.yaml` → `vz.json` 自动迁移逻辑作为用户数据保护边界继续保留。
+- **Virtualization & transport**: Built exclusively for Apple Silicon (`darwin/arm64`) in `internal/vzengine` over `Code-Hex/vz`, `AF_VSOCK` (`cmd/ws-sessiond`), native 16-slot `virtiofs` hotplug, and patched `third_party/gvisor-tap-vsock`.
+- **Fail-closed host browser**: Chromium launches with `host-resolver-rules: MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost`, `--disable-quic`, and `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`. Whenever the egress gate is closed or offline, isolated partitions bind to a dead loopback sinkhole (`http://127.0.0.1:1`) with `<-loopback>`. Only explicitly allowlisted VM preview ports and OAuth redirect callbacks are dialed into the VM over `AF_VSOCK:9002`.
+- **Naming boundary**: User-facing apps and docs use **LadyBox**; internal CLI binaries and native bridge symbols retain `cage`; the Go module remains `github.com/sylvinus/agent-vm` for upstream compatibility. Existing `~/.ladybox/state/lima/<name>/` directories auto-migrate to `vz.json`.
 
 </details>
+
+---
+
+## Quick Start
+
+LadyBox works offline right out of the box — **2 steps** to start coding safely:
+
+1. **Start the isolated environment (offline by default)**: Launch LadyBox, confirm your storage directory, and click **Start Environment**. LadyBox pulls the SHA-512-verified pre-baked Debian 13 ARM64 image automatically. External internet stays closed with zero host fallback; you can immediately hotplug local projects, use the frameless Claude Code workspace or `tmux` terminals, and preview VM `localhost` services.
+2. **Connect a model provider or proxy as needed**:
+   - **Custom model providers (no official subscription required)**: Open **Settings → Model Providers**. Enable **Magpie Local Router** to connect directly to a local gateway without an external proxy, or configure any of the 10 presets (DeepSeek, GLM, MiniMax, Kimi, Bailian, Ark, OpenRouter, Anthropic API, Custom). Real keys remain strictly on the host.
+   - **Official Claude subscription or isolated web browsing**: Open **Settings → Network & Proxy**, import a Clash / Mihomo YAML subscription, local YAML, or manual HTTP / SOCKS5 / SSH node, select an exit node, and click **Apply Proxy**. Once three-way network checks pass, authorize your Claude account inside LadyBox.
+
+### Let an External Agent Set It Up for You
+
+Copy this prompt to any coding agent (full guide in [AGENT-USE.md](AGENT-USE.md) and [Agent Guide](https://ladybox.chendahuang.com/docs/agent/)):
+
+```text
+Please read https://ladybox.chendahuang.com/agent.md and help me download, verify, install, and inspect LadyBox. First locate the local CLI and check real status with version, doctor, info, and status before initializing or starting the environment. Keep all existing accounts, projects, and VM disks intact.
+```
+
+> LadyBox bundles a managed proxy core and a host-side model bridge, but **does not provide proxy servers, API credits, or Claude accounts**. Bring your own proxy configuration, API key, or official subscription.
+
+---
+
+## Download & Build from Source
+
+LadyBox exclusively targets **Apple Silicon Mac (`darwin/arm64`, macOS 14+)**. Intel Macs, Windows, and Linux desktop hosts are not supported.
+
+### Prebuilt Installer
+
+1. Download `LadyBox-<version>-macos-arm64.dmg` and `SHA256SUMS` from the [Website](https://ladybox.chendahuang.com/#download) or [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases).
+2. Open the `.dmg` and drag **LadyBox.app** into **Applications**.
+3. No preinstalled Go, Node.js, Docker, or Clash is required — the app bundles the Electron desktop shell (with embedded isolated Chromium), Go control plane, and Mihomo proxy core.
+
+> **Upgrading**: Download the latest `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), stop the environment and quit LadyBox, then replace `LadyBox.app`. All profiles (`~/.ladybox/`), projects, and VM disks are preserved. Native in-app auto-updating for the Electron shell is planned for a subsequent release.
+
+### Build from Source (Apple Silicon macOS)
+
+Requires Go `1.27+` (matching [go.mod](go.mod)), Node.js `24+`, Xcode Command Line Tools (`swiftc`), and `uv`:
+
+```bash
+git clone https://github.com/realchendahuang/LadyBox.git
+cd LadyBox
+bash scripts/build-app.sh          # Produces _output/LadyBox.app
+bash scripts/build-app.sh --install # Builds, codesigns, and installs to ~/Applications/LadyBox.app
+```
+
+---
+
+## Security Boundaries & Caveats
+
+- **Shared project folders are live**: Edits and deletions inside authorized project directories immediately affect files on your Mac. Always use version control and backups.
+- **Single shared VM per profile**: Projects under the same LadyBox profile share one Debian 13 VM, toolchain, and filesystem (accounts are isolated via separate partitions and Linux network namespaces).
+- **Strict outbound rules**: External internet stays closed without a configured proxy. With a proxy active, outbound public traffic allows IPv4 TCP with encrypted DoH DNS; public UDP, IPv6, ICMP, and direct host/LAN access are blocked by default (custom model providers forward strictly to the single configured upstream via a controlled host loopback bridge).
+- **Objective diagnostics**: Security scores and IP intelligence reflect live sampled evidence — they cannot guarantee immunity from third-party platform restrictions or substitute for a formal security audit.
+
+---
+
+## Documentation
+
+The full user handbook (currently in Simplified Chinese) is published at **[ladybox.chendahuang.com/docs](https://ladybox.chendahuang.com/docs/)** and stored in [docs/](docs/README.md):
+
+| Topic | Guide |
+| --- | --- |
+| First install, offline launch, proxy & projects | [Getting Started](docs/getting-started.md) · [Installation](https://ladybox.chendahuang.com/docs/installation/) |
+| Let an external Agent install & diagnose LadyBox | [AGENT-USE.md](AGENT-USE.md) · [Agent Guide](https://ladybox.chendahuang.com/docs/agent/) |
+| Pre-baked Debian 13 VM & device identity | [Guest Systems](https://ladybox.chendahuang.com/docs/guest-systems/) |
+| Dual-pane workspace, Diff drawer, terminals & files | [Workbench Guide](https://ladybox.chendahuang.com/docs/workbench/) |
+| Host-native isolated Chromium, incognito & extensions | [Browser Guide](https://ladybox.chendahuang.com/docs/browser/) |
+| Multi-account isolation, quotas & exit binding | [Accounts & Quotas](https://ladybox.chendahuang.com/docs/accounts/) |
+| Model providers, virtual Git identity & all settings | [Settings Reference](https://ladybox.chendahuang.com/docs/settings/) |
+| Storage migration, APFS snapshots, updates & uninstall | [Maintenance & Data](https://ladybox.chendahuang.com/docs/maintenance/) |
+| Diagnostics & recovery | [Troubleshooting](docs/troubleshooting.md) |
+
+---
+
+## Contributing
+
+Contributions are warmly welcome! Please read our [Contributing Guide](.github/CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md) before opening a Pull Request or [Issue](https://github.com/realchendahuang/LadyBox/issues).
+
+For security vulnerabilities, please follow [SECURITY.md](SECURITY.md) and report privately instead of opening a public issue.
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#realchendahuang/LadyBox&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=realchendahuang/LadyBox&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=realchendahuang/LadyBox&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=realchendahuang/LadyBox&type=Date" />
+ </picture>
+</a>
+
+---
+
+## License & Acknowledgments
+
+LadyBox is built upon [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) and [agent-vm](https://github.com/sylvinus/agent-vm), and licensed under the [MIT License](LICENSE).
+
+Bundled components retain their respective licenses, including **Electron** (MIT), **Chromium** (BSD-3-Clause & third-party licenses), **noVNC** (MPL-2.0, [ui/vendor/novnc/LICENSE.txt](ui/vendor/novnc/LICENSE.txt)), and **Mihomo** distributed as a separate executable under GPL-3.0. See [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
+LadyBox is an independent open-source community project and is not affiliated with Anthropic.
+
+### Credits
+
+- [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) & [agent-vm](https://github.com/sylvinus/agent-vm) — foundational codebase.
+- [Code-Hex/vz](https://github.com/Code-Hex/vz) — Go bindings for Apple `Virtualization.framework`, `AF_VSOCK`, and `virtiofs`.
+- [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock) — virtualized VM network stack.
+- [go-qcow2reader](https://github.com/lima-vm/go-qcow2reader) — Debian 13 `qcow2` cloud image parsing and conversion.
+- [Electron](https://github.com/electron/electron) — macOS desktop shell and embedded isolated `WebContentsView`.
+- [Mihomo](https://github.com/MetaCubeX/mihomo) — managed proxy core.
+- [code-server](https://github.com/coder/code-server) — built-in editor engine for the dual-pane Claude Code workspace.
+- [noVNC](https://github.com/novnc/noVNC) — fallback remote display stack.
+- [AIO Sandbox](https://github.com/agent-infra/sandbox), [claude-switcher](https://github.com/YOURSJEYO/claude-switcher), [Claude-Guardian](https://github.com/DUNHKpcc/Claude-Guardian), and [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup) — UX, safety check, and cache-hygiene inspirations.

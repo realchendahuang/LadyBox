@@ -6,7 +6,7 @@ Locate the macOS CLI binary (`/Applications/LadyBox.app/Contents/Resources/cage`
 
 Real lifecycle and troubleshooting commands include `init`, `setup`, `up`, `stop` (`--keep-proxy`), `status`/`list`, `name`, `info`, `doctor`, `shell`, `run`, `claude`, `login`, `check`, `proxy-start`, `proxy-stop`, `update-tools`, `desktop`, `serve`, and `diagnostics --json /absolute/path/ladybox-diagnostics.zip`. Model providers, proxy subscriptions and node selection, multi-account management, browser settings, hotplug project folders, snapshots, and security checks are configured through the native LadyBox macOS desktop workbench (`<CLI> desktop`), which shares the same `~/.ladybox/config.json` profile.
 
-Website entry points: [agent.md](https://realchendahuang.github.io/agent.md), [llms.txt](https://realchendahuang.github.io/llms.txt), [download helper](https://realchendahuang.github.io/agent-bootstrap.mjs).
+Website entry points: [agent.md](https://ladybox.chendahuang.com/agent.md), [llms.txt](https://ladybox.chendahuang.com/llms.txt), [download helper](https://ladybox.chendahuang.com/agent-bootstrap.mjs).
 
 `AGENTS.md` contains repository contributor instructions. Product users and their agents should follow the usage guide above.
 

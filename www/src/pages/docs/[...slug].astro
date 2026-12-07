@@ -1,5 +1,6 @@
 ---
-import '@fontsource-variable/inter';
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import GoogleAnalytics from '../../components/GoogleAnalytics.astro';
 import '../../styles/cage.css';
 import '../../styles/guide.css';
@@ -25,8 +26,8 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
   <GoogleAnalytics />
   <meta name="description" content={page.description} />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#1a1918" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#edf1f8" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#06070c" media="(prefers-color-scheme: dark)" />
   <title>{page.title} · LadyBox 使用文档</title>
   <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />

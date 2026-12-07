@@ -5,7 +5,7 @@ export function GET() {
     .replace(/^---\n[\s\S]*?\n---\n/, "")
     .replace(
       /\]\(([a-z-]+)\.md(#[^)]*)?\)/g,
-      (_, slug: string, hash = "") => `](https://realchendahuang.github.io/docs/${slug}/${hash})`,
+      (_, slug: string, hash = "") => `](https://ladybox.chendahuang.com/docs/${slug}/${hash})`,
     );
   return new Response(text, { headers: { "Content-Type": "text/markdown; charset=utf-8" } });
 }

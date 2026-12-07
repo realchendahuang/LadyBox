@@ -24,11 +24,17 @@ const bannedCopy = [
   "安检",
   "盒内",
 ];
-const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
-assert.ok(readme.includes("LadyBox"), "README title missing");
-assert.ok(!readme.includes("Lady Box"), "README still contains spaced Lady Box");
-for (const term of bannedCopy) {
-  assert.ok(!readme.includes(term), `README still contains disallowed copy: ${term}`);
+for (const readmeFile of ["README.md", "README.zh-CN.md"]) {
+  const readme = fs.readFileSync(path.join(root, readmeFile), "utf8");
+  assert.ok(readme.includes("LadyBox"), `${readmeFile}: title missing`);
+  assert.ok(!readme.includes("Lady Box"), `${readmeFile}: still contains spaced Lady Box`);
+  assert.ok(
+    !readme.includes("https://realchendahuang.github.io/"),
+    `${readmeFile}: old GitHub Pages URL remains`,
+  );
+  for (const term of bannedCopy) {
+    assert.ok(!readme.includes(term), `${readmeFile}: still contains disallowed copy: ${term}`);
+  }
 }
 
 const codes = ["zh"];
@@ -38,11 +44,17 @@ const htmlFiles = fs
   .readdirSync(dist, { recursive: true })
   .filter((file) => file.endsWith(".html"));
 
+const siteOrigin = "https://ladybox.chendahuang.com";
+assert.equal(
+  fs.readFileSync(path.join(dist, "CNAME"), "utf8").trim(),
+  "ladybox.chendahuang.com",
+  "Custom domain CNAME missing or mismatched in built output",
+);
 for (const file of htmlFiles) {
   const html = fs.readFileSync(path.join(dist, file), "utf8");
   assert.ok(
-    !html.includes("https://realchendahuang.github.io/LadyBox/"),
-    `${file}: old website URL remains`,
+    !html.includes("https://realchendahuang.github.io/"),
+    `${file}: old GitHub Pages URL remains`,
   );
   assert.ok(!/(?:src|href)="\/Claude-Cage(?:\/|")/.test(html), `${file}: old project base remains`);
   assert.ok(!html.includes("Lady Box"), `${file}: spaced brand name Lady Box remains`);
@@ -54,7 +66,7 @@ for (const file of htmlFiles) {
   if (file !== "404.html") {
     const route = file.replaceAll(path.sep, "/").replace(/index\.html$/, "");
     assert.ok(
-      html.includes(`rel="canonical" href="https://realchendahuang.github.io/${route}"`),
+      html.includes(`rel="canonical" href="${siteOrigin}/${route}"`),
       `${file}: incorrect canonical URL`,
     );
   }
@@ -244,7 +256,11 @@ for (const name of [
   "install.sh",
 ]) {
   const text = fs.readFileSync(path.join(dist, name), "utf8");
-  assert.ok(text.includes("https://realchendahuang.github.io/"), `${name}: website URL missing`);
+  assert.ok(text.includes("https://ladybox.chendahuang.com/"), `${name}: website URL missing`);
+  assert.ok(
+    !text.includes("https://realchendahuang.github.io/"),
+    `${name}: old GitHub Pages URL remains`,
+  );
   assert.ok(!text.includes("https://lee-xeo.github.io/"), `${name}: old website URL remains`);
   assert.ok(!text.includes("sylvinus/agent-vm"), `${name}: upstream install repo leaked`);
   assert.ok(!text.includes("Lady Box"), `${name}: spaced brand name Lady Box remains`);

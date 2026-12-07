@@ -7,7 +7,7 @@ keywords: 下载 安装 隔离环境 macOS Debian Apple Silicon Virtualization �
 ---
 ## 选择安装包
 
-从[官网下载区](https://realchendahuang.github.io/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 Apple Silicon macOS 安装包（`LadyBox-<版本>-macos-arm64.dmg`）与 `SHA256SUMS` 校验清单。源码压缩包用于开发构建，不可直接作为安装包运行。
+从[官网下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 Apple Silicon macOS 安装包（`LadyBox-<版本>-macos-arm64.dmg`）与 `SHA256SUMS` 校验清单。源码压缩包用于开发构建，不可直接作为安装包运行。
 
 | 平台 | 要求与安装方式 |
 | --- | --- |

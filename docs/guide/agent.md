@@ -8,7 +8,7 @@ keywords: Agent CLI 安装 校验 诊断 排障 doctor info status serve up stop
 
 你可以把下面这段话交给自己的外部 Agent，让它协助你下载、校验、安装与检查 LadyBox，并在确认本机环境状态后指引你完成桌面工作台配置。即使暂未配置代理，也可以先启动本地离线隔离环境验证运行，或在「设置 → 模型供应商」接入宿主机本机网关（如 Magpie）免外网代理使用 Claude Code；如需登录官方 Claude 账号或经代理访问云端服务，再提供自己的代理来源并在操作系统要求时完成安全确认。官方 Claude 登录、模型 API Key 与项目授权目录均由你决定。
 
-> 请阅读 https://realchendahuang.github.io/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。
+> 请阅读 https://ladybox.chendahuang.com/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。
 
 机器阅读入口为 `/agent.md`、`/llms.txt` 与 `/llms-full.txt`。外部 Agent 应以本机实际安装的 CLI 输出（`<CLI> help`、`<CLI> version`）和桌面工作台界面为准，切勿凭空假设未实现的子命令。
 
@@ -29,7 +29,7 @@ keywords: Agent CLI 安装 校验 诊断 排障 doctor info status serve up stop
 
 ```sh
 curl --proto '=https' --proto-redir '=https' -fL \
-  https://realchendahuang.github.io/agent-bootstrap.mjs -o agent-bootstrap.mjs
+  https://ladybox.chendahuang.com/agent-bootstrap.mjs -o agent-bootstrap.mjs
 node agent-bootstrap.mjs plan --platform darwin-arm64
 node agent-bootstrap.mjs download --platform darwin-arm64 \
   --version v0.1.8-rc --destination /absolute/path/downloads
@@ -59,7 +59,7 @@ node agent-bootstrap.mjs download --platform darwin-arm64 \
 | `cage up` | 启动共享的 Debian 13 隔离环境与内置服务（编辑器与隔离浏览器后端）。 |
 | `cage stop [--keep-proxy]` | 停止隔离环境与受管代理核心；传入 `--keep-proxy` 可在重启环境时保持代理核心运行。 |
 | `cage shell` / `cage run COMMAND` / `cage claude` / `cage login` | 在共享隔离环境内打开交互 Shell、执行单条命令、运行 Claude Code 或发起登录流程。 |
-| `cage update-tools` | 更新共享隔离环境内的工具链（Claude Code、Chromium、`code-server`、官方扩展、KasmVNC、`mise`、`gh` 等；需隔离环境运行且已在桌面端配置并应用托管代理，严格仅经托管代理出站，离线或未配置代理时拒绝执行且永不回退宿主机直连）。 |
+| `cage update-tools` | 更新共享隔离环境内的工具链（Claude Code、`code-server`、官方扩展、`mise`、`gh` 与备选客机浏览器组件等；需隔离环境运行且已在桌面端配置并应用托管代理，严格仅经托管代理出站，离线或未配置代理时拒绝执行且永不回退宿主机直连）。 |
 | `cage check` / `cage proxy-start` / `cage proxy-stop` | 校验已应用节点的代理传输或手动启停内置代理核心（需先在桌面端应用代理节点）。 |
 | `cage desktop` / `cage serve` | 拉起 LadyBox 桌面工作台，或在前台运行私有本机回环控制服务。 |
 | `cage diagnostics --json /absolute/path/ladybox-diagnostics.zip` | 导出脱敏诊断包（控制服务未运行时也可收集宿主机日志），stdout 输出 JSON 状态。 |

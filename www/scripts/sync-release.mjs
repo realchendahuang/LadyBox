@@ -203,9 +203,7 @@ export async function resolvePlatforms(releases, readChecksums = checksumText) {
       const available = platformMetadata(release, await readChecksums(release));
       if (available.macos) return available;
     } catch (error) {
-      console.warn(
-        `Skipping unavailable macOS package in ${release.tag_name}: ${error.message}`,
-      );
+      console.warn(`Skipping unavailable macOS package in ${release.tag_name}: ${error.message}`);
     }
   }
   return {};

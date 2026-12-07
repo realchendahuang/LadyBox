@@ -1,6 +1,12 @@
 import { animate, inView, press, stagger } from "motion";
 
-const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const TONE_SPRING_SNAPPY = {
+  type: "spring" as const,
+  stiffness: 460,
+  damping: 32,
+  mass: 0.9,
+};
 
 export function prefersReducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -130,10 +136,25 @@ export function initSiteMotion() {
   press(pressSelectors, (element) => {
     animate(element, { scale: 0.97 }, { duration: 0.08, ease: EASE_OUT });
     return () => {
-      animate(element, { scale: 1 }, { type: "spring", stiffness: 580, damping: 28 })
+      animate(element, { scale: 1 }, TONE_SPRING_SNAPPY)
         .finished.then(() => clearTransform(element))
         .catch(() => {});
     };
+  });
+
+  // Subtle pointer Fresnel specular tracking on Tier 2/3 Liquid Glass cards & buttons
+  const glintTargets = document.querySelectorAll<HTMLElement>(
+    ".tool-list article, .evidence-card, .steps article, .boundary-list article, .community-docs .doc-links li, .download-box, .button, .nav-download",
+  );
+  glintTargets.forEach((node) => {
+    node.addEventListener("pointermove", (event) => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+      const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
+      node.style.setProperty("--tone-glint-x", `${x.toFixed(1)}%`);
+      node.style.setProperty("--tone-glint-y", `${y.toFixed(1)}%`);
+    });
   });
 }
 

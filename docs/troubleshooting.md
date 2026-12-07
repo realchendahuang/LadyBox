@@ -12,7 +12,7 @@
 
 ## 下载或安装受阻
 
-- **GitHub 404 或找不到安装包**：从[项目主页](https://realchendahuang.github.io/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 Apple Silicon macOS 安装包（`LadyBox-<版本>-macos-arm64.dmg`）。Release 源码压缩包不可用于直接安装。
+- **GitHub 404 或找不到安装包**：从[项目主页](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 Apple Silicon macOS 安装包（`LadyBox-<版本>-macos-arm64.dmg`）。Release 源码压缩包不可用于直接安装。
 - **Mac 提示损坏、无法验证或不支持**：确认设备为 Apple Silicon（`arm64`）且系统为 macOS 14+，核对签名与 `SHA256SUMS` 校验。保留系统错误原文，不要盲目关闭系统安全校验。
 - **提示缺少代理核心**：请使用完整的 `LadyBox.app` 安装包，不要只单独复制命令行二进制文件。
 

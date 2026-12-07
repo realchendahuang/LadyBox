@@ -24,7 +24,7 @@ export function parseArgs(args) {
     options[flag.slice(2)] = args[++i];
   }
   if (!['plan', 'download'].includes(options.action)) fail('invalid_input', 'Action must be plan or download.');
-  if (options.platform !== 'darwin-arm64') fail('unsupported_platform', 'LadyBox currently supports Apple Silicon macOS (darwin-arm64) only. Read https://realchendahuang.github.io/docs/installation/');
+  if (options.platform !== 'darwin-arm64') fail('unsupported_platform', 'LadyBox currently supports Apple Silicon macOS (darwin-arm64) only. Read https://ladybox.chendahuang.com/docs/installation/');
   if (options.version && !/^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(options.version)) fail('invalid_input', 'Use an explicit release tag such as v0.1.8.');
   if (options.version && !options.version.startsWith('v')) options.version = `v${options.version}`;
   if (options.action === 'download' && !isAbsolute(options.destination)) fail('invalid_input', 'download requires --destination with an absolute directory path.');
@@ -94,7 +94,7 @@ export async function makePlan(options, fetchImpl = fetch) {
   ];
   const cli = cliCandidates[0];
   const installation = {
-    guide: 'https://realchendahuang.github.io/docs/installation/',
+    guide: 'https://ladybox.chendahuang.com/docs/installation/',
     steps: [
       'Check codesign and spctl on the mounted LadyBox.app. Preserve macOS Gatekeeper checks.',
       'For an update, save work and stop LadyBox through its existing UI before replacing app files.',

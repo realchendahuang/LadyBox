@@ -3,9 +3,9 @@ title: 从这里开始
 description: 在统一原生工作台中使用预烘焙 Debian 13 隔离环境与 Claude Code，快速找到安装、代理、多账号与维护指南。
 group: 开始使用
 order: 0
-keywords: 概览 功能 导航 入门 版本 隔离环境 Debian 13 virtiofs KasmVNC tmux 快照
+keywords: 概览 功能 导航 入门 版本 隔离环境 Debian 13 virtiofs Chromium Electron tmux 快照 Diff 接力 命令面板
 ---
-LadyBox 在电脑本地运行预烘焙的精简 Debian 13（`trixie`）隔离环境，将无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区、自定义模型供应商桥接、持久 `tmux` 终端、基于 KasmVNC 的隔离浏览器与 Mihomo 受管代理核心收拢在同一扇原生窗口里。授权项目通过 `virtiofs` 按需共享（macOS 支持 16 槽位原生零重启热插拔与父目录复用），个人工具、浏览器资料与账号登录保存在独立持久化的虚拟磁盘中。
+LadyBox 在电脑本地运行预烘焙的精简 Debian 13（`trixie`）隔离环境，将无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区（含 Git Diff 审阅抽屉、对话接力与全局命令面板 `⌘K`）、宿主机原生内嵌防泄露隔离 Chromium 浏览器、零密钥自定义模型供应商桥接、持久 `tmux` 终端与 Mihomo 受管代理核心收拢在同一扇原生桌面窗口里。授权项目通过 `virtiofs` 按需共享（macOS 原生支持 16 槽位零重启热插拔与父目录复用），个人工具、浏览器资料与账号登录保存在独立持久化的虚拟磁盘中。
 
 本手册描述当前开发构建的功能。公开安装包包含的入口与各平台验收范围，请以对应发行说明为准。
 

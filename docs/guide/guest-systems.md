@@ -11,7 +11,7 @@ LadyBox 专精于 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 Apple 
 
 | 宿主机平台 | 隔离环境架构 | 底层虚拟化方式 | 预装核心能力 |
 | --- | --- | --- | --- |
-| Apple Silicon Mac（macOS 14+） | Debian 13 `arm64` | Apple `Virtualization.framework` + `AF_VSOCK` + 原生 `virtiofs` | 官方 Debian Chromium、KasmVNC、`code-server`（含官方 `anthropic.claude-code` 扩展）、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux`、Claude Code |
+| Apple Silicon Mac（macOS 14+） | Debian 13 `arm64` | Apple `Virtualization.framework` + `AF_VSOCK` + 原生 `virtiofs` | `code-server`（含官方 `anthropic.claude-code` 扩展）、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux`、Claude Code（以及备选 Chromium / KasmVNC 组件） |
 
 不支持 Intel Mac、Windows 或 Linux 桌面宿主。所有隔离安全特性（强制代理隔离、多账号命名空间隔离、APFS 写时复制环境快照、Git 只读遮罩与防泄露自检）均围绕 Apple Silicon + 单一 Debian 13 ARM64 架构深度打磨。
 

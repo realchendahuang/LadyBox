@@ -3,7 +3,7 @@ title: 浏览器与网站数据
 description: 管理隔离浏览器标签、双栏抽屉、无痕会话、Cookie 与 Manifest V3 扩展，在 LadyBox 内完成登录与开发预览。
 group: 日常工作
 order: 5
-keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 竖排 隐私 抽屉 缩放 下载 localhost KasmVNC
+keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 竖排 隐私 抽屉 缩放 下载 localhost WebContentsView Electron
 ---
 ## 打开网页与浏览器设置
 
@@ -13,7 +13,7 @@ keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 �
 
 关闭或收起浏览器视图仅返回原先的工作区，已打开的网页、下载任务与登录状态均完整保留；如需结束无痕会话，请关闭全部无痕标签或停止隔离环境。
 
-隔离浏览器画面基于 KasmVNC（`Xkasmvnc`）与原生 WebSocket RFB 协议栈构建，内置 WebP / 无损编码与服务端动态帧率节流，按屏幕 DPI 自动匹配清晰度（也可在「设置 → 通用」开启「流畅画质」降低高分屏绘制密度），滚轮与触控板滑动实时跟手。窗口不可见或切到其他标签页时会自动暂停画面流并触发后台页节流，返回时立即恢复原页面与未保存输入。
+桌面端默认通过 Electron 桌面壳承载**宿主机原生内嵌隔离 Chromium（`WebContentsView`）**，提供原生高帧率与清晰文字渲染、滚轮与触控板丝滑跟手；同时强制拦截本地 DNS 解析（`MAP * ~NOTFOUND`）、禁用 QUIC 与非代理 WebRTC UDP，离线或外网门禁关闭时锁定死洞回环（`127.0.0.1:1`），所有公网请求均经宿主机 Go Fail-Closed 代理按账号独立路由至受管 Mihomo 出口，仅白名单允许的隔离环境 `localhost` 预览端口与 OAuth 回调经 `AF_VSOCK` 透传进虚拟机（非桌面模式或无原生宿主浏览器桥接时自动回退至客机内 KasmVNC 远程流）。窗口不可见或切到其他标签页时会自动暂停前台视图渲染以降低能耗，返回时立即恢复原页面与未保存输入。
 
 网页复制按钮保留网站原有的剪贴板接口，不会向网页注入额外产品标记，也不授予网站未经允许的剪贴板读取权限。
 
