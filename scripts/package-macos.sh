@@ -145,7 +145,7 @@ LadyBox — 独立、安全的本机 Claude 隔离工作台
 
 运行要求：Apple Silicon Mac、macOS 14 或更新版本。无需在本机预装 Go、Node.js 或 Clash。
 LadyBox 不提供代理服务、模型额度或 Claude 账户。仅您明确共享的项目目录会挂载到隔离环境，请定期备份重要项目。
-升级时可在应用内直接检查更新，或退出 LadyBox 并停止环境后替换应用包；您的配置、登录状态与项目文件都会完整保留。
+升级时请从 GitHub Releases 下载最新 .dmg 安装包，退出 LadyBox 并停止环境后替换应用包（您的配置、登录状态与项目文件都会完整保留）。
 
 ---
 

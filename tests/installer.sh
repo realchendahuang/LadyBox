@@ -40,7 +40,7 @@ for flag in "" "-h" "--help"; do
   fi
   check "$label: exit 0" "$rc" "0"
   case "$out" in
-    *"https://github.com/realchendahuang/LadyBox/releases"*"https://realchendahuang.github.io/agent.md"*)
+    *"https://github.com/realchendahuang/LadyBox/releases"*"https://ladybox.chendahuang.com/agent.md"*)
       pass "$label: points to LadyBox Releases and agent.md" ;;
     *) fail "$label: missing expected URLs ($out)" ;;
   esac
@@ -58,7 +58,7 @@ case "$out" in
   *) fail "unknown option: $out" ;;
 esac
 
-# 3. plan / download delegates to https://realchendahuang.github.io/agent-bootstrap.mjs via HTTPS-only curl.
+# 3. plan / download delegates to https://ladybox.chendahuang.com/agent-bootstrap.mjs via HTTPS-only curl.
 cat > "$WBIN/curl" <<'STUB'
 #!/bin/sh
 echo "curl $*" >> "$WF/curl.log"
@@ -83,7 +83,7 @@ out="$(WF="$WF" PATH="$WBIN:$PATH" sh "$INSTALLER" plan --platform darwin-arm64 
 check "plan: exits 0" "$rc" "0"
 check "plan: outputs delegated JSON" "$out" '{"protocol":1,"status":"planned","delegated":true}'
 case "$(cat "$WF/curl.log")" in
-  *"--proto =https"*"--proto-redir =https"*"https://realchendahuang.github.io/agent-bootstrap.mjs"*)
+  *"--proto =https"*"--proto-redir =https"*"https://ladybox.chendahuang.com/agent-bootstrap.mjs"*)
     pass "plan: fetches bootstrap over strict HTTPS" ;;
   *) fail "plan: unexpected curl args ($(cat "$WF/curl.log"))" ;;
 esac
@@ -112,7 +112,7 @@ done
 out="$(PATH="$MINBIN" sh "$INSTALLER" plan 2>&1)"; rc=$?
 check "missing node/curl: exit 1" "$rc" "1"
 case "$out" in
-  *'"code":"dependency_missing"'*"https://realchendahuang.github.io/agent.md"*)
+  *'"code":"dependency_missing"'*"https://ladybox.chendahuang.com/agent.md"*)
     pass "missing node/curl: emits dependency_missing JSON" ;;
   *) fail "missing node/curl: $out" ;;
 esac

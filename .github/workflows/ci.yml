@@ -8,13 +8,11 @@ on:
     branches: [main]
     paths-ignore:
       - 'README*.md'
+      - 'CODE_OF_CONDUCT.md'
       - 'www/**'
       - 'docs/guide/**'
       - 'docs/releases/**'
-      - 'assets/claude-cage-character.png'
-      - 'assets/community-browser-check-cropped.png'
-      - 'assets/community-browser-check.png'
-      - 'assets/network-checks.png'
+      - 'assets/ladybox-hero.png'
   workflow_call:
   workflow_dispatch:
 permissions:
@@ -53,6 +51,7 @@ jobs:
             python3 "$f"
           done
           node --test scripts/native-bridge-contract.test.mjs
+          npm --prefix desktop-electron test
       - name: Shell script lint
         run: shellcheck agent-vm.sh agent-vm.setup.sh internal/cage/*.sh scripts/*.sh deploy/image/bake-debian13.sh
   lint-and-ui:

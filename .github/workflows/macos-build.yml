@@ -50,7 +50,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: |
+            ui/package-lock.json
+            desktop-electron/package-lock.json
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Application version consistency
         run: |
@@ -61,6 +63,7 @@ jobs:
         run: bash scripts/build-app.sh
       - name: Workbench checks
         run: |
+          npm --prefix desktop-electron test
           npm run --prefix ui lint
           npm run --prefix ui typecheck
           npm test --prefix ui
@@ -74,8 +77,8 @@ jobs:
       - name: Go tests and vet
         run: |
           make test-go
-          go test -race ./internal/cage ./internal/managedproxy ./internal/workbench/...
-          go vet ./cmd/cage ./internal/cage ./internal/managedproxy ./internal/workbench/...
+          go test -race ./internal/cage ./internal/exitpolicy ./internal/guestd ./internal/managedproxy ./internal/vzengine ./internal/workbench/...
+          go vet ./...
       - name: Go lint (golangci-lint)
         uses: golangci/golangci-lint-action@v7
         with:
@@ -94,6 +97,9 @@ jobs:
           "_output/LadyBox.app/Contents/Resources/cage" --help
           "_output/LadyBox.app/Contents/Resources/mihomo" -v
           [[ "$(lipo -archs "_output/LadyBox.app/Contents/MacOS/Cage")" == arm64 ]]
+          test -f "_output/LadyBox.app/Contents/Resources/app/src/main.mjs"
+          test -f "_output/LadyBox.app/Contents/Resources/licenses/electron/LICENSE"
+          test -x "_output/LadyBox.app/Contents/Frameworks/LadyBox Helper.app/Contents/MacOS/LadyBox Helper"
       - name: Archive a complete development App with executable permissions
         if: ${{ !inputs.release }}
         run: |
@@ -105,7 +111,12 @@ jobs:
           trap 'rm -rf "$check"' EXIT
           tar -xzf "$archive" -C "$check"
           codesign --verify --deep --strict "$check/LadyBox.app"
-          for executable in Contents/MacOS/Cage Contents/Resources/cage Contents/Resources/mihomo Contents/Resources/CageUpdateInstaller; do
+          for executable in \
+            "Contents/MacOS/Cage" \
+            "Contents/Frameworks/LadyBox Helper.app/Contents/MacOS/LadyBox Helper" \
+            "Contents/Resources/cage" \
+            "Contents/Resources/mihomo" \
+            "Contents/Resources/CageUpdateInstaller"; do
             test -x "$check/LadyBox.app/$executable"
           done
           (cd _output/ci-macos-test && shasum -a 256 "${archive##*/}" > SHA256SUMS)
@@ -147,7 +158,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: |
+            ui/package-lock.json
+            desktop-electron/package-lock.json
       - name: Build, sign, notarize and verify using a temporary keychain
         env:
           CAGE_MACOS_P12_BASE64: ${{ secrets.CAGE_MACOS_P12_BASE64 }}
