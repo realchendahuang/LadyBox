@@ -28,7 +28,11 @@ class ClaudeAccountTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        root = Path(tmp.name).resolve()
+        self.home = root / "home"
+        self.home.mkdir()
+        self.tmp = root / "tmp"
+        self.tmp.mkdir()
         fake = self.home / ".local/bin/claude"
         fake.parent.mkdir(parents=True)
         # Emulate the documented status shape of the official CLI. Its response
@@ -49,7 +53,7 @@ printf '%s\\n' "$@"
         self.email = "owner@example.test"
         self.subject = hashlib.sha256((self.email + "\ntest-org").encode()).hexdigest()
         self.env = {"HOME": str(self.home), "PATH": os.defpath, "TEST_EMAIL": self.email,
-                    "WS_CLI_SUBJECT": self.subject, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(self.home)}
+                    "WS_CLI_SUBJECT": self.subject, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(self.tmp)}
 
     def run_helper(self, mode, account, *args, data=None, env=None, check=True, cwd=None):
         return subprocess.run([sys.executable, str(source), mode, account, *args], env=env or self.env,
