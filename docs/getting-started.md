@@ -157,6 +157,6 @@ LadyBox 运行轻量的 Debian 13 Linux 隔离环境（无完整桌面），并�
 
 安装、重装、更新和卸载均保留个人数据。默认配置目录为 `~/.ladybox/`，包含本地配置、代理与账号记录及虚拟磁盘记录；更换应用安装位置不会更换默认数据目录。若已有环境却再次出现首次初始化界面，请先按[配置与数据目录检查](troubleshooting.md#已有环境却再次显示初始化)核对路径，切勿清空原目录。
 
-升级应用时，请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 Apple Silicon `.dmg` 安装包，先保存文件、停止环境并退出 LadyBox，再用新版 `LadyBox.app` 替换原应用（Electron 桌面壳的应用内自动热更新将在后续版本接入）。卸载时将 `LadyBox.app` 移到废纸篓即可，不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。
+应用支持内置版本发现与平滑升级：打开应用后会定期检查新版本，也可以随时通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动检查。对于正式签名的 Apple Developer ID 发布版，点击顶栏更新按钮或弹窗确认即可自动下载安装包、独立校验 SHA-256 与 Apple 签名/公证，并在确认停止隔离环境后通过 `CageUpdateInstaller` 原子替换应用并自动重启（启动失败时自动回滚至原版本）；本地源码构建的无签名开发版仍可应用内发现新版本，升级时请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 Apple Silicon `.dmg` 手动替换。卸载时将 `LadyBox.app` 移到废纸篓即可，不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。
 
 下一步：[常见问题与恢复](troubleshooting.md)

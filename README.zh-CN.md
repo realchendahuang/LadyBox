@@ -121,7 +121,7 @@ LadyBox 专精支持 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 App
 2. 打开 `.dmg`，将 **LadyBox** 拖入 **Applications（应用程序）** 后从「应用程序」启动。
 3. 安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时自动拉取经 SHA-512 校验的预烘焙 Debian 13 ARM64 官方镜像（[镜像构建说明](deploy/image/README.md)）。
 
-> **升级说明**：当前版本请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 `.dmg` 安装包，保存并停止运行中的环境后覆盖替换应用即可，全部个人配置（`~/.ladybox/`）、项目与虚拟磁盘完整保留。Electron 桌面壳的应用内自动热更新将在后续版本接入，详见[维护、资源与数据](docs/guide/maintenance.md)。
+> **升级说明**：LadyBox 支持应用内自动发现更新（定期静默检查，也可通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动触发）。对于正式签名的 Apple Developer ID 发布版，应用内可一键完成断点续传下载、独立 SHA-256 哈希 / Apple 签名与公证（`spctl`）校验，并交由 `CageUpdateInstaller` 执行带自动回滚保护的原子替换与重启；本地源码编译的无签名开发版仍支持应用内版本发现，升级时请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 `.dmg` 替换。全部个人配置（`~/.ladybox/`）、项目与虚拟磁盘完整保留，详见[维护、资源与数据](docs/guide/maintenance.md)。
 
 ### 从源码构建（Apple Silicon macOS）
 

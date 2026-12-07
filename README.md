@@ -125,7 +125,7 @@ LadyBox exclusively targets **Apple Silicon Mac (`darwin/arm64`, macOS 14+)**. I
 2. Open the `.dmg` and drag **LadyBox.app** into **Applications**.
 3. No preinstalled Go, Node.js, Docker, or Clash is required — the app bundles the Electron desktop shell (with embedded isolated Chromium), Go control plane, and Mihomo proxy core.
 
-> **Upgrading**: Download the latest `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), stop the environment and quit LadyBox, then replace `LadyBox.app`. All profiles (`~/.ladybox/`), projects, and VM disks are preserved. Native in-app auto-updating for the Electron shell is planned for a subsequent release.
+> **Upgrading**: LadyBox checks for updates automatically in the background (and on demand via **LadyBox → Check for Updates…** or **Settings → About**). On signed Apple Developer ID releases, in-app updates download the release `.dmg`, independently verify SHA-256, Apple code signature, notarization/Gatekeeper (`spctl`), and bundle integrity, then hand off atomic replacement, rollback protection, and relaunch to `CageUpdateInstaller`. Local unsigned dev builds can still check for updates in-app and upgrade manually via [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases). All profiles (`~/.ladybox/`), projects, and VM disks are preserved.
 
 ### Build from Source (Apple Silicon macOS)
 
