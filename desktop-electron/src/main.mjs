@@ -479,20 +479,98 @@ function rebuildMenus() {
     onExportDiagnostics: () => void nativeBridge?.exportDiagnosticsInteractive(),
     onCheckUpdate: async () => {
       showMainWindow();
-      const state = appUpdater.handle("check");
-      const choice = await dialog.showMessageBox(mainWindow, {
+      if (!appUpdater) return;
+      const current = appUpdater.getState();
+      const shouldStartCheck =
+        !appUpdater.isBusy &&
+        !appUpdater.hasPreparedUpdate &&
+        current.phase !== "available" &&
+        current.phase !== "ready";
+      let state = shouldStartCheck
+        ? appUpdater.handle("check", { manual: true })
+        : appUpdater.handle("status");
+      if (state.phase === "checking") {
+        state = await appUpdater.waitForSettled(30_000);
+      }
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+
+      const releasesUrl = "https://github.com/realchendahuang/LadyBox/releases";
+      const showBox = (opts) =>
+        nativeBridge?._withNativePanel
+          ? nativeBridge._withNativePanel(() => dialog.showMessageBox(mainWindow, opts))
+          : dialog.showMessageBox(mainWindow, opts);
+
+      if (state.phase === "available" || state.phase === "ready") {
+        const ver = state.latestVersion ? `v${state.latestVersion}` : "新版本";
+        const choice = await showBox({
+          type: "info",
+          title: "发现新版本",
+          message: `发现 LadyBox ${ver}`,
+          detail:
+            state.phase === "ready"
+              ? "新版本已下载并通过签名验证，点击即可停止隔离环境并自动完成安装与重启。您的配置与项目文件会完整保留。"
+              : `当前运行 v${state.currentVersion}，可立即自动下载、校验签名并平滑更新；也可以前往 GitHub Releases 手动下载安装包。`,
+          buttons: [state.phase === "ready" ? "立即安装并重启" : "立即下载并安装", "查看 Releases", "稍后"],
+          defaultId: 0,
+          cancelId: 2,
+        });
+        if (choice.response === 0) {
+          appUpdater.handle("install", { manual: true });
+        } else if (choice.response === 1) {
+          void shell.openExternal(releasesUrl);
+        }
+        return;
+      }
+
+      if (["downloading", "downloaded", "verifying", "installing"].includes(state.phase)) {
+        const total = Number(state.totalBytes) || 0;
+        const received = Number(state.receivedBytes) || 0;
+        const pct = total > 0 ? `（${Math.min(100, Math.floor((received / total) * 100))}%）` : "";
+        const canCancel = state.phase !== "installing";
+        const choice = await showBox({
+          type: "info",
+          title: "正在更新 LadyBox",
+          message: `${state.message || "正在处理应用更新"}${pct}`,
+          detail: "可在工作台顶栏更新按钮或「设置 → 关于」查看实时进度。",
+          buttons: canCancel ? ["继续后台更新", "取消更新"] : ["好"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (canCancel && choice.response === 1) {
+          appUpdater.handle("cancel");
+        }
+        return;
+      }
+
+      if (state.phase === "failed") {
+        const choice = await showBox({
+          type: "warning",
+          title: "检查或安装更新未完成",
+          message: `当前运行 LadyBox v${state.currentVersion}`,
+          detail: state.message || "未能完成更新检查，请检查网络连接后重试或前往 GitHub Releases 手动下载。",
+          buttons: ["重试检查", "打开 Releases", "好"],
+          defaultId: 0,
+          cancelId: 2,
+        });
+        if (choice.response === 0) {
+          appUpdater.handle("check", { manual: true });
+        } else if (choice.response === 1) {
+          void shell.openExternal(releasesUrl);
+        }
+        return;
+      }
+
+      const choice = await showBox({
         type: "info",
         title: "软件更新",
-        message: `当前运行 LadyBox ${state.currentVersion}`,
-        detail:
-          state.message ||
-          "当前版本请前往 GitHub Releases 下载最新 Apple Silicon macOS 安装包（.dmg）升级，个人数据与虚拟磁盘会完整保留。",
-        buttons: ["打开 Releases", "好"],
+        message: `LadyBox v${state.currentVersion} 已是最新版本`,
+        detail: state.message || "当前更新通道暂无更高版本发布。",
+        buttons: ["查看 Releases", "好"],
         defaultId: 1,
         cancelId: 1,
       });
       if (choice.response === 0) {
-        void shell.openExternal("https://github.com/realchendahuang/LadyBox/releases");
+        void shell.openExternal(releasesUrl);
       }
     },
     onCompleteUpdate: async () => {
@@ -877,16 +955,19 @@ function registerIpcHandlers() {
 }
 
 // ---- 7. Quit Protection Flow ----
+let updaterTerminationInProgress = false;
+
 function hasQuitProtectingWork() {
   return (
     activeWorkbenchDownloads.size > 0 ||
     (browserManager?.downloads?.activeCount || 0) > 0 ||
     (nativeBridge?.fileCommandTracker?.quitProtectingCount || 0) > 0 ||
-    Boolean(nativeBridge?.nativeFilePanelOpen)
+    Boolean(nativeBridge?.nativeFilePanelOpen) ||
+    Boolean(appUpdater?.isBusy && !appUpdater?.installationCommitted)
   );
 }
 
-function cleanupAndQuitNow() {
+function finalizeQuit({ committedUpdate = false } = {}) {
   clearTimeout(quitDispatchTimer);
   quitDispatchActive = false;
   allowQuit = true;
@@ -899,8 +980,23 @@ function cleanupAndQuitNow() {
   nativeBridge?.fileCommandTracker?.terminateAll(true);
   browserManager?.shutdown();
   void controlServer?.close();
-  appUpdater?.cancelForTermination();
+  if (!committedUpdate) {
+    appUpdater?.cancelForTermination();
+  }
   app.quit();
+}
+
+function cleanupAndQuitNow({ committedUpdate = false } = {}) {
+  if (!committedUpdate && appUpdater?.hasPendingTerminationWork?.()) {
+    if (updaterTerminationInProgress) return;
+    updaterTerminationInProgress = true;
+    void appUpdater.prepareForTermination().finally(() => {
+      updaterTerminationInProgress = false;
+      finalizeQuit({ committedUpdate: false });
+    });
+    return;
+  }
+  finalizeQuit({ committedUpdate });
 }
 
 async function presentNativeQuitConfirmation(timedOut) {
@@ -918,7 +1014,7 @@ async function presentNativeQuitConfirmation(timedOut) {
     const details = [];
     if (timedOut) details.push("工作台界面暂时无响应。");
     if (hasQuitProtectingWork()) {
-      details.push("检测到仍有未完成的文件下载、传输任务或系统文件窗口。");
+      details.push("检测到仍有未完成的应用更新、文件下载、传输任务或系统文件窗口。");
       details.push("立即退出会中止这些操作并清理临时文件；已在后台运行的隔离环境会保留。");
     } else {
       details.push("立即退出将关闭桌面窗口；已在后台运行的隔离环境会保留，下次打开会自动重连。");
@@ -991,13 +1087,19 @@ app.on("before-quit", (event) => {
     void controlServer?.close();
     return;
   }
+  if (appUpdater?.installationCommitted) {
+    event.preventDefault();
+    cleanupAndQuitNow({ committedUpdate: true });
+    return;
+  }
   event.preventDefault();
-  if (quitDispatchActive) return;
+  if (quitDispatchActive || updaterTerminationInProgress) return;
   if (hasQuitProtectingWork() && !nativeQuitConfirmed) {
     void presentNativeQuitConfirmation(false);
     return;
   }
   if (
+    appUpdater?.awaitingInitialWorkbench ||
     !mainWindow ||
     mainWindow.isDestroyed() ||
     !mainWindow.isVisible() ||
@@ -1059,18 +1161,76 @@ app.whenReady().then(async () => {
   controlServer = new HostControlServer({ browserManager });
   await controlServer.start();
 
+  let lastNotifiedUpdateKey = "";
+  let lastLoggedUpdateFailure = "";
+  const activeUpdateNotifications = new Set();
   appUpdater = new AppUpdateController({
+    configPath,
     onChange: (state) => {
+      if (state.phase === "failed") {
+        const msg = String(state.message || "").trim() || "unknown error";
+        if (msg !== lastLoggedUpdateFailure) {
+          lastLoggedUpdateFailure = msg;
+          recordNativeDiagnostic(`App update failed: ${msg}`);
+        }
+      } else {
+        lastLoggedUpdateFailure = "";
+      }
       const json = escapeScriptJSON(state);
       void evalInWorkbench(`window.dispatchEvent(new CustomEvent('cage-app-update',{detail:${json}}));`);
-      if (state.phase === "ready" && mainWindow && !mainWindow.isFocused() && Notification.isSupported()) {
-        new Notification({
-          title: "LadyBox 更新已准备就绪",
-          body: state.latestVersion
-            ? `LadyBox ${state.latestVersion} 已通过签名验证，点击返回窗口确认安装。`
-            : "新版本已通过验证，点击返回窗口确认安装。",
-        }).show();
+
+      const notifyKey = `${state.phase}:${state.latestVersion || ""}`;
+      if (
+        (state.phase === "ready" || state.phase === "available") &&
+        notifyKey !== lastNotifiedUpdateKey &&
+        mainWindow &&
+        !mainWindow.isFocused() &&
+        Notification.isSupported()
+      ) {
+        lastNotifiedUpdateKey = notifyKey;
+        const ver = state.latestVersion ? `v${state.latestVersion}` : "新版本";
+        const n = new Notification({
+          title: state.phase === "ready" ? "LadyBox 更新已准备就绪" : `发现 LadyBox ${ver}`,
+          body:
+            state.phase === "ready"
+              ? `LadyBox ${ver} 已通过签名验证，点击返回窗口确认安装。`
+              : `点击返回 LadyBox 窗口查看并一键升级至 ${ver}。`,
+        });
+        activeUpdateNotifications.add(n);
+        n.on("click", () => {
+          activeUpdateNotifications.delete(n);
+          showMainWindow();
+        });
+        n.on("close", () => {
+          activeUpdateNotifications.delete(n);
+        });
+        n.show();
       }
+    },
+    onCommitQuit: () => {
+      cleanupAndQuitNow({ committedUpdate: true });
+    },
+    onReconnect: () => {
+      webContentCrashCount = 0;
+      void bootstrap();
+    },
+    confirmStop: async (version, detail) => {
+      showMainWindow();
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const runDialog = () =>
+        dialog.showMessageBox(mainWindow, {
+          type: "warning",
+          title: version ? `安装 LadyBox v${version}` : "安装 LadyBox 更新",
+          message: version ? `停止隔离环境并安装 LadyBox v${version}？` : "停止隔离环境并安装更新？",
+          detail: `${detail}\n\n请先保存编辑器中未保存的修改；您的配置、共享项目与虚拟磁盘都会完整保留。`,
+          buttons: ["停止环境并安装", "稍后安装"],
+          defaultId: 0,
+          cancelId: 1,
+        });
+      const choice = nativeBridge?._withNativePanel
+        ? await nativeBridge._withNativePanel(runDialog)
+        : await runDialog();
+      return choice.response === 0;
     },
   });
 

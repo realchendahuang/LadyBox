@@ -46,6 +46,7 @@ export interface NativeBridgePayloadMap {
   };
   appUpdate: {
     operation: "status" | "check" | "install" | "cancel";
+    manual?: boolean;
   };
   appearance: {
     mode: "system" | "light" | "dark";

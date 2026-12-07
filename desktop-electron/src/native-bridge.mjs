@@ -443,7 +443,7 @@ export class NativeBridgeController {
         if (!["status", "check", "install", "cancel"].includes(body.operation)) {
           throw new Error("更新操作无效");
         }
-        return this.appUpdater.handle(body.operation);
+        return this.appUpdater.handle(body.operation, { manual: body.manual === true });
 
       case "appearance": {
         const mode = body.mode;

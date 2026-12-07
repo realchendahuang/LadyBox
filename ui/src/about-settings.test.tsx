@@ -203,10 +203,10 @@ describe("AboutSettings & AppUpdates", () => {
     });
     expect(mockNative).not.toHaveBeenCalledWith("appUpdate", { operation: "check" });
 
-    // Manual click bypasses frontend retryAt cooldown and invokes install
+    // Manual click bypasses frontend retryAt cooldown and invokes install with manual flag
     fireEvent.click(retryBtn);
     await waitFor(() => {
-      expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "install" });
+      expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "install", manual: true });
     });
   });
 });

@@ -88,7 +88,8 @@
       "required": ["action", "operation"],
       "properties": {
         "action": { "const": "appUpdate" },
-        "operation": { "enum": ["status", "check", "install", "cancel"] }
+        "operation": { "enum": ["status", "check", "install", "cancel"] },
+        "manual": { "type": "boolean" }
       },
       "additionalProperties": false
     },

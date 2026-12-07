@@ -87,10 +87,11 @@ export function useAppUpdates(): UseAppUpdatesResult {
   const updateMutation = useMutation<
     AppUpdateState | undefined,
     Error,
-    "check" | "install" | "status"
+    { operation: "check" | "install" | "status"; manual?: boolean }
   >(
     {
-      mutationFn: (operation) => native<AppUpdateState>("appUpdate", { operation }),
+      mutationFn: ({ operation, manual }) =>
+        native<AppUpdateState>("appUpdate", manual ? { operation, manual: true } : { operation }),
       onSuccess: (next) => {
         if (next?.phase) {
           current.current = next;
@@ -134,7 +135,7 @@ export function useAppUpdates(): UseAppUpdatesResult {
         activeQueryClient.setQueryData(queryKeys.appUpdates.all(), optimistic);
       }
       try {
-        await mutateRef.current(operation);
+        await mutateRef.current({ operation, manual: options?.manual });
       } catch {
         // Handled by mutation onError.
       } finally {

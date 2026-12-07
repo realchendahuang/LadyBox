@@ -1,0 +1,565 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import { NativeBridgeController } from "../src/native-bridge.mjs";
+import {
+  AppUpdateController,
+  AppUpdateError,
+  findStaleVerifiedDirectories,
+  isNewerSemver,
+  isVersionAtLeast,
+  readCurrentBundleVersion,
+  validateAppTree,
+} from "../src/updater.mjs";
+
+function makeFakeChild() {
+  const proc = new EventEmitter();
+  proc.stdout = new PassThrough();
+  proc.stdin = new PassThrough();
+  proc.stdinChunks = [];
+  proc.stdin.on("data", (chunk) => proc.stdinChunks.push(chunk.toString("utf8")));
+  proc.exitCode = null;
+  proc.killed = false;
+  proc.killSignals = [];
+  proc.kill = (signal = "SIGTERM") => {
+    proc.killSignals.push(signal);
+    proc.killed = true;
+    if (proc.exitCode === null) {
+      proc.exitCode = 143;
+      queueMicrotask(() => {
+        proc.stdout.end();
+        proc.emit("exit", 143, signal);
+        proc.emit("close", 143, signal);
+      });
+    }
+    return true;
+  };
+  proc.finish = (code = 0) => {
+    if (proc.exitCode !== null) return;
+    proc.exitCode = code;
+    proc.stdout.end();
+    proc.emit("exit", code, null);
+    proc.emit("close", code, null);
+  };
+  return proc;
+}
+
+function makeFakeAppBundle(rootDir, { version = "0.1.8", name = "LadyBox.app" } = {}) {
+  const appPath = join(rootDir, name);
+  const resDir = join(appPath, "Contents", "Resources");
+  const macosDir = join(appPath, "Contents", "MacOS");
+  mkdirSync(resDir, { recursive: true });
+  mkdirSync(macosDir, { recursive: true });
+  writeFileSync(
+    join(appPath, "Contents", "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.github.realchendahuang.ladybox</string>
+  <key>CFBundleExecutable</key><string>Cage</string>
+  <key>CFBundleShortVersionString</key><string>${version}</string>
+  <key>CageVersion</key><string>${version}</string>
+</dict></plist>`,
+    "utf8",
+  );
+  writeFileSync(join(macosDir, "Cage"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(resDir, "cage"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(resDir, "CageUpdateInstaller"), "#!/bin/sh\n", { mode: 0o755 });
+  return appPath;
+}
+
+test("SemVer, macOS version comparison, and Info.plist reading helpers", (t) => {
+  assert.equal(isNewerSemver("0.1.9", "0.1.8"), true);
+  assert.equal(isNewerSemver("0.2.0", "0.1.99"), true);
+  assert.equal(isNewerSemver("1.0.0", "0.99.99"), true);
+  assert.equal(isNewerSemver("0.1.9", "0.1.9-rc.1"), true);
+  assert.equal(isNewerSemver("0.1.9-rc.2", "0.1.9-rc.1"), true);
+  assert.equal(isNewerSemver("0.1.9-rc.10", "0.1.9-rc.2"), true);
+  assert.equal(isNewerSemver("0.1.8", "0.1.8"), false);
+  assert.equal(isNewerSemver("0.1.7", "0.1.8"), false);
+  assert.equal(isNewerSemver("0.1.9-rc.1", "0.1.9"), false);
+  assert.equal(isNewerSemver("0.1.9-01", "0.1.8"), false);
+  assert.equal(isNewerSemver("dev", "0.1.8"), false);
+
+  assert.equal(isVersionAtLeast("15.2", "14.0"), true);
+  assert.equal(isVersionAtLeast("14.0", "14.0.0"), true);
+  assert.equal(isVersionAtLeast("13.6.1", "14.0"), false);
+  assert.equal(isVersionAtLeast("invalid", "14.0"), false);
+
+  const dir = mkdtempSync(join(tmpdir(), "ladybox-ver-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const appPath = makeFakeAppBundle(dir, { version: "0.2.3" });
+  assert.equal(readCurrentBundleVersion(appPath, "dev"), "0.2.3");
+  assert.equal(readCurrentBundleVersion(join(dir, "missing.app"), "fallback"), "fallback");
+});
+
+test("findStaleVerifiedDirectories preserves backup directory referenced in message hint", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-stale-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const keepDir = join(root, "verified-keep");
+  const removeDir = join(root, "verified-old");
+  const otherDir = join(root, "download-resume");
+  mkdirSync(keepDir, { recursive: true });
+  mkdirSync(removeDir, { recursive: true });
+  mkdirSync(otherDir, { recursive: true });
+  writeFileSync(join(root, "verified-file"), "not a dir");
+
+  const hint = `原应用已恢复失败，备份位置：${join(keepDir, "previous.app")}`;
+  const stale = findStaleVerifiedDirectories(root, hint);
+  assert.deepEqual(stale, [removeDir]);
+});
+
+test("validateAppTree allows internal symlinks and rejects escaping or broken symlinks", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-tree-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const outsideFile = join(root, "secret.txt");
+  writeFileSync(outsideFile, "outside");
+
+  const validApp = makeFakeAppBundle(root, { name: "Valid.app" });
+  symlinkSync("Cage", join(validApp, "Contents", "MacOS", "CageLink"));
+  assert.doesNotThrow(() => validateAppTree(validApp));
+
+  const escapingApp = makeFakeAppBundle(root, { name: "Escape.app" });
+  symlinkSync(outsideFile, join(escapingApp, "Contents", "Resources", "escape"));
+  assert.throws(() => validateAppTree(escapingApp), /越界/);
+
+  const brokenApp = makeFakeAppBundle(root, { name: "Broken.app" });
+  symlinkSync("./does-not-exist", join(brokenApp, "Contents", "Resources", "dangling"));
+  assert.throws(() => validateAppTree(brokenApp), /越界/);
+});
+
+test("AppUpdateController loads last-result.json failure on startup and preserves referenced backup dir", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-init-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+  const keepDir = join(updatesRoot, "verified-keep-backup");
+  const staleDir = join(updatesRoot, "verified-stale");
+  mkdirSync(keepDir, { recursive: true });
+  mkdirSync(staleDir, { recursive: true });
+
+  const message = `更新安装失败，已保留备份。备份位置：${join(keepDir, "previous.app")}`;
+  writeFileSync(join(updatesRoot, "last-result.json"), JSON.stringify({ success: false, message }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const ctrl = new AppUpdateController({ configPath, bundlePath: appPath });
+
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ctrl.getState().phase, "failed");
+  assert.equal(ctrl.getState().message, message);
+  assert.equal(ctrl.getState().retryable, true);
+  assert.equal(existsSync(keepDir), true);
+  assert.equal(existsSync(staleDir), false);
+});
+
+test("check streams JSONL, strips private fields, enforces auto cooldown, and allows manual bypass", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-check-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const configPath = join(root, "config.json");
+  const spawned = [];
+  const emitted = [];
+
+  const ctrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    onChange: (state) => emitted.push(state),
+    spawnProcess: (cmd, args) => {
+      const child = makeFakeChild();
+      spawned.push({ cmd, args, child });
+      return child;
+    },
+  });
+
+  // 1. Auto check returns a rate-limit failure with future retryAt
+  const retryAt = new Date(Date.now() + 3600_000).toISOString();
+  ctrl.handle("check");
+  assert.equal(spawned.length, 1);
+  assert.deepEqual(spawned[0].args, ["app-update", "check"]);
+  spawned[0].child.stdout.write(
+    `${JSON.stringify({
+      phase: "failed",
+      message: "请求受限",
+      retryAt,
+      archivePath: "/secret/path.dmg",
+      sha256: "a".repeat(64),
+    })}\n`,
+  );
+  spawned[0].child.finish(1);
+
+  const failedState = await ctrl.waitForSettled(2000);
+  assert.equal(failedState.phase, "failed");
+  assert.equal(failedState.retryAt, retryAt);
+  assert.equal("archivePath" in failedState, false);
+  assert.equal("sha256" in failedState, false);
+
+  // 2. Subsequent auto check during cooldown is suppressed
+  ctrl.handle("check");
+  assert.equal(spawned.length, 1);
+
+  // 3. Manual check bypasses cooldown and passes --manual
+  ctrl.handle("check", { manual: true });
+  assert.equal(spawned.length, 2);
+  assert.deepEqual(spawned[1].args, ["app-update", "check", "--manual"]);
+  spawned[1].child.stdout.write(
+    `${JSON.stringify({
+      phase: "available",
+      latestVersion: "0.1.9",
+      message: "发现新版本 0.1.9",
+      archivePath: "/should/be/stripped.dmg",
+      sha256: "b".repeat(64),
+    })}\n`,
+  );
+  spawned[1].child.finish(0);
+
+  const availState = await ctrl.waitForSettled(2000);
+  assert.equal(availState.phase, "available");
+  assert.equal(availState.latestVersion, "0.1.9");
+  assert.equal("archivePath" in availState, false);
+  assert.equal("sha256" in availState, false);
+  assert.ok(emitted.every((s) => !("archivePath" in s) && !("sha256" in s)));
+});
+
+test("install fails fast before download on unsigned/dev build or /Volumes bundle", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-preflight-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const configPath = join(root, "config.json");
+  let spawnCount = 0;
+
+  const ctrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    spawnProcess: () => {
+      spawnCount += 1;
+      return makeFakeChild();
+    },
+    inspectSigning: async () => {
+      throw new AppUpdateError(
+        "当前为开发构建（无 Apple Developer ID 发布者签名），无法自动覆盖安装；请前往 GitHub Releases 下载正式安装包。",
+      );
+    },
+  });
+
+  ctrl.handle("install", { manual: true });
+  const state = await ctrl.waitForSettled(2000);
+  assert.equal(spawnCount, 0, "must not spawn download worker before Developer ID signing passes");
+  assert.equal(state.phase, "failed");
+  assert.match(state.message, /Developer ID/);
+
+  // Running from a DMG volume must also fail fast
+  const volCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: "/Volumes/LadyBox/LadyBox.app",
+    spawnProcess: () => {
+      spawnCount += 1;
+      return makeFakeChild();
+    },
+  });
+  volCtrl.handle("install", { manual: true });
+  const volState = await volCtrl.waitForSettled(2000);
+  assert.equal(spawnCount, 0);
+  assert.equal(volState.phase, "failed");
+  assert.match(volState.message, /应用程序目录/);
+});
+
+test("full install lifecycle: download -> verify -> installer handshake -> stop confirmation (decline then confirm) -> COMMIT", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-full-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+  const resumeDir = join(updatesRoot, "download-resume");
+  mkdirSync(resumeDir, { recursive: true });
+  const dmgPath = join(resumeDir, "LadyBox.dmg");
+  const dmgBytes = Buffer.from("fake-dmg-payload-0.1.9");
+  writeFileSync(dmgPath, dmgBytes);
+  const dmgSha = createHash("sha256").update(dmgBytes).digest("hex");
+
+  const spawnedCalls = [];
+  let confirmCalls = 0;
+  let commitQuitCalls = 0;
+  let capturedPlan = null;
+
+  const ctrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    parentPID: 42424,
+    inspectSigning: async () => "TEAM123456",
+    extractArchive: async ({ directory, version }) => {
+      const candidate = makeFakeAppBundle(directory, { version });
+      return { appPath: candidate, team: "TEAM123456" };
+    },
+    verifyApp: async () => {},
+    confirmStop: async (version, detail) => {
+      confirmCalls += 1;
+      assert.equal(version, "0.1.9");
+      assert.match(detail, /隔离环境/);
+      // First attempt: user declines; second attempt: user confirms
+      return confirmCalls >= 2;
+    },
+    onCommitQuit: () => {
+      commitQuitCalls += 1;
+    },
+    spawnProcess: (cmd, args) => {
+      const child = makeFakeChild();
+      spawnedCalls.push({ cmd, args, child });
+
+      if (args[0] === "app-update" && args[1] === "download") {
+        queueMicrotask(() => {
+          child.stdout.write(
+            `${JSON.stringify({
+              phase: "downloading",
+              latestVersion: "0.1.9",
+              receivedBytes: 50,
+              totalBytes: 100,
+              message: "正在下载更新",
+            })}\n`,
+          );
+          child.stdout.write(
+            `${JSON.stringify({
+              phase: "downloaded",
+              latestVersion: "0.1.9",
+              archivePath: dmgPath,
+              sha256: dmgSha,
+              message: "安装包已下载",
+            })}\n`,
+          );
+          child.finish(0);
+        });
+      } else if (cmd.endsWith("CageUpdateInstaller")) {
+        capturedPlan = JSON.parse(readFileSync(args[0], "utf8"));
+        queueMicrotask(() => {
+          child.stdout.write(`${JSON.stringify({ status: "ready" })}\n`);
+        });
+      } else if (args[0] === "prepare-update") {
+        const hasStop = args.includes("--stop");
+        queueMicrotask(() => {
+          if (hasStop) {
+            child.stdout.write(JSON.stringify({ status: "prepared" }));
+          } else {
+            child.stdout.write(
+              JSON.stringify({ status: "stop_required", message: "隔离环境正在运行，请确认停止" }),
+            );
+          }
+          child.finish(0);
+        });
+      }
+      return child;
+    },
+  });
+
+  // First install attempt: downloads, verifies, launches installer, user declines stop
+  ctrl.handle("install", { manual: true });
+  const afterDecline = await ctrl.waitForSettled(3000);
+  assert.equal(afterDecline.phase, "ready");
+  assert.equal(confirmCalls, 1);
+  assert.equal(commitQuitCalls, 0);
+  assert.equal(ctrl.installationCommitted, false);
+  assert.equal(ctrl.hasPreparedUpdate, true);
+  assert.equal(existsSync(resumeDir), false, "download-resume should be removed after verification");
+  assert.ok(capturedPlan);
+  assert.equal(capturedPlan.version, "0.1.9");
+  assert.equal(capturedPlan.team, "TEAM123456");
+  assert.equal(capturedPlan.target, realpathSync(appPath));
+  assert.equal(capturedPlan.parentPID, 42424);
+  assert.equal(capturedPlan.resultPath, join(updatesRoot, "last-result.json"));
+
+  // Second install attempt: reuses verified bundle, user confirms stop, writes COMMIT and quits
+  ctrl.handle("install", { manual: true });
+  await new Promise((resolvePromise) => {
+    const check = () => {
+      if (commitQuitCalls > 0) resolvePromise();
+      else setTimeout(check, 10);
+    };
+    check();
+  });
+
+  assert.equal(confirmCalls, 2);
+  assert.equal(commitQuitCalls, 1);
+  assert.equal(ctrl.installationCommitted, true);
+  assert.equal(ctrl.hasPendingTerminationWork(), false);
+
+  const installerCalls = spawnedCalls.filter((c) => c.cmd.endsWith("CageUpdateInstaller"));
+  assert.equal(installerCalls.length, 2);
+  assert.equal(installerCalls[0].child.killed, true, "first installer must be aborted after decline");
+  assert.equal(installerCalls[1].child.stdinChunks.join(""), "COMMIT\n");
+
+  // prepareForTermination must be a no-op once committed
+  await ctrl.prepareForTermination();
+  assert.equal(existsSync(capturedPlan.candidate), true, "committed candidate must NOT be deleted on exit");
+});
+
+test("rejects archive outside updates/download-* and rejects downgrade versions", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-sec-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+  mkdirSync(join(updatesRoot, "download-resume"), { recursive: true });
+  const validPath = join(updatesRoot, "download-resume", "LadyBox.dmg");
+  writeFileSync(validPath, "dmg");
+  const outsidePath = join(root, "LadyBox.dmg");
+  writeFileSync(outsidePath, "dmg");
+  const validHash = "a".repeat(64);
+
+  const ctrl = new AppUpdateController({ configPath, bundlePath: appPath });
+
+  // Outside archive path rejected
+  await ctrl._verifyDownload(
+    { archivePath: outsidePath, sha256: validHash, latestVersion: "0.1.9" },
+    ctrl.generation,
+  );
+  assert.equal(ctrl.getState().phase, "failed");
+  assert.match(ctrl.getState().message, /不属于本次私有下载/);
+
+  // Downgrade version rejected
+  await ctrl._verifyDownload(
+    { archivePath: validPath, sha256: validHash, latestVersion: "0.1.7" },
+    ctrl.generation,
+  );
+  assert.equal(ctrl.getState().phase, "failed");
+  assert.match(ctrl.getState().message, /不高于当前版本/);
+});
+
+test("cancel during verification preserves download-resume archive while genuine failure removes it", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-cancel-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+
+  // Case A: cancel during verify preserves download-resume
+  const resumeA = join(updatesRoot, "download-resume");
+  mkdirSync(resumeA, { recursive: true });
+  const dmgA = join(resumeA, "LadyBox.dmg");
+  writeFileSync(dmgA, "payload-a");
+
+  let releaseVerify;
+  const ctrlA = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    extractArchive: ({ signal }) =>
+      new Promise((_res, rej) => {
+        signal.addEventListener("abort", () => rej(new AppUpdateError("更新验证已取消")), { once: true });
+        releaseVerify = () => rej(new Error("timeout"));
+      }),
+  });
+  ctrlA.currentState.latestVersion = "0.1.9";
+  const verifyPromiseA = ctrlA._verifyDownload(
+    { archivePath: dmgA, sha256: "c".repeat(64), latestVersion: "0.1.9" },
+    ctrlA.generation,
+  );
+  await new Promise((r) => setTimeout(r, 15));
+  ctrlA.handle("cancel");
+  await verifyPromiseA;
+  assert.equal(ctrlA.getState().phase, "available");
+  assert.equal(existsSync(dmgA), true, "download-resume must be preserved after user cancellation");
+  void releaseVerify;
+
+  // Case B: genuine verification error removes download-resume
+  const ctrlB = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    extractArchive: async () => {
+      throw new AppUpdateError("签名校验失败");
+    },
+  });
+  await ctrlB._verifyDownload(
+    { archivePath: dmgA, sha256: "c".repeat(64), latestVersion: "0.1.9" },
+    ctrlB.generation,
+  );
+  assert.equal(ctrlB.getState().phase, "failed");
+  assert.equal(existsSync(resumeA), false, "download-resume must be deleted on genuine verification error");
+});
+
+test("markLaunchReady writes 0600 confirmation token and prepareForTermination cleans uncommitted staged dir", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-confirm-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const token = randomUUID();
+  const appPath = makeFakeAppBundle(root, { version: "0.1.9" });
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+
+  const ctrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    env: { ...process.env, CAGE_UPDATE_CONFIRMATION: token },
+  });
+
+  assert.equal(ctrl.awaitingInitialWorkbench, true);
+  ctrl.markLaunchReady();
+  assert.equal(ctrl.awaitingInitialWorkbench, false);
+  assert.equal(ctrl.getState().phase, "current");
+  assert.match(ctrl.getState().message, /0\.1\.9/);
+
+  const confirmFile = join(updatesRoot, `launch-${token}.json`);
+  assert.equal(existsSync(confirmFile), true);
+  assert.equal(statSync(confirmFile).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(confirmFile, "utf8")), { version: "0.1.9" });
+
+  // Uncommitted prepared directory is cleaned up during prepareForTermination
+  const stagedDir = join(updatesRoot, "verified-uncommitted");
+  mkdirSync(stagedDir, { recursive: true });
+  ctrl.prepared = { directory: stagedDir, appPath: join(stagedDir, "LadyBox.app"), version: "0.2.0", team: "TEAM123456" };
+  assert.equal(ctrl.hasPendingTerminationWork(), true);
+  await ctrl.prepareForTermination();
+  assert.equal(existsSync(stagedDir), false);
+  assert.equal(ctrl.hasPreparedUpdate, false);
+});
+
+test("NativeBridgeController forwards manual flag to appUpdater.handle", async (t) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ladybox-nb-upd-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+
+  const calls = [];
+  const fakeUpdater = {
+    handle(op, opts) {
+      calls.push({ op, opts });
+      return { phase: "checking" };
+    },
+    markLaunchReady() {},
+  };
+
+  const bridge = new NativeBridgeController({
+    stateDir,
+    getMainWindow: () => null,
+    getExpectedPort: () => 17777,
+    appUpdater: fakeUpdater,
+    electron: { app: { focus() {} }, clipboard: { readText: () => "", writeText() {} } },
+  });
+
+  const frame = { url: "http://localhost:17777/" };
+  const validEvent = { sender: { mainFrame: frame, getURL: () => frame.url }, senderFrame: frame };
+
+  await bridge.handle(validEvent, { action: "appUpdate", operation: "check" });
+  await bridge.handle(validEvent, { action: "appUpdate", operation: "install", manual: true });
+
+  assert.deepEqual(calls, [
+    { op: "check", opts: { manual: false } },
+    { op: "install", opts: { manual: true } },
+  ]);
+});

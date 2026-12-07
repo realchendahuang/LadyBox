@@ -239,7 +239,7 @@ export function setupApplicationMenus({
       submenu: [
         {
           label: "LadyBox 使用文档",
-          click: () => void shell.openExternal("https://github.com/realchendahuang/LadyBox/blob/main/docs/getting-started.md"),
+          click: () => void shell.openExternal("https://ladybox.chendahuang.com/docs/"),
         },
         {
           label: "版本发布说明",
