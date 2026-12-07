@@ -84,7 +84,6 @@ test("ime routes composition lifecycle directly through CDP without X11 F24 or I
     [
       { method: "Input.imeSetComposition", params: { text: "", selectionStart: 0, selectionEnd: 0 }, sessionId: "sid-tab-1" },
       { method: "Input.imeSetComposition", params: { text: "ni", selectionStart: 2, selectionEnd: 2 }, sessionId: "sid-tab-1" },
-      { method: "Input.imeSetComposition", params: { text: "", selectionStart: 0, selectionEnd: 0 }, sessionId: "sid-tab-1" },
       { method: "Input.insertText", params: { text: "你" }, sessionId: "sid-tab-1" },
     ],
   );

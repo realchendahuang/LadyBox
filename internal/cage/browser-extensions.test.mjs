@@ -10,7 +10,7 @@ import { BrowserExtensions } from './browser-extensions.mjs';
 for (const kind of ['traversal', 'symlink', 'legacy']) test(`extension ZIP refuses ${kind} before installation`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'cage-extension-archive-'));
   try {
-    const bytes = execFileSync('uv', ['run', '--no-project', 'python', '-c', `import io,json,stat,sys,zipfile
+    const bytes = execFileSync('python3', ['-c', `import io,json,stat,sys,zipfile
 b=io.BytesIO()
 with zipfile.ZipFile(b,'w') as z:
  z.writestr('manifest.json',json.dumps({'manifest_version':2 if sys.argv[1]=='legacy' else 3,'name':'Fixture','version':'1.0'}))
