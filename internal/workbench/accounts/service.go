@@ -22,6 +22,7 @@ type Deps struct {
 	Guest                       core.GuestExecutor
 	Jobs                        core.JobLauncher
 	Safety                      core.SafetyController
+	Browser                     core.BrowserController
 	Terminals                   core.TerminalInspector
 	Mobile                      core.MobileCoordinator
 	Events                      core.EventPublisher
@@ -90,6 +91,16 @@ func (s *Service) BrowserPreparedForExitSwitch() bool {
 
 func (s *Service) hasExitSwitcher() bool {
 	return s.deps.ExitSwitcherWithBeforeCheck != nil || s.deps.ExitSwitcher != nil
+}
+
+func (s *Service) hostBrowser() core.HostBrowserProvider {
+	if s == nil || s.deps.Browser == nil {
+		return nil
+	}
+	if hb, ok := s.deps.Browser.(core.HostBrowserProvider); ok && hb.IsHostBrowserMode() {
+		return hb
+	}
+	return nil
 }
 
 func (s *Service) switchExitNode(ctx context.Context, nodeIDOrName string, beforeCheck func(context.Context) error) error {

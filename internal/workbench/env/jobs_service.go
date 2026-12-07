@@ -21,7 +21,7 @@ func (s *Service) SubmitJob(kind string, run func() error) (Job, error) {
 		return Job{}, errJobsClosed
 	}
 	if s.storageRecoveryError != "" && kind != "storage-recovery" {
-		err := fmt.Errorf("环境存储待恢复，请在设置中恢复后继续。%s", s.storageRecoveryError)
+		err := fmt.Errorf("环境存储待恢复，请在「设置 → 资源与存储」中恢复后继续。%s", s.storageRecoveryError)
 		s.mu.Unlock()
 		return Job{}, err
 	}

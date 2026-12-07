@@ -45,6 +45,7 @@ type Deps struct {
 	DiagnosticMu                   core.TryLocker
 	MergeDesktopDiagnosticResponse func(*http.Response) error
 	HandoffLocked                  func(*gin.Context)
+	OnHostBrowserRegistered        func(rawURL, token, mode string) error
 	Logger                         *slog.Logger
 }
 

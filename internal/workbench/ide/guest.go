@@ -12,10 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -454,14 +454,27 @@ func runPythonStdinScript(installedPath, inlineScript string, payload any) (stri
 }
 
 type rawGuestSessionEntry struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	Workspace   string  `json:"workspace"`
-	GuestFolder string  `json:"guest_workspace"`
-	UpdatedAt   float64 `json:"updated_at"`
-	SizeBytes   int64   `json:"size_bytes"`
-	Running     bool    `json:"running"`
-	Active      bool    `json:"active"`
+	ID                string  `json:"id"`
+	Title             string  `json:"title"`
+	CustomTitle       string  `json:"custom_title,omitempty"`
+	Workspace         string  `json:"workspace"`
+	GuestFolder       string  `json:"guest_workspace"`
+	UpdatedAt         float64 `json:"updated_at"`
+	SizeBytes         int64   `json:"size_bytes"`
+	Running           bool    `json:"running"`
+	Active            bool    `json:"active"`
+	Model             string  `json:"model,omitempty"`
+	Activity          string  `json:"activity,omitempty"`
+	ActivitySummary   string  `json:"activity_summary,omitempty"`
+	HookEvent         string  `json:"hook_event,omitempty"`
+	HookSummary       string  `json:"hook_summary,omitempty"`
+	HookTS            float64 `json:"hook_ts,omitempty"`
+	LastRecordType    string  `json:"last_record_type,omitempty"`
+	StopReason        string  `json:"stop_reason,omitempty"`
+	HasPendingToolUse bool    `json:"has_pending_tool_use,omitempty"`
+	PendingToolName   string  `json:"pending_tool_name,omitempty"`
+	WaitingApproval   bool    `json:"waiting_approval,omitempty"`
+	LastTextSnippet   string  `json:"last_text_snippet,omitempty"`
 }
 
 type rawGuestSessionsReply struct {
@@ -482,10 +495,11 @@ func (s *Service) scanGuestSessions(ctx context.Context) (IDEProjectsSessionsRes
 		activeProject = entries[0].Workspace
 	}
 
+	now := s.now()
 	result := IDEProjectsSessionsResponse{
 		Projects:      make([]IDEProjectSessions, 0, len(entries)),
 		ActiveProject: activeProject,
-		UpdatedAt:     s.now().UTC().Format(time.RFC3339),
+		UpdatedAt:     now.UTC().Format(time.RFC3339),
 	}
 
 	rootSet := make(map[string]struct{})
@@ -503,6 +517,7 @@ func (s *Service) scanGuestSessions(ctx context.Context) (IDEProjectsSessionsRes
 	}
 
 	var scanned []rawGuestSessionEntry
+	var configDir string
 	if s.deps.Guest != nil && len(workspaces) > 0 && (s.deps.Runtime == nil || s.deps.Runtime.IsVMRunning()) {
 		usedRPC := false
 		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
@@ -514,6 +529,7 @@ func (s *Service) scanGuestSessions(ctx context.Context) (IDEProjectsSessionsRes
 			}, &parsed)
 			cancel()
 			if err == nil {
+				configDir = parsed.ConfigDir
 				scanned = parsed.Sessions
 				usedRPC = true
 			}
@@ -532,12 +548,16 @@ func (s *Service) scanGuestSessions(ctx context.Context) (IDEProjectsSessionsRes
 				} else {
 					var parsed rawGuestSessionsReply
 					if jsonErr := json.Unmarshal(bytes.TrimSpace(out), &parsed); jsonErr == nil {
+						configDir = parsed.ConfigDir
 						scanned = parsed.Sessions
 					} else {
 						result.Error = "隔离环境对话索引返回格式无效"
 					}
 				}
 			}
+		}
+		if len(scanned) > 0 {
+			s.inspectGuestSessionActivities(ctx, configDir, scanned)
 		}
 	}
 
@@ -550,19 +570,22 @@ func (s *Service) scanGuestSessions(ctx context.Context) (IDEProjectsSessionsRes
 		}
 		for _, sess := range scanned {
 			if slices.Contains(entry.GuestFolders, sess.Workspace) {
+				activity, activitySummary := deriveSessionActivity(sess, now)
 				ps.Sessions = append(ps.Sessions, IDESessionSummary{
-					ID:        sess.ID,
-					Title:     sess.Title,
-					UpdatedAt: int64(sess.UpdatedAt),
-					Running:   sess.Running,
-					Active:    sess.Active,
-					SizeBytes: sess.SizeBytes,
+					ID:              sess.ID,
+					Title:           sess.Title,
+					UpdatedAt:       int64(sess.UpdatedAt),
+					Running:         sess.Running || activity == ActivityRunning,
+					Active:          sess.Active || activity == ActivityWaitingPermission,
+					SizeBytes:       sess.SizeBytes,
+					Model:           sess.Model,
+					Activity:        activity,
+					ActivitySummary: activitySummary,
+					CustomTitle:     sess.CustomTitle,
 				})
 			}
 		}
-		sort.SliceStable(ps.Sessions, func(i, j int) bool {
-			return ps.Sessions[i].UpdatedAt > ps.Sessions[j].UpdatedAt
-		})
+		ps.Sessions = s.applySessionMetaAndSort(entry.Workspace, ps.Sessions)
 		result.Projects = append(result.Projects, ps)
 	}
 	return result, nil
@@ -859,6 +882,7 @@ func (s *Service) switchGuestAccount(ctx context.Context, requestedID string) er
 	s.lastSessionsHash = ""
 	s.probeCache = probeCacheEntry{}
 	clear(s.trustedProjects)
+	clear(s.hooksConfigured)
 	_ = s.savePersistedStateLocked()
 	s.mu.Unlock()
 
@@ -900,6 +924,7 @@ func (s *Service) RestoreAccountEnv(ctx context.Context) error {
 				s.lastSessionsHash = ""
 				s.probeCache = probeCacheEntry{}
 				clear(s.trustedProjects)
+				clear(s.hooksConfigured)
 				s.mu.Unlock()
 				s.publishStatus(ctx)
 				return httpError{status: http.StatusConflict, message: defErr.Error()}
@@ -945,6 +970,7 @@ func (s *Service) RestoreAccountEnv(ctx context.Context) error {
 	s.lastSessionsHash = ""
 	s.probeCache = probeCacheEntry{}
 	clear(s.trustedProjects)
+	clear(s.hooksConfigured)
 	_ = s.savePersistedStateLocked()
 	s.mu.Unlock()
 
@@ -1000,6 +1026,7 @@ payload = json.loads(sys.stdin.read())
 variant = "light" if payload.get("variant") == "light" else "dark"
 color_theme = str(payload.get("color_theme") or ("Default Light Modern" if variant == "light" else "Default Dark Modern")).strip()
 raw_colors = payload.get("colors") or {}
+raw_typo = payload.get("typography") or {}
 hex_re = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 def clean_hex(val):
@@ -1007,6 +1034,24 @@ def clean_hex(val):
         return ""
     s = val.strip()
     return s if hex_re.match(s) else ""
+
+def clean_font_size(val, lo, hi):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    n = int(round(val))
+    return n if lo <= n <= hi else None
+
+def clean_font_family(val):
+    if not isinstance(val, str):
+        return None
+    s = val.strip()
+    if len(s) > 200 or any(ch in s for ch in ";{}<>\\()\r\n"):
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f or (0x80 <= ord(ch) <= 0x9f) for ch in s):
+        return None
+    if s.count('"') % 2 != 0 or s.count("'") % 2 != 0:
+        return None
+    return s
 
 surface = clean_hex(raw_colors.get("surface") or raw_colors.get("paper"))
 chrome = clean_hex(raw_colors.get("chrome") or raw_colors.get("sidebar"))
@@ -1119,35 +1164,193 @@ if merged:
 elif "workbench.colorCustomizations" in cfg:
     cfg.pop("workbench.colorCustomizations", None)
     changed = True
+
+if isinstance(raw_typo, dict):
+    code_size = clean_font_size(raw_typo.get("codeFontSize"), 10, 24)
+    if code_size is not None:
+        for k in ("editor.fontSize", "terminal.integrated.fontSize"):
+            if cfg.get(k) != code_size:
+                cfg[k] = code_size
+                changed = True
+    claude_size = clean_font_size(raw_typo.get("claudeFontSize"), 11, 22)
+    if claude_size is not None:
+        for k in ("chat.editor.fontSize", "markdown.preview.fontSize"):
+            if cfg.get(k) != claude_size:
+                cfg[k] = claude_size
+                changed = True
+    if "codeFontFamily" in raw_typo:
+        code_font = clean_font_family(raw_typo.get("codeFontFamily"))
+        if code_font is not None:
+            for k in ("editor.fontFamily", "terminal.integrated.fontFamily"):
+                if code_font:
+                    if cfg.get(k) != code_font:
+                        cfg[k] = code_font
+                        changed = True
+                elif k in cfg:
+                    cfg.pop(k, None)
+                    changed = True
+    if "claudeFontFamily" in raw_typo:
+        claude_font = clean_font_family(raw_typo.get("claudeFontFamily"))
+        if claude_font is not None:
+            if claude_font:
+                if cfg.get("markdown.preview.fontFamily") != claude_font:
+                    cfg["markdown.preview.fontFamily"] = claude_font
+                    changed = True
+            elif "markdown.preview.fontFamily" in cfg:
+                cfg.pop("markdown.preview.fontFamily", None)
+                changed = True
+
 if changed or not settings_path.is_file():
     write_atomic(settings_path, cfg)
 `
 
+type persistedAppearanceTheme struct {
+	Preset  string            `json:"preset"`
+	Accent  string            `json:"accent"`
+	Surface string            `json:"surface"`
+	Colors  map[string]string `json:"colors"`
+	Fonts   struct {
+		UI     string `json:"ui"`
+		Code   string `json:"code"`
+		Claude string `json:"claude"`
+	} `json:"fonts"`
+}
+
 type persistedAppearanceFile struct {
-	Mode  string `json:"mode"`
-	Light struct {
-		Accent  string            `json:"accent"`
-		Surface string            `json:"surface"`
-		Colors  map[string]string `json:"colors"`
-	} `json:"lightTheme"`
-	Dark struct {
-		Accent  string            `json:"accent"`
-		Surface string            `json:"surface"`
-		Colors  map[string]string `json:"colors"`
-	} `json:"darkTheme"`
+	Mode           string                   `json:"mode"`
+	DhAccent       string                   `json:"dhAccent"`
+	UIFontSize     int                      `json:"uiFontSize"`
+	CodeFontSize   int                      `json:"codeFontSize"`
+	ClaudeFontSize int                      `json:"claudeFontSize"`
+	Light          persistedAppearanceTheme `json:"lightTheme"`
+	Dark           persistedAppearanceTheme `json:"darkTheme"`
+}
+
+type ideTypography struct {
+	CodeFontSize     int    `json:"codeFontSize,omitempty"`
+	CodeFontFamily   string `json:"codeFontFamily"`
+	ClaudeFontSize   int    `json:"claudeFontSize,omitempty"`
+	ClaudeFontFamily string `json:"claudeFontFamily"`
+}
+
+func sanitizeIDEFontFamily(raw string) string {
+	font := strings.TrimSpace(raw)
+	if font == "" || utf8.RuneCountInString(font) > 200 {
+		return ""
+	}
+	if strings.ContainsAny(font, ";{}<>\\()\r\n") {
+		return ""
+	}
+	doubleQuotes, singleQuotes := 0, 0
+	for _, r := range font {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return ""
+		}
+		if r == '"' {
+			doubleQuotes++
+		} else if r == '\'' {
+			singleQuotes++
+		}
+	}
+	if doubleQuotes%2 != 0 || singleQuotes%2 != 0 {
+		return ""
+	}
+	return font
+}
+
+func resolveSavedIDEAccent(preset, dhAccent, variant, fallback string) string {
+	defaultAccent := "#4099ff"
+	if variant == "light" {
+		defaultAccent = "#0b7fff"
+	}
+	if preset == "codex" && dhAccent != "" && (fallback == "" || strings.EqualFold(fallback, defaultAccent)) {
+		switch dhAccent {
+		case "blue":
+			return defaultAccent
+		case "emerald":
+			if variant == "light" {
+				return "#10b981"
+			}
+			return "#34d399"
+		case "violet":
+			if variant == "light" {
+				return "#7c3aed"
+			}
+			return "#a78bfa"
+		case "amber":
+			if variant == "light" {
+				return "#d97706"
+			}
+			return "#fbbf24"
+		case "rose":
+			if variant == "light" {
+				return "#e11d48"
+			}
+			return "#fb7185"
+		case "mono":
+			if variant == "light" {
+				return "#09090b"
+			}
+			return "#fafafa"
+		}
+	}
+	return fallback
+}
+
+func (s *Service) readPersistedAppearance() (persistedAppearanceFile, bool) {
+	prof := s.profile()
+	var saved persistedAppearanceFile
+	if prof == "" {
+		return saved, false
+	}
+	raw, err := os.ReadFile(filepath.Join(prof, "appearance.json"))
+	if err != nil {
+		return saved, false
+	}
+	if json.Unmarshal(raw, &saved) != nil {
+		return saved, false
+	}
+	return saved, true
+}
+
+func (s *Service) resolveSavedAppearanceTypography(variantOverride string) ideTypography {
+	typo := ideTypography{
+		CodeFontSize:   12,
+		ClaudeFontSize: 14,
+	}
+	saved, ok := s.readPersistedAppearance()
+	if !ok {
+		return typo
+	}
+	if saved.CodeFontSize >= 10 && saved.CodeFontSize <= 24 {
+		typo.CodeFontSize = saved.CodeFontSize
+	}
+	if saved.ClaudeFontSize >= 11 && saved.ClaudeFontSize <= 22 {
+		typo.ClaudeFontSize = saved.ClaudeFontSize
+	}
+	variant := strings.TrimSpace(variantOverride)
+	if variant != "light" && variant != "dark" {
+		if saved.Mode == "light" || saved.Mode == "dark" {
+			variant = saved.Mode
+		} else {
+			variant = "dark"
+		}
+	}
+	selected := saved.Dark
+	if variant == "light" {
+		selected = saved.Light
+	}
+	typo.CodeFontFamily = sanitizeIDEFontFamily(selected.Fonts.Code)
+	claudeFont := sanitizeIDEFontFamily(selected.Fonts.Claude)
+	if claudeFont == "" {
+		claudeFont = sanitizeIDEFontFamily(selected.Fonts.UI)
+	}
+	typo.ClaudeFontFamily = claudeFont
+	return typo
 }
 
 func (s *Service) resolveSavedAppearanceTheme(variantOverride string) (variant, colorTheme string, colors map[string]string, ok bool) {
-	prof := s.profile()
-	var saved persistedAppearanceFile
-	hasFile := false
-	if prof != "" {
-		if raw, err := os.ReadFile(filepath.Join(prof, "appearance.json")); err == nil {
-			if json.Unmarshal(raw, &saved) == nil {
-				hasFile = true
-			}
-		}
-	}
+	saved, hasFile := s.readPersistedAppearance()
 	variant = strings.TrimSpace(variantOverride)
 	if variant != "light" && variant != "dark" {
 		if saved.Mode == "light" || saved.Mode == "dark" {
@@ -1157,49 +1360,34 @@ func (s *Service) resolveSavedAppearanceTheme(variantOverride string) (variant, 
 		}
 	}
 	colors = map[string]string{}
+	selected := saved.Dark
+	colorTheme = "Default Dark Modern"
 	if variant == "light" {
+		selected = saved.Light
 		colorTheme = "Default Light Modern"
-		if hasFile {
-			if saved.Light.Surface != "" {
-				colors["surface"] = saved.Light.Surface
-			}
-			if c := saved.Light.Colors["chrome"]; c != "" {
-				colors["chrome"] = c
-			} else if c := saved.Light.Colors["sidebar"]; c != "" {
-				colors["chrome"] = c
-			}
-			if b := saved.Light.Colors["line"]; b != "" {
-				colors["border"] = b
-			}
-			if saved.Light.Accent != "" {
-				colors["accent"] = saved.Light.Accent
-			}
+	}
+	if hasFile {
+		if selected.Surface != "" {
+			colors["surface"] = selected.Surface
 		}
-	} else {
-		colorTheme = "Default Dark Modern"
-		if hasFile {
-			if saved.Dark.Surface != "" {
-				colors["surface"] = saved.Dark.Surface
-			}
-			if c := saved.Dark.Colors["chrome"]; c != "" {
-				colors["chrome"] = c
-			} else if c := saved.Dark.Colors["sidebar"]; c != "" {
-				colors["chrome"] = c
-			}
-			if b := saved.Dark.Colors["line"]; b != "" {
-				colors["border"] = b
-			}
-			if saved.Dark.Accent != "" {
-				colors["accent"] = saved.Dark.Accent
-			}
+		if c := selected.Colors["chrome"]; c != "" {
+			colors["chrome"] = c
+		} else if c := selected.Colors["sidebar"]; c != "" {
+			colors["chrome"] = c
+		}
+		if b := selected.Colors["line"]; b != "" {
+			colors["border"] = b
+		}
+		if accent := resolveSavedIDEAccent(selected.Preset, saved.DhAccent, variant, selected.Accent); accent != "" {
+			colors["accent"] = accent
 		}
 	}
 	return variant, colorTheme, colors, true
 }
 
-// SyncAppearanceTheme persists the resolved host theme into guest VS Code User/settings.json
-// and immediately sends a best-effort syncTheme RPC to the active companion extension so
-// open Claude workspaces switch light/dark without reloading.
+// SyncAppearanceTheme persists the resolved host theme and typography into guest VS Code
+// User/settings.json and immediately sends a best-effort syncTheme RPC to the active companion
+// extension so open Claude workspaces switch theme and fonts without reloading.
 func (s *Service) SyncAppearanceTheme(ctx context.Context, variant, colorTheme string, colors map[string]string) {
 	s.syncGuestTheme(ctx, variant, colorTheme, colors, true)
 }
@@ -1229,13 +1417,18 @@ func (s *Service) syncGuestTheme(ctx context.Context, variant, colorTheme string
 			colorTheme = "Default Dark Modern"
 		}
 	}
-	themeKey := fmt.Sprintf("%s|%s|%s|%s|%s|%s",
+	typo := s.resolveSavedAppearanceTypography(variant)
+	themeKey := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d|%s|%d|%s",
 		variant,
 		colorTheme,
 		colors["surface"],
 		colors["chrome"],
 		colors["border"],
 		colors["accent"],
+		typo.CodeFontSize,
+		typo.CodeFontFamily,
+		typo.ClaudeFontSize,
+		typo.ClaudeFontFamily,
 	)
 	s.mu.Lock()
 	alreadySynced := s.lastSyncedThemeKey == themeKey
@@ -1247,6 +1440,7 @@ func (s *Service) syncGuestTheme(ctx context.Context, variant, colorTheme string
 			"variant":     variant,
 			"color_theme": colorTheme,
 			"colors":      colors,
+			"typography":  typo,
 		}
 		if raw, err := json.Marshal(payload); err == nil {
 			b64 := base64.StdEncoding.EncodeToString(raw)
@@ -1272,6 +1466,7 @@ func (s *Service) syncGuestTheme(ctx context.Context, variant, colorTheme string
 			"variant":    variant,
 			"colorTheme": colorTheme,
 			"colors":     colors,
+			"typography": typo,
 		})
 		cancel()
 	}

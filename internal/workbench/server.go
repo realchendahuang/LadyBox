@@ -169,6 +169,13 @@ func newServer(opts serverOptions) *Server {
 		Mobile:              &mobileBridge{s},
 		Auth:                s.auth,
 		OnBeforeStop: func() {
+			if s.browserSvc != nil && s.browserSvc.IsHostBrowserMode() {
+				s.browserSvc.ClearGuestOpenReverseBridge(context.Background())
+				s.browserSvc.CloseActiveProxyConnections()
+				pushCtx, pushCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = s.browserSvc.PushRuntimePolicy(pushCtx)
+				pushCancel()
+			}
 			if s.providersSvc != nil {
 				s.providersSvc.StopBridgeAndResetSync()
 			}
@@ -180,11 +187,23 @@ func newServer(opts serverOptions) *Server {
 			if s.accountsSvc != nil {
 				_, _ = s.accountsSvc.SyncConcurrentAccountExits(ctx)
 			}
+			if s.browserSvc != nil && s.browserSvc.IsHostBrowserMode() {
+				_ = s.browserSvc.SyncGuestOpenReverseBridge(ctx)
+				_ = s.browserSvc.PushRuntimePolicy(ctx)
+			}
+			if s.providersSvc != nil {
+				provCtx, provCancel := context.WithTimeout(ctx, 10*time.Second)
+				_ = s.providersSvc.EnsureActiveBridge(provCtx)
+				provCancel()
+			}
 		},
 		OnAppearanceSaved: func(ctx context.Context, variant, colorTheme string, colors map[string]string) {
 			if s.ideSvc != nil {
 				s.ideSvc.SyncAppearanceTheme(ctx, variant, colorTheme, colors)
 			}
+		},
+		HasActiveIDESessions: func() bool {
+			return s.ideSvc != nil && s.ideSvc.HasActiveSessions()
 		},
 		DiagnosticRuntimeExtras: func() map[string]any {
 			extras := map[string]any{}
@@ -234,8 +253,18 @@ func newServer(opts serverOptions) *Server {
 		Terminal: &terminalBridge{s},
 		Auth:     s.auth,
 		Events:   s.hub,
-		Assets:   assets,
-		Logger:   domainLogger("safety"),
+		Assets: assets,
+		Logger: domainLogger("safety"),
+		OnGatePublished: func(_ cage.GateStatus) {
+			if s.providersSvc != nil {
+				s.providersSvc.CloseIdleConnections()
+			}
+			if s.browserSvc != nil && s.browserSvc.IsHostBrowserMode() {
+				pushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = s.browserSvc.PushRuntimePolicy(pushCtx)
+				cancel()
+			}
+		},
 	})
 	s.displaySvc = display.New(display.Deps{
 		Runtime:  s.envSvc,
@@ -251,7 +280,9 @@ func newServer(opts serverOptions) *Server {
 		Projects:    &projectBridge{s},
 		Files:       &filesBridge{s},
 		Display:     s.displaySvc,
+		Safety:      &safetyBridge{s},
 		Events:      s.hub,
+		IDEPort:     opts.idePort,
 		Logger:      domainLogger("browser"),
 	})
 	s.filesSvc = files.New(files.Deps{
@@ -293,6 +324,7 @@ func newServer(opts serverOptions) *Server {
 		Guest:                       s.envSvc,
 		Jobs:                        s.envSvc,
 		Safety:                      s.safetySvc,
+		Browser:                     s.browserSvc,
 		Terminals:                   s.terminalSvc,
 		Mobile:                      &mobileBridge{s},
 		Events:                      s.hub,
@@ -318,6 +350,7 @@ func newServer(opts serverOptions) *Server {
 		Projects:     &projectBridge{s},
 		Terminals:    s.terminalSvc,
 		Accounts:     s.accountsSvc,
+		Providers:    &providerBridge{s},
 		Auth:         s.auth,
 		Events:       s.hub,
 		Assets:       assets,
@@ -339,7 +372,19 @@ func newServer(opts serverOptions) *Server {
 		Local:                          opts.localDesktop,
 		DiagnosticMu:                   s.envSvc.OpLocker(),
 		MergeDesktopDiagnosticResponse: s.envSvc.AddDesktopDiagnosticResponse,
-		HandoffLocked:                  s.envSvc.HandoffLocked,
+		HandoffLocked: s.envSvc.HandoffLocked,
+		OnHostBrowserRegistered: func(rawURL, token, mode string) error {
+			if s.browserSvc == nil {
+				return errors.New("浏览器控制服务未就绪")
+			}
+			if err := s.browserSvc.SetHostBrowser(rawURL, token, mode); err != nil {
+				return err
+			}
+			if s.envSvc != nil {
+				s.envSvc.PublishStatus()
+			}
+			return nil
+		},
 		OnSelectionChanged: func() {
 			if s.ideSvc != nil {
 				s.ideSvc.ResetRelaySessions()
@@ -391,6 +436,11 @@ func newServer(opts serverOptions) *Server {
 		IDEOrigin:       opts.ideOrigin,
 		NetworkPaused: func() bool {
 			return s.safetySvc != nil && s.safetySvc.NetworkPaused()
+		},
+		OnProviderSessionSwitch: func(activeMode, activeProviderID string) {
+			if s.terminalSvc != nil {
+				s.terminalSvc.CloseMismatchedProviderTerminals(activeMode, activeProviderID)
+			}
 		},
 	})
 	return s
@@ -520,7 +570,16 @@ func (s *Server) quiesceMismatchedAccountSessions(ctx context.Context, prevNode,
 		stoppedIDE = s.ideSvc.StopIfAccountMismatched(ctx)
 	}
 	quiescedBrowser := false
-	if s.envSvc != nil && s.envSvc.IsReady() {
+	if s.browserSvc != nil && s.browserSvc.IsHostBrowserMode() {
+		qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		if s.envSvc != nil && s.envSvc.IsReady() {
+			_, _ = s.envSvc.GuestQuick(qCtx, "sudo -n resolvectl flush-caches 2>/dev/null || true")
+		}
+		s.browserSvc.CloseActiveProxyConnections()
+		_ = s.browserSvc.PushRuntimePolicy(qCtx)
+		cancel()
+		quiescedBrowser = true
+	} else if s.envSvc != nil && s.envSvc.IsReady() {
 		qCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		// Flush guest systemd-resolved cache and recycle ws-browser only when it is
 		// currently active and not already freshly restarted for the target account by

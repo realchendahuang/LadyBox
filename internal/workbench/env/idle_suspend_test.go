@@ -1240,3 +1240,55 @@ func TestMonitorNetworkTickRunsRecoverNetworkUnderShortOpLock(t *testing.T) {
 		t.Fatalf("expected RecoverNetwork skipped while foreground holds s.op, got %d calls", checker.recoverCalls)
 	}
 }
+
+func TestIdleSuspendBlocksWhileIDESessionsActiveAndRespectsExplicitZeroDisableOverEnv(t *testing.T) {
+	t.Setenv(IdleSuspendMinutesEnv, "20")
+	var ideLive atomic.Bool
+	disp := &inspectingFakeDisplay{}
+	h := newTestHarness(t, func(d *Deps) {
+		d.Display = disp
+		d.HasActiveIDESessions = func() bool { return ideLive.Load() }
+	})
+	defer func() { _ = h.svc.Close() }()
+
+	h.svc.idle.resourceReader = healthyLowCPUStatus
+	h.svc.SetReady(true)
+
+	// Without an explicit workbench.json save, env var (20m) applies.
+	if got := h.svc.IdleSuspendTimeout(); got != 20*time.Minute {
+		t.Fatalf("initial env timeout = %v, want 20m", got)
+	}
+
+	// Active Claude Code / IDE session must block idle suspend with active_ide_sessions.
+	ideLive.Store(true)
+	if h.svc.evaluateIdleSuspend() {
+		t.Fatal("must not suspend while IDE session is active")
+	}
+	if got := h.svc.IdleSuspendState().LastActiveReason; got != "active_ide_sessions" {
+		t.Fatalf("LastActiveReason = %q, want active_ide_sessions", got)
+	}
+	ideLive.Store(false)
+
+	// Explicitly applying IdleSuspendMinutes=0 persists disabled state and overrides env across reloads.
+	cfg, err := core.LoadConfig(h.svc.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs := h.svc.GetPreferences()
+	prefs.IdleSuspendMinutes = 0
+	if err := h.svc.Apply(core.SavedProfile{Config: cfg, Preferences: prefs}, false); err != nil {
+		t.Fatalf("Apply(idle=0) failed: %v", err)
+	}
+	if got := h.svc.IdleSuspendTimeout(); got != 0 {
+		t.Fatalf("explicitly disabled idle suspend timeout = %v, want 0 (must override env)", got)
+	}
+
+	hReload := newTestHarness(t, func(d *Deps) {
+		d.Profile = h.svc.profile
+		d.ConfigPath = h.svc.configPath
+	})
+	defer func() { _ = hReload.svc.Close() }()
+	if got := hReload.svc.IdleSuspendTimeout(); got != 0 {
+		t.Fatalf("reloaded explicitly disabled idle suspend timeout = %v, want 0", got)
+	}
+}

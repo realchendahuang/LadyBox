@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -63,9 +64,18 @@ type ArmorReport struct {
 	PlatformNote       string        `json:"platform_note,omitempty"`
 	ExitIP             string        `json:"exit_ip,omitempty"`
 	ExitCountry        string        `json:"exit_country,omitempty"`
-	ExitASN            string        `json:"exit_asn,omitempty"`
-	ExitClass          string        `json:"exit_class,omitempty"` // "residential" | "clean" | "hosting" | "unknown"
-	Timezone           string        `json:"timezone,omitempty"`
+	ExitRIRCountry     string        `json:"exit_rir_country,omitempty"`
+	ExitNativeIP       *bool         `json:"exit_native_ip,omitempty"`
+	ExitRiskScore      *int          `json:"exit_risk_score,omitempty"`
+	ExitIsProxy        bool          `json:"exit_is_proxy,omitempty"`
+	ExitIsVPN          bool          `json:"exit_is_vpn,omitempty"`
+	ExitIntelSource    string        `json:"exit_intel_source,omitempty"`
+	ExitASN                string        `json:"exit_asn,omitempty"`
+	ExitClass              string        `json:"exit_class,omitempty"` // "residential" | "clean" | "hosting" | "high_risk" | "unknown"
+	BlockHostingASN        bool          `json:"block_hosting_asn,omitempty"`
+	LockStandardResolution bool          `json:"lock_standard_resolution,omitempty"`
+	HostNativeBrowser      bool          `json:"host_native_browser,omitempty"`
+	Timezone               string        `json:"timezone,omitempty"`
 	BrowserLanguage    string        `json:"browser_language,omitempty"`
 	ConcurrentSessions int           `json:"concurrent_sessions"`
 	GeneratedAt        time.Time     `json:"generated_at"`
@@ -148,6 +158,54 @@ func primaryLangCode(tag string) string {
 	return strings.ToLower(parts[0])
 }
 
+func browserHasSecurityFault(evidence string) bool {
+	for _, marker := range []string{
+		"WebRTC",
+		"QUIC",
+		"本地防泄露代理",
+		"本地 DNS",
+		"Electron",
+		"自动化标记",
+	} {
+		if strings.Contains(evidence, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnsupportedRegionEvidence(evidence string) bool {
+	for _, marker := range []string{
+		"中国大陆",
+		"大陆出口",
+		"不支持地区",
+		"暂不支持",
+		"不受支持",
+		"受限地区",
+	} {
+		if strings.Contains(evidence, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHostingBlockEvidence(evidence string) bool {
+	for _, marker := range []string{
+		"数据中心",
+		"云厂商",
+		"云服务器",
+		"云主机",
+		"机房",
+		"拦截机房",
+	} {
+		if strings.Contains(evidence, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) countActiveClaudeSessions() int {
 	if s.deps.Terminal == nil {
 		return 0
@@ -165,14 +223,23 @@ func (s *Service) countActiveClaudeSessions() int {
 	return count
 }
 
-func (s *Service) activeManagedProvider() (name, targetKind, networkMode string, active bool) {
+func isAnthropicOfficialURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return host == "api.anthropic.com" || strings.HasSuffix(host, ".anthropic.com")
+}
+
+func (s *Service) activeManagedProvider() (name, baseURL, targetKind, networkMode string, active bool) {
 	prof := s.profile()
 	if prof == "" {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	raw, err := os.ReadFile(filepath.Join(prof, "claude-providers.json"))
 	if err != nil {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	var rec struct {
 		ActiveMode       string `json:"active_mode"`
@@ -180,15 +247,16 @@ func (s *Service) activeManagedProvider() (name, targetKind, networkMode string,
 		Providers        []struct {
 			ID          string `json:"id"`
 			Name        string `json:"name"`
+			BaseURL     string `json:"base_url"`
 			TargetKind  string `json:"target_kind"`
 			NetworkMode string `json:"network_mode"`
 		} `json:"providers"`
 	}
 	if json.Unmarshal(raw, &rec) != nil {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if rec.ActiveMode != "provider" || strings.TrimSpace(rec.ActiveProviderID) == "" {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	for _, p := range rec.Providers {
 		if p.ID == rec.ActiveProviderID {
@@ -196,10 +264,10 @@ func (s *Service) activeManagedProvider() (name, targetKind, networkMode string,
 			if n == "" {
 				n = p.ID
 			}
-			return n, strings.TrimSpace(p.TargetKind), strings.TrimSpace(p.NetworkMode), true
+			return n, strings.TrimSpace(p.BaseURL), strings.TrimSpace(p.TargetKind), strings.TrimSpace(p.NetworkMode), true
 		}
 	}
-	return "", "", "", false
+	return "", "", "", "", false
 }
 
 func (s *Service) checkGuestAnthropicBaseURL(ctx context.Context) (customURL string) {
@@ -348,21 +416,54 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		exitIP = loc.IP
 	}
 	exitCountry := ""
+	exitRIRCountry := ""
+	var exitNativeIP *bool
+	var exitRiskScore *int
+	exitIsProxy := false
+	exitIsVPN := false
+	exitIntelSource := ""
 	exitASN := ""
 	exitTZ := ""
 	suggestedLang := ""
+	var exitIntel exitpolicy.IPIntel
 	if loc != nil {
 		exitCountry = strings.ToUpper(strings.TrimSpace(loc.CountryCode))
+		exitRIRCountry = strings.ToUpper(strings.TrimSpace(loc.RIRCountry))
+		exitNativeIP = loc.NativeIP
+		exitRiskScore = loc.RiskScore
+		exitIsProxy = loc.IsProxy
+		exitIsVPN = loc.IsVPN
+		exitIntelSource = strings.TrimSpace(loc.IntelSource)
 		exitASN = strings.TrimSpace(loc.ASN)
 		exitTZ = strings.TrimSpace(loc.Timezone)
 		suggestedLang = strings.TrimSpace(loc.SuggestedBrowserLanguage)
+		exitIntel = exitpolicy.IPIntel{
+			IP:           exitIP,
+			CountryCode:  exitCountry,
+			RIRCountry:   exitRIRCountry,
+			NativeIP:     exitNativeIP,
+			ASN:          exitASN,
+			IsDatacenter: loc.IsDatacenter,
+			IsProxy:      exitIsProxy,
+			IsVPN:        exitIsVPN,
+			IsMobile:     loc.IsMobile,
+			RiskScore:    exitRiskScore,
+			Source:       exitIntelSource,
+		}
 	}
-	exitClass := classifyExitClass(exitASN)
+	exitClass, _ := exitpolicy.ClassifyExitClass(exitIntel, exitASN)
+	if exitClass == "unknown" && exitASN != "" {
+		exitClass = classifyExitClass(exitASN)
+	}
 	vmRunning := s.vmRunning()
 
 	var alerts []ArmorAlert
 	offlineNoProxy := s.profile() != "" && cfg.RequireManagedProxy(s.profile()) != nil && report == nil && exitIP == ""
-	managedProviderName, managedProviderTarget, _, managedProviderActive := s.activeManagedProvider()
+	managedProviderName, managedProviderBaseURL, managedProviderTarget, managedProviderNetwork, managedProviderActive := s.activeManagedProvider()
+	managedProviderIsCloud := managedProviderActive && managedProviderTarget == "cloud"
+	managedProviderCloudDirect := managedProviderIsCloud && managedProviderNetwork != "proxy"
+	managedProviderAnthropicDirect := managedProviderIsCloud && isAnthropicOfficialURL(managedProviderBaseURL) &&
+		(managedProviderNetwork == "direct" || (offlineNoProxy && managedProviderNetwork != "proxy"))
 
 	var acctSummaries []core.AccountIsolationSummary
 	if s.deps.Accounts != nil {
@@ -385,15 +486,28 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	if offlineLocalMode {
 		if managedProviderActive {
 			scoringMode = "local_provider"
-			if managedProviderTarget == "host_loopback" {
-				modeLabel = "本机自定义供应商模式"
+			if managedProviderIsCloud {
+				if managedProviderNetwork == "proxy" {
+					modeLabel = "自定义供应商待配代理模式"
+				} else {
+					modeLabel = "云端供应商直连模式"
+				}
 			} else {
-				modeLabel = "自定义供应商离线模式"
+				modeLabel = "本机自定义供应商模式"
 			}
 		} else {
 			scoringMode = "offline"
 			modeLabel = "离线隔离模式"
 		}
+	}
+	if managedProviderAnthropicDirect {
+		alerts = append(alerts, ArmorAlert{
+			Code:        "anthropic_api_direct_host_ip",
+			Severity:    "high",
+			Title:       "官方接口未走代理",
+			Detail:      "当前供应商（" + managedProviderName + "）直连 Anthropic 官方域名，建议改为经代理出站",
+			ActionRoute: "providers",
+		})
 	}
 
 	// --- Layer A: Base Modules (60 pts max) ---
@@ -540,8 +654,8 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	baseModules = append(baseModules, ArmorModule{
 		ID:           "account_container",
 		Layer:        "base",
-		Title:        "账号独立环境隔离",
-		Description:  "每个账号拥有独立浏览器资料目录与独立隔离目录，互不共享缓存与凭据",
+		Title:        "账号独立隔离",
+		Description:  "独立浏览器资料与隔离目录，互不共享缓存与凭据",
 		EarnedPoints: a3Earned,
 		MaxPoints:    12,
 		Status:       a3Status,
@@ -552,26 +666,26 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	// A4: Host & Environment Sanitization (+12)
 	a4Earned := 12
 	a4Status := "active"
-	a4Evidence := "主工作区已脱敏为 ~/Workspace，设备标识独立，未发现宿主痕迹或第三方中转"
+	a4Evidence := "工作区路径已脱敏为 ~/Workspace，设备标识独立，未发现宿主痕迹"
 	if managedProviderActive {
-		a4Evidence = "主工作区已脱敏为 ~/Workspace，设备标识独立；当前通过宿主机单源安全桥接使用自定义供应商（" + managedProviderName + "），密钥不进入隔离环境"
+		a4Evidence = "工作区已脱敏为 ~/Workspace；当前通过本机桥接使用「" + managedProviderName + "」，密钥不进入隔离环境"
 	} else if customBase := s.checkGuestAnthropicBaseURL(ctx); customBase != "" {
 		a4Earned = 4
 		a4Status = "warning"
-		a4Evidence = "检测到隔离环境内设置了非官方 API 地址，建议保持直连 Anthropic 官方服务"
+		a4Evidence = "检测到环境内配置了非官方 ANTHROPIC_BASE_URL"
 		alerts = append(alerts, ArmorAlert{
 			Code:        "custom_anthropic_base_url",
 			Severity:    "high",
-			Title:       "检测到非官方 API 入口地址",
-			Detail:      "隔离环境内配置了自定义 ANTHROPIC_BASE_URL，混用第三方中转可能触发账号风控。",
+			Title:       "检测到自定义 API 地址",
+			Detail:      "隔离环境内配置了非官方 ANTHROPIC_BASE_URL，建议保持直连官方服务",
 			ActionRoute: "safety",
 		})
 	}
 	baseModules = append(baseModules, ArmorModule{
 		ID:           "host_sanitization",
 		Layer:        "base",
-		Title:        "宿主与环境脱敏",
-		Description:  "隐藏宿主机真实路径、清除宿主痕迹，并校验官方 API 连接纯净度",
+		Title:        "宿主信息脱敏",
+		Description:  "隐藏宿主机真实路径，校验官方 API 连接纯净度",
 		EarnedPoints: a4Earned,
 		MaxPoints:    12,
 		Status:       a4Status,
@@ -580,37 +694,54 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	})
 
 	// A5: Browser Baseline Stealth (+8)
+	hostNativeBrowser := s.isHostBrowserMode()
 	a5Earned := 8
 	a5Status := "active"
-	a5Evidence := "独立 Linux 浏览器渲染环境、完整多语种字体与标准音频设备已就绪"
+	a5Evidence := "独立 Linux 渲染环境、多语种字体与标准音频已就绪"
+	if hostNativeBrowser {
+		a5Evidence = "宿主机原生隔离浏览器已就绪（Metal GPU、完整系统字体、独立分区）"
+	}
 	if chk, ok := findReportCheck(report, "browser_settings"); ok {
 		switch chk.State {
 		case cage.CheckFailed:
-			a5Earned = 2
-			a5Status = "warning"
-			a5Evidence = "浏览器环境一致性检测未通过：" + chk.Evidence
-			alerts = append(alerts, ArmorAlert{
-				Code:        "browser_settings_mismatch",
-				Severity:    "warning",
-				Title:       "浏览器时区或语言与系统设置不一致",
-				Detail:      a5Evidence,
-				ActionRoute: "settings",
-			})
+			if browserHasSecurityFault(chk.Evidence) {
+				a5Earned = 0
+				a5Status = "fault"
+				a5Evidence = "浏览器防泄露自检未通过：" + chk.Evidence
+				alerts = append(alerts, ArmorAlert{
+					Code:        "browser_leak_or_automation",
+					Severity:    "high",
+					Title:       "浏览器隔离自检异常",
+					Detail:      a5Evidence,
+					ActionRoute: "safety",
+				})
+			} else {
+				a5Earned = 2
+				a5Status = "warning"
+				a5Evidence = "浏览器时区或语言不一致：" + chk.Evidence
+				alerts = append(alerts, ArmorAlert{
+					Code:        "browser_settings_mismatch",
+					Severity:    "warning",
+					Title:       "浏览器时区或语言不一致",
+					Detail:      a5Evidence,
+					ActionRoute: "settings",
+				})
+			}
 		case cage.CheckUnknown:
 			a5Earned = 5
 			a5Status = "partial"
-			a5Evidence = "浏览器环境一致性尚未完成实测：" + chk.Evidence
+			a5Evidence = "浏览器环境尚未完成实测：" + chk.Evidence
 		}
 	} else if gate == nil && report == nil && !vmRunning {
 		a5Earned = 6
 		a5Status = "partial"
-		a5Evidence = "隔离环境尚未启动，启动后将校验浏览器时区、语言与系统一致性"
+		a5Evidence = "启动环境后将自动核验浏览器时区与语言"
 	}
 	baseModules = append(baseModules, ArmorModule{
 		ID:           "browser_stealth",
 		Layer:        "base",
-		Title:        "浏览器原生环境一致性",
-		Description:  "标准桌面窗口模式、关闭自动化特征标记、完整多语种字体与标准音频环境",
+		Title:        "浏览器原生环境",
+		Description:  "标准窗口模式，关闭自动化标记，完整字体与音频环境",
 		EarnedPoints: a5Earned,
 		MaxPoints:    8,
 		Status:       a5Status,
@@ -626,6 +757,8 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	b1Earned := 0
 	b1Status := "available"
 	b1NotApplicable := false
+	b1Action := ""
+	b1ActionLabel := ""
 	b1Evidence := "尚未探测到有效出口 IP，启动并连接代理后自动评分"
 	if offlineLocalMode {
 		b1Max = 0
@@ -633,7 +766,13 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		b1Status = "not_applicable"
 		b1NotApplicable = true
 		if managedProviderActive {
-			b1Evidence = "当前使用自定义供应商桥接且尚未配置代理节点，隔离环境无外网出口暴露，本项不参与扣分；如需登录官方订阅可前往「设置 → 网络与代理」配置节点"
+			if managedProviderCloudDirect {
+				b1Evidence = "当前云端供应商（" + managedProviderName + "）由宿主机直连上游接口（未使用托管代理）；隔离环境本身仍无直接外网出口暴露，如需隐藏宿主机出口 IP 可前往「设置 → 网络与代理」配置节点，并在「设置 → 模型供应商」将出站方式改为「经代理」"
+			} else if managedProviderIsCloud && managedProviderNetwork == "proxy" {
+				b1Evidence = "当前云端供应商已设置为强制经托管代理访问，但尚未配置代理节点，所有上游请求均已安全拦截；前往「设置 → 网络与代理」配置节点后即可连通"
+			} else {
+				b1Evidence = "当前使用本机自定义供应商桥接且尚未配置代理节点，隔离环境无外网出口暴露，本项不参与扣分；如需登录官方订阅可前往「设置 → 网络与代理」配置节点"
+			}
 		} else {
 			b1Evidence = "尚未配置代理节点（当前离线隔离模式），隔离环境无外网出口暴露，本项不参与扣分；如需登录官方订阅可前往「设置 → 网络与代理」配置并应用节点"
 		}
@@ -641,52 +780,154 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		if offlineNoProxy {
 			b1Evidence = "尚未配置代理节点（当前离线隔离模式）；前往「设置 → 网络与代理」配置并应用节点后自动评分"
 		}
-		exitRestricted := false
+		exitChk, hasExitChk := findReportCheck(report, "exit_consistency")
+		exitChkFailed := hasExitChk && exitChk.State == cage.CheckFailed
+		exitChkIsHostingBlock := exitChkFailed && isHostingBlockEvidence(exitChk.Evidence)
+		// If the cached exit_consistency check only failed because of a previously enabled
+		// BlockHostingASN rule that has since been turned off, ignore that stale failure.
+		if exitChkIsHostingBlock && !prefs.BlockHostingASN {
+			exitChkFailed = false
+		}
+		repChk, hasRepChk := findReportCheck(report, "third_party_reputation")
+		repChkCriticalFail := hasRepChk && repChk.Critical && repChk.State == cage.CheckFailed
+
+		exitRegionUnsupported := false
 		if exitCountry != "" {
 			if _, unsupported := exitpolicy.UnsupportedCountryReason(exitCountry); unsupported {
-				exitRestricted = true
+				exitRegionUnsupported = true
 			}
 		}
-		if chk, ok := findReportCheck(report, "exit_consistency"); ok && chk.State == cage.CheckFailed {
-			exitRestricted = true
+		if exitChkFailed && isUnsupportedRegionEvidence(exitChk.Evidence) {
+			exitRegionUnsupported = true
 		}
-		if exitRestricted {
+
+		hostingBlockedByPolicy := prefs.BlockHostingASN && (exitClass == "hosting" || exitChkIsHostingBlock || (repChkCriticalFail && exitClass != "high_risk"))
+
+		if exitRegionUnsupported {
 			b1Earned = 0
 			b1Status = "warning"
-			b1Evidence = "当前出口位于 Claude 暂不支持的地区（" + exitCountry + "），请切换至美 / 日 / 新 / 英等支持地区"
+			if exitCountry != "" {
+				b1Evidence = "当前出口位于 Claude 暂不支持的地区（" + exitCountry + "），请切换至美、日、新、英等地区"
+			} else if strings.TrimSpace(exitChk.Evidence) != "" {
+				b1Evidence = strings.TrimSpace(exitChk.Evidence)
+			} else {
+				b1Evidence = "当前出口位于 Claude 暂不支持的地区，请切换至美、日、新、英等地区"
+			}
 			alerts = append(alerts, ArmorAlert{
 				Code:        "unsupported_exit_region",
 				Severity:    "high",
-				Title:       "当前出口地区不受 Claude 支持",
+				Title:       "出口地区暂不支持",
+				Detail:      b1Evidence,
+				ActionRoute: "proxy",
+			})
+		} else if hostingBlockedByPolicy {
+			b1Earned = 0
+			b1Status = "warning"
+			b1Action = "disable_hosting_shield"
+			b1ActionLabel = "关闭机房拦截"
+			hostParts := make([]string, 0, 2)
+			if exitCountry != "" {
+				hostParts = append(hostParts, exitCountry+" 机房")
+			} else {
+				hostParts = append(hostParts, "机房出口")
+			}
+			if exitASN != "" {
+				hostParts = append(hostParts, exitASN)
+			}
+			hostDesc := strings.Join(hostParts, " · ")
+			b1Evidence = "外网已暂停（" + hostDesc + "），可切换原生或住宅节点，或关闭机房拦截"
+			alerts = append(alerts, ArmorAlert{
+				Code:        "hosting_exit_blocked",
+				Severity:    "high",
+				Title:       "机房出口已拦截",
+				Detail:      b1Evidence,
+				ActionRoute: "proxy",
+				ApplyAction: "disable_hosting_shield",
+				ApplyLabel:  "关闭机房拦截",
+			})
+		} else if exitChkFailed {
+			b1Earned = 0
+			b1Status = "warning"
+			b1Evidence = strings.TrimSpace(exitChk.Evidence)
+			if b1Evidence == "" {
+				b1Evidence = "当前出口未通过规则校验，请核对节点与出口策略"
+			}
+			alerts = append(alerts, ArmorAlert{
+				Code:        "exit_policy_mismatch",
+				Severity:    "high",
+				Title:       "出口校验未通过",
 				Detail:      b1Evidence,
 				ActionRoute: "proxy",
 			})
 		} else if exitIP != "" {
 			b1Earned = 4 // Supported region + non-Tor + consistent
+			isBroadcast := exitNativeIP != nil && !*exitNativeIP
+			nativeTag := ""
+			if exitNativeIP != nil {
+				if *exitNativeIP {
+					nativeTag = "原生 IP（RDAP=" + exitRIRCountry + "）"
+				} else {
+					nativeTag = "广播 IP（RDAP=" + exitRIRCountry + "→" + exitCountry + "）"
+				}
+			}
+			riskTag := ""
+			if exitRiskScore != nil {
+				riskTag = "，风险分 " + itoa(*exitRiskScore)
+			}
 			switch exitClass {
+			case "high_risk":
+				b1Earned = 0
+				b1Status = "fault"
+				b1Evidence = "命中高风险共享代理特征（" + exitASN + riskTag + "），建议立即更换纯净节点"
+				highRiskAlert := ArmorAlert{
+					Code:        "high_risk_exit_ip",
+					Severity:    "high",
+					Title:       "高风险共享出口",
+					Detail:      b1Evidence,
+					ActionRoute: "proxy",
+				}
+				if prefs.BlockHostingASN {
+					b1Action = "disable_hosting_shield"
+					b1ActionLabel = "关闭机房拦截"
+					highRiskAlert.ApplyAction = "disable_hosting_shield"
+					highRiskAlert.ApplyLabel = "关闭机房拦截"
+				}
+				alerts = append(alerts, highRiskAlert)
 			case "residential":
-				b1Earned = 12
-				b1Status = "active"
-				b1Evidence = "支持地区（" + exitCountry + "），出口路径一致，住宅 / ISP 纯净出口（" + exitASN + "）"
+				if isBroadcast {
+					b1Earned = 10
+					b1Status = "partial"
+					b1Evidence = exitCountry + " · " + nativeTag + "住宅出口（" + exitASN + riskTag + "）"
+				} else {
+					b1Earned = 12
+					b1Status = "active"
+					b1Evidence = exitCountry + " · " + nativeTag + "住宅出口（" + exitASN + riskTag + "）"
+				}
 			case "clean":
-				b1Earned = 8
-				b1Status = "partial"
-				b1Evidence = "支持地区（" + exitCountry + "），非机房原生出口（" + exitASN + "）；切换住宅出口可再 +4 分"
+				if isBroadcast {
+					b1Earned = 6
+					b1Status = "partial"
+					b1Evidence = exitCountry + " · " + nativeTag + "非机房出口（" + exitASN + riskTag + "）"
+				} else {
+					b1Earned = 8
+					b1Status = "partial"
+					b1Evidence = exitCountry + " · 非机房原生出口（" + exitASN + riskTag + "）"
+				}
 			case "hosting":
 				b1Earned = 4
 				b1Status = "partial"
-				b1Evidence = "支持地区（" + exitCountry + "）且出口一致，当前为机房 / 云主机段（" + exitASN + "）；更换原生或住宅出口可再 +4 至 8 分"
+				b1Evidence = exitCountry + " 机房出口（" + exitASN + riskTag + "），稳定性弱于原生或住宅节点"
 				alerts = append(alerts, ArmorAlert{
 					Code:        "hosting_exit_ip",
 					Severity:    "warning",
-					Title:       "当前出口属于机房 / 数据中心段",
-					Detail:      "机房出口仍可正常使用，但抗风控稳定性弱于原生或住宅出口；可在代理面板中筛选更优节点。",
+					Title:       "当前为机房出口",
+					Detail:      "可正常使用，稳定性弱于原生或住宅节点",
 					ActionRoute: "proxy",
 				})
 			default:
 				b1Earned = 4
 				b1Status = "partial"
-				b1Evidence = "出口已连通（" + exitIP + "），在代理面板完成纯净度体检即可验证原生 / 住宅属性"
+				b1Evidence = "出口已连通（" + exitIP + "），可运行纯净度检测确认属性"
 			}
 		}
 	}
@@ -701,6 +942,8 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		NotApplicable: b1NotApplicable,
 		Evidence:      b1Evidence,
 		ActionRoute:   "proxy",
+		ApplyAction:   b1Action,
+		ApplyLabel:    b1ActionLabel,
 	})
 
 	// B2: Timezone & Locale Alignment (+8 online; +4 in offline/local-provider mode)
@@ -710,49 +953,49 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	b2Evidence := ""
 	b2Action := ""
 	b2ActionLabel := ""
-	b2Desc := "避开受限地区时区切安全东八区（+4 分）或跟随出口时区（+6 分），浏览器语言同步地区（+2 分）"
+	b2Desc := "避开受限地区时区（或开启「自动时区」跟随出口），并使「网页语言」与出口地区一致"
 	tz := strings.TrimSpace(cfg.Timezone)
 	if offlineLocalMode {
 		b2Max = 4
-		b2Desc = "离线或本机桥接模式下只需避开受限地区时区即可满分（+4 分）；配置外网代理后可自动对齐出口时区与语言"
+		b2Desc = "离线或本机桥接模式下只需避开受限地区时区；配置外网代理后可自动对齐出口时区与网页语言"
 		switch {
 		case tz == "":
 			b2Earned = 0
 			b2Status = "warning"
 			b2Action = "safe_east_eight"
-			b2ActionLabel = "一键切安全东八区（+4 分）"
-			b2Evidence = "尚未设置隔离环境时区，一键切换为同样 UTC+8 的 Asia/Singapore 可立即获得 +4 分"
+			b2ActionLabel = "切换至安全东八区"
+			b2Evidence = "尚未设置隔离环境时区，一键切换为同样 UTC+8 的 Asia/Singapore 即可避开受限地区特征"
 			alerts = append(alerts, ArmorAlert{
 				Code:        "missing_timezone",
 				Severity:    "warning",
-				Title:       "尚未设置隔离环境时区",
-				Detail:      "建议设置明确的 IANA 时区，可一键切换至同为东八区的 Asia/Singapore（+4 分）。",
+				Title:       "未设置环境时区",
+				Detail:      "建议切换至同为东八区的 Asia/Singapore",
 				ActionRoute: "settings",
 				ApplyAction: "safe_east_eight",
-				ApplyLabel:  "切换至安全东八区",
+				ApplyLabel:  "切至安全东八区",
 			})
 		case mainlandRiskTimezones[tz]:
 			b2Earned = 0
 			b2Status = "warning"
 			b2Action = "safe_east_eight"
-			b2ActionLabel = "一键切安全东八区（+4 分）"
-			b2Evidence = "当前环境时区为 " + tz + "，切换为同样 UTC+8 的 Asia/Singapore 可零体感差异获得 +4 分"
+			b2ActionLabel = "切至安全东八区"
+			b2Evidence = "当前时区为 " + tz + "，建议切换至同为东八区的 Asia/Singapore"
 			alerts = append(alerts, ArmorAlert{
 				Code:        "mainland_timezone",
 				Severity:    "warning",
-				Title:       "检测到中国大陆时区（" + tz + "）",
-				Detail:      "浏览器时区特征会随页面脚本暴露；可一键切换至同为东八区的 Asia/Singapore（+4 分）。",
+				Title:       "时区位于受限地区（" + tz + "）",
+				Detail:      "建议切换至同为东八区的 Asia/Singapore",
 				ActionRoute: "settings",
 				ApplyAction: "safe_east_eight",
-				ApplyLabel:  "切换至安全东八区",
+				ApplyLabel:  "切至安全东八区",
 			})
 		default:
 			b2Earned = 4
 			b2Status = "active"
 			if prefs.AutoTimezone {
-				b2Evidence = "当前时区 " + tz + " 已避开受限地区（+4 分）；已开启自动时区，配置代理后将自动跟随出口时区与语言"
+				b2Evidence = "当前时区 " + tz + " 已避开受限地区；已开启「自动时区」，配置代理后将自动跟随出口时区"
 			} else {
-				b2Evidence = "当前时区 " + tz + " 已避开受限地区（+4 分）；当前无外网出口，无需对齐出口地区语言"
+				b2Evidence = "当前时区 " + tz + " 已避开受限地区；当前无外网出口，无需对齐出口地区语言"
 			}
 		}
 	} else {
@@ -773,62 +1016,77 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		case tz == "":
 			b2Status = "warning"
 			b2Action = "safe_east_eight"
-			b2ActionLabel = "一键切安全东八区（+4 分）"
-			b2Evidence = "尚未设置隔离环境时区，切换为同样 UTC+8 的 Asia/Singapore 可立即获得 +4 分"
+			b2ActionLabel = "切至安全东八区"
+			b2Evidence = "尚未设置环境时区，可切至同为东八区的 Asia/Singapore"
 			alerts = append(alerts, ArmorAlert{
 				Code:        "missing_timezone",
 				Severity:    "warning",
-				Title:       "尚未设置隔离环境时区",
-				Detail:      "建议设置明确的 IANA 时区，可一键切换至同为东八区的 Asia/Singapore（+4 分），或配置代理后跟随出口 IP 时区。",
+				Title:       "未设置环境时区",
+				Detail:      "建议切换至 Asia/Singapore 或开启自动时区",
 				ActionRoute: "settings",
 				ApplyAction: "safe_east_eight",
-				ApplyLabel:  "切换至安全东八区",
+				ApplyLabel:  "切至安全东八区",
 			})
 		case mainlandRiskTimezones[tz]:
 			b2Status = "warning"
 			b2Action = "safe_east_eight"
-			b2ActionLabel = "一键切安全东八区（+4 分）"
-			b2Evidence = "当前环境时区为 " + tz + "，切换为同样 UTC+8 的 Asia/Singapore 可零体感差异获得 +4 分"
+			b2ActionLabel = "切至安全东八区"
+			b2Evidence = "当前时区为 " + tz + "，建议切换至同为东八区的 Asia/Singapore"
 			alerts = append(alerts, ArmorAlert{
 				Code:        "mainland_timezone",
 				Severity:    "warning",
-				Title:       "检测到中国大陆时区（" + tz + "）",
-				Detail:      "浏览器时区特征会随页面脚本暴露；可一键切换至同为东八区的 Asia/Singapore（+4 分），或跟随出口 IP 时区（+6 分）。",
+				Title:       "时区位于受限地区（" + tz + "）",
+				Detail:      "建议切换至同为东八区的 Asia/Singapore 或开启自动时区",
 				ActionRoute: "settings",
 				ApplyAction: "safe_east_eight",
-				ApplyLabel:  "切换至安全东八区",
+				ApplyLabel:  "切至安全东八区",
 			})
 		case b2Earned >= 8:
 			b2Status = "active"
-			b2Evidence = "已严格对齐出口时区（" + tz + "）与浏览器语言（" + cfg.BrowserLanguage + "）"
+			b2Evidence = "已对齐出口时区（" + tz + "）与网页语言（" + cfg.BrowserLanguage + "）"
 		case tzPts < 6:
 			b2Status = "partial"
 			if !prefs.AutoTimezone && exitTZ != "" {
 				b2Action = "follow_exit_timezone"
-				b2ActionLabel = "跟随出口时区（+2 分）"
-				b2Evidence = "当前时区 " + tz + " 已避开受限地区（+" + itoa(tzPts) + " 分）；升级跟随出口时区（" + exitTZ + "）与语言最高可得 +8 分"
+				b2ActionLabel = "开启自动时区"
+				b2Evidence = "当前时区 " + tz + "，开启自动时区即可跟随出口（" + exitTZ + "）"
 			} else if prefs.AutoTimezone && exitTZ == "" {
-				b2Evidence = "当前时区 " + tz + " 已避开受限地区（+" + itoa(tzPts) + " 分）；已开启自动时区，完成代理出口探测后自动对齐"
+				b2Evidence = "当前时区 " + tz + "，已开启自动时区，探测出口后自动对齐"
 			} else if prefs.AutoTimezone && exitTZ != "" {
-				b2Evidence = "当前时区 " + tz + " 尚未同步至新出口时区（" + exitTZ + "）；请在「设置 → 语言与时区」重新应用或重启环境生效"
+				b2Evidence = "当前时区 " + tz + " 尚未同步至出口时区（" + exitTZ + "）"
 			} else {
-				b2Evidence = "当前时区 " + tz + " 已避开受限地区（+" + itoa(tzPts) + " 分）；完成代理出口探测后可升级跟随出口时区与语言"
+				b2Evidence = "当前时区 " + tz + "，完成出口探测后可开启自动时区"
+			}
+			if exitTZ != "" && tz != exitTZ {
+				applyLbl := ""
+				if b2Action == "follow_exit_timezone" {
+					applyLbl = "开启自动时区"
+				}
+				alerts = append(alerts, ArmorAlert{
+					Code:        "timezone_exit_mismatch",
+					Severity:    "warning",
+					Title:       "环境时区与出口不一致",
+					Detail:      "当前 " + tz + "，出口为 " + exitTZ + "，建议开启自动时区",
+					ActionRoute: "settings",
+					ApplyAction: b2Action,
+					ApplyLabel:  applyLbl,
+				})
 			}
 		default:
 			b2Status = "partial"
 			if suggestedLang != "" {
 				b2Action = "sync_browser_language"
-				b2ActionLabel = "同步出口语言（+2 分）"
-				b2Evidence = "时区已对齐出口（" + tz + "，+6 分）；同步浏览器语言至 " + suggestedLang + " 可再 +2 分"
+				b2ActionLabel = "同步网页语言"
+				b2Evidence = "时区已对齐（" + tz + "），可将网页语言同步为 " + suggestedLang
 			} else {
-				b2Evidence = "时区已对齐出口（" + tz + "，+6 分）；暂未获取到出口地区推荐语言，完成连通检测后可同步"
+				b2Evidence = "时区已对齐（" + tz + "），等待获取出口推荐语言"
 			}
 		}
 	}
 	upgradeModules = append(upgradeModules, ArmorModule{
 		ID:           "timezone_locale",
 		Layer:        "upgrade",
-		Title:        "时区与地域一致",
+		Title:        "时区与语言",
 		Description:  b2Desc,
 		EarnedPoints: b2Earned,
 		MaxPoints:    b2Max,
@@ -858,12 +1116,25 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			ActionRoute: "accounts",
 		})
 	}
+	sharedExitWarn := ""
+	if !offlineLocalMode && s.deps.Accounts != nil {
+		if sharedWarn := strings.TrimSpace(s.deps.Accounts.EvaluateSharedExitWarningForAccounts()); sharedWarn != "" {
+			sharedExitWarn = sharedWarn
+			alerts = append(alerts, ArmorAlert{
+				Code:        "shared_exit_accounts",
+				Severity:    "warning",
+				Title:       "多个账号共用同一出口",
+				Detail:      sharedWarn,
+				ActionRoute: "accounts",
+			})
+		}
+	}
 	if !offlineLocalMode && concurrentSessions > 5 {
 		alerts = append(alerts, ArmorAlert{
 			Code:        "high_concurrent_sessions",
 			Severity:    "warning",
-			Title:       "单出口并发 Claude 会话过多（" + itoa(concurrentSessions) + " 个）",
-			Detail:      "建议控制同一出口 IP 下并发 Claude 终端 / 扩展会话不超过 5 个，避免触发并发速率风控。",
+			Title:       "并发会话偏多（" + itoa(concurrentSessions) + " 个）",
+			Detail:      "建议单出口并发 Claude 会话控制在 5 个以内",
 			ActionRoute: "accounts",
 		})
 	}
@@ -888,7 +1159,7 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			b3HealthPts = 0
 		}
 		b3BindPts := 0
-		if activeAccts > 0 && boundAccts == activeAccts {
+		if activeAccts > 0 && boundAccts == activeAccts && sharedExitWarn == "" {
 			b3BindPts = 4
 		}
 		b3Earned = b3HealthPts + b3BindPts
@@ -896,20 +1167,23 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		if b3HealthPts == 0 {
 			b3Status = "warning"
 			b3Evidence = "检测到出口异常记录或并发会话偏高，请查看顶部风险提醒"
+		} else if sharedExitWarn != "" {
+			b3Status = "warning"
+			b3Evidence = "检测到多个启用账号共用同一出口节点，存在关联连坐风控；请为各账号绑定互不重复的专属出口节点"
 		} else if b3BindPts == 4 {
 			b3Status = "active"
 			b3Evidence = "出口记录正常，且已为启用账号绑定专属出口节点（后端强制校验）"
 		} else if activeAccts == 0 {
-			b3Evidence += "；登录官方 Claude 账号后可为其绑定专属固定出口节点（+4 分）"
+			b3Evidence += "；登录官方 Claude 账号后可为其绑定专属固定出口节点"
 		} else {
-			b3Evidence += "；为账号绑定专属固定出口节点可再 +4 分"
+			b3Evidence += "；建议为启用账号绑定专属固定出口节点"
 		}
 	}
 	upgradeModules = append(upgradeModules, ArmorModule{
 		ID:            "account_exit_escort",
 		Layer:         "upgrade",
-		Title:         "账号与出口协同防护",
-		Description:   "出口记录正常且并发不超过 5 个会话（+4 分），为账号绑定专属固定出口节点（+4 分）",
+		Title:         "账号独立出口",
+		Description:   "出口记录正常且为启用账号绑定专属固定节点",
 		EarnedPoints:  b3Earned,
 		MaxPoints:     b3Max,
 		Status:        b3Status,
@@ -918,25 +1192,32 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		ActionRoute:   "accounts",
 	})
 
-	// B4: Display & Hardware Realism (+4 on Apple Silicon VZ)
+	// B4: Display & Hardware Realism (+4 on Apple Silicon VZ; auto +4/4 in host-native mode)
 	const b4Max = 4
-	const b4Desc = "锁定标准 1920×1080 窗口分辨率（+4 分；Apple Silicon 底层虚拟化不开放硬件标识自定义）"
+	b4Desc := "锁定 1920×1080 标准分辨率以减少虚拟窗口尺寸差异"
 	b4Earned := 0
 	b4Status := "available"
 	b4Action := "lock_standard_resolution"
-	b4ActionLabel := "开启 1920×1080 锁定（+4 分）"
-	b4Evidence := "当前为窗口自适应清晰模式；开启「锁定标准 1920×1080 分辨率」可立即 +4 分"
-	if prefs.LockStandardResolution {
+	b4ActionLabel := "锁定 1920×1080"
+	b4Evidence := "当前为窗口自适应模式，可锁定 1920×1080 标准分辨率"
+	if hostNativeBrowser {
+		b4Desc = "宿主机原生浏览器已使用真实 Metal GPU 与原生桌面分辨率"
 		b4Earned = 4
 		b4Action = ""
 		b4ActionLabel = ""
 		b4Status = "active"
-		b4Evidence = "已锁定标准 1920×1080 分辨率与标准窗口边框（+4 / 4 分）；Apple Silicon 底层虚拟化不计硬件标识分"
+		b4Evidence = "已启用宿主机原生隔离浏览器（真实 Metal GPU 与原生视口）"
+	} else if prefs.LockStandardResolution {
+		b4Earned = 4
+		b4Action = ""
+		b4ActionLabel = ""
+		b4Status = "active"
+		b4Evidence = "已锁定 1920×1080 标准分辨率"
 	}
 	upgradeModules = append(upgradeModules, ArmorModule{
 		ID:           "display_hardware",
 		Layer:        "upgrade",
-		Title:        "显示与硬件环境拟真",
+		Title:        "显示与硬件环境",
 		Description:  b4Desc,
 		EarnedPoints: b4Earned,
 		MaxPoints:    b4Max,
@@ -961,8 +1242,8 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		alerts = append(alerts, ArmorAlert{
 			Code:        "git_secret_leak",
 			Severity:    "high",
-			Title:       "已授权项目发现 " + itoa(secretFindings) + " 项密钥 / 凭据泄露隐患",
-			Detail:      "项目 .env 或 .git/config 存在明文密钥、令牌或认证头，即使覆写虚拟 Git 身份仍可被隔离环境读取，建议移除或隔离。",
+			Title:       "项目存在 " + itoa(secretFindings) + " 项凭据泄露隐患",
+			Detail:      ".env 或 .git/config 含明文密钥或令牌，建议移除或隔离",
 			ActionRoute: "projects",
 		})
 	} else if unmitigatedIdentity > 0 {
@@ -970,65 +1251,39 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		alerts = append(alerts, ArmorAlert{
 			Code:        "git_identity_leak",
 			Severity:    "warning",
-			Title:       "已授权项目发现 " + itoa(unmitigatedIdentity) + " 项宿主机 Git 身份隐患",
-			Detail:      "项目 .git/config 或提交历史含宿主机真实邮箱，可在项目设置中一键覆写隔离环境 Git 身份（不改宿主机原文件）。",
+			Title:       "项目含宿主机 Git 身份（" + itoa(unmitigatedIdentity) + " 项）",
+			Detail:      "可配置虚拟 Git 身份覆写，不修改宿主机原文件",
 			ActionRoute: "projects",
 		})
 	}
-	b5Max := 6
-	b5ShieldPts := 0
-	b5Action := "enable_hosting_shield"
-	b5ActionLabel := "开启严选出口过滤（+2 分）"
-	b5Desc := "只读保护项目 Git 钩子与配置且隐私体检无泄露隐患（+4 分），开启严选出口过滤（+2 分）"
-	if offlineLocalMode {
-		b5Max = 4
-		b5Action = ""
-		b5ActionLabel = ""
-		b5Desc = "只读保护项目 Git 钩子与配置且隐私体检无泄露隐患（+4 分）；当前无外网出口，暂不计机房出口过滤分"
-	} else if prefs.BlockHostingASN {
-		b5ShieldPts = 2
-		b5Action = ""
-		b5ActionLabel = ""
-	}
-	b5Earned := b5GitPts + b5ShieldPts
+	// B5: Project Privacy Guard (+4; intentionally decoupled from optional hosting-ASN hard-block)
+	const b5Max = 4
+	b5Desc := "只读保护项目 Git 钩子与配置，且隐私体检无密钥或宿主机身份泄露隐患"
+	b5Earned := b5GitPts
 	b5Status := "partial"
+	if effectiveGitFindings == 0 {
+		b5Status = "active"
+	}
 	b5Evidence := "项目 .git/hooks 与 .git/config 只读保护已生效"
 	if effectiveGitFindings == 0 {
 		if virtualGitOverride && identityFindings > 0 {
-			b5Evidence += "，已启用隔离环境 Git 身份覆写（+4 分；历史提交记录仍留存于原仓库）"
+			b5Evidence += "，已启用隔离环境虚拟 Git 身份覆写（历史提交记录仍留存于原仓库）"
 		} else {
-			b5Evidence += "，Git 隐私体检无隐患（+4 分）"
+			b5Evidence += "，Git 隐私体检无隐患"
 		}
 	} else {
-		b5Evidence += "，隐私体检发现 " + itoa(effectiveGitFindings) + " 项未处理隐患（+2 / 4 分）"
-	}
-	if offlineLocalMode {
-		if effectiveGitFindings == 0 {
-			b5Status = "active"
-		}
-		if prefs.BlockHostingASN {
-			b5Evidence += "；已预启用严选出口过滤，配置代理后自动生效"
-		}
-	} else if b5ShieldPts == 2 {
-		if effectiveGitFindings == 0 {
-			b5Status = "active"
-		}
-		b5Evidence += "，严选出口过滤已开启（+2 分）"
-	} else {
-		b5Evidence += "；开启严选出口过滤可再 +2 分"
+		b5Evidence += "，隐私体检发现 " + itoa(effectiveGitFindings) + " 项未处理隐患"
 	}
 	upgradeModules = append(upgradeModules, ArmorModule{
 		ID:           "project_guard",
 		Layer:        "upgrade",
-		Title:        "项目隐私与出口防护",
+		Title:        "项目隐私防护",
 		Description:  b5Desc,
 		EarnedPoints: b5Earned,
 		MaxPoints:    b5Max,
 		Status:       b5Status,
 		Evidence:     b5Evidence,
 		ActionRoute:  "projects",
-		ApplyAction:  b5Action,
-		ApplyLabel:   b5ActionLabel,
 	})
 
 	baseScore := 0
@@ -1071,7 +1326,11 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 
 	var platformNote string
 	if offlineLocalMode {
-		platformNote = "当前处于" + modeLabel + "（无外网出口且未登录官方订阅账号），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。"
+		if managedProviderCloudDirect {
+			platformNote = "当前处于" + modeLabel + "（未配置托管代理且未登录官方订阅账号，云端模型请求由宿主机桥接直连上游），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。"
+		} else {
+			platformNote = "当前处于" + modeLabel + "（无外网出口且未登录官方订阅账号），已自动排除不适用的外网代理与账号绑定项，当前模式满分为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。Apple Silicon 系统底层虚拟化不开放部分硬件标识自定义。"
+		}
 	} else {
 		platformNote = "Apple Silicon 系统底层虚拟化限制了部分硬件标识自定义，本机安全评分上限为 " + itoa(maxAchievable) + " 分（基础 " + itoa(baseMax) + " + 进阶 " + itoa(upgradeMax) + "）。"
 	}
@@ -1079,7 +1338,13 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	tagParts := []string{}
 	if offlineLocalMode {
 		if managedProviderActive {
-			tagParts = append(tagParts, "本机桥接")
+			if managedProviderCloudDirect {
+				tagParts = append(tagParts, "云端直连")
+			} else if managedProviderIsCloud && managedProviderNetwork == "proxy" {
+				tagParts = append(tagParts, "代理待配")
+			} else {
+				tagParts = append(tagParts, "本机桥接")
+			}
 		} else {
 			tagParts = append(tagParts, "离线隔离")
 		}
@@ -1092,6 +1357,8 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			classLabel = "原生"
 		case "hosting":
 			classLabel = "机房"
+		case "high_risk":
+			classLabel = "高危"
 		}
 		if classLabel != "" {
 			tagParts = append(tagParts, exitCountry+" "+classLabel)
@@ -1121,9 +1388,18 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		PlatformNote:       platformNote,
 		ExitIP:             exitIP,
 		ExitCountry:        exitCountry,
-		ExitASN:            exitASN,
-		ExitClass:          exitClass,
-		Timezone:           tz,
+		ExitRIRCountry:     exitRIRCountry,
+		ExitNativeIP:       exitNativeIP,
+		ExitRiskScore:      exitRiskScore,
+		ExitIsProxy:        exitIsProxy,
+		ExitIsVPN:          exitIsVPN,
+		ExitIntelSource:    exitIntelSource,
+		ExitASN:                exitASN,
+		ExitClass:              exitClass,
+		BlockHostingASN:        prefs.BlockHostingASN,
+		LockStandardResolution: prefs.LockStandardResolution,
+		HostNativeBrowser:      hostNativeBrowser,
+		Timezone:               tz,
 		BrowserLanguage:    cfg.BrowserLanguage,
 		ConcurrentSessions: concurrentSessions,
 		GeneratedAt:        now,
@@ -1165,36 +1441,49 @@ func (s *Service) handleApplyArmor(c *gin.Context) {
 	case "safe_east_eight":
 		prefs.AutoTimezone = false
 		cfg.Timezone = "Asia/Singapore"
-		msg = "已切换为安全东八区（Asia/Singapore，与北京时间一致）"
+		msg = "已切换为 Asia/Singapore（UTC+8）"
 	case "follow_exit_timezone":
 		prefs.AutoTimezone = true
 		if loc != nil && strings.TrimSpace(loc.Timezone) != "" {
 			cfg.Timezone = strings.TrimSpace(loc.Timezone)
 		}
-		msg = "已开启跟随出口 IP 时区"
+		msg = "已开启自动时区"
 	case "sync_browser_language":
 		if loc == nil || strings.TrimSpace(loc.SuggestedBrowserLanguage) == "" {
-			core.AbortError(c, http.StatusConflict, "尚未探测到出口地区推荐语言，请先完成代理连通检测")
+			core.AbortError(c, http.StatusConflict, "尚未获取到出口推荐语言，请先完成连通检测")
 			return
 		}
 		cfg.BrowserLanguage = strings.TrimSpace(loc.SuggestedBrowserLanguage)
 		if strings.TrimSpace(loc.SuggestedLocale) != "" {
 			cfg.Locale = strings.TrimSpace(loc.SuggestedLocale)
 		}
-		msg = "已同步浏览器语言为 " + cfg.BrowserLanguage
+		msg = "已将网页语言同步为 " + cfg.BrowserLanguage
 	case "lock_standard_resolution":
+		if s.isHostBrowserMode() {
+			report := s.BuildArmorReport(c.Request.Context())
+			c.JSON(http.StatusOK, ArmorApplyResponse{
+				Applied: true,
+				Message: "原生浏览器无需锁定虚拟分辨率",
+				Report:  report,
+			})
+			return
+		}
 		prefs.LockStandardResolution = enable
 		if enable {
-			msg = "已开启锁定标准 1920×1080 窗口分辨率"
+			msg = "已锁定 1920×1080 标准分辨率"
 		} else {
-			msg = "已切回窗口自适应清晰分辨率"
+			msg = "已恢复窗口自适应分辨率"
 		}
+	case "disable_hosting_shield":
+		enable = false
+		prefs.BlockHostingASN = false
+		msg = "已关闭机房出口拦截"
 	case "enable_hosting_shield":
 		prefs.BlockHostingASN = enable
 		if enable {
-			msg = "已开启严选出口过滤（主动拦截机房 / 数据中心出口）"
+			msg = "已开启机房出口拦截"
 		} else {
-			msg = "已关闭严选出口过滤"
+			msg = "已关闭机房出口拦截"
 		}
 	default:
 		core.AbortError(c, http.StatusBadRequest, "不支持的安全优化操作")
@@ -1224,7 +1513,7 @@ func (s *Service) handleApplyArmor(c *gin.Context) {
 		report := s.BuildArmorReport(c.Request.Context())
 		c.JSON(http.StatusOK, ArmorApplyResponse{
 			Applied: true,
-			Message: msg + "（正在后台重启隔离环境以应用变更，完成后将自动刷新安全评分）",
+			Message: msg + "，正在后台重启环境生效",
 			Report:  report,
 		})
 		return
@@ -1241,17 +1530,18 @@ func (s *Service) handleApplyArmor(c *gin.Context) {
 		defer s.deps.Runtime.OpUnlock()
 	}
 	if err := s.deps.Env.Apply(saved, false); err != nil {
-		// When toggling enable_hosting_shield, Env.Apply persists preferences first
-		// and then runs RunSafetyCheck(), which returns an authorization error if the
-		// current datacenter exit IP is immediately blocked by the newly enabled shield.
-		// Because the setting succeeded and is actively enforcing, return 200 + fresh report.
-		if strings.TrimSpace(req.Action) == "enable_hosting_shield" && oldPrefs.BlockHostingASN != enable && s.deps.Prefs.GetPreferences().BlockHostingASN == enable {
+		// When toggling hosting-ASN blocking, Env.Apply persists preferences first
+		// and then runs RunSafetyCheck(), which may return an authorization error if
+		// the current datacenter exit IP is blocked (or another unrelated check fails).
+		// Because the setting succeeded and is actively persisted, return 200 + fresh report.
+		action := strings.TrimSpace(req.Action)
+		if (action == "enable_hosting_shield" || action == "disable_hosting_shield") && oldPrefs.BlockHostingASN != enable && s.deps.Prefs.GetPreferences().BlockHostingASN == enable {
 			s.invalidateGitGuardCache()
 			s.publishSafety()
 			report := s.BuildArmorReport(c.Request.Context())
 			suffix := "（设置已生效，出口安全检测提示：" + err.Error() + "）"
 			if enable {
-				suffix = "（当前机房出口已被严选出口过滤拦截，请切换住宅或原生节点）"
+				suffix = "（当前机房出口已被「拦截机房 / VPN 出口」拦截，请切换原生 / 住宅节点或关闭拦截）"
 			}
 			c.JSON(http.StatusOK, ArmorApplyResponse{
 				Applied: true,

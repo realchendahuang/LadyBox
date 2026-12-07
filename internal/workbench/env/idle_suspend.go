@@ -122,6 +122,7 @@ func (s *Service) effectiveIdleSuspendTimeout() time.Duration {
 	// Read s.preferences outside s.idle.mu to strictly respect the leaf-lock invariant.
 	s.mu.Lock()
 	prefMinutes := s.preferences.IdleSuspendMinutes
+	prefExplicit := s.idleSuspendConfigured
 	s.mu.Unlock()
 
 	s.idle.mu.Lock()
@@ -144,6 +145,8 @@ func (s *Service) effectiveIdleSuspendTimeout() time.Duration {
 			prefMinutes = maxIdleSuspendMinutes
 		}
 		timeout = time.Duration(prefMinutes) * time.Minute
+	case prefExplicit:
+		timeout = 0
 	case s.idle.envCaptured:
 		timeout = s.idle.envTimeout
 	default:
@@ -341,6 +344,9 @@ func (s *Service) idleActiveReason(inIdleSuspendJob bool) string {
 
 	if s.deps.Terminals != nil && s.deps.Terminals.HasLiveTerminals() {
 		return "active_terminals"
+	}
+	if s.deps.HasActiveIDESessions != nil && s.deps.HasActiveIDESessions() {
+		return "active_ide_sessions"
 	}
 	if s.deps.Mobile != nil && (s.deps.Mobile.HasActiveTurns() || len(s.deps.Mobile.AccountActiveCounts()) > 0) {
 		return "active_mobile_turns"

@@ -309,10 +309,12 @@ const instantResumeGuestProbeScript = `set -euo pipefail
 export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 work_home="${CAGE_RESUME_ROOT:-}$1"
 browser_home="${CAGE_RESUME_ROOT:-}$2"
+headless="${CAGE_HEADLESS_VM:-0}"
 etc_dir="${CAGE_RESUME_ETC_DIR:-/etc/workbench}"
 ro_empty_dir="${CAGE_RESUME_RO_EMPTY_DIR:-/run/ws-ro-empty}"
 mountinfo_path="${CAGE_RESUME_MOUNTINFO:-/proc/self/mountinfo}"
 unit_dirs_raw="${CAGE_RESUME_UNIT_DIRS:-/etc/systemd/system:/run/systemd/system:/usr/lib/systemd/system:/lib/systemd/system}"
+netplan_dir="${CAGE_RESUME_NETPLAN_DIR:-${CAGE_RESUME_ROOT:-}/etc/netplan}"
 
 run_root() {
   if [ "$(id -u)" = 0 ]; then
@@ -324,17 +326,34 @@ run_root() {
 
 run_root test -s "$etc_dir/components.json" || exit 10
 run_root test -s "$etc_dir/environment" || exit 11
-run_root test -s "$work_home/.config/workbench/browser-password" || exit 12
-run_root test -s "$browser_home/.vnc/passwd" || exit 13
+if [ "$headless" != "1" ]; then
+  run_root test -s "$work_home/.config/workbench/browser-password" || exit 12
+  run_root test -s "$browser_home/.vnc/passwd" || exit 13
+else
+  run_root test -s "$etc_dir/browser-control.json" || exit 12
+  run_root test -f "$etc_dir/host-browser-mode" || exit 13
+fi
+if [ -d "$netplan_dir" ]; then
+  for _np_file in "$netplan_dir"/*.yaml "$netplan_dir"/*.yml; do
+    run_root test -f "$_np_file" 2>/dev/null || continue
+    if run_root grep -Eq '^[[:space:]]*nameservers:' "$_np_file" 2>/dev/null; then
+      if run_root grep -Eo '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$_np_file" 2>/dev/null | grep -Evq '^(192\.168\.105\.|127\.)'; then
+        exit 16
+      fi
+    fi
+  done
+fi
 
-systemctl is-active --quiet ws-display ws-browser || exit 14
-IFS=':' read -r -a _unit_dirs <<< "$unit_dirs_raw"
-for _ud in "${_unit_dirs[@]+"${_unit_dirs[@]}"}"; do
-  if [ -n "$_ud" ] && [ -e "$_ud/ws-browser-agent.service" ]; then
-    systemctl is-active --quiet ws-browser-agent || exit 15
-    break
-  fi
-done
+if [ "$headless" != "1" ]; then
+  systemctl is-active --quiet ws-display ws-browser || exit 14
+  IFS=':' read -r -a _unit_dirs <<< "$unit_dirs_raw"
+  for _ud in "${_unit_dirs[@]+"${_unit_dirs[@]}"}"; do
+    if [ -n "$_ud" ] && [ -e "$_ud/ws-browser-agent.service" ]; then
+      systemctl is-active --quiet ws-browser-agent || exit 15
+      break
+    fi
+  done
+fi
 
 is_ro_mountpoint() {
   findmnt -n -o OPTIONS --mountpoint "$1" 2>/dev/null | tail -n 1 | tr ',' '\n' | grep -qx ro
@@ -518,10 +537,25 @@ printf 'ENVIRONMENT=%s\n' "$(b64_file "$etc_dir/environment")"
 printf 'BROWSER_ENV=%s\n' "$(b64_file "$etc_dir/browser.env")"
 printf 'DISPLAY_SCALE=%s\n' "$(b64_file "$etc_dir/display-scale")"
 printf 'BROWSER_CONTROL=%s\n' "$(b64_file "$etc_dir/browser-control.json")"
+printf 'HOST_BROWSER_MODE=%s\n' "$(b64_file "$etc_dir/host-browser-mode")"
 `
 
+func isHeadlessVMEnv() bool {
+	return strings.TrimSpace(os.Getenv("CAGE_HEADLESS_VM")) == "1" ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("CAGE_HOST_BROWSER_MODE")), "electron") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_MODE")), "electron")
+}
+
 func buildInstantResumeExecScript(workHome, browserHome string) string {
-	return "bash -c " + shellescape.Quote(instantResumeGuestProbeScript) + " _ " + shellescape.Quote(workHome) + " " + shellescape.Quote(browserHome)
+	return buildInstantResumeExecScriptForMode(workHome, browserHome, false)
+}
+
+func buildInstantResumeExecScriptForMode(workHome, browserHome string, headless bool) string {
+	prefix := ""
+	if headless {
+		prefix = "CAGE_HEADLESS_VM=1 "
+	}
+	return prefix + "bash -c " + shellescape.Quote(instantResumeGuestProbeScript) + " _ " + shellescape.Quote(workHome) + " " + shellescape.Quote(browserHome)
 }
 
 func parseShellEnvMap(raw []byte) map[string]string {
@@ -570,7 +604,11 @@ func allStringsEqual(vals []string, want string) bool {
 }
 
 func validateInstantResumeProbeOutput(stdout []byte, cfg cage.Config, wantScale, wantLockStd string) bool {
-	fields := make(map[string][]byte, 5)
+	return validateInstantResumeProbeOutputForMode(stdout, cfg, wantScale, wantLockStd, false)
+}
+
+func validateInstantResumeProbeOutputForMode(stdout []byte, cfg cage.Config, wantScale, wantLockStd string, headless bool) bool {
+	fields := make(map[string][]byte, 6)
 	for _, line := range strings.Split(strings.TrimSpace(string(stdout)), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -618,6 +656,14 @@ func validateInstantResumeProbeOutput(stdout []byte, cfg cage.Config, wantScale,
 		return false
 	}
 	if strings.TrimSpace(envMap["WS_LANGUAGE"]) != cfg.BrowserLanguage {
+		return false
+	}
+
+	hostModeVal := strings.TrimSpace(string(fields["HOST_BROWSER_MODE"]))
+	if headless {
+		return hostModeVal == "1"
+	}
+	if hostModeVal == "1" {
 		return false
 	}
 
@@ -707,7 +753,8 @@ func tryInstantResumeGuestServices(ctx context.Context, configPath string, cfg c
 		browserHome = cfg.GuestProfile.BrowserHomePath()
 	}
 
-	probeScript := buildInstantResumeExecScript(workHome, browserHome)
+	headless := isHeadlessVMEnv()
+	probeScript := buildInstantResumeExecScriptForMode(workHome, browserHome, headless)
 	var res guestd.ExecResult
 	if err := client.Call(rpcCtx, "exec", guestd.ExecRequest{
 		Script:     probeScript,
@@ -717,7 +764,7 @@ func tryInstantResumeGuestServices(ctx context.Context, configPath string, cfg c
 		return false
 	}
 
-	if !validateInstantResumeProbeOutput(res.Stdout, cfg, scale, lockStd) {
+	if !validateInstantResumeProbeOutputForMode(res.Stdout, cfg, scale, lockStd, headless) {
 		return false
 	}
 
@@ -943,7 +990,11 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if tryInstantResumeGuestServices(ctx, configPath, cfg, scale, lockStd, stdout) {
 		return nil
 	}
-	startScript := "export CAGE_DISPLAY_SCALE=" + scale + " CAGE_LOCK_STANDARD_RESOLUTION=" + lockStd + "\n" + cfg.StartScript()
+	headlessVal := "0"
+	if isHeadlessVMEnv() {
+		headlessVal = "1"
+	}
+	startScript := "export CAGE_DISPLAY_SCALE=" + scale + " CAGE_LOCK_STANDARD_RESOLUTION=" + lockStd + " CAGE_HEADLESS_VM=" + headlessVal + "\n" + cfg.StartScript()
 	return runMaintenanceScriptWithConfig(ctx, configPath, cfg, startScript, stdout, stderr, true)
 }
 

@@ -35,6 +35,7 @@ type ResourceStatusResponse struct {
 // ApplyResourcesRequest represents POST /api/environment/resources.
 type ApplyResourcesRequest struct {
 	Allocation *cage.ResourceAllocation `json:"allocation"`
+	Restart    bool                     `json:"restart,omitempty"`
 }
 
 func (s *Service) registerResourceRoutes(api *openapi.Group) {
@@ -114,7 +115,7 @@ func (s *Service) handleResourceStatus(c *gin.Context) {
 		RecommendedCPUs:        maxCPUs,
 		ConfiguredMemoryBytes:  maximum,
 		ConfiguredCPUs:         configuredCPUs,
-		RestartRequired:        running && (maximum != int64(memory)<<30 || configuredCPUs != cpus || observation == nil),
+		RestartRequired:        running && maximum > 0 && configuredCPUs > 0 && (maximum != int64(memory)<<30 || configuredCPUs != cpus),
 		Observation:            obsAny,
 	})
 }
@@ -139,8 +140,10 @@ func (s *Service) handleApplyResources(c *gin.Context) {
 			core.RequestError(c, s.log, err)
 			return
 		}
-		c.JSON(http.StatusOK, OKResponse{OK: true})
-		return
+		if !input.Restart {
+			c.JSON(http.StatusOK, OKResponse{OK: true})
+			return
+		}
 	}
 	s.Launch(c, "resources", func() error {
 		allocation, err := cage.LoadResourceAllocation(s.configPath)

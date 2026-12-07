@@ -58,9 +58,27 @@ func TestBoundaryEvidenceHelpersRejectLeaksAndMissingTelemetry(t *testing.T) {
 		DNSUDPAttempted: true,
 		DNSTCPConnected: boolPtr(false),
 		DoTConnected:    boolPtr(false),
+		Resolvers:       resolverObservation{Count: intPtr(2), Confined: boolPtr(false), Unconfined: []string{"192.168.5.2"}},
+	}); !confirmed || !strings.Contains(issue, "192.168.5.2") {
+		t.Fatalf("unconfined resolver did not include offending IP: %q %v", issue, confirmed)
+	}
+	if issue, confirmed := dnsBypassIssue(guestObservation{
+		DNSUDPAttempted: true,
+		DNSTCPConnected: boolPtr(false),
+		DoTConnected:    boolPtr(false),
 		Resolvers:       resolverObservation{Count: intPtr(1), Confined: boolPtr(true)},
 	}); confirmed || issue != "" {
 		t.Fatalf("clean confined DNS failed: %q %v", issue, confirmed)
+	}
+
+	reason := firstFailedCheckReason(cage.SafetyReport{
+		Checks: []cage.SafetyCheck{
+			{ID: "third_party_reputation", Title: "第三方 IP 信誉", State: cage.CheckFailed, Critical: false, Evidence: "机房 IP", Remedy: "更换节点"},
+			{ID: "dns_transport", Title: "DNS 与解析约束", State: cage.CheckFailed, Critical: true, Evidence: "隔离环境解析器指向环境外的地址。", Remedy: "请点击「重启环境」刷新隔离 DNS。"},
+		},
+	})
+	if !strings.Contains(reason, "DNS 与解析约束") || !strings.Contains(reason, "修复建议：请点击「重启环境」刷新隔离 DNS") {
+		t.Fatalf("expected critical failure reason to prioritize critical check and include remedy, got %q", reason)
 	}
 
 	h := newSafetyHarness(t)

@@ -80,6 +80,7 @@ type StatusPayload struct {
 	ProjectError              string          `json:"project_error,omitempty"`
 	EnvironmentUpdateRequired bool            `json:"environment_update_required,omitempty"`
 	EnvironmentUpdateError    string          `json:"environment_update_error,omitempty"`
+	BrowserMode               string          `json:"browser_mode,omitempty"`
 	Data                      json.RawMessage `json:"data,omitempty"`
 }
 

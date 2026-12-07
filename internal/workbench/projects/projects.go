@@ -130,6 +130,12 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Response:    GitScanResponse{},
 		Errors:      []int{http.StatusBadRequest},
 	}, s.handleGitScan)
+	projectsGroup.GET("/git-override", openapi.Operation{
+		OperationID: "getGuestGitIdentity",
+		Summary:     "Read the persisted guest-only virtual Git author identity override, if configured",
+		Tags:        []string{"projects"},
+		Response:    GitOverrideStatusResponse{},
+	}, s.handleGetGitOverride)
 	projectsGroup.POST("/git-override", openapi.Operation{
 		OperationID: "overrideGuestGitIdentity",
 		Summary:     "Configure a guest-only virtual Git author name/email without modifying host repository files",
@@ -138,6 +144,13 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Response:    GitOverrideResponse{},
 		Errors:      []int{http.StatusBadRequest, http.StatusServiceUnavailable, http.StatusBadGateway},
 	}, s.handleGitOverride)
+	projectsGroup.DELETE("/git-override", openapi.Operation{
+		OperationID: "clearGuestGitIdentity",
+		Summary:     "Clear the guest-only virtual Git author identity override without modifying host repository files",
+		Tags:        []string{"projects"},
+		Response:    GitOverrideClearResponse{},
+		Errors:      []int{http.StatusServiceUnavailable, http.StatusBadGateway},
+	}, s.handleClearGitOverride)
 }
 
 func (s *Service) profile() string {

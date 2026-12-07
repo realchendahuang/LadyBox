@@ -98,7 +98,23 @@ func ProbeLocationForIP(ctx context.Context, c cage.Config, ip string) (core.Loc
 		},
 	}
 	scopeKey := c.ProxyURL + "|" + c.ProxyRevision
-	return lookupLocationWith(ctx, address, func(ctx context.Context, addr net.IP) (exitpolicy.Location, error) {
+	loc, err := lookupLocationWith(ctx, address, func(ctx context.Context, addr net.IP) (exitpolicy.Location, error) {
 		return exitpolicy.LookupCached(ctx, scopeKey, client, addr)
 	})
+	if err != nil {
+		return loc, err
+	}
+	intel := exitpolicy.LookupIPIntelCached(ctx, client, ip, loc.CountryCode, loc.ASN)
+	loc.RIRCountry = intel.RIRCountry
+	loc.NativeIP = intel.NativeIP
+	loc.RiskScore = intel.RiskScore
+	loc.IsDatacenter = intel.IsDatacenter
+	loc.IsProxy = intel.IsProxy
+	loc.IsVPN = intel.IsVPN
+	loc.IsMobile = intel.IsMobile
+	loc.IntelSource = intel.Source
+	if loc.ASN == "" && intel.ASN != "" {
+		loc.ASN = intel.ASN
+	}
+	return loc, nil
 }

@@ -200,6 +200,10 @@ func classifyDeviceRenderer(vendor, renderer string) string {
 }
 
 func evaluateDevice(profile *guestprofile.Profile, obs *DeviceObservation) ([]DeviceCheckItem, string) {
+	return evaluateDeviceForMode(profile, obs, false)
+}
+
+func evaluateDeviceForMode(profile *guestprofile.Profile, obs *DeviceObservation, hostNative bool) ([]DeviceCheckItem, string) {
 	if obs == nil || !obs.valid() {
 		return []DeviceCheckItem{{ID: "browser-evidence", Title: "浏览器设备画像", Status: "unknown", Evidence: "未采集到有效的浏览器设备字段"}}, ""
 	}
@@ -207,10 +211,32 @@ func evaluateDevice(profile *guestprofile.Profile, obs *DeviceObservation) ([]De
 	items := make([]DeviceCheckItem, 0, 5)
 	if profile != nil {
 		uaState := "passed"
-		if !strings.Contains(obs.Platform, "Linux") {
+		if hostNative {
+			if !isMacOSPlatform(obs.Platform) {
+				uaState = "failed"
+			}
+		} else if !strings.Contains(obs.Platform, "Linux") {
 			uaState = "failed"
 		}
 		items = append(items, DeviceCheckItem{ID: "browser-platform", Title: "浏览器平台标识", Status: uaState, Evidence: fmt.Sprintf("Platform=%s UA=%s", obs.Platform, obs.UserAgent)})
+	}
+	rendererLower := strings.ToLower(obs.WebGLVendor + " " + obs.WebGLRenderer)
+	if strings.TrimSpace(obs.WebGLRenderer) != "" {
+		if !hostNative && (strings.Contains(rendererLower, "apple") || strings.Contains(rendererLower, "direct3d") || strings.Contains(rendererLower, "metal")) {
+			items = append(items, DeviceCheckItem{
+				ID:       "browser-renderer-consistency",
+				Title:    "GPU 渲染器与平台一致性",
+				Status:   "warning",
+				Evidence: fmt.Sprintf("Linux 隔离环境上报了跨平台渲染器（%s），可能暴露指纹伪造", obs.WebGLRenderer),
+			})
+		} else if hostNative && strings.Contains(rendererLower, "direct3d") {
+			items = append(items, DeviceCheckItem{
+				ID:       "browser-renderer-consistency",
+				Title:    "GPU 渲染器与平台一致性",
+				Status:   "warning",
+				Evidence: fmt.Sprintf("macOS 原生环境上报了 Windows Direct3D 渲染器（%s）", obs.WebGLRenderer),
+			})
+		}
 	}
 	wdState := "passed"
 	wdEvidence := "webdriver=false"
@@ -266,20 +292,29 @@ func evaluateDevice(profile *guestprofile.Profile, obs *DeviceObservation) ([]De
 		})
 	}
 	if len(obs.ClientHintBrands) > 0 {
-		hasChromeBrand := false
-		for _, brand := range obs.ClientHintBrands {
-			if strings.EqualFold(brand, "Google Chrome") {
-				hasChromeBrand = true
-				break
-			}
-		}
-		if !hasChromeBrand {
+		if containsElectronBrand(obs.ClientHintBrands) {
 			items = append(items, DeviceCheckItem{
 				ID:       "browser-brand",
 				Title:    "浏览器品牌特征（Client Hints）",
-				Status:   "warning",
-				Evidence: fmt.Sprintf("当前为开源 Chromium（brands=%s），缺少 Google Chrome 品牌与专有媒体编解码器，高敏绑卡/过盾场景建议注意风控", strings.Join(obs.ClientHintBrands, ", ")),
+				Status:   "failed",
+				Evidence: fmt.Sprintf("检测到浏览器 Client Hints 包含 Electron 标识（brands=%s），需剥离应用特征以防触发风控", strings.Join(obs.ClientHintBrands, ", ")),
 			})
+		} else {
+			hasChromeBrand := false
+			for _, brand := range obs.ClientHintBrands {
+				if strings.EqualFold(brand, "Google Chrome") {
+					hasChromeBrand = true
+					break
+				}
+			}
+			if !hasChromeBrand {
+				items = append(items, DeviceCheckItem{
+					ID:       "browser-brand",
+					Title:    "浏览器品牌特征（Client Hints）",
+					Status:   "warning",
+					Evidence: fmt.Sprintf("当前为开源 Chromium（brands=%s），缺少 Google Chrome 品牌与专有媒体编解码器，高敏绑卡/过盾场景建议注意风控", strings.Join(obs.ClientHintBrands, ", ")),
+				})
+			}
 		}
 	}
 	return items, class
@@ -339,11 +374,32 @@ func evaluateHostAndAccountIsolation(hostHome, guestWorkspace string, machine *D
 		for _, a := range accounts {
 			if a.Enabled {
 				active++
-				sharedNodes[a.BoundExitNode]++
+				sharedNodes[strings.TrimSpace(a.BoundExitNode)]++
 			}
 		}
-		if active > 1 && sharedNodes[""] > 1 {
-			items = append(items, DeviceCheckItem{ID: "account-exit-isolation", Title: "多账号独立出口绑定", Status: "warning", Evidence: "多个启用账号尚未分别绑定独立出口节点"})
+		if active > 1 {
+			var duplicateNodes []string
+			for node, count := range sharedNodes {
+				if node != "" && count > 1 {
+					duplicateNodes = append(duplicateNodes, node)
+				}
+			}
+			switch {
+			case len(duplicateNodes) > 0:
+				items = append(items, DeviceCheckItem{
+					ID:       "account-exit-isolation",
+					Title:    "多账号独立出口绑定",
+					Status:   "warning",
+					Evidence: fmt.Sprintf("多个启用账号绑定了相同出口节点（%s），存在账号关联连坐风控", strings.Join(duplicateNodes, "、")),
+				})
+			case sharedNodes[""] > 1:
+				items = append(items, DeviceCheckItem{
+					ID:       "account-exit-isolation",
+					Title:    "多账号独立出口绑定",
+					Status:   "warning",
+					Evidence: "多个启用账号尚未分别绑定独立出口节点",
+				})
+			}
 		}
 	}
 	return items
@@ -385,7 +441,11 @@ func (s *Service) deviceCheck(c *gin.Context) {
 		rpcOK := false
 		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
 			if err := rpc.CallGuestRPC(ctx, "device.system", nil, &machine); err == nil {
-				rpcOK = true
+				// Older ws-sessiond binaries running as root reported user.Current() ("root").
+				// Fall back to executing deviceSystemProbe as the real work user in that case.
+				if machine.Username != "" && (machine.Username != "root" || (p != nil && p.Username == "root")) {
+					rpcOK = true
+				}
 			}
 		}
 		if !rpcOK {
@@ -475,7 +535,8 @@ func (s *Service) deviceCheck(c *gin.Context) {
 	if obsErr != nil {
 		report.Checks = append(report.Checks, DeviceCheckItem{ID: "browser-evidence", Title: "浏览器观测", Status: "unknown", Evidence: "本地诊断文档未完成，请确认浏览器及环境组件可用后重测。"})
 	} else {
-		items, class := evaluateDevice(p, observation.Device)
+		hostNative := strings.EqualFold(strings.TrimSpace(observation.Mode), "host-native") || s.isHostBrowserMode()
+		items, class := evaluateDeviceForMode(p, observation.Device, hostNative)
 		report.Checks = append(report.Checks, items...)
 		report.RendererClass = class
 		if observation.Device != nil && observation.Device.valid() {

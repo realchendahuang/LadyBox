@@ -270,6 +270,20 @@ type BrowserController interface {
 // BrowserBridge is an alias for BrowserController.
 type BrowserBridge = BrowserController
 
+// HostBrowserProvider is an optional interface implemented by browser.Service
+// to support the macOS host-embedded Electron Chromium bridge.
+type HostBrowserProvider interface {
+	IsHostBrowserMode() bool
+	BrowserMode() string
+	SetHostBrowser(rawURL, token, mode string) error
+	PushRuntimePolicy(ctx context.Context) error
+	SwitchHostAccount(ctx context.Context, accountID string) error
+	CleanupHostAccount(ctx context.Context, accountID string) error
+	SyncGuestOpenReverseBridge(ctx context.Context) error
+	ClearGuestOpenReverseBridge(ctx context.Context)
+	CloseActiveProxyConnections()
+}
+
 // DisplayViewController coordinates display demand and shared RFB WebSocket streaming.
 type DisplayViewController interface {
 	AcquireBrowserView() (release func(), err error)

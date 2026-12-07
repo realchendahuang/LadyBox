@@ -155,6 +155,54 @@ func (b *browserBridge) Close() { b.s.browserSvc.Close() }
 func (b *browserBridge) BrowserStateForHost(body []byte) ([]byte, error) {
 	return b.s.browserSvc.BrowserStateForHost(body)
 }
+func (b *browserBridge) IsHostBrowserMode() bool {
+	return b.s.browserSvc != nil && b.s.browserSvc.IsHostBrowserMode()
+}
+func (b *browserBridge) BrowserMode() string {
+	if b.s.browserSvc == nil {
+		return "vnc"
+	}
+	return b.s.browserSvc.BrowserMode()
+}
+func (b *browserBridge) SetHostBrowser(rawURL, token, mode string) error {
+	return b.s.browserSvc.SetHostBrowser(rawURL, token, mode)
+}
+func (b *browserBridge) PushRuntimePolicy(ctx context.Context) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.PushRuntimePolicy(ctx)
+}
+func (b *browserBridge) SwitchHostAccount(ctx context.Context, accountID string) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.SwitchHostAccount(ctx, accountID)
+}
+func (b *browserBridge) CleanupHostAccount(ctx context.Context, accountID string) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.CleanupHostAccount(ctx, accountID)
+}
+func (b *browserBridge) SyncGuestOpenReverseBridge(ctx context.Context) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.SyncGuestOpenReverseBridge(ctx)
+}
+func (b *browserBridge) ClearGuestOpenReverseBridge(ctx context.Context) {
+	if b.s.browserSvc == nil {
+		return
+	}
+	b.s.browserSvc.ClearGuestOpenReverseBridge(ctx)
+}
+func (b *browserBridge) CloseActiveProxyConnections() {
+	if b.s.browserSvc == nil {
+		return
+	}
+	b.s.browserSvc.CloseActiveProxyConnections()
+}
 
 type displayBridge struct{ s *Server }
 
@@ -384,6 +432,7 @@ var (
 	_ core.ProxyGateController   = (*proxyBridge)(nil)
 	_ core.GuestAPIExecutor      = (*browserBridge)(nil)
 	_ core.BrowserController     = (*browserBridge)(nil)
+	_ core.HostBrowserProvider   = (*browserBridge)(nil)
 	_ core.DisplayViewController = (*displayBridge)(nil)
 	_ core.BrowserViewInspector  = (*displayBridge)(nil)
 	_ core.BrowserViewCounter    = (*displayBridge)(nil)

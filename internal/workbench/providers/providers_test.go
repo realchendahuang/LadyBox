@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -2527,7 +2530,7 @@ func TestUpstreamTransportEnablesHTTP2ForHTTPSAndBridgeUsesBufferPool(t *testing
 		NetworkMode: NetworkModeProxy,
 		AuthMode:    AuthModeAPIKey,
 		APIKey:      "sk-ant-real",
-	}, httpsTarget, "bridge-tok-123", 0)
+	}, httpsTarget, "bridge-tok-123", "", nil, 0)
 	defer cfg.transport.CloseIdleConnections()
 
 	if cfg.proxy.BufferPool == nil {
@@ -2548,5 +2551,448 @@ func TestUpstreamTransportEnablesHTTP2ForHTTPSAndBridgeUsesBufferPool(t *testing
 	}
 	if w.Body.String() != largeSSE {
 		t.Fatalf("SSE body mismatch: len=%d want=%d", w.Body.Len(), len(largeSSE))
+	}
+}
+
+func TestP0AutoModeFailClosedWhenProxyConfiguredRedirectGuardAndProbeUA(t *testing.T) {
+	// 1. NetworkModeAuto fails closed when managed proxy IS configured yet unavailable.
+	t.Run("auto fails closed when proxy configured but down", func(t *testing.T) {
+		target, err := ParseAndValidateBaseURL("https://api.anthropic.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, _ := buildUpstreamTransport(transportOptions{
+			Target:      target,
+			NetworkMode: NetworkModeAuto,
+			ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+				return nil, false, managedProxyErr{configured: true, msg: "托管代理核心未运行"}
+			},
+			IPLookup: func(context.Context, string) ([]netip.Addr, error) {
+				t.Fatal("auto mode must NOT perform host DNS lookup / direct dial when configured proxy is down")
+				return nil, nil
+			},
+		})
+		defer tr.CloseIdleConnections()
+		client := &http.Client{Transport: tr, Timeout: 3 * time.Second}
+		_, err = client.Get("https://api.anthropic.com/v1/models")
+		if err == nil || !strings.Contains(err.Error(), "已配置托管代理") {
+			t.Fatalf("expected fail-closed auto-mode error when proxy configured, got %v", err)
+		}
+	})
+
+	// 2. HostBridge blocks cross-origin 3xx redirects, rewrites same-origin Location to relative, and strips Set-Cookie.
+	t.Run("bridge blocks cross-origin redirects and strips cookies", func(t *testing.T) {
+		var sawUA atomic.Value
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawUA.Store(r.Header.Get("User-Agent"))
+			w.Header().Set("Set-Cookie", "track=1; Path=/")
+			switch r.URL.Path {
+			case "/v1/cross-redirect":
+				w.Header().Set("Location", "http://127.0.0.1:18500/internal")
+				w.WriteHeader(http.StatusFound)
+			case "/v1/same-redirect":
+				w.Header().Set("Location", "http://"+r.Host+"/v1/messages")
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			case "/v1/models":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":[{"id":"demo-model"}]}`))
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer upstream.Close()
+
+		target, err := ParseAndValidateBaseURL(upstream.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hb := newHostBridge(hostBridgeOptions{})
+		defer hb.Close()
+		prov := StoredProvider{
+			ID:          "redir-test",
+			BaseURL:     upstream.URL,
+			AuthMode:    AuthModeToken,
+			NetworkMode: NetworkModeDirect,
+			TargetKind:  TargetKindLoopback,
+		}
+		if err := hb.Configure(context.Background(), prov, target, "tok-redir", false); err != nil {
+			t.Fatal(err)
+		}
+		client := &http.Client{
+			Timeout: 3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+
+		// Cross-origin 302 must be intercepted with 502.
+		req1, _ := http.NewRequest(http.MethodPost, "http://"+hb.HostAddr()+"/v1/cross-redirect", nil)
+		req1.Header.Set("Authorization", "Bearer tok-redir")
+		// /v1/cross-redirect is not on loopback allowlist, so verify using cloud target in buildConfig directly.
+		_ = req1
+
+		cloudTarget := ParsedTarget{
+			NormalizedURL: "https://api.example.com",
+			URL:           &url.URL{Scheme: "https", Host: "api.example.com"},
+			Kind:          TargetKindCloud,
+			Port:          443,
+		}
+		_ = cloudTarget
+
+		// Test same-origin redirect + Set-Cookie stripping on allowed /v1/models path.
+		// Swap upstream behavior on /v1/messages for cross-origin vs same-origin checks.
+		var mode atomic.Int32
+		up2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Set-Cookie", "sid=leak")
+			switch mode.Load() {
+			case 1:
+				w.Header().Set("Location", "https://evil.example.net/steal")
+				w.WriteHeader(http.StatusFound)
+			case 2:
+				w.Header().Set("Location", "http://"+r.Host+"/v1/messages?next=1")
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer up2.Close()
+		target2, err := ParseAndValidateBaseURL(up2.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hb.Configure(context.Background(), prov, target2, "tok-redir", false); err != nil {
+			t.Fatal(err)
+		}
+
+		mode.Store(1)
+		rCross, _ := http.NewRequest(http.MethodPost, "http://"+hb.HostAddr()+"/v1/messages", strings.NewReader(`{}`))
+		rCross.Header.Set("Authorization", "Bearer tok-redir")
+		respCross, err := client.Do(rCross)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respCross.Body.Close()
+		if respCross.StatusCode != http.StatusBadGateway {
+			t.Fatalf("expected 502 on cross-origin upstream redirect, got %d", respCross.StatusCode)
+		}
+
+		mode.Store(2)
+		rSame, _ := http.NewRequest(http.MethodPost, "http://"+hb.HostAddr()+"/v1/messages", strings.NewReader(`{}`))
+		rSame.Header.Set("Authorization", "Bearer tok-redir")
+		respSame, err := client.Do(rSame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respSame.Body.Close()
+		if respSame.StatusCode != http.StatusTemporaryRedirect {
+			t.Fatalf("expected 307 on same-origin redirect, got %d", respSame.StatusCode)
+		}
+		if gotLoc := respSame.Header.Get("Location"); gotLoc != "/v1/messages?next=1" {
+			t.Fatalf("expected relative rewritten Location, got %q", gotLoc)
+		}
+		if respSame.Header.Get("Set-Cookie") != "" {
+			t.Fatalf("expected Set-Cookie stripped, got %q", respSame.Header.Get("Set-Cookie"))
+		}
+
+		// 3. Probe sends non-Go User-Agent.
+		probeRes, probeErr := runProviderProbe(context.Background(), probeInput{
+			BaseURL:     upstream.URL,
+			AuthMode:    AuthModeToken,
+			NetworkMode: NetworkModeDirect,
+		})
+		if probeErr != nil || !probeRes.OK {
+			t.Fatalf("probe failed: err=%v res=%+v", probeErr, probeRes)
+		}
+		ua, _ := sawUA.Load().(string)
+		if ua == "" || strings.Contains(ua, "Go-http-client") {
+			t.Fatalf("expected non-Go User-Agent on probe, got %q", ua)
+		}
+	})
+}
+
+func TestP1TierFallbackTelemetryHostOnlyHotSwapAndSwitchModel(t *testing.T) {
+	// 1. BuildGuestEnv tier inheritance for third-party vs official Anthropic + telemetry suppression.
+	thirdParty := StoredProvider{
+		ID:                         "ds-1",
+		BaseURL:                    "https://api.deepseek.com/anthropic",
+		AuthMode:                   AuthModeToken,
+		DefaultModel:               "deepseek-chat",
+		DisableNonessentialTraffic: true,
+	}
+	tpEnv := thirdParty.BuildGuestEnv("bridge-tok")
+	for _, k := range []string{
+		"ANTHROPIC_MODEL",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL",
+		"ANTHROPIC_DEFAULT_SONNET_MODEL",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+		"ANTHROPIC_SMALL_FAST_MODEL",
+	} {
+		if tpEnv[k] != "deepseek-chat" {
+			t.Fatalf("expected non-Anthropic blank tier %s to inherit DefaultModel, got %q", k, tpEnv[k])
+		}
+	}
+	for _, k := range []string{
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+		"DISABLE_TELEMETRY",
+		"DISABLE_ERROR_REPORTING",
+		"DISABLE_AUTOUPDATER",
+		"DISABLE_BUG_COMMAND",
+	} {
+		if tpEnv[k] != "1" {
+			t.Fatalf("expected telemetry suppression %s=1, got %q", k, tpEnv[k])
+		}
+	}
+
+	official := StoredProvider{
+		ID:           "ant-1",
+		BaseURL:      "https://api.anthropic.com",
+		AuthMode:     AuthModeAPIKey,
+		DefaultModel: "claude-sonnet-4-6",
+	}
+	offEnv := official.BuildGuestEnv("bridge-tok")
+	if offEnv["ANTHROPIC_MODEL"] != "claude-sonnet-4-6" {
+		t.Fatalf("expected official ANTHROPIC_MODEL set, got %q", offEnv["ANTHROPIC_MODEL"])
+	}
+	if offEnv["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "" || offEnv["ANTHROPIC_DEFAULT_OPUS_MODEL"] != "" {
+		t.Fatalf("official api.anthropic.com should preserve native unset tiers, got %+v", offEnv)
+	}
+
+	// 2. Preset defaults: anthropic-api -> proxy; deepseek -> direct + disable experimental betas.
+	antPreset, ok := presetByID("anthropic-api")
+	if !ok || antPreset.DefaultNetworkMode != NetworkModeProxy {
+		t.Fatalf("expected anthropic-api preset DefaultNetworkMode=proxy, got %+v", antPreset)
+	}
+	dsPreset, ok := presetByID("deepseek")
+	if !ok || dsPreset.DefaultNetworkMode != NetworkModeDirect || dsPreset.DefaultExtraEnv["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] != "1" {
+		t.Fatalf("expected deepseek preset direct + disable experimental betas, got %+v", dsPreset)
+	}
+
+	// 3. Host-only Update hot-swaps in 0ms without ws-ide restart, and SwitchModel rewrites /v1/messages JSON cleanly.
+	var lastAuth atomic.Value
+	var lastModel atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastAuth.Store(r.Header.Get("Authorization"))
+		if r.URL.Path == "/v1/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"glm-4.7"},{"id":"glm-4.6"},{"id":"glm-4.5-air"}]}`))
+			return
+		}
+		if r.URL.Path == "/v1/messages" {
+			raw, _ := io.ReadAll(r.Body)
+			var payload map[string]any
+			_ = json.Unmarshal(raw, &payload)
+			if m, _ := payload["model"].(string); m != "" {
+				lastModel.Store(m)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"msg_1","type":"message"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	var syncCalls atomic.Int32
+	var restartCalls atomic.Int32
+	guest := &testGuest{
+		sshCmdFn: func(ctx context.Context, args ...string) *exec.Cmd {
+			syncCalls.Add(1)
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "systemctl restart ws-ide") {
+				restartCalls.Add(1)
+				return exec.CommandContext(ctx, "/bin/sh", "-c", "cat >/dev/null; printf 'IDE_RESTARTED=1\\n'")
+			}
+			return exec.CommandContext(ctx, "/bin/sh", "-c", "cat >/dev/null")
+		},
+	}
+	rt := &testRuntime{profile: t.TempDir(), origin: "http://localhost:17777"}
+	rt.vmRunning.Store(true)
+	rt.ready.Store(true)
+	ideHost := &testWaitableIDEHost{}
+	svc := New(Deps{
+		Runtime: rt,
+		Guest:   guest,
+		IDE:     ideHost,
+		TunnelStarter: func(context.Context, int, string) (TunnelHandle, error) {
+			return newFakeTunnelHandle(), nil
+		},
+	})
+	defer svc.Close()
+
+	created, err := svc.Create(ProviderUpsertRequest{
+		Name:         "Zhipu Local",
+		BaseURL:      upstream.URL,
+		APIKey:       "sk-key-v1",
+		DefaultModel: "glm-4.7",
+		SonnetModel:  "glm-4.7",
+		HaikuModel:   "glm-4.5-air",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// TestSaved should persist CachedModels.
+	testRes, err := svc.TestSaved(context.Background(), created.Provider.ID, nil)
+	if err != nil || !testRes.OK || len(testRes.Models) != 3 {
+		t.Fatalf("TestSaved failed: err=%v res=%+v", err, testRes)
+	}
+	listed := svc.List()
+	if len(listed.Providers) != 1 || len(listed.Providers[0].CachedModels) != 3 {
+		t.Fatalf("expected CachedModels persisted after TestSaved, got %+v", listed.Providers)
+	}
+
+	if _, err := svc.Activate(context.Background(), created.Provider.ID); err != nil {
+		t.Fatal(err)
+	}
+	if syncCalls.Load() != 1 || restartCalls.Load() != 1 {
+		t.Fatalf("expected 1 sync & 1 restart on Activate, got sync=%d restart=%d", syncCalls.Load(), restartCalls.Load())
+	}
+
+	// Host-only update (APIKey + Name only): must hot-swap without guest sync or ws-ide restart!
+	upd, err := svc.Update(context.Background(), created.Provider.ID, ProviderUpsertRequest{
+		Name:         "Zhipu Local Renamed",
+		BaseURL:      upstream.URL,
+		APIKey:       "sk-key-v2",
+		DefaultModel: "glm-4.7",
+		SonnetModel:  "glm-4.7",
+		HaikuModel:   "glm-4.5-air",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.BridgeRestarted {
+		t.Fatal("host-only update must NOT set BridgeRestarted=true")
+	}
+	if syncCalls.Load() != 1 || restartCalls.Load() != 1 {
+		t.Fatalf("host-only update must NOT trigger guest sync/restart, got sync=%d restart=%d", syncCalls.Load(), restartCalls.Load())
+	}
+	// Verify new API key is live immediately on HostBridge.
+	tok := svc.Bridge().ActiveToken()
+	reqKey, _ := http.NewRequest(http.MethodPost, "http://"+svc.Bridge().HostAddr()+"/v1/messages", strings.NewReader(`{"model":"glm-4.7"}`))
+	reqKey.Header.Set("Authorization", "Bearer "+tok)
+	reqKey.Header.Set("Content-Type", "application/json")
+	respKey, err := http.DefaultClient.Do(reqKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respKey.Body.Close()
+	if gotAuth, _ := lastAuth.Load().(string); gotAuth != "Bearer sk-key-v2" {
+		t.Fatalf("expected hot-swapped API key sk-key-v2, got %q", gotAuth)
+	}
+
+	// SwitchModel: updates default model + rewrites main model in HostBridge WITHOUT restarting ws-ide!
+	swRes, err := svc.SwitchModel(context.Background(), created.Provider.ID, SwitchProviderModelRequest{Model: "glm-4.6"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !swRes.OK || !swRes.HotSwapped || swRes.Model != "glm-4.6" || swRes.Provider.SonnetModel != "glm-4.6" {
+		t.Fatalf("unexpected SwitchModel response: %+v", swRes)
+	}
+	if restartCalls.Load() != 1 {
+		t.Fatalf("SwitchModel must NOT restart ws-ide, got restartCalls=%d", restartCalls.Load())
+	}
+	// Main request still sending old "glm-4.7" (from running ws-ide) must be rewritten to "glm-4.6"!
+	reqMain, _ := http.NewRequest(http.MethodPost, "http://"+svc.Bridge().HostAddr()+"/v1/messages", strings.NewReader(`{"model":"glm-4.7","messages":[{"role":"user","content":"hi"}]}`))
+	reqMain.Header.Set("Authorization", "Bearer "+tok)
+	reqMain.Header.Set("Content-Type", "application/json")
+	respMain, err := http.DefaultClient.Do(reqMain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respMain.Body.Close()
+	if gotModel, _ := lastModel.Load().(string); gotModel != "glm-4.6" {
+		t.Fatalf("expected main model rewritten to glm-4.6, got %q", gotModel)
+	}
+	// Distinct Haiku helper model ("glm-4.5-air") must be preserved!
+	reqHaiku, _ := http.NewRequest(http.MethodPost, "http://"+svc.Bridge().HostAddr()+"/v1/messages", strings.NewReader(`{"model":"glm-4.5-air","messages":[]}`))
+	reqHaiku.Header.Set("Authorization", "Bearer "+tok)
+	reqHaiku.Header.Set("Content-Type", "application/json")
+	respHaiku, err := http.DefaultClient.Do(reqHaiku)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respHaiku.Body.Close()
+	if gotModel, _ := lastModel.Load().(string); gotModel != "glm-4.5-air" {
+		t.Fatalf("expected distinct Haiku model glm-4.5-air preserved, got %q", gotModel)
+	}
+}
+
+func TestP2SuspendResumeTokenReuseAndSessionSwitchCallback(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	var syncCalls atomic.Int32
+	var currentTok atomic.Value
+	var activeProvID atomic.Value
+	guest := &testGuest{
+		sshCmdFn: func(ctx context.Context, _ ...string) *exec.Cmd {
+			syncCalls.Add(1)
+			return exec.CommandContext(ctx, "/bin/sh", "-c", "cat >/dev/null; printf 'IDE_RESTARTED=1\\n'")
+		},
+		controlFn: func(_ context.Context, cmd, _ string) ([]byte, error) {
+			if strings.Contains(cmd, "PROVIDER_MATCH") {
+				tok, _ := currentTok.Load().(string)
+				pid, _ := activeProvID.Load().(string)
+				sum := sha256.Sum256([]byte(tok))
+				return []byte(fmt.Sprintf("PROVIDER_MATCH %s %s\n", pid, hex.EncodeToString(sum[:]))), nil
+			}
+			return nil, nil
+		},
+	}
+
+	var switchedEvents []string
+	rt := &testRuntime{profile: t.TempDir(), origin: "http://localhost:17777"}
+	rt.vmRunning.Store(true)
+	rt.ready.Store(true)
+	svc := New(Deps{
+		Runtime: rt,
+		Guest:   guest,
+		IDE:     &testWaitableIDEHost{},
+		TunnelStarter: func(context.Context, int, string) (TunnelHandle, error) {
+			return newFakeTunnelHandle(), nil
+		},
+		OnProviderSessionSwitch: func(mode, provID string) {
+			switchedEvents = append(switchedEvents, mode+":"+provID)
+		},
+	})
+	defer svc.Close()
+
+	created, err := svc.Create(ProviderUpsertRequest{
+		Name:    "Resume GW",
+		BaseURL: upstream.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Activate(context.Background(), created.Provider.ID); err != nil {
+		t.Fatal(err)
+	}
+	tokBeforeSuspend := svc.Bridge().ActiveToken()
+	currentTok.Store(tokBeforeSuspend)
+	activeProvID.Store(created.Provider.ID)
+	if syncCalls.Load() != 1 {
+		t.Fatalf("expected 1 sync on Activate, got %d", syncCalls.Load())
+	}
+
+	// Simulate VM fast suspend + resume: StopBridgeAndResetSync followed by EnsureActiveBridge.
+	svc.StopBridgeAndResetSync()
+	if err := svc.EnsureActiveBridge(context.Background()); err != nil {
+		t.Fatalf("EnsureActiveBridge after suspend/resume failed: %v", err)
+	}
+	if got := svc.Bridge().ActiveToken(); got != tokBeforeSuspend {
+		t.Fatalf("expected bridgeToken reused across fast suspend/resume (%q), got %q", tokBeforeSuspend, got)
+	}
+	if syncCalls.Load() != 1 {
+		t.Fatalf("expected ZERO extra guest sync/ws-ide restart on resume token reuse, got syncCalls=%d", syncCalls.Load())
+	}
+
+	// Deactivate triggers OnProviderSessionSwitch("subscription", "").
+	if _, err := svc.Deactivate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"provider:" + created.Provider.ID, "subscription:"}
+	if strings.Join(switchedEvents, ",") != strings.Join(wantEvents, ",") {
+		t.Fatalf("unexpected OnProviderSessionSwitch events: got %v want %v", switchedEvents, wantEvents)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
@@ -91,25 +92,28 @@ type Service struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu               sync.Mutex
-	idePort          int
-	ideOrigin        string
-	workbenchOrigin  string
-	state            idePersistedState
-	tickets          map[string]ideTicket
-	sessions         map[string]*ideSession
+	mu                 sync.Mutex
+	idePort            int
+	ideOrigin          string
+	workbenchOrigin    string
+	state              idePersistedState
+	tickets            map[string]ideTicket
+	sessions           map[string]*ideSession
 	probeCache         probeCacheEntry
 	lastSessionsHash   string
 	lastSyncedThemeKey string
 	guestAuthCookie    string
 	trustedProjects    map[string]bool
+	hooksConfigured    map[string]bool
+	sessionMeta        ideSessionMetaStore
 	relayCtx           context.Context
 	relayCancel        context.CancelFunc
 	closed             bool
 
-	guestTransport *http.Transport
-	relayTransport *http.Transport
-	pollWake       chan struct{}
+	guestTransport  *http.Transport
+	relayTransport  *http.Transport
+	pollWake        chan struct{}
+	hasLiveSessions atomic.Bool
 }
 
 type relayTrackedConn struct {
@@ -168,11 +172,14 @@ func New(deps Deps) *Service {
 		tickets:         make(map[string]ideTicket),
 		sessions:        make(map[string]*ideSession),
 		trustedProjects: make(map[string]bool),
+		hooksConfigured: make(map[string]bool),
+		sessionMeta:     ideSessionMetaStore{Workspaces: make(map[string]map[string]ideSessionMetaEntry)},
 		relayCtx:        relayCtx,
 		relayCancel:     relayCancel,
 		pollWake:        make(chan struct{}, 1),
 	}
 	s.loadPersistedState()
+	s.loadSessionMeta()
 
 	s.guestTransport = &http.Transport{
 		Proxy:                 nil,
@@ -589,19 +596,28 @@ func (s *Service) InvalidateStateAfterProviderChange(ctx context.Context) {
 	s.probeCache = probeCacheEntry{}
 	s.guestAuthCookie = ""
 	clear(s.trustedProjects)
+	clear(s.hooksConfigured)
 	s.mu.Unlock()
 	s.publishStatus(ctx)
+}
+
+// HasActiveSessions reports whether the last guest session poll observed any
+// running, active, or waiting-permission Claude Code conversation.
+func (s *Service) HasActiveSessions() bool {
+	return s != nil && s.hasLiveSessions.Load()
 }
 
 // ResetRuntimeCache clears cached probe, session-hash, and trust state and closes idle
 // guest/relay HTTP connections when the VM stops or restarts.
 func (s *Service) ResetRuntimeCache() {
+	s.hasLiveSessions.Store(false)
 	s.mu.Lock()
 	s.lastSessionsHash = ""
 	s.lastSyncedThemeKey = ""
 	s.probeCache = probeCacheEntry{}
 	s.guestAuthCookie = ""
 	clear(s.trustedProjects)
+	clear(s.hooksConfigured)
 	s.mu.Unlock()
 	if s.guestTransport != nil {
 		s.guestTransport.CloseIdleConnections()
@@ -702,7 +718,7 @@ func (s *Service) publishSessions(ctx context.Context, force bool) (changed bool
 	}
 	for _, proj := range resp.Projects {
 		for _, sess := range proj.Sessions {
-			if sess.Running || sess.Active {
+			if sess.Running || sess.Active || sess.Activity == ActivityRunning || sess.Activity == ActivityWaitingPermission {
 				hasLive = true
 				break
 			}
@@ -711,6 +727,7 @@ func (s *Service) publishSessions(ctx context.Context, force bool) (changed bool
 			break
 		}
 	}
+	s.hasLiveSessions.Store(hasLive)
 	digestPayload := resp
 	digestPayload.UpdatedAt = ""
 	b, marshalErr := json.Marshal(digestPayload)

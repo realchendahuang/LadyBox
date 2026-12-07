@@ -76,6 +76,7 @@ type Deps struct {
 	OnBeforeStop            func()
 	OnAttached              func(ctx context.Context)
 	OnAppearanceSaved       func(ctx context.Context, variant, colorTheme string, colors map[string]string)
+	HasActiveIDESessions    func() bool
 	DiagnosticRuntimeExtras func() map[string]any
 	Shutdown                func()
 	SSHRunner               func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd
@@ -102,8 +103,9 @@ type Service struct {
 	controlPublished    bool
 	identity            core.ControllerIdentity
 
-	preferences          core.Preferences
-	jobs                 jobManager
+	preferences           core.Preferences
+	idleSuspendConfigured bool
+	jobs                  jobManager
 	ready                bool
 	closing              bool
 	guestManifest        *cage.GuestManifest
@@ -189,39 +191,49 @@ func New(deps Deps) *Service {
 }
 
 func defaultPreferences() core.Preferences {
+	notifyWaiting := true
+	notifyCompleted := true
 	return core.Preferences{
-		Keyboard:        core.DefaultKeyboard(),
-		AutoTimezone:    true,
-		BalancedDisplay: true,
+		Keyboard:                core.DefaultKeyboard(),
+		AutoTimezone:            true,
+		BalancedDisplay:         true,
+		QuitBehavior:            "ask",
+		NotifyWaitingPermission: &notifyWaiting,
+		NotifyCompleted:         &notifyCompleted,
+		DefaultIdeMode:          "pure",
 	}
 }
 
-func loadPreferencesTolerant(profile string) (core.Preferences, error) {
+func loadPreferencesTolerantWithMeta(profile string) (core.Preferences, bool, error) {
 	defaults := defaultPreferences()
 	if profile == "" {
-		return defaults, nil
+		return defaults, false, nil
 	}
 	path := filepath.Join(profile, "workbench.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return defaults, nil
+		return defaults, false, nil
 	}
 	if err != nil {
-		return defaults, err
+		return defaults, false, err
 	}
 	if cage.IsEmptyJSON(data) {
 		_, _ = cage.QuarantineCorruptJSON(path)
-		return defaults, nil
+		return defaults, false, nil
 	}
-	var saved core.Preferences
-	// Preserve newer defaults when reading an older workbench.json missing them.
-	saved.AutoTimezone = true
+	saved := defaultPreferences()
+	// Preserve older default where balanced_display was omitted -> false.
 	saved.BalancedDisplay = false
 	if err := json.Unmarshal(data, &saved); err != nil {
 		if cage.IsCorruptJSON(err) {
 			_, _ = cage.QuarantineCorruptJSON(path)
 		}
-		return defaults, nil
+		return defaults, false, nil
+	}
+	var rawFields map[string]json.RawMessage
+	idleConfigured := false
+	if json.Unmarshal(data, &rawFields) == nil {
+		_, idleConfigured = rawFields["idle_suspend_minutes"]
 	}
 	if saved.Keyboard == "" {
 		saved.Keyboard = core.DefaultKeyboard()
@@ -231,15 +243,27 @@ func loadPreferencesTolerant(profile string) (core.Preferences, error) {
 	} else if saved.IdleSuspendMinutes > maxIdleSuspendMinutes {
 		saved.IdleSuspendMinutes = maxIdleSuspendMinutes
 	}
-	return saved, nil
+	saved.QuitBehavior = saved.EffectiveQuitBehavior()
+	saved.DefaultIdeMode = saved.EffectiveDefaultIdeMode()
+	nw := saved.EffectiveNotifyWaitingPermission()
+	nc := saved.EffectiveNotifyCompleted()
+	saved.NotifyWaitingPermission = &nw
+	saved.NotifyCompleted = &nc
+	return saved, idleConfigured, nil
+}
+
+func loadPreferencesTolerant(profile string) (core.Preferences, error) {
+	saved, _, err := loadPreferencesTolerantWithMeta(profile)
+	return saved, err
 }
 
 func (s *Service) loadInitialPreferences() {
 	if s.profile == "" {
 		return
 	}
-	if saved, err := loadPreferencesTolerant(s.profile); err == nil {
+	if saved, idleConfigured, err := loadPreferencesTolerantWithMeta(s.profile); err == nil {
 		s.preferences = saved
+		s.idleSuspendConfigured = idleConfigured
 	}
 }
 
@@ -995,6 +1019,19 @@ func matchAuthorizedProjectMount(location, mountPoint, workHome string, allowed 
 	return false
 }
 
+func (s *Service) isHostBrowserMode() bool {
+	if s == nil {
+		return false
+	}
+	if s.deps.Browser != nil {
+		if hb, ok := s.deps.Browser.(core.HostBrowserProvider); ok {
+			return hb.IsHostBrowserMode()
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("CAGE_HOST_BROWSER_MODE")), "electron") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_MODE")), "electron")
+}
+
 // Attach connects or refreshes host-side credentials, guest browser health, and shares.
 func (s *Service) Attach() error {
 	if err := s.RequireStorageReady(); err != nil {
@@ -1014,7 +1051,7 @@ func (s *Service) Attach() error {
 	if err != nil {
 		return errors.New("环境尚未准备好")
 	}
-	credentials, manifest, err := parseGuestConnection(b)
+	credentials, manifest, err := parseGuestConnectionForMode(b, s.isHostBrowserMode())
 	s.mu.Lock()
 	s.guestManifest = manifest
 	s.guestUpdateRequired = errors.Is(err, core.ErrGuestUpdateRequired)
@@ -1207,6 +1244,9 @@ func (s *Service) runCage(args ...string) error {
 	execution := s.jobs.execution()
 	if len(args) == 1 && args[0] == "setup" {
 		cmd.Env = append(cmd.Env, "CAGE_SETUP_PROGRESS=1")
+	}
+	if s.isHostBrowserMode() {
+		cmd.Env = append(cmd.Env, "CAGE_HEADLESS_VM=1")
 	}
 	cmd.Env = append(cmd.Env, cage.JobEnv+"="+execution.id)
 	cmd.Stdout, cmd.Stderr = execution, execution

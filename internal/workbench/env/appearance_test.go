@@ -19,7 +19,12 @@ func TestAppearanceSaveDoesNotChangeEnvironmentAndRejectsBadInput(t *testing.T) 
 	h.svc.preferences.Workspace = "/project"
 	h.setJobForTest(Job{Running: true, Kind: "start"})
 	a := DefaultAppearance()
+	if a.Mode != "system" {
+		t.Fatalf("expected DefaultAppearance.Mode=system, got %q", a.Mode)
+	}
 	a.Mode = "dark"
+	a.GlassClarity = "frosted"
+	a.SoundEffects = true
 	a.UIFontSize = 16
 	b, _ := json.Marshal(a)
 	w := h.req(http.MethodPost, "/api/appearance", h.svc.origin, string(b), true, false)
@@ -148,6 +153,7 @@ func TestGetAppearanceQuarantinesSemanticallyInvalidDiskFileAndRecovers(t *testi
 		{"out_of_range_font_size", `{"mode":"system","uiFontSize":999,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"#c6613f","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
 		{"invalid_hex_color", `{"mode":"light","uiFontSize":13,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"not-a-color","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
 		{"invalid_mode", `{"mode":"neon","uiFontSize":13,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"#c6613f","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
+		{"invalid_glass_clarity", `{"mode":"system","glassClarity":"mirror","uiFontSize":13,"codeFontSize":12,"reducedMotion":"system","lightTheme":{"accent":"#c6613f","surface":"#faf9f5","ink":"#141413","contrast":45},"darkTheme":{"accent":"#d97757","surface":"#262624","ink":"#faf9f5","contrast":60}}`},
 		{"wrong_field_type", `{"mode":"system","uiFontSize":"huge"}`},
 	}
 

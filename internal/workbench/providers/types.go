@@ -120,17 +120,19 @@ type PresetDefaultModels struct {
 
 // ProviderPreset defines a built-in one-click template for a common provider or local gateway.
 type ProviderPreset struct {
-	ID              string              `json:"id"`
-	Name            string              `json:"name"`
-	Category        string              `json:"category" enum:"local,cn,global,custom"`
-	Description     string              `json:"description"`
-	DefaultBaseURL  string              `json:"default_base_url"`
-	AuthMode        string              `json:"auth_mode" enum:"auth_token,api_key"`
-	DefaultModels   PresetDefaultModels `json:"default_models"`
-	SuggestedModels []string            `json:"suggested_models"`
-	Accent          string              `json:"accent"`
-	IconKey         string              `json:"icon_key"`
-	RequiresAPIKey  bool                `json:"requires_api_key"`
+	ID                 string              `json:"id"`
+	Name               string              `json:"name"`
+	Category           string              `json:"category" enum:"local,cn,global,custom"`
+	Description        string              `json:"description"`
+	DefaultBaseURL     string              `json:"default_base_url"`
+	AuthMode           string              `json:"auth_mode" enum:"auth_token,api_key"`
+	DefaultNetworkMode string              `json:"default_network_mode,omitempty" enum:",auto,direct,proxy"`
+	DefaultModels      PresetDefaultModels `json:"default_models"`
+	DefaultExtraEnv    map[string]string   `json:"default_extra_env,omitempty"`
+	SuggestedModels    []string            `json:"suggested_models"`
+	Accent             string              `json:"accent"`
+	IconKey            string              `json:"icon_key"`
+	RequiresAPIKey     bool                `json:"requires_api_key"`
 }
 
 // ProviderView is the redacted public representation returned to the UI.
@@ -151,6 +153,7 @@ type ProviderView struct {
 	SmallFastModel             string            `json:"small_fast_model,omitempty"`
 	DisableNonessentialTraffic bool              `json:"disable_nonessential_traffic"`
 	ExtraEnv                   map[string]string `json:"extra_env,omitempty"`
+	CachedModels               []string          `json:"cached_models,omitempty"`
 	HasAPIKey                  bool              `json:"has_api_key"`
 	APIKeyPreview              string            `json:"api_key_preview,omitempty"`
 	LastTestOK                 *bool             `json:"last_test_ok,omitempty"`
@@ -188,6 +191,22 @@ type ProviderUpsertRequest struct {
 	SmallFastModel             string            `json:"small_fast_model,omitempty"`
 	DisableNonessentialTraffic *bool             `json:"disable_nonessential_traffic,omitempty"`
 	ExtraEnv                   map[string]string `json:"extra_env,omitempty"`
+	CachedModels               []string          `json:"cached_models,omitempty"`
+}
+
+// SwitchProviderModelRequest is accepted by POST /api/providers/:id/model for zero-restart model hot-switching.
+type SwitchProviderModelRequest struct {
+	Model string `json:"model" binding:"required"`
+}
+
+// SwitchProviderModelResponse is returned by POST /api/providers/:id/model.
+type SwitchProviderModelResponse struct {
+	OK               bool         `json:"ok"`
+	ActiveMode       string       `json:"active_mode" enum:"subscription,provider"`
+	ActiveProviderID string       `json:"active_provider_id,omitempty"`
+	Model            string       `json:"model"`
+	HotSwapped       bool         `json:"hot_swapped"`
+	Provider         ProviderView `json:"provider"`
 }
 
 // ProviderMutationResponse is returned by POST /api/providers and PUT /api/providers/:id.
@@ -536,6 +555,16 @@ func ParseAndValidateBaseURL(raw string, forbiddenLoopbackPorts ...int) (ParsedT
 		Kind:          TargetKindCloud,
 		Port:          port,
 	}, nil
+}
+
+// IsAnthropicOfficialHost reports whether rawURL targets Anthropic's official API domain.
+func IsAnthropicOfficialHost(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return host == "api.anthropic.com" || strings.HasSuffix(host, ".anthropic.com")
 }
 
 // SameOrigin reports whether two URLs share identical scheme, lowercase host, and effective port,

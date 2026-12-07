@@ -14,12 +14,15 @@ import (
 // DesktopLocalRequest authenticates launcher-only desktop-local control calls using the private controller token.
 // The browser-facing gateway never forwards this endpoint or exposes its token.
 type DesktopLocalRequest struct {
-	Token        string `json:"token"`
-	ControllerID string `json:"controller_id,omitempty"`
-	Stop         bool   `json:"stop,omitempty"`
-	Running      bool   `json:"running,omitempty"`
-	Terminals    int    `json:"terminals,omitempty"`
-	JobID        string `json:"job_id,omitempty"`
+	Token            string `json:"token"`
+	ControllerID     string `json:"controller_id,omitempty"`
+	Stop             bool   `json:"stop,omitempty"`
+	Running          bool   `json:"running,omitempty"`
+	Terminals        int    `json:"terminals,omitempty"`
+	JobID            string `json:"job_id,omitempty"`
+	HostBrowserURL   string `json:"host_browser_url,omitempty"`
+	HostBrowserToken string `json:"host_browser_token,omitempty"`
+	HostBrowserMode  string `json:"host_browser_mode,omitempty"`
 }
 
 // DesktopLocalReply describes the local controller status, identity, and asynchronous release job state.
@@ -147,6 +150,16 @@ func (s *Service) DesktopLocalControl(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, DesktopLocalReply{JobID: job.ID, JobRunning: true})
+	case "host-browser":
+		if s.deps.OnHostBrowserRegistered == nil {
+			core.AbortError(c, http.StatusNotFound, "当前本机后台版本不支持宿主浏览器桥接")
+			return
+		}
+		if err := s.deps.OnHostBrowserRegistered(request.HostBrowserURL, request.HostBrowserToken, request.HostBrowserMode); err != nil {
+			core.AbortError(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, s.DesktopLocalSnapshot())
 	default:
 		core.AbortError(c, http.StatusNotFound, "Not found")
 	}

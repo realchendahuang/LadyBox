@@ -26,6 +26,7 @@ type Deps struct {
 	Projects     core.ProjectResolver
 	Terminals    core.TerminalInspector
 	Accounts     core.AccountManager
+	Providers    core.ProviderController
 	Auth         core.AuthProvider
 	Events       core.EventPublisher
 	Assets       core.EmbeddedAssets

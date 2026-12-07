@@ -72,6 +72,15 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Errors:      []int{http.StatusBadRequest, http.StatusNotFound, http.StatusBadGateway, http.StatusInternalServerError},
 	}, s.handleActivate)
 
+	g.POST("/:id/model", openapi.Operation{
+		OperationID: "switchProviderModel",
+		Summary:     "Switch the active default model for a custom provider with zero-restart HostBridge hot-swap when currently active",
+		Tags:        []string{"providers"},
+		Request:     SwitchProviderModelRequest{},
+		Response:    SwitchProviderModelResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusNotFound, http.StatusBadGateway, http.StatusInternalServerError},
+	}, s.handleSwitchModel)
+
 	g.POST("/:id/test", openapi.Operation{
 		OperationID: "testProvider",
 		Summary:     "Probe a saved custom provider from host for reachability, latency, and /v1/models discovery",
@@ -132,6 +141,19 @@ func (s *Service) handleDelete(c *gin.Context) {
 
 func (s *Service) handleActivate(c *gin.Context) {
 	resp, err := s.Activate(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (s *Service) handleSwitchModel(c *gin.Context) {
+	var req SwitchProviderModelRequest
+	if !core.ReadJSON(c, &req) {
+		return
+	}
+	resp, err := s.SwitchModel(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
 		writeDomainError(c, err)
 		return

@@ -235,6 +235,14 @@ func (s *Service) proposedSettings(c *gin.Context) (core.SavedProfile, bool) {
 	input.IdleSuspendMinutes = s.preferences.IdleSuspendMinutes
 	input.BlockHostingASN = s.preferences.BlockHostingASN
 	input.Clock12Hour = s.preferences.Clock12Hour
+	input.AutoBrowserLanguage = s.preferences.AutoBrowserLanguage
+	input.QuitBehavior = s.preferences.EffectiveQuitBehavior()
+	notifyWaiting := s.preferences.EffectiveNotifyWaitingPermission()
+	notifyCompleted := s.preferences.EffectiveNotifyCompleted()
+	input.NotifyWaitingPermission = &notifyWaiting
+	input.NotifyCompleted = &notifyCompleted
+	input.AutoStartEnvironment = s.preferences.AutoStartEnvironment
+	input.DefaultIdeMode = s.preferences.EffectiveDefaultIdeMode()
 	input.BrowserHomeURL = s.preferences.EffectiveBrowserHomeURL()
 	s.mu.Unlock()
 	if !core.ReadJSON(c, &input) {
@@ -320,6 +328,20 @@ func (s *Service) validateSavedProfile(v core.SavedProfile) (core.SavedProfile, 
 	} else if v.Preferences.Keyboard != "mac" && v.Preferences.Keyboard != "native" {
 		return v, errors.New("请选择 Mac 或原生 Linux 按键习惯")
 	}
+	quitBehavior, err := core.ValidateQuitBehavior(v.Preferences.QuitBehavior)
+	if err != nil {
+		return v, err
+	}
+	v.Preferences.QuitBehavior = quitBehavior
+	defaultIdeMode, err := core.ValidateDefaultIdeMode(v.Preferences.DefaultIdeMode)
+	if err != nil {
+		return v, err
+	}
+	v.Preferences.DefaultIdeMode = defaultIdeMode
+	nw := v.Preferences.EffectiveNotifyWaitingPermission()
+	nc := v.Preferences.EffectiveNotifyCompleted()
+	v.Preferences.NotifyWaitingPermission = &nw
+	v.Preferences.NotifyCompleted = &nc
 	if len(v.Preferences.ClaudeTerminalCommand) > 4096 || strings.ContainsAny(v.Preferences.ClaudeTerminalCommand, "\x00\r\n") {
 		return v, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
 	}

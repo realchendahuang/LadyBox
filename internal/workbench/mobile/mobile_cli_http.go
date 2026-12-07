@@ -169,7 +169,7 @@ func (s *Service) authorizedMobileSession(c *gin.Context) (core.MobileSession, b
 		return view, false
 	}
 	if view.Archived {
-		core.AbortError(c, http.StatusGone, "此会话已归档，请先在设置中的已归档会话撤销归档")
+		core.AbortError(c, http.StatusGone, "此会话已归档，请先在已归档会话中撤销归档")
 		return view, false
 	}
 	if terminal {

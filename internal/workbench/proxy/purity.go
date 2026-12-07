@@ -33,8 +33,14 @@ type PurityReport struct {
 	ConsistentExit     *bool     `json:"consistent_exit,omitempty"`
 	CountryCode        string    `json:"country_code,omitempty"`
 	Country            string    `json:"country,omitempty"`
+	RIRCountry         string    `json:"rir_country,omitempty"`
+	NativeIP           *bool     `json:"native_ip,omitempty"`
+	RiskScore          *int      `json:"risk_score,omitempty"`
+	IsProxy            bool      `json:"is_proxy,omitempty"`
+	IsVPN              bool      `json:"is_vpn,omitempty"`
+	IntelSource        string    `json:"intel_source,omitempty"`
 	ASN                string    `json:"asn,omitempty"`
-	ExitClass          string    `json:"exit_class"` // "residential" | "clean" | "hosting" | "unknown"
+	ExitClass          string    `json:"exit_class"` // "residential" | "clean" | "hosting" | "high_risk" | "unknown"
 	HostingProvider    string    `json:"hosting_provider,omitempty"`
 	IsTor              bool      `json:"is_tor,omitempty"`
 	SupportedRegion    *bool     `json:"supported_region,omitempty"`
@@ -268,8 +274,28 @@ func (s *Service) proxyPurity(c *gin.Context) {
 			if locErr == nil {
 				report.CountryCode = strings.ToUpper(strings.TrimSpace(loc.CountryCode))
 				report.Country = loc.Country
+				report.RIRCountry = loc.RIRCountry
+				report.NativeIP = loc.NativeIP
+				report.RiskScore = loc.RiskScore
+				report.IsProxy = loc.IsProxy
+				report.IsVPN = loc.IsVPN
+				report.IntelSource = loc.IntelSource
 				report.ASN = loc.ASN
-				report.ExitClass, report.HostingProvider = classifyPurityExitClass(loc.ASN)
+				intel := exitpolicy.IPIntel{
+					IP:           report.ExitIP,
+					CountryCode:  report.CountryCode,
+					RIRCountry:   loc.RIRCountry,
+					NativeIP:     loc.NativeIP,
+					ASN:          loc.ASN,
+					IsDatacenter: loc.IsDatacenter,
+					IsProxy:      loc.IsProxy,
+					IsVPN:        loc.IsVPN,
+					IsTor:        report.IsTor,
+					IsMobile:     loc.IsMobile,
+					RiskScore:    loc.RiskScore,
+					Source:       loc.IntelSource,
+				}
+				report.ExitClass, report.HostingProvider = exitpolicy.ClassifyExitClass(intel, loc.ASN)
 			}
 		}
 		if report.CountryCode == "" && cfLoc != "" && cfLoc != "T1" {
@@ -294,11 +320,21 @@ func (s *Service) proxyPurity(c *gin.Context) {
 	}
 	switch report.ExitClass {
 	case "residential":
-		score += 20
+		if report.NativeIP != nil && !*report.NativeIP {
+			score += 16
+		} else {
+			score += 20
+		}
 	case "clean":
-		score += 14
+		if report.NativeIP != nil && !*report.NativeIP {
+			score += 10
+		} else {
+			score += 14
+		}
 	case "hosting":
 		score += 6
+	case "high_risk":
+		score = min(score, 25)
 	}
 	if score > 100 {
 		score = 100
@@ -313,6 +349,9 @@ func (s *Service) proxyPurity(c *gin.Context) {
 		} else {
 			report.Summary = "出口地区（" + report.CountryCode + "）不在 Anthropic 支持范围内"
 		}
+	case report.ExitClass == "high_risk":
+		report.Verdict = "blocked"
+		report.Summary = "检测到高风险/共享代理特征，极易触发 Claude 跳盾或封号，强烈建议更换节点"
 	case report.ClaudeLatencyMs == 0 && report.AnthropicLatencyMs == 0:
 		report.Verdict = "blocked"
 		report.Summary = "节点无法连通 claude.ai 或 api.anthropic.com，请更换节点或先应用节点列表"
@@ -321,10 +360,18 @@ func (s *Service) proxyPurity(c *gin.Context) {
 		report.Summary = "检测到出口分流（常规 IP 与 Cloudflare 边缘 IP 不一致），可能触发风控校验"
 	case report.ExitClass == "residential" && score >= 85:
 		report.Verdict = "recommended"
-		report.Summary = "住宅/ISP 级纯净出口，Claude 与 API 连通良好，强烈推荐"
+		if report.NativeIP != nil && !*report.NativeIP {
+			report.Summary = "广播住宅出口（RIR=" + report.RIRCountry + "→" + report.CountryCode + "），Claude 与 API 连通良好"
+		} else {
+			report.Summary = "原生住宅/ISP 级纯净出口，Claude 与 API 连通良好，强烈推荐"
+		}
 	case report.ExitClass == "clean" && score >= 75:
 		report.Verdict = "recommended"
-		report.Summary = "干净原生非机房出口，Claude 友好度优秀"
+		if report.NativeIP != nil && !*report.NativeIP {
+			report.Summary = "广播非机房出口（RIR=" + report.RIRCountry + "→" + report.CountryCode + "），日常可用"
+		} else {
+			report.Summary = "原生非机房纯净出口，Claude 友好度优秀"
+		}
 	case report.ExitClass == "hosting":
 		report.Verdict = "acceptable"
 		report.Summary = "机房/云主机出口（" + report.HostingProvider + "），日常可用；追求高分可升级原生/住宅出口"

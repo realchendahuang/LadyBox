@@ -35,6 +35,7 @@ type StoredProvider struct {
 	SmallFastModel             string            `json:"small_fast_model,omitempty"`
 	DisableNonessentialTraffic bool              `json:"disable_nonessential_traffic"`
 	ExtraEnv                   map[string]string `json:"extra_env,omitempty"`
+	CachedModels               []string          `json:"cached_models,omitempty"`
 	LastTestOK                 *bool             `json:"last_test_ok,omitempty"`
 	LastTestLatencyMs          int64             `json:"last_test_latency_ms,omitempty"`
 	LastTestMessage            string            `json:"last_test_message,omitempty"`
@@ -64,6 +65,9 @@ func (p StoredProvider) clone() StoredProvider {
 	if p.ExtraEnv != nil {
 		cp.ExtraEnv = maps.Clone(p.ExtraEnv)
 	}
+	if p.CachedModels != nil {
+		cp.CachedModels = append([]string(nil), p.CachedModels...)
+	}
 	if p.LastTestOK != nil {
 		v := *p.LastTestOK
 		cp.LastTestOK = &v
@@ -76,6 +80,10 @@ func (p StoredProvider) ToView() ProviderView {
 	var extra map[string]string
 	if len(p.ExtraEnv) > 0 {
 		extra = maps.Clone(p.ExtraEnv)
+	}
+	var cachedModels []string
+	if len(p.CachedModels) > 0 {
+		cachedModels = append([]string(nil), p.CachedModels...)
 	}
 	var lastOK *bool
 	if p.LastTestOK != nil {
@@ -98,6 +106,7 @@ func (p StoredProvider) ToView() ProviderView {
 		SmallFastModel:             p.SmallFastModel,
 		DisableNonessentialTraffic: p.DisableNonessentialTraffic,
 		ExtraEnv:                   extra,
+		CachedModels:               cachedModels,
 		HasAPIKey:                  strings.TrimSpace(p.APIKey) != "",
 		APIKeyPreview:              MaskAPIKey(p.APIKey),
 		LastTestOK:                 lastOK,
@@ -128,30 +137,49 @@ func (p StoredProvider) GuestConfigSubdir() string {
 // isolated settings.json and ide-account.env. It NEVER contains the real APIKey —
 // only the ephemeral host bridge token.
 func (p StoredProvider) BuildGuestEnv(bridgeToken string) map[string]string {
-	env := make(map[string]string, 10+len(p.ExtraEnv))
+	env := make(map[string]string, 14+len(p.ExtraEnv))
 	env["ANTHROPIC_BASE_URL"] = GuestBridgeBaseURL
 	if p.AuthMode == AuthModeAPIKey {
 		env["ANTHROPIC_API_KEY"] = bridgeToken
 	} else {
 		env["ANTHROPIC_AUTH_TOKEN"] = bridgeToken
 	}
-	if p.DefaultModel != "" {
-		env["ANTHROPIC_MODEL"] = p.DefaultModel
+	defModel := strings.TrimSpace(p.DefaultModel)
+	if defModel != "" {
+		env["ANTHROPIC_MODEL"] = defModel
 	}
-	if p.OpusModel != "" {
-		env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = p.OpusModel
+	// For non-Anthropic third-party endpoints, leaving tier overrides blank while
+	// DefaultModel is set would otherwise let Claude Code subagents/titles fall back
+	// to hardcoded `claude-haiku-*` model IDs and fail with 400/404. Inherit DefaultModel
+	// automatically for any blank tier on non-Anthropic endpoints.
+	tierFallback := ""
+	if defModel != "" && !IsAnthropicOfficialHost(p.BaseURL) {
+		tierFallback = defModel
 	}
-	if p.SonnetModel != "" {
-		env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = p.SonnetModel
+	resolveTier := func(explicit string) string {
+		if s := strings.TrimSpace(explicit); s != "" {
+			return s
+		}
+		return tierFallback
 	}
-	if p.HaikuModel != "" {
-		env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = p.HaikuModel
+	if m := resolveTier(p.OpusModel); m != "" {
+		env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = m
 	}
-	if p.SmallFastModel != "" {
-		env["ANTHROPIC_SMALL_FAST_MODEL"] = p.SmallFastModel
+	if m := resolveTier(p.SonnetModel); m != "" {
+		env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = m
+	}
+	if m := resolveTier(p.HaikuModel); m != "" {
+		env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = m
+	}
+	if m := resolveTier(p.SmallFastModel); m != "" {
+		env["ANTHROPIC_SMALL_FAST_MODEL"] = m
 	}
 	if p.DisableNonessentialTraffic {
 		env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+		env["DISABLE_TELEMETRY"] = "1"
+		env["DISABLE_ERROR_REPORTING"] = "1"
+		env["DISABLE_AUTOUPDATER"] = "1"
+		env["DISABLE_BUG_COMMAND"] = "1"
 	}
 	for k, v := range p.ExtraEnv {
 		if allowedExtraEnvKeys[k] && v != "" {
@@ -289,6 +317,7 @@ func loadStoreStateWithLogger(profile string, logger *slog.Logger) StoreState {
 		p.HaikuModel = sanitizeLoadedModel(p.HaikuModel)
 		p.SmallFastModel = sanitizeLoadedModel(p.SmallFastModel)
 		p.ExtraEnv = sanitizeLoadedExtraEnv(p.ExtraEnv)
+		p.CachedModels = sanitizeCachedModels(p.CachedModels)
 		validProviders = append(validProviders, p)
 	}
 	st.Providers = validProviders
@@ -305,6 +334,30 @@ func sanitizeLoadedModel(val string) string {
 		return ""
 	}
 	return clean
+}
+
+func sanitizeCachedModels(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	const maxCachedModels = 256
+	seen := make(map[string]bool, min(len(in), maxCachedModels))
+	out := make([]string, 0, min(len(in), maxCachedModels))
+	for _, raw := range in {
+		clean := sanitizeLoadedModel(raw)
+		if clean == "" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+		if len(out) >= maxCachedModels {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func sanitizeLoadedExtraEnv(in map[string]string) map[string]string {

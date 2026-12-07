@@ -126,7 +126,14 @@ func (s *Service) DownloadInfo(ctx context.Context, id string) (core.BrowserDown
 			return core.BrowserDownloadInfo{}, errors.New("工作区目录不可用")
 		}
 		root := s.deps.Guest.EnvironmentDir()
-		if root == "" || !core.ValidGuestDownloadPath(item.Path, root, item.Name) {
+		validDownloadPath := core.ValidGuestDownloadPath(item.Path, root, item.Name)
+		if !validDownloadPath && root != "" && core.BrowserDownloadName(item.Name) {
+			expectedHost := filepath.Clean(filepath.Join(root, "Downloads", item.Name))
+			if filepath.Clean(item.Path) == expectedHost {
+				validDownloadPath = true
+			}
+		}
+		if root == "" || !validDownloadPath {
 			return core.BrowserDownloadInfo{}, errors.New("下载保存位置无效")
 		}
 		item.Path = filepath.Join(root, "Downloads", item.Name)

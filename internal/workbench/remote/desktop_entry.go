@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,10 +20,33 @@ import (
 
 var desktopOwnerPollInterval = 250 * time.Millisecond
 
-// DesktopOwnerRequest registers a desktop shell window PID using the controller launcher token.
+// DesktopOwnerRequest registers a desktop shell window PID using the controller launcher token,
+// and optionally passes the host Electron embedded browser control endpoint for hot-reconnect.
 type DesktopOwnerRequest struct {
-	Token string `json:"token"`
-	PID   int    `json:"pid"`
+	Token            string `json:"token"`
+	PID              int    `json:"pid"`
+	HostBrowserURL   string `json:"host_browser_url,omitempty"`
+	HostBrowserToken string `json:"host_browser_token,omitempty"`
+	HostBrowserMode  string `json:"host_browser_mode,omitempty"`
+}
+
+func envHostBrowserTuple() (rawURL, token, mode string) {
+	rawURL = strings.TrimSpace(os.Getenv("CAGE_HOST_BROWSER_URL"))
+	if rawURL == "" {
+		rawURL = strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_URL"))
+	}
+	token = strings.TrimSpace(os.Getenv("CAGE_HOST_BROWSER_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_TOKEN"))
+	}
+	mode = strings.TrimSpace(os.Getenv("CAGE_HOST_BROWSER_MODE"))
+	if mode == "" {
+		mode = strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_MODE"))
+	}
+	if mode == "" && rawURL != "" && token != "" {
+		mode = "electron"
+	}
+	return rawURL, token, mode
 }
 
 // DesktopOwnerResponse acknowledges desktop window ownership registration.
@@ -119,7 +143,15 @@ func DesktopEntry(fullConfig string, opts DesktopOptions) (DesktopResult, error)
 	if !c.Launch.DesktopGateway || c.Launch.Controller.PID != result.Controller.PID {
 		return DesktopResult{}, errors.New("桌面连接服务身份不匹配")
 	}
-	code, err := c.Call("POST", "/api/desktop-owner", map[string]any{"token": c.Record.Token, "pid": owner}, nil)
+	ownerPayload := map[string]any{"token": c.Record.Token, "pid": owner}
+	if hbURL, hbToken, hbMode := envHostBrowserTuple(); hbURL != "" && hbToken != "" {
+		ownerPayload["host_browser_url"] = hbURL
+		ownerPayload["host_browser_token"] = hbToken
+		if hbMode != "" {
+			ownerPayload["host_browser_mode"] = hbMode
+		}
+	}
+	code, err := c.Call("POST", "/api/desktop-owner", ownerPayload, nil)
 	if err != nil || code != http.StatusOK {
 		return DesktopResult{}, errors.New("无法关联桌面窗口和连接服务")
 	}
@@ -144,8 +176,8 @@ func (s *Service) RegisterDesktopOwner(c *gin.Context) {
 		return
 	}
 	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
 	if s.isClosing() {
+		s.ownerMu.Unlock()
 		core.AbortError(c, http.StatusConflict, "桌面入口正在退出")
 		return
 	}
@@ -153,6 +185,17 @@ func (s *Service) RegisterDesktopOwner(c *gin.Context) {
 		s.windowOwners = make(map[int]bool)
 	}
 	s.windowOwners[input.PID] = true
+	s.ownerMu.Unlock()
+
+	if hbURL := strings.TrimSpace(input.HostBrowserURL); hbURL != "" && strings.TrimSpace(input.HostBrowserToken) != "" {
+		if s.desktop != nil && s.desktop.local != nil {
+			if syncer, ok := s.desktop.local.(desktopLocalHostBrowserSyncer); ok {
+				if err := syncer.SyncHostBrowser(c.Request.Context(), hbURL, strings.TrimSpace(input.HostBrowserToken), strings.TrimSpace(input.HostBrowserMode)); err != nil {
+					s.logger.Warn("sync host browser config to local controller failed", slog.Any("error", err))
+				}
+			}
+		}
+	}
 	c.JSON(http.StatusOK, DesktopOwnerResponse{OK: true})
 }
 

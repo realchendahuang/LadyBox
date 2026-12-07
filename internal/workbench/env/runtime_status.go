@@ -37,6 +37,7 @@ type StatusResponse struct {
 	Safety                    core.SafetySnapshot      `json:"safety"`
 	EnvironmentUpdateRequired bool                     `json:"environment_update_required"`
 	EnvironmentUpdateError    string                   `json:"environment_update_error"`
+	BrowserMode               string                   `json:"browser_mode,omitempty"`
 }
 
 func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, running bool) StatusResponse {
@@ -55,6 +56,11 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		safetySnap = s.deps.Safety.SafetySnapshot()
 	}
 	_, prevErr := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
+
+	browserMode := "vnc"
+	if s.isHostBrowserMode() {
+		browserMode = "host-native"
+	}
 
 	s.mu.Lock()
 	projectError := ""
@@ -83,6 +89,7 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		Safety:                    safetySnap,
 		EnvironmentUpdateRequired: s.guestUpdateRequired,
 		EnvironmentUpdateError:    s.guestUpdateError,
+		BrowserMode:               browserMode,
 	}
 	s.mu.Unlock()
 
@@ -131,6 +138,7 @@ func (s *Service) publishStatus() {
 		ProjectError:              full.ProjectError,
 		EnvironmentUpdateRequired: full.EnvironmentUpdateRequired,
 		EnvironmentUpdateError:    full.EnvironmentUpdateError,
+		BrowserMode:               full.BrowserMode,
 		Data:                      raw,
 	})
 }

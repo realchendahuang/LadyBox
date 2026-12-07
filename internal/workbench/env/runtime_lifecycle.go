@@ -364,7 +364,8 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		resumeVersion = execution.pauseVersion
 	}
 	exitPolicyChanged := old.ExitPolicy.Normalized() != v.Config.ExitPolicy.Normalized()
-	vmConfigChanged := !old.EqualExceptExitPolicy(v.Config) || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone
+	regionPrefChanged := oldPrefs.AutoTimezone != v.Preferences.AutoTimezone || oldPrefs.AutoBrowserLanguage != v.Preferences.AutoBrowserLanguage
+	vmConfigChanged := !old.EqualExceptExitPolicy(v.Config) || regionPrefChanged
 	if (vmConfigChanged || exitPolicyChanged) && validate && old.RequireManagedProxy(s.profile) == nil && s.deps.Proxy != nil {
 		s.SetMessage("正在验证新出口，现有环境保持运行…")
 		loc, e := s.deps.Proxy.ProbeLocation(s.OperationContext(), v.Config)
@@ -388,10 +389,10 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			}
 			return errors.New(message)
 		}
-		// AutoRegionSettings may adjust timezone/locale/language when AutoTimezone is enabled;
+		// AutoRegionSettings may adjust timezone/locale/language when AutoTimezone or AutoBrowserLanguage is enabled;
 		// re-evaluate whether VM restart is required vs ExitPolicy-only hot reload.
 		exitPolicyChanged = old.ExitPolicy.Normalized() != v.Config.ExitPolicy.Normalized()
-		vmConfigChanged = !old.EqualExceptExitPolicy(v.Config) || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone
+		vmConfigChanged = !old.EqualExceptExitPolicy(v.Config) || regionPrefChanged
 	}
 	if vmConfigChanged {
 		if s.deps.Safety != nil {
@@ -429,13 +430,21 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		return err
 	}
 	s.prefsWriteMu.Lock()
-	if err = core.WritePrivate(filepath.Join(s.profile, "workbench.json"), v.Preferences); err != nil {
+	persistedPrefs := struct {
+		core.Preferences
+		IdleSuspendMinutes int `json:"idle_suspend_minutes"`
+	}{
+		Preferences:        v.Preferences,
+		IdleSuspendMinutes: v.Preferences.IdleSuspendMinutes,
+	}
+	if err = core.WritePrivate(filepath.Join(s.profile, "workbench.json"), persistedPrefs); err != nil {
 		s.prefsWriteMu.Unlock()
 		_ = core.WritePrivate(s.configPath, old)
 		return err
 	}
 	s.mu.Lock()
 	s.preferences = v.Preferences
+	s.idleSuspendConfigured = true
 	s.credentials.LockStandardResolution = v.Preferences.LockStandardResolution
 	ready := s.ready
 	s.mu.Unlock()
@@ -448,7 +457,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
 		}
 	}
-	if !vmConfigChanged && ready && oldPrefs.LockStandardResolution != v.Preferences.LockStandardResolution {
+	if !vmConfigChanged && ready && oldPrefs.LockStandardResolution != v.Preferences.LockStandardResolution && !s.isHostBrowserMode() {
 		ctx, cancel := s.ControlContext()
 		defer cancel()
 		script, tmplErr := s.buildLockStandardResolutionScript(v.Preferences.LockStandardResolution)
@@ -456,6 +465,13 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			s.log.Warn("render lock standard resolution script failed", "err", tmplErr)
 		} else if _, err := s.GuestControl(ctx, script, "display"); err != nil {
 			s.log.Warn("apply lock standard resolution live failed", "err", err)
+		}
+	}
+	if !vmConfigChanged && ready && s.isHostBrowserMode() && s.deps.Browser != nil {
+		if hb, ok := s.deps.Browser.(core.HostBrowserProvider); ok {
+			pushCtx, pushCancel := s.ControlContext()
+			_ = hb.PushRuntimePolicy(pushCtx)
+			pushCancel()
 		}
 	}
 	if !vmConfigChanged && ready && (oldPrefs.BlockHostingASN != v.Preferences.BlockHostingASN || exitPolicyChanged) && v.Config.RequireManagedProxy(s.profile) == nil && s.deps.Safety != nil {

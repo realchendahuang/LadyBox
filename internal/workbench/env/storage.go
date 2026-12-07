@@ -76,7 +76,7 @@ func (s *Service) StorageRecoveryStatus() core.StorageRecoveryView {
 func (s *Service) RequireStorageReady() error {
 	state := s.StorageRecoveryStatus()
 	if state.Required {
-		return fmt.Errorf("环境存储待恢复，请在设置中恢复后继续。%s", state.Error)
+		return fmt.Errorf("环境存储待恢复，请在「设置 → 资源与存储」中恢复后继续。%s", state.Error)
 	}
 	return nil
 }

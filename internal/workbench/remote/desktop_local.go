@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,11 +15,18 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
+type desktopLocalHostBrowserSyncer interface {
+	SyncHostBrowser(ctx context.Context, rawURL, token, mode string) error
+}
+
 // DesktopLocal implements DesktopLocalController against a local controller profile and binary.
 type DesktopLocal struct {
 	config, profile, executable string
 	mu                          sync.Mutex
 	ownedLaunch                 string
+	hostBrowserURL              string
+	hostBrowserToken            string
+	hostBrowserMode             string
 	cleanupCtx                  context.Context
 	cleanupCancel               context.CancelFunc
 }
@@ -26,13 +34,59 @@ type DesktopLocal struct {
 // NewDesktopLocalController constructs a local workbench controller adapter for configPath and fullExecutable.
 func NewDesktopLocalController(configPath, fullExecutable string) DesktopLocalController {
 	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
+	hbURL, hbToken, hbMode := envHostBrowserTuple()
 	return &DesktopLocal{
-		config:        configPath,
-		profile:       filepath.Dir(configPath),
-		executable:    fullExecutable,
-		cleanupCtx:    cleanupCtx,
-		cleanupCancel: cleanupCancel,
+		config:           configPath,
+		profile:          filepath.Dir(configPath),
+		executable:       fullExecutable,
+		hostBrowserURL:   hbURL,
+		hostBrowserToken: hbToken,
+		hostBrowserMode:  hbMode,
+		cleanupCtx:       cleanupCtx,
+		cleanupCancel:    cleanupCancel,
 	}
+}
+
+// SyncHostBrowser stores the latest host Electron browser endpoint and pushes it
+// immediately to any already-running local workload controller for hot-reconnect.
+func (d *DesktopLocal) SyncHostBrowser(ctx context.Context, rawURL, token, mode string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	token = strings.TrimSpace(token)
+	mode = strings.TrimSpace(mode)
+	if rawURL == "" || token == "" {
+		return nil
+	}
+	if mode == "" {
+		mode = "electron"
+	}
+	d.mu.Lock()
+	d.hostBrowserURL = rawURL
+	d.hostBrowserToken = token
+	d.hostBrowserMode = mode
+	d.mu.Unlock()
+
+	c, err := core.OpenController(d.profile)
+	if errors.Is(err, core.ErrControllerUnavailable) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	syncCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = localControl(syncCtx, c, "host-browser", DesktopLocalRequest{
+		HostBrowserURL:   rawURL,
+		HostBrowserToken: token,
+		HostBrowserMode:  mode,
+	})
+	return err
+}
+
+func (d *DesktopLocal) hostBrowserConfig() (rawURL, token, mode string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.hostBrowserURL, d.hostBrowserToken, d.hostBrowserMode
 }
 
 // CancelBackgroundCleanup cancels any in-flight asynchronous failed-launch cleanup loops.
@@ -186,7 +240,15 @@ func (d *DesktopLocal) Connect(ctx context.Context) (_ *Session, returned error)
 	var launchID string
 	if !st.ServiceRunning {
 		launchID = core.RandomToken()
-		if err = core.StartControllerExecutable(d.config, d.executable, "CAGE_DESKTOP_START_ID="+launchID); err != nil {
+		extraEnv := []string{"CAGE_DESKTOP_START_ID=" + launchID}
+		if hbURL, hbToken, hbMode := d.hostBrowserConfig(); hbURL != "" && hbToken != "" {
+			extraEnv = append(extraEnv,
+				"CAGE_HOST_BROWSER_URL="+hbURL,
+				"CAGE_HOST_BROWSER_TOKEN="+hbToken,
+				"CAGE_HOST_BROWSER_MODE="+hbMode,
+			)
+		}
+		if err = core.StartControllerExecutable(d.config, d.executable, extraEnv...); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -205,6 +267,13 @@ func (d *DesktopLocal) Connect(ctx context.Context) (_ *Session, returned error)
 				defer c.Close()
 				if st.ControllerID != "" && view.ControllerID != st.ControllerID {
 					return nil, errors.New("本机后台已变化，请重新选择")
+				}
+				if hbURL, hbToken, hbMode := d.hostBrowserConfig(); hbURL != "" && hbToken != "" {
+					_, _ = localControl(bootstrap, c, "host-browser", DesktopLocalRequest{
+						HostBrowserURL:   hbURL,
+						HostBrowserToken: hbToken,
+						HostBrowserMode:  hbMode,
+					})
 				}
 				life := ctx
 				if launchID != "" && view.LaunchID == launchID {

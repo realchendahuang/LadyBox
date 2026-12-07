@@ -34,9 +34,12 @@ func (s *Service) GuestAPI(ctx context.Context, method, path string, body []byte
 	return s.GuestAPIWithToken(ctx, token, method, path, body)
 }
 
-// GuestAPIWithToken executes a guest browser API request with explicit bearer credentials.
+// GuestAPIWithToken executes a browser API request with explicit bearer credentials,
+// routing transparently to the host Electron browser when active.
 func (s *Service) GuestAPIWithToken(ctx context.Context, token, method, path string, body []byte) ([]byte, error) {
-	return s.browserClient().request(ctx, token, method, path, body)
+	s.handleLoginLoopbackHooks(ctx, path, body)
+	client, resolvedToken, _ := s.activeClientAndToken(token)
+	return client.request(ctx, resolvedToken, method, path, body)
 }
 
 // BrowserAction executes a validated browser controller command on the Linux guest.
@@ -159,5 +162,6 @@ func (s *Service) subscribeBrowser(ctx context.Context) (io.ReadCloser, error) {
 		return nil, errBrowserNotReady
 	}
 	token := s.deps.Runtime.GuestCredentials().Token
-	return s.browserClient().events(ctx, token)
+	client, resolvedToken, _ := s.activeClientAndToken(token)
+	return client.events(ctx, resolvedToken)
 }

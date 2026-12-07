@@ -586,6 +586,34 @@ fi
 	}
 	writeValidGuestState()
 
+	// 5b. Legacy Lima netplan static DNS (e.g. 192.168.5.2) falls back to full start; confined VZ DNS stays on fast path.
+	netplanDir := filepath.Join(guestRoot, "etc", "netplan")
+	if err := os.MkdirAll(netplanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	limaNetplan := filepath.Join(netplanDir, "50-cloud-init.yaml")
+	if err := os.WriteFile(limaNetplan, []byte("network:\n  version: 2\n  ethernets:\n    eth0:\n      nameservers:\n        addresses:\n        - 192.168.5.2\n      dhcp4: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fullStartCalls.Store(0)
+	if err := StartGuestServices(context.Background(), cfgPath, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if fullStartCalls.Load() != 1 {
+		t.Fatalf("expected legacy Lima netplan DNS to fall back to full start, got full=%d", fullStartCalls.Load())
+	}
+	if err := os.WriteFile(limaNetplan, []byte("network:\n  version: 2\n  ethernets:\n    eth0:\n      nameservers:\n        addresses:\n        - 192.168.105.1\n      dhcp4: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fullStartCalls.Store(0)
+	if err := StartGuestServices(context.Background(), cfgPath, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if fullStartCalls.Load() != 0 {
+		t.Fatalf("expected confined VZ netplan DNS to stay on instant-resume fast path, got full=%d", fullStartCalls.Load())
+	}
+	_ = os.Remove(limaNetplan)
+
 	// 6. Inactive ws-browser OR inactive optional ws-browser-agent unit falls back.
 	setActiveServices("ws-display") // ws-browser down
 	fullStartCalls.Store(0)

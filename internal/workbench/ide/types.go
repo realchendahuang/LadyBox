@@ -7,6 +7,15 @@ const (
 	ModePure = "pure"
 	// ModeIDE restores standard VS Code navigation, explorer, terminal, and status bars inside the workspace frame.
 	ModeIDE = "ide"
+
+	// ActivityIdle indicates no active Claude turn or recent completion.
+	ActivityIdle = "idle"
+	// ActivityRunning indicates Claude is actively processing a user prompt or executing tools.
+	ActivityRunning = "running"
+	// ActivityWaitingPermission indicates Claude is blocked waiting for user permission or interactive confirmation.
+	ActivityWaitingPermission = "waiting_permission"
+	// ActivityCompleted indicates Claude recently finished a turn.
+	ActivityCompleted = "completed"
 )
 
 // IDEStatusResponse describes availability, runtime state, layout mode, and active context of guest code-server.
@@ -48,13 +57,17 @@ type IDEStatusEventPayload struct {
 
 // IDESessionSummary represents one Claude Code conversation found in the guest project store.
 type IDESessionSummary struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	UpdatedAt int64  `json:"updated_at"`
-	Running   bool   `json:"running"`
-	Active    bool   `json:"active"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-	Model     string `json:"model,omitempty"`
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	UpdatedAt       int64  `json:"updated_at"`
+	Running         bool   `json:"running"`
+	Active          bool   `json:"active"`
+	SizeBytes       int64  `json:"size_bytes,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Activity        string `json:"activity,omitempty" enum:",idle,running,waiting_permission,completed"`
+	ActivitySummary string `json:"activity_summary,omitempty"`
+	Pinned          bool   `json:"pinned,omitempty"`
+	CustomTitle     string `json:"custom_title,omitempty"`
 }
 
 // IDEProjectSessions groups scanned Claude conversations under one authorized host workspace.
@@ -128,4 +141,93 @@ type IDEAccountResponse struct {
 	AccountID string `json:"account_id"`
 	Restarted bool   `json:"restarted"`
 	OK        bool   `json:"ok"`
+}
+
+// IDESessionManageRequest pins, unpins, renames, or deletes a Claude session for an authorized project.
+type IDESessionManageRequest struct {
+	Project   string `json:"project" binding:"required"`
+	SessionID string `json:"session_id" binding:"required"`
+	Action    string `json:"action" binding:"required" enum:"pin,unpin,rename,delete"`
+	Title     string `json:"title,omitempty"`
+}
+
+// IDESessionManageResponse returns the updated metadata state after a session management operation.
+type IDESessionManageResponse struct {
+	OK        bool   `json:"ok"`
+	SessionID string `json:"session_id"`
+	Pinned    *bool  `json:"pinned,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Deleted   *bool  `json:"deleted,omitempty"`
+}
+
+// IDEAttachmentRequest uploads a base64-encoded host image or file into the project's temporary attachment directory.
+type IDEAttachmentRequest struct {
+	Project    string `json:"project" binding:"required"`
+	Name       string `json:"name" binding:"required"`
+	MimeType   string `json:"mime_type"`
+	DataBase64 string `json:"data_base64" binding:"required"`
+}
+
+// IDEAttachmentResponse returns the saved host, guest, and relative paths for a project attachment.
+type IDEAttachmentResponse struct {
+	OK           bool   `json:"ok"`
+	HostPath     string `json:"host_path"`
+	GuestPath    string `json:"guest_path"`
+	RelativePath string `json:"relative_path"`
+	SizeBytes    int64  `json:"size_bytes"`
+}
+
+// IDEDiffQuery identifies the authorized workspace whose Git diff should be inspected.
+type IDEDiffQuery struct {
+	Project string `query:"project" form:"project" json:"project,omitempty"`
+}
+
+// IDEDiffFile describes one dirty file and its bounded unified diff inside an authorized Git repository.
+type IDEDiffFile struct {
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	Staged     bool   `json:"staged"`
+	Insertions int    `json:"insertions"`
+	Deletions  int    `json:"deletions"`
+	Binary     bool   `json:"binary"`
+	Diff       string `json:"diff"`
+}
+
+// IDEDiffResponse summarizes the current Git branch, dirty count, line stats, and per-file diffs for a workspace.
+type IDEDiffResponse struct {
+	Project    string        `json:"project"`
+	Branch     string        `json:"branch"`
+	DirtyCount int           `json:"dirty_count"`
+	Insertions int           `json:"insertions"`
+	Deletions  int           `json:"deletions"`
+	IsGitRepo  bool          `json:"is_git_repo"`
+	Files      []IDEDiffFile `json:"files"`
+}
+
+// IDEDiffRevertRequest reverts a single modified or untracked file inside an authorized Git workspace.
+type IDEDiffRevertRequest struct {
+	Project string `json:"project" binding:"required"`
+	Path    string `json:"path" binding:"required"`
+}
+
+// IDEDiffRevertResponse acknowledges reverting a single workspace file.
+type IDEDiffRevertResponse struct {
+	OK   bool   `json:"ok"`
+	Path string `json:"path"`
+}
+
+// IDEHandoffRequest composes a redacted Markdown context handoff prompt for switching accounts or providers.
+type IDEHandoffRequest struct {
+	Project   string `json:"project" binding:"required"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// IDEHandoffResponse returns project metadata, dirty files, and a ready-to-paste handoff summary.
+type IDEHandoffResponse struct {
+	OK           bool     `json:"ok"`
+	ProjectName  string   `json:"project_name"`
+	Branch       string   `json:"branch"`
+	SessionTitle string   `json:"session_title"`
+	ChangedFiles []string `json:"changed_files"`
+	Summary      string   `json:"summary"`
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -17,8 +18,9 @@ import (
 
 // Compile-time checks ensuring Service satisfies its core domain interfaces.
 var (
-	_ core.GuestAPIExecutor  = (*Service)(nil)
-	_ core.BrowserController = (*Service)(nil)
+	_ core.GuestAPIExecutor    = (*Service)(nil)
+	_ core.BrowserController   = (*Service)(nil)
+	_ core.HostBrowserProvider = (*Service)(nil)
 )
 
 var (
@@ -37,7 +39,7 @@ type BrowserInput struct {
 	Left           string  `json:"left,omitempty"`
 	Right          string  `json:"right,omitempty"`
 	ID             string  `json:"id"`
-	URL            string  `json:"url"`
+	URL            string  `json:"url,omitempty"`
 	X              int     `json:"x,omitempty"`
 	Y              int     `json:"y,omitempty"`
 	DeltaX         int     `json:"deltaX,omitempty"`
@@ -65,23 +67,33 @@ type BrowserPreferencesDTO struct {
 
 // Deps supplies external dependencies required by the browser domain service.
 type Deps struct {
-	Runtime     core.RuntimeContext
-	Preferences core.PreferencesProvider
-	Guest       core.GuestExecutor
-	Projects    core.ProjectResolver
-	Files       core.FilesBridge
-	Display     core.DisplayViewController
-	Events      core.EventPublisher
-	Logger      *slog.Logger
+	Runtime           core.RuntimeContext
+	Preferences       core.PreferencesProvider
+	Guest             core.GuestExecutor
+	Projects          core.ProjectResolver
+	Files             core.FilesBridge
+	Display           core.DisplayViewController
+	Safety            core.SafetyController
+	Events            core.EventPublisher
+	Logger            *slog.Logger
+	IDEPort           int
+	DialHostEgress    func(ctx context.Context, accountID, target string) (net.Conn, error)
+	DialGuestLoopback func(ctx context.Context, accountID string, port int) (net.Conn, error)
 }
 
-// Service owns guest browser lifecycle, HTTP/SSE/RFB transports, and extensions.
+// Service owns guest/host browser lifecycle, HTTP/SSE/RFB transports, and extensions.
 type Service struct {
 	deps   Deps
 	logger *slog.Logger
 
-	mu             sync.Mutex
-	browserControl *browserClient
+	mu                sync.Mutex
+	browserControl    *browserClient
+	hostBrowserActive bool
+	hostBrowserCfg    HostBrowserConfig
+	hostBrowserPort   int
+	hostControl       *browserClient
+	hostProxy         *HostBrowserProxy
+	guestOpenBridge   *GuestOpenBridge
 }
 
 // New constructs a browser domain Service.
@@ -90,10 +102,19 @@ func New(deps Deps) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{
+	s := &Service{
 		deps:   deps,
 		logger: logger,
 	}
+	if cfg := HostBrowserConfigFromEnv(); cfg.URL != "" && cfg.Token != "" {
+		if err := s.SetHostBrowser(cfg.URL, cfg.Token, cfg.Mode); err != nil {
+			logger.Warn("failed to initialize host browser bridge from environment",
+				slog.String("source", "browser"),
+				slog.Any("error", err),
+			)
+		}
+	}
+	return s
 }
 
 // RegisterRoutes registers all browser, input, and extension endpoints on registry.
@@ -125,6 +146,24 @@ func (s *Service) RegisterRoutes(registry *openapi.Registry) {
 	}, s.browserPreferences)
 
 	registry.HandleRaw(http.MethodPost, "/api/browser/extensions/upload", s.browserExtensionUpload)
+
+	registry.POST("/api/browser/loopback-ports", openapi.Operation{
+		OperationID: "manageBrowserLoopbackPorts",
+		Summary:     "Allow or revoke an explicit VM localhost preview port for the host embedded browser",
+		Tags:        []string{"browser"},
+		Request:     LoopbackPortRequest{},
+		Response:    LoopbackPortsResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusConflict},
+	}, s.handleLoopbackPorts)
+
+	registry.POST("/api/browser/capture-feedback", openapi.Operation{
+		OperationID: "captureBrowserFeedback",
+		Summary:     "Capture built-in browser screenshot and redacted console errors into the project workspace for Claude",
+		Tags:        []string{"browser"},
+		Request:     BrowserCaptureFeedbackRequest{},
+		Response:    BrowserCaptureFeedbackResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusBadGateway, http.StatusServiceUnavailable},
+	}, s.handleCaptureFeedback)
 
 	registry.POST("/api/browser/:action", openapi.Operation{
 		OperationID: "runBrowserAction",
@@ -186,20 +225,40 @@ func (s *Service) SetBrowserTransportForTest(ctx context.Context, rt http.RoundT
 	}
 }
 
-// Close tears down cached Linux guest browser control connections.
+// Close tears down cached browser control connections, the local host browser
+// fail-closed proxy, and the guest ws-open reverse receiver.
 func (s *Service) Close() {
 	s.mu.Lock()
 	linuxClient := s.browserControl
+	hostClient := s.hostControl
+	proxy := s.hostProxy
+	bridge := s.guestOpenBridge
 	s.browserControl = nil
+	s.hostControl = nil
+	s.hostProxy = nil
+	s.guestOpenBridge = nil
+	s.hostBrowserActive = false
+	s.hostBrowserCfg = HostBrowserConfig{}
+	s.hostBrowserPort = 0
 	s.mu.Unlock()
 	if linuxClient != nil {
 		linuxClient.close()
 	}
+	if hostClient != nil {
+		hostClient.close()
+	}
+	if bridge != nil {
+		_ = bridge.Close()
+	}
+	if proxy != nil {
+		_ = proxy.Close()
+	}
 }
 
-// ProxyLinuxBrowserFile opens a binary upload/download stream to the Linux guest browser controller.
+// ProxyLinuxBrowserFile opens a binary upload/download stream to the active browser controller.
 func (s *Service) ProxyLinuxBrowserFile(ctx context.Context, token, method, path string, body io.Reader, length int64) (*http.Response, error) {
-	return s.browserClient().file(ctx, token, method, path, body, length)
+	client, resolvedToken, _ := s.activeClientAndToken(token)
+	return client.file(ctx, resolvedToken, method, path, body, length)
 }
 
 // RunEventLoop continuously subscribes to browser state and clipboard events
@@ -208,10 +267,10 @@ func (s *Service) RunEventLoop(ctx context.Context) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		const (
-			readyRetryDelay  = 250 * time.Millisecond
-			idleMinBackoff   = 500 * time.Millisecond
-			idleMaxBackoff   = 2 * time.Second
-			errorMaxBackoff  = 3 * time.Second
+			readyRetryDelay = 250 * time.Millisecond
+			idleMinBackoff  = 500 * time.Millisecond
+			idleMaxBackoff  = 2 * time.Second
+			errorMaxBackoff = 3 * time.Second
 		)
 		idleBackoff := idleMinBackoff
 		errBackoff := 500 * time.Millisecond

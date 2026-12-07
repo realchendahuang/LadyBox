@@ -829,6 +829,13 @@ func TestIssueTicketLocksProjectOperationAroundEnsureProjectShare(t *testing.T) 
 	if w2.Code != http.StatusConflict {
 		t.Fatalf("expected 409 while EnsureProjectShare holds project lock, got %d %s", w2.Code, w2.Body.String())
 	}
+	var conflictBody map[string]string
+	if err := json.Unmarshal(w2.Body.Bytes(), &conflictBody); err != nil {
+		t.Fatalf("expected JSON 409 payload, got %q: %v", w2.Body.String(), err)
+	}
+	if conflictBody["code"] != "job_busy" || conflictBody["error"] != core.ErrJobBusy.Error() {
+		t.Fatalf("expected code=job_busy error=%q, got %+v", core.ErrJobBusy.Error(), conflictBody)
+	}
 
 	close(release)
 	w1 := <-done1
@@ -2222,5 +2229,100 @@ func TestIDEProxyHandlerStreamsLargeAssetViaBufferPool(t *testing.T) {
 	}
 	if !bytes.Equal(w.Body.Bytes(), largeJS) {
 		t.Fatalf("IDE proxied large asset mismatch: got %d bytes, want %d bytes", w.Body.Len(), len(largeJS))
+	}
+}
+
+func TestAppearanceTypographySyncsToGuestSettingsRPCAndChromeJS(t *testing.T) {
+	profile := t.TempDir()
+	appearanceJSON := `{
+		"mode": "dark",
+		"dhAccent": "emerald",
+		"uiFontSize": 14,
+		"codeFontSize": 15,
+		"claudeFontSize": 17,
+		"darkTheme": {
+			"preset": "codex",
+			"surface": "#09090b",
+			"accent": "#4099ff",
+			"fonts": {
+				"ui": "Inter",
+				"code": "JetBrains Mono",
+				"claude": "PingFang SC"
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(profile, "appearance.json"), []byte(appearanceJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var scripts []string
+	guest := &mockGuest{
+		quickFn: func(_ context.Context, script string) ([]byte, error) {
+			mu.Lock()
+			scripts = append(scripts, script)
+			mu.Unlock()
+			if strings.Contains(script, "ws-ide-rpc") {
+				return []byte(`{"ok":true,"result":{"ok":true}}`), nil
+			}
+			return nil, nil
+		},
+	}
+
+	svc := New(Deps{
+		Runtime:         &mockRuntime{profile: profile, origin: "http://localhost:17777", ready: true, running: true},
+		Guest:           guest,
+		IDEPort:         28890,
+		IDEOrigin:       "http://localhost:28890",
+		WorkbenchOrigin: "http://localhost:17777",
+	})
+	defer svc.Close()
+
+	// 1. Saved appearance resolves emerald dhAccent and full typography.
+	variant, _, colors, ok := svc.resolveSavedAppearanceTheme("")
+	if !ok || variant != "dark" || colors["accent"] != "#34d399" {
+		t.Fatalf("unexpected resolved theme: ok=%v variant=%q colors=%+v", ok, variant, colors)
+	}
+	typo := svc.resolveSavedAppearanceTypography("dark")
+	if typo.CodeFontSize != 15 || typo.CodeFontFamily != "JetBrains Mono" || typo.ClaudeFontSize != 17 || typo.ClaudeFontFamily != "PingFang SC" {
+		t.Fatalf("unexpected resolved typography: %+v", typo)
+	}
+
+	// 2. SyncAppearanceTheme pushes both guest settings script and live RPC including typography.
+	svc.SyncAppearanceTheme(context.Background(), "dark", "Default Dark Modern", colors)
+	mu.Lock()
+	captured := append([]string(nil), scripts...)
+	mu.Unlock()
+	if len(captured) < 2 {
+		t.Fatalf("expected guest settings sync + live RPC, got %d calls", len(captured))
+	}
+	if !strings.Contains(captured[0], "chat.editor.fontSize") || !strings.Contains(captured[0], "terminal.integrated.fontFamily") {
+		t.Fatalf("guest settings script missing typography keys")
+	}
+
+	// 3. /__ladybox/chrome.js and /__ladybox/mode expose persisted typography & live message listener.
+	sessToken := svc.createSession("", nil)
+	reqJS := httptest.NewRequest(http.MethodGet, "http://localhost:28890/__ladybox/chrome.js", nil)
+	reqJS.Host = "localhost:28890"
+	reqJS.AddCookie(&http.Cookie{Name: svc.cookieName(), Value: sessToken})
+	wJS := httptest.NewRecorder()
+	svc.ProxyHandler().ServeHTTP(wJS, reqJS)
+	if wJS.Code != http.StatusOK {
+		t.Fatalf("chrome.js status=%d", wJS.Code)
+	}
+	js := wJS.Body.String()
+	for _, want := range []string{`"claudeFontSize":17`, `"codeFontSize":15`, `"PingFang SC"`, `"JetBrains Mono"`, `ladybox:typography`, `ladybox-typography`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("chrome.js missing %q", want)
+		}
+	}
+
+	reqMode := httptest.NewRequest(http.MethodGet, "http://localhost:28890/__ladybox/mode", nil)
+	reqMode.Host = "localhost:28890"
+	reqMode.AddCookie(&http.Cookie{Name: svc.cookieName(), Value: sessToken})
+	wMode := httptest.NewRecorder()
+	svc.ProxyHandler().ServeHTTP(wMode, reqMode)
+	if wMode.Code != http.StatusOK || !strings.Contains(wMode.Body.String(), `"claudeFontSize":17`) {
+		t.Fatalf("/__ladybox/mode missing typography: code=%d body=%s", wMode.Code, wMode.Body.String())
 	}
 }
