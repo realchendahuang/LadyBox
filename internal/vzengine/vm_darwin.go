@@ -169,17 +169,14 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		doneCh:         make(chan struct{}),
 	}
 
-	if err := m.vsock.StartReverseListener(ctx); err != nil && logger != nil {
-		logger.Warn("vsock reverse listener unavailable", "err", err)
-	}
-
-	// Monitor VM state transitions to signal shutdown/crash cleanly.
-	go m.watchState()
-
 	if canResume {
 		if err := vzVM.RestoreMachineStateFromURL(statePath); err == nil {
+			if revErr := m.vsock.StartReverseListener(ctx); revErr != nil && logger != nil {
+				logger.Warn("vsock reverse listener unavailable", "err", revErr)
+			}
 			if resumeErr := vzVM.Resume(); resumeErr == nil {
 				m.resumed = true
+				go m.watchState(vzVM)
 				var savedTarget uint64
 				if resumeMeta != nil {
 					savedTarget = resumeMeta.PreSuspendMemoryTarget
@@ -204,7 +201,12 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 				logger.Warn("VZ Resume after Restore failed; falling back to cold boot", "err", resumeErr)
 			}
 		} else if logger != nil {
-			logger.Warn("VZ RestoreMachineStateFromURL failed; falling back to cold boot", "err", err)
+			errText := err.Error()
+			if strings.Contains(errText, "Code=12") && (strings.Contains(errText, "Permission denied") || strings.Contains(errText, "权限被拒绝")) {
+				logger.Warn("VZ RestoreMachineStateFromURL denied by Secure Enclave (macOS screen likely locked; kSecAttrAccessibleWhenUnlocked); falling back to cold boot", "err", err)
+			} else {
+				logger.Warn("VZ RestoreMachineStateFromURL failed; falling back to cold boot", "err", err)
+			}
 		}
 		// Clean invalid/stale suspend state and rebuild fresh VM for clean cold boot.
 		_ = os.Remove(statePath)
@@ -218,13 +220,17 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		if err != nil {
 			return nil, fmt.Errorf("recreate VZVirtualMachine for cold boot: %w", err)
 		}
+		m.mu.Lock()
 		m.vm = vzVM
+		m.mu.Unlock()
 		m.hotplug = hotplug
 		rbVMPtr, rbQueuePtr := hotplug.rawHandles()
 		m.vsock = newVsockBridgeWithHandles(vzVM, rbVMPtr, rbQueuePtr, logger)
 		m.rpc = newBridgePersistentVsockRPC(m.vsock)
-		_ = m.vsock.StartReverseListener(ctx)
-		go m.watchState()
+	}
+
+	if err := m.vsock.StartReverseListener(ctx); err != nil && logger != nil {
+		logger.Warn("vsock reverse listener unavailable", "err", err)
 	}
 
 	if err := vzVM.Start(); err != nil {
@@ -235,6 +241,8 @@ func StartMachine(ctx context.Context, home, instDir string, cfg *InstanceConfig
 		}
 		return nil, fmt.Errorf("VZVirtualMachine.Start (%s): %w", bootMode, err)
 	}
+	// Monitor ONLY the confirmed running VM instance (never a discarded restore-attempt VM).
+	go m.watchState(vzVM)
 	if logger != nil {
 		logger.Info("VM booted", "boot_mode", bootMode, "rosetta", rosettaActive, "hotplug_slots", len(hotplugTags))
 	}
@@ -708,17 +716,33 @@ func loadValidSuspendState(
 	return &meta, true
 }
 
-func (m *Machine) watchState() {
-	for state := range m.vm.StateChangedNotify() {
+func (m *Machine) watchState(targetVM *vz.VirtualMachine) {
+	if targetVM == nil {
+		return
+	}
+	notifyCh := targetVM.StateChangedNotify()
+	if cur := targetVM.State(); cur == vz.VirtualMachineStateStopped || cur == vz.VirtualMachineStateError {
+		m.markStoppedForVM(targetVM)
+		return
+	}
+	for state := range notifyCh {
 		if state == vz.VirtualMachineStateStopped || state == vz.VirtualMachineStateError {
-			m.markStopped()
+			m.markStoppedForVM(targetVM)
 			return
 		}
 	}
 }
 
 func (m *Machine) markStopped() {
+	m.markStoppedForVM(nil)
+}
+
+func (m *Machine) markStoppedForVM(targetVM *vz.VirtualMachine) {
 	m.mu.Lock()
+	if targetVM != nil && m.vm != targetVM {
+		m.mu.Unlock()
+		return
+	}
 	if !m.stopped {
 		m.stopped = true
 		close(m.doneCh)

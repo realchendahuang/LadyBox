@@ -160,6 +160,11 @@ func validProxyDomain(name string) bool {
 	return true
 }
 
+// ValidProxyDomain reports whether name is a safe public FQDN eligible for remote proxy resolution.
+func ValidProxyDomain(name string) bool {
+	return validProxyDomain(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), ".")))
+}
+
 func (e *Egress) isAllowedDNSIP(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
@@ -587,6 +592,8 @@ func (e *Egress) negotiateUpstream(ctx context.Context, conn net.Conn, addr stri
 		_ = conn.SetDeadline(deadline)
 	}
 	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: make(http.Header)}
+	// Suppress Go's default "Go-http-client/1.1" User-Agent on CONNECT tunnels.
+	req.Header.Set("User-Agent", "")
 	if e.upstream.User != nil {
 		p, _ := e.upstream.User.Password()
 		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(e.upstream.User.Username()+":"+p)))
@@ -686,6 +693,7 @@ func (e *Egress) exchangeDNSOnce(ctx context.Context, q *dns.Msg, wire []byte) (
 	}
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
+	req.Header.Set("User-Agent", "")
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, true, errors.New("LadyBox 加密 DNS 上游暂不可用，请检查当前所选代理与 DoH 地址配置")

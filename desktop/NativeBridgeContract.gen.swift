@@ -27,6 +27,7 @@ enum NativeBridgeAction: String, CaseIterable {
     case refreshSession = "refreshSession"
     case reconnect = "reconnect"
     case quitNow = "quitNow"
+    case notify = "notify"
 
     static func hasRequiredFields(action: String, body: [String: Any]) -> Bool {
         switch action {
@@ -55,6 +56,7 @@ enum NativeBridgeAction: String, CaseIterable {
         case "refreshSession": return true
         case "reconnect": return true
         case "quitNow": return true
+        case "notify": return body["id"] != nil && body["title"] != nil && body["body"] != nil
         default: return false
         }
     }

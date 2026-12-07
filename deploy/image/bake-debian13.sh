@@ -287,6 +287,7 @@ Before=network.target ssh.service
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/workbench/environment
 ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-pty 9003
 Restart=always
 RestartSec=1

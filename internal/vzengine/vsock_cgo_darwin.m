@@ -11,9 +11,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern void vzVsockConnectCallback(uintptr_t handle, int dupFD, char *errMsg);
+extern void vzVsockConnectCallback(uintptr_t handle, int dupFD, int posixErrno, char *errMsg);
 extern void vzVsockReverseAcceptCallback(uintptr_t handle, uint32_t port, int dupFD);
 extern void vzVsockDeleteHandleCallback(uintptr_t handle);
+
+static int lbvzExtractPosixErrno(NSError *err) {
+	NSError *cur = err;
+	for (int depth = 0; cur != nil && depth < 6; depth++) {
+		if ([cur.domain isEqualToString:NSPOSIXErrorDomain] && cur.code > 0) {
+			return (int)cur.code;
+		}
+		id underlying = cur.userInfo[NSUnderlyingErrorKey];
+		if ([underlying isKindOfClass:[NSError class]]) {
+			cur = (NSError *)underlying;
+		} else {
+			break;
+		}
+	}
+	return 0;
+}
 
 void lbvzVsockRetainHandles(void *vmPtr, void *queuePtr) {
 	@autoreleasepool {
@@ -39,7 +55,7 @@ void lbvzVsockReleaseHandles(void *vmPtr, void *queuePtr) {
 
 void lbvzVsockConnectToPort(void *vmPtr, void *queuePtr, uint32_t port, uintptr_t handle) {
 	if (vmPtr == NULL || queuePtr == NULL) {
-		vzVsockConnectCallback(handle, -1, strdup("vsock VM handles unavailable"));
+		vzVsockConnectCallback(handle, -1, 0, strdup("vsock VM handles unavailable"));
 		return;
 	}
 	id vmRef = [(id)vmPtr retain];
@@ -50,7 +66,7 @@ void lbvzVsockConnectToPort(void *vmPtr, void *queuePtr, uint32_t port, uintptr_
 				VZVirtualMachineState st = vm.state;
 				if (st != VZVirtualMachineStateRunning && st != VZVirtualMachineStateStarting) {
 					[vmRef release];
-					vzVsockConnectCallback(handle, -1, strdup("VM is not running"));
+					vzVsockConnectCallback(handle, -1, 0, strdup("VM is not running"));
 					return;
 				}
 				NSArray<VZSocketDevice *> *devs = vm.socketDevices;
@@ -60,17 +76,19 @@ void lbvzVsockConnectToPort(void *vmPtr, void *queuePtr, uint32_t port, uintptr_
 				}
 				if (sockDev == nil) {
 					[vmRef release];
-					vzVsockConnectCallback(handle, -1, strdup("VM has no virtio socket device"));
+					vzVsockConnectCallback(handle, -1, 0, strdup("VM has no virtio socket device"));
 					return;
 				}
 				[sockDev connectToPort:port completionHandler:^(VZVirtioSocketConnection *conn, NSError *err) {
 					@autoreleasepool {
 						int dupFD = -1;
+						int posixErrno = 0;
 						char *errStr = NULL;
 						if (err != nil || conn == nil) {
 							if (conn != nil) {
 								[conn close];
 							}
+							posixErrno = lbvzExtractPosixErrno(err);
 							NSString *desc = err != nil ? [err localizedDescription] : @"vsock connect returned nil connection";
 							const char *utf8 = desc != nil ? [desc UTF8String] : NULL;
 							errStr = strdup(utf8 != NULL ? utf8 : "vsock connect failed");
@@ -86,12 +104,13 @@ void lbvzVsockConnectToPort(void *vmPtr, void *queuePtr, uint32_t port, uintptr_
 								// Objective-C autorelease / GC never double-closes the FD number.
 								[conn close];
 								if (dupFD < 0) {
+									posixErrno = savedErrno;
 									const char *emsg = strerror(savedErrno);
 									errStr = strdup(emsg != NULL ? emsg : "fcntl F_DUPFD_CLOEXEC failed");
 								}
 							}
 						}
-						vzVsockConnectCallback(handle, dupFD, errStr);
+						vzVsockConnectCallback(handle, dupFD, posixErrno, errStr);
 					}
 				}];
 				[vmRef release];
@@ -99,7 +118,7 @@ void lbvzVsockConnectToPort(void *vmPtr, void *queuePtr, uint32_t port, uintptr_
 				[vmRef release];
 				NSString *msg = [NSString stringWithFormat:@"%@: %@", ex.name ?: @"NSException", ex.reason ?: @"unknown error"];
 				const char *utf8 = [msg UTF8String];
-				vzVsockConnectCallback(handle, -1, strdup(utf8 != NULL ? utf8 : "NSException in vsock connect"));
+				vzVsockConnectCallback(handle, -1, 0, strdup(utf8 != NULL ? utf8 : "NSException in vsock connect"));
 			}
 		}
 	});

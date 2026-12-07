@@ -31,7 +31,8 @@
     { "$ref": "#/$defs/chooseFolder" },
     { "$ref": "#/$defs/refreshSession" },
     { "$ref": "#/$defs/reconnect" },
-    { "$ref": "#/$defs/quitNow" }
+    { "$ref": "#/$defs/quitNow" },
+    { "$ref": "#/$defs/notify" }
   ],
   "$defs": {
     "connectionId": {
@@ -299,6 +300,20 @@
       "required": ["action"],
       "properties": {
         "action": { "const": "quitNow" }
+      },
+      "additionalProperties": false
+    },
+    "notify": {
+      "x-platforms": ["macos"],
+      "type": "object",
+      "required": ["action", "id", "title", "body"],
+      "properties": {
+        "action": { "const": "notify" },
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "body": { "type": "string" },
+        "project": { "type": "string" },
+        "session_id": { "type": "string" }
       },
       "additionalProperties": false
     }

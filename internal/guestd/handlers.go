@@ -155,7 +155,7 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			Protocol:     ProtocolVersion,
 			Version:      version.Version,
 			PID:          os.Getpid(),
-			Capabilities: []string{CapExecV2, CapFileWriteAtomic, CapMaintBridge},
+			Capabilities: []string{CapExecV2, CapFileWriteAtomic, CapMaintBridge, CapBrowserOpenBridge},
 		}, nil
 	case "exec":
 		var req ExecRequest
@@ -194,7 +194,7 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 	case "clock.check":
 		return ClockCheckResult{
 			UnixTimeMs: time.Now().UnixMilli(),
-			Timezone:   os.Getenv("TZ"),
+			Timezone:   guestEnvOrProcess(readWorkbenchEnv(), "TZ"),
 		}, nil
 	case "clock.slew", "clock.sync":
 		var req ClockSlewRequest
@@ -371,11 +371,53 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	}, nil
 }
 
+var (
+	guestProfileJSONPath = "/etc/workbench/profile.json"
+	userdataHomesEnvPath = "/etc/workbench/userdata-homes.env"
+	currentOSUserFn      = user.Current
+	lookupOSUserFn       = user.Lookup
+)
+
+// resolveGuestWorkUser returns the actual guest workspace OS user rather than
+// root when ws-sessiond runs as a privileged system service (uid 0). It reads
+// guest-local configuration (/etc/workbench/profile.json, userdata-homes.env,
+// fallback "devuser") and resolves the real /etc/passwd entry via user.Lookup.
+func resolveGuestWorkUser() *user.User {
+	cur, err := currentOSUserFn()
+	if err == nil && cur != nil && cur.Uid != "0" && cur.Username != "root" {
+		return cur
+	}
+	var candidates []string
+	if raw, err := os.ReadFile(guestProfileJSONPath); err == nil {
+		var prof struct {
+			Username string `json:"username"`
+		}
+		if json.Unmarshal(raw, &prof) == nil {
+			if name := strings.TrimSpace(prof.Username); name != "" && name != "root" {
+				candidates = append(candidates, name)
+			}
+		}
+	}
+	if raw, err := os.ReadFile(userdataHomesEnvPath); err == nil {
+		envMap := parseWorkbenchEnv(raw)
+		if name := strings.TrimSpace(envMap["WORK_USER"]); name != "" && name != "root" {
+			candidates = append(candidates, name)
+		}
+	}
+	candidates = append(candidates, "devuser")
+	for _, name := range candidates {
+		if u, err := lookupOSUserFn(name); err == nil && u != nil && u.Username != "" && u.Username != "root" {
+			return u
+		}
+	}
+	return cur
+}
+
 func handleDeviceSystem() DeviceSystemResult {
 	hostname, _ := os.Hostname()
 	username := ""
 	home := ""
-	if u, err := user.Current(); err == nil && u != nil {
+	if u := resolveGuestWorkUser(); u != nil {
 		username = u.Username
 		home = u.HomeDir
 	}
@@ -463,10 +505,12 @@ func ipv6LinkProbeAttempt(runID, checkID string) bool {
 	return sent
 }
 
+var resolverConfPaths = []string{"/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"}
+
 func observeResolvers(managementHost string) ResolverObservation {
 	servers := map[string]struct{}{}
 	readable := 0
-	for _, p := range []string{"/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"} {
+	for _, p := range resolverConfPaths {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			continue
@@ -492,18 +536,22 @@ func observeResolvers(managementHost string) ResolverObservation {
 		}
 	}
 	confined := len(servers) > 0
+	var unconfined []string
 	for s := range servers {
 		addr, err := netip.ParseAddr(s)
 		if err != nil {
 			confined = false
+			unconfined = append(unconfined, s)
 			continue
 		}
 		if !addr.IsLoopback() && (!allowedPrefix.IsValid() || !allowedPrefix.Contains(addr)) {
 			confined = false
+			unconfined = append(unconfined, s)
 		}
 	}
+	sort.Strings(unconfined)
 	cnt := len(servers)
-	return ResolverObservation{Count: &cnt, Confined: &confined}
+	return ResolverObservation{Count: &cnt, Confined: &confined, Unconfined: unconfined}
 }
 
 func probeDiagnosticHTTP(ctx context.Context, path string) NetworkObservation {
@@ -534,21 +582,41 @@ func handleSafetyProbe(ctx context.Context, req SafetyProbeRequest) SafetyProbeR
 		now := time.Now()
 		ms := now.UnixMilli()
 		res.UnixTimeMs = &ms
-		res.TZ = os.Getenv("TZ")
-		res.Lang = os.Getenv("LANG")
-		res.LCAll = os.Getenv("LC_ALL")
+		wbEnv := readWorkbenchEnv()
+		res.TZ = guestEnvOrProcess(wbEnv, "TZ")
+		res.Lang = guestEnvOrProcess(wbEnv, "LANG")
+		res.LCAll = guestEnvOrProcess(wbEnv, "LC_ALL")
 		if raw, err := os.ReadFile("/etc/timezone"); err == nil {
 			res.SystemTimezone = strings.TrimSpace(string(raw))
 		}
 		if target, err := os.Readlink("/etc/localtime"); err == nil {
 			res.LocaltimeTarget = target
 		}
-		_, actualOff := now.Zone()
-		res.UTCOffsetActual = &actualOff
-		if res.SystemTimezone != "" {
+		if tzData, err := os.ReadFile("/etc/localtime"); err == nil {
+			if loc, lerr := time.LoadLocationFromTZData("localtime", tzData); lerr == nil {
+				_, sysOff := now.In(loc).Zone()
+				res.UTCOffsetSystem = &sysOff
+			}
+		}
+		if res.UTCOffsetSystem == nil && res.SystemTimezone != "" {
 			if loc, err := time.LoadLocation(res.SystemTimezone); err == nil {
 				_, sysOff := now.In(loc).Zone()
 				res.UTCOffsetSystem = &sysOff
+			}
+		}
+		if res.TZ != "" {
+			if loc, err := time.LoadLocation(res.TZ); err == nil {
+				_, actualOff := now.In(loc).Zone()
+				res.UTCOffsetActual = &actualOff
+			}
+		}
+		if res.UTCOffsetActual == nil {
+			if res.UTCOffsetSystem != nil {
+				sysOff := *res.UTCOffsetSystem
+				res.UTCOffsetActual = &sysOff
+			} else {
+				_, actualOff := now.Zone()
+				res.UTCOffsetActual = &actualOff
 			}
 		}
 		if req.Timezone != "" {
@@ -557,10 +625,14 @@ func handleSafetyProbe(ctx context.Context, req SafetyProbeRequest) SafetyProbeR
 				res.UTCOffsetExpected = &expOff
 			}
 		}
-		// Validate configured locale exists via `locale -a` or LC_ALL.
-		res.LocaleValid = res.Lang != "" || res.LCAll != ""
-		if out, err := exec.CommandContext(ctx, "locale", "-a").Output(); err == nil && res.LCAll != "" {
-			want := strings.ToLower(strings.ReplaceAll(res.LCAll, "-", ""))
+		// Validate configured locale exists via `locale -a` against LC_ALL / LANG.
+		targetLocale := res.LCAll
+		if targetLocale == "" {
+			targetLocale = res.Lang
+		}
+		res.LocaleValid = targetLocale != ""
+		if out, err := exec.CommandContext(ctx, "locale", "-a").Output(); err == nil && targetLocale != "" {
+			want := strings.ToLower(strings.ReplaceAll(targetLocale, "-", ""))
 			matched := false
 			for _, line := range strings.Split(string(out), "\n") {
 				cand := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(line), "-", ""))

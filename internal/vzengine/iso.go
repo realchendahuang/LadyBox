@@ -304,9 +304,11 @@ Before=network.target ssh.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-maintbridge 18961 --vsock-pty 9003
+EnvironmentFile=-/etc/workbench/environment
+ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-maintbridge 18961 --vsock-browseropen 18971 --vsock-pty 9003
 Restart=always
 RestartSec=1
+TimeoutStopSec=3s
 
 [Install]
 WantedBy=multi-user.target

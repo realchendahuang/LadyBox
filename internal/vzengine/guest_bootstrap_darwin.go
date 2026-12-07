@@ -39,9 +39,11 @@ Before=network.target ssh.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-maintbridge 18961 --vsock-pty 9003
+EnvironmentFile=-/etc/workbench/environment
+ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-maintbridge 18961 --vsock-browseropen 18971 --vsock-pty 9003
 Restart=always
 RestartSec=1
+TimeoutStopSec=3s
 
 [Install]
 WantedBy=multi-user.target
@@ -153,14 +155,32 @@ func bootstrapColdBootGuest(
 	}
 
 	if vsockConnected {
-		bootCtx, bootCancel := context.WithTimeout(ctx, 30*time.Second)
+		bootCtx, bootCancel := context.WithTimeout(ctx, 35*time.Second)
 		if bin, err := guestd.Binary("arm64"); err == nil && len(bin) > 0 {
-			if upErr := ensureGuestSessiondViaRPC(bootCtx, rpc, bin, wsSessiondServiceUnit, logger); upErr != nil && logger != nil {
-				logger.Warn("guest ws-sessiond vsock hot-upgrade skipped", "err", upErr)
+			if upErr := ensureGuestSessiondViaRPC(bootCtx, rpc, bin, wsSessiondServiceUnit, logger); upErr != nil {
+				if logger != nil {
+					logger.Warn("guest ws-sessiond vsock hot-upgrade failed; trying SSH recovery", "err", upErr)
+				}
+				if fileExists(sshCfg) {
+					if sshErr := installGuestSessiondViaSSH(bootCtx, sshCfg, bin, wsSessiondServiceUnit); sshErr != nil {
+						if logger != nil {
+							logger.Warn("guest ws-sessiond SSH recovery failed", "err", sshErr)
+						}
+					} else {
+						rpc.Reset()
+						_ = waitVsockRPCReady(bootCtx, rpc, 8*time.Second)
+					}
+				}
 			}
 		}
-		if initErr := syncGuestInstanceInitViaRPC(bootCtx, rpc, cfg); initErr != nil && logger != nil {
-			logger.Warn("guest cold-boot instance init returned error", "err", initErr)
+		if initErr := syncGuestInstanceInitViaRPC(bootCtx, rpc, cfg); initErr != nil {
+			if logger != nil {
+				logger.Warn("guest cold-boot instance init returned error", "err", initErr)
+			}
+			if fileExists(sshCfg) {
+				initScript := buildColdBootInstanceInitScript(cfg)
+				_ = exec.CommandContext(bootCtx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1", initScript).Run()
+			}
 		}
 		bootCancel()
 
@@ -334,16 +354,20 @@ as_root mv -f "$tmp" /etc/systemd/system/ws-sessiond.service
 
 	// Trigger systemd daemon-reload and asynchronous restart so the current RPC
 	// call can return (or cleanly EOF) while we reconnect m.rpc to the new PID.
+	// Using --no-block after the service name avoids blocking the helper inside
+	// ws-sessiond.service's cgroup while systemd stops a legacy daemon.
 	restartScript := `set -eu
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi }
 as_root systemctl daemon-reload
 as_root systemctl enable ws-sessiond.service 2>/dev/null || true
-nohup sh -c 'sleep 0.03; if [ "$(id -u)" -eq 0 ]; then systemctl restart ws-sessiond.service; else sudo -n systemctl restart ws-sessiond.service; fi' >/dev/null 2>&1 &
+nohup sh -c 'sleep 0.03; if [ "$(id -u)" -eq 0 ]; then systemctl restart ws-sessiond.service --no-block; else sudo -n systemctl restart ws-sessiond.service --no-block; fi' >/dev/null 2>&1 &
 `
 	_, _ = execGuestScriptViaRPC(ctx, rpc, restartScript, 10)
 
 	// Wait for the restarted ws-sessiond instance (new PID / new capabilities) to come online.
-	reconnDeadline := time.Now().Add(6 * time.Second)
+	// Allow up to 10s so upgrades from legacy ws-sessiond binaries still finish cleanly
+	// after systemd's 3s TimeoutStopSec kills a stuck accept loop.
+	reconnDeadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(reconnDeadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -442,6 +466,51 @@ sudo systemctl restart ws-sessiond.service
 	return cmd.Run()
 }
 
+// ensureOrRecoverGuestSessiond verifies that guest ws-sessiond is reachable and
+// up to date over AF_VSOCK:9001, transparently hot-upgrading or falling back to
+// SSH repair if the daemon stalled or died (e.g. after FastSuspend resume or
+// upgrading from an older VM disk image).
+func ensureOrRecoverGuestSessiond(
+	ctx context.Context,
+	rpc *persistentVsockRPC,
+	sshCfg string,
+	logger *slog.Logger,
+) error {
+	bin, binErr := guestd.Binary("arm64")
+	if binErr == nil && len(bin) > 0 && rpc != nil {
+		if err := ensureGuestSessiondViaRPC(ctx, rpc, bin, wsSessiondServiceUnit, logger); err == nil {
+			return nil
+		}
+	}
+	if !fileExists(sshCfg) {
+		if binErr != nil {
+			return binErr
+		}
+		return errors.New("guest ws-sessiond unavailable and ssh.config missing")
+	}
+	if binErr == nil && len(bin) > 0 {
+		if err := installGuestSessiondViaSSH(ctx, sshCfg, bin, wsSessiondServiceUnit); err != nil {
+			return err
+		}
+	} else {
+		cmd := exec.CommandContext(ctx, "ssh", "-F", sshCfg, "-o", "LogLevel=ERROR", "127.0.0.1",
+			"sudo systemctl restart ws-sessiond.service")
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+	}
+	if rpc != nil {
+		rpc.Reset()
+		if !waitVsockRPCReady(ctx, rpc, 8*time.Second) {
+			return errors.New("timed out waiting for recovered ws-sessiond on AF_VSOCK:9001")
+		}
+	}
+	if logger != nil {
+		logger.Info("recovered guest ws-sessiond over SSH")
+	}
+	return nil
+}
+
 func syncGuestInstanceInitViaRPC(ctx context.Context, rpc *persistentVsockRPC, cfg *InstanceConfig) error {
 	script := buildColdBootInstanceInitScript(cfg)
 	_, err := execGuestScriptViaRPC(ctx, rpc, script, 25)
@@ -495,6 +564,107 @@ fi
 	}
 	b.WriteString(`if grep -q 'host\.lima\.internal' /etc/hosts 2>/dev/null; then
   as_root sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
+fi
+np_has_ns=0
+for _np_file in /etc/netplan/*.yaml /etc/netplan/*.yml; do
+  if as_root test -f "$_np_file" 2>/dev/null && as_root grep -Eq '^[[:space:]]*nameservers:' "$_np_file" 2>/dev/null; then
+    np_has_ns=1
+    break
+  fi
+done
+if [ "$np_has_ns" -eq 1 ]; then
+  np_rc=0
+  as_root /usr/bin/python3 - /etc/netplan <<'PY_NETPLAN_DNS' || np_rc=$?
+import ipaddress, os, re, sys
+from pathlib import Path
+
+allowed = ipaddress.ip_network("192.168.105.0/24")
+netplan_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/etc/netplan")
+changed = False
+
+def is_unconfined_token(tok):
+    tok = tok.strip().strip(",[]{}'\"")
+    if not tok or tok.startswith("#"):
+        return False
+    ip_part = tok.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(ip_part)
+    except ValueError:
+        return False
+    return not addr.is_loopback and addr not in allowed
+
+for path in sorted(netplan_dir.glob("*.y*ml")):
+    if not path.is_file() or path.is_symlink():
+        continue
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines(keepends=True)
+    out = []
+    i = 0
+    file_changed = False
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r'^([ \t]*)nameservers\s*:(.*)$', line.rstrip("\r\n"))
+        if not m:
+            out.append(line)
+            i += 1
+            continue
+        indent = len(m.group(1).expandtabs(2))
+        rest = m.group(2)
+        block = [line]
+        j = i + 1
+        while j < len(lines):
+            nxt = lines[j]
+            stripped = nxt.strip()
+            if stripped == "" or stripped.startswith("#"):
+                k = j + 1
+                while k < len(lines) and (lines[k].strip() == "" or lines[k].strip().startswith("#")):
+                    k += 1
+                if k < len(lines) and len((lines[k][:-len(lines[k].lstrip(" \t"))]).expandtabs(2)) > indent:
+                    block.append(nxt)
+                    j += 1
+                    continue
+                break
+            nxt_indent = len((nxt[:-len(nxt.lstrip(" \t"))]).expandtabs(2))
+            if nxt_indent > indent:
+                block.append(nxt)
+                j += 1
+            else:
+                break
+        tokens = re.findall(r'[^\s,\[\]{}\'"]+', rest + "\n" + "".join(block[1:]))
+        if any(is_unconfined_token(tok) for tok in tokens):
+            file_changed = True
+            i = j
+        else:
+            out.extend(block)
+            i = j
+    if file_changed:
+        mode = path.stat().st_mode & 0o777
+        tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode or 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("".join(out))
+            os.chmod(tmp, mode or 0o600)
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+        changed = True
+
+sys.exit(0 if changed else 10)
+PY_NETPLAN_DNS
+  if [ "$np_rc" -eq 0 ]; then
+    if command -v netplan >/dev/null 2>&1; then
+      as_root netplan apply 2>/dev/null || true
+    fi
+    as_root networkctl reload 2>/dev/null || true
+    if [ -r /run/systemd/resolve/resolv.conf ] && grep -E '^[[:space:]]*nameserver[[:space:]]+' /run/systemd/resolve/resolv.conf 2>/dev/null | grep -Evq '^[[:space:]]*nameserver[[:space:]]+(127\.|::1|192\.168\.105\.)'; then
+      for _np_iface in $(networkctl --no-legend --no-pager list 2>/dev/null | awk '$2 != "lo" && $2 != "" {print $2}'); do
+        as_root networkctl reconfigure "$_np_iface" 2>/dev/null || true
+      done
+    fi
+    as_root resolvectl flush-caches 2>/dev/null || true
+  fi
 fi
 `)
 

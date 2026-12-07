@@ -17,7 +17,8 @@ async function readBrowserSettings(cdp, exclusions, expectedTimezone, device) {
     const response = await cdp("Runtime.evaluate", {
       expression: `(async () => ({timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         expected_timezone: new Intl.DateTimeFormat('en', {timeZone:${JSON.stringify(expectedTimezone)}}).resolvedOptions().timeZone,
-        language: navigator.language, languages: [...navigator.languages], platform: navigator.platform
+        language: navigator.language, languages: [...navigator.languages], platform: navigator.platform,
+        webdriver: Boolean(navigator.webdriver)
         ${device ? `, device: await (${collectDeviceObservation.toString()})()` : ""}}))()`,
       awaitPromise: true, returnByValue: true,
     }, sessionId);

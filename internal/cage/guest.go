@@ -328,9 +328,7 @@ cage_components_current=0
 if [ -r /etc/workbench/components.json ] && \
    grep -Fq %s /etc/workbench/components.json 2>/dev/null && \
    grep -Fq '"protocol":1' /etc/workbench/components.json 2>/dev/null && \
-   [ -x /usr/bin/chromium ] && \
-   command -v Xkasmvnc >/dev/null 2>&1 && \
-   command -v openbox >/dev/null 2>&1 && \
+   ( [ "${CAGE_HEADLESS_VM:-0}" = "1" ] || ( [ -x /usr/bin/chromium ] && command -v Xkasmvnc >/dev/null 2>&1 && command -v openbox >/dev/null 2>&1 ) ) && \
    [ -x /usr/local/libexec/ws-account-ns ] && \
    [ -f /usr/local/lib/ws-browser-agent.mjs ] && \
    [ -f /usr/local/lib/ws-wait-services.py ]; then

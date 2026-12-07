@@ -1,0 +1,15 @@
+{
+  "name": "ladybox-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LadyBox macOS Electron desktop shell with embedded isolated Chromium WebContentsView",
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}

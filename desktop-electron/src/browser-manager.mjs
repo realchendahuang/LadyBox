@@ -1,0 +1,1762 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, open, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { handleSessionCookies } from "./cookies.mjs";
+import { HostDownloadManager } from "./downloads.mjs";
+import { EmulationController } from "./emulation.mjs";
+import { HostExtensionsManager } from "./extensions.mjs";
+import {
+  buildCleanChromeUserAgent,
+  buildProxyConfig,
+  buildSecChUaHeaders,
+  checkedBrowserURL,
+  DEFAULT_PAGE_ZOOM,
+  evaluateIsolatedRequest,
+  expandAcceptLanguages,
+  formatAcceptLanguageHeader,
+  isStrictAccountId,
+  isValidDownloadName,
+  MAX_PAGE_ZOOM,
+  MIN_PAGE_ZOOM,
+  normalizeRuntimePolicy,
+  partitionForAccount,
+  partitionForIncognito,
+  partitionForLogin,
+  proxyUsernameForPartition,
+  resolveLoginAccountId,
+  validateAccountId,
+  validateLoginRequest,
+} from "./policy.mjs";
+
+const _require = createRequire(import.meta.url);
+const defaultElectron = (() => {
+  try {
+    const mod = _require("electron");
+    return typeof mod === "object" && mod !== null ? mod : null;
+  } catch {
+    return null;
+  }
+})();
+
+const UPLOAD_LIMIT = 2 * 1024 * 1024 * 1024;
+const LOGIN_TTL_MS = 15 * 60 * 1000;
+const MAX_TAB_CONSOLE_ERRORS = 50;
+const MAX_CONSOLE_MESSAGE_LENGTH = 1000;
+const MAX_CONSOLE_SOURCE_LENGTH = 512;
+const SETTINGS_SECTIONS = new Set(["general", "appearance", "privacy", "extensions", "about"]);
+const SENSITIVE_QUERY_PARAM_RE =
+  /([?&](?:token|access[_-]?token|auth[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|secret|password|session[_-]?key|cf[_-]?clearance|csrf[_-]?token|code|state)=)[^&#\s"']+/gi;
+
+function sanitizePublicURLForFeedback(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return "about:blank";
+  const trimmed = rawUrl.trim();
+  if (trimmed === "about:blank") return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    parsed.username = "";
+    parsed.password = "";
+    return parsed.href.replace(SENSITIVE_QUERY_PARAM_RE, "$1[REDACTED]");
+  } catch {
+    return "";
+  }
+}
+
+function sanitizeConsoleSource(rawSource) {
+  if (typeof rawSource !== "string" || !rawSource.trim()) return "";
+  const cleaned = sanitizePublicURLForFeedback(rawSource);
+  return cleaned ? cleaned.slice(0, MAX_CONSOLE_SOURCE_LENGTH) : "";
+}
+
+function displayTitleForTab(tab) {
+  if (tab.kind === "browser-settings") return "设置";
+  if (tab.login) return "账号授权";
+  if (!tab.url || tab.url === "about:blank") return "新标签页";
+  const title = (tab.title || "").trim();
+  if (!title || title === tab.url || title === tab.url.replace(/^https?:\/\//, "")) {
+    try {
+      return new URL(tab.url).hostname || "新标签页";
+    } catch {
+      return "新标签页";
+    }
+  }
+  return title.slice(0, 160);
+}
+
+function publicURLForTab(tab) {
+  if (tab.login) {
+    try {
+      const parsed = new URL(tab.url);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.origin;
+      }
+    } catch {}
+    return "about:blank";
+  }
+  return tab.url || "about:blank";
+}
+
+function clampRect(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const x = Math.max(0, Math.round(Number(raw.x) || 0));
+  const y = Math.max(0, Math.round(Number(raw.y) || 0));
+  const width = Math.max(0, Math.round(Number(raw.width) || 0));
+  const height = Math.max(0, Math.round(Number(raw.height) || 0));
+  return { x, y, width, height };
+}
+
+export class HostBrowserManager {
+  constructor({
+    stateDir,
+    getMainWindow,
+    getHostControlPort,
+    onNativeAction = () => {},
+    onStateChange = () => {},
+    electron = defaultElectron,
+    emulation = null,
+    downloads = null,
+    extensions = null,
+    auditRunner = null,
+    initialPolicy = {},
+  }) {
+    if (!electron?.app || !electron?.session || !electron?.WebContentsView) {
+      throw new Error("Electron runtime APIs are required");
+    }
+    this.electron = electron;
+    this.auditRunner = auditRunner;
+    this.stateDir = stateDir;
+    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+    this.homepageFile = join(this.stateDir, "homepage.json");
+    this.uploadDir = join(this.stateDir, "uploads");
+    rmSync(this.uploadDir, { recursive: true, force: true });
+    mkdirSync(this.uploadDir, { recursive: true, mode: 0o700 });
+
+    this.getMainWindow = getMainWindow;
+    this.getHostControlPort = getHostControlPort;
+    this.onNativeAction = onNativeAction;
+    this.onStateChange = onStateChange;
+
+    this.chromeVersion = process.versions.chrome || "134.0.0.0";
+    this.cleanUA = buildCleanChromeUserAgent("", this.chromeVersion);
+    this.secChUaHeaders = buildSecChUaHeaders(this.chromeVersion);
+    this.emulation = emulation || new EmulationController({ chromeVersion: this.chromeVersion });
+
+    this.policy = normalizeRuntimePolicy(initialPolicy);
+    this.homeURL = "https://www.bing.com/";
+    try {
+      const saved = JSON.parse(readFileSync(this.homepageFile, "utf8"));
+      if (saved?.url) this.homeURL = checkedBrowserURL(saved.url);
+    } catch {}
+
+    this.tabs = new Map(); // tabId -> tab object
+    this.activeId = "";
+    this.activeByAccount = new Map(); // accountId -> tabId
+    this.splitView = null; // { left, right, fraction, history } | null
+    this.incognitoEpoch = 0;
+    this.incognitoByAccount = new Map(); // accountId -> { partition, epoch }
+    this.loginSessions = new Map(); // loginId -> { partition, expiry, accountId }
+
+    this.configuredSessions = new Map(); // partition -> { ses, meta }
+    this.wcMeta = new Map(); // webContentsId -> meta (for app.on('login') proxy auth)
+
+    // Viewport composition state
+    this.bounds = { x: 0, y: 0, width: 0, height: 0, borderRadius: 0, split: null };
+    this.viewportVisible = false;
+    this.windowVisible = true;
+    this.masked = false;
+    this.maskOpSeq = 0;
+    this.attachedViews = new Set();
+
+    // SSE subscribers
+    this.sseClients = new Set();
+    this.heartbeatTimer = setInterval(() => {
+      for (const res of this.sseClients) {
+        try {
+          res.write(": heartbeat\n\n");
+        } catch {}
+      }
+    }, 10000);
+    this.heartbeatTimer.unref?.();
+
+    // Downloads & extensions & uploads
+    this.downloads =
+      downloads ||
+      new HostDownloadManager({
+        stateDir: this.stateDir,
+        changed: () => this.broadcastState(),
+      });
+    this.extensions = extensions || new HostExtensionsManager({ stateDir: this.stateDir });
+    this.uploadRequests = new Map();
+    this.retainedUploads = new Map();
+
+    // Serialize tab mutations
+    this._mutations = Promise.resolve();
+    this._setupProxyAuthHandler();
+  }
+
+  _mutate(fn) {
+    const next = this._mutations.then(fn);
+    this._mutations = next.catch(() => {});
+    return next;
+  }
+
+  _setupProxyAuthHandler() {
+    this.electron.app.on("login", (event, webContents, _details, authInfo, callback) => {
+      if (!authInfo?.isProxy) return;
+      if (
+        authInfo.host !== "127.0.0.1" ||
+        !this.policy.proxy_port ||
+        authInfo.port !== this.policy.proxy_port ||
+        !this.policy.proxy_token
+      ) {
+        return;
+      }
+      const meta = webContents ? this.wcMeta.get(webContents.id) : null;
+      if (!meta) {
+        // Fallback only for isolated background workers when policy has an active account.
+        if (webContents) return;
+        event.preventDefault();
+        callback(this.policy.account_id || "default", this.policy.proxy_token);
+        return;
+      }
+      event.preventDefault();
+      callback(proxyUsernameForPartition(meta), this.policy.proxy_token);
+    });
+  }
+
+  getPolicy() {
+    return { ...this.policy };
+  }
+
+  async prepareIsolatedSession(partition, meta) {
+    let entry = this.configuredSessions.get(partition);
+    if (entry) {
+      entry.meta = { ...entry.meta, ...meta };
+      await entry.ses.setProxy(buildProxyConfig(this.policy));
+      return entry.ses;
+    }
+
+    const ses = this.electron.session.fromPartition(partition);
+    entry = { ses, meta };
+    this.configuredSessions.set(partition, entry);
+
+    // Anti-leak session hardening: disable spellcheck dictionary downloads,
+    // deny geolocation/notifications/external protocol leaks, strip Electron UA.
+    try {
+      ses.setSpellCheckerEnabled(false);
+    } catch {}
+    ses.setUserAgent(this.cleanUA, expandAcceptLanguages(this.policy.accept_languages));
+
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      const allowed = new Set([
+        "clipboard-read",
+        "clipboard-sanitized-write",
+        "fullscreen",
+        "pointerLock",
+        "media",
+        "mediaKeySystem",
+      ]);
+      callback(allowed.has(permission));
+    });
+    ses.setPermissionCheckHandler((_wc, permission) => {
+      if (permission === "geolocation" || permission === "notifications" || permission === "openExternal") {
+        return false;
+      }
+      return true;
+    });
+
+    // Defense-in-depth Fail-Closed request firewall + anti-loopback-escape lock.
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      const hostControlPort = this.getHostControlPort?.() || 0;
+      const verdict = evaluateIsolatedRequest(details.url, this.policy, hostControlPort);
+      if (!verdict.allow) {
+        if (details.resourceType === "mainFrame" && meta.kind !== "audit") {
+          this.onStateChange({ type: "fail-closed-blocked", blocked: true });
+        }
+        callback({ cancel: true });
+        return;
+      }
+      callback({});
+    });
+
+    // Strip Electron/LadyBox from User-Agent & Client Hints and align Accept-Language.
+    ses.webRequest.onBeforeSendHeaders((details, callback) => {
+      const headers = { ...details.requestHeaders };
+      const setHeaderCI = (name, value) => {
+        const lower = name.toLowerCase();
+        for (const existing of Object.keys(headers)) {
+          if (existing.toLowerCase() === lower) delete headers[existing];
+        }
+        headers[name] = value;
+      };
+      setHeaderCI("User-Agent", this.cleanUA);
+      setHeaderCI("Accept-Language", formatAcceptLanguageHeader(this.policy.accept_languages));
+      for (const [key, val] of Object.entries(this.secChUaHeaders)) {
+        setHeaderCI(key, val);
+      }
+      callback({ requestHeaders: headers });
+    });
+
+    if (meta.kind !== "audit") {
+      this.downloads.attachSession(ses);
+    }
+
+    await ses.setProxy(buildProxyConfig(this.policy));
+    if (meta.kind === "account") {
+      await this.extensions.restoreForSession(ses).catch(() => {});
+    }
+    return ses;
+  }
+
+  registerAuditWebContents(wc, meta) {
+    if (wc) this.wcMeta.set(wc.id, meta);
+  }
+
+  unregisterAuditWebContents(wc) {
+    if (wc) this.wcMeta.delete(wc.id);
+  }
+
+  async releaseIsolatedSession(partition) {
+    const entry = this.configuredSessions.get(partition);
+    this.configuredSessions.delete(partition);
+    if (entry?.ses) {
+      try {
+        await entry.ses.closeAllConnections();
+        await entry.ses.clearStorageData();
+      } catch {}
+    }
+  }
+
+  async applyRuntimePolicy(rawPolicy) {
+    return this._mutate(async () => {
+      const prev = this.policy;
+      const next = normalizeRuntimePolicy(rawPolicy, prev);
+      this.policy = next;
+
+      if (next.downloads_dir) {
+        this.downloads.setDownloadsDir(next.downloads_dir);
+      }
+
+      const proxyChanged =
+        prev.proxy_enabled !== next.proxy_enabled ||
+        prev.proxy_port !== next.proxy_port ||
+        prev.proxy_token !== next.proxy_token ||
+        prev.egress_open !== next.egress_open ||
+        prev.egress_checking !== next.egress_checking;
+      const accountChanged = prev.account_id !== next.account_id;
+      const shouldSeverConnections =
+        (prev.egress_open && !next.egress_open) ||
+        prev.proxy_port !== next.proxy_port ||
+        prev.proxy_token !== next.proxy_token ||
+        accountChanged;
+
+      const proxyConfig = buildProxyConfig(next);
+      const acceptLangs = expandAcceptLanguages(next.accept_languages);
+
+      for (const { ses } of this.configuredSessions.values()) {
+        try {
+          ses.setUserAgent(this.cleanUA, acceptLangs);
+          await ses.setProxy(proxyConfig);
+          if (shouldSeverConnections) {
+            await ses.closeAllConnections();
+          }
+        } catch {}
+      }
+
+      await this.emulation.updatePolicy(next);
+
+      if (proxyChanged && next.egress_open) {
+        this.onStateChange({ type: "fail-closed-blocked", blocked: false });
+      }
+
+      if (accountChanged) {
+        this.splitView = null;
+        const targetTabs = this._tabsForActiveAccount();
+        const remembered = this.activeByAccount.get(next.account_id);
+        if (
+          remembered &&
+          this.tabs.has(remembered) &&
+          this.tabs.get(remembered).accountId === next.account_id
+        ) {
+          this.activeId = remembered;
+        } else {
+          const ownTab = targetTabs.find((t) => t.accountId === next.account_id);
+          this.activeId = ownTab?.id || targetTabs[0]?.id || "";
+        }
+        this._syncAttachedViews();
+        this.broadcastState();
+      }
+
+      if (next.egress_open) {
+        const currentTabs = this._tabsForActiveAccount();
+        if (currentTabs.length === 0) {
+          await this._createTabInternal({ url: this.homeURL, incognito: false, activate: true });
+        } else if (
+          currentTabs.length === 1 &&
+          currentTabs[0].url === "about:blank" &&
+          !currentTabs[0].login &&
+          !currentTabs[0].incognito
+        ) {
+          currentTabs[0].url = this.homeURL;
+          void currentTabs[0].wc.loadURL(this.homeURL).catch(() => {});
+          this.broadcastState();
+        }
+      }
+
+      return { ok: true, account_id: next.account_id };
+    });
+  }
+
+  async cleanupAccount(rawAccountId) {
+    if (!isStrictAccountId(rawAccountId)) {
+      throw new Error("账号标识无效");
+    }
+    const accountId = validateAccountId(rawAccountId);
+    return this._mutate(async () => {
+      const partition = partitionForAccount(accountId);
+      for (const [loginId, loginEntry] of [...this.loginSessions.entries()]) {
+        if (loginEntry.accountId === accountId) {
+          clearTimeout(loginEntry.expiry);
+          this.loginSessions.delete(loginId);
+        }
+      }
+      for (const [id, tab] of [...this.tabs.entries()]) {
+        if (tab.accountId === accountId) {
+          this._destroyTabSync(id);
+        }
+      }
+      this.activeByAccount.delete(accountId);
+      await this._pruneIncognitoIfEmpty(accountId, true);
+
+      const entry = this.configuredSessions.get(partition);
+      const ses = entry?.ses || this.electron.session.fromPartition(partition);
+      try {
+        await ses.closeAllConnections();
+        await ses.clearCache();
+        await ses.clearStorageData();
+      } catch {}
+      this.configuredSessions.delete(partition);
+
+      try {
+        const partDir = join(this.electron.app.getPath("userData"), "Partitions", `ladybox-acct-${accountId}`);
+        if (existsSync(partDir)) {
+          rmSync(partDir, { recursive: true, force: true });
+        }
+      } catch {}
+
+      this._syncAttachedViews();
+      this.broadcastState();
+      return { ok: true };
+    });
+  }
+
+  _tabBelongsToActiveAccount(tab) {
+    if (!tab) return false;
+    return tab.accountId === this.policy.account_id || Boolean(tab.login);
+  }
+
+  _tabsForActiveAccount() {
+    return [...this.tabs.values()].filter((tab) => this._tabBelongsToActiveAccount(tab));
+  }
+
+  async ensureInitialTab() {
+    return this._mutate(async () => {
+      if (this._tabsForActiveAccount().length === 0) {
+        const initialUrl = this.policy.egress_open ? this.homeURL : "about:blank";
+        await this._createTabInternal({ url: initialUrl, incognito: false, activate: true });
+      }
+    });
+  }
+
+  async _createTabInternal({
+    url = this.homeURL,
+    incognito = false,
+    login = false,
+    loginId = "",
+    persistentAccount = false,
+    activate = true,
+    accountId = this.policy.account_id,
+    kind = "web",
+    settingsSection = "",
+  }) {
+    const safeAccount = validateAccountId(accountId);
+    let partition;
+    let meta;
+    if (login && !persistentAccount) {
+      partition = partitionForLogin(loginId);
+      meta = { kind: "login", accountId: safeAccount, loginId };
+    } else if (incognito) {
+      let inc = this.incognitoByAccount.get(safeAccount);
+      if (!inc) {
+        this.incognitoEpoch += 1;
+        inc = {
+          partition: partitionForIncognito(safeAccount, this.incognitoEpoch),
+          epoch: this.incognitoEpoch,
+        };
+        this.incognitoByAccount.set(safeAccount, inc);
+      }
+      partition = inc.partition;
+      meta = { kind: "incognito", accountId: safeAccount, epoch: inc.epoch };
+    } else {
+      partition = partitionForAccount(safeAccount);
+      meta = { kind: "account", accountId: safeAccount };
+    }
+
+    const ses = await this.prepareIsolatedSession(partition, meta);
+    const view = new this.electron.WebContentsView({
+      webPreferences: {
+        session: ses,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: false,
+        backgroundThrottling: true,
+      },
+    });
+    const wc = view.webContents;
+    this.wcMeta.set(wc.id, meta);
+
+    const id = randomUUID();
+    const tab = {
+      id,
+      accountId: safeAccount,
+      partition,
+      meta,
+      incognito: Boolean(incognito),
+      login: Boolean(login),
+      loginId: loginId || "",
+      persistentAccount: Boolean(persistentAccount),
+      kind,
+      settingsSection,
+      view,
+      wc,
+      url: kind === "browser-settings" ? `cage://settings#${settingsSection || "general"}` : url,
+      title: "",
+      favicon: "",
+      loading: false,
+      documentSeq: 0,
+      back: false,
+      forward: false,
+      zoomFactor: DEFAULT_PAGE_ZOOM,
+      consoleErrors: [],
+    };
+
+    this._bindWebContentsEvents(tab);
+    this.tabs.set(id, tab);
+
+    // Initialize renderer with local about:blank first so CDP emulation overrides
+    // resolve immediately BEFORE any external network navigation begins.
+    await wc.loadURL("about:blank").catch(() => {});
+    await this.emulation.attach(wc, this.policy);
+
+    if (activate && (safeAccount === this.policy.account_id || login)) {
+      this.activeId = id;
+      if (safeAccount === this.policy.account_id && !login) {
+        this.activeByAccount.set(safeAccount, id);
+      }
+      this._syncAttachedViews();
+    }
+
+    if (kind !== "browser-settings" && url && url !== "about:blank") {
+      void wc.loadURL(url).catch(() => {});
+    }
+
+    this.broadcastState(activate);
+    return tab;
+  }
+
+  _bindWebContentsEvents(tab) {
+    const { wc, id } = tab;
+
+    const refreshHistory = () => {
+      if (wc.isDestroyed()) return;
+      tab.back = wc.navigationHistory?.canGoBack?.() ?? wc.canGoBack();
+      tab.forward = wc.navigationHistory?.canGoForward?.() ?? wc.canGoForward();
+    };
+
+    // Never allow unmanaged popups to break out of the embedded bounds.
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url && /^https?:\/\//i.test(url)) {
+        void this._mutate(async () => {
+          await this._createTabInternal({
+            url: checkedBrowserURL(url),
+            incognito: tab.incognito,
+            login: tab.login,
+            loginId: tab.loginId,
+            persistentAccount: tab.persistentAccount,
+            accountId: tab.accountId,
+            activate: true,
+          });
+        }).catch(() => {});
+      }
+      return { action: "deny" };
+    });
+
+    // Forward app-level shortcuts (Cmd+L, Cmd+F, Opt+Cmd+I, Cmd+T, Cmd+W, etc.) to main workbench UI,
+    // while letting native editing shortcuts (Cmd+C/V/X/A/Z/Shift+Z) stay in the page.
+    wc.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || !input.meta || input.control) return;
+      const key = String(input.key || "").toLowerCase();
+      if (input.alt && !input.shift && key === "i") {
+        event.preventDefault();
+        this.onNativeAction("openBrowserDevTools");
+        return;
+      }
+      if (input.alt) return;
+      if (!input.shift) {
+        switch (key) {
+          case "l":
+            event.preventDefault();
+            this.blur();
+            this.onNativeAction("focusAddressBar");
+            return;
+          case "f":
+            event.preventDefault();
+            this.blur();
+            this.onNativeAction("findInPage");
+            return;
+          case "k":
+            event.preventDefault();
+            this.blur();
+            this.onNativeAction("commandPalette");
+            return;
+          case "t":
+            event.preventDefault();
+            this.onNativeAction("newTab");
+            return;
+          case "w":
+            event.preventDefault();
+            this.onNativeAction("closeTab");
+            return;
+          case "r":
+            event.preventDefault();
+            this.onNativeAction("reload");
+            return;
+          case ",":
+            event.preventDefault();
+            this.onNativeAction("settings");
+            return;
+          case "b":
+            event.preventDefault();
+            this.onNativeAction("toggleSidebar");
+            return;
+          case "j":
+            event.preventDefault();
+            this.onNativeAction("toggleTerminal");
+            return;
+          case "o":
+            event.preventDefault();
+            this.onNativeAction("openProject");
+            return;
+          case "n":
+            event.preventDefault();
+            this.onNativeAction("newConversation");
+            return;
+          case "q":
+            event.preventDefault();
+            this.electron.app.quit();
+            return;
+          default:
+            break;
+        }
+      } else {
+        if (key === "e") {
+          event.preventDefault();
+          this.onNativeAction("toggleIdeMode");
+          return;
+        }
+        if (key === "n") {
+          event.preventDefault();
+          this.onNativeAction("newIncognitoTab");
+          return;
+        }
+      }
+    });
+
+    wc.on("did-start-loading", () => {
+      tab.loading = true;
+      if (id === this.activeId) {
+        this.onStateChange({ type: "loading", loading: true });
+      }
+      this.broadcastState();
+    });
+
+    wc.on("did-stop-loading", () => {
+      tab.loading = false;
+      refreshHistory();
+      if (id === this.activeId) {
+        this.onStateChange({ type: "loading", loading: false });
+      }
+      this.broadcastState();
+    });
+
+    wc.on("page-title-updated", (_ev, title) => {
+      tab.title = String(title || "");
+      this.broadcastState();
+    });
+
+    wc.on("did-navigate", (_ev, url) => {
+      if (tab.kind !== "browser-settings") {
+        tab.url = url;
+      }
+      tab.documentSeq += 1;
+      tab.favicon = "";
+      this._cancelUploadsForTab(id);
+      refreshHistory();
+      this.broadcastState();
+    });
+
+    wc.on("did-navigate-in-page", (_ev, url, isMainFrame) => {
+      if (isMainFrame && tab.kind !== "browser-settings") {
+        tab.url = url;
+      }
+      refreshHistory();
+      this.broadcastState();
+    });
+
+    wc.on("page-favicon-updated", (_ev, favicons) => {
+      if (Array.isArray(favicons) && favicons[0] && typeof favicons[0] === "string") {
+        tab.favicon = favicons[0].slice(0, 2048);
+        this.broadcastState();
+      }
+    });
+
+    wc.on("console-message", (event, legacyLevel, legacyMessage, legacyLine, legacySourceId) => {
+      const hasObj = event && typeof event === "object" && ("level" in event || "message" in event);
+      const rawLevel = hasObj ? event.level : legacyLevel;
+      let normLevel = "";
+      if (rawLevel === "error" || rawLevel === 3) normLevel = "error";
+      else if (rawLevel === "warning" || rawLevel === "warn" || rawLevel === 2) normLevel = "warning";
+      if (!normLevel) return;
+
+      const rawMsg = hasObj && typeof event.message === "string" ? event.message : String(legacyMessage ?? "");
+      const rawLine =
+        hasObj && Number.isFinite(event.lineNumber) ? event.lineNumber : Number(legacyLine) || 0;
+      const rawSource =
+        hasObj && typeof event.sourceId === "string" ? event.sourceId : String(legacySourceId ?? "");
+      this._pushTabConsoleEntry(tab, {
+        level: normLevel,
+        message: rawMsg,
+        source: rawSource,
+        line: Math.max(0, Math.trunc(rawLine)),
+        timestamp: Date.now(),
+      });
+    });
+
+    wc.on("did-fail-load", (_ev, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // Ignore benign ERR_ABORTED (-3) triggered on normal rapid navigations/redirects.
+      if (errorCode === -3) return;
+      const desc = String(errorDescription || errorCode || "load_failed").trim();
+      this._pushTabConsoleEntry(tab, {
+        level: "error",
+        message: `Failed to load resource: ${desc}${isMainFrame === false ? " (subframe)" : ""}`,
+        source: String(validatedURL || ""),
+        line: 0,
+        timestamp: Date.now(),
+      });
+    });
+
+    wc.on("focus", () => {
+      if (this.splitView && [this.splitView.left, this.splitView.right].includes(id) && this.activeId !== id) {
+        this.activeId = id;
+        this.activeByAccount.set(tab.accountId, id);
+        this.broadcastState(true);
+      }
+      this.onStateChange({ type: "focus" });
+    });
+
+    wc.on("blur", () => {
+      this.onStateChange({ type: "blur" });
+    });
+
+    wc.once("destroyed", () => {
+      this.wcMeta.delete(wc.id);
+      this.emulation.detach(wc);
+    });
+  }
+
+  _pushTabConsoleEntry(tab, { level, message, source, line, timestamp }) {
+    if (!tab || tab.kind === "browser-settings" || tab.login) return;
+    const text = String(message || "").replace(/\r\n/g, "\n").trim().slice(0, MAX_CONSOLE_MESSAGE_LENGTH);
+    if (!text) return;
+    if (!Array.isArray(tab.consoleErrors)) {
+      tab.consoleErrors = [];
+    }
+    tab.consoleErrors.push({
+      level: level === "warning" ? "warning" : "error",
+      message: text,
+      source: sanitizeConsoleSource(source),
+      line: Number.isFinite(line) && line > 0 ? Math.trunc(line) : 0,
+      timestamp: Number.isFinite(timestamp) && timestamp > 0 ? Math.trunc(timestamp) : Date.now(),
+    });
+    if (tab.consoleErrors.length > MAX_TAB_CONSOLE_ERRORS) {
+      tab.consoleErrors.splice(0, tab.consoleErrors.length - MAX_TAB_CONSOLE_ERRORS);
+    }
+  }
+
+  _destroyTabSync(id) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    this.tabs.delete(id);
+    this._cancelUploadsForTab(id, true);
+
+    const win = this.getMainWindow?.();
+    if (win && !win.isDestroyed() && this.attachedViews.has(tab.view)) {
+      try {
+        win.contentView.removeChildView(tab.view);
+      } catch {}
+      this.attachedViews.delete(tab.view);
+    }
+
+    if (this.splitView && (this.splitView.left === id || this.splitView.right === id)) {
+      this.splitView = null;
+    }
+
+    this.emulation.detach(tab.wc);
+    this.wcMeta.delete(tab.wc.id);
+    try {
+      if (!tab.wc.isDestroyed()) {
+        tab.wc.close();
+      }
+    } catch {}
+
+    if (this.activeId === id) {
+      const remembered = this.activeByAccount.get(this.policy.account_id);
+      const remaining = this._tabsForActiveAccount();
+      if (
+        remembered &&
+        remembered !== id &&
+        this.tabs.has(remembered) &&
+        this.tabs.get(remembered).accountId === this.policy.account_id
+      ) {
+        this.activeId = remembered;
+      } else {
+        const ownRemaining = remaining.find((t) => t.accountId === this.policy.account_id);
+        this.activeId = ownRemaining?.id || remaining[0]?.id || "";
+      }
+      const nextTab = this.activeId ? this.tabs.get(this.activeId) : null;
+      if (nextTab && nextTab.accountId === this.policy.account_id && !nextTab.login) {
+        this.activeByAccount.set(this.policy.account_id, this.activeId);
+      } else if (!nextTab) {
+        this.activeByAccount.delete(this.policy.account_id);
+      }
+    }
+
+    if (tab.incognito) {
+      void this._pruneIncognitoIfEmpty(tab.accountId);
+    }
+  }
+
+  async _pruneIncognitoIfEmpty(accountId, force = false) {
+    const safeAccount = validateAccountId(accountId);
+    const inc = this.incognitoByAccount.get(safeAccount);
+    if (!inc) return;
+    if (!force) {
+      const hasAny = [...this.tabs.values()].some((t) => t.incognito && t.accountId === safeAccount);
+      if (hasAny) return;
+    }
+    this.incognitoByAccount.delete(safeAccount);
+    await this.releaseIsolatedSession(inc.partition);
+  }
+
+  // ---- Viewport Composition & Zero-Occlusion Masking ----
+
+  _shouldShowViews() {
+    return (
+      this.viewportVisible &&
+      this.windowVisible &&
+      !this.masked &&
+      this.bounds.width > 0 &&
+      this.bounds.height > 0
+    );
+  }
+
+  _desiredViewsAndRects() {
+    if (!this._shouldShowViews()) return [];
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || !this._tabBelongsToActiveAccount(activeTab) || activeTab.kind === "browser-settings") {
+      return [];
+    }
+    const radius = Math.max(0, Math.round(Number(this.bounds.borderRadius) || 0));
+    if (
+      this.splitView &&
+      this.tabs.has(this.splitView.left) &&
+      this.tabs.has(this.splitView.right)
+    ) {
+      const leftTab = this.tabs.get(this.splitView.left);
+      const rightTab = this.tabs.get(this.splitView.right);
+      let leftRect = clampRect(this.bounds.split?.left);
+      let rightRect = clampRect(this.bounds.split?.right);
+      if (!leftRect || !rightRect) {
+        const frac = Number(this.splitView.fraction) > 0 && Number(this.splitView.fraction) < 1
+          ? this.splitView.fraction
+          : 0.5;
+        const leftW = Math.max(1, Math.round(this.bounds.width * frac));
+        const rightW = Math.max(1, this.bounds.width - leftW);
+        leftRect = { x: this.bounds.x, y: this.bounds.y, width: leftW, height: this.bounds.height };
+        rightRect = { x: this.bounds.x + leftW, y: this.bounds.y, width: rightW, height: this.bounds.height };
+      }
+      return [
+        { view: leftTab.view, rect: leftRect, radius },
+        { view: rightTab.view, rect: rightRect, radius },
+      ];
+    }
+    return [
+      {
+        view: activeTab.view,
+        rect: {
+          x: this.bounds.x,
+          y: this.bounds.y,
+          width: this.bounds.width,
+          height: this.bounds.height,
+        },
+        radius,
+      },
+    ];
+  }
+
+  _syncAttachedViews() {
+    const win = this.getMainWindow?.();
+    if (!win || win.isDestroyed()) return;
+
+    const desired = this._desiredViewsAndRects();
+    const desiredSet = new Set(desired.map((item) => item.view));
+
+    for (const view of [...this.attachedViews]) {
+      if (!desiredSet.has(view)) {
+        try {
+          win.contentView.removeChildView(view);
+        } catch {}
+        this.attachedViews.delete(view);
+      }
+    }
+
+    for (const { view, rect, radius } of desired) {
+      if (view.webContents.isDestroyed()) continue;
+      if (!this.attachedViews.has(view)) {
+        try {
+          win.contentView.addChildView(view);
+          this.attachedViews.add(view);
+        } catch {}
+      }
+      try {
+        view.setBounds(rect);
+        if (typeof view.setVisible === "function") {
+          view.setVisible(true);
+        }
+        if (typeof view.setBorderRadius === "function") {
+          view.setBorderRadius(radius);
+        }
+      } catch {}
+    }
+  }
+
+  setWindowVisible(visible) {
+    this.windowVisible = Boolean(visible);
+    this._syncAttachedViews();
+  }
+
+  async setBounds(rect) {
+    const clamped = clampRect(rect);
+    if (!clamped) return;
+    this.bounds = {
+      ...clamped,
+      slot: rect.slot || this.bounds.slot || "main",
+      borderRadius: Number.isFinite(Number(rect.borderRadius)) ? Number(rect.borderRadius) : 0,
+      split: rect.split || null,
+    };
+    this._syncAttachedViews();
+  }
+
+  async setVisible(visible) {
+    this.viewportVisible = Boolean(visible);
+    this._syncAttachedViews();
+  }
+
+  async captureSnapshot() {
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || activeTab.wc.isDestroyed() || !this.attachedViews.has(activeTab.view)) {
+      return null;
+    }
+    if (this.bounds.width <= 0 || this.bounds.height <= 0) {
+      return null;
+    }
+    try {
+      const image = await activeTab.wc.capturePage();
+      if (image && !image.isEmpty()) {
+        const jpeg = image.toJPEG(85);
+        if (jpeg && jpeg.length > 0) {
+          return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+        }
+      }
+    } catch {
+      // Electron 45 WebContentsView.capturePage() can fail on macOS with
+      // "Current display surface not available for capture"; fall through to CDP.
+    }
+    try {
+      if (activeTab.wc.debugger.isAttached()) {
+        const res = await Promise.race([
+          activeTab.wc.debugger.sendCommand("Page.captureScreenshot", {
+            format: "jpeg",
+            quality: 85,
+          }),
+          new Promise((resolve) => {
+            const t = setTimeout(() => resolve(null), 500);
+            t.unref?.();
+          }),
+        ]);
+        if (res && typeof res.data === "string" && res.data.length > 0) {
+          return `data:image/jpeg;base64,${res.data}`;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  async setMasked(masked, opts = {}) {
+    const nextMasked = Boolean(masked);
+    const seq = ++this.maskOpSeq;
+
+    if (!nextMasked) {
+      this.masked = false;
+      this._syncAttachedViews();
+      return { ok: true, snapshot: null };
+    }
+
+    let snapshot = null;
+    if (opts?.captureSnapshot !== false && !this.masked) {
+      snapshot = await this.captureSnapshot();
+      // If an unmask arrived while capturePage was running, abort masking.
+      if (seq !== this.maskOpSeq) {
+        return { ok: true, snapshot: null };
+      }
+    }
+
+    this.masked = true;
+    this._syncAttachedViews();
+    const win = this.getMainWindow?.();
+    if (win && !win.isDestroyed()) {
+      win.webContents.focus();
+    }
+    return { ok: true, snapshot };
+  }
+
+  async focus() {
+    const activeTab = this.tabs.get(this.activeId);
+    if (activeTab && !activeTab.wc.isDestroyed() && this.attachedViews.has(activeTab.view)) {
+      activeTab.wc.focus();
+    }
+  }
+
+  async blur() {
+    const win = this.getMainWindow?.();
+    if (win && !win.isDestroyed()) {
+      win.webContents.focus();
+    }
+  }
+
+  async setZoom(factor) {
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || activeTab.wc.isDestroyed()) return;
+    const clamped = Math.min(Math.max(Number(factor) || DEFAULT_PAGE_ZOOM, MIN_PAGE_ZOOM), MAX_PAGE_ZOOM);
+    const rounded = Math.round(clamped * 100) / 100;
+    activeTab.zoomFactor = rounded;
+    activeTab.wc.setZoomFactor(rounded);
+    this.onStateChange({ type: "zoom", zoom: rounded });
+  }
+
+  async getZoom() {
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || activeTab.wc.isDestroyed()) return DEFAULT_PAGE_ZOOM;
+    return activeTab.zoomFactor || activeTab.wc.getZoomFactor() || DEFAULT_PAGE_ZOOM;
+  }
+
+  async openDevTools(mode = "detach") {
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || activeTab.wc.isDestroyed()) return;
+    if (activeTab.wc.isDevToolsOpened()) {
+      activeTab.wc.closeDevTools();
+    } else {
+      const validMode = ["detach", "bottom", "right", "undocked"].includes(mode) ? mode : "detach";
+      activeTab.wc.openDevTools({ mode: validMode });
+    }
+  }
+
+  async findInPage(text, opts = {}) {
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || activeTab.wc.isDestroyed() || !text) return;
+    activeTab.wc.findInPage(String(text), {
+      forward: opts.forward !== false,
+      findNext: Boolean(opts.findNext),
+      matchCase: Boolean(opts.matchCase),
+    });
+  }
+
+  async stopFindInPage() {
+    const activeTab = this.tabs.get(this.activeId);
+    if (!activeTab || activeTab.wc.isDestroyed()) return;
+    activeTab.wc.stopFindInPage("clearSelection");
+  }
+
+  hasFocusedEmbeddedView() {
+    for (const view of this.attachedViews) {
+      if (!view.webContents.isDestroyed() && view.webContents.isFocused()) {
+        return view.webContents;
+      }
+    }
+    return null;
+  }
+
+  // ---- Go Control Plane API Implementation ----
+
+  publicState() {
+    const accountTabs = this._tabsForActiveAccount();
+    const activeTab = this.tabs.get(this.activeId);
+    const validActive = activeTab && this._tabBelongsToActiveAccount(activeTab) ? activeTab : null;
+
+    return {
+      active: validActive ? validActive.id : "",
+      split: this.splitView,
+      back: Boolean(validActive?.back),
+      forward: Boolean(validActive?.forward),
+      capabilities: {
+        mode: "host-native",
+        extensions: true,
+        internalPages: false,
+      },
+      downloads: this.downloads.snapshot(),
+      uploads: this._uploadsSnapshot(),
+      tabs: accountTabs.map((t) => ({
+        id: t.id,
+        incognito: Boolean(t.incognito),
+        login: Boolean(t.login),
+        title: displayTitleForTab(t),
+        url: publicURLForTab(t),
+        document: String(t.documentSeq || ""),
+        favicon: t.favicon || "",
+        loading: Boolean(t.loading),
+        kind: t.kind || "web",
+      })),
+    };
+  }
+
+  broadcastState(focus = false, desktopFocus = false) {
+    const payload = `data: ${JSON.stringify({ ...this.publicState(), focus, desktopFocus })}\n\n`;
+    for (const res of this.sseClients) {
+      try {
+        res.write(payload);
+      } catch {
+        this.sseClients.delete(res);
+      }
+    }
+  }
+
+  subscribeEvents(res) {
+    this.sseClients.add(res);
+    res.write(`data: ${JSON.stringify(this.publicState())}\n\n`);
+    res.on("close", () => this.sseClients.delete(res));
+  }
+
+  async newTab(url, incognito = false) {
+    return this._mutate(async () => {
+      const address = url ? checkedBrowserURL(url) : this.homeURL;
+      const tab = await this._createTabInternal({ url: address, incognito: Boolean(incognito), activate: true });
+      return { id: tab.id, ...(incognito ? { incognito: true } : {}) };
+    });
+  }
+
+  async activateTab(id) {
+    return this._mutate(async () => {
+      const tab = this.tabs.get(id);
+      if (!tab || !this._tabBelongsToActiveAccount(tab)) {
+        throw new Error("Tab no longer exists");
+      }
+      this.activeId = id;
+      if (tab.accountId === this.policy.account_id && !tab.login) {
+        this.activeByAccount.set(tab.accountId, id);
+      }
+      this._syncAttachedViews();
+      this.broadcastState(true);
+      return { ok: true };
+    });
+  }
+
+  async closeTab(id) {
+    return this._mutate(async () => {
+      const targetId = id || this.activeId;
+      if (!this.tabs.has(targetId)) {
+        throw new Error("Tab no longer exists");
+      }
+      this._destroyTabSync(targetId);
+      this._syncAttachedViews();
+      this.broadcastState();
+      return { ok: true };
+    });
+  }
+
+  async navigateTab(id, rawUrl) {
+    return this._mutate(async () => {
+      const tab = this._resolveTab(id);
+      const url = checkedBrowserURL(rawUrl);
+      if (tab.kind === "browser-settings") {
+        tab.kind = "web";
+      }
+      tab.url = url;
+      void tab.wc.loadURL(url).catch(() => {});
+      this._syncAttachedViews();
+      this.broadcastState();
+      return { ok: true };
+    });
+  }
+
+  async reloadTab(id) {
+    return this._mutate(async () => {
+      const tab = this._resolveTab(id);
+      tab.wc.reload();
+      return { ok: true };
+    });
+  }
+
+  async stopTab(id) {
+    return this._mutate(async () => {
+      const tab = this._resolveTab(id);
+      if (typeof tab.wc.stop === "function") {
+        tab.wc.stop();
+      }
+      return { ok: true };
+    });
+  }
+
+  async goBack(id) {
+    return this._mutate(async () => {
+      const tab = this._resolveTab(id);
+      if (tab.wc.navigationHistory?.canGoBack?.()) {
+        tab.wc.navigationHistory.goBack();
+      } else if (tab.wc.canGoBack()) {
+        tab.wc.goBack();
+      }
+      return { ok: true };
+    });
+  }
+
+  async goForward(id) {
+    return this._mutate(async () => {
+      const tab = this._resolveTab(id);
+      if (tab.wc.navigationHistory?.canGoForward?.()) {
+        tab.wc.navigationHistory.goForward();
+      } else if (tab.wc.canGoForward()) {
+        tab.wc.goForward();
+      }
+      return { ok: true };
+    });
+  }
+
+  async setSplit({ left, right, id }) {
+    return this._mutate(async () => {
+      if (!left) {
+        this.splitView = null;
+        if (id && this.tabs.has(id)) {
+          this.activeId = id;
+          this.activeByAccount.set(this.policy.account_id, id);
+        }
+        this._syncAttachedViews();
+        this.broadcastState();
+        return { split: null };
+      }
+      if (!this.tabs.has(left) || !this.tabs.has(right) || left === right || ![left, right].includes(id)) {
+        throw new Error("Invalid split tabs");
+      }
+      const leftTab = this.tabs.get(left);
+      const rightTab = this.tabs.get(right);
+      if (leftTab.partition !== rightTab.partition) {
+        throw new Error("不同浏览会话不能分屏");
+      }
+      if (leftTab.incognito || rightTab.incognito) {
+        throw new Error("无痕标签暂不支持双网页分屏");
+      }
+      if (leftTab.kind === "browser-settings" || rightTab.kind === "browser-settings") {
+        throw new Error("设置页请在单个浏览器窗格内使用");
+      }
+      this.splitView = {
+        left,
+        right,
+        fraction: 0.5,
+        history: {
+          [left]: { back: leftTab.back, forward: leftTab.forward },
+          [right]: { back: rightTab.back, forward: rightTab.forward },
+        },
+      };
+      this.activeId = id;
+      this.activeByAccount.set(this.policy.account_id, id);
+      this._syncAttachedViews();
+      this.broadcastState();
+      return { split: this.splitView };
+    });
+  }
+
+  async setHomepage(rawUrl) {
+    return this._mutate(async () => {
+      const url = checkedBrowserURL(rawUrl);
+      if (url === "about:blank") {
+        throw new Error("Homepage must be an HTTP(S) URL");
+      }
+      writeFileSync(this.homepageFile, JSON.stringify({ url }), { mode: 0o600 });
+      this.homeURL = url;
+      for (const tab of this._tabsForActiveAccount()) {
+        if (tab.url === "about:blank" && !tab.login) {
+          tab.url = url;
+          void tab.wc.loadURL(url).catch(() => {});
+        }
+      }
+      return { ok: true };
+    });
+  }
+
+  async openBrowserSettings(section = "general") {
+    if (!SETTINGS_SECTIONS.has(section)) {
+      throw new Error("设置分类无效");
+    }
+    return this._mutate(async () => {
+      const existing = this._tabsForActiveAccount().find((t) => t.kind === "browser-settings");
+      if (existing) {
+        existing.settingsSection = section;
+        existing.url = `cage://settings#${section}`;
+        this.activeId = existing.id;
+        this.activeByAccount.set(existing.accountId, existing.id);
+        this._syncAttachedViews();
+        this.broadcastState(true);
+        return { id: existing.id, kind: "browser-settings", title: "设置", url: existing.url };
+      }
+      const created = await this._createTabInternal({
+        url: `cage://settings#${section}`,
+        kind: "browser-settings",
+        settingsSection: section,
+        activate: true,
+      });
+      return { id: created.id, kind: "browser-settings", title: "设置", url: created.url };
+    });
+  }
+
+  async openLogin(login, rawUrl, rawAccountId) {
+    const parsed = validateLoginRequest(login, rawUrl);
+    const resolvedAccountId = resolveLoginAccountId(rawAccountId, this.policy.account_id, login);
+    return this._mutate(async () => {
+      await this._finishLoginInternal(login);
+      const persistent = Boolean(resolvedAccountId);
+      const accountId = persistent ? resolvedAccountId : validateAccountId(this.policy.account_id);
+      const partition = persistent ? partitionForAccount(accountId) : partitionForLogin(login);
+      const expiry = setTimeout(() => {
+        void this.finishLogin(login).catch(() => {});
+      }, LOGIN_TTL_MS);
+      expiry.unref?.();
+      this.loginSessions.set(login, { partition, expiry, accountId, persistent });
+
+      const tab = await this._createTabInternal({
+        url: parsed.href,
+        login: true,
+        loginId: login,
+        persistentAccount: persistent,
+        accountId,
+        activate: true,
+      });
+      return { id: tab.id };
+    });
+  }
+
+  async finishLogin(login) {
+    return this._mutate(async () => {
+      await this._finishLoginInternal(login);
+      return { ok: true };
+    });
+  }
+
+  async _finishLoginInternal(login) {
+    const entry = this.loginSessions.get(login);
+    if (!entry) return;
+    clearTimeout(entry.expiry);
+    this.loginSessions.delete(login);
+    for (const [id, tab] of [...this.tabs.entries()]) {
+      if (tab.login && tab.loginId === login) {
+        this._destroyTabSync(id);
+      }
+    }
+    if (!entry.persistent) {
+      const sesEntry = this.configuredSessions.get(entry.partition);
+      this.configuredSessions.delete(entry.partition);
+      if (sesEntry?.ses) {
+        try {
+          await sesEntry.ses.closeAllConnections();
+          await sesEntry.ses.clearStorageData();
+        } catch {}
+      }
+    }
+    this._syncAttachedViews();
+    this.broadcastState();
+  }
+
+  async handleCookies(input) {
+    return this._mutate(async () => {
+      const safeAccount = validateAccountId(this.policy.account_id);
+      if (input.id === "__session__:normal") {
+        const partition = partitionForAccount(safeAccount);
+        const ses = await this.prepareIsolatedSession(partition, {
+          kind: "account",
+          accountId: safeAccount,
+        });
+        return handleSessionCookies(
+          ses,
+          { incognito: false, login: false, url: "" },
+          { ...input, scope: "all", url: undefined },
+        );
+      }
+      if (input.id === "__session__:private") {
+        const inc = this.incognitoByAccount.get(safeAccount);
+        if (!inc) {
+          return {
+            total: 0,
+            page: 0,
+            hostname: "",
+            incognito: true,
+            cookies: [],
+          };
+        }
+        const ses = await this.prepareIsolatedSession(inc.partition, {
+          kind: "incognito",
+          accountId: safeAccount,
+          epoch: inc.epoch,
+        });
+        return handleSessionCookies(
+          ses,
+          { incognito: true, login: false, url: "" },
+          { ...input, scope: "all", url: undefined },
+        );
+      }
+      const tab = this._resolveTab(input.id);
+      const ses = tab.wc.session;
+      return handleSessionCookies(ses, { ...tab, url: publicURLForTab(tab) }, input);
+    });
+  }
+
+  async handleExtensions(input) {
+    return this._mutate(async () => {
+      const accountSessions = [];
+      for (const { ses, meta } of this.configuredSessions.values()) {
+        if (meta.kind === "account") accountSessions.push(ses);
+      }
+      if (!accountSessions.length) {
+        const defaultSes = await this.prepareIsolatedSession(
+          partitionForAccount(this.policy.account_id),
+          { kind: "account", accountId: this.policy.account_id },
+        );
+        accountSessions.push(defaultSes);
+      }
+      const result = await this.extensions.request(input, accountSessions);
+      if (input.mode === "options" && result.url) {
+        const tab = await this._createTabInternal({ url: result.url, activate: true });
+        return { id: tab.id, url: result.url, kind: "web", title: "扩展选项" };
+      }
+      return result;
+    });
+  }
+
+  async uploadExtension(stream) {
+    return this._mutate(() => this.extensions.upload(stream));
+  }
+
+  async getInfo() {
+    return {
+      product: `Chrome/${this.chromeVersion}`,
+      protocolVersion: "1.3",
+      hostEmbedded: true,
+      mode: "host-native",
+      electronVersion: process.versions.electron || "",
+      chromeVersion: this.chromeVersion,
+    };
+  }
+
+  async runAudit(input = {}) {
+    if (input.timezone !== undefined && (typeof input.timezone !== "string" || input.timezone.length > 128)) {
+      throw new Error("诊断时区无效");
+    }
+    const runner = this.auditRunner || (await import("./audit.mjs")).runHostBrowserAudit;
+    return runner({
+      browserManager: this,
+      network: input.network === true,
+      expectedTimezone: input.timezone || this.policy.timezone || "",
+      device: input.device === true,
+    });
+  }
+
+  async captureFeedback(input = {}) {
+    const requestedId =
+      typeof input?.tab_id === "string" && input.tab_id.trim()
+        ? input.tab_id.trim()
+        : typeof input?.id === "string" && input.id.trim()
+          ? input.id.trim()
+          : "";
+    return this._mutate(async () => {
+      const tab = this._resolveTab(requestedId);
+      if (!this._tabBelongsToActiveAccount(tab)) {
+        throw new Error("Tab no longer exists");
+      }
+      if (tab.kind === "browser-settings") {
+        throw new Error("设置页不支持截图反馈，请切换到网页标签");
+      }
+      if (tab.login) {
+        throw new Error("账号授权页不支持截图反馈");
+      }
+      if (tab.wc.isDestroyed()) {
+        throw new Error("Tab no longer exists");
+      }
+
+      let pngBase64 = "";
+      let imgWidth = 0;
+      let imgHeight = 0;
+      try {
+        if (typeof tab.wc.capturePage === "function") {
+          const image = await tab.wc.capturePage();
+          if (image && !image.isEmpty?.()) {
+            const png = image.toPNG?.();
+            if (png && png.length > 0) {
+              pngBase64 = Buffer.from(png).toString("base64");
+            }
+            const sz = image.getSize?.();
+            if (sz && sz.width > 0 && sz.height > 0) {
+              imgWidth = Math.round(sz.width);
+              imgHeight = Math.round(sz.height);
+            }
+          }
+        }
+      } catch {}
+
+      if (!pngBase64) {
+        try {
+          if (tab.wc.debugger?.isAttached?.()) {
+            const res = await tab.wc.debugger.sendCommand("Page.captureScreenshot", { format: "png" });
+            if (res && typeof res.data === "string" && res.data.length > 0) {
+              pngBase64 = res.data;
+            }
+          }
+        } catch {}
+      }
+
+      if (!pngBase64) {
+        throw new Error("当前标签页尚未完成渲染，请确认页面可见后重试");
+      }
+
+      let viewportWidth = Math.round(Number(this.bounds.width) || 0);
+      let viewportHeight = Math.round(Number(this.bounds.height) || 0);
+      if ((viewportWidth <= 0 || viewportHeight <= 0) && typeof tab.wc.executeJavaScript === "function") {
+        try {
+          const vp = await tab.wc.executeJavaScript(
+            "({ width: Math.round(window.innerWidth || 0), height: Math.round(window.innerHeight || 0) })",
+            false,
+          );
+          if (vp?.width > 0 && vp?.height > 0) {
+            viewportWidth = vp.width;
+            viewportHeight = vp.height;
+          }
+        } catch {}
+      }
+      if (viewportWidth <= 0 || viewportHeight <= 0) {
+        viewportWidth = imgWidth;
+        viewportHeight = imgHeight;
+      }
+
+      const safeUrl = sanitizePublicURLForFeedback(tab.url) || "about:blank";
+      const consoleErrors = Array.isArray(tab.consoleErrors)
+        ? tab.consoleErrors.map((entry) => ({ ...entry }))
+        : [];
+
+      return {
+        png_base64: pngBase64,
+        url: safeUrl,
+        title: displayTitleForTab(tab),
+        viewport: {
+          width: Math.max(0, viewportWidth),
+          height: Math.max(0, viewportHeight),
+        },
+        console_errors: consoleErrors,
+        captured_at: Date.now(),
+      };
+    });
+  }
+
+  // ---- Upload flow compatibility (drop/paste into embedded page) ----
+
+  _uploadsSnapshot() {
+    return [...this.uploadRequests.values()].map(({ id, tabId, multiple, kind }) => ({
+      id,
+      tabId,
+      multiple,
+      kind,
+    }));
+  }
+
+  startUpload(input = {}) {
+    const tab = this._resolveTab(input.id);
+    if (tab.id !== this.activeId) {
+      throw new Error("文件接收网页已切换，请返回原网页重试");
+    }
+    const { kind, x, y } = input;
+    if (!["drop", "paste"].includes(kind)) {
+      throw new Error("文件传递方式无效");
+    }
+    if (kind === "drop" && ![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) {
+      throw new Error("拖入位置无效");
+    }
+    this._cancelUploadsForTab(tab.id, false);
+    const id = randomUUID();
+    this.uploadRequests.set(id, {
+      id,
+      tabId: tab.id,
+      kind,
+      x,
+      y,
+      multiple: true,
+      files: [],
+      busy: false,
+    });
+    this.broadcastState();
+    return { id };
+  }
+
+  async receiveUploadFile(id, name, stream) {
+    const request = this.uploadRequests.get(id);
+    if (!request) {
+      throw new Error("上传窗口已关闭或网页已刷新，请重新点击网页的上传按钮");
+    }
+    if (!isValidDownloadName(name)) {
+      throw new Error("文件名无效");
+    }
+    if (request.busy || request.files.length >= (request.multiple ? 100 : 1)) {
+      throw new Error("请选择允许数量的文件");
+    }
+    request.busy = true;
+    const dir = join(this.uploadDir, id, randomUUID());
+    const filePath = join(dir, name);
+    let handle;
+    let size = 0;
+    let accepted = false;
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      handle = await open(filePath, "wx", 0o600);
+      for await (const chunk of stream) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        size += buf.length;
+        if (size > UPLOAD_LIMIT) throw new Error("每个文件不能超过 2 GB");
+        if (this.uploadRequests.get(id) !== request) throw new Error("上传已取消");
+        await handle.writeFile(buf);
+      }
+      await handle.close();
+      handle = null;
+      if (this.uploadRequests.get(id) !== request) throw new Error("上传已取消");
+      request.files.push(filePath);
+      accepted = true;
+      return { ok: true, name, size };
+    } finally {
+      await handle?.close();
+      if (!accepted) await rm(dir, { recursive: true, force: true });
+      request.busy = false;
+    }
+  }
+
+  async finishUpload(id) {
+    const request = this.uploadRequests.get(id);
+    if (!request) {
+      throw new Error("上传窗口已关闭或网页已刷新，请重新点击网页的上传按钮");
+    }
+    const tab = this.tabs.get(request.tabId);
+    if (!tab || tab.id !== this.activeId) {
+      throw new Error("文件接收网页已切换，请返回原网页重试");
+    }
+    if (request.busy || !request.files.length) {
+      throw new Error("请先选择并传递文件");
+    }
+    request.busy = true;
+    try {
+      const viewport = await tab.wc.executeJavaScript(
+        `(() => {
+          const e = document.activeElement, r = e?.getBoundingClientRect();
+          return {
+            width: innerWidth, height: innerHeight,
+            x: r?.width ? Math.max(0, Math.min(innerWidth - 1, r.left + r.width / 2)) : innerWidth / 2,
+            y: r?.height ? Math.max(0, Math.min(innerHeight - 1, r.top + r.height / 2)) : innerHeight / 2,
+          };
+        })()`,
+        true,
+      );
+      const x = request.kind === "drop" ? Math.min(viewport.width - 1, request.x * viewport.width) : viewport.x;
+      const y = request.kind === "drop" ? Math.min(viewport.height - 1, request.y * viewport.height) : viewport.y;
+      if (tab.wc.debugger.isAttached()) {
+        for (const type of ["dragEnter", "dragOver", "drop"]) {
+          await tab.wc.debugger.sendCommand("Input.dispatchDragEvent", {
+            type,
+            x,
+            y,
+            data: { items: [], files: request.files, dragOperationsMask: 1 },
+          });
+        }
+      }
+      this.uploadRequests.delete(id);
+      const retained = this.retainedUploads.get(request.tabId) || [];
+      retained.push(id);
+      this.retainedUploads.set(request.tabId, retained);
+      this.broadcastState();
+      return { ok: true };
+    } catch (error) {
+      this.cancelUpload(id);
+      throw error;
+    }
+  }
+
+  cancelUpload(id) {
+    if (!this.uploadRequests.delete(id)) return;
+    void rm(join(this.uploadDir, id), { recursive: true, force: true }).catch(() => {});
+    this.broadcastState();
+  }
+
+  _cancelUploadsForTab(tabId, removeRetained = true) {
+    for (const req of this.uploadRequests.values()) {
+      if (req.tabId === tabId) this.cancelUpload(req.id);
+    }
+    if (removeRetained) {
+      for (const id of this.retainedUploads.get(tabId) || []) {
+        void rm(join(this.uploadDir, id), { recursive: true, force: true }).catch(() => {});
+      }
+      this.retainedUploads.delete(tabId);
+    }
+  }
+
+  _resolveTab(id) {
+    const targetId = id || this.activeId;
+    const tab = this.tabs.get(targetId);
+    if (!tab) throw new Error("Tab no longer exists");
+    return tab;
+  }
+
+  shutdown() {
+    clearInterval(this.heartbeatTimer);
+    this.downloads.cancelAll();
+    for (const res of this.sseClients) {
+      try {
+        res.end();
+      } catch {}
+    }
+    this.sseClients.clear();
+    for (const entry of this.loginSessions.values()) {
+      clearTimeout(entry.expiry);
+    }
+    this.loginSessions.clear();
+    for (const id of [...this.tabs.keys()]) {
+      this._destroyTabSync(id);
+    }
+    try {
+      rmSync(this.uploadDir, { recursive: true, force: true });
+    } catch {}
+  }
+}

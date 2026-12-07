@@ -37,6 +37,9 @@ def replace_bare_host(match):
     suffix = token[dot+1:]
     if suffix.lower() in safe_exts:
         return token
+    if suffix.lower() == 'utf':
+        if prefix in ('C', 'POSIX') or re.fullmatch(r'[a-z]{2,3}(?:_[A-Z]{2})?', prefix):
+            return token
     if len(suffix) >= 4 and 'A' <= suffix[0] <= 'Z':
         if all(('a' <= c <= 'z' or '0' <= c <= '9' or c == '_') for c in prefix):
             tail = suffix[1:]

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -491,6 +493,54 @@ func (g *EgressGate) DialContext(ctx context.Context, network, addr string) (net
 		return nil, ErrGateClosed
 	}
 	return g.dialDNS(ctx, network, addr)
+}
+
+// DialHostContext enforces the same fail-closed gate, diagnostic probe, and
+// netguard policies as DialContext while also accepting public FQDNs for
+// host-side embedded browser tunnels (resolved strictly remotely by the proxy,
+// never by the host OS resolver).
+func (g *EgressGate) DialHostContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, ErrGateClosed
+	}
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return nil, ErrGateClosed
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, ErrGateClosed
+	}
+	host = strings.TrimSpace(host)
+	normalized := net.JoinHostPort(host, strconv.Itoa(port))
+	if isDiagnosticAddress(normalized) {
+		return g.dialDiagnostic(ctx)
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		dst := netip.AddrPortFrom(ip.Unmap(), uint16(port))
+		if !g.raw.Allows("tcp", dst) {
+			g.mu.Lock()
+			g.state.Counters.TCPDenied++
+			if ip.Is6() {
+				g.state.Counters.IPv6Denied++
+			}
+			if !g.raw.public.Allows("tcp", dst) {
+				g.state.Counters.PrivateDenied++
+			}
+			g.mu.Unlock()
+			return nil, ErrGateClosed
+		}
+		return g.dialDNS(ctx, network, dst.String())
+	}
+	domain := strings.ToLower(strings.TrimSuffix(host, "."))
+	if !validProxyDomain(domain) {
+		g.mu.Lock()
+		g.state.Counters.TCPDenied++
+		g.state.Counters.PrivateDenied++
+		g.mu.Unlock()
+		return nil, ErrGateClosed
+	}
+	return g.dialDNS(ctx, network, net.JoinHostPort(domain, strconv.Itoa(port)))
 }
 
 // Shared guarded dial; the resolver is the only caller allowed to supply names.

@@ -47,6 +47,7 @@ const (
 	VsockPortPTY         uint32 = 9003  // Host -> Guest native interactive PTY (ws-sessiond --vsock-pty)
 	VsockPortMaintBridge uint32 = 18961 // Guest -> Host reverse bridge (maintenanceProxy)
 	VsockPortHostBridge  uint32 = 18970 // Guest -> Host reverse bridge (providers HostBridge)
+	VsockPortBrowserOpen uint32 = 18971 // Guest -> Host reverse bridge (ws-open host browser handoff)
 
 	// Virtual subnet served by in-process gvisor-tap-vsock.
 	DefaultSubnet    = "192.168.105.0/24"

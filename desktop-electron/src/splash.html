@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <title>LadyBox</title>
+  <style>
+    @font-face {
+      font-family: "Tone CJK Sans";
+      src:
+        local("PingFang SC"),
+        local("Hiragino Sans GB"),
+        local("Microsoft YaHei"),
+        local("Noto Sans CJK SC");
+      font-weight: 100 900;
+      font-style: normal;
+      size-adjust: 96%;
+      ascent-override: 96%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+    }
+
+    :root {
+      color-scheme: light dark;
+      --tone-bg: #fbfbfc;
+      --tone-stage: #ececee;
+      --tone-surface: #ffffff;
+      --tone-ink: #09090b;
+      --tone-ink-secondary: #3f3f46;
+      --tone-ink-muted: #52525b;
+      --tone-primary: #09090b;
+      --tone-primary-hover: #27272a;
+      --tone-ink-on-primary: #ffffff;
+      --tone-accent: #3291ff;
+      --tone-border: rgba(10, 20, 40, 0.085);
+      --tone-border-control: rgba(10, 20, 40, 0.14);
+      --tone-border-hover: rgba(10, 20, 40, 0.22);
+      --tone-grid-line: rgba(9, 9, 11, 0.05);
+      --tone-glass-bg: rgba(255, 255, 255, 0.84);
+      --tone-glass-border: rgba(9, 9, 11, 0.09);
+      --tone-glass-shadow:
+        0 20px 48px -14px rgba(9, 9, 11, 0.12),
+        0 4px 12px -3px rgba(9, 9, 11, 0.06),
+        inset 0 1px 0 rgba(255, 255, 255, 0.92);
+      --tone-hover: rgba(9, 9, 11, 0.045);
+      --tone-ring: rgba(50, 145, 255, 0.3);
+      --tone-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --tone-bg: #08090a;
+        --tone-stage: #121315;
+        --tone-surface: #0d0e10;
+        --tone-ink: #fafafa;
+        --tone-ink-secondary: #d4d4d8;
+        --tone-ink-muted: #a1a1aa;
+        --tone-primary: #fafafa;
+        --tone-primary-hover: #ffffff;
+        --tone-ink-on-primary: #09090b;
+        --tone-accent: #4099ff;
+        --tone-border: rgba(255, 255, 255, 0.1);
+        --tone-border-control: rgba(255, 255, 255, 0.14);
+        --tone-border-hover: rgba(255, 255, 255, 0.24);
+        --tone-grid-line: rgba(255, 255, 255, 0.05);
+        --tone-glass-bg: rgba(16, 17, 20, 0.84);
+        --tone-glass-border: rgba(255, 255, 255, 0.12);
+        --tone-glass-shadow:
+          0 24px 56px -14px rgba(0, 0, 0, 0.68),
+          0 4px 14px -3px rgba(0, 0, 0, 0.4),
+          inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        --tone-hover: rgba(255, 255, 255, 0.07);
+        --tone-ring: rgba(64, 153, 255, 0.35);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--tone-bg);
+      color: var(--tone-ink);
+      font-family:
+        "Geist", "Tone CJK Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+        "PingFang SC", "Helvetica Neue", sans-serif;
+      font-feature-settings: "ss03" 1, "ss05" 1;
+      text-autospace: normal;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .optical-grid {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, var(--tone-grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--tone-grid-line) 1px, transparent 1px);
+      background-size: 40px 40px;
+      background-position: center center;
+      -webkit-mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, #000 30%, transparent 100%);
+      mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, #000 30%, transparent 100%);
+    }
+
+    .drag-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 38px;
+      -webkit-app-region: drag;
+    }
+
+    .card {
+      position: relative;
+      z-index: 1;
+      width: min(400px, calc(100vw - 48px));
+      padding: 32px 32px 28px;
+      border-radius: 36px;
+      border: 0.5px solid var(--tone-glass-border);
+      background: var(--tone-glass-bg);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      backdrop-filter: blur(18px) saturate(140%);
+      box-shadow: var(--tone-glass-shadow);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      animation: card-enter 260ms var(--tone-ease-out) both;
+    }
+
+    .crest-stage {
+      position: relative;
+      width: 80px;
+      height: 80px;
+      border-radius: 22px;
+      border: 1px solid var(--tone-border);
+      background: var(--tone-stage);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 6px;
+    }
+
+    .crest-img {
+      width: 58px;
+      height: 58px;
+      object-fit: contain;
+      -webkit-user-drag: none;
+      animation: float 3.8s ease-in-out infinite;
+    }
+
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid var(--tone-border-control);
+      border-top-color: var(--tone-accent);
+      animation: spin 0.78s linear infinite;
+      margin-top: 6px;
+    }
+
+    @keyframes card-enter {
+      from { opacity: 0; transform: translateY(6px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-3px); }
+    }
+
+    .hidden { display: none !important; }
+
+    h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--tone-ink);
+    }
+
+    p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.58;
+      color: var(--tone-ink-muted);
+      white-space: pre-line;
+    }
+
+    .actions {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--tone-border-control);
+      background: var(--tone-surface);
+      color: var(--tone-ink);
+      border-radius: 9999px;
+      padding: 7px 16px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.25;
+      cursor: pointer;
+      transition:
+        background-color 120ms var(--tone-ease-out),
+        border-color 120ms var(--tone-ease-out),
+        transform 110ms var(--tone-ease-out),
+        box-shadow 120ms var(--tone-ease-out);
+    }
+
+    button:hover {
+      background: var(--tone-hover);
+      border-color: var(--tone-border-hover);
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--tone-ring);
+    }
+
+    button.primary {
+      background: var(--tone-primary);
+      border-color: transparent;
+      color: var(--tone-ink-on-primary);
+    }
+
+    button.primary:hover {
+      background: var(--tone-primary-hover);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .card, .crest-img { animation: none !important; }
+      button { transition: none !important; }
+      button:active { transform: none; }
+    }
+
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      .card {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        background: var(--tone-surface);
+        border: 1px solid var(--tone-border-control);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="optical-grid" aria-hidden="true"></div>
+  <div class="drag-bar"></div>
+  <main class="card">
+    <div class="crest-stage" aria-hidden="true">
+      <img class="crest-img" src="./crest.webp" alt="" draggable="false" />
+    </div>
+    <h1 id="title">正在启动 LadyBox</h1>
+    <p id="detail">正在连接本机工作台…</p>
+    <div id="spinner" class="spinner"></div>
+    <div id="actions" class="actions hidden">
+      <button id="btn-retry" class="primary hidden">重试连接</button>
+      <button id="btn-complete-update" class="primary hidden">保存后停止环境并完成更新</button>
+      <button id="btn-existing" class="hidden">继续打开现有环境</button>
+      <button id="btn-diagnostics" class="hidden">导出诊断包</button>
+    </div>
+  </main>
+  <script>
+    window.__setSplashState = (state) => {
+      document.getElementById("title").textContent = state.title || "LadyBox";
+      document.getElementById("detail").textContent = state.detail || "";
+      document.getElementById("spinner").classList.toggle("hidden", !state.loading);
+      const actions = document.getElementById("actions");
+      const showAny = Boolean(state.retry || state.completeUpdate || state.existing || state.diagnostics);
+      actions.classList.toggle("hidden", !showAny);
+      document.getElementById("btn-retry").classList.toggle("hidden", !state.retry);
+      document.getElementById("btn-complete-update").classList.toggle("hidden", !state.completeUpdate);
+      document.getElementById("btn-existing").classList.toggle("hidden", !state.existing);
+      document.getElementById("btn-diagnostics").classList.toggle("hidden", !state.diagnostics);
+    };
+    const send = (action) => {
+      try { window.__splashAction?.(action); } catch {}
+    };
+    document.getElementById("btn-retry").onclick = () => send("retry");
+    document.getElementById("btn-complete-update").onclick = () => send("completeUpdate");
+    document.getElementById("btn-existing").onclick = () => send("existing");
+    document.getElementById("btn-diagnostics").onclick = () => send("exportDiagnostics");
+  </script>
+</body>
+</html>

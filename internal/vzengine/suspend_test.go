@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Code-Hex/vz/v3"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestd"
 )
@@ -342,5 +343,45 @@ func TestPreSuspendAndPostResumeMemoryTargetResolution(t *testing.T) {
 	}
 	if got := resolvePostResumeMemoryTarget((2560<<20)+123, maxMem); got != 2560<<20 {
 		t.Fatalf("valid saved target: got %d want %d", got, uint64(2560<<20))
+	}
+}
+
+func TestMachineMarkStoppedIgnoresDiscardedRestoreVM(t *testing.T) {
+	discardedVM := &vz.VirtualMachine{}
+	activeVM := &vz.VirtualMachine{}
+	m := &Machine{
+		vm:     activeVM,
+		doneCh: make(chan struct{}),
+	}
+
+	// A stale Stopped event from a discarded restore-attempt VM must never close
+	// doneCh for the replacement cold-booted VM.
+	m.markStoppedForVM(discardedVM)
+	select {
+	case <-m.Done():
+		t.Fatal("discarded VM stop event prematurely closed active Machine.Done()")
+	default:
+	}
+
+	// Stopping the active VM closes Done() cleanly and idempotently.
+	m.markStoppedForVM(activeVM)
+	select {
+	case <-m.Done():
+	default:
+		t.Fatal("active VM stop event did not close Machine.Done()")
+	}
+	m.markStoppedForVM(activeVM)
+	m.markStopped()
+
+	// Unconditional markStopped() closes Done() regardless of vm pointer.
+	m2 := &Machine{
+		vm:     activeVM,
+		doneCh: make(chan struct{}),
+	}
+	m2.markStopped()
+	select {
+	case <-m2.Done():
+	default:
+		t.Fatal("markStopped() did not close Machine.Done()")
 	}
 }

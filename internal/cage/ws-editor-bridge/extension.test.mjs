@@ -598,3 +598,64 @@ test("handleMethod exception returns ok:false without poisoning subsequent IPC r
     fs.rmSync(runtimeDir, { recursive: true, force: true });
   }
 });
+
+test("syncTheme applies validated typography for editor, terminal, chat, and markdown preview and clears font overrides on empty string", async () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-t-"));
+  const vscode = createMockVscode({ folder: "/workspace/typo-test" });
+  const companion = createCompanion(vscode, { runtimeDir });
+
+  try {
+    await companion.start();
+    const res1 = await rpcCall(companion.sockPath, {
+      id: 201,
+      method: "syncTheme",
+      params: {
+        variant: "dark",
+        typography: {
+          codeFontSize: 15,
+          codeFontFamily: "JetBrains Mono",
+          claudeFontSize: 16,
+          claudeFontFamily: "PingFang SC",
+        },
+      },
+    });
+    assert.equal(res1.ok, true);
+    assert.deepEqual(res1.typography, {
+      codeFontSize: 15,
+      codeFontFamily: "JetBrains Mono",
+      claudeFontSize: 16,
+      claudeFontFamily: "PingFang SC",
+    });
+    assert.equal(vscode.configValues["editor.fontSize"], 15);
+    assert.equal(vscode.configValues["terminal.integrated.fontSize"], 15);
+    assert.equal(vscode.configValues["editor.fontFamily"], "JetBrains Mono");
+    assert.equal(vscode.configValues["terminal.integrated.fontFamily"], "JetBrains Mono");
+    assert.equal(vscode.configValues["chat.editor.fontSize"], 16);
+    assert.equal(vscode.configValues["markdown.preview.fontSize"], 16);
+    assert.equal(vscode.configValues["markdown.preview.fontFamily"], "PingFang SC");
+
+    // Empty font family clears custom overrides back to undefined, and unsafe CSS tokens are ignored.
+    const res2 = await rpcCall(companion.sockPath, {
+      id: 202,
+      method: "syncTheme",
+      params: {
+        variant: "dark",
+        typography: {
+          codeFontSize: 99,
+          codeFontFamily: "",
+          claudeFontSize: 14,
+          claudeFontFamily: "Inter; color: red",
+        },
+      },
+    });
+    assert.equal(res2.ok, true);
+    assert.equal(vscode.configValues["editor.fontSize"], 15);
+    assert.equal(vscode.configValues["editor.fontFamily"], undefined);
+    assert.equal(vscode.configValues["terminal.integrated.fontFamily"], undefined);
+    assert.equal(vscode.configValues["chat.editor.fontSize"], 14);
+    assert.equal(vscode.configValues["markdown.preview.fontFamily"], "PingFang SC");
+  } finally {
+    await companion.stop();
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});

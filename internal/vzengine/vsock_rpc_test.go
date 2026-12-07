@@ -10,12 +10,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -373,6 +375,94 @@ func TestBuildCIDataISOIncludesVsockPTYFlag(t *testing.T) {
 	}
 	if !strings.Contains(wsSessiondServiceUnit, "Description=Native Vsock Control Daemon") || strings.Contains(strings.ToLower(wsSessiondServiceUnit), "ladybox") {
 		t.Fatalf("expected neutral wsSessiondServiceUnit description without brand leak")
+	}
+	if !strings.Contains(wsSessiondServiceUnit, "TimeoutStopSec=3s") || !strings.Contains(ud, "TimeoutStopSec=3s") {
+		t.Fatalf("expected TimeoutStopSec=3s in both wsSessiondServiceUnit and cidata user-data")
+	}
+	if !strings.Contains(wsSessiondServiceUnit, "EnvironmentFile=-/etc/workbench/environment") || !strings.Contains(ud, "EnvironmentFile=-/etc/workbench/environment") {
+		t.Fatalf("expected EnvironmentFile=-/etc/workbench/environment in both wsSessiondServiceUnit and cidata user-data")
+	}
+}
+
+func TestColdBootInitStripsLegacyLimaNetplanDNS(t *testing.T) {
+	script := buildColdBootInstanceInitScript(&InstanceConfig{Name: "migrated-lima"})
+	const startMarker = "<<'PY_NETPLAN_DNS' || np_rc=$?\n"
+	const endMarker = "\nPY_NETPLAN_DNS"
+	start := strings.Index(script, startMarker)
+	if start < 0 {
+		t.Fatal("buildColdBootInstanceInitScript missing PY_NETPLAN_DNS cleanup snippet")
+	}
+	pyCode := script[start+len(startMarker):]
+	end := strings.Index(pyCode, endMarker)
+	if end < 0 {
+		t.Fatal("buildColdBootInstanceInitScript missing PY_NETPLAN_DNS end marker")
+	}
+	pyCode = pyCode[:end]
+
+	tmpDir := t.TempDir()
+	limaYAML := `network:
+  version: 2
+  ethernets:
+    eth0:
+      match:
+        macaddress: "3c:7c:3f:ef:49:88"
+      nameservers:
+        addresses:
+        - 192.168.5.2
+      dhcp-identifier: "mac"
+      dhcp4: true
+      dhcp4-overrides:
+        route-metric: 200
+      set-name: "eth0"
+`
+	confinedYAML := `network:
+  version: 2
+  ethernets:
+    eth0:
+      nameservers:
+        addresses:
+        - 192.168.105.1
+      dhcp4: true
+`
+	limaPath := filepath.Join(tmpDir, "50-cloud-init.yaml")
+	confinedPath := filepath.Join(tmpDir, "60-confined.yaml")
+	if err := os.WriteFile(limaPath, []byte(limaYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(confinedPath, []byte(confinedYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("python3", "-c", pyCode, tmpDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("expected exit 0 (changed) on legacy Lima netplan, got err=%v out=%s", err, string(out))
+	}
+
+	gotLima, err := os.ReadFile(limaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(gotLima), "192.168.5.2") || strings.Contains(string(gotLima), "nameservers:") {
+		t.Fatalf("expected legacy Lima nameservers block removed, got:\n%s", string(gotLima))
+	}
+	if !strings.Contains(string(gotLima), "dhcp4: true") || !strings.Contains(string(gotLima), `set-name: "eth0"`) {
+		t.Fatalf("expected remaining netplan settings preserved, got:\n%s", string(gotLima))
+	}
+
+	gotConfined, err := os.ReadFile(confinedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotConfined) != confinedYAML {
+		t.Fatalf("expected confined VZ netplan untouched, got:\n%s", string(gotConfined))
+	}
+
+	// Second run must be an idempotent no-op (exit code 10).
+	cmd2 := exec.Command("python3", "-c", pyCode, tmpDir)
+	err2 := cmd2.Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err2, &exitErr) || exitErr.ExitCode() != 10 {
+		t.Fatalf("expected exit code 10 (unchanged) on second run, got err=%v", err2)
 	}
 }
 
@@ -1148,5 +1238,100 @@ func TestCriticalCompactHookDropsGuestCachesWithCooldownAndBalloonLinkage(t *tes
 	}
 	if elapsed := time.Since(start); elapsed > 3200*time.Millisecond {
 		t.Fatalf("expected 2s timeout on PrepareSuspend, took %v", elapsed)
+	}
+}
+
+func TestResilientGuestResourceReaderTriggersRecoveryWithCooldown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var nowMu sync.Mutex
+	curNow := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return curNow
+	}
+	advanceNow := func(d time.Duration) {
+		nowMu.Lock()
+		curNow = curNow.Add(d)
+		nowMu.Unlock()
+	}
+
+	var shouldFail atomic.Bool
+	shouldFail.Store(true)
+	var recoverCalls atomic.Int32
+	recoveredCh := make(chan struct{}, 4)
+
+	reader := newResilientGuestResourceReader(
+		ctx,
+		func(context.Context, string) ([]byte, error) {
+			if shouldFail.Load() {
+				return nil, errors.New("connection reset by peer")
+			}
+			return []byte("ok"), nil
+		},
+		func(context.Context) error {
+			recoverCalls.Add(1)
+			recoveredCh <- struct{}{}
+			return nil
+		},
+		3,
+		45*time.Second,
+		nowFn,
+		nil,
+	)
+
+	// Failures 1 & 2 stay below threshold (3).
+	for i := 0; i < 2; i++ {
+		if _, err := reader(ctx, "probe"); err == nil {
+			t.Fatalf("call %d unexpectedly succeeded", i+1)
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	if recoverCalls.Load() != 0 {
+		t.Fatalf("expected 0 recovery calls before threshold, got %d", recoverCalls.Load())
+	}
+
+	// Failure 3 triggers recovery once.
+	if _, err := reader(ctx, "probe"); err == nil {
+		t.Fatal("call 3 unexpectedly succeeded")
+	}
+	select {
+	case <-recoveredCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected automatic recovery on 3rd consecutive failure")
+	}
+
+	// Subsequent failures within 45s cooldown must NOT retrigger recovery.
+	advanceNow(20 * time.Second)
+	for i := 0; i < 3; i++ {
+		_, _ = reader(ctx, "probe")
+	}
+	time.Sleep(30 * time.Millisecond)
+	if recoverCalls.Load() != 1 {
+		t.Fatalf("expected cooldown to suppress duplicate recovery, got %d calls", recoverCalls.Load())
+	}
+
+	// A successful probe resets the consecutive failure counter.
+	shouldFail.Store(false)
+	if data, err := reader(ctx, "probe"); err != nil || string(data) != "ok" {
+		t.Fatalf("expected healthy probe to succeed, got data=%q err=%v", data, err)
+	}
+
+	// After cooldown elapses, failures 1 & 2 do not trigger recovery until the 3rd consecutive failure.
+	advanceNow(30 * time.Second)
+	shouldFail.Store(true)
+	_, _ = reader(ctx, "probe")
+	_, _ = reader(ctx, "probe")
+	time.Sleep(30 * time.Millisecond)
+	if recoverCalls.Load() != 1 {
+		t.Fatalf("expected counter reset after success, got %d recovery calls", recoverCalls.Load())
+	}
+	_, _ = reader(ctx, "probe")
+	select {
+	case <-recoveredCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected second automatic recovery after cooldown and 3 new failures")
 	}
 }

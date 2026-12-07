@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 
 // Collect the licenses of the packages actually shipped in the workbench.
 const target = process.argv[2];
-if (!target) throw new Error("Usage: node scripts/collect-app-licenses.mjs <output-directory>");
+const electronDist = process.argv[3] || resolve(import.meta.dirname, "../desktop-electron/node_modules/electron/dist");
+if (!target) throw new Error("Usage: node scripts/collect-app-licenses.mjs <output-directory> [electron-dist]");
 const root = resolve(import.meta.dirname, "..");
 mkdirSync(target, { recursive: true });
 for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES"]) {
@@ -33,3 +34,12 @@ for (const file of ["LICENSE.txt", "AUTHORS", "NOTICE.cage", "docs", "vendor/pak
 }
 // MPL-covered source and local modifications travel with the executable.
 cpSync(join(root, "ui/.generated/novnc"), join(target, "novnc-source"), { recursive: true });
+// Electron & Chromium third-party licenses.
+const electronLicenseDir = join(target, "electron");
+for (const file of ["LICENSE", "LICENSES.chromium.html"]) {
+  const src = join(electronDist, file);
+  if (existsSync(src)) {
+    mkdirSync(electronLicenseDir, { recursive: true });
+    cpSync(src, join(electronLicenseDir, file));
+  }
+}

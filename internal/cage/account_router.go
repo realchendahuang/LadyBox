@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,7 +219,12 @@ func (r *AccountEgressRouter) untrackConn(c *trackedConn) {
 // can never keep transmitting over a previous exit node.
 func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 	next := make(map[netip.Addr]AccountRouteSpec, len(specs))
+	seenAccounts := make(map[string]netip.Addr, len(specs))
 	for _, spec := range specs {
+		acctID := strings.TrimSpace(spec.AccountID)
+		if acctID == "" || acctID == "default" {
+			return fmt.Errorf("invalid account route account_id %q", spec.AccountID)
+		}
 		ip, err := netip.ParseAddr(strings.TrimSpace(spec.GuestIP))
 		if err != nil || !ip.Is4() || !ip.IsPrivate() {
 			return fmt.Errorf("invalid account route guest_ip %q", spec.GuestIP)
@@ -236,11 +242,15 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 		if _, exists := next[ip]; exists {
 			return fmt.Errorf("duplicate guest_ip %s in account routes", ip)
 		}
+		if prevIP, exists := seenAccounts[acctID]; exists {
+			return fmt.Errorf("duplicate account_id %q in account routes (%s and %s)", acctID, prevIP, ip)
+		}
+		seenAccounts[acctID] = ip
 		dnsURL := strings.TrimSpace(spec.DNSURL)
 		if dnsURL == "" {
 			dnsURL = r.defaultDNS
 		}
-		spec.AccountID = strings.TrimSpace(spec.AccountID)
+		spec.AccountID = acctID
 		spec.GuestIP = ip.String()
 		spec.ProxyURL = proxyURL
 		spec.DNSURL = dnsURL
@@ -414,6 +424,21 @@ func (r *AccountEgressRouter) lookupByIP(srcIP netip.Addr) *accountRouteEntry {
 	return entry
 }
 
+func (r *AccountEgressRouter) lookupByAccountID(accountID string) *accountRouteEntry {
+	id := strings.TrimSpace(accountID)
+	if id == "" || id == "default" {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, entry := range r.routes {
+		if entry != nil && entry.accountID == id {
+			return entry
+		}
+	}
+	return nil
+}
+
 func (r *AccountEgressRouter) lookup(ctx context.Context) *accountRouteEntry {
 	srcIP, ok := types.SourceIPFromContext(ctx)
 	if !ok {
@@ -450,12 +475,42 @@ func (r *AccountEgressRouter) Allows(network string, dst netip.AddrPort) bool {
 // DialContext routes TCP connections originating from a dedicated account IP
 // strictly through that account's Mihomo listener, and all other traffic through primary.
 func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, ErrGateClosed
+	}
 	srcIP, hasSrcIP := types.SourceIPFromContext(ctx)
 	if hasSrcIP {
 		srcIP = srcIP.Unmap()
 		if entry := r.lookupByIP(srcIP); entry != nil {
 			if entry.revoked.Load() || entry.ctx.Err() != nil {
 				return nil, errAccountRouteRevoked
+			}
+			// Synthetic diagnostic targets (192.0.2.254:80) must never escape to an
+			// external upstream proxy; delegate strictly to the primary EgressGate.
+			if isDiagnosticAddress(addr) {
+				if r.primary == nil {
+					return nil, ErrGateClosed
+				}
+				return r.primary.DialContext(ctx, network, addr)
+			}
+			dst, parseErr := netip.ParseAddrPort(strings.TrimSpace(addr))
+			if parseErr != nil || !entry.egress.Allows("tcp", dst) {
+				if r.primary != nil {
+					r.primary.mu.Lock()
+					r.primary.state.Counters.TCPDenied++
+					if parseErr == nil {
+						if dst.Addr().Is6() {
+							r.primary.state.Counters.IPv6Denied++
+						}
+						if !r.primary.raw.public.Allows("tcp", dst) {
+							r.primary.state.Counters.PrivateDenied++
+						}
+					} else {
+						r.primary.state.Counters.PrivateDenied++
+					}
+					r.primary.mu.Unlock()
+				}
+				return nil, ErrGateClosed
 			}
 			if r.primary != nil {
 				// Still enforce the global kill-switch / offline gate when explicitly paused/closed
@@ -466,7 +521,7 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 			}
 			dialCtx, cancel := mergeCancel(ctx, entry.ctx)
 			defer cancel()
-			conn, err := entry.egress.DialContextWithLifetime(dialCtx, entry.ctx, network, addr)
+			conn, err := entry.egress.DialContextWithLifetime(dialCtx, entry.ctx, network, dst.String())
 			if err != nil {
 				return nil, err
 			}
@@ -484,6 +539,94 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 		return r.trackConn(srcIP, nil, conn)
 	}
 	return conn, nil
+}
+
+// DialAccountHostContext routes a host-side embedded browser TCP tunnel through
+// the target account's dedicated Mihomo listener when bound, or through the
+// primary EgressGate otherwise. It is strictly fail-closed:
+//   - Only TCP to public IPv4 literals or valid public FQDNs is permitted
+//     (plus 192.0.2.254:80 diagnostic probes during GateChecking).
+//   - Any non-GateOpen primary gate state (closed, paused, checking, faulted,
+//     expired, clock-skewed) blocks all public outbound connections across all
+//     accounts and immediately severs existing live tunnels.
+func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accountID, network, addr string) (net.Conn, error) {
+	if r == nil || r.primary == nil {
+		return nil, ErrGateClosed
+	}
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, ErrGateClosed
+	}
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return nil, ErrGateClosed
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, ErrGateClosed
+	}
+	host = strings.TrimSpace(host)
+	normalized := net.JoinHostPort(host, strconv.Itoa(port))
+	if isDiagnosticAddress(normalized) {
+		return r.primary.DialHostContext(ctx, network, normalized)
+	}
+	var target string
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		dst := netip.AddrPortFrom(ip.Unmap(), uint16(port))
+		if !r.primary.raw.Allows("tcp", dst) {
+			r.primary.mu.Lock()
+			r.primary.state.Counters.TCPDenied++
+			if ip.Is6() {
+				r.primary.state.Counters.IPv6Denied++
+			}
+			if !r.primary.raw.public.Allows("tcp", dst) {
+				r.primary.state.Counters.PrivateDenied++
+			}
+			r.primary.mu.Unlock()
+			return nil, ErrGateClosed
+		}
+		target = dst.String()
+	} else {
+		domain := strings.ToLower(strings.TrimSuffix(host, "."))
+		if !validProxyDomain(domain) {
+			r.primary.mu.Lock()
+			r.primary.state.Counters.TCPDenied++
+			r.primary.state.Counters.PrivateDenied++
+			r.primary.mu.Unlock()
+			return nil, ErrGateClosed
+		}
+		target = net.JoinHostPort(domain, strconv.Itoa(port))
+	}
+
+	entry := r.lookupByAccountID(accountID)
+	if entry == nil {
+		return r.primary.DialHostContext(ctx, network, target)
+	}
+	if entry.revoked.Load() || entry.ctx.Err() != nil {
+		return nil, errAccountRouteRevoked
+	}
+	// Require the primary gate to be actively GateOpen (and bind the tunnel to
+	// both the global gate epoch and the per-account route context) so pausing
+	// networking, sleep/wake clock skew, lease expiry, OR route revocation all
+	// immediately sever active host browser connections.
+	gateDialCtx, gateEpochCtx, gateDone, epoch, err := r.primary.operation(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer gateDone()
+	dialCtx, cancelDial := mergeCancel(gateDialCtx, entry.ctx)
+	defer cancelDial()
+	connCtx, cancelConn := mergeCancel(gateEpochCtx, entry.ctx)
+	defer cancelConn()
+
+	rawConn, err := entry.egress.DialContextWithLifetime(dialCtx, connCtx, network, target)
+	if err != nil {
+		return nil, err
+	}
+	gateTracked, err := r.primary.track(rawConn, epoch)
+	if err != nil {
+		return nil, err
+	}
+	return r.trackConn(entry.guestIP, entry, gateTracked)
 }
 
 // ExchangeDNS routes DNS queries from a dedicated account IP through that

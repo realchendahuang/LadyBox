@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ ! -x /usr/bin/chromium ]]; then
-  echo 'Missing chromium; run cage setup first.' >&2
-  exit 1
+cage_headless_vm="${CAGE_HEADLESS_VM:-0}"
+if [ "$cage_headless_vm" != "1" ]; then
+  if [[ ! -x /usr/bin/chromium ]]; then
+    echo 'Missing chromium; run cage setup first.' >&2
+    exit 1
+  fi
+  for app in Xkasmvnc openbox; do
+    command -v "$app" >/dev/null || { echo "Missing $app; run cage setup first." >&2; exit 1; }
+  done
 fi
-for app in Xkasmvnc openbox; do
-  command -v "$app" >/dev/null || { echo "Missing $app; run cage setup first." >&2; exit 1; }
-done
 # Keep full multi-language desktop fonts available (never reject CJK fonts) so
 # international and CJK pages render naturally without synthetic missing-glyph tells.
 case "${WS_LANGUAGE:-}:${CAGE_LOCALE:-}" in
@@ -73,12 +76,115 @@ if [ -e /etc/systemd/system/ws-memory.service ] || [ -L /etc/systemd/system/ws-m
   sudo rm -f /etc/systemd/system/ws-memory.service /etc/systemd/system/multi-user.target.wants/ws-memory.service /usr/local/bin/ws-memory-start
   cage_start_units_changed=1
 fi
-# Enforce mDNS/LLMNR off on every boot even if cloud-init/Lima ran after setup.
-if command -v resolvectl >/dev/null 2>&1 && [ ! -r /etc/systemd/resolved.conf.d/00-workbench-no-mdns.conf ]; then
-  for iface in $(resolvectl status 2>/dev/null | sed -n -E 's/^Link +[0-9]+ \(([^)]+)\)/\1/p'); do
-    sudo resolvectl mdns "$iface" no 2>/dev/null || true
-    sudo resolvectl llmnr "$iface" no 2>/dev/null || true
-  done
+# Enforce mDNS/LLMNR/FallbackDNS off and strip legacy non-VZ static DNS servers
+# (e.g. Lima 192.168.5.2 in /etc/netplan/50-cloud-init.yaml) on every start.
+cage_resolved_conf=/etc/systemd/resolved.conf.d/00-workbench-no-mdns.conf
+if [ ! -r "$cage_resolved_conf" ] || ! grep -Fqx 'FallbackDNS=' "$cage_resolved_conf" 2>/dev/null; then
+  sudo install -d -m 0755 /etc/systemd/resolved.conf.d
+  printf '[Resolve]\nMulticastDNS=no\nLLMNR=no\nFallbackDNS=\n' | sudo tee "$cage_resolved_conf" >/dev/null
+  sudo chmod 0644 "$cage_resolved_conf"
+  sudo systemctl restart systemd-resolved 2>/dev/null || true
+fi
+cage_netplan_has_ns=0
+for _np_file in /etc/netplan/*.yaml /etc/netplan/*.yml; do
+  if sudo test -f "$_np_file" 2>/dev/null && sudo grep -Eq '^[[:space:]]*nameservers:' "$_np_file" 2>/dev/null; then
+    cage_netplan_has_ns=1
+    break
+  fi
+done
+if [ "$cage_netplan_has_ns" -eq 1 ]; then
+  cage_netplan_rc=0
+  sudo /usr/bin/python3 - /etc/netplan <<'PY_START_NETPLAN_DNS' || cage_netplan_rc=$?
+import ipaddress, os, re, sys
+from pathlib import Path
+
+allowed = ipaddress.ip_network("192.168.105.0/24")
+netplan_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/etc/netplan")
+changed = False
+
+def is_unconfined_token(tok):
+    tok = tok.strip().strip(",[]{}'\"")
+    if not tok or tok.startswith("#"):
+        return False
+    ip_part = tok.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(ip_part)
+    except ValueError:
+        return False
+    return not addr.is_loopback and addr not in allowed
+
+for path in sorted(netplan_dir.glob("*.y*ml")):
+    if not path.is_file() or path.is_symlink():
+        continue
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines(keepends=True)
+    out = []
+    i = 0
+    file_changed = False
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r'^([ \t]*)nameservers\s*:(.*)$', line.rstrip("\r\n"))
+        if not m:
+            out.append(line)
+            i += 1
+            continue
+        indent = len(m.group(1).expandtabs(2))
+        rest = m.group(2)
+        block = [line]
+        j = i + 1
+        while j < len(lines):
+            nxt = lines[j]
+            stripped = nxt.strip()
+            if stripped == "" or stripped.startswith("#"):
+                k = j + 1
+                while k < len(lines) and (lines[k].strip() == "" or lines[k].strip().startswith("#")):
+                    k += 1
+                if k < len(lines) and len((lines[k][:-len(lines[k].lstrip(" \t"))]).expandtabs(2)) > indent:
+                    block.append(nxt)
+                    j += 1
+                    continue
+                break
+            nxt_indent = len((nxt[:-len(nxt.lstrip(" \t"))]).expandtabs(2))
+            if nxt_indent > indent:
+                block.append(nxt)
+                j += 1
+            else:
+                break
+        tokens = re.findall(r'[^\s,\[\]{}\'"]+', rest + "\n" + "".join(block[1:]))
+        if any(is_unconfined_token(tok) for tok in tokens):
+            file_changed = True
+            i = j
+        else:
+            out.extend(block)
+            i = j
+    if file_changed:
+        mode = path.stat().st_mode & 0o777
+        tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode or 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("".join(out))
+            os.chmod(tmp, mode or 0o600)
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+        changed = True
+
+sys.exit(0 if changed else 10)
+PY_START_NETPLAN_DNS
+  if [ "$cage_netplan_rc" -eq 0 ]; then
+    if command -v netplan >/dev/null 2>&1; then
+      sudo netplan apply 2>/dev/null || true
+    fi
+    sudo networkctl reload 2>/dev/null || true
+    if [ -r /run/systemd/resolve/resolv.conf ] && grep -E '^[[:space:]]*nameserver[[:space:]]+' /run/systemd/resolve/resolv.conf 2>/dev/null | grep -Evq '^[[:space:]]*nameserver[[:space:]]+(127\.|::1|192\.168\.105\.)'; then
+      for _np_iface in $(networkctl --no-legend --no-pager list 2>/dev/null | awk '$2 != "lo" && $2 != "" {print $2}'); do
+        sudo networkctl reconfigure "$_np_iface" 2>/dev/null || true
+      done
+    fi
+    sudo resolvectl flush-caches 2>/dev/null || true
+  fi
 fi
 if sudo test -f /root/.ws-image.json 2>/dev/null; then
   sudo chmod 0700 /root 2>/dev/null || true
@@ -537,11 +643,22 @@ PY_ENUM_VFS
 if [ ! -s "$HOME/.config/workbench/browser-password" ]; then
   (umask 077; od -An -N4 -tx1 /dev/urandom | tr -d ' \n' > "$HOME/.config/workbench/browser-password")
 fi
-sudo install -d -o webuser -g webuser -m 0700 /home/webuser/.vnc
-cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 077; /usr/bin/python3 /usr/local/lib/ws-vnc-passwd.py > "$HOME/.vnc/passwd"'
-sudo systemctl stop ws-browser || true
-# Existing images may predate the explicit locale dependency. The scoped
-# maintenance channel can install it while business networking stays closed.
+if [ "$cage_headless_vm" != "1" ] && id -u webuser >/dev/null 2>&1; then
+  sudo install -d -o webuser -g webuser -m 0700 /home/webuser/.vnc
+  cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 077; /usr/bin/python3 /usr/local/lib/ws-vnc-passwd.py > "$HOME/.vnc/passwd"'
+fi
+sudo systemctl stop ws-browser 2>/dev/null || true
+lock_std="${CAGE_LOCK_STANDARD_RESOLUTION:-0}"
+sudo install -d -m 0755 /etc/workbench
+if [ "$cage_headless_vm" = "1" ]; then
+  printf '1\n' | sudo tee /etc/workbench/host-browser-mode >/dev/null
+  sudo chmod 0644 /etc/workbench/host-browser-mode
+  ob_decor="no"
+  ob_max="yes"
+else
+  sudo rm -f /etc/workbench/host-browser-mode
+  # Existing images may predate the explicit locale dependency. The scoped
+  # maintenance channel can install it while business networking stays closed.
 if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install ok installed'; then
   if [ "${CAGE_OFFLINE:-0}" = "1" ] || [ -z "${CAGE_APT_CONFIG:-}" ]; then
     printf 'Skipping chromium-l10n install in offline mode.\n' >&2
@@ -554,16 +671,15 @@ if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install 
     sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove chromium-l10n </dev/null
   fi
 fi
-# Configure display geometry and Openbox window decoration according to LockStandardResolution.
-lock_std="${CAGE_LOCK_STANDARD_RESOLUTION:-0}"
-sudo install -d -m 0755 /etc/workbench /etc/systemd/system/ws-display.service.d
-cage_display_marker="$(mktemp)"
-rm -f "$cage_display_marker"
-# KasmVNC 1.5.2 requires -DisableBasicAuth alongside -noWebsocket + VncAuth so
-# VNCSConnST::getPerms grants read/write permissions to authenticated VNC clients.
-# Upgrade existing VMs in place while preserving custom geometry, continuations, and -hw3d flags,
-# and derive the lock-standard-resolution drop-in from the unit so -hw3d is never stripped.
-sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_DISPLAY_CHANGED_MARKER="$cage_display_marker" python3 - <<'PYDISPLAY_UPGRADE'
+  # Configure display geometry and Openbox window decoration according to LockStandardResolution.
+  sudo install -d -m 0755 /etc/systemd/system/ws-display.service.d
+  cage_display_marker="$(mktemp)"
+  rm -f "$cage_display_marker"
+  # KasmVNC 1.5.2 requires -DisableBasicAuth alongside -noWebsocket + VncAuth so
+  # VNCSConnST::getPerms grants read/write permissions to authenticated VNC clients.
+  # Upgrade existing VMs in place while preserving custom geometry, continuations, and -hw3d flags,
+  # and derive the lock-standard-resolution drop-in from the unit so -hw3d is never stripped.
+  sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_DISPLAY_CHANGED_MARKER="$cage_display_marker" python3 - <<'PYDISPLAY_UPGRADE'
 import os, shlex, tempfile
 from pathlib import Path
 
@@ -759,23 +875,24 @@ if lock_std:
     if existing_dropin != desired_dropin:
         atomic_write(dropin_path, desired_dropin, 0o644)
 PYDISPLAY_UPGRADE
-if [ -f "$cage_display_marker" ]; then
-  cage_start_units_changed=1
-  sudo rm -f "$cage_display_marker"
-fi
-if [ -f /etc/systemd/system/ws-audio.service ] && ! grep -q -- '/usr/local/bin/ws-log-run' /etc/systemd/system/ws-audio.service; then
-  sudo sed -i 's|^ExecStart=/usr/bin/pulseaudio |ExecStart=/usr/local/bin/ws-log-run /usr/bin/pulseaudio |g' /etc/systemd/system/ws-audio.service
-  cage_start_units_changed=1
-fi
-if [ "$lock_std" = "1" ]; then
-  ob_decor="yes"
-  ob_max="no"
-else
-  ob_decor="no"
-  ob_max="yes"
-  if [ -e /etc/systemd/system/ws-display.service.d/10-standard-res.conf ]; then
-    sudo rm -f /etc/systemd/system/ws-display.service.d/10-standard-res.conf
+  if [ -f "$cage_display_marker" ]; then
     cage_start_units_changed=1
+    sudo rm -f "$cage_display_marker"
+  fi
+  if [ -f /etc/systemd/system/ws-audio.service ] && ! grep -q -- '/usr/local/bin/ws-log-run' /etc/systemd/system/ws-audio.service; then
+    sudo sed -i 's|^ExecStart=/usr/bin/pulseaudio |ExecStart=/usr/local/bin/ws-log-run /usr/bin/pulseaudio |g' /etc/systemd/system/ws-audio.service
+    cage_start_units_changed=1
+  fi
+  if [ "$lock_std" = "1" ]; then
+    ob_decor="yes"
+    ob_max="no"
+  else
+    ob_decor="no"
+    ob_max="yes"
+    if [ -e /etc/systemd/system/ws-display.service.d/10-standard-res.conf ]; then
+      sudo rm -f /etc/systemd/system/ws-display.service.d/10-standard-res.conf
+      cage_start_units_changed=1
+    fi
   fi
 fi
 if [ "$cage_start_units_changed" = "1" ]; then
@@ -787,8 +904,9 @@ if ! cmp -s "$cage_browser_env_tmp" /etc/workbench/browser.env 2>/dev/null; then
   sudo install -m 0644 "$cage_browser_env_tmp" /etc/workbench/browser.env
 fi
 rm -f "$cage_browser_env_tmp"
-cage_ob_tmp="$(mktemp)"
-cat >"$cage_ob_tmp" <<OBXML
+if [ "$cage_headless_vm" != "1" ]; then
+  cage_ob_tmp="$(mktemp)"
+  cat >"$cage_ob_tmp" <<OBXML
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
 <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
@@ -797,10 +915,11 @@ cat >"$cage_ob_tmp" <<OBXML
 <applications><application type="normal"><decor>${ob_decor}</decor><maximized>${ob_max}</maximized></application></applications>
 </openbox_config>
 OBXML
-if ! cmp -s "$cage_ob_tmp" /etc/workbench/openbox.xml 2>/dev/null; then
-  sudo install -m 0644 "$cage_ob_tmp" /etc/workbench/openbox.xml
+  if ! cmp -s "$cage_ob_tmp" /etc/workbench/openbox.xml 2>/dev/null; then
+    sudo install -m 0644 "$cage_ob_tmp" /etc/workbench/openbox.xml
+  fi
+  rm -f "$cage_ob_tmp"
 fi
-rm -f "$cage_ob_tmp"
 # Publish per-VM control credentials for the browser process and SSH owner only.
 sudo env CAGE_DISPLAY_SCALE="${CAGE_DISPLAY_SCALE:-2}" CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_WORKSPACE="$HOME/Workspace" CAGE_USER_HOME="$HOME" python3 - <<'PYCONTROL'
 import json, os, secrets, grp, tempfile
@@ -846,9 +965,15 @@ d['lock_standard_resolution'] = os.environ.get('CAGE_LOCK_STANDARD_RESOLUTION') 
 scale_file = Path(os.environ.get('CAGE_DISPLAY_SCALE_PATH', '/etc/workbench/display-scale'))
 atomic_write(scale_file, str(scale) + '\n', 0o644)
 d['workspace'] = os.environ['CAGE_WORKSPACE']
-gid = None if os.environ.get('CAGE_SKIP_CHOWN') == '1' else grp.getgrnam('webuser').gr_gid
+gid = None
+if os.environ.get('CAGE_SKIP_CHOWN') != '1':
+    try:
+        gid = grp.getgrnam('webuser').gr_gid
+    except KeyError:
+        gid = None
 atomic_write(p, json.dumps(d), 0o640, gid=gid)
 PYCONTROL
+if [ "$cage_headless_vm" != "1" ] && id -u webuser >/dev/null 2>&1; then
 sudo -u webuser env WS_LANGUAGE="$WS_LANGUAGE" python3 - <<'PYCODE'
 import json, os, re
 from pathlib import Path
@@ -917,13 +1042,20 @@ except BaseException:
         pass
     raise
 PYCODE
-sudo systemctl reset-failed ws-audio ws-display ws-window-manager ws-browser 2>/dev/null || true
-sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
-if [ -f /etc/systemd/system/ws-audio.service ]; then
-  sudo systemctl start ws-audio 2>/dev/null || true
 fi
-sudo systemctl restart ws-display ws-window-manager ws-browser
-sudo python3 /usr/local/lib/ws-wait-services.py
+sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
+if [ "$cage_headless_vm" = "1" ]; then
+  sudo systemctl stop ws-browser ws-window-manager ws-display ws-audio 2>/dev/null || true
+  sudo systemctl reset-failed ws-audio ws-display ws-window-manager ws-browser 2>/dev/null || true
+  sudo env CAGE_HEADLESS_VM=1 python3 /usr/local/lib/ws-wait-services.py --headless
+else
+  sudo systemctl reset-failed ws-audio ws-display ws-window-manager ws-browser 2>/dev/null || true
+  if [ -f /etc/systemd/system/ws-audio.service ]; then
+    sudo systemctl start ws-audio 2>/dev/null || true
+  fi
+  sudo systemctl restart ws-display ws-window-manager ws-browser
+  sudo python3 /usr/local/lib/ws-wait-services.py
+fi
 if command -v code-server >/dev/null 2>&1; then
   sudo systemctl reset-failed ws-ide 2>/dev/null || true
   # Lazy-start ws-ide on demand via ensureGuestIDERunning; only reload if already active.

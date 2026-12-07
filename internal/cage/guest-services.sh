@@ -45,16 +45,18 @@ if ! { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --c
   done
 fi
 
-if ! command -v Xkasmvnc >/dev/null || ! command -v openbox >/dev/null || ! command -v xrandr >/dev/null || ! command -v xdotool >/dev/null || ! command -v xsettingsd >/dev/null || ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
-  if ! command -v Xkasmvnc >/dev/null; then
-    cage_install_tool kasmvnc
+if [ "${CAGE_HEADLESS_VM:-0}" != "1" ]; then
+  if ! command -v Xkasmvnc >/dev/null || ! command -v openbox >/dev/null || ! command -v xrandr >/dev/null || ! command -v xdotool >/dev/null || ! command -v xsettingsd >/dev/null || ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
+    if ! command -v Xkasmvnc >/dev/null; then
+      cage_install_tool kasmvnc
+    fi
+    if ! find /var/lib/apt/lists -maxdepth 1 -type f -name '*_Packages*' -size +0c -print -quit 2>/dev/null | grep -q .; then
+      sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
+        -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
+        -o APT::Update::Error-Mode=any update </dev/null
+    fi
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends openbox x11-xserver-utils xdotool libgtk-3-0 gir1.2-gtk-3.0 python3-gi xsettingsd </dev/null
   fi
-  if ! find /var/lib/apt/lists -maxdepth 1 -type f -name '*_Packages*' -size +0c -print -quit 2>/dev/null | grep -q .; then
-    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
-      -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
-      -o APT::Update::Error-Mode=any update </dev/null
-  fi
-  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends openbox x11-xserver-utils xdotool libgtk-3-0 gir1.2-gtk-3.0 python3-gi xsettingsd </dev/null
 fi
 sudo install -d -m 0755 /etc/workbench /usr/local/lib
 # Apply privacy defaults via recommended policy so Chromium does not advertise
@@ -101,6 +103,7 @@ if cage_install_if_changed 0644 /etc/systemd/resolved.conf.d/00-workbench-no-mdn
 [Resolve]
 MulticastDNS=no
 LLMNR=no
+FallbackDNS=
 RESOLVED
 then
   cage_resolved_changed=1
@@ -358,7 +361,7 @@ fi
 if [ "$cage_units_changed" = "1" ]; then
   sudo systemctl daemon-reload 2>/dev/null || true
 fi
-if [ "$cage_has_pulseaudio" = "1" ]; then
+if [ "${CAGE_HEADLESS_VM:-0}" != "1" ] && [ "$cage_has_pulseaudio" = "1" ]; then
   if [ ! -L /etc/systemd/system/multi-user.target.wants/ws-audio.service ]; then
     sudo systemctl enable ws-audio.service 2>/dev/null || true
   fi

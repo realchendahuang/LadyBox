@@ -528,3 +528,119 @@ func TestAccountEgressRouterConcurrentDialAndSetRoutesRace(t *testing.T) {
 		t.Fatalf("expected 0 active connections after router.Close(), got %d", router.TotalActiveConns())
 	}
 }
+
+func TestAccountEgressRouterBlocksPrivateIPv6NonTCPAndRoutesDiagnostic(t *testing.T) {
+	proxyA := startFakeConnectProxy(t)
+
+	var sawConnectUA atomic.Bool
+	uaLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ua proxy: %v", err)
+	}
+	defer uaLn.Close()
+	go func() {
+		for {
+			c, err := uaLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				if err != nil {
+					return
+				}
+				if req.Header.Get("User-Agent") != "" {
+					sawConnectUA.Store(true)
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+			}(c)
+		}
+	}()
+
+	cfg := DefaultConfig()
+	cfg.ProxyURL = "http://" + uaLn.Addr().String()
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatalf("NewEgressGate: %v", err)
+	}
+	defer gate.Close("test complete")
+
+	router := NewAccountEgressRouter(gate, DefaultConfig().DNSURL)
+	defer router.Close()
+
+	// Reject empty/default or duplicate account IDs.
+	if err := router.SetRoutes([]AccountRouteSpec{
+		{AccountID: "", GuestIP: "192.168.105.101", ProxyURL: proxyA.URL("a")},
+	}); err == nil {
+		t.Fatal("expected empty account_id to be rejected")
+	}
+	if err := router.SetRoutes([]AccountRouteSpec{
+		{AccountID: "acct-dup", GuestIP: "192.168.105.101", ProxyURL: proxyA.URL("a")},
+		{AccountID: "acct-dup", GuestIP: "192.168.105.102", ProxyURL: proxyA.URL("b")},
+	}); err == nil {
+		t.Fatal("expected duplicate account_id across routes to be rejected")
+	}
+
+	ipA := netip.MustParseAddr("192.168.105.101")
+	if err := router.SetRoutes([]AccountRouteSpec{
+		{AccountID: "acct-a", GuestIP: ipA.String(), ProxyURL: "http://" + uaLn.Addr().String()},
+	}); err != nil {
+		t.Fatalf("SetRoutes: %v", err)
+	}
+	ctxA := types.WithSourceIP(context.Background(), ipA)
+
+	// Private, loopback, link-local, IPv6, and UDP must be blocked BEFORE touching upstream proxy.
+	beforeCounters := gate.Status().Counters
+	for _, blocked := range []string{
+		"127.0.0.1:8080",
+		"10.0.0.1:443",
+		"192.168.1.1:80",
+		"169.254.169.254:80",
+		"[2606:4700:4700::1111]:443",
+	} {
+		if _, err := router.DialContext(ctxA, "tcp", blocked); err == nil {
+			t.Fatalf("expected dedicated account dial to %s to fail closed", blocked)
+		}
+	}
+	if _, err := router.DialContext(ctxA, "udp", "1.1.1.1:443"); err == nil {
+		t.Fatal("expected dedicated account UDP dial to fail closed")
+	}
+	afterCounters := gate.Status().Counters
+	if afterCounters.PrivateDenied <= beforeCounters.PrivateDenied || afterCounters.IPv6Denied <= beforeCounters.IPv6Denied {
+		t.Fatalf("expected denied counters to increment: before=%+v after=%+v", beforeCounters, afterCounters)
+	}
+
+	// Diagnostic address from dedicated account IP must route to primary gate (closed unless BeginCheck), never upstream.
+	if _, err := router.DialContext(ctxA, "tcp", DiagnosticAddress); err == nil {
+		t.Fatal("expected diagnostic dial while gate closed to fail")
+	}
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatalf("BeginCheck: %v", err)
+	}
+	diagConn, err := router.DialContext(ctxA, "tcp", DiagnosticAddress)
+	if err != nil {
+		t.Fatalf("diagnostic dial during GateChecking failed: %v", err)
+	}
+	// Leaked proxy headers arriving at diagnostic server must fail with HTTP 400 proxy_header_leak.
+	_, _ = io.WriteString(diagConn, "GET / HTTP/1.1\r\nHost: "+DiagnosticHost+"\r\nX-Forwarded-For: 10.0.0.9\r\n\r\n")
+	diagResp, err := http.ReadResponse(bufio.NewReader(diagConn), nil)
+	_ = diagConn.Close()
+	if err != nil {
+		t.Fatalf("read diagnostic response: %v", err)
+	}
+	_ = diagResp.Body.Close()
+	if diagResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on leaked X-Forwarded-For header, got %d", diagResp.StatusCode)
+	}
+
+	// Clean public TCP dial succeeds and suppresses Go-http-client/1.1 User-Agent on CONNECT.
+	pubConn, err := router.DialContext(ctxA, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("public dial via dedicated route: %v", err)
+	}
+	_ = pubConn.Close()
+	if sawConnectUA.Load() {
+		t.Fatal("expected CONNECT request not to leak Go-http-client User-Agent")
+	}
+}

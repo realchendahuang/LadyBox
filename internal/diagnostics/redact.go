@@ -97,7 +97,7 @@ const ipv6Address = `(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){6}
 const (
 	// Common sensitive field/header names aligned with slog.go sensitiveAttrKeys.
 	// Kept compatible with both Go RE2 and Python re (GuestRunner).
-	sensitiveKVFields = `password|passwd|pwd|passphrase|token|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|session[_-]?id|csrf[_-]?token|api[_-]?key|apikey|x[_-]api[_-]key|x[_-]goog[_-]api[_-]key|anthropic[_-]api[_-]key|access[_-]?key|secret[_-]?key|signing[_-]?key|encryption[_-]?key|secret|client[_-]?secret|auth[_-]?header|auth|credential|credentials|subscription[_-]?url|private[_-]?key|preshared[_-]?key|psk|short[_-]?id|public[_-]?key`
+	sensitiveKVFields = `password|passwd|pwd|passphrase|token|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|session[_-]?id|session[_-]?key|cf[_-]?clearance|csrf[_-]?token|api[_-]?key|apikey|x[_-]api[_-]key|x[_-]goog[_-]api[_-]key|anthropic[_-]api[_-]key|access[_-]?key|secret[_-]?key|signing[_-]?key|encryption[_-]?key|secret|client[_-]?secret|auth[_-]?header|auth|credential|credentials|subscription[_-]?url|private[_-]?key|preshared[_-]?key|psk|short[_-]?id|public[_-]?key`
 )
 
 var patterns = []struct {
@@ -109,7 +109,7 @@ var patterns = []struct {
 	{regexp.MustCompile(`(?is)-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]+-----|$)`), "[redacted key]"},
 	{regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `]+`), "[url]"},
 	// Scrub sensitive query parameters even in relative request paths without scheme://.
-	{regexp.MustCompile(`(?i)([?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|csrf[_-]?token|secret)=)[^&\s"'<>]+`), "${1}[redacted]"},
+	{regexp.MustCompile(`(?i)([?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|refresh[_-]?token|session[_-]?token|session[_-]?key|cf[_-]?clearance|csrf[_-]?token|secret|code|state)=)[^&\s"'<>]+`), "${1}[redacted]"},
 	{regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[a-z0-9._~+/=-]+`), "[redacted authorization]"},
 	{regexp.MustCompile(`(?im)^([ \t]*(?:-\s*)?["']?(?:` + sensitiveKVFields + `)["']?[ \t]*:[ \t]*)[^=:,\r\n{}\[\]"']+$`), "${1}[redacted]"},
 	{regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])["']?(?:` + sensitiveKVFields + `|authorization|proxy-authorization|cookie|set-cookie)["']?\s*[:=]\s*)(?:\[redacted\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)`), "${1}[redacted]"},
@@ -150,6 +150,28 @@ var safeDiagnosticExtensions = map[string]struct{}{
 	"sock": {}, "pid": {}, "lock": {}, "db": {}, "sqlite": {}, "zip": {}, "tar": {}, "gz": {}, "dmg": {}, "deb": {}, "exe": {}, "msi": {}, "plist": {}, "dylib": {},
 }
 
+func isLocalePrefix(prefix string) bool {
+	if prefix == "C" || prefix == "POSIX" {
+		return true
+	}
+	lang, region, hasRegion := strings.Cut(prefix, "_")
+	if len(lang) < 2 || len(lang) > 3 {
+		return false
+	}
+	for i := 0; i < len(lang); i++ {
+		if lang[i] < 'a' || lang[i] > 'z' {
+			return false
+		}
+	}
+	if !hasRegion {
+		return true
+	}
+	if len(region) != 2 {
+		return false
+	}
+	return region[0] >= 'A' && region[0] <= 'Z' && region[1] >= 'A' && region[1] <= 'Z'
+}
+
 func isPreservedDiagnosticToken(token string) bool {
 	if strings.Contains(token, ":") || strings.HasSuffix(token, ".") {
 		return false
@@ -164,6 +186,11 @@ func isPreservedDiagnosticToken(token string) bool {
 	prefix := token[:dot]
 	suffix := token[dot+1:]
 	if _, safeExt := safeDiagnosticExtensions[strings.ToLower(suffix)]; safeExt {
+		return true
+	}
+	// Preserve POSIX locale tokens such as en_US.UTF-8 / zh_CN.UTF-8 / C.UTF-8
+	// whose ".UTF" prefix otherwise matches bareHostPattern before "-8".
+	if strings.EqualFold(suffix, "utf") && isLocalePrefix(prefix) {
 		return true
 	}
 	// Preserve 2-segment Go/code exported identifiers like os.ErrNotExist or

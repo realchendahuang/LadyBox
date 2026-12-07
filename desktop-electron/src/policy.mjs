@@ -1,0 +1,806 @@
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import os from "node:os";
+import { pathToFileURL } from "node:url";
+
+export const BUNDLE_ID = "io.github.realchendahuang.ladybox";
+export const MAX_EXTERNAL_URL_LENGTH = 8192;
+export const DEFAULT_PAGE_ZOOM = 1.0;
+export const MIN_PAGE_ZOOM = 0.5;
+export const MAX_PAGE_ZOOM = 2.0;
+export const PAGE_ZOOM_STEP = 0.1;
+export const DEAD_PROXY_RULES = "http://127.0.0.1:1";
+export const ISOLATED_PROXY_BYPASS_RULES = "<-loopback>";
+export const DIAGNOSTIC_PROBE_HOST = "192.0.2.254";
+export const DIAGNOSTIC_PROBE_HOSTS = new Set(["192.0.2.254", "198.18.0.254"]);
+export const OFFICIAL_LOGIN_HOSTS = new Set([
+  "claude.ai",
+  "claude.com",
+  "console.anthropic.com",
+  "platform.claude.com",
+  "platform.anthropic.com",
+]);
+
+/**
+ * Mandatory Chromium command-line switches applied BEFORE app.whenReady().
+ * Note: `EXCLUDE localhost` is required because the workbench main UI loads
+ * `http://localhost:<expectedPort>`. All non-loopback domains are forced to
+ * `~NOTFOUND` so local DNS resolution is completely disabled and external
+ * domains can only be resolved remotely via Go's Fail-Closed proxy gateway.
+ */
+export const CHROMIUM_ANTI_LEAK_SWITCHES = Object.freeze([
+  ["host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"],
+  ["disable-quic"],
+  ["force-webrtc-ip-handling-policy", "disable_non_proxied_udp"],
+  ["enforce-webrtc-ip-permission-check"],
+  ["disable-blink-features", "AutomationControlled"],
+  ["disable-background-networking"],
+  ["disable-component-update"],
+  ["disable-domain-reliability"],
+  ["no-pings"],
+  ["disable-features", "AsyncDns,DnsOverHttps"],
+  // Prevent macOS occlusion tracker in Electron 45 from freezing WebContentsView
+  // compositor surfaces to white; background zero-power gating is still enforced
+  // via publishWindowVisibility -> removeChildView.
+  ["disable-backgrounding-occluded-windows"],
+]);
+
+const ACCOUNT_ID_RE = /^(?:default|[0-9a-f]{24})$/;
+export const DESKTOP_LOGIN_SENTINEL = "d35c70900000000000000001";
+const CONNECTION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const LOGIN_ID_RE = /^[a-f0-9-]{16,64}$/;
+const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f]|\p{Cf}/gu;
+const WINDOWS_FORBIDDEN_RE = /[\\:*?"<>|]/g;
+
+export function validateAccountId(raw) {
+  if (typeof raw !== "string") return "default";
+  const trimmed = raw.trim();
+  return ACCOUNT_ID_RE.test(trimmed) ? trimmed : "default";
+}
+
+export function isStrictAccountId(raw) {
+  return typeof raw === "string" && ACCOUNT_ID_RE.test(raw.trim());
+}
+
+export function partitionForAccount(accountId) {
+  return `persist:ladybox-acct-${validateAccountId(accountId)}`;
+}
+
+export function partitionForIncognito(accountId, epoch) {
+  const safeEpoch = String(epoch || "1").replace(/[^A-Za-z0-9_-]/g, "");
+  return `ladybox-incognito-${validateAccountId(accountId)}-${safeEpoch}`;
+}
+
+export function partitionForLogin(loginId) {
+  const safe = String(loginId || "").replace(/[^a-f0-9-]/gi, "");
+  return `ladybox-login-${safe}`;
+}
+
+/**
+ * Resolves which persistent account partition ("default" or 24-hex) an OAuth
+ * login request belongs to, or returns "" when the login must stay inside an
+ * ephemeral `partitionForLogin(loginId)` session.
+ */
+export function resolveLoginAccountId(rawAccountId, policyAccountId = "", loginId = "") {
+  if (rawAccountId === null) {
+    return "";
+  }
+  if (rawAccountId !== undefined) {
+    if (typeof rawAccountId !== "string") {
+      throw new Error("账号标识无效");
+    }
+    const trimmed = rawAccountId.trim();
+    if (trimmed !== "") {
+      if (!isStrictAccountId(trimmed) || trimmed === DESKTOP_LOGIN_SENTINEL) {
+        throw new Error("账号标识无效");
+      }
+      return trimmed;
+    }
+  }
+  if (typeof loginId === "string" && /^[0-9a-f]{24}$/.test(loginId) && loginId !== DESKTOP_LOGIN_SENTINEL) {
+    return loginId;
+  }
+  if (loginId === DESKTOP_LOGIN_SENTINEL) {
+    return "";
+  }
+  if (typeof policyAccountId === "string" && isStrictAccountId(policyAccountId) && policyAccountId.trim() !== DESKTOP_LOGIN_SENTINEL) {
+    return policyAccountId.trim();
+  }
+  return "";
+}
+
+export function partitionForAudit(auditId) {
+  const safe = String(auditId || "").replace(/[^a-f0-9-]/gi, "");
+  return `ladybox-audit-${safe}`;
+}
+
+/**
+ * Computes the Proxy-Authorization username expected by Go's HostBrowserProxy (#8/#10):
+ * - Account partition: "<accountId>" ("default" or 24-hex)
+ * - Incognito partition: "incognito:<accountId>:<epoch>"
+ * - OAuth login partition: "login:<loginId>"
+ * - Diagnostic audit partition: "audit:<accountId>:<shortId>"
+ */
+export function proxyUsernameForPartition(meta) {
+  if (!meta || typeof meta !== "object") return "default";
+  const accountId = validateAccountId(meta.accountId);
+  switch (meta.kind) {
+    case "incognito":
+      return `incognito:${accountId}:${String(meta.epoch || "1")}`;
+    case "login":
+      return `login:${String(meta.loginId || accountId)}`;
+    case "audit":
+      return `audit:${accountId}:${String(meta.auditId || "probe").slice(0, 16)}`;
+    default:
+      return accountId;
+  }
+}
+
+export function isValidLoopbackPort(port) {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535;
+}
+
+export function normalizeRuntimePolicy(raw = {}, prev = {}) {
+  const base = {
+    account_id: "default",
+    proxy_enabled: false,
+    proxy_host: "127.0.0.1",
+    proxy_port: 0,
+    proxy_token: "",
+    proxy_url: "",
+    egress_open: false,
+    egress_checking: false,
+    timezone: "",
+    language: "en-US",
+    accept_languages: "en-US,en",
+    probe_url: `http://${DIAGNOSTIC_PROBE_HOST}/`,
+    allowed_local_ports: [],
+    workbench_port: 0,
+    ide_port: 0,
+    downloads_dir: "",
+    ...prev,
+  };
+
+  const next = { ...base };
+  if (typeof raw.account_id === "string" && isStrictAccountId(raw.account_id)) {
+    next.account_id = raw.account_id.trim();
+  }
+  if (typeof raw.proxy_enabled === "boolean") {
+    next.proxy_enabled = raw.proxy_enabled;
+  }
+  if (typeof raw.proxy_host === "string") {
+    const h = raw.proxy_host.trim().toLowerCase();
+    if (h === "127.0.0.1" || h === "localhost") next.proxy_host = "127.0.0.1";
+  }
+  if (Number.isInteger(raw.proxy_port) && raw.proxy_port >= 0 && raw.proxy_port <= 65535) {
+    next.proxy_port = raw.proxy_port;
+  }
+  if (typeof raw.proxy_token === "string") {
+    next.proxy_token = raw.proxy_token.trim();
+  }
+  if (typeof raw.proxy_url === "string") {
+    const trimmed = raw.proxy_url.trim();
+    if (!trimmed) {
+      next.proxy_url = "";
+    } else {
+      try {
+        const parsed = new URL(trimmed);
+        if (
+          parsed.protocol === "http:" &&
+          (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") &&
+          parsed.port
+        ) {
+          const parsedPort = Number(parsed.port);
+          if (isValidLoopbackPort(parsedPort)) {
+            next.proxy_host = "127.0.0.1";
+            next.proxy_port = parsedPort;
+            next.proxy_url = `http://127.0.0.1:${parsedPort}`;
+          }
+        }
+      } catch {
+        // Ignore malformed proxy_url; fail-closed will engage.
+      }
+    }
+  }
+  if (next.proxy_port > 0 && isValidLoopbackPort(next.proxy_port)) {
+    next.proxy_url = `http://127.0.0.1:${next.proxy_port}`;
+  } else {
+    next.proxy_port = 0;
+    next.proxy_url = "";
+  }
+  if (typeof raw.egress_open === "boolean") {
+    next.egress_open = raw.egress_open;
+  }
+  if (typeof raw.egress_checking === "boolean") {
+    next.egress_checking = raw.egress_checking;
+  }
+  if (typeof raw.timezone === "string" && raw.timezone.trim().length <= 128) {
+    next.timezone = raw.timezone.trim();
+  }
+  if (typeof raw.language === "string" && raw.language.trim()) {
+    next.language = raw.language.trim().split(",")[0].trim() || "en-US";
+  }
+  if (typeof raw.accept_languages === "string" && raw.accept_languages.trim()) {
+    next.accept_languages = expandAcceptLanguages(raw.accept_languages);
+  } else if (typeof raw.language === "string" && raw.language.trim()) {
+    next.accept_languages = expandAcceptLanguages(raw.language);
+  }
+  if (typeof raw.probe_url === "string" && raw.probe_url.trim()) {
+    try {
+      const parsed = new URL(raw.probe_url.trim());
+      if (parsed.protocol === "http:" && DIAGNOSTIC_PROBE_HOSTS.has(parsed.hostname)) {
+        next.probe_url = parsed.href;
+      }
+    } catch {
+      // Keep default probe_url
+    }
+  }
+  if (Array.isArray(raw.allowed_local_ports)) {
+    next.allowed_local_ports = [
+      ...new Set(
+        raw.allowed_local_ports
+          .map((p) => Number(p))
+          .filter((p) => isValidLoopbackPort(p)),
+      ),
+    ];
+  }
+  if (Number.isInteger(raw.workbench_port) && raw.workbench_port >= 0 && raw.workbench_port <= 65535) {
+    next.workbench_port = raw.workbench_port;
+  }
+  if (Number.isInteger(raw.ide_port) && raw.ide_port >= 0 && raw.ide_port <= 65535) {
+    next.ide_port = raw.ide_port;
+  }
+  if (typeof raw.downloads_dir === "string") {
+    next.downloads_dir = raw.downloads_dir.trim();
+  }
+  return next;
+}
+
+/**
+ * Returns the Electron `session.setProxy()` config for isolated browser partitions.
+ *
+ * Fail-Closed invariant:
+ * - Active Go proxy ONLY when `proxy_enabled && (egress_open || egress_checking) && valid loopback port`.
+ * - During `egress_checking`, we MUST keep pointing at Go's proxy so `192.0.2.254` diagnostic
+ *   probes and `SetFault(true)` 503 drills execute through EgressGate.
+ * - Otherwise, bind to dead loopback sinkhole `http://127.0.0.1:1` with `<-loopback>` so NO
+ *   traffic (HTTP/HTTPS/WS/WSS/SW/preconnect) can ever reach the host network directly.
+ */
+export function buildProxyConfig(policy) {
+  const canUseGoProxy =
+    Boolean(policy?.proxy_enabled) &&
+    (Boolean(policy?.egress_open) || Boolean(policy?.egress_checking)) &&
+    isValidLoopbackPort(policy?.proxy_port);
+
+  if (canUseGoProxy) {
+    return {
+      mode: "fixed_servers",
+      proxyRules: `http://127.0.0.1:${policy.proxy_port}`,
+      proxyBypassRules: ISOLATED_PROXY_BYPASS_RULES,
+    };
+  }
+  return {
+    mode: "fixed_servers",
+    proxyRules: DEAD_PROXY_RULES,
+    proxyBypassRules: ISOLATED_PROXY_BYPASS_RULES,
+  };
+}
+
+export function isLoopbackOrLocalHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host === "0:0:0:0:0:0:0:1" ||
+    host === "0:0:0:0:0:0:0:0" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host)) {
+    return true;
+  }
+  // IPv4-mapped IPv6 loopback (::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (/^::ffff:(?:127\.|7f[0-9a-f]{2}:|0\.0\.0\.0|0:0$)/i.test(host)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Defense-in-depth `webRequest.onBeforeRequest` evaluator for isolated partitions.
+ * Blocks host loopback/management ports, enforces Fail-Closed when egress is closed,
+ * and allows `192.0.2.254` ONLY while `egress_checking` is true.
+ */
+export function evaluateIsolatedRequest(rawUrl, policy = {}, hostControlPort = 0) {
+  if (typeof rawUrl !== "string" || !rawUrl) {
+    return { allow: false, reason: "invalid_url" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { allow: false, reason: "invalid_url" };
+  }
+
+  const protocol = parsed.protocol.toLowerCase();
+  if (
+    protocol === "about:" ||
+    protocol === "data:" ||
+    protocol === "blob:" ||
+    protocol === "devtools:" ||
+    protocol === "chrome-extension:"
+  ) {
+    return { allow: true, reason: "internal_scheme" };
+  }
+
+  if (protocol !== "http:" && protocol !== "https:" && protocol !== "ws:" && protocol !== "wss:") {
+    return { allow: false, reason: "unsupported_scheme" };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const port = parsed.port
+    ? Number(parsed.port)
+    : protocol === "https:" || protocol === "wss:"
+      ? 443
+      : 80;
+
+  // Check loopback / local host rules FIRST (even when egress is open).
+  if (isLoopbackOrLocalHost(host)) {
+    if (!isValidLoopbackPort(port)) {
+      return { allow: false, reason: "loopback_blocked" };
+    }
+    const forbiddenPorts = new Set(
+      [policy.workbench_port, policy.ide_port, policy.proxy_port, hostControlPort].filter(
+        (p) => Number.isInteger(p) && p > 0,
+      ),
+    );
+    if (forbiddenPorts.has(port)) {
+      return { allow: false, reason: "host_port_blocked" };
+    }
+    const allowedPorts = Array.isArray(policy.allowed_local_ports) ? policy.allowed_local_ports : [];
+    const canRouteViaProxy =
+      Boolean(policy.proxy_enabled) &&
+      (Boolean(policy.egress_open) || Boolean(policy.egress_checking)) &&
+      isValidLoopbackPort(policy.proxy_port);
+    if (allowedPorts.includes(port) && canRouteViaProxy) {
+      return { allow: true, reason: "allowed_vm_loopback" };
+    }
+    return { allow: false, reason: "loopback_blocked" };
+  }
+
+  // Diagnostic probe target (192.0.2.254 / 198.18.0.254): allowed ONLY during egress_checking via Go proxy.
+  if (DIAGNOSTIC_PROBE_HOSTS.has(host)) {
+    if (
+      Boolean(policy.egress_checking) &&
+      Boolean(policy.proxy_enabled) &&
+      isValidLoopbackPort(policy.proxy_port)
+    ) {
+      return { allow: true, reason: "egress_probe" };
+    }
+    return { allow: false, reason: "probe_blocked" };
+  }
+
+  // External traffic: strict Fail-Closed unless proxy is enabled, valid, and gate is open.
+  if (
+    !policy.proxy_enabled ||
+    !policy.egress_open ||
+    !isValidLoopbackPort(policy.proxy_port)
+  ) {
+    return { allow: false, reason: "fail_closed" };
+  }
+
+  return { allow: true, reason: "egress_open" };
+}
+
+export function expandAcceptLanguages(language = "en-US") {
+  const raw = String(language || "en-US").trim();
+  const tags = raw
+    .split(",")
+    .map((item) => item.split(";")[0].trim())
+    .filter(Boolean);
+  const primary = tags[0] || "en-US";
+  const base = primary.split("-")[0].toLowerCase();
+  const out = [];
+  const push = (tag) => {
+    if (tag && !out.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
+      out.push(tag);
+    }
+  };
+  for (const tag of tags) push(tag);
+  if (primary.includes("-")) push(base);
+  if (base !== "en") {
+    push("en-US");
+    push("en");
+  }
+  return out.join(",");
+}
+
+export function formatAcceptLanguageHeader(acceptLanguages = "en-US,en") {
+  const tags = expandAcceptLanguages(acceptLanguages).split(",").filter(Boolean);
+  if (tags.length <= 1) return tags[0] || "en-US";
+  return tags
+    .map((tag, idx) => {
+      if (idx === 0) return tag;
+      const q = Math.max(0.1, Number((1 - idx * 0.1).toFixed(1)));
+      return `${tag};q=${q}`;
+    })
+    .join(",");
+}
+
+export function detectMacOSPlatformVersion() {
+  try {
+    // Darwin major -> macOS major mapping (Darwin 23=14, 24=15, 25=16/26)
+    const parts = os.release().split(".").map((n) => Number.parseInt(n, 10));
+    const darwinMajor = Number.isFinite(parts[0]) ? parts[0] : 24;
+    const macMajor = darwinMajor >= 20 ? darwinMajor - 9 : 14;
+    const macMinor = Number.isFinite(parts[1]) ? parts[1] : 0;
+    return `${macMajor}.${macMinor}.0`;
+  } catch {
+    return "15.0.0";
+  }
+}
+
+export function buildCleanChromeUserAgent(rawUA = "", chromeVersion = "") {
+  const verMatch =
+    (typeof chromeVersion === "string" && chromeVersion.trim()) ||
+    String(rawUA).match(/Chrome\/([0-9.]+)/)?.[1] ||
+    "134.0.0.0";
+  return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${verMatch} Safari/537.36`;
+}
+
+export function buildUserAgentMetadata(chromeVersion = "134.0.0.0", platformVersion = detectMacOSPlatformVersion()) {
+  const fullVersion = String(chromeVersion || "134.0.0.0").trim();
+  const major = fullVersion.split(".")[0] || "134";
+  return {
+    brands: [
+      { brand: "Chromium", version: major },
+      { brand: "Not:A-Brand", version: "24" },
+      { brand: "Google Chrome", version: major },
+    ],
+    fullVersionList: [
+      { brand: "Chromium", version: fullVersion },
+      { brand: "Not:A-Brand", version: "24.0.0.0" },
+      { brand: "Google Chrome", version: fullVersion },
+    ],
+    fullVersion,
+    platform: "macOS",
+    platformVersion,
+    architecture: "arm",
+    bitness: "64",
+    model: "",
+    mobile: false,
+    wow64: false,
+  };
+}
+
+export function buildSecChUaHeaders(chromeVersion = "134.0.0.0") {
+  const meta = buildUserAgentMetadata(chromeVersion);
+  const format = (list) => list.map((item) => `"${item.brand}";v="${item.version}"`).join(", ");
+  return {
+    "Sec-CH-UA": format(meta.brands),
+    "Sec-CH-UA-Full-Version-List": format(meta.fullVersionList),
+    "Sec-CH-UA-Mobile": "?0",
+    "Sec-CH-UA-Platform": '"macOS"',
+  };
+}
+
+export function checkedBrowserURL(value) {
+  if (typeof value !== "string") {
+    throw new Error("Only HTTP(S) URLs and supported browser pages are accepted");
+  }
+  const trimmed = value.trim();
+  if (trimmed === "about:blank") return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    const url = new URL(trimmed);
+    if (url.username || url.password) {
+      throw new Error("Only HTTP(S) URLs without credentials are accepted");
+    }
+    return url.href;
+  }
+  throw new Error("Only HTTP(S) URLs and supported browser pages are accepted");
+}
+
+export function validateLoginRequest(login, address) {
+  if (typeof login !== "string" || !LOGIN_ID_RE.test(login)) {
+    throw new Error("登录任务无效");
+  }
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    throw new Error("仅可打开官方登录地址");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    !OFFICIAL_LOGIN_HOSTS.has(url.hostname.toLowerCase())
+  ) {
+    throw new Error("仅可打开官方登录地址");
+  }
+  return url;
+}
+
+export function validateHostHeader(hostHeader, expectedPort) {
+  if (typeof hostHeader !== "string" || !Number.isInteger(expectedPort) || expectedPort <= 0) {
+    return false;
+  }
+  return hostHeader.trim().toLowerCase() === `127.0.0.1:${expectedPort}`;
+}
+
+export function validatedConnectionID(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "disconnected" || Buffer.byteLength(trimmed, "utf8") > 128) {
+    return null;
+  }
+  return CONNECTION_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+export function sanitizedConnectionID(raw) {
+  return validatedConnectionID(raw) ?? "local";
+}
+
+export function parseHexColor(hexString) {
+  if (typeof hexString !== "string" || !HEX_COLOR_RE.test(hexString)) return null;
+  const value = Number.parseInt(hexString.slice(1), 16);
+  const r = ((value >> 16) & 0xff) / 255;
+  const g = ((value >> 8) & 0xff) / 255;
+  const b = (value & 0xff) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return { hex: hexString.toLowerCase(), isDark: luminance < 0.45 };
+}
+
+export function normalizedWindowTitle(webTitle, controllerNeedsUpdate) {
+  if (typeof webTitle !== "string") return null;
+  const raw = webTitle.trim();
+  if (!raw) return null;
+  const baseTitle = raw.slice(0, 200);
+  if (controllerNeedsUpdate) {
+    return baseTitle.endsWith("（更新待完成）") ? baseTitle : `${baseTitle}（更新待完成）`;
+  }
+  return baseTitle;
+}
+
+export function nextPageZoom(current, deltaSteps) {
+  const raw = Number(current || DEFAULT_PAGE_ZOOM) + Number(deltaSteps || 0) * PAGE_ZOOM_STEP;
+  const clamped = Math.min(Math.max(raw, MIN_PAGE_ZOOM), MAX_PAGE_ZOOM);
+  return Math.round(clamped * 100) / 100;
+}
+
+export function isControlledMainFrameURL(rawUrl, expectedPort) {
+  if (!Number.isInteger(expectedPort) || expectedPort <= 0 || !rawUrl) return false;
+  try {
+    const url = typeof rawUrl === "string" ? new URL(rawUrl) : rawUrl;
+    return (
+      url.protocol === "http:" &&
+      url.hostname.toLowerCase() === "localhost" &&
+      !url.username &&
+      !url.password &&
+      Number(url.port) === expectedPort
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isSplashPageURL(rawUrl, splashPath) {
+  if (typeof rawUrl !== "string" || !rawUrl || typeof splashPath !== "string" || !splashPath) {
+    return false;
+  }
+  try {
+    const expected = pathToFileURL(resolve(splashPath));
+    const actual = new URL(rawUrl);
+    return actual.protocol === "file:" && actual.pathname === expected.pathname;
+  } catch {
+    return false;
+  }
+}
+
+export function isTrustedMainWindowSender(
+  event,
+  mainWindow,
+  expectedPort,
+  { allowSplash = false, splashPath = "" } = {},
+) {
+  if (!event || !mainWindow || mainWindow.isDestroyed?.()) return false;
+  const mainWebContents = mainWindow.webContents;
+  if (!mainWebContents || event.sender !== mainWebContents) return false;
+  const isMainFrame = event.senderFrame ? event.senderFrame === mainWebContents.mainFrame : true;
+  if (!isMainFrame) return false;
+  const senderUrl = event.senderFrame?.url || event.sender?.getURL?.() || "";
+  if (isControlledMainFrameURL(senderUrl, expectedPort)) return true;
+  if (allowSplash && isSplashPageURL(senderUrl, splashPath)) return true;
+  return false;
+}
+
+export function isControlledSubframeURL(rawUrl, expectedPort, expectedIdePort) {
+  if (!rawUrl) return false;
+  if (rawUrl === "about:blank" || rawUrl === "about:srcdoc") return true;
+  if (
+    expectedIdePort > 0 &&
+    typeof rawUrl === "string" &&
+    rawUrl.startsWith(`blob:http://localhost:${expectedIdePort}/`)
+  ) {
+    return true;
+  }
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== "http:" || url.hostname.toLowerCase() !== "localhost" || url.username || url.password) {
+      return false;
+    }
+    const port = Number(url.port);
+    return (expectedPort > 0 && port === expectedPort) || (expectedIdePort > 0 && port === expectedIdePort);
+  } catch {
+    return false;
+  }
+}
+
+export function isRoutableExternalURL(rawUrl, expectedPort, expectedIdePort) {
+  if (typeof rawUrl !== "string" || !rawUrl || Buffer.byteLength(rawUrl, "utf8") > MAX_EXTERNAL_URL_LENGTH) {
+    return false;
+  }
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    if (!url.hostname) return false;
+    if (url.protocol === "http:" && url.hostname.toLowerCase() === "localhost") {
+      const port = Number(url.port);
+      if (port === expectedPort || (expectedIdePort > 0 && port === expectedIdePort)) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isWindowsReservedName(name) {
+  const dot = name.indexOf(".");
+  const stem = (dot >= 0 ? name.slice(0, dot) : name).replace(/[. ]+$/, "");
+  return WINDOWS_RESERVED_RE.test(stem);
+}
+
+function truncateUtf8Bytes(text, maxBytes) {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, "utf8");
+    if (used + size > maxBytes) break;
+    out += ch;
+    used += size;
+  }
+  return out;
+}
+
+export function isValidDownloadName(name) {
+  if (typeof name !== "string" || !name || name.length > 1024 || Buffer.byteLength(name, "utf8") > 255) {
+    return false;
+  }
+  if (basename(name) !== name || name === "." || name === ".." || name.includes("/")) return false;
+  if (/[. ]$/.test(name)) return false;
+  if (/[\x00-\x1f\x7f-\x9f\\:*?"<>|]|\p{Cf}/u.test(name)) return false;
+  return !isWindowsReservedName(name);
+}
+
+export function sanitizeDownloadName(suggested, mimeType = "") {
+  const raw = typeof suggested === "string" ? basename(suggested.replace(/\\/g, "/")) : "";
+  let cleaned = raw
+    .replace(CONTROL_OR_BIDI_RE, "")
+    .replace(WINDOWS_FORBIDDEN_RE, "_")
+    .replace(/[. ]+$/, "")
+    .trim();
+  while (cleaned.startsWith(".")) cleaned = cleaned.slice(1);
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    switch (String(mimeType || "").toLowerCase()) {
+      case "image/png":
+        cleaned = "download.png";
+        break;
+      case "image/jpeg":
+        cleaned = "download.jpg";
+        break;
+      case "image/webp":
+        cleaned = "download.webp";
+        break;
+      case "application/json":
+        cleaned = "download.json";
+        break;
+      case "application/zip":
+        cleaned = "download.zip";
+        break;
+      default:
+        cleaned = "download";
+    }
+  }
+  if (isWindowsReservedName(cleaned)) cleaned = "_" + cleaned;
+  if (Buffer.byteLength(cleaned, "utf8") > 255) {
+    const dot = cleaned.lastIndexOf(".");
+    let ext = dot > 0 ? cleaned.slice(dot) : "";
+    let root = dot > 0 ? cleaned.slice(0, dot) : cleaned;
+    if (Buffer.byteLength(ext, "utf8") >= 255) {
+      ext = "";
+      root = cleaned;
+    }
+    root = truncateUtf8Bytes(root, 255 - Buffer.byteLength(ext, "utf8")).replace(/[. ]+$/, "");
+    cleaned = (root || "download") + ext;
+  }
+  return isValidDownloadName(cleaned) ? cleaned : "download";
+}
+
+export function fileCommandProtectsQuit(args = []) {
+  if (!Array.isArray(args) || !args.length) return false;
+  const command = args[0];
+  const positional = [];
+  for (let i = 1; i < args.length; ) {
+    const arg = args[i];
+    if (arg === "--connection") {
+      i += 2;
+      continue;
+    }
+    if (String(arg).startsWith("--")) {
+      i += 1;
+      continue;
+    }
+    positional.push(arg);
+    i += 1;
+  }
+  switch (command) {
+    case "diagnostics":
+    case "upload-files":
+      return true;
+    case "browser-file":
+      return positional[0] === "save";
+    case "clipboard-files":
+      return positional[0] === "send" || positional[0] === "receive";
+    default:
+      return false;
+  }
+}
+
+/**
+ * Resolves the canonical desktop profile paths and home directory on startup.
+ * On macOS, native apps resolve the user's real home directory via passwd
+ * (matching FileManager.default.homeDirectoryForCurrentUser and Chromium's
+ * userData path), rather than inherited shell $HOME overrides from IDE
+ * sandboxes or multi-profile wrappers (e.g. ~/.sandbox-profiles/<name>/home).
+ */
+export function resolveDesktopEnvironment({
+  env = process.env,
+  platform = process.platform,
+  getPasswdHome = () => {
+    try {
+      return os.userInfo().homedir;
+    } catch {
+      return "";
+    }
+  },
+  getEnvHome = () => os.homedir(),
+} = {}) {
+  const rawExplicitConfig = typeof env?.LADYBOX_CONFIG === "string" ? env.LADYBOX_CONFIG.trim() : "";
+  const explicitConfig = rawExplicitConfig ? resolve(rawExplicitConfig) : "";
+  const allowEnvHome = env?.LADYBOX_ALLOW_ENV_HOME === "1";
+  const passwdHome = platform === "darwin" ? String(getPasswdHome() || "").trim() : "";
+  const usePasswdHome = Boolean(!explicitConfig && !allowEnvHome && passwdHome && isAbsolute(passwdHome));
+  const homeDir = usePasswdHome ? passwdHome : String(getEnvHome() || passwdHome || "").trim();
+  const configPath = explicitConfig || join(homeDir, ".ladybox", "config.json");
+  const profileDir = dirname(configPath);
+  const stateDir = join(profileDir, "host-browser");
+
+  return {
+    homeDir,
+    configPath,
+    profileDir,
+    stateDir,
+    normalizeHome: usePasswdHome,
+  };
+}

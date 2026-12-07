@@ -1349,6 +1349,25 @@ enum CageShellPolicy {
         """
     }
 
+    static func notificationClickDispatchScript(project: String?, sessionId: String?) -> String? {
+        var payload: [String: String] = [:]
+        if let project = project?.trimmingCharacters(in: .whitespacesAndNewlines), !project.isEmpty {
+            payload["project"] = project
+        }
+        if let sessionId = sessionId?.trimmingCharacters(in: .whitespacesAndNewlines), !sessionId.isEmpty {
+            payload["sessionId"] = sessionId
+        }
+        guard !payload.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              var json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        json = json
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return "window.dispatchEvent(new CustomEvent(\"ladybox:notification-click\", { detail: \(json) }));"
+    }
+
     static func nativeDownloadDispatchScript(
         status: String,
         filename: String,
@@ -1584,10 +1603,10 @@ final class CageQuitDispatchGate {
 final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply, NSMenuItemValidation, UNUserNotificationCenterDelegate {
     private static let frameAutosaveName = "CageMainWindow"
     private static let appearanceDefaultsKey = "cage.windowAppearance"
-    private static let warmPaperLightHex = "#f5f4ed"
-    private static let warmPaperDarkHex = "#1f1e1d"
-    private static let warmPaperLight = NSColor(srgbRed: 245.0 / 255.0, green: 244.0 / 255.0, blue: 237.0 / 255.0, alpha: 1)
-    private static let warmPaperDark = NSColor(srgbRed: 31.0 / 255.0, green: 30.0 / 255.0, blue: 29.0 / 255.0, alpha: 1)
+    private static let defaultCanvasLightHex = "#ffffff"
+    private static let defaultCanvasDarkHex = "#09090b"
+    private static let defaultCanvasLight = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1)
+    private static let defaultCanvasDark = NSColor(srgbRed: 9.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, alpha: 1)
 
     private final class ActiveDownload {
         let download: WKDownload
@@ -2671,7 +2690,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         return NSApp.isActive && window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
     }
 
-    private func postNativeNotification(id: String, title: String, body: String) {
+    private func postNativeNotification(id: String, title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
         guard canUseUserNotifications else { return }
         let center = UNUserNotificationCenter.current()
         let deliver = {
@@ -2679,6 +2698,9 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             content.title = title
             content.body = body
             content.sound = .default
+            if !userInfo.isEmpty {
+                content.userInfo = userInfo
+            }
             let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
             center.add(request, withCompletionHandler: nil)
         }
@@ -2705,8 +2727,14 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let userInfo = response.notification.request.content.userInfo
+        let project = userInfo["project"] as? String
+        let sessionId = userInfo["session_id"] as? String
         DispatchQueue.main.async {
             self.showMainWindow()
+            if let script = CageShellPolicy.notificationClickDispatchScript(project: project, sessionId: sessionId) {
+                self.webView?.evaluateJavaScript(script, completionHandler: nil)
+            }
             completionHandler()
         }
     }
@@ -3099,8 +3127,8 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 lightHex = lightHex ?? single
             }
         }
-        let lightColor = Self.parseHexColor(lightHex)?.color ?? Self.warmPaperLight
-        let darkColor = Self.parseHexColor(darkHex)?.color ?? Self.warmPaperDark
+        let lightColor = Self.parseHexColor(lightHex)?.color ?? Self.defaultCanvasLight
+        let darkColor = Self.parseHexColor(darkHex)?.color ?? Self.defaultCanvasDark
 
         if translucent {
             backdrop.isHidden = false
@@ -3592,10 +3620,10 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             stored["translucent"] = translucent
             if variant == "dark" {
                 stored["darkBackground"] = background
-                if stored["lightBackground"] == nil { stored["lightBackground"] = Self.warmPaperLightHex }
+                if stored["lightBackground"] == nil { stored["lightBackground"] = Self.defaultCanvasLightHex }
             } else {
                 stored["lightBackground"] = background
-                if stored["darkBackground"] == nil { stored["darkBackground"] = Self.warmPaperDarkHex }
+                if stored["darkBackground"] == nil { stored["darkBackground"] = Self.defaultCanvasDarkHex }
             }
             UserDefaults.standard.set(stored, forKey: Self.appearanceDefaultsKey)
             applyAppearance(stored)
@@ -3864,6 +3892,29 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             }
             allowQuit = true
             NSApp.terminate(nil)
+        case "notify":
+            guard let rawId = body["id"] as? String,
+                  let rawTitle = body["title"] as? String,
+                  let rawBody = body["body"] as? String else {
+                replyHandler(nil, "通知参数无效")
+                return
+            }
+            let id = String(rawId.trimmingCharacters(in: .whitespacesAndNewlines).prefix(128))
+            let title = String(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(256))
+            let messageBody = String(rawBody.prefix(1024))
+            guard !id.isEmpty, !title.isEmpty else {
+                replyHandler(nil, "通知参数无效")
+                return
+            }
+            var userInfo: [AnyHashable: Any] = [:]
+            if let project = (body["project"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !project.isEmpty {
+                userInfo["project"] = project
+            }
+            if let sessionId = (body["session_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !sessionId.isEmpty {
+                userInfo["session_id"] = sessionId
+            }
+            postNativeNotification(id: id, title: title, body: messageBody, userInfo: userInfo)
+            replyHandler(true, nil)
         default:
             replyHandler(nil, "未知操作")
         }

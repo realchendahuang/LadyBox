@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -382,6 +383,85 @@ func TestClientCallWriteTimeoutUnblocksStalledTransport(t *testing.T) {
 	}
 	if client.Alive() {
 		t.Fatal("expected client to mark stream closed after write timeout")
+	}
+}
+
+func TestSafetyProbeAndUserEnvReadWorkbenchEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "environment")
+	content := "# managed by guest-env.sh\nTZ=America/Los_Angeles\nLANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\nWS_LANGUAGE=en-US\n"
+	if err := os.WriteFile(envFile, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevPath := workbenchEnvPath
+	workbenchEnvPath = envFile
+	t.Cleanup(func() { workbenchEnvPath = prevPath })
+
+	// Simulate early-boot systemd daemon whose own process env lacks TZ and LC_ALL.
+	t.Setenv("TZ", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LANG", "C.UTF-8")
+
+	res := handleSafetyProbe(context.Background(), SafetyProbeRequest{
+		Stage:    "environment",
+		Timezone: "America/Los_Angeles",
+	})
+	if res.TZ != "America/Los_Angeles" || res.Lang != "en_US.UTF-8" || res.LCAll != "en_US.UTF-8" {
+		t.Fatalf("expected workbench env values, got tz=%q lang=%q lc_all=%q", res.TZ, res.Lang, res.LCAll)
+	}
+	if res.UTCOffsetActual == nil || res.UTCOffsetExpected == nil || *res.UTCOffsetActual != *res.UTCOffsetExpected {
+		t.Fatalf("expected actual UTC offset to match expected for America/Los_Angeles, got actual=%v expected=%v", res.UTCOffsetActual, res.UTCOffsetExpected)
+	}
+
+	rawClock, err := dispatch(context.Background(), "clock.check", nil)
+	if err != nil {
+		t.Fatalf("clock.check failed: %v", err)
+	}
+	clockRes, ok := rawClock.(ClockCheckResult)
+	if !ok || clockRes.Timezone != "America/Los_Angeles" {
+		t.Fatalf("expected clock.check timezone from workbench env, got %+v", rawClock)
+	}
+
+	env := buildUserEnv(&user.User{Username: "dev", HomeDir: "/home/dev"}, "/bin/bash", true, false, nil)
+	got := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			got[k] = v
+		}
+	}
+	if got["TZ"] != "America/Los_Angeles" || got["LANG"] != "en_US.UTF-8" || got["LC_ALL"] != "en_US.UTF-8" {
+		t.Fatalf("expected switched user env to inherit /etc/workbench/environment, got %+v", got)
+	}
+}
+
+func TestObserveResolversReportsUnconfinedAddresses(t *testing.T) {
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "stub-resolv.conf")
+	upstream := filepath.Join(dir, "resolv.conf")
+	if err := os.WriteFile(stub, []byte("nameserver 127.0.0.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(upstream, []byte("nameserver 192.168.5.2\nnameserver 192.168.105.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prev := resolverConfPaths
+	resolverConfPaths = []string{stub, upstream}
+	t.Cleanup(func() { resolverConfPaths = prev })
+
+	obs := observeResolvers("192.168.105.1")
+	if obs.Confined == nil || *obs.Confined {
+		t.Fatalf("expected unconfined resolver observation, got %+v", obs)
+	}
+	if len(obs.Unconfined) != 1 || obs.Unconfined[0] != "192.168.5.2" {
+		t.Fatalf("expected unconfined=[192.168.5.2], got %+v", obs.Unconfined)
+	}
+
+	if err := os.WriteFile(upstream, []byte("nameserver 192.168.105.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clean := observeResolvers("192.168.105.1")
+	if clean.Confined == nil || !*clean.Confined || len(clean.Unconfined) != 0 {
+		t.Fatalf("expected confined resolver observation, got %+v", clean)
 	}
 }
 

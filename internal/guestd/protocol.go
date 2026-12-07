@@ -11,9 +11,10 @@ import (
 const ProtocolVersion = 1
 
 const (
-	CapExecV2          = "exec_v2"
-	CapFileWriteAtomic = "file.write_atomic"
-	CapMaintBridge     = "maintbridge"
+	CapExecV2            = "exec_v2"
+	CapFileWriteAtomic   = "file.write_atomic"
+	CapMaintBridge       = "maintbridge"
+	CapBrowserOpenBridge = "browseropenbridge"
 )
 
 // Request is one NDJSON RPC frame from host to guestd.
@@ -89,8 +90,9 @@ type SafetyProbeRequest struct {
 }
 
 type ResolverObservation struct {
-	Count    *int  `json:"count"`
-	Confined *bool `json:"confined"`
+	Count      *int     `json:"count"`
+	Confined   *bool    `json:"confined"`
+	Unconfined []string `json:"unconfined,omitempty"`
 }
 
 type NetworkObservation struct {

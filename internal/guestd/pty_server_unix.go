@@ -155,10 +155,12 @@ func buildUserEnv(u *user.User, shell string, switching bool, defaultTerm bool, 
 			}
 		}
 	} else {
-		// Preserve locale/timezone defaults from daemon environment without leaking
-		// root's HOME, USER, LOGNAME, XDG_RUNTIME_DIR, or credential variables.
+		// Preserve locale/timezone defaults from /etc/workbench/environment (or daemon
+		// environment) without leaking root's HOME, USER, LOGNAME, XDG_RUNTIME_DIR,
+		// or credential variables.
+		wbEnv := readWorkbenchEnv()
 		for _, keep := range []string{"LANG", "LC_ALL", "TZ"} {
-			if v := os.Getenv(keep); v != "" {
+			if v := guestEnvOrProcess(wbEnv, keep); v != "" {
 				envMap[keep] = v
 			}
 		}

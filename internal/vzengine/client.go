@@ -3,6 +3,7 @@
 package vzengine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -151,6 +152,68 @@ func SyncAccountRoutes(ctx context.Context, haSockPath string, routes []cage.Acc
 		return fmt.Errorf("sync account routes HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// DialEgressViaHASock opens a fail-closed outbound TCP tunnel through the
+// running vz-hostagent's AccountEgressRouter / EgressGate via POST /v1/egress/dial.
+func DialEgressViaHASock(ctx context.Context, haSockPath, accountID, target string) (net.Conn, error) {
+	sock := resolveHASockPath(haSockPath)
+	if sock == "" {
+		return nil, cage.ErrGateClosed
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil, errors.New("empty egress target")
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	raw, err := dialer.DialContext(ctx, "unix", sock)
+	if err != nil {
+		return nil, fmt.Errorf("connect ha.sock egress dial: %w", err)
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stopCancel()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = raw.SetDeadline(dl)
+	} else {
+		_ = raw.SetDeadline(time.Now().Add(20 * time.Second))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/egress/dial", nil)
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "ladybox-egress")
+	req.Header.Set("X-Target", target)
+	if id := strings.TrimSpace(accountID); id != "" {
+		req.Header.Set("X-Account-ID", id)
+	}
+	if err := req.Write(raw); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(raw)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		_ = raw.Close()
+		msg := strings.TrimSpace(string(body))
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return nil, fmt.Errorf("%w: %s", cage.ErrGateClosed, msg)
+		}
+		return nil, fmt.Errorf("egress dial %s rejected (%d): %s", target, resp.StatusCode, msg)
+	}
+	_ = resp.Body.Close()
+	_ = raw.SetDeadline(time.Time{})
+	if br.Buffered() == 0 {
+		return raw, nil
+	}
+	return newBufferedConn(raw, br, false), nil
 }
 
 // ReadPIDFile reads an integer PID from path and verifies the process is alive.

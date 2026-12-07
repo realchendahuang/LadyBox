@@ -229,6 +229,15 @@ func runHostAgent(homeDir, instName string) error {
 	var resMu sync.Mutex
 	var resourcesStopped bool
 	var startResourcesOnce sync.Once
+	var sessiondRecovering atomic.Bool
+	sshCfgPath := filepath.Join(instDir, SSHConfig)
+	recoverSessiond := func(recCtx context.Context) error {
+		if !sessiondRecovering.CompareAndSwap(false, true) {
+			return nil
+		}
+		defer sessiondRecovering.Store(false)
+		return ensureOrRecoverGuestSessiond(recCtx, machine.RPC(), sshCfgPath, logger)
+	}
 	startResources := func() {
 		if os.Getenv(cage.ConfigEnv) == "" {
 			return
@@ -239,12 +248,21 @@ func runHostAgent(homeDir, instName string) error {
 			if resourcesStopped {
 				return
 			}
+			readResources := newResilientGuestResourceReader(
+				ctx,
+				machine.RPC().ReadGuestResources,
+				recoverSessiond,
+				daemonResourceRecoverThreshold,
+				daemonResourceRecoverCooldown,
+				nil,
+				logger,
+			)
 			stopResources = cage.StartResourceManagerWithOptions(
 				ctx,
 				instDir,
 				uint64(cfg.MemoryBytes),
 				cfg.CPUs,
-				machine.RPC().ReadGuestResources,
+				readResources,
 				machine.SetMemoryTarget,
 				cage.WithCriticalCompactHook(newCriticalCompactHook(machine.RPC(), nil)),
 			)
@@ -314,12 +332,19 @@ func runHostAgent(homeDir, instName string) error {
 
 	if machine.Resumed() {
 		startResources()
-		go syncClockAfterResume(ctx, machine.RPC(), logger)
+		go func() {
+			rCtx, rCancel := context.WithTimeout(ctx, 35*time.Second)
+			if err := recoverSessiond(rCtx); err != nil && ctx.Err() == nil && logger != nil {
+				logger.Warn("guest ws-sessiond post-resume verification failed", "err", err)
+			}
+			rCancel()
+			syncClockAfterResume(ctx, machine.RPC(), logger)
+		}()
 		if cfg.DirectKernel {
 			go func() {
 				kCtx, kCancel := context.WithTimeout(ctx, 45*time.Second)
 				defer kCancel()
-				extractAndCacheGuestKernel(kCtx, homeDir, instDir, cfg, machine.RPC(), filepath.Join(instDir, SSHConfig), false, logger)
+				extractAndCacheGuestKernel(kCtx, homeDir, instDir, cfg, machine.RPC(), sshCfgPath, false, logger)
 			}()
 		}
 	} else {
@@ -506,6 +531,48 @@ func registerDaemonRoutesWithGates(
 		}
 	})
 
+	// 3b. Fail-closed host embedded browser outbound tunnel via AccountEgressRouter / EgressGate.
+	mux.HandleFunc("/v1/egress/dial", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		target := strings.TrimSpace(r.Header.Get("X-Target"))
+		accountID := strings.TrimSpace(r.Header.Get("X-Account-ID"))
+		if target == "" {
+			writeErr(w, http.StatusBadRequest, "missing X-Target header")
+			return
+		}
+		router := netstack.AccountRouter()
+		if router == nil {
+			writeErr(w, http.StatusServiceUnavailable, cage.ErrGateClosed.Error())
+			return
+		}
+		dialCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		upstreamConn, err := router.DialAccountHostContext(dialCtx, accountID, "tcp", target)
+		cancel()
+		if err != nil {
+			if errors.Is(err, cage.ErrGateClosed) {
+				writeErr(w, http.StatusServiceUnavailable, err.Error())
+				return
+			}
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			_ = upstreamConn.Close()
+			writeErr(w, http.StatusInternalServerError, "hijacking unsupported")
+			return
+		}
+		clientConn, bufRW, hjErr := hj.Hijack()
+		if hjErr != nil {
+			_ = upstreamConn.Close()
+			return
+		}
+		serveHijackedRelayWithUpgrade(clientConn, bufRW, upstreamConn, "ladybox-egress")
+	})
+
 	// 4. VZ status, native Suspend (SaveMachineState), and graceful Stop.
 	mux.HandleFunc("/v1/vz/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -643,9 +710,79 @@ func syncClockAfterResume(ctx context.Context, rpc *persistentVsockRPC, logger *
 }
 
 const (
-	daemonCriticalCompactCooldown = 30 * time.Second
-	daemonCriticalCompactTimeout  = 2 * time.Second
+	daemonCriticalCompactCooldown  = 30 * time.Second
+	daemonCriticalCompactTimeout   = 2 * time.Second
+	daemonResourceRecoverThreshold = 3
+	daemonResourceRecoverCooldown  = 45 * time.Second
+	daemonResourceRecoverTimeout   = 35 * time.Second
 )
+
+// newResilientGuestResourceReader wraps readFn so that consecutive resource probe
+// failures (e.g. if guest ws-sessiond exited or stalled) asynchronously trigger
+// recoverFn with cooldown gating while keeping probe calls non-blocking.
+func newResilientGuestResourceReader(
+	parent context.Context,
+	readFn func(ctx context.Context, probeScript string) ([]byte, error),
+	recoverFn func(ctx context.Context) error,
+	threshold int,
+	cooldown time.Duration,
+	nowFn func() time.Time,
+	logger *slog.Logger,
+) func(ctx context.Context, probeScript string) ([]byte, error) {
+	if threshold <= 0 {
+		threshold = daemonResourceRecoverThreshold
+	}
+	if cooldown <= 0 {
+		cooldown = daemonResourceRecoverCooldown
+	}
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	var (
+		mu             sync.Mutex
+		consecutiveErr int
+		recovering     bool
+		lastRecoverAt  time.Time
+	)
+	return func(ctx context.Context, probeScript string) ([]byte, error) {
+		data, err := readFn(ctx, probeScript)
+		if err == nil {
+			mu.Lock()
+			consecutiveErr = 0
+			mu.Unlock()
+			return data, nil
+		}
+		if recoverFn == nil || parent.Err() != nil {
+			return nil, err
+		}
+		now := nowFn()
+		shouldRecover := false
+		mu.Lock()
+		consecutiveErr++
+		if consecutiveErr >= threshold && !recovering && (lastRecoverAt.IsZero() || now.Sub(lastRecoverAt) >= cooldown) {
+			recovering = true
+			lastRecoverAt = now
+			shouldRecover = true
+		}
+		mu.Unlock()
+
+		if shouldRecover {
+			go func() {
+				defer func() {
+					mu.Lock()
+					recovering = false
+					mu.Unlock()
+				}()
+				recCtx, recCancel := context.WithTimeout(parent, daemonResourceRecoverTimeout)
+				defer recCancel()
+				if recErr := recoverFn(recCtx); recErr != nil && parent.Err() == nil && logger != nil {
+					logger.Warn("guest ws-sessiond automatic recovery failed", "err", recErr)
+				}
+			}()
+		}
+		return nil, err
+	}
+}
 
 func newCriticalCompactHook(rpc *persistentVsockRPC, nowFn func() time.Time) func(context.Context) error {
 	if nowFn == nil {

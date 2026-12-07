@@ -188,6 +188,7 @@ func (b *VsockBridge) Dial(ctx context.Context, port uint32) (net.Conn, error) {
 var defaultReverseVsockPorts = []uint32{
 	VsockPortHostBridge,
 	VsockPortMaintBridge,
+	VsockPortBrowserOpen,
 }
 
 // StartReverseListener starts listening on VsockPortHostBridge (18970) and
@@ -581,20 +582,24 @@ func (b *VsockBridge) HandleConnectHTTP(w http.ResponseWriter, r *http.Request) 
 }
 
 func serveHijackedRelay(clientConn net.Conn, bufRW *bufio.ReadWriter, vsockConn net.Conn) {
-	defer clientConn.Close()
-	defer vsockConn.Close()
+	serveHijackedRelayWithUpgrade(clientConn, bufRW, vsockConn, "ladybox-vsock")
+}
 
-	_, _ = bufRW.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+func serveHijackedRelayWithUpgrade(clientConn net.Conn, bufRW *bufio.ReadWriter, upstreamConn net.Conn, protocol string) {
+	defer clientConn.Close()
+	defer upstreamConn.Close()
+
+	_, _ = bufRW.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + protocol + "\r\n\r\n")
 	if err := bufRW.Flush(); err != nil {
 		return
 	}
 	// Drain any buffered bytes sent by the client right after the upgrade request.
 	if n := bufRW.Reader.Buffered(); n > 0 {
-		if _, err := io.CopyN(vsockConn, bufRW.Reader, int64(n)); err != nil {
+		if _, err := io.CopyN(upstreamConn, bufRW.Reader, int64(n)); err != nil {
 			return
 		}
 	}
-	pipeBidirectional(clientConn, vsockConn)
+	pipeBidirectional(clientConn, upstreamConn)
 }
 
 const vsockCopyBufferSize = 128 << 10 // 128 KiB pooled relay buffer

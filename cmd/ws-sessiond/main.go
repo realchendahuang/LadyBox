@@ -11,9 +11,12 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/sylvinus/agent-vm/internal/guestd"
 )
+
+const daemonShutdownTimeout = 3 * time.Second
 
 func main() {
 	stdio := flag.Bool("stdio", false, "Serve NDJSON RPC over stdin/stdout")
@@ -23,15 +26,16 @@ func main() {
 	vsockPTY := flag.Uint("vsock-pty", 0, "Serve interactive PTY sessions over AF_VSOCK port (e.g. 9003)")
 	vsockBridge := flag.Uint("vsock-hostbridge", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host HostBridge (e.g. 18970)")
 	vsockMaintBridge := flag.Uint("vsock-maintbridge", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host MaintBridge (e.g. 18961)")
+	vsockBrowserOpen := flag.Uint("vsock-browseropen", 0, "Forward guest 127.0.0.1:<port> over AF_VSOCK to host browser-open bridge (e.g. 18971)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	// Native AF_VSOCK daemon mode (systemd ws-sessiond.service).
-	if *vsockRPC > 0 || *vsockDial > 0 || *vsockPTY > 0 || *vsockBridge > 0 || *vsockMaintBridge > 0 {
+	if *vsockRPC > 0 || *vsockDial > 0 || *vsockPTY > 0 || *vsockBridge > 0 || *vsockMaintBridge > 0 || *vsockBrowserOpen > 0 {
 		var wg sync.WaitGroup
-		errCh := make(chan error, 5)
+		errCh := make(chan error, 6)
 		if *vsockRPC > 0 {
 			wg.Add(1)
 			go func() {
@@ -64,7 +68,7 @@ func main() {
 			go func() {
 				defer wg.Done()
 				if err := guestd.ServeVsockHostBridge(ctx, int(*vsockBridge), uint32(*vsockBridge)); err != nil && ctx.Err() == nil {
-					errCh <- fmt.Errorf("vsock-hostbridge: %w", err)
+					fmt.Fprintf(os.Stderr, "vsock-hostbridge: %v\n", err)
 				}
 			}()
 		}
@@ -73,7 +77,16 @@ func main() {
 			go func() {
 				defer wg.Done()
 				if err := guestd.ServeVsockHostBridge(ctx, int(*vsockMaintBridge), uint32(*vsockMaintBridge)); err != nil && ctx.Err() == nil {
-					errCh <- fmt.Errorf("vsock-maintbridge: %w", err)
+					fmt.Fprintf(os.Stderr, "vsock-maintbridge: %v\n", err)
+				}
+			}()
+		}
+		if *vsockBrowserOpen > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := guestd.ServeVsockHostBridge(ctx, int(*vsockBrowserOpen), uint32(*vsockBrowserOpen)); err != nil && ctx.Err() == nil {
+					fmt.Fprintf(os.Stderr, "vsock-browseropen: %v\n", err)
 				}
 			}()
 		}
@@ -82,12 +95,25 @@ func main() {
 			wg.Wait()
 			close(done)
 		}()
+		waitShutdown := func(exitCode int) {
+			stop()
+			select {
+			case <-done:
+			case <-time.After(daemonShutdownTimeout):
+				fmt.Fprintln(os.Stderr, "ws-sessiond: graceful shutdown timed out; forcing exit")
+			}
+			if exitCode != 0 {
+				os.Exit(exitCode)
+			}
+		}
 		select {
 		case err := <-errCh:
 			fmt.Fprintln(os.Stderr, err)
-			stop()
-			<-done
-			os.Exit(1)
+			waitShutdown(1)
+			return
+		case <-ctx.Done():
+			waitShutdown(0)
+			return
 		case <-done:
 			return
 		}

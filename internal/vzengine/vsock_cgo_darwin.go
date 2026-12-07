@@ -22,8 +22,10 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime/cgo"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -41,7 +43,7 @@ type vsockFDResult struct {
 }
 
 //export vzVsockConnectCallback
-func vzVsockConnectCallback(handle C.uintptr_t, dupFD C.int, errCStr *C.char) {
+func vzVsockConnectCallback(handle C.uintptr_t, dupFD C.int, posixErrno C.int, errCStr *C.char) {
 	var errMsg string
 	if errCStr != nil {
 		errMsg = C.GoString(errCStr)
@@ -61,10 +63,19 @@ func vzVsockConnectCallback(handle C.uintptr_t, dupFD C.int, errCStr *C.char) {
 
 	var err error
 	if fd < 0 {
-		if errMsg == "" {
-			errMsg = "vsock connect failed"
+		if posixErrno > 0 {
+			errno := syscall.Errno(posixErrno)
+			if errMsg != "" {
+				err = fmt.Errorf("%s: %w", errMsg, errno)
+			} else {
+				err = errno
+			}
+		} else {
+			if errMsg == "" {
+				errMsg = "vsock connect failed"
+			}
+			err = errors.New(errMsg)
 		}
-		err = errors.New(errMsg)
 	}
 
 	st.mu.Lock()
