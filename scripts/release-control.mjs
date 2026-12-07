@@ -12,7 +12,7 @@ import { prepareReleaseAssets } from './prepare-release-assets.mjs';
 export const versionPaths = ['VERSION', 'ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json'];
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const shaPattern = /^[0-9a-f]{40}$/;
-const platforms = ['macos', 'windows', 'linux'];
+const platforms = ['macos'];
 
 function checkContext(context) {
   if (context.repository !== 'realchendahuang/LadyBox' || !shaPattern.test(context.sourceSha) || !/^\d+$/.test(context.runId) || context.defaultBranch !== 'main') {
@@ -154,8 +154,8 @@ export async function assembleRelease({ directory, output, version, commitSha, a
     }
   }
   const result = await assemble({ inputs: platforms.map(platform => join(directory, platform)), output });
-  const required = [`LadyBox-${version}-macos-arm64.dmg`, `LadyBox-${version}-windows-amd64-setup.exe`, `LadyBox-${version}-linux-amd64.deb`];
-  if (result.version !== version || required.some(name => !result.assets.includes(name))) throw new Error('All three verified platform installers are required.');
+  const required = [`LadyBox-${version}-macos-arm64.dmg`];
+  if (result.version !== version || required.some(name => !result.assets.includes(name))) throw new Error('The verified Apple Silicon macOS installer is required.');
   return result;
 }
 
@@ -218,8 +218,8 @@ export async function publishRelease({ api, upload, promote, root, files, ...con
     const notes = customNotes ? { body: customNotes } : await api('POST', `${base}/releases/generate-notes`, { tag_name: `v${context.version}`, target_commitish: context.commitSha });
     release = await api('POST', `${base}/releases`, {
       tag_name: `v${context.version}`, target_commitish: context.commitSha,
-      name: `Cage ${context.version}`, draft: true, prerelease: context.version.includes('-'),
-      body: `${marker(context)}\n\n${notes.body || ''}${customNotes ? '' : `\n\nThree platform builds, package verification and automated checks completed for ${context.commitSha}. Hardware virtualization and real Claude account acceptance are separate checks; see the platform guides.`}`,
+      name: `LadyBox ${context.version}`, draft: true, prerelease: context.version.includes('-'),
+      body: `${marker(context)}\n\n${notes.body || ''}${customNotes ? '' : `\n\nApple Silicon macOS build, package verification and automated checks completed for ${context.commitSha}. Hardware virtualization and real Claude account acceptance are separate checks; see the guide.`}`,
     });
   }
   const assets = await api('GET', `${base}/releases/${release.id}/assets?per_page=100`);

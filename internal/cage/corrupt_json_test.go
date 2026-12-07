@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -73,24 +72,22 @@ func TestIsCorruptJSONAndQuarantine(t *testing.T) {
 		t.Fatalf("quarantined backup lost private permissions: %v", err)
 	}
 	// Symbolic link must never be quarantined and its target must remain untouched.
-	if runtime.GOOS != "windows" {
-		symTarget := filepath.Join(dir, "real-target.json")
-		if err := os.WriteFile(symTarget, []byte(`{"ok":true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		symPath := filepath.Join(dir, "link.json")
-		if err := os.Symlink(symTarget, symPath); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := QuarantineCorruptJSON(symPath); err == nil {
-			t.Fatal("symlink path was quarantined")
-		}
-		if _, err := os.Lstat(symPath); err != nil {
-			t.Fatalf("symlink was unexpectedly removed: %v", err)
-		}
-		if raw, err := os.ReadFile(symTarget); err != nil || string(raw) != `{"ok":true}` {
-			t.Fatalf("symlink target was altered: %q %v", raw, err)
-		}
+	symTarget := filepath.Join(dir, "real-target.json")
+	if err := os.WriteFile(symTarget, []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symPath := filepath.Join(dir, "link.json")
+	if err := os.Symlink(symTarget, symPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := QuarantineCorruptJSON(symPath); err == nil {
+		t.Fatal("symlink path was quarantined")
+	}
+	if _, err := os.Lstat(symPath); err != nil {
+		t.Fatalf("symlink was unexpectedly removed: %v", err)
+	}
+	if raw, err := os.ReadFile(symTarget); err != nil || string(raw) != `{"ok":true}` {
+		t.Fatalf("symlink target was altered: %q %v", raw, err)
 	}
 	// QuarantineCorruptJSONFile must not clobber a newly written replacement file (SameFile guard).
 	racePath := filepath.Join(dir, "race.json")

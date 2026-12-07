@@ -25,8 +25,8 @@ describe("WorkbenchDialogs", () => {
     );
 
     const confirmBtn = screen.getByRole("button", { name: "永久删除" });
-    expect(confirmBtn.className).toContain("bg-danger");
-    expect(confirmBtn.className).not.toContain("bg-button");
+    expect(confirmBtn.className).toContain("--tone-danger-solid");
+    expect(confirmBtn.className).not.toContain("--tone-primary");
   });
 
   it("renders standard primary button when confirm dialog omits danger", () => {
@@ -45,7 +45,7 @@ describe("WorkbenchDialogs", () => {
     );
 
     const confirmBtn = screen.getByRole("button", { name: "确认" });
-    expect(confirmBtn.className).toContain("bg-button");
-    expect(confirmBtn.className).not.toContain("bg-danger");
+    expect(confirmBtn.className).toContain("--tone-primary");
+    expect(confirmBtn.className).not.toContain("--tone-danger-solid");
   });
 });

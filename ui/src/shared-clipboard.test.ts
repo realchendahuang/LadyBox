@@ -83,7 +83,7 @@ function createFixture({ available = true }: { available?: boolean } = {}) {
     data: JSON.stringify({
       hello: {
         version: 1,
-        os: "windows",
+        os: "linux",
         session: "fixture-session",
         formats: ["text", "png", "files"],
         available,
@@ -265,7 +265,7 @@ describe("shared-clipboard", () => {
           f.guest({
             hello: {
               version: 1,
-              os: "windows",
+              os: "linux",
               session: transition === "lock" ? "fixture-session" : "next-session",
               formats: ["text", "png", "files"],
               available: transition !== "lock",
@@ -341,7 +341,7 @@ describe("shared-clipboard", () => {
       f.guest({
         hello: {
           version: 1,
-          os: "windows",
+          os: "linux",
           session: "unlocked-session",
           formats: ["text", "png", "files"],
           available: true,
@@ -371,7 +371,7 @@ describe("shared-clipboard", () => {
       f.guest({
         hello: {
           version: 1,
-          os: "windows",
+          os: "linux",
           session: "locked",
           formats: ["text", "png", "files"],
           available: false,
@@ -394,7 +394,7 @@ describe("shared-clipboard", () => {
       f.guest({
         hello: {
           version: 1,
-          os: "windows",
+          os: "linux",
           session: "restarted-gui",
           formats: ["text", "png", "files"],
           available: true,
@@ -427,7 +427,7 @@ describe("shared-clipboard", () => {
           f.guest({
             hello: {
               version: 1,
-              os: "windows",
+              os: "linux",
               session: transition === "lock" ? "fixture-session" : "next-session",
               formats: ["text", "png", "files"],
               available: transition !== "lock",
@@ -545,7 +545,7 @@ describe("shared-clipboard", () => {
     const hello = {
       hello: {
         version: 1,
-        os: "darwin",
+        os: "linux",
         session: "gui-a",
         available: true,
         formats: ["text", "png", "files"],
@@ -659,7 +659,7 @@ describe("shared-clipboard", () => {
         data: JSON.stringify({
           hello: {
             version: 1,
-            os: "darwin",
+            os: "linux",
             session: "s1",
             formats: ["text", "png", "files"],
             available: true,

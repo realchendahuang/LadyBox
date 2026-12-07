@@ -20,9 +20,8 @@ type controllerPortRecord struct {
 }
 
 // ListenController keeps the workbench origin stable because the origin scopes
-// cookies and browser storage. Windows can reserve whole port blocks for
-// Hyper-V, WSL, or container networking; if all preferred ports are occupied,
-// it falls back to a remembered ephemeral port or allocates and persists one.
+// cookies and browser storage. If all preferred ports are occupied, it falls
+// back to a remembered ephemeral port or allocates and persists one.
 func ListenController(profile string) (net.Listener, int, error) {
 	for port := controllerFirstPort; port < controllerFirstPort+controllerPortCount; port++ {
 		if listener, err := listenLoopback(port); err == nil {

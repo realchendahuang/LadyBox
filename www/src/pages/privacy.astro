@@ -1,5 +1,6 @@
 ---
-import '@fontsource-variable/inter';
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import '../styles/cage.css';
 import GoogleAnalytics from '../components/GoogleAnalytics.astro';
 const base = import.meta.env.BASE_URL;
@@ -11,8 +12,8 @@ const base = import.meta.env.BASE_URL;
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <GoogleAnalytics />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#1a1918" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#edf1f8" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#06070c" media="(prefers-color-scheme: dark)" />
   <title>网站统计与隐私 · LadyBox</title>
   <link rel="canonical" href={new URL(`${base}privacy/`, Astro.site)} />
   <link rel="icon" href={`${base}cage-icon.png`} />

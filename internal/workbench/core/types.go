@@ -82,15 +82,56 @@ type Job struct {
 
 // Preferences stores user-configurable workbench behavior outside network config.
 type Preferences struct {
-	BalancedDisplay        bool   `json:"balanced_display"`
-	LockStandardResolution bool   `json:"lock_standard_resolution"`
-	Workspace              string `json:"workspace"`
-	BrowserHomeURL         string `json:"browser_home_url"`
-	ClaudeTerminalCommand  string `json:"claude_terminal_command"`
-	Keyboard               string `json:"keyboard"`
-	Clock12Hour            bool   `json:"clock_12_hour"`
-	AutoTimezone           bool   `json:"auto_timezone"`
-	BlockHostingASN        bool   `json:"block_hosting_asn"`
+	BalancedDisplay         bool   `json:"balanced_display"`
+	LockStandardResolution  bool   `json:"lock_standard_resolution"`
+	IdleSuspendMinutes      int    `json:"idle_suspend_minutes,omitempty"`
+	Workspace               string `json:"workspace"`
+	BrowserHomeURL          string `json:"browser_home_url"`
+	ClaudeTerminalCommand   string `json:"claude_terminal_command"`
+	Keyboard                string `json:"keyboard"`
+	Clock12Hour             bool   `json:"clock_12_hour"`
+	AutoTimezone            bool   `json:"auto_timezone"`
+	AutoBrowserLanguage     bool   `json:"auto_browser_language,omitempty"`
+	BlockHostingASN         bool   `json:"block_hosting_asn"`
+	QuitBehavior            string `json:"quit_behavior,omitempty"`
+	NotifyWaitingPermission *bool  `json:"notify_waiting_permission,omitempty"`
+	NotifyCompleted         *bool  `json:"notify_completed,omitempty"`
+	AutoStartEnvironment    bool   `json:"auto_start_environment,omitempty"`
+	DefaultIdeMode          string `json:"default_ide_mode,omitempty"`
+}
+
+// EffectiveQuitBehavior returns the normalized quit policy ("ask", "stop", or "keep").
+func (p Preferences) EffectiveQuitBehavior() string {
+	switch strings.TrimSpace(p.QuitBehavior) {
+	case "stop", "keep":
+		return strings.TrimSpace(p.QuitBehavior)
+	default:
+		return "ask"
+	}
+}
+
+// EffectiveDefaultIdeMode returns the normalized default workspace mode ("pure" or "ide").
+func (p Preferences) EffectiveDefaultIdeMode() string {
+	if strings.TrimSpace(p.DefaultIdeMode) == "ide" {
+		return "ide"
+	}
+	return "pure"
+}
+
+// EffectiveNotifyWaitingPermission returns whether waiting-permission notifications are enabled (default true).
+func (p Preferences) EffectiveNotifyWaitingPermission() bool {
+	if p.NotifyWaitingPermission == nil {
+		return true
+	}
+	return *p.NotifyWaitingPermission
+}
+
+// EffectiveNotifyCompleted returns whether reply-completed notifications are enabled (default true).
+func (p Preferences) EffectiveNotifyCompleted() bool {
+	if p.NotifyCompleted == nil {
+		return true
+	}
+	return *p.NotifyCompleted
 }
 
 // EffectiveClaudeTerminalCommand returns the trimmed launcher command, defaulting to "claude".
@@ -124,6 +165,14 @@ type Location struct {
 	IP                       string    `json:"ip"`
 	Country                  string    `json:"country"`
 	CountryCode              string    `json:"country_code"`
+	RIRCountry               string    `json:"rir_country,omitempty"`
+	NativeIP                 *bool     `json:"native_ip,omitempty"`
+	RiskScore                *int      `json:"risk_score,omitempty"`
+	IsDatacenter             bool      `json:"is_datacenter,omitempty"`
+	IsProxy                  bool      `json:"is_proxy,omitempty"`
+	IsVPN                    bool      `json:"is_vpn,omitempty"`
+	IsMobile                 bool      `json:"is_mobile,omitempty"`
+	IntelSource              string    `json:"intel_source,omitempty"`
 	Region                   string    `json:"region"`
 	RegionCode               string    `json:"region_code,omitempty"`
 	SuggestedLocale          string    `json:"suggested_locale,omitempty"`
@@ -151,9 +200,8 @@ type GuestCredentials struct {
 
 // StorageRecoveryView describes whether environment storage recovery is required.
 type StorageRecoveryView struct {
-	Required      bool   `json:"required"`
-	Error         string `json:"error,omitempty"`
-	RepairAllowed bool   `json:"repair_allowed"`
+	Required bool   `json:"required"`
+	Error    string `json:"error,omitempty"`
 }
 
 // EmbeddedAssets holds embedded helper scripts and prompt templates owned by

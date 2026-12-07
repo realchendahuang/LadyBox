@@ -16,17 +16,16 @@ export class BootstrapError extends Error {
 const fail = (code, message, next = 'plan') => { throw new BootstrapError(code, message, next); };
 
 export function parseArgs(args) {
-  const options = { action: 'plan', platform: `${process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}`, version: '', destination: '', allowUnsigned: false };
+  const options = { action: 'plan', platform: `${process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}`, version: '', destination: '' };
   if (args[0] && !args[0].startsWith('--')) options.action = args.shift();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
-    if (flag === '--allow-unsigned') { options.allowUnsigned = true; continue; }
-    if (!['--platform', '--version', '--destination'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) fail('invalid_input', 'Usage: agent-bootstrap.mjs plan|download [--version TAG] [--platform darwin-arm64|win32-amd64|linux-amd64] [--destination ABSOLUTE_DIRECTORY] [--allow-unsigned]');
+    if (!['--platform', '--version', '--destination'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) fail('invalid_input', 'Usage: agent-bootstrap.mjs plan|download [--version TAG] [--platform darwin-arm64] [--destination ABSOLUTE_DIRECTORY]');
     options[flag.slice(2)] = args[++i];
   }
   if (!['plan', 'download'].includes(options.action)) fail('invalid_input', 'Action must be plan or download.');
-  if (!['darwin-arm64', 'win32-amd64', 'linux-amd64'].includes(options.platform)) fail('unsupported_platform', 'No desktop package is selected for this platform. Read the platform guide.');
-  if (options.version && !/^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(options.version)) fail('invalid_input', 'Use an explicit release tag such as v0.1.6-alpha-preview.');
+  if (options.platform !== 'darwin-arm64') fail('unsupported_platform', 'LadyBox currently supports Apple Silicon macOS (darwin-arm64) only. Read https://ladybox.chendahuang.com/docs/installation/');
+  if (options.version && !/^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(options.version)) fail('invalid_input', 'Use an explicit release tag such as v0.1.8.');
   if (options.version && !options.version.startsWith('v')) options.version = `v${options.version}`;
   if (options.action === 'download' && !isAbsolute(options.destination)) fail('invalid_input', 'download requires --destination with an absolute directory path.');
   return options;
@@ -67,21 +66,14 @@ export function selectAsset(release, options) {
   const tag = release.tag_name;
   if (!/^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(tag) || release.draft || (options.version && tag !== options.version)) fail('invalid_release', 'Release tag does not match the requested published release.');
   const version = tag.slice(1);
-  const suffix = { 'darwin-arm64': 'macos-arm64.dmg', 'linux-amd64': 'linux-amd64.deb', 'win32-amd64': 'windows-amd64-setup.exe' }[options.platform];
-  let asset = release.assets?.find(a => a.name === `LadyBox-${version}-${suffix}`);
-  let unsigned = false;
-  if (!asset && options.platform === 'win32-amd64') {
-    asset = release.assets?.find(a => a.name === `LadyBox-${version}-windows-amd64-setup-unsigned.exe`);
-    if (asset && !options.allowUnsigned) fail('unsigned_package_requires_consent', 'Only an unsigned Windows preview is available. Ask the user before selecting it with --allow-unsigned.', 'user_decision');
-    unsigned = !!asset;
-  }
+  const asset = release.assets?.find(a => a.name === `LadyBox-${version}-macos-arm64.dmg`);
   const sums = release.assets?.find(a => a.name === 'SHA256SUMS');
-  if (!asset || !sums) fail('asset_unavailable', 'This release has no matching package and checksum manifest. Choose a published release containing both.');
+  if (!asset || !sums) fail('asset_unavailable', 'This release has no matching macOS ARM64 package and checksum manifest. Choose a published release containing both.');
   if (!Number.isSafeInteger(asset.size) || asset.size <= 0) fail('invalid_release', 'The package has no valid published size.');
   for (const item of [asset, sums]) {
     if (item.browser_download_url !== `https://github.com/${repo}/releases/download/${tag}/${item.name}`) fail('invalid_release', 'Unexpected release asset origin.');
   }
-  return { asset, sums, unsigned, tag, version };
+  return { asset, sums, tag, version };
 }
 
 export function checksumFor(manifest, name) {
@@ -96,47 +88,21 @@ export async function makePlan(options, fetchImpl = fetch) {
   try { release = JSON.parse(await boundedText(releaseURL, fetchImpl)); } catch (error) { if (error instanceof BootstrapError) throw error; fail('invalid_release', 'Could not read public release metadata.'); }
   const selected = selectAsset(release, options);
   const sha256 = checksumFor(await boundedText(selected.sums.browser_download_url, fetchImpl), selected.asset.name);
-  const cliCandidates = {
-    'darwin-arm64': [
-      '/Applications/LadyBox.app/Contents/Resources/cage',
-      '~/Applications/LadyBox.app/Contents/Resources/cage',
-    ],
-    'linux-amd64': ['/usr/bin/ladybox', '/usr/bin/claude-cage'],
-    'win32-amd64': [
-      'D:\\LadyBox\\resources\\cage.exe',
-      '%LOCALAPPDATA%\\Programs\\LadyBox\\resources\\cage.exe',
-    ],
-  }[options.platform];
+  const cliCandidates = [
+    '/Applications/LadyBox.app/Contents/Resources/cage',
+    '~/Applications/LadyBox.app/Contents/Resources/cage',
+  ];
   const cli = cliCandidates[0];
   const installation = {
-    'darwin-arm64': {
-      guide: 'https://realchendahuang.github.io/docs/installation/',
-      steps: [
-        'Check codesign and spctl on the mounted LadyBox.app. Preserve macOS Gatekeeper checks.',
-        'For an update, save work and stop LadyBox through its existing UI before replacing app files.',
-        'Mount the verified DMG read-only with hdiutil attach -readonly -nobrowse. Copy LadyBox.app to /Applications (or ~/Applications for user-scoped installs) using the installation guide; eject the mounted volume.',
-        'Verify the installed CLI with /Applications/LadyBox.app/Contents/Resources/cage version and doctor (or ~/Applications/LadyBox.app/Contents/Resources/cage for user-scoped builds), then launch LadyBox or use real CLI commands (up, stop, status, info, name, list, doctor, serve).',
-      ],
-    },
-    'linux-amd64': {
-      guide: 'https://realchendahuang.github.io/docs/installation/',
-      argv: ['sudo', 'apt-get', 'install', '--', '<downloaded_absolute_path>'],
-      steps: [
-        'Save work and stop LadyBox before an update. Run the package manager in the user-approved privilege context (the .deb package name is claude-cage).',
-        'Verify the installed CLI with /usr/bin/ladybox version and doctor (compatible alias: /usr/bin/claude-cage). The name cage belongs to a different Linux program.',
-      ],
-    },
-    'win32-amd64': {
-      guide: 'https://realchendahuang.github.io/docs/installation/',
-      argv: ['<downloaded_absolute_path>', '/S'],
-      steps: [
-        'Save work and stop LadyBox before an update. Inspect Get-AuthenticodeSignature on signed packages.',
-        'Run the installer in the user-approved context; system security prompts require the user.',
-        'Default CLI: D:\\LadyBox\\resources\\cage.exe when a local fixed D: drive exists, otherwise %LOCALAPPDATA%\\Programs\\LadyBox\\resources\\cage.exe (honor any custom or previously registered InstallLocation). Verify with <CLI> version and doctor, then launch LadyBox or use real CLI commands (up, stop, status, info, name, list, doctor, serve).',
-      ],
-    },
-  }[options.platform];
-  return { protocol, status: 'planned', release: selected.tag, release_url: `https://github.com/${repo}/releases/tag/${selected.tag}`, platform: options.platform, asset: selected.asset.name, url: selected.asset.browser_download_url, size: selected.asset.size, sha256, unsigned: selected.unsigned, cli, cli_candidates: cliCandidates, installation, data_policy: 'Preserve ~/.ladybox, user projects and persistent VM disks. Downloads and application files are separate from profile data.' };
+    guide: 'https://ladybox.chendahuang.com/docs/installation/',
+    steps: [
+      'Check codesign and spctl on the mounted LadyBox.app. Preserve macOS Gatekeeper checks.',
+      'For an update, save work and stop LadyBox through its existing UI before replacing app files.',
+      'Mount the verified DMG read-only with hdiutil attach -readonly -nobrowse. Copy LadyBox.app to /Applications (or ~/Applications for user-scoped installs) using the installation guide; eject the mounted volume.',
+      'Verify the installed CLI with /Applications/LadyBox.app/Contents/Resources/cage version and doctor (or ~/Applications/LadyBox.app/Contents/Resources/cage for user-scoped builds), then launch LadyBox or use real CLI commands (up, stop, status, info, name, list, doctor, serve).',
+    ],
+  };
+  return { protocol, status: 'planned', release: selected.tag, release_url: `https://github.com/${repo}/releases/tag/${selected.tag}`, platform: options.platform, asset: selected.asset.name, url: selected.asset.browser_download_url, size: selected.asset.size, sha256, cli, cli_candidates: cliCandidates, installation, data_policy: 'Preserve ~/.ladybox, user projects and persistent VM disks. Downloads and application files are separate from profile data.' };
 }
 
 export async function downloadPlan(plan, destination, fetchImpl = fetch) {
@@ -158,9 +124,7 @@ export async function downloadPlan(plan, destination, fetchImpl = fetch) {
     const path = join(destination, plan.asset);
     // link is exclusive: never truncate a prior download, application or data.
     await link(temp, path);
-    const installation = { ...plan.installation };
-    if (installation.argv) installation.argv = installation.argv.map(arg => arg === '<downloaded_absolute_path>' ? path : arg);
-    return { ...plan, status: 'downloaded', path, installation };
+    return { ...plan, status: 'downloaded', path, installation: { ...plan.installation } };
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
 

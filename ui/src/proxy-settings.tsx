@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, LoaderCircle, Server } from "lucide-react";
+import { Check, Globe2, LoaderCircle, Power, Server } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { useControlWSConnected } from "./api/control-ws";
@@ -32,7 +32,14 @@ import {
   TABS,
 } from "./features/proxy/types";
 import { SettingsSegmented } from "./features/settings/SettingsPrimitives";
-import { ERROR_BANNER, SECTION_TITLE, useActiveQueryClient } from "./panel-helpers";
+import {
+  BTN_PRIMARY,
+  BTN_QUIET,
+  ERROR_BANNER,
+  SECTION_TITLE,
+  STATUS_BADGE,
+  useActiveQueryClient,
+} from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import { useClientContextStore, useWorkbenchStore } from "./stores";
 import { useWindowVisibility } from "./window-visibility";
@@ -151,6 +158,9 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
 /** Manages proxy subscriptions, multi-hop chains, latency checks, live connections, and diagnostics. */
 export function ProxySettings({
   status,
+  setupProxy,
+  environmentBusy = false,
+  onStartEnvironment,
   autoTimezone = false,
   onApplied,
   onConfirm,
@@ -438,7 +448,7 @@ export function ProxySettings({
               : null;
         setNotice(
           importedSource
-            ? `已导入 ${importedSource.nodes.length} 个节点，跳过 ${importedSource.skipped?.length || 0} 个${importedSource.skipped?.length ? "；可在来源下查看跳过原因" : ""}`
+            ? `已导入 ${importedSource.nodes.length} 个节点${importedSource.skipped?.length ? `（跳过 ${importedSource.skipped.length} 个）` : ""}`
             : jobMessage || "已完成",
         );
         if (
@@ -528,7 +538,7 @@ export function ProxySettings({
         if (
           !(await onConfirm({
             title: "启用内置代理并重启环境？",
-            body: "首次启用或修改代理端口需要重启隔离环境，当前终端会结束。后续同端口切换节点时若时区不变，会保留终端进程。",
+            body: "首次启用代理需重启环境，当前终端会结束。",
             confirm: "启用并重启",
           }))
         ) {
@@ -538,7 +548,7 @@ export function ProxySettings({
         if (
           !(await onConfirm({
             title: "更换代理端口并重启环境？",
-            body: `独立代理端口将从 ${proxy.port} 调整为 ${nextPort}，应用更改需要重启隔离环境，当前终端会结束。`,
+            body: `端口将从 ${proxy.port} 改为 ${nextPort}，需重启环境生效。`,
             confirm: "应用并重启",
           }))
         ) {
@@ -548,7 +558,7 @@ export function ProxySettings({
         if (
           !(await onConfirm({
             title: "切换代理出口节点？",
-            body: "当前已开启「自动时区」。若新节点所在时区与隔离环境不同，系统将重启环境以同步时区，当前终端会结束；若同处一个时区则会保留终端进程。",
+            body: "已开启自动时区；跨时区切换将重启环境同步时区。",
             confirm: "确认切换",
           }))
         ) {
@@ -770,6 +780,48 @@ export function ProxySettings({
     ? TABS.filter(([id]) => id === "nodes" || id === "sources")
     : TABS;
 
+  const vmRunning = Boolean(status.vm_running);
+  const proxyReadyWhenStopped = !vmRunning && (Boolean(proxy.active) || setupProxy === false);
+  const proxyMissingWhenStopped = !vmRunning && !proxy.active && setupProxy === true;
+  const showSummaryCard = Boolean(
+    proxy.active || allNodes.length > 0 || proxyReadyWhenStopped || proxyMissingWhenStopped,
+  );
+  const summaryTitle = selected
+    ? `出口 · ${selected.name}`
+    : proxyReadyWhenStopped
+      ? "代理已就绪"
+      : proxyMissingWhenStopped && allNodes.length === 0
+        ? "未配置代理"
+        : "尚未选择出口节点";
+  const summaryMeta =
+    !initializing && (proxy.active || allNodes.length > 0)
+      ? [
+          proxy.active
+            ? vmRunning
+              ? proxy.running
+                ? "核心运行中"
+                : "核心未就绪"
+              : ""
+            : "待选定应用",
+          `端口 ${proxy.port}`,
+          proxy.active && status.location
+            ? `${status.location.ip}（${status.location.country}）`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  const badgePositive = Boolean(proxy.network_open || proxyReadyWhenStopped);
+  const badgeLabel = proxyReadyWhenStopped
+    ? selected
+      ? "代理已就绪"
+      : ""
+    : proxyMissingWhenStopped
+      ? allNodes.length > 0
+        ? "未配置代理"
+        : ""
+      : proxy.state_label || "";
+
   return (
     <div className="proxy-manager mb-2 [&_input[type='checkbox']]:accent-accent [&_input[type='radio']]:accent-accent">
       {!hideHeading && !initializing && (
@@ -778,49 +830,111 @@ export function ProxySettings({
         </div>
       )}
 
-      {(proxy.active || allNodes.length > 0) && (
-        <div className="proxy-summary flex items-center gap-3.5 px-5 py-4 border border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)] shadow-xs my-2 [&>svg]:flex-none [&>svg]:text-accent">
-          <Server size={16} strokeWidth={1.55} />
-          <div className="proxy-summary-main flex-1 min-w-0 flex items-baseline flex-wrap gap-x-2.5 gap-y-1">
-            <strong className="text-[14.5px] font-medium text-strong [overflow-wrap:anywhere]">
-              {selected ? `出口 · ${selected.name}` : "尚未选择出口节点"}
-            </strong>
-            {savedRoute.length > 1 && (
-              <span className="proxy-current-route text-xs text-muted [overflow-wrap:anywhere]">
-                链路：{savedRoute.map(routeName).join(" → ")}
+      {showSummaryCard && (
+        <div
+          role={!vmRunning && setupProxy !== undefined ? "status" : undefined}
+          className="proxy-summary tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 my-2"
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            {proxyMissingWhenStopped && allNodes.length === 0 ? (
+              <Globe2
+                size={16}
+                strokeWidth={1.5}
+                className="flex-none text-[var(--tone-accent,var(--dh-accent))]"
+                aria-hidden="true"
+              />
+            ) : proxyReadyWhenStopped && !selected ? (
+              <Check
+                size={16}
+                strokeWidth={1.5}
+                className="flex-none text-[var(--tone-success,var(--dh-success))]"
+                aria-hidden="true"
+              />
+            ) : (
+              <Server
+                size={16}
+                strokeWidth={1.5}
+                className="flex-none text-[var(--tone-ink,var(--dh-ink))]"
+                aria-hidden="true"
+              />
+            )}
+            <div className="proxy-summary-main flex-1 min-w-0 flex items-baseline flex-wrap gap-x-2.5 gap-y-1">
+              <strong className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))] [overflow-wrap:anywhere]">
+                {summaryTitle}
+              </strong>
+              {savedRoute.length > 1 && (
+                <span className="proxy-current-route text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] [overflow-wrap:anywhere]">
+                  链路：{savedRoute.map(routeName).join(" → ")}
+                </span>
+              )}
+              {summaryMeta && (
+                <span className="proxy-summary-meta text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums [overflow-wrap:anywhere]">
+                  {summaryMeta}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {badgeLabel && (
+              <span
+                className={`proxy-badge ${STATUS_BADGE} px-2.5 py-0.5 rounded-full ${
+                  badgePositive
+                    ? "online bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
+                    : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                }`}
+              >
+                {proxyReadyWhenStopped ? (
+                  <Check size={11} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                ) : (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      badgePositive
+                        ? "bg-[var(--tone-success,var(--dh-success))]"
+                        : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+                {badgeLabel}
               </span>
             )}
-            {!initializing && (
-              <span className="proxy-summary-meta text-xs text-muted tabular-nums [overflow-wrap:anywhere]">
-                {proxy.active ? (proxy.running ? "核心运行中" : "核心未就绪") : "待选定应用"} · 端口{" "}
-                {proxy.port}
-                {proxy.active && status.location
-                  ? ` · ${status.location.ip}（${status.location.country}）`
-                  : ""}
-              </span>
+            {proxyReadyWhenStopped && onStartEnvironment && (
+              <button
+                type="button"
+                className={`${BTN_PRIMARY} min-h-control-sm h-8 px-3.5 text-xs shrink-0`}
+                disabled={busy || environmentBusy}
+                onClick={() => void onStartEnvironment()}
+              >
+                <Power size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>立即启动环境</span>
+              </button>
+            )}
+            {proxyMissingWhenStopped && onStartEnvironment && (
+              <button
+                type="button"
+                className={`${BTN_QUIET} min-h-control-sm h-8 px-3 text-xs shrink-0`}
+                disabled={busy || environmentBusy}
+                onClick={() => void onStartEnvironment()}
+              >
+                <Power size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>直接启动离线环境</span>
+              </button>
             )}
           </div>
-          <span
-            className={`proxy-badge px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap border ${
-              proxy.network_open
-                ? "online text-success bg-[color-mix(in_srgb,var(--success)_12%,transparent)] border-[color-mix(in_srgb,var(--success)_25%,transparent)]"
-                : "bg-chrome-dark/70 text-muted border-ds-hairline"
-            }`}
-          >
-            {proxy.state_label}
-          </span>
         </div>
       )}
 
       {!proxy.core_available && (
         <div role="alert" className={ERROR_BANNER}>
-          安装包缺少随附代理核心，请重新构建或安装完整 LadyBox 应用。
+          缺少随附代理核心，请重新安装 LadyBox。
         </div>
       )}
 
-      <div className="proxy-tabs my-4">
+      <div className="proxy-tabs my-3.5">
         <SettingsSegmented
           ariaLabel="代理管理"
+          surface="glass"
           value={tab}
           options={visibleTabs.map(([value, label]) => ({ value, label }))}
           onChange={setTab}
@@ -911,10 +1025,10 @@ export function ProxySettings({
 
       {pending && (
         <p
-          className="proxy-progress flex items-center gap-1.5 mt-2 mb-0 mx-0 text-xs"
+          className="proxy-progress flex items-center gap-1.5 mt-2 mb-0 mx-0 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
           role="status"
         >
-          <LoaderCircle size={13} className="spin" />
+          <LoaderCircle size={13} strokeWidth={1.5} className="spin" />
           {pending === "delay" ? "正在检测节点延迟…" : status.job?.message || "正在处理…"}
         </p>
       )}
@@ -928,9 +1042,9 @@ export function ProxySettings({
       {notice && (
         <p
           role="status"
-          className="proxy-notice flex items-center gap-1.5 mt-2 mb-0 mx-0 text-xs text-success"
+          className="proxy-notice flex items-center gap-1.5 mt-2 mb-0 mx-0 text-xs text-[var(--tone-success-ink,var(--dh-success-ink))] tone-tabular tabular-nums"
         >
-          <Check size={13} />
+          <Check size={13} strokeWidth={1.5} />
           {notice}
         </p>
       )}

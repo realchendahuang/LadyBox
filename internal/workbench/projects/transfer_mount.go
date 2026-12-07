@@ -4,7 +4,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-// RequireCurrentLinuxTransferMount ensures a running Linux Lima VM does not continue
+// RequireCurrentLinuxTransferMount ensures a running Linux VZ VM does not continue
 // serving a stale base transfer mount after storage migration.
 func (s *Service) RequireCurrentLinuxTransferMount() error {
 	if s.deps.Runtime == nil || !s.deps.Runtime.IsVMRunning() {

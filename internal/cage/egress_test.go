@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -499,5 +501,154 @@ func TestExchangeDNSBlocksNonPublicAddresses(t *testing.T) {
 	}
 	if len(cleanResp.Extra) != 0 {
 		t.Fatalf("expected non-public glue records stripped from Extra, got %v", cleanResp.Extra)
+	}
+}
+
+func TestForwardDNSCacheTTLClampingTxIDRewriteCapacityAndClear(t *testing.T) {
+	var upstreamHits atomic.Int32
+	doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		b, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(b) != nil || len(q.Question) != 1 {
+			w.WriteHeader(400)
+			return
+		}
+		ans := new(dns.Msg).SetReply(q)
+		ttl := uint32(120)
+		if strings.HasPrefix(q.Question[0].Name, "short.") {
+			ttl = 2 // clamped up to 15s
+		} else if strings.HasPrefix(q.Question[0].Name, "long.") {
+			ttl = 3600 // clamped down to 300s
+		}
+		ans.Answer = []dns.RR{&dns.A{
+			Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
+			A:   net.ParseIP("93.184.216.34"),
+		}}
+		wire, _ := ans.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(wire)
+	}))
+	defer doh.Close()
+
+	p, _ := testProxy(t)
+	c := DefaultConfig()
+	c.ProxyURL = p.URL
+	c.DNSURL = doh.URL
+	e, err := NewEgress(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.client.CloseIdleConnections()
+	tr := e.client.Transport.(*http.Transport)
+	if tr.MaxIdleConnsPerHost != 8 {
+		t.Fatalf("DoH transport MaxIdleConnsPerHost = %d, want 8", tr.MaxIdleConnsPerHost)
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: doh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+
+	var mu sync.Mutex
+	fakeNow := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	e.dnsNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return fakeNow
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		fakeNow = fakeNow.Add(d)
+		mu.Unlock()
+	}
+
+	// 1. Short TTL (2s) is clamped to >= 15s and rewrites 2-byte DNS Transaction ID per caller.
+	q1 := new(dns.Msg).SetQuestion("short.example.com.", dns.TypeA)
+	q1.Id = 0x1234
+	r1, err := e.ExchangeDNS(context.Background(), q1)
+	if err != nil || r1.Id != 0x1234 || upstreamHits.Load() != 1 {
+		t.Fatalf("initial query failed: id=%x hits=%d err=%v", r1.Id, upstreamHits.Load(), err)
+	}
+	// Mutate caller's returned Answer slice to ensure cached wire copy is isolated.
+	r1.Answer[0].(*dns.A).A = net.ParseIP("1.2.3.4")
+
+	advance(14 * time.Second)
+	q2 := new(dns.Msg).SetQuestion("SHORT.Example.COM.", dns.TypeA)
+	q2.Id = 0xBEEF
+	r2, err := e.ExchangeDNS(context.Background(), q2)
+	if err != nil || r2.Id != 0xBEEF || upstreamHits.Load() != 1 {
+		t.Fatalf("expected cache hit with rewritten TxID 0xBEEF at +14s: id=%x hits=%d err=%v", r2.Id, upstreamHits.Load(), err)
+	}
+	if gotIP := r2.Answer[0].(*dns.A).A.String(); gotIP != "93.184.216.34" {
+		t.Fatalf("caller mutation polluted cached wire response: %s", gotIP)
+	}
+
+	advance(2 * time.Second) // +16s > 15s clamped floor -> expired
+	if _, err := e.ExchangeDNS(context.Background(), q2); err != nil || upstreamHits.Load() != 2 {
+		t.Fatalf("expected cache expiry after 15s floor, hits=%d err=%v", upstreamHits.Load(), err)
+	}
+
+	// 2. Long TTL (3600s) is clamped to <= 300s.
+	qLong := new(dns.Msg).SetQuestion("long.example.com.", dns.TypeA)
+	if _, err := e.ExchangeDNS(context.Background(), qLong); err != nil || upstreamHits.Load() != 3 {
+		t.Fatalf("long query initial: hits=%d err=%v", upstreamHits.Load(), err)
+	}
+	advance(299 * time.Second)
+	if _, err := e.ExchangeDNS(context.Background(), qLong); err != nil || upstreamHits.Load() != 3 {
+		t.Fatalf("expected cache hit at +299s: hits=%d err=%v", upstreamHits.Load(), err)
+	}
+	advance(2 * time.Second) // +301s > 300s cap -> expired
+	if _, err := e.ExchangeDNS(context.Background(), qLong); err != nil || upstreamHits.Load() != 4 {
+		t.Fatalf("expected cache expiry at +301s: hits=%d err=%v", upstreamHits.Load(), err)
+	}
+
+	// 3. ClearDNSCache invalidates forward cache immediately.
+	e.ClearDNSCache()
+	if _, err := e.ExchangeDNS(context.Background(), qLong); err != nil || upstreamHits.Load() != 5 {
+		t.Fatalf("ClearDNSCache did not clear forward DNS cache: hits=%d err=%v", upstreamHits.Load(), err)
+	}
+
+	// 4. Capacity is bounded to 512 entries.
+	for i := range 530 {
+		q := new(dns.Msg).SetQuestion(fmt.Sprintf("host-%d.example.org.", i), dns.TypeA)
+		if _, err := e.ExchangeDNS(context.Background(), q); err != nil {
+			t.Fatalf("bulk query %d: %v", i, err)
+		}
+	}
+	e.dnsMu.Lock()
+	cacheLen := len(e.dnsCache)
+	e.dnsMu.Unlock()
+	if cacheLen > maxForwardDNSCacheEntries {
+		t.Fatalf("forward DNS cache exceeded max %d entries: got %d", maxForwardDNSCacheEntries, cacheLen)
+	}
+}
+
+func TestBufferedConnDrainsAndSwitchesToDirectRead(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	go func() {
+		_, _ = c2.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\nearly-payload"))
+		_, _ = c2.Write([]byte("-direct-tail"))
+	}()
+
+	br := acquireConnectReader(c1)
+	req := &http.Request{Method: http.MethodConnect}
+	resp, err := http.ReadResponse(br, req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("ReadResponse: %v", err)
+	}
+	_ = resp.Body.Close()
+	bc := &bufferedConn{Conn: c1, reader: br}
+
+	buf := make([]byte, 64)
+	n1, err := bc.Read(buf)
+	if err != nil || string(buf[:n1]) != "early-payload" {
+		t.Fatalf("first read = %q (%v), want early-payload", buf[:n1], err)
+	}
+	if bc.reader != nil {
+		t.Fatal("expected bufio.Reader to be released back to pool once drained")
+	}
+	n2, err := bc.Read(buf)
+	if err != nil || string(buf[:n2]) != "-direct-tail" {
+		t.Fatalf("direct read = %q (%v), want -direct-tail", buf[:n2], err)
 	}
 }

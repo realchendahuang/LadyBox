@@ -71,7 +71,7 @@ func compactPythonLine(line string) string {
 }
 
 // cliTransport85 encodes compressed bytes with Python's RFC 1924 base85 alphabet
-// so no single quote appears inside Windows or POSIX shell payloads.
+// so no single quote appears inside POSIX shell payloads.
 func cliTransport85(data []byte) string {
 	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
 	var out strings.Builder
@@ -306,7 +306,7 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 	for _, item := range found {
 		var workspace, matched string
 		for guest, hostPath := range workspaces {
-			if core.CLIWorkspaceWithin(item.Workspace, guest, false) && len(guest) > len(matched) {
+			if core.CLIWorkspaceWithin(item.Workspace, guest) && len(guest) > len(matched) {
 				workspace, matched = hostPath, guest
 			}
 		}
@@ -336,7 +336,7 @@ func (s *Service) discoverTerminalConversations(ctx context.Context, paths []str
 			record.Generation = m.epochLocked()
 			record.Account.GuestID = "default"
 			if s.deps.Accounts != nil {
-				if sel, _, ok := s.deps.Accounts.MatchGuestConfigAccount(item.Config, false); ok {
+				if sel, _, ok := s.deps.Accounts.MatchGuestConfigAccount(item.Config); ok {
 					record.Account = sel
 				}
 			}
@@ -388,7 +388,7 @@ func (s *Service) terminalConversationView(ctx context.Context, id string) (core
 		return snapshotMobileRecord(record), nil
 	}
 	legacyRoot := core.GuestPath(record.Workspace)
-	if !core.CLIWorkspaceWithin(current.Workspace, root, false) && !core.CLIWorkspaceWithin(current.Workspace, legacyRoot, false) {
+	if !core.CLIWorkspaceWithin(current.Workspace, root) && !core.CLIWorkspaceWithin(current.Workspace, legacyRoot) {
 		return core.MobileSession{}, errors.New("终端的项目已变化，请重新读取会话列表")
 	}
 	if s.deps.Terminals != nil && current.Connection != "" && current.Workspace != "" && !current.Running {

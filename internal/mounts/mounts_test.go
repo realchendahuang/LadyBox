@@ -18,8 +18,6 @@ type sandbox struct {
 func newSandbox(t *testing.T) sandbox {
 	t.Helper()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
-	// Host-spelled, as the callers pass their folders: mixed separators
-	// never compare on Windows.
 	root = paths.Host(root)
 	s := sandbox{root: root, home: root + "/home", proj: root + "/home/proj"}
 	s.state = s.home + "/.agent-vm"

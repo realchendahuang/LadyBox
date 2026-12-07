@@ -25,18 +25,18 @@ body:
   - type: input
     id: version
     attributes:
-      label: Cage 版本号
+      label: LadyBox 版本号
       description: 填写当前使用的完整版本号；源码构建可同时填写提交号，尚未安装时填写“尚未安装”。
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
-      label: 主机与客机系统
-      description: 填写主机、客机的系统名称、版本和架构；尚未安装时说明计划使用的系统。
+      label: macOS 版本与芯片型号
+      description: 填写本机 Apple Silicon macOS 版本与芯片型号；尚未安装时请注明。
       placeholder: |
-        主机：
-        客机：
+        macOS 版本：macOS 15.x
+        芯片：Apple M3 Pro (arm64)
     validations:
       required: true
   - type: textarea

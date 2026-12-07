@@ -15,7 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -30,8 +29,9 @@ import (
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/hostproxy"
-	"github.com/sylvinus/agent-vm/internal/limaembed"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -62,10 +62,8 @@ ladybox diagnostics --json PATH.zip   Export a redacted diagnostic bundle
 ladybox version       Print this build's version. --min VERSION fails if older
 ladybox licenses      Print third-party license notices
 
-Platform CLI binaries:
-  macOS:   /Applications/LadyBox.app/Contents/Resources/cage
-  Windows: D:\LadyBox\resources\cage.exe (or %LOCALAPPDATA%\Programs\LadyBox\resources\cage.exe)
-  Linux:   /usr/bin/ladybox (compatible alias: /usr/bin/claude-cage)
+CLI binary (Apple Silicon macOS):
+  /Applications/LadyBox.app/Contents/Resources/cage
 
 Configuration: ~/.ladybox/config.json (override LADYBOX_CONFIG).
 Each configuration directory is an independent LadyBox profile.
@@ -123,15 +121,7 @@ func run() int {
 		if len(args) != 1 {
 			return 2
 		}
-		dir, err := os.MkdirTemp("", "cage-vm-assets-")
-		if err != nil {
-			return fail(err)
-		}
-		defer os.RemoveAll(dir)
-		if _, err := limaembed.WriteShare(dir); err != nil {
-			return fail(err)
-		}
-		guestdBin, err := guestd.Binary(runtime.GOARCH)
+		guestdBin, err := guestd.Binary("arm64")
 		if err != nil {
 			return fail(err)
 		}
@@ -139,9 +129,6 @@ func run() int {
 			return fail(errors.New("embedded ws-sessiond asset is not a Linux ELF binary"))
 		}
 		return 0
-	}
-	if err := host.ConfigureWindowsRuntime(); err != nil {
-		return fail(err)
 	}
 	path := os.Getenv(cage.ConfigEnv)
 	if path == "" {
@@ -169,9 +156,6 @@ func run() int {
 			return 1
 		}
 		return 0
-	}
-	if args[0] == "isolate-profile" {
-		return runIsolateProfile(filepath.Dir(path), args[1:])
 	}
 	if args[0] == "diagnostics" {
 		rest, connection, err := extractConnectionFlag(args)
@@ -379,6 +363,7 @@ func run() int {
 	os.Setenv(cage.ConfigEnv, path)
 	profile := filepath.Dir(path)
 	state := filepath.Join(profile, "state")
+	os.Unsetenv("LADYBOX_IMAGE_CACHE_DIR")
 	os.Unsetenv("CAGE_LIMA_CACHE_DIR")
 	os.Unsetenv("CAGE_LOGICAL_LIMA_HOME")
 	lease, location, err := cage.AcquireStorageUse(profile)
@@ -388,7 +373,7 @@ func run() int {
 	defer lease.Close()
 	// Keep image caches on the same volume the initialization page shows,
 	// including the default location. The saved path survives app updates.
-	os.Setenv("CAGE_LIMA_CACHE_DIR", filepath.Join(location.Directory, "cache", "lima"))
+	os.Setenv("LADYBOX_IMAGE_CACHE_DIR", filepath.Join(location.Directory, "cache", "lima"))
 	if location.Custom {
 		// Resolve the profile prefix once, as Lima did before migration.
 		// Keep state itself logical so its original disk and socket paths survive.
@@ -405,10 +390,10 @@ func run() int {
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
 		os.Unsetenv(name)
 	}
-	// Lima's host-side image downloader follows system proxy settings/TUN.
-	// Guest traffic keeps the isolated hostagent hooks in limaembed.Run.
+	// Host-side image downloader follows system proxy settings/TUN.
+	// Guest traffic keeps the isolated vz-hostagent hooks in vzengine.RunDaemon.
 	http.DefaultTransport = hostproxy.NewTransport()
-	if limaembed.Run(args) {
+	if vzengine.RunDaemon(args) {
 		return 0
 	}
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -500,27 +485,29 @@ func run() int {
 		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", "24", "--preinstall=node,python,chromium,gh,claude,code-server,code-claude"}, args[1:]...)
 	}
 	if args[0] == "up" || args[0] == "login" {
-		result := cli.MainContext(ctx, []string{"run", "true"}, cli.Stdio())
+		sanitizeVerifiedExitProbeForCLI(profile)
+		result := ensureEnvironmentUp(ctx, profile, state)
 		if result != 0 {
 			return result
 		}
-		if err := workbench.StartGuestServices(ctx, path, os.Stdout, os.Stderr); err != nil {
+		if err := startGuestServicesFn(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
 		fmt.Println("LadyBox local services are ready. Open LadyBox or run ladybox desktop to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
 		if args[0] == "login" {
-			return cli.MainContext(ctx, []string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
+			return cliMainContextFn(ctx, []string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
 		}
 		return 0
 	}
 	if args[0] == "update-tools" {
-		if result := cli.MainContext(ctx, []string{"run", "true"}, cli.Stdio()); result != 0 {
+		sanitizeVerifiedExitProbeForCLI(profile)
+		if result := ensureEnvironmentUp(ctx, profile, state); result != 0 {
 			return result
 		}
 		if err := workbench.RunMaintenanceScript(ctx, path, cage.ToolsUpdateScript(), os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
-		if err := workbench.StartGuestServices(ctx, path, os.Stdout, os.Stderr); err != nil {
+		if err := startGuestServicesFn(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -535,8 +522,8 @@ func run() int {
 	return cli.MainContext(ctx, args, cli.Stdio())
 }
 
-// Service assets exceed Windows' command-line limit. Give only this internal
-// invocation a script stream; interactive login and ordinary run keep stdin.
+// Stream large guest service setup scripts over stdin so interactive login and
+// ordinary run keep stdin untouched.
 func runGuestServiceStart(script string, stdio cli.IO, invoke func([]string, cli.IO) int) int {
 	stdio.Stdin = strings.NewReader(script)
 	return invoke([]string{"run", "bash", "-s"}, stdio)
@@ -554,7 +541,218 @@ func failUsage(err error) int {
 	return 2
 }
 
-var cliJobIDRe = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+const verifiedExitProbeEnv = "LADYBOX_VERIFIED_EXIT_PROBE"
+
+var (
+	cliJobIDRe           = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+	cliMainContextFn     = cli.MainContext
+	startGuestServicesFn = workbench.StartGuestServices
+	vzEngineStartFn      = func(ctx context.Context, engine *vzengine.Engine, name string, log io.Writer) error {
+		return engine.Start(ctx, name, log)
+	}
+)
+
+func sanitizeVerifiedExitProbeForCLI(profile string) {
+	if os.Getenv(verifiedExitProbeEnv) == "" {
+		return
+	}
+	var rec *core.ControlFile
+	if client, err := core.OpenController(profile); err == nil {
+		copyRec := client.Record
+		rec = &copyRec
+		client.Close()
+	}
+	if !isControllerManagedChild(rec) {
+		os.Unsetenv(verifiedExitProbeEnv)
+	}
+}
+
+func lockEnvironmentVM(ctx context.Context, stateDir, name string) (func(), error) {
+	lockDir := filepath.Join(stateDir, "locks")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(lockDir, name), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			_ = f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func sameEnvironmentHostPath(a, b string) bool {
+	na := paths.Host(filepath.Clean(a))
+	nb := paths.Host(filepath.Clean(b))
+	if paths.Equal(na, nb) {
+		return true
+	}
+	ra, ea := paths.Resolve(a)
+	rb, eb := paths.Resolve(b)
+	if ea == nil && ra != "" && paths.Equal(paths.Host(ra), nb) {
+		return true
+	}
+	if eb == nil && rb != "" && paths.Equal(na, paths.Host(rb)) {
+		return true
+	}
+	return ea == nil && eb == nil && ra != "" && rb != "" && paths.Equal(paths.Host(ra), paths.Host(rb))
+}
+
+func instHasPrimaryTransferMount(profile, directory string, inst *vzengine.InstanceState) bool {
+	if inst == nil || inst.MountType != "virtiofs" || len(inst.Mounts) == 0 {
+		return false
+	}
+	workHome := "/home/devuser"
+	if gp, err := guestprofile.Load(profile); err == nil && gp != nil {
+		workHome = gp.WorkHomePath()
+	}
+	wantPrimaryMP := strings.TrimRight(workHome, "/") + "/Workspace"
+	legacyMP := core.GuestPath(directory)
+	for _, m := range inst.Mounts {
+		if !m.Writable {
+			continue
+		}
+		mpOK := m.MountPoint == wantPrimaryMP || m.MountPoint == legacyMP
+		if mpOK && sameEnvironmentHostPath(m.Location, directory) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPendingProjectRevoke(profile string) bool {
+	raw, err := os.ReadFile(filepath.Join(profile, "projects.json"))
+	if err != nil {
+		return false
+	}
+	var saved struct {
+		PendingRevoke []string `json:"pending_revoke"`
+	}
+	if json.Unmarshal(raw, &saved) != nil {
+		return false
+	}
+	return len(saved.PendingRevoke) > 0
+}
+
+func allConfiguredProjectsInStaticMounts(profile string, inst *vzengine.InstanceState) bool {
+	var saved struct {
+		Paths []string `json:"paths"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(profile, "projects.json")); err == nil {
+		_ = json.Unmarshal(raw, &saved)
+	}
+	var prefs struct {
+		Workspace string `json:"workspace"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(profile, "workbench.json")); err == nil {
+		_ = json.Unmarshal(raw, &prefs)
+	}
+	candidates := append(saved.Paths, prefs.Workspace)
+	for _, rawPath := range candidates {
+		p := strings.TrimSpace(rawPath)
+		if p == "" {
+			continue
+		}
+		fi, err := os.Stat(p)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		matched := false
+		for _, m := range inst.Mounts {
+			if m.Writable && sameEnvironmentHostPath(m.Location, p) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func regularFileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
+
+// ensureEnvironmentUp ensures this profile's persistent VZ instance is running
+// without spawning redundant `ssh true` round-trips when native VZ/vsock is ready.
+func ensureEnvironmentUp(ctx context.Context, profile, stateDir string) int {
+	directory := cage.EnvironmentDir(profile)
+	targetName := cage.InstanceName(profile, directory)
+
+	unlock, lockErr := lockEnvironmentVM(ctx, stateDir, targetName)
+	if lockErr != nil {
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	engine := vzengine.NewEngine(filepath.Join(stateDir, "lima"), stateDir)
+	instances, err := engine.List(ctx)
+	if err != nil {
+		unlock()
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	var target *vzengine.InstanceState
+	for _, inst := range instances {
+		if inst.Name == targetName {
+			target = inst
+			continue
+		}
+		if inst.Status == "Running" {
+			unlock()
+			return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+		}
+	}
+
+	if target == nil || target.ConfigErr != nil || target.Orphaned || !instHasPrimaryTransferMount(profile, directory, target) {
+		unlock()
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	if target.Status == "Running" {
+		unlock()
+		if target.VsockReady {
+			return 0
+		}
+		return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+	}
+
+	if target.Status == "Stopped" {
+		hasFileMounts := regularFileExists(filepath.Join(stateDir, "file-mounts."+targetName))
+		hasSuspendImage := regularFileExists(filepath.Join(target.Dir, vzengine.SuspendStateFile)) &&
+			regularFileExists(filepath.Join(target.Dir, vzengine.SuspendMetaFile))
+		coldBootReady := len(target.AdditionalDisks) > 0 && allConfiguredProjectsInStaticMounts(profile, target)
+		if !hasPendingProjectRevoke(profile) && !hasFileMounts && (hasSuspendImage || coldBootReady) {
+			startErr := vzEngineStartFn(ctx, engine, targetName, os.Stdout)
+			unlock()
+			if startErr != nil {
+				return fail(startErr)
+			}
+			return 0
+		}
+	}
+
+	unlock()
+	return cliMainContextFn(ctx, []string{"run", "true"}, cli.Stdio())
+}
 
 func isControllerManagedChild(rec *core.ControlFile) bool {
 	if rec != nil && rec.PID > 0 && os.Getppid() == rec.PID {
@@ -713,7 +911,6 @@ func parseStopArgs(args []string) ([]string, bool, error) {
 }
 
 var (
-	openBrowserGraceTimeout   = 2 * time.Second
 	openDarwinTimeout         = 5 * time.Second
 	launchFileCleanupDelay    = 30 * time.Second
 	launchFileStaleAge        = 2 * time.Minute
@@ -887,19 +1084,7 @@ func writeWorkbenchRedirectFile(profileDir, address string) (htmlPath, fileURL s
 }
 
 func defaultLaunchBrowser(target string) error {
-	if runtime.GOOS == "windows" {
-		cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-		if err := cmd.Start(); err != nil {
-			return errors.New("failed to launch browser via rundll32.exe")
-		}
-		_ = cmd.Process.Release()
-		return nil
-	}
-	if runtime.GOOS == "darwin" {
-		return runBrowserWithTimeout("open", []string{target}, openDarwinTimeout)
-	}
-	return startDetachedBrowser("xdg-open", []string{target}, openBrowserGraceTimeout)
+	return runBrowserWithTimeout("open", []string{target}, openDarwinTimeout)
 }
 
 func defaultScheduleLaunchFileCleanup(profileDir, htmlPath string) {
@@ -967,35 +1152,6 @@ func runBrowserWithTimeout(command string, args []string, timeout time.Duration)
 		return fmt.Errorf("failed to launch browser via %s", command)
 	}
 	return nil
-}
-
-// startDetachedBrowser starts a browser launcher such as xdg-open without
-// blocking indefinitely if the desktop environment keeps xdg-open attached to
-// the spawned browser process. Immediate launch failures within grace are still
-// reported with sanitized errors that never leak URL fragments or tickets.
-func startDetachedBrowser(command string, args []string, grace time.Duration) error {
-	cmd := exec.Command(command, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("failed to launch browser via %s", command)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(grace)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				return fmt.Errorf("browser launcher %s exited with status %d", command, exitErr.ExitCode())
-			}
-			return fmt.Errorf("browser launcher %s failed", command)
-		}
-		return nil
-	case <-timer.C:
-		return nil
-	}
 }
 
 var relayGraceTimeout = 10 * time.Second

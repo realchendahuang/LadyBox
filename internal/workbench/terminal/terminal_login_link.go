@@ -81,7 +81,28 @@ func (s *Service) terminalLoginLink(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	payload, _ := json.Marshal(map[string]string{"login": login, "url": input.URL})
+	loginBody := map[string]string{"login": login, "url": input.URL}
+	acctID := ""
+	switch {
+	case terminal.claudeAccountSource == "default":
+		acctID = "default"
+	case strings.TrimSpace(terminal.loginGuestID) != "":
+		acctID = strings.TrimSpace(terminal.loginGuestID)
+	case strings.TrimSpace(terminal.claudeAccountID) != "":
+		cid := strings.TrimSpace(terminal.claudeAccountID)
+		acctID = cid
+		if s.deps.Accounts != nil {
+			if gid, resolveErr := s.deps.Accounts.ResolveActiveGuestAccount(cid); resolveErr == nil && strings.TrimSpace(gid) != "" {
+				acctID = strings.TrimSpace(gid)
+			}
+		}
+	case strings.TrimSpace(terminal.providerID) == "":
+		acctID = "default"
+	}
+	if acctID != "" {
+		loginBody["account_id"] = acctID
+	}
+	payload, _ := json.Marshal(loginBody)
 	data, err := s.deps.GuestAPI.GuestAPIWithToken(ctx, token, http.MethodPost, "/login-open", payload)
 	if terminal.loginGuestID == "" {
 		terminal.loginLinkCleanup.Do(func() {

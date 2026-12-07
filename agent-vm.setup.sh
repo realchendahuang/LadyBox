@@ -129,12 +129,10 @@ HAS_CLAUDE=0 HAS_OPENCODE=0 HAS_CODEX=0 HAS_VIBE=0
 # is not on PATH, which ~/.zshenv only sets for the next ones.
 export PATH="$HOME/.local/bin:$PATH"
 
-# Behind a proxy: Lima copies the host's proxy settings into /etc/environment,
-# which ssh sessions (this script, `agent-vm shell`) load. sudo drops them
-# (env_reset), and Debian's sudo does not read that file, so every `sudo
-# apt-get` below went out without the proxy and failed (#25). Keeping them
-# through sudo covers this script and every VM cloned from this base. Checked
-# with visudo before it is installed: a broken sudoers file breaks sudo.
+# Behind a proxy (standalone agent-vm mode): host proxy settings copied into
+# /etc/environment are loaded by login shells, but sudo drops them (env_reset)
+# and Debian's sudo does not read that file, so `sudo apt-get` would go out
+# without the proxy (#25). Checked with visudo before installation.
 if [[ "${CLAUDE_CAGE:-}" != 1 ]]; then
   printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
     > /tmp/agent-vm-proxy.sudoers
@@ -159,8 +157,6 @@ echo '$nrconf{restart} = '"'"'a'"'"';' | sudo tee /etc/needrestart/conf.d/no-pro
 # Base packages always installed: core CLI tools plus the dev libraries needed
 # to compile Ruby/Python/Node versions via mise (kept here so that toggling a
 # language off doesn't strip the libs the user may still want to build with).
-# sshfs: the project VMs use Lima's reverse-sshfs when it can keep .git
-# read-only. Lima would install it on each clone's first boot otherwise.
 #
 # Every install passes --no-install-recommends. Recommends pulled in hundreds
 # of MB nobody uses here (Chromium alone brought printer config, Samba,
@@ -208,7 +204,7 @@ base_pkgs=(
   wget build-essential pkgconf patch
   ripgrep fd-find htop
   unzip zip
-  ca-certificates sshfs
+  ca-certificates
   libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev
 )
 if [[ "${CLAUDE_CAGE:-}" == 1 ]]; then
@@ -232,28 +228,6 @@ else
   apt_get update
   apt_get install -y --no-install-recommends "${base_pkgs[@]}"
 fi
-
-# Enable user_allow_other in /etc/fuse.conf so hot-added sshfs project mounts
-# using -o allow_other are permitted by fusermount3.
-if ! grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null && ! sudo grep -qx 'user_allow_other' /etc/fuse.conf 2>/dev/null; then
-  printf '\nuser_allow_other\n' | sudo tee -a /etc/fuse.conf >/dev/null
-fi
-
-# sshfs 3.7.6 (and Debian's 3.7.3-1.2~deb13u1) refuses symlinks whose target
-# is absolute or contains "..", with EPERM: contain_symlinks, on by default
-# (CVE-2026-47187). That breaks every node_modules/.bin link in a share. It
-# protects a client from a rogue SFTP server; here the server is the user's
-# own host, and a link followed in the VM only reaches the VM's files. Lima
-# runs `sshfs` from PATH and takes no extra option, so the wrapper adds it.
-sudo tee /usr/local/bin/sshfs > /dev/null <<'EOF'
-#!/bin/sh
-# Installed by agent-vm: see agent-vm.setup.sh.
-if /usr/bin/sshfs -h 2>&1 | grep -q no_contain_symlinks; then
-  exec /usr/bin/sshfs "$@" -o no_contain_symlinks
-fi
-exec /usr/bin/sshfs "$@"
-EOF
-sudo chmod 755 /usr/local/bin/sshfs
 
 # Allow virtiofs-shared host repositories whose host UID differs from the guest user.
 if command -v git >/dev/null 2>&1; then
@@ -691,8 +665,8 @@ if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then
   # chat.mcp.gallery.enabled its MCP gallery. telemetry.*: code-server's
   # --disable-telemetry leaves the built-in extensions sending telemetry. The
   # editor downloads no JSON schema: setup does, once, into the machine
-  # settings (code_server_schemas). remote.autoForwardPorts: Lima forwards
-  # the VM's ports already. update.*: setup installs code-server, the editor
+  # settings (code_server_schemas). remote.autoForwardPorts: the host runtime
+  # manages port forwarding already. update.*: setup installs code-server, the editor
   # does not update itself. The rest is the look (dark theme, no secondary
   # side bar), the welcome page, tips, recommendations, experiments, online
   # settings search, and Claude's onboarding checklist.
@@ -894,6 +868,219 @@ if [[ "$INSTALL_MCP_PLAYWRIGHT" == "1" ]] && any_agent_installed; then
     echo "Skipping Playwright MCP config: requires Node.js and Chromium." >&2
   fi
 fi
+
+# Tune guest memory (native kernel zram0 swap), root ext4 mount options, and
+# /dev/shm floor idempotently so both freshly provisioned and upgraded VMs stay
+# responsive under balloon tightening and multi-tab Chromium workloads.
+configure_guest_zram() {
+  local sysctl_conf="${WS_ZRAM_SYSCTL_CONF:-/etc/sysctl.d/99-ws-zram.conf}"
+  local setup_bin="${WS_ZRAM_SETUP_BIN:-/usr/local/sbin/ws-zram-setup}"
+  local unit_file="${WS_ZRAM_UNIT:-/etc/systemd/system/ws-zram.service}"
+  local swaps_file="${WS_PROC_SWAPS:-/proc/swaps}"
+  local meminfo_file="${WS_PROC_MEMINFO:-/proc/meminfo}"
+  local zram_sysfs="${WS_ZRAM_SYSFS:-/sys/block/zram0}"
+  local zram_dev="${WS_ZRAM_DEV:-/dev/zram0}"
+  local zram_run_file="${WS_ZRAM_RUN_FILE:-/run/ws-zram-device}"
+  local cur_size algos size
+
+  if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; then
+    return 0
+  fi
+
+  sudo install -d -m 0755 "$(dirname "$sysctl_conf")" "$(dirname "$setup_bin")" "$(dirname "$unit_file")"
+  sudo tee "$sysctl_conf" >/dev/null <<'ZRAM_SYSCTL'
+vm.swappiness = 60
+vm.page-cluster = 0
+ZRAM_SYSCTL
+  sudo chmod 0644 "$sysctl_conf"
+  sudo sysctl -q -w vm.swappiness=60 vm.page-cluster=0 2>/dev/null || true
+
+  sudo tee "$setup_bin" >/dev/null <<'ZRAM_SCRIPT'
+#!/bin/sh
+set -eu
+
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; then
+  exit 0
+fi
+
+[ -w /proc/sys/vm/swappiness ] && printf '60\n' > /proc/sys/vm/swappiness || true
+[ -w /proc/sys/vm/page-cluster ] && printf '0\n' > /proc/sys/vm/page-cluster || true
+
+if awk 'NR > 1 { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+  exit 0
+fi
+
+if [ ! -e /sys/block/zram0 ]; then
+  modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+fi
+if [ ! -e /sys/block/zram0 ] || [ ! -b /dev/zram0 ]; then
+  exit 0
+fi
+
+cur_size="$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)"
+if [ "$cur_size" != "0" ]; then
+  echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+fi
+
+if [ -r /sys/block/zram0/comp_algorithm ] && [ -w /sys/block/zram0/comp_algorithm ]; then
+  algos="$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || true)"
+  case " $algos " in
+    *" zstd "*|*" [zstd] "*) echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true ;;
+    *" lz4 "*|*" [lz4] "*) echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true ;;
+  esac
+fi
+
+size="$(awk '/^MemTotal:/ { n = int($2 * 1024 / 4); if (n > 2147483648) n = 2147483648; if (n > 0) printf "%.0f\n", n }' /proc/meminfo 2>/dev/null || true)"
+if [ -z "$size" ] || [ "$size" = "0" ]; then
+  exit 0
+fi
+
+echo "$size" > /sys/block/zram0/disksize
+mkswap /dev/zram0 >/dev/null
+swapon -p 5 /dev/zram0 2>/dev/null || swapon /dev/zram0
+mkdir -p /run
+printf '/dev/zram0\n' > /run/ws-zram-device 2>/dev/null || true
+ZRAM_SCRIPT
+  sudo chmod 0755 "$setup_bin"
+
+  sudo tee "$unit_file" >/dev/null <<'ZRAM_UNIT'
+[Unit]
+Description=Lightweight ZRAM Compressed Swap
+ConditionVirtualization=!container
+After=local-fs.target systemd-modules-load.service
+Before=swap.target multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ws-zram-setup
+ExecStop=/bin/sh -c 'if grep -q "^/dev/zram0 " /proc/swaps 2>/dev/null; then swapoff /dev/zram0; fi; if [ -w /sys/block/zram0/reset ]; then echo 1 > /sys/block/zram0/reset; fi'
+
+[Install]
+WantedBy=multi-user.target
+ZRAM_UNIT
+  sudo chmod 0644 "$unit_file"
+  sudo systemctl daemon-reload 2>/dev/null || true
+  sudo systemctl enable ws-zram.service 2>/dev/null || true
+
+  # Activate zram0 now if no swap is active yet.
+  if awk 'NR > 1 { found = 1 } END { exit !found }' "$swaps_file" 2>/dev/null; then
+    return 0
+  fi
+  if [[ ! -e "$zram_sysfs" ]]; then
+    sudo modprobe zram num_devices=1 2>/dev/null || sudo modprobe zram 2>/dev/null || true
+  fi
+  if [[ ! -e "$zram_sysfs" ]] || [[ ! -e "$zram_dev" ]]; then
+    return 0
+  fi
+  cur_size="$(cat "$zram_sysfs/disksize" 2>/dev/null || echo 0)"
+  if [[ "$cur_size" != "0" && -e "$zram_sysfs/reset" ]]; then
+    printf '1\n' | sudo tee "$zram_sysfs/reset" >/dev/null 2>&1 || true
+  fi
+  if [[ -r "$zram_sysfs/comp_algorithm" ]]; then
+    algos="$(cat "$zram_sysfs/comp_algorithm" 2>/dev/null || true)"
+    case " $algos " in
+      *" zstd "*|*" [zstd] "*) printf 'zstd\n' | sudo tee "$zram_sysfs/comp_algorithm" >/dev/null 2>&1 || true ;;
+      *" lz4 "*|*" [lz4] "*) printf 'lz4\n' | sudo tee "$zram_sysfs/comp_algorithm" >/dev/null 2>&1 || true ;;
+    esac
+  fi
+  size="$(awk '/^MemTotal:/ { n = int($2 * 1024 / 4); if (n > 2147483648) n = 2147483648; if (n > 0) printf "%.0f\n", n }' "$meminfo_file" 2>/dev/null || true)"
+  if [[ -z "$size" || "$size" == "0" ]]; then
+    return 0
+  fi
+  if printf '%s\n' "$size" | sudo tee "$zram_sysfs/disksize" >/dev/null 2>&1 &&
+     sudo mkswap "$zram_dev" >/dev/null 2>&1 &&
+     { sudo swapon -p 5 "$zram_dev" 2>/dev/null || sudo swapon "$zram_dev" 2>/dev/null; }; then
+    sudo mkdir -p "$(dirname "$zram_run_file")" 2>/dev/null || true
+    printf '%s\n' "$zram_dev" | sudo tee "$zram_run_file" >/dev/null 2>&1 || true
+  fi
+}
+
+configure_root_mount_tuning() {
+  local fstab_file="${WS_FSTAB:-/etc/fstab}"
+  local root_target="${WS_ROOT_TARGET:-/}"
+  local tmp_fstab root_fstype root_opts
+
+  # Persist noatime,commit=30 for the ext4 root filesystem only; never touch
+  # persistent userdata disks (/mnt/lima-userdata*) so their journaling stays default.
+  if [[ -r "$fstab_file" ]]; then
+    tmp_fstab="$(mktemp)"
+    awk '
+      /^[[:space:]]*#/ || /^[[:space:]]*$/ { print; next }
+      $2 == "/" && $3 == "ext4" && NF >= 4 {
+        n = split($4, arr, ",")
+        out = ""
+        has_noatime = 0
+        has_commit = 0
+        for (i = 1; i <= n; i++) {
+          opt = arr[i]
+          if (opt == "" || opt == "atime" || opt == "relatime" || opt == "strictatime") continue
+          if (opt == "noatime") has_noatime = 1
+          if (opt ~ /^commit=/) has_commit = 1
+          out = (out == "" ? opt : out "," opt)
+        }
+        if (!has_noatime) out = (out == "" ? "noatime" : out ",noatime")
+        if (!has_commit) out = (out == "" ? "commit=30" : out ",commit=30")
+        $4 = out
+        print
+        next
+      }
+      { print }
+    ' "$fstab_file" > "$tmp_fstab"
+    if ! cmp -s "$fstab_file" "$tmp_fstab" 2>/dev/null; then
+      sudo install -m 0644 "$tmp_fstab" "$fstab_file" 2>/dev/null || true
+    fi
+    rm -f "$tmp_fstab"
+  fi
+
+  if command -v findmnt >/dev/null 2>&1; then
+    root_fstype="$(findmnt -n -o FSTYPE --target "$root_target" 2>/dev/null | head -n 1 || true)"
+    if [[ "$root_fstype" == "ext4" ]]; then
+      root_opts="$(findmnt -n -o OPTIONS --target "$root_target" 2>/dev/null | head -n 1 || true)"
+      if [[ ",${root_opts}," != *",noatime,"* || ",${root_opts}," != *",commit="* ]]; then
+        sudo mount -o remount,noatime,commit=30 "$root_target" 2>/dev/null || true
+      fi
+    fi
+  fi
+}
+
+configure_dev_shm_floor() {
+  local meminfo_file="${WS_PROC_MEMINFO:-/proc/meminfo}"
+  local shm_target="${WS_SHM_TARGET:-/dev/shm}"
+  local mem_kb half_mb target_mb target_bytes shm_fstype cur_bytes
+
+  mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' "$meminfo_file" 2>/dev/null || true)"
+  if [[ -z "$mem_kb" || ! "$mem_kb" =~ ^[0-9]+$ || "$mem_kb" -le 0 ]]; then
+    return 0
+  fi
+  half_mb=$(( mem_kb / 2048 ))
+  target_mb=1024
+  if (( half_mb < target_mb )); then
+    target_mb=$half_mb
+  fi
+  if (( target_mb < 64 )); then
+    return 0
+  fi
+  target_bytes=$(( target_mb * 1024 * 1024 ))
+
+  if command -v findmnt >/dev/null 2>&1; then
+    shm_fstype="$(findmnt -n -o FSTYPE --target "$shm_target" 2>/dev/null | head -n 1 || true)"
+  else
+    shm_fstype=""
+  fi
+  if [[ "$shm_fstype" == "tmpfs" ]]; then
+    cur_bytes="$(df -B1 "$shm_target" 2>/dev/null | awk 'NR == 2 { print $2 }' || true)"
+    if [[ -n "$cur_bytes" && "$cur_bytes" =~ ^[0-9]+$ ]] && (( cur_bytes < target_bytes )); then
+      sudo mount -o "remount,size=${target_mb}M" "$shm_target" 2>/dev/null || true
+    fi
+  elif [[ -d "$shm_target" ]] && ! { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; }; then
+    sudo mount -t tmpfs -o "nosuid,nodev,size=${target_mb}M" tmpfs "$shm_target" 2>/dev/null || true
+  fi
+}
+
+configure_guest_zram
+configure_root_mount_tuning
+configure_dev_shm_floor
 
 # Do not bake a shared machine-id or pre-generated ~/.claude.json telemetry ID
 # into the base image; cloned instances must materialize unique identities on boot.

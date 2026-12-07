@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,10 +21,11 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
 
-// AppearanceFonts defines UI and monospace font selections for a theme.
+// AppearanceFonts defines UI, monospace code, and Claude Code chat font selections for a theme.
 type AppearanceFonts struct {
-	UI   string `json:"ui" toml:"ui"`
-	Code string `json:"code" toml:"code"`
+	UI     string `json:"ui" toml:"ui"`
+	Code   string `json:"code" toml:"code"`
+	Claude string `json:"claude,omitempty" toml:"claude"`
 }
 
 // AppearanceTheme configures light or dark workbench theme colors and typography.
@@ -57,22 +57,49 @@ type Appearance struct {
 	Dark           AppearanceTheme        `json:"darkTheme"`
 	UIFontSize     int                    `json:"uiFontSize"`
 	CodeFontSize   int                    `json:"codeFontSize"`
+	ClaudeFontSize int                    `json:"claudeFontSize,omitempty"`
 	PointerCursors bool                   `json:"pointerCursors"`
 	FontSmoothing  bool                   `json:"fontSmoothing"`
+	SoundEffects   bool                   `json:"soundEffects,omitempty"`
 	ReducedMotion  string                 `json:"reducedMotion"`
+	DhAccent       string                 `json:"dhAccent,omitempty"`
+	DhRadius       string                 `json:"dhRadius,omitempty"`
+	DhDensity      string                 `json:"dhDensity,omitempty"`
+	DhSurface      string                 `json:"dhSurface,omitempty"`
+	DhMotion       string                 `json:"dhMotion,omitempty"`
+	GlassClarity   string                 `json:"glassClarity,omitempty"`
 }
 
 // DefaultAppearance returns the built-in default workbench appearance configuration.
 func DefaultAppearance() Appearance {
 	return Appearance{
 		Mode:          "system",
-		Light:         AppearanceTheme{Preset: "codex", Accent: "#c6613f", Surface: "#faf9f5", Ink: "#141413", Contrast: 45},
-		Dark:          AppearanceTheme{Preset: "codex", Accent: "#d97757", Surface: "#262624", Ink: "#faf9f5", Contrast: 60},
-		UIFontSize:    13,
-		CodeFontSize:  12,
-		FontSmoothing: true,
+		Light:         AppearanceTheme{Preset: "codex", Accent: "#0b7fff", Surface: "#ffffff", Ink: "#09090b", Contrast: 45},
+		Dark:          AppearanceTheme{Preset: "codex", Accent: "#4099ff", Surface: "#09090b", Ink: "#fafafa", Contrast: 60},
+		UIFontSize:     13,
+		CodeFontSize:   12,
+		ClaudeFontSize: 14,
+		FontSmoothing:  true,
 		ReducedMotion: "system",
+		DhAccent:      "blue",
+		DhRadius:      "balanced",
+		DhDensity:     "comfortable",
+		DhSurface:     "liquid-glass",
+		DhMotion:      "crisp",
+		GlassClarity:  "regular",
 	}
+}
+
+func validOptionalEnum(value string, allowed ...string) bool {
+	if value == "" {
+		return true
+	}
+	for _, candidate := range allowed {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
 }
 
 func (a Appearance) validate() error {
@@ -82,8 +109,29 @@ func (a Appearance) validate() error {
 	if a.UIFontSize < 12 || a.UIFontSize > 24 || a.CodeFontSize < 10 || a.CodeFontSize > 24 {
 		return errors.New("界面字号范围为 12–24，代码字号范围为 10–24")
 	}
+	if a.ClaudeFontSize != 0 && (a.ClaudeFontSize < 11 || a.ClaudeFontSize > 22) {
+		return errors.New("Claude 对话字号范围为 11–22")
+	}
 	if a.ReducedMotion != "system" && a.ReducedMotion != "on" && a.ReducedMotion != "off" {
 		return errors.New("减少动态效果选项无效")
+	}
+	if !validOptionalEnum(a.DhAccent, "blue", "emerald", "violet", "amber", "rose", "mono") {
+		return errors.New("强调色预设无效")
+	}
+	if !validOptionalEnum(a.DhRadius, "sharp", "balanced", "soft") {
+		return errors.New("圆角风格预设无效")
+	}
+	if !validOptionalEnum(a.DhDensity, "micro", "compact", "comfortable", "spacious") {
+		return errors.New("界面密度预设无效")
+	}
+	if !validOptionalEnum(a.DhSurface, "liquid-glass", "crisp", "soft-canvas", "hairline-shadow") {
+		return errors.New("材质风格预设无效")
+	}
+	if !validOptionalEnum(a.DhMotion, "instant", "crisp", "fluid") {
+		return errors.New("动效节奏预设无效")
+	}
+	if !validOptionalEnum(a.GlassClarity, "clear", "regular", "frosted", "tinted") {
+		return errors.New("玻璃通透度预设无效")
 	}
 	if err := validateAppearanceTheme(a.Light); err != nil {
 		return err
@@ -151,7 +199,7 @@ func validateAppearanceTheme(theme AppearanceTheme) error {
 	if utf8.RuneCountInString(theme.Preset) > 80 {
 		return errors.New("主题名称过长")
 	}
-	for _, font := range []string{theme.Fonts.UI, theme.Fonts.Code} {
+	for _, font := range []string{theme.Fonts.UI, theme.Fonts.Code, theme.Fonts.Claude} {
 		if !validAppearanceFont(font) {
 			return errors.New("字体名称无效")
 		}
@@ -198,40 +246,11 @@ var detectSystemThemeVariant = defaultDetectSystemThemeVariant
 func defaultDetectSystemThemeVariant() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	switch runtime.GOOS {
-	case "darwin":
-		out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle").Output()
-		if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "dark") {
-			return "dark"
-		}
-		return "light"
-	case "windows":
-		out, err := exec.CommandContext(ctx, "reg.exe", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, "/v", "AppsUseLightTheme").Output()
-		if err == nil {
-			for _, line := range strings.Split(string(out), "\n") {
-				if !strings.Contains(line, "AppsUseLightTheme") {
-					continue
-				}
-				fields := strings.Fields(line)
-				if len(fields) > 0 && strings.EqualFold(fields[len(fields)-1], "0x0") {
-					return "dark"
-				}
-			}
-		}
-		return "light"
-	case "linux":
-		out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "color-scheme").Output()
-		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
-			return "dark"
-		}
-		out, err = exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "gtk-theme").Output()
-		if err == nil && strings.Contains(strings.ToLower(string(out)), "dark") {
-			return "dark"
-		}
-		return "light"
-	default:
-		return "light"
+	out, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle").Output()
+	if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "dark") {
+		return "dark"
 	}
+	return "light"
 }
 
 func normalizeThemeVariant(raw string) string {
@@ -299,10 +318,49 @@ func (a Appearance) ideThemeForMode(resolvedSystemVariant ...string) (variant, c
 	if b := selected.Colors["line"]; b != "" {
 		colors["border"] = b
 	}
-	if selected.Accent != "" {
-		colors["accent"] = selected.Accent
+	if accent := resolveIDEAccent(selected.Preset, a.DhAccent, variant, selected.Accent); accent != "" {
+		colors["accent"] = accent
 	}
 	return variant, colorTheme, colors, true
+}
+
+func resolveIDEAccent(preset, dhAccent, variant, fallback string) string {
+	defaultAccent := "#4099ff"
+	if variant == "light" {
+		defaultAccent = "#0b7fff"
+	}
+	if preset == "codex" && dhAccent != "" && (fallback == "" || strings.EqualFold(fallback, defaultAccent)) {
+		switch dhAccent {
+		case "blue":
+			return defaultAccent
+		case "emerald":
+			if variant == "light" {
+				return "#10b981"
+			}
+			return "#34d399"
+		case "violet":
+			if variant == "light" {
+				return "#7c3aed"
+			}
+			return "#a78bfa"
+		case "amber":
+			if variant == "light" {
+				return "#d97706"
+			}
+			return "#fbbf24"
+		case "rose":
+			if variant == "light" {
+				return "#e11d48"
+			}
+			return "#fb7185"
+		case "mono":
+			if variant == "light" {
+				return "#09090b"
+			}
+			return "#fafafa"
+		}
+	}
+	return fallback
 }
 
 func (s *Service) handleGetAppearance(c *gin.Context) {

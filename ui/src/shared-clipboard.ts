@@ -317,8 +317,7 @@ export function shareClipboard({
       const hello = value.hello;
       const supported =
         hello.version === 1 &&
-        typeof hello.os === "string" &&
-        ["linux", "windows", "darwin"].includes(hello.os) &&
+        hello.os === "linux" &&
         typeof hello.session === "string" &&
         hello.session.length > 0 &&
         ["text", "png", "files"].every((format) => hello.formats?.includes(format));

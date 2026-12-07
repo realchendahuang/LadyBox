@@ -1,13 +1,13 @@
 package vmname
 
-import (
-	"path/filepath"
+import "path/filepath"
 
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
-	"github.com/lima-vm/lima/v2/pkg/osutil"
+const (
+	unixPathMax = 104
+	longestSock = "ha.sock"
 )
 
-// HomeLimit fits the longest Lima socket in this profile's UNIX socket path.
+// HomeLimit fits the longest instance socket in this profile's UNIX socket path.
 // A Cage-managed storage link keeps the original logical home after migration.
 func HomeLimit(home string, logical bool) Limit {
 	real, rest := home, ""
@@ -24,7 +24,7 @@ func HomeLimit(home string, logical bool) Limit {
 		rest = filepath.Join(filepath.Base(real), rest)
 		real = parent
 	}
-	// <home>/<name>/<socket>, shorter than UnixPathMax (its NUL).
-	n := osutil.UnixPathMax - 1 - len(real) - len("/") - len("/"+filenames.LongestSock)
+	// <home>/<name>/<socket>, shorter than unixPathMax (its NUL).
+	n := unixPathMax - 1 - len(real) - len("/") - len("/"+longestSock)
 	return Limit(max(1, min(n, 76)))
 }

@@ -6,7 +6,7 @@
 
 ## 自动生成项与字段规范
 
-LadyBox 三端统一运行预烘焙的 Debian 13（`trixie`）Linux 隔离环境，初始化时写入 `guest-profile.json` 的设备与身份字段如下：
+LadyBox 在 Apple Silicon Mac 上通过 Apple `Virtualization.framework` 运行预烘焙的 Debian 13（`trixie`）ARM64 Linux 隔离环境，初始化时写入 `guest-profile.json` 的设备与身份字段如下：
 
 | 字段 | 自动生成策略 | 规范与边界说明 |
 | --- | --- | --- |
@@ -21,7 +21,6 @@ LadyBox 三端统一运行预烘焙的 Debian 13（`trixie`）Linux 隔离环境
 | WebGL | 保持原生行为 | 运行时统一保留原生 WebGL 能力，减少触发 Cloudflare / Stripe 误判 |
 | Canvas 图像读取 | 保持原生行为 | 保留原生 Canvas 渲染与读取行为，降低风控误判 |
 | 浏览器图形后端 | 自动使用环境可用设备 | 底层支持自动、Vulkan、OpenGL 或 SwiftShader 软件兼容模式 |
-| Linux 主机 VirGL 加速 | 默认关闭（保持标准虚拟显示） | 仅 Linux x86_64 主机在配置层面支持实验性 VirGL + DRI3，需宿主 GPU、支持 OpenGL 的 QEMU 与支持 `-hw3d -drinode` 的 KasmVNC |
 
 所有名称、设备描述和扩展名称均拒绝控制字符、引号与脚本片段，不可用于注入任意浏览器启动参数、修改代理或关闭沙箱。账户、设备名称与尺寸一旦确定即随环境持久化，重启或重连后保持稳定。
 
@@ -29,15 +28,13 @@ LadyBox 三端统一运行预烘焙的 Debian 13（`trixie`）Linux 隔离环境
 
 ## 平台行为
 
-账户配置统一应用于 Lima 初始化、隔离环境服务运行身份、sudo 规则、浏览器主目录、音频采集与附件路径校验。工作角色与浏览器角色隔离运行，降低网页进程直接接触开发目录的风险。
+账户配置统一应用于内置虚拟机 cloud-init 初始化、隔离环境服务运行身份、sudo 规则、浏览器主目录、音频采集与附件路径校验。工作角色与浏览器角色隔离运行，降低网页进程直接接触开发目录的风险。
 
-从基础模板派生工作实例时，LadyBox 会写入当前选定的主机名与账户，同时独立生成 UUID 与随机本地单播 MAC 地址。缺少 `guest-profile.json` 的旧环境继续沿用原有配置；若配置文件损坏或包含未知字段会明确报错，不会静默覆写已有数据。
+从基础模板派生工作实例时，LadyBox 会写入当前选定的主机名与账户，同时独立生成机器标识与随机本地单播 MAC 地址。缺少 `guest-profile.json` 的旧环境继续沿用原有配置；若配置文件损坏或包含未知字段会明确报错，不会静默覆写已有数据。
 
 ## 图形选项的含义
 
 选择 Vulkan 或 OpenGL 后端时，内置 Chromium 会请求对应图形 API 并启用零拷贝上传，实际是否启用 GPU 栅格化由驱动能力与 Chromium 兼容列表决定；SwiftShader 明确作为软件回退模式，自检会如实区分软件渲染与虚拟 GPU。
-
-Linux 宿主机新建隔离环境时可尝试启用 VirGL：借助 QEMU `egl-headless`、加速版 virtio-gpu、Mesa 与 KasmVNC DRI3 render node 提供 OpenGL 渲染。创建前会校验宿主 DRM render 节点与隔离环境 `/dev/dri/renderD128` 权限，缺少条件会明确失败，不修改宿主驱动或防火墙；该路径暂不支持与 Vulkan 组合。
 
 内置 Chromium 始终保持实际安装版本的原生 User-Agent 与 Client Hints，不拼接伪造版本号或显卡型号。关闭 WebGL、阻止 Canvas 读取或使用 SwiftShader 软件渲染均更容易触发 Cloudflare / Stripe 等站点风控，界面会给出明确提示，日常建议保留默认原生能力。这些选项不向图像添加随机噪声，也不构成匿名性保证。
 
@@ -47,6 +44,6 @@ Linux 宿主机新建隔离环境时可尝试启用 VirGL：借助 QEMU `egl-hea
 
 - 本地诊断页核对 UA 与 Client Hints 的主版本及平台、屏幕分辨率、Canvas 样本校验、WebGL 着色器编译与参考像素，并如实区分软件渲染、虚拟 GPU 与驱动报告的渲染器。
 - 同步核对 Debian 13 隔离环境的实际主机名、工作账户、主目录与虚拟音频输出描述（不申请麦克风权限，缺失音频标签时标注「未观测」）。
-- 安全评分采用动态满分制：基于当前运行模式与宿主机平台下真实观测到的适用检查项聚合计算（离线模式或接入 Magpie 等本机供应商时自动排除不适用的外网代理与官方账号项，Apple Silicon 虚拟化平台亦会如实排除系统底层不开放的硬件标识分项并动态调整满分），不提供虚假满分或免封承诺。
+- 安全评分采用动态满分制：基于当前运行模式与 Apple Silicon 虚拟化平台下真实观测到的适用检查项聚合计算（离线模式或接入 Magpie 等本机供应商时自动排除不适用的外网代理与官方账号项，Apple Virtualization 下不开放自定义硬件标识的分项亦会如实排除并动态调整满分），不提供虚假满分或免封承诺。
 
-参考：[QEMU virtio-gpu 文档](https://www.qemu.org/docs/master/system/devices/virtio/virtio-gpu.html)、[KasmVNC](https://github.com/kasmtech/KasmVNC)、[Chromium 官方开关定义](https://chromium.googlesource.com/chromium/src/+/HEAD/content/public/common/content_switches.cc)、[机器身份](guest-identity.md)。
+参考：[KasmVNC](https://github.com/kasmtech/KasmVNC)、[Chromium 官方开关定义](https://chromium.googlesource.com/chromium/src/+/HEAD/content/public/common/content_switches.cc)、[机器身份](guest-identity.md)。

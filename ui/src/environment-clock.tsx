@@ -52,7 +52,7 @@ export function EnvironmentClock({
   const label = formatter ? `当地时间（${timezone}）` : "当地时间：时区不可用";
   return (
     <time
-      className="status-clock shrink-0 font-mono text-2xs tabular-nums whitespace-nowrap px-1"
+      className="status-clock shrink-0 font-sans tone-tabular dh-tabular tabular-nums text-[length:var(--tone-text-xs,var(--dh-text-xs))] whitespace-nowrap px-1"
       dateTime={new Date(now).toISOString()}
       title={label}
     >

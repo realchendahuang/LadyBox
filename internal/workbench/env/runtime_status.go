@@ -27,7 +27,6 @@ type StatusResponse struct {
 	ProjectError              string                   `json:"project_error"`
 	ProjectErrors             []core.ProjectShareError `json:"project_errors"`
 	ProjectMountModes         map[string]string        `json:"project_mount_modes,omitempty"`
-	VirtioFSUpgradeAvailable  bool                     `json:"virtiofs_upgrade_available,omitempty"`
 	StorageRecovery           core.StorageRecoveryView `json:"storage_recovery"`
 	Keyboard                  string                   `json:"keyboard"`
 	AutoTimezone              bool                     `json:"auto_timezone"`
@@ -38,16 +37,15 @@ type StatusResponse struct {
 	Safety                    core.SafetySnapshot      `json:"safety"`
 	EnvironmentUpdateRequired bool                     `json:"environment_update_required"`
 	EnvironmentUpdateError    string                   `json:"environment_update_error"`
+	BrowserMode               string                   `json:"browser_mode,omitempty"`
 }
 
 func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, running bool) StatusResponse {
 	var projectErrors []core.ProjectShareError
 	var projectMountModes map[string]string
-	var virtioFSUpgradeAvailable bool
 	if s.deps.Projects != nil {
 		projectErrors = s.deps.Projects.ProjectErrors()
 		projectMountModes = s.deps.Projects.ProjectMountModes()
-		virtioFSUpgradeAvailable = s.deps.Projects.VirtioFSUpgradeAvailable()
 	}
 	var loc *core.Location
 	var netErr string
@@ -58,6 +56,11 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		safetySnap = s.deps.Safety.SafetySnapshot()
 	}
 	_, prevErr := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
+
+	browserMode := "vnc"
+	if s.isHostBrowserMode() {
+		browserMode = "host-native"
+	}
 
 	s.mu.Lock()
 	projectError := ""
@@ -76,7 +79,6 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		ProjectError:              projectError,
 		ProjectErrors:             projectErrors,
 		ProjectMountModes:         projectMountModes,
-		VirtioFSUpgradeAvailable:  virtioFSUpgradeAvailable,
 		StorageRecovery:           s.storageRecoveryStatusLocked(),
 		Keyboard:                  s.preferences.Keyboard,
 		AutoTimezone:              s.preferences.AutoTimezone,
@@ -87,6 +89,7 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		Safety:                    safetySnap,
 		EnvironmentUpdateRequired: s.guestUpdateRequired,
 		EnvironmentUpdateError:    s.guestUpdateError,
+		BrowserMode:               browserMode,
 	}
 	s.mu.Unlock()
 
@@ -135,6 +138,7 @@ func (s *Service) publishStatus() {
 		ProjectError:              full.ProjectError,
 		EnvironmentUpdateRequired: full.EnvironmentUpdateRequired,
 		EnvironmentUpdateError:    full.EnvironmentUpdateError,
+		BrowserMode:               full.BrowserMode,
 		Data:                      raw,
 	})
 }
@@ -177,7 +181,7 @@ func (s *Service) handleStop(c *gin.Context) {
 
 func (s *Service) handleRestart(c *gin.Context) {
 	s.Launch(c, "restart", func() error {
-		if err := s.StopEnvironment(); err != nil {
+		if err := s.StopEnvironmentCold(); err != nil {
 			return err
 		}
 		s.SetMessage("正在重新启动隔离环境…")

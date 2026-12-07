@@ -57,7 +57,7 @@ func ServiceHTTPFailure(action string, status int) error {
 	case http.StatusTooManyRequests:
 		reason, next = "服务暂时限制了请求次数", "请等待片刻后重试，避免连续点击。"
 	case http.StatusBadGateway, http.StatusServiceUnavailable:
-		reason, next = "环境内的服务尚未就绪或已停止响应", "请先确认环境已启动；等待后仍无法连接时，查看环境设置中的组件状态。"
+		reason, next = "环境内的服务尚未就绪或已停止响应", "请先确认环境已启动；等待后仍无法连接时，前往「设置 → 维护与诊断」查看运行时与工具链状态。"
 	case http.StatusGatewayTimeout:
 		reason, next = "等待环境内服务响应超时", "请检查环境负载并稍后再试；持续超时则导出诊断包。"
 	}

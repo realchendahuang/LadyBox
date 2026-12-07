@@ -5,8 +5,7 @@ import (
 	"os"
 )
 
-// EnsurePrivateDir creates host-only storage and removes inherited access.
-// Windows uses an explicit DACL; POSIX mode bits do not protect Windows files.
+// EnsurePrivateDir creates host-only storage and restricts permissions to the current user.
 func EnsurePrivateDir(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return err

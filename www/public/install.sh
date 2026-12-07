@@ -1,6 +1,6 @@
 #!/bin/sh
-# LadyBox desktop release entrypoint (https://realchendahuang.github.io/).
-# LadyBox is distributed as signed/verified platform desktop installers (.dmg / .exe / .deb).
+# LadyBox desktop release entrypoint (https://ladybox.chendahuang.com/).
+# LadyBox is distributed as a signed Apple Silicon macOS desktop installer (.dmg).
 #
 # Usage:
 #   sh install.sh                          # Show download & verification instructions
@@ -13,13 +13,13 @@
 set -eu
 
 RELEASES_URL="https://github.com/realchendahuang/LadyBox/releases"
-SITE_URL="https://realchendahuang.github.io/#download"
-AGENT_DOC_URL="https://realchendahuang.github.io/agent.md"
-BOOTSTRAP_URL="https://realchendahuang.github.io/agent-bootstrap.mjs"
+SITE_URL="https://ladybox.chendahuang.com/#download"
+AGENT_DOC_URL="https://ladybox.chendahuang.com/agent.md"
+BOOTSTRAP_URL="https://ladybox.chendahuang.com/agent-bootstrap.mjs"
 
 print_help() {
   cat <<EOF
-LadyBox 桌面版通过平台安装包分发（不再提供 curl | sh 直装脚本）：
+LadyBox 桌面版通过 Apple Silicon macOS 安装包（.dmg）分发（不再提供 curl | sh 直装脚本）：
 
   - 项目主页下载区：$SITE_URL
   - GitHub Releases 与 SHA256SUMS 校验文件：$RELEASES_URL
@@ -41,7 +41,7 @@ main() {
   case "${1:-}" in
     plan|download)
       if ! command -v node >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-        printf '%s\n' '{"protocol":1,"status":"error","error":{"code":"dependency_missing","message":"LadyBox bootstrap requires Node.js 20+ and curl. Read https://realchendahuang.github.io/agent.md","next_action":"install_dependencies"}}' >&2
+        printf '%s\n' '{"protocol":1,"status":"error","error":{"code":"dependency_missing","message":"LadyBox bootstrap requires Node.js 20+ and curl. Read https://ladybox.chendahuang.com/agent.md","next_action":"install_dependencies"}}' >&2
         exit 1
       fi
       tmp_dir=$(mktemp -d)

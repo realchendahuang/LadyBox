@@ -1,17 +1,28 @@
 import { Globe2, LoaderCircle } from "lucide-react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ToneSwitch } from "./components/tone";
 import { SettingsRow } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
 import {
   BTN_BASE,
   BTN_QUIET,
   INPUT_BASE,
+  isImeComposing,
   SECTION_HEADING,
   SECTION_TITLE,
-  SWITCH_BASE,
 } from "./panel-helpers";
 import { canonicalExitPolicy, type ExitPolicy } from "./safety-state";
 
-const COUNTRIES = "US GB CA DE FR NL SE FI IE CH AU NZ JP SG KR TW IN BR".split(" ");
+function guardImeEnter(event: ReactKeyboardEvent<HTMLInputElement>): void {
+  if (event.key === "Enter" && (event.nativeEvent.isComposing || isImeComposing(event))) {
+    event.preventDefault();
+  }
+}
+
+const COUNTRIES =
+  "US GB CA DE FR NL HK TW SG JP KR AU NZ SE FI NO DK IE CH AT ES IT PT PL IN MY TH VN AE BR MX".split(
+    " ",
+  );
 const REGION_NAMES = new Intl.DisplayNames(["zh-CN"], { type: "region" });
 
 export type { ExitPolicy };
@@ -90,20 +101,26 @@ export function ExitPolicyFields({
               <span className="inline-flex items-center gap-1.5 flex-wrap">
                 {locationSummary && <span>{locationSummary}</span>}
                 {shown.ip && (
-                  <code className="px-1 py-px rounded-xs bg-paper font-mono text-2xs text-ink select-text">
+                  <code className="px-1 py-px rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] font-mono tone-tabular dh-tabular tabular-nums text-2xs text-[var(--tone-ink)] select-text">
                     {shown.ip}
                   </code>
                 )}
               </span>
-            ) : undefined
+            ) : (
+              "检测当前代理的真实出口 IP 与地理位置，用于校验或自动填入下方规则"
+            )
           }
         >
           <div className="flex items-center flex-wrap gap-1.5">
             <button type="button" className={BTN_QUIET} disabled={busy} onClick={onProbe}>
               {probing ? (
-                <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" />
+                <LoaderCircle
+                  size={12}
+                  strokeWidth={1.5}
+                  className="animate-spin motion-reduce:animate-none"
+                />
               ) : (
-                <Globe2 size={12} />
+                <Globe2 size={12} strokeWidth={1.5} />
               )}
               检测
             </button>
@@ -127,15 +144,16 @@ export function ExitPolicyFields({
           </div>
         </SettingsRow>
 
-        <SettingsRow label="静态 IP" searchId="network.staticIp">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="静态 IP"
-            aria-checked={policy.mode === "static"}
-            className={SWITCH_BASE}
+        <SettingsRow
+          label="静态 IP"
+          meta="开启后仅允许匹配指定固定 IPv4，适合独享住宅或固定出口节点"
+          searchId="network.staticIp"
+        >
+          <ToneSwitch
+            ariaLabel="静态 IP"
             checked={policy.mode === "static"}
-            onChange={(e) => update("mode", e.target.checked ? "static" : "dynamic")}
+            disabled={busy}
+            onCheckedChange={(checked) => update("mode", checked ? "static" : "dynamic")}
           />
         </SettingsRow>
 
@@ -144,16 +162,21 @@ export function ExitPolicyFields({
             <input
               id="exit-static-ip"
               aria-label="绑定的 IPv4 地址"
-              className={`${INPUT_BASE} w-full @[640px]:w-[228px] h-8 px-3 text-sm font-mono`}
+              className={`${INPUT_BASE} w-full @[640px]:w-[228px] h-8 px-3 text-sm font-mono tone-tabular dh-tabular tabular-nums`}
               value={policy.ip}
               placeholder="首次使用自动绑定"
               spellCheck={false}
+              onKeyDown={guardImeEnter}
               onChange={(e) => update("ip", e.target.value)}
             />
           </SettingsRow>
         ) : (
           <>
-            <SettingsRow label="允许范围" responsiveStack>
+            <SettingsRow
+              label="允许范围"
+              meta="出口 IP 超出所选地理范围时自动暂停隔离环境外网，防止账号地区飘移"
+              responsiveStack
+            >
               <InlineSelect
                 aria-label="动态 IP 的允许范围"
                 value={policy.scope}
@@ -194,8 +217,9 @@ export function ExitPolicyFields({
                   aria-label="所属州 / 省"
                   className={`${INPUT_BASE} w-full @[640px]:w-[196px] h-8 px-3 text-sm`}
                   value={policy.region}
+                  onKeyDown={guardImeEnter}
                   onChange={(e) => update("region", e.target.value)}
-                  placeholder="例如：加利福尼亚（California）"
+                  placeholder="例如 California"
                 />
               </SettingsRow>
             )}
@@ -207,8 +231,9 @@ export function ExitPolicyFields({
                   aria-label="允许的城市"
                   className={`${INPUT_BASE} w-full @[640px]:w-[196px] h-8 px-3 text-sm`}
                   value={policy.city}
+                  onKeyDown={guardImeEnter}
                   onChange={(e) => update("city", e.target.value)}
-                  placeholder="例如：洛杉矶（Los Angeles）"
+                  placeholder="例如 Los Angeles"
                 />
               </SettingsRow>
             )}
@@ -226,13 +251,9 @@ export function ExitPolicyFields({
       <div className="probe-line flex items-center flex-wrap gap-2 mt-1.5 mb-2.5">
         <button type="button" className={BTN_BASE} disabled={busy} onClick={onProbe}>
           {probing ? (
-            <LoaderCircle
-              size={13}
-              strokeWidth={1.65}
-              className="spin motion-reduce:animate-none"
-            />
+            <LoaderCircle size={13} strokeWidth={1.5} className="spin motion-reduce:animate-none" />
           ) : (
-            <Globe2 size={13} strokeWidth={1.65} />
+            <Globe2 size={13} strokeWidth={1.5} />
           )}
           检测当前出口
         </button>
@@ -246,14 +267,14 @@ export function ExitPolicyFields({
         </button>
       </div>
       {shown && (
-        <div className="exit-observation flex items-center flex-wrap gap-x-2.5 gap-y-2 px-2.5 py-2 my-2 border border-line rounded-lg bg-chrome text-sm">
+        <div className="exit-observation flex items-center flex-wrap gap-x-2.5 gap-y-2 px-2.5 py-2 my-2 border border-[var(--tone-glass-nested-border)] rounded-[var(--tone-radius-lg)] bg-[var(--tone-glass-nested-bg)] text-sm">
           <strong className="text-strong font-medium">
             {[shown.country, shown.region, shown.city].filter(Boolean).join(" · ")}
           </strong>
-          <code className="px-[5px] py-px rounded-xs bg-paper font-mono text-xs select-text">
+          <code className="px-[5px] py-px rounded-[var(--tone-radius-xs)] bg-[var(--tone-glass-nested-fill)] border border-[var(--tone-glass-nested-border)] font-mono tone-tabular dh-tabular tabular-nums text-xs select-text">
             {shown.ip}
           </code>
-          <small className="ml-auto text-xs text-muted">
+          <small className="ml-auto text-xs text-muted font-sans tone-tabular dh-tabular tabular-nums">
             {shown.country_code || shown.timezone} ·{" "}
             {shown.checked_at
               ? new Date(shown.checked_at).toLocaleTimeString("zh-CN", {
@@ -265,27 +286,26 @@ export function ExitPolicyFields({
           </small>
         </div>
       )}
-      <label className="toggle-row flex items-center gap-4 pt-1 pb-2.5 mb-2.5 border-b border-ds-hairline">
+      <div className="toggle-row flex items-center gap-4 pt-1 pb-2.5 mb-2.5 border-b border-[var(--tone-border-subtle)]">
         <span className="flex-1">
           <strong className="block text-base font-medium text-strong">静态 IP</strong>
         </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={policy.mode === "static"}
-          className={SWITCH_BASE}
+        <ToneSwitch
+          ariaLabel="静态 IP"
           checked={policy.mode === "static"}
-          onChange={(e) => update("mode", e.target.checked ? "static" : "dynamic")}
+          disabled={busy}
+          onCheckedChange={(checked) => update("mode", checked ? "static" : "dynamic")}
         />
-      </label>
+      </div>
       {policy.mode === "static" ? (
         <label className="flex flex-col gap-[5px] mb-3 text-sm font-medium text-strong">
           绑定的 IPv4 地址
           <input
-            className={INPUT_BASE}
+            className={`${INPUT_BASE} font-mono dh-tabular`}
             value={policy.ip}
             placeholder="首次使用此节点时自动检测并绑定"
             spellCheck={false}
+            onKeyDown={guardImeEnter}
             onChange={(e) => update("ip", e.target.value)}
           />
         </label>
@@ -332,6 +352,7 @@ export function ExitPolicyFields({
                 <input
                   className={INPUT_BASE}
                   value={policy.region}
+                  onKeyDown={guardImeEnter}
                   onChange={(e) => update("region", e.target.value)}
                   placeholder="例如 California"
                 />
@@ -342,6 +363,7 @@ export function ExitPolicyFields({
                   <input
                     className={INPUT_BASE}
                     value={policy.city}
+                    onKeyDown={guardImeEnter}
                     onChange={(e) => update("city", e.target.value)}
                     placeholder="例如 Los Angeles"
                   />

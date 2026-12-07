@@ -10,6 +10,13 @@ import (
 
 const ProtocolVersion = 1
 
+const (
+	CapExecV2            = "exec_v2"
+	CapFileWriteAtomic   = "file.write_atomic"
+	CapMaintBridge       = "maintbridge"
+	CapBrowserOpenBridge = "browseropenbridge"
+)
+
 // Request is one NDJSON RPC frame from host to guestd.
 type Request struct {
 	ID     uint64          `json:"id"`
@@ -26,16 +33,32 @@ type Response struct {
 }
 
 type PingResult struct {
-	Protocol int    `json:"protocol"`
-	Version  string `json:"version"`
-	PID      int    `json:"pid"`
+	Protocol     int      `json:"protocol"`
+	Version      string   `json:"version"`
+	PID          int      `json:"pid"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// HasCapability reports whether PingResult advertises cap.
+func (p PingResult) HasCapability(cap string) bool {
+	for _, c := range p.Capabilities {
+		if c == cap {
+			return true
+		}
+	}
+	return false
 }
 
 type ExecRequest struct {
-	Script     string `json:"script"`
-	TimeoutSec int    `json:"timeout_sec,omitempty"`
-	MaxStdout  int    `json:"max_stdout,omitempty"`
-	MaxStderr  int    `json:"max_stderr,omitempty"`
+	Script     string   `json:"script,omitempty"`
+	Cmd        []string `json:"cmd,omitempty"`
+	User       string   `json:"user,omitempty"`
+	Workdir    string   `json:"workdir,omitempty"`
+	Env        []string `json:"env,omitempty"`
+	Stdin      []byte   `json:"stdin,omitempty"`
+	TimeoutSec int      `json:"timeout_sec,omitempty"`
+	MaxStdout  int      `json:"max_stdout,omitempty"`
+	MaxStderr  int      `json:"max_stderr,omitempty"`
 }
 
 type ExecResult struct {
@@ -67,8 +90,9 @@ type SafetyProbeRequest struct {
 }
 
 type ResolverObservation struct {
-	Count    *int  `json:"count"`
-	Confined *bool `json:"confined"`
+	Count      *int     `json:"count"`
+	Confined   *bool    `json:"confined"`
+	Unconfined []string `json:"unconfined,omitempty"`
 }
 
 type NetworkObservation struct {
@@ -166,4 +190,91 @@ type CLIChannelRequest struct {
 	BundleGzip  []byte          `json:"bundle_gzip,omitempty"`
 	Mode        string          `json:"mode"`
 	Input       json.RawMessage `json:"input"`
+}
+
+// ResourcesSampleResult is returned by the zero-fork "resources.sample" RPC.
+// Raw is formatted to match cage.ParseResources verbatim.
+type ResourcesSampleResult struct {
+	MemTotalBytes      uint64  `json:"mem_total_bytes"`
+	MemAvailableBytes  uint64  `json:"mem_available_bytes"`
+	SwapTotalBytes     uint64  `json:"swap_total_bytes"`
+	SwapFreeBytes      uint64  `json:"swap_free_bytes"`
+	OOMKills           uint64  `json:"oom_kills"`
+	BalloonBytes       uint64  `json:"balloon_bytes"`
+	MemoryStallPercent float64 `json:"memory_stall_percent"`
+	BootID             string  `json:"boot_id"`
+	CPUTotal           uint64  `json:"cpu_total"`
+	CPUIdle            uint64  `json:"cpu_idle"`
+	Raw                string  `json:"raw"`
+}
+
+// PrepareSuspendResult is returned by "system.prepare_suspend" after sync +
+// best-effort drop_caches so the host can evaluate balloon convergence before VZ Pause.
+type PrepareSuspendResult struct {
+	Synced            bool   `json:"synced"`
+	CachesDropped     bool   `json:"caches_dropped"`
+	MemTotalBytes     uint64 `json:"mem_total_bytes"`
+	MemAvailableBytes uint64 `json:"mem_available_bytes"`
+	BalloonBytes      uint64 `json:"balloon_bytes"`
+}
+
+// FileReadRawMaxLimit is the maximum single-call byte limit for "file.read_raw" (64 MiB).
+const FileReadRawMaxLimit = 64 << 20
+
+// FileReadRawRequest requests a bounded read from an allowlisted read-only guest path.
+type FileReadRawRequest struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset,omitempty"`
+	Limit  int64  `json:"limit,omitempty"`
+}
+
+// FileReadRawResult contains base64-encoded bytes from "file.read_raw".
+// SHA256 is the lowercase hex SHA-256 of the decoded bytes returned in DataBase64.
+// Size is the total file size in bytes (or total read bytes for virtual procfs files).
+type FileReadRawResult struct {
+	DataBase64 string `json:"data_base64"`
+	SHA256     string `json:"sha256"`
+	Size       int64  `json:"size"`
+	EOF        bool   `json:"eof"`
+}
+
+// FileWriteAtomicMaxBytes is the maximum payload size for "file.write_atomic" (24 MiB).
+const FileWriteAtomicMaxBytes = 24 << 20
+
+// FileWriteAtomicRequest writes Data atomically to an allowlisted guest path.
+type FileWriteAtomicRequest struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+	Mode uint32 `json:"mode,omitempty"`
+}
+
+// FileWriteAtomicResult reports the written byte count and SHA-256 digest.
+type FileWriteAtomicResult struct {
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+// Native AF_VSOCK interactive PTY frame types ([1B type][4B big-endian length][payload]).
+const (
+	PTYFrameData   byte = 0x00 // Bidirectional raw terminal I/O payload
+	PTYFrameResize byte = 0x01 // Client -> server: [2B big-endian cols][2B big-endian rows]
+	PTYFrameSignal byte = 0x02 // Client -> server: [4B big-endian int32 signum]
+	PTYFrameExit   byte = 0x03 // Server -> client: [4B big-endian int32 exitCode]
+	PTYFrameStart  byte = 0x10 // Handshake JSON frame (PTYStartRequest / PTYStartResponse)
+)
+
+// PTYStartRequest is sent as the initial JSON handshake frame to ws-sessiond --vsock-pty.
+type PTYStartRequest struct {
+	User    string   `json:"user,omitempty"`
+	Workdir string   `json:"workdir,omitempty"`
+	Command []string `json:"command,omitempty"`
+	Env     []string `json:"env,omitempty"`
+	Cols    uint16   `json:"cols,omitempty"`
+	Rows    uint16   `json:"rows,omitempty"`
+}
+
+// PTYStartResponse is returned by the PTY server as the handshake reply frame.
+type PTYStartResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
 }

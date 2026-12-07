@@ -50,6 +50,7 @@ export type TerminalColorKey =
 export interface ThemeFonts {
   ui: string;
   code: string;
+  claude?: string;
 }
 
 export interface ThemePresetDefinition {
@@ -121,6 +122,82 @@ const dark = (
   colors,
   terminal,
 });
+
+const dahuangLightColors: Partial<Record<ThemeColorKey, string>> = {
+  chrome: "#fafafa",
+  chromeDark: "#f4f4f5",
+  sidebar: "#ffffff",
+  sidebarInk: "#09090b",
+  toolbar: "#ffffff",
+  toolbarInk: "#09090b",
+  strong: "#09090b",
+  muted: "#52525b",
+  line: "#e4e4e7",
+  input: "#ffffff",
+  hover: "#f4f4f5",
+  selected: "#f4f4f5",
+  selection: "#dbeafe",
+  button: "#09090b",
+  buttonInk: "#ffffff",
+  accentInk: "#09090b",
+  link: "#0066dd",
+  focus: "#0b7fff",
+  success: "#15803d",
+  warning: "#a16207",
+  danger: "#dc2626",
+  inactive: "#63636b",
+};
+
+const dahuangDarkColors: Partial<Record<ThemeColorKey, string>> = {
+  chrome: "#111113",
+  chromeDark: "#141416",
+  sidebar: "#09090b",
+  sidebarInk: "#fafafa",
+  toolbar: "#09090b",
+  toolbarInk: "#fafafa",
+  strong: "#fafafa",
+  muted: "#a1a1aa",
+  line: "#27272a",
+  input: "#09090b",
+  hover: "#18181b",
+  selected: "#27272a",
+  selection: "#1e3a5f",
+  button: "#fafafa",
+  buttonInk: "#09090b",
+  accentInk: "#09090b",
+  link: "#7dc0ff",
+  focus: "#4099ff",
+  success: "#34d399",
+  warning: "#fbbf24",
+  danger: "#f87171",
+  inactive: "#8e8e96",
+};
+
+const dahuangLightTerminal: Partial<Record<TerminalColorKey, string>> = {
+  black: "#09090b",
+  red: "#dc2626",
+  green: "#15803d",
+  yellow: "#a16207",
+  blue: "#0066dd",
+  magenta: "#6d28d9",
+  cyan: "#0e7490",
+  white: "#52525b",
+  brightBlack: "#63636b",
+  brightWhite: "#18181b",
+};
+
+const dahuangDarkTerminal: Partial<Record<TerminalColorKey, string>> = {
+  black: "#18181b",
+  red: "#f87171",
+  green: "#34d399",
+  yellow: "#fbbf24",
+  blue: "#60a5fa",
+  magenta: "#c4b5fd",
+  cyan: "#67e8f9",
+  white: "#d4d4d8",
+  brightBlack: "#8e8e96",
+  brightWhite: "#fafafa",
+};
 
 const claudeLightColors: Partial<Record<ThemeColorKey, string>> = {
   chrome: "#f5f4ed",
@@ -246,10 +323,19 @@ const deepseekDarkColors: Partial<Record<ThemeColorKey, string>> = {
 export const themeCatalog: ThemeCatalogItem[] = [
   {
     id: "codex",
-    name: "默认 · Claude 暖纸",
-    darkName: "默认 · Claude 炭灰",
+    name: "默认 · 大黄纯白",
+    darkName: "默认 · 大黄曜石",
     group: "经典",
-    description: "Claude 暖纸与炭灰工作区配色，以温润石阶灰与赤陶焦点击穿层级。",
+    description: "纯白画布与深曜石暗色工作区，搭配液态玻璃浮层、1px 描边与功能蓝焦点。",
+    light: light("#0b7fff", "#ffffff", "#09090b", dahuangLightColors, dahuangLightTerminal),
+    dark: dark("#4099ff", "#09090b", "#fafafa", dahuangDarkColors, dahuangDarkTerminal),
+  },
+  {
+    id: "claude-warm",
+    name: "Claude 暖纸",
+    darkName: "Claude 炭灰",
+    group: "经典",
+    description: "暖纸与炭灰工作区配色，搭配温润石阶灰与赤陶焦点。",
     light: light("#c6613f", "#faf9f5", "#141413", claudeLightColors, claudeLightTerminal),
     dark: dark("#d97757", "#232220", "#faf9f5", claudeDarkColors, claudeDarkTerminal),
   },

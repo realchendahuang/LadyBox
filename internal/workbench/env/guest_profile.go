@@ -4,13 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"runtime"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
-	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -72,7 +70,7 @@ func (s *Service) handleGetGuestProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, GuestProfileResponse{
 		Profile:     p,
 		Editable:    p == nil && !exists && !s.Busy(),
-		HostOS:      runtime.GOOS,
+		HostOS:      "darwin",
 		AudioModels: guestprofile.AudioModels(),
 	})
 }
@@ -110,9 +108,6 @@ func (s *Service) prepareGuestProfile(options *guestprofile.Options) error {
 		if err := options.ValidatePlatform(platform); err != nil {
 			return err
 		}
-		if options.GPUBackend == "virgl" && runtime.GOOS != "linux" {
-			return errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 隔离环境")
-		}
 	}
 	p, err := guestprofile.Load(s.profile)
 	if err != nil {
@@ -140,11 +135,6 @@ func (s *Service) prepareGuestProfile(options *guestprofile.Options) error {
 	o := guestprofile.Options{}
 	if options != nil {
 		o = *options
-		if o.GPUBackend == "virgl" {
-			if err := vm.CheckVirGLHost(); err != nil {
-				return err
-			}
-		}
 	}
 	_, err = guestprofile.CreateForPlatform(s.profile, o, platform)
 	return err

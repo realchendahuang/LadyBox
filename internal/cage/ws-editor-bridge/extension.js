@@ -15,6 +15,46 @@ function sanitizeHexColor(value) {
   return HEX_COLOR_RE.test(trimmed) ? trimmed : "";
 }
 
+function sanitizeFontSize(value, min, max) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  return rounded >= min && rounded <= max ? rounded : null;
+}
+
+function sanitizeFontFamily(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length > 200 || /[;{}<>\\()\r\n]/.test(trimmed)) return null;
+  let dq = 0;
+  let sq = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return null;
+    if (code === 34) dq += 1;
+    else if (code === 39) sq += 1;
+  }
+  if (dq % 2 !== 0 || sq % 2 !== 0) return null;
+  return trimmed;
+}
+
+function sanitizeTypography(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = {};
+  const codeFontSize = sanitizeFontSize(raw.codeFontSize, 10, 24);
+  if (codeFontSize !== null) out.codeFontSize = codeFontSize;
+  const claudeFontSize = sanitizeFontSize(raw.claudeFontSize, 11, 22);
+  if (claudeFontSize !== null) out.claudeFontSize = claudeFontSize;
+  if (Object.prototype.hasOwnProperty.call(raw, "codeFontFamily")) {
+    const codeFontFamily = sanitizeFontFamily(raw.codeFontFamily);
+    if (codeFontFamily !== null) out.codeFontFamily = codeFontFamily;
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, "claudeFontFamily")) {
+    const claudeFontFamily = sanitizeFontFamily(raw.claudeFontFamily);
+    if (claudeFontFamily !== null) out.claudeFontFamily = claudeFontFamily;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function buildThemeColorCustomizations(rawColors) {
   if (!rawColors || typeof rawColors !== "object" || Array.isArray(rawColors)) {
     return null;
@@ -563,6 +603,7 @@ function createCompanion(vscode, options = {}) {
             ? params.colorTheme.trim()
             : fallbackTheme;
         const customizations = buildThemeColorCustomizations(params?.colors);
+        const typography = sanitizeTypography(params?.typography);
         const cfg = vscode?.workspace?.getConfiguration?.();
         const target = vscode?.ConfigurationTarget?.Global ?? true;
         if (cfg && typeof cfg.update === "function") {
@@ -577,10 +618,32 @@ function createCompanion(vscode, options = {}) {
                 : customizations;
             await cfg.update("workbench.colorCustomizations", merged, target);
           }
+          if (typography) {
+            if (typeof typography.codeFontSize === "number") {
+              await cfg.update("editor.fontSize", typography.codeFontSize, target);
+              await cfg.update("terminal.integrated.fontSize", typography.codeFontSize, target);
+            }
+            if (typeof typography.claudeFontSize === "number") {
+              await cfg.update("chat.editor.fontSize", typography.claudeFontSize, target);
+              await cfg.update("markdown.preview.fontSize", typography.claudeFontSize, target);
+            }
+            if (typeof typography.codeFontFamily === "string") {
+              const nextCodeFont = typography.codeFontFamily || undefined;
+              await cfg.update("editor.fontFamily", nextCodeFont, target);
+              await cfg.update("terminal.integrated.fontFamily", nextCodeFont, target);
+            }
+            if (typeof typography.claudeFontFamily === "string") {
+              const nextClaudeFont = typography.claudeFontFamily || undefined;
+              await cfg.update("markdown.preview.fontFamily", nextClaudeFont, target);
+            }
+          }
         }
         const reply = { ok: true, variant, colorTheme: requestedTheme };
         if (customizations) {
           reply.colorCustomizations = customizations;
+        }
+        if (typography) {
+          reply.typography = typography;
         }
         return reply;
       }

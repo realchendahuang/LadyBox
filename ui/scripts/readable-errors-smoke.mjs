@@ -4,7 +4,7 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const output = process.env.CAGE_ERROR_QA_OUTPUT || "/tmp/cage-readable-errors";
 await mkdir(output, { recursive: true });
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   const fixture = await createWorkbench({
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
   });

@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -70,18 +69,17 @@ func IsTransportError(err error) bool {
 	return errors.As(err, &ce) && ce.stage == "api.transport"
 }
 
+func coreEnvironment(dir string) []string { return []string{"PATH=/usr/bin:/bin", "HOME=" + dir} }
+
 // CorePath deliberately never searches PATH or another application's bundle.
 func CorePath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	name := "mihomo"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
+	const name = "mihomo"
 	for _, p := range []string{filepath.Join(filepath.Dir(exe), name), filepath.Join(filepath.Dir(exe), "..", "proxy-core", name)} {
-		if st, e := os.Stat(p); e == nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode()&0111 != 0) {
+		if st, e := os.Stat(p); e == nil && st.Mode().IsRegular() && st.Mode()&0111 != 0 {
 			return filepath.Clean(p), nil
 		}
 	}
@@ -244,6 +242,43 @@ func ReloadNodes(ctx context.Context, profile string, s Store) error {
 	return nil
 }
 
+// ReloadListeners hot-reloads the running Mihomo core via PUT /configs?force=true
+// so newly added or updated dedicated per-account listeners (17900-17999) and their
+// IN-NAME routing rules take effect immediately without restarting the core process.
+func ReloadListeners(ctx context.Context, profile string, s Store) error {
+	if s.Selected == "" {
+		return errors.New("当前未选择活动出口节点，无法热重载独立出口监听")
+	}
+	if _, err := s.Route(); err != nil {
+		return err
+	}
+	configPath := filepath.Join(Dir(profile), "config.yaml")
+	bound, err := BoundInterface(configPath)
+	if err != nil || bound == "" {
+		return &coreError{stage: "reload.bound-interface", err: err}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reloadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	expectedRuntime, err := s.Runtime(profile)
+	if err != nil {
+		return &coreError{stage: "reload.runtime", err: err}
+	}
+	boundYAML, err := BindInterface(expectedRuntime, bound)
+	if err != nil {
+		return &coreError{stage: "reload.bind-interface", err: err}
+	}
+	if err := API(reloadCtx, profile, "PUT", "/configs?force=true", map[string]string{"payload": string(boundYAML)}, nil); err != nil {
+		return &coreError{stage: "reload.apply", err: err}
+	}
+	if err := Write(configPath, boundYAML); err != nil {
+		return &coreError{stage: "reload.write", err: err}
+	}
+	return nil
+}
+
 func activeRuntimeDigest(yamlData []byte, s Store) ([32]byte, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(yamlData, &doc); err != nil || doc == nil {
@@ -367,18 +402,9 @@ func label(profile string) string {
 }
 func servicePath(profile string) string { return filepath.Join(Dir(profile), "managed-service.plist") }
 func Stop(profile string) error {
-	if runtime.GOOS == "windows" {
-		return stopWindowsCore(profile)
-	}
-	if runtime.GOOS == "linux" {
-		return stopLinuxCore(profile)
-	}
 	if _, err := os.Stat(servicePath(profile)); os.IsNotExist(err) {
 		cleanupControlSocket(profile)
 		return nil
-	}
-	if runtime.GOOS != "darwin" {
-		return errors.New("内置代理当前支持 macOS")
 	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	if exec.Command("launchctl", "print", domain+"/"+label(profile)).Run() != nil {
@@ -393,15 +419,6 @@ func Stop(profile string) error {
 	return nil
 }
 func Start(ctx context.Context, profile string, s Store) error {
-	if runtime.GOOS == "windows" {
-		return startWindowsCore(ctx, profile, s)
-	}
-	if runtime.GOOS == "linux" {
-		return startLinuxCore(ctx, profile, s)
-	}
-	if runtime.GOOS != "darwin" {
-		return errors.New("内置代理当前支持 macOS")
-	}
 	name, err := PhysicalInterface(ctx)
 	if err != nil {
 		return err

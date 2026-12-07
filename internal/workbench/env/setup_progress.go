@@ -51,7 +51,7 @@ func parseSetupProgress(line string) *SetupProgress {
 			p.Phase, p.Label = "packages", "正在下载 Chromium 浏览器"
 		case "chromium-common.deb":
 			p.Phase, p.Label = "packages", "正在下载 Chromium 公共资源"
-		case "claude-code-linux-x64.tgz", "claude-code-linux-arm64.tgz":
+		case "claude-code-linux-arm64.tgz":
 			p.Label = "正在下载 Claude Code"
 		case "code-server.deb":
 			p.Label = "正在下载内置编辑器（code-server）"

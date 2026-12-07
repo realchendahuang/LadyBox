@@ -20,7 +20,7 @@ const zhCopy = {
   ...languages[0],
   title: "LadyBox — 独立、安全的本机 Claude 隔离工作区",
   description:
-    "把 Claude 放进独立的 Debian 13 隔离环境，在同一原生窗口中使用无外框 Claude Code 双栏工作区、自定义模型供应商桥接、持久终端、隔离浏览器与受管代理核心，守住本机文件、密钥与账号边界。",
+    "把 Claude 放进独立的 Debian 13 ARM64 隔离环境，在同一原生桌面窗口中融合无外框 Claude Code 双栏工作区、宿主机原生内嵌隔离 Chromium、零密钥模型供应商桥接、持久终端与受管代理核心，守住本机文件、密钥与账号边界。",
   home: "LadyBox",
   start: "快速开始",
   boundary: "使用边界",
@@ -28,45 +28,45 @@ const zhCopy = {
   heroAccent: "独立隔离环境",
   tagline: "守住本机文件、凭据与账号边界",
   intro:
-    "在电脑本地运行独立的 Debian 13 隔离环境，将无外框双栏工作区、自定义模型供应商、持久终端、隔离浏览器与受管代理核心收拢在同一窗口里。",
-  requirements: "macOS · Windows · Linux",
+    "专为 Apple Silicon Mac 打造的开源隔离工作台：以原生虚拟化运行精简 Debian 13 环境，将无外框双栏工作区、原生内嵌隔离浏览器、零密钥模型供应商桥接、持久终端与受管代理核心收拢在同一窗口里。",
+  requirements: "Apple Silicon · macOS 14+ · MIT Open Source",
   artAlt: "LadyBox 独立隔离环境主视觉",
   why: "为什么需要 LadyBox",
   whyText:
-    "在日常使用 Claude Code 与隔离浏览时，账号会话、模型密钥、网络出口与宿主机文件往往互相牵连。LadyBox 将工作空间放入独立的 Debian 13 隔离环境：同时支持官方订阅与自定义模型供应商物理隔离切换，默认离线或经受管代理出站，并通过零重启目录共享、前置 Git 隐私扫描与只读遮罩守住宿主机边界。",
+    "在日常使用 Claude Code 与隔离浏览时，账号会话、模型密钥、网络出口与宿主机文件往往互相牵连。LadyBox 将编码环境放入基于 Apple Virtualization.framework 的独立 Debian 13 虚拟机：同时支持官方订阅与自定义模型供应商物理隔离切换，搭配宿主机原生内嵌防泄露 Chromium 浏览器、默认离线或受管代理出站、零重启目录热插拔与前置 Git 隐私防护，完整守住宿主机边界。",
   keyFeatures: [
-    "无外框 code-server 承载官方 anthropic.claude-code 双栏工作区，按 ⌘⇧E / Ctrl+Shift+E 一键切换完整 IDE，也保留经典多标签终端模式与抽屉式隔离浏览器",
-    "「设置 → 模型供应商」内置 Magpie 本机网关免代理直连及 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设，宿主机零密钥单端口安全桥接并与官方订阅物理隔离",
-    "macOS 原生 16 槽位 VirtioFS 零重启热插拔与父目录复用，移除热插拔项目即时释放授权；搭配前置 Git 隐私扫描与 .git/hooks 只读遮罩",
-    "内置 Mihomo 受管代理与动态满分安全评分、单环境多账号专属出口隔离，以及秒级环境快照回滚",
+    "无外框 code-server 承载官方 anthropic.claude-code 双栏工作区，按 ⌘⇧E 一键切换完整 IDE；内置 Git Diff 审阅抽屉、跨账号对话上下文接力（自动脱敏）、拖拽附件与全局命令面板（⌘K）",
+    "Electron 桌面壳直驱宿主机原生内嵌隔离 Chromium（WebContentsView），告别 VNC 画面压缩模糊；强制拦截本地 DNS、阻断 QUIC/WebRTC 泄露，Fail-Closed 经受管代理按账号出站并支持 VM localhost 白名单预览",
+    "「设置 → 模型供应商」内置 Magpie 本机路由免代理直连及 DeepSeek、智谱 GLM、MiniMax、Kimi、阿里云百炼、火山方舟、OpenRouter 等 10 项预设，真实密钥仅留存宿主机并通过 AF_VSOCK 单端口桥接",
+    "16 槽位原生 VirtioFS 零重启热插拔与父目录复用、前置 Git 隐私扫描与虚拟 Git 提交身份、多源出口 IP 纯净度情报（ipquery + RDAP）、单环境多账号隔离与 APFS 秒级快照回滚",
   ] as readonly string[],
   whyNote:
     "安全评分与网络检查展示当前配置与采样证据，无法承诺账户不受第三方平台限制，也不能替代完整安全审计。",
   featureTitle: "核心能力",
   features: [
     [
-      "无外框 Claude Code 双栏工作区",
-      "默认以无外框 code-server 承载官方 anthropic.claude-code 扩展进行纯净对话，按 ⌘⇧E（Windows / Linux 为 Ctrl+Shift+E）一键切换完整 IDE；也支持经典多标签 tmux 终端备选模式与抽屉式隔离浏览器预览。",
+      "无外框 Claude Code 双栏工作区与效率工具",
+      "默认以无外框 code-server 承载官方 anthropic.claude-code 扩展进行纯净对话，按 ⌘⇧E 一键展开完整 IDE；内置 Git Diff 审阅与单文件撤销抽屉、跨账号/供应商对话上下文接力（敏感凭据自动脱敏）、拖拽附件、全局命令面板（⌘K）与经典多标签 tmux 终端。",
+    ],
+    [
+      "原生内嵌隔离 Chromium 浏览器",
+      "基于 Electron 桌面壳内嵌隔离 Chromium（WebContentsView）原生高帧率渲染；强制阻断本地 DNS 解析、QUIC 与 WebRTC 泄露，全部公网流量经宿主机 Go Fail-Closed 代理按账号独立出站，仅白名单允许隔离环境 localhost 预览与 OAuth 回调经 AF_VSOCK 透传。",
     ],
     [
       "自定义模型供应商与零密钥安全桥接",
-      "内置「设置 → 模型供应商」工作室，提供 Magpie 本机网关免代理直连以及 DeepSeek、智谱 GLM、MiniMax、Moonshot Kimi、阿里云百炼、火山方舟、OpenRouter、Anthropic API 等 10 项预设；真实密钥仅留存宿主机，经单端口安全桥接转发，并与官方订阅账号物理隔离。",
+      "内置「设置 → 模型供应商」工作室，提供 Magpie 本机路由免代理直连以及 DeepSeek、智谱 GLM、MiniMax、Moonshot Kimi、阿里云百炼、火山方舟、OpenRouter、Anthropic API 等 10 项预设；真实密钥仅留存宿主机，经 AF_VSOCK 单端口安全桥接转发，并与官方订阅物理隔离。",
     ],
     [
       "零重启热插拔与项目隐私防护",
-      "macOS 原生支持 16 槽位 VirtioFS 零重启热插拔与父目录挂载复用，移除热插拔项目即时释放授权不断网；添加项目前自动完成 Git 隐私扫描、脱敏宿主机用户名路径，并默认对 .git/hooks 与 .git/config 挂载只读遮罩。",
+      "基于 Apple Virtualization.framework 原生支持 16 槽位 VirtioFS 零重启热插拔与父目录挂载复用，移除热插拔项目即时释放授权不断网；添加项目前自动完成 Git 隐私扫描、脱敏宿主机用户名路径、支持设置客机专属虚拟 Git 身份，并默认对 .git/hooks 与 .git/config 施加只读遮罩。",
     ],
     [
-      "安全评分与网络防泄露",
-      "内置 Mihomo 受管代理核心与动态满分安全评分（自动排除离线模式、Magpie 等本机供应商及 Apple Silicon 虚拟化下不适用的检测项），自动保障强制代理隔离、UDP / IPv6 阻断、加密 DNS 与宿主边界，并提供节点纯净度体检、延迟测速与实时连接监控。",
+      "多源出口情报与动态满分安全评分",
+      "内置 Mihomo 受管代理核心与动态满分安全评分，自动保障强制代理隔离、UDP / IPv6 阻断、加密 DNS 与宿主边界；结合 ipquery.io 与权威 RIR RDAP 识别机房/住宅/代理/原生 IP 与广播 IP，提供延迟测速与实时连接监控。",
     ],
     [
-      "单环境多账号隔离与一键切号",
-      "每个官方 Claude 订阅独享独立浏览器资料与运行空间，支持绑定专属出口节点、五小时 / 七天额度查询、出口 IP 风险账本提醒与一键切号，并可随时与自定义供应商模式无损切换。",
-    ],
-    [
-      "预烘焙 Debian 13 与秒级快照",
-      "三端统一运行预烘焙精简 Debian 13 环境，预装官方 Debian Chromium、code-server、Node.js 24、Python 3、Docker CE、Git、gh、mise 与 Claude Code；基于写时复制提供秒级快照回滚与平滑时钟同步。",
+      "多账号隔离、APFS 秒级快照与空闲休眠",
+      "每个官方 Claude 订阅独享独立浏览器 Partition 与运行命名空间，支持绑定专属出口节点、五小时 / 七天额度查询、出口 IP 风险账本与一键切号；搭配预烘焙 Debian 13 ARM64 环境、APFS 写时复制秒级快照回滚、空闲自动休眠与平滑时钟同步。",
     ],
   ] as ReadonlyArray<readonly [string, string]>,
   evidenceTitle: "安全防护与三路网络核验",
@@ -90,9 +90,9 @@ const zhCopy = {
       summary:
         "采用动态满分制（自动排除离线模式、Magpie 本机供应商与 Apple Silicon 虚拟化下不适用的项），结合日常编码场景按需强化。",
       items: [
-        "识别节点纯净度、住宅 / 机房属性与高风控地区，支持按节点绑定固定或地区出口规则",
+        "融合 ipquery.io 与权威 RIR RDAP 识别住宅 / 机房 / 代理 / 原生与广播 IP，支持按节点绑定固定或地区出口规则",
         "多账号可选绑定专属出口节点并启用出口 IP 风险账本，避免同出口误切关联",
-        "添加项目前自动完成 Git 隐私扫描，并对 .git/hooks 与 .git/config 施加只读遮罩",
+        "添加项目前自动完成 Git 隐私扫描，支持配置客机虚拟 Git 身份并对 .git/hooks 与 .git/config 施加只读遮罩",
         "支持在内置隔离浏览器中随时执行本地设备渲染自检或自行打开第三方检测页复核",
       ],
     },
@@ -102,7 +102,7 @@ const zhCopy = {
   quickTitle: "快速开始",
   quickText: "如果你习惯让外部 Agent 协助完成下载校验、安装与环境检查，可以直接复制以下指令：",
   prompt:
-    "请阅读 https://realchendahuang.github.io/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。",
+    "请阅读 https://ladybox.chendahuang.com/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。",
   quickNote:
     "LadyBox 内置代理核心与宿主机模型供应商桥接，不提供代理服务、模型额度或 Claude 账户。本地离线开发及接入 Magpie 等本机网关无需配置外网代理或官方订阅；登录官方 Claude 账号或经代理访问云端服务前，请自备可用的 Clash / Mihomo YAML 订阅、本地配置或 HTTP / SOCKS5 / SSH 节点。",
   stepsTitle: "两步上手",
@@ -137,48 +137,48 @@ const zhCopy = {
   ] as ReadonlyArray<readonly [string, string]>,
   downloadTitle: "下载与安装",
   downloadText:
-    "安装包随附原生 WebView 桌面壳、工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时自动拉取经 SHA-512 校验的预烘焙 Debian 13 官方镜像。",
-  downloadNote:
-    "支持 Apple Silicon Mac（macOS 14+）、Windows 10 22H2 / 11 x64 与 Debian 12 / Ubuntu 22.04 / 24.04 x86_64；Intel Mac、Windows ARM64 与 Linux ARM64 暂不支持。",
+    "安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时自动拉取经 SHA-512 校验的预烘焙 Debian 13 官方镜像。",
+  downloadNote: "支持 Apple Silicon Mac（macOS 14+）；Intel Mac 及其他桌面平台暂不支持。",
   updateNote:
-    "macOS 与已签名 Windows 版本支持应用内更新；Windows 未签名预览版与 Linux 使用安装包手动更新。更新与卸载均保留个人数据与虚拟磁盘。",
-  docsTitle: "文档与贡献",
-  communityText: "欢迎提交 Issue 或 Pull Request 一起改进 LadyBox。",
+    "支持通过 GitHub Releases 下载最新 .dmg 安装包覆盖升级（应用内自动热更新将在后续版本接入）；更新与卸载均保留全部个人数据与虚拟磁盘。",
+  docsTitle: "文档与社区",
+  communityText:
+    "LadyBox 以 MIT 协议开源，欢迎 Star、反馈问题，或通过 Fork & Pull Request 一起改进。",
   docs: [
     {
       title: "让自己的 Agent 下载、校验、安装和排查 LadyBox",
       label: "Agent 使用指南",
-      href: "https://realchendahuang.github.io/docs/agent/",
+      href: "https://ladybox.chendahuang.com/docs/agent/",
     },
     {
       title: "第一次安装、一键启动环境、按需配置代理与添加项目",
       label: "安装与首次启动",
-      href: "https://realchendahuang.github.io/docs/installation/",
+      href: "https://ladybox.chendahuang.com/docs/installation/",
     },
     {
       title: "了解预烘焙 Debian 13 隔离环境与自动设备身份",
       label: "Debian 13 隔离环境",
-      href: "https://realchendahuang.github.io/docs/guest-systems/",
+      href: "https://ladybox.chendahuang.com/docs/guest-systems/",
     },
     {
       title: "了解存储迁移、算力配置、快照与升级卸载",
       label: "维护、资源与数据",
-      href: "https://realchendahuang.github.io/docs/maintenance/",
+      href: "https://ladybox.chendahuang.com/docs/maintenance/",
     },
     {
       title: "添加多个订阅、查看额度与一键切号",
       label: "多账号与额度",
-      href: "https://realchendahuang.github.io/docs/accounts/",
+      href: "https://ladybox.chendahuang.com/docs/accounts/",
     },
     {
       title: "处理下载、启动、联网和登录问题",
       label: "故障排查",
-      href: "https://realchendahuang.github.io/docs/troubleshooting/",
+      href: "https://ladybox.chendahuang.com/docs/troubleshooting/",
     },
   ] as readonly SiteDocLink[],
   licenseTitle: "来源与许可",
   licenseText:
-    "LadyBox 基于 Claude Cage 和 agent-vm 二次开发。\n项目主许可为 MIT。随附组件保留各自许可，Mihomo 作为独立可执行文件按 GPL-3.0 分发；详情参阅仓库内 NOTICE 与 THIRD_PARTY_LICENSES。",
+    "LadyBox 基于 Claude Cage 和 agent-vm 二次开发。\n项目主许可为 MIT。随附组件保留各自许可（含 Electron MIT、Chromium BSD/第三方组件，以及作为独立可执行文件按 GPL-3.0 分发的 Mihomo）；详情参阅仓库内 NOTICE 与 THIRD_PARTY_LICENSES。",
   independent: "LadyBox 是独立社区项目，与 Anthropic 无隶属关系。",
 };
 

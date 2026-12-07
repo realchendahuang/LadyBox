@@ -23,8 +23,16 @@ describe("Modal", () => {
     expect(container.contains(dialog)).toBe(false);
     expect(document.body.contains(dialog)).toBe(true);
     const scrim = dialog.parentElement as HTMLElement;
-    expect(scrim).toHaveClass("z-50", "macos-titlebar-no-drag", "overscroll-contain");
+    expect(scrim).toHaveClass(
+      "z-50",
+      "macos-titlebar-no-drag",
+      "overscroll-contain",
+      "dh-modal-scrim",
+    );
+    expect(scrim.className).not.toContain("backdrop-blur");
     expect(scrim).toHaveAttribute("data-macos-no-drag", "true");
+    expect(dialog).toHaveClass("dh-chrome-glass-elevated");
+    expect(dialog.querySelector(".modal-footer")).toHaveClass("dh-chrome-glass-footer");
     // Text input still auto-focuses even in pointer modality
     expect(document.activeElement).toBe(screen.getByLabelText("第一个输入框"));
     expect(screen.getByText("正文内容")).toBeInTheDocument();
@@ -113,7 +121,20 @@ describe("Modal", () => {
       </Modal>,
     );
     const dialog = screen.getByRole("dialog", { name: "锚点弹窗" });
+    expect(dialog).toHaveClass("dh-chrome-glass");
     expect(dialog.parentElement).toHaveClass("anchored-modal-scrim");
     anchor.remove();
+  });
+
+  it("supports xl wide modal sizing and headerExtra slot", () => {
+    render(
+      <Modal title="宽幅面板" size="xl" headerExtra={<span>全链路防护模式</span>} onClose={vi.fn()}>
+        <div className="modal-body">主体内容</div>
+      </Modal>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "宽幅面板" });
+    expect(dialog).toHaveClass("wide", "xl");
+    expect(dialog.className).toContain("w-[min(1020px,100%)]");
+    expect(screen.getByText("全链路防护模式")).toBeInTheDocument();
   });
 });

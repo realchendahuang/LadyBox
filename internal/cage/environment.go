@@ -132,6 +132,14 @@ func DefaultEnvironmentDir(profile string) string {
 	return path
 }
 
+func hasInstanceConfig(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "vz.json")); err == nil {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, "lima.yaml"))
+	return err == nil
+}
+
 // EnvironmentDir is the internal transfer directory, independent of the selected
 // project. Existing records and VM names retain their legacy paths.
 func EnvironmentDir(profile string) string {
@@ -143,12 +151,12 @@ func EnvironmentDir(profile string) string {
 		Workspace string `json:"workspace"`
 	}
 	if b, err := os.ReadFile(filepath.Join(profile, "workbench.json")); err == nil && json.Unmarshal(b, &legacy) == nil && filepath.IsAbs(legacy.Workspace) {
-		if _, err := os.Stat(filepath.Join(profile, "state", "lima", InstanceName(profile, legacy.Workspace), "lima.yaml")); err == nil {
+		if hasInstanceConfig(filepath.Join(profile, "state", "lima", InstanceName(profile, legacy.Workspace))) {
 			return legacy.Workspace
 		}
 	}
 	previous := filepath.Clean(profile) + "-workspace"
-	if _, err := os.Stat(filepath.Join(profile, "state", "lima", InstanceName(profile, previous), "lima.yaml")); err == nil {
+	if hasInstanceConfig(filepath.Join(profile, "state", "lima", InstanceName(profile, previous))) {
 		return previous
 	}
 	return DefaultEnvironmentDir(profile)
@@ -162,7 +170,7 @@ func EnvironmentIdentityDir(profile string) string {
 }
 
 // InstanceName is shared by the controller and each Cage CLI subprocess.
-// It uses the same spelling as the CLI's AbsDir, including Windows drives.
+// It uses the same normalized path spelling as the CLI's AbsDir.
 func InstanceName(profile, workspace string) string {
 	if saved, err := LoadEnvironmentRecord(profile); err == nil && saved.IdentityDirectory != "" &&
 		paths.Equal(paths.Host(filepath.Clean(workspace)), paths.Host(filepath.Clean(saved.Directory))) {
@@ -183,7 +191,7 @@ func InstanceName(profile, workspace string) string {
 	}
 	// A profile restored from a different path can contain an instance made
 	// under a previous socket limit. Only accept a unique, valid truncation
-	// of this exact workspace's name, confirmed by a persistent Lima config.
+	// of this exact workspace's name, confirmed by a persistent VM config.
 	entries, _ := os.ReadDir(home)
 	var old string
 	for _, entry := range entries {
@@ -191,7 +199,7 @@ func InstanceName(profile, workspace string) string {
 		if !entry.IsDir() || !strings.HasSuffix(name, expected[len(expected)-9:]) || vmname.Limit(len(name)).Name(dir) != name {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(home, name, "lima.yaml")); err != nil {
+		if !hasInstanceConfig(filepath.Join(home, name)) {
 			continue
 		}
 		if old != "" {

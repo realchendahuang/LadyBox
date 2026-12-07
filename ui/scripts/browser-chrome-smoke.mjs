@@ -24,10 +24,10 @@ try {
     });
   const tabs = page.getByRole("tablist", { name: "浏览器标签页" });
   await page
-    .getByRole("button", { name: "启动 Lady Box 环境", exact: true })
+    .getByRole("button", { name: "启动 LadyBox 环境", exact: true })
     .click();
   await page
-    .getByRole("heading", { name: "Lady Box 环境已就绪", exact: true })
+    .getByRole("heading", { name: "LadyBox 环境已就绪", exact: true })
     .waitFor();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await tabs.getByRole("tab").waitFor();

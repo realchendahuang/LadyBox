@@ -126,7 +126,7 @@ units = [
     "ws-window-manager",
     "ws-browser",
     "ws-audio",
-    "lima-guestagent",
+    "ws-sessiond",
 ]
 unit_status = {}
 for u in units:
@@ -148,7 +148,7 @@ sections = [
     ("ws-window-manager", ["journalctl", "--namespace=workbench", "--no-pager", "-o", "short-iso", "-u", "ws-window-manager", "-n", "120", "--since", "14 days ago"], 32768),
     ("ws-browser", ["journalctl", "--namespace=workbench", "--no-pager", "-o", "short-iso", "-u", "ws-browser", "-n", "120", "--since", "14 days ago"], 32768),
     ("ws-audio", ["journalctl", "--namespace=workbench", "--no-pager", "-o", "short-iso", "-u", "ws-audio", "-n", "120", "--since", "14 days ago"], 32768),
-    ("lima-guestagent", ["journalctl", "--no-pager", "-o", "short-iso", "-u", "lima-guestagent", "-n", "120", "--since", "14 days ago"], 32768),
+    ("ws-sessiond", ["journalctl", "--no-pager", "-o", "short-iso", "-u", "ws-sessiond", "-n", "120", "--since", "14 days ago"], 32768),
     ("kernel-oom", ["journalctl", "-k", "--no-pager", "-o", "short-iso", "-g", "Out of memory|Killed process", "-n", "50", "--since", "14 days ago"], 16384),
 ]
 

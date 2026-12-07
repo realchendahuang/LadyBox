@@ -101,31 +101,82 @@ func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg 
 			if report.Checks[i].ID == "guest_settings" {
 				report.Checks[i].State = cage.CheckFailed
 				report.Checks[i].Evidence = fmt.Sprintf("当前出口 IP 所在时区（%s）与隔离环境时区（%s）不一致；切换跨时区节点后需同步时区设置", hostLoc.Timezone, cfg.Timezone)
-				report.Checks[i].Remedy = "在设置中重新应用自动时区或重启环境使新节点时区生效"
+				report.Checks[i].Remedy = "在「设置 → 语言与时区」重新应用「自动时区」，或重启环境使新节点时区生效"
 			}
 		}
 	}
 
 	reputationCheck := cage.SafetyCheck{
 		ID:        "third_party_reputation",
-		Title:     "第三方 IP 信誉与运营商类型",
+		Title:     "第三方 IP 信誉与原生度画像",
 		State:     cage.CheckUnknown,
 		CheckedAt: time.Now(),
-		Evidence:  "未自动获取社区欺诈评分。可在隔离浏览器中打开补充检查；结果不替代底层隔离证据。",
+		Evidence:  "尚未获取出口 IP 画像。完成节点检测或安全实测后将自动比对 RDAP 原生度与代理风险评分。",
 	}
-	if hasHostLoc && hostLoc.ASN != "" {
-		if provider, hosting := exitpolicy.ClassifyHostingASN(hostLoc.ASN); hosting {
+	if hasHostLoc && (hostLoc.ASN != "" || hostLoc.IntelSource != "") {
+		intel := exitpolicy.IPIntel{
+			IP:           hostLoc.IP,
+			CountryCode:  hostLoc.CountryCode,
+			RIRCountry:   hostLoc.RIRCountry,
+			NativeIP:     hostLoc.NativeIP,
+			ASN:          hostLoc.ASN,
+			IsDatacenter: hostLoc.IsDatacenter,
+			IsProxy:      hostLoc.IsProxy,
+			IsVPN:        hostLoc.IsVPN,
+			IsMobile:     hostLoc.IsMobile,
+			RiskScore:    hostLoc.RiskScore,
+			Source:       hostLoc.IntelSource,
+		}
+		exitClass, provider := exitpolicy.ClassifyExitClass(intel, hostLoc.ASN)
+		nativeDesc := ""
+		if hostLoc.NativeIP != nil {
+			if *hostLoc.NativeIP {
+				nativeDesc = fmt.Sprintf("原生 IP（RDAP=%s）", hostLoc.RIRCountry)
+			} else {
+				nativeDesc = fmt.Sprintf("广播 IP（RDAP=%s→%s）", hostLoc.RIRCountry, hostLoc.CountryCode)
+			}
+		}
+		riskDesc := ""
+		if hostLoc.RiskScore != nil {
+			riskDesc = fmt.Sprintf("，风险分 %d/100", *hostLoc.RiskScore)
+		}
+		switch exitClass {
+		case "high_risk":
 			reputationCheck.State = cage.CheckFailed
 			reputationCheck.Critical = blockHostingASN
-			reputationCheck.Evidence = fmt.Sprintf("检测到当前出口属于数据中心/云主机运营商（%s · %s），运行消费级 Claude 订阅极易触发跳盾验证、绑卡拒付或新号封禁。", hostLoc.ASN, provider)
+			reputationCheck.Evidence = fmt.Sprintf("检测到高风险 / 共享代理出口（%s%s），运行消费级 Claude 订阅极易触发跳盾或封禁。", hostLoc.ASN, riskDesc)
 			if blockHostingASN {
-				reputationCheck.Remedy = "已开启「严格拦截机房 ASN」且当前命中云服务器运营商，外网保持关闭；请更换住宅出口节点或在安全设置中关闭拦截"
+				reputationCheck.Remedy = "已开启「拦截机房 / VPN 出口」，当前高风险出口外网已拦截；请更换原生住宅节点，或在「设置 → 网络与代理」关闭该开关"
 			} else {
-				reputationCheck.Remedy = "建议更换为独享静态住宅（ISP/Residential）出口节点，或在设置中开启「严格拦截机房 ASN」"
+				reputationCheck.Remedy = "请立即更换为独享原生住宅（ISP/Residential）出口节点"
 			}
-		} else {
+		case "hosting":
+			reputationCheck.State = cage.CheckFailed
+			reputationCheck.Critical = blockHostingASN
+			if provider == "" {
+				provider = "Datacenter"
+			}
+			reputationCheck.Evidence = fmt.Sprintf("检测到当前出口属于数据中心/云主机运营商（%s · %s%s），运行消费级 Claude 订阅极易触发跳盾验证、绑卡拒付或新号封禁。", hostLoc.ASN, provider, riskDesc)
+			if blockHostingASN {
+				reputationCheck.Remedy = "已开启「拦截机房 / VPN 出口」，当前机房节点外网已拦截；请更换原生 / 住宅节点，或在「设置 → 网络与代理」关闭该开关"
+			} else {
+				reputationCheck.Remedy = "机房节点仍可正常联网；如追求更高抗风控稳定性，可在「设置 → 网络与代理」切换为原生或住宅节点"
+			}
+		case "residential":
+			if hostLoc.IntelSource != "" && hostLoc.IntelSource != "local_fallback" {
+				reputationCheck.State = cage.CheckPassed
+				reputationCheck.Evidence = fmt.Sprintf("已通过多源画像核验：%s，住宅/ISP 出口（%s%s）。", nativeDesc, hostLoc.ASN, riskDesc)
+			} else {
+				reputationCheck.State = cage.CheckUnknown
+				reputationCheck.Evidence = fmt.Sprintf("本地规则识别为住宅/ISP 运营商（%s），外网风险库暂未返回，建议结合第三方纯净度检测复核。", hostLoc.ASN)
+			}
+		default:
 			reputationCheck.State = cage.CheckUnknown
-			reputationCheck.Evidence = fmt.Sprintf("当前出口运营商 %s 未命中内置常见机房 ASN 名单，但不能证明为独享住宅 IP（请结合第三方纯净度检测确认）。", hostLoc.ASN)
+			if nativeDesc != "" || riskDesc != "" {
+				reputationCheck.Evidence = fmt.Sprintf("当前出口 %s（%s%s）未命中机房黑名单，但非典型家宽 ISP。", hostLoc.ASN, nativeDesc, riskDesc)
+			} else {
+				reputationCheck.Evidence = fmt.Sprintf("当前出口运营商 %s 未命中内置常见机房 ASN 名单，但不能证明为独享住宅 IP（请结合第三方纯净度检测确认）。", hostLoc.ASN)
+			}
 		}
 	}
 	report.Checks = append(report.Checks, reputationCheck)
@@ -265,7 +316,24 @@ func (s *Service) RunSafetyCheck() error {
 
 	boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
 	if boundaryErr == nil && guestClockSkewIssue(boundary, time.Now()) != "" && s.deps.Guest != nil {
-		if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+		clockSynced := false
+		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+			var slewRes struct {
+				DeltaMs int64  `json:"delta_ms"`
+				Method  string `json:"method"`
+			}
+			slewCtx, slewCancel := context.WithTimeout(ctx, 4*time.Second)
+			if rpc.CallGuestRPC(slewCtx, "clock.slew", map[string]any{"host_unix_ms": time.Now().UnixMilli()}, &slewRes) == nil {
+				clockSynced = true
+			}
+			slewCancel()
+		}
+		if !clockSynced {
+			if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+				clockSynced = true
+			}
+		}
+		if clockSynced {
 			if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
 				boundary.UnixTimeMs = refreshed.UnixTimeMs
 				boundary.UTCOffsetActual = refreshed.UTCOffsetActual
@@ -300,7 +368,7 @@ func (s *Service) RunSafetyCheck() error {
 			}
 			set("filesystem_boundary", cage.CheckFailed, strings.Join(reasons, "；"), "请重启环境使磁盘隔离和目录授权生效")
 		}
-		hostIssue, hostConfirmed := hostReachIssue(boundary, true, cfg.ProxyURL != "")
+		hostIssue, hostConfirmed := hostReachIssue(boundary, cfg.ProxyURL != "")
 		if !boundary.ManagementConnected && !hostConfirmed && hostIssue == "" {
 			set("management_boundary", cage.CheckPassed, "隔离环境无法直连宿主管理端口与代理端口", "")
 		} else if boundary.ManagementConnected || hostConfirmed {
@@ -320,7 +388,7 @@ func (s *Service) RunSafetyCheck() error {
 					firstNonEmpty(boundary.SystemLocale, "未设置"),
 				)
 			}
-			set("guest_settings", cage.CheckFailed, mismatch, "重新保存设置或重启环境同步时区/语言")
+			set("guest_settings", cage.CheckFailed, mismatch, "请前往「设置 → 语言与时区」重新保存，或点击「重启环境」同步系统时区与语言")
 		}
 	}
 
@@ -375,11 +443,11 @@ func (s *Service) RunSafetyCheck() error {
 		}
 	}
 
-	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary, true)
+	dnsIssue, dnsConfirmed := dnsBypassIssue(boundary)
 	if networkErr == nil && network.DNS.Status == 200 && !boundary.PublicDNSAnswered && dnsIssue == "" {
 		set("dns_transport", cage.CheckPassed, "加密 DNS 解析通过，直连公共 DNS 已拦截", "")
 	} else if dnsConfirmed || (boundaryErr == nil && boundary.PublicDNSAnswered) {
-		set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "隔离环境可直连公共 DNS"), "关闭非受控 DNS 通路")
+		set("dns_transport", cage.CheckFailed, firstNonEmpty(dnsIssue, "隔离环境可直连公共 DNS"), "请点击「重启环境」自动清理旧网络配置并刷新隔离 DNS；若仍失败，检查环境内 /etc/netplan 与 /etc/resolv.conf 是否残留非隔离解析器")
 	} else {
 		set("dns_transport", cage.CheckUnknown, firstNonEmpty(dnsIssue, "DNS 探测未完成"), "重试网络检测")
 	}
@@ -387,7 +455,11 @@ func (s *Service) RunSafetyCheck() error {
 	browser, browserErr := s.browserExitObservation(ctx, cfg)
 	if browserErr == nil {
 		if issue := browserSettingsMismatch(browser, cfg); issue == "" {
-			set("browser_settings", cage.CheckPassed, "浏览器诊断页面已读取隔离环境平台；实际时区与首选语言符合已应用配置", "")
+			evidence := "浏览器诊断页面已读取隔离环境平台；实际时区与首选语言符合已应用配置"
+			if strings.EqualFold(strings.TrimSpace(browser.Mode), "host-native") {
+				evidence = "宿主原生浏览器已完成隔离代理、零本地 DNS/WebRTC/QUIC 泄露与时区/语言一致性校验"
+			}
+			set("browser_settings", cage.CheckPassed, evidence, "")
 		} else {
 			set("browser_settings", cage.CheckFailed, issue, "更新环境组件以补齐浏览器语言包并应用已保存设置；仍失败时查看各字段的期望值与实际值")
 		}
@@ -789,15 +861,34 @@ func (s *Service) CheckNetworkIfWanted() error {
 	return s.RunSafetyCheck()
 }
 
+func formatSafetyCheckReason(c cage.SafetyCheck) string {
+	evidence := strings.TrimRight(strings.TrimSpace(c.Evidence), "。；;")
+	remedy := strings.TrimRight(strings.TrimSpace(c.Remedy), "。；;")
+	if remedy == "" {
+		return c.Title + "：" + evidence
+	}
+	return c.Title + "：" + evidence + "。修复建议：" + remedy
+}
+
 func firstFailedCheckReason(report cage.SafetyReport) string {
 	for _, c := range report.Checks {
+		if c.Critical && c.State == cage.CheckFailed && c.Evidence != "" {
+			return formatSafetyCheckReason(c)
+		}
+	}
+	for _, c := range report.Checks {
+		if c.Critical && c.State == cage.CheckUnknown && c.Evidence != "" {
+			return formatSafetyCheckReason(c)
+		}
+	}
+	for _, c := range report.Checks {
 		if c.State == cage.CheckFailed && c.Evidence != "" {
-			return c.Title + "：" + c.Evidence
+			return formatSafetyCheckReason(c)
 		}
 	}
 	for _, c := range report.Checks {
 		if c.State == cage.CheckUnknown && c.Evidence != "" {
-			return c.Title + "：" + c.Evidence
+			return formatSafetyCheckReason(c)
 		}
 	}
 	return "网络与隔离安全检查未通过，外网保持关闭"

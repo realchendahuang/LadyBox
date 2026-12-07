@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds a pre-baked Debian 13 (trixie) golden cloud image for LadyBox
-# without requiring nested KVM (uses qemu-nbd + chroot on a matching-arch runner).
+# Builds a pre-baked Debian 13 (trixie) ARM64 golden cloud image for LadyBox
+# without requiring nested KVM (uses qemu-nbd + chroot on an arm64 Linux runner).
 #
 # Usage:
-#   sudo bash deploy/image/bake-debian13.sh [amd64|arm64] [output_dir]
+#   sudo bash deploy/image/bake-debian13.sh [arm64] [output_dir]
 set -euo pipefail
 
 ARCH="${1:-$(dpkg --print-architecture)}"
@@ -12,18 +12,13 @@ RELEASE_TAG="${LADYBOX_IMAGE_VERSION:-0.1.8}"
 BASE_BUILD="20260712-2537"
 
 case "$ARCH" in
-  amd64)
-    BASE_FILE="debian-13-genericcloud-amd64-${BASE_BUILD}.qcow2"
-    BASE_SHA512="7ae53e9dbee282bfc16f289dec483dde3a8598769c38a267948310f7a2a52c662620198603bc52c142627efba379863d16079698a10b34102d55bcedd40e8d32"
-    MISE_ARCH="x64"
-    ;;
   arm64)
     BASE_FILE="debian-13-genericcloud-arm64-${BASE_BUILD}.qcow2"
     BASE_SHA512="8543d795f2fde630eb66c492f245a8c1da19dedc636e0a8e7b3d0f95920e1a05aa911ef2d82d177d41cc53ced5fccbd2a3945d07fa5e15018914c4d864bb07ed"
     MISE_ARCH="arm64"
     ;;
   *)
-    echo "Unsupported architecture: $ARCH (expected amd64 or arm64)" >&2
+    echo "Unsupported architecture: $ARCH (expected arm64)" >&2
     exit 1
     ;;
 esac
@@ -137,23 +132,13 @@ exit 101
 POLICY
 chmod 0755 "${MNT_DIR}/usr/sbin/policy-rc.d"
 
-if [[ "$ARCH" = "arm64" ]]; then
-  GH_SHA256="$CAGE_GH_ARM64_SHA256"
-  MISE_SHA256="$CAGE_MISE_ARM64_SHA256"
-  KASMVNC_SHA256="$CAGE_KASMVNC_ARM64_SHA256"
-  CODE_SERVER_SHA256="$CAGE_CODE_SERVER_ARM64_SHA256"
-  CLAUDE_EXT_SHA256="$CAGE_CLAUDE_EXT_ARM64_SHA256"
-  VSIX_ARCH="arm64"
-  GUESTD_ARCH="aarch64"
-else
-  GH_SHA256="$CAGE_GH_AMD64_SHA256"
-  MISE_SHA256="$CAGE_MISE_AMD64_SHA256"
-  KASMVNC_SHA256="$CAGE_KASMVNC_AMD64_SHA256"
-  CODE_SERVER_SHA256="$CAGE_CODE_SERVER_AMD64_SHA256"
-  CLAUDE_EXT_SHA256="$CAGE_CLAUDE_EXT_AMD64_SHA256"
-  VSIX_ARCH="x64"
-  GUESTD_ARCH="x86_64"
-fi
+GH_SHA256="$CAGE_GH_ARM64_SHA256"
+MISE_SHA256="$CAGE_MISE_ARM64_SHA256"
+KASMVNC_SHA256="$CAGE_KASMVNC_ARM64_SHA256"
+CODE_SERVER_SHA256="$CAGE_CODE_SERVER_ARM64_SHA256"
+CLAUDE_EXT_SHA256="$CAGE_CLAUDE_EXT_ARM64_SHA256"
+VSIX_ARCH="arm64"
+GUESTD_ARCH="aarch64"
 
 # Pre-install ws-sessiond and ws-account-ns into the golden image so first boot
 # has structured guest RPC and per-account Linux namespace isolation ready immediately.
@@ -197,7 +182,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates locales tzdata openssh-server tmux \
   git curl jq zsh wget build-essential pkgconf patch \
-  ripgrep fd-find htop unzip zip sshfs \
+  ripgrep fd-find htop unzip zip \
   libssl-dev libreadline-dev zlib1g-dev libyaml-dev libffi-dev \
   python3 python3-pip python3-venv python3-dev \
   fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
@@ -206,8 +191,8 @@ apt-get install -y --no-install-recommends \
   libgtk-3-0 python3-gi gir1.2-gtk-3.0 xsettingsd \
   pulseaudio pulseaudio-utils
 
-# Unify both arm64 and amd64 on Debian Chromium + chromium-l10n so --load-extension
-# and locale bundles remain consistent across architectures without Chrome 137+ breakage.
+# Use Debian Chromium + chromium-l10n so --load-extension and locale bundles
+# stay consistent without Chrome 137+ breakage.
 apt-get install -y --no-install-recommends chromium chromium-l10n
 
 # NodeSource 24 LTS repository
@@ -288,19 +273,186 @@ cat > /etc/skel/.local/share/code-server/User/settings.json <<'SKEL_IDE'
 SKEL_IDE
 chmod 0644 /etc/skel/.local/share/code-server/User/settings.json
 
-# Symlink-safe sshfs wrapper for project mounts
-cat > /usr/local/bin/sshfs <<'EOF'
-#!/bin/sh
-if /usr/bin/sshfs -h 2>&1 | grep -q no_contain_symlinks; then
-  exec /usr/bin/sshfs "$@" -o no_contain_symlinks
-fi
-exec /usr/bin/sshfs "$@"
-EOF
-chmod 0755 /usr/local/bin/sshfs
-
 # Lazy-activate Docker CE via socket to avoid idling dockerd/containerd memory until invoked.
 systemctl disable docker.service containerd.service 2>/dev/null || true
 systemctl enable docker.socket 2>/dev/null || true
+
+# Enable ws-sessiond (native AF_VSOCK RPC/dial/hostbridge/PTY daemon) on first boot
+# before networking/SSH so host control attaches immediately without SSH bootstrap.
+cat > /etc/systemd/system/ws-sessiond.service <<'UNIT'
+[Unit]
+Description=Native Vsock Control Daemon
+After=local-fs.target
+Before=network.target ssh.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/workbench/environment
+ExecStart=/usr/local/libexec/ws-sessiond --vsock-rpc 9001 --vsock-dial 9002 --vsock-hostbridge 18970 --vsock-pty 9003
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 /etc/systemd/system/ws-sessiond.service
+install -d -m 0755 /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/ws-sessiond.service /etc/systemd/system/multi-user.target.wants/ws-sessiond.service
+systemctl enable ws-sessiond.service 2>/dev/null || true
+
+# Pre-enable periodic TRIM so sparse VM disks reclaim freed blocks automatically.
+systemctl enable fstrim.timer 2>/dev/null || true
+for fstrim_unit in /usr/lib/systemd/system/fstrim.timer /lib/systemd/system/fstrim.timer; do
+  if [ -f "$fstrim_unit" ]; then
+    install -d -m 0755 /etc/systemd/system/timers.target.wants
+    ln -sf "$fstrim_unit" /etc/systemd/system/timers.target.wants/fstrim.timer
+    break
+  fi
+done
+
+# Pre-configure lightweight native kernel zram swap (25% RAM capped at 2 GiB, low
+# priority, zstd/lz4) so memory balloon tightening does not OOM-kill Chromium,
+# Claude Code, or code-server during transient spikes.
+install -d -m 0755 /etc/sysctl.d /etc/modules-load.d /usr/local/sbin
+cat > /etc/sysctl.d/99-ws-zram.conf <<'SYSCTL'
+vm.swappiness = 60
+vm.page-cluster = 0
+SYSCTL
+chmod 0644 /etc/sysctl.d/99-ws-zram.conf
+
+cat > /etc/modules-load.d/ws-tuning.conf <<'MODS'
+tcp_bbr
+MODS
+chmod 0644 /etc/modules-load.d/ws-tuning.conf
+
+cat > /etc/sysctl.d/99-ws-tuning.conf <<'TUNING_SYSCTL'
+net.core.rmem_max = 4194304
+net.core.wmem_max = 4194304
+net.ipv4.tcp_rmem = 4096 262144 4194304
+net.ipv4.tcp_wmem = 4096 262144 4194304
+net.core.default_qdisc = fq
+net.ipv4.tcp_fastopen = 3
+fs.inotify.max_user_watches = 524288
+fs.inotify.max_user_instances = 1024
+vm.dirty_background_ratio = 5
+vm.dirty_ratio = 15
+TUNING_SYSCTL
+chmod 0644 /etc/sysctl.d/99-ws-tuning.conf
+
+for bg_unit in apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer systemd-networkd-wait-online.service; do
+  systemctl disable --now "$bg_unit" 2>/dev/null || true
+  systemctl mask "$bg_unit" 2>/dev/null || ln -sf /dev/null "/etc/systemd/system/$bg_unit"
+done
+
+cat > /usr/local/sbin/ws-zram-setup <<'ZRAM_SCRIPT'
+#!/bin/sh
+set -eu
+
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; then
+  exit 0
+fi
+
+[ -w /proc/sys/vm/swappiness ] && printf '60\n' > /proc/sys/vm/swappiness || true
+[ -w /proc/sys/vm/page-cluster ] && printf '0\n' > /proc/sys/vm/page-cluster || true
+
+if [ -w /proc/sys/net/ipv4/tcp_congestion_control ]; then
+  modprobe tcp_bbr 2>/dev/null || true
+  avail_cc="$(cat /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || true)"
+  case " $avail_cc " in
+    *" bbr "*) printf 'bbr\n' > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true ;;
+    *) printf 'cubic\n' > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true ;;
+  esac
+fi
+
+if grep -q '^/dev/zram0 ' /proc/swaps 2>/dev/null; then
+  exit 0
+fi
+
+if [ ! -e /sys/block/zram0 ]; then
+  modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+fi
+if [ ! -e /sys/block/zram0 ] || [ ! -b /dev/zram0 ]; then
+  exit 0
+fi
+
+cur_size="$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)"
+if [ "$cur_size" != "0" ]; then
+  echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+fi
+
+if [ -r /sys/block/zram0/comp_algorithm ] && [ -w /sys/block/zram0/comp_algorithm ]; then
+  algos="$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || true)"
+  case " $algos " in
+    *" zstd "*|*" [zstd] "*) echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true ;;
+    *" lz4 "*|*" [lz4] "*) echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true ;;
+  esac
+fi
+
+size="$(awk '/^MemTotal:/ { n = int($2 * 1024 / 4); if (n > 2147483648) n = 2147483648; if (n > 0) printf "%.0f\n", n }' /proc/meminfo 2>/dev/null || true)"
+if [ -z "$size" ] || [ "$size" = "0" ]; then
+  exit 0
+fi
+
+echo "$size" > /sys/block/zram0/disksize
+mkswap /dev/zram0 >/dev/null
+swapon -p 5 /dev/zram0 2>/dev/null || swapon /dev/zram0
+mkdir -p /run
+printf '/dev/zram0\n' > /run/ws-zram-device 2>/dev/null || true
+ZRAM_SCRIPT
+chmod 0755 /usr/local/sbin/ws-zram-setup
+
+cat > /etc/systemd/system/ws-zram.service <<'UNIT'
+[Unit]
+Description=Lightweight ZRAM Compressed Swap
+ConditionVirtualization=!container
+After=local-fs.target systemd-modules-load.service
+Before=swap.target multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ws-zram-setup
+ExecStop=/bin/sh -c 'if grep -q "^/dev/zram0 " /proc/swaps 2>/dev/null; then swapoff /dev/zram0; fi; if [ -w /sys/block/zram0/reset ]; then echo 1 > /sys/block/zram0/reset; fi'
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 /etc/systemd/system/ws-zram.service
+ln -sf /etc/systemd/system/ws-zram.service /etc/systemd/system/multi-user.target.wants/ws-zram.service
+systemctl enable ws-zram.service 2>/dev/null || true
+
+# Optimize ext4 root filesystem mount options (noatime,commit=30); never alter userdata mounts.
+if [ -f /etc/fstab ]; then
+  python3 - <<'PY_ROOT_FSTAB'
+from pathlib import Path
+p = Path("/etc/fstab")
+raw = p.read_text(encoding="utf-8")
+out = []
+changed = False
+for line in raw.splitlines(keepends=True):
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        out.append(line)
+        continue
+    parts = stripped.split()
+    if len(parts) >= 4 and parts[1] == "/" and parts[2] == "ext4":
+        opts = [o for o in parts[3].split(",") if o and o not in ("atime", "relatime", "strictatime")]
+        if "noatime" not in opts:
+            opts.append("noatime")
+        if not any(o.startswith("commit=") for o in opts):
+            opts.append("commit=30")
+        new_opts = ",".join(opts)
+        if new_opts != parts[3]:
+            parts[3] = new_opts
+            changed = True
+            eol = "\n" if line.endswith("\n") else ""
+            out.append(" ".join(parts) + eol)
+            continue
+    out.append(line)
+if changed:
+    p.write_text("".join(out), encoding="utf-8")
+PY_ROOT_FSTAB
+fi
 
 # Allow virtiofs-shared host repositories whose host UID differs from the guest user.
 git config --system --add safe.directory '*'
@@ -372,6 +524,77 @@ cloud-init clean --logs || true
 CHROOT_SETUP
 
 rm -f "${MNT_DIR}/usr/sbin/policy-rc.d"
+
+# Export direct-boot Linux kernel, initrd, and verified boot.json alongside the
+# golden qcow2 image so VZLinuxBootLoader can skip UEFI/GRUB on first boot.
+KERNEL_OUT_DIR="${OUT_DIR}/kernel"
+rm -rf "$KERNEL_OUT_DIR"
+mkdir -p "$KERNEL_OUT_DIR"
+VML_SRC=""
+if [[ -L "${MNT_DIR}/boot/vmlinuz" || -f "${MNT_DIR}/boot/vmlinuz" ]]; then
+  vml_target="$(readlink "${MNT_DIR}/boot/vmlinuz" 2>/dev/null || true)"
+  if [[ -n "$vml_target" ]]; then
+    vml_target="${vml_target#/}"
+    if [[ -f "${MNT_DIR}/boot/${vml_target}" ]]; then
+      VML_SRC="${MNT_DIR}/boot/${vml_target}"
+    elif [[ -f "${MNT_DIR}/${vml_target}" ]]; then
+      VML_SRC="${MNT_DIR}/${vml_target}"
+    fi
+  fi
+fi
+if [[ -z "$VML_SRC" ]]; then
+  vml_candidates=()
+  for f in "${MNT_DIR}"/boot/vmlinuz-*; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    case "$f" in
+      *.old) continue ;;
+    esac
+    vml_candidates+=("$f")
+  done
+  if [[ ${#vml_candidates[@]} -gt 0 ]]; then
+    VML_SRC="$(printf '%s\n' "${vml_candidates[@]}" | sort -V | tail -n 1)"
+  fi
+fi
+if [[ -z "$VML_SRC" || ! -f "$VML_SRC" ]]; then
+  echo "Could not locate Linux kernel image under ${MNT_DIR}/boot/" >&2
+  exit 1
+fi
+KVER="$(basename "$VML_SRC")"
+KVER="${KVER#vmlinuz-}"
+IRD_SRC="${MNT_DIR}/boot/initrd.img-${KVER}"
+cp -L "$VML_SRC" "${KERNEL_OUT_DIR}/vmlinuz"
+chmod 0644 "${KERNEL_OUT_DIR}/vmlinuz"
+VML_SHA256="$(sha256sum "${KERNEL_OUT_DIR}/vmlinuz" | awk '{print $1}')"
+IRD_SHA256=""
+if [[ -f "$IRD_SRC" ]]; then
+  cp -L "$IRD_SRC" "${KERNEL_OUT_DIR}/initrd.img"
+  chmod 0644 "${KERNEL_OUT_DIR}/initrd.img"
+  IRD_SHA256="$(sha256sum "${KERNEL_OUT_DIR}/initrd.img" | awk '{print $1}')"
+fi
+ROOT_PARTUUID="$(blkid -s PARTUUID -o value "$ROOT_PART" 2>/dev/null || true)"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_PART" 2>/dev/null || true)"
+ROOT_ARG=""
+CMDLINE=""
+if [[ -n "$ROOT_PARTUUID" ]]; then
+  ROOT_ARG="PARTUUID=${ROOT_PARTUUID}"
+elif [[ -n "$ROOT_UUID" ]]; then
+  ROOT_ARG="UUID=${ROOT_UUID}"
+fi
+if [[ -n "$ROOT_ARG" ]]; then
+  CMDLINE="root=${ROOT_ARG} rw console=hvc0 quiet loglevel=3 systemd.show_status=auto rd.udev.log_level=3 audit=0 nowatchdog"
+fi
+cat > "${KERNEL_OUT_DIR}/boot.json" <<BOOT_JSON
+{
+  "kernel_version": "${KVER}",
+  "root_device": "${ROOT_ARG}",
+  "cmdline": "${CMDLINE}",
+  "vmlinuz_sha256": "${VML_SHA256}",
+  "initrd_sha256": "${IRD_SHA256}",
+  "extracted_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+BOOT_JSON
+chmod 0644 "${KERNEL_OUT_DIR}/boot.json"
+
 fstrim -v "$MNT_DIR" || true
 
 for mp in etc/resolv.conf run sys proc dev/pts dev; do

@@ -53,6 +53,7 @@ export interface ControlHeartbeatPayload {
 export interface ControlStatusPayload {
   ready: boolean;
   vm_running: boolean;
+  browser_mode?: "host-native" | "vnc" | (string & {});
   workspace?: string;
   job: {
     id?: string;
@@ -67,8 +68,6 @@ export interface ControlStatusPayload {
   location?: Record<string, unknown>;
   network_error?: string;
   project_error?: string;
-  project_mount_modes?: Record<string, string>;
-  virtiofs_upgrade_available?: boolean;
   environment_update_required?: boolean;
   environment_update_error?: string;
   data?: Record<string, unknown>;

@@ -24,7 +24,7 @@ try {
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1280, height: 900 } });
   await page.goto(entry.url);
-  await page.getByRole("heading", { name: "为 Lady Box 准备独立环境", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "为 LadyBox 准备独立环境", exact: true }).waitFor();
   await page.getByRole("button", { name: "日志与诊断", exact: true }).click();
   await page.getByRole("heading", { name: "日志与诊断", exact: true }).waitFor();
   // Exercise browser event handlers, the actual authenticated endpoint and disk.

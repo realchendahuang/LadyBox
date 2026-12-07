@@ -22,6 +22,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/browser/capture-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Capture built-in browser screenshot and redacted console errors into the project workspace for Claude */
+        post: operations["captureBrowserFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/browser/events": {
         parameters: {
             query?: never;
@@ -114,6 +131,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["postApiBrowserFilesUploadsId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/browser/loopback-ports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allow or revoke an explicit VM localhost preview port for the host embedded browser */
+        post: operations["manageBrowserLoopbackPorts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -944,6 +978,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ide/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save a host image or file attachment under the authorized project's temporary directory */
+        post: operations["uploadIdeAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ide/command": {
         parameters: {
             query?: never;
@@ -955,6 +1006,57 @@ export interface paths {
         put?: never;
         /** Send a command to the in-guest ladybox-companion VS Code extension */
         post: operations["runIdeCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ide/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect lightweight Git status, line stats, and bounded per-file diffs for an authorized project */
+        get: operations["getIdeDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ide/diff/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revert a single modified or untracked file inside an authorized Git workspace */
+        post: operations["revertIdeDiffFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ide/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compose a redacted cross-account or cross-provider Markdown context handoff prompt */
+        post: operations["buildIdeHandoff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -989,6 +1091,23 @@ export interface paths {
         get: operations["listIdeProjectSessions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ide/sessions/manage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pin, unpin, rename, or delete a Claude Code session in an authorized project */
+        post: operations["manageIdeSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1239,11 +1358,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read the persisted guest-only virtual Git author identity override, if configured */
+        get: operations["getGuestGitIdentity"];
         put?: never;
         /** Configure a guest-only virtual Git author name/email without modifying host repository files */
         post: operations["overrideGuestGitIdentity"];
-        delete?: never;
+        /** Clear the guest-only virtual Git author identity override without modifying host repository files */
+        delete: operations["clearGuestGitIdentity"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1398,6 +1519,23 @@ export interface paths {
         put?: never;
         /** Activate a custom provider, start single-origin host bridge + SSH reverse tunnel, write isolated guest config, and restart ws-ide */
         post: operations["activateProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch the active default model for a custom provider with zero-restart HostBridge hot-swap when currently active */
+        post: operations["switchProviderModel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1914,33 +2052,51 @@ export interface components {
             source: components["schemas"]["CheckItem"];
         };
         Appearance: {
+            claudeFontSize?: number;
             codeFontSize: number;
             customThemes?: components["schemas"]["SavedAppearanceTheme"][];
             darkTheme: components["schemas"]["AppearanceTheme"];
+            dhAccent?: string;
+            dhDensity?: string;
+            dhMotion?: string;
+            dhRadius?: string;
+            dhSurface?: string;
             fontSmoothing: boolean;
+            glassClarity?: string;
             lightTheme: components["schemas"]["AppearanceTheme"];
             mode: string;
             pointerCursors: boolean;
             reducedMotion: string;
+            soundEffects?: boolean;
             uiFontSize: number;
         };
         AppearanceFonts: {
+            claude?: string;
             code: string;
             ui: string;
         };
         AppearanceFontsRequest: {
+            claude?: string;
             code?: string;
             ui?: string;
         };
         AppearanceRequest: {
+            claudeFontSize?: number;
             codeFontSize?: number;
             customThemes?: components["schemas"]["SavedAppearanceThemeRequest"][];
             darkTheme?: components["schemas"]["AppearanceThemeRequest"];
+            dhAccent?: string;
+            dhDensity?: string;
+            dhMotion?: string;
+            dhRadius?: string;
+            dhSurface?: string;
             fontSmoothing?: boolean;
+            glassClarity?: string;
             lightTheme?: components["schemas"]["AppearanceThemeRequest"];
             mode?: string;
             pointerCursors?: boolean;
             reducedMotion?: string;
+            soundEffects?: boolean;
             uiFontSize?: number;
         };
         AppearanceTheme: {
@@ -1975,6 +2131,7 @@ export interface components {
         };
         ApplyResourcesRequest: {
             allocation?: components["schemas"]["ResourceAllocation"] | null;
+            restart?: boolean;
         };
         ArmorAlert: {
             action_route?: string;
@@ -2013,14 +2170,23 @@ export interface components {
             base_max_score: number;
             base_modules: components["schemas"]["ArmorModule"][];
             base_score: number;
+            block_hosting_asn?: boolean;
             browser_language?: string;
             concurrent_sessions: number;
             exit_asn?: string;
             exit_class?: string;
             exit_country?: string;
+            exit_intel_source?: string;
             exit_ip?: string;
+            exit_is_proxy?: boolean;
+            exit_is_vpn?: boolean;
+            exit_native_ip?: boolean | null;
+            exit_rir_country?: string;
+            exit_risk_score?: number | null;
             /** Format: date-time */
             generated_at: string;
+            host_native_browser?: boolean;
+            lock_standard_resolution?: boolean;
             max_achievable_score: number;
             mode_label?: string;
             platform_note?: string;
@@ -2040,6 +2206,26 @@ export interface components {
             source: string;
             stem: string;
             vendor: string;
+        };
+        BrowserCaptureFeedbackRequest: {
+            project?: string;
+            tab_id?: string;
+        };
+        BrowserCaptureFeedbackResponse: {
+            console_errors: components["schemas"]["BrowserConsoleError"][];
+            guest_image_path: string;
+            ok: boolean;
+            prompt_snippet: string;
+            relative_image_path: string;
+            title: string;
+            url: string;
+        };
+        BrowserConsoleError: {
+            level: string;
+            line?: number;
+            message: string;
+            source?: string;
+            timestamp: number;
         };
         BrowserDownloadInfo: {
             error?: string;
@@ -2351,6 +2537,7 @@ export interface components {
             verified_at?: string | null;
         };
         ControlWsStatusPayload: {
+            browser_mode?: string;
             data?: unknown;
             environment_update_error?: string;
             environment_update_required?: boolean;
@@ -2422,6 +2609,9 @@ export interface components {
         };
         DesktopLocalRequest: {
             controller_id?: string;
+            host_browser_mode?: string;
+            host_browser_token?: string;
+            host_browser_url?: string;
             job_id?: string;
             running?: boolean;
             stop?: boolean;
@@ -2439,6 +2629,9 @@ export interface components {
             service_running: boolean;
         };
         DesktopOwnerRequest: {
+            host_browser_mode?: string;
+            host_browser_token?: string;
+            host_browser_url?: string;
             pid?: number;
             token?: string;
         };
@@ -2598,6 +2791,9 @@ export interface components {
             /** Format: date-time */
             until: string;
         };
+        GitOverrideClearResponse: {
+            cleared: boolean;
+        };
         GitOverrideRequest: {
             account_id?: string;
             email?: string;
@@ -2608,6 +2804,14 @@ export interface components {
             email: string;
             name: string;
             target: string;
+        };
+        GitOverrideStatusResponse: {
+            account_id?: string;
+            configured: boolean;
+            email?: string;
+            name?: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         GitScanRequest: {
             path?: string;
@@ -2662,6 +2866,19 @@ export interface components {
             ok: boolean;
             restarted: boolean;
         };
+        IDEAttachmentRequest: {
+            data_base64: string;
+            mime_type?: string;
+            name: string;
+            project: string;
+        };
+        IDEAttachmentResponse: {
+            guest_path: string;
+            host_path: string;
+            ok: boolean;
+            relative_path: string;
+            size_bytes: number;
+        };
         IDECommandRequest: {
             /** @enum {string} */
             method: "ping" | "openSession" | "newSession" | "setLayoutMode" | "syncTheme" | "getActiveContext" | "toggleTerminal" | "newTerminal";
@@ -2674,6 +2891,44 @@ export interface components {
             error?: string;
             ok: boolean;
             result?: unknown;
+        };
+        IDEDiffFile: {
+            binary: boolean;
+            deletions: number;
+            diff: string;
+            insertions: number;
+            path: string;
+            staged: boolean;
+            status: string;
+        };
+        IDEDiffResponse: {
+            branch: string;
+            deletions: number;
+            dirty_count: number;
+            files: components["schemas"]["IDEDiffFile"][];
+            insertions: number;
+            is_git_repo: boolean;
+            project: string;
+        };
+        IDEDiffRevertRequest: {
+            path: string;
+            project: string;
+        };
+        IDEDiffRevertResponse: {
+            ok: boolean;
+            path: string;
+        };
+        IDEHandoffRequest: {
+            project: string;
+            session_id?: string;
+        };
+        IDEHandoffResponse: {
+            branch: string;
+            changed_files: string[];
+            ok: boolean;
+            project_name: string;
+            session_title: string;
+            summary: string;
         };
         IDEModeRequest: {
             /** @enum {string} */
@@ -2696,10 +2951,29 @@ export interface components {
             projects: components["schemas"]["IDEProjectSessions"][];
             updated_at: string;
         };
+        IDESessionManageRequest: {
+            /** @enum {string} */
+            action: "pin" | "unpin" | "rename" | "delete";
+            project: string;
+            session_id: string;
+            title?: string;
+        };
+        IDESessionManageResponse: {
+            deleted?: boolean | null;
+            ok: boolean;
+            pinned?: boolean | null;
+            session_id: string;
+            title?: string;
+        };
         IDESessionSummary: {
             active: boolean;
+            /** @enum {string} */
+            activity?: "" | "idle" | "running" | "waiting_permission" | "completed";
+            activity_summary?: string;
+            custom_title?: string;
             id: string;
             model?: string;
+            pinned?: boolean;
             running: boolean;
             size_bytes?: number;
             title: string;
@@ -2799,9 +3073,17 @@ export interface components {
             city: string;
             country: string;
             country_code: string;
+            intel_source?: string;
             ip: string;
+            is_datacenter?: boolean;
+            is_mobile?: boolean;
+            is_proxy?: boolean;
+            is_vpn?: boolean;
+            native_ip?: boolean | null;
             region: string;
             region_code?: string;
+            rir_country?: string;
+            risk_score?: number | null;
             suggested_browser_language?: string;
             suggested_locale?: string;
             timezone: string;
@@ -2814,6 +3096,13 @@ export interface components {
         };
         LogsResponse: {
             lines: string[];
+        };
+        LoopbackPortRequest: {
+            action?: string;
+            port?: number;
+        };
+        LoopbackPortsResponse: {
+            ports: number[];
         };
         MediaType: {
             schema?: components["schemas"]["Schema"] | null;
@@ -3081,7 +3370,12 @@ export interface components {
             /** @enum {string} */
             category: "local" | "cn" | "global" | "custom";
             default_base_url: string;
+            default_extra_env?: {
+                [key: string]: string;
+            };
             default_models: components["schemas"]["PresetDefaultModels"];
+            /** @enum {string} */
+            default_network_mode?: "" | "auto" | "direct" | "proxy";
             description: string;
             icon_key: string;
             id: string;
@@ -3114,6 +3408,7 @@ export interface components {
             /** @enum {string} */
             auth_mode?: "" | "auth_token" | "api_key";
             base_url: string;
+            cached_models?: string[];
             clear_api_key?: boolean;
             default_model?: string;
             disable_nonessential_traffic?: boolean | null;
@@ -3135,6 +3430,7 @@ export interface components {
             /** @enum {string} */
             auth_mode: "auth_token" | "api_key";
             base_url: string;
+            cached_models?: string[];
             created_at?: string;
             default_model?: string;
             disable_nonessential_traffic: boolean;
@@ -3227,10 +3523,16 @@ export interface components {
             exit_ip?: string;
             general_latency_ms: number;
             hosting_provider?: string;
+            intel_source?: string;
+            is_proxy?: boolean;
             is_tor?: boolean;
+            is_vpn?: boolean;
+            native_ip?: boolean | null;
             node_id: string;
             node_name: string;
             purity_score: number;
+            rir_country?: string;
+            risk_score?: number | null;
             summary: string;
             supported_region?: boolean | null;
             verdict: string;
@@ -3238,9 +3540,7 @@ export interface components {
         PurityRequest: {
             node_id?: string;
         };
-        RecoverStorageRequest: {
-            repair?: boolean;
-        };
+        RecoverStorageRequest: Record<string, never>;
         RemoteEntry: {
             api_protocol: number;
             capabilities: {
@@ -3370,6 +3670,8 @@ export interface components {
             token: string;
         };
         Settings: {
+            auto_browser_language?: boolean;
+            auto_start_environment?: boolean;
             auto_timezone: boolean;
             balanced_display: boolean;
             block_hosting_asn: boolean;
@@ -3377,15 +3679,22 @@ export interface components {
             browser_language: string;
             claude_terminal_command: string;
             clock_12_hour: boolean;
+            default_ide_mode?: string;
             dns_url: string;
             exit_policy: components["schemas"]["Policy"];
+            idle_suspend_minutes?: number;
             keyboard: string;
             locale: string;
             lock_standard_resolution: boolean;
+            notify_completed?: boolean | null;
+            notify_waiting_permission?: boolean | null;
+            quit_behavior?: string;
             timezone: string;
             workspace: string;
         };
         SettingsRequest: {
+            auto_browser_language?: boolean;
+            auto_start_environment?: boolean;
             auto_timezone?: boolean;
             balanced_display?: boolean;
             block_hosting_asn?: boolean;
@@ -3393,11 +3702,16 @@ export interface components {
             browser_language?: string;
             claude_terminal_command?: string;
             clock_12_hour?: boolean;
+            default_ide_mode?: string;
             dns_url?: string;
             exit_policy?: components["schemas"]["PolicyRequest"];
+            idle_suspend_minutes?: number;
             keyboard?: string;
             locale?: string;
             lock_standard_resolution?: boolean;
+            notify_completed?: boolean | null;
+            notify_waiting_permission?: boolean | null;
+            quit_behavior?: string;
             timezone?: string;
             workspace?: string;
         };
@@ -3458,6 +3772,7 @@ export interface components {
         };
         StatusResponse: {
             auto_timezone: boolean;
+            browser_mode?: string;
             can_restore: boolean;
             environment_directory: string;
             environment_identity_directory: string;
@@ -3478,14 +3793,24 @@ export interface components {
             ready: boolean;
             safety: components["schemas"]["SafetySnapshot"];
             storage_recovery: components["schemas"]["StorageRecoveryView"];
-            virtiofs_upgrade_available?: boolean;
             vm_running: boolean;
             workspace: string;
         };
         StorageRecoveryView: {
             error?: string;
-            repair_allowed: boolean;
             required: boolean;
+        };
+        SwitchProviderModelRequest: {
+            model: string;
+        };
+        SwitchProviderModelResponse: {
+            /** @enum {string} */
+            active_mode: "subscription" | "provider";
+            active_provider_id?: string;
+            hot_swapped: boolean;
+            model: string;
+            ok: boolean;
+            provider: components["schemas"]["ProviderView"];
         };
         SwitchRequest: {
             candidate_id?: string;
@@ -3581,6 +3906,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Appearance"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    captureBrowserFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserCaptureFeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserCaptureFeedbackResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Error response */
@@ -3780,6 +4183,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    manageBrowserLoopbackPorts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoopbackPortRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoopbackPortsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Error response */
@@ -6330,6 +6784,84 @@ export interface operations {
             };
         };
     };
+    uploadIdeAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IDEAttachmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IDEAttachmentResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     runIdeCommand: {
         parameters: {
             query?: never;
@@ -6372,6 +6904,220 @@ export interface operations {
             };
             /** @description Bad Gateway */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getIdeDiff: {
+        parameters: {
+            query?: {
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IDEDiffResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    revertIdeDiffFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IDEDiffRevertRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IDEDiffRevertResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    buildIdeHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IDEHandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IDEHandoffResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6497,6 +7243,75 @@ export interface operations {
             };
         };
     };
+    manageIdeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IDESessionManageRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IDESessionManageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getIdeStatus: {
         parameters: {
             query?: never;
@@ -6559,6 +7374,15 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7204,6 +8028,35 @@ export interface operations {
             };
         };
     };
+    getGuestGitIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOverrideStatusResponse"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     overrideGuestGitIdentity: {
         parameters: {
             query?: never;
@@ -7233,6 +8086,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    clearGuestGitIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitOverrideClearResponse"];
                 };
             };
             /** @description Bad Gateway */
@@ -7757,6 +8657,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderActivateResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    switchProviderModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchProviderModelRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwitchProviderModelResponse"];
                 };
             };
             /** @description Bad Request */

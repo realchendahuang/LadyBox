@@ -30,7 +30,7 @@ type subscriberState struct {
 	notify chan struct{}
 }
 
-// TerminalSession manages a single running PTY/ConPTY process and broadcasts output to viewers.
+// TerminalSession manages a single running PTY process and broadcasts output to viewers.
 type TerminalSession struct {
 	mu                    sync.Mutex
 	id, title             string
@@ -183,8 +183,8 @@ func (t *TerminalSession) stopPTY() {
 			close(t.stopping)
 		}
 		if t.file != nil {
-			// Close may wait inside ConPTY. Never hold the session mutex while
-			// the reader needs it to drain the final output and finish.
+			// Never hold the session mutex while closing so the reader can drain
+			// final output and finish cleanly.
 			_ = t.file.Kill()
 			_ = t.file.Close()
 		}

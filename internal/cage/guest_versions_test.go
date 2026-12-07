@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -57,13 +56,11 @@ func TestToolDownloadWithRealCurlAndTLS(t *testing.T) {
 		t.Skip("curl unavailable")
 	}
 	dir := t.TempDir()
-	if _, err := exec.LookPath("sha256sum"); err != nil || runtime.GOOS == "darwin" {
-		if _, err := exec.LookPath("shasum"); err != nil {
-			t.Skip("SHA-256 tool unavailable")
-		}
-		if err := os.WriteFile(filepath.Join(dir, "sha256sum"), []byte("#!/bin/sh\nexec shasum -a 256 \"$@\"\n"), 0755); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := exec.LookPath("shasum"); err != nil {
+		t.Skip("SHA-256 tool unavailable")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sha256sum"), []byte("#!/bin/sh\nexec shasum -a 256 \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
 	}
 	data := "complete download bytes"
 	var calls atomic.Int32
@@ -218,25 +215,19 @@ func TestClaudeNativeCacheUsesGuestArchitectureAndIntegrity(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq unavailable")
 	}
-	for _, arch := range []string{"arm64", "amd64"} {
-		t.Run(arch, func(t *testing.T) {
-			dir := t.TempDir()
-			hash := sha512.Sum512([]byte("native-package"))
-			packageName := "claude-code-linux-arm64"
-			if arch == "amd64" {
-				packageName = "claude-code-linux-x64"
-			}
-			commands := map[string]string{
-				"dpkg":   "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo \"$TEST_ARCH\"; else exit 1; fi\n",
-				"claude": "#!/bin/sh\necho 1.0.0\n",
-				"flock":  "#!/bin/sh\nexit 0\n",
-				"curl": `#!/bin/sh
+	dir := t.TempDir()
+	hash := sha512.Sum512([]byte("native-package"))
+	const packageName = "claude-code-linux-arm64"
+	commands := map[string]string{
+		"dpkg":   "#!/bin/sh\nif [ \"$1\" = --print-architecture ]; then echo arm64; else exit 1; fi\n",
+		"claude": "#!/bin/sh\necho 1.0.0\n",
+		"flock":  "#!/bin/sh\nexit 0\n",
+		"curl": `#!/bin/sh
 for arg in "$@"; do [ "$arg" != --head ] || exit 0; done
 while [ "$#" -gt 0 ]; do
   case "$1" in
     https://cdn.npmmirror.com/packages/%40anthropic-ai/"$TEST_PACKAGE"/9.8.7/"$TEST_PACKAGE"-9.8.7.tgz)
       body=native-package
-      [ "$TEST_ARCH" != amd64 ] || body=corrupt-mirror
       echo mirror >> "$HOME/sources";;
     https://registry.npmjs.org/"$TEST_PACKAGE".tgz)
       body=native-package
@@ -247,7 +238,7 @@ while [ "$#" -gt 0 ]; do
 done
 exit 1
 `,
-				"npm": `#!/bin/sh
+		"npm": `#!/bin/sh
 case "$1" in
 view)
   if [ "$3" = @anthropic-ai/claude-code@latest ]; then
@@ -275,50 +266,30 @@ config)
 *) exit 95;;
 esac
 `,
-			}
-			if _, err := exec.LookPath("sha512sum"); err != nil || runtime.GOOS == "darwin" {
-				if _, err := exec.LookPath("shasum"); err != nil {
-					t.Skip("SHA-512 tool unavailable")
-				}
-				commands["sha512sum"] = "#!/bin/sh\nexec shasum -a 512 \"$@\"\n"
-			}
-			for name, body := range commands {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// The simulated amd64 guest may be running on an arm64 test host.
-			cpuinfo := filepath.Join(dir, "cpuinfo")
-			if err := os.WriteFile(cpuinfo, []byte("flags\t: ssse3 sse4_1 sse4_2 popcnt\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			prelude := strings.ReplaceAll(ToolInstallPrelude(), "/proc/cpuinfo", `"$HOME/cpuinfo"`)
-			cmd := exec.Command("bash", "-c", prelude+"cage_install_tool claude")
-			cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "TEST_ARCH="+arch, "TEST_PACKAGE="+packageName, "TEST_INTEGRITY="+base64.StdEncoding.EncodeToString(hash[:]))
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%v %s", err, out)
-			}
-			if _, err := os.Stat(filepath.Join(dir, "installed")); err != nil {
-				t.Fatal(err)
-			}
-			if got, err := os.ReadFile(filepath.Join(dir, "npm-prefix")); err != nil || string(got) != "prefix="+filepath.Join(dir, ".local")+"\n" {
-				t.Fatalf("fresh install did not configure npm prefix: %q %v", got, err)
-			}
-			want := "upstream\n"
-			if got, err := os.ReadFile(filepath.Join(dir, "sources")); err != nil || string(got) != want {
-				t.Fatalf("sources: %q, want %q (%v)", got, want, err)
-			}
-			if arch == "amd64" {
-				if err := os.WriteFile(cpuinfo, []byte("flags\t: sse2 sse4a popcnt\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				retry := exec.Command("bash", "-c", prelude+"cage_install_tool claude")
-				retry.Env = cmd.Env
-				if out, err := retry.CombinedOutput(); err == nil || !strings.Contains(string(out), "需要 SSE4.2") {
-					t.Fatalf("missing guest CPU feature should stop Claude setup: %v %s", err, out)
-				}
-			}
-		})
+	}
+	if _, err := exec.LookPath("shasum"); err != nil {
+		t.Skip("SHA-512 tool unavailable")
+	}
+	commands["sha512sum"] = "#!/bin/sh\nexec shasum -a 512 \"$@\"\n"
+	for name, body := range commands {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", "-c", ToolInstallPrelude()+"cage_install_tool claude")
+	cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "TEST_PACKAGE="+packageName, "TEST_INTEGRITY="+base64.StdEncoding.EncodeToString(hash[:]))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "installed")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "npm-prefix")); err != nil || string(got) != "prefix="+filepath.Join(dir, ".local")+"\n" {
+		t.Fatalf("fresh install did not configure npm prefix: %q %v", got, err)
+	}
+	want := "upstream\n"
+	if got, err := os.ReadFile(filepath.Join(dir, "sources")); err != nil || string(got) != want {
+		t.Fatalf("sources: %q, want %q (%v)", got, want, err)
 	}
 }
 

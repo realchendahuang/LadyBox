@@ -1,37 +1,42 @@
+import { Minus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { INPUT_BASE } from "../../panel-helpers";
+import { validateFontName } from "../../appearance-state";
+import { InlineSelect } from "../../inline-select";
+import { BTN_ICON, INPUT_BASE, isImeComposing } from "../../panel-helpers";
 
-export const CODE_FONT_SUGGESTIONS = ["JetBrains Mono", "SF Mono", "Menlo", "Monaco"];
-const LINUX_CODE_FONT_SUGGESTIONS = [
-  "Sarasa Mono SC",
-  "Noto Sans Mono CJK SC",
-  "Noto Sans Mono",
-  "JetBrains Mono",
-  "Ubuntu Mono",
-  "DejaVu Sans Mono",
+export const UI_FONT_SUGGESTIONS = [
+  "Geist",
+  "PingFang SC",
+  "HarmonyOS Sans SC",
+  "MiSans",
+  "SF Pro Text",
+  "system-ui",
 ];
 
-/** Probes locally installed monospace fonts on Linux hosts via the CSS FontFace API. */
-export async function installedLinuxCodeFonts(): Promise<string[]> {
-  const results = await Promise.all(
-    LINUX_CODE_FONT_SUGGESTIONS.map(async (name) => {
-      try {
-        await new FontFace(name, `local("${name}")`).load();
-        return name;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return results.filter((name): name is string => Boolean(name));
-}
+export const CLAUDE_FONT_SUGGESTIONS = [
+  "Geist",
+  "PingFang SC",
+  "SF Pro Text",
+  "HarmonyOS Sans SC",
+  "MiSans",
+  "Noto Sans SC",
+];
+
+export const CODE_FONT_SUGGESTIONS = [
+  "Geist Mono",
+  "SF Mono",
+  "Menlo",
+  "Maple Mono",
+  "Fira Code",
+  "Monaco",
+];
 
 /** Labelled two-column appearance setting row. */
 export function SettingRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="appearance-row flex items-center justify-between gap-4 py-3 border-b border-ds-hairline">
+    <div className="appearance-row flex items-center justify-between gap-4 py-3 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))]">
       <div className="min-w-0">
-        <span className="text-base font-medium text-strong">{label}</span>
+        <span className="text-base font-medium text-[var(--tone-ink,var(--dh-ink))]">{label}</span>
       </div>
       <div className="appearance-control flex-none [&_.inline-select]:min-w-[112px] [&_.inline-select]:text-sm">
         {children}
@@ -48,8 +53,8 @@ export interface FontSizeInputProps {
   onChange: (value: number) => void;
 }
 
-/** Bounded integer pixel input with inline px suffix aligned to ZCode settings. */
-export function FontSizeInput({ label, value, min, max = 20, onChange }: FontSizeInputProps) {
+/** Bounded integer pixel stepper input with inline px suffix and +/- controls. */
+export function FontSizeInput({ label, value, min, max = 22, onChange }: FontSizeInputProps) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
 
@@ -62,38 +67,132 @@ export function FontSizeInput({ label, value, min, max = 20, onChange }: FontSiz
     if (clamped !== value) onChange(clamped);
   };
 
+  const stepBy = (delta: number) => {
+    const next = Math.min(max, Math.max(min, value + delta));
+    if (next !== value) {
+      setText(String(next));
+      onChange(next);
+    }
+  };
+
   return (
-    <div className="font-size-control relative w-24">
-      <input
-        aria-label={label}
-        type="number"
-        inputMode="numeric"
-        min={min}
-        max={max}
-        step={1}
-        className={`${INPUT_BASE} w-full h-8 pl-2.5 pr-7 text-right text-sm tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+    <div className="font-size-control inline-flex items-center gap-1">
+      <button
+        type="button"
+        aria-label={`减小${label}`}
+        disabled={value <= min}
+        onClick={() => stepBy(-1)}
+        className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-7 h-7 min-h-7 p-0 rounded-[var(--tone-radius-md,8px)]`}
+      >
+        <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+      </button>
+      <div className="relative w-[74px]">
+        <input
+          aria-label={label}
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={max}
+          step={1}
+          className={`${INPUT_BASE} w-full h-7 pl-2 pr-6 text-right text-sm font-sans tone-tabular dh-tabular tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            const number = Number(event.target.value);
+            if (Number.isInteger(number) && number >= min && number <= max) {
+              onChange(number);
+            }
+          }}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || isImeComposing(event)) return;
+            if (event.key === "Enter") {
+              event.currentTarget.blur();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setText(String(value));
+            }
+          }}
+        />
+        <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+          px
+        </span>
+      </div>
+      <button
+        type="button"
+        aria-label={`增大${label}`}
+        disabled={value >= max}
+        onClick={() => stepBy(1)}
+        className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-7 h-7 min-h-7 p-0 rounded-[var(--tone-radius-md,8px)]`}
+      >
+        <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+export interface FontFamilySelectProps {
+  ariaLabel: string;
+  value: string;
+  placeholder: string;
+  suggestions: readonly string[];
+  className?: string;
+  onChange: (font: string) => void;
+}
+
+/** Editable font-family selector with inline safety validation. */
+export function FontFamilySelect({
+  ariaLabel,
+  value,
+  placeholder,
+  suggestions,
+  className = "w-full @[640px]:w-[228px] text-sm",
+  onChange,
+}: FontFamilySelectProps) {
+  const [text, setText] = useState(value);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setText(value);
+    setError("");
+  }, [value]);
+
+  const handleChange = (next: string) => {
+    setText(next);
+    const validationError = validateFontName(next);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError("");
+    if (next !== value) {
+      onChange(next);
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-end gap-1 min-w-0 max-w-full">
+      <InlineSelect
+        editable
+        aria-label={ariaLabel}
+        aria-invalid={Boolean(error) || undefined}
         value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          const number = Number(event.target.value);
-          if (Number.isInteger(number) && number >= min && number <= max) {
-            onChange(number);
-          }
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.currentTarget.blur();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            setText(String(value));
-          }
-        }}
-      />
-      <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted">
-        px
-      </span>
+        placeholder={placeholder}
+        className={className}
+        onValueChange={handleChange}
+      >
+        {suggestions.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </InlineSelect>
+      {error && (
+        <small role="alert" className="theme-font-error text-danger text-xs font-normal">
+          {error}
+        </small>
+      )}
     </div>
   );
 }

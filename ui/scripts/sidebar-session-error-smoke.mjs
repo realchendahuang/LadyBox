@@ -4,11 +4,11 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const output = process.env.CAGE_TEST_CAPTURE || "/tmp/cage-sidebar-session-error";
 await mkdir(output, { recursive: true });
-const original = "Windows Claude Code 尚未就绪，请检查原生组件、图形登录和官方账号登录";
-const current = "未能连接 Windows 会话服务，请确认 Windows 环境已启动；持续失败时在设置中导出诊断包";
+const original = "Claude Code 尚未就绪，请检查环境组件与账号登录";
+const current = "未能连接隔离环境会话服务，请确认环境已启动；持续失败时在设置中导出诊断包";
 const longError = (current + "。").repeat(4);
 const evidence = [];
-for (const platform of ["windows", "darwin", "linux"]) {
+for (const platform of ["darwin"]) {
   let message = original, httpFailure = false, pending = false, release, requests = 0;
   const fixture = await createWorkbench({
     url: process.env.CAGE_UI_URL || "http://127.0.0.1:5217",

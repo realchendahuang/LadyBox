@@ -40,4 +40,24 @@ func TestKnownFailureIsReadableAndPreservesCause(t *testing.T) {
 	if message := Display("保存配置", localized, "请检查写入权限。").Error(); !strings.Contains(message, "拒绝访问") || strings.Contains(message, "private-secret") {
 		t.Fatalf("localized system error bypassed safe explanation: %s", message)
 	}
+
+	customExit := &testExitCodeErr{code: 42}
+	if r := Reason(customExit); !strings.Contains(r, "退出码 42") {
+		t.Fatalf("expected Reason to format ExitCode() == 42, got %q", r)
+	}
+	wrappedExit := Display("同步环境", customExit, "请重试。")
+	if !strings.Contains(wrappedExit.Error(), "同步环境失败") || !strings.Contains(wrappedExit.Error(), "退出码 42") || !errors.Is(wrappedExit, customExit) {
+		t.Fatalf("unexpected Display/Wrap output for custom ExitCode() error: %v", wrappedExit)
+	}
+	classified := New("安装软件", "下载或环境连接等待超时", "请检查所选代理。", customExit)
+	if got := Display("执行环境操作", classified, "fallback"); got != classified {
+		t.Fatalf("Display unwrapped already-classified Chinese failure: got %v, want %v", got, classified)
+	}
 }
+
+type testExitCodeErr struct {
+	code int
+}
+
+func (e *testExitCodeErr) Error() string { return "exit status 42" }
+func (e *testExitCodeErr) ExitCode() int { return e.code }

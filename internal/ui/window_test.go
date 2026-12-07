@@ -25,7 +25,7 @@ func TestBoxWidth(t *testing.T) {
 }
 
 // On a terminal: the last lines only, at most height, each cut to the width,
-// Lima's msg= kept, a progress bar's last redraw; cleared at Close. The log
+// structured msg= kept, a progress bar's last redraw; cleared at Close. The log
 // gets everything, as written.
 func TestWindow(t *testing.T) {
 	var out, log bytes.Buffer

@@ -65,22 +65,20 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.assertNotIn("protected:", json.dumps(report))
         self.assert_protected()
 
-    def test_three_layouts_clean_and_restore_preserve_all_user_data(self):
-        for system in ("linux", "macos", "windows"):
-            with self.subTest(system=system):
-                self.service = care.Maintenance(self.home, system, self.browser, None, self.accounts, lambda: self.roles)
-                result = self.service.clean(self.selection())
-                self.assertEqual(result["status"], "complete")
-                self.assertFalse((self.home / ".claude/cache").exists())
-                self.assert_protected()
-                batches = self.service.inspect()["batches"]
-                self.assertEqual(batches[0]["count"], 2)
-                self.assertGreater(batches[0]["bytes"], 0)
-                restored = self.service.restore(result["batch"])
-                self.assertEqual(restored["status"], "complete", restored)
-                self.assertEqual((self.home / ".claude/cache/model-cache").read_text(), "cache-data")
-                self.assertEqual(self.service.inspect()["batches"], [])
-                self.assert_protected()
+    def test_linux_layout_clean_and_restore_preserve_all_user_data(self):
+        self.service = care.Maintenance(self.home, "linux", self.browser, None, self.accounts, lambda: self.roles)
+        result = self.service.clean(self.selection())
+        self.assertEqual(result["status"], "complete")
+        self.assertFalse((self.home / ".claude/cache").exists())
+        self.assert_protected()
+        batches = self.service.inspect()["batches"]
+        self.assertEqual(batches[0]["count"], 2)
+        self.assertGreater(batches[0]["bytes"], 0)
+        restored = self.service.restore(result["batch"])
+        self.assertEqual(restored["status"], "complete", restored)
+        self.assertEqual((self.home / ".claude/cache/model-cache").read_text(), "cache-data")
+        self.assertEqual(self.service.inspect()["batches"], [])
+        self.assert_protected()
 
     def test_debian_multi_profile_browser_scan_purge_and_expiration(self):
         acct = "b" * 24
@@ -218,8 +216,6 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.assert_protected()
 
     def test_process_classification_catches_native_and_node_cli_without_exposing_args(self):
-        if os.name == "nt":
-            self.skipTest("POSIX ps fixture")
         args = "101 /bin/node /bin/node /tools/@anthropic-ai/claude-code/cli.js private-token\n102 /app/chrome /app/chrome\n103 /app/claude /app/claude"
         names = "101 /bin/node\n102 /app/chrome\n103 /app/claude"
         with patch.object(care.subprocess, "check_output", side_effect=[args, names]):
@@ -240,8 +236,8 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.assertEqual(invoke({"action": "restore", "batch": result["batch"]})["status"], "complete")
         self.assert_protected()
 
-    def test_windows_process_failure_is_not_reported_as_idle(self):
-        with patch.object(care.subprocess, "check_output", side_effect=OSError("denied")), patch.object(care.subprocess, "run", side_effect=OSError("denied")):
+    def test_process_failure_is_not_reported_as_idle(self):
+        with patch.object(care.subprocess, "check_output", side_effect=OSError("denied")):
             self.assertIsNone(care.running_roles())
 
     def test_file_count_limit_leaves_target_untouched(self):
@@ -265,30 +261,20 @@ class CacheMaintenanceTests(unittest.TestCase):
                     path.parent.rmdir()
         self.assert_protected()
 
-    def test_production_selects_owned_platform_roots_without_creating_them(self):
-        with patch.object(care, "Maintenance", side_effect=lambda *args, **kwargs: (args, kwargs)), patch.object(care.Path, "home", return_value=self.home), patch.dict(care.os.environ, {
-            "APPDATA": str(self.home / "AppData/Roaming"), "LOCALAPPDATA": str(self.home / "AppData/Local"),
-        }):
-            with patch.object(care.sys, "platform", "darwin"):
-                mac_args, mac_kw = care.production({})
-            with patch.object(care.sys, "platform", "win32"):
-                win_args, win_kw = care.production({"profile": "0123456789abcdef"})
+    def test_production_selects_linux_guest_roots_without_creating_them(self):
+        with patch.object(care, "Maintenance", side_effect=lambda *args, **kwargs: (args, kwargs)):
+            with patch.object(care.os, "geteuid", return_value=1000):
                 with self.assertRaises(care.Refused):
-                    care.production({"profile": "../../other-user"})
-            with patch.object(care.sys, "platform", "linux"), patch.object(care.os, "geteuid", return_value=0, create=True):
+                    care.production({})
+            with patch.object(care.os, "geteuid", return_value=0):
                 linux_args, linux_kw = care.production({})
-        self.assertEqual(mac_args[2], self.home / "Library/Application Support/Workbench/Browser/Default")
-        self.assertIsNone(mac_args[3])
-        self.assertEqual(win_args[2], self.home / "AppData/Local/Workbench/Browser/Profile/Default")
-        self.assertIsNone(win_args[3])
-        self.assertEqual(win_args[4], self.home / "Workbench/CLI/0123456789abcdef/accounts")
         self.assertEqual(linux_args[0], Path("/home/devuser"))
+        self.assertEqual(linux_args[1], "linux")
         self.assertEqual(linux_args[2], Path("/home/webuser/profile/Default"))
         self.assertIsNone(linux_args[3])
+        self.assertEqual(linux_args[4], Path("/home/devuser/.local/share/workbench/claude-accounts"))
         self.assertEqual(linux_kw.get("browser_profiles"), Path("/home/webuser/profiles"))
         self.assertEqual(linux_kw.get("browser_home"), Path("/home/webuser"))
-        self.assertIsNone(mac_kw.get("browser_profiles"))
-        self.assertIsNone(win_kw.get("browser_profiles"))
         self.assertFalse(self.service.recovery.exists())
 
     def test_split_browser_home_uses_per_mount_recovery_and_cleans_attachments(self):
@@ -421,28 +407,6 @@ class CacheMaintenanceTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(care.mount_id_of(Path("/home/devuser/.claude/cache"), str(stacked)), 99)
-
-    @unittest.skipUnless(os.name == "nt", "Native Windows junction and ACL check runs in Windows CI")
-    def test_windows_junction_and_recovery_acl(self):
-        link = self.home / ".claude/cache/junction"
-        executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        env = {**os.environ, "FIXTURE_LINK": str(link), "FIXTURE_TARGET": str(self.home / "project"),
-               "PSModulePath": str(executable.parent / "Modules")}
-        care.subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-Command",
-                             "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:FIXTURE_LINK -Target $env:FIXTURE_TARGET | Out-Null"], env=env, check=True, capture_output=True)
-        try:
-            row = next(row for row in self.service.inspect()["items"] if row["id"] == "cli-default")
-            self.assertEqual(row["state"], "blocked")
-            self.assert_protected()
-        finally:
-            link.rmdir()
-        care.private_directory(self.service.recovery)
-        env["FIXTURE_TARGET"] = str(self.service.recovery)
-        script = "$a=Get-Acl -LiteralPath $env:FIXTURE_TARGET; @{protected=$a.AreAccessRulesProtected; sids=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | ForEach-Object {$_.IdentityReference.Value}); user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value} | ConvertTo-Json -Compress"
-        output = care.subprocess.check_output([str(executable), "-NoProfile", "-NonInteractive", "-Command", script], env=env, text=True)
-        acl = json.loads(output)
-        self.assertTrue(acl["protected"])
-        self.assertEqual(set(acl["sids"]), {acl["user"], "S-1-5-18"})
 
 
 if __name__ == "__main__":

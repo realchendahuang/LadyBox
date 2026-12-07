@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,9 +36,6 @@ func setupFakeBashProfile(t *testing.T, home, binDir, interactiveShellScript str
 }
 
 func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	binDir := filepath.Join(dir, "bin")
@@ -176,9 +172,6 @@ func TestClaudeLoginOutputNeverEntersReconnectHistory(t *testing.T) {
 }
 
 func TestManagedTerminalPreservesTheSelectedProfileInTheGuestShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	managed := strings.Repeat("a", 24)
 	cases := []struct {
 		name    string
@@ -264,9 +257,6 @@ func TestClaudeTerminalSourceSurvivesAdoptingAnIndependentProfile(t *testing.T) 
 }
 
 func TestDefaultClaudeProbeUsesRegularLoginEnvironment(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	home := t.TempDir()
 	showEnv := filepath.Join(home, "show-environment")
 	writeTestExecutable(t, showEnv, "#!/bin/sh\nprintf 'shell-route|%s|%s|%s\\n' \"$HOME\" \"$1\" \"$2\"\n")
@@ -285,9 +275,6 @@ func TestDefaultClaudeProbeUsesRegularLoginEnvironment(t *testing.T) {
 }
 
 func TestManagedShellTerminalScriptPreservesActiveAccountConfigDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	baseDir := t.TempDir()
 	home := filepath.Join(baseDir, "home")
 	binDir := filepath.Join(baseDir, "bin")
@@ -338,9 +325,6 @@ func TestProviderTerminalScriptsLoadEnvFromFileWithoutLeakingBridgeTokenInArgv(t
 }
 
 func TestProviderClaudeWrapperReloadsRotatedTokenFromEnvFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	binDir := filepath.Join(dir, "bin")
@@ -366,9 +350,6 @@ func TestProviderClaudeWrapperReloadsRotatedTokenFromEnvFile(t *testing.T) {
 }
 
 func TestProviderEnvExportsStrictKeyValueBlocksShellInjectionAndSymlinks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	marker := filepath.Join(dir, "pwned")
@@ -432,9 +413,6 @@ func TestProviderEnvExportsStrictKeyValueBlocksShellInjectionAndSymlinks(t *test
 }
 
 func TestProviderClaudeWrapperClearsAllExtraEnvAndConfigDirAcrossShells(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	binDir := filepath.Join(dir, "bin")
@@ -534,9 +512,6 @@ func TestClaudeLoginConfirmTimeoutExceedsGuestRefreshProbe(t *testing.T) {
 }
 
 func TestProviderClaudeShimPreventsInfiniteRecursionOnSlashesSymlinksAndDot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	pbin := filepath.Join(home, ".local", "share", "workbench", "provider-bin")
@@ -618,9 +593,6 @@ func TestProviderClaudeShimPreventsInfiniteRecursionOnSlashesSymlinksAndDot(t *t
 }
 
 func TestProviderTerminalRcfilePinsProviderBinAheadOfBashrcAndMiseAcrossShells(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	work := filepath.Join(dir, "work")
@@ -721,9 +693,6 @@ PROMPT_COMMAND="_fake_mise_hook"
 }
 
 func TestProviderWrapperDynamicallyUnsetsArbitraryAnthropicAndClaudeCodeVars(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "ide-account.env")
 	binDir := filepath.Join(dir, "bin")
@@ -781,9 +750,6 @@ printf '%s\n%s\n%s\n' "$out_init" "$out_shim_cleared" "$out_func_cleared"
 }
 
 func TestProviderTerminalZdotdirPinsProviderBinInNonInteractiveAndInteractiveZsh(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	zshPath, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh not installed on host")
@@ -937,9 +903,6 @@ precmd_functions+=(_fake_mise_zsh_hook)
 }
 
 func TestProviderClaudeBashSubcommandDoesNotTriggerRecursionExit127(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	work := filepath.Join(dir, "work")
@@ -1010,9 +973,6 @@ printf 'TOP_TOK=%s\n' "${ANTHROPIC_AUTH_TOKEN:-}"
 }
 
 func TestProviderBashRCCompatibleWithSetU(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	for _, tc := range []struct {
 		name   string
 		bashrc string
@@ -1072,9 +1032,6 @@ func TestProviderBashRCCompatibleWithSetU(t *testing.T) {
 }
 
 func TestProviderZdotdirRestoresOriginalDuringDelegationAndRunsZlogout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell script test")
-	}
 	zshPath, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh not installed on host")
@@ -1221,4 +1178,84 @@ func TestProviderZdotdirRestoresOriginalDuringDelegationAndRunsZlogout(t *testin
 			}
 		}
 	})
+}
+
+func TestProviderClaudeShimBlocksManagedOfficialAccountAfterSwitch(t *testing.T) {
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "ide-account.env")
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestExecutable(t, filepath.Join(binDir, "claude"), "#!/bin/sh\nprintf 'LEAKED_EXEC|%s\\n' \"${CLAUDE_CONFIG_DIR:-}\"\n")
+
+	// 1. Start in custom provider mode.
+	if err := os.WriteFile(envFile, []byte("IDE_PROVIDER_ID=prov-1\nANTHROPIC_BASE_URL=http://127.0.0.1:18970\nANTHROPIC_AUTH_TOKEN=tok-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exports := strings.ReplaceAll(providerEnvExports("cfg-provider"), "/etc/workbench/ide-account.env", envFile)
+
+	// 2. Simulate switching back to an official managed account (IDE_ACCOUNT_ID without IDE_PROVIDER_ID).
+	officialEnv := "IDE_ACCOUNT_ID=acct-official-1\nCLAUDE_CONFIG_DIR=" + filepath.Join(dir, "official-cfg") + "\nGIT_CONFIG_GLOBAL=" + filepath.Join(dir, "official-git") + "\n"
+	script := exports + `
+printf %s ` + shellescape.Quote(officialEnv) + ` > ` + shellescape.Quote(envFile) + `
+out_shim="$(claude 2>&1)"; rc_shim=$?
+rm -f "$HOME/.local/share/workbench/provider-bin/claude"
+out_fn="$(claude 2>&1)"; rc_fn=$?
+printf 'RC_SHIM=%d\nOUT_SHIM=%s\nRC_FN=%d\nOUT_FN=%s\n' "$rc_shim" "$out_shim" "$rc_fn" "$out_fn"
+`
+	cmd := exec.Command("/bin/bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+binDir+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("test runner failed: %v\n%s", err, out)
+	}
+	text := string(out)
+	if strings.Contains(text, "LEAKED_EXEC") {
+		t.Fatalf("provider shim MUST NOT execute raw claude for a managed official account in root namespace:\n%s", text)
+	}
+	if !strings.Contains(text, "RC_SHIM=1") || !strings.Contains(text, "RC_FN=1") {
+		t.Fatalf("expected non-zero exit (1) from both shim and bash fallback:\n%s", text)
+	}
+	if !strings.Contains(text, "账号独立隔离环境") {
+		t.Fatalf("expected clear Chinese anti-ban warning message:\n%s", text)
+	}
+}
+
+func TestCloseMismatchedProviderTerminals(t *testing.T) {
+	mkSess := func(id, kind, provID, acctID string) *TerminalSession {
+		s := &TerminalSession{
+			id:              id,
+			kind:            kind,
+			providerID:      provID,
+			claudeAccountID: acctID,
+			done:            make(chan struct{}),
+			stopping:        make(chan struct{}),
+			inputs:          make(chan string, 1),
+		}
+		go func() {
+			<-s.stopping
+			close(s.done)
+		}()
+		return s
+	}
+	svc := New(Deps{})
+	svc.sessions = map[string]*TerminalSession{
+		"p1": mkSess("p1", "claude", "prov-a", ""),
+		"p2": mkSess("p2", "shell", "prov-b", ""),
+		"ac": mkSess("ac", "claude", "", "acct-1"),
+	}
+	// Switching to prov-b should close prov-a only (not prov-b, not managed official acct-1).
+	closed := svc.CloseMismatchedProviderTerminals("provider", "prov-b")
+	if closed != 1 || !svc.sessions["p1"].IsClosed() || svc.sessions["p2"].IsClosed() || svc.sessions["ac"].IsClosed() {
+		t.Fatalf("unexpected switch-provider close result: closed=%d p1=%v p2=%v ac=%v",
+			closed, svc.sessions["p1"].IsClosed(), svc.sessions["p2"].IsClosed(), svc.sessions["ac"].IsClosed())
+	}
+	// Switching back to official subscription should close remaining prov-b terminal.
+	closed2 := svc.CloseMismatchedProviderTerminals("subscription", "")
+	if closed2 != 1 || !svc.sessions["p2"].IsClosed() || svc.sessions["ac"].IsClosed() {
+		t.Fatalf("unexpected return-to-subscription close result: closed=%d p2=%v ac=%v",
+			closed2, svc.sessions["p2"].IsClosed(), svc.sessions["ac"].IsClosed())
+	}
+	svc.sessions["ac"].close()
 }

@@ -16,11 +16,11 @@ const scriptPath = fileURLToPath(new URL("./update-prebaked-manifest.mjs", impor
 
 test("parseSha512File normalizes sha512sum output lines and rejects invalid hashes", () => {
   const hex = "a".repeat(128);
-  assert.equal(parseSha512File(`${hex}  ladybox-debian-13-amd64.qcow2\n`), `sha512:${hex}`);
+  assert.equal(parseSha512File(`${hex}  ladybox-debian-13-arm64.qcow2\n`), `sha512:${hex}`);
   assert.throws(() => parseSha512File("short-hash  image.qcow2"), /Invalid SHA-512/);
 });
 
-test("buildUpdatedManifest upserts amd64 and arm64 HTTPS entries sorted by arch", () => {
+test("buildUpdatedManifest upserts arm64 HTTPS entries and rejects amd64/insecure URLs", () => {
   const base = {
     schema_version: 1,
     distro: "debian-13",
@@ -32,27 +32,28 @@ test("buildUpdatedManifest upserts amd64 and arm64 HTTPS entries sorted by arch"
     version: "0.2.0",
     entries: [
       {
-        arch: "amd64",
-        location: "https://github.com/example/releases/download/v0.2.0/debian-amd64.qcow2",
-        mirrorUrl: "https://mirror.example.com/debian-amd64.qcow2",
-        sha512: "b".repeat(128),
-      },
-      {
         arch: "arm64",
         location: "https://github.com/example/releases/download/v0.2.0/debian-arm64.qcow2",
+        mirrorUrl: "https://mirror.example.com/debian-arm64.qcow2",
         sha512: "c".repeat(128),
       },
     ],
   });
   assert.equal(updated.version, "0.2.0");
-  assert.equal(updated.images.length, 2);
+  assert.equal(updated.images.length, 1);
   assert.equal(updated.images[0].arch, "aarch64");
-  assert.equal(updated.images[1].arch, "x86_64");
-  assert.equal(updated.images[1].mirror_url, "https://mirror.example.com/debian-amd64.qcow2");
+  assert.equal(updated.images[0].mirror_url, "https://mirror.example.com/debian-arm64.qcow2");
   assert.throws(
     () =>
       buildUpdatedManifest(base, {
-        entries: [{ arch: "amd64", location: "http://insecure.example.com/a.qcow2", sha512: "d".repeat(128) }],
+        entries: [{ arch: "amd64", location: "https://example.com/a.qcow2", sha512: "d".repeat(128) }],
+      }),
+    /Unsupported image arch/,
+  );
+  assert.throws(
+    () =>
+      buildUpdatedManifest(base, {
+        entries: [{ arch: "arm64", location: "http://insecure.example.com/a.qcow2", sha512: "d".repeat(128) }],
       }),
     /must use https/,
   );
@@ -71,12 +72,6 @@ test("checkManifestContent validates canonical manifest and rejects drift or inv
         digest: `sha512:${"c".repeat(128)}`,
         variant: "ladybox-prebaked",
       },
-      {
-        arch: "x86_64",
-        location: "https://github.com/example/releases/download/v0.2.0/debian-amd64.qcow2",
-        digest: `sha512:${"b".repeat(128)}`,
-        variant: "ladybox-prebaked",
-      },
     ],
   };
   const canonical = JSON.stringify(validObj, null, 2) + "\n";
@@ -85,9 +80,15 @@ test("checkManifestContent validates canonical manifest and rejects drift or inv
   // Version drift must fail
   assert.throws(() => checkManifestContent(canonical, { version: "0.2.1" }), /out of sync/);
 
-  // Unsorted images must fail
-  const unsorted = JSON.stringify({ ...validObj, images: [...validObj.images].reverse() }, null, 2) + "\n";
-  assert.throws(() => checkManifestContent(unsorted), /sorted by arch/);
+  // Legacy x86_64 arch entry must fail
+  assert.throws(
+    () =>
+      validateManifest({
+        ...validObj,
+        images: [{ ...validObj.images[0], arch: "x86_64" }],
+      }),
+    /Unsupported manifest image arch/,
+  );
 
   // Empty images fails when requireImages is set, succeeds otherwise
   const emptyObj = { ...validObj, images: [] };
@@ -129,12 +130,6 @@ test("CLI --check exits 0 when manifest matches and exits non-zero without mutat
           arch: "aarch64",
           location: "https://github.com/example/releases/download/v0.1.8/ladybox-debian-13-arm64.qcow2",
           digest: `sha512:${"a".repeat(128)}`,
-          variant: "ladybox-prebaked",
-        },
-        {
-          arch: "x86_64",
-          location: "https://github.com/example/releases/download/v0.1.8/ladybox-debian-13-amd64.qcow2",
-          digest: `sha512:${"b".repeat(128)}`,
           variant: "ladybox-prebaked",
         },
       ],

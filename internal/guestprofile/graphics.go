@@ -21,20 +21,17 @@ func validateHardwareOptions(o Options) error {
 		return errors.New("两个账户不能共用主目录")
 	}
 	switch o.GraphicsBackend {
-	case "", "auto", "metal", "d3d11", "vulkan", "opengl", "software":
+	case "", "auto", "vulkan", "opengl", "software":
 	default:
 		return errors.New("图形渲染后端无效")
 	}
 	switch o.GPUBackend {
-	case "", "default", "virgl":
+	case "", "default":
 	default:
 		return errors.New("虚拟 GPU 后端无效")
 	}
 	if o.WebGL == "disabled" && o.GraphicsBackend != "" && o.GraphicsBackend != "auto" {
 		return errors.New("关闭 WebGL 时不能要求指定 3D 渲染后端")
-	}
-	if o.GPUBackend == "virgl" && o.GraphicsBackend == "vulkan" {
-		return errors.New("当前 VirGL 路径仅提供 OpenGL；Vulkan 需要独立的 Venus/Gfxstream 支持")
 	}
 	if o.AudioModel != "" {
 		m, ok := findAudioModel(o.AudioModel)
@@ -70,21 +67,12 @@ func (p *Profile) BrowserHomePath() string {
 	return "/home/" + p.BrowserUsername
 }
 
-// Platform refers to the guest OS, not the host. No renderer names are spoofed.
+// Platform refers to the guest OS (Linux ARM64). No renderer names are spoofed.
 func (o Options) ValidatePlatform(platform string) error {
-	if o.GraphicsBackend == "metal" && platform != "darwin" {
-		return errors.New("Metal 后端仅支持 macOS 客机")
+	if platform != "" && platform != "linux" {
+		return errors.New("当前仅支持 Linux 客机")
 	}
-	if o.GraphicsBackend == "d3d11" && platform != "windows" {
-		return errors.New("D3D11 后端仅支持 Windows 客机")
-	}
-	if o.GraphicsBackend == "vulkan" && platform != "linux" {
-		return errors.New("Vulkan 后端当前仅支持 Linux 客机")
-	}
-	if o.GPUBackend == "virgl" && platform != "linux" {
-		return errors.New("VirGL 后端当前仅支持 Linux QEMU 客机")
-	}
-	return nil
+	return o.Validate()
 }
 
 func (p *Profile) GraphicsFlags() []string {
@@ -92,8 +80,8 @@ func (p *Profile) GraphicsFlags() []string {
 		return nil
 	}
 	switch p.GraphicsBackend {
-	case "metal", "d3d11", "vulkan":
-		return []string{"--use-gl=angle", "--use-angle=" + p.GraphicsBackend, "--enable-zero-copy"}
+	case "vulkan":
+		return []string{"--use-gl=angle", "--use-angle=vulkan", "--enable-zero-copy"}
 	case "opengl":
 		return []string{"--use-gl=angle", "--use-angle=gl", "--enable-zero-copy"}
 	case "software":

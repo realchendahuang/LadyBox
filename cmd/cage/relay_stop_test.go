@@ -4,16 +4,12 @@ import (
 	"bufio"
 	"os"
 	"os/exec"
-	"runtime"
 	"syscall"
 	"testing"
 	"time"
 )
 
 func TestRelayRecognizesOnlyTheRequestedTermination(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX signal fixture; Windows build is checked separately")
-	}
 	for _, tc := range []struct {
 		child     string
 		forwarded os.Signal
@@ -34,9 +30,6 @@ func TestRelayRecognizesOnlyTheRequestedTermination(t *testing.T) {
 }
 
 func TestRelayEscalatesToSIGKILLAfterGraceTimeout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX SIGKILL escalation fixture; Windows build is checked separately")
-	}
 	// Trap SIGTERM and sleep indefinitely; waitRelayCommand must escalate to SIGKILL.
 	cmd := exec.Command("sh", "-c", "trap '' TERM; echo ready; while true; do sleep 1; done")
 	stdout, err := cmd.StdoutPipe()

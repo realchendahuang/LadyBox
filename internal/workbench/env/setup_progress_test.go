@@ -53,7 +53,7 @@ func TestSetupProgressFromChildOutput(t *testing.T) {
 }
 
 func TestToolProgressUsesOnlyKnownPackageNames(t *testing.T) {
-	p := parseSetupProgress("CAGE_TOOL_BYTES claude-code-linux-x64.tgz 4980736")
+	p := parseSetupProgress("CAGE_TOOL_BYTES claude-code-linux-arm64.tgz 4980736")
 	if p == nil || p.Phase != "tools" || p.Received == nil || *p.Received != 4980736 || p.Total != 0 {
 		t.Fatalf("expected current bytes without a guessed total, got %+v", p)
 	}

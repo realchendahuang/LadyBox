@@ -8,7 +8,7 @@ const downloads = [
     id: "report",
     name: "产品需求与界面验收报告.pdf",
     state: "saved",
-    path: "/Users/test/Lady Box/Downloads/产品需求与界面验收报告.pdf",
+    path: "/Users/test/LadyBox/Downloads/产品需求与界面验收报告.pdf",
   },
   {
     id: "video",
@@ -29,13 +29,13 @@ const downloads = [
     id: `history-${index}`,
     name: `历史文件 ${index + 1}.txt`,
     state: "saved",
-    path: `/Users/test/Lady Box/Downloads/历史文件 ${index + 1}.txt`,
+    path: `/Users/test/LadyBox/Downloads/历史文件 ${index + 1}.txt`,
   })),
 ];
 let records = downloads;
 const output = process.env.CAGE_DOWNLOAD_CAPTURE || "/tmp/cage-download-panel";
 await fs.mkdir(output, { recursive: true });
-for (const platform of ["darwin", "win32", "linux"]) {
+for (const platform of ["darwin"]) {
   const calls = [];
   const { browser, page, state, errors } = await createWorkbench({
     clientContext: {

@@ -107,7 +107,10 @@ func (s *Service) PrepareEnvironment() error {
 	if _, err := os.Stat(filepath.Join(s.profile, "environment.json")); os.IsNotExist(err) {
 		previous := s.Workspace()
 		if previous != "" {
-			if _, err := os.Stat(filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, previous), "lima.yaml")); err == nil {
+			prevDir := filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, previous))
+			if _, err := os.Stat(filepath.Join(prevDir, "vz.json")); err == nil {
+				path = previous
+			} else if _, err := os.Stat(filepath.Join(prevDir, "lima.yaml")); err == nil {
 				path = previous
 			}
 		}
@@ -229,11 +232,24 @@ func (s *Service) proposedSettings(c *gin.Context) (core.SavedProfile, bool) {
 	s.mu.Lock()
 	input.BalancedDisplay = s.preferences.BalancedDisplay
 	input.LockStandardResolution = s.preferences.LockStandardResolution
+	input.IdleSuspendMinutes = s.preferences.IdleSuspendMinutes
 	input.BlockHostingASN = s.preferences.BlockHostingASN
 	input.Clock12Hour = s.preferences.Clock12Hour
+	input.AutoBrowserLanguage = s.preferences.AutoBrowserLanguage
+	input.QuitBehavior = s.preferences.EffectiveQuitBehavior()
+	notifyWaiting := s.preferences.EffectiveNotifyWaitingPermission()
+	notifyCompleted := s.preferences.EffectiveNotifyCompleted()
+	input.NotifyWaitingPermission = &notifyWaiting
+	input.NotifyCompleted = &notifyCompleted
+	input.AutoStartEnvironment = s.preferences.AutoStartEnvironment
+	input.DefaultIdeMode = s.preferences.EffectiveDefaultIdeMode()
 	input.BrowserHomeURL = s.preferences.EffectiveBrowserHomeURL()
 	s.mu.Unlock()
 	if !core.ReadJSON(c, &input) {
+		return core.SavedProfile{}, false
+	}
+	if err := validateIdleSuspendMinutes(input.IdleSuspendMinutes); err != nil {
+		core.RequestError(c, s.log, err)
 		return core.SavedProfile{}, false
 	}
 	old, err := s.loadConfigOrRecover()
@@ -291,7 +307,9 @@ func (s *Service) handleSaveSettings(c *gin.Context) {
 		s.mu.Lock()
 		v.Preferences.BrowserHomeURL = s.preferences.BrowserHomeURL
 		s.mu.Unlock()
-		return s.Apply(v, true)
+		err := s.Apply(v, true)
+		s.idle.signal()
+		return err
 	})
 }
 
@@ -302,11 +320,28 @@ func (s *Service) validateSavedProfile(v core.SavedProfile) (core.SavedProfile, 
 	if err := v.Config.Validate(); err != nil {
 		return v, err
 	}
+	if err := validateIdleSuspendMinutes(v.Preferences.IdleSuspendMinutes); err != nil {
+		return v, err
+	}
 	if v.Preferences.Keyboard == "" {
-		v.Preferences.Keyboard = defaultKeyboard()
+		v.Preferences.Keyboard = core.DefaultKeyboard()
 	} else if v.Preferences.Keyboard != "mac" && v.Preferences.Keyboard != "native" {
 		return v, errors.New("请选择 Mac 或原生 Linux 按键习惯")
 	}
+	quitBehavior, err := core.ValidateQuitBehavior(v.Preferences.QuitBehavior)
+	if err != nil {
+		return v, err
+	}
+	v.Preferences.QuitBehavior = quitBehavior
+	defaultIdeMode, err := core.ValidateDefaultIdeMode(v.Preferences.DefaultIdeMode)
+	if err != nil {
+		return v, err
+	}
+	v.Preferences.DefaultIdeMode = defaultIdeMode
+	nw := v.Preferences.EffectiveNotifyWaitingPermission()
+	nc := v.Preferences.EffectiveNotifyCompleted()
+	v.Preferences.NotifyWaitingPermission = &nw
+	v.Preferences.NotifyCompleted = &nc
 	if len(v.Preferences.ClaudeTerminalCommand) > 4096 || strings.ContainsAny(v.Preferences.ClaudeTerminalCommand, "\x00\r\n") {
 		return v, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
 	}
@@ -355,6 +390,7 @@ func (s *Service) handleRestore(c *gin.Context) {
 		if err := s.Apply(v, false); err != nil {
 			return err
 		}
+		s.idle.signal()
 		return s.StartEnvironment(false)
 	})
 }

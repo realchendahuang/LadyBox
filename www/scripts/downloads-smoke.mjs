@@ -8,13 +8,8 @@ const output = process.env.CAGE_SITE_REPORT || "_output/platform-publication/sit
 const release = JSON.parse(
   await readFile(new URL("../src/data/release.json", import.meta.url), "utf8"),
 );
-const expected = Object.fromEntries(
-  Object.entries({ macOS: "macos", Windows: "windows", Linux: "linux" })
-    .filter(([, key]) => release.platforms[key])
-    .map(([name, key]) => [name, release.platforms[key]]),
-);
-for (const platform of ["macOS", "Windows", "Linux"])
-  assert.ok(expected[platform], `${platform} must have a verified public installer`);
+const mac = release.platforms?.macos;
+assert.ok(mac, "macOS must have a verified public installer");
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 try {
@@ -29,32 +24,15 @@ try {
     await page.locator("[data-download-open]").first().click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor({ state: "visible" });
-    for (const [platform, entry] of Object.entries(expected)) {
-      const option = dialog.locator(`[data-platform="${platform}"]`);
-      await option.getByRole("heading", { name: platform, exact: true }).waitFor();
-      assert.equal(await option.locator("a.button").getAttribute("href"), entry.downloadURL);
-      assert.ok(
-        (await option.locator(".platform-status").textContent()).includes(`v${entry.version}`),
-      );
-      assert.equal(
-        await option.locator("a.text-link").first().getAttribute("href"),
-        entry.releaseURL,
-      );
-    }
-    if (release.platforms.windows?.unsigned) {
-      const status = await dialog
-        .locator('[data-platform="Windows"] .platform-status')
-        .textContent();
-      assert.ok(
-        status.trim() && !status.trim().startsWith(".exe"),
-        "unsigned Windows requires an explicit label",
-      );
-      if (!route) assert.match(status, /未签名/);
-    }
+    const option = dialog.locator('[data-platform="macOS"]');
+    await option.getByRole("heading", { name: "macOS", exact: true }).waitFor();
+    assert.equal(await option.locator("a.button").getAttribute("href"), mac.downloadURL);
+    assert.ok((await option.locator(".platform-status").textContent()).includes(`v${mac.version}`));
+    assert.equal(await option.locator("a.text-link").first().getAttribute("href"), mac.releaseURL);
     const bounds = await dialog.boundingBox();
     assert.ok(
       bounds.x >= 0 && bounds.x + bounds.width <= width + 1,
-      "download chooser overflows viewport",
+      "download dialog overflows viewport",
     );
     await page.screenshot({ path: `${output}/${route.replaceAll("/", "") || "zh"}-${width}.png` });
     await page.keyboard.press("Escape");
@@ -69,17 +47,15 @@ try {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(origin);
-  for (const entry of Object.values(expected)) {
-    const link = page.locator(`noscript a[href="${entry.downloadURL}"]`);
-    await link.waitFor({ state: "visible" });
-    assert.ok(
-      (await link.textContent()).includes(`v${entry.version}`),
-      "No-JavaScript download must show the package version",
-    );
-  }
+  const link = page.locator(`noscript a[href="${mac.downloadURL}"]`);
+  await link.waitFor({ state: "visible" });
+  assert.ok(
+    (await link.textContent()).includes(`v${mac.version}`),
+    "No-JavaScript download must show the package version",
+  );
   await context.close();
   console.log(
-    "PASS: per-platform public installer links and versions, unsigned Windows label, desktop/mobile/RTL layout, modal open/close, deep link and no-JavaScript downloads",
+    "PASS: macOS public installer link and version, desktop/mobile layout, modal open/close, deep link and no-JavaScript download",
   );
 } finally {
   await browser.close();

@@ -214,8 +214,7 @@ func (s *Service) cacheMaintenanceAction(care *cacheMaintenance, action string, 
 }
 
 // Small Python bootstrap that receives {"script": ..., "request": ...} on stdin
-// so neither the 600-line script nor the request JSON is ever embedded in argv
-// (avoiding Windows CreateProcessW's 32,767-character command line limit).
+// so neither the script nor the request JSON is ever embedded in argv.
 const cacheMaintenanceBootstrap = `import io,json,sys
 p=json.loads(sys.stdin.buffer.read(524288))
 sys.stdin=io.TextIOWrapper(io.BytesIO(json.dumps(p["request"]).encode("utf-8")),encoding="utf-8")

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package mobile
 
 import (
@@ -12,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -76,10 +73,9 @@ func TestCLIChannelProtocol(t *testing.T) {
 	}
 }
 
-func TestCLIChannelCommandFitsWindows(t *testing.T) {
+func TestCLIChannelCommandStaysBounded(t *testing.T) {
 	s := testServer(t)
-	// Leave room in CreateProcessW's 32767 UTF-16 limit for SSH paths and the
-	// login-shell quoting around this command.
+	// Keep embedded command payload compact enough for login-shell quoting and SSH transport.
 	command := s.svc.cliChannelCommand("launch", `{"id":"`+uuid.NewString()+`","prefix":["claude"]}`)
 	t.Logf("embedded command: %d UTF-16 units", len(utf16.Encode([]rune(command))))
 	if size := len(utf16.Encode([]rune(command))); size > 16000 {
@@ -281,8 +277,8 @@ func TestDiscoveryRunningStateUpdatesCatalogAndClearsMissingHistory(t *testing.T
 func sharedCLIWorkbench(t *testing.T) (*testHarness, string, *atomic.Bool) {
 	t.Helper()
 	binary, flags := os.Getenv("CAGE_TEST_CLAUDE_CLI"), os.Getenv("CAGE_TEST_CHANNEL_FEATURES")
-	if runtime.GOOS != "darwin" || !filepath.IsAbs(binary) || !filepath.IsAbs(flags) {
-		t.Skip("set CAGE_TEST_CLAUDE_CLI and CAGE_TEST_CHANNEL_FEATURES on macOS for the isolated interactive CLI test")
+	if !filepath.IsAbs(binary) || !filepath.IsAbs(flags) {
+		t.Skip("set CAGE_TEST_CLAUDE_CLI and CAGE_TEST_CHANNEL_FEATURES for the isolated interactive CLI test")
 	}
 	features, err := os.ReadFile(flags)
 	if err != nil {

@@ -116,6 +116,75 @@ func (s *Service) currentExitMeta() (ip, country, asn string, isHosting bool) {
 	return ip, country, asn, isHosting
 }
 
+// effectiveAccountExitMetaLocked resolves the actual exit IP metadata used by
+// accountID. When accountID is actively routed over a dedicated concurrent exit
+// node distinct from the global Selected node, it never attributes the global
+// node's exit IP/country to accountID (preventing false cross-country teleport
+// or shared-hosting alerts across isolated multi-exit accounts).
+func (s *Service) effectiveAccountExitMetaLocked(list claudeAccountList, accountID string) (ip, country, asn string, isHosting bool) {
+	id := strings.TrimSpace(accountID)
+	var acct *ClaudeAccount
+	if id == "" || id == "default" {
+		for i := range list.Accounts {
+			if list.Accounts[i].Source == "default" && !list.Accounts[i].Archived && !list.Accounts[i].Banned {
+				acct = &list.Accounts[i]
+				break
+			}
+		}
+	} else {
+		acct = list.findByIDOrGuestID(id)
+	}
+	if acct != nil {
+		bound := strings.TrimSpace(acct.BoundExitNode)
+		if bound != "" {
+			if profile := s.profileDir(); profile != "" {
+				if store, err := managedproxy.Load(profile); err == nil {
+					if target, ok := store.FindByIDOrName(bound); ok && store.Selected != "" && target.ID != store.Selected && s.hasActiveConcurrentExit(acct.ID, target.ID) {
+						if pol, hasPol := store.ExitPolicies[target.ID]; hasPol {
+							pol = pol.Normalized()
+							ip = strings.TrimSpace(pol.IP)
+							country = strings.ToUpper(strings.TrimSpace(pol.CountryCode))
+							asn = strings.TrimSpace(pol.ASN)
+							_, asnHosting := exitpolicy.ClassifyHostingASN(asn)
+							_, orgHosting := exitpolicy.ClassifyHostingOrg(asn)
+							isHosting = asnHosting || orgHosting
+						}
+						return ip, country, asn, isHosting
+					}
+				}
+			}
+		}
+	}
+	return s.currentExitMeta()
+}
+
+func (s *Service) needsGlobalExitSwitchForBrowser(accountKey, boundNode string, isDefault bool) bool {
+	bound := strings.TrimSpace(boundNode)
+	if bound == "" || !s.hasExitSwitcher() {
+		return false
+	}
+	// Host-native Electron browser partitions route per-account traffic through
+	// DialAccountHostContext -> AccountEgressRouter, so active concurrent exits
+	// already isolate browser egress without switching the global proxy node.
+	if s.hostBrowser() != nil {
+		return s.ClaudeExitBindingErrorByID(accountKey) != nil || (isDefault && s.DefaultAccountBindingError() != nil)
+	}
+	// VNC Linux guest browser (ws-browser.service) runs in the root VM network
+	// namespace (192.168.105.2) and always exits via the global Selected node,
+	// so it must switch the global exit node whenever boundNode != Selected even
+	// when concurrent CLI/IDE netns exits are active.
+	p, err := managedproxy.Load(s.profileDir())
+	if err != nil || p.Selected == "" {
+		return true
+	}
+	selected, okSel := p.Find(p.Selected)
+	target, okTgt := p.FindByIDOrName(bound)
+	if !okSel || !okTgt {
+		return true
+	}
+	return target.ID != selected.ID
+}
+
 // recordAccountExitIPLocked upserts an account -> exit IP observation in exit-ip-ledger.json.
 func (s *Service) recordAccountExitIPLocked(accountID, ip, country, asn string, isHosting bool, now time.Time) {
 	accountID = strings.TrimSpace(accountID)
@@ -533,6 +602,24 @@ func (s *Service) SwitchBrowserAccountProfile(ctx context.Context, guestID strin
 	if !core.ValidClaudeGuestID(guestID) {
 		return errors.New("浏览器账号标识无效")
 	}
+	if hb := s.hostBrowser(); hb != nil {
+		switchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if err := hb.SwitchHostAccount(switchCtx, guestID); err != nil {
+			s.logger.Warn("switch host browser account partition failed", "guest_id", guestID, "err", err)
+			return errors.New("切换宿主独立浏览器账号分区失败，请确认应用运行正常后重试")
+		}
+		if s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+			script := fmt.Sprintf(
+				"set -euo pipefail\nsudo install -d -m 0755 /etc/workbench\nprintf '%%s\\n' %q | sudo tee /etc/workbench/browser-account >/dev/null\nsudo chmod 0644 /etc/workbench/browser-account\nsudo -n resolvectl flush-caches 2>/dev/null || true\n",
+				guestID,
+			)
+			if _, err := s.deps.Guest.GuestControl(switchCtx, script, "accounts"); err != nil {
+				s.logger.Warn("sync browser-account in headless guest failed", "guest_id", guestID, "err", err)
+			}
+		}
+		return nil
+	}
 	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
 		return nil
 	}
@@ -668,12 +755,16 @@ func (s *Service) buildRemoveAccountCleanupScript(guestID string) (string, error
 	}
 	script := fmt.Sprintf(`set -euo pipefail
 id=%q
-if [ -f /etc/workbench/browser-account ] && [ "$(tr -d ' \t\r\n' </etc/workbench/browser-account 2>/dev/null || true)" = "$id" ]; then
-  sudo systemctl stop ws-browser 2>/dev/null || true
+	if [ -f /etc/workbench/browser-account ] && [ "$(tr -d ' \t\r\n' </etc/workbench/browser-account 2>/dev/null || true)" = "$id" ]; then
+  if [ ! -f /etc/workbench/host-browser-mode ]; then
+    sudo systemctl stop ws-browser 2>/dev/null || true
+  fi
   printf 'default\n' | sudo tee /etc/workbench/browser-account >/dev/null
   sudo chmod 0644 /etc/workbench/browser-account
   sudo rm -rf -- "/home/webuser/profiles/$id"
-  sudo systemctl start ws-browser 2>/dev/null || true
+  if [ ! -f /etc/workbench/host-browser-mode ]; then
+    sudo systemctl start ws-browser 2>/dev/null || true
+  fi
 else
   sudo rm -rf -- "/home/webuser/profiles/$id"
 fi
@@ -699,6 +790,13 @@ rm -rf -- "$HOME/.local/share/workbench/claude-accounts/$id"
 func (s *Service) cleanupRemovedAccountGuestDirs(ctx context.Context, guestID string) (bool, error) {
 	if !core.ValidClaudeID(guestID) {
 		return false, errors.New("账号隔离目录标识无效")
+	}
+	if hb := s.hostBrowser(); hb != nil {
+		cleanHostCtx, cleanHostCancel := context.WithTimeout(ctx, 8*time.Second)
+		if err := hb.CleanupHostAccount(cleanHostCtx, guestID); err != nil {
+			s.logger.Warn("cleanup removed host browser account partition failed", "guest_id", guestID, "err", err)
+		}
+		cleanHostCancel()
 	}
 	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
 		return false, nil
@@ -873,8 +971,7 @@ func (s *Service) atomicSwitchAccount(ctx context.Context, requestedID string) e
 	// while the gate stays closed. That way ExitSwitcher -> beforeCheck can switch
 	// ws-ide synchronously while the gate is still closed, and RunSafetyCheck() can
 	// reach 127.0.0.1:18500/audit on the new account profile before reopening the gate.
-	needExitSwitch := boundNode != "" && s.hasExitSwitcher() &&
-		(s.ClaudeExitBindingErrorByID(accountKey) != nil || (targetID == "default" && s.DefaultAccountBindingError() != nil))
+	needExitSwitch := s.needsGlobalExitSwitchForBrowser(accountKey, boundNode, targetID == "default")
 	if needExitSwitch {
 		// Preflight bound node existence BEFORE closing the egress gate or restarting
 		// ws-browser so a deleted subscription node never interrupts healthy outbound networking.
@@ -957,8 +1054,12 @@ func (s *Service) atomicSwitchAccount(ctx context.Context, requestedID string) e
 
 	// 5. Record the account's active exit IP observation in the Exit IP Ledger,
 	// synchronize terminal scheduling affinity, and broadcast panel state.
-	curIP, curCountry, curASN, curHosting := s.currentExitMeta()
 	m.mu.Lock()
+	latestList, listLoadErr := s.loadClaudeAccounts()
+	if listLoadErr != nil {
+		latestList = list
+	}
+	curIP, curCountry, curASN, curHosting := s.effectiveAccountExitMetaLocked(latestList, accountKey)
 	m.activeBrowserAccount = guestID
 	m.lastPick = accountKey
 	clear(m.recent)
@@ -1074,8 +1175,16 @@ func (s *Service) mutateAccountLifecycle(ctx context.Context, action, id string)
 			}
 		} else if needsGuestCleanup {
 			// VM is stopped or unreachable: record the guest profile ID so the next
-			// VM boot / panel refresh / discovery idempotently removes guest dirs.
+			// VM boot / panel refresh / discovery idempotently removes guest dirs,
+			// and clean up any host-native browser partition immediately after unlock.
 			appendPendingGuestRemoval(&list, removedGuestID)
+			if hb := s.hostBrowser(); hb != nil {
+				defer func(cleanID string) {
+					cleanCtx, cleanCancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+					_ = hb.CleanupHostAccount(cleanCtx, cleanID)
+					cleanCancel()
+				}(removedGuestID)
+			}
 		}
 		list.Accounts = slices.DeleteFunc(list.Accounts, func(a ClaudeAccount) bool { return a.ID == id })
 		delete(m.attempted, id)

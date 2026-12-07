@@ -3,6 +3,7 @@ import { ArrowDownToLine, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
+import { ToneGlassSurface, TonePortal } from "./components/tone";
 import { useActiveQueryClient } from "./panel-helpers";
 
 declare global {
@@ -22,8 +23,7 @@ export type AppUpdatePhase =
   | "ready"
   | "current"
   | "failed"
-  | "waiting"
-  | "manual";
+  | "waiting";
 
 export interface AppUpdateState {
   phase: AppUpdatePhase | (string & {});
@@ -162,7 +162,7 @@ export function useAppUpdates(): UseAppUpdatesResult {
     if (next?.phase === "failed") {
       setStartupFailure(next.message || "上次应用更新未完成");
     }
-    if (!next || ["idle", "current", "failed", "waiting", "manual"].includes(next.phase)) {
+    if (!next || ["idle", "current", "failed", "waiting"].includes(next.phase)) {
       void run("check");
     }
   }, [available, statusQuery.isFetched, statusQuery.data, run]);
@@ -209,7 +209,7 @@ export function useAppUpdates(): UseAppUpdatesResult {
           ? parsedRetry
           : lastCheck.current + interval;
       if (
-        ["idle", "current", "failed", "waiting", "available", "manual"].includes(phase) &&
+        ["idle", "current", "failed", "waiting", "available"].includes(phase) &&
         Date.now() >= deadline
       ) {
         void run("check");
@@ -247,12 +247,8 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
   const { state, run, available, startupFailure, coolingDown } = updates;
   const busy = ACTIVE_PHASES.has(state.phase);
   const failed = state.phase === "failed";
-  // A platform that installs packages itself reports "manual" with the newer
-  // version; the button then opens the release page instead of installing.
-  const manual = state.phase === "manual";
   const visible = Boolean(
-    state.latestVersion &&
-      ["available", "ready", "failed", "manual", ...ACTIVE_PHASES].includes(state.phase),
+    state.latestVersion && ["available", "ready", "failed", ...ACTIVE_PHASES].includes(state.phase),
   );
   const announcedFailure = useRef("");
   const [failure, setFailure] = useState("");
@@ -293,19 +289,15 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           ? "正在准备更新"
           : coolingDown || failed
             ? "重试更新"
-            : manual
-              ? "查看新版本"
-              : "下载更新";
+            : "下载更新";
 
   const hint = coolingDown
-    ? `${state.message || "更新源请求受限"}（将于 ${new Date(state.retryAt || "").toLocaleString()} 后恢复自动检查，点击可立即手动重试）`
+    ? `${state.message || "更新源请求受限"}（点击立即重试）`
     : failed
       ? `${state.message || "更新未完成"}，点击重试`
       : busy
         ? label
-        : manual
-          ? `新版本 ${state.latestVersion} 已发布。${state.message ? `${state.message.trim().replace(/[。.!！]+$/, "")}。` : ""}点击打开发布页面。`
-          : `更新至 ${state.latestVersion}。请先保存工作，点击后将自动停止环境、安装并重启。`;
+        : `更新至 ${state.latestVersion}（安装后自动重启）`;
 
   const showDownloadPercent = downloading && percent !== null;
   const circumference = 2 * Math.PI * 15;
@@ -316,27 +308,21 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       {visible && (
         <button
           type="button"
-          className={`app-update-button relative border-0 rounded-full cursor-[var(--control-cursor,default)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:opacity-100 disabled:cursor-progress ${
+          className={`app-update-button tone-pressable dh-press relative border-0 rounded-full cursor-[var(--control-cursor,default)] transition-[background-color,color,opacity,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] disabled:opacity-100 disabled:cursor-progress ${
             showDownloadPercent
               ? "flex-none h-[26px] min-h-[26px] px-2.5 inline-flex items-center justify-center gap-1.5"
               : "flex-[0_0_24px] w-6 h-6 min-h-6 p-0 grid place-items-center"
           } ${
             failed
-              ? "bg-danger text-[var(--danger-ink,#ffffff)] hover:enabled:brightness-95"
-              : "bg-focus text-accent-ink hover:enabled:bg-[color-mix(in_srgb,var(--focus)_85%,var(--strong))]"
+              ? "bg-[var(--tone-danger-solid,var(--dh-danger-solid))] text-[var(--tone-ink-on-danger,var(--dh-ink-on-danger))] hover:enabled:opacity-90"
+              : "bg-[var(--tone-primary,var(--dh-primary))] text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] hover:enabled:bg-[var(--tone-primary-hover,var(--dh-primary-hover))]"
           }${busy ? " busy" : ""}${failed ? " failed" : ""}`}
           aria-label={label}
           title={hint}
           disabled={busy}
           onClick={() => {
             setFailure("");
-            if (manual) {
-              void native("appReference", { kind: "releases" }).catch((error: unknown) =>
-                setFailure(errorMessage(error)),
-              );
-            } else {
-              void run("install", { manual: true });
-            }
+            void run("install", { manual: true });
           }}
         >
           {showDownloadPercent ? (
@@ -368,7 +354,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
                   strokeDashoffset={miniCircumference * (1 - percent / 100)}
                 />
               </svg>
-              <span className="app-update-percent text-xs font-mono font-medium tabular-nums leading-none">
+              <span className="app-update-percent text-xs font-sans font-medium tone-tabular dh-tabular tabular-nums leading-none">
                 {percent}%
               </span>
             </>
@@ -402,24 +388,29 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
               </g>
             </svg>
           ) : failed ? (
-            <RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
+            <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
           ) : (
-            <ArrowDownToLine size={13} strokeWidth={1.8} aria-hidden="true" />
+            <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
           )}
         </button>
       )}
       {(failure || startupFailure) && (
-        <div
-          className="app-update-error fixed left-3.5 bottom-3.5 z-[60] max-w-[min(340px,calc(100vw-28px))] px-3 py-2 border border-line rounded-md bg-paper dark:bg-chrome text-ink shadow-popover text-sm leading-[1.45]"
-          role="alert"
-        >
-          {(() => {
-            const rawMessage = (failure || startupFailure).trim();
-            if (!visible) return rawMessage;
-            const trimmed = rawMessage.replace(/[。.!！]+$/, "");
-            return `${trimmed}${coolingDown ? "。自动检查冷却中，可点击更新按钮手动重试。" : "。可点击更新按钮重试。"}`;
-          })()}
-        </div>
+        <TonePortal>
+          <ToneGlassSurface
+            as="div"
+            variant="elevated"
+            rounded="xl"
+            className="app-update-error fixed left-3.5 bottom-3.5 z-[var(--tone-z-toast,70)] max-w-[min(340px,calc(100vw-28px))] px-3.5 py-2.5 text-sm leading-[1.45] text-[var(--tone-ink,var(--dh-ink))]"
+            role="alert"
+          >
+            {(() => {
+              const rawMessage = (failure || startupFailure).trim();
+              if (!visible) return rawMessage;
+              const trimmed = rawMessage.replace(/[。.!！]+$/, "");
+              return `${trimmed}${coolingDown ? "。自动检查冷却中，可点击更新按钮手动重试。" : "。可点击更新按钮重试。"}`;
+            })()}
+          </ToneGlassSurface>
+        </TonePortal>
       )}
     </>
   );

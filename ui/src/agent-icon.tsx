@@ -19,7 +19,7 @@ function AgentGlyph({ number }: { number: string }) {
           textAnchor="middle"
           fill="currentColor"
           stroke="none"
-          fontFamily="var(--ui-font-family, system-ui, sans-serif)"
+          fontFamily="var(--dh-font-sans, var(--ui-font-family, system-ui, sans-serif))"
           fontSize={number.length === 1 ? 11.5 : number.length === 2 ? 9.5 : 8}
           fontWeight="650"
           {...(number.length > 2 ? { textLength: 12, lengthAdjust: "spacingAndGlyphs" } : {})}

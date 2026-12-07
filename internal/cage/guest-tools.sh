@@ -110,8 +110,7 @@ cage_npm_view() {
 
 cage_cache_claude() (
   set -euo pipefail
-  local arch="$1" wanted="$2" package metadata integrity checksum url cache
-  case "$arch" in arm64) package=claude-code-linux-arm64 ;; amd64) package=claude-code-linux-x64 ;; esac
+  local wanted="$1" package=claude-code-linux-arm64 metadata integrity checksum url cache
   metadata="$(cage_npm_view "@anthropic-ai/$package@$wanted" dist --json)"
   integrity="$(printf '%s' "$metadata" | jq -er '.integrity | select(startswith("sha512-"))')"
   checksum="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
@@ -131,17 +130,13 @@ cage_cache_claude() (
 # The caller holds the original release's cache lock for the whole install.
 cage_install_mise() (
   set -euo pipefail
-  local wanted="$1" arch="$2" release_url="$3" release_sum="$4" cache="$5"
-  local archive="$cache/mise.tar.gz" member=mise/bin/mise npm_arch=x64
-  local npm_sum="$CAGE_MISE_NPM_AMD64_SHA256" npm_url npm_archive stage
-  if [ "$arch" = arm64 ]; then
-    npm_arch=arm64
-    npm_sum="$CAGE_MISE_NPM_ARM64_SHA256"
-  fi
+  local wanted="$1" release_url="$2" release_sum="$3" cache="$4"
+  local archive="$cache/mise.tar.gz" member=mise/bin/mise
+  local npm_sum="$CAGE_MISE_NPM_ARM64_SHA256" npm_url npm_archive stage
   # The GitHub release is preferred. The independently pinned npm archive is
   # a fallback, including when the official connection cannot make progress.
   if ! cage_download_tool "$release_url" "$release_sum" "$archive" sha256sum '' 1; then
-    npm_url="https://cdn.npmmirror.com/packages/%40jdxcode/mise-linux-$npm_arch/$wanted/mise-linux-$npm_arch-$wanted.tgz"
+    npm_url="https://cdn.npmmirror.com/packages/%40jdxcode/mise-linux-arm64/$wanted/mise-linux-arm64-$wanted.tgz"
     npm_archive="$cache/$npm_sum/mise.tar.gz"
     mkdir -p "${npm_archive%/*}"
     if cage_download_tool "$npm_url" "$npm_sum" "$npm_archive" sha256sum '' 1; then
@@ -176,20 +171,20 @@ cage_install_tool() (
   set -euo pipefail
   local tool="$1" arch current='' wanted url checksum artifact mirror=''
   arch="$(dpkg --print-architecture)"
-  case "$arch" in arm64|amd64) ;; *) echo 'Cage tool packages support arm64 and amd64.' >&2; exit 1 ;; esac
+  case "$arch" in arm64) ;; *) echo 'Cage tool packages support arm64 only.' >&2; exit 1 ;; esac
   case "$tool" in
     gh)
       wanted="$CAGE_GH_VERSION"
       if command -v gh >/dev/null; then current="$(gh --version | awk '$1 == "gh" && $2 == "version" { print $3 }' | cage_tool_version)" || current=''; fi
-      url="https://github.com/cli/cli/releases/download/v$wanted/gh_${wanted}_linux_${arch}.deb"
-      if [ "$arch" = arm64 ]; then checksum="$CAGE_GH_ARM64_SHA256"; else checksum="$CAGE_GH_AMD64_SHA256"; fi
+      url="https://github.com/cli/cli/releases/download/v$wanted/gh_${wanted}_linux_arm64.deb"
+      checksum="$CAGE_GH_ARM64_SHA256"
       artifact=gh.deb
       ;;
     kasmvnc)
       wanted="$CAGE_KASMVNC_VERSION"
       if command -v Xkasmvnc >/dev/null; then current="$(dpkg-query -W -f='${Version}' kasmvncserver 2>/dev/null || true)"; fi
-      url="https://github.com/kasmtech/KasmVNC/releases/download/v$wanted/kasmvncserver_debian_trixie_${wanted}_${arch}.deb"
-      if [ "$arch" = arm64 ]; then checksum="$CAGE_KASMVNC_ARM64_SHA256"; else checksum="$CAGE_KASMVNC_AMD64_SHA256"; fi
+      url="https://github.com/kasmtech/KasmVNC/releases/download/v$wanted/kasmvncserver_debian_trixie_${wanted}_arm64.deb"
+      checksum="$CAGE_KASMVNC_ARM64_SHA256"
       artifact=kasmvncserver.deb
       ;;
     mise)
@@ -199,15 +194,15 @@ cage_install_tool() (
       elif command -v mise >/dev/null; then
         current="$(MISE_DISABLE_UPDATE_WARNING=1 mise --version | cage_tool_version)" || current=''
       fi
-      if [ "$arch" = arm64 ]; then checksum="$CAGE_MISE_ARM64_SHA256"; else checksum="$CAGE_MISE_AMD64_SHA256"; fi
-      url="https://github.com/jdx/mise/releases/download/v$wanted/mise-v$wanted-linux-$(if [ "$arch" = arm64 ]; then echo arm64; else echo x64; fi).tar.gz"
+      checksum="$CAGE_MISE_ARM64_SHA256"
+      url="https://github.com/jdx/mise/releases/download/v$wanted/mise-v$wanted-linux-arm64.tar.gz"
       artifact=mise.tar.gz
       ;;
     code-server)
       wanted="$CAGE_CODE_SERVER_VERSION"
       if command -v code-server >/dev/null; then current="$(code-server --version 2>/dev/null | cage_tool_version)" || current=''; fi
-      if [ "$arch" = arm64 ]; then checksum="$CAGE_CODE_SERVER_ARM64_SHA256"; else checksum="$CAGE_CODE_SERVER_AMD64_SHA256"; fi
-      url="https://github.com/coder/code-server/releases/download/v$wanted/code-server_${wanted}_${arch}.deb"
+      checksum="$CAGE_CODE_SERVER_ARM64_SHA256"
+      url="https://github.com/coder/code-server/releases/download/v$wanted/code-server_${wanted}_arm64.deb"
       artifact=code-server.deb
       ;;
     claude-ext)
@@ -215,20 +210,11 @@ cage_install_tool() (
       if command -v code-server >/dev/null; then
         current="$(code-server --list-extensions --show-versions 2>/dev/null | awk -F@ 'tolower($1)=="anthropic.claude-code"{print $2}' | cage_tool_version)" || current=''
       fi
-      if [ "$arch" = arm64 ]; then
-        checksum="$CAGE_CLAUDE_EXT_ARM64_SHA256"
-        url="https://open-vsx.org/api/Anthropic/claude-code/linux-arm64/$wanted/file/Anthropic.claude-code-${wanted}@linux-arm64.vsix"
-      else
-        checksum="$CAGE_CLAUDE_EXT_AMD64_SHA256"
-        url="https://open-vsx.org/api/Anthropic/claude-code/linux-x64/$wanted/file/Anthropic.claude-code-${wanted}@linux-x64.vsix"
-      fi
+      checksum="$CAGE_CLAUDE_EXT_ARM64_SHA256"
+      url="https://open-vsx.org/api/Anthropic/claude-code/linux-arm64/$wanted/file/Anthropic.claude-code-${wanted}@linux-arm64.vsix"
       artifact=anthropic-claude-code.vsix
       ;;
     claude)
-      if [ "$arch" = amd64 ] && [ -r /proc/cpuinfo ] && ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]sse4_2([[:space:]]|$)' /proc/cpuinfo; then
-        echo 'Claude Code 需要 SSE4.2 指令。当前 x86_64 客机未提供该指令，请检查宿主 CPU、虚拟化平台和虚拟 CPU 配置后重启环境。' >&2
-        exit 1
-      fi
       # When CAGE_CLAUDE_PINNED=1 (image baking / reproducible bootstrap), use the
       # pinned baseline; otherwise resolve latest at update time and keep that exact
       # version for both the integrity-checked native cache and npm installation.
@@ -261,7 +247,7 @@ cage_install_tool() (
   fi
   if [ "$tool" = claude ]; then
     export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
-    cage_cache_claude "$arch" "$wanted"
+    cage_cache_claude "$wanted"
     if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi
     if [ -e "$HOME/.local/bin/claude" ] || [ -d "$HOME/.local/lib/node_modules/@anthropic-ai/claude-code" ]; then
       # Atomic upgrade: install into an isolated prefix, verify the new binary,
@@ -317,7 +303,7 @@ cage_install_tool() (
   exec 9>"$cache/lock"
   flock -w 60 9
   if [ "$tool" = mise ]; then
-    cage_install_mise "$wanted" "$arch" "$url" "$checksum" "$cache"
+    cage_install_mise "$wanted" "$url" "$checksum" "$cache"
     exit $?
   fi
   if [ "$tool" = claude-ext ]; then

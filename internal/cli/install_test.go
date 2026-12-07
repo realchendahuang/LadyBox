@@ -6,15 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vm/vmtest"
 )
 
 func TestInstall(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	// Go reads the home from USERPROFILE on Windows, not HOME.
-	t.Setenv("USERPROFILE", home)
 	bin := filepath.Join(t.TempDir(), "bin")
 	t.Setenv("AGENT_VM_BIN_DIR", bin)
 	te := newTestEnv(t, vmtest.New())
@@ -36,18 +33,10 @@ func TestInstall(t *testing.T) {
 	if te.run("install") != 0 || !strings.Contains(te.out(), "already linked") {
 		t.Errorf("again: %s", te.out())
 	}
-	// On Windows: the hint is PowerShell's, and PATH is compared as the
-	// file system does.
-	old := paths.Windows
-	paths.Windows = func() bool { return true }
-	if te.run("install"); !strings.Contains(te.out(), "Add it from PowerShell") || !strings.Contains(te.out(), "SetEnvironmentVariable('Path', '"+bin+";'") {
-		t.Errorf("Windows hint: %s", te.out())
-	}
 	t.Setenv("PATH", strings.ToUpper(bin)+"/"+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if te.run("install"); strings.Contains(te.out(), "not on your PATH") {
-		t.Errorf("on PATH, as Windows compares it: %s", te.out())
+		t.Errorf("on PATH, case-insensitively: %s", te.out())
 	}
-	paths.Windows = old
 	if te.run("install", "x") != 2 {
 		t.Error("an argument")
 	}

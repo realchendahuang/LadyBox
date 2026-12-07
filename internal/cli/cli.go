@@ -211,8 +211,6 @@ func updateCommandFor(exe string) string {
 		return "with Nix, as installed (nix profile upgrade agent-vm, or the flake input)"
 	case strings.Contains(exe, "/Cellar/agent-vm/"):
 		return "brew upgrade agent-vm"
-	case exe == "/usr/bin/agent-vm":
-		return "install the .deb or .rpm of https://github.com/sylvinus/agent-vm/releases/latest"
 	}
 	return "curl -fsSL https://www.agent-vm.org/install.sh | sh"
 }

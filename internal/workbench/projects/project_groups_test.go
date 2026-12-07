@@ -92,9 +92,7 @@ func TestProjectGroupUnbindChecksDefaultSessionAndPreservesHistory(t *testing.T)
 		return []byte(`{"tabs":[]}`), nil
 	}
 	done := make(chan struct{})
-	close(done)
-	detached := false
-	h.service.projectShares[b] = &projectShare{done: done, detach: func() { detached = true }}
+	h.service.projectShares[b] = &projectShare{done: done}
 	file := filepath.Join(b, "keep.txt")
 	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
@@ -104,7 +102,13 @@ func TestProjectGroupUnbindChecksDefaultSessionAndPreservesHistory(t *testing.T)
 	if paths, _ := h.service.ProjectPaths(); slices.Contains(paths, b) || !slices.Contains(paths, a) {
 		t.Fatal("unbound grant survived", paths)
 	}
-	if h.service.workspace() != a || !detached {
+	detached := false
+	select {
+	case <-done:
+		detached = true
+	default:
+	}
+	if h.service.workspace() != a || !detached || h.service.projectShares[b] != nil {
 		t.Fatal("selection or transport not updated")
 	}
 	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {

@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -53,6 +54,45 @@ type GitOverrideResponse struct {
 	Name    string `json:"name"`
 	Email   string `json:"email"`
 	Target  string `json:"target"`
+}
+
+// GitOverrideStatusResponse returns the currently saved guest virtual Git identity, if any.
+type GitOverrideStatusResponse struct {
+	Configured bool      `json:"configured"`
+	Name       string    `json:"name,omitempty"`
+	Email      string    `json:"email,omitempty"`
+	AccountID  string    `json:"account_id,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at,omitempty"`
+}
+
+// GitOverrideClearResponse confirms the guest-only virtual Git identity override was cleared.
+type GitOverrideClearResponse struct {
+	Cleared bool `json:"cleared"`
+}
+
+func (s *Service) handleGetGitOverride(c *gin.Context) {
+	prof := s.profile()
+	if prof == "" {
+		c.JSON(http.StatusOK, GitOverrideStatusResponse{})
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(prof, "git-identity-override.json"))
+	if err != nil {
+		c.JSON(http.StatusOK, GitOverrideStatusResponse{})
+		return
+	}
+	var rec GitOverrideRecord
+	if json.Unmarshal(raw, &rec) != nil || strings.TrimSpace(rec.Name) == "" || strings.TrimSpace(rec.Email) == "" {
+		c.JSON(http.StatusOK, GitOverrideStatusResponse{})
+		return
+	}
+	c.JSON(http.StatusOK, GitOverrideStatusResponse{
+		Configured: true,
+		Name:       strings.TrimSpace(rec.Name),
+		Email:      strings.TrimSpace(rec.Email),
+		AccountID:  strings.TrimSpace(rec.AccountID),
+		UpdatedAt:  rec.UpdatedAt,
+	})
 }
 
 func (s *Service) handleGitScan(c *gin.Context) {
@@ -176,4 +216,65 @@ mv -f "$tmp" "$envfile"
 		Email:   email,
 		Target:  target,
 	})
+}
+
+func (s *Service) handleClearGitOverride(c *gin.Context) {
+	if s.deps.Guest == nil || !s.ready() {
+		core.AbortError(c, http.StatusServiceUnavailable, "请先启动工作环境后再清除隔离环境虚拟 Git 身份")
+		return
+	}
+	acctID := "default"
+	prof := s.profile()
+	recordPath := ""
+	if prof != "" {
+		recordPath = filepath.Join(prof, "git-identity-override.json")
+		if raw, err := os.ReadFile(recordPath); err == nil {
+			var rec GitOverrideRecord
+			if json.Unmarshal(raw, &rec) == nil {
+				if trimmed := strings.TrimSpace(rec.AccountID); trimmed != "" && core.ValidClaudeGuestID(trimmed) {
+					acctID = trimmed
+				}
+			}
+		}
+	}
+	var script string
+	if acctID == "default" {
+		script = `set -euo pipefail
+git config --global --unset-all user.name 2>/dev/null || true
+git config --global --unset-all user.email 2>/dev/null || true
+envfile="$HOME/.agent-vm.env"
+if [ -f "$envfile" ]; then
+  tmp="$(mktemp "$HOME/.agent-vm.env.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  grep -Ev '^export GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=' "$envfile" >"$tmp" 2>/dev/null || true
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$envfile"
+fi
+`
+	} else {
+		rel := filepath.ToSlash(filepath.Join(".local/share/workbench/claude-accounts", acctID, "gitconfig"))
+		script = fmt.Sprintf(
+			"set -euo pipefail\ncfg=\"$HOME/%s\"\nif [ -f \"$cfg\" ]; then\n  git config --file \"$cfg\" --unset-all user.name 2>/dev/null || true\n  git config --file \"$cfg\" --unset-all user.email 2>/dev/null || true\nfi\n",
+			rel,
+		)
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	defer cancel()
+	if _, err := s.deps.Guest.GuestControl(ctx, script, "projects"); err != nil {
+		if s.logger != nil {
+			s.logger.Warn("clear guest git identity failed", "err", err)
+		}
+		core.AbortError(c, http.StatusBadGateway, "清除隔离环境虚拟 Git 身份失败，请确认隔离环境运行正常后重试")
+		return
+	}
+	if recordPath != "" {
+		if err := os.Remove(recordPath); err != nil && !os.IsNotExist(err) {
+			if s.logger != nil {
+				s.logger.Warn("remove git override record failed", "err", err)
+			}
+			core.AbortError(c, http.StatusInternalServerError, "删除隔离环境虚拟 Git 身份记录失败")
+			return
+		}
+	}
+	c.JSON(http.StatusOK, GitOverrideClearResponse{Cleared: true})
 }

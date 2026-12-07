@@ -31,15 +31,16 @@ func (f *fakeArmorPrefs) SaveBrowserHomeURL(string) error  { return nil }
 func (f *fakeArmorPrefs) ClaudeTerminalCommand() string    { return "claude" }
 
 type fakeArmorAccounts struct {
-	summaries []core.AccountIsolationSummary
-	alerts    []core.ExitLedgerAlert
+	summaries     []core.AccountIsolationSummary
+	alerts        []core.ExitLedgerAlert
+	sharedWarning string
 }
 
 func (f *fakeArmorAccounts) ActiveAccounts() []string { return nil }
 func (f *fakeArmorAccounts) LoadClaudeAccountsForDeviceCheck() ([]core.AccountIsolationSummary, error) {
 	return f.summaries, nil
 }
-func (f *fakeArmorAccounts) EvaluateSharedExitWarningForAccounts() string { return "" }
+func (f *fakeArmorAccounts) EvaluateSharedExitWarningForAccounts() string { return f.sharedWarning }
 func (f *fakeArmorAccounts) ExitLedgerAlerts() []core.ExitLedgerAlert     { return f.alerts }
 
 func TestBuildArmorReportPositiveProgression(t *testing.T) {
@@ -514,7 +515,7 @@ func TestBuildArmorReportScoreConsistencyModesAndEdgeCases(t *testing.T) {
 					t.Fatalf("expected full offline B2 score for Etc/UTC, got %+v", m)
 				}
 			case "display_hardware":
-				if h.svc.detectVZPlatform() && m.MaxPoints != 4 {
+				if m.MaxPoints != 4 {
 					t.Fatalf("Apple Silicon display_hardware.MaxPoints = %d, want 4", m.MaxPoints)
 				}
 			}
@@ -568,108 +569,6 @@ func TestBuildArmorReportScoreConsistencyModesAndEdgeCases(t *testing.T) {
 	})
 }
 
-type fakeDeviceSystemGuest struct {
-	core.GuestExecutor
-	instDir string
-	obs     DeviceSystemObservation
-	err     error
-}
-
-func (g *fakeDeviceSystemGuest) InstanceDir() string { return g.instDir }
-
-func (g *fakeDeviceSystemGuest) CallGuestRPC(_ context.Context, method string, _ any, out any) error {
-	if method != "device.system" {
-		return errors.New("unexpected rpc")
-	}
-	if g.err != nil {
-		return g.err
-	}
-	raw, _ := json.Marshal(g.obs)
-	return json.Unmarshal(raw, out)
-}
-
-func TestBuildArmorReportNonVZHardwareScoreRequiresDeviceSystemEvidence(t *testing.T) {
-	findB4 := func(rep ArmorReport) ArmorModule {
-		for _, m := range rep.UpgradeModules {
-			if m.ID == "display_hardware" {
-				return m
-			}
-		}
-		t.Fatal("missing display_hardware module")
-		return ArmorModule{}
-	}
-
-	makeCase := func(running bool, leaks []string, rpcErr error) ArmorModule {
-		h := newSafetyHarness(t)
-		instDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(instDir, "lima.yaml"), []byte("vmType: qemu\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		h.rt.vmRunning.Store(running)
-		h.svc.deps.Guest = &fakeDeviceSystemGuest{
-			GuestExecutor: h.svc.deps.Guest,
-			instDir:       instDir,
-			obs:           DeviceSystemObservation{Hostname: "WORK-PC", Username: "dev", Home: "/home/dev", SandboxLeaks: leaks},
-			err:           rpcErr,
-		}
-		h.prefs.SetPreferences(core.Preferences{LockStandardResolution: false})
-		return findB4(h.svc.BuildArmorReport(context.Background()))
-	}
-
-	// 1. Non-VZ with clean device.system (no dmi:QEMU) earns +2 hardware points.
-	clean := makeCase(true, nil, nil)
-	if clean.MaxPoints != 6 || clean.EarnedPoints != 2 || clean.Status != "partial" {
-		t.Fatalf("clean non-VZ hardware module = %+v, want Max=6 Earned=2 Status=partial", clean)
-	}
-
-	// 2. Non-VZ with dmi:QEMU leak must NOT earn hardware points.
-	leaked := makeCase(true, []string{"dmi:QEMU"}, nil)
-	if leaked.MaxPoints != 6 || leaked.EarnedPoints != 0 || leaked.Status != "warning" {
-		t.Fatalf("leaked non-VZ hardware module = %+v, want Max=6 Earned=0 Status=warning", leaked)
-	}
-
-	// 3. Non-VZ while VM is stopped must NOT earn unverified hardware points.
-	stopped := makeCase(false, nil, nil)
-	if stopped.MaxPoints != 6 || stopped.EarnedPoints != 0 {
-		t.Fatalf("stopped non-VZ hardware module = %+v, want Max=6 Earned=0", stopped)
-	}
-}
-
-func TestNonVZHardwareCacheIsInstanceScopedAndClearedOnClearExitObservations(t *testing.T) {
-	h := newSafetyHarness(t)
-	instDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(instDir, "lima.yaml"), []byte("vmType: qemu\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.rt.vmRunning.Store(true)
-	fakeGuest := &fakeDeviceSystemGuest{
-		GuestExecutor: h.svc.deps.Guest,
-		instDir:       instDir,
-		obs:           DeviceSystemObservation{Hostname: "WORK-PC", SandboxLeaks: []string{"dmi:QEMU"}},
-	}
-	h.svc.deps.Guest = fakeGuest
-
-	// First check observes leak and caches it on this Service instance.
-	verified, leaked := h.svc.checkNonVZHardwareRealism(context.Background(), true)
-	if verified || !leaked {
-		t.Fatalf("first check = (verified=%v, leaked=%v), want (false, true)", verified, leaked)
-	}
-
-	// Simulate DMI fix before cache TTL expires: cached value still returned until ClearExitObservations.
-	fakeGuest.obs.SandboxLeaks = nil
-	verifiedCached, leakedCached := h.svc.checkNonVZHardwareRealism(context.Background(), true)
-	if verifiedCached || !leakedCached {
-		t.Fatalf("expected cached leak before ClearExitObservations, got (verified=%v, leaked=%v)", verifiedCached, leakedCached)
-	}
-
-	// ClearExitObservations must invalidate the instance cache immediately.
-	h.svc.ClearExitObservations()
-	verifiedFresh, leakedFresh := h.svc.checkNonVZHardwareRealism(context.Background(), true)
-	if !verifiedFresh || leakedFresh {
-		t.Fatalf("after ClearExitObservations = (verified=%v, leaked=%v), want (true, false)", verifiedFresh, leakedFresh)
-	}
-}
-
 type dynamicArmorProjects struct {
 	*fakeProjects
 	mu sync.Mutex
@@ -684,9 +583,6 @@ func (p *dynamicArmorProjects) ProjectPaths() ([]string, error) {
 func TestArmorCacheTTLAndInvalidation(t *testing.T) {
 	if gitGuardScanCacheTTL != 3*time.Minute {
 		t.Fatalf("gitGuardScanCacheTTL = %v, want 3m", gitGuardScanCacheTTL)
-	}
-	if hardwareRealismCacheTTL != 3*time.Minute {
-		t.Fatalf("hardwareRealismCacheTTL = %v, want 3m", hardwareRealismCacheTTL)
 	}
 
 	h := newSafetyHarness(t)
@@ -718,34 +614,15 @@ func TestArmorCacheTTLAndInvalidation(t *testing.T) {
 		t.Fatalf("expected immediate rescan on project add, got total=%d secrets=%d", totalAdded, secretsAdded)
 	}
 
-	// 3. Removing .env and calling InvalidateArmorCaches() reflects changes immediately (also clears hardware cache).
+	// 3. Removing .env and calling InvalidateArmorCaches() reflects changes immediately.
 	if err := os.Remove(filepath.Join(projA, ".env")); err != nil {
 		t.Fatal(err)
 	}
-	instDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(instDir, "lima.yaml"), []byte("vmType: qemu\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.rt.vmRunning.Store(true)
-	fakeGuest := &fakeDeviceSystemGuest{
-		GuestExecutor: h.svc.deps.Guest,
-		instDir:       instDir,
-		obs:           DeviceSystemObservation{Hostname: "WORK-PC", SandboxLeaks: []string{"dmi:QEMU"}},
-	}
-	h.svc.deps.Guest = fakeGuest
-	if verified, leaked := h.svc.checkNonVZHardwareRealism(context.Background(), true); verified || !leaked {
-		t.Fatalf("expected leaked hardware cached, got (%v, %v)", verified, leaked)
-	}
-	fakeGuest.obs.SandboxLeaks = nil
-
 	h.svc.InvalidateArmorCaches()
 
 	_, secretsCleared, _ := h.svc.scanAuthorizedProjectsGitGuard(context.Background())
 	if secretsCleared != 0 {
 		t.Fatalf("expected InvalidateArmorCaches to clear git-guard cache, got secrets=%d", secretsCleared)
-	}
-	if verified, leaked := h.svc.checkNonVZHardwareRealism(context.Background(), true); !verified || leaked {
-		t.Fatalf("expected InvalidateArmorCaches to clear hardware realism cache, got (%v, %v)", verified, leaked)
 	}
 }
 
@@ -815,4 +692,322 @@ func TestSafetyServiceLocationsBoundedAt256WithLRUEviction(t *testing.T) {
 	if !hasNewest {
 		t.Fatal("expected newest IP 203.0.113.40 to be retained")
 	}
+}
+
+func TestBuildArmorReportSurfacesSharedExitTimezoneMismatchAndBrowserLeakFaults(t *testing.T) {
+	h := newSafetyHarness(t)
+	cfg := cage.DefaultConfig()
+	cfg.Timezone = "Asia/Singapore"
+	cfg.BrowserLanguage = "en-US"
+	if err := core.WritePrivate(h.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	accts := &fakeArmorAccounts{
+		summaries: []core.AccountIsolationSummary{
+			{ID: "acct1", Enabled: true, Status: "ready"},
+			{ID: "acct2", Enabled: true, Status: "ready"},
+		},
+		sharedWarning: "当前有多个启用的 Claude 账号未绑定独立出口节点，共用同一隔离环境出口 IP 与设备环境存在跨账号关联风险。",
+	}
+	h.svc.deps.Accounts = accts
+	h.prefs.SetPreferences(core.Preferences{AutoTimezone: false})
+
+	h.svc.mu.Lock()
+	h.svc.report = &cage.SafetyReport{
+		Checks: []cage.SafetyCheck{
+			{ID: "proxy_transport", State: cage.CheckPassed},
+			{ID: "udp_policy", State: cage.CheckPassed},
+			{ID: "ipv6_policy", State: cage.CheckPassed},
+			{ID: "dns_transport", State: cage.CheckPassed},
+			{ID: "browser_settings", State: cage.CheckFailed, Title: "浏览器时区与语言", Evidence: "浏览器 WebRTC 策略未禁用直连 UDP（当前 \"default\"）"},
+		},
+	}
+	h.svc.exitIP = "203.0.113.55"
+	h.svc.location = &core.Location{
+		IP:                       "203.0.113.55",
+		CountryCode:              "US",
+		ASN:                      "AS7922 Comcast Cable",
+		Timezone:                 "America/Los_Angeles",
+		SuggestedBrowserLanguage: "en-US",
+	}
+	h.svc.mu.Unlock()
+
+	rep := h.svc.BuildArmorReport(context.Background())
+	if rep.Tier != "degraded" {
+		t.Fatalf("expected degraded tier on browser WebRTC leak fault, got %q", rep.Tier)
+	}
+	seenCodes := map[string]ArmorAlert{}
+	for _, a := range rep.ActiveAlerts {
+		seenCodes[a.Code] = a
+	}
+	for _, want := range []string{"browser_leak_or_automation", "timezone_exit_mismatch", "shared_exit_accounts"} {
+		if _, ok := seenCodes[want]; !ok {
+			t.Fatalf("expected alert %q in ActiveAlerts, got %+v", want, rep.ActiveAlerts)
+		}
+	}
+	if seenCodes["browser_leak_or_automation"].Severity != "high" {
+		t.Fatalf("expected browser_leak_or_automation severity=high, got %+v", seenCodes["browser_leak_or_automation"])
+	}
+	if seenCodes["timezone_exit_mismatch"].ApplyAction != "follow_exit_timezone" {
+		t.Fatalf("expected timezone_exit_mismatch to offer follow_exit_timezone, got %+v", seenCodes["timezone_exit_mismatch"])
+	}
+	bannedJargon := []string{
+		"gitguard", "SMBIOS Type 0~4", "Virtio", "Apple Silicon 虚拟化框架（VZ）", "Kiosk", "webdriver=false", "Intl 时区特征", "满级防封护甲", "脏 IP 沾染",
+		"气闸", "递信口", "护甲", "盒内", "玻璃盒", "大小姐", "安检", "时光机", "安全休眠", "客机",
+	}
+	raw, _ := json.Marshal(rep)
+	for _, term := range bannedJargon {
+		if strings.Contains(string(raw), term) {
+			t.Fatalf("armor report leaked jargon %q: %s", term, string(raw))
+		}
+	}
+}
+
+func TestBuildArmorReportCloudDirectAndAnthropicDirectAlert(t *testing.T) {
+	h := newSafetyHarness(t)
+	cfg := cage.DefaultConfig()
+	if err := core.WritePrivate(h.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.mu.Lock()
+	h.svc.gate = &cage.GateStatus{Policy: cage.SafetyPolicyVersion, Mode: cage.GateClosed}
+	h.svc.report = nil
+	h.svc.exitIP = ""
+	h.svc.location = nil
+	h.svc.mu.Unlock()
+
+	providerStorePath := filepath.Join(h.profile, "claude-providers.json")
+
+	// 1. Third-party cloud direct provider (DeepSeek) in offlineNoProxy mode -> "云端直连", no Anthropic alert.
+	if err := core.WritePrivate(providerStorePath, map[string]any{
+		"version":            1,
+		"active_mode":        "provider",
+		"active_provider_id": "deepseek-1",
+		"providers": []map[string]any{
+			{
+				"id":           "deepseek-1",
+				"name":         "DeepSeek",
+				"base_url":     "https://api.deepseek.com/anthropic",
+				"target_kind":  "cloud",
+				"network_mode": "direct",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dsRep := h.svc.BuildArmorReport(context.Background())
+	if !strings.Contains(dsRep.SummaryTag, "云端直连") {
+		t.Fatalf("expected SummaryTag to include 云端直连 for cloud direct provider, got %q", dsRep.SummaryTag)
+	}
+	for _, a := range dsRep.ActiveAlerts {
+		if a.Code == "anthropic_api_direct_host_ip" {
+			t.Fatalf("did not expect anthropic_api_direct_host_ip alert for DeepSeek: %+v", a)
+		}
+	}
+
+	// 2. Official api.anthropic.com provider without proxy -> must emit high-severity anthropic_api_direct_host_ip alert!
+	if err := core.WritePrivate(providerStorePath, map[string]any{
+		"version":            1,
+		"active_mode":        "provider",
+		"active_provider_id": "anthropic-1",
+		"providers": []map[string]any{
+			{
+				"id":           "anthropic-1",
+				"name":         "Anthropic API",
+				"base_url":     "https://api.anthropic.com",
+				"target_kind":  "cloud",
+				"network_mode": "auto",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	antRep := h.svc.BuildArmorReport(context.Background())
+	foundAnthropicAlert := false
+	for _, a := range antRep.ActiveAlerts {
+		if a.Code == "anthropic_api_direct_host_ip" && a.Severity == "high" {
+			foundAnthropicAlert = true
+			if a.ActionRoute != "providers" {
+				t.Fatalf("expected anthropic_api_direct_host_ip to route to providers, got %q", a.ActionRoute)
+			}
+		}
+	}
+	if !foundAnthropicAlert {
+		t.Fatalf("expected high-severity anthropic_api_direct_host_ip alert, got %+v", antRep.ActiveAlerts)
+	}
+
+	bannedJargon := []string{
+		"gitguard", "SMBIOS Type 0~4", "Virtio", "Apple Silicon 虚拟化框架（VZ）", "Kiosk", "webdriver=false", "Intl 时区特征", "满级防封护甲", "脏 IP 沾染",
+		"气闸", "递信口", "护甲", "盒内", "玻璃盒", "大小姐", "安检", "时光机", "安全休眠", "客机",
+	}
+	raw, _ := json.Marshal(antRep)
+	for _, term := range bannedJargon {
+		if strings.Contains(string(raw), term) {
+			t.Fatalf("cloud provider armor report leaked jargon %q: %s", term, string(raw))
+		}
+	}
+}
+
+func TestBuildArmorReportDistinguishesHostingBlockRegionAndPolicyMismatch(t *testing.T) {
+	t.Run("US hosting IP blocked by BlockHostingASN surfaces hosting_exit_blocked with disable action instead of unsupported region", func(t *testing.T) {
+		h := newSafetyHarness(t)
+		cfg := cage.DefaultConfig()
+		cfg.Timezone = "America/Los_Angeles"
+		cfg.BrowserLanguage = "en-US"
+		if err := core.WritePrivate(h.configPath, cfg); err != nil {
+			t.Fatal(err)
+		}
+		h.prefs.SetPreferences(core.Preferences{BlockHostingASN: true})
+		h.svc.mu.Lock()
+		h.svc.report = &cage.SafetyReport{
+			Checks: []cage.SafetyCheck{
+				{ID: "proxy_transport", State: cage.CheckPassed},
+				{ID: "udp_policy", State: cage.CheckPassed},
+				{ID: "ipv6_policy", State: cage.CheckPassed},
+				{ID: "dns_transport", State: cage.CheckPassed},
+				{
+					ID:       "exit_consistency",
+					State:    cage.CheckFailed,
+					Critical: true,
+					Evidence: "出口属于数据中心或云厂商 ASN（AS14061 DigitalOcean · DigitalOcean），已按「拦截机房 / VPN 出口」规则拦截",
+				},
+				{
+					ID:       "third_party_reputation",
+					State:    cage.CheckFailed,
+					Critical: true,
+					Evidence: "检测到当前出口属于数据中心/云主机运营商（AS14061 DigitalOcean · DigitalOcean）",
+				},
+			},
+		}
+		h.svc.exitIP = "198.51.100.10"
+		h.svc.location = &core.Location{
+			IP:                       "198.51.100.10",
+			CountryCode:              "US",
+			ASN:                      "AS14061 DigitalOcean",
+			Timezone:                 "America/Los_Angeles",
+			SuggestedBrowserLanguage: "en-US",
+		}
+		h.svc.mu.Unlock()
+
+		rep := h.svc.BuildArmorReport(context.Background())
+		if !rep.BlockHostingASN {
+			t.Fatal("expected BlockHostingASN=true on armor report")
+		}
+		var foundHostingBlock bool
+		for _, a := range rep.ActiveAlerts {
+			if a.Code == "unsupported_exit_region" {
+				t.Fatalf("US hosting block must never emit unsupported_exit_region: %+v", a)
+			}
+			if a.Code == "hosting_exit_blocked" {
+				foundHostingBlock = true
+				if a.ApplyAction != "disable_hosting_shield" || a.ApplyLabel == "" {
+					t.Fatalf("expected hosting_exit_blocked to provide disable_hosting_shield CTA, got %+v", a)
+				}
+			}
+		}
+		if !foundHostingBlock {
+			t.Fatalf("expected hosting_exit_blocked alert, got %+v", rep.ActiveAlerts)
+		}
+		for _, m := range rep.UpgradeModules {
+			if m.ID == "exit_purity" {
+				if m.ApplyAction != "disable_hosting_shield" || strings.Contains(m.Evidence, "暂不支持的地区") {
+					t.Fatalf("unexpected exit_purity module for US hosting block: %+v", m)
+				}
+			}
+			if m.ID == "project_guard" {
+				if m.ApplyAction != "" || m.MaxPoints != 4 || m.EarnedPoints != 4 {
+					t.Fatalf("project_guard must stay decoupled from hosting shield (4/4 pure git guard), got %+v", m)
+				}
+			}
+		}
+
+		// Disable via POST /api/safety/armor/apply {"action":"disable_hosting_shield"} and verify immediate recovery
+		// even when the cached report still holds the stale hosting-block check (e.g. stopped/paused environment).
+		h.svc.deps.Env = &fakeArmorEnv{
+			applyFn: func(profile core.SavedProfile, _ bool) error {
+				h.prefs.SetPreferences(profile.Preferences)
+				return nil
+			},
+		}
+		req := httptest.NewRequest(http.MethodPost, h.origin+"/api/safety/armor/apply", strings.NewReader(`{"action":"disable_hosting_shield"}`))
+		req.Header.Set("Origin", h.origin)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: core.SessionCookieName(h.origin), Value: h.session})
+		w := httptest.NewRecorder()
+		h.router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("disable_hosting_shield returned %d: %s", w.Code, w.Body.String())
+		}
+		if h.prefs.GetPreferences().BlockHostingASN {
+			t.Fatal("expected BlockHostingASN=false after disable_hosting_shield")
+		}
+		var resp ArmorApplyResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || !resp.Applied {
+			t.Fatalf("unexpected disable_hosting_shield response: %s (%v)", w.Body.String(), err)
+		}
+		if resp.Report.BlockHostingASN {
+			t.Fatal("expected refreshed report BlockHostingASN=false")
+		}
+		for _, a := range resp.Report.ActiveAlerts {
+			if a.Code == "hosting_exit_blocked" || a.Code == "unsupported_exit_region" || a.Code == "exit_policy_mismatch" {
+				t.Fatalf("expected stale hosting block alerts cleared after disabling, got %+v", a)
+			}
+		}
+	})
+
+	t.Run("genuine unsupported region still emits unsupported_exit_region and static-IP drift emits exit_policy_mismatch", func(t *testing.T) {
+		h := newSafetyHarness(t)
+		cfg := cage.DefaultConfig()
+		if err := core.WritePrivate(h.configPath, cfg); err != nil {
+			t.Fatal(err)
+		}
+		h.prefs.SetPreferences(core.Preferences{BlockHostingASN: false})
+
+		// 1. Unsupported country (HK) -> unsupported_exit_region
+		h.svc.mu.Lock()
+		h.svc.exitIP = "203.0.113.8"
+		h.svc.location = &core.Location{IP: "203.0.113.8", CountryCode: "HK", ASN: "AS4515 PCCW"}
+		h.svc.report = &cage.SafetyReport{
+			Checks: []cage.SafetyCheck{
+				{ID: "exit_consistency", State: cage.CheckFailed, Evidence: "检测出口位于 Anthropic 不支持地区（香港 / HK），外网保持关闭"},
+			},
+		}
+		h.svc.mu.Unlock()
+
+		hkRep := h.svc.BuildArmorReport(context.Background())
+		foundUnsupported := false
+		for _, a := range hkRep.ActiveAlerts {
+			if a.Code == "unsupported_exit_region" {
+				foundUnsupported = true
+			}
+		}
+		if !foundUnsupported {
+			t.Fatalf("expected unsupported_exit_region for HK exit, got %+v", hkRep.ActiveAlerts)
+		}
+
+		// 2. Supported US exit failing static IP rule -> exit_policy_mismatch (never unsupported_exit_region)
+		h.svc.mu.Lock()
+		h.svc.exitIP = "198.51.100.99"
+		h.svc.location = &core.Location{IP: "198.51.100.99", CountryCode: "US", ASN: "AS7922 Comcast Cable"}
+		h.svc.report = &cage.SafetyReport{
+			Checks: []cage.SafetyCheck{
+				{ID: "exit_consistency", State: cage.CheckFailed, Evidence: "检测出口已偏离绑定的静态 IP"},
+			},
+		}
+		h.svc.mu.Unlock()
+
+		driftRep := h.svc.BuildArmorReport(context.Background())
+		foundMismatch := false
+		for _, a := range driftRep.ActiveAlerts {
+			if a.Code == "unsupported_exit_region" {
+				t.Fatalf("static IP drift on US exit must not emit unsupported_exit_region: %+v", a)
+			}
+			if a.Code == "exit_policy_mismatch" && strings.Contains(a.Detail, "偏离绑定的静态 IP") {
+				foundMismatch = true
+			}
+		}
+		if !foundMismatch {
+			t.Fatalf("expected exit_policy_mismatch for static IP drift, got %+v", driftRep.ActiveAlerts)
+		}
+	})
 }

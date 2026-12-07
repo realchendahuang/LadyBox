@@ -4,15 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 )
 
 func TestAppleGitDetectionDoesNotRunGitLauncher(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
-	}
 	t.Setenv("DEVELOPER_DIR", "")
 	dir := t.TempDir()
 	selector := filepath.Join(dir, "xcode-select")

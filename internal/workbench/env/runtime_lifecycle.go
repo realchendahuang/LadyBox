@@ -12,6 +12,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -69,6 +70,23 @@ func (s *Service) invokeCage(args ...string) error {
 		return s.runCageHook(args...)
 	}
 	return s.runCage(args...)
+}
+
+func (s *Service) invokeCageUpWithVerifiedProbe(token string) error {
+	prev, hadPrev := os.LookupEnv(verifiedExitProbeEnv)
+	if token != "" {
+		_ = os.Setenv(verifiedExitProbeEnv, token)
+	} else {
+		_ = os.Unsetenv(verifiedExitProbeEnv)
+	}
+	defer func() {
+		if hadPrev {
+			_ = os.Setenv(verifiedExitProbeEnv, prev)
+		} else {
+			_ = os.Unsetenv(verifiedExitProbeEnv)
+		}
+	}()
+	return s.invokeCage("up")
 }
 
 // StartEnvironment starts the configured guest environment, optionally syncing timezone/locale.
@@ -138,6 +156,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 			}
 		}
 	}
+	var verifiedProbeToken string
 	if hasManagedProxy {
 		s.mu.Lock()
 		preferences := s.preferences
@@ -146,8 +165,12 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		s.SetMessage("正在验证代理出口…")
 		var loc core.Location
 		var probeErr error
+		var probeVerifiedAt time.Time
 		if s.deps.Proxy != nil {
 			loc, probeErr = s.deps.Proxy.ProbeLocation(s.OperationContext(), cfg)
+			if probeErr == nil {
+				probeVerifiedAt = maintenanceNowFn()
+			}
 		}
 		if s.OperationContext().Err() != nil {
 			return s.OperationContext().Err()
@@ -189,6 +212,14 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		} else if probeErr != nil {
 			s.SetMessage("代理出口无法通过检查，正在启动离线环境…")
 		}
+		if s.deps.Proxy != nil && probeErr == nil && loc.IP != "" {
+			observed := exitLocation(loc)
+			if within, _ := cfg.ExitPolicy.Evaluate(loc.IP, &observed); within == cage.CheckPassed {
+				if tok, tokErr := encodeVerifiedExitProbe(cfg, loc.IP, loc.CountryCode, probeVerifiedAt, s.jobs.execution().id); tokErr == nil {
+					verifiedProbeToken = tok
+				}
+			}
+		}
 	}
 	if _, err = os.Stat(filepath.Join(s.profile, "state", ".agent-vm-base-version")); os.IsNotExist(err) {
 		s.SetMessage("首次准备 Linux 环境与开发工具，可能需要数分钟…")
@@ -201,7 +232,7 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		defer job.setSetupProgress(nil)
 	}
 	s.SetMessage("正在启动浏览器与共享文件…")
-	if err = s.invokeCage("up"); err != nil {
+	if err = s.invokeCageUpWithVerifiedProbe(verifiedProbeToken); err != nil {
 		return err
 	}
 	s.clearPendingRevokedProjects()
@@ -271,12 +302,38 @@ func (s *Service) StopEnvironment() (returned error) {
 	if s.deps.Projects != nil {
 		s.deps.Projects.CloseProjectShares()
 	}
-	if _, err := os.Stat(filepath.Join(s.InstanceDir(), "lima.yaml")); os.IsNotExist(err) {
+	hasConfig := false
+	for _, name := range []string{"vz.json", "lima.yaml"} {
+		if _, err := os.Stat(filepath.Join(s.InstanceDir(), name)); err == nil {
+			hasConfig = true
+			break
+		}
+	}
+	if !hasConfig {
 		return nil
 	}
 	// Internal restarts keep the already validated core alive. Explicit stop
 	// releases it above only after the environment has stopped successfully.
 	return s.invokeCage("stop", "--keep-proxy")
+}
+
+// StopEnvironmentCold forces a clean ACPI cold shutdown and discards any saved
+// VZ suspend image so subsequent starts boot cleanly with updated hardware,
+// timezone/locale config, or restored userdata disks.
+func (s *Service) StopEnvironmentCold() error {
+	prev, hadPrev := os.LookupEnv("LADYBOX_COLD_STOP")
+	_ = os.Setenv("LADYBOX_COLD_STOP", "1")
+	err := s.StopEnvironment()
+	if hadPrev {
+		_ = os.Setenv("LADYBOX_COLD_STOP", prev)
+	} else {
+		_ = os.Unsetenv("LADYBOX_COLD_STOP")
+	}
+	if instDir := s.InstanceDir(); instDir != "" {
+		_ = os.Remove(filepath.Join(instDir, vzengine.SuspendStateFile))
+		_ = os.Remove(filepath.Join(instDir, vzengine.SuspendMetaFile))
+	}
+	return err
 }
 
 // Apply persists validated settings and optionally restarts/rechecks the environment.
@@ -307,7 +364,8 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		resumeVersion = execution.pauseVersion
 	}
 	exitPolicyChanged := old.ExitPolicy.Normalized() != v.Config.ExitPolicy.Normalized()
-	vmConfigChanged := !old.EqualExceptExitPolicy(v.Config) || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone
+	regionPrefChanged := oldPrefs.AutoTimezone != v.Preferences.AutoTimezone || oldPrefs.AutoBrowserLanguage != v.Preferences.AutoBrowserLanguage
+	vmConfigChanged := !old.EqualExceptExitPolicy(v.Config) || regionPrefChanged
 	if (vmConfigChanged || exitPolicyChanged) && validate && old.RequireManagedProxy(s.profile) == nil && s.deps.Proxy != nil {
 		s.SetMessage("正在验证新出口，现有环境保持运行…")
 		loc, e := s.deps.Proxy.ProbeLocation(s.OperationContext(), v.Config)
@@ -331,10 +389,10 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			}
 			return errors.New(message)
 		}
-		// AutoRegionSettings may adjust timezone/locale/language when AutoTimezone is enabled;
+		// AutoRegionSettings may adjust timezone/locale/language when AutoTimezone or AutoBrowserLanguage is enabled;
 		// re-evaluate whether VM restart is required vs ExitPolicy-only hot reload.
 		exitPolicyChanged = old.ExitPolicy.Normalized() != v.Config.ExitPolicy.Normalized()
-		vmConfigChanged = !old.EqualExceptExitPolicy(v.Config) || oldPrefs.AutoTimezone != v.Preferences.AutoTimezone
+		vmConfigChanged = !old.EqualExceptExitPolicy(v.Config) || regionPrefChanged
 	}
 	if vmConfigChanged {
 		if s.deps.Safety != nil {
@@ -348,7 +406,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		if err = core.WritePrivate(filepath.Join(s.profile, "previous-profile.json"), core.SavedProfile{Config: old, Preferences: oldPrefs}); err != nil {
 			return err
 		}
-		if err = s.StopEnvironment(); err != nil {
+		if err = s.StopEnvironmentCold(); err != nil {
 			return err
 		}
 	}
@@ -372,13 +430,21 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 		return err
 	}
 	s.prefsWriteMu.Lock()
-	if err = core.WritePrivate(filepath.Join(s.profile, "workbench.json"), v.Preferences); err != nil {
+	persistedPrefs := struct {
+		core.Preferences
+		IdleSuspendMinutes int `json:"idle_suspend_minutes"`
+	}{
+		Preferences:        v.Preferences,
+		IdleSuspendMinutes: v.Preferences.IdleSuspendMinutes,
+	}
+	if err = core.WritePrivate(filepath.Join(s.profile, "workbench.json"), persistedPrefs); err != nil {
 		s.prefsWriteMu.Unlock()
 		_ = core.WritePrivate(s.configPath, old)
 		return err
 	}
 	s.mu.Lock()
 	s.preferences = v.Preferences
+	s.idleSuspendConfigured = true
 	s.credentials.LockStandardResolution = v.Preferences.LockStandardResolution
 	ready := s.ready
 	s.mu.Unlock()
@@ -391,7 +457,7 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			return fmt.Errorf("设置已保存，但浏览器暂时未能应用默认网站，请恢复连接后重试：%w", err)
 		}
 	}
-	if !vmConfigChanged && ready && oldPrefs.LockStandardResolution != v.Preferences.LockStandardResolution {
+	if !vmConfigChanged && ready && oldPrefs.LockStandardResolution != v.Preferences.LockStandardResolution && !s.isHostBrowserMode() {
 		ctx, cancel := s.ControlContext()
 		defer cancel()
 		script, tmplErr := s.buildLockStandardResolutionScript(v.Preferences.LockStandardResolution)
@@ -399,6 +465,13 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 			s.log.Warn("render lock standard resolution script failed", "err", tmplErr)
 		} else if _, err := s.GuestControl(ctx, script, "display"); err != nil {
 			s.log.Warn("apply lock standard resolution live failed", "err", err)
+		}
+	}
+	if !vmConfigChanged && ready && s.isHostBrowserMode() && s.deps.Browser != nil {
+		if hb, ok := s.deps.Browser.(core.HostBrowserProvider); ok {
+			pushCtx, pushCancel := s.ControlContext()
+			_ = hb.PushRuntimePolicy(pushCtx)
+			pushCancel()
 		}
 	}
 	if !vmConfigChanged && ready && (oldPrefs.BlockHostingASN != v.Preferences.BlockHostingASN || exitPolicyChanged) && v.Config.RequireManagedProxy(s.profile) == nil && s.deps.Safety != nil {
@@ -421,9 +494,9 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 
 // buildLockStandardResolutionScript builds the guest shell script for toggling
 // LockStandardResolution live. It renders through GuestProfile.Linux so random
-// browser usernames and VirGL -hw3d flags are respected, preserves existing
-// ws-display.service -PasswordFile/-hw3d flags in place, and idempotently
-// ensures both -DisableBasicAuth and -SendCutText=0 are present in both directions.
+// browser usernames are respected, preserves existing ws-display.service
+// -PasswordFile flags in place, and idempotently ensures both
+// -DisableBasicAuth and -SendCutText=0 are present in both directions.
 func (s *Service) buildLockStandardResolutionScript(lock bool) (string, error) {
 	lockVal := "0"
 	decor := "no"
@@ -435,7 +508,7 @@ func (s *Service) buildLockStandardResolutionScript(lock bool) (string, error) {
 		maximized = "no"
 		removeDropinCmd = ":"
 	}
-	fallbackExec := `/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 60 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0`
+	fallbackExec := `/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x1080 -depth 24 -rfbport 15900 -noWebsocket -DisableBasicAuth -SendCutText=0 -interface 127.0.0.1 -localhost -publicIP 127.0.0.1 -nolisten tcp -SecurityTypes VncAuth -PasswordFile /home/webuser/.vnc/passwd -AlwaysShared -FrameRate 30 -CompareFB 1 -VideoOutTime 2 -DynamicQualityMin 5 -DynamicQualityMax 9 -TreatLossless 9 -RectThreads 0`
 	rawScript := fmt.Sprintf(`set -euo pipefail
 sudo install -d -m 0755 /etc/workbench /etc/systemd/system/ws-display.service.d
 sudo env CAGE_LOCK_STANDARD_RESOLUTION=%s CAGE_FALLBACK_EXEC='%s' python3 - <<'PYDISPLAY'
@@ -523,7 +596,9 @@ def ensure_flags(cmd):
             tokens.append("-DisableBasicAuth")
     cleaned = []
     has_sendcut = False
-    for tok in tokens:
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
         if tok == "-SendCutText=0":
             if not has_sendcut:
                 cleaned.append(tok)
@@ -532,8 +607,15 @@ def ensure_flags(cmd):
             if not has_sendcut:
                 cleaned.append("-SendCutText=0")
                 has_sendcut = True
+        elif tok == "-FrameRate" and i + 1 < len(tokens) and tokens[i + 1] == "60":
+            cleaned.extend(["-FrameRate", "30"])
+            i += 2
+            continue
+        elif tok == "-FrameRate=60":
+            cleaned.extend(["-FrameRate", "30"])
         else:
             cleaned.append(tok)
+        i += 1
     if not has_sendcut:
         if "-DisableBasicAuth" in cleaned:
             cleaned.insert(cleaned.index("-DisableBasicAuth") + 1, "-SendCutText=0")
@@ -541,6 +623,17 @@ def ensure_flags(cmd):
             cleaned.insert(cleaned.index("-noWebsocket") + 1, "-SendCutText=0")
         else:
             cleaned.append("-SendCutText=0")
+    has_tuning_profile = any(
+        t in ("-FrameRate", "-DynamicQualityMin") or t.startswith("-FrameRate=") or t.startswith("-DynamicQualityMin=")
+        for t in cleaned
+    )
+    if has_tuning_profile:
+        if not any(t == "-CompareFB" or t.startswith("-CompareFB=") for t in cleaned):
+            insert_at = cleaned.index("-FrameRate") + 2 if "-FrameRate" in cleaned and cleaned.index("-FrameRate") + 1 < len(cleaned) else len(cleaned)
+            cleaned[insert_at:insert_at] = ["-CompareFB", "1"]
+        if not any(t == "-VideoOutTime" or t.startswith("-VideoOutTime=") for t in cleaned):
+            insert_at = cleaned.index("-CompareFB") + 2 if "-CompareFB" in cleaned and cleaned.index("-CompareFB") + 1 < len(cleaned) else len(cleaned)
+            cleaned[insert_at:insert_at] = ["-VideoOutTime", "2"]
     return shlex.join(cleaned)
 
 def lock_geometry(cmd, geom="1920x1080"):
@@ -633,7 +726,9 @@ func (s *Service) monitorNetworkTick(timing *monitorTiming) {
 	if s.deps.Safety != nil {
 		s.deps.Safety.MonitorSafety()
 		timing.stage("safety")
-		s.deps.Safety.RecoverNetwork()
+		s.runUnderMonitorOpLock(func() {
+			s.deps.Safety.RecoverNetwork()
+		})
 		timing.stage("recovery")
 	}
 	if s.deps.Proxy != nil {
@@ -660,7 +755,7 @@ func (f *monitorLogFilter) shouldRecord(timing *monitorTiming, ready bool, ready
 	}
 	stateChanged := !f.initialized || timing.result != f.lastResult || readyChanged || ready != f.lastReady
 	slow := duration >= slowMonitorTickThreshold
-	anomaly := timing.result != "completed" && timing.result != "job_running"
+	anomaly := timing.result != "completed" && timing.result != "job_running" && timing.result != "vm_stopped"
 	f.initialized = true
 	f.lastResult = timing.result
 	f.lastReady = ready
@@ -668,12 +763,22 @@ func (f *monitorLogFilter) shouldRecord(timing *monitorTiming, ready bool, ready
 }
 
 // monitorLoop runs environment health polling and network/safety checks
-// sequentially on a single 5s schedule, eliminating dual-ticker s.op lock
-// contention and steady-state disk log churn.
+// sequentially on a single 5s schedule without holding s.op across slow
+// guest or public-network HTTP probes, and skips guest/attach work while
+// the VM is stopped.
 func (s *Service) monitorLoop(ctx context.Context) {
 	s.runUnifiedMonitor(ctx, 5*time.Second, func(timing *monitorTiming) bool {
 		readyChanged := s.monitorEnvironmentTick(timing)
 		if ctx.Err() != nil {
+			return readyChanged
+		}
+		switch timing.result {
+		case "vm_stopped":
+			if s.deps.Proxy != nil && !s.StorageRecoveryStatus().Required {
+				s.deps.Proxy.RefreshProxySubscriptions(s.LifetimeContext())
+			}
+			return readyChanged
+		case "job_running", "operation_lock_busy", "project_operations_waiting":
 			return readyChanged
 		}
 		if s.deps.Safety != nil {
@@ -694,7 +799,10 @@ func (s *Service) runUnifiedMonitor(ctx context.Context, interval time.Duration,
 		yielded := s.projectOperationWaiters > 0
 		acquired := !yielded && s.op.TryLock()
 		if acquired {
-			s.networkMonitorDone = make(chan struct{})
+			// Release s.op immediately after confirming no exclusive foreground
+			// operation holds it so slow network/guest probes never block s.op;
+			// mutating steps (such as initial Attach) acquire s.op briefly as needed.
+			s.op.Unlock()
 		}
 		s.mu.Unlock()
 
@@ -703,9 +811,6 @@ func (s *Service) runUnifiedMonitor(ctx context.Context, interval time.Duration,
 			skipped = 0
 			readyChanged = tick(timing)
 			s.mu.Lock()
-			s.op.Unlock()
-			close(s.networkMonitorDone)
-			s.networkMonitorDone = nil
 			ready := s.ready
 			s.mu.Unlock()
 			duration := time.Since(timing.started)

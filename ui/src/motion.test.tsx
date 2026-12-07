@@ -20,6 +20,7 @@ import {
   MotionRoot,
   type ReducedMotionMode,
   reducedMotionMode,
+  useGlassGlint,
   useReducedMotionActive,
 } from "./motion";
 
@@ -69,6 +70,21 @@ function installReducedMotionMedia(initialMatches: boolean): MockMediaQueryList 
 function MotionProbe({ mode }: { mode?: ReducedMotionMode }) {
   const active = useReducedMotionActive(mode);
   return <output data-testid="reduced-state">{active ? "reduced" : "animated"}</output>;
+}
+
+function GlassProbe() {
+  const glint = useGlassGlint(true);
+  return (
+    <button
+      type="button"
+      data-testid="glass-btn"
+      className="dh-glass-btn dh-glass-interactive relative"
+      {...glint}
+    >
+      <AnimatedPill layoutId="glass-pill" className="motion-pill--glass" />
+      液态按钮
+    </button>
+  );
 }
 
 describe("motion reduced-motion propagation", () => {
@@ -147,7 +163,7 @@ describe("MotionRoot single-engine tactile press", () => {
 
     render(
       <MotionRoot reducedMotion="never">
-        <button type="button" className="claude-spring-press">
+        <button type="button" className="dh-press">
           CSS按压按钮
         </button>
         <button type="button" className="inline-select-trigger">
@@ -257,5 +273,45 @@ describe("MotionRoot single-engine tactile press", () => {
     );
     expect(screen.getByText("内容 B")).toBeInTheDocument();
     expect(screen.queryByText("内容 A")).toBeNull();
+  });
+
+  it("supports motion-pill--glass, skips JS press on .dh-glass-interactive, and tracks mouse glint via useGlassGlint", () => {
+    installReducedMotionMedia(false);
+
+    const { container } = render(
+      <MotionRoot reducedMotion="never">
+        <GlassProbe />
+      </MotionRoot>,
+    );
+
+    const glassPill = container.querySelector('[data-pill-id="glass-pill"]');
+    expect(glassPill?.className).toContain("dh-glass-pill-active");
+
+    const glassBtn = screen.getByTestId("glass-btn");
+    vi.spyOn(glassBtn, "getBoundingClientRect").mockReturnValue({
+      width: 100,
+      height: 40,
+      top: 10,
+      left: 20,
+      right: 120,
+      bottom: 50,
+      x: 20,
+      y: 10,
+      toJSON: () => ({}),
+    });
+
+    // MotionRoot must skip CSS-animated Liquid Glass interactive buttons.
+    fireEvent.pointerDown(glassBtn, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(window);
+    expect(animateMock).not.toHaveBeenCalled();
+
+    // Fine pointer move writes --dh-glint-x/y/o; pointer leave clears --dh-glint-o.
+    fireEvent.pointerMove(glassBtn, { pointerType: "mouse", clientX: 70, clientY: 30 });
+    expect(glassBtn.style.getPropertyValue("--dh-glint-x")).toBe("50%");
+    expect(glassBtn.style.getPropertyValue("--dh-glint-y")).toBe("50%");
+    expect(glassBtn.style.getPropertyValue("--dh-glint-o")).toBe("1");
+
+    fireEvent.pointerLeave(glassBtn);
+    expect(glassBtn.style.getPropertyValue("--dh-glint-o")).toBe("0");
   });
 });

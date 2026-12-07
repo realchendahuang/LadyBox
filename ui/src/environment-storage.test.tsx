@@ -236,8 +236,7 @@ describe("EnvironmentStorage snapshots safety & restore lifecycle", () => {
 
   it("formats snapshot methods in natural Chinese and adapts size display across KB/MB/GB and CoW", async () => {
     expect(formatSnapshotMethod("apfs-clonefile")).toBe("秒级写时复制");
-    expect(formatSnapshotMethod("ficlone")).toBe("秒级写时复制");
-    expect(formatSnapshotMethod("reflink")).toBe("秒级写时复制");
+    expect(formatSnapshotMethod("apfs-clone")).toBe("秒级写时复制");
     expect(formatSnapshotMethod("sparse-copy")).toBe("完整副本");
     expect(formatSnapshotMethod("copy")).toBe("完整副本");
     expect(formatSnapshotSize(0, "apfs-clonefile")).toBe("写时复制 · 几乎不占额外空间");
@@ -409,7 +408,7 @@ describe("EnvironmentStorage snapshots safety & restore lifecycle", () => {
     mockApi.mockImplementation(async (method: string, path: string) => {
       if (method === "GET" && path === "/environment/resources") {
         return {
-          runtime: "lima",
+          runtime: "vz",
           running: true,
           automatic: true,
           memory_gib: 8,

@@ -1,5 +1,7 @@
 import json
+import os
 import socket
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -11,8 +13,14 @@ def _check_tcp(host, port):
         return
 
 
-def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, timeout=60):
+def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, timeout=60, headless=False):
+    if not headless:
+        headless = os.environ.get('CAGE_HEADLESS_VM') == '1' or '--headless' in sys.argv[1:]
     token = json.loads(Path(config_path).read_text())['token']
+    if headless:
+        if not token:
+            raise SystemExit('Browser control token missing in headless mode.')
+        return
     endpoints = endpoints or (
         ('tcp://127.0.0.1:15900', False),
         ('http://127.0.0.1:18500/health', True),
@@ -33,7 +41,7 @@ def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, time
                         raise ValueError('Browser is starting')
             return
         except (OSError, ValueError, urllib.error.URLError):
-            time.sleep(1)
+            time.sleep(0.08)
     raise SystemExit('Browser or display service did not become ready. Inspect the guest service logs and retry.')
 
 

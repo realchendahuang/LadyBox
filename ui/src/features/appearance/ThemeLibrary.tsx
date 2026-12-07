@@ -15,7 +15,13 @@ import {
 import { InlineSelect } from "../../inline-select";
 import { Modal } from "../../modal";
 import { AnimatePresence } from "../../motion";
-import { BTN_BASE, BTN_BASE_DANGER, BTN_DANGER, INPUT_BASE } from "../../panel-helpers";
+import {
+  BTN_BASE,
+  BTN_BASE_DANGER,
+  BTN_DANGER,
+  INPUT_BASE,
+  isImeComposing,
+} from "../../panel-helpers";
 import type { AppearanceUpdater } from "../../stores";
 
 const WINDOWS_RESERVED_BASENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -265,10 +271,13 @@ export function ThemeLibrary({
     });
 
   return (
-    <section className="theme-library mt-4 pt-4 border-t border-ds-hairline" aria-label="我的主题">
+    <section
+      className="theme-library mt-4 pt-4 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))]"
+      aria-label="我的主题"
+    >
       <div className="theme-library-heading flex justify-between items-center gap-3 flex-wrap mb-3">
         <div>
-          <h4 className="m-0 text-sm font-medium text-strong">我的主题</h4>
+          <h4 className="m-0 text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">我的主题</h4>
         </div>
         <div className="theme-file-actions flex gap-1.5">
           <button
@@ -277,7 +286,7 @@ export function ThemeLibrary({
             disabled={busy || saving}
             onClick={importFile}
           >
-            <Upload size={13} strokeWidth={1.65} aria-hidden="true" />
+            <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
             导入主题
           </button>
           <button
@@ -286,7 +295,7 @@ export function ThemeLibrary({
             disabled={busy}
             onClick={exportFile}
           >
-            <Download size={13} strokeWidth={1.65} aria-hidden="true" />
+            <Download size={13} strokeWidth={1.5} aria-hidden="true" />
             导出主题
           </button>
         </div>
@@ -335,10 +344,17 @@ export function ThemeLibrary({
         <input
           aria-label="主题名称"
           className={`${INPUT_BASE} h-control-md px-3 text-sm`}
-          placeholder="为当前配色命名"
+          placeholder="主题名称"
           value={name}
           maxLength={80}
           onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || isImeComposing(e)) return;
+            if (e.key === "Enter" && name.trim() && !busy && !saving) {
+              e.preventDefault();
+              void save(false);
+            }
+          }}
         />
         <button
           type="button"
@@ -404,8 +420,8 @@ export function ThemeLibrary({
               </>
             }
           >
-            <div className="modal-body">
-              <p>确定删除主题「{pendingDelete.item.name}」吗？当前正在使用的配色会保留。</p>
+            <div className="modal-body tn-prose-cjk">
+              <p>确定删除「{pendingDelete.item.name}」吗？</p>
             </div>
           </Modal>
         )}

@@ -271,7 +271,7 @@ func (store CacheStore) List() ([]CachedSelection, error) {
 }
 
 // Release runs after the native owner has checked the current OS selection and
-// its in-flight readers. A Windows sharing violation keeps the receipt for retry.
+// its in-flight readers.
 func (store CacheStore) Release(id string) error {
 	unlock, err := store.lock()
 	if err != nil {

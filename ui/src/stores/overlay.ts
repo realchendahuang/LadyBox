@@ -34,6 +34,8 @@ export interface QuittingDialogState {
   error: string;
 }
 
+export type SafetyCenterTab = "overview" | "checks";
+
 export interface OverlayStoreState {
   toast: string;
   dialog: ConfirmDialogState | null;
@@ -41,6 +43,7 @@ export interface OverlayStoreState {
   transfer: TransferDialogState | null;
   details: boolean;
   safetyOpen: boolean;
+  safetyTab: SafetyCenterTab;
   quitting: QuittingDialogState | null;
 
   notify: (message: string) => void;
@@ -55,6 +58,8 @@ export interface OverlayStoreState {
   closeTransfer: () => void;
   setDetails: (open: boolean) => void;
   setSafetyOpen: (open: boolean) => void;
+  setSafetyTab: (tab: SafetyCenterTab) => void;
+  openSafetyCenter: (tab?: SafetyCenterTab) => void;
   setQuitting: (quitting: QuittingDialogState | null) => void;
   reset: () => void;
 }
@@ -66,6 +71,7 @@ export const useOverlayStore = create<OverlayStoreState>()((set, get) => ({
   transfer: null,
   details: false,
   safetyOpen: false,
+  safetyTab: "overview",
   quitting: null,
 
   notify: (toast) => set({ toast }),
@@ -120,7 +126,13 @@ export const useOverlayStore = create<OverlayStoreState>()((set, get) => ({
   closeTransfer: () => set({ transfer: null }),
 
   setDetails: (details) => set({ details }),
-  setSafetyOpen: (safetyOpen) => set({ safetyOpen }),
+  setSafetyOpen: (safetyOpen) =>
+    set((state) => ({
+      safetyOpen,
+      safetyTab: safetyOpen ? state.safetyTab : "overview",
+    })),
+  setSafetyTab: (safetyTab) => set({ safetyTab }),
+  openSafetyCenter: (tab = "overview") => set({ safetyOpen: true, safetyTab: tab }),
   setQuitting: (quitting) => set({ quitting }),
 
   reset: () => {
@@ -132,6 +144,7 @@ export const useOverlayStore = create<OverlayStoreState>()((set, get) => ({
       transfer: null,
       details: false,
       safetyOpen: false,
+      safetyTab: "overview",
       quitting: null,
     });
     previous?.resolve(false);

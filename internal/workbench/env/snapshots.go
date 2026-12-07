@@ -26,6 +26,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/vm"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -108,8 +109,8 @@ func (s *Service) legacySnapshotsRootDir() string {
 }
 
 // snapshotsRootDir stores new snapshots on the same physical volume as state so
-// APFS clonefile / Linux FICLONE work even after migrating VM storage to
-// another drive. Existing snapshots under profile/snapshots remain readable.
+// APFS clonefile works even after migrating VM storage to another drive.
+// Existing snapshots under profile/snapshots remain readable.
 func (s *Service) snapshotsRootDir() string {
 	legacy := s.legacySnapshotsRootDir()
 	stateAnchor := filepath.Join(s.profile, "state")
@@ -392,21 +393,7 @@ func (s *Service) handleCreateSnapshot(c *gin.Context) {
 		return
 	}
 
-	isQCOW2, err := cowdisk.IsQCOW2(diskPath)
-	if err != nil {
-		if s.log != nil {
-			s.log.Error("inspect userdata disk format failed", slog.Any("err", err))
-		}
-		core.AbortError(c, http.StatusInternalServerError, "无法检测 userdata 磁盘格式，请重试")
-		return
-	}
-
 	running := s.IsVMRunning()
-	if running && isQCOW2 {
-		core.AbortErrorCode(c, http.StatusConflict, "snapshot_requires_stop", "当前环境使用 qcow2 磁盘，不支持在运行中创建热快照，请先停止隔离环境后再创建快照")
-		return
-	}
-
 	if running {
 		lease, _, lockErr := cage.AcquireStorageUse(s.profile)
 		if lockErr != nil {
@@ -524,12 +511,16 @@ func (s *Service) handleRestoreSnapshot(c *gin.Context) {
 		wasRunning := s.IsVMRunning()
 		if wasRunning {
 			s.SetMessage("正在安全停止环境以准备回滚快照…")
-			if err := s.StopEnvironment(); err != nil {
+			if err := s.StopEnvironmentCold(); err != nil {
 				if s.log != nil {
 					s.log.Error("stop environment before snapshot restore failed", slog.Any("err", err))
 				}
 				return errors.New("停止环境失败，未修改现有磁盘，请稍后重试")
 			}
+		} else if instDir := s.InstanceDir(); instDir != "" {
+			// Discard any saved VZ suspend state so restoring userdata never resumes stale ext4 buffers.
+			_ = os.Remove(filepath.Join(instDir, vzengine.SuspendStateFile))
+			_ = os.Remove(filepath.Join(instDir, vzengine.SuspendMetaFile))
 		}
 
 		exLock, err := acquireExclusiveStorageLock(s.profile)
@@ -592,7 +583,7 @@ func (s *Service) handleRestoreSnapshot(c *gin.Context) {
 			}
 			return errors.New("替换磁盘失败，现有磁盘未受影响，请确认磁盘未被占用后重试")
 		}
-		// Release the exclusive storage lock before restarting the VM so Lima/cage
+		// Release the exclusive storage lock before restarting the VM so vzengine/cage
 		// can acquire its shared storage lease cleanly.
 		unlock()
 

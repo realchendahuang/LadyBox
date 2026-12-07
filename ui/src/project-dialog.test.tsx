@@ -8,6 +8,7 @@ import { useOverlayStore } from "./stores";
 
 const mockApi = vi.fn();
 const mockNative = vi.fn();
+let mockNativeAvailable = false;
 
 vi.mock("./api", () => ({
   ApiError: class ApiError extends Error {},
@@ -20,13 +21,14 @@ vi.mock("./api", () => ({
   },
   unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
   native: (...args: unknown[]) => mockNative(...args),
-  nativeAvailable: () => false,
+  nativeAvailable: () => mockNativeAvailable,
 }));
 
 describe("ProjectDialog", () => {
   afterEach(() => {
     mockApi.mockReset();
     mockNative.mockReset();
+    mockNativeAvailable = false;
     useOverlayStore.getState().reset();
   });
 
@@ -124,6 +126,16 @@ describe("ProjectDialog", () => {
 
     expect(screen.getByRole("list", { name: "已绑定文件夹" })).toHaveTextContent("/work/demo");
     expect(screen.getByRole("button", { name: "移除文件夹 demo" })).toBeInTheDocument();
+
+    const nameInput = screen.getByLabelText("项目名称");
+    const imeEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    nameInput.dispatchEvent(imeEnter);
+    expect(imeEnter.defaultPrevented).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
     await waitFor(() => {
@@ -359,9 +371,9 @@ describe("ProjectDialog", () => {
     fireEvent.change(folderInput, { target: { value: "/projects/new-repo" } });
     fireEvent.blur(folderInput);
 
-    const overrideBtn = await screen.findByRole("button", { name: "写入独立 Git 身份" });
+    const overrideBtn = await screen.findByRole("button", { name: "写入虚拟 Git 身份" });
     // Clearing Git name disables override button
-    const gitNameInput = screen.getByLabelText("独立 Git 姓名");
+    const gitNameInput = screen.getByLabelText("虚拟 Git 姓名");
     fireEvent.change(gitNameInput, { target: { value: "   " } });
     expect(overrideBtn).toBeDisabled();
     fireEvent.change(gitNameInput, { target: { value: "Developer" } });
@@ -407,7 +419,45 @@ describe("ProjectDialog", () => {
     );
 
     expect(screen.getByLabelText("项目名称")).toHaveValue("dropped-app");
+    expect(screen.getByRole("list", { name: "已绑定文件夹" })).toHaveTextContent(
+      "/Users/demo/dropped-app",
+    );
     expect(await screen.findByText(/另有 2 项/)).toBeInTheDocument();
+  });
+
+  it("shows minimal local folder canvas in native mode and lets users pick via native chooser or toggle manual path input", async () => {
+    mockNativeAvailable = true;
+    mockNative.mockResolvedValueOnce("/Users/demo/native-app");
+    mockApi.mockResolvedValue({});
+
+    const client = createAppQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ProjectDialog
+          status={{ workspace: "", ready: true, project_groups: [] }}
+          initialAction="create"
+          onClose={vi.fn()}
+          onOpened={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Native create mode hides manual path input by default and shows centered picker canvas
+    expect(screen.queryByLabelText("添加文件夹")).toBeNull();
+    const pickBtn = screen.getByRole("button", { name: /在此电脑上添加文件夹/ });
+    fireEvent.click(pickBtn);
+
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("chooseFolder");
+      expect(screen.getByLabelText("项目名称")).toHaveValue("native-app");
+      expect(screen.getByRole("list", { name: "已绑定文件夹" })).toHaveTextContent(
+        "/Users/demo/native-app",
+      );
+    });
+
+    expect(screen.getByRole("button", { name: "继续添加文件夹" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "手动输入路径" }));
+    expect(screen.getByLabelText("添加文件夹")).toBeInTheDocument();
   });
 
   it("hides disabled radio list and add button when opened directly with initialAction=remove", () => {

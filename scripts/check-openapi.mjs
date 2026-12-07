@@ -5,8 +5,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const buildTags =
-  "yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell";
 const normalize = (text) => text.replace(/\r\n/g, "\n");
 
 const tempDir = mkdtempSync(join(tmpdir(), "ladybox-openapi-check-"));
@@ -19,8 +17,6 @@ try {
     goBin,
     [
       "test",
-      "-tags",
-      buildTags,
       "./internal/workbench",
       "-run",
       "^TestOpenAPI31CompletenessAndExport$",
@@ -38,7 +34,7 @@ try {
     throw new Error(
       `ui/openapi.json is out of sync with internal/workbench.\n` +
         `Regenerate with:\n` +
-        `  CAGE_EXPORT_OPENAPI=ui/openapi.json go test -tags ${buildTags} ./internal/workbench -run '^TestOpenAPI31CompletenessAndExport$' && npm run --prefix ui api:gen`,
+        `  CAGE_EXPORT_OPENAPI=ui/openapi.json go test ./internal/workbench -run '^TestOpenAPI31CompletenessAndExport$' && npm run --prefix ui api:gen`,
     );
   }
 

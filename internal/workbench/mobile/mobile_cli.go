@@ -61,6 +61,15 @@ func (s *Service) prepareMobileLaunch(record *core.MobileRecord) (core.ClaudeSel
 	if !s.isReadyAndOpen() || s.deps.Runtime == nil || !s.deps.Runtime.IsVMRunning() || busy {
 		return core.ClaudeSelection{}, "", empty, core.ErrTerminalNotReady
 	}
+	if s.deps.Providers != nil {
+		if activeProv := s.deps.Providers.ActiveProvider(); activeProv.Active {
+			label := activeProv.Name
+			if label == "" {
+				label = activeProv.ID
+			}
+			return core.ClaudeSelection{}, "", empty, errors.New("当前正在使用自定义模型供应商（" + label + "），手机端会话暂不支持直接调度自定义供应商；为防止误消耗官方订阅额度或触发跨出口风险，请先切回官方 Claude 订阅后再发起对话")
+		}
+	}
 	if s.deps.Projects == nil {
 		return core.ClaudeSelection{}, "", empty, core.ErrTerminalNotReady
 	}

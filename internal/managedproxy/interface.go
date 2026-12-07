@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
@@ -17,15 +16,6 @@ import (
 // PhysicalInterface uses the system's preferred reachable IPv4 hardware port.
 // A route through utun is not a physical uplink, even when it is the default.
 func PhysicalInterface(ctx context.Context) (string, error) {
-	if runtime.GOOS == "windows" {
-		return windowsPhysicalInterface(ctx)
-	}
-	if runtime.GOOS == "linux" {
-		return linuxPhysicalInterface(ctx)
-	}
-	if runtime.GOOS != "darwin" {
-		return "", errors.New("物理网卡识别当前支持 macOS")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	hardware, err := exec.CommandContext(ctx, "/usr/sbin/networksetup", "-listallhardwareports").Output()

@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +26,7 @@ import (
 // The password is made in the VM, on first use, never in the base: every VM
 // is a copy of the base disk, and one VM knowing another's password could
 // log into it through the host's loopback, which every VM reaches. The file
-// is named after the hostname, which Lima sets per VM.
+// is named after the hostname set per VM.
 const codePrep = `
 command -v code-server >/dev/null 2>&1 || { echo missing; exit 0; }
 cfg="$HOME/.config/code-server/agent-vm-$(hostname).yaml"
@@ -106,9 +105,7 @@ func hostPortOpen(p int) bool {
 // then, in a window of its own.
 func (s *start) codeSay(port int, pw, note string) {
 	body := fmt.Sprintf("  Address:   http://%s:%d/\n  Password:  %s\n", codeHost(s.name), port, pw)
-	if runtime.GOOS == "darwin" {
-		body += fmt.Sprintf("\nIf Safari does not open it: http://127.0.0.1:%d/ in a private window kept for this editor, so pages from other VMs never get its cookie.\n", port)
-	}
+	body += fmt.Sprintf("\nIf Safari does not open it: http://127.0.0.1:%d/ in a private window kept for this editor, so pages from other VMs never get its cookie.\n", port)
 	if note != "" {
 		body += "\n" + note + "\n"
 	}

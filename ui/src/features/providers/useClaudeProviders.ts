@@ -10,6 +10,7 @@ import type {
   ClaudeProviderDraft,
   ClaudeProviderMutationResponse,
   ClaudeProviderRecord,
+  ClaudeProviderSwitchModelResponse,
   ClaudeProvidersState,
   ClaudeProviderTestRequest,
   ClaudeProviderTestResult,
@@ -52,6 +53,9 @@ export function buildProviderUpsertRequest(
     small_fast_model: draft.small_fast_model || undefined,
     disable_nonessential_traffic: draft.disable_nonessential_traffic,
     ...(draft.extra_env !== undefined ? { extra_env: draft.extra_env } : {}),
+    ...(draft.cached_models && draft.cached_models.length > 0
+      ? { cached_models: draft.cached_models }
+      : {}),
   };
 }
 
@@ -176,9 +180,7 @@ export function useClaudeProviders(enabled = true, options?: UseClaudeProvidersO
         await Promise.all([
           activeQueryClient.invalidateQueries({ queryKey: queryKeys.providers.all() }),
           activeQueryClient.invalidateQueries({ queryKey: queryKeys.ide.all() }),
-          ...(res?.bridge_restarted
-            ? [activeQueryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() })]
-            : []),
+          activeQueryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() }),
         ]);
       },
     },
@@ -243,6 +245,32 @@ export function useClaudeProviders(enabled = true, options?: UseClaudeProvidersO
       onSuccess: async () => {
         if (mountedRef.current) setActivationWarning("");
         await syncAfterActivationChange();
+      },
+    },
+    activeQueryClient,
+  );
+
+  // Zero-restart model hot-switch: updates HostBridge override & guest env WITHOUT invalidating IDE iframe pool.
+  const switchModelMutation = useMutation<
+    ClaudeProviderSwitchModelResponse,
+    Error,
+    { id: string; model: string }
+  >(
+    {
+      mutationFn: async ({ id, model }) =>
+        unwrapApi(
+          apiClient.POST("/api/providers/{id}/model", {
+            params: { path: { id } },
+            body: { model },
+          }),
+          `/providers/${encodeURIComponent(id)}/model`,
+          "POST",
+        ),
+      onSuccess: async () => {
+        await Promise.all([
+          activeQueryClient.invalidateQueries({ queryKey: queryKeys.providers.all() }),
+          activeQueryClient.invalidateQueries({ queryKey: queryKeys.ide.status() }),
+        ]);
       },
     },
     activeQueryClient,
@@ -335,6 +363,7 @@ export function useClaudeProviders(enabled = true, options?: UseClaudeProvidersO
   const { mutateAsync: deleteMutateAsync } = deleteMutation;
   const { mutateAsync: activateMutateAsync } = activateMutation;
   const { mutateAsync: deactivateMutateAsync } = deactivateMutation;
+  const { mutateAsync: switchModelMutateAsync } = switchModelMutation;
   const { mutateAsync: testSavedMutateAsync } = testSavedMutation;
   const { mutateAsync: testDraftMutateAsync } = testDraftMutation;
 
@@ -381,6 +410,12 @@ export function useClaudeProviders(enabled = true, options?: UseClaudeProvidersO
 
   const deactivateProvider = useCallback(() => deactivateMutateAsync(), [deactivateMutateAsync]);
 
+  const switchProviderModel = useCallback(
+    (id: string, model: string): Promise<ClaudeProviderSwitchModelResponse> =>
+      switchModelMutateAsync({ id, model }),
+    [switchModelMutateAsync],
+  );
+
   const testSavedProvider = useCallback(
     (id: string, signal?: AbortSignal) => testSavedMutateAsync({ id, signal }),
     [testSavedMutateAsync],
@@ -400,6 +435,7 @@ export function useClaudeProviders(enabled = true, options?: UseClaudeProvidersO
     activationWarning,
     clearActivationWarning,
     activating: activateMutation.isPending || deactivateMutation.isPending,
+    switchingModel: switchModelMutation.isPending,
     refresh,
     createProvider,
     updateProvider,
@@ -407,6 +443,7 @@ export function useClaudeProviders(enabled = true, options?: UseClaudeProvidersO
     activateProvider,
     activateProviderWithResult,
     deactivateProvider,
+    switchProviderModel,
     testSavedProvider,
     testDraftProvider,
   };

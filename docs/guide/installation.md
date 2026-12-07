@@ -1,31 +1,27 @@
 ---
 title: 安装与首次启动
-description: 安装适合本机平台的 LadyBox，确认存储目录后直接一键启动 Debian 13 隔离环境，并按需接入模型供应商或配置代理。
+description: 在 Apple Silicon Mac 上安装 LadyBox，确认存储目录后直接一键启动 Debian 13 ARM64 隔离环境，并按需接入模型供应商或配置代理。
 group: 开始使用
 order: 1
-keywords: 下载 安装 隔离环境 macOS Windows Linux Debian Apple Silicon WHPX KVM 镜像 继续安装 模型供应商 Magpie code-server 热插拔
+keywords: 下载 安装 隔离环境 macOS Debian Apple Silicon Virtualization 镜像 继续安装 模型供应商 Magpie code-server 热插拔
 ---
 ## 选择安装包
 
-从[官网下载区](https://realchendahuang.github.io/#download)选择平台，公开附件、签名说明与 `SHA256SUMS` 校验清单以 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 为准。源码压缩包用于开发构建，不可直接作为安装包运行。
+从[官网下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 Apple Silicon macOS 安装包（`LadyBox-<版本>-macos-arm64.dmg`）与 `SHA256SUMS` 校验清单。源码压缩包用于开发构建，不可直接作为安装包运行。
 
 | 平台 | 要求与安装方式 |
 | --- | --- |
-| macOS | Apple Silicon、macOS 14+。打开 `.dmg`，将 **LadyBox** 拖入「应用程序」后从 `/Applications/LadyBox.app` 启动（源码本机安装位于 `~/Applications/LadyBox.app`）。Intel Mac 暂不支持。 |
-| Windows | Windows 10 22H2 / 11 x64。运行 `.exe` 安装器（默认安装至 `D:\LadyBox` 或 `%LOCALAPPDATA%\Programs\LadyBox`），启用「Windows 虚拟机监控程序平台」并按提示重启。未签名预览包会明确标注。 |
-| Linux | Debian 12 / Ubuntu 22.04 / 24.04 x86_64。启用 KVM 并确保当前用户可读写 `/dev/kvm`，运行 `sudo apt install ./LadyBox-<版本>-linux-amd64.deb` 补齐应用依赖（系统包名 `claude-cage`，CLI 命令 `/usr/bin/ladybox`），再从应用菜单启动。 |
+| macOS（Apple Silicon） | Apple Silicon（`arm64`）、macOS 14+。打开 `.dmg`，将 **LadyBox** 拖入「应用程序」后从 `/Applications/LadyBox.app` 启动（源码本机安装位于 `~/Applications/LadyBox.app`）。不支持 Intel Mac、Windows 或 Linux 桌面宿主。 |
 
-Windows ARM64 和 Linux ARM64 暂不支持。三端平台细节分别见 [Windows 指南](https://github.com/realchendahuang/LadyBox/blob/main/docs/windows.md) 与 [Linux 指南](https://github.com/realchendahuang/LadyBox/blob/main/docs/linux.md)。
-
-三个桌面平台统一运行预烘焙的精简 **Debian 13（`trixie`）** 隔离环境（macOS 为 `arm64`，Windows / Linux 为 `amd64`），详见 [Debian 13 隔离环境](guest-systems.md)。
+LadyBox 基于 Apple `Virtualization.framework` 运行预烘焙的精简 **Debian 13（`trixie`）ARM64** 隔离环境，详见 [Debian 13 隔离环境](guest-systems.md)。
 
 ## 初始化存储位置
 
-首次打开 LadyBox 时，默认存储位置为 `~/.ladybox/state`（macOS 与 Linux）；Windows 若希望与程序目录分开存放，可在启动环境前点击「选择存储位置」（或进入「设置 → 资源与存储」）修改为本地其他磁盘上的专用空文件夹（例如 `D:\LadyBoxData`）并保存。
+首次打开 LadyBox 时，默认存储位置为 `~/.ladybox/state`；如果希望将镜像下载缓存与虚拟磁盘放在其他本地或外接 APFS 卷，可在启动环境前点击「选择存储位置」（或进入「设置 → 资源与存储」）修改为专用空文件夹并保存。
 
 系统镜像、镜像下载缓存与持久化虚拟磁盘统一存放在所选存储目录中；配置与本地凭据保存在用户主目录的 `~/.ladybox/`。更新、重装与卸载应用均保留这些数据，请勿手动删除。
 
-请选择支持私有文件权限与稀疏文件的本地磁盘：Windows 使用 NTFS，Linux 使用 ext4 / XFS / Btrfs，macOS 使用已启用所有权的 APFS 卷（外接盘需在 Finder「显示简介」中取消勾选「忽略此宗卷的所有权」）。不要选择磁盘根目录、网络盘、已有项目目录或程序安装目录。已有环境如需换盘，请按[迁移环境到另一块磁盘](maintenance.md#迁移环境到另一块磁盘)操作。
+请选择支持私有文件权限、稀疏文件与写时复制的已启用所有权 APFS 卷（外接盘需在 Finder「显示简介」中取消勾选「忽略此宗卷的所有权」）。不要选择磁盘根目录、网络盘、已有项目目录或程序安装目录。已有环境如需换盘，请按[迁移环境到另一块磁盘](maintenance.md#迁移环境到另一块磁盘)操作。
 
 ## 一键启动隔离环境与按需配置代理
 
@@ -49,14 +45,9 @@ LadyBox 不强制要求先配置代理才能启动环境。安装后可直接启
 
 固定摘要的镜像与工具包在剩余体积达到 8 MB 时支持最多 4 连接分段下载，收齐后统一校验完整摘要。下载中断时保留已有进度，点击「继续安装」即可续传；若校验失败或服务器不支持断点续传，会自动重新下载。切勿通过清空 `~/.ladybox` 来处理下载中断。
 
-<figure class="guide-shot">
-  <a href="../../www/public/docs/screenshots/windows-native-download.png" target="_blank" rel="noopener" aria-label="查看原图：Windows 原生应用首次下载镜像的进度"><img src="../../www/public/docs/screenshots/windows-native-download.png" alt="Windows 原生应用首次下载镜像的进度" width="750" height="320" loading="lazy" decoding="async" /></a>
-  <figcaption>Windows 原生应用首次下载镜像的进度。截图版本：0.1.5-alpha.2（测试构建） · Windows 11 x64 原生应用 · 2026-11-06。<a href="../../www/public/docs/screenshots/windows-native-download.png" target="_blank" rel="noopener">查看原图（750 × 320） ↗</a></figcaption>
-</figure>
-
 ## 完成第一项工作
 
-点击左侧「项目」旁的加号添加本机目录（macOS 支持 16 槽位原生 VirtioFS 零重启热插拔与父目录复用），确认前置 Git 隐私体检无误后即可在默认的无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区（按 `⌘⇧E` / `Ctrl+Shift+E` 可一键切换完整 IDE）或经典终端中开展工作。准备使用 Claude Code 时可任选以下方式，无需强制同时备齐官方订阅与外网代理：
+点击左侧「项目」旁的加号添加本机目录（支持 16 槽位原生 VirtioFS 零重启热插拔与父目录复用），确认前置 Git 隐私体检无误后即可在默认的无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区（按 `⌘⇧E` 可一键切换完整 IDE）或经典终端中开展工作。准备使用 Claude Code 时可任选以下方式，无需强制同时备齐官方订阅与外网代理：
 
 - **使用自定义模型供应商**：前往「设置 → 模型供应商」，启用 **Magpie 本机路由**免外网代理直连本机网关，或配置 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设接口；真实密钥仅保存于宿主机并通过单端口安全桥接转发，与官方订阅账号物理隔离。详见[模型供应商](settings.md#模型供应商)。
 - **使用官方 Claude 订阅**：按提示在「设置 → 网络与代理」应用代理节点并通过联网检查，再在双栏工作区或新建 Claude 终端中完成官方授权。

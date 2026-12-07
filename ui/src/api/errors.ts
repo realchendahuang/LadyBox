@@ -8,12 +8,14 @@ export class WorkbenchUnreachable extends Error {
 export class ApiError extends Error {
   readonly status: number;
   readonly recovery: string;
+  readonly code: string;
 
-  constructor(message: string, status: number, recovery = "", options?: ErrorOptions) {
+  constructor(message: string, status: number, recovery = "", options?: ErrorOptions, code = "") {
     super(message, options);
     this.name = "ApiError";
     this.status = status;
     this.recovery = recovery;
+    this.code = code;
   }
 }
 
@@ -71,7 +73,9 @@ export function operationName(path = "", method = "GET"): string {
   if (path.startsWith("/projects/remove")) return "移除项目";
   if (path.startsWith("/projects/save")) return "保存项目配置";
   if (path.startsWith("/projects/git-scan")) return "扫描项目 Git 安全风险";
-  if (path.startsWith("/projects/git-override")) return "写入项目独立 Git 身份";
+  if (path.startsWith("/projects/git-override")) {
+    return method === "DELETE" ? "清除隔离环境虚拟 Git 身份" : "写入隔离环境虚拟 Git 身份";
+  }
   if (path.startsWith("/projects")) return "连接项目目录";
   if (path.startsWith("/terminals")) return "连接终端";
   if (path === "/start") return "启动环境";
@@ -92,7 +96,7 @@ const HTTP_STATUS_REASONS: Record<number, string> = {
   502: "后台未能连接环境内的服务。请确认环境已启动，再检查环境组件状态。",
   503: "后台服务尚未就绪或正在重启。请等待连接恢复后再操作。",
   504: "等待后台响应超时。请检查环境负载，恢复连接后核对操作是否已生效。",
-  507: "磁盘可用空间不足。请先在「设置 → 资源与存储」清理缓存或释放磁盘空间后重试。",
+  507: "磁盘可用空间不足。请先在「设置 → 维护与诊断」清理缓存，或在「设置 → 资源与存储」释放空间后重试。",
 };
 
 function isReadableChineseText(text: string): boolean {
@@ -135,7 +139,7 @@ export function httpErrorMessage(
   method = "GET",
 ): string {
   // Proxy HTML pages, stack traces and untranslated runtime errors are not UI
-  // explanations. Preserve short Chinese messages supplied by Lady Box itself.
+  // explanations. Preserve short Chinese messages supplied by LadyBox itself.
   const message = text.trim();
   if (contentType.startsWith("text/plain") && isReadableChineseText(message)) {
     return message;

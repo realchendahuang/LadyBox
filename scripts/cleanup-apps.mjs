@@ -27,6 +27,10 @@ function isCage(bundle) {
 function inUse(bundle) {
   const files = [
     "Contents/MacOS/Cage",
+    "Contents/Frameworks/LadyBox Helper.app/Contents/MacOS/LadyBox Helper",
+    "Contents/Frameworks/LadyBox Helper (GPU).app/Contents/MacOS/LadyBox Helper (GPU)",
+    "Contents/Frameworks/LadyBox Helper (Plugin).app/Contents/MacOS/LadyBox Helper (Plugin)",
+    "Contents/Frameworks/LadyBox Helper (Renderer).app/Contents/MacOS/LadyBox Helper (Renderer)",
     "Contents/Resources/cage",
     "Contents/Resources/mihomo",
     "Contents/Resources/CageUpdateInstaller",

@@ -14,9 +14,7 @@ import (
 )
 
 // RecoverStorageRequest represents POST /api/environment/storage/recover.
-type RecoverStorageRequest struct {
-	Repair bool `json:"repair"`
-}
+type RecoverStorageRequest struct{}
 
 // MoveStorageRequest represents POST /api/environment/storage.
 type MoveStorageRequest struct {
@@ -78,7 +76,7 @@ func (s *Service) StorageRecoveryStatus() core.StorageRecoveryView {
 func (s *Service) RequireStorageReady() error {
 	state := s.StorageRecoveryStatus()
 	if state.Required {
-		return fmt.Errorf("环境存储待恢复，请在设置中恢复后继续。%s", state.Error)
+		return fmt.Errorf("环境存储待恢复，请在「设置 → 资源与存储」中恢复后继续。%s", state.Error)
 	}
 	return nil
 }
@@ -136,29 +134,11 @@ func (s *Service) handleGetStorage(c *gin.Context) {
 	}
 	location, err := cage.GetStorageLocation(s.profile)
 	if err != nil {
-		if errors.Is(err, cage.ErrStorageRuntimeRecovery) {
-			_ = s.FailStorageRecovery(err)
-			recovery := s.StorageRecoveryStatus()
-			c.JSON(http.StatusOK, EnvironmentStorageResponse{Recovery: &recovery})
-			return
-		}
 		core.RequestError(c, s.log, err)
 		return
 	}
-	suggested := ""
-	if !location.Custom && !location.HasEnvironment {
-		initialization, err := s.initializationState()
-		if err != nil {
-			core.RequestError(c, s.log, err)
-			return
-		}
-		if initialization.Required && !initialization.Started && !initialization.Prepared {
-			suggested = cage.InitialStorageDirectory(s.exe)
-		}
-	}
 	c.JSON(http.StatusOK, EnvironmentStorageResponse{
-		StorageLocation:    location,
-		SuggestedDirectory: suggested,
+		StorageLocation: location,
 	})
 }
 
@@ -194,14 +174,9 @@ func (s *Service) handlePostStorage(c *gin.Context) {
 			}
 		}
 		s.SetMessage("正在检查环境存储…")
-		_, err = cage.MoveStorageWithRuntime(s.OperationContext(), s.profile, input.Directory, current, nil, func(copied, total int64) {
+		_, err = cage.MoveStorage(s.OperationContext(), s.profile, input.Directory, current, func(copied, total int64) {
 			s.SetMessage(fmt.Sprintf("正在迁移环境数据 · %.1f / %.1f GiB", float64(copied)/(1<<30), float64(total)/(1<<30)))
 		})
-		if err != nil {
-			if _, recoveryErr := cage.GetStorageLocation(s.profile); errors.Is(recoveryErr, cage.ErrStorageRuntimeRecovery) {
-				return s.FailStorageRecovery(err)
-			}
-		}
 		if errors.Is(err, os.ErrPermission) {
 			return errors.New("无法写入所选存储目录。请在当前页面选择有写入权限的本地文件夹后重试，已有数据已保留")
 		}

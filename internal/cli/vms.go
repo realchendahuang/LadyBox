@@ -49,7 +49,7 @@ func (e *app) target(ctx context.Context, verb string, args []string) (name stri
 		fmt.Fprintf(e.io.Stderr, "Error: no such VM: %s\n", name)
 		fmt.Fprintf(e.io.Stderr, "Run '%s list' to see existing VMs.\n", Command)
 	default:
-		fmt.Fprintf(e.io.Stderr, "Error: could not query Lima: %v\n", err)
+		fmt.Fprintf(e.io.Stderr, "Error: could not query VM backend: %v\n", err)
 	}
 	return "", 1
 }
@@ -61,17 +61,15 @@ func (e *app) stopCmd(ctx context.Context, args []string) int {
 	}
 	fmt.Fprintf(e.io.Stdout, "Stopping VM '%s'...\n", name)
 	if !e.stopVM(ctx, name) {
-		fmt.Fprintf(e.io.Stderr, "Error: VM '%s' is still running, or Lima cannot say. See '%s list'.\n", name, Command)
+		fmt.Fprintf(e.io.Stderr, "Error: VM '%s' is still running, or its status cannot be read. See '%s list'.\n", name, Command)
 		return 1
 	}
 	fmt.Fprintln(e.io.Stdout, "VM stopped.")
 	return 0
 }
 
-// startVM starts name on b. Lima's hostagent outlives the command, so a start
-// that fails (the VM never came up) would leave it running, cut off: it is
-// stopped. Not after an interrupt: that start goes on in the background, as
-// limactl's does, and the next command finds the VM up.
+// startVM starts name on b. If starting fails before context cancellation,
+// ensure the VM is stopped cleanly.
 func (e *app) startVM(ctx context.Context, b vm.Backend, name string, log io.Writer) error {
 	err := b.Start(ctx, name, log)
 	if err != nil && ctx.Err() == nil {
@@ -142,7 +140,7 @@ func (e *app) destroyAllCmd(ctx context.Context, args []string) int {
 	}
 	vms, err := e.agentVMs(ctx)
 	if err != nil {
-		fmt.Fprintf(e.io.Stderr, "Error: could not query Lima: %v\n", err)
+		fmt.Fprintf(e.io.Stderr, "Error: could not query VM backend: %v\n", err)
 		return 1
 	}
 	if len(vms) == 0 {
@@ -213,11 +211,8 @@ func (e *app) listCmd(ctx context.Context, args []string) int {
 	}
 	vms, err := e.lookVMs(ctx)
 	if err != nil {
-		fmt.Fprintf(e.io.Stderr, "Error: could not query Lima: %v\n", err)
+		fmt.Fprintf(e.io.Stderr, "Error: could not query VM backend: %v\n", err)
 		return 1
-	}
-	if old, from := e.unmovedOld(); len(old) > 0 {
-		fmt.Fprintf(e.io.Stderr, "%d VM(s) of agent-vm 0.2 in %s are not listed: the next command that starts a VM offers to move them.\n", len(old), from)
 	}
 	if len(vms) == 0 {
 		fmt.Fprintln(e.io.Stdout, "  (no VMs)")
@@ -239,7 +234,7 @@ func (e *app) listCmd(ctx context.Context, args []string) int {
 	return 0
 }
 
-// table is Lima's `limactl list` table, every column shown.
+// table formats the VM list table, every column shown.
 func table(vms []*vm.Instance) string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 4, 8, 4, ' ', 0)

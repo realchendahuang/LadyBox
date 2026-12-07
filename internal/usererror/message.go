@@ -13,7 +13,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"syscall"
 	"unicode"
@@ -49,7 +48,7 @@ func Display(action string, cause error, next string) error {
 		return nil
 	}
 	switch cause.(type) {
-	case *fs.PathError, *os.SyscallError, syscall.Errno, *exec.ExitError, net.Error:
+	case *fs.PathError, *os.SyscallError, syscall.Errno, *exec.ExitError, interface{ ExitCode() int }, net.Error:
 		return Wrap(action, cause, next)
 	}
 	if strings.IndexFunc(cause.Error(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
@@ -88,7 +87,7 @@ func Reason(err error) string {
 		return "系统拒绝访问所需文件或目录"
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
 		return "所需文件或程序不存在"
-	case errors.Is(err, syscall.ENOSPC) || runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(112)) || errors.Is(err, syscall.Errno(39))):
+	case errors.Is(err, syscall.ENOSPC):
 		return "磁盘剩余空间不足"
 	case errors.Is(err, syscall.EROFS):
 		return "目标磁盘为只读，无法写入"
@@ -102,6 +101,10 @@ func Reason(err error) string {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return fmt.Sprintf("程序提前结束（退出码 %d），未返回可识别的原因", exit.ExitCode())
+	}
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(err, &exitCoder) {
+		return fmt.Sprintf("程序提前结束（退出码 %d），未返回可识别的原因", exitCoder.ExitCode())
 	}
 	return ""
 }

@@ -13,13 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/guestprofile"
 	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 var (
@@ -85,7 +86,7 @@ func decodeHostAgentError(body []byte, status int) string {
 }
 
 func (c *haSockVirtioFSClient) Slots(ctx context.Context) (*virtioFSSlotsResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://lima-hostagent/v1/virtiofs/slots", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vz-hostagent/v1/virtiofs/slots", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +124,7 @@ func (c *haSockVirtioFSClient) Mount(ctx context.Context, hostPath string, readO
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://lima-hostagent/v1/virtiofs/mount", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/virtiofs/mount", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +176,7 @@ func (c *haSockVirtioFSClient) Unmount(ctx context.Context, tag, hostPath string
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://lima-hostagent/v1/virtiofs/unmount", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/virtiofs/unmount", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -222,14 +223,14 @@ func (s *Service) hotplugClient() virtioFSHotplugClient {
 	if injected != nil {
 		return injected
 	}
-	if runtime.GOOS != "darwin" || s.deps.Guest == nil {
+	if s.deps.Guest == nil {
 		return nil
 	}
 	instDir := strings.TrimSpace(s.deps.Guest.InstanceDir())
 	if instDir == "" {
 		return nil
 	}
-	sockPath := filepath.Join(instDir, filenames.HostAgentSock)
+	sockPath := filepath.Join(instDir, vzengine.HostAgentSock)
 	if _, err := os.Stat(sockPath); err != nil {
 		return nil
 	}
@@ -600,6 +601,124 @@ func buildUnmountGuestDirCommand(guestDir string) string {
 	return `sudo -n bash -c ` + shellescape.Quote(guestUnmountTreeScript) + ` _ ` + shellescape.Quote(strings.TrimRight(guestDir, "/"))
 }
 
+type vsockGuestExecError struct {
+	code   int
+	stderr string
+}
+
+func (e *vsockGuestExecError) Error() string {
+	if e.stderr != "" {
+		return fmt.Sprintf("vsock guest exec exited with status %d: %s", e.code, e.stderr)
+	}
+	return fmt.Sprintf("vsock guest exec exited with status %d", e.code)
+}
+
+func (s *Service) resolveGuestWorkUser() string {
+	if p := s.profile(); p != "" {
+		if gp, err := guestprofile.Load(p); err == nil && gp != nil && strings.TrimSpace(gp.WorkUser()) != "" {
+			return strings.TrimSpace(gp.WorkUser())
+		}
+	}
+	if s.deps.Guest != nil {
+		if instDir := strings.TrimSpace(s.deps.Guest.InstanceDir()); instDir != "" {
+			if cfg, err := vzengine.LoadInstanceConfig(instDir); err == nil && cfg != nil && strings.TrimSpace(cfg.WorkUser) != "" {
+				return strings.TrimSpace(cfg.WorkUser)
+			}
+		}
+	}
+	return "devuser"
+}
+
+func (s *Service) buildVsockAtomicVirtioFSMountScript(mode, guestDir, probeName, challenge, srcOrTag, parentGuestDir string) string {
+	workUser := shellescape.Quote(s.resolveGuestWorkUser())
+	tailArgs := shellescape.Quote(guestAtomicVirtioFSMountScript) +
+		` _ ` + shellescape.Quote(mode) +
+		` "$target_uid" "$target_gid" ` +
+		shellescape.Quote(guestDir) + ` ` +
+		shellescape.Quote(probeName) + ` ` +
+		shellescape.Quote(challenge) + ` ` +
+		shellescape.Quote(srcOrTag) + ` ` +
+		shellescape.Quote(parentGuestDir)
+	return `export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+target_uid="$(id -u -- ` + workUser + ` 2>/dev/null || id -u)"
+target_gid="$(id -g -- ` + workUser + ` 2>/dev/null || id -g)"
+if [ "$(id -u)" = 0 ]; then
+  exec /bin/bash -c ` + tailArgs + `
+else
+  exec sudo -n /bin/bash -c ` + tailArgs + `
+fi`
+}
+
+func buildVsockRootBashScript(script, arg string) string {
+	tailArgs := shellescape.Quote(script) + ` _ ` + shellescape.Quote(arg)
+	return `export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if [ "$(id -u)" = 0 ]; then
+  exec /bin/bash -c ` + tailArgs + `
+else
+  exec sudo -n /bin/bash -c ` + tailArgs + `
+fi`
+}
+
+// execHotplugGuestCommand runs vsockScript over native AF_VSOCK RPC (VsockPortRPC)
+// when no test hotplug override is injected and ha.sock is reachable, falling back
+// seamlessly to s.deps.Guest.Guest (SSH) on any vsock dial or RPC transport error.
+func (s *Service) execHotplugGuestCommand(ctx context.Context, vsockScript, fallbackSSHCmd string) ([]byte, error) {
+	if s.deps.Guest == nil {
+		return nil, errors.New("guest executor unavailable")
+	}
+	s.mu.Lock()
+	hasOverride := s.hotplugClientOverride != nil
+	s.mu.Unlock()
+
+	if !hasOverride && strings.TrimSpace(vsockScript) != "" {
+		if instDir := strings.TrimSpace(s.deps.Guest.InstanceDir()); instDir != "" {
+			sockPath := filepath.Join(instDir, vzengine.HostAgentSock)
+			if _, err := os.Stat(sockPath); err == nil {
+				rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				conn, dialErr := vzengine.DialVsockViaHASock(rpcCtx, sockPath, vzengine.VsockPortRPC)
+				if dialErr == nil {
+					client := guestd.NewClient(conn, conn, conn)
+					var res guestd.ExecResult
+					callErr := client.Call(rpcCtx, "exec", guestd.ExecRequest{
+						Script:     vsockScript,
+						Cmd:        []string{"/bin/bash", "--noprofile", "--norc", "-c", vsockScript},
+						TimeoutSec: 10,
+					}, &res)
+					_ = client.Close()
+					cancel()
+					if callErr == nil {
+						if res.Code == 0 {
+							return res.Stdout, nil
+						}
+						combined := append([]byte(nil), res.Stdout...)
+						if len(res.Stderr) > 0 {
+							if len(combined) > 0 && combined[len(combined)-1] != '\n' {
+								combined = append(combined, '\n')
+							}
+							combined = append(combined, res.Stderr...)
+						}
+						return combined, &vsockGuestExecError{
+							code:   res.Code,
+							stderr: strings.TrimSpace(string(res.Stderr)),
+						}
+					}
+				} else {
+					cancel()
+				}
+			}
+		}
+	}
+	return s.deps.Guest.Guest(ctx, fallbackSSHCmd)
+}
+
+func (s *Service) execProtectGitTree(ctx context.Context, guestDir string) ([]byte, error) {
+	return s.execHotplugGuestCommand(
+		ctx,
+		buildVsockRootBashScript(guestProtectGitTreeScript, guestDir),
+		buildProtectGitTreeCommand(guestDir),
+	)
+}
+
 func isGitProtectFailure(out []byte, err error) bool {
 	if err == nil {
 		return false
@@ -607,8 +726,16 @@ func isGitProtectFailure(out []byte, err error) bool {
 	if strings.Contains(string(out), "WS_GIT_PROTECT_ERR:") || strings.Contains(err.Error(), "WS_GIT_PROTECT_ERR:") {
 		return true
 	}
+	var vErr *vsockGuestExecError
+	if errors.As(err, &vErr) && vErr.code == 42 {
+		return true
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 42 {
+		return true
+	}
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(err, &exitCoder) && exitCoder.ExitCode() == 42 {
 		return true
 	}
 	return false
@@ -667,7 +794,8 @@ func (s *Service) tryMountParentVirtioFSBind(ctx context.Context, hostPath, gues
 	}
 	srcGuestDir := strings.TrimRight(parentGuestDir, "/") + "/" + relSubpath
 	bindCmd := buildAtomicVirtioFSMountCommand("bind", guestDir, probeName, challenge, srcGuestDir, parentGuestDir)
-	if out, err := s.deps.Guest.Guest(ctx, bindCmd); err != nil {
+	vsockBindScript := s.buildVsockAtomicVirtioFSMountScript("bind", guestDir, probeName, challenge, srcGuestDir, parentGuestDir)
+	if out, err := s.execHotplugGuestCommand(ctx, vsockBindScript, bindCmd); err != nil {
 		if isGitProtectFailure(out, err) {
 			s.logger.Error("parent virtiofs bind mount aborted: git read-only protection failed",
 				slog.String("path", hostPath),
@@ -702,12 +830,12 @@ func (s *Service) tryMountHotplugVirtioFS(ctx context.Context, hostPath, guestDi
 	tag, err := client.Mount(ctx, hostPath, false)
 	if err != nil {
 		if errors.Is(err, errHotplugUnsupported) {
-			s.logger.Debug("virtiofs hotplug unsupported by running hostagent; falling back",
+			s.logger.Debug("virtiofs hotplug unsupported by running hostagent",
 				slog.String("path", hostPath),
 				slog.Any("error", err),
 			)
 		} else {
-			s.logger.Warn("virtiofs hotplug slot allocation failed; falling back to sshfs",
+			s.logger.Warn("virtiofs hotplug slot allocation failed",
 				slog.String("path", hostPath),
 				slog.Any("error", err),
 			)
@@ -721,7 +849,8 @@ func (s *Service) tryMountHotplugVirtioFS(ctx context.Context, hostPath, guestDi
 	}
 
 	mountCmd := buildAtomicVirtioFSMountCommand("hotplug", guestDir, probeName, challenge, tag, "")
-	if out, err := s.deps.Guest.Guest(ctx, mountCmd); err != nil {
+	vsockMountScript := s.buildVsockAtomicVirtioFSMountScript("hotplug", guestDir, probeName, challenge, tag, "")
+	if out, err := s.execHotplugGuestCommand(ctx, vsockMountScript, mountCmd); err != nil {
 		_ = s.releaseHotplugSlot(tag, hostPath)
 		if isGitProtectFailure(out, err) {
 			s.logger.Error("virtiofs hotplug aborted: git read-only protection failed; slot released",
@@ -731,7 +860,7 @@ func (s *Service) tryMountHotplugVirtioFS(ctx context.Context, hostPath, guestDi
 			)
 			return nil, errGitProtectFailed
 		}
-		s.logger.Warn("guest mount for virtiofs hotplug slot failed; released slot and falling back",
+		s.logger.Warn("guest mount for virtiofs hotplug slot failed; slot released",
 			slog.String("path", hostPath),
 			slog.String("tag", tag),
 			slog.Any("error", err),
@@ -827,7 +956,7 @@ func (s *Service) recoverParentBindFrom(ctx context.Context, hostPath, baseTag, 
 		}
 	}
 
-	// 3. Fallback: match persisted authorized paths (e.g. static lima.yaml parent virtiofs mount).
+	// 3. Fallback: match persisted authorized paths (e.g. static vz.json parent virtiofs mount).
 	if paths, err := s.ProjectPaths(); err == nil {
 		bestParent := ""
 		bestRel := ""
@@ -888,5 +1017,10 @@ func (s *Service) unmountGuestProjectDir(ctx context.Context, guestDir string) {
 	if s.deps.Guest == nil || strings.TrimSpace(guestDir) == "" {
 		return
 	}
-	_, _ = s.deps.Guest.Guest(ctx, buildUnmountGuestDirCommand(guestDir))
+	trimmed := strings.TrimRight(guestDir, "/")
+	_, _ = s.execHotplugGuestCommand(
+		ctx,
+		buildVsockRootBashScript(guestUnmountTreeScript, trimmed),
+		buildUnmountGuestDirCommand(guestDir),
+	)
 }

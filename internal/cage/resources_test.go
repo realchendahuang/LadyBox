@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,5 +198,198 @@ func TestMemoryPolicyGrowsGraduallyAndReclaimsQuickly(t *testing.T) {
 	}
 	if p.target > 3*gib || elapsed > 90 {
 		t.Fatalf("idle reclamation left %d after %d seconds", p.target, elapsed)
+	}
+}
+
+func TestResourceManagerHandlesResumedVMWithPreInflatedBalloon(t *testing.T) {
+	dir := t.TempDir()
+	gib := uint64(1 << 30)
+	maximum := 8 * gib
+	// Simulate a VM resumed from suspend where virtio-balloon already inflated 5 GiB
+	// and Linux reduced /proc/meminfo MemTotal from ~7.8 GiB down to ~2.8 GiB.
+	const sampleRaw = "MemTotal: 2936012\nMemAvailable: 2097152\nSwapTotal: 0\nSwapFree: 0\noom_kill 0\nballoon_inflate 1310720\nballoon_deflate 0\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\ncpu 100 0 50 900 10 0 0 0 0 0\nboot 12345678-1234-1234-1234-123456789012\npage_size 4096\n"
+
+	parsed, err := ParseResources([]byte(sampleRaw))
+	if err != nil {
+		t.Fatalf("ParseResources failed: %v", err)
+	}
+	if parsed.Balloon != 5*gib {
+		t.Fatalf("expected 5 GiB balloon, got %d", parsed.Balloon)
+	}
+
+	stop := StartResourceManager(context.Background(), dir, maximum, 4, func(_ context.Context, probeScript string) ([]byte, error) {
+		if probeScript != ResourceProbeScript {
+			t.Errorf("unexpected probe script passed to callback")
+		}
+		return []byte(sampleRaw), nil
+	}, func(context.Context, uint64) error { return nil })
+	defer stop()
+
+	deadline := time.Now().Add(6 * time.Second)
+	var status ResourceStatus
+	var readErr error
+	for time.Now().Before(deadline) {
+		status, readErr = ReadResourceStatus(dir)
+		if readErr == nil && status.Guest != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if readErr != nil || status.Error != "" || status.Guest == nil {
+		t.Fatalf("resumed VM with pre-inflated balloon failed resource probe: status=%+v err=%v", status, readErr)
+	}
+	if status.Guest.Total != parsed.Total || status.Guest.Balloon != 5*gib {
+		t.Fatalf("unexpected guest memory after resume: %+v", status.Guest)
+	}
+}
+
+func TestMemoryPolicyWarnAndCriticalFastReclamationWithSafetyFloor(t *testing.T) {
+	now := time.Now()
+	const (
+		mib = uint64(1 << 20)
+		gib = uint64(1 << 30)
+	)
+	maximum := 8 * gib
+	// Guest uses 1.5 GiB out of ~7.75 GiB (6.25 GiB available), balloon = 0.
+	idleGuest := ResourceSample{
+		Total:     8*gib - 256*mib,
+		Available: 6*gib + 256*mib,
+		Balloon:   0,
+		Stall:     0,
+	}
+
+	// 1. Warn (2): bypasses 30s idleSince window immediately and reclaims >= max(512MiB, (target-desired)/2).
+	pWarn := memoryPolicy{maximum: maximum, target: maximum}
+	warnTarget := pWarn.nextWithLevel(now, idleGuest, host.MemoryPressureWarn)
+	if warnTarget >= maximum-512*mib || warnTarget > 5*gib+512*mib {
+		t.Fatalf("expected Warn pressure to reclaim at least half of excess immediately, got target=%d", warnTarget)
+	}
+	// Safety redlines under Warn: Stall >= 10 or Available < 384MiB must NOT shrink.
+	stalled := idleGuest
+	stalled.Stall = 10.0
+	if got := pWarn.nextWithLevel(now, stalled, host.MemoryPressureWarn); got != maximum {
+		t.Fatalf("Warn shrunk despite Stall=10: got %d", got)
+	}
+	lowAvail := ResourceSample{Total: 2 * gib, Available: 320 * mib, Balloon: 6 * gib}
+	pWarnLow := memoryPolicy{maximum: maximum, target: 2 * gib}
+	if got := pWarnLow.nextWithLevel(now, lowAvail, host.MemoryPressureWarn); got != 2*gib {
+		t.Fatalf("Warn shrunk below 384MiB guest available floor: got %d", got)
+	}
+
+	// 2. Critical (4): single-step convergence to compact floor max(1GiB, used + max(384MiB, used/6)),
+	// bounded by Available >= 256MiB (8192 - (6400 - 256) = 2048 MiB when kernel reserves 256 MiB,
+	// or 1920 MiB when MemTotal == maximum).
+	pCrit := memoryPolicy{maximum: maximum, target: maximum}
+	critTarget := pCrit.nextWithLevel(now, idleGuest, host.MemoryPressureCritical)
+	if critTarget != 2*gib {
+		t.Fatalf("Critical compact target with 256MiB kernel reserve = %d MiB, want %d MiB", critTarget>>20, (2*gib)>>20)
+	}
+	fullGuest := ResourceSample{Total: maximum, Available: 6*gib + 512*mib} // used = 1.5 GiB
+	if got := pCrit.nextWithLevel(now, fullGuest, host.MemoryPressureCritical); got != gib+512*mib+384*mib {
+		t.Fatalf("Critical compact target = %d MiB, want 1920 MiB", got>>20)
+	}
+
+	// Safety redlines under Critical: Available < 256MiB or Stall >= 10 must NOT shrink.
+	critLow := ResourceSample{Total: 2 * gib, Available: 200 * mib, Balloon: 6 * gib}
+	pCritLow := memoryPolicy{maximum: maximum, target: 2 * gib}
+	if got := pCritLow.nextWithLevel(now, critLow, host.MemoryPressureCritical); got != 2*gib {
+		t.Fatalf("Critical shrunk below 256MiB OOM safety floor: got %d", got)
+	}
+	if got := pCrit.nextWithLevel(now, stalled, host.MemoryPressureCritical); got != maximum {
+		t.Fatalf("Critical shrunk despite Stall=10: got %d", got)
+	}
+}
+
+func TestResourceManagerEventDrivenWakeupAndCriticalHook(t *testing.T) {
+	dir := t.TempDir()
+	const (
+		mib     = uint64(1 << 20)
+		gib     = uint64(1 << 30)
+		maximum = 8 * gib
+	)
+	// Total = 8064 MiB (~7.875 GiB), Available = 6528 MiB (~6.375 GiB) -> used = 1536 MiB (1.5 GiB).
+	const sampleRaw = "MemTotal: 8257536\nMemAvailable: 6684672\nSwapTotal: 0\nSwapFree: 0\noom_kill 0\nballoon_inflate 0\nballoon_deflate 0\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\ncpu 100 0 50 900 10 0 0 0 0 0\nboot 12345678-1234-1234-1234-123456789012\npage_size 4096\n"
+
+	evCh := make(chan int, 2)
+	var curLevel atomic.Int32
+	curLevel.Store(host.MemoryPressureNormal)
+	targets := make(chan uint64, 4)
+	hookCalls := make(chan struct{}, 2)
+
+	stop := StartResourceManagerWithOptions(
+		context.Background(),
+		dir,
+		maximum,
+		4,
+		func(context.Context, string) ([]byte, error) {
+			return []byte(sampleRaw), nil
+		},
+		func(_ context.Context, target uint64) error {
+			select {
+			case targets <- target:
+			default:
+			}
+			return nil
+		},
+		WithMemoryPressureSource(
+			func() int { return int(curLevel.Load()) },
+			func(ctx context.Context) <-chan int {
+				out := make(chan int, 2)
+				go func() {
+					defer close(out)
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case v := <-evCh:
+							out <- v
+						}
+					}
+				}()
+				return out
+			},
+		),
+		WithCriticalCompactHook(func(context.Context) error {
+			select {
+			case hookCalls <- struct{}{}:
+			default:
+			}
+			return nil
+		}),
+	)
+	defer stop()
+
+	// Emit Critical (4) immediately without waiting for the 2s probe timer or 30s idle window!
+	curLevel.Store(host.MemoryPressureCritical)
+	evCh <- host.MemoryPressureCritical
+
+	select {
+	case <-hookCalls:
+	case <-time.After(800 * time.Millisecond):
+		t.Fatal("critical compact hook was not invoked immediately upon event")
+	}
+
+	select {
+	case got := <-targets:
+		// Total=8064MiB, Available=6528MiB -> max safe reclaim keeping >=256MiB available is 6272MiB -> 8192-6272 = 1920MiB.
+		want := gib + 512*mib + 384*mib // 1920 MiB
+		if got != want {
+			t.Fatalf("event-driven critical target = %d MiB, want %d MiB", got>>20, want>>20)
+		}
+	case <-time.After(800 * time.Millisecond):
+		t.Fatal("StartResourceManager did not tighten balloon immediately on Critical event")
+	}
+
+	var status ResourceStatus
+	var err error
+	for range 40 {
+		status, err = ReadResourceStatus(dir)
+		if err == nil && status.HostPressureLevel == host.MemoryPressureCritical {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if err != nil || !status.HostPressure || status.HostPressureLevel != host.MemoryPressureCritical {
+		t.Fatalf("unexpected resource status after critical event: %+v err=%v", status, err)
 	}
 }

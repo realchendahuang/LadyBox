@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/errors";
 import { useIdeStore } from "../../stores/ide";
 import type { WorkbenchRemoteHandle } from "../../types/workbench";
 import { IdeViewportPool } from "./IdeViewportPool";
@@ -9,9 +10,14 @@ import { IdeWorkspaceView } from "./IdeWorkspaceView";
 
 const mockGet = vi.fn<(path: string) => Promise<unknown>>();
 const mockPost = vi.fn<(path: string, body?: unknown) => Promise<unknown>>();
+const mockWriteClipboard = vi.fn<(text: string) => Promise<void>>(async () => undefined);
 
 vi.mock("../../api", () => ({
-  api: vi.fn(async () => []),
+  api: vi.fn(async (path: string, body?: unknown, method?: string) => {
+    const resolvedMethod = method || (body === undefined ? "GET" : "POST");
+    const fullUrl = path.startsWith("/api") ? path : `/api${path}`;
+    return resolvedMethod === "GET" ? mockGet(fullUrl) : mockPost(fullUrl, body);
+  }),
   apiClient: {
     GET: async (url: string) => ({
       data: await mockGet(url),
@@ -23,6 +29,7 @@ vi.mock("../../api", () => ({
     }),
   },
   unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
+  writeClipboard: (text: string) => mockWriteClipboard(text),
   native: vi.fn(async () => undefined),
   nativeAvailable: () => false,
 }));
@@ -48,7 +55,11 @@ vi.mock("../remote/RemoteView", () => ({
   ),
 }));
 
-function buildWorkspaceElement(settingsOpen = false, onNotify: (msg: string) => void = vi.fn()) {
+function buildWorkspaceElement(
+  settingsOpen = false,
+  onNotify: (msg: string) => void = vi.fn(),
+  busy = false,
+) {
   return (
     <IdeWorkspaceView
       ideStatus={{
@@ -64,7 +75,7 @@ function buildWorkspaceElement(settingsOpen = false, onNotify: (msg: string) => 
       sidebarCollapsed={false}
       settingsOpen={settingsOpen}
       ready
-      busy={false}
+      busy={busy}
       accounts={[]}
       browserTabs={[]}
       onOpenProject={vi.fn()}
@@ -76,13 +87,17 @@ function buildWorkspaceElement(settingsOpen = false, onNotify: (msg: string) => 
   );
 }
 
-function renderWorkspace(settingsOpen = false, onNotify: (msg: string) => void = vi.fn()) {
+function renderWorkspace(
+  settingsOpen = false,
+  onNotify: (msg: string) => void = vi.fn(),
+  busy = false,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const result = render(
     <QueryClientProvider client={client}>
-      {buildWorkspaceElement(settingsOpen, onNotify)}
+      {buildWorkspaceElement(settingsOpen, onNotify, busy)}
     </QueryClientProvider>,
   );
   return {
@@ -90,7 +105,13 @@ function renderWorkspace(settingsOpen = false, onNotify: (msg: string) => void =
     rerenderSettings: (nextOpen: boolean) =>
       result.rerender(
         <QueryClientProvider client={client}>
-          {buildWorkspaceElement(nextOpen, onNotify)}
+          {buildWorkspaceElement(nextOpen, onNotify, busy)}
+        </QueryClientProvider>,
+      ),
+    rerenderBusy: (nextBusy: boolean) =>
+      result.rerender(
+        <QueryClientProvider client={client}>
+          {buildWorkspaceElement(settingsOpen, onNotify, nextBusy)}
         </QueryClientProvider>,
       ),
   };
@@ -355,54 +376,6 @@ describe("IdeWorkspaceView", () => {
     expect(frameAfterClose).toBe(frameBefore);
     expect(frameAfterClose?.className.split(/\s+/)).toContain("visible");
     expect(frameAfterClose?.className.split(/\s+/)).not.toContain("invisible");
-  });
-
-  it("renders VirtioFS upgrade card and sshfs tooltip in IdeSidebar when upgrade is available", async () => {
-    const onRestartEnvironment = vi.fn();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <IdeWorkspaceView
-          ideStatus={{
-            available: true,
-            running: true,
-            mode: "pure",
-            origin: "http://localhost:18444",
-            port: 18444,
-            active_project: "/host/alpha",
-            active_account_id: "default",
-          }}
-          selectedProject="/host/alpha"
-          sidebarCollapsed={false}
-          settingsOpen={false}
-          ready
-          running
-          busy={false}
-          projectMountModes={{ "/host/alpha": "virtiofs", "/host/beta": "sshfs" }}
-          virtiofsUpgradeAvailable
-          onRestartEnvironment={onRestartEnvironment}
-          accounts={[]}
-          browserTabs={[]}
-          onOpenProject={vi.fn()}
-          onManageAccounts={vi.fn()}
-          onOpenSettings={vi.fn()}
-          onNotify={vi.fn()}
-          onFallbackClipboard={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "beta" })).toBeInTheDocument();
-    });
-    expect(screen.getByRole("button", { name: "alpha" })).toHaveAttribute("title", "/host/alpha");
-    expect(screen.getByRole("button", { name: "beta" })).toHaveAttribute("title", "/host/beta");
-
-    const restartBtn = screen.getByRole("button", { name: "重启提速" });
-    fireEvent.click(restartBtn);
-    expect(onRestartEnvironment).toHaveBeenCalledTimes(1);
   });
 
   it("opens grouped official subscription and custom provider menu from sidebar trigger", async () => {
@@ -931,12 +904,13 @@ describe("IdeWorkspaceView", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加项目" }));
     expect(onCreateProject).toHaveBeenCalledTimes(1);
 
-    // 3. Browser drawer shows offline status for non-local URL and provides "+" new tab button
+    // 3. Browser drawer shows offline status for non-local URL and exposes new-tab in overflow menu
     act(() => {
       useIdeStore.getState().setBrowserDrawerOpen(true);
     });
     expect(await screen.findByText("离线模式")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "新建标签页" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /新建标签页/ }));
     expect(onNewBrowserTab).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
     expect(onConfigureProxy).toHaveBeenCalledTimes(2);
@@ -1099,6 +1073,7 @@ describe("IdeWorkspaceView", () => {
           busy={false}
           accounts={[]}
           browserTabs={tabs}
+          browserTabLayout="vertical"
           activeBrowserTabId="tab-1"
           remoteRef={remoteRef}
           onCloseBrowserTab={onCloseBrowserTab}
@@ -1249,7 +1224,7 @@ describe("IdeWorkspaceView", () => {
     );
     expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
 
-    // 2. Open drawer and verify BrowserDownloads entry, zoom reset aria-label, tablist/tab semantics, and sidebar aria-current
+    // 2. Open drawer and verify BrowserDownloads entry, overflow zoom controls, full/split toggle, and sidebar aria-current
     act(() => {
       useIdeStore.getState().setBrowserDrawerOpen(true);
     });
@@ -1259,10 +1234,19 @@ describe("IdeWorkspaceView", () => {
     expect(await screen.findByRole("dialog", { name: "下载文件" })).toBeInTheDocument();
     expect(screen.getByText("report.pdf")).toBeInTheDocument();
 
+    // Open overflow menu -> zoom in -> inline zoom reset badge appears in address bar
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
     expect(screen.getByRole("button", { name: "重置缩放至 100%" })).toBeInTheDocument();
-    expect(screen.getByRole("tablist", { name: "抽屉浏览器标签页" })).toBeInTheDocument();
-    const tabEl = screen.getByRole("tab", { name: "Bing" });
-    expect(tabEl).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "放大页面" }));
+    expect(screen.getByRole("button", { name: /当前缩放 110%/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /当前缩放 110%/ }));
+    expect(screen.queryByRole("button", { name: /当前缩放 110%/ })).toBeNull();
+
+    // Full-width <-> Split toggle switches display mode cleanly
+    fireEvent.click(screen.getByRole("button", { name: "全幅展开浏览器" }));
+    expect(useIdeStore.getState().browserDisplayMode).toBe("full");
+    fireEvent.click(screen.getByRole("button", { name: "与工作区分屏对照" }));
+    expect(useIdeStore.getState().browserDisplayMode).toBe("docked");
 
     // Sidebar session aria-current marks the active session
     const sessBtn = await screen.findByRole("button", { name: /Fix sidebar bug/ });
@@ -1542,5 +1526,183 @@ describe("IdeWorkspaceView", () => {
       await Promise.resolve();
     });
     expect(useIdeStore.getState().pool).toEqual([]);
+  });
+
+  it("defers initial IDE ticket boot while an environment job is running and boots seamlessly once idle", async () => {
+    const onNotify = vi.fn();
+    let ticketCalls = 0;
+
+    mockPost.mockImplementation(async (url: string, body?: unknown) => {
+      const req = (body ?? {}) as { project?: string; mode?: string };
+      if (url === "/api/ide/ticket") {
+        ticketCalls += 1;
+        return {
+          url: `http://localhost:18444/?ticket=tok-after-busy&folder=${encodeURIComponent(req.project || "/host/alpha")}`,
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: req.project || "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: req.mode || "pure",
+          expires_at: "2026-11-21T12:05:00Z",
+        };
+      }
+      return { ok: true };
+    });
+
+    const { rerenderBusy } = renderWorkspace(false, onNotify, true);
+
+    await waitFor(() => {
+      expect(screen.getByText("正在启动 Claude 工作区…")).toBeInTheDocument();
+    });
+    expect(ticketCalls).toBe(0);
+    expect(screen.queryByText("无法打开 Claude 工作区")).not.toBeInTheDocument();
+    expect(screen.queryByText("尚未连接工作项目")).not.toBeInTheDocument();
+    expect(onNotify).not.toHaveBeenCalled();
+
+    rerenderBusy(false);
+
+    await waitFor(() => {
+      expect(ticketCalls).toBe(1);
+      expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+    expect(screen.queryByText("无法打开 Claude 工作区")).not.toBeInTheDocument();
+    expect(onNotify).not.toHaveBeenCalled();
+  });
+
+  it("transparently retries transient 409 job_busy ticket conflicts and recovers cold-start errors via retry button", async () => {
+    const onNotify = vi.fn();
+    let ticketAttempt = 0;
+
+    mockPost.mockImplementation(async (url: string, body?: unknown) => {
+      const req = (body ?? {}) as { project?: string; mode?: string };
+      if (url === "/api/ide/ticket") {
+        ticketAttempt += 1;
+        if (ticketAttempt === 1) {
+          throw new ApiError("另一个操作仍在进行，请稍候", 409, "", undefined, "job_busy");
+        }
+        return {
+          url: `http://localhost:18444/?ticket=tok-recovered-${ticketAttempt}`,
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: req.project || "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: req.mode || "pure",
+          expires_at: "2026-11-21T12:05:00Z",
+        };
+      }
+      return { ok: true };
+    });
+
+    const { unmount } = renderWorkspace(false, onNotify, false);
+
+    await waitFor(
+      () => {
+        expect(ticketAttempt).toBe(2);
+        expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+        expect(useIdeStore.getState().pool).toHaveLength(1);
+      },
+      { timeout: 2500 },
+    );
+    expect(screen.queryByText("无法打开 Claude 工作区")).not.toBeInTheDocument();
+    expect(onNotify).not.toHaveBeenCalled();
+    unmount();
+
+    // Non-busy cold-start error shows the error panel even when activeProject is still empty,
+    // and clicking "重试连接" retries the candidate project instead of no-oping.
+    useIdeStore.getState().reset();
+    let coldAttempts = 0;
+    mockPost.mockImplementation(async (url: string, body?: unknown) => {
+      const req = (body ?? {}) as { project?: string; mode?: string };
+      if (url === "/api/ide/ticket") {
+        coldAttempts += 1;
+        if (coldAttempts === 1) {
+          throw new ApiError("code-server 服务尚未就绪，请稍后重试", 503);
+        }
+        return {
+          url: "http://localhost:18444/?ticket=tok-manual-retry",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: req.project || "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: req.mode || "pure",
+          expires_at: "2026-11-21T12:05:00Z",
+        };
+      }
+      return { ok: true };
+    });
+
+    renderWorkspace(false, onNotify, false);
+
+    await waitFor(() => {
+      expect(screen.getByText("无法打开 Claude 工作区")).toBeInTheDocument();
+      expect(screen.getByText("code-server 服务尚未就绪，请稍后重试")).toBeInTheDocument();
+    });
+    expect(useIdeStore.getState().activeProject).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "重试连接" }));
+
+    await waitFor(() => {
+      expect(coldAttempts).toBe(2);
+      expect(useIdeStore.getState().activeProject).toBe("/host/alpha");
+      expect(useIdeStore.getState().pool).toHaveLength(1);
+    });
+    expect(screen.queryByText("无法打开 Claude 工作区")).not.toBeInTheDocument();
+  });
+
+  it("renders sidebar mini LadyBox companion reacting to waiting_permission sessions and jumps on click", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/api/ide/projects/sessions") {
+        return {
+          active_project: "/host/alpha",
+          updated_at: "2026-11-21T12:00:00Z",
+          projects: [
+            {
+              workspace: "/host/alpha",
+              name: "alpha",
+              guest_folder: "/workspace/alpha",
+              sessions: [
+                {
+                  id: "sess-perm",
+                  title: "需要确认的命令",
+                  updated_at: 1700000100,
+                  activity: "waiting_permission",
+                },
+              ],
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    mockPost.mockImplementation(async (url: string, body?: unknown) => {
+      const req = (body ?? {}) as { project?: string; mode?: string };
+      if (url === "/api/ide/ticket") {
+        return {
+          url: "http://localhost:18444/?ticket=tok-comp",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: req.project || "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: req.mode || "pure",
+          expires_at: "2026-11-21T12:05:00Z",
+        };
+      }
+      return { ok: true };
+    });
+
+    renderWorkspace();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "LadyBox 迷你伴侣" })).toBeInTheDocument();
+      expect(screen.getByText("有操作等你确认")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "LadyBox 迷你伴侣" }));
+
+    await waitFor(() => {
+      expect(useIdeStore.getState().activeSessionId).toBe("sess-perm");
+    });
   });
 });

@@ -51,6 +51,8 @@ const (
 		"done\n" +
 		"unset _ws_dyn_vars _k\n" +
 		"_f=/etc/workbench/ide-account.env\n" +
+		"_ws_seen_prov=\"\"\n" +
+		"_ws_seen_acct=\"\"\n" +
 		"if [ -r \"$_f\" ] && [ ! -L \"$_f\" ]; then\n" +
 		"  _cr=\"$(printf '\\r')\"\n" +
 		"  while IFS= read -r _line || [ -n \"$_line\" ]; do\n" +
@@ -59,14 +61,22 @@ const (
 		"    _k=\"${_line%%=*}\"\n" +
 		"    _v=\"${_line#*=}\"\n" +
 		"    case \"$_k\" in ''|*[!A-Za-z0-9_]*) continue ;; esac\n" +
-		"    case \"$_k\" in CLAUDE_CONFIG_DIR|ANTHROPIC_*|CLAUDE_CODE_*|API_TIMEOUT_MS|MAX_THINKING_TOKENS|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|DISABLE_AUTOUPDATER|DISABLE_BUG_COMMAND) ;; *) continue ;; esac\n" +
 		"    case \"$_v\" in \\'*\\') _v=\"${_v#\\'}\"; _v=\"${_v%\\'}\" ;; \\\"*\\\") _v=\"${_v#\\\"}\"; _v=\"${_v%\\\"}\" ;; esac\n" +
+		"    if [ \"$_k\" = \"IDE_PROVIDER_ID\" ]; then _ws_seen_prov=\"$_v\"; continue; fi\n" +
+		"    if [ \"$_k\" = \"IDE_ACCOUNT_ID\" ]; then _ws_seen_acct=\"$_v\"; continue; fi\n" +
+		"    case \"$_k\" in CLAUDE_CONFIG_DIR|ANTHROPIC_*|CLAUDE_CODE_*|API_TIMEOUT_MS|MAX_THINKING_TOKENS|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|DISABLE_AUTOUPDATER|DISABLE_BUG_COMMAND) ;; *) continue ;; esac\n" +
 		"    export \"$_k=$_v\"\n" +
 		"  done < \"$_f\"\n" +
+		"  if [ -z \"${_ws_seen_prov:-}\" ] && [ -n \"${_ws_seen_acct:-}\" ] && [ \"$_ws_seen_acct\" != \"default\" ]; then\n" +
+		"    unset CLAUDE_CONFIG_DIR\n" +
+		"    printf '%s\\n' \"ladybox: 已切回官方订阅账号，当前供应商终端缺少账号独立隔离环境；为防封号风险已阻止直接启动 claude，请重新打开终端。\" >&2\n" +
+		"    exit 1\n" +
+		"  fi\n" +
 		"  if [ -z \"${CLAUDE_CONFIG_DIR:-}\" ] && [ -n \"${WS_PROVIDER_CONFIG_DIR:-}\" ]; then\n" +
 		"    export CLAUDE_CONFIG_DIR=\"$WS_PROVIDER_CONFIG_DIR\"\n" +
 		"  fi\n" +
 		"fi\n" +
+		"unset _ws_seen_prov _ws_seen_acct\n" +
 		"_self_dir=\"$(dirname \"$0\")\"\n" +
 		"while [ \"$_self_dir\" != \"/\" ] && [ \"${_self_dir%/}\" != \"$_self_dir\" ]; do\n" +
 		"  _self_dir=\"${_self_dir%/}\"\n" +
@@ -336,7 +346,7 @@ type Deps struct {
 	Logger    *slog.Logger
 }
 
-// Service owns workbench PTY/ConPTY terminal creation, lifecycle, WebSocket streaming,
+// Service owns workbench PTY terminal creation, lifecycle, WebSocket streaming,
 // login link handling, and guest Claude account snapshot/usage probing.
 type Service struct {
 	deps        Deps
@@ -473,7 +483,7 @@ func (s *Service) cliWorkspace(ws string) string {
 
 func (s *Service) startSession(cmd *exec.Cmd, workspace, kind string, selection core.ClaudeSelection, finished func()) (*TerminalSession, error) {
 	return s.startSessionWithPTY(cmd, workspace, kind, selection, finished, func() (core.TerminalPTY, error) {
-		return startTerminal(cmd, 100, 30)
+		return core.StartTerminalPTY(cmd, 100, 30)
 	})
 }
 
@@ -732,6 +742,58 @@ func (s *Service) CloseAll() {
 	}
 }
 
+// CloseMismatchedProviderTerminals terminates live terminals whose provider binding
+// no longer matches the active provider mode or provider ID so stale provider shells
+// cannot outlive a switch back to official Claude subscriptions or another provider.
+func (s *Service) CloseMismatchedProviderTerminals(activeMode, activeProviderID string) int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	var targets []*TerminalSession
+	for _, session := range s.sessions {
+		if session == nil {
+			continue
+		}
+		session.mu.Lock()
+		closed := session.closed
+		provID := session.providerID
+		kind := session.kind
+		acctID := session.claudeAccountID
+		acctSrc := session.claudeAccountSource
+		session.mu.Unlock()
+		if closed {
+			continue
+		}
+		mismatch := false
+		if activeMode != "provider" || strings.TrimSpace(activeProviderID) == "" {
+			if provID != "" {
+				mismatch = true
+			}
+		} else {
+			if provID != "" && provID != activeProviderID {
+				mismatch = true
+			} else if provID == "" && kind == "claude" && acctID == "" && acctSrc == "" {
+				mismatch = true
+			}
+		}
+		if mismatch {
+			targets = append(targets, session)
+		}
+	}
+	s.mu.Unlock()
+
+	for _, session := range targets {
+		tmuxName := session.tmuxSession
+		session.close()
+		s.removePersistedTerminal(session.id)
+		if tmuxName != "" {
+			s.killGuestTmuxSession(tmuxName)
+		}
+	}
+	return len(targets)
+}
+
 // Close permanently shuts down terminal admission, kills active PTYs, and waits for background workers.
 func (s *Service) Close() error {
 	s.mu.Lock()
@@ -931,7 +993,6 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 		tmuxSession = tmuxSessionName(sessionID)
 		script = wrapTmuxTerminalScript(tmuxSession, script)
 	}
-	cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-tt", s.deps.Guest.SSHTarget(), "--", script)
 	if input.RequestContext != nil && s.deps.Mobile != nil && !s.deps.Mobile.MobileAuthorized(input.RequestContext) {
 		return nil, core.ErrMobileLocked
 	}
@@ -943,8 +1004,9 @@ func (s *Service) createTerminalLocked(input core.TerminalRequest) (core.Termina
 	if conversation != nil {
 		cliSessionID = conversation.ID
 	}
-	session, err := s.startSessionWithMetadata(sessionID, "", cmd, workspace, input.Kind, selection, providerID, cliSessionID, tmuxSession, finished, func() (core.TerminalPTY, error) {
-		return startTerminal(cmd, 100, 30)
+	session, err := s.startSessionWithMetadata(sessionID, "", nil, workspace, input.Kind, selection, providerID, cliSessionID, tmuxSession, finished, func() (core.TerminalPTY, error) {
+		file, _, startErr := s.startGuestTerminalPTY(script, 100, 30)
+		return file, startErr
 	})
 	if err == nil && conversation != nil {
 		session.SetConversation(conversation.ID, conversation.Connection)
@@ -1075,7 +1137,7 @@ func terminalScript(workspace, kind, command string) string {
 // and reloads the current rotated bridge_token / active account cleanly.
 func providerEnvExports(guestConfigDir string) string {
 	var b strings.Builder
-	b.WriteString(`_ws_load_provider_env() { local _f=/etc/workbench/ide-account.env _cr _line _k _v; [ -r "$_f" ] && [ ! -L "$_f" ] || return 1; _cr="$(printf '\r')"; while IFS= read -r _line || [ -n "$_line" ]; do _line="${_line%"$_cr"}"; case "$_line" in ''|\#*) continue ;; *=*) ;; *) continue ;; esac; _k="${_line%%=*}"; _v="${_line#*=}"; case "$_k" in ''|*[!A-Za-z0-9_]*) continue ;; esac; case "$_k" in CLAUDE_CONFIG_DIR|ANTHROPIC_*|CLAUDE_CODE_*|API_TIMEOUT_MS|MAX_THINKING_TOKENS|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|DISABLE_AUTOUPDATER|DISABLE_BUG_COMMAND) ;; *) continue ;; esac; case "$_v" in \'*\') _v="${_v#\'}"; _v="${_v%\'}" ;; \"*\") _v="${_v#\"}"; _v="${_v%\"}" ;; esac; export "$_k=$_v"; done < "$_f"; return 0; }; export -f _ws_load_provider_env; `)
+	b.WriteString(`_ws_load_provider_env() { local _f=/etc/workbench/ide-account.env _cr _line _k _v _seen_prov="" _seen_acct=""; [ -r "$_f" ] && [ ! -L "$_f" ] || return 1; _cr="$(printf '\r')"; while IFS= read -r _line || [ -n "$_line" ]; do _line="${_line%"$_cr"}"; case "$_line" in ''|\#*) continue ;; *=*) ;; *) continue ;; esac; _k="${_line%%=*}"; _v="${_line#*=}"; case "$_k" in ''|*[!A-Za-z0-9_]*) continue ;; esac; case "$_v" in \'*\') _v="${_v#\'}"; _v="${_v%\'}" ;; \"*\") _v="${_v#\"}"; _v="${_v%\"}" ;; esac; if [ "$_k" = "IDE_PROVIDER_ID" ]; then _seen_prov="$_v"; continue; fi; if [ "$_k" = "IDE_ACCOUNT_ID" ]; then _seen_acct="$_v"; continue; fi; case "$_k" in CLAUDE_CONFIG_DIR|ANTHROPIC_*|CLAUDE_CODE_*|API_TIMEOUT_MS|MAX_THINKING_TOKENS|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|DISABLE_AUTOUPDATER|DISABLE_BUG_COMMAND) ;; *) continue ;; esac; export "$_k=$_v"; done < "$_f"; if [ -z "$_seen_prov" ] && [ -n "$_seen_acct" ] && [ "$_seen_acct" != "default" ]; then unset CLAUDE_CONFIG_DIR; return 2; fi; return 0; }; export -f _ws_load_provider_env; `)
 	if dir := strings.TrimPrefix(strings.TrimSpace(guestConfigDir), "/"); dir != "" {
 		b.WriteString(`export WS_PROVIDER_CONFIG_DIR="$HOME/"` + shellescape.Quote(dir) + `; `)
 	}
@@ -1112,7 +1174,7 @@ func providerEnvExports(guestConfigDir string) string {
 	b.WriteString(`fi; unset _ws_zdot _ws_ztmp; `)
 	b.WriteString(`_ws_clean_path=""; _ws_rest="$PATH:"; while [ -n "$_ws_rest" ]; do _ws_seg="${_ws_rest%%:*}"; _ws_rest="${_ws_rest#*:}"; _ws_dir="$_ws_seg"; while [ "$_ws_dir" != "/" ] && [ "${_ws_dir%/}" != "$_ws_dir" ]; do _ws_dir="${_ws_dir%/}"; done; [ "$_ws_dir" = "$_ws_pbin" ] && continue; if [ -z "$_ws_clean_path" ]; then _ws_clean_path="$_ws_seg"; else _ws_clean_path="$_ws_clean_path:$_ws_seg"; fi; done; export PATH="$_ws_pbin${_ws_clean_path:+:$_ws_clean_path}"; unset _ws_clean_path _ws_rest _ws_seg _ws_dir; `)
 	b.WriteString(`fi; `)
-	b.WriteString(`claude() { if [ "${_WS_CLAUDE_SHIM_ACTIVE:-0}" = "1" ]; then command claude "$@"; return $?; fi; local _shim="$HOME/.local/share/workbench/provider-bin/claude"; if [ -x "$_shim" ] && [ ! -L "$_shim" ]; then "$_shim" "$@"; return $?; fi; ( unset ` + providerUnsetVars + ` ${!ANTHROPIC_@} ${!CLAUDE_CODE_@}; if _ws_load_provider_env; then if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "${WS_PROVIDER_CONFIG_DIR:-}" ]; then export CLAUDE_CONFIG_DIR="$WS_PROVIDER_CONFIG_DIR"; fi; fi; exec command claude "$@"; ); }; export -f claude; `)
+	b.WriteString(`claude() { if [ "${_WS_CLAUDE_SHIM_ACTIVE:-0}" = "1" ]; then command claude "$@"; return $?; fi; local _shim="$HOME/.local/share/workbench/provider-bin/claude"; if [ -x "$_shim" ] && [ ! -L "$_shim" ]; then "$_shim" "$@"; return $?; fi; ( unset ` + providerUnsetVars + ` ${!ANTHROPIC_@} ${!CLAUDE_CODE_@}; _ws_load_provider_env; local _rc=$?; if [ "$_rc" -eq 2 ]; then printf '%s\n' "ladybox: 已切回官方订阅账号，当前供应商终端缺少账号独立隔离环境；为防封号风险已阻止直接启动 claude，请重新打开终端。" >&2; exit 1; elif [ "$_rc" -eq 0 ] && [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "${WS_PROVIDER_CONFIG_DIR:-}" ]; then export CLAUDE_CONFIG_DIR="$WS_PROVIDER_CONFIG_DIR"; fi; exec command claude "$@"; ); }; export -f claude; `)
 	return b.String()
 }
 

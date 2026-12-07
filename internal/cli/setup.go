@@ -22,6 +22,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/version"
 	"github.com/sylvinus/agent-vm/internal/vm"
 	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 const setupUsage = "Usage: agent-vm setup [--disk GB] [--memory GB] [--cpus N] [--preinstall=LIST]"
@@ -94,9 +95,6 @@ var software = []string{"python", "node", "ruby", "rust", "golang", "docker", "c
 // context in every agent), and code-server with its extensions (an editor
 // most use on the host).
 var defaultSoftware = []string{"python", "node", "docker", "chromium", "gh", "claude", "opencode", "codex", "vibe", "mcp-chrome"}
-
-// skipPrereqs is for tests, on hosts without KVM.
-var skipPrereqs = false
 
 type install map[string]bool
 
@@ -220,9 +218,6 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 	}
 
 	fmt.Fprintf(e.io.Stdout, "Starting %s setup...\n", Command)
-	if !skipPrereqs && (!host.LinuxPrereqs(e.io.Stderr) || !host.WindowsPrereqs(e.io.Stdout, e.io.Stderr)) {
-		return 1
-	}
 	if !preinstallSeen && e.ui.CanAsk() {
 		disk, memory, cpus = e.wizard(in, disk, memory, cpus, memorySeen)
 	}
@@ -270,6 +265,49 @@ func dirAllocatedBytes(dir string) (int64, error) {
 	return total, err
 }
 
+// baseCleanupScript runs idempotently at the end of base-building provisioning
+// before stopping and cloning to base. It clears temporary build debris and APT
+// .deb download caches while preserving APT package index lists (/var/lib/apt/lists)
+// and dpkg metadata needed for offline dependency repair, then punches sparse
+// blocks via fstrim. Keep brand-neutral (no "ladybox" string).
+const baseCleanupScript = `
+sudo apt-get clean 2>/dev/null || true
+sudo rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/archives/partial/* /var/lib/apt/lists/partial/* 2>/dev/null || true
+sudo find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name '.X11-unix' ! -name '.ICE-unix' ! -name '.XIM-unix' ! -name '.font-unix' ! -name 'systemd-private-*' -exec rm -rf -- {} + 2>/dev/null || true
+sync || true
+sudo fstrim -av 2>/dev/null || true
+`
+
+// baseTemplateEphemeralFiles lists first-boot cloud-init and runtime log/state
+// artifacts inside the cloned base/ instance directory that are never needed when
+// cloning downstream VMs (vz.json, disk, vz-efi, kernel/, etc. are preserved).
+var baseTemplateEphemeralFiles = []string{
+	"cidata.iso",
+	"ha.stdout.log",
+	"ha.stderr.log",
+	"serialv.log",
+	"vz-state.vzmstate",
+	"vz-state.meta.json",
+	"boot-session.tmp",
+	"cage-resources.json",
+	"cage-gate.json",
+	"cage-gate.sock",
+	"ssh.config",
+	"ha.pid",
+	"ha.sock",
+}
+
+func pruneBaseTemplateDir(baseDir string, warn io.Writer) {
+	// The clone copies the build's running record. The base never runs, and a
+	// record whose PID is later reused would hold every configuration change.
+	if err := os.Remove(filepath.Join(baseDir, "cage-running.json")); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(warn, "Warning: could not remove the copied running record from the base VM: %v\n", err)
+	}
+	for _, name := range baseTemplateEphemeralFiles {
+		_ = os.Remove(filepath.Join(baseDir, name))
+	}
+}
+
 func requiredSwapGiB(buildingBytes int64) int {
 	if buildingBytes <= 0 {
 		return 0
@@ -306,7 +344,7 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 		}
 	}
 	if d := filepath.Join(LimaHome(e.state), vmname.Template); isDirNoYAML(d) {
-		fmt.Fprintf(w, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
+		fmt.Fprintf(w, "Detected partial VM state at %s (no vz.json or lima.yaml): cleaning up.\n", d)
 		if err := os.RemoveAll(d); err != nil {
 			fmt.Fprintf(w, "Error: could not remove %s: %v\n", d, err)
 			return false
@@ -322,11 +360,7 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 		fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; '%s setup' again builds another.\n", vmname.Template, err, building, Command)
 		return false
 	}
-	// The clone copies the build's running record. The base never runs, and a
-	// record whose PID is later reused would hold every configuration change.
-	if err := os.Remove(filepath.Join(LimaHome(e.state), vmname.Template, "cage-running.json")); err != nil && !os.IsNotExist(err) {
-		fmt.Fprintf(w, "Warning: could not remove the copied running record from the base VM: %v\n", err)
-	}
+	pruneBaseTemplateDir(filepath.Join(LimaHome(e.state), vmname.Template), w)
 	// The version last: it says the base can be cloned.
 	if err := e.state.Write(state.BaseBuiltBy, []byte(version.Version+"\n")); err != nil {
 		fmt.Fprintf(w, "Error: could not record the version that built the base: %v\nThe base VM is not marked ready: '%s setup' again.\n", err, Command)
@@ -506,6 +540,19 @@ func (e *app) canResumeBuilding(previous *vm.Instance, cpus, memory, disk int) b
 	return previous.CPUs == cpus && previous.Memory == int64(memory)<<30 && previous.Disk == int64(disk)<<30
 }
 
+// stopVMCold performs a clean cold ACPI shutdown of name (never triggering
+// FastSuspend memory freezing that would leave a dirty ext4 journal on a template
+// disk), while preserving the exact Backend Stop + Get call sequence expected by tests.
+func (e *app) stopVMCold(ctx context.Context, name string) bool {
+	b, err := e.backend()
+	if err != nil {
+		return false
+	}
+	_ = b.Stop(vzengine.WithColdStop(ctx), name)
+	inst, err := b.Get(ctx, name)
+	return err == nil && inst.Status == vm.Stopped
+}
+
 // buildBase makes the base template: built as `building` (created, booted,
 // provisioned by the setup script and the user's, stopped), then swapped in
 // for the base and marked as ready. A setup that fails before the swap
@@ -523,9 +570,6 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		return 1
 	}
 	defer unlockSetup()
-	if !(&start{app: e, ctx: ctx}).limaOverridesOK() {
-		return 1
-	}
 	if err := policiesErr(e.state); err != nil {
 		fmt.Fprintf(e.io.Stderr, "Error: %v\n", err)
 		return 1
@@ -539,7 +583,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	// A build an earlier setup left, finished or not, is not this one's unless
 	// it completed Create+Start cleanly with matching resource specs.
 	if d := filepath.Join(LimaHome(e.state), building); isDirNoYAML(d) {
-		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
+		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no vz.json or lima.yaml): cleaning up.\n", d)
 		e.clearBuildingReady()
 		if err := os.RemoveAll(d); err != nil {
 			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", d, err)
@@ -550,7 +594,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	if isLadyBoxMode() {
 		if previous, err := b.Get(ctx, building); err == nil && e.canResumeBuilding(previous, cpus, memory, disk) {
 			if previous.Status == vm.Running {
-				resume = e.stopVM(ctx, building)
+				resume = e.stopVMCold(ctx, building)
 			} else {
 				resume = previous.Status == vm.Stopped
 			}
@@ -599,13 +643,13 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	stopBase := func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_ = b.Stop(stopCtx, building)
+		_ = b.Stop(vzengine.WithColdStop(stopCtx), building)
 	}
 
 	fmt.Fprintln(e.io.Stdout, "Creating base VM...")
 	none := []vm.Mount{}
 	if !resume && !windowed(func(w io.Writer) error {
-		return b.Create(ctx, building, buildingTemplate, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
+		return b.Create(ctx, building, buildingTemplate, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none}, w)
 	}) {
 		e.clearBuildingReady()
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
@@ -620,8 +664,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 			stopBase()
 		}
 		ha := filepath.Join(LimaHome(e.state), building, "ha.stderr.log")
-		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
-		host.WindowsStartHint(e.io.Stderr, logPath, ha)
+		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nVM log: %s\n", logPath, ha)
 		return 1
 	}
 	e.writeBuildingReady(cpus, memory, disk)
@@ -631,7 +674,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	fmt.Fprintln(e.io.Stdout, "Installing packages inside VM...")
 	if !windowed(func(w io.Writer) error {
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{"bash", "-l"},
-			Stdin: strings.NewReader(cageInstallEnv() + in.exports() + agentvm.SetupScript), Stdout: w, Stderr: w})
+			Stdin: strings.NewReader(cageInstallEnv() + in.exports() + agentvm.SetupScript + baseCleanupScript), Stdout: w, Stderr: w})
 		if err == nil && code != 0 {
 			err = fmt.Errorf("exit status %d", code)
 		}
@@ -645,13 +688,15 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	if user, ok := readRegular(e.state.Path("setup.sh")); ok {
 		fmt.Fprintf(e.io.Stdout, "Running custom setup from %s...\n", e.state.Path("setup.sh"))
 		shell := "zsh"
+		customStdin := env.StripCR(user)
 		if os.Getenv(cage.ConfigEnv) != "" {
 			// Cage owns this script and its Bash functions. A guest's default
 			// login shell must not change their syntax or reserved variables.
 			shell = "bash"
+			customStdin += "\n" + baseCleanupScript
 		}
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{shell, "-l"},
-			Stdin: strings.NewReader(env.StripCR(user)), Stdout: e.io.Stdout, Stderr: e.io.Stderr})
+			Stdin: strings.NewReader(customStdin), Stdout: e.io.Stdout, Stderr: e.io.Stderr})
 		if err != nil || code != 0 {
 			fmt.Fprintln(e.io.Stderr, "Error: Custom setup script failed.")
 			stopBase()
@@ -659,8 +704,15 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		}
 	}
 
-	// Ready only once stopped: Lima clones only a stopped instance.
-	if !e.stopVM(ctx, building) {
+	// Synchronously extract/refresh building/kernel/ before cold-stopping so the
+	// cloned base template is guaranteed to have a verified direct-boot kernel
+	// matching any kernel/initramfs updates applied during setup.
+	kernelCtx, cancelKernel := context.WithTimeout(ctx, 25*time.Second)
+	_ = vzengine.SyncKernelCache(kernelCtx, filepath.Join(LimaHome(e.state), building))
+	cancelKernel()
+
+	// Ready only once cold-stopped (cleanly unmounting ext4 root disk without FastSuspend).
+	if !e.stopVMCold(ctx, building) {
 		fmt.Fprintf(e.io.Stderr, "Error: the new base VM is set up but did not stop: '%s stop %s', then '%s setup' again. The base from before is untouched.\n", Command, building, Command)
 		return 1
 	}

@@ -155,8 +155,63 @@ func (b *browserBridge) Close() { b.s.browserSvc.Close() }
 func (b *browserBridge) BrowserStateForHost(body []byte) ([]byte, error) {
 	return b.s.browserSvc.BrowserStateForHost(body)
 }
+func (b *browserBridge) IsHostBrowserMode() bool {
+	return b.s.browserSvc != nil && b.s.browserSvc.IsHostBrowserMode()
+}
+func (b *browserBridge) BrowserMode() string {
+	if b.s.browserSvc == nil {
+		return "vnc"
+	}
+	return b.s.browserSvc.BrowserMode()
+}
+func (b *browserBridge) SetHostBrowser(rawURL, token, mode string) error {
+	return b.s.browserSvc.SetHostBrowser(rawURL, token, mode)
+}
+func (b *browserBridge) PushRuntimePolicy(ctx context.Context) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.PushRuntimePolicy(ctx)
+}
+func (b *browserBridge) SwitchHostAccount(ctx context.Context, accountID string) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.SwitchHostAccount(ctx, accountID)
+}
+func (b *browserBridge) CleanupHostAccount(ctx context.Context, accountID string) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.CleanupHostAccount(ctx, accountID)
+}
+func (b *browserBridge) SyncGuestOpenReverseBridge(ctx context.Context) error {
+	if b.s.browserSvc == nil {
+		return nil
+	}
+	return b.s.browserSvc.SyncGuestOpenReverseBridge(ctx)
+}
+func (b *browserBridge) ClearGuestOpenReverseBridge(ctx context.Context) {
+	if b.s.browserSvc == nil {
+		return
+	}
+	b.s.browserSvc.ClearGuestOpenReverseBridge(ctx)
+}
+func (b *browserBridge) CloseActiveProxyConnections() {
+	if b.s.browserSvc == nil {
+		return
+	}
+	b.s.browserSvc.CloseActiveProxyConnections()
+}
 
 type displayBridge struct{ s *Server }
+
+func (b *displayBridge) target() any {
+	if b == nil || b.s == nil || b.s.displaySvc == nil {
+		return nil
+	}
+	return b.s.displaySvc
+}
 
 func (b *displayBridge) AcquireBrowserView() (func(), error) {
 	return b.s.displaySvc.AcquireBrowserView()
@@ -165,6 +220,12 @@ func (b *displayBridge) ResetBrowserViews()      { b.s.displaySvc.ResetBrowserVi
 func (b *displayBridge) BackgroundBrowserViews() { b.s.displaySvc.BackgroundBrowserViews() }
 func (b *displayBridge) StreamVNC(c *gin.Context, reader io.Reader, writer io.Writer, closeTransport func()) {
 	b.s.displaySvc.StreamVNC(c, reader, writer, closeTransport)
+}
+func (b *displayBridge) HasActiveBrowserViews() bool {
+	return core.InspectActiveBrowserViews(b.target())
+}
+func (b *displayBridge) ActiveBrowserViewCount() int {
+	return core.CountActiveBrowserViews(b.target())
 }
 
 type filesBridge struct{ s *Server }
@@ -203,9 +264,6 @@ func (b *projectBridge) ProjectErrors() []core.ProjectShareError {
 func (b *projectBridge) ProjectShareCount() int { return b.s.projectsSvc.ProjectShareCount() }
 func (b *projectBridge) ProjectMountModes() map[string]string {
 	return b.s.projectsSvc.ProjectMountModes()
-}
-func (b *projectBridge) VirtioFSUpgradeAvailable() bool {
-	return b.s.projectsSvc.VirtioFSUpgradeAvailable()
 }
 func (b *projectBridge) CLIWorkspace(raw string) string { return b.s.projectsSvc.CLIWorkspace(raw) }
 func (b *projectBridge) ConnectProject(workspace string, add bool) (string, error) {
@@ -295,8 +353,8 @@ func (b *accountBridge) ResolveActiveGuestAccount(id string) (string, error) {
 func (b *accountBridge) DiscoverableGuestIDs() ([]string, error) {
 	return b.s.accountsSvc.DiscoverableGuestIDs()
 }
-func (b *accountBridge) MatchGuestConfigAccount(configPath string, windows bool) (core.ClaudeSelection, string, bool) {
-	return b.s.accountsSvc.MatchGuestConfigAccount(configPath, windows)
+func (b *accountBridge) MatchGuestConfigAccount(configPath string) (core.ClaudeSelection, string, bool) {
+	return b.s.accountsSvc.MatchGuestConfigAccount(configPath)
 }
 func (b *accountBridge) AccountLabel(id string) string { return b.s.accountsSvc.AccountLabel(id) }
 func (b *accountBridge) DefaultClaudeSubject(ctx context.Context) string {
@@ -374,7 +432,10 @@ var (
 	_ core.ProxyGateController   = (*proxyBridge)(nil)
 	_ core.GuestAPIExecutor      = (*browserBridge)(nil)
 	_ core.BrowserController     = (*browserBridge)(nil)
+	_ core.HostBrowserProvider   = (*browserBridge)(nil)
 	_ core.DisplayViewController = (*displayBridge)(nil)
+	_ core.BrowserViewInspector  = (*displayBridge)(nil)
+	_ core.BrowserViewCounter    = (*displayBridge)(nil)
 	_ core.FilesBridge           = (*filesBridge)(nil)
 	_ core.ProjectResolver       = (*projectBridge)(nil)
 	_ core.TerminalInspector     = (*terminalBridge)(nil)

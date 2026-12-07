@@ -1,14 +1,14 @@
 # 新环境的机器身份
 
-创建新的 Debian 13 隔离环境时，LadyBox 使用 `crypto/rand` 为以下标识生成独立随机值：
+在 Apple Silicon macOS 上创建新的 Debian 13 ARM64 隔离环境时，LadyBox 使用 `crypto/rand` 通过 Apple `Virtualization.framework` 与初始化配置为以下标识生成独立随机值：
 
-| 标识 | Lima / QEMU（Windows x64 / Linux x86_64） | Lima / Apple Virtualization（Apple Silicon Mac） |
-| --- | --- | --- |
-| 环境主机名 | 常见 PC 命名样式或真实型号简称 + 随机后缀（最长 15 字符） | 同左，通过初始化配置写入 |
-| UUID | 通过 `-uuid` 传给 QEMU | 平台标识由 Apple 虚拟化框架生成并持久化 |
-| `/etc/machine-id` | 预烘焙镜像置空，首次启动自动生成并持久化 | 同左 |
-| 默认虚拟网卡 MAC | 随机本地单播地址，与 DHCP 租约同步 | 同左 |
-| 独立虚拟网络网关 MAC | 独立随机本地单播地址 | 同左 |
+| 标识 | Apple `Virtualization.framework`（Apple Silicon Mac） |
+| --- | --- |
+| 环境主机名 | 常见 PC 命名样式或真实型号简称 + 随机后缀（最长 15 字符），通过初始化配置写入 |
+| 平台机器标识 | 由 Apple `Virtualization.framework` 生成并持久化保存于实例 `vz.json` |
+| `/etc/machine-id` | 预烘焙镜像置空，首次启动自动生成并持久化 |
+| 默认虚拟网卡 MAC | 随机本地单播地址，与 DHCP 租约同步 |
+| 独立虚拟网络网关 MAC | 独立随机本地单播地址 |
 
 首次初始化隔离环境时，LadyBox 会自动随机生成主机名、相互独立的 Linux 工作账户与浏览器账户、主目录、屏幕分辨率与窗口尺寸、虚拟音频描述及控制扩展标识并持久化写入 `guest-profile.json`，无需在界面手动填写，详见[隔离环境的设备身份与配置](guest-profile.md)。主机名不包含 `ladybox-`、`cage-` 或 `lima-` 固定前缀，也不包含项目目录、宿主机名或路径哈希；MAC 地址仅保留本地单播位约束，不使用固定三字节前缀。
 
@@ -31,7 +31,7 @@
 
 ## 生命周期
 
-- **新建**：每次创建新隔离环境时生成新身份，保存到实例 `lima.yaml` 的 `guestIdentity` 字段。
+- **新建**：每次创建新隔离环境时生成新身份，保存到实例配置 `vz.json` 中（升级自旧版本的实例会自动兼容迁移既有 `lima.yaml` 中的身份配置）。
 - **重连、重启与调整算力**：复用原有身份，避免影响 DHCP、系统服务与持久化登录数据。
 - **派生 / 克隆**：新实例独立生成 UUID 与 MAC 地址，源模板保持不变。
 - **旧环境**：缺少身份字段的旧实例继续沿用既有身份，不会自动改名或清除数据。

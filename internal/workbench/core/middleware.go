@@ -6,14 +6,141 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
+
+// ProxyBufferSize is the shared 32 KiB copy buffer size used across workbench reverse proxies.
+const ProxyBufferSize = 32 << 10
+
+type proxyBufferPool struct {
+	pool sync.Pool
+}
+
+func (p *proxyBufferPool) Get() []byte {
+	if bufPtr, ok := p.pool.Get().(*[]byte); ok && bufPtr != nil && cap(*bufPtr) >= ProxyBufferSize {
+		return (*bufPtr)[:ProxyBufferSize]
+	}
+	return make([]byte, ProxyBufferSize)
+}
+
+func (p *proxyBufferPool) Put(b []byte) {
+	if cap(b) < ProxyBufferSize {
+		return
+	}
+	b = b[:ProxyBufferSize]
+	p.pool.Put(&b)
+}
+
+var (
+	sharedProxyBufferPool httputil.BufferPool = &proxyBufferPool{}
+	wsWriteBufferPool16K                      = &sync.Pool{}
+	wsWriteBufferPool64K                      = &sync.Pool{}
+)
+
+// ProxyBufferPool returns the process-wide 32 KiB httputil.BufferPool shared by
+// desktop, IDE, and provider reverse proxies.
+func ProxyBufferPool() httputil.BufferPool {
+	return sharedProxyBufferPool
+}
+
+// NewProxyBufferPool constructs an isolated 32 KiB httputil.BufferPool (useful for tests).
+func NewProxyBufferPool() httputil.BufferPool {
+	return &proxyBufferPool{}
+}
+
+type userActivityNotifierKey struct{}
+type userActivityNotifiedKey struct{}
+type passiveActivityKey struct{}
+
+// WithPassiveActivity marks a request context as a resident passive background
+// stream (such as /api/clipboard WS or SSE event listeners other than /api/control/ws)
+// so Close() still waits for stream cleanup without blocking idle auto-suspend
+// or Browser.Audit backoff.
+func WithPassiveActivity(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	return context.WithValue(ctx, passiveActivityKey{}, true)
+}
+
+// IsPassiveActivity reports whether ctx was tagged via WithPassiveActivity.
+func IsPassiveActivity(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(passiveActivityKey{}).(bool)
+	return v
+}
+
+// IsNonControlPassiveStream reports whether r is a passive background listener
+// stream NOT already accounted for by controlws.Hub.ClientCount() (namely
+// /api/clipboard WebSocket upgrades, /api/events, and /api/browser/events).
+func IsNonControlPassiveStream(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/events", "/api/browser/events":
+		return r.Method == http.MethodGet || r.Method == http.MethodHead
+	case "/api/clipboard":
+		return websocket.IsWebSocketUpgrade(r) || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	default:
+		return false
+	}
+}
+
+// WithUserActivityNotifier attaches a UserActivityNotifier to ctx so downstream
+// middleware and interactive WebSocket handlers can report explicit user activity
+// without coupling read-only background polling to idle-suspend tracking.
+func WithUserActivityNotifier(ctx context.Context, notifier UserActivityNotifier) context.Context {
+	if ctx == nil || notifier == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, userActivityNotifierKey{}, notifier)
+}
+
+// UserActivityNotifierFromContext extracts a UserActivityNotifier from ctx if present.
+func UserActivityNotifierFromContext(ctx context.Context) (UserActivityNotifier, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	n, ok := ctx.Value(userActivityNotifierKey{}).(UserActivityNotifier)
+	return n, ok && n != nil
+}
+
+// ShouldNotifyUserActivity reports whether an HTTP request represents explicit user
+// interaction (mutating HTTP verbs or interactive WebSocket streams such as /api/vnc
+// and /api/terminals/*) rather than background read-only polling or passive event streams.
+func ShouldNotifyUserActivity(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	}
+	if websocket.IsWebSocketUpgrade(r) || strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		path := ""
+		if r.URL != nil {
+			path = r.URL.Path
+		}
+		switch path {
+		case "/api/control/ws", "/api/events", "/api/browser/events", "/api/clipboard":
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
 
 // SessionCookieName returns the port-scoped session cookie name for origin.
 func SessionCookieName(origin string) string {
@@ -168,15 +295,30 @@ func LauncherAuth(expectedToken string) gin.HandlerFunc {
 // UpgradeWebSocket upgrades a Gin request to a gorilla/websocket connection,
 // enforcing exact Origin equality and closing the socket when the request context cancels.
 func UpgradeWebSocket(c *gin.Context, origin string, compression bool) (*websocket.Conn, error) {
+	writeBufSize := 16 << 10
+	writePool := wsWriteBufferPool16K
+	if c != nil && c.Request != nil && c.Request.URL != nil && c.Request.URL.Path == "/api/vnc" {
+		writeBufSize = 64 << 10
+		writePool = wsWriteBufferPool64K
+	}
 	up := websocket.Upgrader{
 		CheckOrigin:       func(r *http.Request) bool { return r.Header.Get("Origin") == origin },
-		ReadBufferSize:    16384,
-		WriteBufferSize:   16384,
+		ReadBufferSize:    16 << 10,
+		WriteBufferSize:   writeBufSize,
+		WriteBufferPool:   writePool,
 		EnableCompression: compression,
 	}
 	ws, err := up.Upgrade(c.Writer, c.Request, nil)
 	if err == nil {
-		context.AfterFunc(c.Request.Context(), func() { _ = ws.Close() })
+		reqCtx := c.Request.Context()
+		if ShouldNotifyUserActivity(c.Request) {
+			if notified, _ := reqCtx.Value(userActivityNotifiedKey{}).(bool); !notified {
+				if notifier, ok := UserActivityNotifierFromContext(reqCtx); ok {
+					notifier.NotifyUserActivity()
+				}
+			}
+		}
+		context.AfterFunc(reqCtx, func() { _ = ws.Close() })
 	}
 	return ws, err
 }
@@ -277,11 +419,31 @@ func SlogRecovery(logger *slog.Logger) gin.HandlerFunc {
 
 // PlatformGuardConfig configures mode- and storage-specific route guards.
 type PlatformGuardConfig struct {
-	DesktopEntry   bool
-	CheckStorage   func() error
-	HandleRemote   func(*gin.Context) bool
-	BeginActivity  func(context.Context) (context.Context, func(), error)
-	HasTrustedView func(*gin.Context) bool
+	DesktopEntry       bool
+	CheckStorage       func() error
+	HandleRemote       func(*gin.Context) bool
+	BeginActivity      func(context.Context) (context.Context, func(), error)
+	HasTrustedView     func(*gin.Context) bool
+	Lifecycle          any    // optional duck-typed interface{ NotifyUserActivity() }
+	NotifyUserActivity func() // optional explicit callback for user interaction tracking
+}
+
+func notifyPlatformUserActivity(cfg PlatformGuardConfig, ctx context.Context) bool {
+	if cfg.NotifyUserActivity != nil {
+		cfg.NotifyUserActivity()
+		return true
+	}
+	if cfg.Lifecycle != nil {
+		if n, ok := cfg.Lifecycle.(interface{ NotifyUserActivity() }); ok {
+			n.NotifyUserActivity()
+			return true
+		}
+	}
+	if n, ok := UserActivityNotifierFromContext(ctx); ok {
+		n.NotifyUserActivity()
+		return true
+	}
+	return false
 }
 
 // PlatformGuard applies the workbench's platform, remote forwarding,
@@ -328,7 +490,11 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 		}
 
 		if cfg.BeginActivity != nil {
-			ctx, finish, err := cfg.BeginActivity(r.Context())
+			actParent := r.Context()
+			if IsNonControlPassiveStream(r) {
+				actParent = WithPassiveActivity(actParent)
+			}
+			ctx, finish, err := cfg.BeginActivity(actParent)
 			if err != nil {
 				AbortErrorCode(c, http.StatusServiceUnavailable, "updating", "后台正在更新，请重新打开 LadyBox。")
 				return
@@ -341,6 +507,13 @@ func PlatformGuard(cfg PlatformGuardConfig) gin.HandlerFunc {
 			if err := cfg.CheckStorage(); err != nil {
 				AbortErrorCode(c, http.StatusConflict, "storage_recovery_required", err.Error())
 				return
+			}
+		}
+
+		if ShouldNotifyUserActivity(c.Request) {
+			reqCtx := c.Request.Context()
+			if notifyPlatformUserActivity(cfg, reqCtx) {
+				c.Request = c.Request.WithContext(context.WithValue(reqCtx, userActivityNotifiedKey{}, true))
 			}
 		}
 		c.Next()

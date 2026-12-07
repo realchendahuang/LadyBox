@@ -11,9 +11,16 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "../../motion";
-import { BTN_ICON, BTN_PRIMARY, BTN_QUIET, BTN_TEXT, ERROR_BANNER } from "../../panel-helpers";
+import {
+  BTN_ICON,
+  BTN_PRIMARY,
+  BTN_QUIET,
+  BTN_TEXT,
+  ERROR_BANNER,
+  isImeComposing,
+} from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
-import { SettingsPageHeader } from "../settings/SettingsPrimitives";
+import { SettingsPageHeader, useSettingsSearchTarget } from "../settings/SettingsPrimitives";
 import { ProviderCard } from "./ProviderCard";
 import { ProviderEditorModal } from "./ProviderEditorModal";
 import { ProviderPresetBar } from "./ProviderPresetBar";
@@ -84,7 +91,7 @@ function extractActivationWarning(result: unknown): string {
     return candidate.warning.trim();
   }
   if (candidate.proxy_offline) {
-    return "当前处于离线或暂停外网状态，该供应商需经内置代理访问；配置并开启代理后请求才能连通。";
+    return "当前离线，启用代理后可连通。";
   }
   return "";
 }
@@ -128,6 +135,8 @@ export function ProviderStudioSection({
   const [actionError, setActionError] = useState("");
   const [localWarning, setLocalWarning] = useState("");
   const [clearedPropWarning, setClearedPropWarning] = useState("");
+  const customSearch = useSettingsSearchTarget<HTMLElement>("providers.custom");
+  const modelsSearch = useSettingsSearchTarget<HTMLElement>("providers.models");
   const savingRef = useRef(false);
   const actionLockRef = useRef(false);
   const mountedRef = useRef(true);
@@ -367,9 +376,7 @@ export function ProviderStudioSection({
     const isActive = activeMode === "provider" && activeProviderId === provider.id;
     const confirmed = await onConfirm({
       title: `删除供应商「${provider.name}」？`,
-      body: isActive
-        ? "该供应商当前正在使用中。删除后将自动切回官方 Claude 订阅模式，并停止对应的宿主机安全桥接。"
-        : "将从本机配置中移除该供应商及已保存的密钥，不影响其他供应商与官方订阅账号。",
+      body: isActive ? "删除后将自动切回官方订阅。" : "将移除该供应商及已保存密钥。",
       confirm: "确认删除",
       danger: true,
     });
@@ -421,9 +428,7 @@ export function ProviderStudioSection({
   const effectiveWarning =
     localWarning ||
     visiblePropWarning ||
-    (activeProxyOffline
-      ? "当前处于离线状态，该供应商配置为「经代理」出站；请先前往「网络与代理」启用节点，否则模型请求将无法连通。"
-      : "");
+    (activeProxyOffline ? "当前离线，需启用代理节点后连通。" : "");
 
   const officialSignedOut = officialAccountCount === 0;
   const officialLoading = officialAccountCount === null;
@@ -445,7 +450,7 @@ export function ProviderStudioSection({
             >
               <RefreshCw
                 size={14}
-                strokeWidth={1.65}
+                strokeWidth={1.5}
                 className={refreshing ? "spin" : ""}
                 aria-hidden="true"
               />
@@ -456,7 +461,7 @@ export function ProviderStudioSection({
               disabled={mutationBusy}
               onClick={() => openCreate(null)}
             >
-              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+              <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
               <span>添加供应商</span>
             </button>
           </>
@@ -465,14 +470,21 @@ export function ProviderStudioSection({
 
       {/* Current active mode summary bar */}
       <section
+        ref={modelsSearch.ref}
         aria-label="当前运行模式"
-        className={`rounded-lg border px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+        data-settings-search-id="providers.models"
+        data-settings-search-highlighted={modelsSearch.highlighted ? "true" : undefined}
+        className={`tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 transition-[border-color,background-color] duration-[var(--tone-dur-micro,110ms)] ${
+          modelsSearch.highlighted
+            ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45"
+            : ""
+        } ${
           usingCustomProvider
             ? activeProxyOffline
-              ? "border-[color-mix(in_srgb,var(--warning)_45%,var(--line))] bg-[color-mix(in_srgb,var(--warning)_6%,var(--claude-bg-elevated))]"
-              : "border-[color-mix(in_srgb,var(--success)_45%,var(--line))] bg-[color-mix(in_srgb,var(--success)_5%,var(--claude-bg-elevated))]"
-            : "border-ds-card-border bg-[var(--claude-bg-elevated)]"
-        } shadow-xs`}
+              ? "!border-[var(--tone-warning-border,var(--dh-warning-border))] !bg-[var(--tone-warning-soft,var(--dh-warning-soft))]"
+              : "!border-[var(--tone-border-strong,var(--dh-border-strong))]"
+            : ""
+        }`}
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
           {usingCustomProvider && activeProvider ? (
@@ -485,7 +497,7 @@ export function ProviderStudioSection({
               active
             />
           ) : (
-            <span className="inline-flex items-center justify-center w-[30px] h-[30px] rounded-md bg-[var(--ds-brand-soft)] border border-[color-mix(in_srgb,var(--accent)_30%,var(--line))] shrink-0">
+            <span className="inline-flex items-center justify-center w-[30px] h-[30px] rounded-[var(--tone-radius-md,8px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] border border-[var(--tone-border,var(--dh-border))] shrink-0">
               <OfficialSubscriptionIcon size={15} />
             </span>
           )}
@@ -493,43 +505,45 @@ export function ProviderStudioSection({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <span
-                className={`w-[6px] h-[6px] rounded-full shrink-0 ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   usingCustomProvider
                     ? activeProxyOffline
-                      ? "bg-warning shadow-[0_0_0_2px_color-mix(in_srgb,var(--warning)_22%,transparent)]"
-                      : "bg-success shadow-[0_0_0_2px_color-mix(in_srgb,var(--success)_22%,transparent)]"
+                      ? "bg-[var(--tone-warning,var(--dh-warning))]"
+                      : "bg-[var(--tone-success,var(--dh-success))]"
                     : officialSignedOut || officialLoading
-                      ? "bg-subtle/75"
-                      : "bg-success shadow-[0_0_0_2px_color-mix(in_srgb,var(--success)_22%,transparent)]"
+                      ? "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]/75"
+                      : "bg-[var(--tone-success,var(--dh-success))]"
                 }`}
                 aria-hidden="true"
               />
-              <span className="text-[13.5px] font-medium text-strong truncate">
+              <span className="text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
                 {usingCustomProvider && activeProvider
                   ? `自定义供应商 · ${activeProvider.name}`
                   : "官方 Claude 订阅"}
               </span>
               {!usingCustomProvider && officialSignedOut && (
-                <span className="inline-flex items-center h-5 px-1.5 rounded-[5px] bg-ds-control-bg text-[11px] font-medium text-muted">
+                <span className="inline-flex items-center h-5 px-2 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[11px] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   未登录
                 </span>
               )}
               {usingCustomProvider && activeNetworkBadge && (
-                <span className="inline-flex items-center h-5 px-1.5 rounded-[5px] bg-ds-control-bg text-[11px] font-medium text-muted">
+                <span className="inline-flex items-center h-5 px-2 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[11px] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   {activeNetworkBadge.label}
                 </span>
               )}
             </div>
-            {usingCustomProvider && activeProvider && (
-              <p className="m-0 mt-0.5 text-xs text-muted text-pretty leading-[1.5]">
-                {[
-                  activeProvider.default_model ? `${activeProvider.default_model}` : "",
-                  bridgeError ? `桥接异常：${bridgeError}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            )}
+            {usingCustomProvider &&
+              activeProvider &&
+              (activeProvider.default_model || bridgeError) && (
+                <p className="m-0 mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-wrap-phrase dh-wrap-phrase leading-[1.5]">
+                  {[
+                    activeProvider.default_model ? `${activeProvider.default_model}` : "",
+                    bridgeError ? `桥接异常：${bridgeError}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
           </div>
         </div>
 
@@ -566,7 +580,7 @@ export function ProviderStudioSection({
                 disabled={mutationBusy || environmentBusy}
                 onClick={() => void onStartEnvironment()}
               >
-                <Power size={12} strokeWidth={1.65} aria-hidden="true" />
+                <Power size={12} strokeWidth={1.5} aria-hidden="true" />
                 <span>立即启动环境</span>
               </button>
             )}
@@ -577,9 +591,9 @@ export function ProviderStudioSection({
               onClick={() => void handleDeactivate()}
             >
               {deactivating ? (
-                <LoaderCircle size={12} className="spin" aria-hidden="true" />
+                <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
               ) : (
-                <RotateCcw size={12} strokeWidth={1.65} aria-hidden="true" />
+                <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
               )}
               <span>{deactivating ? "正在切回…" : "切回官方订阅"}</span>
             </button>
@@ -590,16 +604,16 @@ export function ProviderStudioSection({
       {effectiveWarning && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[color-mix(in_srgb,var(--warning)_40%,var(--line))] bg-[color-mix(in_srgb,var(--warning)_8%,var(--claude-bg-elevated))] px-3.5 py-2.5 text-xs text-strong leading-[1.55]"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-warning-border,var(--dh-warning-border))] bg-[var(--tone-warning-soft,var(--dh-warning-soft))] px-3.5 py-2.5 text-xs text-[var(--tone-ink,var(--dh-ink))] leading-[1.55]"
         >
           <span className="inline-flex items-start gap-2 min-w-0 flex-1">
             <AlertTriangle
               size={14}
-              strokeWidth={1.7}
-              className="text-warning shrink-0 mt-0.5"
+              strokeWidth={1.5}
+              className="text-[var(--tone-warning,var(--dh-warning))] shrink-0 mt-0.5"
               aria-hidden="true"
             />
-            <span className="text-pretty">{effectiveWarning}</span>
+            <span className="tone-wrap-phrase dh-wrap-phrase">{effectiveWarning}</span>
           </span>
           {onConfigureProxy && (
             <button
@@ -620,12 +634,24 @@ export function ProviderStudioSection({
       )}
 
       {/* Configured providers section */}
-      <section className="settings-group" aria-label="已配置供应商">
+      <section
+        ref={customSearch.ref}
+        data-settings-search-id="providers.custom"
+        data-settings-search-highlighted={customSearch.highlighted ? "true" : undefined}
+        className={`settings-group rounded-[var(--tone-radius-xl,12px)] ${
+          customSearch.highlighted
+            ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45 p-2 -m-2"
+            : ""
+        }`}
+        aria-label="已配置供应商"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-1 mb-3 min-h-[28px]">
           <div className="flex items-center gap-2 min-w-0">
-            <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">已配置供应商</h3>
+            <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              已配置供应商
+            </h3>
             {!loading && (
-              <span className="px-2 py-px rounded-full bg-ds-control-bg text-subtle font-mono tabular-nums text-[11px]">
+              <span className="px-2 py-px rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-sans tone-tabular dh-tabular tabular-nums text-[11px]">
                 {providers.length}
               </span>
             )}
@@ -635,26 +661,34 @@ export function ProviderStudioSection({
             <div className="relative flex items-center w-[216px] max-w-full">
               <Search
                 size={13}
-                strokeWidth={1.65}
-                className="pointer-events-none absolute left-2.5 text-subtle"
+                strokeWidth={1.5}
+                className="pointer-events-none absolute left-2.5 text-[var(--tone-ink-faint,var(--dh-ink-faint))]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={searchQuery}
                 aria-label="筛选已配置供应商"
-                placeholder="搜索名称、地址或模型…"
+                placeholder="筛选供应商…"
                 onChange={(event) => setSearchQuery(event.target.value)}
-                className="w-full h-7 pl-7 pr-7 rounded-md border border-ds-card-border bg-input text-xs text-ink placeholder:text-subtle focus-visible:outline-none focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/25 [&::-webkit-search-cancel-button]:appearance-none"
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    (event.nativeEvent.isComposing || isImeComposing(event))
+                  ) {
+                    event.preventDefault();
+                  }
+                }}
+                className="w-full h-7 pl-7 pr-7 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-input,var(--dh-bg-input))] text-xs text-[var(--tone-ink,var(--dh-ink))] placeholder:text-[var(--tone-ink-faint,var(--dh-ink-faint))] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro,110ms)] hover:border-[var(--tone-border-hover,var(--dh-border-hover))] focus-visible:outline-none focus-visible:border-[var(--tone-accent,var(--dh-accent))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] [&::-webkit-search-cancel-button]:appearance-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   aria-label="清空供应商筛选"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-xs border-0 bg-transparent text-muted hover:text-strong hover:bg-hover cursor-[var(--control-cursor,pointer)]"
+                  className="absolute right-1.5 inline-flex items-center justify-center w-5 h-5 rounded-[var(--tone-radius-xs,4px)] border-0 bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:text-[var(--tone-ink,var(--dh-ink))] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] cursor-[var(--control-cursor,pointer)]"
                 >
-                  <X size={12} strokeWidth={1.65} aria-hidden="true" />
+                  <X size={12} strokeWidth={1.5} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -669,31 +703,32 @@ export function ProviderStudioSection({
             className="grid grid-cols-1 @[680px]:grid-cols-2 gap-3"
           >
             {[0, 1].map((key) => (
-              <div
-                key={key}
-                className="rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] p-4 space-y-3"
-              >
+              <div key={key} className="dh-card p-4 space-y-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-[30px] h-[30px] rounded-md bg-chrome-dark/55 animate-pulse motion-reduce:animate-none" />
+                  <div className="w-[30px] h-[30px] rounded-md dh-skeleton" />
                   <div className="flex-1 space-y-1.5">
-                    <div className="h-3.5 w-1/2 rounded-sm bg-chrome-dark/55 animate-pulse motion-reduce:animate-none" />
-                    <div className="h-3 w-2/3 rounded-sm bg-chrome-dark/40 animate-pulse motion-reduce:animate-none" />
+                    <div className="h-3.5 w-1/2 rounded-sm dh-skeleton" />
+                    <div className="h-3 w-2/3 rounded-sm dh-skeleton" />
                   </div>
                 </div>
-                <div className="h-6 w-3/4 rounded-sm bg-chrome-dark/35 animate-pulse motion-reduce:animate-none" />
+                <div className="h-6 w-3/4 rounded-sm dh-skeleton" />
               </div>
             ))}
           </div>
         ) : providers.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-ds-card-border bg-chrome/35 dark:bg-chrome-dark/35 px-4 py-3 flex items-center gap-3">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-chrome dark:bg-chrome-dark border border-ds-card-border text-muted shrink-0">
-              <Server size={15} strokeWidth={1.55} aria-hidden="true" />
+          <div className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] !border-dashed px-4 py-3 flex items-center gap-3">
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-[var(--tone-radius-md,8px)] bg-[var(--tone-glass-nested-bg)] border border-[var(--tone-glass-nested-border)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] shrink-0">
+              <Server size={15} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
             </span>
-            <strong className="text-xs font-medium text-strong">暂无自定义供应商</strong>
+            <strong className="text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
+              暂无自定义供应商
+            </strong>
           </div>
         ) : filteredProviders.length === 0 ? (
-          <div className="rounded-lg border border-ds-card-border bg-[var(--claude-bg-elevated)] py-6 px-4 text-center space-y-1.5">
-            <p className="m-0 text-xs text-muted">未找到匹配「{searchQuery}」的供应商</p>
+          <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] py-6 px-4 text-center space-y-1.5">
+            <p className="m-0 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              未找到匹配「{searchQuery}」的供应商
+            </p>
             <button type="button" className={BTN_TEXT} onClick={() => setSearchQuery("")}>
               清空筛选
             </button>

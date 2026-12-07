@@ -1,5 +1,3 @@
-//go:build !windows
-
 package main
 
 import (
@@ -8,7 +6,7 @@ import (
 	"syscall"
 )
 
-func configureRelayCommand(cmd *exec.Cmd) {}
+func configureRelayCommand(_ *exec.Cmd) {}
 
 func signalRelayProcess(p *os.Process, sig os.Signal) error {
 	if p == nil {

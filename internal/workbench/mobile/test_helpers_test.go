@@ -650,7 +650,6 @@ func (p *fakeProjects) ProjectAdditionalDirectories(string) ([]string, error) { 
 func (p *fakeProjects) ProjectErrors() []core.ProjectShareError               { return nil }
 func (p *fakeProjects) ProjectShareCount() int                                { return 0 }
 func (p *fakeProjects) ProjectMountModes() map[string]string                  { return nil }
-func (p *fakeProjects) VirtioFSUpgradeAvailable() bool                        { return false }
 func (p *fakeProjects) CLIWorkspace(raw string) string                        { return core.GuestPath(raw) }
 func (p *fakeProjects) ConnectProject(ws string, _ bool) (string, error) {
 	return p.ProjectWorkspace(ws)
@@ -890,7 +889,7 @@ func (a *fakeAccounts) ResolveActiveGuestAccount(id string) (string, error) {
 	return id, nil
 }
 func (a *fakeAccounts) DiscoverableGuestIDs() ([]string, error) { return []string{"default"}, nil }
-func (a *fakeAccounts) MatchGuestConfigAccount(string, bool) (core.ClaudeSelection, string, bool) {
+func (a *fakeAccounts) MatchGuestConfigAccount(string) (core.ClaudeSelection, string, bool) {
 	return core.ClaudeSelection{}, "", false
 }
 func (a *fakeAccounts) AccountLabel(string) string                  { return "" }

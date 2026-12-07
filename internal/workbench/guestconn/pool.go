@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -27,7 +29,7 @@ const (
 	keepaliveTimeout      = 5 * time.Second
 )
 
-// Endpoint describes the parsed local Lima SSH endpoint from ssh.config.
+// Endpoint describes the parsed local VM SSH endpoint from ssh.config.
 type Endpoint struct {
 	Host            string
 	Port            int
@@ -38,7 +40,7 @@ type Endpoint struct {
 }
 
 // ParseSSHConfig extracts connection parameters for the instance's ssh.config
-// produced by Lima. Only loopback endpoints without ProxyCommand/ProxyJump are
+// produced by vzengine. Only loopback endpoints without ProxyCommand/ProxyJump are
 // accepted for direct multiplexed dialing.
 func ParseSSHConfig(configPath string) (Endpoint, error) {
 	f, err := os.Open(configPath)
@@ -97,7 +99,7 @@ func ParseSSHConfig(configPath string) (Endpoint, error) {
 	if ep.User == "" || len(ep.IdentityFiles) == 0 {
 		return Endpoint{}, errors.New("incomplete ssh.config for multiplexed dialer")
 	}
-	// Restrict native pool strictly to loopback Lima forwards unless explicit.
+	// Restrict native pool strictly to loopback VM forwards unless explicit.
 	ip := net.ParseIP(ep.Host)
 	if ep.Host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return Endpoint{}, fmt.Errorf("non-loopback ssh host %q uses external ssh path", ep.Host)
@@ -144,14 +146,77 @@ type Pool struct {
 }
 
 // NewPool creates a multiplexed SSH connection pool bound to configPathFn,
-// which returns the current Lima instance's ssh.config path.
+// which returns the current VM instance's ssh.config path.
 func NewPool(configPathFn func() string) *Pool {
 	return &Pool{configPathFn: configPathFn}
 }
 
-// DialTCP opens a direct-tcpip stream to guestAddr (e.g. "127.0.0.1:18500")
-// over the shared multiplexed SSH client.
+func (p *Pool) haSockPath() string {
+	if p == nil || p.configPathFn == nil {
+		return ""
+	}
+	cfg := strings.TrimSpace(p.configPathFn())
+	if cfg == "" {
+		return ""
+	}
+	sock := filepath.Join(filepath.Dir(cfg), vzengine.HostAgentSock)
+	if _, err := os.Stat(sock); err != nil {
+		return ""
+	}
+	return sock
+}
+
+// DialVsockRPC opens a native AF_VSOCK stream directly to guest ws-sessiond
+// RPC (port 9001) via ha.sock, bypassing SSH completely.
+func (p *Pool) DialVsockRPC(ctx context.Context) (net.Conn, error) {
+	sock := p.haSockPath()
+	if sock == "" {
+		return nil, errors.New("vz ha.sock unavailable")
+	}
+	return vzengine.DialVsockViaHASock(ctx, sock, vzengine.VsockPortRPC)
+}
+
+// DialVsockPTY opens a native framed AF_VSOCK interactive PTY session on
+// guest ws-sessiond (port 9003) via ha.sock, bypassing external ssh entirely.
+func (p *Pool) DialVsockPTY(ctx context.Context, req guestd.PTYStartRequest) (*guestd.PTYConn, error) {
+	sock := p.haSockPath()
+	if sock == "" {
+		return nil, errors.New("vz ha.sock unavailable")
+	}
+	rawConn, err := vzengine.DialVsockViaHASock(ctx, sock, vzengine.VsockPortPTY)
+	if err != nil {
+		return nil, err
+	}
+	return guestd.DialVsockPTY(ctx, rawConn, req)
+}
+
+func isGuestVsockTargetError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "guest vsock dial ") || strings.Contains(msg, "failed: ERR ")
+}
+
+// DialTCP opens a stream to guestAddr (e.g. "127.0.0.1:18500"). On macOS with
+// native vzengine + ws-sessiond, it connects directly over AF_VSOCK:9002 with
+// zero SSH overhead, transparently falling back to multiplexed SSH only when
+// ha.sock or AF_VSOCK:9002 itself is unavailable.
 func (p *Pool) DialTCP(ctx context.Context, guestAddr string) (net.Conn, error) {
+	if sock := p.haSockPath(); sock != "" {
+		dialCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		conn, err := vzengine.DialGuestTCPViaVsock(dialCtx, sock, guestAddr)
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+		// When AF_VSOCK:9002 reached ws-sessiond and the guest-side target port
+		// actively refused/failed (e.g. lazy service not yet listening), return
+		// immediately instead of dialing an unneeded persistent SSH session.
+		if isGuestVsockTargetError(err) || ctx.Err() != nil {
+			return nil, err
+		}
+	}
 	client, err := p.ensureClient(ctx)
 	if err != nil {
 		return nil, err
@@ -425,11 +490,11 @@ func buildHostKeyCallback(ep Endpoint) (ssh.HostKeyCallback, error) {
 		}
 	}
 	if ep.StrictHostKey == "no" || ep.StrictHostKey == "accept-new" || (ep.StrictHostKey == "" && len(existing) == 0) {
-		// Lima's loopback ssh.config explicitly disables strict host key checks
+		// The loopback ssh.config explicitly disables strict host key checks
 		// on freshly generated ephemeral VM host keys; safe because dialEndpoint
 		// restricts connections strictly to loopback + key-only auth.
 		// When StrictHostKey == "yes", missing/empty known_hosts fails closed below.
-		return ssh.InsecureIgnoreHostKey(), nil //nolint:gosec // loopback-only Lima VM transport
+		return ssh.InsecureIgnoreHostKey(), nil //nolint:gosec // loopback-only VM transport
 	}
 	return nil, errors.New("known_hosts verification unavailable")
 }

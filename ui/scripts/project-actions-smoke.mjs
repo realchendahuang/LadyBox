@@ -10,8 +10,6 @@ const url = `http://127.0.0.1:${vite.httpServer.address().port}`;
 try {
   for (const [platform, navigatorPlatform, modifier] of [
     ["darwin", "MacIntel", "Meta"],
-    ["windows", "Win32", "Control"],
-    ["linux", "Linux x86_64", "Control"],
   ]) {
     const fixture = await createWorkbench({
       url,

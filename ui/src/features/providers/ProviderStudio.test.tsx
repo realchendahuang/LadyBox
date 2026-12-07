@@ -577,12 +577,17 @@ describe("ProviderStudioSection", () => {
       expect(container.querySelectorAll("iframe")).toHaveLength(1);
     });
 
-    // Header pill displays active custom provider and routes to provider studio on click
+    // Header pill displays active custom provider and opens unified model/provider switcher dropdown
     const headerPill = screen.getByRole("button", {
       name: "当前模型供应商 Magpie claude-sonnet-4-6",
     });
     expect(headerPill).toBeInTheDocument();
     fireEvent.click(headerPill);
+    const headerMenu = screen.getByRole("menu", { name: "快速切换模型与供应商" });
+    expect(
+      within(headerMenu).getByRole("menuitem", { name: "管理模型供应商…" }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(headerMenu).getByRole("menuitem", { name: "管理模型供应商…" }));
     expect(onManageProviders).toHaveBeenCalledTimes(1);
 
     // Sidebar bottom switcher opens grouped menu with official subscription + custom providers
@@ -1221,5 +1226,242 @@ describe("ProviderStudioSection", () => {
     const presetGrid = presetSection.querySelector(".grid");
     expect(presetGrid?.className).toContain("@[680px]:grid-cols-2");
     expect(presetGrid?.className).not.toContain("sm:grid-cols-2");
+  });
+
+  it("applies preset default network mode, shows Base URL & Anthropic direct hints, and submits extra_env controls", async () => {
+    const template = SAMPLE_PROVIDERS[1];
+    if (!template) throw new Error("missing sample provider");
+    const onCreate = vi.fn(async (draft: ClaudeProviderDraft) => ({
+      ...template,
+      id: "prov-new",
+      name: draft.name,
+      base_url: draft.base_url,
+      network_mode: draft.network_mode,
+      extra_env: draft.extra_env,
+    }));
+    const presetsWithDefaults: ClaudeProviderPreset[] = [
+      ...SAMPLE_PRESETS,
+      {
+        id: "anthropic-api",
+        name: "Anthropic API",
+        category: "global",
+        description: "官方 API",
+        default_base_url: "https://api.anthropic.com",
+        auth_mode: "api_key",
+        default_network_mode: "proxy",
+        default_models: { default_model: "claude-sonnet-4-6" },
+        suggested_models: ["claude-sonnet-4-6", "claude-opus-4-6"],
+        accent: "#d97757",
+        icon_key: "anthropic",
+        requires_api_key: true,
+      },
+    ];
+    const state: ClaudeProvidersState = {
+      active_mode: "subscription",
+      active_provider_id: "",
+      bridge_running: false,
+      providers: [],
+      presets: presetsWithDefaults,
+    };
+
+    render(
+      <MotionRoot reducedMotion="always">
+        <ProviderStudioSection
+          state={state}
+          onRefresh={vi.fn()}
+          onCreate={onCreate}
+          onUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onTestSaved={vi.fn()}
+          onTestDraft={vi.fn()}
+          onConfirm={vi.fn(async () => true)}
+        />
+      </MotionRoot>,
+    );
+
+    // Open create modal from Anthropic API preset -> defaults to network_mode "proxy"
+    fireEvent.click(screen.getByRole("button", { name: /Anthropic API/ }));
+    const dialog = screen.getByRole("dialog");
+    const proxyBtn = within(dialog).getByRole("button", { name: "经代理" });
+    expect(proxyBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Switching official Anthropic API to direct displays anti-ban host-IP warning
+    fireEvent.click(within(dialog).getByRole("button", { name: "直连该接口" }));
+    expect(within(dialog).getByText(/官方 Anthropic 接口建议选择「经代理」/)).toBeInTheDocument();
+
+    // Pasting trailing /v1/messages displays Base URL hint
+    fireEvent.change(within(dialog).getByLabelText("接口地址（Base URL）"), {
+      target: { value: "https://api.deepseek.com/anthropic/v1/messages" },
+    });
+    expect(within(dialog).getByText(/无需包含 \/v1\/messages/)).toBeInTheDocument();
+
+    // Open advanced options and configure experimental betas toggle + API_TIMEOUT_MS
+    fireEvent.click(within(dialog).getByRole("button", { name: /高级模型映射与选项/ }));
+    fireEvent.click(within(dialog).getByRole("switch", { name: "禁用实验性 Beta 请求头" }));
+    fireEvent.change(within(dialog).getByLabelText("API 超时 (ms)"), {
+      target: { value: "120000" },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "仅保存" }));
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledTimes(1);
+    });
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        network_mode: "direct",
+        extra_env: expect.objectContaining({
+          CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
+          API_TIMEOUT_MS: "120000",
+        }),
+      }),
+    );
+  });
+
+  it("supports zero-restart model hot-switch from IdeHeader and surfaces proxy offline warnings on provider switch", async () => {
+    const magpieSample = SAMPLE_PROVIDERS[0];
+    const deepseekSample = SAMPLE_PROVIDERS[1];
+    if (!magpieSample || !deepseekSample) throw new Error("missing sample providers");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSwitchProviderModel = vi.fn(async () => ({ ok: true }));
+    const onActivateProvider = vi.fn(async () => ({
+      ok: true,
+      active_mode: "provider" as const,
+      active_provider_id: "prov-deepseek",
+      bridge_running: true,
+      ide_restarted: true,
+      proxy_offline: true,
+      warning: "当前处于离线模式，配置并启用代理节点前模型请求将无法连通。",
+      provider: deepseekSample,
+    }));
+    const onNotify = vi.fn();
+
+    let ticketCount = 0;
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/api/ide/projects/sessions") {
+        return {
+          data: {
+            active_project: "/host/alpha",
+            projects: [{ workspace: "/host/alpha", name: "alpha", sessions: [] }],
+          },
+          error: undefined,
+          response: new Response(null, { status: 200 }),
+        };
+      }
+      if (url === "/api/ide/diff") {
+        return {
+          data: {
+            project: "/host/alpha",
+            branch: "main",
+            dirty_count: 0,
+            insertions: 0,
+            deletions: 0,
+            is_git_repo: true,
+            files: [],
+          },
+          error: undefined,
+          response: new Response(null, { status: 200 }),
+        };
+      }
+      return { data: undefined, error: undefined, response: new Response(null, { status: 200 }) };
+    });
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === "/api/ide/ticket") {
+        ticketCount += 1;
+        return {
+          data: {
+            url: `http://localhost:18444/?folder=/home/dev/Projects/alpha&t=${ticketCount}`,
+            project: "/host/alpha",
+            guest_folder: "/home/dev/Projects/alpha",
+          },
+          error: undefined,
+          response: new Response(null, { status: 200 }),
+        };
+      }
+      return {
+        data: { ok: true },
+        error: undefined,
+        response: new Response(null, { status: 200 }),
+      };
+    });
+
+    const providersWithCache: ClaudeProvidersState = {
+      active_mode: "provider",
+      active_provider_id: "prov-magpie",
+      bridge_running: true,
+      providers: [
+        {
+          ...magpieSample,
+          cached_models: ["claude-sonnet-4-6", "claude-opus-4-6", "deepseek-chat"],
+        },
+        deepseekSample,
+      ],
+      presets: SAMPLE_PRESETS,
+    };
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+            active_mode: "provider",
+            active_provider_id: "prov-magpie",
+            active_provider_name: "Magpie",
+            active_provider_model: "claude-sonnet-4-6",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={true}
+          settingsOpen={false}
+          ready={true}
+          running={true}
+          busy={false}
+          accounts={[]}
+          providersState={providersWithCache}
+          onActivateProvider={onActivateProvider}
+          onSwitchProviderModel={onSwitchProviderModel}
+          onManageProviders={vi.fn()}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={onNotify}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(ticketCount).toBe(1);
+    });
+
+    // Open header pill dropdown and hot-switch model -> ZERO extra ticket reload!
+    fireEvent.click(
+      screen.getByRole("button", { name: "当前模型供应商 Magpie claude-sonnet-4-6" }),
+    );
+    const headerMenu = screen.getByRole("menu", { name: "快速切换模型与供应商" });
+    expect(within(headerMenu).getByText("快速切换模型")).toBeInTheDocument();
+    fireEvent.click(within(headerMenu).getByRole("menuitem", { name: "claude-opus-4-6" }));
+    expect(onSwitchProviderModel).toHaveBeenCalledWith("prov-magpie", "claude-opus-4-6");
+    expect(ticketCount).toBe(1);
+
+    // Switch provider directly from header dropdown (even with sidebar collapsed!) -> warning surfaces via onNotify!
+    fireEvent.click(
+      screen.getByRole("button", { name: "当前模型供应商 Magpie claude-sonnet-4-6" }),
+    );
+    const menu2 = screen.getByRole("menu", { name: "快速切换模型与供应商" });
+    fireEvent.click(within(menu2).getByRole("menuitem", { name: /DeepSeek 官方/ }));
+    await waitFor(() => {
+      expect(onActivateProvider).toHaveBeenCalledWith("prov-deepseek");
+      expect(onNotify).toHaveBeenCalledWith(
+        "当前处于离线模式，配置并启用代理节点前模型请求将无法连通。",
+      );
+    });
   });
 });

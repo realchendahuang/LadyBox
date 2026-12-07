@@ -46,7 +46,7 @@ func TestName(t *testing.T) {
 }
 
 // A name longer than this machine allows is cut in its folder part, the
-// hash of the whole path kept; 0.2's name of the same folder is cut alike.
+// hash of the whole path kept.
 func TestNameFits(t *testing.T) {
 	limit := Limit(20)
 	dir := "/home/u/" + strings.Repeat("long-folder-", 4)
@@ -61,28 +61,11 @@ func TestNameFits(t *testing.T) {
 	if other := limit.Name("/elsewhere/" + strings.Repeat("long-folder-", 4)); other == n {
 		t.Error("two folders, one name")
 	}
-	oldName := OldPrefix + Name(dir)
-	if limit.FromOld(oldName) != n {
-		t.Errorf("FromOld(%q) = %q, Name %q", oldName, limit.FromOld(oldName), n)
-	}
 	if s, _ := limit.Scratch(dir); len(s) > 20 || !IsScratch(s) {
 		t.Errorf("Scratch = %q", s)
 	}
 	if Name(dir) != full+hash {
 		t.Errorf("cut though it fits: %q", Name(dir))
-	}
-}
-
-func TestFromOld(t *testing.T) {
-	for old, want := range map[string]string{
-		"agent-vm-base":               "base",
-		"agent-vm-proj-1234abcd":      "proj-1234abcd",
-		"agent-vm-base-1234abcd":      "base-1234abcd",
-		"agent-vm-p-scratch-0123abcd": "p-scratch-0123abcd",
-	} {
-		if got := FromOld(old); got != want {
-			t.Errorf("FromOld(%q) = %q, want %q", old, got, want)
-		}
 	}
 }
 

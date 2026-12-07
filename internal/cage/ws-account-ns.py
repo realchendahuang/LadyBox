@@ -11,11 +11,15 @@ import pwd
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
 
 CLONE_NEWNS = 0x00020000
 CLONE_NEWUTS = 0x04000000
+CLONE_NEWNET = 0x40000000
+ACCOUNT_NETNS_MAP_PATH = Path("/etc/workbench/account-netns.json")
+DEFAULT_ZONEINFO_ROOT = Path("/usr/share/zoneinfo")
 MS_RDONLY = 0x1
 MS_REMOUNT = 0x20
 MS_BIND = 0x1000
@@ -24,6 +28,10 @@ MS_SLAVE = 0x80000
 MNT_DETACH = 0x2
 
 DEFAULT_STAGE_PARENT = Path("/run/ws-account-ns")
+
+_IANA_TZ_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,31}$")
+_LOCALE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}\.UTF-8$")
+_IPV4_RE = re.compile(r"^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$")
 
 HOSTNAME_STEMS = (
     "debian",
@@ -556,6 +564,8 @@ def load_libc():
     libc = ctypes.CDLL("libc.so.6", use_errno=True)
     libc.unshare.argtypes = [ctypes.c_int]
     libc.unshare.restype = ctypes.c_int
+    libc.setns.argtypes = [ctypes.c_int, ctypes.c_int]
+    libc.setns.restype = ctypes.c_int
     libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p]
     libc.mount.restype = ctypes.c_int
     libc.umount2.argtypes = [ctypes.c_char_p, ctypes.c_int]
@@ -822,6 +832,340 @@ def mount_home_isolation(
             pass
 
 
+def sanitize_iana_timezone(raw: object) -> str:
+    """Validate an IANA timezone name strictly against whitelist characters (no path traversal)."""
+    if not isinstance(raw, str):
+        return ""
+    tz = raw.strip()
+    if not tz or len(tz) > 64 or tz == "Local":
+        return ""
+    if "\\" in tz or "\x00" in tz or tz.startswith("/") or tz.endswith("/"):
+        return ""
+    parts = tz.split("/")
+    if not (1 <= len(parts) <= 3):
+        return ""
+    if parts[0] in ("posix", "right"):
+        return ""
+    for part in parts:
+        if part in (".", "..") or not _IANA_TZ_SEGMENT_RE.fullmatch(part):
+            return ""
+    return tz
+
+
+def sanitize_locale(raw: object) -> str:
+    """Validate a POSIX UTF-8 locale identifier (e.g. en_US.UTF-8, ja_JP.UTF-8)."""
+    if not isinstance(raw, str):
+        return ""
+    loc = raw.strip()
+    if not loc or len(loc) > 32:
+        return ""
+    if loc == "C.UTF-8" or _LOCALE_RE.fullmatch(loc):
+        return loc
+    return ""
+
+
+def load_account_netns_entry(
+    account_id: str,
+    *,
+    map_path: Path = ACCOUNT_NETNS_MAP_PATH,
+    require_root_owner: bool = True,
+) -> dict | None:
+    try:
+        st = map_path.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if require_root_owner and st.st_uid != 0:
+            return None
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        entry = data.get(account_id)
+        if not isinstance(entry, dict):
+            return None
+        ip = str(entry.get("ip", "")).strip()
+        gw = str(entry.get("gateway", "192.168.105.1")).strip()
+        if not re.fullmatch(r"192\.168\.105\.(?:1\d\d|2[0-4]\d)", ip):
+            return None
+        if not re.fullmatch(r"192\.168\.105\.\d{1,3}", gw):
+            return None
+        tz = sanitize_iana_timezone(entry.get("timezone", ""))
+        loc = sanitize_locale(entry.get("locale", ""))
+        return {"ip": ip, "gateway": gw, "timezone": tz, "locale": loc}
+    except Exception:
+        return None
+
+
+def apply_account_locale_env(env: dict[str, str], entry: dict | None) -> None:
+    """Inject per-account TZ, LANG, and LC_ALL into env when configured in account-netns.json."""
+    if not isinstance(entry, dict):
+        return
+    tz = sanitize_iana_timezone(entry.get("timezone", ""))
+    if tz:
+        env["TZ"] = tz
+    loc = sanitize_locale(entry.get("locale", ""))
+    if loc:
+        env["LANG"] = loc
+        env["LC_ALL"] = loc
+
+
+def mount_timezone_isolation(
+    libc,
+    timezone: str,
+    *,
+    zoneinfo_root: Path = DEFAULT_ZONEINFO_ROOT,
+    etc_localtime: Path = Path("/etc/localtime"),
+    etc_timezone: Path = Path("/etc/timezone"),
+    stage_parent: Path = DEFAULT_STAGE_PARENT,
+) -> bool:
+    """Bind-mount per-account /etc/localtime (read-only from zoneinfo) and /etc/timezone
+    strictly inside the calling process's private mount namespace.
+
+    Degrades gracefully without raising if timezone is invalid, zoneinfo is absent,
+    mount privileges are unavailable, or target files are missing/unsafe. Never modifies
+    or unlinks host /etc/localtime or /etc/timezone on disk.
+    """
+    tz = sanitize_iana_timezone(timezone)
+    if not tz or libc is None:
+        return False
+    try:
+        if not zoneinfo_root.is_dir():
+            return False
+        zoneinfo_root_real = zoneinfo_root.resolve(strict=True)
+        zone_file = (zoneinfo_root / tz).resolve(strict=True)
+        if not zone_file.is_relative_to(zoneinfo_root_real) or not zone_file.is_file():
+            return False
+    except OSError:
+        return False
+
+    mounted_any = False
+
+    # 1. Read-only bind-mount /usr/share/zoneinfo/<tz> over /etc/localtime ONLY when
+    # /etc/localtime is a regular file (never a symlink). Linux mount(2) dereferences
+    # target symlinks, so bind-mounting over a symlinked /etc/localtime -> /usr/share/zoneinfo/UTC
+    # would overmount /usr/share/zoneinfo/UTC inside this namespace and corrupt explicit
+    # TZ=UTC / ZoneInfo("UTC") lookups. When /etc/localtime is a symlink, we still isolate
+    # /etc/timezone via read-only bind-mount and inject TZ/LANG/LC_ALL in the environment.
+    localtime_ok = False
+    try:
+        lt_st = etc_localtime.lstat()
+        localtime_ok = stat.S_ISREG(lt_st.st_mode)
+    except OSError:
+        localtime_ok = False
+
+    if localtime_ok:
+        try:
+            check_call(
+                libc.mount(os.fsencode(zone_file), os.fsencode(etc_localtime), None, MS_BIND, None),
+                "bind localtime",
+            )
+            mounted_any = True
+            check_call(
+                libc.mount(None, os.fsencode(etc_localtime), None, MS_BIND | MS_REMOUNT | MS_RDONLY, None),
+                "ro-bind localtime",
+            )
+        except OSError:
+            pass
+
+    # 2. Materialize <tz>\n in a private staging tmpfs and read-only bind-mount over /etc/timezone.
+    timezone_target_ok = False
+    try:
+        timezone_target_ok = etc_timezone.exists() and not etc_timezone.is_symlink() and etc_timezone.is_file()
+    except OSError:
+        timezone_target_ok = False
+
+    if timezone_target_ok:
+        tz_stage: Path | None = None
+        mounted_stage = False
+        try:
+            stage_base = ensure_root_stage_parent(stage_parent)
+            tz_stage = Path(tempfile.mkdtemp(prefix=".ws-tz-", dir=str(stage_base)))
+            check_call(
+                libc.mount(b"tmpfs", os.fsencode(tz_stage), b"tmpfs", 0, b"mode=0755,size=64k"),
+                "stage-tz",
+            )
+            mounted_stage = True
+            stage_fd = _open_nofollow_dir(tz_stage)
+            try:
+                write_owned_atomic_at(stage_fd, "timezone", tz + "\n", 0o644, 0, 0)
+            finally:
+                os.close(stage_fd)
+            tz_src = tz_stage / "timezone"
+            check_call(
+                libc.mount(os.fsencode(tz_src), os.fsencode(etc_timezone), None, MS_BIND, None),
+                "bind timezone",
+            )
+            mounted_any = True
+            check_call(
+                libc.mount(None, os.fsencode(etc_timezone), None, MS_BIND | MS_REMOUNT | MS_RDONLY, None),
+                "ro-bind timezone",
+            )
+        except (OSError, RuntimeError):
+            pass
+        finally:
+            if mounted_stage and tz_stage is not None:
+                libc.umount2(os.fsencode(tz_stage), MNT_DETACH)
+            if tz_stage is not None:
+                try:
+                    tz_stage.rmdir()
+                except OSError:
+                    pass
+
+    return mounted_any
+
+
+def mount_resolv_isolation(
+    libc,
+    gateway: str = "192.168.105.1",
+    *,
+    etc_resolv: Path = Path("/etc/resolv.conf"),
+    stage_parent: Path = DEFAULT_STAGE_PARENT,
+) -> bool:
+    """Materialize a private resolv.conf pointing at the account gateway (with EDNS0)
+    on tmpfs and read-only bind-mount it inside the calling process's private mount
+    namespace so processes in an isolated CLONE_NEWNET namespace do not hit the
+    unreachable 127.0.0.53 stub on their empty loopback interface.
+    """
+    if libc is None:
+        return False
+    gw = str(gateway).strip() if gateway is not None else ""
+    if not gw:
+        gw = "192.168.105.1"
+    if not _IPV4_RE.fullmatch(gw):
+        return False
+
+    bind_target: Path | None = None
+    try:
+        resolved = etc_resolv.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        bind_target = resolved
+    except FileNotFoundError:
+        try:
+            target_path = etc_resolv.resolve(strict=False) if etc_resolv.is_symlink() else etc_resolv
+            if not target_path.is_symlink() and target_path.is_dir():
+                return False
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                fd = os.open(
+                    os.fsencode(target_path),
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0),
+                    0o644,
+                )
+                os.close(fd)
+            except FileExistsError:
+                pass
+            resolved_target = target_path.resolve(strict=True)
+            if not resolved_target.is_file():
+                return False
+            bind_target = resolved_target
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+    resolv_stage: Path | None = None
+    mounted_stage = False
+    try:
+        stage_base = ensure_root_stage_parent(stage_parent)
+        resolv_stage = Path(tempfile.mkdtemp(prefix=".ws-dns-", dir=str(stage_base)))
+        check_call(
+            libc.mount(b"tmpfs", os.fsencode(resolv_stage), b"tmpfs", 0, b"mode=0755,size=64k"),
+            "stage-dns",
+        )
+        mounted_stage = True
+        stage_fd = _open_nofollow_dir(resolv_stage)
+        try:
+            write_owned_atomic_at(
+                stage_fd,
+                "resolv.conf",
+                f"nameserver {gw}\noptions edns0\n",
+                0o644,
+                0,
+                0,
+            )
+        finally:
+            os.close(stage_fd)
+        resolv_src = resolv_stage / "resolv.conf"
+        check_call(
+            libc.mount(os.fsencode(resolv_src), os.fsencode(bind_target), None, MS_BIND, None),
+            "bind resolv.conf",
+        )
+        check_call(
+            libc.mount(None, os.fsencode(bind_target), None, MS_BIND | MS_REMOUNT | MS_RDONLY, None),
+            "ro-bind resolv.conf",
+        )
+        return True
+    except (OSError, RuntimeError):
+        return False
+    finally:
+        if mounted_stage and resolv_stage is not None:
+            libc.umount2(os.fsencode(resolv_stage), MNT_DETACH)
+        if resolv_stage is not None:
+            try:
+                resolv_stage.rmdir()
+            except OSError:
+                pass
+
+
+def detect_default_uplink_iface() -> str:
+    res = subprocess.run(
+        ["/usr/sbin/ip", "-4", "route", "show", "default"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if "dev" in parts:
+                idx = parts.index("dev")
+                if idx + 1 < len(parts):
+                    return parts[idx + 1]
+    return "eth0"
+
+
+def enter_account_netns(libc, account_id: str, entry: dict | None = None) -> bool:
+    """Optionally attach the account process to a dedicated L2 ipvlan network
+    namespace so its source IP routes to its dedicated host Mihomo exit port."""
+    if entry is None:
+        entry = load_account_netns_entry(account_id)
+    if not entry:
+        return False
+    ip_addr = entry["ip"]
+    gateway = entry["gateway"]
+    short = hashlib.sha256(account_id.encode("ascii")).hexdigest()[:10]
+    ns_name = f"ws-{short}"
+    ns_path = Path("/run/netns") / ns_name
+    dev_name = f"ipv-{short[:8]}"
+    parent = detect_default_uplink_iface()
+
+    if not ns_path.exists():
+        subprocess.run(["/usr/sbin/ip", "netns", "add", ns_name], check=True, capture_output=True, timeout=5)
+        subprocess.run(
+            ["/usr/sbin/ip", "link", "add", dev_name, "link", parent, "type", "ipvlan", "mode", "l2"],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+        subprocess.run(
+            ["/usr/sbin/ip", "link", "set", dev_name, "netns", ns_name],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", "lo", "up"], check=True, capture_output=True, timeout=5)
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "addr", "add", f"{ip_addr}/24", "dev", dev_name], check=True, capture_output=True, timeout=5)
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", dev_name, "up"], check=True, capture_output=True, timeout=5)
+        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", gateway, "dev", dev_name], check=True, capture_output=True, timeout=5)
+
+    ns_fd = os.open(os.fsencode(ns_path), os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        check_call(libc.setns(ns_fd, CLONE_NEWNET), "setns-net")
+    finally:
+        os.close(ns_fd)
+    return True
+
+
 def probe_namespace_support() -> int:
     if not sys.platform.startswith("linux") or os.geteuid() != 0:
         return 1
@@ -880,6 +1224,19 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
     # Fail closed if private /tmp isolation cannot be established.
     mount_private_tmp(libc, target_uid, target_gid)
 
+    # Load per-account netns / timezone / locale mapping from root-owned config.
+    netns_entry = load_account_netns_entry(account_id)
+
+    # Isolate system /etc/localtime and /etc/timezone inside this private mount namespace.
+    if netns_entry and netns_entry.get("timezone"):
+        mount_timezone_isolation(libc, netns_entry["timezone"])
+
+    # Enter per-account dedicated network namespace when configured for concurrent multi-exit,
+    # and isolate /etc/resolv.conf inside this private mount namespace so DNS queries target
+    # the host gateway instead of the root namespace's 127.0.0.53 stub.
+    if enter_account_netns(libc, account_id, entry=netns_entry) and netns_entry:
+        mount_resolv_isolation(libc, netns_entry.get("gateway", "192.168.105.1"))
+
     os.initgroups(pw.pw_name, target_gid)
     os.setresgid(target_gid, target_gid, target_gid)
     os.setresuid(target_uid, target_uid, target_uid)
@@ -898,6 +1255,7 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
     env["HOME"] = str(real_home)
     env["USER"] = pw.pw_name
     env["LOGNAME"] = pw.pw_name
+    apply_account_locale_env(env, netns_entry)
     os.execvpe(command[0], command, env)
     return 1
 

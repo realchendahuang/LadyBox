@@ -32,7 +32,7 @@ Commands:
   list, status       List all agent-vm VMs, the current directory's marked
                      with >, with the agent-vm version and date of the base
                      each was cloned from
-  doctor             Check the host, Lima, the base template and this
+  doctor             Check the host, virtualization, the base template and this
                      directory, and say how to fix what is wrong. Read-only.
   licenses           Print the licenses of agent-vm and of what is built into it
   name [dir]         Print the VM name for a directory (default: cwd)
@@ -129,48 +129,26 @@ Examples:
 VMs are persistent and unique per directory. Running "agent-vm shell" or
 "agent-vm claude" in the same directory will reuse the same VM.
 
-Every .git in the shared folders is read-only for the VMs (Lima's
-sshfs.readonlyNames, built into agent-vm). Every .hg is too, and so is the
-folder of each core.hooksPath in the project (.husky for husky).
-'agent-vm doctor' says where you stand.
+Shared folders are mounted via macOS VirtioFS; --readonly makes every host
+share read-only on the host side.
 
-Before a VM boots with writable shares, agent-vm stops on what it cannot
-protect, and asks whether to go on (no by default, and when it cannot ask):
-hooks no read-only name covers (the top of a share or of a repository, or a
-writable volume), git config, commands it names, or hooks linked to files, in
-the project or a writable volume. It checks the repository holding each share
-and those at most two folders below it, 50 per share; deeper ones are not checked.
-A VM that already runs gets the warnings only,
-and a restart when it lacks a protection; once stopped to boot again, it is
-asked like any other.
+Before a VM boots with writable shares, agent-vm checks for host git-config
+and hook risks in the project or writable volumes and asks whether to go on
+(no by default, and when it cannot ask). It checks the repository holding each
+share and those at most two folders below it, 50 per share; deeper ones are
+not checked.
 'agent-vm info' lists what a start would ask
 (security_questions=).
---unsafe-writable-git, or AGENT_VM_UNSAFE_WRITABLE_GIT=1 in your shell, leaves
-.git writable anyway, so the agent can commit in the project; a warning is
-printed on every run. Changing it applies when the VM is next started.
-
-The writable shares are served without sshfs's cache, so the VM never writes
-back a file as it was before you changed it. AGENT_VM_SSHFS_CACHE=1 in your
-shell turns the cache on, faster on many files (git status, find), at that
-risk, for 20 seconds. It applies when a VM is next started.
+--unsafe-writable-git, or AGENT_VM_UNSAFE_WRITABLE_GIT=1 in your shell, skips
+the host git-risk checks; a warning is printed on every run.
 
 The VMs reach the internet, not this machine nor its local networks.
 ~/.agent-vm/network (none by default) allows more, one line each:
 'allow 192.168.1.10:5432', 'allow 10.0.0.0/8', 'allow localhost:11434' (a
-service on this machine's loopback, at 192.168.5.2 in the VM; 'localhost'
+service on this machine's loopback, at 192.168.105.1 in the VM; 'localhost'
 alone: every port). 'domain github.com' lines make those domains,
 subdomains included, the only names of the internet the VMs reach.
-AGENT_VM_UNSAFE_OPEN_NETWORK=1 in your shell turns isolation off. A port a
-VM listens on is forwarded to this machine's loopback, unless a program here
-uses it: a desktop notification says which (none with AGENT_VM_NOTIFY=0).
-Ports 32768-60999, those the guest hands out to whoever asks for any free
-one, are not forwarded.
-
-Before a VM writes a file this machine runs on its own (.envrc,
-.vscode/tasks.json, .pre-commit-config.yaml, mise.toml...), a dialog asks
-you; the write is refused where none can be shown, and always with
-AGENT_VM_GUARDED_WRITES=deny. ~/.agent-vm/guarded adds paths, one per line,
-and '!path' removes one. Both files are read when a VM starts.
+AGENT_VM_UNSAFE_OPEN_NETWORK=1 in your shell turns isolation off.
 
 Customization:
   ~/.agent-vm/env                   Shared env vars / tokens (dotenv-style;
@@ -185,7 +163,6 @@ Customization:
   ~/.agent-vm/setup.sh              Per-user setup (runs under zsh during
                                     "agent-vm setup")
   ~/.agent-vm/network               What the VMs may reach (above)
-  ~/.agent-vm/guarded               More files to ask about (above)
   <project>/.agent-vm.env           Per-project env (agent-vm project-env)
                                     Override the path with AGENT_VM_PROJECT_ENV
   ~/.agent-vm/runtime.sh            Per-user runtime (runs on every command

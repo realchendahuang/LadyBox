@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
@@ -48,7 +47,11 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 			if json.Unmarshal(encoded, &item) != nil {
 				continue
 			}
-			if root == "" || item.State != "saved" || !core.IsValidBrowserFileID(item.ID) || !core.ValidGuestDownloadPath(item.Path, root, item.Name) {
+			validPath := core.ValidGuestDownloadPath(item.Path, root, item.Name)
+			if !validPath && s.IsHostBrowserMode() {
+				validPath = isValidHostDownloadPath(item.Path, root, item.Name)
+			}
+			if root == "" || item.State != "saved" || !core.IsValidBrowserFileID(item.ID) || !validPath {
 				continue
 			}
 			hostPath := filepath.Join(root, "Downloads", item.Name)
@@ -64,16 +67,30 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 		}
 	}
 
+	capabilitiesChanged := false
+	if s.IsHostBrowserMode() {
+		caps := map[string]any{}
+		if raw, ok := state["capabilities"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &caps)
+		}
+		if mode, _ := caps["mode"].(string); mode != BrowserModeHostNative {
+			caps["mode"] = BrowserModeHostNative
+			if encoded, err := json.Marshal(caps); err == nil {
+				state["capabilities"] = encoded
+				capabilitiesChanged = true
+			}
+		}
+	}
+
 	var tabs []map[string]json.RawMessage
 	if err := json.Unmarshal(state["tabs"], &tabs); err != nil {
-		if !paths.Windows() {
-			if !downloadsChanged {
-				return body, nil
-			}
-			state["downloads"], _ = json.Marshal(downloads)
-			return json.Marshal(state)
+		if !downloadsChanged && !capabilitiesChanged {
+			return body, nil
 		}
-		return nil, errors.New("浏览器标签状态无效")
+		if downloadsChanged {
+			state["downloads"], _ = json.Marshal(downloads)
+		}
+		return json.Marshal(state)
 	}
 	if s.deps.Projects == nil {
 		return nil, errors.New("无法读取项目列表")
@@ -82,10 +99,12 @@ func (s *Service) BrowserStateForHost(body []byte) ([]byte, error) {
 		return nil, errors.New("无法读取项目列表")
 	}
 
-	if !downloadsChanged {
+	if !downloadsChanged && !capabilitiesChanged {
 		return body, nil
 	}
-	state["downloads"], _ = json.Marshal(downloads)
+	if downloadsChanged {
+		state["downloads"], _ = json.Marshal(downloads)
+	}
 	return json.Marshal(state)
 }
 

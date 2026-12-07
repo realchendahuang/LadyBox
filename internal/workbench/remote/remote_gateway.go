@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -46,6 +45,7 @@ type Deps struct {
 	DiagnosticMu                   core.TryLocker
 	MergeDesktopDiagnosticResponse func(*http.Response) error
 	HandoffLocked                  func(*gin.Context)
+	OnHostBrowserRegistered        func(rawURL, token, mode string) error
 	Logger                         *slog.Logger
 }
 
@@ -63,6 +63,8 @@ type Service struct {
 	localDiagMu  sync.Mutex
 	ownerMu      sync.Mutex
 	windowOwners map[int]bool
+	proxyOnce    sync.Once
+	reverseProxy *httputil.ReverseProxy
 }
 
 // New constructs a desktop Service and starts background desktop-owner watchers via errgroup when active.
@@ -92,6 +94,7 @@ func New(deps Deps) *Service {
 		identity: deps.Identity,
 		desktop:  desktop,
 	}
+	_ = s.getReverseProxy()
 	if deps.Runtime != nil && deps.Runtime.IsDesktopEntry() {
 		s.eg.Go(func() error {
 			return s.watchDesktopOwners(ctx)
@@ -197,8 +200,8 @@ func (s *Service) Context() core.ClientContext {
 		ctx = core.ClientContext{
 			Mode:           "local",
 			ConnectionID:   "local",
-			ClientPlatform: runtime.GOOS,
-			ServerPlatform: runtime.GOOS,
+			ClientPlatform: "darwin",
+			ServerPlatform: "darwin",
 			State:          core.ConnectionState{State: "disconnected"},
 		}
 	}
@@ -316,6 +319,84 @@ func (s *Service) requireGateway(fn gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
+type remoteProxyRouteKey struct{}
+
+type remoteProxyRoute struct {
+	target    *url.URL
+	transport http.RoundTripper
+}
+
+type remoteDispatchTransport struct{}
+
+func (remoteDispatchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	route, _ := req.Context().Value(remoteProxyRouteKey{}).(remoteProxyRoute)
+	if route.transport == nil {
+		return nil, errors.New("missing remote session transport")
+	}
+	return route.transport.RoundTrip(req)
+}
+
+func (s *Service) getReverseProxy() *httputil.ReverseProxy {
+	s.proxyOnce.Do(func() {
+		s.reverseProxy = &httputil.ReverseProxy{
+			Transport:     remoteDispatchTransport{},
+			FlushInterval: -1,
+			BufferPool:    core.ProxyBufferPool(),
+			Rewrite: func(p *httputil.ProxyRequest) {
+				route, _ := p.In.Context().Value(remoteProxyRouteKey{}).(remoteProxyRoute)
+				if route.target != nil {
+					p.SetURL(route.target)
+					p.Out.Host = route.target.Host
+				}
+				p.Out.Header.Del(core.ConnectionHeader)
+				query := p.Out.URL.Query()
+				query.Del("connection")
+				p.Out.URL.RawQuery = query.Encode()
+			},
+			ModifyResponse: func(response *http.Response) error {
+				response.Header.Del("Set-Cookie")
+				response.Header.Del("Content-Security-Policy")
+				response.Header.Del("Access-Control-Allow-Origin")
+				response.Header.Set("X-Content-Type-Options", "nosniff")
+				if response.StatusCode == http.StatusOK && response.Request.URL.Path == "/api/diagnostics/export" && strings.HasPrefix(response.Header.Get("Content-Type"), "application/zip") {
+					if s.deps.MergeDesktopDiagnosticResponse != nil {
+						return s.deps.MergeDesktopDiagnosticResponse(response)
+					}
+				}
+				if response.StatusCode >= 300 && response.StatusCode < 400 {
+					return errors.New("upstream redirects are refused")
+				}
+				if downloadID := strings.TrimSuffix(strings.TrimPrefix(response.Request.URL.Path, "/api/browser/files/downloads/"), "/content"); strings.HasSuffix(response.Request.URL.Path, "/content") && core.IsValidBrowserFileID(downloadID) {
+					name := "download"
+					_, parameters, err := mime.ParseMediaType(response.Header.Get("Content-Disposition"))
+					if err == nil && core.BrowserDownloadName(parameters["filename"]) {
+						name = parameters["filename"]
+					}
+					response.Header.Set("Content-Type", "application/octet-stream")
+					response.Header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+					return nil
+				}
+				if response.StatusCode != http.StatusSwitchingProtocols && response.StatusCode != http.StatusNoContent {
+					contentType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+					if err != nil {
+						return errors.New("upstream response has no supported content type")
+					}
+					switch contentType {
+					case "application/json", "text/plain", "text/event-stream", "application/octet-stream", "application/zip", "image/png", "image/jpeg", "image/webp":
+					default:
+						return errors.New("upstream active content is refused")
+					}
+				}
+				return nil
+			},
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+				http.Error(w, "本机工作台连接已中断；已提交的操作请重连后核对", http.StatusBadGateway)
+			},
+		}
+	})
+	return s.reverseProxy
+}
+
 func (s *Service) handleContext(c *gin.Context) {
 	c.JSON(http.StatusOK, s.Context())
 }
@@ -376,57 +457,10 @@ func (s *Service) RouteRemote(c *gin.Context) bool {
 	ctx, cancel := context.WithCancel(r.Context())
 	stop := context.AfterFunc(session.Context, cancel)
 	defer func() { stop(); cancel() }()
-	proxy := &httputil.ReverseProxy{
-		Transport:     session.Transport,
-		FlushInterval: -1,
-		Rewrite: func(p *httputil.ProxyRequest) {
-			p.SetURL(target)
-			p.Out.Host = target.Host
-			p.Out.Header.Del(core.ConnectionHeader)
-			query := p.Out.URL.Query()
-			query.Del("connection")
-			p.Out.URL.RawQuery = query.Encode()
-		},
-		ModifyResponse: func(response *http.Response) error {
-			response.Header.Del("Set-Cookie")
-			response.Header.Del("Content-Security-Policy")
-			response.Header.Del("Access-Control-Allow-Origin")
-			response.Header.Set("X-Content-Type-Options", "nosniff")
-			if response.StatusCode == http.StatusOK && response.Request.URL.Path == "/api/diagnostics/export" && strings.HasPrefix(response.Header.Get("Content-Type"), "application/zip") {
-				if s.deps.MergeDesktopDiagnosticResponse != nil {
-					return s.deps.MergeDesktopDiagnosticResponse(response)
-				}
-			}
-			if response.StatusCode >= 300 && response.StatusCode < 400 {
-				return errors.New("upstream redirects are refused")
-			}
-			if downloadID := strings.TrimSuffix(strings.TrimPrefix(response.Request.URL.Path, "/api/browser/files/downloads/"), "/content"); strings.HasSuffix(response.Request.URL.Path, "/content") && core.IsValidBrowserFileID(downloadID) {
-				name := "download"
-				_, parameters, err := mime.ParseMediaType(response.Header.Get("Content-Disposition"))
-				if err == nil && core.BrowserDownloadName(parameters["filename"]) {
-					name = parameters["filename"]
-				}
-				response.Header.Set("Content-Type", "application/octet-stream")
-				response.Header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-				return nil
-			}
-			if response.StatusCode != http.StatusSwitchingProtocols && response.StatusCode != http.StatusNoContent {
-				contentType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-				if err != nil {
-					return errors.New("upstream response has no supported content type")
-				}
-				switch contentType {
-				case "application/json", "text/plain", "text/event-stream", "application/octet-stream", "application/zip", "image/png", "image/jpeg", "image/webp":
-				default:
-					return errors.New("upstream active content is refused")
-				}
-			}
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, "本机工作台连接已中断；已提交的操作请重连后核对", http.StatusBadGateway)
-		},
-	}
-	proxy.ServeHTTP(c.Writer, r.WithContext(ctx))
+	proxyCtx := context.WithValue(ctx, remoteProxyRouteKey{}, remoteProxyRoute{
+		target:    target,
+		transport: session.Transport,
+	})
+	s.getReverseProxy().ServeHTTP(c.Writer, r.WithContext(proxyCtx))
 	return true
 }

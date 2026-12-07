@@ -310,6 +310,91 @@ func TestClaudeDraftCancellationRespectsAdmissionsAndBoundIdentities(t *testing.
 	}
 }
 
+type fakeHostBrowserForDraftCleanup struct {
+	mu       sync.Mutex
+	switched []string
+	cleaned  []string
+}
+
+func (f *fakeHostBrowserForDraftCleanup) Audit(context.Context) ([]byte, error) { return nil, nil }
+func (f *fakeHostBrowserForDraftCleanup) BrowserAction(context.Context, string, any) ([]byte, error) {
+	return nil, nil
+}
+func (f *fakeHostBrowserForDraftCleanup) SetBrowserHome(context.Context, string) error { return nil }
+func (f *fakeHostBrowserForDraftCleanup) Close()                                       {}
+func (f *fakeHostBrowserForDraftCleanup) BrowserStateForHost(b []byte) ([]byte, error) { return b, nil }
+func (f *fakeHostBrowserForDraftCleanup) IsHostBrowserMode() bool                      { return true }
+func (f *fakeHostBrowserForDraftCleanup) BrowserMode() string                          { return "host-native" }
+func (f *fakeHostBrowserForDraftCleanup) SetHostBrowser(string, string, string) error  { return nil }
+func (f *fakeHostBrowserForDraftCleanup) PushRuntimePolicy(context.Context) error      { return nil }
+func (f *fakeHostBrowserForDraftCleanup) SyncGuestOpenReverseBridge(context.Context) error {
+	return nil
+}
+func (f *fakeHostBrowserForDraftCleanup) ClearGuestOpenReverseBridge(context.Context) {}
+func (f *fakeHostBrowserForDraftCleanup) CloseActiveProxyConnections()                {}
+func (f *fakeHostBrowserForDraftCleanup) SwitchHostAccount(_ context.Context, id string) error {
+	f.mu.Lock()
+	f.switched = append(f.switched, id)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeHostBrowserForDraftCleanup) CleanupHostAccount(_ context.Context, id string) error {
+	f.mu.Lock()
+	f.cleaned = append(f.cleaned, id)
+	f.mu.Unlock()
+	return nil
+}
+
+func TestCancelClaudeDraftAndAbandonedPendingCleanupHostBrowserPartition(t *testing.T) {
+	h := newTestHarness(t)
+	hb := &fakeHostBrowserForDraftCleanup{}
+	h.svc.deps.Browser = hb
+
+	draft := strings.Repeat("e", 24)
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{
+		Accounts: []ClaudeAccount{{ID: draft, Label: "新账号", Source: "managed", Status: "pending", Enabled: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.state.mu.Lock()
+	h.svc.state.activeBrowserAccount = draft
+	h.svc.state.mu.Unlock()
+
+	w := h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"cancel","id":"`+draft+`"}`, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("cancel draft got %d: %s", w.Code, w.Body.String())
+	}
+
+	hb.mu.Lock()
+	switched := append([]string(nil), hb.switched...)
+	cleaned := append([]string(nil), hb.cleaned...)
+	hb.mu.Unlock()
+	if len(switched) != 1 || switched[0] != "default" {
+		t.Fatalf("expected active draft cancellation to switch host browser back to default, got %v", switched)
+	}
+	if len(cleaned) != 1 || cleaned[0] != draft {
+		t.Fatalf("expected cancelled draft partition %s to be cleaned up, got %v", draft, cleaned)
+	}
+
+	// Abandoned PendingLogin on terminal exit (unfinished login) also wipes its host browser partition.
+	pendingID := strings.Repeat("f", 24)
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{PendingLogin: pendingID}); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SetProbeForTest(func(context.Context, string) (core.ClaudeGuestSnapshot, error) {
+		return core.ClaudeGuestSnapshot{LoggedIn: false}, nil
+	})
+	if err := h.svc.ConfirmClaudeLogin(context.Background(), pendingID); err != nil {
+		t.Fatalf("ConfirmClaudeLogin: %v", err)
+	}
+	hb.mu.Lock()
+	cleanedAfter := append([]string(nil), hb.cleaned...)
+	hb.mu.Unlock()
+	if len(cleanedAfter) != 2 || cleanedAfter[1] != pendingID {
+		t.Fatalf("expected abandoned PendingLogin partition %s to be cleaned up, got %v", pendingID, cleanedAfter)
+	}
+}
+
 func TestClaudeBoundExitNodeSharedExitWarning(t *testing.T) {
 	h := newTestHarness(t)
 	aID, bID := strings.Repeat("a", 24), strings.Repeat("b", 24)

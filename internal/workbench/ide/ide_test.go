@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -115,7 +114,6 @@ func (m *mockProjects) ProjectAdditionalDirectories(string) ([]string, error) { 
 func (m *mockProjects) ProjectErrors() []core.ProjectShareError               { return nil }
 func (m *mockProjects) ProjectShareCount() int                                { return len(m.authorized) }
 func (m *mockProjects) ProjectMountModes() map[string]string                  { return nil }
-func (m *mockProjects) VirtioFSUpgradeAvailable() bool                        { return false }
 func (m *mockProjects) CLIWorkspace(raw string) string                        { return "/workspace/" + filepath.Base(raw) }
 func (m *mockProjects) ConnectProject(w string, _ bool) (string, error)       { return w, nil }
 func (m *mockProjects) EnsureProjectShare(path string) error {
@@ -830,6 +828,13 @@ func TestIssueTicketLocksProjectOperationAroundEnsureProjectShare(t *testing.T) 
 	apiRouter.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusConflict {
 		t.Fatalf("expected 409 while EnsureProjectShare holds project lock, got %d %s", w2.Code, w2.Body.String())
+	}
+	var conflictBody map[string]string
+	if err := json.Unmarshal(w2.Body.Bytes(), &conflictBody); err != nil {
+		t.Fatalf("expected JSON 409 payload, got %q: %v", w2.Body.String(), err)
+	}
+	if conflictBody["code"] != "job_busy" || conflictBody["error"] != core.ErrJobBusy.Error() {
+		t.Fatalf("expected code=job_busy error=%q, got %+v", core.ErrJobBusy.Error(), conflictBody)
 	}
 
 	close(release)
@@ -2064,9 +2069,6 @@ assert.deepEqual(posted, [
 }
 
 func TestGuestSyncThemePythonCleansStaleManagedColorKeysAndPreservesUserKeys(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix python3 test")
-	}
 	pyPath, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 unavailable")
@@ -2187,5 +2189,140 @@ func TestRewriteRedirectLocationStrictOriginBoundary(t *testing.T) {
 				t.Fatalf("rewriteRedirectLocation(%q) = %q, want %q", tc.loc, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIDEProxyHandlerStreamsLargeAssetViaBufferPool(t *testing.T) {
+	largeJS := bytes.Repeat([]byte("console.log('chunk');\n"), 5000) // ~110 KiB > 32 KiB BufferPool
+	guestSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(largeJS)
+	}))
+	defer guestSrv.Close()
+
+	rt := &mockRuntime{
+		profile: t.TempDir(),
+		origin:  "http://localhost:17777",
+		ready:   true,
+	}
+	svc := New(Deps{
+		Runtime:         rt,
+		IDEPort:         28889,
+		IDEOrigin:       "http://localhost:28889",
+		WorkbenchOrigin: "http://localhost:17777",
+		GuestBaseURL:    guestSrv.URL,
+		DialGuestIDE: func(ctx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", guestSrv.Listener.Addr().String())
+		},
+	})
+	defer svc.Close()
+
+	sessToken := svc.createSession("", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:28889/static/workbench.js", nil)
+	req.Host = "localhost:28889"
+	req.AddCookie(&http.Cookie{Name: svc.cookieName(), Value: sessToken})
+	w := httptest.NewRecorder()
+	svc.ProxyHandler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("IDE proxy status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if !bytes.Equal(w.Body.Bytes(), largeJS) {
+		t.Fatalf("IDE proxied large asset mismatch: got %d bytes, want %d bytes", w.Body.Len(), len(largeJS))
+	}
+}
+
+func TestAppearanceTypographySyncsToGuestSettingsRPCAndChromeJS(t *testing.T) {
+	profile := t.TempDir()
+	appearanceJSON := `{
+		"mode": "dark",
+		"dhAccent": "emerald",
+		"uiFontSize": 14,
+		"codeFontSize": 15,
+		"claudeFontSize": 17,
+		"darkTheme": {
+			"preset": "codex",
+			"surface": "#09090b",
+			"accent": "#4099ff",
+			"fonts": {
+				"ui": "Inter",
+				"code": "JetBrains Mono",
+				"claude": "PingFang SC"
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(profile, "appearance.json"), []byte(appearanceJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var scripts []string
+	guest := &mockGuest{
+		quickFn: func(_ context.Context, script string) ([]byte, error) {
+			mu.Lock()
+			scripts = append(scripts, script)
+			mu.Unlock()
+			if strings.Contains(script, "ws-ide-rpc") {
+				return []byte(`{"ok":true,"result":{"ok":true}}`), nil
+			}
+			return nil, nil
+		},
+	}
+
+	svc := New(Deps{
+		Runtime:         &mockRuntime{profile: profile, origin: "http://localhost:17777", ready: true, running: true},
+		Guest:           guest,
+		IDEPort:         28890,
+		IDEOrigin:       "http://localhost:28890",
+		WorkbenchOrigin: "http://localhost:17777",
+	})
+	defer svc.Close()
+
+	// 1. Saved appearance resolves emerald dhAccent and full typography.
+	variant, _, colors, ok := svc.resolveSavedAppearanceTheme("")
+	if !ok || variant != "dark" || colors["accent"] != "#34d399" {
+		t.Fatalf("unexpected resolved theme: ok=%v variant=%q colors=%+v", ok, variant, colors)
+	}
+	typo := svc.resolveSavedAppearanceTypography("dark")
+	if typo.CodeFontSize != 15 || typo.CodeFontFamily != "JetBrains Mono" || typo.ClaudeFontSize != 17 || typo.ClaudeFontFamily != "PingFang SC" {
+		t.Fatalf("unexpected resolved typography: %+v", typo)
+	}
+
+	// 2. SyncAppearanceTheme pushes both guest settings script and live RPC including typography.
+	svc.SyncAppearanceTheme(context.Background(), "dark", "Default Dark Modern", colors)
+	mu.Lock()
+	captured := append([]string(nil), scripts...)
+	mu.Unlock()
+	if len(captured) < 2 {
+		t.Fatalf("expected guest settings sync + live RPC, got %d calls", len(captured))
+	}
+	if !strings.Contains(captured[0], "chat.editor.fontSize") || !strings.Contains(captured[0], "terminal.integrated.fontFamily") {
+		t.Fatalf("guest settings script missing typography keys")
+	}
+
+	// 3. /__ladybox/chrome.js and /__ladybox/mode expose persisted typography & live message listener.
+	sessToken := svc.createSession("", nil)
+	reqJS := httptest.NewRequest(http.MethodGet, "http://localhost:28890/__ladybox/chrome.js", nil)
+	reqJS.Host = "localhost:28890"
+	reqJS.AddCookie(&http.Cookie{Name: svc.cookieName(), Value: sessToken})
+	wJS := httptest.NewRecorder()
+	svc.ProxyHandler().ServeHTTP(wJS, reqJS)
+	if wJS.Code != http.StatusOK {
+		t.Fatalf("chrome.js status=%d", wJS.Code)
+	}
+	js := wJS.Body.String()
+	for _, want := range []string{`"claudeFontSize":17`, `"codeFontSize":15`, `"PingFang SC"`, `"JetBrains Mono"`, `ladybox:typography`, `ladybox-typography`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("chrome.js missing %q", want)
+		}
+	}
+
+	reqMode := httptest.NewRequest(http.MethodGet, "http://localhost:28890/__ladybox/mode", nil)
+	reqMode.Host = "localhost:28890"
+	reqMode.AddCookie(&http.Cookie{Name: svc.cookieName(), Value: sessToken})
+	wMode := httptest.NewRecorder()
+	svc.ProxyHandler().ServeHTTP(wMode, reqMode)
+	if wMode.Code != http.StatusOK || !strings.Contains(wMode.Body.String(), `"claudeFontSize":17`) {
+		t.Fatalf("/__ladybox/mode missing typography: code=%d body=%s", wMode.Code, wMode.Body.String())
 	}
 }

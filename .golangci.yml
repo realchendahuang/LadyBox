@@ -2,18 +2,6 @@ version: "2"
 
 run:
   timeout: 5m
-  build-tags:
-    - yq_noxml
-    - yq_nolua
-    - yq_noini
-    - yq_nohcl
-    - yq_notoml
-    - yq_noprops
-    - yq_nocsv
-    - yq_nouri
-    - yq_nobase64
-    - yq_nosh
-    - yq_noshell
 
 linters:
   default: none
@@ -55,13 +43,9 @@ linters:
       - std-error-handling
     paths:
       - third_party
-      - internal/limaembed/hostagent\.go$
     rules:
       - path: _test\.go
         linters:
           - errcheck
           - gosec
           - bodyclose
-      - path: internal/guestos/windows_.*\.go$
-        linters:
-          - unused

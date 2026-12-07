@@ -103,10 +103,7 @@ describe("file-transfer", () => {
     expect(result.paths[0]).toBe("/home/cage/attachments/video.mp4");
   });
 
-  it("attachment paths preserve apostrophes in both PowerShell and POSIX shells", () => {
-    expect(shellFilePaths(["C:\\Users\\Cage\\O'Brien.txt"])).toBe(
-      "'C:\\Users\\Cage\\O''Brien.txt' ",
-    );
+  it("attachment paths preserve apostrophes in POSIX shells", () => {
     expect(shellFilePaths(["/home/cage/O'Brien.txt"])).toBe("'/home/cage/O'\\''Brien.txt' ");
   });
 });

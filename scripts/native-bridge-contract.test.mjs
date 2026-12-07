@@ -48,18 +48,6 @@ function extractSwitchCases(source, switchHeader) {
   return actions;
 }
 
-function extractLinuxActions(source) {
-  const start = source.indexOf('gboolean cage_bridge_received(');
-  assert.notEqual(start, -1, 'Missing cage_bridge_received in cage-bridge.c');
-  const end = source.indexOf('\n}\n', start);
-  const body = source.slice(start, end === -1 ? source.length : end);
-  const actions = new Set();
-  for (const match of body.matchAll(/!strcmp\(\s*name\s*,\s*"([^"]+)"\s*\)/g)) {
-    if (match[1]) actions.add(match[1]);
-  }
-  return actions;
-}
-
 function walkUiFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -120,33 +108,17 @@ test('macOS WKWebView bridge matches desktop/native-bridge.schema.json', () => {
   assertSetParity('macOS (desktop/Cage.swift)', actual, expectedForPlatform('macos'));
 });
 
-test('Windows WebView2 bridge matches desktop/native-bridge.schema.json', () => {
-  const cs = fs.readFileSync(path.join(root, 'desktop', 'windows', 'MainWindow.cs'), 'utf8');
-  const actual = extractSwitchCases(cs, 'switch (request.Text("action"))');
-  assertSetParity('Windows (desktop/windows/MainWindow.cs)', actual, expectedForPlatform('windows'));
-});
-
-test('Linux WebKitGTK bridge matches desktop/native-bridge.schema.json', () => {
-  const c = fs.readFileSync(path.join(root, 'desktop', 'linux', 'cage-bridge.c'), 'utf8');
-  const actual = extractLinuxActions(c);
-  assertSetParity('Linux (desktop/linux/cage-bridge.c)', actual, expectedForPlatform('linux'));
-});
-
-test('every UI native() action is declared for all 3 desktop platforms', () => {
+test('every UI native() action is declared for macOS', () => {
   const macos = expectedForPlatform('macos');
-  const windows = expectedForPlatform('windows');
-  const linux = expectedForPlatform('linux');
   const uiCalls = extractUiNativeActions();
   assert.ok(uiCalls.size > 0, 'Expected native() calls in ui/src');
   for (const [action, files] of uiCalls.entries()) {
     assert.ok(schema.$defs?.[action], `UI action "${action}" (${files.join(', ')}) missing from native-bridge.schema.json`);
     assert.ok(macos.has(action), `UI action "${action}" (${files.join(', ')}) not declared for macos`);
-    assert.ok(windows.has(action), `UI action "${action}" (${files.join(', ')}) not declared for windows`);
-    assert.ok(linux.has(action), `UI action "${action}" (${files.join(', ')}) not declared for linux`);
   }
 });
 
-test('generated 4-platform Native Bridge contract files are up to date with schema', () => {
+test('generated Native Bridge contract files are up to date with schema', () => {
   const expected = generateArtifacts(schema);
   for (const [rel, content] of Object.entries(expected)) {
     const actual = fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');

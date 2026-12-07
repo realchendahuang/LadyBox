@@ -8,7 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -66,12 +69,23 @@ type GateStatus struct {
 	Report             *SafetyReport `json:"report,omitempty"`
 }
 
+type gateSnapshot struct {
+	epoch      uint64
+	mode       string
+	until      time.Time
+	anchorWall time.Time
+	anchorRaw  time.Time
+	anchorMono time.Duration
+	clock      func() (wall time.Time, mono time.Duration)
+}
+
 // EgressGate is owned by the hostagent, not by the guest or browser UI.
 // Checking permits only the bounded synthetic diagnostic service. Public TCP
 // and arbitrary DNS remain closed until the complete report is accepted.
 type EgressGate struct {
 	config                            Config
 	mu                                sync.Mutex
+	snapshot                          atomic.Pointer[gateSnapshot]
 	raw, diagnostic, failedDiagnostic *Egress
 	state                             GateStatus
 	epoch                             uint64
@@ -111,10 +125,23 @@ func NewEgressGate(cfg Config) (*EgressGate, error) {
 	g := &EgressGate{config: cfg, raw: raw, diagnostic: diagnostic, failedDiagnostic: failed,
 		epochContext: ctx, cancel: cancel, connections: make(map[*gateConn]struct{}),
 		state: GateStatus{Policy: SafetyPolicyVersion, RunID: hex.EncodeToString(id[:]), Configuration: cfg.Fingerprint(), Mode: GateClosed, Reason: "等待关键检查"}}
+	g.publishSnapshotLocked()
 	// DoH pools must obey revocation too; only this private transport can dial
 	// the configured resolver hostname without accepting a guest-supplied host.
 	raw.client.Transport.(*http.Transport).DialContext = g.dialDNS
 	return g, nil
+}
+
+func (g *EgressGate) publishSnapshotLocked() {
+	g.snapshot.Store(&gateSnapshot{
+		epoch:      g.epoch,
+		mode:       g.state.Mode,
+		until:      g.state.Until,
+		anchorWall: g.anchorWall,
+		anchorRaw:  g.anchorRaw,
+		anchorMono: g.anchorMono,
+		clock:      g.clock,
+	})
 }
 
 // SyncProxyRevision revokes every old connection/report while preserving the
@@ -242,6 +269,7 @@ func (g *EgressGate) armUntilLocked(until time.Time) {
 	now := g.recordClockAnchorLocked()
 	until = until.Round(0)
 	g.state.Until = until
+	g.publishSnapshotLocked()
 	delay := until.Sub(now)
 	if delay < 0 {
 		delay = 0
@@ -276,6 +304,7 @@ func (g *EgressGate) transitionLocked(mode string, fault bool, reason string) []
 	if mode == GateClosed {
 		g.state.CheckID = ""
 	}
+	g.publishSnapshotLocked()
 	connections := make([]*gateConn, 0, len(g.connections))
 	for c := range g.connections {
 		connections = append(connections, c)
@@ -466,6 +495,54 @@ func (g *EgressGate) DialContext(ctx context.Context, network, addr string) (net
 	return g.dialDNS(ctx, network, addr)
 }
 
+// DialHostContext enforces the same fail-closed gate, diagnostic probe, and
+// netguard policies as DialContext while also accepting public FQDNs for
+// host-side embedded browser tunnels (resolved strictly remotely by the proxy,
+// never by the host OS resolver).
+func (g *EgressGate) DialHostContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, ErrGateClosed
+	}
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return nil, ErrGateClosed
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, ErrGateClosed
+	}
+	host = strings.TrimSpace(host)
+	normalized := net.JoinHostPort(host, strconv.Itoa(port))
+	if isDiagnosticAddress(normalized) {
+		return g.dialDiagnostic(ctx)
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		dst := netip.AddrPortFrom(ip.Unmap(), uint16(port))
+		if !g.raw.Allows("tcp", dst) {
+			g.mu.Lock()
+			g.state.Counters.TCPDenied++
+			if ip.Is6() {
+				g.state.Counters.IPv6Denied++
+			}
+			if !g.raw.public.Allows("tcp", dst) {
+				g.state.Counters.PrivateDenied++
+			}
+			g.mu.Unlock()
+			return nil, ErrGateClosed
+		}
+		return g.dialDNS(ctx, network, dst.String())
+	}
+	domain := strings.ToLower(strings.TrimSuffix(host, "."))
+	if !validProxyDomain(domain) {
+		g.mu.Lock()
+		g.state.Counters.TCPDenied++
+		g.state.Counters.PrivateDenied++
+		g.mu.Unlock()
+		return nil, ErrGateClosed
+	}
+	return g.dialDNS(ctx, network, net.JoinHostPort(domain, strconv.Itoa(port)))
+}
+
 // Shared guarded dial; the resolver is the only caller allowed to supply names.
 func (g *EgressGate) dialDNS(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialCtx, epochCtx, done, epoch, err := g.operation(ctx, false)
@@ -509,6 +586,27 @@ type gateConn struct {
 }
 
 func (c *gateConn) valid() bool {
+	snap := c.gate.snapshot.Load()
+	if snap != nil && snap.epoch == c.epoch && snap.mode != GateClosed && !snap.until.IsZero() {
+		var wall time.Time
+		var skew time.Duration
+		if snap.clock != nil {
+			w, m := snap.clock()
+			wall = w.Round(0)
+			if !snap.anchorWall.IsZero() {
+				skew = wall.Sub(snap.anchorWall) - (m - snap.anchorMono)
+			}
+		} else {
+			raw := time.Now()
+			wall = raw.Round(0)
+			if !snap.anchorWall.IsZero() {
+				skew = wall.Sub(snap.anchorWall) - raw.Sub(snap.anchorRaw)
+			}
+		}
+		if skew <= GateClockSkewLimit && skew >= -GateClockSkewLimit && wall.Before(snap.until) {
+			return true
+		}
+	}
 	c.gate.mu.Lock()
 	expired := c.gate.checkClockLocked()
 	ok := c.gate.validLocked(c.epoch)

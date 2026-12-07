@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ladybox.local/schemas/native-bridge.schema.json",
   "title": "LadyBox Desktop Native Bridge Contract",
-  "description": "Shared request contract between ui/src/ native() callers and the macOS (WKWebView), Windows (WebView2), and Linux (WebKitGTK) desktop shells.",
-  "x-platforms": ["macos", "windows", "linux"],
+  "description": "Shared request contract between ui/src/ native() callers and the macOS (WKWebView) desktop shell.",
+  "x-platforms": ["macos"],
   "type": "object",
   "required": ["action"],
   "oneOf": [
@@ -31,7 +31,8 @@
     { "$ref": "#/$defs/chooseFolder" },
     { "$ref": "#/$defs/refreshSession" },
     { "$ref": "#/$defs/reconnect" },
-    { "$ref": "#/$defs/quitNow" }
+    { "$ref": "#/$defs/quitNow" },
+    { "$ref": "#/$defs/notify" }
   ],
   "$defs": {
     "connectionId": {
@@ -39,7 +40,7 @@
       "minLength": 1
     },
     "remoteInput": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "operation", "owner"],
       "properties": {
@@ -48,13 +49,12 @@
         "owner": { "type": "string", "format": "uuid" },
         "x": { "type": "number" },
         "y": { "type": "number" },
-        "height": { "type": "number", "exclusiveMinimum": 0 },
-        "returnFocus": { "type": "boolean" }
+        "height": { "type": "number", "exclusiveMinimum": 0 }
       },
       "additionalProperties": true
     },
     "exportDiagnostics": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -64,7 +64,7 @@
       "additionalProperties": false
     },
     "workbenchReady": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -73,7 +73,7 @@
       "additionalProperties": false
     },
     "appReference": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "kind"],
       "properties": {
@@ -83,7 +83,7 @@
       "additionalProperties": false
     },
     "appUpdate": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "operation"],
       "properties": {
@@ -93,7 +93,7 @@
       "additionalProperties": false
     },
     "appearance": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "mode", "background"],
       "properties": {
@@ -107,7 +107,7 @@
       "additionalProperties": true
     },
     "clipboardRead": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -116,7 +116,7 @@
       "additionalProperties": false
     },
     "clipboardRevision": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -125,7 +125,7 @@
       "additionalProperties": false
     },
     "clipboardSyncCancel": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -134,7 +134,7 @@
       "additionalProperties": false
     },
     "clipboardSyncRelease": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "files"],
       "properties": {
@@ -145,7 +145,7 @@
       "additionalProperties": false
     },
     "clipboardSyncRead": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -155,7 +155,7 @@
       "additionalProperties": false
     },
     "clipboardSyncWrite": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -169,7 +169,7 @@
       "additionalProperties": false
     },
     "clipboardReadContent": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -178,7 +178,7 @@
       "additionalProperties": false
     },
     "chooseUploadFiles": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -188,7 +188,7 @@
       "additionalProperties": false
     },
     "uploadHostFiles": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "target", "id", "selection"],
       "properties": {
@@ -201,7 +201,7 @@
       "additionalProperties": false
     },
     "clipboardWrite": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "text"],
       "properties": {
@@ -211,7 +211,7 @@
       "additionalProperties": false
     },
     "saveBrowserDownload": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "id"],
       "properties": {
@@ -223,7 +223,7 @@
       "additionalProperties": false
     },
     "desktopFileAction": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "id"],
       "properties": {
@@ -234,7 +234,7 @@
       "additionalProperties": false
     },
     "browserDownloadAction": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "id", "operation"],
       "properties": {
@@ -247,7 +247,7 @@
       "additionalProperties": false
     },
     "importTheme": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -256,7 +256,7 @@
       "additionalProperties": false
     },
     "exportTheme": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action", "text"],
       "properties": {
@@ -267,7 +267,7 @@
       "additionalProperties": false
     },
     "chooseFolder": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -277,7 +277,7 @@
       "additionalProperties": false
     },
     "refreshSession": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -286,7 +286,7 @@
       "additionalProperties": false
     },
     "reconnect": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
@@ -295,11 +295,25 @@
       "additionalProperties": false
     },
     "quitNow": {
-      "x-platforms": ["macos", "windows", "linux"],
+      "x-platforms": ["macos"],
       "type": "object",
       "required": ["action"],
       "properties": {
         "action": { "const": "quitNow" }
+      },
+      "additionalProperties": false
+    },
+    "notify": {
+      "x-platforms": ["macos"],
+      "type": "object",
+      "required": ["action", "id", "title", "body"],
+      "properties": {
+        "action": { "const": "notify" },
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "body": { "type": "string" },
+        "project": { "type": "string" },
+        "session_id": { "type": "string" }
       },
       "additionalProperties": false
     }

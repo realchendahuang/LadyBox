@@ -310,7 +310,7 @@ func (s *Service) RestorePersistedTerminals(ctx context.Context) {
 		if existing := s.getSession(rec.ID); existing != nil && s.IsTerminalReady(rec.ID) {
 			continue
 		}
-		cmd := s.deps.Guest.SSHCommand(s.lifetimeContext(), "-tt", s.deps.Guest.SSHTarget(), "--", attachTmuxTerminalScript(rec.TmuxSession))
+		attachScript := attachTmuxTerminalScript(rec.TmuxSession)
 		sel := core.ClaudeSelection{
 			ID:      rec.ClaudeAccountID,
 			GuestID: rec.ClaudeAccountGuestID,
@@ -321,8 +321,9 @@ func (s *Service) RestorePersistedTerminals(ctx context.Context) {
 		}
 		// Pass nil finished callback because startSessionWithID already hooks
 		// checkAndPruneExitedTmuxSession for all tmux-backed sessions.
-		restored, _ := s.startSessionWithMetadata(rec.ID, rec.Title, cmd, rec.Workspace, rec.Kind, sel, rec.ProviderID, rec.CLISessionID, rec.TmuxSession, nil, func() (core.TerminalPTY, error) {
-			return startTerminal(cmd, 100, 30)
+		restored, _ := s.startSessionWithMetadata(rec.ID, rec.Title, nil, rec.Workspace, rec.Kind, sel, rec.ProviderID, rec.CLISessionID, rec.TmuxSession, nil, func() (core.TerminalPTY, error) {
+			file, _, startErr := s.startGuestTerminalPTY(attachScript, 100, 30)
+			return file, startErr
 		})
 		if restored != nil && rec.CLISessionID != "" {
 			restored.SetConversation(rec.CLISessionID, mobileConnID)

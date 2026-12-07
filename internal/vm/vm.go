@@ -1,6 +1,6 @@
-// Package vm is what agent-vm asks of what runs its VMs. Lima does it
-// (lima.go); the interface keeps the rest of agent-vm apart from it, so tests
-// use a fake, and another backend could take Lima's place.
+// Package vm defines the VM backend contract backed by Apple Silicon
+// Virtualization.framework (internal/vzengine). The interface keeps callers
+// decoupled from the runtime so tests can use an in-memory fake.
 package vm
 
 import (
@@ -25,11 +25,6 @@ var ErrNameTooLong = errors.New("VM name too long")
 // another path than the one given.
 var ErrUnmountable = errors.New("a share the backend cannot take as written")
 
-// ErrLimaOverrides is returned while the backend's own config would add to
-// what agent-vm sets for every VM (Lima's _config/default.yaml and
-// override.yaml).
-var ErrLimaOverrides = errors.New("agent-vm does not use Lima's default.yaml or override.yaml; move it out of the way")
-
 // ErrUnconfined is returned by Start for a VM with a share the VM could
 // reach the rest of the host through (see Confined).
 var ErrUnconfined = errors.New("agent-vm starts no VM with a share not confined to its folder")
@@ -51,7 +46,7 @@ type Instance struct {
 	Dir          string // the backend's folder for it
 	CPUs         int
 	Memory, Disk int64 // bytes
-	SSHLocalPort int   // the port in use
+	SSHLocalPort int   // the loopback SSH forward port in use
 	// SSHPortConfig is the port the config fixes, 0 when the backend
 	// picks one on each start.
 	SSHPortConfig int
@@ -60,31 +55,22 @@ type Instance struct {
 	// for tools that connect to the VM.
 	SSHConfig    string
 	VMType, Arch string
-	// MountType is the backend's name for how the shares reach the guest,
-	// empty for its default.
+	// MountType is the backend's share mount type ("virtiofs").
 	MountType       string
 	Mounts          []Mount
 	AdditionalDisks []string
 	// ConfigErr is why the backend cannot read the VM's config (Broken).
 	ConfigErr error
-	// Orphaned: Broken, the VM still running without the backend's process
-	// that serves it (Lima's hostagent). Nothing reaches it; Stop ends it by
-	// force.
+	// Orphaned: Broken, the VM still running without its vz-hostagent process.
 	Orphaned bool
 }
 
 // Mount is a host folder shared with the guest.
 type Mount = spec.Mount
 
-// SSHFS options of a reverse-sshfs share.
-type SSHFS = spec.SSHFS
-
-// ReverseSSHFS is the mount type whose shares the host serves over SFTP,
-// which is where readonlyNames are enforced. VirtioFS exposes explicit
-// shared folders directly via the hypervisor without an SFTP layer.
+// VirtioFS exposes explicit shared folders directly via Apple Virtualization.framework.
 const (
-	ReverseSSHFS = "reverse-sshfs"
-	VirtioFS     = "virtiofs"
+	VirtioFS = "virtiofs"
 )
 
 // UserDataDiskName is the separate persistent user data disk attached to
@@ -96,7 +82,7 @@ const (
 )
 
 // UserDataDiskNameFor returns a per-instance persistent userdata disk name
-// so multiple Lima instances under one LIMA_HOME never collide on the global
+// so multiple VM instances under one instance home never collide on the global
 // "userdata" disk lock.
 func UserDataDiskNameFor(instanceName string) string {
 	trimmed := strings.TrimSpace(instanceName)
@@ -116,20 +102,7 @@ type Settings struct {
 	SSHLocalPort *int    // 0 gives the port back to the backend
 	Mounts       *[]Mount
 	MountType    *string // "" goes back to the backend's default
-	// NoContainerd leaves out the backend's own containerd: Docker, when
-	// installed, ships its own.
-	NoContainerd bool
-
-	// noEphemeralPorts: see ephemeralPorts.
-	noEphemeralPorts bool
 }
-
-// ephemeralPorts is the guest kernel's range for the ports a program gets
-// when it asks for any free one (Debian's ip_local_port_range). Never
-// forwarded: nobody chose them (Chromium's DevTools port, language
-// servers...), and each would land on the host's loopback with a
-// notification.
-var ephemeralPorts = [2]int{32768, 60999}
 
 // ShellOpts is a command run in a running VM.
 type ShellOpts struct {

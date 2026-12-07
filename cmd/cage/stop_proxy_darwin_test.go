@@ -26,7 +26,7 @@ func TestStopProxyLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(profile) })
-			// A stopped Lima instance exercises the real CLI dispatch and stop
+			// A stopped VZ instance exercises the real CLI dispatch and stop
 			// path without booting a VM or accessing the user's profile.
 			instance := filepath.Join(profile, "state", "lima", "restart-test")
 			proxy := filepath.Join(profile, "proxy")
@@ -37,7 +37,7 @@ func TestStopProxyLifecycle(t *testing.T) {
 				}
 			}
 			files := map[string]string{
-				filepath.Join(instance, "lima.yaml"):          "vmType: qemu\narch: aarch64\nimages:\n- location: https://example.com/unused.img\n",
+				filepath.Join(instance, "vz.json"):            `{"schema_version":1,"name":"restart-test","arch":"aarch64","cpus":2,"memory_bytes":4294967296,"disk_bytes":25769803776,"mount_type":"virtiofs"}` + "\n",
 				filepath.Join(proxy, "managed-service.plist"): "isolated test service",
 				filepath.Join(bin, "launchctl"):               "#!/bin/sh\nif [ \"$1\" = bootout ]; then touch \"$LADYBOX_CONFIG.proxy-stopped\"; fi\nexit 0\n",
 			}

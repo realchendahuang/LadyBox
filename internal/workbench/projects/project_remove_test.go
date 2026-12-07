@@ -37,16 +37,26 @@ func TestProjectRemovalPersistsRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	detached := 0
 	done := make(chan struct{})
-	close(done)
-	share := &projectShare{done: done, detach: func() { detached++ }}
-	h.service.projectShares = map[string]*projectShare{root: share, other: {}}
+	otherDone := make(chan struct{})
+	share := &projectShare{done: done}
+	otherShare := &projectShare{done: otherDone}
+	h.service.projectShares = map[string]*projectShare{root: share, other: otherShare}
 	h.service.projectErrors = []core.ProjectShareError{{Path: root, Message: "old failure"}, {Path: other, Message: "keep failure"}}
 	h.terminal.sessions = []map[string]any{{"id": "other", "workspace": other, "closed": false}}
 
 	removeProjectRequest(t, h, root, http.StatusOK)
-	if detached != 1 || h.service.projectShares[root] != nil || h.service.projectShares[other] == nil {
+	select {
+	case <-done:
+	default:
+		t.Fatal("removed share was not closed")
+	}
+	select {
+	case <-otherDone:
+		t.Fatal("unrelated share was closed")
+	default:
+	}
+	if h.service.projectShares[root] != nil || h.service.projectShares[other] != otherShare {
 		t.Fatal("wrong share was detached")
 	}
 	errs := h.service.ProjectErrors()
@@ -79,8 +89,8 @@ func TestProjectRemovalPersistsRevocation(t *testing.T) {
 		t.Fatal("project files changed")
 	}
 	removeProjectRequest(t, h, root, http.StatusOK)
-	if detached != 1 {
-		t.Fatal("retry detached twice")
+	if h.service.projectShares[root] != nil || h.service.projectShares[other] != otherShare {
+		t.Fatal("retry modified unrelated shares")
 	}
 }
 

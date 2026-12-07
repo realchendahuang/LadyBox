@@ -1,6 +1,7 @@
 package env
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ type ResourceStatusResponse struct {
 // ApplyResourcesRequest represents POST /api/environment/resources.
 type ApplyResourcesRequest struct {
 	Allocation *cage.ResourceAllocation `json:"allocation"`
+	Restart    bool                     `json:"restart,omitempty"`
 }
 
 func (s *Service) registerResourceRoutes(api *openapi.Group) {
@@ -71,14 +73,27 @@ func (s *Service) handleResourceStatus(c *gin.Context) {
 	}
 	maxMemory, maxCPUs := cage.ResourceLimits()
 	running := s.IsVMRunning()
-	var configured struct {
-		Memory string `yaml:"memory"`
-		CPUs   int    `yaml:"cpus"`
+	var maximum int64
+	var configuredCPUs int
+	if b, err := os.ReadFile(filepath.Join(s.InstanceDir(), "vz.json")); err == nil {
+		var vzCfg struct {
+			MemoryBytes int64 `json:"memory_bytes"`
+			CPUs        int   `json:"cpus"`
+		}
+		if json.Unmarshal(b, &vzCfg) == nil {
+			maximum = vzCfg.MemoryBytes
+			configuredCPUs = vzCfg.CPUs
+		}
+	} else if b, err := os.ReadFile(filepath.Join(s.InstanceDir(), "lima.yaml")); err == nil {
+		var configured struct {
+			Memory string `yaml:"memory"`
+			CPUs   int    `yaml:"cpus"`
+		}
+		if yaml.Unmarshal(b, &configured) == nil {
+			maximum, _ = units.RAMInBytes(configured.Memory)
+			configuredCPUs = configured.CPUs
+		}
 	}
-	if b, err := os.ReadFile(filepath.Join(s.InstanceDir(), "lima.yaml")); err == nil {
-		_ = yaml.Unmarshal(b, &configured)
-	}
-	maximum, _ := units.RAMInBytes(configured.Memory)
 	var observation *cage.ResourceStatus
 	status, err := cage.ReadResourceStatus(s.InstanceDir())
 	if running && err == nil {
@@ -99,8 +114,8 @@ func (s *Service) handleResourceStatus(c *gin.Context) {
 		RecommendedMemoryBytes: uint64(cage.AutomaticMemoryGiB(maxMemory)) << 30,
 		RecommendedCPUs:        maxCPUs,
 		ConfiguredMemoryBytes:  maximum,
-		ConfiguredCPUs:         configured.CPUs,
-		RestartRequired:        running && (maximum != int64(memory)<<30 || configured.CPUs != cpus || observation == nil),
+		ConfiguredCPUs:         configuredCPUs,
+		RestartRequired:        running && maximum > 0 && configuredCPUs > 0 && (maximum != int64(memory)<<30 || configuredCPUs != cpus),
 		Observation:            obsAny,
 	})
 }
@@ -125,8 +140,10 @@ func (s *Service) handleApplyResources(c *gin.Context) {
 			core.RequestError(c, s.log, err)
 			return
 		}
-		c.JSON(http.StatusOK, OKResponse{OK: true})
-		return
+		if !input.Restart {
+			c.JSON(http.StatusOK, OKResponse{OK: true})
+			return
+		}
 	}
 	s.Launch(c, "resources", func() error {
 		allocation, err := cage.LoadResourceAllocation(s.configPath)

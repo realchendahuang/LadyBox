@@ -18,7 +18,7 @@ type TryLocker interface {
 	TryLock() bool
 }
 
-// TerminalPTY abstracts a platform PTY/ConPTY process stream used by terminals and safety probes.
+// TerminalPTY abstracts a host PTY process stream used by terminals and safety probes.
 type TerminalPTY interface {
 	io.ReadWriteCloser
 	Resize(cols, rows uint16) error
@@ -35,6 +35,54 @@ type EventPublisher interface {
 // hubs so background pollers can stay idle when zero UI clients are connected.
 type EventSubscriberCounter interface {
 	ClientCount() int
+}
+
+// UserActivityNotifier is an optional interface implemented by RuntimeContext /
+// lifecycle services that record explicit user interaction for idle auto-suspend.
+type UserActivityNotifier interface {
+	NotifyUserActivity()
+}
+
+// BrowserViewInspector is an optional interface implemented by DisplayViewController
+// implementations that report whether any browser/desktop view is currently active.
+type BrowserViewInspector interface {
+	HasActiveBrowserViews() bool
+}
+
+// BrowserViewCounter is an optional interface implemented by DisplayViewController
+// implementations that report the active browser/desktop view count.
+type BrowserViewCounter interface {
+	ActiveBrowserViewCount() int
+}
+
+// InspectActiveBrowserViews queries a DisplayViewController or underlying display
+// service via duck-typed BrowserViewInspector / BrowserViewCounter assertions.
+func InspectActiveBrowserViews(target any) bool {
+	if target == nil {
+		return false
+	}
+	if inspector, ok := target.(BrowserViewInspector); ok {
+		return inspector.HasActiveBrowserViews()
+	}
+	if counter, ok := target.(BrowserViewCounter); ok {
+		return counter.ActiveBrowserViewCount() > 0
+	}
+	return false
+}
+
+// CountActiveBrowserViews queries a DisplayViewController or underlying display
+// service via duck-typed BrowserViewCounter / BrowserViewInspector assertions.
+func CountActiveBrowserViews(target any) int {
+	if target == nil {
+		return 0
+	}
+	if counter, ok := target.(BrowserViewCounter); ok {
+		return counter.ActiveBrowserViewCount()
+	}
+	if inspector, ok := target.(BrowserViewInspector); ok && inspector.HasActiveBrowserViews() {
+		return 1
+	}
+	return 0
 }
 
 // GuestTCPDialer is an optional interface implemented by GuestExecutor backends
@@ -222,6 +270,20 @@ type BrowserController interface {
 // BrowserBridge is an alias for BrowserController.
 type BrowserBridge = BrowserController
 
+// HostBrowserProvider is an optional interface implemented by browser.Service
+// to support the macOS host-embedded Electron Chromium bridge.
+type HostBrowserProvider interface {
+	IsHostBrowserMode() bool
+	BrowserMode() string
+	SetHostBrowser(rawURL, token, mode string) error
+	PushRuntimePolicy(ctx context.Context) error
+	SwitchHostAccount(ctx context.Context, accountID string) error
+	CleanupHostAccount(ctx context.Context, accountID string) error
+	SyncGuestOpenReverseBridge(ctx context.Context) error
+	ClearGuestOpenReverseBridge(ctx context.Context)
+	CloseActiveProxyConnections()
+}
+
 // DisplayViewController coordinates display demand and shared RFB WebSocket streaming.
 type DisplayViewController interface {
 	AcquireBrowserView() (release func(), err error)
@@ -240,7 +302,6 @@ type ProjectResolver interface {
 	ProjectErrors() []ProjectShareError
 	ProjectShareCount() int
 	ProjectMountModes() map[string]string
-	VirtioFSUpgradeAvailable() bool
 	CLIWorkspace(raw string) string
 	ConnectProject(workspace string, add bool) (string, error)
 	EnsureProjectShare(path string) error
@@ -315,7 +376,7 @@ type AccountManager interface {
 	ClaudeExitBindingErrorByID(id string) error
 	ResolveActiveGuestAccount(id string) (guestID string, err error)
 	DiscoverableGuestIDs() ([]string, error)
-	MatchGuestConfigAccount(configPath string, windows bool) (selection ClaudeSelection, label string, ok bool)
+	MatchGuestConfigAccount(configPath string) (selection ClaudeSelection, label string, ok bool)
 	AccountLabel(id string) string
 	DefaultClaudeSubject(ctx context.Context) string
 	ValidateClaudeSelection(selection ClaudeSelection) error

@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	"github.com/sylvinus/agent-vm/internal/workbench/guestconn"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
 
@@ -178,6 +179,23 @@ type fakeGuestExecutor struct {
 	envDir    string
 	sshTarget string
 	sshCmdFn  func(ctx context.Context, args ...string) *exec.Cmd
+	poolOnce  sync.Once
+	pool      *guestconn.Pool
+}
+
+func (g *fakeGuestExecutor) DialGuestTCP(ctx context.Context, addr string) (net.Conn, error) {
+	g.poolOnce.Do(func() {
+		g.pool = guestconn.NewPool(func() string {
+			return filepath.Join(g.instanceDir(), "ssh.config")
+		})
+	})
+	return g.pool.DialTCP(ctx, addr)
+}
+
+func (g *fakeGuestExecutor) closePool() {
+	if g.pool != nil {
+		g.pool.Close()
+	}
 }
 
 func (g *fakeGuestExecutor) instanceDir() string {
@@ -334,7 +352,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		Display:     display,
 		Events:      events,
 	})
-	t.Cleanup(svc.Close)
+	t.Cleanup(func() {
+		svc.Close()
+		guest.closePool()
+	})
 	return &testEnv{
 		rt:       rt,
 		prefs:    prefs,

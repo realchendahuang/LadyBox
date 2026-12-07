@@ -150,7 +150,7 @@ describe("cage-wheel", () => {
   });
 
   it("a notched wheel is told from a distance", () => {
-    // Chromium and WebView2 on Windows, WebKitGTK: one or more whole notches.
+    // Discrete mouse wheel: one or more whole 120-unit notches.
     expect(cageWheelNotched({ deltaMode: 0, deltaY: 100, wheelDeltaY: -120 })).toBe(true);
     expect(cageWheelNotched({ deltaMode: 0, deltaY: -300, wheelDeltaY: 360 })).toBe(true);
     expect(cageWheelNotched({ deltaMode: 0, deltaX: 100, wheelDeltaX: -120, wheelDeltaY: 0 })).toBe(

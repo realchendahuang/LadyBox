@@ -3,21 +3,18 @@ package vm
 import (
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 
-	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/opencontainers/go-digest"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 //go:embed prebaked-debian-13.json
 var prebakedDebianManifestRaw []byte
 
-// PrebakedImageManifest lists signed/checksum-pinned Debian 13 golden images
-// produced by the CI image pipeline (deploy/image/bake-debian13.sh).
+// PrebakedImageManifest lists signed/checksum-pinned Debian 13 golden images.
 type PrebakedImageManifest struct {
 	SchemaVersion int                  `json:"schema_version"`
 	Distro        string               `json:"distro"`
@@ -43,9 +40,9 @@ func loadPrebakedManifest() (PrebakedImageManifest, error) {
 	return m, nil
 }
 
-func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]limatype.Image, error) {
-	arch := limatype.Arch(e.Arch)
-	if arch != limatype.X8664 && arch != limatype.AARCH64 {
+func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]vzengine.ImageCandidate, error) {
+	arch := strings.TrimSpace(e.Arch)
+	if arch != "aarch64" && arch != "arm64" {
 		return nil, fmt.Errorf("unsupported prebaked image architecture %q", e.Arch)
 	}
 	d := digest.Digest(strings.TrimSpace(e.Digest))
@@ -61,86 +58,57 @@ func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]limatyp
 	if variant == "" {
 		variant = "ladybox-prebaked"
 	}
-	out := []limatype.Image{{
-		File:    limatype.File{Location: loc, Arch: arch, Digest: d},
-		Variant: variant,
+	out := []vzengine.ImageCandidate{{
+		Location: loc,
+		Digest:   string(d),
+		Variant:  variant,
 	}}
 	if m := strings.TrimSpace(e.MirrorURL); m != "" {
 		if !strings.HasPrefix(m, "https://") {
 			return nil, fmt.Errorf("prebaked mirror location %q must use https://", m)
 		}
-		out = append(out, limatype.Image{
-			File:    limatype.File{Location: m, Arch: arch, Digest: d},
-			Variant: variant,
+		out = append(out, vzengine.ImageCandidate{
+			Location: m,
+			Digest:   string(d),
+			Variant:  variant,
 		})
 	}
 	return out, nil
 }
 
-func stockDebianCandidates(images []limatype.Image) ([]limatype.Image, error) {
-	const upstream = "https://cloud.debian.org/images/cloud/"
-	var candidates []limatype.Image
-	for _, img := range images {
-		suffix, ok := strings.CutPrefix(img.Location, upstream)
-		if !ok || img.Variant != "genericcloud" || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
-			continue
-		}
-		for _, base := range []string{upstream, "https://mirrors.nju.edu.cn/debian-cdimage/cloud/", "https://mirrors.ustc.edu.cn/debian-cdimage/cloud/"} {
-			candidate := img
-			candidate.Location = base + suffix
-			candidates = append(candidates, candidate)
-		}
-	}
-	if len(candidates) == 0 {
-		return nil, errors.New("embedded Debian template contains no pinned cloud image")
-	}
-	return candidates, nil
-}
-
-// resolveDebianImages selects verified pre-baked Debian 13 golden images when
-// configured (via LADYBOX_DEBIAN_IMAGE_URL/SHA512 or embedded prebaked
-// manifest), falling back to the pinned official genericcloud images + mirrors.
-func resolveDebianImages(stock []limatype.Image) ([]byte, error) {
-	fallback, err := stockDebianCandidates(stock)
-	if err != nil {
-		return nil, err
-	}
+// resolveDebianImages selects verified pre-baked Debian 13 arm64 golden images
+// when configured, falling back to pinned official Debian 13 arm64 cloud images + mirrors.
+func resolveDebianImages() ([]vzengine.ImageCandidate, error) {
+	fallback := vzengine.DefaultArm64DebianImages()
 
 	if url := strings.TrimSpace(os.Getenv("LADYBOX_DEBIAN_IMAGE_URL")); url != "" {
 		sha := strings.TrimSpace(os.Getenv("LADYBOX_DEBIAN_IMAGE_SHA512"))
-		arch := strings.TrimSpace(os.Getenv("LADYBOX_DEBIAN_IMAGE_ARCH"))
-		if arch == "" {
-			arch = string(limatype.NewArch(runtime.GOARCH))
-		}
-		override, verr := validatePrebakedEntry(PrebakedImageEntry{
-			Arch:     arch,
+		override, err := validatePrebakedEntry(PrebakedImageEntry{
+			Arch:     "aarch64",
 			Location: url,
 			Digest:   sha,
 			Variant:  "ladybox-prebaked",
 		}, true)
-		if verr != nil {
-			return nil, verr
+		if err != nil {
+			return nil, err
 		}
-		candidates := append(override, fallback...)
-		return json.Marshal(candidates)
+		return append(override, fallback...), nil
 	}
 
 	manifest, err := loadPrebakedManifest()
 	if err != nil {
 		return nil, err
 	}
-	if len(manifest.Images) == 0 {
-		return json.Marshal(fallback)
-	}
-
-	var prebaked []limatype.Image
+	var prebaked []vzengine.ImageCandidate
 	for _, entry := range manifest.Images {
+		if entry.Arch != "aarch64" && entry.Arch != "arm64" {
+			continue
+		}
 		imgs, verr := validatePrebakedEntry(entry, false)
 		if verr != nil {
 			return nil, verr
 		}
 		prebaked = append(prebaked, imgs...)
 	}
-	candidates := append(prebaked, fallback...)
-	return json.Marshal(candidates)
+	return append(prebaked, fallback...), nil
 }

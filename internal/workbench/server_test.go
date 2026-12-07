@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -188,9 +187,6 @@ func terminalChildCommand(mode string) *exec.Cmd {
 }
 
 func terminalInputLine(text string) string {
-	if runtime.GOOS == "windows" {
-		return text + "\r"
-	}
 	return text + "\n"
 }
 

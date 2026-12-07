@@ -3,7 +3,7 @@ export interface ProxySetupState {
   selected?: string;
 }
 
-// Starting always requires a node applied by the Lady Box proxy manager.
+// Starting always requires a node applied by the LadyBox proxy manager.
 export function needsProxySetup(
   _settings?: unknown,
   _status?: unknown,

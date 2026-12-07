@@ -94,7 +94,7 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 	case "join":
 		err = s.joinClaudeDefault(c.Request.Context(), input.Identity)
 	case "cancel":
-		_, err = s.cancelClaudeDraft(input.ID)
+		_, err = s.cancelClaudeDraft(c.Request.Context(), input.ID)
 	case "usage_panel":
 		view, list, viewErr := s.claudePanelView(c.Request.Context())
 		if viewErr != nil {
@@ -155,8 +155,14 @@ func (s *Service) mutateClaudeAccounts(c *gin.Context) {
 			err = s.saveClaudeAccounts(list)
 		}
 		m.mu.Unlock()
+		if err == nil && input.Action == "update" && (input.BoundExitNode != nil || input.Enabled != nil) {
+			_, _ = s.SyncConcurrentAccountExits(c.Request.Context())
+		}
 	case "mark_banned", "unmark_banned", "archive", "restore", "remove":
 		err = s.mutateAccountLifecycle(c.Request.Context(), input.Action, input.ID)
+		if err == nil {
+			_, _ = s.SyncConcurrentAccountExits(c.Request.Context())
+		}
 	case "atomic_switch":
 		err = s.atomicSwitchAccount(c.Request.Context(), input.ID)
 	case "prepare_login":
@@ -220,7 +226,7 @@ func (s *Service) prepareWorkspaceLogin(ctx context.Context, requestedID string)
 
 // Terminal admission holds op through publication. Cancellation must not
 // remove a draft between selecting the login profile and publishing its PTY.
-func (s *Service) cancelClaudeDraft(id string) (claudeAccountList, error) {
+func (s *Service) cancelClaudeDraft(ctx context.Context, id string) (claudeAccountList, error) {
 	if !core.ValidClaudeID(id) {
 		return claudeAccountList{}, errors.New("未找到待撤销的账号")
 	}
@@ -228,36 +234,86 @@ func (s *Service) cancelClaudeDraft(id string) (claudeAccountList, error) {
 		return claudeAccountList{}, errors.New("环境正在处理其他操作，请稍后重试")
 	}
 	defer s.deps.Runtime.OpUnlock()
+	if ctx == nil {
+		ctx = s.lifetimeContext()
+	}
 	m := &s.state
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	list, err := s.loadClaudeAccounts()
 	if err != nil {
+		m.mu.Unlock()
 		return list, err
 	}
 	a := list.find(id)
 	if a == nil {
+		m.mu.Unlock()
 		return list, nil
 	}
 	if a.Email != "" {
+		m.mu.Unlock()
 		return list, errors.New("已绑定的账号可以暂停参与分配，不能撤销添加")
 	}
 	if m.refreshing[id] != nil {
+		m.mu.Unlock()
 		return list, errors.New("账号状态检查尚未结束，请稍后重试")
 	}
 	if s.deps.Terminals != nil {
 		for _, session := range s.deps.Terminals.TerminalSnapshots() {
 			if session["claude_account_id"] == id && session["closed"] == false {
+				m.mu.Unlock()
 				return list, errors.New("请先结束该账号的登录或工作终端，再撤销添加")
 			}
 		}
 	}
+	removedSource := a.Source
+	removedGuestID := a.guestID()
+	wasActiveBrowser := removedGuestID != "" && removedGuestID != "default" && m.activeBrowserAccount == removedGuestID
 	list.Accounts = slices.DeleteFunc(list.Accounts, func(a ClaudeAccount) bool { return a.ID == id })
 	err = s.saveClaudeAccounts(list)
 	if err == nil {
 		delete(m.attempted, id)
+		delete(m.accountExitIP, id)
+		if m.lastPick == id {
+			m.lastPick = ""
+		}
+		for ws, pick := range m.recent {
+			if pick.id == id {
+				delete(m.recent, ws)
+			}
+		}
+		if wasActiveBrowser {
+			m.activeBrowserAccount = "default"
+		}
+		s.removeAccountFromLedgerLocked(id, removedGuestID, list.Accounts, time.Now())
 	}
-	return list, err
+	m.mu.Unlock()
+	if err != nil {
+		return list, err
+	}
+
+	if removedSource != "default" && core.ValidClaudeID(removedGuestID) {
+		if hb := s.hostBrowser(); hb != nil {
+			if wasActiveBrowser {
+				switchCtx, switchCancel := context.WithTimeout(ctx, 8*time.Second)
+				_ = hb.SwitchHostAccount(switchCtx, "default")
+				switchCancel()
+			}
+			cleanHostCtx, cleanHostCancel := context.WithTimeout(ctx, 8*time.Second)
+			if cleanErr := hb.CleanupHostAccount(cleanHostCtx, removedGuestID); cleanErr != nil {
+				s.logger.Warn("cleanup cancelled draft host browser partition failed", "guest_id", removedGuestID, "err", cleanErr)
+			}
+			cleanHostCancel()
+		}
+		if s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady() {
+			if s.deps.IDEAccountSwitcher != nil && (s.ideActiveAccountID() == id || s.ideActiveAccountID() == removedGuestID) {
+				_ = s.deps.IDEAccountSwitcher(ctx, "default")
+			}
+			if _, cleanErr := s.cleanupRemovedAccountGuestDirs(ctx, removedGuestID); cleanErr != nil {
+				s.logger.Warn("cleanup cancelled draft guest dirs failed", "guest_id", removedGuestID, "err", cleanErr)
+			}
+		}
+	}
+	return list, nil
 }
 
 func (s *Service) claudeLoginActive(id string) bool {
@@ -431,7 +487,15 @@ func (s *Service) runClaudeRefresh(parent context.Context, id, guestID string, c
 	var err error
 	var notice string
 	var updated bool
+	var abandonedPendingID string
 	defer func() {
+		if abandonedPendingID != "" {
+			if hb := s.hostBrowser(); hb != nil {
+				cleanCtx, cleanCancel := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
+				_ = hb.CleanupHostAccount(cleanCtx, abandonedPendingID)
+				cleanCancel()
+			}
+		}
 		// ConfirmClaudeLogin (finished == true) failures must not enter the 1-minute poll backoff.
 		m.finishRefresh(id, call, err, finished && err != nil)
 		if updated {
@@ -502,6 +566,9 @@ func (s *Service) runClaudeRefresh(parent context.Context, id, guestID string, c
 					notice = "已将登录成功的 Claude 账号加入自动分配"
 				}
 				list.PendingLogin = ""
+				if list.findByIDOrGuestID(id) == nil && core.ValidClaudeID(id) {
+					abandonedPendingID = id
+				}
 			case finished:
 				notice = "本次登录未完成，没有添加账号"
 				// A new attempt may already be entering this guest profile.
@@ -509,6 +576,9 @@ func (s *Service) runClaudeRefresh(parent context.Context, id, guestID string, c
 				if s.deps.Runtime.OpTryLock() {
 					if !s.claudeLoginActive(id) {
 						list.PendingLogin = ""
+						if list.findByIDOrGuestID(id) == nil && core.ValidClaudeID(id) {
+							abandonedPendingID = id
+						}
 					}
 					s.deps.Runtime.OpUnlock()
 				}

@@ -1,4 +1,5 @@
 import { ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import { STATUS_BADGE } from "../../panel-helpers";
 import {
   formatBytes,
   type ProxyConnectionItem,
@@ -55,26 +56,33 @@ function classifyHost(rawHost: string): DomainCluster {
   return "other";
 }
 
-const CLUSTER_META: Record<DomainCluster, { label: string; badge: string; tone: string }> = {
+const CLUSTER_META: Record<
+  DomainCluster,
+  { label: string; badge: string; tone: string; dot: string }
+> = {
   core: {
     label: "Claude 核心",
     badge: "核心",
-    tone: "bg-success/12 text-success border-success/25",
+    tone: "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]",
+    dot: "bg-[var(--tone-success,var(--dh-success))]",
   },
   auth: {
     label: "认证 / KYC",
     badge: "认证",
-    tone: "bg-accent/12 text-accent border-accent/25",
+    tone: "bg-[var(--tone-accent-soft,var(--dh-accent-soft))] text-[var(--tone-accent-ink,var(--dh-accent-ink))]",
+    dot: "bg-[var(--tone-accent,var(--dh-accent))]",
   },
   telemetry: {
     label: "遥测 / 风控",
     badge: "遥测",
-    tone: "bg-warning/15 text-warning border-warning/30",
+    tone: "bg-[var(--tone-warning-soft,var(--dh-warning-soft))] text-[var(--tone-warning-ink,var(--dh-warning-ink))]",
+    dot: "bg-[var(--tone-warning,var(--dh-warning))]",
   },
   other: {
     label: "其他出口",
     badge: "其他",
-    tone: "bg-chrome-dark text-muted border-ds-card-border",
+    tone: "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]",
+    dot: "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]",
   },
 };
 
@@ -124,7 +132,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
 
   return (
     <>
-      <div className="proxy-metrics grid grid-cols-2 gap-3 border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs px-5 py-3.5 mb-2.5 rounded-lg text-xs tabular-nums [&_strong]:font-serif [&_strong]:text-md [&_strong]:font-medium [&_strong]:text-strong [&_strong]:mx-1 [&_small]:text-muted">
+      <div className="proxy-metrics tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] grid grid-cols-2 gap-3 px-5 py-3.5 mb-2.5 text-xs font-sans tone-tabular dh-tabular tabular-nums [&_strong]:text-md [&_strong]:font-semibold [&_strong]:tracking-[-0.015em] [&_strong]:text-[var(--tone-ink,var(--dh-ink))] [&_strong]:mx-1 [&_small]:text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
         <span>
           上传 <strong>{formatBytes(rates.up)}/s</strong>{" "}
           <small>累计 {formatBytes(connections.uploadTotal)}</small>
@@ -138,30 +146,41 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
       {/* Real-Time Anti-Leak Network Radar */}
       <section
         aria-label="网络防泄露实时雷达"
-        className="border border-ds-card-border bg-[var(--claude-bg-elevated)] rounded-lg px-4 py-3 mb-2.5 flex flex-col gap-2.5"
+        className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] px-4 py-3 mb-2.5 flex flex-col gap-2.5"
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-strong flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] flex-wrap">
             {gate?.mode === "open" ? (
-              <ShieldCheck size={14} className="text-success" />
+              <ShieldCheck
+                size={14}
+                strokeWidth={1.5}
+                className="text-[var(--tone-success,var(--dh-success))]"
+              />
             ) : (
-              <ShieldAlert size={14} className="text-warning" />
+              <ShieldAlert
+                size={14}
+                strokeWidth={1.5}
+                className="text-[var(--tone-warning,var(--dh-warning))]"
+              />
             )}
             网络防泄露雷达
             {isTruncated && (
               <span
                 role="status"
-                className="px-1.5 py-[1px] rounded-full border border-warning/35 bg-warning/12 text-warning text-2xs font-medium tabular-nums"
-                title={`当前共有 ${totalConnections} 条活动连接，下方分类统计与连接列表仅包含前 ${enriched.length} 条`}
+                className="px-2 py-[1px] rounded-full bg-[var(--tone-warning-soft,var(--dh-warning-soft))] text-[var(--tone-warning-ink,var(--dh-warning-ink))] text-2xs font-medium font-sans tone-tabular dh-tabular tabular-nums"
               >
                 仅显示前 {enriched.length} / 共 {totalConnections} 条
               </span>
             )}
           </span>
-          <span className="inline-flex items-center gap-2 text-xs text-muted tabular-nums flex-wrap">
+          <span className="inline-flex items-center gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-sans tone-tabular dh-tabular tabular-nums flex-wrap">
             <span className="inline-flex items-center gap-1">
-              <ShieldOff size={12} className="text-muted" />
-              已拦截：UDP {udpDenied} · IPv6 {ipv6Denied} · DNS {dnsDenied} · 直连 / TCP {tcpDenied}
+              <ShieldOff
+                size={12}
+                strokeWidth={1.5}
+                className="text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+              />
+              已拦截：UDP {udpDenied} · IPv6 {ipv6Denied} · DNS {dnsDenied} · TCP {tcpDenied}
             </span>
           </span>
         </div>
@@ -173,17 +192,23 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
             return (
               <div
                 key={cluster}
-                className="rounded-md border border-ds-hairline bg-paper px-2.5 py-1.5 flex flex-col gap-0.5 tabular-nums"
+                className="rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-1.5 flex flex-col gap-0.5 font-sans tone-tabular dh-tabular tabular-nums"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs text-muted truncate">{meta.label}</span>
+                  <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate">
+                    {meta.label}
+                  </span>
                   <span
-                    className={`px-1.5 py-[1px] rounded-full border text-2xs font-mono ${meta.tone}`}
+                    className={`${STATUS_BADGE} px-1.5 py-[1px] rounded-full text-2xs font-sans tone-tabular tabular-nums ${meta.tone}`}
                   >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dot}`}
+                      aria-hidden="true"
+                    />
                     {stat.count}
                   </span>
                 </div>
-                <span className="text-xs text-strong font-medium">
+                <span className="text-xs text-[var(--tone-ink,var(--dh-ink))] font-medium">
                   {stat.bytes > 0 ? formatBytes(stat.bytes) : "0 B"}
                 </span>
               </div>
@@ -193,25 +218,29 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
       </section>
 
       {enriched.length > 0 ? (
-        <div className="proxy-node-list max-h-[260px] overflow-y-auto border border-ds-card-border rounded-lg bg-paper">
+        <div className="proxy-node-list tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] max-h-[260px] overflow-y-auto overflow-x-hidden tone-scrollbar">
           {enriched.map((conn) => {
             const meta = CLUSTER_META[conn.cluster];
             return (
               <div
-                className="proxy-connection flex items-center justify-between py-1.5 px-2.5 border-b border-ds-hairline last:border-b-0 text-xs gap-2 [overflow-wrap:anywhere] [&_small]:text-muted [&_small]:ml-1.5"
+                className="proxy-connection flex items-center justify-between py-1.5 px-3 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))] last:border-b-0 text-xs gap-2 [overflow-wrap:anywhere] [&_small]:text-[var(--tone-ink-muted,var(--dh-ink-muted))] [&_small]:ml-1.5"
                 key={conn.id}
               >
                 <span className="inline-flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`px-1.5 py-[1px] rounded-xs border text-xs shrink-0 ${meta.tone}`}
+                    className={`${STATUS_BADGE} px-1.5 py-[1px] rounded-full shrink-0 ${meta.tone}`}
                   >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dot}`}
+                      aria-hidden="true"
+                    />
                     {meta.badge}
                   </span>
-                  <span className="truncate">
-                    {conn.host}:{conn.port} <small>{conn.network}</small>
+                  <span className="truncate font-mono text-[11.5px]">
+                    {conn.host}:{conn.port} <small className="font-sans">{conn.network}</small>
                   </span>
                 </span>
-                <small className="shrink-0 tabular-nums">
+                <small className="shrink-0 font-sans tone-tabular dh-tabular tabular-nums">
                   ↑ {formatBytes(conn.upload)} · ↓ {formatBytes(conn.download)}
                 </small>
               </div>
@@ -219,7 +248,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
           })}
         </div>
       ) : (
-        <p className="proxy-empty flex flex-col items-center justify-center py-6 px-3.5 gap-1.5 border border-dashed border-ds-card-border rounded-lg bg-[var(--claude-bg-elevated)]/60 text-center text-xs text-muted m-0">
+        <p className="proxy-empty border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] flex flex-col items-center justify-center py-6 px-3.5 gap-1.5 !border-dashed rounded-[var(--tone-radius-xl,12px)] text-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] m-0">
           暂无活动连接
         </p>
       )}

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, rmSync,
 import { open } from "node:fs/promises";
 import http from "node:http";
 import { auditBrowser } from "./browser-audit.mjs";
-import { LoginBrowser } from "./browser-login.mjs";
+import { LoginBrowser, shouldUsePersistentLoginProfile } from "./browser-login.mjs";
 import { PrivateBrowser } from "./browser-private.mjs";
 import { browserCookies } from "./browser-cookies.mjs";
 import { BrowserExtensions, extensionUploadLimit } from "./browser-extensions.mjs";
@@ -19,6 +19,194 @@ import { DownloadManager } from "./browser-downloads.mjs";
 import { UploadManager, uploadLimit } from "./browser-uploads.mjs";
 import { createHash, timingSafeEqual } from "node:crypto";
 
+const MAX_TAB_CONSOLE_ERRORS = 50;
+const MAX_CONSOLE_MESSAGE_LENGTH = 1000;
+const MAX_CONSOLE_SOURCE_LENGTH = 512;
+const SENSITIVE_FEEDBACK_QUERY_RE =
+  /([?&](?:token|access[_-]?token|auth[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|secret|password|session[_-]?key|cf[_-]?clearance|csrf[_-]?token|code|state)=)[^&#\s"']+/gi;
+
+export function sanitizeFeedbackURL(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return "about:blank";
+  const trimmed = rawUrl.trim();
+  if (trimmed === "about:blank") return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    parsed.username = "";
+    parsed.password = "";
+    return parsed.href.replace(SENSITIVE_FEEDBACK_QUERY_RE, "$1[REDACTED]");
+  } catch {
+    return "";
+  }
+}
+
+function isLocalDevURL(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ""));
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function formatRemoteObjectArg(arg) {
+  if (!arg || typeof arg !== "object") return "";
+  if (typeof arg.value === "string") return arg.value;
+  if (arg.value !== undefined) {
+    try {
+      return JSON.stringify(arg.value);
+    } catch {
+      return String(arg.value);
+    }
+  }
+  if (typeof arg.description === "string" && arg.description) return arg.description;
+  if (typeof arg.unserializableValue === "string") return arg.unserializableValue;
+  return arg.type ? `[${arg.type}]` : "";
+}
+
+export class BrowserFeedbackTracker {
+  constructor({ maxEntries = MAX_TAB_CONSOLE_ERRORS } = {}) {
+    this.maxEntries = maxEntries;
+    this.byTab = new Map();
+    this.runtimeEnabledSessions = new Set();
+  }
+
+  push(tabId, { level, message, source = "", line = 0, timestamp = Date.now() }) {
+    if (!tabId) return;
+    const normLevel = level === "warning" || level === "warn" ? "warning" : level === "error" ? "error" : "";
+    if (!normLevel) return;
+    const text = String(message || "").replace(/\r\n/g, "\n").trim().slice(0, MAX_CONSOLE_MESSAGE_LENGTH);
+    if (!text) return;
+    const safeSource = sanitizeFeedbackURL(source);
+    const list = this.byTab.get(tabId) || [];
+    list.push({
+      level: normLevel,
+      message: text,
+      source: safeSource && safeSource !== "about:blank" ? safeSource.slice(0, MAX_CONSOLE_SOURCE_LENGTH) : "",
+      line: Number.isFinite(line) && line > 0 ? Math.trunc(line) : 0,
+      timestamp: Number.isFinite(timestamp) && timestamp > 0 ? Math.trunc(timestamp) : Date.now(),
+    });
+    if (list.length > this.maxEntries) {
+      list.splice(0, list.length - this.maxEntries);
+    }
+    this.byTab.set(tabId, list);
+  }
+
+  handleCDPEvent(tabId, method, params = {}) {
+    if (!tabId) return;
+    if (method === "Runtime.consoleAPICalled") {
+      const type = String(params.type || "");
+      if (type !== "error" && type !== "warning" && type !== "warn") return;
+      const args = Array.isArray(params.args) ? params.args : [];
+      const message = args.map(formatRemoteObjectArg).filter(Boolean).join(" ");
+      const frame = params.stackTrace?.callFrames?.[0];
+      this.push(tabId, {
+        level: type === "error" ? "error" : "warning",
+        message,
+        source: frame?.url || "",
+        line: Number.isFinite(frame?.lineNumber) ? frame.lineNumber + 1 : 0,
+        timestamp: Number.isFinite(params.timestamp) ? Math.round(params.timestamp) : Date.now(),
+      });
+      return;
+    }
+    if (method === "Runtime.exceptionThrown") {
+      const details = params.exceptionDetails || {};
+      const excDesc = details.exception?.description || details.exception?.value || "";
+      const baseText = String(details.text || "Uncaught exception").trim();
+      const message = excDesc && !String(excDesc).startsWith(baseText) ? `${baseText}: ${excDesc}` : String(excDesc || baseText);
+      const frame = details.stackTrace?.callFrames?.[0];
+      this.push(tabId, {
+        level: "error",
+        message,
+        source: details.url || frame?.url || "",
+        line: Number.isFinite(details.lineNumber)
+          ? details.lineNumber + 1
+          : Number.isFinite(frame?.lineNumber)
+            ? frame.lineNumber + 1
+            : 0,
+        timestamp: Number.isFinite(params.timestamp) ? Math.round(params.timestamp) : Date.now(),
+      });
+      return;
+    }
+    if (method === "Log.entryAdded") {
+      const entry = params.entry || {};
+      if (entry.level !== "error" && entry.level !== "warning") return;
+      this.push(tabId, {
+        level: entry.level,
+        message: entry.text || "",
+        source: entry.url || "",
+        line: Number.isFinite(entry.lineNumber) ? entry.lineNumber : 0,
+        timestamp: Number.isFinite(entry.timestamp) ? Math.round(entry.timestamp) : Date.now(),
+      });
+    }
+  }
+
+  async syncRuntimeForURL(cdp, sessionId, url) {
+    if (!sessionId) return;
+    // Never enable Runtime domain on external websites (preserves anti-Turnstile stealth);
+    // enable it strictly on localhost/127.0.0.1 dev previews for rich console.error capture.
+    if (isLocalDevURL(url)) {
+      if (!this.runtimeEnabledSessions.has(sessionId)) {
+        this.runtimeEnabledSessions.add(sessionId);
+        await cdp("Runtime.enable", {}, sessionId).catch(() => {
+          this.runtimeEnabledSessions.delete(sessionId);
+        });
+      }
+    } else if (this.runtimeEnabledSessions.has(sessionId)) {
+      this.runtimeEnabledSessions.delete(sessionId);
+      await cdp("Runtime.disable", {}, sessionId).catch(() => {});
+    }
+  }
+
+  forgetSession(sessionId) {
+    if (sessionId) this.runtimeEnabledSessions.delete(sessionId);
+  }
+
+  forgetTab(tabId) {
+    if (tabId) this.byTab.delete(tabId);
+  }
+
+  entries(tabId) {
+    const list = this.byTab.get(tabId);
+    return Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
+  }
+
+  async capture({ cdp, getSession, tab, displayTitle }) {
+    if (!tab) throw new Error("Tab no longer exists");
+    if (tab.login) throw new Error("账号授权页不支持截图反馈");
+    const safeUrl = sanitizeFeedbackURL(tab.url);
+    if (!safeUrl) {
+      throw new Error("设置页或内部页面不支持截图反馈，请切换到网页标签");
+    }
+    const sid = await getSession(tab.targetId);
+    const [shot, metrics] = await Promise.all([
+      cdp("Page.captureScreenshot", { format: "png" }, sid, 15000),
+      cdp("Page.getLayoutMetrics", {}, sid).catch(() => null),
+    ]);
+    if (!shot?.data || typeof shot.data !== "string") {
+      throw new Error("当前标签页尚未完成渲染，请确认页面可见后重试");
+    }
+    const vp = metrics?.cssLayoutViewport || metrics?.layoutViewport || {};
+    return {
+      png_base64: shot.data,
+      url: safeUrl,
+      title: typeof displayTitle === "function" ? displayTitle(tab) : String(tab.title || ""),
+      viewport: {
+        width: Math.max(0, Math.round(Number(vp.clientWidth) || 0)),
+        height: Math.max(0, Math.round(Number(vp.clientHeight) || 0)),
+      },
+      console_errors: this.entries(tab.targetId),
+      captured_at: Date.now(),
+    };
+  }
+}
+
+if (!process.env.LADYBOX_BROWSER_AGENT_TEST_IMPORT) {
 const config = JSON.parse(
   readFileSync("/etc/workbench/browser-control.json", "utf8"),
 );
@@ -30,7 +218,29 @@ const displayScale = config.display_scale === 1.5 ? 1.5 : 2;
 // Started before Chromium, which then opens at this density.
 const displaySettings = createDisplaySettings({ file: "/home/webuser/.cache/ws-display/xsettings.conf", initial: displayScale });
 process.on("exit", () => displaySettings.close());
-const selectionFile = "/home/webuser/workbench-state.json";
+let activeProfileAccount = "default";
+try {
+  const rawAcct = readFileSync("/etc/workbench/browser-account", "utf8").trim();
+  if (rawAcct === "default" || /^[0-9a-f]{24}$/.test(rawAcct)) {
+    activeProfileAccount = rawAcct;
+  }
+} catch {}
+const profilesRoot = "/home/webuser/profiles";
+const profileDir = `${profilesRoot}/${activeProfileAccount}`;
+try {
+  mkdirSync(profilesRoot, { recursive: true, mode: 0o700 });
+  // Seamless one-time migration of legacy /home/webuser/profile -> /home/webuser/profiles/default
+  if (activeProfileAccount === "default" && !existsSync(profileDir) && existsSync("/home/webuser/profile")) {
+    renameSync("/home/webuser/profile", profileDir);
+  }
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+} catch {}
+
+const legacySelectionFile = "/home/webuser/workbench-state.json";
+const selectionFile = `${profileDir}/workbench-state.json`;
+if (activeProfileAccount === "default" && !existsSync(selectionFile) && existsSync(legacySelectionFile)) {
+  try { renameSync(legacySelectionFile, selectionFile); } catch {}
+}
 const homepageFile = "/home/webuser/homepage.json";
 let homeURL = "https://www.bing.com/";
 try {
@@ -107,24 +317,6 @@ const extraProfileFlags = Array.isArray(runtimeProfile?.graphics_flags)
   ? runtimeProfile.graphics_flags.filter(f => typeof f === "string" && f.startsWith("--"))
   : [];
 
-let activeProfileAccount = "default";
-try {
-  const rawAcct = readFileSync("/etc/workbench/browser-account", "utf8").trim();
-  if (rawAcct === "default" || /^[0-9a-f]{24}$/.test(rawAcct)) {
-    activeProfileAccount = rawAcct;
-  }
-} catch {}
-const profilesRoot = "/home/webuser/profiles";
-const profileDir = `${profilesRoot}/${activeProfileAccount}`;
-try {
-  mkdirSync(profilesRoot, { recursive: true, mode: 0o700 });
-  // Seamless one-time migration of legacy /home/webuser/profile -> /home/webuser/profiles/default
-  if (activeProfileAccount === "default" && !existsSync(profileDir) && existsSync("/home/webuser/profile")) {
-    renameSync("/home/webuser/profile", profileDir);
-  }
-  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
-} catch {}
-
 const flags = [
   `--load-extension=${splitDirectory}`,
   `--user-data-dir=${profileDir}`,
@@ -141,6 +333,7 @@ const flags = [
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--enforce-webrtc-ip-permission-check",
   "--disable-session-crashed-bubble",
+  "--num-raster-threads=2",
   windowSizeFlag,
   ...(displaySettings.available ? [] : [`--force-device-scale-factor=${displayScale}`]),
   `--lang=${primaryBrowserLanguage}`,
@@ -255,9 +448,10 @@ const downloads = new DownloadManager({
     return JSON.parse(output);
   },
 });
-const uploadDirectory = snapBrowser ? "/home/webuser/snap/chromium/common/uploads" : "/home/webuser/.ws-uploads";
+const uploadDirectory = snapBrowser ? "/home/webuser/snap/chromium/common/uploads" : `${profileDir}/.ws-uploads`;
 rmSync(uploadDirectory, { recursive: true, force: true });
 const uploadSessions = new Map();
+const feedbackTracker = new BrowserFeedbackTracker();
 const uploads = new UploadManager({ directory: uploadDirectory, cdp, changed: () => broadcastState() });
 function cdp(method, params = {}, sessionId, timeout = 4500) {
   return new Promise((resolve, reject) => {
@@ -386,6 +580,7 @@ chrome.stdio[4].on("data", (chunk) => {
         }).catch(() => {});
       }
       closingTargets.get(p.targetId)?.();
+      loginBrowser.forgetTarget(p.targetId);
       if (!targets.has(p.targetId)) continue;
       const wasPrivate = targets.get(p.targetId).incognito;
       targets.delete(p.targetId);
@@ -395,7 +590,8 @@ chrome.stdio[4].on("data", (chunk) => {
       faviconRequests.delete(p.targetId);
       if (splitView && [splitView.left, splitView.right].includes(p.targetId)) splitView = null;
       uploads.cancelTab(p.targetId);
-      for (const [sid, tab] of uploadSessions) if (tab === p.targetId) uploadSessions.delete(sid);
+      feedbackTracker.forgetTab(p.targetId);
+      for (const [sid, tab] of uploadSessions) if (tab === p.targetId) { uploadSessions.delete(sid); feedbackTracker.forgetSession(sid); }
       sessions.get(p.targetId)?.then(sid => { browserWheel.forget(sid); browserInput.forget(sid); }, () => {});
       sessions.delete(p.targetId);
       if (wasPrivate) void mutate(() => privateBrowser.prune()).catch(() => {});
@@ -409,7 +605,14 @@ chrome.stdio[4].on("data", (chunk) => {
       downloads.begin(p.guid, p.suggestedFilename);
     if (event.method === "Browser.downloadProgress") downloads.progress(p);
     const uploadTab = uploadSessions.get(event.sessionId);
+    if (uploadTab && (event.method === "Runtime.consoleAPICalled" || event.method === "Runtime.exceptionThrown" || event.method === "Log.entryAdded")) {
+      const tabObj = targets.get(uploadTab);
+      if (tabObj && !tabObj.login && !isSettingsTab(tabObj)) {
+        feedbackTracker.handleCDPEvent(uploadTab, event.method, p);
+      }
+    }
     if (uploadTab && event.method === "Page.frameNavigated" && !p.frame?.parentId) {
+      void feedbackTracker.syncRuntimeForURL(cdp, event.sessionId, p.frame?.url || "");
       documents.set(uploadTab, p.frame.loaderId);
       favicons.delete(uploadTab);
       faviconRequests.delete(uploadTab);
@@ -448,6 +651,8 @@ async function session(id) {
       cdp("Target.attachToTarget", { targetId: id, flatten: true }).then(async (r) => {
         uploadSessions.set(r.sessionId, id);
         await cdp("Page.enable", {}, r.sessionId);
+        await cdp("Log.enable", {}, r.sessionId).catch(() => {});
+        await feedbackTracker.syncRuntimeForURL(cdp, r.sessionId, targets.get(id)?.url || "");
         await cdp("Page.setInterceptFileChooserDialog", { enabled: true }, r.sessionId);
         await browserClipboard.attach(r.sessionId, id).then(result => {
           if (result?.skipped.length) console.warn("Browser copy observer skipped a modified or replaced document; reload the page to enable copy buttons.");
@@ -889,20 +1094,34 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.url === "/audit") {
       if (typeof input.timezone !== "string" || input.timezone.length > 128) throw new Error("诊断时区无效");
-      res.end(JSON.stringify(await auditBrowser(auditCDP, auditExclusions, input.network === true, input.timezone, input.device === true)));
+      const auditResult = await auditBrowser(auditCDP, auditExclusions, input.network === true, input.timezone, input.device === true);
+      res.end(JSON.stringify({
+        webrtc_policy: flags.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp") ? "disable_non_proxied_udp" : "default",
+        quic_disabled: flags.includes("--disable-quic"),
+        ...auditResult,
+      }));
       return;
     }
     const result = await mutate(async () => {
       if (req.url === "/login-open") {
+        const persistent = shouldUsePersistentLoginProfile(input, activeProfileAccount);
         return loginBrowser.open(input.login, input.url, async tab => {
           if (!targets.has(tab.targetId)) targets.set(tab.targetId, loginBrowser.tab(tab));
           await activate(tab.targetId, true);
           return session(tab.targetId);
-        });
+        }, { persistent });
       }
       if (req.url === "/login-finish") {
         await loginBrowser.finish(input.login);
         return { ok: true };
+      }
+      if (req.url === "/capture-feedback") {
+        const requestedId = (typeof input.tab_id === "string" && input.tab_id.trim()) || (typeof input.id === "string" && input.id.trim()) || activeId;
+        const tab = targets.get(requestedId);
+        if (!tab || isSettingsTab(tab)) {
+          throw new Error(tab ? "设置页不支持截图反馈，请切换到网页标签" : "Tab no longer exists");
+        }
+        return feedbackTracker.capture({ cdp, getSession: session, tab, displayTitle });
       }
       if (req.url === "/homepage") {
         const url = checkedURL(input.url);
@@ -960,6 +1179,14 @@ const server = http.createServer(async (req, res) => {
         if (input.mode !== "cancel" &&
             (input.id !== activeId || !targets.has(input.id))) throw new Error("Input target changed");
         return browserInput.ime(input);
+      }
+      if (req.url === "/cookies" && (input.id === "__session__:normal" || input.id === "__session__:private")) {
+        const wantPrivate = input.id === "__session__:private";
+        const candidate = [...targets.values()].find(t => !t.login && Boolean(t.incognito) === wantPrivate);
+        if (!candidate) {
+          return { total: 0, page: 0, hostname: "", incognito: wantPrivate, cookies: [] };
+        }
+        return browserCookies(cdp, session, { ...candidate, url: publicURL(candidate) }, { ...input, scope: "all", url: undefined });
       }
       const id = input.id || activeId;
       if (!targets.has(id)) throw new Error("Tab no longer exists");
@@ -1025,6 +1252,9 @@ const server = http.createServer(async (req, res) => {
           break;
         case "/reload":
           await cdp("Page.reload", {}, await session(id));
+          break;
+        case "/stop":
+          await cdp("Page.stopLoading", {}, await session(id));
           break;
         case "/back":
         case "/forward": {
@@ -1105,3 +1335,4 @@ function handleShutdownSignal() {
 }
 process.on("SIGTERM", handleShutdownSignal);
 process.on("SIGINT", handleShutdownSignal);
+}

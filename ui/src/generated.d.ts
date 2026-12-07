@@ -15,7 +15,6 @@ declare module "*novnc/core/rfb" {
     shared?: boolean;
     wsProtocols?: string[];
     cageBrowserDisplay?: boolean;
-    cageCursorFallback?: boolean;
     cageWheelSink?: (wheel: Record<string, unknown>) => Promise<boolean>;
   }
 
@@ -35,6 +34,7 @@ declare module "*novnc/core/rfb" {
     focus(options?: FocusOptions): void;
     blur(): void;
     disconnect(): void;
+    setContinuousUpdates(enabled: boolean): void;
     sendKey(keysym: number, code: string | null, down?: boolean): void;
     sendCtrlAltDel(): void;
     clipboardPasteFrom(text: string): void;

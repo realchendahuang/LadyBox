@@ -123,6 +123,7 @@ func (p *fakePrefs) ClaudeTerminalCommand() string {
 type fakeSafety struct {
 	mu          sync.Mutex
 	exitIP      string
+	location    *core.Location
 	paused      bool
 	revokeFn    func(reason string, pause bool) error
 	checkFn     func() error
@@ -140,21 +141,29 @@ func (s *fakeSafety) RunSafetyCheck() error {
 	}
 	return nil
 }
-func (s *fakeSafety) MonitorSafety()                   {}
-func (s *fakeSafety) CancelMonitor()                   { s.mu.Lock(); s.cancelCount++; s.mu.Unlock() }
-func (s *fakeSafety) MonitorNetwork(context.Context)   {}
-func (s *fakeSafety) MonitorNetworkTick()              {}
-func (s *fakeSafety) CheckNetworkIfWanted() error      { return nil }
-func (s *fakeSafety) CurrentExitIP() string            { s.mu.Lock(); defer s.mu.Unlock(); return s.exitIP }
-func (s *fakeSafety) SetExitIP(ip string)              { s.mu.Lock(); s.exitIP = ip; s.mu.Unlock() }
-func (s *fakeSafety) LocationSnapshot() *core.Location { return nil }
-func (s *fakeSafety) NetworkPaused() bool              { s.mu.Lock(); defer s.mu.Unlock(); return s.paused }
-func (s *fakeSafety) ProxyNetworkLost() bool           { return false }
-func (s *fakeSafety) PauseVersion() uint64             { return 0 }
-func (s *fakeSafety) CurrentNetworkError() string      { return "" }
-func (s *fakeSafety) ClearExitObservations()           {}
-func (s *fakeSafety) SetMonitorError(string)           {}
-func (s *fakeSafety) PauseNetworkNow(string) error     { return nil }
+func (s *fakeSafety) MonitorSafety()                 {}
+func (s *fakeSafety) CancelMonitor()                 { s.mu.Lock(); s.cancelCount++; s.mu.Unlock() }
+func (s *fakeSafety) MonitorNetwork(context.Context) {}
+func (s *fakeSafety) MonitorNetworkTick()            {}
+func (s *fakeSafety) CheckNetworkIfWanted() error    { return nil }
+func (s *fakeSafety) CurrentExitIP() string          { s.mu.Lock(); defer s.mu.Unlock(); return s.exitIP }
+func (s *fakeSafety) SetExitIP(ip string)            { s.mu.Lock(); s.exitIP = ip; s.mu.Unlock() }
+func (s *fakeSafety) LocationSnapshot() *core.Location {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.location == nil {
+		return nil
+	}
+	cp := *s.location
+	return &cp
+}
+func (s *fakeSafety) NetworkPaused() bool          { s.mu.Lock(); defer s.mu.Unlock(); return s.paused }
+func (s *fakeSafety) ProxyNetworkLost() bool       { return false }
+func (s *fakeSafety) PauseVersion() uint64         { return 0 }
+func (s *fakeSafety) CurrentNetworkError() string  { return "" }
+func (s *fakeSafety) ClearExitObservations()       {}
+func (s *fakeSafety) SetMonitorError(string)       {}
+func (s *fakeSafety) PauseNetworkNow(string) error { return nil }
 func (s *fakeSafety) RevokeNetworkNow(reason string, pause bool) error {
 	s.mu.Lock()
 	fn := s.revokeFn

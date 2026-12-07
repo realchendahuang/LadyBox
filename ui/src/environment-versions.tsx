@@ -23,7 +23,13 @@ import {
   formatShortVersion,
   useSettingsSearchTarget,
 } from "./features/settings/SettingsPrimitives";
-import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
+import {
+  BTN_PRIMARY,
+  BTN_QUIET,
+  ERROR_BANNER,
+  STATUS_BADGE,
+  useActiveQueryClient,
+} from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
@@ -156,45 +162,56 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
       className="environment-versions settings-group space-y-3"
     >
       <div className="flex items-center justify-between gap-3 px-1 min-h-[22px]">
-        <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-muted">运行时与工具链</h3>
+        <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+          运行时与工具链
+        </h3>
         {data?.controller?.version && (
-          <span className="text-xs font-mono tabular-nums text-subtle">
+          <span className="text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
             控制服务 v{data.controller.version}
           </span>
         )}
       </div>
 
       <div
-        className={`rounded-xl border border-ds-card-border bg-[var(--claude-bg-elevated)] shadow-xs overflow-hidden ${
-          highlighted ? "ring-2 ring-inset ring-focus/45" : ""
+        className={`tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden ${
+          highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45" : ""
         }`}
       >
         {/* Integrated Header Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-ds-hairline/80">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-[var(--tone-border,var(--dh-border))]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex-none w-9 h-9 rounded-md border border-ds-hairline/80 bg-chrome/65 dark:bg-chrome-dark/65 flex items-center justify-center text-accent">
-              <Package size={16} strokeWidth={1.55} aria-hidden="true" />
+            <div className="flex-none w-9 h-9 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] flex items-center justify-center text-[var(--tone-ink,var(--dh-ink))]">
+              <Package size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[14px] font-medium text-strong">隔离环境组件</span>
+                <span className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
+                  隔离环境组件
+                </span>
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border ${
+                  className={`${STATUS_BADGE} px-2 py-0.5 rounded-full ${
                     componentStatus === "current"
-                      ? "text-[var(--claude-mineral-deep)] dark:text-[color-mix(in_srgb,var(--success)_62%,var(--ink))] bg-[color-mix(in_srgb,var(--claude-mineral)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-mineral)_26%,transparent)]"
+                      ? "text-[var(--tone-success-ink,var(--dh-success-ink))] bg-[var(--tone-success-soft,var(--dh-success-soft))]"
                       : componentStatus === "update_required"
-                        ? "text-[var(--claude-clay-ink)] bg-[color-mix(in_srgb,var(--claude-clay)_13%,transparent)] border-[color-mix(in_srgb,var(--claude-clay)_26%,transparent)]"
-                        : "text-muted bg-chrome-dark/70 border-ds-hairline"
+                        ? "text-[var(--tone-warning-ink,var(--dh-warning-ink))] bg-[var(--tone-warning-soft,var(--dh-warning-soft))]"
+                        : "text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]"
                   }`}
                 >
-                  {componentStatus === "current" && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true" />
-                  )}
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      componentStatus === "current"
+                        ? "bg-[var(--tone-success,var(--dh-success))]"
+                        : componentStatus === "update_required"
+                          ? "bg-[var(--tone-warning,var(--dh-warning))]"
+                          : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+                    }`}
+                    aria-hidden="true"
+                  />
                   {statusLabel}
                 </span>
               </div>
               {visibleTools.length > 0 && (
-                <div className="mt-0.5 text-xs text-muted tabular-nums">
+                <div className="mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
                   {`${visibleTools.length} 项`}
                 </div>
               )}
@@ -213,7 +230,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             >
               <RefreshCw
                 size={12}
-                strokeWidth={1.65}
+                strokeWidth={1.5}
                 className={loading ? "spin motion-reduce:animate-none" : undefined}
                 aria-hidden="true"
               />
@@ -226,7 +243,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                 disabled={busy || !status.vm_running}
                 onClick={() => update(false)}
               >
-                <ArrowUpCircle size={13} strokeWidth={1.65} aria-hidden="true" />
+                <ArrowUpCircle size={13} strokeWidth={1.5} aria-hidden="true" />
                 更新组件
               </button>
             )}
@@ -234,9 +251,14 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
               type="button"
               className={`${BTN_QUIET} h-8 px-3`}
               disabled={busy || !toolsUpdateAllowed}
+              title={
+                !toolsUpdateAllowed
+                  ? data?.tools_update_reason || "当前不可在线更新工具，请检查网络代理配置"
+                  : "通过隔离环境在线升级 Claude Code、浏览器与开发工具"
+              }
               onClick={() => update(true)}
             >
-              <ArrowUpCircle size={12} strokeWidth={1.65} aria-hidden="true" />
+              <ArrowUpCircle size={12} strokeWidth={1.5} aria-hidden="true" />
               更新工具
             </button>
           </div>
@@ -253,16 +275,18 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
               return (
                 <div
                   key={key}
-                  className="flex items-center gap-3 rounded-lg border border-ds-hairline/85 bg-paper/75 dark:bg-chrome-dark/45 px-3.5 py-3 hover:border-ds-card-border transition-colors duration-[80ms]"
+                  className="tone-hover-card dh-hover-card flex items-center gap-3 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3.5 py-3"
                 >
-                  <div className="flex-none w-8 h-8 rounded-md border border-ds-hairline/80 bg-[var(--claude-bg-elevated)] flex items-center justify-center text-muted">
-                    <Icon size={14} strokeWidth={1.6} aria-hidden="true" />
+                  <div className="flex-none w-8 h-8 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] flex items-center justify-center text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                    <Icon size={14} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-medium text-strong truncate">{name}</span>
+                      <span className="text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+                        {name}
+                      </span>
                       <span
-                        className="flex-none px-1.5 py-0.5 rounded-xs bg-chrome/80 dark:bg-chrome-dark/85 border border-ds-hairline/70 font-mono text-xs tabular-nums text-muted"
+                        className="flex-none px-1.5 py-0.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] font-sans text-xs tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                         title={entry?.required ? `受管目标：${entry.required}` : undefined}
                       >
                         {requiredText}
@@ -272,18 +296,18 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                       {currentText ? (
                         <>
                           <span
-                            className="w-1.5 h-1.5 rounded-full bg-success flex-none"
+                            className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))] flex-none"
                             aria-hidden="true"
                           />
                           <span
-                            className="font-mono text-xs tabular-nums text-ink truncate"
+                            className="font-sans text-xs tone-tabular dh-tabular tabular-nums text-[var(--tone-ink,var(--dh-ink))] truncate"
                             title={rawCurrent}
                           >
                             {currentText}
                           </span>
                         </>
                       ) : (
-                        <span className="text-xs text-subtle truncate">
+                        <span className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] truncate">
                           {key === "proxy"
                             ? setupProxy === false
                               ? "未运行"
@@ -302,7 +326,10 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             })}
           </div>
         ) : (
-          <div className="px-5 py-6 text-xs text-muted text-center" role="status">
+          <div
+            className="px-5 py-6 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-center"
+            role="status"
+          >
             {loading ? "正在获取组件清单…" : "暂无可展示的工具信息"}
           </div>
         )}

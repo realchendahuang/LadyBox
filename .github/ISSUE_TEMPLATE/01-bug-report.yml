@@ -19,9 +19,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Cage 版本号
+      label: LadyBox 版本号
       description: 填写发生问题时使用的完整版本号，包括预发行或开发版本后缀。
-      placeholder: 例如 v0.1.7 或 v0.1.7-rc.1
+      placeholder: 例如 v0.1.8 或 v0.1.8-rc
     validations:
       required: true
   - type: input
@@ -44,39 +44,25 @@ body:
     id: host-system
     attributes:
       label: 主机系统
-      description: 主机是运行 Cage 的电脑。Issue 会按所选系统添加标签，交给对应平台的维护者。
+      description: LadyBox 专精于 Apple Silicon macOS（macOS 14+）。
       options:
-        - macOS
-        - Windows
-        - Linux
+        - macOS (Apple Silicon)
     validations:
       required: true
   - type: input
     id: host-os
     attributes:
-      label: 主机版本与架构
-      description: 填写系统名称、完整版本（Windows 请含构建号）及处理器架构；远程连接时也请注明远程主机系统。
-      placeholder: macOS 26.4 arm64 / Windows 11 24H2（26100.x）x64 / Ubuntu 24.04 x86_64
-    validations:
-      required: true
-  - type: dropdown
-    id: guest-system
-    attributes:
-      label: 客机系统
-      description: 客机是 Cage 内运行的系统。尚未安装或无法启动时，选择安装时所选的系统。
-      options:
-        - macOS
-        - Windows
-        - Linux
-        - 不涉及或不确定
+      label: macOS 版本与芯片型号
+      description: 填写 macOS 完整版本号及 Apple Silicon 芯片型号（如 M1 / M2 / M3 / M4）。
+      placeholder: macOS 15.4 / Apple M3 Pro (arm64)
     validations:
       required: true
   - type: input
     id: guest-os
     attributes:
-      label: 客机版本与架构
-      description: 填写系统名称、版本及架构；尚未安装或无法启动时，注明当前阶段。
-      placeholder: Ubuntu 24.04 arm64 / Windows 11 x64 / macOS 26.4 arm64；未安装，停在……
+      label: 内置隔离环境状态
+      description: 内置客机为 Debian 13 (trixie) arm64；若尚未安装或无法启动，请注明停在哪个阶段。
+      placeholder: Debian 13 arm64（已运行）/ 未安装，停在拉取镜像阶段
     validations:
       required: true
   - type: textarea

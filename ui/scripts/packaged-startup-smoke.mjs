@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 
 const run = promisify(execFile);
 const target = process.argv[2];
-assert.ok(path.isAbsolute(target || ""), "supply an absolute Lady Box.app or full Cage helper path");
+assert.ok(path.isAbsolute(target || ""), "supply an absolute LadyBox.app or full Cage helper path");
 const packaged = target.endsWith(".app");
 const cage = packaged ? path.join(target, "Contents/Resources/cage") : target;
 const evidence = process.env.CAGE_REMOTE_QA_DIR;
@@ -29,7 +29,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(entry.url);
-  await page.getByRole("heading", { name: "为 Lady Box 准备独立环境", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "为 LadyBox 准备独立环境", exact: true }).waitFor();
   const initial = await page.evaluate(async () => (await fetch("/api/client/local-status")).json());
   assert.ok(initial.known && initial.service_running && !initial.running, "opening the local home must not boot the VM");
   assert.equal(await page.getByRole("heading",{name:"选择工作环境"}).count(),0);

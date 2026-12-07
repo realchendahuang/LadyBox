@@ -29,9 +29,9 @@ body:
     id: version
     attributes:
       label: 相关版本或提交号
-      description: 如与某个 Cage 版本或文档提交有关，请填写版本号、提交号或固定到该提交的文档链接。
+      description: 如与某个 LadyBox 版本或文档提交有关，请填写版本号、提交号或固定到该提交的文档链接。
   - type: textarea
     id: environment
     attributes:
-      label: 相关系统与补充材料
-      description: 如涉及安装或操作步骤，请注明主机、客机系统及版本；可附截图或参考链接，上传前请移除敏感信息。
+      label: 相关环境与补充材料
+      description: 如涉及安装或操作步骤，请注明 macOS 版本、芯片型号或隔离环境阶段；可附截图或参考链接，上传前请移除敏感信息。

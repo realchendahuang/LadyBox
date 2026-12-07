@@ -7,15 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestGitOverrideSafelyQuotesSpacesAndShellMetacharacters(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX bash execution test")
-	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -106,9 +102,6 @@ func TestGitOverrideSafelyQuotesSpacesAndShellMetacharacters(t *testing.T) {
 }
 
 func TestGitOverrideNonDefaultAccountDoesNotTouchGlobalEnv(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX bash execution test")
-	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -185,5 +178,67 @@ func TestGitOverrideReturnsErrorWhenHostRecordWriteFails(t *testing.T) {
 	w := h.request(http.MethodPost, "/api/projects/git-override", h.origin, string(body), true)
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 when host persistence fails, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGetGitOverrideReadsPersistedVirtualIdentity(t *testing.T) {
+	h := newProjectsHarness(t)
+	h.rt.SetReady(true)
+	h.guest.guestControlFn = func(context.Context, string, string) ([]byte, error) {
+		return nil, nil
+	}
+
+	// Initially unconfigured.
+	w0 := h.request(http.MethodGet, "/api/projects/git-override", "", "", true)
+	if w0.Code != http.StatusOK {
+		t.Fatalf("GET initial status=%d body=%s", w0.Code, w0.Body.String())
+	}
+	var st0 GitOverrideStatusResponse
+	if err := json.Unmarshal(w0.Body.Bytes(), &st0); err != nil || st0.Configured {
+		t.Fatalf("expected configured=false initially, got %+v (%v)", st0, err)
+	}
+
+	// After POST override, GET returns the persisted virtual identity.
+	body, _ := json.Marshal(GitOverrideRequest{
+		Name:  "LadyBox Dev",
+		Email: "ladybox-dev@users.noreply.github.com",
+	})
+	wPost := h.request(http.MethodPost, "/api/projects/git-override", h.origin, string(body), true)
+	if wPost.Code != http.StatusOK {
+		t.Fatalf("POST git-override status=%d body=%s", wPost.Code, wPost.Body.String())
+	}
+
+	w1 := h.request(http.MethodGet, "/api/projects/git-override", "", "", true)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("GET after POST status=%d body=%s", w1.Code, w1.Body.String())
+	}
+	var st1 GitOverrideStatusResponse
+	if err := json.Unmarshal(w1.Body.Bytes(), &st1); err != nil {
+		t.Fatal(err)
+	}
+	if !st1.Configured || st1.Name != "LadyBox Dev" || st1.Email != "ladybox-dev@users.noreply.github.com" {
+		t.Fatalf("unexpected persisted git override status: %+v", st1)
+	}
+
+	// DELETE clears both guest config and persisted host record so GET returns configured=false.
+	var clearScript string
+	h.guest.guestControlFn = func(_ context.Context, script, _ string) ([]byte, error) {
+		clearScript = script
+		return nil, nil
+	}
+	wDel := h.request(http.MethodDelete, "/api/projects/git-override", h.origin, "", true)
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("DELETE git-override status=%d body=%s", wDel.Code, wDel.Body.String())
+	}
+	if !strings.Contains(clearScript, "--unset-all user.name") || !strings.Contains(clearScript, "GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)") {
+		t.Fatalf("expected guest cleanup script to unset git config and env, got: %s", clearScript)
+	}
+	w2 := h.request(http.MethodGet, "/api/projects/git-override", "", "", true)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("GET after DELETE status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var st2 GitOverrideStatusResponse
+	if err := json.Unmarshal(w2.Body.Bytes(), &st2); err != nil || st2.Configured {
+		t.Fatalf("expected configured=false after DELETE, got %+v (%v)", st2, err)
 	}
 }

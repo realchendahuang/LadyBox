@@ -2,6 +2,7 @@ package providers
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -16,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"golang.org/x/net/proxy"
 )
@@ -55,14 +58,81 @@ type ProxyResolver func(ctx context.Context) (*url.URL, bool, error)
 type IPLookupFunc func(ctx context.Context, host string) ([]netip.Addr, error)
 
 type bridgeConfig struct {
-	providerID  string
-	target      ParsedTarget
-	networkMode string
-	authMode    string
-	apiKey      string
-	bridgeToken string
-	transport   *http.Transport
-	proxy       *httputil.ReverseProxy
+	providerID     string
+	target         ParsedTarget
+	networkMode    string
+	authMode       string
+	apiKey         string
+	bridgeToken    string
+	modelOverride  string
+	preserveModels map[string]bool
+	transport      *http.Transport
+	proxy          *httputil.ReverseProxy
+}
+
+type managedProxyErr struct {
+	configured bool
+	msg        string
+}
+
+func (e managedProxyErr) Error() string { return e.msg }
+
+// ProxyConfigured reports whether the user has a configured & applied managed proxy
+// even if the proxy core is momentarily stopped, reloading, or unreachable.
+func (e managedProxyErr) ProxyConfigured() bool { return e.configured }
+
+type proxyResolveCache struct {
+	mu        sync.Mutex
+	checkedAt time.Time
+	proxyURL  *url.URL
+	ok        bool
+	err       error
+}
+
+func (c *proxyResolveCache) Invalidate() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.checkedAt = time.Time{}
+	c.proxyURL = nil
+	c.ok = false
+	c.err = nil
+	c.mu.Unlock()
+}
+
+func (c *proxyResolveCache) Resolve(ctx context.Context, profile, configPath string, networkPaused func() bool) (*url.URL, bool, error) {
+	if networkPaused != nil && networkPaused() {
+		return nil, false, managedProxyErr{configured: true, msg: "当前外网已暂停"}
+	}
+	const positiveTTL = 2 * time.Second
+	if c != nil {
+		c.mu.Lock()
+		if c.ok && !c.checkedAt.IsZero() && time.Since(c.checkedAt) < positiveTTL && c.proxyURL != nil {
+			u := *c.proxyURL
+			c.mu.Unlock()
+			return &u, true, nil
+		}
+		c.mu.Unlock()
+	}
+	u, ok, err := resolveActiveManagedProxy(ctx, profile, configPath, networkPaused)
+	if c != nil {
+		c.mu.Lock()
+		if ok && u != nil {
+			cp := *u
+			c.proxyURL = &cp
+			c.ok = true
+			c.err = nil
+			c.checkedAt = time.Now()
+		} else {
+			c.proxyURL = nil
+			c.ok = false
+			c.err = err
+			c.checkedAt = time.Time{}
+		}
+		c.mu.Unlock()
+	}
+	return u, ok, err
 }
 
 // HostBridge runs a strict single-origin loopback reverse proxy on the host and
@@ -132,30 +202,30 @@ func newHostBridge(opts hostBridgeOptions) *HostBridge {
 
 func resolveActiveManagedProxy(ctx context.Context, profile, configPath string, networkPaused func() bool) (*url.URL, bool, error) {
 	if networkPaused != nil && networkPaused() {
-		return nil, false, errors.New("当前外网已暂停")
+		return nil, false, managedProxyErr{configured: true, msg: "当前外网已暂停"}
 	}
 	if strings.TrimSpace(profile) == "" || strings.TrimSpace(configPath) == "" {
-		return nil, false, errors.New("尚未配置托管代理")
+		return nil, false, managedProxyErr{configured: false, msg: "尚未配置托管代理"}
 	}
 	cfg, err := core.LoadConfig(configPath)
 	if err != nil {
-		return nil, false, errors.New("无法读取代理配置")
+		return nil, false, managedProxyErr{configured: false, msg: "无法读取代理配置"}
 	}
 	if strings.TrimSpace(cfg.ProxyURL) == "" || strings.TrimSpace(cfg.ProxyRevision) == "" {
-		return nil, false, errors.New("尚未配置或应用托管代理节点")
+		return nil, false, managedProxyErr{configured: false, msg: "尚未配置或应用托管代理节点"}
 	}
 	p, err := managedproxy.Applied(profile, cfg.ProxyURL, cfg.ProxyRevision)
 	if err != nil {
-		return nil, false, errors.New("当前托管代理节点配置不可用")
+		return nil, false, managedProxyErr{configured: true, msg: "当前托管代理节点配置不可用"}
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	if !managedproxy.Running(checkCtx, profile, p) {
-		return nil, false, errors.New("托管代理核心未运行")
+		return nil, false, managedProxyErr{configured: true, msg: "托管代理核心未运行"}
 	}
 	u, err := url.Parse(p.Endpoint())
 	if err != nil {
-		return nil, false, errors.New("托管代理地址无效")
+		return nil, false, managedProxyErr{configured: true, msg: "托管代理地址无效"}
 	}
 	return u, true, nil
 }
@@ -264,21 +334,25 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 				// Skipping host lookup prevents ISP/LAN DNS leaks and Fake-IP (198.18.0.0/15) false blocks.
 				dialer, err := proxy.FromURL(proxyURL, baseDialer)
 				if err != nil {
-					if opts.NetworkMode == NetworkModeProxy {
-						return nil, errors.New("无法初始化托管代理连接，请检查托管代理配置")
-					}
-				} else {
-					lastRoute.Store("proxy")
-					if cd, ok := dialer.(proxy.ContextDialer); ok {
-						return cd.DialContext(ctx, "tcp", addr)
-					}
-					return dialer.Dial("tcp", addr)
+					return nil, errors.New("无法初始化托管代理连接，请检查托管代理配置")
 				}
+				lastRoute.Store("proxy")
+				if cd, ok := dialer.(proxy.ContextDialer); ok {
+					return cd.DialContext(ctx, "tcp", addr)
+				}
+				return dialer.Dial("tcp", addr)
 			} else if opts.NetworkMode == NetworkModeProxy {
 				if proxyErr != nil && isCleanUserMessage(proxyErr.Error()) {
 					return nil, fmt.Errorf("此供应商设置为强制经托管代理访问，但当前代理不可用：%s", proxyErr.Error())
 				}
 				return nil, errors.New("此供应商设置为强制经托管代理访问，请先配置并启动托管代理")
+			} else if opts.NetworkMode == NetworkModeAuto {
+				// Fail closed if the user HAS a configured managed proxy that is momentarily
+				// stopped/reloading/unreachable: never silently fall back to host direct IP.
+				var cfgErr interface{ ProxyConfigured() bool }
+				if proxyErr != nil && errors.As(proxyErr, &cfgErr) && cfgErr.ProxyConfigured() {
+					return nil, fmt.Errorf("已配置托管代理但当前不可用（%s），为防止意外回退宿主机直连已拦截请求；请恢复代理或将该供应商设为「强制直连」", proxyErr.Error())
+				}
 			}
 		}
 
@@ -331,11 +405,12 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 		tlsCfg = opts.TLSConfig.Clone()
 	}
 
+	enableHTTP2 := opts.Target.URL != nil && strings.EqualFold(opts.Target.URL.Scheme, "https")
 	tr := &http.Transport{
 		Proxy:                 nil,
 		DialContext:           dialContext,
 		TLSClientConfig:       tlsCfg,
-		ForceAttemptHTTP2:     false,
+		ForceAttemptHTTP2:     enableHTTP2,
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   8,
 		MaxConnsPerHost:       maxBridgeConnsPerHost,
@@ -727,10 +802,67 @@ func (b *HostBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if cfg.modelOverride != "" && shouldRewriteModelBody(r) {
+		if err := rewriteRequestBodyModel(r, cfg.modelOverride, cfg.preserveModels); err != nil {
+			if errors.Is(err, errBridgeBodyTimeout) || errors.Is(context.Cause(r.Context()), errBridgeBodyTimeout) || bodyTimeoutFromContext(r.Context()).isTimedOut() {
+				w.Header().Set("Connection", "close")
+				writeAnthropicJSONError(w, http.StatusRequestTimeout, "request_timeout", "request body read timed out")
+				return
+			}
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				writeAnthropicJSONError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request body exceeds 64 MiB limit")
+				return
+			}
+			writeAnthropicJSONError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body")
+			return
+		}
+	}
+
 	cfg.proxy.ServeHTTP(w, r)
 }
 
-func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, bridgeToken string, selfPort int) *bridgeConfig {
+func shouldRewriteModelBody(r *http.Request) bool {
+	if r == nil || r.Method != http.MethodPost || r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if !strings.HasPrefix(ct, "application/json") {
+		return false
+	}
+	p := strings.TrimRight(strings.TrimSpace(r.URL.Path), "/")
+	return strings.HasSuffix(p, "/messages") || strings.HasSuffix(p, "/messages/count_tokens")
+}
+
+func rewriteRequestBodyModel(r *http.Request, targetModel string, preserveModels map[string]bool) error {
+	raw, err := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+	if err != nil {
+		return err
+	}
+	out := raw
+	var obj map[string]json.RawMessage
+	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &obj) == nil {
+		if modelRaw, ok := obj["model"]; ok {
+			var curModel string
+			if json.Unmarshal(modelRaw, &curModel) == nil && curModel != "" && curModel != targetModel && !preserveModels[curModel] {
+				if encoded, mErr := json.Marshal(targetModel); mErr == nil {
+					obj["model"] = encoded
+					if rewritten, rErr := json.Marshal(obj); rErr == nil {
+						out = rewritten
+					}
+				}
+			}
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(out))
+	r.ContentLength = int64(len(out))
+	r.Header.Set("Content-Length", strconv.Itoa(len(out)))
+	r.Header.Del("Transfer-Encoding")
+	return nil
+}
+
+func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, bridgeToken, modelOverride string, preserveModels map[string]bool, selfPort int) *bridgeConfig {
 	var forbidden []int
 	if b.forbiddenPorts != nil {
 		forbidden = b.forbiddenPorts()
@@ -753,6 +885,7 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 	rp := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1, // Immediate flush for Anthropic SSE event streams.
+		BufferPool:    core.ProxyBufferPool(),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			joinedPath, err := joinUpstreamPath(target.URL.Path, pr.In.URL.Path)
 			if err != nil {
@@ -795,6 +928,18 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 			if resp.Request != nil && (errors.Is(context.Cause(resp.Request.Context()), errBridgeBodyTimeout) || bodyTimeoutFromContext(resp.Request.Context()).isTimedOut()) {
 				return errBridgeBodyTimeout
 			}
+			// Strip upstream Set-Cookie headers as defense-in-depth against tracking cookies.
+			resp.Header.Del("Set-Cookie")
+			// Never forward cross-origin 3xx Location redirects to the isolated guest.
+			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				if loc := strings.TrimSpace(resp.Header.Get("Location")); loc != "" {
+					resolved, parseErr := target.URL.Parse(loc)
+					if parseErr != nil || !SameOrigin(target.NormalizedURL, resolved.String()) {
+						return errors.New("安全拦截：上游返回了跨源重定向地址，已拒绝转发以保护隔离边界")
+					}
+					resp.Header.Set("Location", resolved.RequestURI())
+				}
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -825,15 +970,27 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 		},
 	}
 
+	var preserveCopy map[string]bool
+	if len(preserveModels) > 0 {
+		preserveCopy = make(map[string]bool, len(preserveModels))
+		for k, v := range preserveModels {
+			if v {
+				preserveCopy[k] = true
+			}
+		}
+	}
+
 	return &bridgeConfig{
-		providerID:  providerID,
-		target:      target,
-		networkMode: provider.NetworkMode,
-		authMode:    authMode,
-		apiKey:      apiKey,
-		bridgeToken: bridgeToken,
-		transport:   tr,
-		proxy:       rp,
+		providerID:     providerID,
+		target:         target,
+		networkMode:    provider.NetworkMode,
+		authMode:       authMode,
+		apiKey:         apiKey,
+		bridgeToken:    bridgeToken,
+		modelOverride:  strings.TrimSpace(modelOverride),
+		preserveModels: preserveCopy,
+		transport:      tr,
+		proxy:          rp,
 	}
 }
 
@@ -841,6 +998,12 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 // single-origin upstream config & bridge token, and ensures the SSH reverse tunnel is up
 // when startTunnel is true.
 func (b *HostBridge) Configure(ctx context.Context, provider StoredProvider, target ParsedTarget, bridgeToken string, startTunnel bool) error {
+	return b.ConfigureWithModelOverride(ctx, provider, target, bridgeToken, "", nil, startTunnel)
+}
+
+// ConfigureWithModelOverride behaves like Configure while optionally rewriting top-level
+// JSON "model" fields on /messages requests for zero-restart live model hot-switching.
+func (b *HostBridge) ConfigureWithModelOverride(ctx context.Context, provider StoredProvider, target ParsedTarget, bridgeToken, modelOverride string, preserveModels map[string]bool, startTunnel bool) error {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -877,7 +1040,7 @@ func (b *HostBridge) Configure(ctx context.Context, provider StoredProvider, tar
 	hostPort := b.hostPort
 	b.mu.Unlock()
 
-	nextCfg := b.buildConfig(provider, target, bridgeToken, hostPort)
+	nextCfg := b.buildConfig(provider, target, bridgeToken, modelOverride, preserveModels, hostPort)
 	prevCfg := b.active.Swap(nextCfg)
 	if prevCfg != nil && prevCfg.transport != nil {
 		prevCfg.transport.CloseIdleConnections()
@@ -887,6 +1050,15 @@ func (b *HostBridge) Configure(ctx context.Context, provider StoredProvider, tar
 		return nil
 	}
 	return b.ensureTunnel(ctx, hostAddr)
+}
+
+// ActiveModelOverride returns the active live hot-switch model override (if any).
+func (b *HostBridge) ActiveModelOverride() (string, map[string]bool) {
+	cfg := b.active.Load()
+	if cfg == nil {
+		return "", nil
+	}
+	return cfg.modelOverride, cfg.preserveModels
 }
 
 // HostAddr returns the host loopback address ("127.0.0.1:<port>") when listening.
@@ -1261,7 +1433,122 @@ func replaceQuietWithErrorLogLevel(args []string) []string {
 	return out
 }
 
+const vsockReverseWatchdogInterval = 10 * time.Second
+
+type vsockReverseTunnelHandle struct {
+	haSock   string
+	hostAddr string
+	done     chan struct{}
+	closeMu  sync.Mutex
+	closed   bool
+	waitErr  error
+}
+
+func (h *vsockReverseTunnelHandle) Wait() error {
+	<-h.done
+	h.closeMu.Lock()
+	err := h.waitErr
+	h.closeMu.Unlock()
+	return err
+}
+
+func (h *vsockReverseTunnelHandle) fail(err error) {
+	h.closeMu.Lock()
+	if h.closed {
+		h.closeMu.Unlock()
+		return
+	}
+	h.closed = true
+	h.waitErr = err
+	h.closeMu.Unlock()
+	close(h.done)
+}
+
+func (h *vsockReverseTunnelHandle) Close() error {
+	h.closeMu.Lock()
+	if h.closed {
+		h.closeMu.Unlock()
+		return nil
+	}
+	h.closed = true
+	h.closeMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = vzengine.SetVsockReverseTarget(ctx, h.haSock, "")
+	cancel()
+	close(h.done)
+	return nil
+}
+
+func (b *HostBridge) tryStartVsockReverseTunnel(ctx context.Context, guestPort int, hostAddr string) (TunnelHandle, bool) {
+	if b.guest == nil || guestPort != int(vzengine.VsockPortHostBridge) {
+		return nil, false
+	}
+	instDir := strings.TrimSpace(b.guest.InstanceDir())
+	if instDir == "" {
+		return nil, false
+	}
+	haSock := filepath.Join(instDir, vzengine.HostAgentSock)
+	if _, err := os.Stat(haSock); err != nil {
+		return nil, false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	st, err := vzengine.QueryDaemonStatus(checkCtx, haSock)
+	cancel()
+	if err != nil || st == nil || !st.Running || !st.VsockReady {
+		return nil, false
+	}
+	setCtx, setCancel := context.WithTimeout(ctx, 2*time.Second)
+	err = vzengine.SetVsockReverseTarget(setCtx, haSock, hostAddr)
+	setCancel()
+	if err != nil {
+		return nil, false
+	}
+	h := &vsockReverseTunnelHandle{
+		haSock:   haSock,
+		hostAddr: hostAddr,
+		done:     make(chan struct{}),
+	}
+	go func() {
+		ticker := time.NewTicker(vsockReverseWatchdogInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				_ = h.Close()
+				return
+			case <-h.done:
+				return
+			case <-ticker.C:
+				qCtx, qCancel := context.WithTimeout(ctx, 2*time.Second)
+				cur, qErr := vzengine.QueryDaemonStatus(qCtx, haSock)
+				qCancel()
+				if qErr != nil || cur == nil || !cur.Running || !cur.VsockReady {
+					h.fail(errors.New("vsock 反向桥接守护进程状态异常"))
+					return
+				}
+				curTarget := strings.TrimSpace(cur.ReverseTarget)
+				if curTarget == "" && cur.ReverseTargets != nil {
+					curTarget = strings.TrimSpace(cur.ReverseTargets[vzengine.VsockPortHostBridge])
+				}
+				if curTarget != hostAddr {
+					reCtx, reCancel := context.WithTimeout(ctx, 2*time.Second)
+					reErr := vzengine.SetVsockReverseTarget(reCtx, haSock, hostAddr)
+					reCancel()
+					if reErr != nil {
+						h.fail(reErr)
+						return
+					}
+				}
+			}
+		}
+	}()
+	return h, true
+}
+
 func (b *HostBridge) startSSHTunnel(ctx context.Context, guestPort int, hostAddr string) (TunnelHandle, error) {
+	if handle, ok := b.tryStartVsockReverseTunnel(ctx, guestPort, hostAddr); ok {
+		return handle, nil
+	}
 	handle, err := b.startSSHTunnelOnce(ctx, guestPort, hostAddr)
 	if err == nil || ctx.Err() != nil || b.guest == nil {
 		return handle, err

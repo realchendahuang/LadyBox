@@ -15,7 +15,7 @@ func (s *Service) browser(c *gin.Context) {
 		action = "tabs"
 	}
 	switch action {
-	case "tabs", "split", "new", "activate", "close", "navigate", "back", "forward", "reload",
+	case "tabs", "split", "new", "activate", "close", "navigate", "back", "forward", "reload", "stop",
 		"download-retry", "upload-finish", "upload-cancel",
 		"resize", "wheel", "insert-text", "copy-context", "copy", "cut",
 		"cookies", "settings", "extensions", "internal-page", "info":

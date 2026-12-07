@@ -1056,3 +1056,92 @@ func TestRemoveAccountCleansUnreferencedBannedIPsAndEnforcesCapAndTTL(t *testing
 		t.Fatal(err)
 	}
 }
+
+func TestConcurrentExitDoesNotContaminateAccountLedgerOrBypassVNCBrowserSwitch(t *testing.T) {
+	h := newTestHarness(t)
+	h.runtime.SetReady(true)
+
+	profile := h.runtime.Profile()
+	store, err := managedproxy.Load(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlNodes := "proxies:\n  - {name: us-1, type: socks5, server: 127.0.0.1, port: 1081}\n  - {name: jp-2, type: socks5, server: 127.0.0.1, port: 1082}\n"
+	if err := store.Import("sub", "", []byte(yamlNodes), "sub", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	usNode := store.Sources[0].Nodes[0]
+	jpNode := store.Sources[0].Nodes[1]
+	store.Selected = usNode.ID
+	if store.ExitPolicies == nil {
+		store.ExitPolicies = map[string]cage.ExitPolicy{}
+	}
+	store.ExitPolicies[jpNode.ID] = cage.ExitPolicy{
+		Mode:        "strict",
+		IP:          "203.0.113.88",
+		CountryCode: "JP",
+		Timezone:    "Asia/Tokyo",
+		ASN:         "AS2516 KDDI",
+	}
+	if err := store.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+
+	const acctUS = "111111111111111111111111"
+	const acctJP = "222222222222222222222222"
+	if err := h.svc.SaveClaudeAccounts(ClaudeAccountList{
+		Accounts: []ClaudeAccount{
+			{ID: acctUS, Label: "US Work", Source: "managed", Enabled: true, Status: "ready", Email: "us@example.com", BoundExitNode: usNode.ID},
+			{ID: acctJP, Label: "JP Personal", Source: "managed", Enabled: true, Status: "ready", Email: "jp@example.com", BoundExitNode: jpNode.ID},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Global Safety exit IP reflects Selected node (us-1: 198.51.100.1 US Hosting),
+	// while acctJP has an active concurrent dedicated exit to jpNode.
+	h.safety.exitIP = "198.51.100.1"
+	h.safety.location = &core.Location{
+		IP:          "198.51.100.1",
+		CountryCode: "US",
+		Timezone:    "America/Los_Angeles",
+		ASN:         "AS14061 DigitalOcean",
+	}
+	h.svc.concurrentExitsMu.Lock()
+	h.svc.concurrentExits = map[string]string{
+		acctUS: usNode.ID,
+		acctJP: jpNode.ID,
+	}
+	h.svc.concurrentExitsMu.Unlock()
+
+	h.svc.NoteClaudeSelection(acctUS, "/workspace/us")
+	h.svc.NoteClaudeSelection(acctJP, "/workspace/jp")
+
+	h.svc.state.mu.Lock()
+	list, _ := h.svc.loadClaudeAccounts()
+	view := h.svc.buildExitLedgerViewLocked(list, time.Now())
+	h.svc.state.mu.Unlock()
+
+	if obsJP := view.ByAccount[acctJP]; len(obsJP) != 1 || obsJP[0].IP != "203.0.113.88" || obsJP[0].CountryCode != "JP" {
+		t.Fatalf("expected acctJP ledger to record its dedicated JP exit (203.0.113.88), got %+v", obsJP)
+	}
+	if len(view.Alerts) != 0 {
+		t.Fatalf("expected zero false hosting_multi_account / cross_country_teleport alerts, got %+v", view.Alerts)
+	}
+
+	// In VNC Linux browser mode (hostBrowser() == nil), atomicSwitchAccount to acctJP
+	// MUST still switch the global exit node even when concurrentExits is active,
+	// because ws-browser.service runs in the root VM namespace.
+	exitSwitchedTo := ""
+	h.svc.deps.Guest = &recordingAccountsGuest{}
+	h.svc.deps.ExitSwitcher = func(_ context.Context, node string) error {
+		exitSwitchedTo = node
+		return nil
+	}
+	if err := h.svc.atomicSwitchAccount(context.Background(), acctJP); err != nil {
+		t.Fatalf("atomicSwitchAccount(acctJP) failed: %v", err)
+	}
+	if exitSwitchedTo != jpNode.ID {
+		t.Fatalf("expected VNC atomicSwitchAccount to switch global exit to %q, got %q", jpNode.ID, exitSwitchedTo)
+	}
+}

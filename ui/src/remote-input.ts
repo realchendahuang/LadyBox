@@ -15,9 +15,6 @@ declare global {
     cageSharedClipboardActive?: boolean;
     cageSyncClipboard?: () => Promise<void>;
     cageNativeIMEAvailable?: boolean;
-    chrome?: {
-      webview?: unknown;
-    };
   }
 
   interface KeyboardEvent {
@@ -176,7 +173,6 @@ export function installRemoteInput<
   let nativeTarget = "";
   let nativeOwned = false;
   let nativeFailed = false;
-  let focusHandoff: { tabId: string } | null = null;
   let disposed = false;
 
   const target = document.createElement("textarea");
@@ -248,10 +244,8 @@ export function installRemoteInput<
     }
   };
 
-  const deactivateNative = (returnFocus = false) => {
+  const deactivateNative = () => {
     const owner = nativeOwner;
-    const handoff = owner && returnFocus && window.chrome?.webview ? { tabId: nativeTarget } : null;
-    focusHandoff = handoff;
     nativeOwned = false;
     nativeOwner = "";
     nativeTarget = "";
@@ -260,31 +254,10 @@ export function installRemoteInput<
       queueComposition({ mode: "cancel" });
       resetComposition();
     }
-    void native<{ returnedFocus?: boolean } | null | undefined>("remoteInput", {
+    void native("remoteInput", {
       operation: "deactivate",
       owner,
-      ...(handoff && { returnFocus: true }),
-    }).then(
-      (reply) => {
-        if (!handoff || focusHandoff !== handoff) return;
-        focusHandoff = null;
-        if (
-          reply?.returnedFocus === true &&
-          !disposed &&
-          !nativeOwned &&
-          isActive() &&
-          handoff.tabId === getTargetId() &&
-          document.hasFocus() &&
-          !isWindowHidden() &&
-          target.isConnected
-        ) {
-          target.focus({ preventScroll: true });
-        }
-      },
-      () => {
-        if (handoff && focusHandoff === handoff) focusHandoff = null;
-      },
-    );
+    }).catch(() => {});
   };
 
   const updateNative = (rect: { x: number; y: number; height: number }) => {
@@ -334,7 +307,7 @@ export function installRemoteInput<
       }
       caretState = value?.available ? { ...value, target: id, time: Date.now() } : null;
       if (!value?.available) {
-        deactivateNative(true);
+        deactivateNative();
         return;
       }
       if (!value.rect || value.rect[3] <= 0) return;
@@ -533,7 +506,6 @@ export function installRemoteInput<
     document,
     "pointerdown",
     (event) => {
-      focusHandoff = null;
       if (!container.contains(event.target as Node | null)) cancelCopy();
     },
     true,
@@ -541,7 +513,6 @@ export function installRemoteInput<
 
   const handleWindowVisibility = () => {
     if (isWindowHidden()) {
-      focusHandoff = null;
       cancelCopy();
       clearTimeout(caretTimer);
       caretTimer = undefined;
@@ -845,24 +816,13 @@ export function installRemoteInput<
     handled.clear();
   };
 
-  on(window, "cage-input-interrupted", () => {
-    focusHandoff = null;
-  });
-  on(window, "cage-window-deactivated", () => {
-    focusHandoff = null;
-  });
-  on(window, "blur", () => {
-    // Moving between the native editor and WebView2 also raises DOM blur.
-    if (!window.chrome?.webview) focusHandoff = null;
-    release();
-  });
+  on(window, "blur", release);
 
   on(
     document,
     "keydown",
     (rawEvent) => {
       const event = rawEvent as KeyboardEvent;
-      focusHandoff = null;
       if (!focused()) return;
       acted();
       if (

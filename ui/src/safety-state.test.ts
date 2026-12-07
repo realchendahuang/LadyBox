@@ -120,7 +120,7 @@ describe("safety-state", () => {
     expect(isGuestLocalURL("http://[::1]:3000")).toBe(true);
     expect(isGuestLocalURL("about:blank")).toBe(true);
     expect(isGuestLocalURL("https://localhost.attacker.example")).toBe(false);
-    expect(isGuestLocalURL("http://192.168.5.2:17777")).toBe(false);
+    expect(isGuestLocalURL("http://192.168.105.1:17777")).toBe(false);
     expect(isGuestLocalURL("https://example.com")).toBe(false);
   });
 });

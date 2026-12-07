@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Check,
   ExternalLink,
   Globe2,
   Info,
@@ -14,19 +15,22 @@ import { api } from "./api";
 import { queryKeys } from "./api/query-client";
 import { BrowserCookies } from "./browser-cookies";
 import { BrowserExtensions } from "./browser-extensions";
+import { TONE_ICON_STROKE, ToneProgressiveBlur } from "./components/tone";
+import { SettingsGroup, SettingsRow } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
 import { AnimatedPill, animatePopover, LayoutGroup } from "./motion";
-import { INPUT_LG } from "./panel-ui";
-import type { BrowserTabLayout, WorkspaceTab } from "./stores";
+import { INPUT_BASE, isImeComposing } from "./panel-helpers";
+import { BTN_QUIET, BTN_SM_PRIMARY, ERROR_BANNER } from "./panel-ui";
+import { type BrowserTabLayout, useWorkspaceStore, type WorkspaceTab } from "./stores";
 
-interface BrowserSettingsSection {
+interface BrowserSettingsSectionMeta {
   id: string;
   title: string;
   icon: LucideIcon;
   search: string;
 }
 
-const sections: BrowserSettingsSection[] = [
+const sections: BrowserSettingsSectionMeta[] = [
   { id: "general", title: "新标签页", icon: Globe2, search: "启动 新标签页 主页 默认 地址 网址" },
   {
     id: "appearance",
@@ -67,12 +71,10 @@ export interface BrowserSettingsPageProps {
   onSectionChange?: (id: string) => void;
 }
 
-const SETTING_ACTION_BTN =
-  "inline-flex items-center justify-center gap-1.5 px-3.5 py-[5px] min-h-control-md text-sm font-[450] border border-ds-card-border rounded-pill bg-paper text-ink whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-hover hover:enabled:border-line disabled:opacity-45 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1";
-
-const SETTING_PRIMARY_BTN =
-  "primary inline-flex items-center justify-center gap-1.5 px-3.5 py-[5px] min-h-control-md text-sm font-medium border border-button rounded-pill bg-button text-button-ink whitespace-nowrap cursor-[var(--control-cursor,default)] hover:enabled:bg-[color-mix(in_srgb,var(--button)_86%,var(--button-ink))] hover:enabled:border-transparent disabled:opacity-100 disabled:bg-[color-mix(in_srgb,var(--button)_14%,var(--chrome))] disabled:border-[color-mix(in_srgb,var(--button)_22%,var(--line))] disabled:text-[color-mix(in_srgb,var(--ink)_70%,var(--paper))] disabled:cursor-default focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1";
-
+/**
+ * Standalone browser settings view aligned with LadyBox Tone UI SettingsPrimitives.
+ * Primary desktop entry now lives inside the unified SettingsPanel ("browser" section).
+ */
 export function BrowserSettingsPage({
   tab,
   tabs,
@@ -86,13 +88,15 @@ export function BrowserSettingsPage({
   onSectionChange,
 }: BrowserSettingsPageProps) {
   const queryClient = useQueryClient();
+  const browserCapabilities = useWorkspaceStore((state) => state.browser.capabilities);
+  const supportsInternalPages = browserCapabilities?.internalPages !== false;
   const tabUrl = tab.url || "";
   const [section, setSection] = useState(tabUrl.split("#")[1] || "general");
   const [query, setQuery] = useState("");
   const [home, setHome] = useState(currentHome || "https://www.bing.com/");
   const [savedHome, setSavedHome] = useState(currentHome || "https://www.bing.com/");
   const [saved, setSaved] = useState(false);
-  const [cookieSession, setCookieSession] = useState("normal");
+  const [cookieSession, setCookieSession] = useState<"normal" | "private">("normal");
 
   const { data: info } = useQuery<BrowserInfoResponse>({
     queryKey: [...queryKeys.browser.all(), "info"],
@@ -163,8 +167,7 @@ export function BrowserSettingsPage({
     (saveMutation.error instanceof Error ? saveMutation.error.message : "") ||
     (prefsError instanceof Error ? prefsError.message : "");
 
-  const privateTab = tabs.find((item) => item.incognito && !item.login);
-  const cookieTab = cookieSession === "private" && privateTab ? privateTab : tab;
+  const hasPrivateSession = tabs.some((item) => item.incognito && !item.login);
   const visible = query.trim()
     ? sections.filter((item) =>
         `${item.title} ${item.search}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -183,205 +186,252 @@ export function BrowserSettingsPage({
 
   return (
     <section
-      className="browser-settings-page tn-prose-cjk @container/browser absolute inset-0 flex flex-col overflow-auto bg-paper text-strong text-base"
+      className="browser-settings-page bg-[var(--tone-bg)] tn-prose-cjk @container/browser absolute inset-0 flex text-[var(--tone-ink)] text-base overflow-hidden"
       aria-label="浏览器设置"
     >
-      <header className="browser-settings-top flex flex-none items-center justify-between flex-wrap gap-2.5 px-5 py-2.5 min-h-12 border-b border-ds-hairline max-[1000px]:px-3.5 max-[1000px]:py-2 @max-[760px]/browser:px-3.5 @max-[760px]/browser:py-2 @max-[450px]/browser:gap-2">
-        <h1 className="font-serif text-[18px] font-medium tracking-[-0.01em] m-0">浏览器设置</h1>
-        <label className="browser-settings-search flex items-center gap-2 w-[min(260px,100%)] h-control-md border border-[var(--claude-border-strong)] rounded-pill px-3 text-muted bg-input focus-within:border-focus @max-[760px]/browser:min-w-0">
-          <Search size={14} strokeWidth={1.65} />
+      <aside className="w-[228px] flex-none flex flex-col px-3 py-4 gap-3 select-none overflow-y-auto tone-scrollbar @max-[720px]/browser:hidden">
+        <div className="px-2">
+          <h1 className="m-0 text-[19px] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
+            浏览器设置
+          </h1>
+        </div>
+
+        <label className="browser-settings-search border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] flex items-center gap-2 h-8 rounded-md px-2.5 text-[var(--tone-ink-muted)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:!border-[var(--tone-border-hover)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
+          <Search size={13.5} strokeWidth={TONE_ICON_STROKE} />
           <input
-            className="w-full min-w-0 border-0 bg-transparent p-0 text-strong text-sm outline-none focus-visible:outline-none"
+            className="w-full min-w-0 border-0 bg-transparent p-0 text-[var(--tone-ink)] text-xs outline-none placeholder:text-[var(--tone-ink-faint)]"
             aria-label="搜索浏览器设置"
             placeholder="搜索设置"
             value={query}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && isImeComposing(event)) {
+                event.preventDefault();
+              }
+            }}
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-      </header>
-      <div className="browser-settings-layout flex items-start min-h-0 flex-1 @max-[760px]/browser:block">
+
         <LayoutGroup id="browser-settings-nav">
-          <nav
-            className="browser-settings-nav w-[184px] flex-none grid gap-0.5 px-2.5 py-3 sticky top-0 max-[1000px]:w-[148px] max-[1000px]:px-1.5 max-[1000px]:py-2 @max-[760px]/browser:w-full @max-[760px]/browser:flex @max-[760px]/browser:flex-wrap @max-[760px]/browser:gap-1 @max-[760px]/browser:px-3.5 @max-[760px]/browser:py-2 @max-[760px]/browser:static @max-[760px]/browser:border-b @max-[760px]/browser:border-line @max-[450px]/browser:hidden"
-            aria-label="浏览器设置分类"
-          >
-            {sections.map(({ id, title, icon: Icon }) => (
-              <button
-                type="button"
-                key={id}
-                className="relative isolate flex items-center justify-start gap-2 min-h-[30px] px-2.5 py-1.5 border-0 bg-transparent text-left text-muted rounded-md text-[12.5px] whitespace-normal transition-[background-color,color] duration-[60ms] motion-reduce:transition-none cursor-[var(--control-cursor,pointer)] hover:not-[[aria-current=page]]:bg-hover hover:not-[[aria-current=page]]:text-strong aria-[current=page]:bg-selected aria-[current=page]:text-strong aria-[current=page]:font-medium aria-[current=page]:has-[.motion-pill]:bg-transparent max-[1000px]:px-2 max-[1000px]:py-[5px] max-[1000px]:gap-1.5 @max-[760px]/browser:px-2 @max-[760px]/browser:py-[5px] @max-[760px]/browser:max-w-full [&>svg]:flex-none [&>svg]:w-3.5 [&>svg]:h-3.5"
-                aria-label={title}
-                aria-description={
-                  id === "general" && home !== savedHome ? "有未保存的更改" : undefined
-                }
-                aria-current={!query && section === id ? "page" : undefined}
-                onClick={() => changeSection(id)}
-              >
-                {!query && section === id && (
-                  <AnimatedPill
-                    layoutId="browser-settings-pill"
-                    className="motion-pill browser-settings-pill"
+          <nav className="browser-settings-nav grid gap-0.5" aria-label="浏览器设置分类">
+            {sections.map(({ id, title, icon: Icon }) => {
+              const selected = !query && section === id;
+              return (
+                <button
+                  type="button"
+                  key={id}
+                  className={`relative z-0 flex items-center justify-start gap-2.5 h-8 px-2.5 border-0 rounded-md text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,pointer)] ${
+                    selected
+                      ? "text-[var(--tone-ink)] font-medium"
+                      : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                  }`}
+                  aria-label={title}
+                  aria-description={
+                    id === "general" && home !== savedHome ? "有未保存的更改" : undefined
+                  }
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() => changeSection(id)}
+                >
+                  {selected && (
+                    <AnimatedPill
+                      layoutId="browser-settings-pill"
+                      className="motion-pill--elevated browser-settings-pill"
+                    />
+                  )}
+                  <Icon
+                    size={14.5}
+                    strokeWidth={TONE_ICON_STROKE}
+                    className="relative z-10 shrink-0"
                   />
-                )}
-                <Icon size={15} />
-                <span>{title}</span>
-                {id === "general" && home !== savedHome && (
-                  <span
-                    className="settings-unsaved-dot w-1.5 h-1.5 rounded-full bg-focus ml-auto"
-                    title="有未保存的更改"
-                  />
-                )}
-              </button>
-            ))}
+                  <span className="relative z-10 truncate">{title}</span>
+                  {id === "general" && home !== savedHome && (
+                    <span
+                      className="settings-unsaved-dot relative z-10 w-1.5 h-1.5 rounded-full bg-[var(--tone-accent)] ml-auto"
+                      title="有未保存的更改"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </LayoutGroup>
-        <div className="browser-settings-compact-nav hidden @max-[450px]/browser:block px-3.5 py-2 border-b border-line [&_.inline-select]:w-full">
-          <InlineSelect aria-label="浏览器设置分类" value={section} onValueChange={changeSection}>
-            {sections.map((item) => (
-              <option value={item.id} key={item.id}>
-                {item.title}
-              </option>
-            ))}
-          </InlineSelect>
-        </div>
-        <div
-          className="browser-settings-content min-w-0 w-[min(100%,720px)] px-[22px] pt-4 pb-8 max-[1000px]:px-4 max-[1000px]:pt-3.5 max-[1000px]:pb-7 @max-[760px]/browser:w-full @max-[760px]/browser:px-4 @max-[760px]/browser:pt-3.5 @max-[760px]/browser:pb-7 @max-[450px]/browser:pt-3"
-          ref={contentRef}
-        >
-          {visible.length === 0 && (
-            <div className="browser-settings-no-results py-5">
-              <Search size={18} strokeWidth={1.5} />
-              <h2 className="font-serif text-lg font-medium m-0 mt-1">没有找到相关设置</h2>
-            </div>
-          )}
-          {visible.map((item) => (
-            <section
-              key={item.id}
-              className="browser-settings-section min-w-0 mb-[22px] [&_h2]:font-serif [&_h2]:text-lg [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h3]:text-base [&_h3]:m-0 [&_h3]:font-medium [&_p]:mt-1 [&_p]:mb-2.5 [&_p]:text-muted [&_p]:text-sm [&_p]:leading-[1.6] [&_p]:break-words"
-              aria-label={item.title}
+      </aside>
+
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col p-2 pl-0 @max-[720px]/browser:p-2">
+        <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-2xl,16px)] relative flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="browser-settings-compact-nav hidden @max-[720px]/browser:flex items-center gap-2 px-4 py-2.5 border-b border-[var(--tone-border)]">
+            <InlineSelect
+              aria-label="浏览器设置分类"
+              value={section}
+              onValueChange={changeSection}
+              className="flex-1"
             >
-              <h2>{item.title}</h2>
-              {item.id === "general" && (
-                <form className="browser-setting-form mt-3 grid gap-2.5" onSubmit={save}>
-                  <label className="browser-setting-field grid gap-[5px] min-w-0 text-sm font-medium">
-                    新标签页地址
-                    <input
-                      type="url"
-                      className={`${INPUT_LG} font-normal bg-paper text-strong`}
-                      aria-label="新标签页地址"
-                      required
-                      maxLength={8192}
-                      value={home}
-                      disabled={saving || loading}
-                      spellCheck={false}
-                      autoComplete="off"
-                      onChange={(event) => {
-                        setHome(event.target.value);
-                        setSaved(false);
-                      }}
-                    />
-                  </label>
-                  <div className="browser-setting-actions flex items-center flex-wrap gap-2">
-                    <button
-                      type="submit"
-                      className={SETTING_PRIMARY_BTN}
-                      disabled={saving || loading || home === savedHome}
-                    >
-                      {saving ? "正在保存…" : "保存地址"}
-                    </button>
-                    {saved && (
-                      <span role="status" className="text-muted text-[11.5px]">
-                        已保存
-                      </span>
-                    )}
-                  </div>
-                  {error && (
-                    <p className="browser-settings-error !text-danger" role="alert">
-                      {error}
-                    </p>
+              {sections.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </InlineSelect>
+          </div>
+
+          <div
+            className="browser-settings-content flex-1 min-h-0 overflow-y-auto tone-scrollbar px-8 py-6 max-[640px]:px-4"
+            ref={contentRef}
+          >
+            <div className="mx-auto w-full max-w-[760px] space-y-6">
+              {visible.length === 0 && (
+                <div className="browser-settings-no-results flex flex-col items-center justify-center py-12 text-center text-[var(--tone-ink-muted)] gap-2">
+                  <Search size={18} strokeWidth={TONE_ICON_STROKE} />
+                  <h2 className="text-base font-semibold tracking-[-0.015em] text-[var(--tone-ink)] m-0">
+                    没有找到相关设置
+                  </h2>
+                </div>
+              )}
+
+              {visible.map((item) => (
+                <section
+                  key={item.id}
+                  className="browser-settings-section min-w-0 space-y-4"
+                  aria-label={item.title}
+                >
+                  <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] pb-3 border-b border-[var(--tone-border)]">
+                    {item.title}
+                  </h2>
+
+                  {item.id === "general" && (
+                    <SettingsGroup>
+                      <SettingsRow
+                        label="新标签页地址"
+                        htmlFor="standalone-home-url"
+                        responsiveStack
+                      >
+                        <form
+                          className="browser-setting-form flex flex-col items-start @[640px]:items-end gap-2 w-full @[640px]:w-[360px]"
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && isImeComposing(event)) {
+                              event.preventDefault();
+                            }
+                          }}
+                          onSubmit={save}
+                        >
+                          <div className="flex items-center gap-2 w-full">
+                            <input
+                              id="standalone-home-url"
+                              type="url"
+                              className={`${INPUT_BASE} flex-1 min-w-0 h-8 px-3 text-xs font-mono`}
+                              aria-label="新标签页地址"
+                              required
+                              maxLength={8192}
+                              value={home}
+                              disabled={saving || loading}
+                              spellCheck={false}
+                              autoComplete="off"
+                              onChange={(event) => {
+                                setHome(event.target.value);
+                                setSaved(false);
+                              }}
+                            />
+                            <button
+                              type="submit"
+                              className={`${BTN_SM_PRIMARY} h-8 px-3 shrink-0`}
+                              disabled={saving || loading || home === savedHome}
+                            >
+                              {saving ? "正在保存…" : "保存地址"}
+                            </button>
+                          </div>
+                          {saved && (
+                            <span
+                              role="status"
+                              className="inline-flex items-center gap-1 text-xs text-[var(--tone-success-ink)]"
+                            >
+                              <Check size={12} strokeWidth={TONE_ICON_STROKE} />
+                              <span>已保存</span>
+                            </span>
+                          )}
+                          {error && (
+                            <div className={`${ERROR_BANNER} mt-0 w-full`} role="alert">
+                              {error}
+                            </div>
+                          )}
+                        </form>
+                      </SettingsRow>
+                    </SettingsGroup>
                   )}
-                </form>
-              )}
-              {item.id === "appearance" && (
-                <div className="browser-setting-row flex items-center justify-between flex-wrap gap-3 py-3 border-b border-ds-hairline mb-2.5">
-                  <div className="flex-[1_1_170px]">
-                    <h3>标签栏布局</h3>
-                  </div>
-                  <InlineSelect
-                    className="flex-[0_1_160px] min-w-[132px]"
-                    aria-label="标签栏布局"
-                    value={layout}
-                    onValueChange={(value) => onLayoutChange(value as BrowserTabLayout)}
-                  >
-                    <option value="horizontal">横排（顶部）</option>
-                    <option value="vertical">竖排（左侧）</option>
-                  </InlineSelect>
-                </div>
-              )}
-              {item.id === "privacy" && (
-                <>
-                  <div className="browser-setting-row flex items-center justify-between flex-wrap gap-3 py-3 border-b border-ds-hairline mb-2.5">
-                    <div className="flex-[1_1_170px]">
-                      <h3>Cookie 与登录状态</h3>
-                    </div>
-                    <InlineSelect
-                      className="flex-[0_1_160px] min-w-[132px]"
-                      aria-label="Cookie 浏览会话"
-                      value={cookieSession}
-                      onValueChange={setCookieSession}
-                    >
-                      <option value="normal">普通会话</option>
-                      <option value="private" disabled={!privateTab}>
-                        无痕会话
-                      </option>
-                    </InlineSelect>
-                  </div>
-                  <div className="[&_.browser-cookies]:m-0 [&_.browser-cookies]:text-sm [&_.browser-cookies]:border-0 [&_.browser-cookies]:rounded-none [&_.browser-cookies]:p-0 [&_.cookie-list]:max-h-[280px] [&_.cookie-toolbar]:gap-1.5">
-                    <BrowserCookies
-                      key={cookieTab.id}
-                      tab={cookieTab}
-                      onClose={() => changeSection("general")}
-                    />
-                  </div>
-                  <div className="browser-settings-links flex items-center flex-wrap gap-2 border-t border-ds-hairline pt-3 mt-3.5">
-                    <button
-                      type="button"
-                      className={`${SETTING_ACTION_BTN} text-strong`}
-                      onClick={() => void onInternal("permissions")}
-                    >
-                      <ExternalLink size={15} />
-                      网站权限
-                    </button>
-                    <button
-                      type="button"
-                      className={`${SETTING_ACTION_BTN} text-strong`}
-                      onClick={() => void onInternal("clear")}
-                    >
-                      <ExternalLink size={15} />
-                      清除普通会话浏览数据
-                    </button>
-                  </div>
-                </>
-              )}
-              {item.id === "extensions" && (
-                <BrowserExtensions
-                  onInternal={onInternal}
-                  onOpenPage={onOpenPage}
-                  onConfirm={onConfirm}
-                />
-              )}
-              {item.id === "about" && (
-                <div className="browser-setting-row flex items-center justify-between flex-wrap gap-3 py-3 border-b border-ds-hairline mb-2.5">
-                  <div className="flex-[1_1_170px]">
-                    <h3>浏览器引擎</h3>
-                    <p className="mb-0">
-                      {info?.product || (info?.error ? "版本信息暂时不可用" : "正在读取版本…")}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </section>
-          ))}
+
+                  {item.id === "appearance" && (
+                    <SettingsGroup>
+                      <SettingsRow label="标签栏布局">
+                        <InlineSelect
+                          className="min-w-[152px]"
+                          aria-label="标签栏布局"
+                          value={layout}
+                          onValueChange={(value) => onLayoutChange(value as BrowserTabLayout)}
+                        >
+                          <option value="horizontal">横排（顶部）</option>
+                          <option value="vertical">竖排（左侧）</option>
+                        </InlineSelect>
+                      </SettingsRow>
+                    </SettingsGroup>
+                  )}
+
+                  {item.id === "privacy" && (
+                    <SettingsGroup>
+                      <BrowserCookies
+                        embedded
+                        sessionMode={cookieSession}
+                        hasPrivateSession={hasPrivateSession}
+                        onSessionModeChange={setCookieSession}
+                      />
+                      {supportsInternalPages && (
+                        <SettingsRow label="高级隐私管理">
+                          <div className="browser-settings-links flex items-center flex-wrap gap-2">
+                            <button
+                              type="button"
+                              className={BTN_QUIET}
+                              onClick={() => void onInternal("permissions")}
+                            >
+                              <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} />
+                              网站权限
+                            </button>
+                            <button
+                              type="button"
+                              className={BTN_QUIET}
+                              onClick={() => void onInternal("clear")}
+                            >
+                              <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} />
+                              清除普通会话浏览数据
+                            </button>
+                          </div>
+                        </SettingsRow>
+                      )}
+                    </SettingsGroup>
+                  )}
+
+                  {item.id === "extensions" && (
+                    <SettingsGroup>
+                      <BrowserExtensions
+                        embedded
+                        onInternal={onInternal}
+                        onOpenPage={onOpenPage}
+                        onConfirm={onConfirm}
+                      />
+                    </SettingsGroup>
+                  )}
+
+                  {item.id === "about" && (
+                    <SettingsGroup>
+                      <SettingsRow label="浏览器引擎">
+                        <span className="text-xs font-mono tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+                          {info?.product || (info?.error ? "版本信息不可用" : "正在读取版本…")}
+                        </span>
+                      </SettingsRow>
+                    </SettingsGroup>
+                  )}
+                </section>
+              ))}
+            </div>
+            <ToneProgressiveBlur edge="bottom" height={20} intensity="subtle" sticky />
+          </div>
         </div>
       </div>
     </section>

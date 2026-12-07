@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/e8AAAAASUVORK5CYII=";
-for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
+for (const platform of ["MacIntel"]) {
   const inputs = [], images = [];
   let clipboard = { png }, reads = 0, release, fail = false;
   const { page, browser, state, errors } = await createWorkbench({
@@ -39,7 +39,7 @@ for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
       socket.send(Buffer.from("\x1b[?2004hClaude image paste\r\n> "));
     });
     await page.reload();
-    await page.getByRole("button", { name: "启动 Lady Box 环境", exact: true }).click();
+    await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
     await page.getByRole("button", { name: "新建终端", exact: true }).first().click();
     await page.getByRole("menuitem", { name: /Claude/ }).first().click();
     await page.waitForFunction(() => document.querySelector(".xterm-rows")?.textContent.includes("Claude"));

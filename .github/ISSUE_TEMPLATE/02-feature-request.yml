@@ -28,35 +28,23 @@ body:
       label: 现有替代方式
       description: 目前如何完成这件事？这些方式有什么不足？没有替代方式也可以说明。
   - type: dropdown
-    id: host-systems
+    id: scope
     attributes:
-      label: 涉及的主机系统
-      description: 主机是运行 Cage 的电脑，可多选；适用于所有平台时全部选中。Issue 会按所选系统添加标签，交给对应平台的维护者。
+      label: 涉及模块
+      description: LadyBox 运行于 Apple Silicon macOS，内置 Debian 13 ARM64 隔离环境；可多选。
       multiple: true
       options:
-        - macOS
-        - Windows
-        - Linux
-        - 不涉及或不确定
-    validations:
-      required: true
-  - type: dropdown
-    id: guest-systems
-    attributes:
-      label: 涉及的客机系统
-      description: 客机是 Cage 内运行的系统，可多选；适用于所有客机时全部选中。
-      multiple: true
-      options:
-        - macOS
-        - Windows
-        - Linux
-        - 不涉及或不确定
+        - macOS 桌面工作台与原生壳
+        - 内置 Debian 13 隔离环境
+        - 网络与代理 / 模型供应商
+        - 多账号与安全检查
+        - 其他或不确定
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: 当前 Cage 版本
+      label: 当前 LadyBox 版本
       description: 如建议与现有功能有关，请填写版本号；源码构建可同时填写提交号。
   - type: textarea
     id: context

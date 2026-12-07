@@ -102,15 +102,21 @@ def resolver_observation(management_host):
     except ValueError:
         pass
     confined = bool(servers)
+    unconfined = []
     for server in servers:
         try:
             address = ipaddress.ip_address(server)
         except ValueError:
             confined = False
+            unconfined.append(server)
             continue
         if not address.is_loopback and not any(address in network for network in allowed):
             confined = False
-    return {"count": len(servers), "confined": confined}
+            unconfined.append(server)
+    out = {"count": len(servers), "confined": confined}
+    if unconfined:
+        out["unconfined"] = sorted(unconfined)
+    return out
 
 
 def probe(path):

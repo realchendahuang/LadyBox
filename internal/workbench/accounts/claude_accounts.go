@@ -607,7 +607,7 @@ func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
 		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但代理配置无法读取，拒绝在未知出口上操作", label, bound)
 	}
 	if p.Selected == "" {
-		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前未选择活动出口节点，请先在网络设置中选择对应节点", label, bound)
+		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前未选择活动出口节点，请先在「设置 → 网络与代理」中选择对应节点", label, bound)
 	}
 	selected, ok := p.Find(p.Selected)
 	if !ok {
@@ -618,6 +618,9 @@ func (s *Service) claudeExitBindingError(a *ClaudeAccount) error {
 		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前订阅中已找不到该节点，请重新绑定后再操作", label, bound)
 	}
 	if target.ID != selected.ID {
+		if s.hasActiveConcurrentExit(a.ID, target.ID) {
+			return nil
+		}
 		return fmt.Errorf("账号 %q 已绑定出口节点 %q，但当前活动出口节点为 %q；请先切换到对应节点后再操作，避免同一出口 IP 触发关联风险", label, target.Name, selected.Name)
 	}
 	return nil
@@ -963,7 +966,7 @@ func (s *Service) allocateClaudeAccount(previous claudeAccountList, workspace st
 		return empty, errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
 	}
 	a := list.find(selected)
-	if curIP, curCountry, curASN, curHosting := s.currentExitMeta(); curIP != "" {
+	if curIP, curCountry, curASN, curHosting := s.effectiveAccountExitMetaLocked(list, selected); curIP != "" {
 		if m.accountExitIP == nil {
 			m.accountExitIP = make(map[string]string)
 		}
@@ -1018,17 +1021,19 @@ const claudeProjectAffinity = 5 * time.Minute
 
 // NoteClaudeSelection records recent workspace affinity and observed public IP for an account.
 func (s *Service) NoteClaudeSelection(id, workspace string) {
-	liveIP, curCountry, curASN, curHosting := s.currentExitMeta()
 	m := &s.state
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lastPick = id
-	if liveIP != "" && id != "" {
-		if m.accountExitIP == nil {
-			m.accountExitIP = make(map[string]string)
+	if id != "" {
+		list, _ := s.loadClaudeAccounts()
+		if liveIP, curCountry, curASN, curHosting := s.effectiveAccountExitMetaLocked(list, id); liveIP != "" {
+			if m.accountExitIP == nil {
+				m.accountExitIP = make(map[string]string)
+			}
+			m.accountExitIP[id] = liveIP
+			s.recordAccountExitIPLocked(id, liveIP, curCountry, curASN, curHosting, time.Now())
 		}
-		m.accountExitIP[id] = liveIP
-		s.recordAccountExitIPLocked(id, liveIP, curCountry, curASN, curHosting, time.Now())
 	}
 	if workspace == "" {
 		return
@@ -1129,17 +1134,16 @@ func (s *Service) DiscoverableGuestIDs() ([]string, error) {
 }
 
 // MatchGuestConfigAccount matches a guest config directory path against known accounts.
-func (s *Service) MatchGuestConfigAccount(configPath string, windows bool) (core.ClaudeSelection, string, bool) {
+func (s *Service) MatchGuestConfigAccount(configPath string) (core.ClaudeSelection, string, bool) {
 	s.state.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	s.state.mu.Unlock()
 	if err != nil {
 		return core.ClaudeSelection{}, "", false
 	}
-	normalized := strings.ReplaceAll(configPath, "\\", "/")
 	for _, account := range list.Accounts {
 		gid := account.guestID()
-		if strings.Contains(normalized, "/claude-accounts/"+gid+"/") || (windows && strings.HasSuffix(strings.ToLower(normalized), "/accounts/"+gid+"/config")) {
+		if strings.Contains(configPath, "/claude-accounts/"+gid+"/") {
 			return core.ClaudeSelection{
 				ID:      account.ID,
 				GuestID: gid,

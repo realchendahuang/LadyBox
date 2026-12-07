@@ -1,5 +1,3 @@
-//go:build !windows
-
 package env
 
 import (
@@ -13,7 +11,7 @@ import (
 
 func acquireExclusiveStorageLock(profile string) (*os.File, error) {
 	if _, err := os.Stat(filepath.Join(profile, "environment-storage-pending.json")); err == nil {
-		return nil, errors.New("检测到未完成的存储迁移，请先在设置中完成环境存储恢复后再操作快照")
+		return nil, errors.New("检测到未完成的存储迁移，请先在「设置 → 资源与存储」中完成环境存储恢复后再操作快照")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}

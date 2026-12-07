@@ -61,19 +61,18 @@ async function fetchNetworkLatency(
       return {
         label: `${delayMs} ms`,
         delayMs,
-        detail:
-          "当前节点到 www.gstatic.com 的 HTTP 往返延迟（统一延迟口径），通常不含建连开销，不代表网页首开耗时。每 30 秒更新，点击重新检测；环境联网状态单独检查。",
+        detail: "代理节点延迟 · 点击重测",
       };
     }
     return {
       label: "延迟不可用",
-      detail: "当前节点测速未成功，点击重试",
+      detail: "点击重测",
     };
   } catch {
     if (signal?.aborted) return null;
     return {
       label: "延迟不可用",
-      detail: "无法测量当前节点延迟，点击重试",
+      detail: "点击重测",
     };
   }
 }
@@ -115,17 +114,13 @@ export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyPr
   return (
     <button
       type="button"
-      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 font-mono tabular-nums whitespace-nowrap min-h-[22px] h-[22px] px-1.5 border-0 rounded-sm bg-transparent text-inherit text-xs cursor-[var(--control-cursor,pointer)] transition-colors duration-[60ms] hover:enabled:bg-hover hover:enabled:text-strong disabled:opacity-45"
+      className="status-latency inline-flex items-center justify-center gap-1 shrink-0 font-sans tone-tabular tabular-nums whitespace-nowrap min-h-[22px] h-[22px] px-1.5 border-0 rounded-[var(--tone-radius-sm)] bg-transparent text-inherit text-[length:var(--tone-text-xs)] cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-45"
       aria-label={`网络延迟：${enabled ? displaySample?.label || "检测中" : "未连接"}`}
-      title={
-        enabled
-          ? displaySample?.detail || "正在检测当前节点的网络延迟"
-          : "环境启动并连接代理后检测网络延迟"
-      }
+      title={enabled ? displaySample?.detail || "检测延迟中" : "连接代理后可测速"}
       disabled={!enabled}
       onClick={refresh}
     >
-      <Activity size={12} strokeWidth={1.65} aria-hidden="true" />
+      <Activity size={12} strokeWidth={1.5} aria-hidden="true" />
       <span>{enabled ? displaySample?.label || "测延迟…" : "延迟 —"}</span>
     </button>
   );

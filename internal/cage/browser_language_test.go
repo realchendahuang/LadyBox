@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -202,9 +201,6 @@ func TestCJKFallbackFontConfigOnlyAppliesToChineseLocales(t *testing.T) {
 }
 
 func TestBrowserLanguagePackageMigrationSkipsOffline(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("bash test runs on POSIX")
-	}
 	start := strings.Index(guestStart, "if ! dpkg-query")
 	if start < 0 {
 		t.Fatal("language package migration block missing")
@@ -243,9 +239,6 @@ func TestBrowserLanguagePackageMigrationSkipsOffline(t *testing.T) {
 }
 
 func TestGuestStartHardensUserDataPropagationAndFiltersMirrors(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX guest script test")
-	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 unavailable")
 	}

@@ -6,7 +6,6 @@ package gitguard
 import (
 	"context"
 	"os"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -34,9 +33,6 @@ func risksText(r *Result) string { return strings.Join(r.Risks(mounts.BaseNames)
 // A path with a newline or a tab in it is checked all the same: it was
 // skipped, with nothing said.
 func TestScanOddPaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no newline in Windows paths")
-	}
 	for _, name := range []string{"pro\nj", "pro\tj", "pro\n"} {
 		b := newBox(t)
 		b.proj = b.home + "/" + name
@@ -90,9 +86,6 @@ func TestScanGitFailures(t *testing.T) {
 
 // A git that does not answer is a risk, and does not stall the scan.
 func TestScanGitTimeout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script for git")
-	}
 	b := newBox(t)
 	fake := t.TempDir()
 	os.WriteFile(fake+"/git", []byte("#!/bin/sh\nexec sleep 60\n"), 0o755)
@@ -140,9 +133,6 @@ func TestScanOptionValues(t *testing.T) {
 // A hook that is another name for a file is that file: the VM, writing it
 // where it is linked from a share, changes what git runs.
 func TestScanHookHardLink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("not checked on Windows")
-	}
 	b := newBox(t)
 	b.write(b.proj+"/scripts/pre-commit", "#!/bin/sh\n")
 	b.write(b.proj+"/.git/hooks/post-commit", "#!/bin/sh\n")

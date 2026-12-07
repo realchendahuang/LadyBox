@@ -5,10 +5,10 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const evidence = process.env.CAGE_INITIALIZATION_EVIDENCE;
 if (evidence) await fs.mkdir(evidence, { recursive: true });
 
-for (const platform of ["darwin", "windows", "linux"]) {
+for (const platform of ["darwin"]) {
   let starts = 0, rejectComplete = true;
   let directory = "/preview/cage-state";
-  const initialDirectory = platform === "windows" ? "/preview/Lady Box/CageData" : directory;
+  const initialDirectory = directory;
   const fixture = await createWorkbench({
     initialization: { required: true, tracked: true, started: false },
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform },
@@ -94,9 +94,9 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.reload();
     await page.getByRole("complementary", { name: "项目与终端" }).waitFor();
     await page.evaluate(() => window.cageNativeAction("quit"));
-    const quitDialog = page.getByRole("dialog", { name: "退出 Lady Box", exact: true });
+    const quitDialog = page.getByRole("dialog", { name: "退出 LadyBox", exact: true });
     await quitDialog.getByRole("button", { name: "取消", exact: true }).click();
-    assert.equal(await page.getByRole("heading", { name: "为 Lady Box 准备独立环境" }).count(), 0);
+    assert.equal(await page.getByRole("heading", { name: "为 LadyBox 准备独立环境" }).count(), 0);
     assert.deepEqual(errors, []);
     console.log(`PASS ${platform}: independent initialization, back navigation, progress, refresh, retry, completion gate and reopen`);
   } finally { await browser.close(); }

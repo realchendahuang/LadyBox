@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -38,7 +39,11 @@ func (h *dnsHandler) handle(w dns.ResponseWriter, r *dns.Msg, responseMessageSiz
 	m.SetReply(r)
 	m.RecursionAvailable = true
 	if h.exchange != nil {
-		answer, err := h.exchange(context.Background(), r)
+		ctx := context.Background()
+		if addr, ok := responseWriterRemoteIP(w); ok {
+			ctx = types.WithSourceIP(ctx, addr)
+		}
+		answer, err := h.exchange(ctx, r)
 		if err != nil {
 			m.SetRcode(r, dns.RcodeServerFailure)
 		} else {
@@ -55,6 +60,30 @@ func (h *dnsHandler) handle(w dns.ResponseWriter, r *dns.Msg, responseMessageSiz
 	if err := w.WriteMsg(m); err != nil {
 		log.Error(err)
 	}
+}
+
+func responseWriterRemoteIP(w dns.ResponseWriter) (addr netip.Addr, ok bool) {
+	if w == nil {
+		return netip.Addr{}, false
+	}
+	defer func() {
+		if recover() != nil {
+			addr, ok = netip.Addr{}, false
+		}
+	}()
+	ra := w.RemoteAddr()
+	if ra == nil {
+		return netip.Addr{}, false
+	}
+	host, _, err := net.SplitHostPort(ra.String())
+	if err != nil {
+		host = ra.String()
+	}
+	parsed, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return parsed.Unmap(), true
 }
 
 func (h *dnsHandler) handleTCP(w dns.ResponseWriter, r *dns.Msg) {
@@ -261,8 +290,12 @@ func (h *dnsHandler) addAnswers(m *dns.Msg) {
 }
 
 type Server struct {
+	mu      sync.Mutex
+	closed  bool
 	udpConn net.PacketConn
 	tcpLn   net.Listener
+	udpSrv  *dns.Server
+	tcpSrv  *dns.Server
 	handler *dnsHandler
 }
 
@@ -275,7 +308,24 @@ func New(udpConn net.PacketConn, tcpLn net.Listener, zones []types.Zone) (*Serve
 
 func NewWithUpstreamResolver(udpConn net.PacketConn, tcpLn net.Listener, zones []types.Zone, upstream upstreamResolver) (*Server, error) {
 	handler := &dnsHandler{zones: zones, upstream: upstream}
-	return &Server{udpConn: udpConn, tcpLn: tcpLn, handler: handler}, nil
+	s := &Server{udpConn: udpConn, tcpLn: tcpLn, handler: handler}
+	if udpConn != nil {
+		mux := dns.NewServeMux()
+		mux.HandleFunc(".", handler.handleUDP)
+		s.udpSrv = &dns.Server{
+			PacketConn: udpConn,
+			Handler:    mux,
+		}
+	}
+	if tcpLn != nil {
+		mux := dns.NewServeMux()
+		mux.HandleFunc(".", handler.handleTCP)
+		s.tcpSrv = &dns.Server{
+			Listener: tcpLn,
+			Handler:  mux,
+		}
+	}
+	return s, nil
 }
 
 // SetPolicy sets the hooks of Configuration.DNSNames and DNSAnswered. Call it
@@ -285,23 +335,56 @@ func (s *Server) SetPolicy(names func(name string) bool, answered func(name stri
 }
 
 func (s *Server) Serve() error {
-	mux := dns.NewServeMux()
-	mux.HandleFunc(".", s.handler.handleUDP)
-	srv := &dns.Server{
-		PacketConn: s.udpConn,
-		Handler:    mux,
+	s.mu.Lock()
+	if s.closed || s.udpSrv == nil {
+		s.mu.Unlock()
+		return nil
 	}
+	srv := s.udpSrv
+	s.mu.Unlock()
 	return srv.ActivateAndServe()
 }
 
 func (s *Server) ServeTCP() error {
-	mux := dns.NewServeMux()
-	mux.HandleFunc(".", s.handler.handleTCP)
-	tcpSrv := &dns.Server{
-		Listener: s.tcpLn,
-		Handler:  mux,
+	s.mu.Lock()
+	if s.closed || s.tcpSrv == nil {
+		s.mu.Unlock()
+		return nil
 	}
+	tcpSrv := s.tcpSrv
+	s.mu.Unlock()
 	return tcpSrv.ActivateAndServe()
+}
+
+func (s *Server) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	udpSrv := s.udpSrv
+	tcpSrv := s.tcpSrv
+	udpConn := s.udpConn
+	tcpLn := s.tcpLn
+	s.mu.Unlock()
+
+	if udpSrv != nil {
+		_ = udpSrv.Shutdown()
+	}
+	if tcpSrv != nil {
+		_ = tcpSrv.Shutdown()
+	}
+	if udpConn != nil {
+		_ = udpConn.Close()
+	}
+	if tcpLn != nil {
+		_ = tcpLn.Close()
+	}
+	return nil
 }
 
 func (s *Server) Mux() http.Handler {

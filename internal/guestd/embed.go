@@ -13,19 +13,15 @@ import (
 //go:embed all:assets
 var embeddedAssets embed.FS
 
-// Binary returns the uncompressed Linux ws-sessiond ELF binary for arch
-// ("x86_64"/"amd64" or "aarch64"/"arm64") if embedded during `make assets`.
+// Binary returns the uncompressed Linux ARM64 ws-sessiond ELF binary for arch
+// ("aarch64"/"arm64") if embedded during `make assets`.
 func Binary(arch string) ([]byte, error) {
-	var normalized string
 	switch arch {
-	case "amd64", "x86_64":
-		normalized = "x86_64"
 	case "arm64", "aarch64":
-		normalized = "aarch64"
 	default:
 		return nil, fmt.Errorf("unsupported guestd arch %q", arch)
 	}
-	name := path.Join("assets", "ws-sessiond.Linux-"+normalized+".gz")
+	name := path.Join("assets", "ws-sessiond.Linux-aarch64.gz")
 	raw, err := embeddedAssets.ReadFile(name)
 	if err != nil {
 		return nil, errors.New("embedded ws-sessiond binary not built")

@@ -1,9 +1,9 @@
-// Assemble local assets produced by the platform release packagers. Those
-// packagers and the native updater own signature verification; this script
-// checks the release names, complete source materials and exact file digests.
+// Assemble local assets produced by the macOS release packager. That packager
+// and the native updater own signature verification; this script checks the
+// release names, complete source materials and exact file digests.
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { Transform, Writable } from 'node:stream';
@@ -18,25 +18,15 @@ const maxInstaller = 512 * 1024 * 1024;
 async function releaseNames() {
   const version = (await readFile(new URL('../VERSION', import.meta.url), 'utf8')).trim();
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Invalid repository VERSION');
-  const dependencies = JSON.parse(await readFile(new URL('../packaging/windows/dependencies.json', import.meta.url), 'utf8'));
-  const linuxDependencies = JSON.parse(await readFile(new URL('../packaging/linux/dependencies.json', import.meta.url), 'utf8'));
   const macCoreScript = await readFile(new URL('./fetch-proxy-core.sh', import.meta.url), 'utf8');
   const macCore = macCoreScript.match(/^version=(v[\d.]+)$/m)?.[1];
-  if (!macCore || !/^v[\d.]+$/.test(dependencies.mihomo.version) || !/^[\d.]+$/.test(dependencies.qemu.version)) {
-    throw new Error('Cannot identify the pinned release dependencies');
+  if (!macCore) {
+    throw new Error('Cannot identify the pinned Mihomo proxy-core version');
   }
   return {
     version,
     mac: `LadyBox-${version}-macos-arm64.dmg`,
-    windows: `LadyBox-${version}-windows-amd64-setup.exe`,
-    linux: `LadyBox-${version}-linux-amd64.deb`,
-    linuxSource: linuxDependencies.mihomoSource.file,
     macSource: `mihomo-${macCore}-source.tar.gz`,
-    windowsSource: `mihomo-${dependencies.mihomo.version}-source.tar.gz`,
-    qemuPrefix: `qemu-${dependencies.qemu.version}-windows-full-source.`,
-    qemuSource: `${dependencies.qemuSource.file}.gz`,
-    qemuKeymap: `qemu-keycodemapdb-${dependencies.qemuKeycodemap.version}-source.tar.gz`,
-    qemuChanges: `qemu-${dependencies.qemu.version}-cage-changes-source.tar.gz`,
   };
 }
 
@@ -60,10 +50,6 @@ async function readManifest(directory) {
   }
   if (!entries.size) throw new Error(`Empty SHA256SUMS: ${directory}`);
   return entries;
-}
-
-function isQemuArchive(name, names) {
-  return name.startsWith(names.qemuPrefix) && /^(?:tar\.)?(?:gz|xz|bz2|zst|zip|7z|tar)$/.test(name.slice(names.qemuPrefix.length));
 }
 
 async function verifyAndStage(source, digest, destination, installer) {
@@ -96,7 +82,7 @@ async function verifyAndStage(source, digest, destination, installer) {
 }
 
 export async function prepareReleaseAssets({ inputs, output }) {
-  if (!Array.isArray(inputs) || !inputs.length || !output) throw new Error('Provide --output and at least one platform release directory');
+  if (!Array.isArray(inputs) || !inputs.length || !output) throw new Error('Provide --output and at least one macOS release directory');
   const target = resolve(output);
   try {
     await lstat(target);
@@ -110,24 +96,13 @@ export async function prepareReleaseAssets({ inputs, output }) {
   for (const input of inputs) {
     const directory = resolve(input);
     const info = await lstat(directory);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`Expected a platform release directory: ${directory}`);
-    const files = await readdir(directory);
-    if (files.some(name => /^LadyBox-.*-windows-.*-unsigned\.exe$/i.test(name) || name === 'DEVELOPMENT-BUILD.txt')) {
-      throw new Error(`Unsigned Windows development build cannot be prepared for release: ${directory}`);
-    }
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`Expected a release directory: ${directory}`);
     const entries = await readManifest(directory);
-    const mac = entries.has(names.mac);
-    const windows = entries.has(names.windows);
-    const linux = entries.has(names.linux);
-    if (!mac && !windows && !linux) throw new Error(`No supported package name for VERSION ${names.version}: ${directory}`);
-    if (linux && !entries.has(names.linuxSource)) throw new Error(`Missing Linux Mihomo source in SHA256SUMS: ${directory}`);
-    if (mac && !entries.has(names.macSource)) throw new Error(`Missing macOS Mihomo source in SHA256SUMS: ${directory}`);
-    if (windows && (!entries.has(names.windowsSource) || ![...entries.keys()].some(name => isQemuArchive(name, names)))) {
-      throw new Error(`Windows release requires its Mihomo and complete QEMU source archives in the same SHA256SUMS: ${directory}`);
-    }
+    if (!entries.has(names.mac)) throw new Error(`No supported macOS package name for VERSION ${names.version}: ${directory}`);
+    if (!entries.has(names.macSource)) throw new Error(`Missing macOS Mihomo source in SHA256SUMS: ${directory}`);
     for (const [name, digest] of entries) {
-      const installer = name === names.mac || name === names.windows || name === names.linux;
-      if (!installer && ![names.macSource, names.windowsSource, names.linuxSource, names.qemuSource, names.qemuKeymap, names.qemuChanges].includes(name) && !isQemuArchive(name, names)) {
+      const installer = name === names.mac;
+      if (!installer && name !== names.macSource) {
         throw new Error(`Unsupported asset or version in SHA256SUMS: ${name}`);
       }
       const existing = all.get(name);
@@ -176,7 +151,7 @@ async function main() {
     output: { type: 'string' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('Usage: node scripts/prepare-release-assets.mjs --output NEW_DIRECTORY PLATFORM_DIRECTORY [...]\nAccepts macOS, Windows and Linux release outputs with SHA256SUMS. Checks current VERSION, source archives and hashes; macOS/Windows signature verification belongs to their packagers. Linux packages use manual system installation. Never uploads or overwrites an existing output directory.');
+    console.log('Usage: node scripts/prepare-release-assets.mjs --output NEW_DIRECTORY MACOS_RELEASE_DIRECTORY [...]\nAccepts Apple Silicon macOS release outputs with SHA256SUMS. Checks current VERSION, Mihomo source archive and hashes; signature and notarization verification belongs to scripts/package-macos.sh. Never uploads or overwrites an existing output directory.');
     return;
   }
   const result = await prepareReleaseAssets({ inputs: positionals, output: values.output });

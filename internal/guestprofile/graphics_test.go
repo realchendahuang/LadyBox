@@ -10,8 +10,6 @@ func TestHardwareBackendsSelectANGLEAndZeroCopy(t *testing.T) {
 		backend string
 		angle   string
 	}{
-		{"metal", "metal"},
-		{"d3d11", "d3d11"},
 		{"vulkan", "vulkan"},
 		{"opengl", "gl"},
 	} {

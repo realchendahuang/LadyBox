@@ -9,13 +9,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { api, native, nativeAvailable } from "./api";
 import type { ControlDownloadsPayload } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
+import { ToneGlassSurface, TonePortal, ToneProgressiveBlur } from "./components/tone";
 import { isKeyboardModality } from "./focus-modality";
-import { BTN_ICON, BTN_MENU_ITEM } from "./panel-ui";
-import { runtimeURL, useWorkspaceStore } from "./stores";
+import { BTN_ICON, BTN_MENU_ITEM, GLASS_ELEVATED } from "./panel-ui";
+import { runtimeURL, useNativeOverlayMask, useWorkspaceStore } from "./stores";
 
 export interface DownloadItem {
   id: string;
@@ -131,7 +131,7 @@ export function useDownloadNotifications(
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading") {
-          onStatusRef.current(`正在下载「${item.name}」，可在浏览器右上角的下载列表查看`);
+          onStatusRef.current(`正在下载「${item.name}」`);
         }
         if (item.state === "saved") {
           onStatusRef.current(`「${item.name}」已保存到下载暂存目录`);
@@ -194,6 +194,8 @@ export function BrowserDownloads({
   const [savingId, setSavingId] = useState("");
   const [retryingId, setRetryingId] = useState("");
 
+  useNativeOverlayMask(open);
+
   const savedQueryKey = useMemo(() => [...queryKeys.browser.downloads(), "saved"] as const, []);
   const { data: saved = [] } = useQuery<DownloadItem[]>({
     queryKey: savedQueryKey,
@@ -251,6 +253,7 @@ export function BrowserDownloads({
       }
     };
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
@@ -316,7 +319,7 @@ export function BrowserDownloads({
         className={
           menu
             ? `${BTN_MENU_ITEM} browser-menu-item browser-download-button flex-none`
-            : `${BTN_ICON} browser-download-button relative flex-none aria-[expanded=true]:bg-selected`
+            : `${BTN_ICON} browser-download-button relative flex-none aria-[expanded=true]:bg-[var(--tone-bg-selected)]`
         }
         role={menu ? "menuitem" : undefined}
         aria-label="浏览器下载"
@@ -326,28 +329,33 @@ export function BrowserDownloads({
         title={failed ? "有下载需要处理，点击查看" : "下载文件"}
         onClick={() => setOpen((value) => !value)}
       >
-        <ArrowDownToLine size={16} />
+        <ArrowDownToLine size={16} strokeWidth={1.5} />
         {failed && !menu && (
           <span
-            className="browser-download-warning absolute top-[3px] right-[3px] w-[5px] h-[5px] rounded-full bg-danger"
+            className="browser-download-warning absolute top-[3px] right-[3px] w-[5px] h-[5px] rounded-full bg-[var(--tone-danger)]"
             aria-hidden="true"
           />
         )}
         {menu && <span>下载</span>}
       </button>
-      {open &&
-        createPortal(
-          <section
+      {open && (
+        <TonePortal>
+          <ToneGlassSurface
+            as="section"
             ref={panel}
             id={panelId}
             tabIndex={-1}
-            className="browser-download-panel fixed z-40 top-11 right-2.5 flex flex-col w-[min(340px,calc(100vw-20px))] border border-line rounded-lg bg-paper dark:bg-chrome text-ink shadow-popover overflow-hidden focus:outline-none"
+            variant="elevated"
+            rounded="xl"
+            className={`browser-download-panel ${GLASS_ELEVATED} fixed z-40 top-11 right-2.5 flex flex-col w-[min(340px,calc(100vw-20px))] border-[var(--tone-border-strong)] overflow-hidden focus:outline-none`}
             role="dialog"
             aria-label="下载文件"
             data-browser-dialog
           >
-            <header className="browser-download-heading flex items-center justify-between flex-none px-3 py-2 pr-2.5 border-b border-line">
-              <h2 className="font-serif m-0 text-[15px] font-medium text-strong">下载</h2>
+            <header className="browser-download-heading flex items-center justify-between flex-none px-3 py-2 pr-2.5 border-b border-[var(--tone-border)]">
+              <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
+                下载
+              </h2>
               <button
                 type="button"
                 className={BTN_ICON}
@@ -360,34 +368,35 @@ export function BrowserDownloads({
                   }
                 }}
               >
-                <X size={15} />
+                <X size={15} strokeWidth={1.5} />
               </button>
             </header>
-            <div className="browser-download-list max-h-[420px] min-h-0 overflow-auto overscroll-contain px-1.5 py-1">
+            <div className="browser-download-list relative max-h-[420px] min-h-0 overflow-auto dh-overscroll-contain px-1.5 py-1">
               {!items.length && (
-                <div className="browser-download-empty grid justify-items-center gap-1.5 px-3.5 py-6 text-muted">
-                  <ArrowDownToLine size={20} />
-                  <strong className="text-strong text-sm font-medium">暂无下载</strong>
+                <div className="browser-download-empty grid justify-items-center gap-1.5 px-3.5 py-6 text-[var(--tone-ink-muted)]">
+                  <ArrowDownToLine size={20} strokeWidth={1.5} />
+                  <strong className="text-[var(--tone-ink)] text-sm font-medium">暂无下载</strong>
                 </div>
               )}
               {items.map((item) => (
                 <article
                   key={item.id}
-                  className="browser-download-item relative flex gap-2.5 p-2 border-b border-line last:border-b-0 [&_p]:my-0.5 [&_p]:text-xs [&_p]:text-muted [&_p]:break-words"
+                  className="browser-download-item relative flex gap-2.5 p-2 border-b border-[var(--tone-border-subtle)] last:border-b-0 [&_p]:my-0.5 [&_p]:text-xs [&_p]:text-[var(--tone-ink-muted)] [&_p]:break-words"
                 >
                   <FileIcon
                     size={16}
-                    className="browser-download-file-icon flex-none mt-0.5 text-muted"
+                    strokeWidth={1.5}
+                    className="browser-download-file-icon flex-none mt-0.5 text-[var(--tone-ink-muted)]"
                     aria-hidden="true"
                   />
                   <div className="browser-download-content flex-1 min-w-0">
                     <strong
-                      className="block truncate text-sm font-medium text-strong"
+                      className="block truncate text-sm font-medium text-[var(--tone-ink)]"
                       title={item.name}
                     >
                       {item.name}
                     </strong>
-                    <p className="download-status flex items-baseline gap-1.5">
+                    <p className="download-status flex items-baseline gap-1.5 font-sans tone-tabular tabular-nums">
                       <span className="download-state flex-none">
                         {item.localSaved
                           ? "已保存到本机"
@@ -408,7 +417,7 @@ export function BrowserDownloads({
                     </p>
                     {item.state === "downloading" && (
                       <progress
-                        className="block w-full h-[3px] my-1.5 accent-accent"
+                        className="block w-full h-[3px] my-1.5 accent-[var(--tone-accent)]"
                         aria-label={`${item.name} 下载进度`}
                         value={
                           item.totalBytes && item.totalBytes > 0 ? item.receivedBytes : undefined
@@ -417,12 +426,12 @@ export function BrowserDownloads({
                       />
                     )}
                     {item.error && (
-                      <p role="status" className="!text-danger">
+                      <p role="status" className="!text-[var(--tone-danger-ink)]">
                         {item.error}
                       </p>
                     )}
                     {item.openError && (
-                      <p role="status" className="!text-danger">
+                      <p role="status" className="!text-[var(--tone-danger-ink)]">
                         {item.openError}
                       </p>
                     )}
@@ -444,7 +453,7 @@ export function BrowserDownloads({
                               }
                             }}
                           >
-                            <Save size={13} />
+                            <Save size={13} strokeWidth={1.5} />
                             {savingId === item.id ? "正在保存…" : "另存为…"}
                           </button>
                         )}
@@ -477,7 +486,11 @@ export function BrowserDownloads({
                                 }
                               }}
                             >
-                              {operation === "reveal" ? <FolderOpen size={16} /> : label}
+                              {operation === "reveal" ? (
+                                <FolderOpen size={16} strokeWidth={1.5} />
+                              ) : (
+                                label
+                              )}
                             </button>
                           ))}
                         {item.retryable && (
@@ -495,10 +508,13 @@ export function BrowserDownloads({
                   </div>
                 </article>
               ))}
+              {items.length > 0 && (
+                <ToneProgressiveBlur edge="bottom" height={16} intensity="subtle" sticky />
+              )}
             </div>
-          </section>,
-          document.body,
-        )}
+          </ToneGlassSurface>
+        </TonePortal>
+      )}
     </>
   );
 }

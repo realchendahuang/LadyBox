@@ -544,6 +544,531 @@ class AccountNamespaceUnitTests(unittest.TestCase):
                 self.assertEqual(state["egid"], 0)
                 self.assertEqual((acct_base / "home" / ".bashrc").read_text(encoding="utf-8"), "export FOO=1\n")
 
+    def test_sanitize_iana_timezone_and_locale_security(self):
+        ns = load_ns_module()
+        for good_tz in (
+            "UTC",
+            "Etc/UTC",
+            "Etc/GMT+8",
+            "Etc/GMT-9",
+            "America/Los_Angeles",
+            "America/New_York",
+            "Asia/Tokyo",
+            "Europe/London",
+            "America/Argentina/Buenos_Aires",
+        ):
+            with self.subTest(good_tz=good_tz):
+                self.assertEqual(ns.sanitize_iana_timezone(good_tz), good_tz)
+
+        for bad_tz in (
+            "",
+            None,
+            123,
+            "Local",
+            "../etc/passwd",
+            "America/../../etc/passwd",
+            "America/Los_Angeles/../../shadow",
+            "/America/Los_Angeles",
+            "America/Los_Angeles/",
+            "America//Los_Angeles",
+            "America/./Los_Angeles",
+            "posix/Asia/Tokyo",
+            "right/Asia/Tokyo",
+            "America/Los Angeles",
+            "Asia/Tokyo\nEurope/London",
+            "Asia/Tokyo\x00",
+            "Asia\\Tokyo",
+            "-Asia/Tokyo",
+            ".hidden/Zone",
+            "A" * 65,
+            "A/B/C/D",
+            "Asia/Tokyo;id",
+        ):
+            with self.subTest(bad_tz=bad_tz):
+                self.assertEqual(ns.sanitize_iana_timezone(bad_tz), "")
+
+        for good_loc in ("en_US.UTF-8", "ja_JP.UTF-8", "de_DE.UTF-8", "fil_PH.UTF-8", "C.UTF-8"):
+            with self.subTest(good_loc=good_loc):
+                self.assertEqual(ns.sanitize_locale(good_loc), good_loc)
+
+        for bad_loc in ("", None, 42, "en_US", "en_US.UTF-8;id", "../en_US.UTF-8", "EN_us.UTF-8", "en_US.utf8"):
+            with self.subTest(bad_loc=bad_loc):
+                self.assertEqual(ns.sanitize_locale(bad_loc), "")
+
+    def test_load_account_netns_entry_parses_and_sanitizes_timezone_and_locale(self):
+        ns = load_ns_module()
+        acct_jp = "a" * 24
+        acct_bad = "b" * 24
+        acct_legacy = "c" * 24
+        acct_unbound = "d" * 24
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            map_path = root / "account-netns.json"
+            map_path.write_text(
+                '{\n'
+                f'  "{acct_jp}": {{"ip": "192.168.105.100", "gateway": "192.168.105.1", "timezone": "Asia/Tokyo", "locale": "ja_JP.UTF-8"}},\n'
+                f'  "{acct_bad}": {{"ip": "192.168.105.101", "gateway": "192.168.105.1", "timezone": "../../etc/passwd", "locale": "en_US;rm -rf /"}},\n'
+                f'  "{acct_legacy}": {{"ip": "192.168.105.102", "gateway": "192.168.105.1"}}\n'
+                '}\n',
+                encoding="utf-8",
+            )
+
+            entry_jp = ns.load_account_netns_entry(acct_jp, map_path=map_path, require_root_owner=False)
+            self.assertEqual(
+                entry_jp,
+                {"ip": "192.168.105.100", "gateway": "192.168.105.1", "timezone": "Asia/Tokyo", "locale": "ja_JP.UTF-8"},
+            )
+
+            # Malicious timezone/locale must be scrubbed to "" without breaking valid netns IP/gateway.
+            entry_bad = ns.load_account_netns_entry(acct_bad, map_path=map_path, require_root_owner=False)
+            self.assertEqual(
+                entry_bad,
+                {"ip": "192.168.105.101", "gateway": "192.168.105.1", "timezone": "", "locale": ""},
+            )
+
+            # Legacy entries without timezone/locale remain valid with empty strings.
+            entry_legacy = ns.load_account_netns_entry(acct_legacy, map_path=map_path, require_root_owner=False)
+            self.assertEqual(
+                entry_legacy,
+                {"ip": "192.168.105.102", "gateway": "192.168.105.1", "timezone": "", "locale": ""},
+            )
+
+            # Unbound account returns None.
+            self.assertIsNone(ns.load_account_netns_entry(acct_unbound, map_path=map_path, require_root_owner=False))
+
+            # Symlinked map_path must be refused.
+            symlink_map = root / "symlink-netns.json"
+            symlink_map.symlink_to(map_path)
+            self.assertIsNone(ns.load_account_netns_entry(acct_jp, map_path=symlink_map, require_root_owner=False))
+
+            # Non-root map file must be refused when require_root_owner=True (unless running tests as root).
+            if os.geteuid() != 0:
+                self.assertIsNone(ns.load_account_netns_entry(acct_jp, map_path=map_path, require_root_owner=True))
+
+    def test_apply_account_locale_env_injects_and_preserves_defaults(self):
+        ns = load_ns_module()
+
+        # Bound exit with both timezone & locale overrides inherited VM env.
+        env = {"TZ": "Etc/UTC", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "PATH": "/usr/bin"}
+        ns.apply_account_locale_env(env, {"timezone": "Asia/Tokyo", "locale": "ja_JP.UTF-8"})
+        self.assertEqual(env["TZ"], "Asia/Tokyo")
+        self.assertEqual(env["LANG"], "ja_JP.UTF-8")
+        self.assertEqual(env["LC_ALL"], "ja_JP.UTF-8")
+        self.assertEqual(env["PATH"], "/usr/bin")
+
+        # Bound exit with timezone only updates TZ while preserving system default LANG/LC_ALL.
+        env_tz_only = {"TZ": "Etc/UTC", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+        ns.apply_account_locale_env(env_tz_only, {"timezone": "America/New_York", "locale": ""})
+        self.assertEqual(env_tz_only["TZ"], "America/New_York")
+        self.assertEqual(env_tz_only["LANG"], "en_US.UTF-8")
+        self.assertEqual(env_tz_only["LC_ALL"], "en_US.UTF-8")
+
+        # Unbound account (entry=None) must NOT override TZ/LANG/LC_ALL.
+        env_unbound = {"TZ": "Europe/London", "LANG": "en_GB.UTF-8", "LC_ALL": "en_GB.UTF-8"}
+        ns.apply_account_locale_env(env_unbound, None)
+        self.assertEqual(env_unbound, {"TZ": "Europe/London", "LANG": "en_GB.UTF-8", "LC_ALL": "en_GB.UTF-8"})
+
+        # Malicious values must be ignored.
+        env_bad = {"TZ": "Etc/UTC", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+        ns.apply_account_locale_env(env_bad, {"timezone": "../etc/passwd", "locale": "bad;locale"})
+        self.assertEqual(env_bad, {"TZ": "Etc/UTC", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"})
+
+    def test_mount_timezone_isolation_readonly_bind_mounts_and_host_unpolluted(self):
+        ns = load_ns_module()
+
+        class RecordingTimezoneLibc(FakeLibc):
+            def __init__(self, stage_parent: Path):
+                super().__init__(stage_parent)
+                self.bound_tz_contents: list[tuple[str, int]] = []
+
+            def mount(self, src, dst, fstype, flags, data):
+                if src is not None and dst is not None and fstype is None and (flags & ns.MS_BIND):
+                    dst_str = os.fsdecode(dst)
+                    src_path = Path(os.fsdecode(src))
+                    if dst_str.endswith("/timezone") and src_path.is_file():
+                        self.bound_tz_contents.append(
+                            (src_path.read_text(encoding="utf-8"), stat.S_IMODE(src_path.stat().st_mode))
+                        )
+                return super().mount(src, dst, fstype, flags, data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            zoneinfo = root / "zoneinfo"
+            (zoneinfo / "Asia").mkdir(parents=True)
+            (zoneinfo / "Etc").mkdir(parents=True)
+            tokyo = zoneinfo / "Asia" / "Tokyo"
+            utc = zoneinfo / "Etc" / "UTC"
+            tokyo.write_bytes(b"TZif2-TOKYO")
+            utc.write_bytes(b"TZif2-UTC")
+
+            etc_dir = root / "etc"
+            etc_dir.mkdir()
+            etc_localtime = etc_dir / "localtime"
+            etc_timezone = etc_dir / "timezone"
+            etc_localtime.write_bytes(b"TZif2-HOST-ORIGINAL")
+            etc_timezone.write_text("Etc/UTC\n", encoding="utf-8")
+
+            stage_parent = root / "stage"
+            stage_parent.mkdir()
+
+            # 1. Regular-file /etc/localtime + /etc/timezone both read-only bind-mounted.
+            libc = RecordingTimezoneLibc(stage_parent)
+            ok = ns.mount_timezone_isolation(
+                libc,
+                "Asia/Tokyo",
+                zoneinfo_root=zoneinfo,
+                etc_localtime=etc_localtime,
+                etc_timezone=etc_timezone,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(
+                libc.mounts[0],
+                (os.fsencode(tokyo), os.fsencode(etc_localtime), None, ns.MS_BIND, None),
+            )
+            self.assertEqual(
+                libc.mounts[1],
+                (None, os.fsencode(etc_localtime), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            # tmpfs stage -> bind timezone -> ro-bind timezone
+            self.assertEqual(libc.mounts[2][2], b"tmpfs")
+            self.assertEqual(libc.mounts[3][1], os.fsencode(etc_timezone))
+            self.assertEqual(libc.mounts[3][3], ns.MS_BIND)
+            self.assertEqual(
+                libc.mounts[4],
+                (None, os.fsencode(etc_timezone), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            self.assertEqual(libc.bound_tz_contents, [("Asia/Tokyo\n", 0o644)])
+            self.assertEqual(len(libc.umounts), 1)
+            self.assertEqual(list(stage_parent.iterdir()), [])
+            # Host/disk files must remain untouched.
+            self.assertEqual(etc_localtime.read_bytes(), b"TZif2-HOST-ORIGINAL")
+            self.assertEqual(etc_timezone.read_text(encoding="utf-8"), "Etc/UTC\n")
+
+            # 2. Symlinked /etc/localtime -> /usr/share/zoneinfo/Etc/UTC must NOT be bind-mounted
+            # (Linux mount(2) dereferences target symlinks and would overmount zoneinfo/Etc/UTC),
+            # while /etc/timezone is still read-only bind-mounted cleanly.
+            etc_localtime.unlink()
+            etc_localtime.symlink_to(utc)
+            libc_sym = RecordingTimezoneLibc(stage_parent)
+            ok_sym = ns.mount_timezone_isolation(
+                libc_sym,
+                "Asia/Tokyo",
+                zoneinfo_root=zoneinfo,
+                etc_localtime=etc_localtime,
+                etc_timezone=etc_timezone,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok_sym)
+            mounted_dsts = [os.fsdecode(dst) for _, dst, _, _, _ in libc_sym.mounts if dst is not None]
+            self.assertNotIn(str(etc_localtime), mounted_dsts)
+            self.assertNotIn(str(utc), mounted_dsts)
+            self.assertEqual(len(libc_sym.mounts), 3)
+            self.assertEqual(libc_sym.mounts[0][2], b"tmpfs")
+            self.assertEqual(libc_sym.mounts[1][1], os.fsencode(etc_timezone))
+            self.assertEqual(libc_sym.mounts[1][3], ns.MS_BIND)
+            self.assertEqual(
+                libc_sym.mounts[2],
+                (None, os.fsencode(etc_timezone), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            self.assertEqual(libc_sym.bound_tz_contents, [("Asia/Tokyo\n", 0o644)])
+            self.assertTrue(etc_localtime.is_symlink())
+            self.assertEqual(etc_localtime.resolve(), utc)
+            self.assertEqual(utc.read_bytes(), b"TZif2-UTC")
+            self.assertEqual(list(stage_parent.iterdir()), [])
+
+    def test_mount_timezone_isolation_graceful_degradation_and_security_blocks(self):
+        ns = load_ns_module()
+
+        class FailingLibc(FakeLibc):
+            def mount(self, src, dst, fstype, flags, data):
+                ns.ctypes.set_errno(errno.EPERM)
+                return -1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            zoneinfo = root / "zoneinfo"
+            (zoneinfo / "Asia").mkdir(parents=True)
+            tokyo = zoneinfo / "Asia" / "Tokyo"
+            tokyo.write_bytes(b"TZif2-TOKYO")
+
+            outside = root / "outside-secret"
+            outside.write_text("do-not-touch", encoding="utf-8")
+            # Symlink inside zoneinfo escaping outside zoneinfo_root must be rejected.
+            (zoneinfo / "Asia" / "Escape").symlink_to(outside)
+
+            etc_dir = root / "etc"
+            etc_dir.mkdir()
+            etc_localtime = etc_dir / "localtime"
+            etc_timezone = etc_dir / "timezone"
+            etc_localtime.write_bytes(b"TZif2-HOST")
+            etc_timezone.write_text("Etc/UTC\n", encoding="utf-8")
+            stage_parent = root / "stage"
+            stage_parent.mkdir()
+
+            libc = FakeLibc(stage_parent)
+
+            # Missing zoneinfo file degrades gracefully.
+            self.assertFalse(
+                ns.mount_timezone_isolation(
+                    libc,
+                    "America/NoSuchCity",
+                    zoneinfo_root=zoneinfo,
+                    etc_localtime=etc_localtime,
+                    etc_timezone=etc_timezone,
+                    stage_parent=stage_parent,
+                )
+            )
+            # Path traversal rejected before touching filesystem.
+            self.assertFalse(
+                ns.mount_timezone_isolation(
+                    libc,
+                    "../outside-secret",
+                    zoneinfo_root=zoneinfo,
+                    etc_localtime=etc_localtime,
+                    etc_timezone=etc_timezone,
+                    stage_parent=stage_parent,
+                )
+            )
+            # Symlink escaping zoneinfo_root rejected.
+            self.assertFalse(
+                ns.mount_timezone_isolation(
+                    libc,
+                    "Asia/Escape",
+                    zoneinfo_root=zoneinfo,
+                    etc_localtime=etc_localtime,
+                    etc_timezone=etc_timezone,
+                    stage_parent=stage_parent,
+                )
+            )
+            # None libc degrades gracefully.
+            self.assertFalse(
+                ns.mount_timezone_isolation(
+                    None,
+                    "Asia/Tokyo",
+                    zoneinfo_root=zoneinfo,
+                    etc_localtime=etc_localtime,
+                    etc_timezone=etc_timezone,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertEqual(libc.mounts, [])
+
+            # Unsafe /etc/localtime symlink pointing outside zoneinfo_root + symlinked /etc/timezone refused.
+            etc_localtime.unlink()
+            etc_localtime.symlink_to(outside)
+            etc_timezone.unlink()
+            etc_timezone.symlink_to(outside)
+            self.assertFalse(
+                ns.mount_timezone_isolation(
+                    libc,
+                    "Asia/Tokyo",
+                    zoneinfo_root=zoneinfo,
+                    etc_localtime=etc_localtime,
+                    etc_timezone=etc_timezone,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertEqual(libc.mounts, [])
+            self.assertEqual(outside.read_text(encoding="utf-8"), "do-not-touch")
+
+            # Simulated non-root EPERM from libc.mount degrades gracefully and leaves stage_parent clean.
+            etc_localtime.unlink()
+            etc_localtime.write_bytes(b"TZif2-HOST")
+            etc_timezone.unlink()
+            etc_timezone.write_text("Etc/UTC\n", encoding="utf-8")
+            fail_libc = FailingLibc(stage_parent)
+            self.assertFalse(
+                ns.mount_timezone_isolation(
+                    fail_libc,
+                    "Asia/Tokyo",
+                    zoneinfo_root=zoneinfo,
+                    etc_localtime=etc_localtime,
+                    etc_timezone=etc_timezone,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertEqual(list(stage_parent.iterdir()), [])
+            self.assertEqual(etc_localtime.read_bytes(), b"TZif2-HOST")
+            self.assertEqual(etc_timezone.read_text(encoding="utf-8"), "Etc/UTC\n")
+
+    def test_mount_resolv_isolation_binds_resolved_target_and_fallbacks(self):
+        ns = load_ns_module()
+
+        class RecordingResolvLibc(FakeLibc):
+            def __init__(self, stage_parent: Path):
+                super().__init__(stage_parent)
+                self.bound_resolv_contents: list[tuple[str, str, int]] = []
+
+            def mount(self, src, dst, fstype, flags, data):
+                if dst is not None and fstype is None and (flags & ns.MS_BIND):
+                    # Emulate Linux kernel do_mount LOOKUP_FOLLOW: target must resolve to an existing regular file.
+                    try:
+                        dst_real = Path(os.fsdecode(dst)).resolve(strict=True)
+                        if not dst_real.is_file():
+                            ns.ctypes.set_errno(errno.ENOENT)
+                            return -1
+                    except OSError:
+                        ns.ctypes.set_errno(errno.ENOENT)
+                        return -1
+                    if src is not None:
+                        src_path = Path(os.fsdecode(src))
+                        if src_path.is_file():
+                            self.bound_resolv_contents.append(
+                                (
+                                    os.fsdecode(dst),
+                                    src_path.read_text(encoding="utf-8"),
+                                    stat.S_IMODE(src_path.stat().st_mode),
+                                )
+                            )
+                return super().mount(src, dst, fstype, flags, data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            stage_parent = root / "stage"
+            stage_parent.mkdir()
+            etc_dir = root / "etc"
+            etc_dir.mkdir()
+            run_resolve = root / "run/systemd/resolve"
+            run_resolve.mkdir(parents=True)
+
+            # 1. Debian 13 default: /etc/resolv.conf -> ../run/systemd/resolve/stub-resolv.conf (127.0.0.53).
+            stub_resolv = run_resolve / "stub-resolv.conf"
+            stub_resolv.write_text("nameserver 127.0.0.53\noptions edns0 trust-ad\n", encoding="utf-8")
+            etc_resolv = etc_dir / "resolv.conf"
+            etc_resolv.symlink_to("../run/systemd/resolve/stub-resolv.conf")
+
+            libc = RecordingResolvLibc(stage_parent)
+            ok = ns.mount_resolv_isolation(
+                libc,
+                "192.168.105.1",
+                etc_resolv=etc_resolv,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(len(libc.mounts), 3)
+            self.assertEqual(libc.mounts[0][2], b"tmpfs")
+            self.assertEqual(libc.mounts[1][1], os.fsencode(stub_resolv.resolve()))
+            self.assertEqual(libc.mounts[1][3], ns.MS_BIND)
+            self.assertEqual(
+                libc.mounts[2],
+                (None, os.fsencode(stub_resolv.resolve()), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            self.assertEqual(
+                libc.bound_resolv_contents,
+                [(str(stub_resolv.resolve()), "nameserver 192.168.105.1\noptions edns0\n", 0o644)],
+            )
+            self.assertEqual(len(libc.umounts), 1)
+            self.assertEqual(list(stage_parent.iterdir()), [])
+            # Host stub-resolv.conf must remain completely untouched on disk.
+            self.assertEqual(stub_resolv.read_text(encoding="utf-8"), "nameserver 127.0.0.53\noptions edns0 trust-ad\n")
+
+            # 2. Dangling symlink /etc/resolv.conf (missing parent + stub) materializes an empty mountpoint
+            # at the resolved target so Linux kernel LOOKUP_FOLLOW MS_BIND succeeds cleanly.
+            shutil.rmtree(run_resolve)
+            libc_dangling = RecordingResolvLibc(stage_parent)
+            ok_dangling = ns.mount_resolv_isolation(
+                libc_dangling,
+                "",
+                etc_resolv=etc_resolv,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok_dangling)
+            self.assertTrue(stub_resolv.is_file())
+            self.assertEqual(stub_resolv.read_bytes(), b"")
+            self.assertEqual(libc_dangling.mounts[1][1], os.fsencode(stub_resolv.resolve()))
+            self.assertEqual(
+                libc_dangling.mounts[2],
+                (None, os.fsencode(stub_resolv.resolve()), None, ns.MS_BIND | ns.MS_REMOUNT | ns.MS_RDONLY, None),
+            )
+            self.assertEqual(
+                libc_dangling.bound_resolv_contents,
+                [(str(stub_resolv.resolve()), "nameserver 192.168.105.1\noptions edns0\n", 0o644)],
+            )
+            self.assertEqual(list(stage_parent.iterdir()), [])
+
+            # 3. Missing non-symlink /etc/resolv.conf materializes 0-byte /etc/resolv.conf mountpoint and binds.
+            etc_resolv.unlink()
+            libc_missing = RecordingResolvLibc(stage_parent)
+            ok_missing = ns.mount_resolv_isolation(
+                libc_missing,
+                "192.168.105.1",
+                etc_resolv=etc_resolv,
+                stage_parent=stage_parent,
+            )
+            self.assertTrue(ok_missing)
+            self.assertTrue(etc_resolv.is_file() and not etc_resolv.is_symlink())
+            self.assertEqual(etc_resolv.read_bytes(), b"")
+            self.assertEqual(libc_missing.mounts[1][1], os.fsencode(etc_resolv.resolve()))
+            self.assertEqual(list(stage_parent.iterdir()), [])
+
+            # 3. Invalid gateway or None libc degrades gracefully without touching mounts.
+            libc_invalid = RecordingResolvLibc(stage_parent)
+            self.assertFalse(
+                ns.mount_resolv_isolation(
+                    libc_invalid,
+                    "192.168.105.1\nnameserver 8.8.8.8",
+                    etc_resolv=etc_resolv,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertFalse(
+                ns.mount_resolv_isolation(
+                    None,
+                    "192.168.105.1",
+                    etc_resolv=etc_resolv,
+                    stage_parent=stage_parent,
+                )
+            )
+            self.assertEqual(libc_invalid.mounts, [])
+
+    def test_enter_account_netns_uses_neutral_ws_prefix(self):
+        ns = load_ns_module()
+        src_text = (HERE / "ws-account-ns.py").read_text(encoding="utf-8")
+        # Guest anti-fingerprinting: never include forbidden product prefixes.
+        for forbidden in ("lady" + "box", "lb" + "-"):
+            self.assertNotIn(forbidden, src_text.lower())
+
+        acct = "a" * 24
+        entry = {"ip": "192.168.105.100", "gateway": "192.168.105.1", "timezone": "", "locale": ""}
+        recorded_cmds: list[list[str]] = []
+        opened_paths: list[str] = []
+        setns_calls: list[tuple[int, int]] = []
+
+        class NetnsLibc:
+            def setns(self, fd, nstype):
+                setns_calls.append((fd, nstype))
+                return 0
+
+        def fake_run(cmd, **_kwargs):
+            recorded_cmds.append(list(cmd))
+            res = mock.Mock()
+            res.returncode = 0
+            res.stdout = "default via 192.168.105.1 dev eth0\n"
+            return res
+
+        def fake_open(path, _flags):
+            opened_paths.append(os.fsdecode(path))
+            return 99
+
+        with (
+            mock.patch.object(ns.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(ns.os, "open", side_effect=fake_open),
+            mock.patch.object(ns.os, "close"),
+            mock.patch.object(ns.Path, "exists", return_value=False),
+        ):
+            entered = ns.enter_account_netns(NetnsLibc(), acct, entry=entry)
+
+        self.assertTrue(entered)
+        self.assertFalse(ns.enter_account_netns(NetnsLibc(), acct, entry=None))
+        add_cmds = [cmd for cmd in recorded_cmds if len(cmd) >= 4 and cmd[1:3] == ["netns", "add"]]
+        self.assertEqual(len(add_cmds), 1)
+        ns_name = add_cmds[0][3]
+        self.assertTrue(ns_name.startswith("ws-"))
+        self.assertEqual(opened_paths, [f"/run/netns/{ns_name}"])
+        self.assertEqual(setns_calls, [(99, ns.CLONE_NEWNET)])
+
 
 if __name__ == "__main__":
     unittest.main()

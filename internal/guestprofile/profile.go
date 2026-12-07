@@ -15,7 +15,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+	"github.com/sylvinus/agent-vm/internal/guestidentity"
 	"github.com/sylvinus/agent-vm/internal/host"
 )
 
@@ -144,25 +144,12 @@ func randomText(n int) (string, error) {
 	return string(b), nil
 }
 
-func normalizePlatform(platform string) string {
-	switch platform {
-	case "darwin", "windows", "linux":
-		return platform
-	default:
-		return "linux"
-	}
-}
-
 func New(o Options) (*Profile, error) {
-	return NewForPlatform(o, "linux")
-}
-
-func NewForPlatform(o Options, platform string) (*Profile, error) {
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
 	if o.Hostname == "" {
-		i, e := guestidentity.NewForOS(normalizePlatform(platform))
+		i, e := guestidentity.NewForOS("linux")
 		if e != nil {
 			return nil, e
 		}
@@ -294,17 +281,12 @@ func Load(directory string) (*Profile, error) {
 	return &p, p.Validate()
 }
 
-// Create never overwrites an existing profile, including after a failed install.
+// Create generates a Linux guest profile once and never overwrites an existing one.
 func Create(directory string, o Options) (*Profile, error) {
-	return CreateForPlatform(directory, o, "linux")
-}
-
-// CreateForPlatform generates a platform-appropriate guest profile once.
-func CreateForPlatform(directory string, o Options, platform string) (*Profile, error) {
 	if p, e := Load(directory); e != nil || p != nil {
 		return p, e
 	}
-	p, e := NewForPlatform(o, platform)
+	p, e := New(o)
 	if e != nil {
 		return nil, e
 	}
@@ -341,6 +323,11 @@ func CreateForPlatform(directory string, o Options, platform string) (*Profile, 
 		return nil, err
 	}
 	return p, nil
+}
+
+// CreateForPlatform is a Linux-only compatibility wrapper over Create.
+func CreateForPlatform(directory string, o Options, _ string) (*Profile, error) {
+	return Create(directory, o)
 }
 
 // RuntimeConfig is the structured JSON schema written to /etc/workbench/profile.json

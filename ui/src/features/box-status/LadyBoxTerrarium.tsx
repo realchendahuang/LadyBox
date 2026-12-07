@@ -1,20 +1,19 @@
-import {
-  Cpu,
-  Folder,
-  Globe2,
-  HardDrive,
-  Plus,
-  RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
-  Shuffle,
-} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Cpu, Globe2, HardDrive, Plus, RotateCcw, Shuffle } from "lucide-react";
 import { useAnimate, useMotionValue, useSpring, useTransform } from "motion/react";
-import { type MouseEvent, useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { queryKeys } from "../../api/query-client";
+import { ToneFluidPill, ToneFluidToolbar, ToneLiquidLayer } from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
-import { type ProjectGroup, projectName } from "../../stores";
+import { useActiveQueryClient } from "../../panel-helpers";
+import { type ProjectGroup, projectName, useAppearanceStore } from "../../stores";
+import type { ProxyState } from "../../types/workbench";
+import type { ClaudeProvidersState } from "../providers/types";
+import { type BoxTimePhase, getBoxTimePhase, getBoxWhisper } from "./boxAmbiance";
 import { selectSpriteImage } from "./boxAssets";
+import { LADY_BOX_PROPS } from "./boxPropsAssets";
+import { playBoxSound } from "./boxSound";
 import {
   type DerivedBoxState,
   isPlayfulPose,
@@ -48,12 +47,24 @@ export interface LadyBoxTerrariumProps {
   hideMicroBar?: boolean;
   /** Whether a custom model provider bridge is actively serving the environment offline. */
   bridgeActive?: boolean;
+  /** Suppresses live proxy/provider metadata when simulating system moods on BoxStatusPage. */
+  previewingMood?: boolean;
+  /** Optional selected proxy exit node name (falls back to React Query proxy cache). */
+  selectedProxyNode?: string;
+  /** Optional local proxy listen port (falls back to React Query proxy cache). */
+  proxyPort?: number;
+  /** True while the user is dragging a Finder folder over the drop target to authorize it. */
+  dragProjectHover?: boolean;
   onAddProject?: () => void;
   onSelectProject?: (path: string) => void;
   onOpenSafety?: () => void;
   onOpenNetwork?: () => void;
   onOpenResources?: () => void;
   onOpenBrowser?: () => void;
+  /** Optional wake-and-boot action triggered directly by tapping the sleeping character. */
+  onWakeStart?: () => void;
+  /** Disables the tap-to-wake trigger while busy or disconnected. */
+  wakeDisabled?: boolean;
 }
 
 interface RippleBurst {
@@ -61,15 +72,63 @@ interface RippleBurst {
   x: number;
   y: number;
   sparks: readonly { id: number; dx: number; dy: number; color: string; symbol: string }[];
+  stickers: readonly {
+    id: number;
+    dx: number;
+    dy: number;
+    rot: number;
+    size: number;
+    src: string;
+  }[];
 }
 
 const SPARK_PALETTE = [
-  "var(--claude-clay)",
-  "var(--claude-clay-hover)",
-  "var(--claude-mineral)",
-  "var(--claude-sky)",
+  "var(--tone-accent)",
+  "var(--tone-accent-hover)",
+  "var(--tone-success)",
+  "var(--tone-info)",
 ] as const;
 const SPARK_SYMBOLS = ["✦", "✿", "✧", "·"] as const;
+const TAP_STICKER_POOL = [LADY_BOX_PROPS.stickerEnvelope, LADY_BOX_PROPS.stickerMarigold] as const;
+
+const NIGHT_FIREFLIES = [
+  { id: "ff1", left: "16%", top: "24%", delay: 0, duration: 4.8 },
+  { id: "ff2", left: "82%", top: "30%", delay: 1.4, duration: 5.4 },
+  { id: "ff3", left: "74%", top: "66%", delay: 0.7, duration: 4.3 },
+] as const;
+const OPAQUE_HEX_NODE_ID_RE = /^[0-9a-f]{16,}$/i;
+
+/**
+ * Resolves `proxy.selected` (which may be a 24-char hex node ID from `/api/proxy`)
+ * against `proxy.sources[].nodes[]` to surface the human-readable node name,
+ * falling back to `已选代理节点` rather than exposing raw hex hashes.
+ */
+export function resolveSelectedProxyNodeLabel(
+  proxy?: ProxyState | null,
+  overrideLabel?: string,
+): string {
+  const candidate = (overrideLabel ?? proxy?.selected ?? "").trim();
+  if (!candidate) return "";
+
+  const rawSources = Array.isArray(proxy?.sources) ? proxy.sources : [];
+  for (const source of rawSources) {
+    if (!source || typeof source !== "object") continue;
+    const nodes = Array.isArray((source as { nodes?: unknown }).nodes)
+      ? ((source as { nodes: Array<{ id?: string; name?: string }> }).nodes ?? [])
+      : [];
+    const matched = nodes.find((node) => node?.id === candidate);
+    const resolvedName = matched?.name?.trim();
+    if (resolvedName) return resolvedName;
+  }
+
+  if (OPAQUE_HEX_NODE_ID_RE.test(candidate)) {
+    const routeName = Array.isArray(proxy?.route) ? String(proxy.route[0] ?? "").trim() : "";
+    if (routeName && !OPAQUE_HEX_NODE_ID_RE.test(routeName)) return routeName;
+    return "已选代理节点";
+  }
+
+  return candidate;
+}
 
 interface AmbientParticleSpec {
   id: string;
@@ -93,7 +152,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "20%",
           top: "30%",
           size: 11,
-          color: "var(--claude-clay)",
+          color: "var(--tone-accent)",
           symbol: "·",
           driftY: -22,
           driftX: -6,
@@ -105,7 +164,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "28%",
           top: "21%",
           size: 13,
-          color: "var(--claude-clay-hover)",
+          color: "var(--tone-ink-muted)",
           symbol: "✧",
           driftY: -28,
           driftX: 5,
@@ -117,7 +176,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "78%",
           top: "26%",
           size: 9,
-          color: "var(--claude-gray-400)",
+          color: "var(--tone-ink-faint)",
           symbol: "✦",
           driftY: -15,
           driftX: 4,
@@ -132,7 +191,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "14%",
           top: "52%",
           size: 8,
-          color: "var(--claude-clay)",
+          color: "var(--tone-accent)",
           symbol: "✦",
           driftY: -28,
           driftX: -4,
@@ -144,7 +203,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "84%",
           top: "46%",
           size: 9,
-          color: "var(--claude-sky)",
+          color: "var(--tone-info)",
           symbol: "◇",
           driftY: -26,
           driftX: 6,
@@ -156,7 +215,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "76%",
           top: "28%",
           size: 8,
-          color: "var(--claude-mineral)",
+          color: "var(--tone-success)",
           symbol: "✧",
           driftY: -22,
           driftX: -4,
@@ -173,7 +232,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "18%",
           top: "20%",
           size: 10,
-          color: "var(--claude-clay)",
+          color: "var(--tone-accent)",
           symbol: "✿",
           driftY: 22,
           driftX: 8,
@@ -185,7 +244,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "80%",
           top: "26%",
           size: 9,
-          color: "var(--claude-mineral)",
+          color: "var(--tone-success)",
           symbol: "✦",
           driftY: -16,
           driftX: -5,
@@ -197,7 +256,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "24%",
           top: "64%",
           size: 8,
-          color: "var(--claude-clay-hover)",
+          color: "var(--tone-info)",
           symbol: "✧",
           driftY: -18,
           driftX: 5,
@@ -212,7 +271,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "16%",
           top: "24%",
           size: 10,
-          color: "var(--claude-clay)",
+          color: "var(--tone-accent)",
           symbol: "✿",
           driftY: 28,
           driftX: 10,
@@ -224,7 +283,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "82%",
           top: "20%",
           size: 10,
-          color: "var(--claude-mineral)",
+          color: "var(--tone-success)",
           symbol: "✦",
           driftY: 26,
           driftX: -10,
@@ -236,7 +295,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "50%",
           top: "14%",
           size: 9,
-          color: "var(--claude-clay-hover)",
+          color: "var(--tone-info)",
           symbol: "✧",
           driftY: 20,
           driftX: 4,
@@ -252,7 +311,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "44%",
           top: "52%",
           size: 10,
-          color: "var(--claude-clay)",
+          color: "var(--tone-warning)",
           symbol: "∿",
           driftY: -28,
           driftX: -4,
@@ -264,7 +323,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "54%",
           top: "48%",
           size: 9,
-          color: "var(--claude-gray-400)",
+          color: "var(--tone-ink-faint)",
           symbol: "∿",
           driftY: -32,
           driftX: 5,
@@ -281,7 +340,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "18%",
           top: "36%",
           size: 9,
-          color: "var(--claude-mineral)",
+          color: "var(--tone-success)",
           symbol: "✦",
           driftY: -18,
           driftX: 5,
@@ -293,7 +352,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "80%",
           top: "40%",
           size: 8,
-          color: "var(--claude-sky)",
+          color: "var(--tone-info)",
           symbol: "✧",
           driftY: -22,
           driftX: -5,
@@ -308,7 +367,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "16%",
           top: "48%",
           size: 10,
-          color: "var(--claude-clay-hover)",
+          color: "var(--tone-warning)",
           symbol: "✦",
           driftY: -36,
           driftX: -8,
@@ -320,7 +379,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "82%",
           top: "44%",
           size: 10,
-          color: "var(--claude-error)",
+          color: "var(--tone-danger)",
           symbol: "✧",
           driftY: -34,
           driftX: 8,
@@ -336,7 +395,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "20%",
           top: "56%",
           size: 9,
-          color: "var(--claude-clay)",
+          color: "var(--tone-accent)",
           symbol: "✦",
           driftY: -28,
           driftX: 7,
@@ -348,7 +407,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "78%",
           top: "54%",
           size: 9,
-          color: "var(--claude-sky)",
+          color: "var(--tone-info)",
           symbol: "✧",
           driftY: -30,
           driftX: -7,
@@ -363,7 +422,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "22%",
           top: "34%",
           size: 9,
-          color: "var(--claude-error)",
+          color: "var(--tone-danger)",
           symbol: "✧",
           driftY: -16,
           driftX: -4,
@@ -375,7 +434,7 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
           left: "76%",
           top: "36%",
           size: 8,
-          color: "var(--claude-clay)",
+          color: "var(--tone-warning)",
           symbol: "✦",
           driftY: -16,
           driftX: 4,
@@ -387,9 +446,9 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
 }
 
 /**
- * Symmetric, calm architectural Glass Box stage aligned with Claude's warm parchment/charcoal
- * surface grammar: equal-height flanking slot cards, clean frameless display dome with
- * magnetic 3D tilt, 15 looping transparent animated sprites, and restrained semantic conduits.
+ * Symmetric, calm architectural Glass Box stage aligned with Dahuang UI v10.0 opaque neutral
+ * content planes: equal-height flanking slot cards, clean display dome with magnetic 3D tilt,
+ * 15 looping transparent animated sprites, and restrained semantic conduits.
  */
 export function LadyBoxTerrarium({
   derived,
@@ -407,20 +466,53 @@ export function LadyBoxTerrarium({
   previewLabel,
   hideMicroBar = false,
   bridgeActive = false,
+  previewingMood = false,
+  selectedProxyNode,
+  proxyPort,
+  dragProjectHover = false,
   onAddProject,
   onSelectProject,
   onOpenSafety,
   onOpenNetwork,
   onOpenResources,
   onOpenBrowser,
+  onWakeStart,
+  wakeDisabled = false,
 }: LadyBoxTerrariumProps) {
+  const activeQueryClient = useActiveQueryClient();
+  const { data: cachedProxy } = useQuery<ProxyState | null>(
+    {
+      queryKey: queryKeys.proxy(),
+      queryFn: async () => null,
+      enabled: false,
+    },
+    activeQueryClient,
+  );
+  const { data: cachedProviders } = useQuery<ClaudeProvidersState | null>(
+    {
+      queryKey: queryKeys.providers.list(),
+      queryFn: async () => null,
+      enabled: false,
+    },
+    activeQueryClient,
+  );
+  const soundEffects = useAppearanceStore((state) => state.appearance.soundEffects);
   const [tapCount, setTapCount] = useState(0);
   const [tapPose, setTapPose] = useState<LadyBoxPlayfulPose | null>(null);
   const [pinnedPose, setPinnedPose] = useState<LadyBoxPlayfulPose | null>(null);
   const [burst, setBurst] = useState<RippleBurst | null>(null);
+  const [timePhase, setTimePhase] = useState<BoxTimePhase>(() => getBoxTimePhase());
   const [capsuleScope, animateCapsule] = useAnimate<HTMLButtonElement>();
+  const prevAirlockHealthyRef = useRef<boolean | null>(null);
 
   const effectiveAnimate = animateSprites && visible;
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    setTimePhase(getBoxTimePhase());
+    const timer = window.setInterval(() => setTimePhase(getBoxTimePhase()), 5 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [visible]);
 
   const triggerCapsuleBump = () => {
     if (!effectiveAnimate || !capsuleScope.current) return;
@@ -447,8 +539,6 @@ export function LadyBoxTerrarium({
   const rotateX = useTransform(smoothY, [-0.5, 0.5], [4.5, -4.5]);
   const spriteParallaxX = useTransform(smoothX, [-0.5, 0.5], [-3, 3]);
   const spriteParallaxY = useTransform(smoothY, [-0.5, 0.5], [-2.5, 2.5]);
-  const glareX = useTransform(smoothX, [-0.5, 0.5], [-20, 20]);
-  const glareY = useTransform(smoothY, [-0.5, 0.5], [-14, 14]);
 
   useEffect(() => {
     if (!effectiveAnimate) {
@@ -463,13 +553,15 @@ export function LadyBoxTerrarium({
     return () => window.clearTimeout(timer);
   }, [tapPose]);
 
-  const activeSpriteId: LadyBoxSpriteId = spriteOverride ?? pinnedPose ?? tapPose ?? derived.mood;
+  const activeSpriteId: LadyBoxSpriteId =
+    spriteOverride ?? (dragProjectHover ? "peeking" : (pinnedPose ?? tapPose ?? derived.mood));
   const activeAuraColor = isPlayfulPose(activeSpriteId)
     ? LADY_BOX_PLAYFUL_META[activeSpriteId].auraColor
     : derived.meta.auraColor;
   const activeSpriteLabel = isPlayfulPose(activeSpriteId)
     ? LADY_BOX_PLAYFUL_META[activeSpriteId].label
     : derived.meta.label;
+  const activeWhisper = getBoxWhisper(activeSpriteId, timePhase, { dragHover: dragProjectHover });
 
   const spriteSrc = selectSpriteImage(activeSpriteId, { animated: effectiveAnimate });
   const ambientParticles = getAmbientParticles(activeSpriteId);
@@ -489,13 +581,42 @@ export function LadyBoxTerrarium({
     pointerY.set(0);
   };
 
+  const wakeMode = Boolean(!derived.running && derived.mood === "sleeping" && onWakeStart);
+
   const handleTapGlass = (event: MouseEvent<HTMLButtonElement>) => {
+    if (wakeMode) {
+      if (wakeDisabled) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const x = Math.max(16, Math.min(rect.width - 16, event.clientX - rect.left));
+      const y = Math.max(16, Math.min(rect.height - 16, event.clientY - rect.top));
+      const nextTap = tapCount + 1;
+      setTapCount(nextTap);
+      triggerCapsuleBump();
+      playBoxSound("lantern", soundEffects);
+      if (effectiveAnimate) {
+        const sparks = Array.from({ length: 6 }, (_, idx) => {
+          const angle = (Math.PI * 2 * idx) / 6 - Math.PI / 2;
+          return {
+            id: idx,
+            dx: Math.round(Math.cos(angle) * 38),
+            dy: Math.round(Math.sin(angle) * 38) - 10,
+            color: SPARK_PALETTE[idx % SPARK_PALETTE.length] ?? "var(--tone-accent)",
+            symbol: SPARK_SYMBOLS[idx % SPARK_SYMBOLS.length] ?? "✦",
+          };
+        });
+        setBurst({ id: nextTap, x, y, sparks, stickers: [] });
+      }
+      onWakeStart?.();
+      return;
+    }
+
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.max(16, Math.min(rect.width - 16, event.clientX - rect.left));
     const y = Math.max(16, Math.min(rect.height - 16, event.clientY - rect.top));
     const nextTap = tapCount + 1;
     setTapCount(nextTap);
     triggerCapsuleBump();
+    playBoxSound(nextTap % 5 === 0 ? "combo" : "tap", soundEffects);
 
     const nextPose = pickTapPose(nextTap);
     if (!spriteOverride) {
@@ -513,11 +634,27 @@ export function LadyBoxTerrarium({
           id: idx,
           dx: Math.round(Math.cos(angle) * dist),
           dy: Math.round(Math.sin(angle) * dist) - 10,
-          color: SPARK_PALETTE[(idx + nextTap) % SPARK_PALETTE.length] ?? "var(--claude-clay)",
+          color: SPARK_PALETTE[(idx + nextTap) % SPARK_PALETTE.length] ?? "var(--tone-accent)",
           symbol: SPARK_SYMBOLS[(idx + nextTap) % SPARK_SYMBOLS.length] ?? "✦",
         };
       });
-      setBurst({ id: nextTap, x, y, sparks });
+      const stickerCount = isCombo ? 4 : 2;
+      const stickers = Array.from({ length: stickerCount }, (_, idx) => {
+        const spread = isCombo ? [-46, -18, 18, 46] : [-26, 26];
+        const lift = isCombo ? [-48, -62, -60, -46] : [-42, -36];
+        const rot = isCombo ? [-18, -8, 10, 20] : [-14, 14];
+        return {
+          id: idx,
+          dx: spread[idx] ?? 0,
+          dy: lift[idx] ?? -40,
+          rot: rot[idx] ?? 0,
+          size: isCombo ? 26 : 22,
+          src:
+            TAP_STICKER_POOL[(idx + nextTap) % TAP_STICKER_POOL.length] ??
+            LADY_BOX_PROPS.stickerMarigold,
+        };
+      });
+      setBurst({ id: nextTap, x, y, sparks, stickers });
     } else {
       setBurst(null);
     }
@@ -534,6 +671,13 @@ export function LadyBoxTerrarium({
 
   const isFlowActive = derived.meta.valveOpen && derived.running;
   const isAirlockHealthy = isFlowActive || (bridgeActive && derived.running);
+
+  useEffect(() => {
+    const prev = prevAirlockHealthyRef.current;
+    prevAirlockHealthyRef.current = isAirlockHealthy;
+    if (prev === null || prev === isAirlockHealthy || previewingMood) return;
+    playBoxSound(isAirlockHealthy ? "lantern" : "seal", soundEffects);
+  }, [isAirlockHealthy, previewingMood, soundEffects]);
   const isAirlockFault =
     derived.mood === "recovery" ||
     (derived.mood === "locked" &&
@@ -550,127 +694,204 @@ export function LadyBoxTerrarium({
     !hideMicroBar && derived.running && browserTabCount > 0 && Boolean(onOpenBrowser);
 
   const airlockStrokeColor = isAirlockHealthy
-    ? "var(--success)"
+    ? "var(--tone-success)"
     : derived.meta.scanning
-      ? "var(--accent)"
+      ? "var(--tone-accent)"
       : isAirlockFault
-        ? "var(--danger)"
-        : "var(--inactive)";
+        ? "var(--tone-danger)"
+        : "var(--tone-border-strong)";
+
+  const effectiveSelectedNode = previewingMood
+    ? ""
+    : resolveSelectedProxyNodeLabel(cachedProxy, selectedProxyNode);
+  const rawProxyPort =
+    proxyPort ??
+    (typeof cachedProxy?.port === "number" && cachedProxy.port > 0 ? cachedProxy.port : undefined);
+  const activeCachedProvider =
+    cachedProviders?.active_mode === "provider"
+      ? (cachedProviders.providers.find((item) => item.id === cachedProviders.active_provider_id) ??
+        null)
+      : null;
+  const cachedProviderName = activeCachedProvider?.name?.trim() || "";
+  const cachedProviderModel = activeCachedProvider?.default_model?.trim() || "";
+
+  const proxyStatusDotClass = isAirlockHealthy
+    ? "bg-[var(--tone-success)]"
+    : derived.meta.scanning
+      ? "bg-[var(--tone-accent)]"
+      : isAirlockFault
+        ? "bg-[var(--tone-danger)]"
+        : "bg-[var(--tone-ink-faint)]";
+
+  let secondaryLeftLabel = "";
+  let secondaryRightLabel = "";
+  if (effectiveSelectedNode) {
+    secondaryLeftLabel =
+      effectiveSelectedNode === "已选代理节点"
+        ? effectiveSelectedNode
+        : `节点 · ${effectiveSelectedNode}`;
+    secondaryRightLabel = rawProxyPort ? `:${rawProxyPort}` : "";
+  } else if (bridgeActive) {
+    secondaryLeftLabel =
+      cachedProviderName && !derived.exitRegionLabel.includes(cachedProviderName)
+        ? `桥接 · ${cachedProviderName}`
+        : cachedProviderModel || "本机模型桥接";
+    secondaryRightLabel = "零直连";
+  } else if (derived.meta.valveOpen) {
+    secondaryLeftLabel = "全局代理转发";
+    secondaryRightLabel = "零直连";
+  } else {
+    secondaryLeftLabel = "零直连隔离";
+    secondaryRightLabel = "未选节点";
+  }
 
   return (
     <section
-      className={`ladybox-terrarium w-full relative isolate overflow-hidden rounded-xl border border-ds-card-border bg-ds-card ${
-        compact ? "px-6 py-7 sm:px-7 sm:py-8" : "px-7 py-8 sm:px-9 sm:py-9"
+      className={`ladybox-terrarium w-full relative isolate bg-transparent border-0 shadow-none overflow-visible ${
+        compact ? "px-1 py-2 sm:px-2 sm:py-3" : "px-2 py-3 sm:px-4 sm:py-4"
       }`}
       aria-label="LadyBox 隔离环境实时状态视窗"
       data-box-mood={derived.mood}
       data-box-sprite={activeSpriteId}
     >
-      {/* Whisper-quiet warm atmospheric focal wash behind the central display dome */}
+      {/* Whisper-soft monochrome grounding vignette behind the character stage */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 transition-colors duration-700"
+        className="pointer-events-none absolute -inset-6 -z-10 transition-colors duration-700"
         style={{
           background:
-            "radial-gradient(ellipse 46% 56% at 50% 48%, color-mix(in srgb, var(--box-aura) 9%, transparent) 0%, transparent 74%)",
+            "radial-gradient(ellipse 36% 44% at 50% 48%, color-mix(in srgb, var(--box-aura) 5%, transparent) 0%, transparent 70%)",
           ["--box-aura" as string]: activeAuraColor,
         }}
       />
 
       {previewActive && (
         <div className="flex justify-center mb-4">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-ds-card-border bg-paper text-xs font-medium text-strong">
-            <WarmRayMark size={12} className="text-accent" />
-            <span>状态预览：{previewLabel || activeSpriteLabel}</span>
-          </span>
+          <ToneFluidPill
+            as="span"
+            surface="glass"
+            size="sm"
+            icon={<WarmRayMark size={12} className="text-[var(--tone-accent)]" />}
+          >
+            状态预览：{previewLabel || activeSpriteLabel}
+          </ToneFluidPill>
         </div>
       )}
 
-      {/* Strictly vertically centered 3-column physical topology: Authorized Projects — Environment Stage — Network Proxy */}
+      {/* Strictly vertically centered 3-column physical topology: Authorized Projects — Borderless Hero — Network Proxy */}
       <div
         className={`grid items-center ${
           compact
-            ? "grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-4"
-            : "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-5"
+            ? "grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3.5"
+            : "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-4"
         }`}
       >
-        {/* LEFT: Controlled Project Slot */}
+        {/* LEFT: Controlled Project Slot — Physical WebGL2 Liquid Glass Focal Card */}
         <div
           className={`flex items-center gap-2 min-w-0 order-2 ${compact ? "md:order-1" : "lg:order-1"}`}
         >
-          <div className="flex-1 min-w-0 min-h-[124px] rounded-lg border border-ds-card-border bg-paper dark:bg-chrome-dark px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors duration-[60ms] hover:border-[var(--claude-border-strong)]">
-            <div className="flex items-center justify-between gap-2 min-h-6">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-strong truncate">
-                <Folder
-                  size={14}
-                  strokeWidth={1.65}
-                  className="text-accent shrink-0"
-                  aria-hidden="true"
-                />
-                <span>已授权项目</span>
-              </span>
-              {onAddProject && (
-                <button
-                  type="button"
-                  className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-sm border border-ds-card-border bg-ds-card text-xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)] shrink-0"
-                  onClick={onAddProject}
-                >
-                  <Plus size={11} strokeWidth={1.65} aria-hidden="true" />
-                  <span>添加项目</span>
-                </button>
+          <div
+            data-drop-active={dragProjectHover ? "true" : undefined}
+            data-tone-glass-host=""
+            data-tone-glass-shadow="css"
+            data-tone-glass-preset="card"
+            className={`tone-glass-vessel tone-hover-card relative overflow-visible flex-1 min-w-0 rounded-[24px] border px-4 py-3.5 transition-[border-color,background-color,box-shadow] duration-150 ${
+              dragProjectHover
+                ? "!border-[var(--tone-accent)] shadow-[0_0_0_2px_var(--tone-ring)]"
+                : ""
+            }`}
+          >
+            <ToneLiquidLayer preset="card" allowNested={true} />
+            <div className="relative z-10 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 min-h-9">
+                <span className="flex items-center gap-2 text-xs font-medium text-strong min-w-0">
+                  <span
+                    className={`inline-flex items-center justify-center w-9 h-9 rounded-[12px] border bg-[var(--tone-bg-surface)]/80 shrink-0 transition-[border-color,box-shadow] duration-150 ${
+                      dragProjectHover
+                        ? "border-[var(--tone-accent)] shadow-[0_0_0_2px_var(--tone-ring)]"
+                        : "border-[var(--tone-border)]"
+                    }`}
+                  >
+                    <img
+                      src={LADY_BOX_PROPS.projectTray}
+                      alt=""
+                      draggable={false}
+                      className={`w-7 h-7 object-contain select-none ${
+                        effectiveAnimate ? "ladybox-sticker-float" : ""
+                      }`}
+                    />
+                  </span>
+                  <span className="whitespace-nowrap truncate">
+                    {dragProjectHover ? "松手投递到盒子里" : "已授权项目"}
+                  </span>
+                </span>
+                {onAddProject && (
+                  <button
+                    type="button"
+                    aria-label="添加项目"
+                    title="添加项目"
+                    className="dh-press inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)]/85 hover:bg-[var(--tone-bg-hover)] text-xs font-medium text-muted hover:text-strong cursor-[var(--control-cursor,default)] shrink-0 transition-colors"
+                    onClick={onAddProject}
+                  >
+                    <Plus size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+                    <span>添加</span>
+                  </button>
+                )}
+              </div>
+
+              {visibleProjects.length > 0 ? (
+                <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
+                  {visibleProjects.map((path) => {
+                    const name = projectName(path, [...projectGroups]);
+                    const termCount = terminalCountsByProject?.get(path) ?? 0;
+                    return (
+                      <li key={path}>
+                        <button
+                          type="button"
+                          className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 hover:bg-[var(--tone-bg-surface)] text-left text-xs text-ink cursor-[var(--control-cursor,default)] min-w-0 transition-colors duration-[60ms]"
+                          title={path}
+                          onClick={() => onSelectProject?.(path)}
+                        >
+                          <span
+                            className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--tone-accent)] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate flex-1">{name}</span>
+                          {termCount > 0 && (
+                            <span className="text-2xs text-muted font-sans tone-tabular tabular-nums shrink-0">
+                              {termCount}T
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {overflowProjects > 0 && (
+                    <li className="text-xs text-muted px-2.5 font-sans tone-tabular tabular-nums">
+                      +{overflowProjects} 个项目
+                    </li>
+                  )}
+                </ul>
+              ) : (
+                <div className="px-2.5 py-1.5 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/70 text-xs text-muted">
+                  暂无项目
+                </div>
               )}
             </div>
-
-            {visibleProjects.length > 0 ? (
-              <ul className="list-none m-0 p-0 flex flex-col gap-1">
-                {visibleProjects.map((path) => {
-                  const name = projectName(path, [...projectGroups]);
-                  const termCount = terminalCountsByProject?.get(path) ?? 0;
-                  return (
-                    <li key={path}>
-                      <button
-                        type="button"
-                        className="w-full flex items-center gap-1.5 px-2 py-1 rounded-sm bg-ds-card/70 hover:bg-hover text-left text-xs text-ink cursor-[var(--control-cursor,default)] min-w-0 border-0 transition-colors duration-[60ms]"
-                        title={path}
-                        onClick={() => onSelectProject?.(path)}
-                      >
-                        <span
-                          className="inline-block w-1.5 h-1.5 rounded-full bg-accent shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate flex-1">{name}</span>
-                        {termCount > 0 && (
-                          <span className="text-2xs text-muted font-mono tabular-nums shrink-0">
-                            {termCount}T
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-                {overflowProjects > 0 && (
-                  <li className="text-xs text-muted px-2 tabular-nums">
-                    +{overflowProjects} 个项目
-                  </li>
-                )}
-              </ul>
-            ) : (
-              <div className="text-xs text-muted">暂无项目</div>
-            )}
           </div>
 
           <svg
             aria-hidden="true"
             viewBox="0 0 44 40"
-            className={`hidden ${compact ? "md:block" : "lg:block"} w-10 h-10 shrink-0 overflow-visible`}
+            className={`hidden ${compact ? "md:block" : "lg:block"} w-9 h-9 shrink-0 overflow-visible`}
           >
             <line
               x1="0"
               y1="20"
               x2="44"
               y2="20"
-              stroke="var(--line)"
-              strokeWidth="2.2"
+              stroke="var(--tone-border)"
+              strokeWidth="1.5"
               strokeLinecap="round"
             />
             <line
@@ -678,8 +899,8 @@ export function LadyBoxTerrarium({
               y1="20"
               x2="44"
               y2="20"
-              stroke={isMailFlowActive ? "var(--accent)" : "var(--inactive)"}
-              strokeWidth="1.6"
+              stroke={isMailFlowActive ? "var(--tone-accent)" : "var(--tone-border-strong)"}
+              strokeWidth="1.35"
               strokeDasharray={isMailFlowActive ? "4 5" : "2 5"}
               strokeLinecap="round"
               className={isMailFlowActive && effectiveAnimate ? "ladybox-pipe-flow" : "opacity-50"}
@@ -687,8 +908,8 @@ export function LadyBoxTerrarium({
             {isMailFlowActive && effectiveAnimate && (
               <m.circle
                 cy="20"
-                r="2.8"
-                fill="var(--accent)"
+                r="2.4"
+                fill="var(--tone-accent)"
                 initial={{ cx: 4, opacity: 0 }}
                 animate={{ cx: [4, 38], opacity: [0, 1, 1, 0] }}
                 transition={{ duration: 1.9, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
@@ -697,13 +918,13 @@ export function LadyBoxTerrarium({
             <circle
               cx="40"
               cy="20"
-              r="2.8"
-              fill={isMailFlowActive ? "var(--accent)" : "var(--claude-border-strong)"}
+              r="2.3"
+              fill={isMailFlowActive ? "var(--tone-accent)" : "var(--tone-border-strong)"}
             />
           </svg>
         </div>
 
-        {/* CENTER: Clean Warm Parchment/Charcoal Glass Showcase Frame (Zero Dark Pedestal) */}
+        {/* CENTER: Borderless Floating Character Centerpiece */}
         <div
           className={`relative flex flex-col items-center justify-center order-1 ${compact ? "md:order-2" : "lg:order-2"}`}
           style={{ perspective: 900 }}
@@ -711,6 +932,7 @@ export function LadyBoxTerrarium({
           <m.button
             ref={capsuleScope}
             type="button"
+            disabled={wakeMode && wakeDisabled}
             onClick={handleTapGlass}
             onMouseMove={handleCapsuleMove}
             onMouseLeave={handleCapsuleLeave}
@@ -718,57 +940,62 @@ export function LadyBoxTerrarium({
             style={
               effectiveAnimate ? { rotateX, rotateY, transformStyle: "preserve-3d" } : undefined
             }
-            aria-label={`当前状态：${derived.meta.label}`}
-            className={`group relative flex items-center justify-center border-0 bg-transparent p-0 cursor-[var(--control-cursor,default)] focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-4 rounded-xl ${
-              compact ? "w-[224px] h-[228px]" : "w-[254px] h-[258px]"
+            aria-label={wakeMode ? "启动隔离环境" : `当前状态：${derived.meta.label}`}
+            title={wakeMode ? "轻点唤醒并启动隔离环境" : undefined}
+            className={`group relative flex items-center justify-center border-0 bg-transparent p-0 overflow-visible ${
+              wakeMode && !wakeDisabled
+                ? "cursor-pointer"
+                : "cursor-[var(--control-cursor,default)]"
+            } disabled:opacity-65 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)] rounded-full ${
+              compact ? "w-[264px] h-[272px]" : "w-[288px] h-[296px]"
             }`}
           >
-            {/* Restrained warm mood aura behind the display frame */}
+            {/* Soft organic radial aura behind the character */}
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute -inset-3 rounded-xl blur-2xl transition-colors duration-700 ${
-                effectiveAnimate ? "ladybox-aura-breathe" : "opacity-15"
-              }`}
+              className={`pointer-events-none absolute inset-2 rounded-full blur-2xl transition-opacity duration-500 ${
+                effectiveAnimate ? "ladybox-aura-breathe" : "opacity-20"
+              } ${wakeMode ? "group-hover:opacity-75" : ""}`}
               style={{
-                background: `radial-gradient(circle, ${activeAuraColor} 0%, transparent 72%)`,
+                background: `radial-gradient(circle, color-mix(in srgb, ${activeAuraColor} 32%, transparent) 0%, transparent 70%)`,
               }}
             />
 
-            {/* Pure stepped stone glass frame with warm dark-mode contour backlight */}
-            <div className="relative w-full h-full rounded-xl overflow-hidden border border-[var(--claude-border-strong)] bg-[var(--claude-bg-elevated)] dark:bg-chrome shadow-[inset_0_1px_0_rgba(255,255,255,0.75),var(--claude-shadow-stage)] dark:shadow-[inset_0_1px_0_rgba(250,249,245,0.08),var(--claude-shadow-stage)]">
-              {/* Whisper-soft inner warm surface tint */}
+            <div className="relative w-full h-full overflow-visible bg-transparent border-0 shadow-none">
+              {/* Dark-mode subtle radial backlight lifting the dark dress silhouette off #09090B */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 transition-colors duration-700"
-                style={{
-                  background: `radial-gradient(circle at 50% 44%, color-mix(in srgb, ${activeAuraColor} 9%, transparent) 0%, transparent 70%)`,
-                }}
-              />
-
-              {/* Dark-mode warm radial backlight lifting the dark dress silhouette off the charcoal surface */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none hidden dark:block absolute inset-0"
+                className="pointer-events-none hidden dark:block absolute inset-3 rounded-full"
                 style={{
                   background:
-                    "radial-gradient(ellipse 68% 62% at 50% 62%, color-mix(in srgb, var(--accent) 18%, var(--paper)) 0%, color-mix(in srgb, var(--paper) 14%, transparent) 46%, transparent 76%)",
+                    "radial-gradient(circle at 50% 54%, color-mix(in srgb, var(--tone-accent) 18%, transparent) 0%, color-mix(in srgb, var(--tone-neutral-0) 6%, transparent) 42%, transparent 72%)",
                 }}
               />
 
-              {/* Pointer-tracking delicate curved top-rim glass sheen */}
-              <m.div
-                aria-hidden="true"
-                style={effectiveAnimate ? { x: glareX, y: glareY } : undefined}
-                className="pointer-events-none absolute -inset-4 z-20"
-              >
-                <div
-                  className="absolute inset-x-4 top-2 h-20 rounded-full blur-md opacity-70 dark:opacity-45"
-                  style={{
-                    background:
-                      "radial-gradient(ellipse 85% 70% at 50% 15%, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 52%, transparent 80%)",
-                  }}
-                />
-              </m.div>
+              {/* Night-time ambient fireflies */}
+              {timePhase === "night" &&
+                effectiveAnimate &&
+                NIGHT_FIREFLIES.map((fly) => (
+                  <m.span
+                    key={fly.id}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute w-1.5 h-1.5 rounded-full z-10"
+                    style={{
+                      left: fly.left,
+                      top: fly.top,
+                      backgroundColor: "var(--tone-warning)",
+                      boxShadow: "0 0 8px var(--tone-warning)",
+                    }}
+                    initial={{ opacity: 0.12, y: 0 }}
+                    animate={{ opacity: [0.12, 0.72, 0.18], y: [0, -7, 0] }}
+                    transition={{
+                      duration: fly.duration,
+                      delay: fly.delay,
+                      repeat: Number.POSITIVE_INFINITY,
+                      ease: "easeInOut",
+                    }}
+                  />
+                ))}
 
               {/* State-specific delicate floating ambient particles */}
               {effectiveAnimate && (
@@ -803,17 +1030,16 @@ export function LadyBoxTerrarium({
                 </div>
               )}
 
-              {/* Scanning light beam for checking / installing / booting */}
+              {/* Soft-edged scanning light beam for checking / installing / booting */}
               {derived.meta.scanning && !isPlayfulPose(activeSpriteId) && effectiveAnimate && (
                 <m.div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-4 h-8 z-20 opacity-55"
+                  className="pointer-events-none absolute inset-x-8 h-7 rounded-full z-20 opacity-55"
                   style={{
-                    background: `linear-gradient(180deg, transparent 0%, ${activeAuraColor}34 50%, transparent 100%)`,
-                    borderTop: `1px solid ${activeAuraColor}72`,
+                    background: `radial-gradient(ellipse at center, color-mix(in srgb, ${activeAuraColor} 24%, transparent) 0%, transparent 72%)`,
                   }}
-                  initial={{ top: "14%" }}
-                  animate={{ top: ["14%", "76%", "14%"] }}
+                  initial={{ top: "18%" }}
+                  animate={{ top: ["18%", "72%", "18%"] }}
                   transition={{
                     duration: 2.8,
                     repeat: Number.POSITIVE_INFINITY,
@@ -822,7 +1048,7 @@ export function LadyBoxTerrarium({
                 />
               )}
 
-              {/* Tap glass ripple + editorial floral burst */}
+              {/* Tap ripple + editorial floral & sticker burst */}
               <AnimatePresence>
                 {effectiveAnimate && burst && (
                   <div
@@ -832,7 +1058,7 @@ export function LadyBoxTerrarium({
                     style={{ left: burst.x, top: burst.y }}
                   >
                     <m.span
-                      className="block rounded-full border-[1.5px] border-[var(--claude-clay)]/70"
+                      className="block rounded-full border-[1.5px] border-[var(--tone-accent)]/70"
                       style={{ width: 14, height: 14, marginLeft: -7, marginTop: -7 }}
                       initial={{ scale: 0.35, opacity: 0.85 }}
                       animate={{ scale: 5.2, opacity: 0 }}
@@ -857,24 +1083,44 @@ export function LadyBoxTerrarium({
                         {sp.symbol}
                       </m.span>
                     ))}
+                    {burst.stickers.map((st) => (
+                      <m.img
+                        key={`st-${st.id}`}
+                        src={st.src}
+                        alt=""
+                        draggable={false}
+                        className="absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 object-contain select-none"
+                        style={{ width: st.size, height: st.size }}
+                        initial={{ x: 0, y: 0, scale: 0.35, rotate: 0, opacity: 0 }}
+                        animate={{
+                          x: st.dx,
+                          y: st.dy,
+                          scale: [0.4, 1.12, 0.92],
+                          rotate: st.rot,
+                          opacity: [0, 1, 1, 0],
+                        }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.82, ease: MOTION_EASE }}
+                      />
+                    ))}
                   </div>
                 )}
               </AnimatePresence>
 
-              {/* Soft natural contact shadow — replaces the dark bottom bar */}
+              {/* Soft elliptical floor contact shadow directly beneath her cushion */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-8 bottom-3.5 h-5 rounded-full z-10"
+                className="pointer-events-none absolute inset-x-10 bottom-9 h-5 rounded-full z-10"
                 style={{
                   background:
-                    "radial-gradient(ellipse at center, color-mix(in srgb, var(--claude-ink) 9%, transparent) 0%, transparent 72%)",
+                    "radial-gradient(ellipse at center, color-mix(in srgb, var(--tone-ink) 12%, transparent) 0%, transparent 72%)",
                 }}
               />
 
-              {/* Animated Lady Sprite with subtle depth parallax inside the clean display frame */}
+              {/* Borderless Animated Lady Sprite with subtle depth parallax */}
               <m.div
                 style={effectiveAnimate ? { x: spriteParallaxX, y: spriteParallaxY } : undefined}
-                className="absolute inset-0 flex items-center justify-center p-3 z-10"
+                className="absolute inset-0 flex items-center justify-center pb-7 z-10"
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <m.img
@@ -882,9 +1128,9 @@ export function LadyBoxTerrarium({
                     src={spriteSrc}
                     alt={`LadyBox 状态 - ${activeSpriteLabel}`}
                     draggable={false}
-                    className={`object-contain select-none transition-transform duration-300 group-hover:scale-[1.025] ${
-                      compact ? "w-[186px] h-[186px]" : "w-[216px] h-[216px]"
-                    }`}
+                    className={`object-contain select-none transition-[filter] duration-300 ${
+                      wakeMode ? "group-hover:brightness-[1.04]" : ""
+                    } ${compact ? "w-[228px] h-[228px]" : "w-[252px] h-[252px]"}`}
                     initial={{ opacity: 0, scale: 0.95, y: 4 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.97, y: -3 }}
@@ -892,6 +1138,33 @@ export function LadyBoxTerrarium({
                   />
                 </AnimatePresence>
               </m.div>
+
+              {/* Floating Tone UI v12 Liquid Glass whisper / wake pill beneath the character */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-1 z-20 flex justify-center">
+                <ToneFluidPill
+                  as="span"
+                  surface="glass"
+                  size="xs"
+                  icon={
+                    <span
+                      className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                        wakeMode && effectiveAnimate ? "dh-dot-pulse" : ""
+                      }`}
+                      style={{
+                        backgroundColor: wakeMode ? "var(--tone-warning)" : activeAuraColor,
+                      }}
+                      aria-hidden="true"
+                    />
+                  }
+                  className={`max-w-[240px] font-medium transition-[border-color,color,box-shadow] duration-200 ${
+                    wakeMode
+                      ? "text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)] group-hover:border-[color-mix(in_srgb,var(--tone-warning)_52%,var(--tone-border-strong))] group-hover:shadow-[0_6px_18px_color-mix(in_srgb,var(--tone-warning)_18%,transparent)]"
+                      : "text-[var(--tone-ink-muted)]"
+                  }`}
+                >
+                  <span className="truncate">{wakeMode ? "轻点唤醒" : activeWhisper}</span>
+                </ToneFluidPill>
+              </div>
             </div>
           </m.button>
         </div>
@@ -901,15 +1174,15 @@ export function LadyBoxTerrarium({
           <svg
             aria-hidden="true"
             viewBox="0 0 44 40"
-            className={`hidden ${compact ? "md:block" : "lg:block"} w-10 h-10 shrink-0 overflow-visible`}
+            className={`hidden ${compact ? "md:block" : "lg:block"} w-9 h-9 shrink-0 overflow-visible`}
           >
             <line
               x1="0"
               y1="20"
               x2="44"
               y2="20"
-              stroke="var(--line)"
-              strokeWidth="2.2"
+              stroke="var(--tone-border)"
+              strokeWidth="1.5"
               strokeLinecap="round"
             />
             <line
@@ -918,7 +1191,7 @@ export function LadyBoxTerrarium({
               x2="44"
               y2="20"
               stroke={airlockStrokeColor}
-              strokeWidth="1.6"
+              strokeWidth="1.35"
               strokeDasharray={isAirlockHealthy ? "4 5" : "2 4"}
               strokeLinecap="round"
               className={
@@ -930,8 +1203,8 @@ export function LadyBoxTerrarium({
             {isAirlockHealthy && effectiveAnimate && (
               <m.circle
                 cy="20"
-                r="2.8"
-                fill="var(--success)"
+                r="2.4"
+                fill="var(--tone-success)"
                 initial={{ cx: 4, opacity: 0 }}
                 animate={{ cx: [4, 40], opacity: [0, 1, 1, 0] }}
                 transition={{ duration: 1.7, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
@@ -941,138 +1214,176 @@ export function LadyBoxTerrarium({
               <circle
                 cx="22"
                 cy="20"
-                r="8"
+                r="7.5"
                 fill="none"
-                stroke="var(--success)"
-                strokeWidth="1.4"
+                stroke="var(--tone-success)"
+                strokeWidth="1.3"
                 className="ladybox-radar-ring"
               />
             )}
             <circle
               cx="22"
               cy="20"
-              r="6"
-              fill="var(--ds-card)"
+              r="5.2"
+              fill="var(--tone-bg-card)"
               stroke={airlockStrokeColor}
-              strokeWidth="1.6"
+              strokeWidth="1.4"
             />
-            <circle cx="22" cy="20" r="2.3" fill={airlockStrokeColor} />
+            <circle cx="22" cy="20" r="2" fill={airlockStrokeColor} />
           </svg>
 
-          <div className="flex-1 min-w-0 min-h-[124px] rounded-lg border border-ds-card-border bg-paper dark:bg-chrome-dark px-4 py-3.5 flex flex-col justify-between gap-2.5 transition-colors duration-[60ms] hover:border-[var(--claude-border-strong)]">
-            <div className="flex items-center justify-between gap-2 min-h-6">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-strong truncate">
-                {derived.meta.valveOpen ? (
-                  <ShieldCheck
-                    size={14}
-                    strokeWidth={1.65}
-                    className="text-success shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <ShieldAlert
-                    size={14}
-                    strokeWidth={1.65}
-                    className="text-accent shrink-0"
-                    aria-hidden="true"
-                  />
-                )}
-                <span>网络代理</span>
-              </span>
-              {onOpenSafety && (
-                <button
-                  type="button"
-                  className="claude-spring-press inline-flex items-center h-6 px-2 rounded-sm border border-ds-card-border bg-ds-card text-xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)] shrink-0"
-                  onClick={onOpenSafety}
-                >
-                  检查
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenNetwork ?? onOpenSafety}
-              className="w-full text-left p-0 bg-transparent border-0 cursor-[var(--control-cursor,default)] flex flex-col gap-1 min-w-0 group"
-            >
-              <span className="flex items-center justify-between gap-2 text-xs font-medium text-strong group-hover:text-accent transition-colors duration-[60ms]">
-                <span className="truncate">{derived.exitRegionLabel}</span>
-                {latencyLabel && (
-                  <span className="text-2xs font-mono tabular-nums text-success shrink-0">
-                    {latencyLabel}
+          <div
+            data-tone-glass-host=""
+            data-tone-glass-shadow="css"
+            data-tone-glass-preset="card"
+            className="tone-glass-vessel tone-hover-card relative overflow-visible flex-1 min-w-0 rounded-[24px] border px-4 py-3.5"
+          >
+            <ToneLiquidLayer preset="card" allowNested={true} />
+            <div className="relative z-10 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 min-h-9">
+                <span className="flex items-center gap-2 text-xs font-medium text-strong min-w-0">
+                  <span
+                    className={`relative inline-flex items-center justify-center w-9 h-9 rounded-[12px] border shrink-0 transition-colors duration-300 ${
+                      isAirlockHealthy
+                        ? "border-[color-mix(in_srgb,var(--tone-success)_36%,var(--tone-border))] bg-[color-mix(in_srgb,var(--tone-success)_8%,var(--tone-bg-surface))]"
+                        : "border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80"
+                    }`}
+                  >
+                    <img
+                      key={isAirlockHealthy ? "lantern-open" : "seal-closed"}
+                      src={
+                        isAirlockHealthy
+                          ? LADY_BOX_PROPS.proxyLanternOpen
+                          : LADY_BOX_PROPS.proxySealClosed
+                      }
+                      alt=""
+                      draggable={false}
+                      className={`w-7 h-7 object-contain select-none ${
+                        effectiveAnimate ? "ladybox-sticker-float" : ""
+                      }`}
+                    />
                   </span>
-                )}
-              </span>
-              {derived.criticalChecksTotal > 0 && (
-                <span className="text-xs text-muted leading-[1.55] truncate tabular-nums">
-                  {`检查 ${derived.criticalChecksPassed} / ${derived.criticalChecksTotal}`}
+                  <span className="truncate">网络代理</span>
                 </span>
-              )}
-            </button>
+                {onOpenSafety && (
+                  <button
+                    type="button"
+                    className="dh-press inline-flex items-center h-6 px-2.5 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)]/85 hover:bg-[var(--tone-bg-hover)] text-xs font-medium text-muted hover:text-strong cursor-[var(--control-cursor,default)] shrink-0 transition-colors"
+                    onClick={onOpenSafety}
+                  >
+                    检查
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenNetwork ?? onOpenSafety}
+                className="w-full text-left p-0 bg-transparent border-0 cursor-[var(--control-cursor,default)] flex flex-col gap-1.5 min-w-0 group"
+              >
+                <span className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 group-hover:bg-[var(--tone-bg-surface)] text-xs font-medium text-strong transition-colors duration-[60ms] min-w-0">
+                  <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span
+                      className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${proxyStatusDotClass}`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{derived.exitRegionLabel}</span>
+                  </span>
+                  {latencyLabel ? (
+                    <span className="text-2xs font-sans tone-tabular tabular-nums text-[var(--tone-success-ink)] shrink-0">
+                      {latencyLabel}
+                    </span>
+                  ) : derived.criticalChecksTotal > 0 ? (
+                    <span className="text-2xs font-sans tone-tabular tabular-nums text-muted shrink-0">
+                      {`${derived.criticalChecksPassed}/${derived.criticalChecksTotal}`}
+                    </span>
+                  ) : null}
+                </span>
+
+                <span className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 group-hover:bg-[var(--tone-bg-surface)] text-xs text-muted transition-colors duration-[60ms] min-w-0">
+                  <span className="truncate">{secondaryLeftLabel}</span>
+                  {secondaryRightLabel && (
+                    <span className="text-2xs font-sans tone-tabular tabular-nums text-[var(--tone-ink-faint)] shrink-0">
+                      {secondaryRightLabel}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Centered micro-bar below the aligned 3-column axis: pose switcher (when enabled) + real telemetry pills */}
+      {/* Centered floating Liquid Glass micro-bar below the aligned 3-column axis */}
       {(showPoseControl || showHardwarePill || showBrowserPill) && (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
-          {showPoseControl && (
-            <>
-              <button
-                type="button"
-                onClick={handleCyclePose}
-                className="claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs font-medium text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
-              >
-                <Shuffle size={11} strokeWidth={1.65} className="text-accent" aria-hidden="true" />
-                <span>
-                  {pinnedPose
-                    ? `${LADY_BOX_PLAYFUL_META[pinnedPose].shortLabel} · 切换预览`
-                    : "切换预览"}
-                </span>
-              </button>
-              {pinnedPose && (
+        <div className="mt-4 flex justify-center">
+          <ToneFluidToolbar position="inline" ariaLabel="环境快捷状态栏">
+            {showPoseControl && (
+              <>
                 <button
                   type="button"
-                  onClick={() => setPinnedPose(null)}
-                  className="claude-spring-press inline-flex items-center gap-1 h-6 px-2 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
+                  onClick={handleCyclePose}
+                  className="dh-press tone-glass-lens tone-glass-interactive inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-medium text-muted hover:text-strong cursor-[var(--control-cursor,default)]"
                 >
-                  <RotateCcw size={11} strokeWidth={1.65} aria-hidden="true" />
-                  <span>实时</span>
+                  <Shuffle
+                    size={11}
+                    strokeWidth={1.5}
+                    absoluteStrokeWidth
+                    className="text-[var(--tone-accent)]"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {pinnedPose
+                      ? `${LADY_BOX_PLAYFUL_META[pinnedPose].shortLabel} · 切换预览`
+                      : "切换预览"}
+                  </span>
                 </button>
-              )}
-            </>
-          )}
+                {pinnedPose && (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedPose(null)}
+                    className="dh-press tone-glass-lens tone-glass-interactive inline-flex items-center gap-1 h-6 px-2 rounded-full text-xs text-muted hover:text-strong cursor-[var(--control-cursor,default)]"
+                  >
+                    <RotateCcw size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+                    <span>实时</span>
+                  </button>
+                )}
+              </>
+            )}
 
-          {showHardwarePill && (
-            <button
-              type="button"
-              onClick={onOpenResources}
-              className="claude-spring-press inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
-            >
-              <Cpu size={11} strokeWidth={1.65} aria-hidden="true" />
-              <span className="font-mono tabular-nums">
-                {derived.cpuPercent !== null ? `CPU ${derived.cpuPercent}%` : runtimeLabel}
-              </span>
-              {Boolean(derived.memorySummary) && (
-                <>
-                  <span className="text-line">/</span>
-                  <HardDrive size={11} strokeWidth={1.65} aria-hidden="true" />
-                  <span className="font-mono tabular-nums">{derived.memorySummary}</span>
-                </>
-              )}
-            </button>
-          )}
+            {showHardwarePill && (
+              <button
+                type="button"
+                onClick={onOpenResources}
+                className="dh-press tone-glass-lens tone-glass-interactive inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xs text-muted hover:text-strong cursor-[var(--control-cursor,default)]"
+              >
+                <Cpu size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+                <span className="font-sans tone-tabular tabular-nums">
+                  {derived.cpuPercent !== null ? `CPU ${derived.cpuPercent}%` : runtimeLabel}
+                </span>
+                {Boolean(derived.memorySummary) && (
+                  <>
+                    <span className="text-[var(--tone-border-strong)]">/</span>
+                    <HardDrive size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+                    <span className="font-sans tone-tabular tabular-nums">
+                      {derived.memorySummary}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
 
-          {showBrowserPill && onOpenBrowser && (
-            <button
-              type="button"
-              onClick={onOpenBrowser}
-              className="claude-spring-press inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-ds-card-border bg-paper dark:bg-chrome-dark text-xs text-muted hover:text-strong hover:border-[var(--claude-border-strong)] cursor-[var(--control-cursor,default)]"
-            >
-              <Globe2 size={11} strokeWidth={1.65} aria-hidden="true" />
-              <span className="tabular-nums">{browserTabCount} 网页</span>
-            </button>
-          )}
+            {showBrowserPill && onOpenBrowser && (
+              <button
+                type="button"
+                onClick={onOpenBrowser}
+                className="dh-press tone-glass-lens tone-glass-interactive inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-xs text-muted hover:text-strong cursor-[var(--control-cursor,default)]"
+              >
+                <Globe2 size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+                <span className="font-sans tone-tabular tabular-nums">{browserTabCount} 网页</span>
+              </button>
+            )}
+          </ToneFluidToolbar>
         </div>
       )}
     </section>

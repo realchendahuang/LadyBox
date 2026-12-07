@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -401,9 +400,6 @@ func TestDesktopGatewayOnSelectionChangedInvokedOnCommitAndDisconnect(t *testing
 }
 
 func TestDesktopGatewayCancelDoesNotBlockOnFailedLaunchCleanup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix executable script fixture")
-	}
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "local")
 	config := filepath.Join(profile, "config.json")

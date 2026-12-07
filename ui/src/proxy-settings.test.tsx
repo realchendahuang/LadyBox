@@ -918,4 +918,40 @@ describe("ProxySettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "连接" }));
     expect(await screen.findByText("仅显示前 2 / 共 142 条")).toBeInTheDocument();
   });
+
+  it("consolidates stopped-VM active proxy status into a single summary card without contradictory stopped/unready labels", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") {
+        return makeProxyView({
+          active: true,
+          running: false,
+          network_open: false,
+          state_label: "代理已停止",
+        });
+      }
+      throw new Error(`unexpected api ${path}`);
+    });
+
+    const onStartEnvironment = vi.fn();
+    const { container } = render(
+      <QueryClientProvider client={makeTestClient()}>
+        <ProxySettings
+          status={{ vm_running: false }}
+          setupProxy={false}
+          onStartEnvironment={onStartEnvironment}
+          onApplied={vi.fn()}
+          onConfirm={vi.fn(async () => true)}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("出口 · Singapore 01")).toBeInTheDocument();
+    expect(container.querySelectorAll(".proxy-summary")).toHaveLength(1);
+    expect(screen.getByText("代理已就绪")).toBeInTheDocument();
+    expect(screen.queryByText(/核心未就绪/)).toBeNull();
+    expect(screen.queryByText("代理已停止")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "立即启动环境" }));
+    expect(onStartEnvironment).toHaveBeenCalledTimes(1);
+  });
 });

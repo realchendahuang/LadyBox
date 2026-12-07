@@ -156,10 +156,11 @@ export function ProxyYAMLInput({
       />
       <button
         type="button"
-        className={`proxy-yaml-dropzone flex items-center w-full gap-2.5 px-3.5 py-3 border rounded-md text-left whitespace-normal cursor-[var(--control-cursor,default)] transition-colors disabled:opacity-45 disabled:cursor-default ${
+        data-dragging={dragging ? "true" : undefined}
+        className={`proxy-yaml-dropzone tone-dropzone dh-dropzone flex items-center w-full gap-2.5 px-3.5 py-3 text-left whitespace-normal cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] ${
           dragging
-            ? "border-solid border-accent bg-selected"
-            : "border-dashed border-ds-card-border bg-paper hover:enabled:border-strong"
+            ? "border-solid"
+            : "hover:enabled:border-[var(--tone-border-hover,var(--dh-border-hover))]"
         }`}
         disabled={disabled}
         aria-label={selected ? "重新选择 YAML 文件" : "选择 YAML 文件"}
@@ -168,37 +169,41 @@ export function ProxyYAMLInput({
         onClick={() => input.current?.click()}
       >
         <span
-          className="proxy-yaml-icon grid place-items-center flex-none w-7 h-7 text-muted bg-paper rounded-sm"
+          className="proxy-yaml-icon grid place-items-center flex-none w-7 h-7 text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] rounded-[var(--tone-radius-sm,6px)]"
           aria-hidden="true"
         >
           {reading ? (
-            <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
+            <LoaderCircle
+              size={16}
+              strokeWidth={1.5}
+              className="animate-spin motion-reduce:animate-none"
+            />
           ) : selected ? (
-            <FileText size={16} />
+            <FileText size={16} strokeWidth={1.5} />
           ) : (
-            <Upload size={16} />
+            <Upload size={16} strokeWidth={1.5} />
           )}
         </span>
         <span className="proxy-yaml-file flex-1 min-w-0 leading-[1.4]">
-          <strong className="block text-sm font-semibold text-strong break-words">
+          <strong className="block text-sm font-medium text-[var(--tone-ink,var(--dh-ink))] break-words">
             {dragging
-              ? "松开以读取配置文件"
+              ? "松开读取配置"
               : reading
-                ? "正在读取配置…"
+                ? "正在读取…"
                 : selected
                   ? selected.name
-                  : "拖入配置文件或点击选择"}
+                  : "拖入或选择配置文件"}
           </strong>
         </span>
         <span
-          className="proxy-yaml-choose flex-none px-2 py-[3px] border border-line rounded-xs bg-paper text-xs text-ink"
+          className="proxy-yaml-choose flex-none px-2 py-[3px] border border-[var(--tone-border,var(--dh-border))] rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-surface,var(--dh-bg-surface))] text-xs text-[var(--tone-ink,var(--dh-ink))]"
           aria-hidden="true"
         >
           {selected ? "更换文件" : "选择文件"}
         </span>
       </button>
       <p
-        className="proxy-yaml-status my-1 mb-2 text-xs leading-[1.45] text-ink empty:hidden"
+        className="proxy-yaml-status my-1 mb-2 text-xs leading-[1.45] text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-sans tone-tabular dh-tabular tabular-nums empty:hidden"
         role="status"
       >
         {reading ? "正在读取…" : selected ? `${fileSize} · ${edited ? "已编辑" : "已读取"}` : ""}
@@ -206,19 +211,19 @@ export function ProxyYAMLInput({
       {error && (
         <p
           id={errorID}
-          className="proxy-yaml-error my-1 mb-2 flex items-start gap-[5px] text-xs leading-[1.45] text-danger"
+          className="proxy-yaml-error my-1 mb-2 flex items-start gap-[5px] text-xs leading-[1.45] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
           role="alert"
         >
-          <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+          <AlertCircle size={14} strokeWidth={1.5} className="shrink-0 mt-0.5" aria-hidden="true" />
           {error}
         </p>
       )}
-      <label className="flex flex-col gap-[5px] text-sm font-medium text-ink mb-3">
-        {selected ? "配置内容" : "或直接粘贴配置"}
+      <label className="flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] mb-3">
+        {selected ? "配置内容" : "或粘贴配置"}
         <textarea
           aria-label="节点 YAML"
           rows={5}
-          className={TEXTAREA_BASE}
+          className={`${TEXTAREA_BASE} font-mono text-xs p-2.5`}
           value={content}
           disabled={disabled || reading}
           onChange={(event) => {

@@ -1,15 +1,16 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
+import type { UseAppUpdatesResult } from "./app-updates";
 import {
   SettingsGroup,
   SettingsPageHeader,
   SettingsRow,
 } from "./features/settings/SettingsPrimitives";
 import logo from "./logo.png";
-import { BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
+import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
 
 const REPOSITORY_URL = "https://github.com/realchendahuang/LadyBox";
 
@@ -83,7 +84,7 @@ function RepositoryLink({ kind, onError, children }: RepositoryLinkProps) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-accent text-xs hover:underline whitespace-nowrap"
+      className="inline-flex items-center gap-1 text-[var(--tone-accent-ink,var(--dh-accent-ink))] text-xs hover:underline whitespace-nowrap"
       onClick={async (event) => {
         if (!nativeAvailable()) return;
         event.preventDefault();
@@ -95,13 +96,25 @@ function RepositoryLink({ kind, onError, children }: RepositoryLinkProps) {
       }}
     >
       {children}
-      <ExternalLink size={11} strokeWidth={1.65} aria-hidden="true" />
+      <ExternalLink size={11} strokeWidth={1.5} aria-hidden="true" />
     </a>
   );
 }
 
-/** Displays compact Lady Box version metadata and checks upstream source/release updates. */
-export function AboutSettings() {
+export interface AboutSettingsProps {
+  appUpdates?: UseAppUpdatesResult;
+}
+
+const NATIVE_UPDATE_ACTIVE_PHASES = new Set([
+  "checking",
+  "downloading",
+  "downloaded",
+  "verifying",
+  "installing",
+]);
+
+/** Displays compact LadyBox version metadata, native app updater controls, and upstream source/release checks. */
+export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
   const activeQueryClient = useActiveQueryClient();
   const [result, setResult] = useState<AboutCheckResult | null>(null);
   const [actionError, setActionError] = useState("");
@@ -173,7 +186,32 @@ export function AboutSettings() {
   const check = () => {
     if (busy) return;
     checkMutation.mutate();
+    if (appUpdates?.available) {
+      void appUpdates.run("check", { manual: true });
+    }
   };
+
+  const nativeUpdateState = appUpdates?.available ? appUpdates.state : null;
+  const nativeUpdateActive = Boolean(
+    nativeUpdateState && NATIVE_UPDATE_ACTIVE_PHASES.has(nativeUpdateState.phase),
+  );
+  const nativeUpdateReady = Boolean(
+    nativeUpdateState &&
+      (nativeUpdateState.phase === "available" || nativeUpdateState.phase === "ready"),
+  );
+  const nativeDownloadPct =
+    nativeUpdateState?.phase === "downloading" &&
+    typeof nativeUpdateState.totalBytes === "number" &&
+    nativeUpdateState.totalBytes > 0 &&
+    typeof nativeUpdateState.receivedBytes === "number"
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round((nativeUpdateState.receivedBytes / nativeUpdateState.totalBytes) * 100),
+          ),
+        )
+      : null;
 
   const sourceError = result?.source?.error?.trim() || "";
   const releaseError = result?.release?.error?.trim() || "";
@@ -188,20 +226,20 @@ export function AboutSettings() {
       <SettingsGroup ariaLabel="版本信息" searchId="about.updates">
         <div className="flex items-center justify-between gap-5 px-5 py-5">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="flex-none w-12 h-12 rounded-lg border border-ds-hairline/80 bg-chrome/60 p-1 shadow-xs flex items-center justify-center">
+            <div className="flex-none w-12 h-12 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] p-1 shadow-[var(--tone-shadow-xs,var(--dh-shadow-xs))] flex items-center justify-center">
               <img src={logo} alt="" className="w-10 h-10 object-contain rounded-md" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <strong className="font-serif text-[18px] font-medium tracking-[-0.012em] text-strong">
+                <strong className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))]">
                   LadyBox
                 </strong>
-                <span className="px-2 py-0.5 rounded-full border border-ds-hairline bg-chrome/70 text-xs font-mono tabular-nums text-muted">
+                <span className="px-2 py-0.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   {loading ? "读取中" : build?.version ? `v${build.version}` : "—"}
                 </span>
                 {build?.commit && (
                   <code
-                    className="select-text text-2xs px-1.5 py-0.5 rounded-xs bg-chrome-dark/70 border border-ds-hairline font-mono text-muted"
+                    className="select-text text-2xs px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] border border-[var(--tone-border,var(--dh-border))] font-mono tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                     title={build.commit}
                   >
                     {build.commit.slice(0, 12)}
@@ -209,38 +247,113 @@ export function AboutSettings() {
                 )}
               </div>
               {result?.checkedAt && (
-                <div className="text-xs text-muted mt-1 tabular-nums">
+                <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] mt-1 tone-tabular dh-tabular tabular-nums">
                   {new Date(result.checkedAt).toLocaleTimeString()}
                 </div>
               )}
             </div>
           </div>
 
-          <button type="button" className={`${BTN_QUIET} h-8 px-3`} onClick={check} disabled={busy}>
-            {busy ? (
-              <LoaderCircle
-                size={13}
-                strokeWidth={1.65}
-                className="spin motion-reduce:animate-none"
-              />
-            ) : (
-              <RefreshCw size={13} strokeWidth={1.65} />
+          <div className="flex items-center gap-2 shrink-0">
+            {nativeUpdateReady && appUpdates && (
+              <button
+                type="button"
+                className={`${BTN_PRIMARY} h-8 px-3 text-xs`}
+                disabled={nativeUpdateActive}
+                onClick={() => void appUpdates.run("install", { manual: true })}
+              >
+                <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
+                {nativeUpdateState?.latestVersion
+                  ? `更新至 v${nativeUpdateState.latestVersion}`
+                  : "立即安装更新"}
+              </button>
             )}
-            {busy ? "检查中" : coolingDown ? "重试检查" : "检查更新"}
-          </button>
+            <button
+              type="button"
+              className={`${BTN_QUIET} h-8 px-3`}
+              onClick={check}
+              disabled={busy || nativeUpdateActive}
+            >
+              {busy || nativeUpdateState?.phase === "checking" ? (
+                <LoaderCircle
+                  size={13}
+                  strokeWidth={1.5}
+                  className="spin motion-reduce:animate-none"
+                />
+              ) : (
+                <RefreshCw size={13} strokeWidth={1.5} />
+              )}
+              {busy || nativeUpdateState?.phase === "checking"
+                ? "检查中"
+                : coolingDown
+                  ? "重试检查"
+                  : "检查更新"}
+            </button>
+          </div>
         </div>
+
+        {nativeUpdateState &&
+          nativeUpdateState.phase !== "idle" &&
+          nativeUpdateState.phase !== "checking" && (
+            <SettingsRow
+              label="桌面应用更新"
+              meta={
+                nativeUpdateState.phase === "downloading"
+                  ? `正在下载新版本${nativeDownloadPct !== null ? `（${nativeDownloadPct}%）` : "…"}`
+                  : nativeUpdateState.phase === "verifying"
+                    ? "正在校验安装包签名…"
+                    : nativeUpdateState.phase === "installing"
+                      ? "正在安装更新，即将自动重启…"
+                      : nativeUpdateState.phase === "current"
+                        ? "当前已是最新桌面版本"
+                        : nativeUpdateState.phase === "available" ||
+                            nativeUpdateState.phase === "ready"
+                          ? `发现新版本 ${nativeUpdateState.latestVersion ? `v${nativeUpdateState.latestVersion}` : ""}，可一键安装并重启`
+                          : nativeUpdateState.message || "更新检查暂不可用"
+              }
+            >
+              {nativeUpdateState.phase === "downloading" && nativeDownloadPct !== null ? (
+                <div className="w-32 h-1.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))] transition-[width] duration-150"
+                    style={{ width: `${nativeDownloadPct}%` }}
+                  />
+                </div>
+              ) : nativeUpdateState.phase === "failed" && appUpdates ? (
+                <button
+                  type="button"
+                  className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                  onClick={() => void appUpdates.run("install", { manual: true })}
+                >
+                  重试安装
+                </button>
+              ) : (
+                <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                  {nativeUpdateState.phase === "current"
+                    ? "最新"
+                    : nativeUpdateActive
+                      ? "进行中"
+                      : "就绪"}
+                </span>
+              )}
+            </SettingsRow>
+          )}
 
         {(sharedCheckError || cooldownHint) && (
           <div
             role={sharedCheckError ? "alert" : "status"}
             className={`px-5 py-3 text-xs leading-[1.55] space-y-1 ${
               sharedCheckError
-                ? "bg-[color-mix(in_srgb,var(--danger)_6%,var(--paper))] text-danger"
-                : "bg-chrome/50 text-muted"
+                ? "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
+                : "bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
             }`}
           >
             {sharedCheckError && <p className="m-0">{sharedCheckError}</p>}
-            {cooldownHint && <p className="m-0 text-muted tabular-nums">{cooldownHint}</p>}
+            {cooldownHint && (
+              <p className="m-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
+                {cooldownHint}
+              </p>
+            )}
           </div>
         )}
 

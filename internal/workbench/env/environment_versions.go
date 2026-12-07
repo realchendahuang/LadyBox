@@ -13,18 +13,21 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
 
-const guestConnectionSnapshot = `sudo cat /etc/workbench/browser-control.json; printf '\n'; cat "$HOME/.config/workbench/browser-password"; printf '\n'; if sudo test -f /etc/workbench/components.json; then sudo cat /etc/workbench/components.json; else printf 'null'; fi`
+const guestConnectionSnapshot = `sudo cat /etc/workbench/browser-control.json; printf '\n'; cat "$HOME/.config/workbench/browser-password" 2>/dev/null || true; printf '\n'; if sudo test -f /etc/workbench/components.json; then sudo cat /etc/workbench/components.json; else printf 'null'; fi`
 
 func parseGuestConnection(data []byte) (core.GuestCredentials, *cage.GuestManifest, error) {
+	return parseGuestConnectionForMode(data, false)
+}
+
+func parseGuestConnectionForMode(data []byte, allowEmptyVNC bool) (core.GuestCredentials, *cage.GuestManifest, error) {
 	lines := strings.SplitN(strings.TrimSpace(string(data)), "\n", 3)
 	var credentials core.GuestCredentials
-	if len(lines) != 3 || json.Unmarshal([]byte(lines[0]), &credentials) != nil || credentials.Token == "" || strings.TrimSpace(lines[1]) == "" {
+	if len(lines) != 3 || json.Unmarshal([]byte(lines[0]), &credentials) != nil || credentials.Token == "" || (!allowEmptyVNC && strings.TrimSpace(lines[1]) == "") {
 		return credentials, nil, errors.New("浏览器控制服务尚未安装")
 	}
 	credentials.VNCPassword = strings.TrimSpace(lines[1])
@@ -61,7 +64,7 @@ type EnvironmentVersionsResponse struct {
 	Error              string                  `json:"error"`
 }
 
-const offlineToolsUpdateReason = "当前为离线或未配置托管代理模式，暂不支持在线更新工具；可直接使用内置工具，或先在设置中配置托管代理。"
+const offlineToolsUpdateReason = "当前为离线或未配置托管代理模式，暂不支持在线更新工具；可直接使用内置工具，或先在「设置 → 网络与代理」中配置托管代理。"
 
 func (s *Service) toolsUpdateEligibility(running, busy, open bool, componentStatus string) (bool, string) {
 	if !open {
@@ -183,7 +186,6 @@ CAGE_VERSIONS`)
 	if coreBin, err := managedproxy.CorePath(); err == nil {
 		probeCtx, done := context.WithTimeout(ctx, 2*time.Second)
 		cmd := exec.CommandContext(probeCtx, coreBin, "-v")
-		host.HideCommandWindow(cmd)
 		b, e := cmd.Output()
 		done()
 		if e == nil {

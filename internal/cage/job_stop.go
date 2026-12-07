@@ -59,16 +59,24 @@ func WatchJobStop(profile, id string, onStop func()) (func(), error) {
 	if !jobIDPattern.MatchString(id) {
 		return nil, errors.New("无效的 LadyBox 任务标识")
 	}
-	path := filepath.Join(profile, "stopped-jobs", id)
+	stoppedDir := filepath.Join(profile, "stopped-jobs")
+	path := filepath.Join(stoppedDir, id)
 	stopped := func() bool { _, err := os.Lstat(path); return err == nil || !os.IsNotExist(err) }
 	if stopped() {
 		return nil, errors.New("LadyBox 启动已取消")
 	}
+	if stop, ok, err := watchJobStopKqueue(stoppedDir, stopped, onStop); ok {
+		return stop, err
+	}
+	return watchJobStopPoll(stopped, onStop), nil
+}
+
+func watchJobStopPoll(stopped func() bool, onStop func()) func() {
 	done := make(chan struct{})
 	var once sync.Once
 	stop := func() { once.Do(func() { close(done) }) }
 	go func() {
-		ticker := time.NewTicker(100 * time.Millisecond)
+		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {
@@ -82,5 +90,5 @@ func WatchJobStop(profile, id string, onStop func()) (func(), error) {
 			}
 		}
 	}()
-	return stop, nil
+	return stop
 }

@@ -1,45 +1,100 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Plug, WifiOff, X } from "lucide-react";
 import {
-  ArrowLeft,
-  ArrowRight,
-  Globe2,
-  Minus,
-  Plug,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  SlidersHorizontal,
-  WifiOff,
-  X,
-} from "lucide-react";
-import {
-  lazy,
+  type ChangeEvent,
   type MutableRefObject,
-  Suspense,
+  type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { BrowserDownloads, type DownloadItem } from "../../browser-downloads";
+import { writeClipboard } from "../../api";
+import type { DownloadItem } from "../../browser-downloads";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
+import { isNativeBrowserAvailable } from "../../native-browser";
 import { BTN_ICON, BTN_SM_BASE, BTN_SM_PRIMARY } from "../../panel-ui";
 import { isGuestLocalURL } from "../../safety-state";
-import { useIdeStore } from "../../stores/ide";
+import {
+  DEFAULT_BROWSER_DRAWER_WIDTH,
+  MAX_BROWSER_DRAWER_WIDTH,
+  MIN_BROWSER_DRAWER_WIDTH,
+  useIdeStore,
+} from "../../stores/ide";
+import { type BrowserTabLayout, useWorkbenchStore } from "../../stores/workbench";
 import type { WorkspaceTab } from "../../stores/workspace";
 import type { WorkbenchRemoteHandle } from "../../types/workbench";
+import { useWindowVisibility } from "../../window-visibility";
 import { projectName } from "../../workspace-state";
+import { BrowserPane } from "../browser/BrowserPane";
 import type { ClaudeProvidersState, ProviderActiveMode } from "../providers/types";
-import type { RemoteViewHandle } from "../remote/RemoteView";
+import { IdeDiffDrawer } from "./IdeDiffDrawer";
+import { IdeDropOverlay } from "./IdeDropOverlay";
+import { IdeHandoffPopover } from "./IdeHandoffPopover";
 import { IdeHeader } from "./IdeHeader";
 import { IdeSidebar } from "./IdeSidebar";
-import { IdeViewportPool } from "./IdeViewportPool";
-import { type IdeStatus, useIdeSessions, useIdeWorkspace } from "./useIdeWorkspace";
+import { IdeViewportPool, type IdeViewportPoolHandle } from "./IdeViewportPool";
+import {
+  browserCaptureFeedback,
+  type IdeHandoffResponse,
+  type IdeStatus,
+  ideCreateHandoff,
+  ideDiffQueryKey,
+  ideRevertDiffFile,
+  ideUploadAttachment,
+  useIdeProjectDiff,
+  useIdeSessions,
+  useIdeWorkspace,
+} from "./useIdeWorkspace";
 
-const RemoteView = lazy(() =>
-  import("../remote/RemoteView").then((mod) => ({ default: mod.RemoteView })),
-);
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof blob.arrayBuffer === "function") {
+    const buffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    const chunks: string[] = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(chunks.join(""));
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = res.indexOf(",");
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function extensionForMime(mime: string): string {
+  if (mime === "image/jpeg") return "jpg";
+  if (mime === "image/webp") return "webp";
+  if (mime === "image/gif") return "gif";
+  if (mime === "image/svg+xml") return "svg";
+  return "png";
+}
+
+export interface IdeWorkspaceRegisteredActions {
+  newConversation: (project?: string) => void;
+  toggleLayoutMode: () => void;
+  toggleTerminal: (project?: string) => void;
+  newTerminal: (project?: string) => void;
+  selectProject: (project: string) => void;
+  openSession: (project: string, sessionId: string) => void;
+  captureBrowserFeedback: () => void;
+  toggleDiffDrawer: () => void;
+  openHandoff: () => void;
+  attachImage: () => void;
+}
 
 export interface IdeWorkspaceViewProps {
   ideStatus: IdeStatus | undefined;
@@ -51,9 +106,6 @@ export interface IdeWorkspaceViewProps {
   ready: boolean;
   running?: boolean;
   busy: boolean;
-  projectMountModes?: Readonly<Record<string, string>>;
-  virtiofsUpgradeAvailable?: boolean;
-  onRestartEnvironment?: () => Promise<void> | void;
   keyboard?: "mac" | "native";
   systemClipboard?: boolean;
   setupProxy?: boolean;
@@ -65,12 +117,15 @@ export interface IdeWorkspaceViewProps {
   onAtomicSwitchAccount?: (accountId: string) => Promise<unknown>;
   providersState?: ClaudeProvidersState;
   providerSwitching?: boolean;
-  onActivateProvider?: (providerId: string) => Promise<void>;
+  modelSwitching?: boolean;
+  onActivateProvider?: (providerId: string) => Promise<unknown>;
+  onSwitchProviderModel?: (providerId: string, model: string) => unknown;
   onRefreshProviders?: () => void;
   onManageProviders?: () => void;
   onConfigureProxy?: () => void;
   onOpenSafety?: () => void;
   browserTabs: readonly WorkspaceTab[];
+  browserTabLayout?: BrowserTabLayout;
   downloads?: DownloadItem[];
   activeBrowserTabId?: string;
   browserBack?: boolean;
@@ -78,25 +133,21 @@ export interface IdeWorkspaceViewProps {
   remoteRef?: MutableRefObject<WorkbenchRemoteHandle | null>;
   onBrowserAction?: (path: string, body?: Record<string, unknown>) => unknown;
   onNewBrowserTab?: () => void;
+  onNewIncognitoBrowserTab?: () => void;
   onCloseBrowserTab?: (tab: WorkspaceTab) => void;
   onNavigateBrowser?: (tabId: string, address: string) => void;
   onSelectBrowserTab?: (tabId: string) => void;
-  onOpenBrowserSettings?: () => void;
+  onOpenBrowserSettings?: (section?: string) => void;
   onOpenProject: () => void;
   onCreateProject?: () => void;
   onManageProject?: (project: string, action?: "edit" | "remove") => void;
   onActiveProjectChange?: (project: string) => void;
   onManageAccounts: () => void;
+  onStopEnvironment?: () => void;
   onOpenSettings: () => void;
   onNotify: (message: string) => void;
   onFallbackClipboard: (text: string, message: string) => void;
-  onRegisterActions?: (actions: {
-    newConversation: () => void;
-    toggleLayoutMode: () => void;
-    toggleTerminal: () => void;
-    newTerminal: () => void;
-    selectProject: (project: string) => void;
-  }) => void;
+  onRegisterActions?: (actions: IdeWorkspaceRegisteredActions) => void;
 }
 
 export function IdeWorkspaceView({
@@ -108,9 +159,6 @@ export function IdeWorkspaceView({
   ready,
   running = true,
   busy,
-  projectMountModes,
-  virtiofsUpgradeAvailable = false,
-  onRestartEnvironment,
   keyboard = "mac",
   systemClipboard = true,
   setupProxy = false,
@@ -122,12 +170,15 @@ export function IdeWorkspaceView({
   onAtomicSwitchAccount,
   providersState,
   providerSwitching = false,
+  modelSwitching = false,
   onActivateProvider,
+  onSwitchProviderModel,
   onRefreshProviders,
   onManageProviders,
   onConfigureProxy,
   onOpenSafety,
   browserTabs,
+  browserTabLayout = "horizontal",
   downloads,
   activeBrowserTabId,
   browserBack = false,
@@ -135,6 +186,7 @@ export function IdeWorkspaceView({
   remoteRef,
   onBrowserAction,
   onNewBrowserTab,
+  onNewIncognitoBrowserTab,
   onCloseBrowserTab,
   onNavigateBrowser,
   onSelectBrowserTab,
@@ -144,18 +196,58 @@ export function IdeWorkspaceView({
   onManageProject,
   onActiveProjectChange,
   onManageAccounts,
+  onStopEnvironment,
   onOpenSettings,
   onNotify,
   onFallbackClipboard,
   onRegisterActions,
 }: IdeWorkspaceViewProps) {
+  const queryClient = useQueryClient();
+  const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const nativeWindowVisible = useWindowVisibility();
+  const effectiveWindowVisible = storeWindowVisible && nativeWindowVisible;
+
   const browserDrawerOpen = useIdeStore((state) => state.browserDrawerOpen);
   const setBrowserDrawerOpen = useIdeStore((state) => state.setBrowserDrawerOpen);
+  const browserDrawerWidth = useIdeStore((state) => state.browserDrawerWidth);
+  const setBrowserDrawerWidth = useIdeStore((state) => state.setBrowserDrawerWidth);
+  const browserDrawerExpanded = useIdeStore((state) => state.browserDrawerExpanded);
+  const setBrowserDrawerExpanded = useIdeStore((state) => state.setBrowserDrawerExpanded);
+  const browserDisplayMode = useIdeStore((state) => state.browserDisplayMode);
+  const setBrowserDisplayMode = useIdeStore((state) => state.setBrowserDisplayMode);
+  const nativeBrowser = isNativeBrowserAvailable();
+
   const [drawerZoom, setDrawerZoom] = useState(1);
   const [drawerAddress, setDrawerAddress] = useState("");
   const [guideDismissed, setGuideDismissed] = useState(false);
   const [bypassOfflineUrl, setBypassOfflineUrl] = useState("");
-  const drawerRemoteRef = useRef<RemoteViewHandle | null>(null);
+  const [nativeLoading, setNativeLoading] = useState(false);
+  const [failClosedBlocked, setFailClosedBlocked] = useState(false);
+  const [isResizingDrawer, setIsResizingDrawer] = useState(false);
+  const [dragDrawerWidth, setDragDrawerWidth] = useState<number | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+
+  const [fileDragActive, setFileDragActive] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [capturingFeedback, setCapturingFeedback] = useState(false);
+  const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+  const [revertingDiffPath, setRevertingDiffPath] = useState("");
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffLoading, setHandoffLoading] = useState(false);
+  const [handoffError, setHandoffError] = useState("");
+  const [handoffData, setHandoffData] = useState<IdeHandoffResponse | null>(null);
+  const [handoffSwitching, setHandoffSwitching] = useState(false);
+
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mainFrameRef = useRef<HTMLDivElement | null>(null);
+  const viewportPoolRef = useRef<IdeViewportPoolHandle | null>(null);
+  const workspaceSplitRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ startX: number; startWidth: number; latestWidth: number } | null>(
+    null,
+  );
+  const drawerRemoteRef = useRef<WorkbenchRemoteHandle | null>(null);
 
   const sessionsQuery = useIdeSessions(Boolean(ideStatus?.available && workspaceVisible));
   const sessionsData = sessionsQuery.data;
@@ -166,11 +258,13 @@ export function IdeWorkspaceView({
     layoutMode,
     pool,
     selectProject,
+    retryTicket,
     openSession,
     newConversation,
     toggleLayoutMode,
     toggleTerminal,
     newTerminal,
+    manageSession,
     switchAccount,
     switchProvider,
     onFrameLoaded,
@@ -183,6 +277,7 @@ export function IdeWorkspaceView({
     ideStatus,
     sessionsData,
     selectedProject,
+    busy,
     accounts,
     onSelectProjectSync: onActiveProjectChange,
     onAtomicSwitchAccount,
@@ -190,14 +285,266 @@ export function IdeWorkspaceView({
     onNotify,
   });
 
-  // Expose keyboard actions to App / useWorkbenchKeyboard cleanly.
+  const diffPollingEnabled = Boolean(
+    ready &&
+      running &&
+      workspaceVisible &&
+      !settingsOpen &&
+      effectiveWindowVisible &&
+      activeProject,
+  );
+  const diffQuery = useIdeProjectDiff(activeProject, diffPollingEnabled);
+
+  const deliverPromptToClaude = useCallback(
+    async (
+      promptText: string,
+      options: { insertedToast?: string; copiedToast: string; project?: string },
+    ) => {
+      const inserted =
+        (await viewportPoolRef.current?.insertPrompt(promptText, options.project)) ?? false;
+      if (inserted) {
+        if (options.insertedToast) onNotify(options.insertedToast);
+        return true;
+      }
+      const clipboardText = promptText.trim();
+      try {
+        await writeClipboard(clipboardText);
+        onNotify(options.copiedToast);
+      } catch {
+        onFallbackClipboard(clipboardText, options.copiedToast);
+      }
+      return false;
+    },
+    [onFallbackClipboard, onNotify],
+  );
+
+  const uploadFilesToActiveProject = useCallback(
+    async (files: readonly File[]) => {
+      if (!files.length) return;
+      if (!activeProject) {
+        onNotify("请先选择工作项目");
+        return;
+      }
+      for (const file of files) {
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          onNotify("单个附件不能超过 20 MB");
+          return;
+        }
+      }
+      setUploadingAttachment(true);
+      try {
+        const refs: string[] = [];
+        for (const file of files) {
+          const base64 = await blobToBase64(file);
+          const res = await ideUploadAttachment({
+            project: activeProject,
+            name: file.name || `attachment-${Date.now()}.png`,
+            mime_type: file.type || "application/octet-stream",
+            data_base64: base64,
+          });
+          if (res?.relative_path) {
+            refs.push(`@${res.relative_path}`);
+          }
+        }
+        if (refs.length > 0) {
+          await deliverPromptToClaude(`${refs.join(" ")} `, {
+            insertedToast: refs.length > 1 ? `已附加 ${refs.length} 个文件` : "已附加文件",
+            copiedToast: "已附文件 · 路径已复制",
+            project: activeProject,
+          });
+        }
+      } catch (error) {
+        onNotify(error instanceof Error ? error.message : String(error));
+      } finally {
+        setUploadingAttachment(false);
+      }
+    },
+    [activeProject, deliverPromptToClaude, onNotify],
+  );
+
+  const handleAttachImage = useCallback(async () => {
+    if (!activeProject) {
+      onNotify("请先选择工作项目");
+      return;
+    }
+    if (typeof navigator !== "undefined" && typeof navigator.clipboard?.read === "function") {
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((type) => type.startsWith("image/"));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const ext = extensionForMime(imgType);
+            const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imgType });
+            await uploadFilesToActiveProject([file]);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to native file picker when clipboard image read is unavailable or denied.
+      }
+    }
+    fileInputRef.current?.click();
+  }, [activeProject, onNotify, uploadFilesToActiveProject]);
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = "";
+    if (selected.length > 0) {
+      void uploadFilesToActiveProject(selected);
+    }
+  };
+
+  useEffect(() => {
+    if (!fileDragActive) return undefined;
+    const clearDrag = () => setFileDragActive(false);
+    window.addEventListener("dragend", clearDrag);
+    window.addEventListener("drop", clearDrag);
+    return () => {
+      window.removeEventListener("dragend", clearDrag);
+      window.removeEventListener("drop", clearDrag);
+    };
+  }, [fileDragActive]);
+
+  useEffect(() => {
+    const node = mainFrameRef.current;
+    if (!node || !activeProject) return undefined;
+    const onDragEnter = (event: globalThis.DragEvent) => {
+      const types = Array.from(event.dataTransfer?.types ?? []);
+      if (types.includes("Files")) {
+        event.preventDefault();
+        setFileDragActive(true);
+      }
+    };
+    node.addEventListener("dragenter", onDragEnter);
+    return () => node.removeEventListener("dragenter", onDragEnter);
+  }, [activeProject]);
+
+  const handleOverlayDragOver = (event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+  };
+
+  const handleOverlayDragLeave = (event: ReactDragEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget) {
+      setFileDragActive(false);
+    }
+  };
+
+  const handleOverlayDrop = (event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setFileDragActive(false);
+    const dropped = Array.from(event.dataTransfer?.files ?? []);
+    if (dropped.length > 0) {
+      void uploadFilesToActiveProject(dropped);
+    }
+  };
+
+  const activeBrowserTab = useMemo(
+    () => browserTabs.find((tab) => tab.id === activeBrowserTabId) ?? browserTabs[0],
+    [browserTabs, activeBrowserTabId],
+  );
+
+  const handleCaptureBrowserFeedback = useCallback(async () => {
+    if (!activeProject) {
+      onNotify("请先选择工作项目");
+      return;
+    }
+    if (capturingFeedback) return;
+    setCapturingFeedback(true);
+    try {
+      const res = await browserCaptureFeedback({
+        project: activeProject,
+        ...(activeBrowserTab?.id ? { tab_id: activeBrowserTab.id } : {}),
+      });
+      const errCount = res.console_errors?.length ?? 0;
+      const toast = errCount > 0 ? `已捕获页面 · ${errCount} 条报错` : "已捕获页面";
+      const snippet = res.prompt_snippet?.trim()
+        ? `${res.prompt_snippet.trimEnd()} `
+        : `@${res.relative_image_path} `;
+      await deliverPromptToClaude(snippet, {
+        insertedToast: toast,
+        copiedToast: toast,
+        project: activeProject,
+      });
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCapturingFeedback(false);
+    }
+  }, [activeBrowserTab?.id, activeProject, capturingFeedback, deliverPromptToClaude, onNotify]);
+
+  const fetchHandoff = useCallback(async () => {
+    if (!activeProject) {
+      onNotify("请先选择工作项目");
+      return;
+    }
+    setHandoffLoading(true);
+    setHandoffError("");
+    try {
+      const res = await ideCreateHandoff({
+        project: activeProject,
+        ...(activeSessionId ? { session_id: activeSessionId } : {}),
+      });
+      setHandoffData(res);
+    } catch (error) {
+      setHandoffError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setHandoffLoading(false);
+    }
+  }, [activeProject, activeSessionId, onNotify]);
+
+  const handleOpenHandoff = useCallback(() => {
+    if (!activeProject) {
+      onNotify("请先选择工作项目");
+      return;
+    }
+    setHandoffOpen(true);
+    void fetchHandoff();
+  }, [activeProject, fetchHandoff, onNotify]);
+
+  const handleRevertDiffFile = useCallback(
+    async (path: string) => {
+      if (!activeProject || !path) return;
+      setRevertingDiffPath(path);
+      try {
+        await ideRevertDiffFile(activeProject, path);
+        await queryClient.invalidateQueries({ queryKey: ideDiffQueryKey(activeProject) });
+        onNotify(`已还原 ${path}`);
+      } catch (error) {
+        onNotify(error instanceof Error ? error.message : String(error));
+      } finally {
+        setRevertingDiffPath("");
+      }
+    },
+    [activeProject, onNotify, queryClient],
+  );
+
+  const toggleDiffDrawer = useCallback(() => {
+    setDiffDrawerOpen((open) => {
+      const next = !open;
+      if (next && activeProject) {
+        void queryClient.invalidateQueries({ queryKey: ideDiffQueryKey(activeProject) });
+      }
+      return next;
+    });
+  }, [activeProject, queryClient]);
+
+  // Expose keyboard & GlobalCommandPalette actions to App / useWorkbenchKeyboard cleanly.
   useEffect(() => {
     onRegisterActions?.({
-      newConversation: () => void newConversation(),
+      newConversation: (project?: string) => void newConversation(project),
       toggleLayoutMode: () => void toggleLayoutMode(),
-      toggleTerminal: () => void toggleTerminal(),
-      newTerminal: () => void newTerminal(),
+      toggleTerminal: (project?: string) => void toggleTerminal(project),
+      newTerminal: (project?: string) => void newTerminal(project),
       selectProject: (project: string) => void selectProject(project),
+      openSession: (project: string, sessionId: string) => void openSession(project, sessionId),
+      captureBrowserFeedback: () => void handleCaptureBrowserFeedback(),
+      toggleDiffDrawer,
+      openHandoff: handleOpenHandoff,
+      attachImage: () => void handleAttachImage(),
     });
   }, [
     onRegisterActions,
@@ -206,6 +553,11 @@ export function IdeWorkspaceView({
     toggleTerminal,
     newTerminal,
     selectProject,
+    openSession,
+    handleCaptureBrowserFeedback,
+    toggleDiffDrawer,
+    handleOpenHandoff,
+    handleAttachImage,
   ]);
 
   // Auto-open right-side isolated browser drawer ONLY for genuine post-hydration newly opened tabs
@@ -255,7 +607,7 @@ export function IdeWorkspaceView({
       if (!url || !/^https?:\/\//i.test(url)) return;
       setBrowserDrawerOpen(true);
       if (!ready) {
-        onNotify("隔离环境安全浏览器尚未就绪，稍后可重试打开链接。");
+        onNotify("浏览器尚未就绪");
         return;
       }
       void onBrowserAction?.("/browser/new", { url, incognito: false });
@@ -273,12 +625,29 @@ export function IdeWorkspaceView({
     () => activeProjectMeta?.sessions.find((item) => item.id === activeSessionId),
     [activeProjectMeta, activeSessionId],
   );
-  const activeBrowserTab = useMemo(
-    () => browserTabs.find((tab) => tab.id === activeBrowserTabId) ?? browserTabs[0],
-    [browserTabs, activeBrowserTabId],
-  );
+
+  // Refresh project git diff whenever active project sessions transition activity or update timestamp.
+  const sessionActivitySignature = useMemo(() => {
+    if (!activeProjectMeta) return "";
+    return activeProjectMeta.sessions
+      .map(
+        (sess) =>
+          `${sess.id}:${sess.activity ?? ""}:${String(Boolean(sess.running))}:${sess.updated_at}`,
+      )
+      .join("|");
+  }, [activeProjectMeta]);
+  const prevActivitySigRef = useRef("");
+  useEffect(() => {
+    const prev = prevActivitySigRef.current;
+    prevActivitySigRef.current = sessionActivitySignature;
+    if (!prev || !sessionActivitySignature || prev === sessionActivitySignature || !activeProject) {
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ideDiffQueryKey(activeProject) });
+  }, [activeProject, queryClient, sessionActivitySignature]);
 
   const providers = providersState?.providers ?? [];
+  const presets = providersState?.presets ?? [];
   const resolvedActiveMode: ProviderActiveMode =
     ideStatus?.active_mode === "provider" || ideStatus?.active_mode === "subscription"
       ? ideStatus.active_mode
@@ -329,19 +698,141 @@ export function IdeWorkspaceView({
   );
 
   useEffect(() => {
-    if (!browserDrawerOpen) return undefined;
+    if (!browserDrawerOpen) {
+      setFindOpen(false);
+      setFindQuery("");
+      drawerRemoteRef.current?.stopFindInPage?.();
+      return undefined;
+    }
     const frameId = requestAnimationFrame(() => {
       drawerRemoteRef.current?.syncSize?.();
     });
     return () => cancelAnimationFrame(frameId);
   }, [browserDrawerOpen]);
 
+  useEffect(() => {
+    if (!nativeBrowser || !workspaceVisible || !browserDrawerOpen) return undefined;
+    const onFind = () => {
+      setFindOpen(true);
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus();
+        findInputRef.current?.select();
+      });
+    };
+    window.addEventListener("ladybox-browser-find", onFind);
+    return () => window.removeEventListener("ladybox-browser-find", onFind);
+  }, [nativeBrowser, workspaceVisible, browserDrawerOpen]);
+
+  const computeMaxDrawerWidth = useCallback(() => {
+    const containerWidth =
+      workspaceSplitRef.current?.getBoundingClientRect().width ||
+      (typeof window !== "undefined" ? window.innerWidth : 1280);
+    return Math.max(
+      MIN_BROWSER_DRAWER_WIDTH,
+      Math.min(MAX_BROWSER_DRAWER_WIDTH, Math.floor(containerWidth * 0.72)),
+    );
+  }, []);
+
+  const effectiveDrawerWidth = useMemo(() => {
+    if (dragDrawerWidth !== null) return dragDrawerWidth;
+    if (browserDrawerExpanded) {
+      return computeMaxDrawerWidth();
+    }
+    return Math.max(
+      MIN_BROWSER_DRAWER_WIDTH,
+      Math.min(browserDrawerWidth, computeMaxDrawerWidth()),
+    );
+  }, [browserDrawerExpanded, browserDrawerWidth, computeMaxDrawerWidth, dragDrawerWidth]);
+
+  const isFullBrowser = Boolean(
+    workspaceVisible && browserDrawerOpen && browserDisplayMode === "full",
+  );
+  const useVerticalTabs =
+    browserTabLayout === "vertical" && (isFullBrowser || effectiveDrawerWidth >= 460);
+
+  useEffect(() => {
+    if (!browserDrawerOpen) return undefined;
+    void browserDrawerExpanded;
+    void browserDisplayMode;
+    void useVerticalTabs;
+    const frameId = requestAnimationFrame(() => {
+      drawerRemoteRef.current?.syncSize?.();
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [browserDrawerOpen, browserDrawerExpanded, browserDisplayMode, useVerticalTabs]);
+
+  const handleDrawerResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLHRElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const target = event.currentTarget;
+      try {
+        target.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore capture failures in jsdom.
+      }
+      const startWidth = effectiveDrawerWidth;
+      dragStartRef.current = {
+        startX: event.clientX,
+        startWidth,
+        latestWidth: startWidth,
+      };
+      setDragDrawerWidth(startWidth);
+      setIsResizingDrawer(true);
+    },
+    [effectiveDrawerWidth],
+  );
+
+  const handleDrawerResizePointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLHRElement>) => {
+      const drag = dragStartRef.current;
+      if (!drag) return;
+      const delta = drag.startX - event.clientX;
+      const maxWidth = computeMaxDrawerWidth();
+      const nextWidth = Math.max(
+        MIN_BROWSER_DRAWER_WIDTH,
+        Math.min(maxWidth, Math.round(drag.startWidth + delta)),
+      );
+      drag.latestWidth = nextWidth;
+      setDragDrawerWidth(nextWidth);
+    },
+    [computeMaxDrawerWidth],
+  );
+
+  const finishDrawerResize = useCallback(
+    (event: ReactPointerEvent<HTMLHRElement>) => {
+      const drag = dragStartRef.current;
+      if (!drag) return;
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore capture release errors.
+      }
+      const finalWidth = drag.latestWidth;
+      dragStartRef.current = null;
+      setIsResizingDrawer(false);
+      setDragDrawerWidth(null);
+      setBrowserDrawerWidth(finalWidth, true);
+      requestAnimationFrame(() => {
+        drawerRemoteRef.current?.syncSize?.();
+      });
+    },
+    [setBrowserDrawerWidth],
+  );
+
+  const closeFindBar = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery("");
+    drawerRemoteRef.current?.stopFindInPage?.();
+    drawerRemoteRef.current?.focus();
+  }, []);
+
   const adjustDrawerZoom = (delta: number) => {
     setDrawerZoom((z) => Math.max(0.75, Math.min(1.5, Math.round((z + delta) * 100) / 100)));
   };
 
   const setDrawerRemoteRef = useCallback(
-    (handle: RemoteViewHandle | null) => {
+    (handle: WorkbenchRemoteHandle | null) => {
       const prev = drawerRemoteRef.current;
       drawerRemoteRef.current = handle;
       if (!remoteRef) return;
@@ -372,6 +863,17 @@ export function IdeWorkspaceView({
     });
   }, [isOffline, onBrowserAction, onNewBrowserTab]);
 
+  const handleNewIncognitoDrawerTab = useCallback(() => {
+    if (onNewIncognitoBrowserTab) {
+      onNewIncognitoBrowserTab();
+      return;
+    }
+    void onBrowserAction?.("/browser/new", {
+      url: isOffline ? "about:blank" : "https://www.bing.com/",
+      incognito: true,
+    });
+  }, [isOffline, onBrowserAction, onNewIncognitoBrowserTab]);
+
   const handleCloseDrawerTab = useCallback(
     (tab: WorkspaceTab) => {
       if (onCloseBrowserTab) {
@@ -383,10 +885,49 @@ export function IdeWorkspaceView({
     [onBrowserAction, onCloseBrowserTab],
   );
 
+  const handleSwitchAndHandoff = useCallback(
+    async (
+      target: { kind: "account"; id: string } | { kind: "provider"; id: string },
+      summary: string,
+    ) => {
+      setHandoffSwitching(true);
+      try {
+        if (target.kind === "account") {
+          await switchAccount(target.id);
+        } else {
+          await switchProvider(target.id);
+        }
+        setHandoffOpen(false);
+        await deliverPromptToClaude(`${summary.trimEnd()}\n\n`, {
+          insertedToast: "已切换来源并注入上下文接力",
+          copiedToast: "已切换来源 · 接力摘要已复制",
+          project: activeProject,
+        });
+      } finally {
+        setHandoffSwitching(false);
+      }
+    },
+    [activeProject, deliverPromptToClaude, switchAccount, switchProvider],
+  );
+
+  const activeSessionDisplayTitle =
+    activeSessionMeta?.custom_title?.trim() || activeSessionMeta?.title;
+
   return (
-    <div className="ide-workspace-shell flex flex-1 min-w-0 min-h-0 overflow-hidden bg-sidebar">
+    <div className="ide-workspace-shell flex flex-1 min-w-0 min-h-0 overflow-hidden bg-transparent">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.pdf,.txt,.md,.json,.csv,.log,.ts,.tsx,.js,.jsx,.py,.go,.rs,.html,.css"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={handleFileInputChange}
+      />
+
       <AnimatePresence initial={false}>
-        {!sidebarCollapsed && (
+        {!sidebarCollapsed && !isFullBrowser && (
           <m.div
             key="ide-sidebar-shell"
             className="flex-none flex min-h-0"
@@ -394,6 +935,9 @@ export function IdeWorkspaceView({
             animate={{ opacity: 1, width: 248, transitionEnd: { overflow: "visible" } }}
             exit={{ opacity: 0, width: 0, overflow: "hidden" }}
             transition={{ duration: 0.16, ease: MOTION_EASE }}
+            onAnimationComplete={() => {
+              if (browserDrawerOpen) drawerRemoteRef.current?.syncSize?.();
+            }}
           >
             <IdeSidebar
               projects={projects}
@@ -404,33 +948,41 @@ export function IdeWorkspaceView({
               exitNodes={exitNodes}
               accountSignedIn={officialAccountSignedIn}
               providers={providers}
+              presets={presets}
               activeMode={resolvedActiveMode}
               activeProviderId={resolvedActiveProviderId}
               activeProviderName={resolvedActiveProviderName}
               activeProviderModel={resolvedActiveProviderModel}
               providerSwitching={providerSwitching || providerPending}
+              modelSwitching={modelSwitching}
               sessionsLoading={sessionsQuery.isFetching}
               sessionsError={
                 sessionsQuery.error ? sessionsQuery.error.message : sessionsData?.error || ""
               }
-              running={running}
               busy={busy}
-              projectMountModes={projectMountModes}
-              virtiofsUpgradeAvailable={virtiofsUpgradeAvailable}
-              onRestartEnvironment={onRestartEnvironment}
               onNewConversation={(proj) => void newConversation(proj)}
               onSelectProject={(proj) => void selectProject(proj)}
               onSelectSession={(proj, sessId) => void openSession(proj, sessId)}
+              onManageSession={(proj, sessId, action, title) =>
+                void manageSession(proj, sessId, action, title)
+              }
+              onOpenHandoff={handleOpenHandoff}
               onRefreshSessions={() => void sessionsQuery.refetch()}
               onOpenProject={onOpenProject}
               onCreateProject={onCreateProject}
               onManageProject={onManageProject}
               onSwitchAccount={(id) => void switchAccount(id)}
               onActivateProvider={(id) => void switchProvider(id)}
+              onSwitchProviderModel={
+                onSwitchProviderModel
+                  ? (id, model) => void onSwitchProviderModel(id, model)
+                  : undefined
+              }
               onRefreshProviders={onRefreshProviders}
               onManageAccounts={onManageAccounts}
               onManageProviders={onManageProviders}
               onOpenProjectTerminal={(proj) => void toggleTerminal(proj)}
+              onStopEnvironment={onStopEnvironment}
               onOpenSettings={onOpenSettings}
             />
           </m.div>
@@ -438,28 +990,60 @@ export function IdeWorkspaceView({
       </AnimatePresence>
 
       <div
-        className={`flex flex-1 min-w-0 min-h-0 gap-1 pt-0 pr-1.5 pb-1.5 transition-[padding] duration-150 ${
-          sidebarCollapsed ? "pl-1.5" : "pl-0"
-        }`}
+        ref={workspaceSplitRef}
+        className={`relative flex flex-1 min-w-0 min-h-0 gap-1 pt-0 pr-1.5 pb-1.5 transition-[padding] duration-150 ${
+          sidebarCollapsed || isFullBrowser ? "pl-1.5" : "pl-0"
+        } ${isResizingDrawer ? "select-none cursor-col-resize" : ""}`}
       >
-        <div className="ide-main-frame flex flex-col flex-1 min-w-0 min-h-0 rounded-xl border border-ds-card-border bg-paper overflow-hidden">
+        <div
+          ref={mainFrameRef}
+          aria-hidden={isFullBrowser || undefined}
+          inert={isFullBrowser || undefined}
+          className={`ide-main-frame border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] relative flex flex-col flex-1 min-w-0 min-h-0 rounded-xl overflow-hidden ${
+            isResizingDrawer ? "pointer-events-none" : ""
+          } ${isFullBrowser ? "absolute inset-0 invisible pointer-events-none -z-10" : ""}`}
+        >
           <IdeHeader
             activeProject={activeProject}
             activeProjectName={
               activeProjectMeta?.name || (activeProject ? projectName(activeProject) : "")
             }
-            activeSessionTitle={activeSessionMeta?.title}
+            activeSessionTitle={activeSessionDisplayTitle}
             activeMode={resolvedActiveMode}
+            activeAccountId={ideStatus?.active_account_id || "default"}
+            accountSignedIn={officialAccountSignedIn}
+            accounts={accounts}
+            exitNodes={exitNodes}
+            accountSwitching={accountPending}
+            activeProviderId={resolvedActiveProviderId}
             activeProviderName={resolvedActiveProviderName}
             activeProviderModel={resolvedActiveProviderModel}
             activeProviderIconKey={resolvedActiveProvider?.icon_key}
             activeProviderPresetId={resolvedActiveProvider?.preset_id}
             activeProviderBaseUrl={resolvedActiveProvider?.base_url}
+            providers={providers}
+            presets={presets}
+            providerSwitching={providerSwitching || providerPending}
+            modelSwitching={modelSwitching}
+            diffSummary={diffQuery.data}
+            diffDrawerOpen={diffDrawerOpen}
+            attaching={uploadingAttachment}
             layoutMode={layoutMode}
             modePending={modePending}
             onToggleLayoutMode={() => void toggleLayoutMode()}
             onToggleTerminal={() => void toggleTerminal()}
             onNewTerminal={() => void newTerminal()}
+            onAttachImage={() => void handleAttachImage()}
+            onToggleDiffDrawer={toggleDiffDrawer}
+            onOpenHandoff={handleOpenHandoff}
+            onSwitchAccount={(id) => void switchAccount(id)}
+            onActivateProvider={(id) => void switchProvider(id)}
+            onSwitchProviderModel={
+              onSwitchProviderModel
+                ? (id, model) => void onSwitchProviderModel(id, model)
+                : undefined
+            }
+            onManageAccounts={onManageAccounts}
             onReloadViewport={() => void selectProject(activeProject, true)}
             onManageProviders={onManageProviders}
             onOpenSettings={onOpenSettings}
@@ -468,21 +1052,21 @@ export function IdeWorkspaceView({
           {showOnboardingGuide && (
             <section
               aria-label="首次使用引导"
-              className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pl-3 pr-9 py-2 bg-chrome/75 dark:bg-chrome-dark/70 border-b border-ds-hairline text-xs flex-none"
+              className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pl-3 pr-9 py-2 bg-[var(--tone-bg-subtle)] border-b border-[var(--tone-border)] text-xs flex-none"
             >
               <div className="flex items-center gap-2 min-w-[180px] flex-1">
                 {isOffline ? (
                   <WifiOff
                     size={13}
-                    strokeWidth={1.7}
-                    className="text-accent shrink-0"
+                    strokeWidth={1.5}
+                    className="text-[var(--tone-accent)] shrink-0"
                     aria-hidden="true"
                   />
                 ) : (
                   <Plug
                     size={13}
-                    strokeWidth={1.7}
-                    className="text-accent shrink-0"
+                    strokeWidth={1.5}
+                    className="text-[var(--tone-accent)] shrink-0"
                     aria-hidden="true"
                   />
                 )}
@@ -525,18 +1109,19 @@ export function IdeWorkspaceView({
                 title="收起提示"
                 onClick={() => setGuideDismissed(true)}
               >
-                <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                <X size={12} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </section>
           )}
 
-          <div className="flex flex-1 min-w-0 min-h-0 overflow-hidden">
+          <div className="relative flex flex-1 min-w-0 min-h-0 overflow-hidden">
             <IdeViewportPool
+              ref={viewportPoolRef}
               pool={pool}
               activeProject={activeProject}
               ideRunning={Boolean(ideStatus?.running ?? true)}
               layoutMode={layoutMode}
-              obscured={settingsOpen || !workspaceVisible}
+              obscured={settingsOpen || !workspaceVisible || isFullBrowser}
               sourceSwitching={providerSwitching || providerPending || accountPending}
               switchingLabel={
                 providerSwitching || providerPending
@@ -548,8 +1133,30 @@ export function IdeWorkspaceView({
               ticketPending={ticketPending}
               ticketError={ticketError}
               onFrameLoaded={onFrameLoaded}
-              onRetry={() => void selectProject(activeProject, true)}
+              onRetry={retryTicket}
               onAddProject={onCreateProject ?? onOpenProject}
+            />
+
+            <AnimatePresence initial={false}>
+              {diffDrawerOpen && activeProject && (
+                <IdeDiffDrawer
+                  key="ide-diff-drawer"
+                  diff={diffQuery.data}
+                  loading={diffQuery.isFetching}
+                  revertingPath={revertingDiffPath}
+                  onRefresh={() => void diffQuery.refetch()}
+                  onRevertFile={handleRevertDiffFile}
+                  onClose={() => setDiffDrawerOpen(false)}
+                />
+              )}
+            </AnimatePresence>
+
+            <IdeDropOverlay
+              visible={fileDragActive}
+              uploading={uploadingAttachment}
+              onDragOver={handleOverlayDragOver}
+              onDragLeave={handleOverlayDragLeave}
+              onDrop={handleOverlayDrop}
             />
           </div>
         </div>
@@ -557,288 +1164,154 @@ export function IdeWorkspaceView({
         {workspaceVisible && (
           <AnimatePresence initial={false}>
             {browserDrawerOpen && (
-              <m.aside
-                key="ide-browser-drawer"
-                initial={{ opacity: 0, width: 0 }}
-                animate={{ opacity: 1, width: 480 }}
-                exit={{ opacity: 0, width: 0 }}
-                transition={{ duration: 0.18, ease: MOTION_EASE }}
-                onAnimationComplete={() => {
+              <BrowserPane
+                visible={workspaceVisible && browserDrawerOpen}
+                settingsOpen={settingsOpen}
+                ready={ready}
+                busy={busy}
+                keyboard={keyboard}
+                systemClipboard={systemClipboard}
+                nativeBrowser={nativeBrowser}
+                displayMode={browserDisplayMode}
+                drawerWidth={effectiveDrawerWidth}
+                isResizing={isResizingDrawer}
+                useVerticalTabs={useVerticalTabs}
+                tabs={browserTabs}
+                activeTab={activeBrowserTab}
+                address={drawerAddress}
+                onAddressChange={setDrawerAddress}
+                onSubmitAddress={(address) => {
+                  if (activeBrowserTab?.id) {
+                    onNavigateBrowser?.(activeBrowserTab.id, address);
+                  } else {
+                    void onBrowserAction?.("/browser/new", { url: address, incognito: false });
+                  }
+                }}
+                canGoBack={browserBack}
+                canGoForward={browserForward}
+                loading={Boolean(nativeBrowser && (nativeLoading || activeBrowserTab?.loading))}
+                zoom={drawerZoom}
+                onZoomChange={setDrawerZoom}
+                onLoadingChange={setNativeLoading}
+                failClosedBlocked={failClosedBlocked}
+                onBlockedChange={setFailClosedBlocked}
+                isOffline={isOffline}
+                setupProxy={setupProxy}
+                showOfflineOverlay={showDrawerOfflineOverlay}
+                onBypassOffline={() => setBypassOfflineUrl(currentDrawerUrl)}
+                downloads={downloads}
+                findOpen={findOpen}
+                findQuery={findQuery}
+                findInputRef={findInputRef}
+                onFindQueryChange={(next) => {
+                  setFindQuery(next);
+                  if (next.trim()) {
+                    drawerRemoteRef.current?.findInPage?.(next, {
+                      forward: true,
+                      findNext: false,
+                    });
+                  } else {
+                    drawerRemoteRef.current?.stopFindInPage?.();
+                  }
+                }}
+                onFindStep={(forward) => {
+                  if (findQuery.trim()) {
+                    drawerRemoteRef.current?.findInPage?.(findQuery, {
+                      forward,
+                      findNext: true,
+                    });
+                  }
+                }}
+                onCloseFind={closeFindBar}
+                onOpenFind={() => {
+                  setFindOpen(true);
+                  requestAnimationFrame(() => {
+                    findInputRef.current?.focus();
+                    findInputRef.current?.select();
+                  });
+                }}
+                canCaptureFeedback={Boolean(ready && activeProject && activeBrowserTab?.id)}
+                capturingFeedback={capturingFeedback}
+                onCaptureFeedback={() => void handleCaptureBrowserFeedback()}
+                onBack={() =>
+                  activeBrowserTab?.id &&
+                  onBrowserAction?.("/browser/back", { id: activeBrowserTab.id })
+                }
+                onForward={() =>
+                  activeBrowserTab?.id &&
+                  onBrowserAction?.("/browser/forward", { id: activeBrowserTab.id })
+                }
+                onReload={() =>
+                  activeBrowserTab?.id &&
+                  onBrowserAction?.("/browser/reload", { id: activeBrowserTab.id })
+                }
+                onStopLoading={() =>
+                  activeBrowserTab?.id &&
+                  onBrowserAction?.("/browser/stop", { id: activeBrowserTab.id })
+                }
+                onAdjustZoom={adjustDrawerZoom}
+                onResetZoom={() => setDrawerZoom(1)}
+                onOpenDevTools={() => drawerRemoteRef.current?.openDevTools?.()}
+                onToggleDisplayMode={() =>
+                  setBrowserDisplayMode(browserDisplayMode === "full" ? "docked" : "full")
+                }
+                onSelectTab={(tabId) => onSelectBrowserTab?.(tabId)}
+                onNewTab={handleNewDrawerTab}
+                onNewIncognitoTab={handleNewIncognitoDrawerTab}
+                onCloseTab={handleCloseDrawerTab}
+                onOpenBrowserSettings={(section) => onOpenBrowserSettings?.(section)}
+                onCloseDrawer={() => setBrowserDrawerOpen(false)}
+                onConfigureProxy={onConfigureProxy}
+                onOpenSafety={onOpenSafety}
+                onOpenSettings={onOpenSettings}
+                onNotify={onNotify}
+                onFallbackClipboard={onFallbackClipboard}
+                onResizePointerDown={handleDrawerResizePointerDown}
+                onResizePointerMove={handleDrawerResizePointerMove}
+                onResizePointerEnd={finishDrawerResize}
+                onResizeReset={() => {
+                  setBrowserDrawerExpanded(false);
+                  setBrowserDrawerWidth(DEFAULT_BROWSER_DRAWER_WIDTH, true);
+                  requestAnimationFrame(() => drawerRemoteRef.current?.syncSize?.());
+                }}
+                onSyncSize={() => {
                   if (browserDrawerOpen) drawerRemoteRef.current?.syncSize?.();
                 }}
-                className="ide-browser-drawer @container/drawer max-w-[50%] flex-none rounded-xl border border-ds-card-border flex flex-col bg-paper min-h-0 overflow-hidden"
-                aria-label="安全隔离浏览器抽屉"
-              >
-                <div className="navigation-row min-h-workbench-header h-workbench-header flex items-center justify-between gap-1.5 px-2.5 border-b border-ds-hairline bg-paper flex-none">
-                  <div className="flex items-center gap-0.5 flex-none">
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px] text-muted`}
-                      disabled={!ready || !browserBack || !activeBrowserTab?.id}
-                      onClick={() =>
-                        activeBrowserTab?.id &&
-                        onBrowserAction?.("/browser/back", { id: activeBrowserTab.id })
-                      }
-                      aria-label="后退"
-                      title="后退"
-                    >
-                      <ArrowLeft size={13} strokeWidth={1.65} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px] text-muted`}
-                      disabled={!ready || !browserForward || !activeBrowserTab?.id}
-                      onClick={() =>
-                        activeBrowserTab?.id &&
-                        onBrowserAction?.("/browser/forward", { id: activeBrowserTab.id })
-                      }
-                      aria-label="前进"
-                      title="前进"
-                    >
-                      <ArrowRight size={13} strokeWidth={1.65} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px] text-muted`}
-                      disabled={!ready || !activeBrowserTab?.id}
-                      onClick={() =>
-                        activeBrowserTab?.id &&
-                        onBrowserAction?.("/browser/reload", { id: activeBrowserTab.id })
-                      }
-                      aria-label="重新加载网页"
-                      title="重新加载"
-                    >
-                      <RefreshCw size={12} strokeWidth={1.65} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <form
-                    className="flex-1 min-w-[96px] flex items-center gap-1.5 h-[26px] px-2 rounded-sm border border-[var(--claude-border-strong)] bg-input transition-[border-color,box-shadow] duration-[80ms] focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/30"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const address = drawerAddress.trim();
-                      if (!address) return;
-                      if (activeBrowserTab?.id) {
-                        onNavigateBrowser?.(activeBrowserTab.id, address);
-                      } else {
-                        void onBrowserAction?.("/browser/new", { url: address, incognito: false });
-                      }
-                    }}
-                  >
-                    <Globe2
-                      size={12}
-                      strokeWidth={1.65}
-                      className="text-muted flex-none"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="text"
-                      className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-ink placeholder:text-muted"
-                      aria-label="抽屉浏览器地址栏"
-                      value={drawerAddress}
-                      onChange={(event) => setDrawerAddress(event.target.value)}
-                      onFocus={(event) => event.target.select()}
-                      placeholder={
-                        isOffline ? "输入 http://localhost:端口 预览本地服务…" : "输入网址或搜索…"
-                      }
-                      disabled={!ready}
-                      spellCheck={false}
-                    />
-                  </form>
-                  <div className="flex items-center gap-0.5 flex-none">
-                    <div className="flex items-center gap-0.5 @max-[440px]/drawer:hidden">
-                      <button
-                        type="button"
-                        className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}
-                        onClick={() => adjustDrawerZoom(-0.1)}
-                        disabled={!ready || drawerZoom <= 0.75}
-                        aria-label="缩小页面"
-                        title="缩小页面"
-                      >
-                        <Minus size={11} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="px-1 h-[22px] text-2xs tabular-nums text-muted hover:text-strong bg-transparent border-0 rounded-xs cursor-[var(--control-cursor,default)]"
-                        onClick={() => setDrawerZoom(1)}
-                        aria-label="重置缩放至 100%"
-                        title="重置缩放至 100%"
-                      >
-                        {Math.round(drawerZoom * 100)}%
-                      </button>
-                      <button
-                        type="button"
-                        className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}
-                        onClick={() => adjustDrawerZoom(0.1)}
-                        disabled={!ready || drawerZoom >= 1.5}
-                        aria-label="放大页面"
-                        title="放大页面"
-                      >
-                        <Plus size={11} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                    </div>
-                    <div className="flex-none flex items-center [&_.browser-download-button]:w-[24px] [&_.browser-download-button]:h-[24px] [&_.browser-download-button]:min-h-[24px] [&_.browser-download-button]:text-muted [&_.browser-download-button_svg]:w-[13px] [&_.browser-download-button_svg]:h-[13px]">
-                      <BrowserDownloads
-                        downloads={downloads}
-                        ready={ready && !busy}
-                        onStatus={onNotify}
-                      />
-                    </div>
-                    {onOpenBrowserSettings && (
-                      <button
-                        type="button"
-                        className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px] text-muted`}
-                        disabled={!ready}
-                        onClick={onOpenBrowserSettings}
-                        aria-label="浏览器设置"
-                        title="浏览器设置（Cookie、扩展、主页）"
-                      >
-                        <SlidersHorizontal size={12} strokeWidth={1.65} aria-hidden="true" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} w-[24px] h-[24px] min-h-[24px] text-muted`}
-                      onClick={() => setBrowserDrawerOpen(false)}
-                      aria-label="关闭浏览器抽屉"
-                      title="关闭浏览器抽屉"
-                    >
-                      <X size={13} strokeWidth={1.65} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-                {ready && (
-                  <div className="flex items-center gap-1 px-2 py-1 border-b border-ds-hairline bg-chrome/60 overflow-x-auto flex-none">
-                    <div
-                      role="tablist"
-                      aria-label="抽屉浏览器标签页"
-                      className="flex items-center gap-1 min-w-0"
-                    >
-                      {browserTabs.map((tab) => {
-                        const isCurrent = tab.id === activeBrowserTab?.id;
-                        const tabLabel = tab.title || tab.url || "新标签页";
-                        return (
-                          <div
-                            key={tab.id}
-                            role="presentation"
-                            className={`group inline-flex items-center max-w-[164px] shrink-0 rounded-xs transition-colors duration-[60ms] ${
-                              isCurrent
-                                ? "bg-paper text-strong font-medium shadow-xs"
-                                : "bg-transparent text-muted hover:text-ink hover:bg-hover"
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={isCurrent}
-                              onClick={() => onSelectBrowserTab?.(tab.id)}
-                              className="flex-1 min-w-0 truncate pl-2 pr-1 py-0.5 text-xs text-inherit bg-transparent border-0 text-left cursor-[var(--control-cursor,default)]"
-                              title={tab.title || tab.url}
-                            >
-                              {tabLabel}
-                            </button>
-                            <button
-                              type="button"
-                              className={`inline-flex items-center justify-center w-[18px] h-[18px] mr-0.5 rounded-xs border-0 bg-transparent text-muted hover:text-strong hover:bg-hover shrink-0 cursor-[var(--control-cursor,default)] transition-opacity duration-[60ms] ${
-                                isCurrent
-                                  ? "opacity-75 hover:opacity-100"
-                                  : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:opacity-100"
-                              }`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleCloseDrawerTab(tab);
-                              }}
-                              aria-label={`关闭标签页 ${tabLabel}`}
-                              title="关闭标签页"
-                            >
-                              <X size={10} strokeWidth={1.85} aria-hidden="true" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted shrink-0`}
-                      onClick={handleNewDrawerTab}
-                      aria-label="新建标签页"
-                      title="新建标签页"
-                    >
-                      <Plus size={12} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
-                <div className="relative flex-1 min-h-0 overflow-hidden">
-                  {ready ? (
-                    <>
-                      <Suspense fallback={null}>
-                        <RemoteView
-                          ref={setDrawerRemoteRef}
-                          visible={workspaceVisible && browserDrawerOpen && !settingsOpen && ready}
-                          focused={
-                            workspaceVisible &&
-                            browserDrawerOpen &&
-                            !settingsOpen &&
-                            !showDrawerOfflineOverlay
-                          }
-                          keyboard={keyboard}
-                          systemClipboard={systemClipboard}
-                          zoom={drawerZoom}
-                          tabId={activeBrowserTab?.id}
-                          onStatus={onNotify}
-                          onFallback={onFallbackClipboard}
-                        />
-                      </Suspense>
-                      {showDrawerOfflineOverlay && (
-                        <div
-                          role="status"
-                          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 bg-paper/98 px-6 text-center"
-                        >
-                          <span className="inline-flex items-center justify-center w-10 h-10 rounded-xl border border-ds-card-border bg-chrome text-accent">
-                            {setupProxy ? (
-                              <WifiOff size={18} strokeWidth={1.65} aria-hidden="true" />
-                            ) : (
-                              <ShieldAlert size={18} strokeWidth={1.65} aria-hidden="true" />
-                            )}
-                          </span>
-                          <p className="m-0 text-sm font-medium text-strong">
-                            {setupProxy ? "离线模式" : "外网已关闭"}
-                          </p>
-                          <div className="flex flex-wrap items-center justify-center gap-2">
-                            <button
-                              type="button"
-                              className={`${BTN_SM_PRIMARY} px-3`}
-                              onClick={() => {
-                                if (setupProxy) {
-                                  (onConfigureProxy ?? onOpenSettings)();
-                                } else {
-                                  (onOpenSafety ?? onOpenSettings)();
-                                }
-                              }}
-                            >
-                              {setupProxy ? "去配置代理" : "查看网络检查"}
-                            </button>
-                            <button
-                              type="button"
-                              className={`${BTN_SM_BASE} px-3`}
-                              onClick={() => setBypassOfflineUrl(currentDrawerUrl)}
-                            >
-                              查看浏览器画面
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="h-full flex items-center justify-center text-xs text-muted px-4 text-center">
-                      隔离环境安全浏览器尚未就绪。
-                    </div>
-                  )}
-                </div>
-              </m.aside>
+                setRemoteRef={setDrawerRemoteRef}
+              />
             )}
           </AnimatePresence>
         )}
       </div>
+
+      <IdeHandoffPopover
+        open={handoffOpen}
+        loading={handoffLoading}
+        error={handoffError}
+        handoff={handoffData}
+        accounts={accounts}
+        providers={providers}
+        activeMode={resolvedActiveMode}
+        activeAccountId={ideStatus?.active_account_id || "default"}
+        activeProviderId={resolvedActiveProviderId}
+        switchingTarget={handoffSwitching}
+        onRefresh={() => void fetchHandoff()}
+        onCopy={(summary) => {
+          void writeClipboard(summary)
+            .then(() => onNotify("已复制上下文接力摘要"))
+            .catch(() => onFallbackClipboard(summary, "已复制上下文接力摘要"));
+        }}
+        onInjectCurrent={(summary) => {
+          setHandoffOpen(false);
+          void deliverPromptToClaude(`${summary.trimEnd()}\n\n`, {
+            insertedToast: "已注入上下文接力",
+            copiedToast: "已复制上下文接力摘要",
+            project: activeProject,
+          });
+        }}
+        onSwitchAndHandoff={(target, summary) => void handleSwitchAndHandoff(target, summary)}
+        onClose={() => setHandoffOpen(false)}
+      />
     </div>
   );
 }

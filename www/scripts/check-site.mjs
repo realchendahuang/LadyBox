@@ -24,11 +24,17 @@ const bannedCopy = [
   "安检",
   "盒内",
 ];
-const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
-assert.ok(readme.includes("LadyBox"), "README title missing");
-assert.ok(!readme.includes("Lady Box"), "README still contains spaced Lady Box");
-for (const term of bannedCopy) {
-  assert.ok(!readme.includes(term), `README still contains disallowed copy: ${term}`);
+for (const readmeFile of ["README.md", "README.zh-CN.md"]) {
+  const readme = fs.readFileSync(path.join(root, readmeFile), "utf8");
+  assert.ok(readme.includes("LadyBox"), `${readmeFile}: title missing`);
+  assert.ok(!readme.includes("Lady Box"), `${readmeFile}: still contains spaced Lady Box`);
+  assert.ok(
+    !readme.includes("https://realchendahuang.github.io/"),
+    `${readmeFile}: old GitHub Pages URL remains`,
+  );
+  for (const term of bannedCopy) {
+    assert.ok(!readme.includes(term), `${readmeFile}: still contains disallowed copy: ${term}`);
+  }
 }
 
 const codes = ["zh"];
@@ -38,11 +44,17 @@ const htmlFiles = fs
   .readdirSync(dist, { recursive: true })
   .filter((file) => file.endsWith(".html"));
 
+const siteOrigin = "https://ladybox.chendahuang.com";
+assert.equal(
+  fs.readFileSync(path.join(dist, "CNAME"), "utf8").trim(),
+  "ladybox.chendahuang.com",
+  "Custom domain CNAME missing or mismatched in built output",
+);
 for (const file of htmlFiles) {
   const html = fs.readFileSync(path.join(dist, file), "utf8");
   assert.ok(
-    !html.includes("https://realchendahuang.github.io/LadyBox/"),
-    `${file}: old website URL remains`,
+    !html.includes("https://realchendahuang.github.io/"),
+    `${file}: old GitHub Pages URL remains`,
   );
   assert.ok(!/(?:src|href)="\/Claude-Cage(?:\/|")/.test(html), `${file}: old project base remains`);
   assert.ok(!html.includes("Lady Box"), `${file}: spaced brand name Lady Box remains`);
@@ -54,7 +66,7 @@ for (const file of htmlFiles) {
   if (file !== "404.html") {
     const route = file.replaceAll(path.sep, "/").replace(/index\.html$/, "");
     assert.ok(
-      html.includes(`rel="canonical" href="https://realchendahuang.github.io/${route}"`),
+      html.includes(`rel="canonical" href="${siteOrigin}/${route}"`),
       `${file}: incorrect canonical URL`,
     );
   }
@@ -137,61 +149,36 @@ for (const code of codes) {
     `${code}: platform dialog has no accessible title`,
   );
 
-  for (const platform of ["macOS", "Windows", "Linux"]) {
-    assert.ok(html.includes(`data-platform="${platform}"`), `${code}: missing ${platform} choice`);
-  }
-  for (const removed of ["Android", "iOS"]) {
+  assert.ok(html.includes('data-platform="macOS"'), `${code}: missing macOS choice`);
+  for (const removed of ["Windows", "Linux", "Android", "iOS"]) {
     assert.ok(
       !html.includes(`data-platform="${removed}"`),
-      `${code}: unshipped ${removed} choice must not be advertised`,
+      `${code}: removed ${removed} choice must not be advertised`,
     );
   }
 
-  const windowsLinks = [...html.matchAll(/href="([^"]*windows-amd64-setup\.exe)"/g)].map(
-    (match) => match[1],
-  );
-  assert.deepEqual(
-    windowsLinks,
-    downloads.windows && !downloads.windows.unsigned
-      ? [downloads.windows.downloadURL, downloads.windows.downloadURL]
-      : [],
-    `${code}: Windows download must match the verified optional release metadata`,
-  );
-  for (const [suffix, url] of [
-    ["linux-amd64.deb", downloads.linux?.downloadURL],
-    [
-      "windows-amd64-setup-unsigned.exe",
-      downloads.windows?.unsigned ? downloads.windows.downloadURL : undefined,
-    ],
+  for (const forbidden of [
+    "windows-amd64-setup.exe",
+    "windows-amd64-setup-unsigned.exe",
+    "linux-amd64.deb",
+    "android-arm64.apk",
   ]) {
-    const links = [...html.matchAll(/href="([^"]+)"/g)]
-      .map((match) => match[1])
-      .filter((link) => link.endsWith(suffix));
-    assert.deepEqual(
-      links,
-      url ? [url, url] : [],
-      `${code}: ${suffix} must match verified metadata`,
-    );
+    assert.ok(!html.includes(forbidden), `${code}: legacy ${forbidden} link must not remain`);
   }
-  for (const [name, key] of Object.entries({
-    macOS: "macos",
-    Windows: "windows",
-    Linux: "linux",
-  })) {
-    const entry = downloads[key];
-    if (!entry) continue;
-    const article = html.match(
-      new RegExp(`<article\\b[^>]*data-platform="${name}"[^>]*>([\\s\\S]*?)<\\/article>`),
-    )?.[1];
-    assert.ok(
-      article?.includes(` · v${entry.version}</bdi>`),
-      `${code}: ${name} version must match its package`,
-    );
-    assert.ok(
-      article?.includes(`href="${entry.releaseURL}"`),
-      `${code}: ${name} notes must match its package`,
-    );
-  }
+
+  const macEntry = downloads.macos;
+  assert.ok(macEntry, `${code}: macOS release metadata is missing`);
+  const article = html.match(
+    /<article\b[^>]*data-platform="macOS"[^>]*>([\s\S]*?)<\/article>/,
+  )?.[1];
+  assert.ok(
+    article?.includes(` · v${macEntry.version}</bdi>`),
+    `${code}: macOS version must match its package`,
+  );
+  assert.ok(
+    article?.includes(`href="${macEntry.releaseURL}"`),
+    `${code}: macOS notes must match its package`,
+  );
 }
 assert.ok(!fs.existsSync(path.join(dist, "en/index.html")), "Old English page still present");
 console.log(
@@ -269,7 +256,11 @@ for (const name of [
   "install.sh",
 ]) {
   const text = fs.readFileSync(path.join(dist, name), "utf8");
-  assert.ok(text.includes("https://realchendahuang.github.io/"), `${name}: website URL missing`);
+  assert.ok(text.includes("https://ladybox.chendahuang.com/"), `${name}: website URL missing`);
+  assert.ok(
+    !text.includes("https://realchendahuang.github.io/"),
+    `${name}: old GitHub Pages URL remains`,
+  );
   assert.ok(!text.includes("https://lee-xeo.github.io/"), `${name}: old website URL remains`);
   assert.ok(!text.includes("sylvinus/agent-vm"), `${name}: upstream install repo leaked`);
   assert.ok(!text.includes("Lady Box"), `${name}: spaced brand name Lady Box remains`);

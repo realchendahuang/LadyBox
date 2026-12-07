@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -26,7 +25,7 @@ func TestCloneDiskCoW(t *testing.T) {
 	if res.Bytes != int64(len(payload)) {
 		t.Fatalf("bytes = %d, want %d", res.Bytes, len(payload))
 	}
-	if runtime.GOOS == "darwin" && res.Method != "apfs-clonefile" && res.Method != "sparse-copy" {
+	if res.Method != "apfs-clonefile" && res.Method != "sparse-copy" {
 		t.Fatalf("unexpected darwin clone method %q", res.Method)
 	}
 
@@ -121,15 +120,13 @@ func TestCloneDiskSparsePreservesHolesAndSize(t *testing.T) {
 	if _, err := out.ReadAt(tail, logicalSize-64); err != nil || !bytes.Equal(tail, make([]byte, 64)) {
 		t.Fatalf("tail not zeroed: err=%v", err)
 	}
-	// On Unix sparse-capable filesystems, allocated blocks must stay far smaller than 64 MiB.
-	if runtime.GOOS != "windows" {
-		alloc, err := AllocatedBytes(dst)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if alloc >= 4<<20 {
-			t.Fatalf("expected sparse allocation << 64 MiB, got %d bytes", alloc)
-		}
+	// On APFS sparse-capable filesystems, allocated blocks must stay far smaller than 64 MiB.
+	alloc, err := AllocatedBytes(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alloc >= 4<<20 {
+		t.Fatalf("expected sparse allocation << 64 MiB, got %d bytes", alloc)
 	}
 }
 
@@ -180,5 +177,39 @@ func TestIsQCOW2AndAtomicReplace(t *testing.T) {
 	}
 	if string(got) != "restored-image" {
 		t.Fatalf("replaced content = %q", string(got))
+	}
+}
+
+func TestCloneFilesBatchContext(t *testing.T) {
+	dir := t.TempDir()
+	srcDir := filepath.Join(dir, "src")
+	dstDir := filepath.Join(dir, "dst")
+	_ = os.MkdirAll(filepath.Join(srcDir, "kernel"), 0o700)
+
+	files := map[string][]byte{
+		"disk":              bytes.Repeat([]byte("D"), 8192),
+		"vz-efi":            []byte("EFI-VARS-PAYLOAD"),
+		"kernel/vmlinuz":    bytes.Repeat([]byte("K"), 4096),
+		"kernel/initrd.img": bytes.Repeat([]byte("I"), 2048),
+		"kernel/boot.json":  []byte(`{"kernel_version":"6.12"}`),
+	}
+	var pairs [][2]string
+	for rel, content := range files {
+		sp := filepath.Join(srcDir, rel)
+		dp := filepath.Join(dstDir, rel)
+		if err := os.WriteFile(sp, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pairs = append(pairs, [2]string{sp, dp})
+	}
+
+	if err := CloneFilesBatchContext(context.Background(), pairs); err != nil {
+		t.Fatalf("CloneFilesBatchContext: %v", err)
+	}
+	for rel, want := range files {
+		got, err := os.ReadFile(filepath.Join(dstDir, rel))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("cloned %s mismatch: err=%v", rel, err)
+		}
 	}
 }

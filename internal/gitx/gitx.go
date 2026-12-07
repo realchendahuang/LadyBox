@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -52,7 +51,7 @@ func Available(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if runtime.GOOS != "darwin" || resolved != "/usr/bin/git" {
+	if resolved != "/usr/bin/git" {
 		return true, nil
 	}
 	return appleGitAvailable(ctx, "/usr/bin/xcode-select")

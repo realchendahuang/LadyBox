@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -50,10 +49,6 @@ func TestLocalDesktopKeyRejectsInsecureOversizedAndSymlinkFiles(t *testing.T) {
 	}
 	if _, err := creds.desktopKey(profile); err == nil || !strings.Contains(err.Error(), "损坏") {
 		t.Fatalf("expected corrupt error for oversized keyring file, got %v", err)
-	}
-
-	if runtime.GOOS == "windows" {
-		return
 	}
 
 	// Group/world-readable file must be rejected before parsing.

@@ -1,4 +1,4 @@
-name: Build pre-baked Debian 13 guest images
+name: Build pre-baked Debian 13 ARM64 guest image
 on:
   push:
     tags:
@@ -10,7 +10,7 @@ on:
         required: false
         type: string
       publish_release:
-        description: Attach images and checksums to a GitHub release tag (requires version)
+        description: Attach image and checksums to a GitHub release tag (requires version)
         required: false
         default: false
         type: boolean
@@ -21,17 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            lima_arch: x86_64
-            os: ubuntu-24.04
-          - arch: arm64
-            lima_arch: aarch64
-            os: ubuntu-24.04-arm
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -44,28 +34,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-utils cloud-guest-utils e2fsprogs util-linux curl
-      - name: Build ws-sessiond (${{ matrix.arch }})
+      - name: Build ws-sessiond (arm64)
         env:
           LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
         run: |
           version="${LADYBOX_IMAGE_VERSION:-$(tr -d ' \r\n' < VERSION)}"
           mkdir -p internal/guestd/assets
-          CGO_ENABLED=0 GOOS=linux GOARCH="${{ matrix.arch }}" go build -trimpath \
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
             -ldflags "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=${version}" \
-            -o "internal/guestd/assets/ws-sessiond.Linux-${{ matrix.lima_arch }}" ./cmd/ws-sessiond
-          gzip -9 -n -f "internal/guestd/assets/ws-sessiond.Linux-${{ matrix.lima_arch }}"
-      - name: Bake Debian 13 (${{ matrix.arch }}) image
+            -o "internal/guestd/assets/ws-sessiond.Linux-aarch64" ./cmd/ws-sessiond
+          gzip -9 -n -f "internal/guestd/assets/ws-sessiond.Linux-aarch64"
+      - name: Bake Debian 13 (arm64) image
         env:
           LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
         run: |
           if [ -z "$LADYBOX_IMAGE_VERSION" ]; then
             LADYBOX_IMAGE_VERSION="$(tr -d ' \r\n' < VERSION)"
           fi
-          sudo -E bash deploy/image/bake-debian13.sh "${{ matrix.arch }}" dist/guest-image
+          sudo -E bash deploy/image/bake-debian13.sh arm64 dist/guest-image
           sudo chown -R "$USER:$USER" dist/guest-image
       - uses: actions/upload-artifact@v4
         with:
-          name: guest-image-${{ matrix.arch }}
+          name: guest-image-arm64
           path: dist/guest-image/
           if-no-files-found: error
 
@@ -83,13 +73,12 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: guest-image-*
+          name: guest-image-arm64
           path: dist/guest-image
-          merge-multiple: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Generate combined checksums and manifest
+      - name: Generate checksums and manifest
         env:
           IMAGE_VERSION: ${{ inputs.version }}
           REPO: ${{ github.repository }}
@@ -101,26 +90,18 @@ jobs:
           const version = process.env.IMAGE_VERSION || fs.readFileSync('VERSION', 'utf8').trim();
           const repo = process.env.REPO;
           const tag = `guest-image-v${version.replace(/^v/, '')}`;
-          const sha256Lines = [];
-          const sha512Lines = [];
-          const entries = [];
-          for (const [arch, limaArch] of [['arm64', 'aarch64'], ['amd64', 'x86_64']]) {
-            const name = `ladybox-debian-13-${arch}.qcow2`;
-            const s256 = fs.readFileSync(path.join(dir, `${name}.sha256`), 'utf8').trim();
-            const s512 = fs.readFileSync(path.join(dir, `${name}.sha512`), 'utf8').trim();
-            sha256Lines.push(s256);
-            sha512Lines.push(s512);
-            const hex512 = s512.split(/\s+/)[0].toLowerCase();
-            entries.push({
-              arch: limaArch,
-              location: `https://github.com/${repo}/releases/download/${tag}/${name}`,
-              digest: `sha512:${hex512}`,
-              variant: 'ladybox-prebaked',
-            });
-          }
-          entries.sort((a, b) => a.arch.localeCompare(b.arch));
-          fs.writeFileSync(path.join(dir, 'SHA256SUMS'), sha256Lines.join('\n') + '\n');
-          fs.writeFileSync(path.join(dir, 'SHA512SUMS'), sha512Lines.join('\n') + '\n');
+          const name = 'ladybox-debian-13-arm64.qcow2';
+          const s256 = fs.readFileSync(path.join(dir, `${name}.sha256`), 'utf8').trim();
+          const s512 = fs.readFileSync(path.join(dir, `${name}.sha512`), 'utf8').trim();
+          const hex512 = s512.split(/\s+/)[0].toLowerCase();
+          const entries = [{
+            arch: 'aarch64',
+            location: `https://github.com/${repo}/releases/download/${tag}/${name}`,
+            digest: `sha512:${hex512}`,
+            variant: 'ladybox-prebaked',
+          }];
+          fs.writeFileSync(path.join(dir, 'SHA256SUMS'), s256 + '\n');
+          fs.writeFileSync(path.join(dir, 'SHA512SUMS'), s512 + '\n');
           fs.writeFileSync(path.join(dir, 'prebaked-debian-13.json'), JSON.stringify({
             schema_version: 1,
             distro: 'debian-13',
@@ -133,7 +114,6 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/guest-image/ladybox-debian-13-amd64.qcow2
             dist/guest-image/ladybox-debian-13-arm64.qcow2
             dist/guest-image/SHA256SUMS
             dist/guest-image/SHA512SUMS
@@ -165,9 +145,8 @@ jobs:
           IMAGE_VERSION: ${{ inputs.version }}
         run: |
           tag="guest-image-v${IMAGE_VERSION#v}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Guest Image ${tag}" --notes "Pre-baked Debian 13 (trixie) guest images with SHA-512 checksums."
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Guest Image ${tag}" --notes "Pre-baked Debian 13 (trixie) ARM64 guest image with SHA-512 checksums."
           gh release upload "$tag" --clobber \
-            dist/guest-image/ladybox-debian-13-amd64.qcow2 \
             dist/guest-image/ladybox-debian-13-arm64.qcow2 \
             dist/guest-image/SHA256SUMS \
             dist/guest-image/SHA512SUMS \

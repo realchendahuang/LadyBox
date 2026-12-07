@@ -4,8 +4,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const { page, state, browser, errors } = await createWorkbench();
 try {
-  await page.getByRole("button", { name: "启动 Lady Box 环境", exact: true }).click();
-  await page.getByRole("heading", { name: "Lady Box 环境已就绪" }).waitFor();
+  await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
+  await page.getByRole("heading", { name: "LadyBox 环境已就绪" }).waitFor();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await page.getByRole("tablist", { name: "浏览器标签页" }).waitFor();
   await page.getByRole("button", { name: "新建网页", exact: true }).click();

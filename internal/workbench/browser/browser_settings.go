@@ -74,7 +74,8 @@ func (s *Service) browserExtensionUpload(c *gin.Context) {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	token := s.deps.Runtime.GuestCredentials().Token
-	response, err := s.browserClient().file(c.Request.Context(), token, http.MethodPost, "/extensions-upload", c.Request.Body, c.Request.ContentLength)
+	client, resolvedToken, _ := s.activeClientAndToken(token)
+	response, err := client.file(c.Request.Context(), resolvedToken, http.MethodPost, "/extensions-upload", c.Request.Body, c.Request.ContentLength)
 	if err != nil {
 		core.AbortError(c, http.StatusBadGateway, "扩展上传中断，请重试")
 		return

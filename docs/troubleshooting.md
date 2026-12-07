@@ -12,14 +12,13 @@
 
 ## 下载或安装受阻
 
-- **GitHub 404 或找不到安装包**：从[项目主页](https://realchendahuang.github.io/#download)下载对应平台的安装包（macOS `.dmg`、Windows `.exe`、Debian / Ubuntu `.deb`）。Release 源码压缩包不可用于直接安装。
-- **Mac 提示损坏或无法验证**：确认设备为 Apple Silicon 且系统为 macOS 14+，核对签名与 `SHA256SUMS` 校验。保留系统错误原文，不要盲目关闭系统安全校验。
-- **Windows / Linux 安装问题**：参阅 [Windows 指南](windows.md) 或 [Linux 指南](linux.md) 核对虚拟化权限与系统依赖；勿将未签名预览包视为正式签名版本。
-- **提示缺少代理核心**：请使用对应平台的完整安装包，不要只单独复制命令行二进制文件。
+- **GitHub 404 或找不到安装包**：从[项目主页](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 Apple Silicon macOS 安装包（`LadyBox-<版本>-macos-arm64.dmg`）。Release 源码压缩包不可用于直接安装。
+- **Mac 提示损坏、无法验证或不支持**：确认设备为 Apple Silicon（`arm64`）且系统为 macOS 14+，核对签名与 `SHA256SUMS` 校验。保留系统错误原文，不要盲目关闭系统安全校验。
+- **提示缺少代理核心**：请使用完整的 `LadyBox.app` 安装包，不要只单独复制命令行二进制文件。
 
 ## 已有环境却再次显示初始化
 
-再次出现首次初始化界面通常意味着当前配置目录找不到原环境记录。先确认是否切换了配置路径：macOS、Windows 和 Linux 默认读取用户主目录下的 `~/.ladybox/config.json`；环境变量 `LADYBOX_CONFIG` 可指定另一套独立配置。本地源码运行与已安装应用使用不同目录时，原配置和数据仍留在原目录中。
+再次出现首次初始化界面通常意味着当前配置目录找不到原环境记录。先确认是否切换了配置路径：默认读取用户主目录下的 `~/.ladybox/config.json`；环境变量 `LADYBOX_CONFIG` 可指定另一套独立配置。本地源码运行与已安装应用使用不同目录时，原配置和数据仍留在原目录中。
 
 保留当前目录和原目录，检查原目录是否包含 `config.json`、`guest-profile.json` 及 `state/`。不要清空或覆盖原配置目录；浏览器历史、网站登录状态与个人文件均依赖同一套虚拟磁盘。迁移前请保存工作并停止环境与后台服务，完整备份后再操作。
 
@@ -112,8 +111,8 @@ LadyBox 不会自动读取宿主机上的 Claude 登录。登录前请先在「�
 
 | 现象 | 处理方式 |
 |---|---|
-| `Ctrl+C` 没有复制 | 终端中 `Ctrl+C` 用于中断命令。macOS 使用 `⌘C`、Windows / Linux 使用 `Ctrl+Shift+C` 复制选中文本。 |
-| 终端拖选后未写入剪贴板 | 部分全屏终端程序会接管鼠标：macOS 按住 `Option` 拖选后按 `⌘C`，Windows / Linux 按住 `Shift` 拖选后按 `Ctrl+Shift+C`。 |
+| `Ctrl+C` 没有复制 | 终端中 `Ctrl+C` 用于中断命令，请使用 `⌘C` 复制选中文本。 |
+| 终端拖选后未写入剪贴板 | 部分全屏终端程序会接管鼠标：按住 `Option` 拖选后按 `⌘C` 复制。 |
 | 粘贴无效 | 先点击目标输入框再粘贴；若普通网页受限，可使用工作台的「文本传递」面板。 |
 | 停止环境后旧终端不见了 | 停止虚拟机会结束所有隔离环境进程；项目文件、虚拟磁盘与登录态保留，重新启动后新建终端即可。 |
 | 关掉窗口后任务仍在运行 | 关闭窗口默认保留隔离环境运行；需要结束任务时选择「停止环境并退出」。 |
@@ -128,14 +127,8 @@ LadyBox 不会自动读取宿主机上的 Claude 登录。登录前请先在「�
 若图形界面无法打开，可运行命令行导出诊断包：
 
 ```sh
-# macOS（应用程序目录；源码本机安装为 ~/Applications/LadyBox.app/...）
+# 应用程序目录安装（本地源码安装位于 ~/Applications/LadyBox.app/...）
 "/Applications/LadyBox.app/Contents/Resources/cage" diagnostics --json /absolute/path/ladybox-diagnostics.zip
-
-# Linux
-/usr/bin/ladybox diagnostics --json /absolute/path/ladybox-diagnostics.zip
-
-# Windows（PowerShell，若安装在 D:\LadyBox 请替换为对应路径）
-& "$env:LOCALAPPDATA\Programs\LadyBox\resources\cage.exe" diagnostics --json C:\Temp\ladybox-diagnostics.zip
 ```
 
 ## 提交问题时提供什么

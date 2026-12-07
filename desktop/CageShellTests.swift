@@ -363,7 +363,7 @@ enum CageShellTests {
 
         // Known 404 / unpublished repository messages must never record error diagnostics.
         for expected404 in [
-            "更新源找不到请求的版本或安装包（HTTP 404）。请稍后检查更新；需要手动安装时，请核对 LadyBox 发布页面中的对应平台文件。",
+            "更新源找不到请求的版本或安装包（HTTP 404）。请稍后检查更新；需要手动安装时，请核对 LadyBox 发布页面中的 macOS 安装包。",
             "当前构建提交未被源码仓库收录，无法核对提交关系",
             "Release feed returned status 404 Not Found",
             "当前通道尚未发布安装包",

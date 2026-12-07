@@ -1,213 +1,75 @@
 /* ============================================================================
- * LadyBox Design Tokens — Unified Semantic Token Architecture
- * Grounded in the 21-step warm neutral axis (#faf9f5 -> #141413) with
- * Light Parchment (#faf9f5) and 4-step Warm Charcoal Dark
- * (#1a1918 -> #232220 -> #2d2c29 -> #363532) surface stepping.
- * All legacy --claude-* semantic aliases derive dynamically from host semantic
- * tokens via color-mix() so every preset (DeepSeek / Nord / Dracula / HC) themes
- * every surface, border, input, switch, and segmented control cleanly.
- * Zero cold Tailwind slate/zinc; CJK falls back to modern sans (never Songti).
+ * LadyBox Host Semantic & Compatibility Token Bridge
+ * Loaded AFTER canonical `styles/tone-tokens.css` (Tone UI TN-BRAND-111 v12.0
+ * Full-System 4-Tier Radical Liquid Glass Standard).
+ *
+ * Single Source of Truth:
+ * - All `--tone-*` tokens, `.tone-liquid-canvas`, 4-tier `.tone-glass-substrate`
+ *   / `.tone-glass-vessel` / `.tone-glass-lens` / `.tone-glass-floating`,
+ *   Snell refraction, prism rims, springs, and accessibility fallbacks live in
+ *   `styles/tone-tokens.css`.
+ * - This file ONLY provides LadyBox's host variables (`--paper`, `--ink`,
+ *   desktop geometry `--workbench-header-height`, `--sidebar-width`, etc.) and
+ *   backward-compatible `--dh-*` / `.dh-*` / `.tn-prose-cjk` aliases mapped
+ *   cleanly onto `--tone-*`.
  * ============================================================================ */
 
 :root {
-  /* 1. Exact 21-Step Warm Neutral Reference Scale */
-  --claude-gray-000: #ffffff;
-  --claude-gray-050: #faf9f5;
-  --claude-gray-100: #f5f4ed;
-  --claude-gray-150: #f0eee6;
-  --claude-gray-200: #e8e6dc;
-  --claude-gray-250: #dedcd1;
-  --claude-gray-300: #d1cfc5;
-  --claude-gray-350: #c2c0b6;
-  --claude-gray-400: #b0aea5;
-  --claude-gray-450: #9c9a92;
-  --claude-gray-500: #87867f;
-  --claude-gray-550: #73726c;
-  --claude-gray-600: #5e5d59;
-  --claude-gray-650: #4d4c48;
-  --claude-gray-700: #3d3d3a;
-  --claude-gray-750: #30302e;
-  --claude-gray-800: #262624;
-  --claude-gray-850: #1f1e1d;
-  --claude-gray-900: #1a1918;
-  --claude-gray-950: #141413;
-  --claude-slate-1000: #0f0f0e;
-  --claude-gray-1000: #000000;
+  /* 1. Host Semantic Palette (Default Light — Live-Bound by Theme Presets) */
+  --paper: var(--tone-bg);
+  --surface: var(--tone-bg-surface);
+  --chrome: var(--tone-bg-subtle);
+  --chrome-dark: var(--tone-bg-muted);
+  --sidebar: var(--tone-bg-sidebar);
+  --sidebar-ink: var(--tone-ink);
+  --toolbar: var(--tone-bg-surface);
+  --toolbar-ink: var(--tone-ink);
+  --ink: var(--tone-ink);
+  --strong: var(--tone-ink);
+  --muted: var(--tone-ink-muted);
+  --subtle: var(--tone-ink-faint);
+  --line: var(--tone-border);
+  --border: var(--tone-border);
+  --accent: var(--tone-accent);
+  --accent-ink: var(--tone-ink-on-accent);
+  --focus: var(--tone-accent);
+  --input: var(--tone-bg-input);
+  --hover: var(--tone-bg-hover);
+  --selected: var(--tone-bg-selected);
+  --selection: var(--tone-selection-bg);
+  --button: var(--tone-primary);
+  --button-ink: var(--tone-ink-on-primary);
+  --link: var(--tone-accent-ink);
+  --success: var(--tone-success-ink);
+  --warning: var(--tone-warning-ink);
+  --danger: var(--tone-danger-solid);
+  --danger-ink: var(--tone-ink-on-danger);
+  --inactive: var(--tone-ink-faint);
+  --scrim: var(--tone-scrim);
 
-  /* 2. Host Semantic Palette (Light Parchment Register — Single Source of Truth) */
-  --paper: #faf9f5;
-  --surface: #faf9f5;
-  --chrome: #f5f4ed;
-  --chrome-dark: #f0eee6;
-  --sidebar: #f5f4ed;
-  --sidebar-ink: #141413;
-  --toolbar: #faf9f5;
-  --toolbar-ink: #141413;
-  --ink: #141413;
-  --strong: #141413;
-  --muted: #5e5d59;
-  --subtle: #73726c;
-  --line: #e2dfd5;
-  --border: #e2dfd5;
-  --accent: #c6613f;
-  --accent-ink: #ffffff;
-  --focus: #c46849;
-  --input: #ffffff;
-  --hover: #f0eee6;
-  --selected: #e8e6dc;
-  --selection: #ebc9b7;
-  --button: #141413;
-  --button-ink: #faf9f5;
-  --link: #c6613f;
-  --success: #457a68;
-  --warning: #b86523;
-  --danger: #bf4d43;
-  --danger-ink: #ffffff;
-  --inactive: #73726c;
-
-  /* 3. Brand & Editorial Swatches (Dynamically Derived from Host Semantics) */
-  --claude-clay: var(--accent);
-  --claude-clay-hover: color-mix(in srgb, var(--accent) 88%, var(--ink));
-  --claude-clay-dark: color-mix(in srgb, var(--accent) 92%, var(--ink));
-  --claude-clay-emphasized: color-mix(in srgb, var(--accent) 86%, #000000);
-  --claude-clay-ink: var(--link);
-
-  --claude-oat: color-mix(in srgb, var(--chrome-dark) 82%, var(--accent) 18%);
-  --claude-cactus: color-mix(in srgb, var(--success) 26%, var(--paper));
-  --claude-mineral: var(--success);
-  --claude-mineral-deep: color-mix(in srgb, var(--success) 82%, var(--ink));
-  --claude-heather: #cbcadb;
-  --claude-plum: #827dbd;
-  --claude-peach: color-mix(in srgb, var(--accent) 24%, var(--paper));
-  --claude-sky: #6a9bcc;
-  --claude-sky-interactive: #90c3f6;
-  --claude-olive: #788c5d;
-  --claude-fig: #c46686;
-  --claude-coral: color-mix(in srgb, var(--danger) 24%, var(--paper));
-  --claude-iris: #dfdbfd;
-  --claude-iris-deep: #4a3aa7;
-  --claude-periwinkle: #cde2fb;
-  --claude-periwinkle-deep: #184f95;
-  --claude-periwinkle-interactive: #154c92;
-
-  --claude-error: var(--danger);
-  --claude-switch-on: var(--accent);
-  --claude-focus: var(--focus);
-  --claude-focus-editorial: var(--claude-periwinkle-interactive);
-
-  /* Light/Dark Polarity-Aware Pastel Brand Pairs */
-  --claude-brand-heather: var(--claude-heather);
-  --claude-brand-heather-inverse: var(--claude-plum);
-  --claude-brand-cactus: var(--claude-cactus);
-  --claude-brand-cactus-inverse: var(--claude-mineral);
-  --claude-brand-peach: var(--claude-peach);
-  --claude-brand-peach-inverse: var(--claude-clay);
-  --claude-brand-gray: var(--line);
-  --claude-brand-gray-inverse: var(--subtle);
-
-  /* 4. Semantic Surface, Foreground & Control Aliases (Derived from Host Tokens) */
-  --claude-bg: var(--paper);
-  --cld-bg-app-dark: #232220;
-  --claude-bg-band: var(--chrome);
-  --claude-bg-recessed: var(--chrome-dark);
-  --claude-bg-card: var(--chrome);
-  --claude-bg-elevated: color-mix(in srgb, var(--paper) 22%, #ffffff);
-  --claude-bg-subtle: var(--chrome-dark);
-  --claude-bg-hover: var(--hover);
-  --claude-input-bg: var(--input);
-  --claude-code-bg: var(--chrome);
-  --claude-agent-prompt-bg: color-mix(in srgb, var(--accent) 12%, var(--paper));
-  --claude-agent-prompt-fg: var(--strong);
-
-  --claude-ink: var(--ink);
-  --claude-ink-secondary: color-mix(in srgb, var(--ink) 80%, var(--paper));
-  --claude-ink-muted: var(--muted);
-  --claude-ink-faint: var(--subtle);
-
-  --claude-border-primary: color-mix(in srgb, var(--line) 72%, var(--ink));
-  --claude-border-strong: color-mix(in srgb, var(--line) 88%, var(--ink));
-  --claude-border: var(--line);
-  --claude-border-subtle: color-mix(in srgb, var(--line) 55%, var(--paper));
-  --claude-border-hairline: color-mix(in srgb, var(--ink) 9%, transparent);
-
-  --claude-btn-primary-bg: var(--button);
-  --claude-btn-primary-fg: var(--button-ink);
-  --claude-btn-primary-weight: 480;
-
-  --claude-btn-secondary-bg: var(--chrome-dark);
-  --claude-btn-secondary-fg: color-mix(in srgb, var(--ink) 78%, var(--paper));
-  --claude-btn-secondary-fg-hover: var(--strong);
-  --claude-btn-secondary-border: var(--line);
-
-  --claude-btn-tertiary-bg: var(--chrome);
-  --claude-btn-tertiary-fg: var(--ink);
-  --claude-btn-tertiary-border: var(--line);
-
-  --claude-btn-clay-bg: var(--claude-clay-emphasized);
-  --claude-btn-clay-fg: var(--accent-ink);
-
-  --claude-switch-bg: color-mix(in srgb, var(--ink) 16%, var(--chrome-dark));
-  --claude-switch-thumb: #ffffff;
-  --claude-switch-primary-on: var(--button);
-  --claude-switch-thumb-on: var(--button-ink);
-  --claude-switch-secondary-on: var(--accent);
-  --claude-tab-track-bg: var(--chrome-dark);
-  --claude-tab-active-bg: var(--claude-bg-elevated);
-  --claude-tab-active-fg: var(--strong);
-
-  /* 5. Typography (Bundled Variable Fonts + Official CJK Modern Sans Fallback) */
-  --claude-font-serif:
-    "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB",
-    serif;
-  --claude-font-sans:
-    "Inter", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
-    "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
-  --claude-font-mono:
-    "JetBrains Mono", "SF Mono", Menlo, ui-monospace, SFMono-Regular, Consolas, monospace;
-
-  --claude-font-opsz-display: 48;
-  --claude-font-opsz-text: 16;
-  --claude-small-caps-tracking: 0.05em;
-
-  --claude-display-1: clamp(2.625rem, 2.625rem + 30 * (100vw - 20rem) / 1120, 4.5rem);
-  --claude-display-2: clamp(2.25rem, 2.25rem + 28 * (100vw - 20rem) / 1120, 4rem);
-  --claude-headline-1: clamp(2.125rem, 2.125rem + 18 * (100vw - 20rem) / 1120, 3.25rem);
-  --claude-headline-2: clamp(1.875rem, 1.875rem + 14 * (100vw - 20rem) / 1120, 2.75rem);
-  --claude-headline-3: clamp(1.75rem, 1.75rem + 8 * (100vw - 20rem) / 1120, 2.25rem);
-  --claude-headline-4: clamp(1.4375rem, 1.4375rem + 9 * (100vw - 20rem) / 1120, 2rem);
-  --claude-headline-5: clamp(1.25rem, 1.25rem + 5 * (100vw - 20rem) / 1120, 1.5625rem);
-  --claude-headline-6: clamp(1rem, 1rem + 3 * (100vw - 20rem) / 1120, 1.1875rem);
-  --claude-measure-headline: 30ch;
-  --claude-measure-title: 45ch;
-  --claude-measure-body: 60ch;
-  --claude-measure-wide: 70ch;
-  --claude-icon-xs: 14px;
-  --claude-icon-sm: 16px;
-  --claude-icon-md: 18px;
-  --claude-icon-lg: 20px;
-
-  --ui-font-family: var(--claude-font-sans);
-  --code-font-family: var(--claude-font-mono);
+  /* 2. Desktop Typography & Font-Size Ladder (Preserves Compact 13/12 Desktop Rhythm) */
+  --ui-font-family: var(--tone-font-sans);
+  --code-font-family: var(--tone-font-mono);
   --ui-font-size: 13px;
   --code-font-size: 12px;
 
-  --text-2xs: calc(var(--ui-font-size, 13px) - 2px);
+  --text-2xs: max(10px, calc(var(--ui-font-size, 13px) - 2px));
   --text-xs: calc(var(--ui-font-size, 13px) - 1px);
   --text-sm: var(--ui-font-size, 13px);
   --text-base: calc(var(--ui-font-size, 13px) + 1px);
   --text-md: calc(var(--ui-font-size, 13px) + 2px);
   --text-lg: calc(var(--ui-font-size, 13px) + 5px);
 
-  /* 6. Spacing & Workbench Geometry */
-  --space-0-5: 2px;
-  --space-1: 4px;
-  --space-1-5: 6px;
-  --space-2: 8px;
-  --space-2-5: 10px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
+  /* 3. Desktop Spacing & Workbench Geometry */
+  --space-0-5: var(--tone-space-0-5);
+  --space-1: var(--tone-space-1);
+  --space-1-5: var(--tone-space-1-5);
+  --space-2: var(--tone-space-2);
+  --space-2-5: var(--tone-space-2-5);
+  --space-3: var(--tone-space-3);
+  --space-4: var(--tone-space-4);
+  --space-5: var(--tone-space-5);
+  --space-6: var(--tone-space-6);
 
   --control-xs: 24px;
   --control-sm: 28px;
@@ -220,222 +82,474 @@
   --sidebar-row-height: 32px;
   --statusbar-height: 30px;
 
-  /* 7. Unified 5-Step Semantic Radius Scale (4 / 6 / 8 / 12 / 16px + 9999px) */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
-  --radius-2xl: 16px;
-  --radius-pill: 9999px;
+  /* 4. Concentric Radii & Shadows Mapped 1:1 to Tone UI */
+  --radius-xs: var(--tone-radius-xs);
+  --radius-sm: var(--tone-radius-sm);
+  --radius-md: var(--tone-radius-md);
+  --radius-lg: var(--tone-radius-lg);
+  --radius-xl: var(--tone-radius-xl);
+  --radius-2xl: var(--tone-radius-2xl);
+  --radius-pill: var(--tone-radius-pill);
 
-  --claude-radius-media: var(--radius-xs);
-  --claude-radius-sm: var(--radius-sm);
-  --claude-radius-md: var(--radius-md);
-  --claude-radius-lg: var(--radius-lg);
-  --claude-radius-xl: var(--radius-xl);
-  --claude-radius-2xl: var(--radius-xl);
-  --claude-radius-pill: var(--radius-pill);
+  --shadow-xs: var(--tone-shadow-xs);
+  --shadow-sm: var(--tone-shadow-sm);
+  --shadow-popover: var(--tone-shadow-popover);
+  --shadow-modal: var(--tone-shadow-lg);
 
-  /* 8. Restrained Elevation (warm step-shifted flatness; shadows reserved for popovers & modals) */
+  /* 5. Derived Surface Helpers */
+  --ds-card: var(--tone-bg-card);
+  --ds-card-border: var(--tone-border);
+  --ds-hairline: var(--tone-border);
+  --ds-control-bg: var(--tone-bg-muted);
+  --ds-brand-soft: var(--tone-accent-soft);
   --ds-card-inset-highlight: none;
-  --claude-shadow-sm: 0 2px 8px rgba(20, 20, 19, 0.04);
-  --claude-shadow-md: 0 4px 20px rgba(20, 20, 19, 0.05);
-  --claude-shadow-lg: 0 4px 16px rgba(20, 20, 19, 0.1);
-  --claude-shadow-stage: 0 4px 24px rgba(20, 20, 19, 0.06);
 
-  --shadow-xs: 0 1px 2px rgba(20, 20, 19, 0.04);
-  --shadow-sm: var(--claude-shadow-sm);
-  --shadow-popover:
-    0 0 0 1px rgba(20, 20, 19, 0.08), 0 4px 14px rgba(20, 20, 19, 0.07),
-    0 12px 28px rgba(20, 20, 19, 0.05);
-  --shadow-modal:
-    0 0 0 1px rgba(20, 20, 19, 0.1), 0 10px 30px rgba(20, 20, 19, 0.1),
-    0 22px 52px rgba(20, 20, 19, 0.08);
+  /* 6. Legacy `--dh-*` Compatibility Aliases (Live-Bound 1:1 to `--tone-*`) */
+  --dh-neutral-0: var(--tone-neutral-0);
+  --dh-neutral-50: var(--tone-neutral-50);
+  --dh-neutral-100: var(--tone-neutral-100);
+  --dh-neutral-150: var(--tone-neutral-150);
+  --dh-neutral-200: var(--tone-neutral-200);
+  --dh-neutral-300: var(--tone-neutral-300);
+  --dh-neutral-400: var(--tone-neutral-400);
+  --dh-neutral-500: var(--tone-neutral-500);
+  --dh-neutral-600: var(--tone-neutral-600);
+  --dh-neutral-700: var(--tone-neutral-700);
+  --dh-neutral-800: var(--tone-neutral-800);
+  --dh-neutral-850: var(--tone-neutral-850);
+  --dh-neutral-900: var(--tone-neutral-900);
+  --dh-neutral-950: var(--tone-neutral-950);
 
-  /* 9. Claude Motion & Spring Physics */
-  --claude-ease-out-cubic: cubic-bezier(0.215, 0.61, 0.355, 1);
-  --claude-ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
-  --claude-ease-in-out-power2: cubic-bezier(0.455, 0.03, 0.515, 0.955);
-  --claude-ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
-  --claude-dur-fast: 60ms;
-  --claude-dur-snap: 120ms;
-  --claude-dur-base: 200ms;
-  --claude-dur-disclosure: 220ms;
-  --claude-dur-toast: 280ms;
-  --claude-dur-slow: 450ms;
-  --claude-dur-breathe: 2400ms;
-  --claude-btn-spring: linear(
-    0,
-    0.2459,
-    0.6526,
-    0.9468,
-    1.0764,
-    1.0915,
-    1.0585,
-    1.0219,
-    0.9993,
-    0.9914,
-    0.9921,
-    0.9957,
-    0.9988,
-    1.0004,
-    1
-  );
+  --dh-bg: var(--tone-bg);
+  --dh-bg-surface: var(--tone-bg-surface);
+  --dh-bg-card: var(--tone-bg-card);
+  --dh-bg-sidebar: var(--tone-bg-sidebar);
+  --dh-bg-recessed: var(--tone-bg-recessed);
+  --dh-bg-subtle: var(--tone-bg-subtle);
+  --dh-bg-muted: var(--tone-bg-muted);
+  --dh-bg-elevated: var(--tone-bg-elevated);
+  --dh-bg-popover: var(--tone-bg-popover);
+  --dh-bg-input: var(--tone-bg-input);
+  --dh-bg-hover: var(--tone-bg-hover);
+  --dh-bg-selected: var(--tone-bg-selected);
+  --dh-bg-active: var(--tone-bg-active);
+  --dh-bg-bubble: var(--tone-bg-bubble);
+  --dh-scrim: var(--tone-scrim);
 
-  /* 10. Derived Surface & Hairline Helpers */
-  --ds-card: var(--chrome);
-  --ds-card-border: var(--line);
-  --ds-hairline: var(--line);
-  --ds-control-bg: var(--chrome-dark);
-  --ds-brand-soft: color-mix(in srgb, var(--accent) 10%, transparent);
-  --scrim: rgba(20, 20, 19, 0.36);
+  --dh-ink: var(--tone-ink);
+  --dh-ink-secondary: var(--tone-ink-secondary);
+  --dh-ink-muted: var(--tone-ink-muted);
+  --dh-ink-faint: var(--tone-ink-faint);
 
-  /* 11. CJK Mixed Typography Fallback */
-  --tn-cjk-sans-fallback:
-    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --dh-primary: var(--tone-primary);
+  --dh-primary-hover: var(--tone-primary-hover);
+  --dh-primary-active: var(--tone-primary-active);
+  --dh-ink-on-primary: var(--tone-ink-on-primary);
+
+  --dh-secondary: var(--tone-secondary);
+  --dh-secondary-hover: var(--tone-secondary-hover);
+  --dh-ink-on-secondary: var(--tone-ink-on-secondary);
+
+  --dh-accent: var(--tone-accent);
+  --dh-accent-hover: var(--tone-accent-hover);
+  --dh-accent-ink: var(--tone-accent-ink);
+  --dh-accent-soft: var(--tone-accent-soft);
+  --dh-accent-border: var(--tone-accent-border);
+
+  --dh-border: var(--tone-border);
+  --dh-border-subtle: var(--tone-border-subtle);
+  --dh-border-strong: var(--tone-border-strong);
+  --dh-border-hover: var(--tone-border-hover);
+  --dh-ring: var(--tone-ring);
+  --dh-ring-neutral: var(--tone-ring-neutral);
+  --dh-specular-top: var(--tone-specular-top);
+
+  --dh-success: var(--tone-success);
+  --dh-success-ink: var(--tone-success-ink);
+  --dh-success-soft: var(--tone-success-soft);
+  --dh-success-border: var(--tone-success-border);
+  --dh-warning: var(--tone-warning);
+  --dh-warning-ink: var(--tone-warning-ink);
+  --dh-warning-soft: var(--tone-warning-soft);
+  --dh-warning-border: var(--tone-warning-border);
+  --dh-danger: var(--tone-danger);
+  --dh-danger-solid: var(--tone-danger-solid);
+  --dh-danger-ink: var(--tone-danger-ink);
+  --dh-danger-soft: var(--tone-danger-soft);
+  --dh-danger-border: var(--tone-danger-border);
+  --dh-ink-on-danger: var(--tone-ink-on-danger);
+  --dh-info: var(--tone-info);
+  --dh-info-ink: var(--tone-info-ink);
+  --dh-info-soft: var(--tone-info-soft);
+  --dh-info-border: var(--tone-info-border);
+  --dh-ai: var(--tone-ai);
+  --dh-ai-ink: var(--tone-ai-ink);
+  --dh-ai-soft: var(--tone-ai-soft);
+  --dh-ai-border: var(--tone-ai-border);
+
+  --dh-chart-1: var(--tone-chart-1);
+  --dh-chart-2: var(--tone-chart-2);
+  --dh-chart-3: var(--tone-chart-3);
+  --dh-chart-4: var(--tone-chart-4);
+  --dh-chart-5: var(--tone-chart-5);
+
+  --dh-font-sans: var(--tone-font-sans);
+  --dh-font-mono: var(--tone-font-mono);
+  --dh-ui-font-size: var(--tone-ui-font-size);
+  --dh-text-2xs: var(--tone-text-2xs);
+  --dh-text-xs: var(--tone-text-xs);
+  --dh-text-sm: var(--tone-text-sm);
+  --dh-text-caption: var(--tone-text-caption);
+  --dh-text-base: var(--tone-text-base);
+  --dh-text-lg: var(--tone-text-lg);
+  --dh-text-xl: var(--tone-text-xl);
+  --dh-text-2xl: var(--tone-text-2xl);
+  --dh-text-3xl: var(--tone-text-3xl);
+
+  --dh-row-py: var(--tone-row-py);
+  --dh-card-p: var(--tone-card-p);
+  --dh-control-h: var(--tone-control-h);
+  --dh-titlebar-h: var(--tone-titlebar-h);
+  --dh-traffic-lights-w: var(--tone-traffic-lights-w);
+  --dh-safe-top: var(--tone-safe-top);
+  --dh-safe-bottom: var(--tone-safe-bottom);
+  --dh-safe-left: var(--tone-safe-left);
+  --dh-safe-right: var(--tone-safe-right);
+  --dh-mobile-header-h: var(--tone-mobile-header-h);
+  --dh-mobile-tabbar-h: var(--tone-mobile-tabbar-h);
+  --dh-sheet-handle-w: var(--tone-sheet-handle-w);
+  --dh-sheet-handle-h: var(--tone-sheet-handle-h);
+
+  --dh-radius-xs: var(--tone-radius-xs);
+  --dh-radius-sm: var(--tone-radius-sm);
+  --dh-radius-md: var(--tone-radius-md);
+  --dh-radius-lg: var(--tone-radius-lg);
+  --dh-radius-xl: var(--tone-radius-xl);
+  --dh-radius-2xl: var(--tone-radius-2xl);
+  --dh-radius-pill: var(--tone-radius-pill);
+
+  --dh-shadow-xs: var(--tone-shadow-xs);
+  --dh-shadow-sm: var(--tone-shadow-sm);
+  --dh-shadow-md: var(--tone-shadow-md);
+  --dh-shadow-lg: var(--tone-shadow-lg);
+  --dh-shadow-composer: var(--tone-shadow-composer);
+  --dh-shadow-focus: var(--tone-shadow-focus);
+  --dh-shadow-card: var(--tone-shadow-card);
+  --dh-shadow-popover: var(--tone-shadow-popover);
+  --dh-shadow-sheet: var(--tone-shadow-sheet);
+
+  --dh-dur-instant: var(--tone-dur-instant);
+  --dh-dur-micro: var(--tone-dur-micro);
+  --dh-dur-control: var(--tone-dur-control);
+  --dh-dur-surface: var(--tone-dur-surface);
+  --dh-dur-sheet: var(--tone-dur-sheet);
+  --dh-dur-spring: var(--tone-dur-spring);
+  --dh-dur-roll: var(--tone-dur-roll);
+  --dh-dur-fast: var(--tone-dur-micro);
+  --dh-dur-base: var(--tone-dur-control);
+  --dh-dur-panel: var(--tone-dur-surface);
+
+  --dh-ease-out: var(--tone-ease-out);
+  --dh-ease-in-out: var(--tone-ease-in-out);
+  --dh-ease-drawer: var(--tone-ease-drawer);
+  --dh-ease-spring: var(--tone-ease-spring);
+  --dh-ease-spring-snappy: var(--tone-ease-spring-snappy);
+  --dh-ease-spring-soft: var(--tone-ease-spring-soft);
+
+  --dh-glass-bg: var(--tone-glass-bg);
+  --dh-glass-bg-clear: var(--tone-glass-bg-clear);
+  --dh-glass-bg-elevated: var(--tone-glass-bg-elevated);
+  --dh-glass-blur: var(--tone-glass-blur);
+  --dh-glass-blur-clear: var(--tone-glass-blur-clear);
+  --dh-glass-saturate: var(--tone-glass-saturate);
+  --dh-glass-brightness: var(--tone-glass-brightness);
+  --dh-glass-border: var(--tone-glass-border);
+  --dh-glass-specular: var(--tone-glass-specular);
+  --dh-glass-specular-mid: var(--tone-glass-specular-mid);
+  --dh-glass-specular-bottom: var(--tone-glass-specular-bottom);
+  --dh-glass-glint: var(--tone-glass-glint);
+  --dh-glass-pill-bg: var(--tone-glass-pill-bg);
+  --dh-glass-pill-border: var(--tone-glass-pill-border);
+  --dh-glass-shadow: var(--tone-glass-shadow);
+  --dh-glass-shadow-sm: var(--tone-glass-shadow-sm);
+
+  --dh-z-base: var(--tone-z-base);
+  --dh-z-sticky: var(--tone-z-sticky);
+  --dh-z-header: var(--tone-z-header);
+  --dh-z-dock: var(--tone-z-dock);
+  --dh-z-dropdown: var(--tone-z-dropdown);
+  --dh-z-popover: var(--tone-z-popover);
+  --dh-z-modal: var(--tone-z-modal);
+  --dh-z-toast: var(--tone-z-toast);
+  --dh-z-tooltip: var(--tone-z-tooltip);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    /* 4-Step Warm Charcoal Surface Ladder (#1a1918 -> #232220 -> #2d2c29 -> #363532) */
-    --paper: #232220;
-    --surface: #232220;
-    --chrome: #2d2c29;
-    --chrome-dark: #1a1918;
-    --sidebar: #1a1918;
-    --sidebar-ink: #faf9f5;
-    --toolbar: #232220;
-    --toolbar-ink: #faf9f5;
-    --ink: #faf9f5;
-    --strong: #faf9f5;
-    --muted: #a8a69e;
-    --subtle: #939188;
-    --line: #44433e;
-    --border: #44433e;
-    --accent: #d97757;
-    --accent-ink: #141413;
-    --focus: #d97757;
-    --input: #1d1c1a;
-    --hover: #353430;
-    --selected: #41403b;
-    --selection: #4a372f;
-    --button: #faf9f5;
-    --button-ink: #141413;
-    --link: #e48a6b;
-    --success: #79b8a2;
-    --warning: #d98d52;
-    --danger: #d96b62;
-    --danger-ink: #141413;
-    --inactive: #939188;
+/* ============================================================================
+ * Ergonomic Radius & Density Knobs (Scoped Overrides)
+ * ============================================================================ */
 
-    --claude-cactus: color-mix(in srgb, var(--success) 78%, var(--ink));
-    --claude-bg-elevated: #363532;
-    --claude-clay-emphasized: var(--accent);
-    --claude-focus-editorial: var(--claude-sky-interactive);
-    --claude-brand-heather: var(--claude-plum);
-    --claude-brand-heather-inverse: var(--claude-heather);
-    --claude-brand-cactus: var(--claude-mineral);
-    --claude-brand-cactus-inverse: var(--claude-cactus);
-    --claude-brand-peach: var(--claude-clay);
-    --claude-brand-peach-inverse: var(--claude-peach);
-    --claude-brand-gray: var(--subtle);
-    --claude-brand-gray-inverse: var(--line);
-    --claude-border-hairline: color-mix(in srgb, var(--ink) 10%, transparent);
-    --claude-btn-primary-weight: 500;
-    --claude-btn-secondary-bg: var(--hover);
-    --claude-btn-secondary-fg: var(--ink);
-    --claude-btn-secondary-border: var(--line);
-    --claude-switch-bg: color-mix(in srgb, var(--ink) 20%, var(--chrome-dark));
-    --claude-switch-thumb: color-mix(in srgb, var(--ink) 92%, var(--paper));
-    --claude-switch-primary-on: var(--accent);
-    --claude-switch-thumb-on: #ffffff;
+[data-dh-radius="sharp"] {
+  --tone-radius-xs: 2px;
+  --tone-radius-sm: 3px;
+  --tone-radius-md: 4px;
+  --tone-radius-lg: 6px;
+  --tone-radius-xl: 8px;
+  --tone-radius-2xl: 10px;
+}
 
-    --ds-card-inset-highlight: inset 0 1px 0 rgba(250, 249, 245, 0.06);
-    --claude-shadow-sm: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 2px 10px rgba(0, 0, 0, 0.28);
-    --claude-shadow-md: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 6px 24px rgba(0, 0, 0, 0.36);
-    --claude-shadow-lg: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 12px 36px rgba(0, 0, 0, 0.48);
-    --claude-shadow-stage: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 10px 36px rgba(0, 0, 0, 0.42);
+[data-dh-radius="soft"] {
+  --tone-radius-xs: 6px;
+  --tone-radius-sm: 8px;
+  --tone-radius-md: 10px;
+  --tone-radius-lg: 14px;
+  --tone-radius-xl: 16px;
+  --tone-radius-2xl: 22px;
+}
 
-    --shadow-xs: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 1px 2px rgba(0, 0, 0, 0.26);
-    --shadow-sm: var(--claude-shadow-sm);
-    --shadow-popover:
-      inset 0 1px 0 rgba(250, 249, 245, 0.07), 0 0 0 1px rgba(250, 249, 245, 0.08),
-      0 12px 32px rgba(0, 0, 0, 0.48);
-    --shadow-modal:
-      inset 0 1px 0 rgba(250, 249, 245, 0.07), 0 0 0 1px rgba(250, 249, 245, 0.09),
-      0 20px 56px rgba(0, 0, 0, 0.56);
-    --scrim: rgba(14, 14, 13, 0.6);
+/* Scoped Accent Swatch Tokens (Light & Dark) for Accent Picker & BoxShareCard */
+[data-dh-accent="blue"] {
+  --dh-accent: #0064e3;
+  --tone-accent: #0064e3;
+}
+[data-dh-accent="emerald"] {
+  --dh-accent: #10b981;
+  --tone-accent: #10b981;
+}
+[data-dh-accent="violet"] {
+  --dh-accent: #7c3aed;
+  --tone-accent: #7c3aed;
+}
+[data-dh-accent="amber"] {
+  --dh-accent: #d97706;
+  --tone-accent: #d97706;
+}
+[data-dh-accent="rose"] {
+  --dh-accent: #e11d48;
+  --tone-accent: #e11d48;
+}
+[data-dh-accent="mono"] {
+  --dh-accent: #09090b;
+  --tone-accent: #09090b;
+}
+
+.dark [data-dh-accent="blue"],
+[data-theme="dark"] [data-dh-accent="blue"] {
+  --dh-accent: #4099ff;
+  --tone-accent: #4099ff;
+}
+.dark [data-dh-accent="emerald"],
+[data-theme="dark"] [data-dh-accent="emerald"] {
+  --dh-accent: #34d399;
+  --tone-accent: #34d399;
+}
+.dark [data-dh-accent="violet"],
+[data-theme="dark"] [data-dh-accent="violet"] {
+  --dh-accent: #a78bfa;
+  --tone-accent: #a78bfa;
+}
+.dark [data-dh-accent="amber"],
+[data-theme="dark"] [data-dh-accent="amber"] {
+  --dh-accent: #fbbf24;
+  --tone-accent: #fbbf24;
+}
+.dark [data-dh-accent="rose"],
+[data-theme="dark"] [data-dh-accent="rose"] {
+  --dh-accent: #fb7185;
+  --tone-accent: #fb7185;
+}
+.dark [data-dh-accent="mono"],
+[data-theme="dark"] [data-dh-accent="mono"] {
+  --dh-accent: #fafafa;
+  --tone-accent: #fafafa;
+}
+
+/* Achromatic Dark Glass Clarity Presets (Matched to Architectural Obsidian #08090a) */
+.dark[data-tone-glass-clarity="clear"],
+[data-theme="dark"][data-tone-glass-clarity="clear"],
+[data-tone-mode="dark"][data-tone-glass-clarity="clear"] {
+  --tone-glass-bg: rgba(18, 19, 22, 0.44);
+  --tone-glass-bg-clear: rgba(18, 19, 22, 0.28);
+  --tone-glass-bg-elevated: rgba(14, 15, 18, 0.62);
+  --tone-glass-floating-bg: rgba(14, 15, 18, 0.56);
+  --tone-glass-bar-bg: rgba(12, 13, 16, 0.62);
+  --tone-glass-bar-blur: 10px;
+  --tone-glass-blur: 4px;
+  --tone-glass-blur-clear: 0px;
+  --tone-glass-saturate: 130%;
+}
+
+.dark[data-tone-glass-clarity="frosted"],
+[data-theme="dark"][data-tone-glass-clarity="frosted"],
+[data-tone-mode="dark"][data-tone-glass-clarity="frosted"] {
+  --tone-glass-bg: rgba(18, 19, 22, 0.78);
+  --tone-glass-bg-clear: rgba(18, 19, 22, 0.58);
+  --tone-glass-bg-elevated: rgba(14, 15, 18, 0.88);
+  --tone-glass-floating-bg: rgba(14, 15, 18, 0.82);
+  --tone-glass-bar-bg: rgba(12, 13, 16, 0.84);
+  --tone-glass-bar-blur: 22px;
+  --tone-glass-blur: 18px;
+  --tone-glass-blur-clear: 8px;
+  --tone-glass-saturate: 145%;
+}
+
+.dark[data-tone-glass-clarity="tinted"],
+[data-theme="dark"][data-tone-glass-clarity="tinted"],
+[data-tone-mode="dark"][data-tone-glass-clarity="tinted"] {
+  --tone-glass-bg: rgba(18, 19, 22, 0.9);
+  --tone-glass-bg-clear: rgba(18, 19, 22, 0.78);
+  --tone-glass-bg-elevated: rgba(14, 15, 18, 0.94);
+  --tone-glass-floating-bg: rgba(14, 15, 18, 0.9);
+  --tone-glass-bar-bg: rgba(12, 13, 16, 0.92);
+  --tone-glass-bar-blur: 28px;
+  --tone-glass-blur: 28px;
+  --tone-glass-blur-clear: 14px;
+  --tone-glass-saturate: 135%;
+}
+
+/* ============================================================================
+ * Legacy `.dh-*` & `.tn-prose-cjk` Compatibility Classes (Deferred to Canonical Tone UI)
+ * ============================================================================ */
+
+.dh-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-wrap-phrase {
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
+  text-wrap: pretty;
+}
+
+@supports (word-break: auto-phrase) {
+  .dh-wrap-phrase {
+    word-break: auto-phrase;
   }
 }
 
-:root[data-theme="dark"] {
-  /* 4-Step Warm Charcoal Surface Ladder (#1a1918 -> #232220 -> #2d2c29 -> #363532) */
-  --paper: #232220;
-  --surface: #232220;
-  --chrome: #2d2c29;
-  --chrome-dark: #1a1918;
-  --sidebar: #1a1918;
-  --sidebar-ink: #faf9f5;
-  --toolbar: #232220;
-  --toolbar-ink: #faf9f5;
-  --ink: #faf9f5;
-  --strong: #faf9f5;
-  --muted: #a8a69e;
-  --subtle: #939188;
-  --line: #44433e;
-  --border: #44433e;
-  --accent: #d97757;
-  --accent-ink: #141413;
-  --focus: #d97757;
-  --input: #1d1c1a;
-  --hover: #353430;
-  --selected: #41403b;
-  --selection: #4a372f;
-  --button: #faf9f5;
-  --button-ink: #141413;
-  --link: #e48a6b;
-  --success: #79b8a2;
-  --warning: #d98d52;
-  --danger: #d96b62;
-  --danger-ink: #141413;
-  --inactive: #939188;
+.tn-prose-cjk {
+  font-family: var(--tone-font-sans);
+  line-height: 1.65;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
+}
 
-  --claude-cactus: color-mix(in srgb, var(--success) 78%, var(--ink));
-  --claude-bg-elevated: #363532;
-  --claude-clay-emphasized: var(--accent);
-  --claude-focus-editorial: var(--claude-sky-interactive);
-  --claude-brand-heather: var(--claude-plum);
-  --claude-brand-heather-inverse: var(--claude-heather);
-  --claude-brand-cactus: var(--claude-mineral);
-  --claude-brand-cactus-inverse: var(--claude-cactus);
-  --claude-brand-peach: var(--claude-clay);
-  --claude-brand-peach-inverse: var(--claude-peach);
-  --claude-brand-gray: var(--subtle);
-  --claude-brand-gray-inverse: var(--line);
-  --claude-border-hairline: color-mix(in srgb, var(--ink) 10%, transparent);
-  --claude-btn-primary-weight: 500;
-  --claude-btn-secondary-bg: var(--hover);
-  --claude-btn-secondary-fg: var(--ink);
-  --claude-btn-secondary-border: var(--line);
-  --claude-switch-bg: color-mix(in srgb, var(--ink) 20%, var(--chrome-dark));
-  --claude-switch-thumb: color-mix(in srgb, var(--ink) 92%, var(--paper));
-  --claude-switch-primary-on: var(--accent);
-  --claude-switch-thumb-on: #ffffff;
+.dh-display-heading {
+  font-family: var(--tone-font-sans);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
 
-  --ds-card-inset-highlight: inset 0 1px 0 rgba(250, 249, 245, 0.06);
-  --claude-shadow-sm: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 2px 10px rgba(0, 0, 0, 0.28);
-  --claude-shadow-md: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 6px 24px rgba(0, 0, 0, 0.36);
-  --claude-shadow-lg: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 12px 36px rgba(0, 0, 0, 0.48);
-  --claude-shadow-stage: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 10px 36px rgba(0, 0, 0, 0.42);
+.dh-focus:focus-visible {
+  outline: none;
+  box-shadow: var(--tone-shadow-focus);
+}
 
-  --shadow-xs: inset 0 1px 0 rgba(250, 249, 245, 0.06), 0 1px 2px rgba(0, 0, 0, 0.26);
-  --shadow-sm: var(--claude-shadow-sm);
-  --shadow-popover:
-    inset 0 1px 0 rgba(250, 249, 245, 0.07), 0 0 0 1px rgba(250, 249, 245, 0.08),
-    0 12px 32px rgba(0, 0, 0, 0.48);
-  --shadow-modal:
-    inset 0 1px 0 rgba(250, 249, 245, 0.07), 0 0 0 1px rgba(250, 249, 245, 0.09),
-    0 20px 56px rgba(0, 0, 0, 0.56);
-  --scrim: rgba(14, 14, 13, 0.6);
+.dh-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.dh-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.dh-scroll-fade-r {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000000 0%,
+    #000000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(to right, #000000 0%, #000000 calc(100% - 28px), transparent 100%);
+}
+
+@layer components {
+  .dh-touch-target {
+    position: relative;
+  }
+}
+
+.dh-touch-target::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  transform: translate(-50%, -50%);
+}
+
+.dh-pt-safe {
+  padding-top: var(--tone-safe-top);
+}
+
+.dh-pb-safe {
+  padding-bottom: var(--tone-safe-bottom);
+}
+
+.dh-overscroll-contain {
+  overscroll-behavior: contain;
+}
+
+.dh-tap-highlight-none {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dh-press,
+.dh-pressable {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: var(--tone-dur-micro);
+  transition-timing-function: var(--tone-ease-out);
+}
+
+.dh-press:active:not(:disabled),
+.dh-pressable:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.dh-hover-card {
+  transition:
+    border-color var(--tone-dur-micro) var(--tone-ease-out),
+    box-shadow var(--tone-dur-control) var(--tone-ease-out),
+    background-color var(--tone-dur-micro) var(--tone-ease-out);
+}
+
+/* Architectural Neutral Panel for `.dh-card` (Zero Milky CSS Blur Spam on Layout Containers) */
+@layer components {
+  .dh-card:not(.tone-glass-vessel):not(.tone-glass-substrate):not(.tone-glass-floating) {
+    position: relative;
+    color: var(--tone-ink);
+    border: 1px solid var(--tone-border);
+    border-radius: 20px;
+    background-color: var(--tone-bg-surface);
+  }
+}
+
+.dh-code-surface {
+  font-family: var(--tone-font-mono);
+  font-feature-settings:
+    "liga" 0,
+    "ss09" 1;
+}
+
+.dh-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--tone-bg-subtle);
+  border-radius: var(--tone-radius-md);
+}
+
+.dh-spinner {
+  animation: tone-spin 0.8s linear infinite;
+}
+
+.dh-modal-scrim {
+  background-color: var(--tone-scrim);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

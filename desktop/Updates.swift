@@ -173,12 +173,7 @@ enum CageUpdateFiles {
         return actual
     }
     static func verifyArchitecture(_ executable: URL, validation: CageUpdateValidation? = nil) throws {
-        #if arch(x86_64)
-        let architecture = "x86_64"
-        #else
-        let architecture = "arm64"
-        #endif
-        _ = try run("/usr/bin/lipo", [executable.path, "-verify_arch", architecture], validation: validation)
+        _ = try run("/usr/bin/lipo", [executable.path, "-verify_arch", "arm64"], validation: validation)
     }
     static func verifyApp(_ url: URL, version: String, team: String, gatekeeper: Bool = true, validation: CageUpdateValidation? = nil) throws {
         try validation?.checkCancellation()
@@ -335,9 +330,11 @@ final class CageAppUpdater {
         }
     }
 
+    private static let activePhases: Set<String> = ["checking", "downloading", "downloaded", "verifying", "installing"]
+
     var currentState: [String: Any] { state }
     var isBusy: Bool {
-        ["checking", "downloading", "downloaded", "verifying", "installing"].contains(state["phase"] as? String ?? "")
+        Self.activePhases.contains(state["phase"] as? String ?? "")
     }
     var hasPreparedUpdate: Bool { prepared != nil }
 
@@ -377,16 +374,7 @@ final class CageAppUpdater {
     }
 
     func handle(_ operation: String) -> [String: Any] {
-        #if arch(x86_64)
-        // The current public desktop update channel supplies ARM64 packages.
-        if Bundle(url: bundleURL)?.bundleIdentifier == cageUpdateBundleID {
-            if state["phase"] as? String != "manual" {
-                change(["phase": "manual", "message": "Intel 开发构建通过独立安装包更新。"])
-            }
-            return state
-        }
-        #endif
-        let busy = ["checking", "downloading", "downloaded", "verifying", "installing"].contains(state["phase"] as? String ?? "")
+        let busy = isBusy
         if ["check", "install"].contains(operation), let value = state["retryAt"] as? String,
            let date = ISO8601DateFormatter().date(from: value), date > Date() { return state }
         switch operation {
@@ -500,7 +488,7 @@ final class CageAppUpdater {
         worker = process
         do { try process.run() } catch { worker = nil; failure("无法启动更新检查，请确认应用组件完整"); return }
         DispatchQueue.global(qos: .utility).async {
-            var pending = Data(); var last: [String: Any]?
+            var pending = Data(); var last: [String: Any]?; var pendingTerminal: [String: Any]?
             while true {
                 let chunk = pipe.fileHandleForReading.availableData
                 if chunk.isEmpty { break }
@@ -511,20 +499,37 @@ final class CageAppUpdater {
                     guard let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
                     last = value
                     var visible = value; visible.removeValue(forKey: "archivePath"); visible.removeValue(forKey: "sha256")
-                    DispatchQueue.main.async { if self.generation == operation { self.change(visible) } }
+                    let phase = visible["phase"] as? String ?? ""
+                    if Self.activePhases.contains(phase) {
+                        pendingTerminal = nil
+                        DispatchQueue.main.async { if self.generation == operation { self.change(visible) } }
+                    } else {
+                        pendingTerminal = visible
+                    }
                 }
             }
             process.waitUntilExit()
             let result = last
+            let terminal = pendingTerminal
             DispatchQueue.main.async {
                 if self.worker === process { self.worker = nil }
                 guard self.generation == operation else { return }
                 if process.terminationStatus != 0 {
-                    self.failure(result?["message"] as? String ?? "更新请求未完成，请重试", retryAt: result?["retryAt"] as? String ?? "")
+                    var failed = terminal ?? [:]
+                    failed["phase"] = "failed"
+                    failed["message"] = result?["message"] as? String ?? "更新请求未完成，请重试"
+                    failed["retryable"] = true
+                    failed["retryAt"] = result?["retryAt"] as? String ?? ""
+                    self.change(failed)
                 } else if !checkOnly, let result, result["phase"] as? String == "downloaded" {
                     self.verifyDownload(result, operation: operation)
-                } else if checkOnly, self.state["phase"] as? String == "checking" {
-                    self.change(["phase": "current", "message": "当前已是最新版本"])
+                } else {
+                    if let terminal {
+                        self.change(terminal)
+                    }
+                    if checkOnly, self.state["phase"] as? String == "checking" {
+                        self.change(["phase": "current", "message": "当前已是最新版本"])
+                    }
                 }
             }
         }

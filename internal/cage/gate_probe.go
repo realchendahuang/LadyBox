@@ -470,6 +470,10 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 	}
 	defer req.Body.Close()
 	host := strings.TrimSuffix(strings.ToLower(req.Host), ":80")
+	if hasLeakedProxyHeaders(req.Header) {
+		writeDiagnostic(conn, 400, map[string]string{"error": "proxy_header_leak"})
+		return
+	}
 	if req.Method != "GET" || !isDiagnosticHost(host) || req.URL.IsAbs() || req.URL.RawQuery != "" || req.ContentLength > 0 || len(req.TransferEncoding) != 0 ||
 		(req.URL.Path != "/" && req.URL.Path != "/egress" && req.URL.Path != "/dns" && req.URL.Path != "/browser-check") {
 		writeDiagnostic(conn, 400, map[string]string{"error": "fixed_probe_only"})
@@ -523,6 +527,27 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 		return
 	}
 	writeDiagnostic(conn, 200, map[string]string{"ip": ip})
+}
+
+func hasLeakedProxyHeaders(h http.Header) bool {
+	for _, key := range []string{
+		"Proxy-Authorization",
+		"Proxy-Connection",
+		"Forwarded",
+		"X-Forwarded-For",
+		"X-Forwarded-Host",
+		"X-Forwarded-Proto",
+		"X-Forwarded-Port",
+		"Via",
+		"X-Real-Ip",
+		"Client-Ip",
+		"True-Client-Ip",
+	} {
+		if strings.TrimSpace(h.Get(key)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func writeDiagnostic(conn net.Conn, status int, value any) {

@@ -5,6 +5,7 @@ import { selectMoodImage } from "../features/box-status/boxAssets";
 import { MOTION_EASE, m, reducedMotionMode, useReducedMotionActive } from "../motion";
 import { BTN_PRIMARY } from "../panel-ui";
 import { useWorkbenchStore } from "../stores";
+import { TONE_ICON_STROKE } from "./tone";
 
 export interface FatalBootScreenProps {
   message: string;
@@ -20,19 +21,18 @@ export function FatalBootScreen({ message }: FatalBootScreenProps) {
 
   return (
     <m.div
-      className="boot-screen tn-prose-cjk relative isolate flex-1 w-full min-w-0 h-dvh flex flex-col items-center justify-center gap-5 bg-paper text-ink p-6 overflow-hidden"
+      className="boot-screen bg-[var(--tone-bg)] tn-prose-cjk relative isolate flex-1 w-full min-w-0 min-h-dvh h-dvh flex flex-col items-center justify-center gap-5 text-[var(--tone-ink)] text-[length:var(--tone-text-base)] p-6 overflow-hidden"
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: MOTION_EASE }}
+      transition={{ duration: 0.2, ease: MOTION_EASE }}
     >
-      {/* Clean warm stone glass frame with animated recovery Lady */}
-      <div className="relative w-[176px] h-[176px] rounded-xl overflow-hidden border border-[var(--claude-border-strong)] bg-ds-card dark:bg-chrome flex items-center justify-center p-3 shadow-[var(--claude-shadow-stage)]">
+      <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] relative w-[176px] h-[176px] rounded-[var(--tone-radius-2xl)] overflow-hidden flex items-center justify-center p-3">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-6 bottom-3 h-4 rounded-full"
           style={{
             background:
-              "radial-gradient(ellipse at center, color-mix(in srgb, var(--claude-ink) 8%, transparent) 0%, transparent 72%)",
+              "radial-gradient(ellipse at center, color-mix(in srgb, var(--tone-ink) 8%, transparent) 0%, transparent 72%)",
           }}
         />
         <img
@@ -44,10 +44,10 @@ export function FatalBootScreen({ message }: FatalBootScreenProps) {
       </div>
 
       <div className="flex flex-col items-center gap-2 text-center max-w-[460px]">
-        <h1 className="font-serif m-0 text-[24px] leading-[1.28] font-medium tracking-[-0.01em] text-strong">
+        <h1 className="tone-display-heading dh-display-heading font-sans m-0 text-[length:var(--tone-text-2xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
           连接 LadyBox 工作台
         </h1>
-        <p className="m-0 px-3.5 py-2 rounded-md border border-ds-card-border bg-ds-card text-xs text-muted [overflow-wrap:anywhere]">
+        <p className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-wrap-phrase dh-wrap-phrase m-0 px-3.5 py-2 rounded-[var(--tone-radius-md)] text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)] [overflow-wrap:anywhere]">
           {message}
         </p>
       </div>
@@ -57,7 +57,12 @@ export function FatalBootScreen({ message }: FatalBootScreenProps) {
         className={`${BTN_PRIMARY} min-h-[38px] px-5`}
         onClick={() => (nativeAvailable() ? void native("reconnect") : location.reload())}
       >
-        <RefreshCw size={14} strokeWidth={1.5} aria-hidden="true" />
+        <RefreshCw
+          size={14}
+          strokeWidth={TONE_ICON_STROKE}
+          absoluteStrokeWidth
+          aria-hidden="true"
+        />
         <span>重新连接</span>
       </button>
     </m.div>
@@ -74,19 +79,19 @@ export function ConnectingBootScreen() {
 
   return (
     <m.div
-      className="boot-screen tn-prose-cjk relative isolate flex-1 w-full min-w-0 h-dvh flex flex-col items-center justify-center gap-5 bg-paper text-ink p-6 overflow-hidden"
+      className="boot-screen bg-[var(--tone-bg)] tn-prose-cjk relative isolate flex-1 w-full min-w-0 min-h-dvh h-dvh flex flex-col items-center justify-center gap-5 text-[var(--tone-ink)] text-[length:var(--tone-text-base)] p-6 overflow-hidden"
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: MOTION_EASE }}
+      transition={{ duration: 0.2, ease: MOTION_EASE }}
     >
       <div className="relative flex items-center justify-center">
-        <div className="relative w-[184px] h-[184px] rounded-xl overflow-hidden border border-[var(--claude-border-strong)] bg-ds-card dark:bg-chrome flex items-center justify-center p-3 shadow-[var(--claude-shadow-stage)]">
+        <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] relative w-[184px] h-[184px] rounded-[var(--tone-radius-2xl)] overflow-hidden flex items-center justify-center p-3">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-6 bottom-3 h-4 rounded-full"
             style={{
               background:
-                "radial-gradient(ellipse at center, color-mix(in srgb, var(--claude-ink) 8%, transparent) 0%, transparent 72%)",
+                "radial-gradient(ellipse at center, color-mix(in srgb, var(--tone-ink) 8%, transparent) 0%, transparent 72%)",
             }}
           />
           <img
@@ -99,18 +104,19 @@ export function ConnectingBootScreen() {
       </div>
 
       <div className="flex flex-col items-center gap-2 text-center">
-        <h1 className="font-serif m-0 text-[24px] leading-[1.28] font-medium tracking-[-0.01em] text-strong">
+        <h1 className="tone-display-heading dh-display-heading font-sans m-0 text-[length:var(--tone-text-2xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
           LadyBox
         </h1>
         <div
-          className="flex items-center justify-center text-muted"
+          className="flex items-center justify-center text-[var(--tone-ink-muted)]"
           role="status"
           aria-label="启动中"
         >
           <LoaderCircle
             size={16}
-            strokeWidth={1.65}
-            className="spin text-accent"
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
+            className="spin text-[var(--tone-accent)]"
             aria-hidden="true"
           />
         </div>

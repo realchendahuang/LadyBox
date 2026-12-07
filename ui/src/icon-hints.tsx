@@ -1,10 +1,12 @@
 import { useEffect } from "react";
+import { rectsIntersect } from "./native-browser";
+import { getActiveNativeBrowserBounds } from "./stores/native-overlay";
 
 const HINT_CLASS =
-  "icon-hint fixed z-[2147483647] inline-flex items-center gap-1.5 max-w-[min(280px,calc(100vw-16px))] px-2.5 py-[5px] border border-[var(--claude-border-strong)] rounded-sm bg-[var(--claude-bg-elevated)] text-ink shadow-popover text-xs leading-[1.4] whitespace-pre-line break-words pointer-events-none opacity-0 translate-y-[2px] transition-[opacity,transform] duration-100 ease-out motion-reduce:transition-none data-[visible=true]:opacity-100 data-[visible=true]:translate-y-0 [&[hidden]]:hidden";
+  "icon-hint dh-chrome-glass fixed z-[2147483647] inline-flex items-center gap-1.5 max-w-[min(280px,calc(100vw-16px))] px-2.5 py-[5px] border border-[var(--dh-border)] rounded-[var(--dh-radius-sm)] bg-[var(--dh-bg-popover)] text-[var(--dh-ink)] shadow-[var(--dh-shadow-popover)] text-[length:var(--dh-text-xs)] leading-[1.4] whitespace-pre-line break-words pointer-events-none opacity-0 translate-y-[2px] transition-[opacity,transform] duration-[var(--dh-dur-micro)] ease-out motion-reduce:transition-none data-[visible=true]:opacity-100 data-[visible=true]:translate-y-0 [&[hidden]]:hidden";
 
 const KBD_CLASS =
-  "inline-flex items-center shrink-0 px-1 py-px rounded-xs border border-ds-hairline bg-chrome font-mono text-[11px] leading-[1.2] tabular-nums text-muted";
+  "inline-flex items-center shrink-0 px-1 py-px rounded-[var(--dh-radius-xs)] border border-[var(--dh-border)] bg-[var(--dh-bg-subtle)] font-mono dh-tabular text-[length:var(--dh-text-2xs)] leading-[1.2] text-[var(--dh-ink-muted)]";
 
 const INITIAL_HOVER_DELAY_MS = 360;
 const CONTINUOUS_HOVER_DELAY_MS = 120;
@@ -157,14 +159,37 @@ export function IconHints(): null {
       hint.hidden = false;
       const box = element.getBoundingClientRect();
       const tip = hint.getBoundingClientRect();
-      const left = Math.max(
+      let left = Math.max(
         6,
         Math.min(window.innerWidth - tip.width - 6, box.left + (box.width - tip.width) / 2),
       );
-      const top =
+      let top =
         box.bottom + 6 + tip.height <= window.innerHeight
           ? box.bottom + 6
           : Math.max(6, box.top - tip.height - 6);
+
+      // Avoid placing tooltips over an active Electron WebContentsView, which renders above DOM.
+      const nativeBounds = getActiveNativeBrowserBounds();
+      if (nativeBounds && tip.width > 0 && tip.height > 0) {
+        const overlapsNative = (x: number, y: number) =>
+          rectsIntersect({ x, y, width: tip.width, height: tip.height }, nativeBounds, 2);
+        if (overlapsNative(left, top)) {
+          const aboveTop = box.top - tip.height - 6;
+          if (aboveTop >= 4 && !overlapsNative(left, aboveTop)) {
+            top = aboveTop;
+          } else {
+            const leftOfNative = nativeBounds.x - tip.width - 8;
+            if (leftOfNative >= 6 && !overlapsNative(leftOfNative, top)) {
+              left = leftOfNative;
+            } else {
+              const aboveNative = nativeBounds.y - tip.height - 4;
+              if (aboveNative >= 4 && !overlapsNative(left, aboveNative)) {
+                top = aboveNative;
+              }
+            }
+          }
+        }
+      }
       hint.style.left = `${left}px`;
       hint.style.top = `${top}px`;
 

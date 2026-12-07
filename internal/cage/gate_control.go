@@ -177,6 +177,27 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 	}
 	go func() { _ = server.Serve(listener); stop() }()
 	go func() {
+		type fileStamp struct {
+			exists  bool
+			modTime time.Time
+			size    int64
+			mode    os.FileMode
+		}
+		statStamp := func(p string) fileStamp {
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return fileStamp{}
+			}
+			return fileStamp{exists: true, modTime: fi.ModTime(), size: fi.Size(), mode: fi.Mode()}
+		}
+		proxySourcesPath := filepath.Join(filepath.Dir(configPath), "proxy", "sources.json")
+		var (
+			hasCached           bool
+			cachedValid         bool
+			cachedConfiguration string
+			lastCfgStamp        fileStamp
+			lastProxyStamp      fileStamp
+		)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -185,18 +206,40 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 				return
 			case <-ticker.C:
 				st := gate.Status()
+				cfgStamp := statStamp(configPath)
+				proxyStamp := statStamp(proxySourcesPath)
+				if hasCached && cfgStamp == lastCfgStamp && proxyStamp == lastProxyStamp {
+					if cachedValid && cachedConfiguration == st.Configuration {
+						continue
+					}
+					if !cachedValid && st.Mode == GateClosed {
+						continue
+					}
+				}
+				lastCfgStamp = cfgStamp
+				lastProxyStamp = proxyStamp
 				cfg, err := Load(configPath)
 				if err != nil || cfg.Fingerprint() != st.Configuration {
+					hasCached = true
+					cachedValid = false
+					cachedConfiguration = ""
 					if st.Mode != GateClosed {
 						gate.Close("配置已变更或无法读取，请重启环境并重新检测")
 					}
 					continue
 				}
 				if err = cfg.RequireManagedProxy(filepath.Dir(configPath)); err != nil {
+					hasCached = true
+					cachedValid = false
+					cachedConfiguration = ""
 					if st.Mode != GateClosed {
 						gate.Close("代理节点未应用，外网保持关闭")
 					}
+					continue
 				}
+				hasCached = true
+				cachedValid = true
+				cachedConfiguration = st.Configuration
 			}
 		}
 	}()

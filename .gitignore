@@ -4,13 +4,8 @@ node_modules
 dist
 /_output
 # Local scratch checkouts. third_party/ holds compiled dependency source.
-/lima/
-/lima-pr/
 /tmp/
-/sshocker-append-fix.patch
 # Built by the Makefile, embedded in the binary.
-/internal/limaembed/assets/*
-!/internal/limaembed/assets/README
 /internal/guestd/assets/*
 !/internal/guestd/assets/README
 /ui/.generated/
@@ -36,12 +31,8 @@ dist
 /claude-cage-promo.mp4
 /.vite/
 
-/internal/tailnetassets/assets/*.gz
-
 # Local test/compiler output; keep test source and fixtures tracked.
 __pycache__/
-/scripts/guest-os/**/bin/
-/scripts/guest-os/**/obj/
 /.cage-mount-probe-*
 /config.log
 /logs/*.log
@@ -65,8 +56,6 @@ __pycache__/
 /ui/prototypes/
 /.oil-ui/
 /www/README.md
-/tools/tailnet/README.md
-/scripts/guest-os/macos-setup-view.md
 /internal/exitpolicy/data/README.md
 
 # Upstream maintenance and provenance; compiled source and licenses stay tracked.
@@ -83,9 +72,5 @@ __pycache__/
 /tests/release.sh
 /flake.nix
 /flake.lock
-/packaging/nfpm.yaml
 /ui/vendor/novnc/README.cage.md
 /ui/vendor/novnc/vendor/pako/README.md
-
-# Unfinished local native file-open prototype, excluded from compilation.
-/scripts/guest-os/guest-clipboard-windows/WindowsNativeOpen.cs.local

@@ -38,7 +38,7 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Tags:        []string{"ide"},
 		Request:     IDETicketRequest{},
 		Response:    IDETicketResponse{},
-		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusServiceUnavailable},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusServiceUnavailable},
 	}, s.handleTicket)
 
 	g.POST("/command", openapi.Operation{
@@ -67,6 +67,51 @@ func (s *Service) RegisterRoutes(r *openapi.Registry) {
 		Response:    IDEAccountResponse{},
 		Errors:      []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway, http.StatusServiceUnavailable},
 	}, s.handleAccount)
+
+	g.POST("/sessions/manage", openapi.Operation{
+		OperationID: "manageIdeSession",
+		Summary:     "Pin, unpin, rename, or delete a Claude Code session in an authorized project",
+		Tags:        []string{"ide"},
+		Request:     IDESessionManageRequest{},
+		Response:    IDESessionManageResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusInternalServerError, http.StatusServiceUnavailable},
+	}, s.handleSessionManage)
+
+	g.POST("/attachments", openapi.Operation{
+		OperationID: "uploadIdeAttachment",
+		Summary:     "Save a host image or file attachment under the authorized project's temporary directory",
+		Tags:        []string{"ide"},
+		Request:     IDEAttachmentRequest{},
+		Response:    IDEAttachmentResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusInternalServerError, http.StatusServiceUnavailable},
+	}, s.handleAttachment)
+
+	g.GET("/diff", openapi.Operation{
+		OperationID: "getIdeDiff",
+		Summary:     "Inspect lightweight Git status, line stats, and bounded per-file diffs for an authorized project",
+		Tags:        []string{"ide"},
+		Query:       IDEDiffQuery{},
+		Response:    IDEDiffResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusInternalServerError, http.StatusServiceUnavailable},
+	}, s.handleDiff)
+
+	g.POST("/diff/revert", openapi.Operation{
+		OperationID: "revertIdeDiffFile",
+		Summary:     "Revert a single modified or untracked file inside an authorized Git workspace",
+		Tags:        []string{"ide"},
+		Request:     IDEDiffRevertRequest{},
+		Response:    IDEDiffRevertResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable},
+	}, s.handleDiffRevert)
+
+	g.POST("/handoff", openapi.Operation{
+		OperationID: "buildIdeHandoff",
+		Summary:     "Compose a redacted cross-account or cross-provider Markdown context handoff prompt",
+		Tags:        []string{"ide"},
+		Request:     IDEHandoffRequest{},
+		Response:    IDEHandoffResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusInternalServerError, http.StatusServiceUnavailable},
+	}, s.handleHandoff)
 }
 
 func writeDomainError(c *gin.Context, err error) {
@@ -117,7 +162,7 @@ func (s *Service) handleTicket(c *gin.Context) {
 		var shareErr error
 		if s.deps.Runtime != nil {
 			if !s.deps.Runtime.LockProjectOperation(c.Request.Context()) {
-				core.AbortError(c, http.StatusConflict, core.ErrJobBusy.Error())
+				core.AbortErrorCode(c, http.StatusConflict, "job_busy", core.ErrJobBusy.Error())
 				return
 			}
 			shareErr = func() error {
@@ -142,6 +187,7 @@ func (s *Service) handleTicket(c *gin.Context) {
 		return
 	}
 	s.ensureGuestProjectTrusted(c.Request.Context(), guestFolder)
+	s.ensureGuestClaudeHooks(c.Request.Context())
 	s.syncGuestThemeFromAppearance(c.Request.Context(), req.ThemeVariant)
 
 	ideOrigin, idePort, _ := s.originAndPort()
@@ -249,6 +295,67 @@ func (s *Service) handleAccount(c *gin.Context) {
 		Restarted: true,
 		OK:        true,
 	})
+}
+
+func (s *Service) handleSessionManage(c *gin.Context) {
+	var req IDESessionManageRequest
+	if !core.ReadJSON(c, &req) {
+		return
+	}
+	resp, err := s.manageSession(c.Request.Context(), req)
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (s *Service) handleAttachment(c *gin.Context) {
+	var req IDEAttachmentRequest
+	if !core.ReadJSON(c, &req, maxAttachmentBodyBytes) {
+		return
+	}
+	resp, err := s.saveProjectAttachment(req)
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (s *Service) handleDiff(c *gin.Context) {
+	resp, err := s.getProjectGitDiff(c.Request.Context(), c.Query("project"))
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (s *Service) handleDiffRevert(c *gin.Context) {
+	var req IDEDiffRevertRequest
+	if !core.ReadJSON(c, &req) {
+		return
+	}
+	resp, err := s.revertProjectGitFile(c.Request.Context(), req)
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (s *Service) handleHandoff(c *gin.Context) {
+	var req IDEHandoffRequest
+	if !core.ReadJSON(c, &req) {
+		return
+	}
+	resp, err := s.buildProjectHandoff(c.Request.Context(), req)
+	if err != nil {
+		writeDomainError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // HandleGatewayRoute intercepts IDE status and ticket requests on desktop-entry gateway listeners,

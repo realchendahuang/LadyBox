@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { stableIdeFrameName, useIdeStore } from "./ide";
+import { IDE_LRU_LIMIT_UNLIMITED, stableIdeFrameName, useIdeStore } from "./ide";
 
 describe("useIdeStore LRU viewport pool & preferences", () => {
   beforeEach(() => {
@@ -64,5 +64,46 @@ describe("useIdeStore LRU viewport pool & preferences", () => {
 
     store.setBrowserDrawerOpen(false);
     expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+  });
+
+  it("supports extended limits (5, 8) and unlimited (0) without evicting entries", () => {
+    const store = useIdeStore.getState();
+
+    store.setLruLimit(5);
+    for (let i = 1; i <= 6; i += 1) {
+      store.ensurePoolEntry(`/p/${i}`, `/workspace/${i}`, `http://localhost:18443/?t=${i}`);
+    }
+    expect(useIdeStore.getState().pool.map((entry) => entry.project)).toEqual([
+      "/p/2",
+      "/p/3",
+      "/p/4",
+      "/p/5",
+      "/p/6",
+    ]);
+
+    store.setLruLimit(IDE_LRU_LIMIT_UNLIMITED);
+    expect(useIdeStore.getState().lruLimit).toBe(IDE_LRU_LIMIT_UNLIMITED);
+    for (let i = 7; i <= 10; i += 1) {
+      store.ensurePoolEntry(`/p/${i}`, `/workspace/${i}`, `http://localhost:18443/?t=${i}`);
+    }
+    expect(useIdeStore.getState().pool).toHaveLength(9);
+
+    // Shrinking back from unlimited evicts oldest inactive projects while protecting activeProject.
+    store.touchPoolEntry("/p/2");
+    store.setLruLimit(3);
+    expect(useIdeStore.getState().pool.map((entry) => entry.project)).toEqual([
+      "/p/2",
+      "/p/9",
+      "/p/10",
+    ]);
+    expect(useIdeStore.getState().activeProject).toBe("/p/2");
+
+    // Invalid or empty values fall back safely to default 2 (never coerced to 0 / unlimited).
+    store.setLruLimit("" as unknown as 2);
+    expect(useIdeStore.getState().lruLimit).toBe(2);
+    store.setLruLimit(99 as unknown as 2);
+    expect(useIdeStore.getState().lruLimit).toBe(2);
+    store.setLruLimit(8);
+    expect(useIdeStore.getState().lruLimit).toBe(8);
   });
 });

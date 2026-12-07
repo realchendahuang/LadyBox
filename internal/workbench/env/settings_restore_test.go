@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
@@ -68,6 +67,14 @@ func TestApplyAndRestoreEnforceConfigAndWorkspaceValidation(t *testing.T) {
 			name:   "invalid_browser_home",
 			mutate: func(p *core.SavedProfile) { p.Preferences.BrowserHomeURL = "javascript:alert(1)" },
 		},
+		{
+			name:   "negative_idle_suspend_minutes",
+			mutate: func(p *core.SavedProfile) { p.Preferences.IdleSuspendMinutes = -15 },
+		},
+		{
+			name:   "excessive_idle_suspend_minutes",
+			mutate: func(p *core.SavedProfile) { p.Preferences.IdleSuspendMinutes = maxIdleSuspendMinutes + 1 },
+		},
 	}
 
 	prevPath := filepath.Join(h.svc.profile, "previous-profile.json")
@@ -108,22 +115,20 @@ func TestApplyAndRestoreEnforceConfigAndWorkspaceValidation(t *testing.T) {
 		})
 	}
 
-	if runtime.GOOS != "windows" {
-		target := filepath.Join(t.TempDir(), "real.json")
-		validBytes, _ := json.Marshal(core.SavedProfile{Config: baseCfg, Preferences: basePrefs})
-		if err := os.WriteFile(target, validBytes, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.Remove(prevPath)
-		if err := os.Symlink(target, prevPath); err != nil {
-			t.Fatal(err)
-		}
-		w := h.req(http.MethodPost, "/api/restore", h.svc.origin, "{}", true, false)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("POST /api/restore accepted symlink previous-profile.json: %d %s", w.Code, w.Body.String())
-		}
-		_ = os.Remove(prevPath)
+	target := filepath.Join(t.TempDir(), "real.json")
+	validBytes, _ := json.Marshal(core.SavedProfile{Config: baseCfg, Preferences: basePrefs})
+	if err := os.WriteFile(target, validBytes, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	_ = os.Remove(prevPath)
+	if err := os.Symlink(target, prevPath); err != nil {
+		t.Fatal(err)
+	}
+	w := h.req(http.MethodPost, "/api/restore", h.svc.origin, "{}", true, false)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/restore accepted symlink previous-profile.json: %d %s", w.Code, w.Body.String())
+	}
+	_ = os.Remove(prevPath)
 
 	// Valid previous-profile.json restores cleanly via Apply while preserving the managed endpoint.
 	validWorkspace := t.TempDir()
@@ -137,9 +142,10 @@ func TestApplyAndRestoreEnforceConfigAndWorkspaceValidation(t *testing.T) {
 			ExitPolicy:      cage.ExitPolicy{Mode: "dynamic", Scope: "any"}.Normalized(),
 		},
 		Preferences: core.Preferences{
-			Keyboard:       "mac",
-			Workspace:      validWorkspace,
-			BrowserHomeURL: "https://example.com/",
+			Keyboard:           "mac",
+			IdleSuspendMinutes: 30,
+			Workspace:          validWorkspace,
+			BrowserHomeURL:     "https://example.com/",
 		},
 	}
 	if err := h.svc.Apply(validRestore, false); err != nil {
@@ -153,6 +159,9 @@ func TestApplyAndRestoreEnforceConfigAndWorkspaceValidation(t *testing.T) {
 	}
 	if got := h.svc.GetPreferences().Workspace; got == "" {
 		t.Fatal("expected valid workspace to be persisted")
+	}
+	if got := h.svc.GetPreferences().IdleSuspendMinutes; got != 30 {
+		t.Fatalf("expected IdleSuspendMinutes=30 after valid Apply, got %d", got)
 	}
 
 	// Offline/direct WritePrivate path also persists validated config to disk.

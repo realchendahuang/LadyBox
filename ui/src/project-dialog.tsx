@@ -1,7 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
+  Folder,
   FolderMinus,
   FolderOpen,
+  FolderPlus,
   LoaderCircle,
   PencilLine,
   Plus,
@@ -11,7 +14,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
@@ -27,8 +30,8 @@ import {
   BTN_SM_BASE,
   ERROR_BANNER,
   INPUT_MD,
-} from "./panel-ui";
-import { isMac, isWindows } from "./platform";
+  isImeComposing,
+} from "./panel-helpers";
 import { ProjectRecovery } from "./project-recovery";
 import { SafetyMessage } from "./safety-message";
 import { useOverlayStore } from "./stores";
@@ -91,20 +94,18 @@ export function ProjectDialog({
   const initialEditGroup = initialAction === "edit" ? initialGroup : undefined;
   const initialRemoveWorkspace =
     initialAction === "remove" && initialGroup ? initialGroup.workspace : "";
+  const initialDroppedPath = initialPath && !initialGroup ? initialPath.trim() : "";
 
   const [adding, setAdding] = useState(
     initialAction === "create" ||
       Boolean(initialEditGroup) ||
-      Boolean(initialPath && !initialGroup) ||
+      Boolean(initialDroppedPath) ||
       projects.length === 0,
   );
   const [path, setPath] = useState(
-    initialEditGroup
+    initialEditGroup || initialAction === "create" || initialDroppedPath
       ? ""
-      : initialAction === "create"
-        ? initialPath
-        : initialGroup?.workspace ||
-          initialPath ||
+      : initialGroup?.workspace ||
           (status.workspace
             ? groups.find((group) => group.folders.includes(status.workspace || ""))?.workspace
             : undefined) ||
@@ -113,9 +114,12 @@ export function ProjectDialog({
   );
   const [editing, setEditing] = useState(initialEditGroup?.workspace || "");
   const [name, setName] = useState(
-    initialEditGroup?.name || (initialPath && !initialGroup ? projectName(initialPath) : ""),
+    initialEditGroup?.name || (initialDroppedPath ? projectName(initialDroppedPath) : ""),
   );
-  const [folders, setFolders] = useState<string[]>(initialEditGroup?.folders || []);
+  const [folders, setFolders] = useState<string[]>(
+    initialEditGroup?.folders || (initialDroppedPath ? [initialDroppedPath] : []),
+  );
+  const [manualPathOpen, setManualPathOpen] = useState(false);
   const [error, setError] = useState("");
   const [recovery, setRecovery] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -132,6 +136,22 @@ export function ProjectDialog({
   const [virtualGitEmail, setVirtualGitEmail] = useState("developer@users.noreply.github.com");
   const [gitOverrideDone, setGitOverrideDone] = useState("");
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const pathInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof apiClient?.GET !== "function") return;
+    let active = true;
+    void unwrapApi(apiClient.GET("/api/projects/git-override"), "/projects/git-override", "GET")
+      .then((res) => {
+        if (!active || !res?.configured) return;
+        if (res.name) setVirtualGitName(res.name);
+        if (res.email) setVirtualGitEmail(res.email);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const runGitScan = useCallback(async (folderPath: string) => {
     const trimmed = folderPath.trim();
@@ -152,7 +172,6 @@ export function ProjectDialog({
   }, []);
 
   const initialEditFoldersKey = initialEditGroup ? initialEditGroup.folders.join("\0") : "";
-  const initialDroppedPath = initialPath && !initialGroup ? initialPath.trim() : "";
   useEffect(() => {
     if (initialEditFoldersKey) {
       for (const folder of initialEditFoldersKey.split("\0")) {
@@ -179,11 +198,9 @@ export function ProjectDialog({
         "/projects/git-override",
         "POST",
       );
-      setGitOverrideDone(
-        `已在隔离环境写入独立 Git 身份：${res.name} <${res.email}>（不修改宿主机仓库）`,
-      );
+      setGitOverrideDone(`已写入隔离环境虚拟 Git 身份：${res.name} <${res.email}>`);
       void queryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() });
-      notify("已写入独立 Git 身份");
+      notify("已写入隔离环境虚拟 Git 身份（可在「设置 → 网络与代理」随时修改或清除）");
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -197,6 +214,12 @@ export function ProjectDialog({
       nameInputRef.current?.focus();
     }
   }, [adding]);
+
+  useEffect(() => {
+    if (manualPathOpen) {
+      pathInputRef.current?.focus();
+    }
+  }, [manualPathOpen]);
 
   const removeMutation = useMutation({
     mutationFn: (workspace: string) =>
@@ -239,6 +262,7 @@ export function ProjectDialog({
     setName(selectedGroup.name);
     setFolders(selectedGroup.folders);
     setPath("");
+    setManualPathOpen(false);
     setAdding(true);
     setError("");
     setRecovery("");
@@ -285,6 +309,7 @@ export function ProjectDialog({
         appendFolder(selected);
       }
     } catch {
+      setManualPathOpen(true);
       setError("未能选择文件夹，请直接填写路径。");
     } finally {
       setBrowsing(false);
@@ -297,6 +322,7 @@ export function ProjectDialog({
     setName("");
     setFolders([]);
     setPath("");
+    setManualPathOpen(false);
     setError("");
     setRecovery("");
     setGitOverrideDone("");
@@ -348,14 +374,28 @@ export function ProjectDialog({
         ? "打开项目"
         : "选择工作项目";
 
+  const isNative = nativeAvailable();
+  const canReturnToExisting = adding && projectList.length > 0 && initialAction !== "edit";
+  const showManualPathInput = !isNative || manualPathOpen;
+  const guardImeEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && isImeComposing(event)) {
+      event.preventDefault();
+    }
+  };
+  const ghostActionClasses =
+    "dh-press inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[var(--tone-radius-lg)] border-0 bg-transparent text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)] leading-[1.25] whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]";
+  const primaryActionClasses =
+    "primary dh-press inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-[var(--tone-radius-lg)] border border-transparent bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] text-[length:var(--tone-text-caption)] font-medium leading-[1.25] whitespace-nowrap shadow-[var(--tone-shadow-xs)] transition-[background-color,opacity,transform] duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] hover:enabled:bg-[var(--tone-primary-hover)] disabled:opacity-35 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]";
+
   return (
     <Modal
       wide
+      seamless
       title={modalTitle}
       onClose={busy ? undefined : onClose}
       footer={
         <>
-          {busy && (
+          {busy ? (
             <span className="save-note text-xs text-muted flex-1 max-w-[58%]">
               {submitting
                 ? removeTarget
@@ -363,12 +403,44 @@ export function ProjectDialog({
                   : "正在连接项目…"
                 : status.job?.message}
             </span>
+          ) : (
+            !removeTarget &&
+            canReturnToExisting && (
+              <button
+                type="button"
+                className={`${ghostActionClasses} mr-auto px-2 -ml-2 text-[13px]`}
+                disabled={busy}
+                onClick={() => {
+                  setAdding(false);
+                  setEditing("");
+                  setFolders([]);
+                  setManualPathOpen(false);
+                  setPath(
+                    (status.workspace
+                      ? groups.find(
+                          (group) =>
+                            !removed.includes(group.workspace) &&
+                            group.folders.includes(status.workspace || ""),
+                        )?.workspace
+                      : undefined) ||
+                      projectList[0] ||
+                      "",
+                  );
+                  setError("");
+                  setRecovery("");
+                  setGitOverrideDone("");
+                }}
+              >
+                <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+                返回已有项目
+              </button>
+            )
           )}
           {removeTarget ? (
             <>
               <button
                 type="button"
-                className={BTN_BASE}
+                className={ghostActionClasses}
                 disabled={busy}
                 onClick={() => {
                   if (initialAction === "remove") {
@@ -381,26 +453,36 @@ export function ProjectDialog({
               >
                 取消移除
               </button>
-              <button type="button" className={BTN_DANGER} disabled={busy} onClick={remove}>
-                {submitting && <LoaderCircle className="spin" size={14} aria-hidden="true" />}
+              <button
+                type="button"
+                className={`${BTN_DANGER} h-9 rounded-[var(--tone-radius-lg)]`}
+                disabled={busy}
+                onClick={remove}
+              >
+                {submitting && (
+                  <LoaderCircle className="spin" size={14} strokeWidth={1.5} aria-hidden="true" />
+                )}
                 确认移除项目
               </button>
             </>
           ) : (
             <>
-              <button type="button" className={BTN_BASE} disabled={busy} onClick={onClose}>
+              <button
+                type="button"
+                className={ghostActionClasses}
+                disabled={busy}
+                onClick={onClose}
+              >
                 取消
               </button>
               <button
-                className={BTN_PRIMARY}
+                className={primaryActionClasses}
                 form="open-project"
                 type="submit"
                 disabled={!(adding ? draftFolders.length : path.trim()) || busy || !status.ready}
               >
-                {busy ? (
-                  <LoaderCircle className="spin" size={15} aria-hidden="true" />
-                ) : (
-                  <FolderOpen size={15} aria-hidden="true" />
+                {busy && (
+                  <LoaderCircle className="spin" size={15} strokeWidth={1.5} aria-hidden="true" />
                 )}
                 {adding
                   ? editing
@@ -417,27 +499,27 @@ export function ProjectDialog({
     >
       <form
         id="open-project"
-        className="modal-body project-form flex flex-col gap-2.5"
+        className="modal-body project-form flex flex-col gap-3.5"
         onSubmit={open}
       >
         {!status.ready && (
           <div
             role="status"
-            className="rounded-lg border border-ds-card-border bg-ds-card px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+            className="rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
           >
-            <div className="flex items-center gap-2 min-w-0 flex-1 text-strong leading-[1.55]">
+            <div className="flex items-center gap-2 min-w-0 flex-1 text-[var(--tone-ink)] leading-[1.55]">
               {busy ? (
                 <LoaderCircle
                   size={14}
-                  strokeWidth={1.65}
-                  className="spin text-accent shrink-0"
+                  strokeWidth={1.5}
+                  className="spin text-[var(--tone-accent)] shrink-0"
                   aria-hidden="true"
                 />
               ) : (
                 <Power
                   size={14}
-                  strokeWidth={1.65}
-                  className="text-accent shrink-0"
+                  strokeWidth={1.5}
+                  className="text-[var(--tone-accent)] shrink-0"
                   aria-hidden="true"
                 />
               )}
@@ -446,10 +528,10 @@ export function ProjectDialog({
             {!busy && !status.vm_running && onStartEnvironment && (
               <button
                 type="button"
-                className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 text-xs shrink-0`}
+                className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 rounded-[var(--tone-radius-md)] text-xs shrink-0`}
                 onClick={() => void onStartEnvironment()}
               >
-                <Power size={13} strokeWidth={1.65} aria-hidden="true" />
+                <Power size={13} strokeWidth={1.5} aria-hidden="true" />
                 <span>立即启动环境</span>
               </button>
             )}
@@ -459,18 +541,23 @@ export function ProjectDialog({
           viewKey={adding ? "add" : initialAction === "remove" && removeTarget ? "remove" : "list"}
           direction={adding ? 1 : -1}
           variant="slide"
-          className="project-dialog-stage flex flex-col gap-2.5"
+          className="project-dialog-stage flex flex-col gap-3.5"
         >
           {!adding ? (
             initialAction === "remove" && removeTarget ? (
               <>
-                <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-md border border-ds-card-border bg-surface">
-                  <FolderOpen size={18} className="flex-none text-accent" aria-hidden="true" />
+                <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-card)]">
+                  <FolderOpen
+                    size={18}
+                    strokeWidth={1.5}
+                    className="flex-none text-[var(--tone-accent)]"
+                    aria-hidden="true"
+                  />
                   <span className="flex flex-col min-w-0 gap-0.5">
-                    <strong className="text-sm font-medium text-strong [overflow-wrap:anywhere]">
+                    <strong className="text-sm font-medium text-[var(--tone-ink)] [overflow-wrap:anywhere]">
                       {displayName(removeTarget)}
                     </strong>
-                    <small className="text-muted text-xs [overflow-wrap:anywhere] leading-[1.4]">
+                    <small className="text-[var(--tone-ink-muted)] text-xs [overflow-wrap:anywhere] leading-[1.4]">
                       {groups
                         .find((group) => group.workspace === removeTarget)
                         ?.folders.join(" · ") || removeTarget}
@@ -478,12 +565,14 @@ export function ProjectDialog({
                   </span>
                 </div>
                 <section
-                  className="project-picker-list flex flex-col gap-1.5 p-3 border border-danger/35 rounded-md bg-[color-mix(in_srgb,var(--danger)_6%,var(--paper))] text-xs text-ink"
+                  className="project-picker-list flex flex-col gap-1.5 p-3 border border-[var(--tone-danger-border)] rounded-[var(--tone-radius-md)] bg-[var(--tone-danger-soft)] text-xs text-[var(--tone-ink)]"
                   aria-label="确认移除项目"
                 >
                   <p className="m-0 leading-relaxed">
                     确认移除「
-                    <strong className="font-medium text-strong">{displayName(removeTarget)}</strong>
+                    <strong className="font-medium text-[var(--tone-ink)]">
+                      {displayName(removeTarget)}
+                    </strong>
                     」？
                   </p>
                 </section>
@@ -491,22 +580,22 @@ export function ProjectDialog({
             ) : (
               <>
                 <fieldset
-                  className="project-picker-list flex flex-col gap-1 p-0 m-0 border-0 min-w-0 max-h-[260px] overflow-y-auto [&>legend]:text-xs [&>legend]:text-muted [&>legend]:mb-1.5"
+                  className="project-picker-list flex flex-col gap-1 p-0 m-0 border-0 min-w-0 max-h-[260px] overflow-y-auto [&>legend]:text-xs [&>legend]:text-[var(--tone-ink-muted)] [&>legend]:mb-1.5"
                   disabled={busy || Boolean(removeTarget)}
                 >
                   <legend>项目</legend>
                   {projectList.map((project) => (
                     <div
-                      className={`project-picker-row flex items-center border rounded-md pr-1.5 hover:bg-chrome ${
+                      className={`project-picker-row flex items-center border rounded-[var(--tone-radius-md)] pr-1.5 hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] ${
                         path === project
-                          ? "selected border-[color-mix(in_srgb,var(--focus,var(--accent))_45%,var(--paper))] bg-[color-mix(in_srgb,var(--focus,var(--accent))_8%,var(--paper))]"
+                          ? "selected border-[var(--tone-accent-border)] bg-[var(--tone-accent-soft)]"
                           : "border-transparent"
                       }`}
                       key={project}
                     >
                       <label className="project-picker-item flex items-center gap-2 px-2.5 py-2 flex-1 min-w-0 cursor-[var(--control-cursor,default)]">
                         <input
-                          className="flex-none accent-accent"
+                          className="flex-none accent-[var(--tone-accent)]"
                           type="radio"
                           name="project"
                           value={project}
@@ -519,14 +608,15 @@ export function ProjectDialog({
                         />
                         <FolderOpen
                           size={18}
-                          className={`flex-none ${path === project ? "text-accent" : "text-muted"}`}
+                          strokeWidth={1.5}
+                          className={`flex-none ${path === project ? "text-[var(--tone-accent)]" : "text-[var(--tone-ink-muted)]"}`}
                           aria-hidden="true"
                         />
                         <span className="flex flex-col min-w-0 gap-0.5">
-                          <strong className="text-sm font-medium [overflow-wrap:anywhere]">
+                          <strong className="text-sm font-medium text-[var(--tone-ink)] [overflow-wrap:anywhere]">
                             {displayName(project)}
                           </strong>
-                          <small className="text-muted text-xs [overflow-wrap:anywhere] leading-[1.4]">
+                          <small className="text-[var(--tone-ink-muted)] text-xs [overflow-wrap:anywhere] leading-[1.4]">
                             {groups
                               .find((group) => group.workspace === project)
                               ?.folders.join(" · ") || project}
@@ -538,14 +628,14 @@ export function ProjectDialog({
                               ]
                             ).includes(item.path),
                           ) && (
-                            <small className="text-warning text-xs [overflow-wrap:anywhere] leading-[1.4]">
+                            <small className="text-[var(--tone-warning-ink)] text-xs [overflow-wrap:anywhere] leading-[1.4]">
                               需要重新连接，选择后重试
                             </small>
                           )}
                         </span>
                       </label>
                       {path === project && !removeTarget && (
-                        <div className="project-picker-actions flex flex-none gap-0.5 text-muted">
+                        <div className="project-picker-actions flex flex-none gap-0.5 text-[var(--tone-ink-muted)]">
                           {selectedGroup && (
                             <button
                               type="button"
@@ -555,13 +645,13 @@ export function ProjectDialog({
                               disabled={busy || !status.ready}
                               onClick={edit}
                             >
-                              <PencilLine size={16} aria-hidden="true" />
+                              <PencilLine size={16} strokeWidth={1.5} aria-hidden="true" />
                             </button>
                           )}
                           {activate && (
                             <button
                               type="button"
-                              className={`${BTN_ICON} project-picker-remove hover:not-disabled:text-danger hover:not-disabled:bg-[color-mix(in_srgb,var(--danger)_8%,var(--paper))]`}
+                              className={`${BTN_ICON} project-picker-remove hover:not-disabled:text-[var(--tone-danger-ink)] hover:not-disabled:bg-[var(--tone-danger-soft)]`}
                               aria-label="从 LadyBox 移除此项目"
                               title="从 LadyBox 移除此项目"
                               disabled={busy}
@@ -571,7 +661,7 @@ export function ProjectDialog({
                                 setRecovery("");
                               }}
                             >
-                              <FolderMinus size={16} aria-hidden="true" />
+                              <FolderMinus size={16} strokeWidth={1.5} aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -581,12 +671,12 @@ export function ProjectDialog({
                 </fieldset>
                 <AnimatedDisclosure open={Boolean(removeTarget)}>
                   <section
-                    className="project-picker-list flex flex-col gap-1.5 p-3 border border-danger/35 rounded-md bg-[color-mix(in_srgb,var(--danger)_6%,var(--paper))] text-xs text-ink"
+                    className="project-picker-list flex flex-col gap-1.5 p-3 border border-[var(--tone-danger-border)] rounded-[var(--tone-radius-md)] bg-[var(--tone-danger-soft)] text-xs text-[var(--tone-ink)]"
                     aria-label="确认移除项目"
                   >
                     <p className="m-0 leading-relaxed">
                       确认移除「
-                      <strong className="font-medium text-strong">
+                      <strong className="font-medium text-[var(--tone-ink)]">
                         {displayName(removeTarget)}
                       </strong>
                       」？
@@ -599,149 +689,227 @@ export function ProjectDialog({
                   onClick={add}
                   disabled={busy || Boolean(removeTarget) || !status.ready}
                 >
-                  <Plus size={16} aria-hidden="true" />
+                  <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                   添加本机项目…
                 </button>
               </>
             )
           ) : (
-            <>
-              {projectList.length > 0 && initialAction !== "edit" && (
-                <button
-                  type="button"
-                  className={`${BTN_QUIET} project-picker-add self-start`}
-                  disabled={busy}
-                  onClick={() => {
-                    setAdding(false);
-                    setEditing("");
-                    setFolders([]);
-                    setPath(
-                      (status.workspace
-                        ? groups.find(
-                            (group) =>
-                              !removed.includes(group.workspace) &&
-                              group.folders.includes(status.workspace || ""),
-                          )?.workspace
-                        : undefined) ||
-                        projectList[0] ||
-                        "",
-                    );
-                    setError("");
-                    setRecovery("");
-                    setGitOverrideDone("");
-                  }}
-                >
-                  返回已有项目
-                </button>
-              )}
-              <label className="text-sm font-medium text-strong" htmlFor="project-name">
-                项目名称
-              </label>
-              <input
-                ref={nameInputRef}
-                id="project-name"
-                className={INPUT_MD}
-                value={name}
-                maxLength={100}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="例如：my-app"
-                disabled={busy}
-              />
-              <div className="text-sm font-medium text-strong">源文件夹</div>
-              {folders.length > 0 && (
-                <ul
-                  className="project-folder-list m-0 p-0 list-none grid gap-1.5"
-                  aria-label="已绑定文件夹"
-                >
-                  {folders.map((folder, index) => (
-                    <li
-                      key={folder}
-                      className="flex items-center gap-2 px-2.5 py-2 border border-ds-card-border rounded-md bg-surface"
-                    >
-                      <FolderOpen size={16} className="flex-none text-muted" aria-hidden="true" />
-                      <span className="flex-1 min-w-0 grid gap-0.5">
-                        <strong className="text-sm font-medium">{projectName(folder)}</strong>
-                        <small className="text-muted text-xs [overflow-wrap:anywhere]">
-                          {folder}
-                        </small>
-                      </span>
-                      {index === 0 && (
-                        <small className="project-folder-default flex-none text-muted text-xs">
-                          默认
-                        </small>
-                      )}
-                      <button
-                        type="button"
-                        className={`${BTN_ICON} hover:not-disabled:text-danger`}
-                        disabled={busy || folder === editing}
-                        aria-label={`移除文件夹 ${projectName(folder)}`}
-                        title={
-                          folder === editing
-                            ? "默认文件夹用于关联会话历史，需保留"
-                            : "解除文件夹绑定"
-                        }
-                        onClick={() => {
-                          setFolders((previous) => previous.filter((value) => value !== folder));
-                          setError("");
-                          setRecovery("");
-                          setGitOverrideDone("");
-                        }}
-                      >
-                        <X size={14} aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <label className="text-sm font-medium text-strong" htmlFor="project-path">
-                添加文件夹
-              </label>
-              <div className="folder-input flex gap-1.5">
-                <input
-                  id="project-path"
-                  className={`${INPUT_MD} flex-1 min-w-0`}
-                  value={path}
-                  onChange={(event) => {
-                    setPath(event.target.value);
-                    setError("");
-                  }}
-                  onBlur={() => {
-                    const trimmed = path.trim();
-                    if (trimmed && !gitScans[trimmed]) {
-                      void runGitScan(trimmed);
-                    }
-                  }}
-                  placeholder={
-                    isWindows
-                      ? "C:/Users/你的名字/Projects/my-project"
-                      : isMac
-                        ? "/Users/你的名字/Projects/my-project"
-                        : "/home/你的名字/Projects/my-project"
-                  }
-                  disabled={busy}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-                {path.trim() && (
-                  <button
-                    type="button"
-                    className={`${BTN_BASE} flex-none`}
+            <div className="flex flex-col gap-4">
+              {/* Integrated icon + project name input bar */}
+              <div>
+                <label className="sr-only" htmlFor="project-name">
+                  项目名称
+                </label>
+                <div className="group flex items-center h-11 rounded-[var(--tone-radius-lg)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
+                  <span
+                    className="flex items-center justify-center w-11 h-full flex-none border-r border-[var(--tone-border)] text-[var(--tone-ink-muted)] group-focus-within:text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-micro)]"
+                    aria-hidden="true"
+                  >
+                    <Folder size={16} strokeWidth={1.5} />
+                  </span>
+                  <input
+                    ref={nameInputRef}
+                    id="project-name"
+                    className="flex-1 min-w-0 h-full bg-transparent border-0 px-3.5 text-[length:var(--tone-text-base)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none disabled:opacity-55"
+                    value={name}
+                    maxLength={100}
+                    onKeyDown={guardImeEnter}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="项目名称"
                     disabled={busy}
-                    onClick={() => appendFolder(path)}
-                  >
-                    添加
-                  </button>
-                )}
-                {nativeAvailable() && (
-                  <button
-                    type="button"
-                    className={`${BTN_BASE} flex-none`}
-                    onClick={choose}
-                    disabled={busy || browsing}
-                  >
-                    {browsing ? "正在读取…" : "选择文件夹…"}
-                  </button>
-                )}
+                  />
+                </div>
+              </div>
+
+              {/* Source folders canvas */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)]">
+                    源文件夹
+                  </span>
+                  {isNative && (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 h-6 px-2 -mr-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-xs font-medium text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
+                      disabled={busy}
+                      onClick={() => setManualPathOpen((openState) => !openState)}
+                    >
+                      {manualPathOpen ? "收起手动输入" : "手动输入路径"}
+                    </button>
+                  )}
+                </div>
+
+                <div className="rounded-[var(--tone-radius-xl)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] overflow-hidden transition-colors duration-[var(--tone-dur-micro)]">
+                  {folders.length > 0 && (
+                    <ul
+                      className="project-folder-list m-0 p-1.5 list-none flex flex-col gap-1"
+                      aria-label="已绑定文件夹"
+                    >
+                      {folders.map((folder, index) => (
+                        <li
+                          key={folder}
+                          className="flex items-center gap-2.5 px-3 py-2 rounded-[var(--tone-radius-md)] bg-[var(--tone-glass-nested-fill)] border border-[var(--tone-glass-nested-border)]"
+                        >
+                          <Folder
+                            size={15}
+                            strokeWidth={1.5}
+                            className="flex-none text-[var(--tone-ink-muted)]"
+                            aria-hidden="true"
+                          />
+                          <span className="flex-1 min-w-0 grid gap-0.5">
+                            <strong className="text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink)] truncate">
+                              {projectName(folder)}
+                            </strong>
+                            <small className="text-[var(--tone-ink-muted)] text-[length:var(--tone-text-xs)] [overflow-wrap:anywhere] leading-[1.35]">
+                              {folder}
+                            </small>
+                          </span>
+                          {index === 0 && (
+                            <small className="project-folder-default flex-none px-1.5 py-0.5 rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)] text-[length:var(--tone-text-xs)]">
+                              默认
+                            </small>
+                          )}
+                          <button
+                            type="button"
+                            className={`${BTN_ICON} w-6 h-6 min-h-6 hover:not-disabled:text-[var(--tone-danger-ink)]`}
+                            disabled={busy || folder === editing}
+                            aria-label={`移除文件夹 ${projectName(folder)}`}
+                            title={folder === editing ? "默认文件夹需保留" : "解除文件夹绑定"}
+                            onClick={() => {
+                              setFolders((previous) =>
+                                previous.filter((value) => value !== folder),
+                              );
+                              setError("");
+                              setRecovery("");
+                              setGitOverrideDone("");
+                            }}
+                          >
+                            <X size={13.5} strokeWidth={1.5} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {isNative && !showManualPathInput && folders.length === 0 && (
+                    <button
+                      type="button"
+                      disabled={busy || browsing}
+                      onClick={choose}
+                      className="w-full min-h-[132px] px-4 py-6 flex flex-col items-center justify-center gap-2 border-0 bg-transparent text-center cursor-[var(--control-cursor,pointer)] hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-micro)] disabled:opacity-50 focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)]"
+                    >
+                      <span className="inline-flex items-center gap-2 text-[length:var(--tone-text-base)] text-[var(--tone-ink-muted)]">
+                        {browsing ? (
+                          <LoaderCircle
+                            size={15}
+                            strokeWidth={1.5}
+                            className="spin text-[var(--tone-ink)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <FolderPlus
+                            size={16}
+                            strokeWidth={1.5}
+                            className="text-[var(--tone-ink-muted)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {browsing ? (
+                            "正在打开文件夹选择器…"
+                          ) : (
+                            <>
+                              在
+                              <strong className="font-medium text-[var(--tone-ink)] mx-0.5">
+                                此电脑
+                              </strong>
+                              上添加文件夹
+                            </>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+
+                  {isNative && !showManualPathInput && folders.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy || browsing}
+                      onClick={choose}
+                      className="w-full h-10 px-3.5 flex items-center justify-center gap-1.5 border-0 border-t border-[var(--tone-border)] bg-transparent text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
+                    >
+                      {browsing ? (
+                        <LoaderCircle
+                          size={14}
+                          strokeWidth={1.5}
+                          className="spin text-[var(--tone-ink)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+                      )}
+                      <span>{browsing ? "正在打开文件夹选择器…" : "继续添加文件夹"}</span>
+                    </button>
+                  )}
+
+                  {showManualPathInput && (
+                    <div
+                      className={
+                        folders.length > 0
+                          ? "p-2 border-t border-[var(--tone-border)]"
+                          : "min-h-[116px] px-4 py-4 flex flex-col justify-center gap-2.5"
+                      }
+                    >
+                      <label className="sr-only" htmlFor="project-path">
+                        添加文件夹
+                      </label>
+                      <div className="folder-input flex items-center gap-1.5">
+                        <input
+                          ref={pathInputRef}
+                          id="project-path"
+                          className="flex-1 min-w-0 h-9 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-input)] px-3 text-[length:var(--tone-text-caption)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-hover)] focus:outline-none focus:border-[var(--tone-accent)] focus:shadow-[var(--tone-shadow-focus)] disabled:opacity-55"
+                          value={path}
+                          onKeyDown={guardImeEnter}
+                          onChange={(event) => {
+                            setPath(event.target.value);
+                            setError("");
+                          }}
+                          onBlur={() => {
+                            const trimmed = path.trim();
+                            if (trimmed && !gitScans[trimmed]) {
+                              void runGitScan(trimmed);
+                            }
+                          }}
+                          placeholder="/Users/你的名字/Projects/my-project"
+                          disabled={busy}
+                          spellCheck={false}
+                          autoComplete="off"
+                        />
+                        {path.trim() && (
+                          <button
+                            type="button"
+                            className={`${BTN_BASE} h-9 min-h-9 rounded-[var(--tone-radius-md)] flex-none`}
+                            disabled={busy}
+                            onClick={() => appendFolder(path)}
+                          >
+                            添加
+                          </button>
+                        )}
+                        {isNative && (
+                          <button
+                            type="button"
+                            className={`${BTN_BASE} h-9 min-h-9 rounded-[var(--tone-radius-md)] flex-none`}
+                            onClick={choose}
+                            disabled={busy || browsing}
+                          >
+                            {browsing ? "正在读取…" : "选择文件夹…"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Pre-Authorization Git Guard Identity & Secret Scan */}
@@ -754,17 +922,32 @@ export function ProjectDialog({
                     (s.leaks || []).map((l) => ({ folder: s.path, ...l })),
                   );
                   return (
-                    <div className="rounded-lg border border-ds-card-border bg-paper p-2.5 flex flex-col gap-2 text-xs">
+                    <div className="rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-3 flex flex-col gap-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-strong">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink)]">
                           {allLeaks.length > 0 ? (
-                            <ShieldAlert size={14} className="text-warning" aria-hidden="true" />
+                            <ShieldAlert
+                              size={14}
+                              strokeWidth={1.5}
+                              className="text-[var(--tone-warning)]"
+                              aria-hidden="true"
+                            />
                           ) : scanned.length > 0 ? (
-                            <ShieldCheck size={14} className="text-success" aria-hidden="true" />
+                            <ShieldCheck
+                              size={14}
+                              strokeWidth={1.5}
+                              className="text-[var(--tone-success)]"
+                              aria-hidden="true"
+                            />
                           ) : (
-                            <Shield size={14} className="text-muted" aria-hidden="true" />
+                            <Shield
+                              size={14}
+                              strokeWidth={1.5}
+                              className="text-[var(--tone-ink-muted)]"
+                              aria-hidden="true"
+                            />
                           )}
-                          Git 身份与密钥安全检查
+                          Git 身份与密钥检查
                         </span>
                         <button
                           type="button"
@@ -779,11 +962,13 @@ export function ProjectDialog({
                       </div>
                       {allLeaks.length === 0 ? (
                         scanned.length > 0 && (
-                          <p className="m-0 text-muted leading-normal">未发现泄露风险</p>
+                          <p className="m-0 text-[var(--tone-ink-muted)] leading-normal">
+                            未发现泄露风险
+                          </p>
                         )
                       ) : (
                         <>
-                          <ul className="m-0 pl-4 text-warning flex flex-col gap-1">
+                          <ul className="m-0 pl-4 text-[var(--tone-warning-ink)] flex flex-col gap-1">
                             {allLeaks.slice(0, 6).map((leak) => (
                               <li key={`${leak.folder}-${leak.key}-${leak.kind}`}>
                                 <span className="font-mono">{leak.key}</span>：{leak.detail}
@@ -791,24 +976,30 @@ export function ProjectDialog({
                             ))}
                           </ul>
                           {allLeaks.length > 6 && (
-                            <p className="m-0 text-xs text-muted">另有 {allLeaks.length - 6} 项</p>
+                            <p className="m-0 text-xs text-[var(--tone-ink-muted)] font-sans tone-tabular tabular-nums">
+                              另有 {allLeaks.length - 6} 项
+                            </p>
                           )}
-                          <div className="pt-1.5 border-t border-ds-hairline flex flex-col gap-1.5">
-                            <span className="text-muted">覆写隔离环境 Git 身份：</span>
+                          <div className="pt-1.5 border-t border-[var(--tone-border)] flex flex-col gap-1.5">
+                            <span className="text-[var(--tone-ink-muted)]">
+                              隔离环境虚拟 Git 身份
+                            </span>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <input
                                 type="text"
-                                aria-label="独立 Git 姓名"
+                                aria-label="虚拟 Git 姓名"
                                 className={`${INPUT_MD} h-7 text-xs w-[120px] basis-[120px] flex-none`}
                                 value={virtualGitName}
+                                onKeyDown={guardImeEnter}
                                 onChange={(e) => setVirtualGitName(e.target.value)}
                                 placeholder="提交者姓名"
                               />
                               <input
                                 type="email"
-                                aria-label="独立 Git 邮箱"
+                                aria-label="虚拟 Git 邮箱"
                                 className={`${INPUT_MD} h-7 text-xs w-auto flex-1 min-w-[210px]`}
                                 value={virtualGitEmail}
+                                onKeyDown={guardImeEnter}
                                 onChange={(e) => setVirtualGitEmail(e.target.value)}
                                 placeholder="developer@users.noreply.github.com"
                               />
@@ -823,11 +1014,13 @@ export function ProjectDialog({
                                 }
                                 onClick={() => void applyGitOverride()}
                               >
-                                {applyingGitOverride ? "写入中…" : "写入独立 Git 身份"}
+                                {applyingGitOverride ? "写入中…" : "写入虚拟 Git 身份"}
                               </button>
                             </div>
                             {gitOverrideDone && (
-                              <p className="m-0 text-success text-xs">{gitOverrideDone}</p>
+                              <p className="m-0 text-[var(--tone-success-ink)] text-xs">
+                                {gitOverrideDone}
+                              </p>
                             )}
                           </div>
                         </>
@@ -835,7 +1028,7 @@ export function ProjectDialog({
                     </div>
                   );
                 })()}
-            </>
+            </div>
           )}
         </AnimatedView>
 

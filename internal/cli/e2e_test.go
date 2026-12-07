@@ -1,4 +1,4 @@
-//go:build e2e && !windows
+//go:build e2e
 
 package cli
 
@@ -14,8 +14,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/lima-vm/lima/v2/pkg/instance"
 
 	"github.com/sylvinus/agent-vm/internal/state"
 	"github.com/sylvinus/agent-vm/internal/vm"
@@ -35,7 +33,8 @@ func TestE2E(t *testing.T) {
 		}
 		timeout = d
 	}
-	ctx := instance.WithWatchHostAgentTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	// Short: Lima's sockets live under it, at most 104 or 108 characters.
 	// AGENT_VM_E2E_DIR: where, when /tmp cannot hold the VMs' disks.
 	parent := os.Getenv("AGENT_VM_E2E_DIR")
@@ -53,7 +52,6 @@ func TestE2E(t *testing.T) {
 	os.Unsetenv("GIT_CONFIG_GLOBAL")
 	os.Unsetenv("XDG_CONFIG_HOME")
 	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[safe]\n\tbareRepository = explicit\n"), 0o644)
-	skipPrereqs = true // for hosts without KVM: QEMU emulates
 
 	run := func(dir string, args ...string) (int, string) {
 		t.Helper()
@@ -160,7 +158,7 @@ func TestE2E(t *testing.T) {
 		return driver
 	}
 	orphaned := orphan() != 0
-	if code, out := run(proj, "run", "true"); code != 0 || orphaned != strings.Contains(out, "left running without Lima's host agent") {
+	if code, out := run(proj, "run", "true"); code != 0 || orphaned != strings.Contains(out, "left running without its host agent") {
 		t.Errorf("run on an orphaned VM: %d %s", code, out)
 	}
 	driver := orphan()

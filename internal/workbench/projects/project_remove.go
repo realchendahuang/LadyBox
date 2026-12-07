@@ -329,9 +329,9 @@ func (s *Service) detachProjectFolders(folders []string) []string {
 						virtioDetached = append(virtioDetached, folder)
 					}
 				case share.parentBindFrom != "":
-					// Child bind mounts are not static lima.yaml mounts and are already unmounted in guest.
+					// Child bind mounts are not static vz.json mounts and are already unmounted in guest.
 				default:
-					// Static boot-time virtiofs mount remains listed in lima.yaml until VM restart.
+					// Static boot-time virtiofs mount remains listed in vz.json until VM restart.
 					virtioDetached = append(virtioDetached, folder)
 				}
 			}

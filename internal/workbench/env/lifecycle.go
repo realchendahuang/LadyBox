@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -67,6 +68,10 @@ func (s *Service) StartMonitors() {
 		s.monitorLoop(ctx)
 		return nil
 	})
+	g.Go(func() error {
+		s.idleSuspendLoop(ctx)
+		return nil
+	})
 }
 
 // BeginClose seals workbench admission and cancels service work without waiting.
@@ -97,7 +102,10 @@ func (s *Service) CloseBackground() {
 }
 
 // BeginActivity registers a stream or long-lived child operation so Close waits for cleanup.
+// In-flight request lifetime tracking is intentionally decoupled from idle-suspend user
+// activity so background read-only UI polling never resets idleSince.
 func (s *Service) BeginActivity(parent context.Context) (context.Context, func(), error) {
+	passive := core.IsPassiveActivity(parent)
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -105,19 +113,28 @@ func (s *Service) BeginActivity(parent context.Context) (context.Context, func()
 	}
 	lifetime := s.lifetimeContextLocked()
 	s.activityCount++
+	if passive {
+		s.passiveActivityCount++
+	}
 	s.mu.Unlock()
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(core.WithUserActivityNotifier(parent, s))
 	stop := context.AfterFunc(lifetime, cancel)
+	var doneOnce sync.Once
 	done := func() {
-		stop()
-		cancel()
-		s.mu.Lock()
-		s.activityCount--
-		if s.activityCount == 0 && s.activityIdle != nil {
-			close(s.activityIdle)
-			s.activityIdle = nil
-		}
-		s.mu.Unlock()
+		doneOnce.Do(func() {
+			stop()
+			cancel()
+			s.mu.Lock()
+			s.activityCount--
+			if passive {
+				s.passiveActivityCount--
+			}
+			if s.activityCount == 0 && s.activityIdle != nil {
+				close(s.activityIdle)
+				s.activityIdle = nil
+			}
+			s.mu.Unlock()
+		})
 	}
 	return ctx, done, nil
 }

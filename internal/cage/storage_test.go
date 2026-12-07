@@ -5,10 +5,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
-	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func newStorageFixture(t *testing.T) (string, string) {
@@ -99,7 +99,7 @@ func TestStorageRefusesBusyAndRollsBackCancelledCopy(t *testing.T) {
 	}
 	lease.Close()
 	instance := filepath.Join(profile, "state", "lima", "vm")
-	pid := filepath.Join(instance, "qemu.pid")
+	pid := filepath.Join(instance, "ha.pid")
 	writeStorageFixture(t, pid, []byte(strconv.Itoa(os.Getpid())))
 	if _, err = MoveStorage(context.Background(), profile, target, storageExpectation(t, profile), nil); err == nil {
 		t.Fatal("running VM admitted")
@@ -202,9 +202,6 @@ func TestStorageAcrossMountedVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(testDir) })
-	if runtime.GOOS == "windows" && strings.EqualFold(filepath.VolumeName(profile), filepath.VolumeName(testDir)) {
-		t.Fatal("CAGE_TEST_STORAGE_VOLUME must be on a different drive from the temporary profile")
-	}
 	data := make([]byte, 2<<20)
 	copy(data[len(data)-32:], []byte("second volume"))
 	rel := filepath.Join("lima", "guest", "disk")
@@ -247,4 +244,55 @@ func TestStorageResolvesAliasesToPrivateDisk(t *testing.T) {
 	if err != nil || !StorageContains(target, physical) {
 		t.Fatalf("private path escaped through alias: %s: %v", physical, err)
 	}
+}
+
+func TestStorageCopyUsesClonefileAndFallsBackOnEXDEV(t *testing.T) {
+	profile, root := newStorageFixture(t)
+	rel := filepath.Join("lima", "base", "disk")
+	payload := make([]byte, (2<<20)+17)
+	copy(payload, []byte("cow-apfs-header"))
+	copy(payload[2<<20:], []byte("cow-apfs-tail"))
+	writeStorageFixture(t, filepath.Join(profile, "state", rel), payload)
+
+	// 1. Same-volume move invokes clonefile(2) and preserves independent CoW semantics.
+	origClone := cloneStorageFile
+	t.Cleanup(func() { cloneStorageFile = origClone })
+
+	cloneCalls := 0
+	cloneStorageFile = func(src, dst string) error {
+		cloneCalls++
+		return origClone(src, dst)
+	}
+	targetSame := filepath.Join(root, "same-vol-cow")
+	loc, err := MoveStorage(context.Background(), profile, targetSame, storageExpectation(t, profile), nil)
+	if err != nil {
+		t.Fatalf("same-volume MoveStorage: %v", err)
+	}
+	if cloneCalls == 0 {
+		t.Fatal("expected cloneStorageFile to be invoked on same-volume move")
+	}
+	assertStorageFile(t, filepath.Join(targetSame, "state", rel), payload)
+	assertStorageFile(t, filepath.Join(loc.Backup, rel), payload)
+
+	// Mutating active file must never alter the CoW backup copy.
+	mutated := append([]byte("mutated-"), payload[8:]...)
+	if err := os.WriteFile(filepath.Join(targetSame, "state", rel), mutated, 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertStorageFile(t, filepath.Join(loc.Backup, rel), payload)
+
+	// 2. Simulated cross-volume EXDEV falls back cleanly to sparse streaming + double SHA256 verify.
+	exdevCalls := 0
+	cloneStorageFile = func(string, string) error {
+		exdevCalls++
+		return unix.EXDEV
+	}
+	targetCross := filepath.Join(root, "simulated-cross-vol")
+	if _, err := MoveStorage(context.Background(), profile, targetCross, storageExpectation(t, profile), nil); err != nil {
+		t.Fatalf("EXDEV fallback MoveStorage: %v", err)
+	}
+	if exdevCalls == 0 {
+		t.Fatal("expected EXDEV hook to be exercised")
+	}
+	assertStorageFile(t, filepath.Join(targetCross, "state", rel), mutated)
 }

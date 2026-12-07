@@ -11,28 +11,20 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+var cloneStorageFile = func(src, dst string) error {
+	return unix.Clonefile(src, dst, 0)
+}
 
 // Copy cold VM disks without expanding their zero-filled regions. Hash the
 // written copy independently before switching any path used by the runtime.
-func copyStorageExcluding(ctx context.Context, source, target string, excluded []string, report func(int64, int64)) error {
+func copyStorage(ctx context.Context, source, target string, report func(int64, int64)) error {
 	var total, copied int64
 	var last time.Time
-	skip := func(path string) bool {
-		for _, managed := range excluded {
-			if StorageContains(managed, path) {
-				return true
-			}
-		}
-		return false
-	}
 	err := filepath.WalkDir(source, func(path string, d fs.DirEntry, err error) error {
-		if skip(path) {
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		if err != nil {
 			return err
 		}
@@ -64,12 +56,6 @@ func copyStorageExcluding(ctx context.Context, source, target string, excluded [
 		}
 	}
 	err = filepath.WalkDir(source, func(path string, d fs.DirEntry, err error) error {
-		if skip(path) {
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		if err != nil {
 			return err
 		}
@@ -127,6 +113,35 @@ func copyStorageExcluding(ctx context.Context, source, target string, excluded [
 }
 
 func copyStorageFile(ctx context.Context, source, target string, info fs.FileInfo, buf, zero []byte, progress func(int)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if cloneErr := cloneStorageFile(source, target); cloneErr == nil {
+		clonedInfo, statErr := os.Lstat(target)
+		if statErr != nil {
+			_ = os.Remove(target)
+			return statErr
+		}
+		if !clonedInfo.Mode().IsRegular() || clonedInfo.Size() != info.Size() {
+			_ = os.Remove(target)
+			return errors.New("复制期间源文件大小发生变化，已取消迁移")
+		}
+		if err := os.Chmod(target, info.Mode().Perm()); err != nil {
+			_ = os.Remove(target)
+			return err
+		}
+		if err := os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
+			_ = os.Remove(target)
+			return err
+		}
+		if info.Size() > 0 {
+			progress(int(info.Size()))
+		}
+		return ctx.Err()
+	} else if !errors.Is(cloneErr, unix.EXDEV) && !errors.Is(cloneErr, unix.ENOTSUP) && !errors.Is(cloneErr, unix.ENOSYS) && !errors.Is(cloneErr, unix.EINVAL) {
+		return cloneErr
+	}
+
 	in, err := os.Open(source)
 	if err != nil {
 		return err

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/sylvinus/agent-vm/internal/host"
@@ -61,7 +60,7 @@ func readControlSocketRecord(profile string) (string, error) {
 	if rec.Socket == "" || !filepath.IsAbs(rec.Socket) || filepath.Base(rec.Socket) != controlSocketFileName {
 		return "", errors.New("proxy control socket path invalid")
 	}
-	if runtime.GOOS != "windows" && len(rec.Socket) > maxUnixSocketPathLen {
+	if len(rec.Socket) > maxUnixSocketPathLen {
 		return "", errors.New("proxy control socket path exceeds unix limit")
 	}
 	return rec.Socket, nil
@@ -95,7 +94,7 @@ func PrepareSocket(profile string) (string, error) {
 		return "", err
 	}
 	sock := filepath.Join(dir, controlSocketFileName)
-	if runtime.GOOS != "windows" && len(sock) > maxUnixSocketPathLen {
+	if len(sock) > maxUnixSocketPathLen {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("proxy control socket path exceeds %d bytes", maxUnixSocketPathLen)
 	}

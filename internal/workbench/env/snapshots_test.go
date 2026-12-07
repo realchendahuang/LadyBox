@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -204,7 +203,7 @@ func TestEnvironmentSnapshotsFollowMigratedStateAndReadLegacy(t *testing.T) {
 	}
 }
 
-func TestEnvironmentSnapshotsGuardsLocalStorageSpaceLockAndRunningQCOW2(t *testing.T) {
+func TestEnvironmentSnapshotsGuardsLocalStorageSpaceAndLock(t *testing.T) {
 	// 1. DesktopEntry (remote/non-local storage) must report unsupported and reject mutations.
 	remoteProfile := t.TempDir()
 	remoteSvc := New(Deps{Profile: remoteProfile, ConfigPath: filepath.Join(remoteProfile, "config.json"), DesktopEntry: true})
@@ -264,20 +263,6 @@ func TestEnvironmentSnapshotsGuardsLocalStorageSpaceLockAndRunningQCOW2(t *testi
 	_ = exLock.Close()
 	if w.Code != http.StatusConflict {
 		t.Fatalf("locked create status = %d, want 409 (body=%s)", w.Code, w.Body.String())
-	}
-
-	// 4. Running QCOW2 disk must be refused (force cold stop).
-	if err := os.WriteFile(diskPath, append([]byte{'Q', 'F', 'I', 0xfb}, make([]byte, 32)...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	svc.mu.Lock()
-	svc.ready = true
-	svc.mu.Unlock()
-	if svc.IsVMRunning() {
-		w = postJSON(r, `{"label":"hot-qcow2"}`)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "qcow2") {
-			t.Fatalf("running qcow2 create status = %d body = %s, want 409 mentioning qcow2", w.Code, w.Body.String())
-		}
 	}
 }
 

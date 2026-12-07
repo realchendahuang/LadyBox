@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -46,29 +45,16 @@ func TestDesktopFilePathsStayInProjectGrants(t *testing.T) {
 func TestDesktopFileCommandsPreservePathsAndRevealSemantics(t *testing.T) {
 	p := "/tmp/项目/Word #+%; $(touch unsafe).docx"
 	for _, tc := range []struct {
-		platform, action string
-		directory        bool
-		want             []string
+		action string
+		want   []string
 	}{
-		{"darwin", "open", false, []string{"/usr/bin/open", "--", p}},
-		{"darwin", "reveal", false, []string{"/usr/bin/open", "-R", "--", p}},
-		{"windows", "open", false, []string{"rundll32.exe", "url.dll,FileProtocolHandler", p}},
-		{"windows", "open", true, []string{"explorer.exe", p}},
-		{"windows", "reveal", false, []string{"explorer.exe", "/select,", p}},
-		{"linux", "open", false, []string{"gio", "open", p}},
+		{"open", []string{"/usr/bin/open", "--", p}},
+		{"reveal", []string{"/usr/bin/open", "-R", "--", p}},
 	} {
-		got := hostFileCommand(tc.platform, p, tc.action, tc.directory).Args
+		got := hostFileCommand(p, tc.action).Args
 		if !reflect.DeepEqual(got, tc.want) {
-			t.Fatalf("%s %s: %#v", tc.platform, tc.action, got)
+			t.Fatalf("%s: %#v", tc.action, got)
 		}
-	}
-	winCmdLine := windowsExplorerSelectCmdLine(`C:\Users\Alice\My Docs\a, b.txt`)
-	if winCmdLine != `explorer.exe /select,"C:\Users\Alice\My Docs\a, b.txt"` {
-		t.Fatalf("unexpected Windows reveal command line: %q", winCmdLine)
-	}
-	args := hostFileCommand("linux", p, "reveal", false).Args
-	if args[0] != "gdbus" || !strings.Contains(strings.Join(args, " "), "ShowItems") || !strings.Contains(args[len(args)-2], "%23+%25") {
-		t.Fatal("Linux reveal lost selection or URI escaping", args)
 	}
 }
 

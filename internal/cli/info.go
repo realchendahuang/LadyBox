@@ -27,7 +27,7 @@ func (e *app) refs() []mounts.Ref {
 			self = paths.Host(filepath.Dir(p))
 		}
 	}
-	private := []string{LimaHome(e.state), oldLimaHome()}
+	private := []string{LimaHome(e.state)}
 	private = append(private, e.privateStorage...)
 	return mounts.Refs(paths.Home(), self, string(e.state), private...)
 }
@@ -123,7 +123,7 @@ func (e *app) infoCmd(ctx context.Context, args []string) int {
 		stale = e.staleState(name)
 	}
 	fmt.Fprintf(w, "vm_stale=%s\n", stale)
-	// Lima names the alias after the instance.
+	// The ssh.config alias uses the lima-<name> prefix for compatibility.
 	fmt.Fprintf(w, "ssh_host=lima-%s\n", name)
 	cfg := "unknown"
 	if inst != nil && inst.SSHConfig != "" {

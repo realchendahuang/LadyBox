@@ -106,20 +106,20 @@ function resetCountdown(seconds: number): string {
 }
 
 const USAGE_LABELS: Record<string, string> = {
-  checking: "正在查询额度…",
-  reported: "已获取额度",
-  partial: "本次只返回了部分额度",
-  cached: "本次只有缓存读数",
-  unavailable: "本次未返回额度",
-  error: "额度查询失败",
-  not_applicable: "当前登录不提供订阅额度",
-  identity_changed: "登录身份已改变，本次读数已丢弃",
-  offline: "环境离线，无法查询",
-  update_required: "需同步环境组件后才能查询",
-  blocked: "暂时无法查询额度",
-  signed_out: "登录后可查询额度",
-  local: "已有会话读数",
-  unknown: "尚未查询额度",
+  checking: "查询中…",
+  reported: "已同步",
+  partial: "部分额度",
+  cached: "缓存读数",
+  unavailable: "未返回额度",
+  error: "查询失败",
+  not_applicable: "无订阅额度",
+  identity_changed: "身份已变更",
+  offline: "环境离线",
+  update_required: "需同步组件",
+  blocked: "暂不可查",
+  signed_out: "未登录",
+  local: "会话读数",
+  unknown: "未查询",
 };
 
 interface ManualUsageState {
@@ -232,26 +232,26 @@ function QuotaWindow({
       aria-label={`${label} 额度`}
       style={{ "--fill": fillVar } as CSSProperties}
     >
-      <span className="claude-quota-period text-ink font-mono font-medium text-xs leading-[1.35]">
+      <span className="claude-quota-period text-[var(--tone-ink)] font-sans font-medium tone-tabular dh-tabular tabular-nums text-xs leading-[1.35]">
         {label}
       </span>
       {known ? (
         <progress
           aria-label={`${label} 已用额度`}
-          className="block w-full min-w-0 h-1.5 border-0 rounded-pill overflow-hidden appearance-none bg-chrome-dark [&::-webkit-progress-bar]:bg-chrome-dark [&::-webkit-progress-bar]:rounded-pill [&::-webkit-progress-value]:bg-[var(--fill)] [&::-webkit-progress-value]:rounded-pill [&::-moz-progress-bar]:bg-[var(--fill)] [&::-moz-progress-bar]:rounded-pill"
+          className="block w-full min-w-0 h-1.5 border-0 rounded-full overflow-hidden appearance-none bg-[var(--tone-bg-muted)] [&::-webkit-progress-bar]:bg-[var(--tone-bg-muted)] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:bg-[var(--fill)] [&::-webkit-progress-value]:rounded-full [&::-moz-progress-bar]:bg-[var(--fill)] [&::-moz-progress-bar]:rounded-full"
           value={usedPercentage}
           max={100}
         />
       ) : (
         <span
-          className="claude-quota-unknown block w-full min-w-0 h-1.5 rounded-pill bg-[repeating-linear-gradient(90deg,var(--line)_0_4px,transparent_4px_7px)]"
+          className="claude-quota-unknown block w-full min-w-0 h-1.5 rounded-full bg-[repeating-linear-gradient(90deg,var(--tone-border-strong)_0_4px,transparent_4px_7px)]"
           aria-hidden="true"
         />
       )}
-      <div className="claude-quota-reading flex items-baseline justify-end gap-1 @[391px]:gap-1.5 flex-wrap @[391px]:flex-nowrap max-w-[8.5em] @[391px]:max-w-none whitespace-nowrap">
+      <div className="claude-quota-reading flex items-baseline justify-end gap-1 @[391px]:gap-1.5 flex-wrap @[391px]:flex-nowrap max-w-[8.5em] @[391px]:max-w-none whitespace-nowrap font-sans tone-tabular dh-tabular tabular-nums">
         {stale && (
           <span
-            className="claude-quota-stale text-muted text-xs"
+            className="claude-quota-stale text-[var(--tone-ink-muted)] text-xs"
             title={lastSeen ? `历史读数 · ${timeLabel(lastSeen)}` : "历史读数"}
           >
             历史读数
@@ -259,20 +259,20 @@ function QuotaWindow({
         )}
         {known && (
           <strong
-            className="font-mono font-medium text-strong tabular-nums"
+            className="font-sans font-semibold text-[var(--tone-ink)] tone-tabular dh-tabular tabular-nums"
             title={lastSeen ? `已用额度 · 读取于 ${timeLabel(lastSeen)}` : "已用额度"}
           >
             {usedPercentage}%
           </strong>
         )}
         <span
-          className="claude-quota-reset inline-flex items-center gap-[3px] text-muted"
+          className="claude-quota-reset inline-flex items-center gap-[3px] text-[var(--tone-ink-muted)] tone-tabular dh-tabular tabular-nums"
           title={reset ? `${timeLabel(reset)} 重置` : "尚无重置时间"}
         >
           {remaining !== null && remaining > 0 && (
             <Timer
               size={11}
-              strokeWidth={1.65}
+              strokeWidth={1.5}
               className="hidden @[301px]:inline"
               aria-hidden="true"
             />
@@ -281,10 +281,12 @@ function QuotaWindow({
         </span>
       </div>
       {burnHint && (
-        <small className="col-start-2 col-end-[-1] min-w-0 text-warning text-xs">{burnHint}</small>
+        <small className="col-start-2 col-end-[-1] min-w-0 text-[var(--tone-warning-ink)] text-xs font-sans tone-tabular dh-tabular tabular-nums">
+          {burnHint}
+        </small>
       )}
       {hasReading && (expired || ((stale || state === "partial") && Boolean(lastSeen))) && (
-        <small className="claude-quota-history col-start-2 col-end-[-1] min-w-0 text-muted text-xs break-words">
+        <small className="claude-quota-history col-start-2 col-end-[-1] min-w-0 text-[var(--tone-ink-muted)] text-xs font-sans tone-tabular dh-tabular tabular-nums break-words">
           {expired && `上次 ${usedPercentage}% · `}
           {lastSeen && lastSeen > 0 ? (
             <>
@@ -303,7 +305,7 @@ function QuotaWindow({
 /** Renders 5-hour and 7-day quota rows for a Claude profile. */
 export function ProfileUsage({ quota, state }: { quota?: ClaudeAccountQuota; state: string }) {
   return (
-    <div className="claude-quota-grid grid grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-y-0.5 gap-x-1.5 @[391px]:gap-x-2.5 my-[5px] mb-1 text-xs tabular-nums">
+    <div className="claude-quota-grid grid grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-y-0.5 gap-x-1.5 @[391px]:gap-x-2.5 my-[5px] mb-1 text-xs font-sans tone-tabular dh-tabular tabular-nums">
       <QuotaWindow
         label="5h"
         snapshot={quota?.five_hour}
@@ -325,11 +327,10 @@ export function UsageNote({ profile, state }: { profile: ClaudeAccountProfile; s
   const now = useContext(QuotaTime);
   const updated = usageUpdatedAt(profile);
   return (
-    <small className="claude-quota-age ml-0 @[391px]:ml-auto w-full @[391px]:w-auto flex flex-wrap gap-x-1.5 gap-y-0.5 tabular-nums text-muted text-xs">
-      <span>{USAGE_LABELS[state] || "暂无额度信息"}</span>
+    <small className="claude-quota-age ml-0 @[391px]:ml-auto w-full @[391px]:w-auto flex flex-wrap gap-x-1.5 gap-y-0.5 font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted)] text-xs">
+      <span>{USAGE_LABELS[state] || "暂无额度"}</span>
       {updated > 0 && (
         <span>
-          最近更新{" "}
           <time dateTime={new Date(updated * 1000).toISOString()} title={timeLabel(updated)}>
             {relativeTimeLabel(updated, now)}
           </time>

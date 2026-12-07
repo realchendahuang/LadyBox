@@ -30,6 +30,11 @@ export type ClaudeProviderDeactivateResponse = components["schemas"]["ProviderDe
 
 export type ClaudeProviderDeleteResponse = components["schemas"]["ProviderDeleteResponse"];
 
+export type ClaudeProviderSwitchModelRequest = components["schemas"]["SwitchProviderModelRequest"];
+
+export type ClaudeProviderSwitchModelResponse =
+  components["schemas"]["SwitchProviderModelResponse"];
+
 export interface ClaudeProvidersState {
   active_mode: ProviderActiveMode;
   active_provider_id: string;
@@ -50,4 +55,5 @@ export interface ClaudeProviderDraft extends ClaudeProviderModels {
   clear_api_key?: boolean;
   disable_nonessential_traffic: boolean;
   extra_env?: Record<string, string>;
+  cached_models?: string[];
 }

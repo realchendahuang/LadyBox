@@ -75,6 +75,97 @@
         }
       }
     },
+    "/api/browser/capture-feedback": {
+      "post": {
+        "operationId": "captureBrowserFeedback",
+        "summary": "Capture built-in browser screenshot and redacted console errors into the project workspace for Claude",
+        "tags": [
+          "browser"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserCaptureFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserCaptureFeedbackResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/browser/events": {
       "get": {
         "operationId": "getApiBrowserEvents",
@@ -284,6 +375,67 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/browser/loopback-ports": {
+      "post": {
+        "operationId": "manageBrowserLoopbackPorts",
+        "summary": "Allow or revoke an explicit VM localhost preview port for the host embedded browser",
+        "tags": [
+          "browser"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoopbackPortRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopbackPortsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
               }
             }
           },
@@ -3310,6 +3462,97 @@
         }
       }
     },
+    "/api/ide/attachments": {
+      "post": {
+        "operationId": "uploadIdeAttachment",
+        "summary": "Save a host image or file attachment under the authorized project's temporary directory",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDEAttachmentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEAttachmentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ide/command": {
       "post": {
         "operationId": "runIdeCommand",
@@ -3360,6 +3603,259 @@
           },
           "502": {
             "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/diff": {
+      "get": {
+        "operationId": "getIdeDiff",
+        "summary": "Inspect lightweight Git status, line stats, and bounded per-file diffs for an authorized project",
+        "tags": [
+          "ide"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEDiffResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/diff/revert": {
+      "post": {
+        "operationId": "revertIdeDiffFile",
+        "summary": "Revert a single modified or untracked file inside an authorized Git workspace",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDEDiffRevertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEDiffRevertResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ide/handoff": {
+      "post": {
+        "operationId": "buildIdeHandoff",
+        "summary": "Compose a redacted cross-account or cross-provider Markdown context handoff prompt",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDEHandoffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDEHandoffResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
             "content": {
               "application/json": {
                 "schema": {
@@ -3503,6 +3999,87 @@
         }
       }
     },
+    "/api/ide/sessions/manage": {
+      "post": {
+        "operationId": "manageIdeSession",
+        "summary": "Pin, unpin, rename, or delete a Claude Code session in an authorized project",
+        "tags": [
+          "ide"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDESessionManageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IDESessionManageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ide/status": {
       "get": {
         "operationId": "getIdeStatus",
@@ -3574,6 +4151,16 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -4351,6 +4938,35 @@
       }
     },
     "/api/projects/git-override": {
+      "get": {
+        "operationId": "getGuestGitIdentity",
+        "summary": "Read the persisted guest-only virtual Git author identity override, if configured",
+        "tags": [
+          "projects"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOverrideStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "operationId": "overrideGuestGitIdentity",
         "summary": "Configure a guest-only virtual Git author name/email without modifying host repository files",
@@ -4384,6 +5000,55 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearGuestGitIdentity",
+        "summary": "Clear the guest-only virtual Git author identity override without modifying host repository files",
+        "tags": [
+          "projects"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOverrideClearResponse"
                 }
               }
             }
@@ -5011,6 +5676,97 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProviderActivateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/{id}/model": {
+      "post": {
+        "operationId": "switchProviderModel",
+        "summary": "Switch the active default model for a custom provider with zero-restart HostBridge hot-swap when currently active",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchProviderModelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwitchProviderModelResponse"
                 }
               }
             }
@@ -6627,6 +7383,9 @@
       "Appearance": {
         "type": "object",
         "properties": {
+          "claudeFontSize": {
+            "type": "integer"
+          },
           "codeFontSize": {
             "type": "integer"
           },
@@ -6639,8 +7398,26 @@
           "darkTheme": {
             "$ref": "#/components/schemas/AppearanceTheme"
           },
+          "dhAccent": {
+            "type": "string"
+          },
+          "dhDensity": {
+            "type": "string"
+          },
+          "dhMotion": {
+            "type": "string"
+          },
+          "dhRadius": {
+            "type": "string"
+          },
+          "dhSurface": {
+            "type": "string"
+          },
           "fontSmoothing": {
             "type": "boolean"
+          },
+          "glassClarity": {
+            "type": "string"
           },
           "lightTheme": {
             "$ref": "#/components/schemas/AppearanceTheme"
@@ -6653,6 +7430,9 @@
           },
           "reducedMotion": {
             "type": "string"
+          },
+          "soundEffects": {
+            "type": "boolean"
           },
           "uiFontSize": {
             "type": "integer"
@@ -6673,6 +7453,9 @@
       "AppearanceFonts": {
         "type": "object",
         "properties": {
+          "claude": {
+            "type": "string"
+          },
           "code": {
             "type": "string"
           },
@@ -6689,6 +7472,9 @@
       "AppearanceFontsRequest": {
         "type": "object",
         "properties": {
+          "claude": {
+            "type": "string"
+          },
           "code": {
             "type": "string"
           },
@@ -6701,6 +7487,9 @@
       "AppearanceRequest": {
         "type": "object",
         "properties": {
+          "claudeFontSize": {
+            "type": "integer"
+          },
           "codeFontSize": {
             "type": "integer"
           },
@@ -6713,8 +7502,26 @@
           "darkTheme": {
             "$ref": "#/components/schemas/AppearanceThemeRequest"
           },
+          "dhAccent": {
+            "type": "string"
+          },
+          "dhDensity": {
+            "type": "string"
+          },
+          "dhMotion": {
+            "type": "string"
+          },
+          "dhRadius": {
+            "type": "string"
+          },
+          "dhSurface": {
+            "type": "string"
+          },
           "fontSmoothing": {
             "type": "boolean"
+          },
+          "glassClarity": {
+            "type": "string"
           },
           "lightTheme": {
             "$ref": "#/components/schemas/AppearanceThemeRequest"
@@ -6727,6 +7534,9 @@
           },
           "reducedMotion": {
             "type": "string"
+          },
+          "soundEffects": {
+            "type": "boolean"
           },
           "uiFontSize": {
             "type": "integer"
@@ -6833,6 +7643,9 @@
                 "type": "null"
               }
             ]
+          },
+          "restart": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -6978,6 +7791,9 @@
           "base_score": {
             "type": "integer"
           },
+          "block_hosting_asn": {
+            "type": "boolean"
+          },
           "browser_language": {
             "type": "string"
           },
@@ -6993,12 +7809,42 @@
           "exit_country": {
             "type": "string"
           },
+          "exit_intel_source": {
+            "type": "string"
+          },
           "exit_ip": {
             "type": "string"
+          },
+          "exit_is_proxy": {
+            "type": "boolean"
+          },
+          "exit_is_vpn": {
+            "type": "boolean"
+          },
+          "exit_native_ip": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "exit_rir_country": {
+            "type": "string"
+          },
+          "exit_risk_score": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "generated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "host_native_browser": {
+            "type": "boolean"
+          },
+          "lock_standard_resolution": {
+            "type": "boolean"
           },
           "max_achievable_score": {
             "type": "integer"
@@ -7083,6 +7929,83 @@
           "label",
           "stem",
           "source"
+        ],
+        "additionalProperties": false
+      },
+      "BrowserCaptureFeedbackRequest": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "tab_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BrowserCaptureFeedbackResponse": {
+        "type": "object",
+        "properties": {
+          "console_errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserConsoleError"
+            }
+          },
+          "guest_image_path": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prompt_snippet": {
+            "type": "string"
+          },
+          "relative_image_path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "url",
+          "title",
+          "guest_image_path",
+          "relative_image_path",
+          "console_errors",
+          "prompt_snippet"
+        ],
+        "additionalProperties": false
+      },
+      "BrowserConsoleError": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "message",
+          "timestamp"
         ],
         "additionalProperties": false
       },
@@ -8260,6 +9183,9 @@
       "ControlWsStatusPayload": {
         "type": "object",
         "properties": {
+          "browser_mode": {
+            "type": "string"
+          },
           "data": {},
           "environment_update_error": {
             "type": "string"
@@ -8508,6 +9434,15 @@
           "controller_id": {
             "type": "string"
           },
+          "host_browser_mode": {
+            "type": "string"
+          },
+          "host_browser_token": {
+            "type": "string"
+          },
+          "host_browser_url": {
+            "type": "string"
+          },
           "job_id": {
             "type": "string"
           },
@@ -8567,6 +9502,15 @@
       "DesktopOwnerRequest": {
         "type": "object",
         "properties": {
+          "host_browser_mode": {
+            "type": "string"
+          },
+          "host_browser_token": {
+            "type": "string"
+          },
+          "host_browser_url": {
+            "type": "string"
+          },
           "pid": {
             "type": "integer"
           },
@@ -9176,6 +10120,18 @@
         ],
         "additionalProperties": false
       },
+      "GitOverrideClearResponse": {
+        "type": "object",
+        "properties": {
+          "cleared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cleared"
+        ],
+        "additionalProperties": false
+      },
       "GitOverrideRequest": {
         "type": "object",
         "properties": {
@@ -9212,6 +10168,31 @@
           "name",
           "email",
           "target"
+        ],
+        "additionalProperties": false
+      },
+      "GitOverrideStatusResponse": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "configured"
         ],
         "additionalProperties": false
       },
@@ -9428,6 +10409,57 @@
         ],
         "additionalProperties": false
       },
+      "IDEAttachmentRequest": {
+        "type": "object",
+        "properties": {
+          "data_base64": {
+            "type": "string"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "name",
+          "data_base64"
+        ],
+        "additionalProperties": false
+      },
+      "IDEAttachmentResponse": {
+        "type": "object",
+        "properties": {
+          "guest_path": {
+            "type": "string"
+          },
+          "host_path": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "relative_path": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "host_path",
+          "guest_path",
+          "relative_path",
+          "size_bytes"
+        ],
+        "additionalProperties": false
+      },
       "IDECommandRequest": {
         "type": "object",
         "properties": {
@@ -9470,6 +10502,163 @@
         },
         "required": [
           "ok"
+        ],
+        "additionalProperties": false
+      },
+      "IDEDiffFile": {
+        "type": "object",
+        "properties": {
+          "binary": {
+            "type": "boolean"
+          },
+          "deletions": {
+            "type": "integer"
+          },
+          "diff": {
+            "type": "string"
+          },
+          "insertions": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "staged": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status",
+          "staged",
+          "insertions",
+          "deletions",
+          "binary",
+          "diff"
+        ],
+        "additionalProperties": false
+      },
+      "IDEDiffResponse": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "deletions": {
+            "type": "integer"
+          },
+          "dirty_count": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IDEDiffFile"
+            }
+          },
+          "insertions": {
+            "type": "integer"
+          },
+          "is_git_repo": {
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "branch",
+          "dirty_count",
+          "insertions",
+          "deletions",
+          "is_git_repo",
+          "files"
+        ],
+        "additionalProperties": false
+      },
+      "IDEDiffRevertRequest": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "IDEDiffRevertResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "IDEHandoffRequest": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false
+      },
+      "IDEHandoffResponse": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "changed_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "session_title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "project_name",
+          "branch",
+          "session_title",
+          "changed_files",
+          "summary"
         ],
         "additionalProperties": false
       },
@@ -9560,17 +10749,96 @@
         ],
         "additionalProperties": false
       },
+      "IDESessionManageRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "pin",
+              "unpin",
+              "rename",
+              "delete"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "session_id",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "IDESessionManageResponse": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
       "IDESessionSummary": {
         "type": "object",
         "properties": {
           "active": {
             "type": "boolean"
           },
+          "activity": {
+            "type": "string",
+            "enum": [
+              "",
+              "idle",
+              "running",
+              "waiting_permission",
+              "completed"
+            ]
+          },
+          "activity_summary": {
+            "type": "string"
+          },
+          "custom_title": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
           "model": {
             "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
           },
           "running": {
             "type": "boolean"
@@ -9931,14 +11199,44 @@
           "country_code": {
             "type": "string"
           },
+          "intel_source": {
+            "type": "string"
+          },
           "ip": {
             "type": "string"
+          },
+          "is_datacenter": {
+            "type": "boolean"
+          },
+          "is_mobile": {
+            "type": "boolean"
+          },
+          "is_proxy": {
+            "type": "boolean"
+          },
+          "is_vpn": {
+            "type": "boolean"
+          },
+          "native_ip": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "region": {
             "type": "string"
           },
           "region_code": {
             "type": "string"
+          },
+          "rir_country": {
+            "type": "string"
+          },
+          "risk_score": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "suggested_browser_language": {
             "type": "string"
@@ -9994,6 +11292,33 @@
         },
         "required": [
           "lines"
+        ],
+        "additionalProperties": false
+      },
+      "LoopbackPortRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LoopbackPortsResponse": {
+        "type": "object",
+        "properties": {
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "ports"
         ],
         "additionalProperties": false
       },
@@ -11023,8 +12348,23 @@
           "default_base_url": {
             "type": "string"
           },
+          "default_extra_env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "default_models": {
             "$ref": "#/components/schemas/PresetDefaultModels"
+          },
+          "default_network_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "auto",
+              "direct",
+              "proxy"
+            ]
           },
           "description": {
             "type": "string"
@@ -11157,6 +12497,12 @@
           "base_url": {
             "type": "string"
           },
+          "cached_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "clear_api_key": {
             "type": "boolean"
           },
@@ -11227,6 +12573,12 @@
           },
           "base_url": {
             "type": "string"
+          },
+          "cached_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "created_at": {
             "type": "string"
@@ -11563,8 +12915,23 @@
           "hosting_provider": {
             "type": "string"
           },
+          "intel_source": {
+            "type": "string"
+          },
+          "is_proxy": {
+            "type": "boolean"
+          },
           "is_tor": {
             "type": "boolean"
+          },
+          "is_vpn": {
+            "type": "boolean"
+          },
+          "native_ip": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "node_id": {
             "type": "string"
@@ -11574,6 +12941,15 @@
           },
           "purity_score": {
             "type": "integer"
+          },
+          "rir_country": {
+            "type": "string"
+          },
+          "risk_score": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "summary": {
             "type": "string"
@@ -11614,11 +12990,6 @@
       },
       "RecoverStorageRequest": {
         "type": "object",
-        "properties": {
-          "repair": {
-            "type": "boolean"
-          }
-        },
         "additionalProperties": false
       },
       "RemoteEntry": {
@@ -12115,6 +13486,12 @@
       "Settings": {
         "type": "object",
         "properties": {
+          "auto_browser_language": {
+            "type": "boolean"
+          },
+          "auto_start_environment": {
+            "type": "boolean"
+          },
           "auto_timezone": {
             "type": "boolean"
           },
@@ -12136,11 +13513,17 @@
           "clock_12_hour": {
             "type": "boolean"
           },
+          "default_ide_mode": {
+            "type": "string"
+          },
           "dns_url": {
             "type": "string"
           },
           "exit_policy": {
             "$ref": "#/components/schemas/Policy"
+          },
+          "idle_suspend_minutes": {
+            "type": "integer"
           },
           "keyboard": {
             "type": "string"
@@ -12150,6 +13533,21 @@
           },
           "lock_standard_resolution": {
             "type": "boolean"
+          },
+          "notify_completed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "notify_waiting_permission": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "quit_behavior": {
+            "type": "string"
           },
           "timezone": {
             "type": "string"
@@ -12179,6 +13577,12 @@
       "SettingsRequest": {
         "type": "object",
         "properties": {
+          "auto_browser_language": {
+            "type": "boolean"
+          },
+          "auto_start_environment": {
+            "type": "boolean"
+          },
           "auto_timezone": {
             "type": "boolean"
           },
@@ -12200,11 +13604,17 @@
           "clock_12_hour": {
             "type": "boolean"
           },
+          "default_ide_mode": {
+            "type": "string"
+          },
           "dns_url": {
             "type": "string"
           },
           "exit_policy": {
             "$ref": "#/components/schemas/PolicyRequest"
+          },
+          "idle_suspend_minutes": {
+            "type": "integer"
           },
           "keyboard": {
             "type": "string"
@@ -12214,6 +13624,21 @@
           },
           "lock_standard_resolution": {
             "type": "boolean"
+          },
+          "notify_completed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "notify_waiting_permission": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "quit_behavior": {
+            "type": "string"
           },
           "timezone": {
             "type": "string"
@@ -12452,6 +13877,9 @@
           "auto_timezone": {
             "type": "boolean"
           },
+          "browser_mode": {
+            "type": "string"
+          },
           "can_restore": {
             "type": "boolean"
           },
@@ -12525,9 +13953,6 @@
           "storage_recovery": {
             "$ref": "#/components/schemas/StorageRecoveryView"
           },
-          "virtiofs_upgrade_available": {
-            "type": "boolean"
-          },
           "vm_running": {
             "type": "boolean"
           },
@@ -12564,16 +13989,59 @@
           "error": {
             "type": "string"
           },
-          "repair_allowed": {
-            "type": "boolean"
-          },
           "required": {
             "type": "boolean"
           }
         },
         "required": [
-          "required",
-          "repair_allowed"
+          "required"
+        ],
+        "additionalProperties": false
+      },
+      "SwitchProviderModelRequest": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "additionalProperties": false
+      },
+      "SwitchProviderModelResponse": {
+        "type": "object",
+        "properties": {
+          "active_mode": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "provider"
+            ]
+          },
+          "active_provider_id": {
+            "type": "string"
+          },
+          "hot_swapped": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderView"
+          }
+        },
+        "required": [
+          "ok",
+          "active_mode",
+          "model",
+          "hot_swapped",
+          "provider"
         ],
         "additionalProperties": false
       },

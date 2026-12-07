@@ -29,21 +29,22 @@ const (
 
 // Deps supplies narrow cross-domain interfaces required by the safety domain service.
 type Deps struct {
-	Runtime  core.RuntimeContext
-	Jobs     core.JobLauncher
-	Prefs    core.PreferencesProvider
-	Guest    core.GuestExecutor
-	GuestAPI core.GuestAPIExecutor
-	Env      core.EnvLifecycle
-	Proxy    core.ProxyGateController
-	Browser  core.BrowserController
-	Projects core.ProjectResolver
-	Accounts core.AccountInspector
-	Terminal core.TerminalInspector
-	Auth     core.AuthProvider
-	Events   core.EventPublisher
-	Assets   core.EmbeddedAssets
-	Logger   *slog.Logger
+	Runtime         core.RuntimeContext
+	Jobs            core.JobLauncher
+	Prefs           core.PreferencesProvider
+	Guest           core.GuestExecutor
+	GuestAPI        core.GuestAPIExecutor
+	Env             core.EnvLifecycle
+	Proxy           core.ProxyGateController
+	Browser         core.BrowserController
+	Projects        core.ProjectResolver
+	Accounts        core.AccountInspector
+	Terminal        core.TerminalInspector
+	Auth            core.AuthProvider
+	Events          core.EventPublisher
+	Assets          core.EmbeddedAssets
+	Logger          *slog.Logger
+	OnGatePublished func(cage.GateStatus)
 }
 
 // Service owns network safety checks, gate publishing, network recovery,
@@ -93,7 +94,6 @@ type Service struct {
 	gitGuardCacheProjects        int
 	gitGuardCacheSecrets         int
 	gitGuardCacheIdentity        int
-	nonVZHardwareCache           hardwareRealismCacheEntry
 	lastMonitorState             map[string]string
 }
 
@@ -148,17 +148,25 @@ type guestObservation struct {
 }
 
 type resolverObservation struct {
-	Count    *int  `json:"count"`
-	Confined *bool `json:"confined"`
+	Count      *int     `json:"count"`
+	Confined   *bool    `json:"confined"`
+	Unconfined []string `json:"unconfined,omitempty"`
 }
 
 type browserObservation struct {
-	Device           *DeviceObservation      `json:"device,omitempty"`
-	Timezone         string                  `json:"timezone"`
-	ExpectedTimezone string                  `json:"expected_timezone"`
-	Language         string                  `json:"language"`
-	Platform         string                  `json:"platform"`
-	Network          core.NetworkObservation `json:"network"`
+	Mode                string                  `json:"mode,omitempty"`
+	Device              *DeviceObservation      `json:"device,omitempty"`
+	Timezone            string                  `json:"timezone"`
+	ExpectedTimezone    string                  `json:"expected_timezone"`
+	Language            string                  `json:"language"`
+	Platform            string                  `json:"platform"`
+	WebDriver           *bool                   `json:"webdriver,omitempty"`
+	ProxyEnforced       *bool                   `json:"proxy_enforced,omitempty"`
+	DNSLocalBlocked     *bool                   `json:"dns_local_blocked,omitempty"`
+	WebRTCPolicy        string                  `json:"webrtc_policy,omitempty"`
+	QUICDisabled        *bool                   `json:"quic_disabled,omitempty"`
+	UserAgentDataBrands []string                `json:"user_agent_data_brands,omitempty"`
+	Network             core.NetworkObservation `json:"network"`
 }
 
 // New constructs a safety Service with a structured domain logger and background errgroup.
@@ -482,7 +490,6 @@ func (s *Service) ClearExitObservations() {
 	s.lastTraceVerifiedIP = ""
 	s.lastTraceConfig = ""
 	s.consecutiveExitProbeFailures = 0
-	s.nonVZHardwareCache = hardwareRealismCacheEntry{}
 	s.mu.Unlock()
 	s.publishSafety()
 }
@@ -596,6 +603,14 @@ func (s *Service) GateClient() (*cage.GateClient, error) {
 	return cage.OpenGateClient(s.instanceDir())
 }
 
+func (s *Service) isHostBrowserMode() bool {
+	if s == nil || s.deps.Browser == nil {
+		return false
+	}
+	hb, ok := s.deps.Browser.(core.HostBrowserProvider)
+	return ok && hb.IsHostBrowserMode()
+}
+
 // PublishGate updates cached gate status and emits a Control WS safety event.
 func (s *Service) PublishGate(state cage.GateStatus) {
 	s.mu.Lock()
@@ -604,6 +619,7 @@ func (s *Service) PublishGate(state cage.GateStatus) {
 		s.mu.Unlock()
 		return
 	}
+	modeChanged := old == nil || old.Mode != state.Mode || old.RunID != state.RunID
 	copied := state
 	if state.Report != nil {
 		r := *state.Report
@@ -622,6 +638,9 @@ func (s *Service) PublishGate(state cage.GateStatus) {
 		}
 	}
 	s.mu.Unlock()
+	if modeChanged && s.deps.OnGatePublished != nil {
+		s.deps.OnGatePublished(copied)
+	}
 	s.publishSafety()
 }
 

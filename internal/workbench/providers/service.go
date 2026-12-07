@@ -42,33 +42,37 @@ type Deps struct {
 	IDEOrigin       string
 	NetworkPaused   func() bool
 
-	// Optional test hooks.
-	ProxyResolver ProxyResolver
-	IPLookup      IPLookupFunc
-	TLSConfig     *tls.Config
-	TunnelStarter TunnelStarter
-	Now           func() time.Time
+	// Optional test hooks & cross-domain callbacks.
+	OnProviderSessionSwitch func(activeMode, activeProviderID string)
+	ProxyResolver           ProxyResolver
+	IPLookup                IPLookupFunc
+	TLSConfig               *tls.Config
+	TunnelStarter           TunnelStarter
+	Now                     func() time.Time
 }
 
 // Service manages custom Claude Code provider profiles, host-side single-origin
 // credential-injecting reverse proxy bridging, connectivity/model probing, and guest sync.
 type Service struct {
-	deps   Deps
-	logger *slog.Logger
-	bridge *HostBridge
+	deps       Deps
+	logger     *slog.Logger
+	bridge     *HostBridge
+	proxyCache *proxyResolveCache
 
 	opMu sync.Mutex // Serializes bridge/guest activate, deactivate, and ensure transitions.
 
-	mu                     sync.Mutex
-	secretSourceID         string
-	state                  StoreState
-	workbenchOrigin        string
-	ideOrigin              string
-	guestSyncedID          string
-	guestSyncedToken       string
-	guestSyncedDigest      string
-	subscriptionReconciled bool
-	closed                 bool
+	mu                        sync.Mutex
+	secretSourceID            string
+	state                     StoreState
+	workbenchOrigin           string
+	ideOrigin                 string
+	guestSyncedID             string
+	guestSyncedToken          string
+	guestSyncedDigest         string
+	lastBridgeTokenByProvider map[string]string
+	lastGuestDigestByProvider map[string]string
+	subscriptionReconciled    bool
+	closed                    bool
 }
 
 func (s *Service) syncDiagnosticSecretsLocked() {
@@ -96,11 +100,14 @@ func New(deps Deps) *Service {
 	}
 
 	s := &Service{
-		deps:            deps,
-		logger:          logger,
-		secretSourceID:  "providers:" + core.RandomToken()[:16],
-		workbenchOrigin: wbOrigin,
-		ideOrigin:       strings.TrimSpace(deps.IDEOrigin),
+		deps:                      deps,
+		logger:                    logger,
+		proxyCache:                &proxyResolveCache{},
+		secretSourceID:            "providers:" + core.RandomToken()[:16],
+		workbenchOrigin:           wbOrigin,
+		ideOrigin:                 strings.TrimSpace(deps.IDEOrigin),
+		lastBridgeTokenByProvider: make(map[string]string),
+		lastGuestDigestByProvider: make(map[string]string),
 	}
 	s.state = loadStoreStateWithLogger(s.profile(), logger)
 	s.syncDiagnosticSecretsLocked()
@@ -108,7 +115,7 @@ func New(deps Deps) *Service {
 	proxyResolver := deps.ProxyResolver
 	if proxyResolver == nil {
 		proxyResolver = func(ctx context.Context) (*url.URL, bool, error) {
-			return resolveActiveManagedProxy(ctx, s.profile(), s.configPath(), deps.NetworkPaused)
+			return s.proxyCache.Resolve(ctx, s.profile(), s.configPath(), deps.NetworkPaused)
 		}
 	}
 
@@ -135,8 +142,11 @@ func (s *Service) Close() error {
 	s.guestSyncedID = ""
 	s.guestSyncedToken = ""
 	s.guestSyncedDigest = ""
+	clear(s.lastBridgeTokenByProvider)
+	clear(s.lastGuestDigestByProvider)
 	secretID := s.secretSourceID
 	s.mu.Unlock()
+	s.proxyCache.Invalidate()
 	diagnostics.UnregisterSecretSource(secretID)
 	if s.bridge != nil {
 		return s.bridge.Close()
@@ -146,9 +156,12 @@ func (s *Service) Close() error {
 
 // StopBridgeAndResetSync tears down the active host bridge listener and SSH reverse
 // tunnel and resets guest sync state when the VM stops or restarts.
+// It intentionally retains in-memory lastBridgeTokenByProvider so a fast VM suspend/resume
+// can re-bind the same token without restarting guest ws-ide or breaking surviving terminals.
 func (s *Service) StopBridgeAndResetSync() {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.proxyCache.Invalidate()
 	if s.bridge != nil {
 		s.bridge.Stop()
 	}
@@ -160,8 +173,10 @@ func (s *Service) StopBridgeAndResetSync() {
 	s.mu.Unlock()
 }
 
-// CloseIdleConnections drops pooled upstream HTTP connections (e.g. after exit-node switch).
+// CloseIdleConnections drops pooled upstream HTTP connections (e.g. after exit-node switch)
+// and invalidates the short-TTL managed proxy resolution cache.
 func (s *Service) CloseIdleConnections() {
+	s.proxyCache.Invalidate()
 	if s.bridge != nil {
 		s.bridge.CloseIdleConnections()
 	}
@@ -212,6 +227,40 @@ func (s *Service) vmRunning() bool {
 		return s.deps.Guest != nil
 	}
 	return s.deps.Runtime.IsVMRunning()
+}
+
+// providerGuestDigest hashes only fields that affect guest-side settings.json / ide-account.env.
+// Changes to host-only fields (Name, BaseURL within same Anthropic/non-Anthropic class, APIKey,
+// NetworkMode, IconKey, CachedModels) keep this digest identical and can hot-swap in 0ms without
+// restarting guest ws-ide.
+func providerGuestDigest(p StoredProvider) string {
+	h := sha256.New()
+	writeField := func(k, v string) {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	writeField("id", p.ID)
+	writeField("auth_mode", p.AuthMode)
+	writeField("is_anthropic_official", strconv.FormatBool(IsAnthropicOfficialHost(p.BaseURL)))
+	writeField("default_model", p.DefaultModel)
+	writeField("opus_model", p.OpusModel)
+	writeField("sonnet_model", p.SonnetModel)
+	writeField("haiku_model", p.HaikuModel)
+	writeField("small_fast_model", p.SmallFastModel)
+	writeField("disable_nonessential", strconv.FormatBool(p.DisableNonessentialTraffic))
+	if len(p.ExtraEnv) > 0 {
+		keys := make([]string, 0, len(p.ExtraEnv))
+		for k := range p.ExtraEnv {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			writeField("env:"+k, p.ExtraEnv[k])
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func providerSyncDigest(p StoredProvider) string {
@@ -270,7 +319,7 @@ func readControlFilePorts(controlJSONPath string, addPort func(int)) {
 	addPort(parseOriginPort(cf.IDEOrigin))
 }
 
-func readLimaInstanceSSHPorts(instDir string, addPort func(int)) {
+func readInstanceSSHPorts(instDir string, addPort func(int)) {
 	if strings.TrimSpace(instDir) == "" {
 		return
 	}
@@ -283,6 +332,14 @@ func readLimaInstanceSSHPorts(instDir string, addPort func(int)) {
 					addPort(p)
 				}
 			}
+		}
+	}
+	if raw, err := readBoundedFile(filepath.Join(instDir, "vz.json"), 256<<10); err == nil {
+		var vzCfg struct {
+			SSHLocalPort int `json:"ssh_local_port"`
+		}
+		if json.Unmarshal(raw, &vzCfg) == nil {
+			addPort(vzCfg.SSHLocalPort)
 		}
 	}
 	if raw, err := readBoundedFile(filepath.Join(instDir, "lima.yaml"), 256<<10); err == nil {
@@ -346,7 +403,7 @@ func (s *Service) forbiddenLoopbackPorts() []int {
 		if entries, err := os.ReadDir(filepath.Join(prof, "state", "lima")); err == nil {
 			for _, ent := range entries {
 				if ent.IsDir() && !strings.HasPrefix(ent.Name(), "_") {
-					readLimaInstanceSSHPorts(filepath.Join(prof, "state", "lima", ent.Name()), addPort)
+					readInstanceSSHPorts(filepath.Join(prof, "state", "lima", ent.Name()), addPort)
 				}
 			}
 		}
@@ -359,7 +416,7 @@ func (s *Service) forbiddenLoopbackPorts() []int {
 		}
 	}
 	if s.deps.Guest != nil {
-		readLimaInstanceSSHPorts(s.deps.Guest.InstanceDir(), addPort)
+		readInstanceSSHPorts(s.deps.Guest.InstanceDir(), addPort)
 	}
 	return ports
 }
@@ -369,7 +426,13 @@ func (s *Service) proxyResolver() ProxyResolver {
 		return s.deps.ProxyResolver
 	}
 	return func(ctx context.Context) (*url.URL, bool, error) {
-		return resolveActiveManagedProxy(ctx, s.profile(), s.configPath(), s.deps.NetworkPaused)
+		return s.proxyCache.Resolve(ctx, s.profile(), s.configPath(), s.deps.NetworkPaused)
+	}
+}
+
+func (s *Service) notifyProviderSessionSwitch(activeMode, activeProviderID string) {
+	if s.deps.OnProviderSessionSwitch != nil {
+		s.deps.OnProviderSessionSwitch(activeMode, activeProviderID)
 	}
 }
 
@@ -459,7 +522,17 @@ func (s *Service) validateUpsertRequest(req ProviderUpsertRequest, existing *Sto
 	if err != nil {
 		return StoredProvider{}, ParsedTarget{}, httpError{status: http.StatusBadRequest, message: err.Error()}
 	}
-	networkMode, err := NormalizeNetworkMode(req.NetworkMode)
+	rawNetworkMode := strings.TrimSpace(req.NetworkMode)
+	presetID := strings.TrimSpace(req.PresetID)
+	var matchedPreset ProviderPreset
+	hasMatchedPreset := false
+	if presetID != "" {
+		matchedPreset, hasMatchedPreset = presetByID(presetID)
+	}
+	if rawNetworkMode == "" && existing == nil && hasMatchedPreset && matchedPreset.DefaultNetworkMode != "" {
+		rawNetworkMode = matchedPreset.DefaultNetworkMode
+	}
+	networkMode, err := NormalizeNetworkMode(rawNetworkMode)
 	if err != nil {
 		return StoredProvider{}, ParsedTarget{}, httpError{status: http.StatusBadRequest, message: err.Error()}
 	}
@@ -490,6 +563,8 @@ func (s *Service) validateUpsertRequest(req ProviderUpsertRequest, existing *Sto
 	var extraEnv map[string]string
 	if existing != nil && req.ExtraEnv == nil {
 		extraEnv = maps.Clone(existing.ExtraEnv)
+	} else if existing == nil && req.ExtraEnv == nil && hasMatchedPreset && len(matchedPreset.DefaultExtraEnv) > 0 {
+		extraEnv = maps.Clone(matchedPreset.DefaultExtraEnv)
 	} else {
 		extraEnv, err = ValidateExtraEnv(req.ExtraEnv)
 		if err != nil {
@@ -505,12 +580,9 @@ func (s *Service) validateUpsertRequest(req ProviderUpsertRequest, existing *Sto
 		return StoredProvider{}, ParsedTarget{}, httpError{status: http.StatusBadRequest, message: "API Key 长度超出限制"}
 	}
 
-	presetID := strings.TrimSpace(req.PresetID)
 	iconKey := strings.TrimSpace(req.IconKey)
-	if iconKey == "" && presetID != "" {
-		if preset, ok := presetByID(presetID); ok {
-			iconKey = preset.IconKey
-		}
+	if iconKey == "" && hasMatchedPreset {
+		iconKey = matchedPreset.IconKey
 	}
 	if iconKey == "" {
 		if target.Kind == TargetKindLoopback {
@@ -536,6 +608,7 @@ func (s *Service) validateUpsertRequest(req ProviderUpsertRequest, existing *Sto
 		SmallFastModel:             smallFastModel,
 		DisableNonessentialTraffic: true,
 		ExtraEnv:                   extraEnv,
+		CachedModels:               sanitizeCachedModels(req.CachedModels),
 		CreatedAt:                  nowStr,
 		UpdatedAt:                  nowStr,
 	}
@@ -564,7 +637,7 @@ func (s *Service) validateUpsertRequest(req ProviderUpsertRequest, existing *Sto
 		} else {
 			out.DisableNonessentialTraffic = existing.DisableNonessentialTraffic
 		}
-		// Keep last test evidence only if connection parameters did not change.
+		// Keep last test evidence and discovered model list only if connection parameters did not change.
 		if existing.BaseURL == out.BaseURL &&
 			existing.AuthMode == out.AuthMode &&
 			existing.NetworkMode == out.NetworkMode &&
@@ -576,6 +649,9 @@ func (s *Service) validateUpsertRequest(req ProviderUpsertRequest, existing *Sto
 			out.LastTestLatencyMs = existing.LastTestLatencyMs
 			out.LastTestMessage = existing.LastTestMessage
 			out.LastTestedAt = existing.LastTestedAt
+			if req.CachedModels == nil && len(existing.CachedModels) > 0 {
+				out.CachedModels = append([]string(nil), existing.CachedModels...)
+			}
 		}
 	} else {
 		out.APIKey = rawKey
@@ -665,11 +741,35 @@ func (s *Service) Update(ctx context.Context, id string, req ProviderUpsertReque
 	restarted := false
 	if isActive {
 		if s.vmRunning() {
-			if _, applyErr := s.applyActiveBridgeLocked(ctx, updated, target, true, true); applyErr != nil {
-				s.logger.Warn("hot-reload active provider failed", slog.String("provider_id", id), slog.Any("error", applyErr))
-				return ProviderMutationResponse{}, httpError{status: http.StatusBadGateway, message: "配置已保存，但热更新运行中的桥接失败：" + applyErr.Error()}
+			s.mu.Lock()
+			syncedID := s.guestSyncedID
+			syncedTok := s.guestSyncedToken
+			s.mu.Unlock()
+
+			// Host-only hot-swap fast path: when only host-side fields (APIKey, BaseURL
+			// within the same official/third-party class, NetworkMode, Name, IconKey,
+			// CachedModels) changed, swap HostBridge atomically in 0ms without restarting ws-ide.
+			if providerGuestDigest(existing) == providerGuestDigest(updated) &&
+				syncedID == id && syncedTok != "" && s.bridge.ActiveProviderID() == id {
+				curOverride, curPreserve := s.bridge.ActiveModelOverride()
+				if cfgErr := s.bridge.ConfigureWithModelOverride(ctx, updated, target, syncedTok, curOverride, curPreserve, true); cfgErr != nil {
+					s.logger.Warn("host-only hot-swap active provider failed", slog.String("provider_id", id), slog.Any("error", cfgErr))
+					return ProviderMutationResponse{}, httpError{status: http.StatusBadGateway, message: "配置已保存，但热更新运行中的桥接失败：" + cfgErr.Error()}
+				}
+				s.mu.Lock()
+				s.guestSyncedDigest = providerSyncDigest(updated)
+				s.lastGuestDigestByProvider[id] = providerGuestDigest(updated)
+				s.mu.Unlock()
+				if s.deps.IDE != nil {
+					s.deps.IDE.PublishStatus(ctx)
+				}
+			} else {
+				if _, applyErr := s.applyActiveBridgeLocked(ctx, updated, target, true, true); applyErr != nil {
+					s.logger.Warn("hot-reload active provider failed", slog.String("provider_id", id), slog.Any("error", applyErr))
+					return ProviderMutationResponse{}, httpError{status: http.StatusBadGateway, message: "配置已保存，但热更新运行中的桥接失败：" + applyErr.Error()}
+				}
+				restarted = true
 			}
-			restarted = true
 		} else if s.deps.IDE != nil {
 			s.deps.IDE.PublishStatus(ctx)
 		}
@@ -680,6 +780,113 @@ func (s *Service) Update(ctx context.Context, id string, req ProviderUpsertReque
 		ActiveMode:       mode,
 		ActiveProviderID: activeID,
 		BridgeRestarted:  restarted,
+	}, nil
+}
+
+// SwitchModel updates a provider's primary default model and, when that provider is
+// currently active, hot-swaps HostBridge model rewriting in 0ms without restarting ws-ide.
+func (s *Service) SwitchModel(ctx context.Context, id string, req SwitchProviderModelRequest) (SwitchProviderModelResponse, error) {
+	if !ValidProviderID(id) {
+		return SwitchProviderModelResponse{}, httpError{status: http.StatusNotFound, message: "未找到指定的供应商配置"}
+	}
+	cleanModel, err := ValidateModelField("模型", req.Model)
+	if err != nil {
+		return SwitchProviderModelResponse{}, httpError{status: http.StatusBadRequest, message: err.Error()}
+	}
+	if cleanModel == "" {
+		return SwitchProviderModelResponse{}, httpError{status: http.StatusBadRequest, message: "请填写要切换的模型名称"}
+	}
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	s.mu.Lock()
+	idx, existing, ok := s.findProviderLocked(id)
+	if !ok {
+		s.mu.Unlock()
+		return SwitchProviderModelResponse{}, httpError{status: http.StatusNotFound, message: "未找到指定的供应商配置"}
+	}
+	prevDefault := strings.TrimSpace(existing.DefaultModel)
+	updated := existing.clone()
+	updated.DefaultModel = cleanModel
+	if strings.TrimSpace(updated.SonnetModel) != "" && strings.TrimSpace(updated.SonnetModel) == prevDefault {
+		updated.SonnetModel = cleanModel
+	}
+	updated.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+
+	nextState := s.state
+	nextProviders := append([]StoredProvider(nil), s.state.Providers...)
+	nextProviders[idx] = updated
+	nextState.Providers = nextProviders
+	if err := saveStoreState(s.profile(), nextState); err != nil {
+		s.mu.Unlock()
+		s.logger.Error("save switched provider model failed", slog.String("provider_id", id), slog.Any("err", err))
+		return SwitchProviderModelResponse{}, httpError{status: http.StatusInternalServerError, message: "保存模型切换配置失败，请检查本机配置目录权限后重试"}
+	}
+	s.state = nextState
+	isActive := s.state.ActiveMode == ModeProvider && s.state.ActiveProviderID == id
+	mode := s.state.ActiveMode
+	activeID := s.state.ActiveProviderID
+	syncedID := s.guestSyncedID
+	syncedTok := s.guestSyncedToken
+	s.mu.Unlock()
+
+	hotSwapped := false
+	if isActive {
+		if s.vmRunning() {
+			target, targetErr := ParseAndValidateBaseURL(updated.BaseURL, s.forbiddenLoopbackPorts()...)
+			if targetErr != nil {
+				return SwitchProviderModelResponse{}, httpError{status: http.StatusBadRequest, message: targetErr.Error()}
+			}
+			// Preserve explicitly distinct fast/haiku helper models (e.g. glm-4.5-air or claude-haiku-4-5)
+			// while rewriting main conversation requests from the running ws-ide/CLI process to cleanModel.
+			preserve := map[string]bool{}
+			for _, tier := range []string{existing.HaikuModel, existing.SmallFastModel} {
+				t := strings.TrimSpace(tier)
+				if t != "" && t != prevDefault && t != cleanModel {
+					preserve[t] = true
+				}
+			}
+			if syncedID == id && syncedTok != "" && s.bridge.ActiveProviderID() == id {
+				if cfgErr := s.bridge.ConfigureWithModelOverride(ctx, updated, target, syncedTok, cleanModel, preserve, true); cfgErr != nil {
+					s.logger.Warn("hot-switch provider model bridge update failed", slog.String("provider_id", id), slog.Any("error", cfgErr))
+					return SwitchProviderModelResponse{}, httpError{status: http.StatusBadGateway, message: "模型已保存，但热更新运行中的桥接失败：" + cfgErr.Error()}
+				}
+				// Best-effort sync guest settings.json + ide-account.env WITHOUT restarting ws-ide
+				// so new terminals & future restarts also use the updated default model natively.
+				if s.deps.Guest != nil {
+					if _, syncErr := s.syncGuestProviderConfig(ctx, updated, syncedTok, false); syncErr != nil {
+						s.logger.Warn("sync guest env after hot model switch failed (bridge override remains active)",
+							slog.String("provider_id", id),
+							slog.Any("err", syncErr),
+						)
+					}
+				}
+				s.mu.Lock()
+				s.guestSyncedDigest = providerSyncDigest(updated)
+				s.lastGuestDigestByProvider[id] = providerGuestDigest(updated)
+				s.mu.Unlock()
+				hotSwapped = true
+			} else {
+				if _, applyErr := s.applyActiveBridgeLocked(ctx, updated, target, false, false); applyErr != nil {
+					s.logger.Warn("ensure bridge during model switch failed", slog.String("provider_id", id), slog.Any("error", applyErr))
+					return SwitchProviderModelResponse{}, httpError{status: http.StatusBadGateway, message: "模型已保存，但同步运行中的桥接失败：" + applyErr.Error()}
+				}
+				hotSwapped = true
+			}
+		}
+		if s.deps.IDE != nil {
+			s.deps.IDE.PublishStatus(ctx)
+		}
+	}
+
+	return SwitchProviderModelResponse{
+		OK:               true,
+		ActiveMode:       mode,
+		ActiveProviderID: activeID,
+		Model:            cleanModel,
+		HotSwapped:       hotSwapped,
+		Provider:         updated.ToView(),
 	}, nil
 }
 
@@ -722,12 +929,15 @@ func (s *Service) Delete(ctx context.Context, id string) (ProviderDeleteResponse
 		s.guestSyncedDigest = ""
 		s.subscriptionReconciled = false
 	}
+	delete(s.lastBridgeTokenByProvider, id)
+	delete(s.lastGuestDigestByProvider, id)
 	mode := s.state.ActiveMode
 	activeID := s.state.ActiveProviderID
 	s.mu.Unlock()
 
 	if wasActive {
 		s.bridge.Stop()
+		s.notifyProviderSessionSwitch(ModeSubscription, "")
 		s.restoreSubscriptionGuestStateLocked(ctx)
 	}
 	if s.vmRunning() && s.deps.Guest != nil {
@@ -830,8 +1040,15 @@ func (s *Service) Activate(ctx context.Context, id string) (ProviderActivateResp
 	}
 	s.state = nextState
 	s.subscriptionReconciled = false
+	if prevProviderID != "" && prevProviderID != id {
+		delete(s.lastBridgeTokenByProvider, prevProviderID)
+		delete(s.lastGuestDigestByProvider, prevProviderID)
+	}
 	s.mu.Unlock()
 
+	if prevMode != ModeProvider || prevProviderID != id {
+		s.notifyProviderSessionSwitch(ModeProvider, id)
+	}
 	if s.deps.IDE != nil {
 		s.deps.IDE.InvalidateStateAfterProviderChange(ctx)
 	}
@@ -885,6 +1102,8 @@ func (s *Service) Deactivate(ctx context.Context) (ProviderDeactivateResponse, e
 		s.guestSyncedID = ""
 		s.guestSyncedToken = ""
 		s.guestSyncedDigest = ""
+		clear(s.lastBridgeTokenByProvider)
+		clear(s.lastGuestDigestByProvider)
 		s.subscriptionReconciled = false
 	}
 	s.mu.Unlock()
@@ -892,6 +1111,7 @@ func (s *Service) Deactivate(ctx context.Context) (ProviderDeactivateResponse, e
 	s.bridge.Stop()
 	ideRestarted := false
 	if wasProvider {
+		s.notifyProviderSessionSwitch(ModeSubscription, "")
 		ideRestarted = s.restoreSubscriptionGuestStateLocked(ctx)
 	}
 
@@ -932,10 +1152,13 @@ func (s *Service) DeactivateForAccountSwitch(ctx context.Context) error {
 	s.guestSyncedID = ""
 	s.guestSyncedToken = ""
 	s.guestSyncedDigest = ""
+	clear(s.lastBridgeTokenByProvider)
+	clear(s.lastGuestDigestByProvider)
 	s.subscriptionReconciled = false
 	s.mu.Unlock()
 
 	s.bridge.Stop()
+	s.notifyProviderSessionSwitch(ModeSubscription, "")
 	if s.vmRunning() && s.deps.Guest != nil {
 		_ = s.clearGuestProviderIDESettings(ctx)
 	}
@@ -965,6 +1188,8 @@ func (s *Service) EnsureActiveBridge(ctx context.Context) error {
 	syncedID := s.guestSyncedID
 	syncedTok := s.guestSyncedToken
 	syncedDigest := s.guestSyncedDigest
+	rememberedTok := s.lastBridgeTokenByProvider[provider.ID]
+	rememberedGuestDigest := s.lastGuestDigestByProvider[provider.ID]
 	s.mu.Unlock()
 	if !ok {
 		return nil
@@ -992,8 +1217,74 @@ func (s *Service) EnsureActiveBridge(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+
+	// Fast suspend/resume token reuse: if the VM resumed with the exact same provider env
+	// and token still live in /etc/workbench/ide-account.env (verified via SHA-256 without
+	// passing or printing secrets), re-bind the host bridge & tunnel using the existing token
+	// without restarting guest ws-ide or invalidating surviving tmux terminals.
+	if syncedID == "" && rememberedTok != "" && rememberedGuestDigest == providerGuestDigest(provider) &&
+		s.guestMatchesBridgeToken(ctx, provider.ID, rememberedTok) {
+		if cfgErr := s.bridge.Configure(ctx, provider, target, rememberedTok, true); cfgErr == nil {
+			s.mu.Lock()
+			s.guestSyncedID = provider.ID
+			s.guestSyncedToken = rememberedTok
+			s.guestSyncedDigest = wantDigest
+			s.mu.Unlock()
+			if s.deps.IDE != nil {
+				s.deps.IDE.PublishStatus(ctx)
+			}
+			return nil
+		}
+	}
+
 	_, err = s.applyActiveBridgeLocked(ctx, provider, target, true, true)
 	return err
+}
+
+const guestCheckBridgeTokenPython = `import hashlib, shlex, sys
+from pathlib import Path
+
+env_path = Path("/etc/workbench/ide-account.env")
+if not env_path.is_file() or env_path.is_symlink():
+    sys.exit(0)
+vals = {}
+for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    k, v = line.split("=", 1)
+    k = k.strip()
+    try:
+        parts = shlex.split(v)
+        v = parts[0] if len(parts) == 1 else v.strip().strip("'\"")
+    except ValueError:
+        v = v.strip().strip("'\"")
+    vals[k] = v
+pid = vals.get("IDE_PROVIDER_ID", "")
+tok = vals.get("ANTHROPIC_AUTH_TOKEN") or vals.get("ANTHROPIC_API_KEY") or ""
+if pid and tok:
+    digest = hashlib.sha256(tok.encode("utf-8")).hexdigest()
+    print(f"PROVIDER_MATCH {pid} {digest}")
+`
+
+func (s *Service) guestMatchesBridgeToken(ctx context.Context, providerID, token string) bool {
+	if s.deps.Guest == nil || providerID == "" || token == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(token))
+	wantLine := "PROVIDER_MATCH " + providerID + " " + hex.EncodeToString(sum[:])
+	qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out, err := s.deps.Guest.GuestQuick(qCtx, "/usr/bin/python3 -I -c "+shellescape.Quote(guestCheckBridgeTokenPython))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == wantLine {
+			return true
+		}
+	}
+	return false
 }
 
 const guestCheckStaleProviderScript = `if [ -r /etc/workbench/ide-account.env ] && grep -q '^IDE_PROVIDER_ID=' /etc/workbench/ide-account.env 2>/dev/null; then
@@ -1166,7 +1457,7 @@ func (s *Service) TestSaved(ctx context.Context, id string, override *ProviderTe
 		return res, err
 	}
 
-	// Persist last-test telemetry when testing the saved record as-is.
+	// Persist last-test telemetry and discovered model list when testing the saved record as-is.
 	if !isOverride {
 		testedAt := s.now().UTC().Format(time.RFC3339)
 		s.mu.Lock()
@@ -1176,6 +1467,9 @@ func (s *Service) TestSaved(ctx context.Context, id string, override *ProviderTe
 			cur.LastTestLatencyMs = res.LatencyMs
 			cur.LastTestMessage = res.Message
 			cur.LastTestedAt = testedAt
+			if res.OK && len(res.Models) > 0 {
+				cur.CachedModels = sanitizeCachedModels(res.Models)
+			}
 			nextState := s.state
 			nextProviders := append([]StoredProvider(nil), s.state.Providers...)
 			nextProviders[idx] = cur
@@ -1223,7 +1517,7 @@ func (s *Service) TestDraft(ctx context.Context, req ProviderTestRequest) (Provi
 		}
 	}
 
-	return runProviderProbe(ctx, probeInput{
+	res, err := runProviderProbe(ctx, probeInput{
 		BaseURL:        baseURL,
 		APIKey:         apiKey,
 		AuthMode:       authMode,
@@ -1235,6 +1529,23 @@ func (s *Service) TestDraft(ctx context.Context, req ProviderTestRequest) (Provi
 		IPLookup:       s.deps.IPLookup,
 		TLSConfig:      s.deps.TLSConfig,
 	})
+	if err == nil && res.OK && len(res.Models) > 0 {
+		if pid := strings.TrimSpace(req.ProviderID); pid != "" && ValidProviderID(pid) {
+			s.mu.Lock()
+			if idx, cur, exists := s.findProviderLocked(pid); exists && SameOrigin(baseURL, cur.BaseURL) {
+				cur.CachedModels = sanitizeCachedModels(res.Models)
+				nextState := s.state
+				nextProviders := append([]StoredProvider(nil), s.state.Providers...)
+				nextProviders[idx] = cur
+				nextState.Providers = nextProviders
+				if saveErr := saveStoreState(s.profile(), nextState); saveErr == nil {
+					s.state = nextState
+				}
+			}
+			s.mu.Unlock()
+		}
+	}
+	return res, err
 }
 
 func (s *Service) waitIDEHealthz(ctx context.Context, timeout time.Duration) {
@@ -1299,6 +1610,8 @@ func (s *Service) applyActiveBridgeLocked(ctx context.Context, provider StoredPr
 	s.guestSyncedID = provider.ID
 	s.guestSyncedToken = bridgeToken
 	s.guestSyncedDigest = providerSyncDigest(provider)
+	s.lastBridgeTokenByProvider[provider.ID] = bridgeToken
+	s.lastGuestDigestByProvider[provider.ID] = providerGuestDigest(provider)
 	s.mu.Unlock()
 
 	if notifyIDE && s.deps.IDE != nil {

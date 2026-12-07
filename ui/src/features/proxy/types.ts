@@ -78,6 +78,9 @@ export interface ProxySettingsStatus {
 
 export interface ProxySettingsProps {
   status: ProxySettingsStatus;
+  setupProxy?: boolean;
+  environmentBusy?: boolean;
+  onStartEnvironment?: () => void | Promise<void>;
   autoTimezone?: boolean;
   onApplied: () => unknown;
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;

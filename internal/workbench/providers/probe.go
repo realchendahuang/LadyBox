@@ -61,6 +61,7 @@ func messagesProbeURL(normalizedBase string) string {
 
 func applyProbeAuthHeaders(req *http.Request, authMode, apiKey string) {
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Anthropic/JS 0.39.0")
 	req.Header.Set("anthropic-version", "2023-06-01")
 	key := strings.TrimSpace(apiKey)
 	if key == "" {
@@ -333,9 +334,9 @@ func runProviderProbe(ctx context.Context, in probeInput) (ProviderTestResponse,
 					EffectiveRoute: routeGetter(),
 				}, nil
 			}
-			// If user did not specify a model yet and endpoint returned a structured 400
-			// (e.g. invalid_request_error for unknown fallback model), auth & reachability succeeded.
-			if resp.StatusCode == http.StatusBadRequest && usedFallbackModel && isStructuredAnthropicError(body) {
+			// If user did not specify a model yet and endpoint returned a structured 400/404
+			// (e.g. invalid_request_error / not_found_error for unknown fallback model), auth & reachability succeeded.
+			if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) && usedFallbackModel && isStructuredAnthropicError(body) {
 				return ProviderTestResponse{
 					OK:             true,
 					LatencyMs:      elapsed,

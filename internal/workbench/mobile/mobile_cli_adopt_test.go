@@ -1,10 +1,38 @@
 package mobile
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
+
+type fakeMobileProviderController struct {
+	info core.ActiveProviderInfo
+}
+
+func (f fakeMobileProviderController) ActiveProvider() core.ActiveProviderInfo { return f.info }
+func (f fakeMobileProviderController) EnsureActiveBridge(context.Context) error { return nil }
+func (f fakeMobileProviderController) DeactivateForAccountSwitch(context.Context) error {
+	return nil
+}
+
+func TestPrepareMobileLaunchBlockedWhenCustomProviderActive(t *testing.T) {
+	h := testServer(t)
+	h.runtime.SetReady(true)
+	h.svc.deps.Providers = fakeMobileProviderController{
+		info: core.ActiveProviderInfo{
+			Active: true,
+			ID:     "deepseek-1",
+			Name:   "DeepSeek",
+		},
+	}
+	_, _, _, err := h.svc.prepareMobileLaunch(&core.MobileRecord{Workspace: "/tmp"})
+	if err == nil || !strings.Contains(err.Error(), "自定义模型供应商") || !strings.Contains(err.Error(), "DeepSeek") {
+		t.Fatalf("expected prepareMobileLaunch to block when custom provider is active, got %v", err)
+	}
+}
 
 func TestAdoptedMobileTurns(t *testing.T) {
 	legacy := []core.MobileTurn{

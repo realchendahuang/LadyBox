@@ -146,7 +146,7 @@ describe("SafetyPanel & SafetyMessage", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "出口规则" }));
-    expect(onSettings).toHaveBeenCalledWith("network");
+    expect(onSettings).toHaveBeenCalledWith("network", "network.exitProbe");
 
     rerender(
       <SafetyPanel
@@ -219,5 +219,148 @@ describe("SafetyPanel & SafetyMessage", () => {
 
     rerenderShield(<EnvironmentShield healthy={false} />);
     expect(screen.getByRole("img", { name: "LadyBox 环境" })).toBeInTheDocument();
+  });
+
+  it("renders remedies and quick fix actions for failed critical and non-critical checks, and triggers restart after confirm", async () => {
+    mockApi.mockResolvedValue({});
+    const onSettings = vi.fn();
+    const onConfirm = vi.fn(async () => true);
+
+    render(
+      <SafetyPanel
+        status={makeSafetyStatus({
+          safety: {
+            gate: { mode: "closed" },
+            report: {
+              created_at: "2026-12-03T14:09:29+08:00",
+              checks: [
+                {
+                  id: "dns_transport",
+                  title: "DNS 与解析约束",
+                  state: "failed",
+                  critical: true,
+                  evidence: "隔离环境解析器指向环境外的地址（192.168.5.2）",
+                  remedy: "请点击「重启环境」自动清理旧网络配置并刷新隔离 DNS",
+                },
+                {
+                  id: "guest_settings",
+                  title: "系统时区与语言",
+                  state: "failed",
+                  critical: true,
+                  evidence: 'TZ 变量不一致（期望 "America/Los_Angeles"，实际 ""）',
+                  remedy:
+                    "请前往「设置 → 地区与语言」重新保存，或点击「重启环境」同步系统时区与语言",
+                },
+                {
+                  id: "third_party_reputation",
+                  title: "第三方 IP 信誉与运营商类型",
+                  state: "failed",
+                  critical: false,
+                  evidence: "检测到当前出口属于数据中心运营商",
+                  remedy: "建议更换为独享静态住宅出口节点",
+                },
+              ],
+            },
+          },
+        })}
+        onClose={vi.fn()}
+        onSettings={onSettings}
+        onOpenPage={vi.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    expect(screen.getByText(/请点击「重启环境」自动清理旧网络配置/)).toBeInTheDocument();
+    expect(screen.getByText(/建议更换为独享静态住宅出口节点/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "前往语言与时区" }));
+    expect(onSettings).toHaveBeenCalledWith("region", "region.autoTimezone");
+
+    fireEvent.click(screen.getByRole("button", { name: "切换节点 / 出口规则" }));
+    expect(onSettings).toHaveBeenCalledWith("network", "network.blockHostingAsn");
+
+    fireEvent.click(screen.getByRole("button", { name: "重启环境" }));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(mockApi).toHaveBeenCalledWith("/restart", {});
+    });
+  });
+
+  it("unifies overview and live checks inside one Safety Center modal with in-place tab switching", async () => {
+    mockApi.mockResolvedValue({});
+    const onSettings = vi.fn();
+    const onClose = vi.fn();
+    const armorReport = {
+      total_score: 88,
+      max_achievable_score: 96,
+      base_score: 60,
+      base_max_score: 60,
+      upgrade_score: 28,
+      upgrade_max_score: 36,
+      tier: "solid",
+      summary_tag: "US 机房 · America/Los_Angeles",
+      exit_ip: "198.51.100.8",
+      exit_country: "US",
+      exit_asn: "AS14061",
+      exit_class: "hosting",
+      block_hosting_asn: true,
+      timezone: "America/Los_Angeles",
+      browser_language: "en-US",
+      concurrent_sessions: 1,
+      generated_at: "2026-12-07T00:00:00Z",
+      base_modules: [
+        {
+          id: "airlock_protocol",
+          layer: "base",
+          title: "代理与协议隔离",
+          description: "零直连",
+          earned_points: 18,
+          max_points: 18,
+          status: "active",
+          evidence: "强制代理转发，UDP 与 IPv6 实测阻断",
+          action_route: "safety",
+        },
+      ],
+      upgrade_modules: [],
+      active_alerts: [
+        {
+          code: "hosting_exit_blocked",
+          severity: "high",
+          title: "当前机房出口已被「拦截机房 / VPN 出口」拦截",
+          detail: "当前出口已被规则拦截",
+          action_route: "proxy",
+          apply_action: "disable_hosting_shield",
+          apply_label: "关闭机房拦截",
+        },
+      ],
+    };
+
+    render(
+      <SafetyPanel
+        status={makeSafetyStatus()}
+        armorReport={armorReport}
+        onClose={onClose}
+        onSettings={onSettings}
+        onOpenPage={vi.fn()}
+        onConfirm={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(screen.getByRole("dialog", { name: "安全中心" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "防护总览" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("当前机房出口已被拦截")).toBeInTheDocument();
+
+    // Expanding a guarded base module and clicking 查看实测证据 switches tab in-place without closing modal
+    fireEvent.click(screen.getByRole("button", { name: /代理与协议隔离/ }));
+    fireEvent.click(screen.getByRole("button", { name: "查看实测证据" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: /实测清单/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("代理出口一致")).toBeInTheDocument();
+
+    // Switching back to 防护总览 and clicking 网络与代理 deep-links straight to network.blockHostingAsn
+    fireEvent.click(screen.getByRole("tab", { name: "防护总览" }));
+    fireEvent.click(screen.getByRole("button", { name: /网络与代理/ }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSettings).toHaveBeenCalledWith("network", "network.blockHostingAsn");
   });
 });

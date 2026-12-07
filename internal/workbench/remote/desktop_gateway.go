@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"runtime"
 	"sync"
 	"time"
 
@@ -184,7 +183,7 @@ func (d *DesktopGateway) Context() core.ClientContext {
 		DesktopGateway: true,
 		Mode:           "none",
 		ConnectionID:   generation,
-		ClientPlatform: runtime.GOOS,
+		ClientPlatform: "darwin",
 		State:          core.ConnectionState{State: "disconnected"},
 		Candidate:      pending.candidate(),
 	}
@@ -193,7 +192,7 @@ func (d *DesktopGateway) Context() core.ClientContext {
 	}
 	c.Mode, c.State = active.mode, active.state()
 	c.InstanceID = c.State.InstanceID
-	c.Name, c.ServerPlatform = "本机环境", runtime.GOOS
+	c.Name, c.ServerPlatform = "本机环境", "darwin"
 	if c.State.Manifest != nil {
 		c.ServerPlatform = c.State.Manifest.Platform
 	}

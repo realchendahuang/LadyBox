@@ -10,12 +10,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/notification"
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -48,6 +50,7 @@ type Switch struct {
 	camLock sync.RWMutex
 
 	writeLock sync.Mutex
+	txScratch [4 + 65536]byte
 
 	gateway VirtualDevice
 
@@ -127,6 +130,30 @@ func (e *Switch) tx(pkt *stack.PacketBuffer) error {
 	return e.txPkt(pkt)
 }
 
+const (
+	enobufsMaxRetries    = 10
+	enobufsPollTimeoutMs = 1
+	enobufsRetryBackoff  = 50 * time.Microsecond
+	txScratchHeaderSlack = 4
+)
+
+func waitConnWritable(raw net.Conn) {
+	if sc, ok := raw.(syscall.Conn); ok {
+		if rc, err := sc.SyscallConn(); err == nil && rc != nil {
+			polled := false
+			_ = rc.Control(func(fd uintptr) {
+				polled = true
+				fds := [1]unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+				_, _ = unix.Poll(fds[:], enobufsPollTimeoutMs)
+			})
+			if polled {
+				return
+			}
+		}
+	}
+	time.Sleep(enobufsRetryBackoff)
+}
+
 func (e *Switch) txPkt(pkt *stack.PacketBuffer) error {
 	e.writeLock.Lock()
 	defer e.writeLock.Unlock()
@@ -134,18 +161,43 @@ func (e *Switch) txPkt(pkt *stack.PacketBuffer) error {
 	e.connLock.Lock()
 	defer e.connLock.Unlock()
 
-	buf := pkt.ToView().AsSlice()
-	eth := header.Ethernet(buf)
-	dst := eth.DestinationAddress()
-	src := eth.SourceAddress()
-
 	size := pkt.Size()
 	if size < 0 {
 		return fmt.Errorf("packet size out of range")
 	}
-	if dst == header.EthernetBroadcastAddress {
+
+	var buf []byte
+	var framedInScratch bool
+	if size <= len(e.txScratch)-txScratchHeaderSlack {
+		vl, skip := pkt.AsViewList()
+		off := txScratchHeaderSlack
+		for v := vl.Front(); v != nil; v = v.Next() {
+			s := v.AsSlice()
+			if skip > 0 {
+				if skip >= len(s) {
+					skip -= len(s)
+					continue
+				}
+				s = s[skip:]
+				skip = 0
+			}
+			off += copy(e.txScratch[off:], s)
+		}
+		buf = e.txScratch[txScratchHeaderSlack:off]
+		framedInScratch = true
+	} else {
+		buf = pkt.ToView().AsSlice()
+	}
+	if len(buf) < header.EthernetMinimumSize {
+		return nil
+	}
+
+	dstRaw := buf[:header.EthernetAddressSize]
+	srcRaw := buf[header.EthernetAddressSize : 2*header.EthernetAddressSize]
+
+	if tcpip.LinkAddress(dstRaw) == header.EthernetBroadcastAddress {
 		e.camLock.RLock()
-		srcID, ok := e.cam[src]
+		srcID, ok := e.cam[tcpip.LinkAddress(srcRaw)]
 		if !ok {
 			srcID = -1
 		}
@@ -155,49 +207,73 @@ func (e *Switch) txPkt(pkt *stack.PacketBuffer) error {
 				continue
 			}
 
-			err := e.txBuf(id, conn, buf)
+			sent, err := e.txBuf(id, conn, buf, framedInScratch)
 			if err != nil {
 				return err
 			}
-
-			atomic.AddUint64(&e.Sent, uint64(size))
+			if sent {
+				atomic.AddUint64(&e.Sent, uint64(size))
+			}
 		}
 	} else {
 		e.camLock.RLock()
-		id, ok := e.cam[dst]
+		id, ok := e.cam[tcpip.LinkAddress(dstRaw)]
 		if !ok {
 			e.camLock.RUnlock()
 			return nil
 		}
 		e.camLock.RUnlock()
-		conn := e.conns[id]
-		err := e.txBuf(id, conn, buf)
+		conn, ok := e.conns[id]
+		if !ok {
+			return nil
+		}
+		sent, err := e.txBuf(id, conn, buf, framedInScratch)
 		if err != nil {
 			return err
 		}
-		atomic.AddUint64(&e.Sent, uint64(size))
+		if sent {
+			atomic.AddUint64(&e.Sent, uint64(size))
+		}
 	}
 	return nil
 }
 
-func (e *Switch) txBuf(id int, conn protocolConn, buf []byte) error {
+func (e *Switch) txBuf(id int, conn protocolConn, buf []byte, framedInScratch bool) (bool, error) {
+	out := buf
 	if conn.protocolImpl.Stream() {
-		size := conn.protocolImpl.(streamProtocol).Buf()
-		conn.protocolImpl.(streamProtocol).Write(size, len(buf))
-		buf = append(size, buf...)
+		sp := conn.protocolImpl.(streamProtocol)
+		size := sp.Buf()
+		sp.Write(size, len(buf))
+		if framedInScratch && len(size) <= txScratchHeaderSlack {
+			start := txScratchHeaderSlack - len(size)
+			copy(e.txScratch[start:txScratchHeaderSlack], size)
+			out = e.txScratch[start : txScratchHeaderSlack+len(buf)]
+		} else {
+			out = append(size, buf...)
+		}
 	}
-	for {
-		if _, err := conn.Write(buf); err != nil {
-			if errors.Is(err, syscall.ENOBUFS) {
-				// socket buffer can be full keep retrying sending the same data
-				// again until it works or we get a different error
-				// https://github.com/containers/gvisor-tap-vsock/issues/367
-				continue
+	maxRetries := enobufsMaxRetries
+	if r, ok := conn.Conn.(interface{ RetriesENOBUFS() bool }); ok && r.RetriesENOBUFS() {
+		maxRetries = 0
+	}
+	for attempt := 0; ; attempt++ {
+		n, err := conn.Write(out)
+		if err != nil {
+			if n == 0 && errors.Is(err, syscall.ENOBUFS) {
+				if attempt < maxRetries {
+					waitConnWritable(conn.Conn)
+					continue
+				}
+				// Transient socket buffer exhaustion: drop this single Ethernet frame
+				// rather than calling disconnect(), so TCP can retransmit without
+				// permanently severing the VM virtual NIC.
+				log.Debugf("dropping ethernet frame on connection %d after %d ENOBUFS retries", id, attempt)
+				return false, nil
 			}
 			e.disconnect(id, conn)
-			return err
+			return false, err
 		}
-		return nil
+		return true, nil
 	}
 }
 
@@ -290,15 +366,21 @@ func (e *Switch) rxBuf(_ context.Context, id int, buf []byte) {
 		return
 	}
 
-	e.camLock.Lock()
-	_, exists := e.cam[eth.SourceAddress()]
-	e.cam[eth.SourceAddress()] = id
-	e.camLock.Unlock()
+	srcAddr := eth.SourceAddress()
+	e.camLock.RLock()
+	curID, exists := e.cam[srcAddr]
+	e.camLock.RUnlock()
+	if !exists || curID != id {
+		e.camLock.Lock()
+		_, exists = e.cam[srcAddr]
+		e.cam[srcAddr] = id
+		e.camLock.Unlock()
+	}
 
 	if !exists && e.notificationSender != nil {
 		e.notificationSender.Send(types.NotificationMessage{
 			NotificationType: types.ConnectionEstablished,
-			MacAddress:       eth.SourceAddress().String(),
+			MacAddress:       srcAddr.String(),
 		})
 	}
 

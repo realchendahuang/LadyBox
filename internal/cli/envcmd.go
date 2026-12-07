@@ -229,7 +229,6 @@ func (e *app) warnUnignored(ctx context.Context, file string) {
 	if phys, err := filepath.EvalSymlinks(file); err == nil {
 		file = phys
 	}
-	// git prints C:/... on Windows, in either case for the drive.
 	rel, ok := paths.CutPrefix(filepath.ToSlash(file), filepath.ToSlash(top)+"/")
 	if !ok {
 		// A worktree elsewhere, an odd spelling: not something to lecture about.

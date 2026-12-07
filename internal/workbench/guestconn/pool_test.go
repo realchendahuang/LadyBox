@@ -2,18 +2,23 @@ package guestconn
 
 import (
 	"context"
+	"bufio"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -173,5 +178,179 @@ func TestPoolMultiplexesMultipleTCPStreamsOverSingleSSHConnection(t *testing.T) 
 
 	if got := handshakes.Load(); got != 1 {
 		t.Fatalf("expected 1 multiplexed SSH handshake across 5 streams, got %d", got)
+	}
+}
+
+func TestPoolDialVsockPTYViaHASock(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-gcpty-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	haSock := filepath.Join(dir, vzengine.HostAgentSock)
+	ln, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/vsock/connect" || r.URL.Query().Get("port") != fmt.Sprintf("%d", vzengine.VsockPortPTY) {
+				http.Error(w, "unexpected endpoint", http.StatusBadRequest)
+				return
+			}
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+			if err := rw.Flush(); err != nil {
+				_ = conn.Close()
+				return
+			}
+			go func() {
+				_ = guestd.ServePTYConn(context.Background(), conn)
+			}()
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	cfgPath := filepath.Join(dir, vzengine.SSHConfig)
+	pool := NewPool(func() string { return cfgPath })
+	defer pool.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ptyConn, err := pool.DialVsockPTY(ctx, guestd.PTYStartRequest{
+		Command: []string{"/bin/sh", "-c", "printf 'hello-vsock-pty\\n'; exit 0"},
+		Cols:    100,
+		Rows:    30,
+	})
+	if err != nil {
+		t.Fatalf("DialVsockPTY failed: %v", err)
+	}
+	defer ptyConn.Close()
+
+	out, err := io.ReadAll(ptyConn)
+	if err != nil {
+		t.Fatalf("read pty output: %v", err)
+	}
+	if !strings.Contains(string(out), "hello-vsock-pty") {
+		t.Fatalf("unexpected pty output: %q", string(out))
+	}
+	code, err := ptyConn.Wait()
+	if err != nil || code != 0 {
+		t.Fatalf("pty Wait() = (%d, %v), want (0, nil)", code, err)
+	}
+}
+
+func TestPoolDialTCPDoesNotFallbackToSSHOnGuestVsockTargetRefused(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-gcvsock-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	echoLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			c, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}(c)
+		}
+	}()
+
+	sshAddr, keyPath, handshakes := startMockSSHServer(t, echoLn.Addr().String())
+	host, port, _ := net.SplitHostPort(sshAddr)
+	cfgPath := filepath.Join(dir, vzengine.SSHConfig)
+	cfgText := fmt.Sprintf("Host lima-test\n  HostName %s\n  Port %s\n  User devuser\n  IdentityFile %q\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n", host, port, keyPath)
+	if err := os.WriteFile(cfgPath, []byte(cfgText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var rejectPort9002 atomic.Bool
+	haSock := filepath.Join(dir, vzengine.HostAgentSock)
+	ln, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/vsock/connect" || r.URL.Query().Get("port") != fmt.Sprintf("%d", vzengine.VsockPortDial) {
+				http.Error(w, "unexpected endpoint", http.StatusBadRequest)
+				return
+			}
+			if rejectPort9002.Load() {
+				http.Error(w, "vsock listener unavailable", http.StatusBadGateway)
+				return
+			}
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+			_ = rw.Flush()
+			go func() {
+				defer conn.Close()
+				br := bufio.NewReader(conn)
+				target, _ := br.ReadString('\n')
+				target = strings.TrimSpace(target)
+				_, _ = io.WriteString(conn, fmt.Sprintf("ERR dial tcp %s: connect: connection refused\n", target))
+			}()
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	pool := NewPool(func() string { return cfgPath })
+	defer pool.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	// 1. Guest ws-sessiond answered over AF_VSOCK:9002 with "ERR ... connection refused":
+	//    DialTCP MUST fail fast without dialing multiplexed SSH or starting runKeepalive.
+	_, err = pool.DialTCP(ctx, "127.0.0.1:18443")
+	if err == nil || !strings.Contains(err.Error(), "guest vsock dial 127.0.0.1:18443 failed: ERR ") {
+		t.Fatalf("expected guest vsock target refusal error, got %v", err)
+	}
+	if got := handshakes.Load(); got != 0 {
+		t.Fatalf("expected 0 SSH handshakes when AF_VSOCK:9002 reported target ECONNREFUSED, got %d", got)
+	}
+
+	// 2. When AF_VSOCK:9002 itself is unavailable (502), DialTCP still falls back cleanly to SSH.
+	rejectPort9002.Store(true)
+	conn, err := pool.DialTCP(ctx, "127.0.0.1:18500")
+	if err != nil {
+		t.Fatalf("expected SSH fallback when vsock port 9002 is unavailable, got %v", err)
+	}
+	_ = conn.Close()
+	if got := handshakes.Load(); got != 1 {
+		t.Fatalf("expected 1 SSH handshake on vsock-unavailable fallback, got %d", got)
 	}
 }

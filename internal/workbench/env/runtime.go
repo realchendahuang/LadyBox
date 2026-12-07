@@ -1,6 +1,7 @@
 package env
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +23,8 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
-	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/guestconn"
@@ -72,9 +74,12 @@ type Deps struct {
 	Auth      core.AuthProvider
 
 	OnBeforeStop            func()
+	OnAttached              func(ctx context.Context)
 	OnAppearanceSaved       func(ctx context.Context, variant, colorTheme string, colors map[string]string)
+	HasActiveIDESessions    func() bool
 	DiagnosticRuntimeExtras func() map[string]any
 	Shutdown                func()
+	SSHRunner               func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd
 }
 
 // Service owns workbench environment lifecycle, VM control, settings,
@@ -98,8 +103,9 @@ type Service struct {
 	controlPublished    bool
 	identity            core.ControllerIdentity
 
-	preferences          core.Preferences
-	jobs                 jobManager
+	preferences           core.Preferences
+	idleSuspendConfigured bool
+	jobs                  jobManager
 	ready                bool
 	closing              bool
 	guestManifest        *cage.GuestManifest
@@ -114,6 +120,7 @@ type Service struct {
 	guestdRPC      guestdSession
 	sshPool        *guestconn.Pool
 	cache          *cacheMaintenance
+	idle           idleSuspendController
 
 	networkMonitorDone      chan struct{}
 	projectOperationWaiters int
@@ -122,6 +129,7 @@ type Service struct {
 	monitors                *errgroup.Group
 	bgTasks                 errgroup.Group
 	activityCount           int
+	passiveActivityCount    int
 	activityIdle            chan struct{}
 	closeOnce               sync.Once
 	closeErr                error
@@ -132,9 +140,14 @@ type Service struct {
 	diagnosticWindow time.Time
 	diagnosticCount  int
 
+	lastBrowserAuditAt       time.Time
+	idleBrowserAuditInterval time.Duration
+
 	// Unexported test seams; nil in production.
-	attachHook  func() error
-	runCageHook func(...string) error
+	attachHook       func() error
+	runCageHook      func(...string) error
+	sshRunner        func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd
+	workUserOverride *string
 }
 
 // New constructs a Service from Deps with loaded or default preferences.
@@ -165,6 +178,7 @@ func New(deps Deps) *Service {
 		onChange: s.publishStatus,
 	}
 	s.cache = &cacheMaintenance{execute: s.runCacheMaintenance}
+	s.idle.initFromEnv()
 	s.sshPool = guestconn.NewPool(func() string {
 		dir := s.InstanceDir()
 		if dir == "" {
@@ -177,52 +191,79 @@ func New(deps Deps) *Service {
 }
 
 func defaultPreferences() core.Preferences {
+	notifyWaiting := true
+	notifyCompleted := true
 	return core.Preferences{
-		Keyboard:        defaultKeyboard(),
-		AutoTimezone:    true,
-		BalancedDisplay: true,
+		Keyboard:                core.DefaultKeyboard(),
+		AutoTimezone:            true,
+		BalancedDisplay:         true,
+		QuitBehavior:            "ask",
+		NotifyWaitingPermission: &notifyWaiting,
+		NotifyCompleted:         &notifyCompleted,
+		DefaultIdeMode:          "pure",
 	}
 }
 
-func loadPreferencesTolerant(profile string) (core.Preferences, error) {
+func loadPreferencesTolerantWithMeta(profile string) (core.Preferences, bool, error) {
 	defaults := defaultPreferences()
 	if profile == "" {
-		return defaults, nil
+		return defaults, false, nil
 	}
 	path := filepath.Join(profile, "workbench.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return defaults, nil
+		return defaults, false, nil
 	}
 	if err != nil {
-		return defaults, err
+		return defaults, false, err
 	}
 	if cage.IsEmptyJSON(data) {
 		_, _ = cage.QuarantineCorruptJSON(path)
-		return defaults, nil
+		return defaults, false, nil
 	}
-	var saved core.Preferences
-	// Preserve newer defaults when reading an older workbench.json missing them.
-	saved.AutoTimezone = true
+	saved := defaultPreferences()
+	// Preserve older default where balanced_display was omitted -> false.
 	saved.BalancedDisplay = false
 	if err := json.Unmarshal(data, &saved); err != nil {
 		if cage.IsCorruptJSON(err) {
 			_, _ = cage.QuarantineCorruptJSON(path)
 		}
-		return defaults, nil
+		return defaults, false, nil
+	}
+	var rawFields map[string]json.RawMessage
+	idleConfigured := false
+	if json.Unmarshal(data, &rawFields) == nil {
+		_, idleConfigured = rawFields["idle_suspend_minutes"]
 	}
 	if saved.Keyboard == "" {
-		saved.Keyboard = defaultKeyboard()
+		saved.Keyboard = core.DefaultKeyboard()
 	}
-	return saved, nil
+	if saved.IdleSuspendMinutes < 0 {
+		saved.IdleSuspendMinutes = 0
+	} else if saved.IdleSuspendMinutes > maxIdleSuspendMinutes {
+		saved.IdleSuspendMinutes = maxIdleSuspendMinutes
+	}
+	saved.QuitBehavior = saved.EffectiveQuitBehavior()
+	saved.DefaultIdeMode = saved.EffectiveDefaultIdeMode()
+	nw := saved.EffectiveNotifyWaitingPermission()
+	nc := saved.EffectiveNotifyCompleted()
+	saved.NotifyWaitingPermission = &nw
+	saved.NotifyCompleted = &nc
+	return saved, idleConfigured, nil
+}
+
+func loadPreferencesTolerant(profile string) (core.Preferences, error) {
+	saved, _, err := loadPreferencesTolerantWithMeta(profile)
+	return saved, err
 }
 
 func (s *Service) loadInitialPreferences() {
 	if s.profile == "" {
 		return
 	}
-	if saved, err := loadPreferencesTolerant(s.profile); err == nil {
+	if saved, idleConfigured, err := loadPreferencesTolerantWithMeta(s.profile); err == nil {
 		s.preferences = saved
+		s.idleSuspendConfigured = idleConfigured
 	}
 }
 
@@ -300,6 +341,9 @@ func (s *Service) IsReady() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.re
 func (s *Service) SetReady(ready bool) {
 	s.mu.Lock()
 	s.ready = ready
+	if !ready {
+		s.lastBrowserAuditAt = time.Time{}
+	}
 	s.mu.Unlock()
 	s.publishStatus()
 }
@@ -317,7 +361,12 @@ func (s *Service) SetProfilePaths(profile, configPath, exe string) {
 	s.exe = exe
 	s.mu.Unlock()
 }
-func (s *Service) SetPreferences(p core.Preferences) { s.mu.Lock(); s.preferences = p; s.mu.Unlock() }
+func (s *Service) SetPreferences(p core.Preferences) {
+	s.mu.Lock()
+	s.preferences = p
+	s.mu.Unlock()
+	s.idle.signal()
+}
 func (s *Service) SetCredentials(c core.GuestCredentials) {
 	s.mu.Lock()
 	s.credentials = c
@@ -480,7 +529,17 @@ func (s *Service) SSHCommandWithForwarding(ctx context.Context, args ...string) 
 	return s.sshCommandOptions(ctx, true, args...)
 }
 
+func (s *Service) hasCustomSSHRunner() bool {
+	return s != nil && (s.sshRunner != nil || s.deps.SSHRunner != nil)
+}
+
 func (s *Service) sshCommandOptions(ctx context.Context, maintenance bool, args ...string) *exec.Cmd {
+	if s.sshRunner != nil {
+		return s.sshRunner(ctx, maintenance, args...)
+	}
+	if s.deps.SSHRunner != nil {
+		return s.deps.SSHRunner(ctx, maintenance, args...)
+	}
 	cfg := filepath.Join(s.InstanceDir(), "ssh.config")
 	base := []string{"-q", "-e", "none", "-F", cfg, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PermitLocalCommand=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-o", "ForwardAgent=no", "-o", "IdentityAgent=none", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none"}
 	if maintenance {
@@ -493,8 +552,172 @@ func (s *Service) sshCommandOptions(ctx context.Context, maintenance bool, args 
 	base = append(base, args...)
 	cmd := exec.CommandContext(ctx, core.SSHExecutable(), base...)
 	cmd.Env = core.SSHEnvironment()
-	host.HideCommandWindow(cmd)
 	return cmd
+}
+
+type guestControlExitError struct {
+	code int
+}
+
+func (e *guestControlExitError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
+}
+
+func (e *guestControlExitError) ExitCode() int {
+	return e.code
+}
+
+func readSSHConfigUser(configPath string) string {
+	f, err := os.Open(configPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		idx := strings.IndexAny(line, " \t=")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:idx])
+		if !strings.EqualFold(key, "user") {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimLeft(line[idx:], " \t="))
+		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
+		if val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func (s *Service) resolveGuestWorkUser() string {
+	if s == nil {
+		return ""
+	}
+	if s.workUserOverride != nil {
+		u := strings.TrimSpace(*s.workUserOverride)
+		if u == "root" {
+			return ""
+		}
+		return u
+	}
+	instDir := strings.TrimSpace(s.InstanceDir())
+	hasVZCfg := false
+	if instDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(instDir, "vz.json")); err == nil {
+			hasVZCfg = true
+			var vzSpec struct {
+				WorkUser string `json:"work_user"`
+			}
+			if json.Unmarshal(raw, &vzSpec) == nil {
+				if u := strings.TrimSpace(vzSpec.WorkUser); u != "" && u != "root" {
+					return u
+				}
+			}
+		}
+		if u := readSSHConfigUser(filepath.Join(instDir, "ssh.config")); u != "" && u != "root" {
+			return u
+		}
+	}
+	if s.profile != "" {
+		gp, err := guestprofile.Load(s.profile)
+		if err != nil {
+			return ""
+		}
+		if gp != nil {
+			if u := strings.TrimSpace(gp.Username); u != "" && u != "root" {
+				return u
+			}
+		}
+		if hasVZCfg {
+			return "devuser"
+		}
+		if instDir != "" {
+			if _, err := os.Stat(filepath.Join(instDir, "ha.sock")); err == nil {
+				return "devuser"
+			}
+		}
+	}
+	return ""
+}
+
+func guestControlExecTimeoutSec(ctx context.Context) int {
+	timeoutSec := 300
+	if dl, ok := ctx.Deadline(); ok {
+		rem := int(time.Until(dl).Seconds()) + 2
+		if rem < 1 {
+			rem = 1
+		}
+		if rem > 3600 {
+			rem = 3600
+		}
+		timeoutSec = rem
+	}
+	return timeoutSec
+}
+
+func (s *Service) tryGuestControlViaVsock(ctx context.Context, workUser, script, diagnosticSource string, maxBytes int64) ([]byte, bool, error) {
+	if s == nil || s.sshPool == nil || s.hasCustomSSHRunner() || workUser == "" || workUser == "root" {
+		return nil, false, nil
+	}
+	const maxVsockStdoutCeiling int64 = 16 << 20
+	if maxBytes+1 > maxVsockStdoutCeiling {
+		return nil, false, nil
+	}
+	client, caps, release, ok := s.guestdRPC.acquireVsockClient(ctx, s.sshPool)
+	if !ok {
+		return nil, false, nil
+	}
+	if !slices.Contains(caps, guestd.CapExecV2) {
+		release()
+		return nil, false, nil
+	}
+
+	var res guestd.ExecResult
+	callErr := client.Call(ctx, "exec", guestd.ExecRequest{
+		User:       workUser,
+		Cmd:        []string{"/bin/bash", "--noprofile", "--norc", "-c", script},
+		TimeoutSec: guestControlExecTimeoutSec(ctx),
+		MaxStdout:  int(maxBytes + 1),
+	}, &res)
+	alive := client.Alive()
+	release()
+
+	if callErr != nil {
+		if !alive {
+			s.guestdRPC.close()
+		}
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if !alive || strings.Contains(callErr.Error(), "unknown method") {
+			return nil, false, nil
+		}
+		return nil, true, callErr
+	}
+
+	if diagnosticSource != "" && len(res.Stderr) > 0 {
+		var stderr core.FileControlStderr
+		_, _ = stderr.Write(res.Stderr)
+		if out := stderr.String(); out != "" {
+			_ = s.store().Record("warn", diagnosticSource, "guest control stderr: "+out)
+		}
+	}
+	if int64(len(res.Stdout)) > maxBytes {
+		return nil, true, errors.New("guest control response exceeded its limit")
+	}
+	if res.Code != 0 {
+		return nil, true, &guestControlExitError{code: res.Code}
+	}
+	return res.Stdout, true, nil
 }
 
 // DialGuestTCP opens a direct-tcpip stream into the guest VM over the shared
@@ -529,6 +752,13 @@ func (s *Service) GuestControlWithLimit(ctx context.Context, script, diagnosticS
 func (s *Service) guestControlWithLimit(ctx context.Context, script, diagnosticSource string, maxBytes int64) ([]byte, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultGuestControlLimit
+	}
+	if !s.hasCustomSSHRunner() {
+		if workUser := s.resolveGuestWorkUser(); workUser != "" {
+			if out, handled, err := s.tryGuestControlViaVsock(ctx, workUser, script, diagnosticSource, maxBytes); handled {
+				return out, err
+			}
+		}
 	}
 	// SSH enters the user's default shell. Run control scripts in Bash so
 	// zsh initialization cannot change their redirection or error behavior.
@@ -572,49 +802,65 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	if err != nil {
 		return false, false
 	}
-	data, err := os.ReadFile(filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, workspace), "lima.yaml"))
-	if err != nil {
-		return false, false
+	instDir := filepath.Join(s.profile, "state", "lima", cage.InstanceName(s.profile, workspace))
+	type mountEntry struct {
+		Location   string `yaml:"location" json:"location"`
+		MountPoint string `yaml:"mountPoint" json:"mountPoint"`
+		Writable   bool   `yaml:"writable" json:"writable"`
 	}
-	var spec struct {
-		Mounts []struct {
-			Location   string `yaml:"location"`
-			MountPoint string `yaml:"mountPoint"`
-			Writable   bool   `yaml:"writable"`
-			SSHFS      struct {
-				Driver string `yaml:"sftpDriver"`
-			} `yaml:"sshfs"`
-		} `yaml:"mounts"`
-		Networks  []any  `yaml:"networks"`
-		MountType string `yaml:"mountType"`
+	var mounts []mountEntry
+	var mountType string
+	netConfined := true
+
+	if data, err := os.ReadFile(filepath.Join(instDir, "vz.json")); err == nil {
+		var vzSpec struct {
+			Mounts    []mountEntry `json:"mounts"`
+			MountType string       `json:"mount_type"`
+		}
+		if json.Unmarshal(data, &vzSpec) != nil {
+			return false, false
+		}
+		mounts = vzSpec.Mounts
+		mountType = vzSpec.MountType
+		if mountType == "" {
+			mountType = "virtiofs"
+		}
+		netConfined = true
+	} else {
+		data, err := os.ReadFile(filepath.Join(instDir, "lima.yaml"))
+		if err != nil {
+			return false, false
+		}
+		var spec struct {
+			Mounts    []mountEntry `yaml:"mounts"`
+			Networks  []any        `yaml:"networks"`
+			MountType string       `yaml:"mountType"`
+		}
+		if yaml.Unmarshal(data, &spec) != nil {
+			return false, false
+		}
+		mounts = spec.Mounts
+		mountType = spec.MountType
+		netConfined = len(spec.Networks) == 0
 	}
-	if yaml.Unmarshal(data, &spec) != nil {
-		return false, false
-	}
-	netConfined := len(spec.Networks) == 0
-	if len(spec.Mounts) == 0 {
+	if len(mounts) == 0 {
 		return false, netConfined
 	}
 	workHome := "/home/devuser"
 	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
 		workHome = gp.WorkHomePath()
 	}
-	if spec.MountType == "reverse-sshfs" {
-		m := spec.Mounts[0]
-		shares := len(spec.Mounts) == 1 && hostPathsMatch(m.Location, workspace) && guestPrimaryPathsMatch(m.MountPoint, workspace, workHome) && m.Writable && m.SSHFS.Driver == "builtin"
-		return shares, netConfined
-	}
-	if spec.MountType != "virtiofs" {
+	if mountType != "virtiofs" {
 		return false, netConfined
 	}
-	primary := spec.Mounts[0]
+	primary := mounts[0]
 	if !hostPathsMatch(primary.Location, workspace) || !guestPrimaryPathsMatch(primary.MountPoint, workspace, workHome) || !primary.Writable {
 		return false, netConfined
 	}
 	allowed := s.authorizedProjectLocations()
 	seenLoc := map[string]struct{}{paths.Host(primary.Location): {}}
 	seenMP := map[string]struct{}{primary.MountPoint: {}}
-	for _, m := range spec.Mounts[1:] {
+	for _, m := range mounts[1:] {
 		if m.Location == "" || m.MountPoint == "" || !m.Writable {
 			return false, netConfined
 		}
@@ -635,13 +881,23 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 }
 
 // GuestWorkspaceDir returns the primary workspace path inside the guest VM.
-// New VMs mount it at <workHome>/Workspace; existing legacy VMs fall back to their recorded lima.yaml mountPoint.
+// New VMs mount it at <workHome>/Workspace; existing legacy VMs fall back to their recorded vz.json / lima.yaml mountPoint.
 func (s *Service) GuestWorkspaceDir() string {
 	workHome := "/home/devuser"
 	if gp, err := guestprofile.Load(s.profile); err == nil && gp != nil {
 		workHome = gp.WorkHomePath()
 	}
 	redacted := strings.TrimRight(workHome, "/") + "/Workspace"
+	if data, err := os.ReadFile(filepath.Join(s.InstanceDir(), "vz.json")); err == nil {
+		var vzSpec struct {
+			Mounts []struct {
+				MountPoint string `json:"mountPoint"`
+			} `json:"mounts"`
+		}
+		if json.Unmarshal(data, &vzSpec) == nil && len(vzSpec.Mounts) > 0 && vzSpec.Mounts[0].MountPoint != "" {
+			return vzSpec.Mounts[0].MountPoint
+		}
+	}
 	if data, err := os.ReadFile(filepath.Join(s.InstanceDir(), "lima.yaml")); err == nil {
 		var spec struct {
 			Mounts []struct {
@@ -675,7 +931,7 @@ func (s *Service) authorizedProjectLocations() []string {
 			list = append(list, ws)
 		}
 	}
-	// VirtioFS shares removed while the VM is running remain listed in lima.yaml
+	// VirtioFS shares removed while the VM is running remain listed in vz.json
 	// until the next VM restart; accept pending_revoke entries here so removing a
 	// project does not immediately trip InspectVMLayout and sever networking.
 	list = append(list, saved.PendingRevoke...)
@@ -763,6 +1019,19 @@ func matchAuthorizedProjectMount(location, mountPoint, workHome string, allowed 
 	return false
 }
 
+func (s *Service) isHostBrowserMode() bool {
+	if s == nil {
+		return false
+	}
+	if s.deps.Browser != nil {
+		if hb, ok := s.deps.Browser.(core.HostBrowserProvider); ok {
+			return hb.IsHostBrowserMode()
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("CAGE_HOST_BROWSER_MODE")), "electron") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_MODE")), "electron")
+}
+
 // Attach connects or refreshes host-side credentials, guest browser health, and shares.
 func (s *Service) Attach() error {
 	if err := s.RequireStorageReady(); err != nil {
@@ -782,7 +1051,7 @@ func (s *Service) Attach() error {
 	if err != nil {
 		return errors.New("环境尚未准备好")
 	}
-	credentials, manifest, err := parseGuestConnection(b)
+	credentials, manifest, err := parseGuestConnectionForMode(b, s.isHostBrowserMode())
 	s.mu.Lock()
 	s.guestManifest = manifest
 	s.guestUpdateRequired = errors.Is(err, core.ErrGuestUpdateRequired)
@@ -821,6 +1090,7 @@ func (s *Service) Attach() error {
 	s.mu.Lock()
 	s.credentials = credentials
 	s.ready = true
+	s.lastBrowserAuditAt = s.monitorNow()
 	s.mu.Unlock()
 	if s.deps.Projects != nil {
 		s.deps.Projects.RestoreProjectShares()
@@ -833,8 +1103,67 @@ func (s *Service) Attach() error {
 	if s.deps.Display != nil {
 		s.deps.Display.BackgroundBrowserViews()
 	}
+	if s.deps.OnAttached != nil {
+		syncCtx, syncCancel := context.WithTimeout(s.LifetimeContext(), 8*time.Second)
+		s.deps.OnAttached(syncCtx)
+		syncCancel()
+	}
 	s.publishStatus()
 	return nil
+}
+
+const defaultIdleBrowserAuditInterval = 30 * time.Second
+
+func (s *Service) monitorNow() time.Time {
+	return s.idle.now()
+}
+
+func (s *Service) browserAuditDue(now time.Time) bool {
+	if s.hasActiveBrowserViews() {
+		return true
+	}
+	s.mu.Lock()
+	last := s.lastBrowserAuditAt
+	interval := s.idleBrowserAuditInterval
+	s.mu.Unlock()
+	if interval <= 0 {
+		interval = defaultIdleBrowserAuditInterval
+	}
+	return last.IsZero() || now.Sub(last) >= interval
+}
+
+func (s *Service) runUnderMonitorOpLock(fn func()) bool {
+	s.mu.Lock()
+	if s.projectOperationWaiters > 0 || s.Busy() || !s.op.TryLock() {
+		s.mu.Unlock()
+		return false
+	}
+	done := make(chan struct{})
+	s.networkMonitorDone = done
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.op.Unlock()
+		close(done)
+		if s.networkMonitorDone == done {
+			s.networkMonitorDone = nil
+		}
+		s.mu.Unlock()
+	}()
+	fn()
+	return true
+}
+
+func (s *Service) attachUnderOpLock() bool {
+	return s.runUnderMonitorOpLock(func() {
+		if s.attachHook != nil {
+			if err := s.attachHook(); err == nil {
+				s.SetReady(true)
+			}
+			return
+		}
+		_ = s.Attach()
+	})
 }
 
 func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {
@@ -846,13 +1175,36 @@ func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {
 	wasReady := s.ready
 	s.mu.Unlock()
 	if !wasReady {
-		_ = s.Attach()
+		if s.attachHook == nil && !s.IsVMRunning() {
+			timing.result = "vm_stopped"
+			return false
+		}
+		if !s.attachUnderOpLock() {
+			if s.Busy() {
+				timing.result = "job_running"
+			} else {
+				timing.result = "operation_lock_busy"
+			}
+			return false
+		}
 	} else if s.deps.Browser != nil {
-		checkCtx, cancel := s.ControlContext()
-		_, err := s.deps.Browser.Audit(checkCtx)
-		cancel()
-		if err != nil {
-			s.SetReady(false)
+		now := s.monitorNow()
+		if s.browserAuditDue(now) {
+			checkCtx, cancel := s.ControlContext()
+			_, err := s.deps.Browser.Audit(checkCtx)
+			cancel()
+			if err != nil {
+				if !s.Busy() && s.op.TryLock() {
+					if !s.Busy() {
+						s.SetReady(false)
+					}
+					s.op.Unlock()
+				}
+			} else {
+				s.mu.Lock()
+				s.lastBrowserAuditAt = s.monitorNow()
+				s.mu.Unlock()
+			}
 		}
 	}
 	timing.stage("environment_health")
@@ -877,7 +1229,6 @@ func (s *Service) runCage(args ...string) error {
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, s.exe, args...)
-	host.HideCommandWindow(cmd)
 	cmd.Dir = s.EnvironmentDir()
 	if cmd.Dir == "" {
 		cmd.Dir = s.profile
@@ -894,6 +1245,9 @@ func (s *Service) runCage(args ...string) error {
 	if len(args) == 1 && args[0] == "setup" {
 		cmd.Env = append(cmd.Env, "CAGE_SETUP_PROGRESS=1")
 	}
+	if s.isHostBrowserMode() {
+		cmd.Env = append(cmd.Env, "CAGE_HEADLESS_VM=1")
+	}
 	cmd.Env = append(cmd.Env, cage.JobEnv+"="+execution.id)
 	cmd.Stdout, cmd.Stderr = execution, execution
 	if err := cmd.Run(); err != nil {
@@ -907,12 +1261,6 @@ func (s *Service) runCage(args ...string) error {
 		snap := s.jobs.snapshot()
 		if p := snap.SetupProgress; p != nil && p.Label != "" {
 			action = strings.TrimPrefix(p.Label, "正在")
-		}
-		// CLI failures can include the original QEMU stderr before a generic footer.
-		for _, line := range strings.Split(snap.Log, "\n") {
-			if _, reason, ok := strings.Cut(line, "Error: QEMU 启动失败："); ok {
-				return fmt.Errorf("%s失败：%s。已有项目与个人数据已保留，仍无法启动时请在设置中导出诊断包。", action, reason)
-			}
 		}
 		if packageErr := packageInstallFailure(s.log, action, errors.Join(ctx.Err(), err), snap.Log); packageErr != nil {
 			return packageErr

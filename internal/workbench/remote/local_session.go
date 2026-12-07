@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -50,7 +51,7 @@ func LocalSession(ctx context.Context, origin string, manifest core.PublicManife
 				return nil, errors.New("本机服务地址已改变")
 			}
 			conn, err := dial.DialContext(ctx, "tcp4", endpoint)
-			if errors.Is(err, connectionRefused) {
+			if errors.Is(err, syscall.ECONNREFUSED) {
 				cancel()
 			}
 			return conn, err

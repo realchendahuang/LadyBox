@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -101,8 +100,8 @@ func (s *Service) RemoteManifest(c *gin.Context) {
 		APIProtocol: core.RemoteAPIProtocol,
 		InstanceID:  s.instanceID(),
 		Version:     version.Version,
-		Platform:    runtime.GOOS,
-		Runtime:     "lima",
+		Platform:    "darwin",
+		Runtime:     "vz",
 		Origin:      s.origin(),
 		Capabilities: map[string]bool{
 			"projects_browse": true,

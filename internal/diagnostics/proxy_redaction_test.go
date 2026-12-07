@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +48,10 @@ func TestRedactProxyAddresses(t *testing.T) {
 		{"max_token=4096 has_password=false token_count=42", "max_token=4096 has_password=false token_count=42"},
 		{`{"auth":"secret-val","token":"tok-val","oauth":true}`, `{"auth":[redacted],"token":[redacted],"oauth":true}`},
 		{"token=secret1,password=secret2;auth_token=secret3", "token=[redacted],password=[redacted];auth_token=[redacted]"},
+		{`LC_ALL 不一致（期望 "en_US.UTF-8"，实际 ""）`, `LC_ALL 不一致（期望 "en_US.UTF-8"，实际 ""）`},
+		{"locales zh_CN.UTF-8 ja_JP.UTF-8 fil_PH.UTF-8 C.UTF-8 POSIX.UTF-8 proxy.utf secret-node.utf", "locales zh_CN.UTF-8 ja_JP.UTF-8 fil_PH.UTF-8 C.UTF-8 POSIX.UTF-8 [host] [host]"},
+		{"GET /callback?code=oauth-secret-code-123&state=pkce-state-456", "GET /callback?code=[redacted]&state=[redacted]"},
+		{"sessionKey=claude-web-session-secret cf_clearance=cf-clearance-tok", "sessionKey=[redacted] cf_clearance=[redacted]"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			got := Redact(tc.input)
@@ -171,9 +174,6 @@ func TestExportRedactsLegacyProxyMessages(t *testing.T) {
 }
 
 func TestGuestRunnerRedactsProxyAddresses(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("guest runner executes on Linux; POSIX shell fixture")
-	}
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv unavailable")
 	}
@@ -250,6 +250,8 @@ func TestRedactJSONPreservesNumericMetricsAndRedactsSecrets(t *testing.T) {
   "custom_api_key": 111222,
   "string_token_count": "leaked-string-secret",
   "api_key": "sk-secretkey12345678",
+  "sessionKey": "claude-session-cookie-val",
+  "cf_clearance": "cf-clearance-val",
   "note": "{\"oauth\": true, \"max_token\": 4096, \"auth\": \"inline-secret\"}"
 }`
 	out := RedactJSON([]byte(input))
@@ -263,7 +265,7 @@ func TestRedactJSONPreservesNumericMetricsAndRedactsSecrets(t *testing.T) {
 	if parsed["token_count"] != float64(42) || parsed["max_tokens"] != float64(8192) || parsed["providers_with_secret_count"] != float64(3) || parsed["token_latency_ms"] != 12.5 {
 		t.Fatalf("safe numeric metrics were unexpectedly redacted: %+v", parsed)
 	}
-	for _, secretKey := range []string{"password", "token", "otp_token", "custom_api_key", "string_token_count", "api_key"} {
+	for _, secretKey := range []string{"password", "token", "otp_token", "custom_api_key", "string_token_count", "api_key", "sessionKey", "cf_clearance"} {
 		if parsed[secretKey] != "[redacted]" {
 			t.Fatalf("sensitive field %q was not redacted: got %#v", secretKey, parsed[secretKey])
 		}

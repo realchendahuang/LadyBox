@@ -25,6 +25,8 @@ export interface WorkspaceTab {
   closed?: boolean;
   native_window?: boolean;
   login?: boolean;
+  loading?: boolean;
+  favicon?: string;
   document?: string;
   claude_account_id?: string;
   claude_account_source?: string;
@@ -70,6 +72,9 @@ export interface BrowserSnapshot {
   uploads?: unknown[];
   capabilities?: {
     systemClipboard?: boolean;
+    mode?: "host-native" | "vnc" | (string & {});
+    extensions?: boolean;
+    internalPages?: boolean;
     [key: string]: unknown;
   };
 }

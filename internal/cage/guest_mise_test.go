@@ -35,16 +35,18 @@ func miseArchive(t *testing.T, member, content string) ([]byte, string) {
 }
 
 func TestMiseArchivesHaveIndependentPinsResumeAndFallback(t *testing.T) {
-	for _, tc := range []struct{ arch, mode, sources string }{
-		{"amd64", "fresh", "release:0"}, {"arm64", "fresh", "release:0"},
-		{"amd64", "official-failure", "release:0 npm:0"},
-		{"amd64", "bad-mirror", "release:0 npm:0 release:0"},
-		{"arm64", "cached-release", ""}, {"amd64", "partial-release", "release:7"}, {"arm64", "partial-npm", "release:0 npm:7"},
-		{"amd64", "both-corrupt", "release:0 npm:0 release:0"},
+	for _, tc := range []struct{ mode, sources string }{
+		{"fresh", "release:0"},
+		{"official-failure", "release:0 npm:0"},
+		{"bad-mirror", "release:0 npm:0 release:0"},
+		{"cached-release", ""},
+		{"partial-release", "release:7"},
+		{"partial-npm", "release:0 npm:7"},
+		{"both-corrupt", "release:0 npm:0 release:0"},
 	} {
-		t.Run(tc.arch+"/"+tc.mode, func(t *testing.T) {
+		t.Run("arm64/"+tc.mode, func(t *testing.T) {
 			dir := t.TempDir()
-			binary := "#!/bin/sh\necho 2026.10.25\n# " + tc.arch + "\n"
+			binary := "#!/bin/sh\necho 2026.10.25\n# arm64\n"
 			npm, nh := miseArchive(t, "package/bin/mise", binary)
 			release, rh := miseArchive(t, "mise/bin/mise", binary)
 			cache := filepath.Join(dir, ".cache", "workbench", "downloads", rh)
@@ -74,13 +76,13 @@ func TestMiseArchivesHaveIndependentPinsResumeAndFallback(t *testing.T) {
 			}
 			for name, cmd := range map[string]string{
 				"flock": "exit 0",
-				"dpkg":  "if [ \"$1\" = --print-architecture ]; then echo \"$TEST_ARCH\"; else test \"$2\" = \"$4\"; fi",
+				"dpkg":  "if [ \"$1\" = --print-architecture ]; then echo arm64; else test \"$2\" = \"$4\"; fi",
 				"curl": `set -eu
 for arg in "$@"; do [ "$arg" != --head ] || exit 0; done
 while [ "$#" -gt 0 ]; do
   case "$1" in
-   "https://cdn.npmmirror.com/packages/%40jdxcode/mise-linux-$NPM_ARCH/2026.10.25/mise-linux-$NPM_ARCH-2026.10.25.tgz") src=npm ;;
-   "https://github.com/jdx/mise/releases/download/v2026.10.25/mise-v2026.10.25-linux-$NPM_ARCH.tar.gz") src=release ;;
+   "https://cdn.npmmirror.com/packages/%40jdxcode/mise-linux-arm64/2026.10.25/mise-linux-arm64-2026.10.25.tgz") src=npm ;;
+   "https://github.com/jdx/mise/releases/download/v2026.10.25/mise-v2026.10.25-linux-arm64.tar.gz") src=release ;;
    -o) shift; out=$1 ;;
   esac
   shift
@@ -101,14 +103,10 @@ printf 200`,
 			} {
 				write(filepath.Join(dir, name), []byte("#!/bin/sh\n"+cmd+"\n"), 0755)
 			}
-			npmArch := tc.arch
-			if npmArch == "amd64" {
-				npmArch = "x64"
-			}
-			script := ToolInstallPrelude() + fmt.Sprintf("\nCAGE_MISE_%s_SHA256=%s\nCAGE_MISE_NPM_%s_SHA256=%s\n", strings.ToUpper(tc.arch), rh, strings.ToUpper(tc.arch), nh) + "cage_install_tool mise"
+			script := ToolInstallPrelude() + fmt.Sprintf("\nCAGE_MISE_ARM64_SHA256=%s\nCAGE_MISE_NPM_ARM64_SHA256=%s\n", rh, nh) + "cage_install_tool mise"
 			run := func() ([]byte, error) {
 				cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
-				cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "NPM_ARCH="+npmArch, "TEST_ARCH="+tc.arch, "TEST_MODE="+tc.mode, "CAGE_SETUP_PROGRESS=1")
+				cmd.Env = append(os.Environ(), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "TEST_MODE="+tc.mode, "CAGE_SETUP_PROGRESS=1")
 				return cmd.CombinedOutput()
 			}
 			out, err := run()

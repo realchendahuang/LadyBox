@@ -170,9 +170,6 @@ func Run(configPath string, args []string, output io.Writer) int {
 		emit()
 		return 0
 	}
-	if runtime.GOOS == "linux" {
-		return fail(errors.New("Linux 版本使用系统安装包更新，请从发布页面下载新版 .deb"))
-	}
 	digest, err := releaseDigest(metadata, client, *c)
 	if err != nil {
 		return fail(err)
@@ -194,11 +191,7 @@ func Run(configPath string, args []string, output io.Writer) int {
 	if st, e := os.Lstat(job); e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return fail(errors.New("更新下载任务必须是私有普通目录"))
 	}
-	localName := "LadyBox.dmg"
-	if runtime.GOOS == "windows" {
-		localName = "LadyBox-setup.exe"
-	}
-	archive := filepath.Join(job, localName)
+	archive := filepath.Join(job, "LadyBox.dmg")
 	state.Phase, state.Message, state.TotalBytes = "downloading", "正在下载更新", c.Archive.Size
 	emit()
 	err = download(ctx, client, c.Archive, digest, archive, func(n int64) {
