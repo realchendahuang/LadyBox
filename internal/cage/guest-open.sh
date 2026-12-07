@@ -64,16 +64,20 @@ resolve_caller_account_id() {
     fi
   fi
   if [ -r /etc/machine-id ] && [ -d "${HOME:-}/.local/share/workbench/claude-accounts" ]; then
-    for acct_dir in "${HOME}"/.local/share/workbench/claude-accounts/*; do
-      [ -f "$acct_dir/machine-id" ] || continue
-      if [ /etc/machine-id -ef "$acct_dir/machine-id" ]; then
-        cand="$(basename "$acct_dir")"
-        if is_valid_account_id "$cand"; then
-          printf '%s' "$cand"
-          return 0
+    cur_mid_id="$(stat -L -c '%d:%i' /etc/machine-id 2>/dev/null || stat -L -f '%d:%i' /etc/machine-id 2>/dev/null || true)"
+    if [ -n "$cur_mid_id" ]; then
+      for acct_dir in "${HOME}"/.local/share/workbench/claude-accounts/*; do
+        [ -f "$acct_dir/machine-id" ] || continue
+        acct_mid_id="$(stat -L -c '%d:%i' "$acct_dir/machine-id" 2>/dev/null || stat -L -f '%d:%i' "$acct_dir/machine-id" 2>/dev/null || true)"
+        if [ -n "$acct_mid_id" ] && [ "$cur_mid_id" = "$acct_mid_id" ]; then
+          cand="$(basename "$acct_dir")"
+          if is_valid_account_id "$cand"; then
+            printf '%s' "$cand"
+            return 0
+          fi
         fi
-      fi
-    done
+      done
+    fi
   fi
   printf 'default'
 }

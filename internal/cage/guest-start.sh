@@ -645,7 +645,7 @@ if [ ! -s "$HOME/.config/workbench/browser-password" ]; then
 fi
 if [ "$cage_headless_vm" != "1" ] && id -u webuser >/dev/null 2>&1; then
   sudo install -d -o webuser -g webuser -m 0700 /home/webuser/.vnc
-  cat "$HOME/.config/workbench/browser-password" | sudo -u webuser sh -c 'umask 077; /usr/bin/python3 /usr/local/lib/ws-vnc-passwd.py > "$HOME/.vnc/passwd"'
+  { sudo -u webuser sh -c 'umask 077; /usr/bin/python3 /usr/local/lib/ws-vnc-passwd.py > "$HOME/.vnc/passwd"'; } < "$HOME/.config/workbench/browser-password"
 fi
 sudo systemctl stop ws-browser 2>/dev/null || true
 lock_std="${CAGE_LOCK_STANDARD_RESOLUTION:-0}"
