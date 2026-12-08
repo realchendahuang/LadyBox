@@ -65,11 +65,6 @@ func testServer(t *testing.T) *Server {
 	return s
 }
 
-// setJobForTest seeds a published job snapshot without running a background job.
-func (s *Server) setJobForTest(job Job) {
-	s.envSvc.SetJobForTest(job)
-}
-
 func awaitJobIdle(t *testing.T, s *Server) env.Job {
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
@@ -115,16 +110,6 @@ func callProposedSettings(s *Server, w *httptest.ResponseRecorder, r *http.Reque
 	c, _ := gin.CreateTestContext(w)
 	c.Request = r
 	return s.envSvc.ProposedSettings(c)
-}
-
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func installBrowserTransportForTest(t *testing.T, s *Server, fn func(*http.Request) (*http.Response, error)) {
-	t.Helper()
-	cleanup := s.browserSvc.SetBrowserTransportForTest(t.Context(), roundTripperFunc(fn))
-	t.Cleanup(cleanup)
 }
 
 type testDesktopLocalController struct {
@@ -178,16 +163,6 @@ func TestWorkbenchTerminalChild(t *testing.T) {
 			os.Exit(0)
 		}
 	}
-}
-
-func terminalChildCommand(mode string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkbenchTerminalChild$")
-	cmd.Env = append(os.Environ(), "CAGE_WORKBENCH_TERMINAL_CHILD=1", "CAGE_WORKBENCH_TERMINAL_MODE="+mode)
-	return cmd
-}
-
-func terminalInputLine(text string) string {
-	return text + "\n"
 }
 
 func TestHostManagementBoundary(t *testing.T) {

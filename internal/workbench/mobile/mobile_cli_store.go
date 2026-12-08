@@ -10,30 +10,16 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-const (
-	mobilePromptLimit  = 32 << 10
-	mobileReplyLimit   = 128 << 10
-	mobileHistoryLimit = 448 << 10
-)
-
-type mobileDecision struct {
-	ctx   context.Context
-	reply chan bool
-}
-
 type mobileRun struct {
-	record       *core.MobileRecord
-	cancel       context.CancelFunc
-	done         chan struct{}
-	approvalGate chan struct{}
-	pending      *mobileDecision
+	record *core.MobileRecord
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 type mobileCLIStore struct {
@@ -220,16 +206,6 @@ func (m *mobileCLIStore) create(profile, workspace, id string) (core.MobileSessi
 		m.catalog[id] = mobileRecordSummary(record)
 	}
 	return snapshotMobileRecord(record), err
-}
-
-func mobileTrim(text string, limit int) string {
-	if len(text) <= limit {
-		return text
-	}
-	for limit > 0 && !utf8.RuneStart(text[limit]) {
-		limit--
-	}
-	return text[:limit]
 }
 
 func (m *mobileCLIStore) hasActiveTurns() bool {

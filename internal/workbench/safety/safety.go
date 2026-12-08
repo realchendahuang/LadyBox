@@ -298,13 +298,6 @@ func (s *Service) operationContext() context.Context {
 	return s.lifetimeContext()
 }
 
-func (s *Service) controlContext() (context.Context, context.CancelFunc) {
-	if s.deps.Runtime != nil {
-		return s.deps.Runtime.ControlContext()
-	}
-	return context.WithTimeout(s.lifetimeContext(), 5*time.Second)
-}
-
 func (s *Service) envDir() string {
 	if s.deps.Guest != nil {
 		return s.deps.Guest.EnvironmentDir()

@@ -8,18 +8,6 @@ import (
 	"testing"
 )
 
-func code(err error) int {
-	switch {
-	case err == nil:
-		return 0
-	case errors.Is(err, ErrNoFile):
-		return 1
-	case errors.Is(err, ErrUnsafe):
-		return 3
-	}
-	return 2
-}
-
 // layout makes a project with every kind of thing NoFollow meets, and a
 // secret outside it.
 func layout(t *testing.T) (top, secret string) {

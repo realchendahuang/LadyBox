@@ -106,14 +106,6 @@ var (
 		"Asia/Kashgar":   true,
 		"PRC":            true,
 	}
-	safeEastEightTimezones = map[string]bool{
-		"Asia/Singapore":    true,
-		"Asia/Taipei":       true,
-		"Asia/Kuala_Lumpur": true,
-		"Asia/Manila":       true,
-		"Asia/Makassar":     true,
-		"Asia/Brunei":       true,
-	}
 	residentialISPHints = []string{
 		"comcast", "xfinity", "at&t", "verizon", "charter", "spectrum", "cox", "t-mobile", "frontier",
 		"ntt", "kddi", "softbank", "sony network", "ocn", "nifty", "biglobe", "rakuten",
@@ -860,7 +852,6 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 				ActionRoute: "proxy",
 			})
 		} else if exitIP != "" {
-			b1Earned = 4 // Supported region + non-Tor + consistent
 			isBroadcast := exitNativeIP != nil && !*exitNativeIP
 			nativeTag := ""
 			if exitNativeIP != nil {
@@ -949,7 +940,7 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	// B2: Timezone & Locale Alignment (+8 online; +4 in offline/local-provider mode)
 	b2Max := 8
 	b2Earned := 0
-	b2Status := "available"
+	var b2Status string
 	b2Evidence := ""
 	b2Action := ""
 	b2ActionLabel := ""
@@ -1312,7 +1303,7 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	if maxAchievable > 0 {
 		pct = (total * 100) / maxAchievable
 	}
-	tier := "ready"
+	var tier string
 	switch {
 	case hasFault:
 		tier = "degraded"

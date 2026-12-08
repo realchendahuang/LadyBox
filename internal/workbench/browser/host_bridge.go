@@ -24,7 +24,7 @@ import (
 
 const (
 	EnvHostBrowserURL   = "CAGE_HOST_BROWSER_URL"
-	EnvHostBrowserToken = "CAGE_HOST_BROWSER_TOKEN"
+	EnvHostBrowserToken = "CAGE_HOST_BROWSER_TOKEN" //nolint:gosec // Environment variable name, not a hardcoded credential.
 	EnvHostBrowserMode  = "CAGE_HOST_BROWSER_MODE"
 
 	HostBrowserModeElectron = "electron"

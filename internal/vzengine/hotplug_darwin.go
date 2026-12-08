@@ -395,7 +395,7 @@ func vzConfigObjCPtr(vmCfg *vz.VirtualMachineConfiguration) unsafe.Pointer {
 		return nil
 	}
 	rv := reflect.ValueOf(vmCfg)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return nil
 	}
 	elem := rv.Elem()
@@ -406,7 +406,7 @@ func vzConfigObjCPtr(vmCfg *vz.VirtualMachineConfiguration) unsafe.Pointer {
 	if !ptrField.IsValid() {
 		ptrField = elem.FieldByName("Pointer")
 	}
-	if !ptrField.IsValid() || ptrField.Kind() != reflect.Ptr || ptrField.IsNil() {
+	if !ptrField.IsValid() || ptrField.Kind() != reflect.Pointer || ptrField.IsNil() {
 		return nil
 	}
 	inner := ptrField.Elem()

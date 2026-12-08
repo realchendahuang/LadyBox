@@ -210,13 +210,6 @@ func (s *Service) busy() bool {
 	return s.deps.Jobs != nil && s.deps.Jobs.Busy()
 }
 
-func (s *Service) launcherToken() string {
-	if s.deps.Auth != nil {
-		return s.deps.Auth.LauncherToken()
-	}
-	return ""
-}
-
 func (s *Service) linuxWorkHome() string {
 	if p := s.profile(); p != "" {
 		if loaded, err := guestprofile.Load(p); err == nil && loaded != nil {
@@ -558,7 +551,7 @@ func (s *Service) verifyVirtioFSProjectMount(ctx context.Context, quotedGuestDir
 		`if [ "$fstype" = virtiofs ] && [ "$(cat -- ` + shellescape.Quote(probeGuest) + ` 2>/dev/null)" = ` + shellescape.Quote(challenge) + ` ]; then printf '%s\n' "$line"; fi`
 	out, err := s.deps.Guest.Guest(ctx, checkCmd)
 	if err != nil {
-		return false, "", nil
+		return false, "", nil //nolint:nilerr // Guest probe failure means the virtiofs mount is not verified.
 	}
 	trimmed := strings.TrimSpace(string(out))
 	if trimmed == "virtiofs" {

@@ -711,14 +711,6 @@ func (s *Service) execHotplugGuestCommand(ctx context.Context, vsockScript, fall
 	return s.deps.Guest.Guest(ctx, fallbackSSHCmd)
 }
 
-func (s *Service) execProtectGitTree(ctx context.Context, guestDir string) ([]byte, error) {
-	return s.execHotplugGuestCommand(
-		ctx,
-		buildVsockRootBashScript(guestProtectGitTreeScript, guestDir),
-		buildProtectGitTreeCommand(guestDir),
-	)
-}
-
 func isGitProtectFailure(out []byte, err error) bool {
 	if err == nil {
 		return false

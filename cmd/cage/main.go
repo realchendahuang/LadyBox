@@ -856,21 +856,23 @@ func extractConnectionFlag(args []string) ([]string, string, error) {
 	out = append(out, args[0])
 	connection := ""
 	seen := false
-	for i := 1; i < len(args); i++ {
-		arg := args[i]
+	rest := args[1:]
+	for len(rest) > 0 {
+		arg := rest[0]
+		rest = rest[1:]
 		if arg == "--" {
-			out = append(out, args[i+1:]...)
+			out = append(out, rest...)
 			break
 		}
 		if arg == "--connection" {
-			if i+1 >= len(args) || args[i+1] == "" {
+			if len(rest) == 0 || rest[0] == "" {
 				return nil, "", errors.New("missing file connection identity")
 			}
 			if seen {
 				return nil, "", errors.New("duplicate --connection option")
 			}
-			connection, seen = args[i+1], true
-			i++
+			connection, seen = rest[0], true
+			rest = rest[1:]
 			continue
 		}
 		if strings.HasPrefix(arg, "--connection=") {

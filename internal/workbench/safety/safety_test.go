@@ -196,7 +196,6 @@ type fakeGuest struct {
 	guestFn        func(ctx context.Context, cmd string) ([]byte, error)
 	guestControlFn func(ctx context.Context, script, source string) ([]byte, error)
 	inspectFn      func() (bool, bool)
-	winStatusHome  string
 }
 
 func (f *fakeGuest) Guest(ctx context.Context, cmd string) ([]byte, error) {

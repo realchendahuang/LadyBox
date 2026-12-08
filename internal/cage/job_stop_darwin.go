@@ -10,16 +10,16 @@ import (
 
 func watchJobStopKqueue(stoppedDir string, stopped func() bool, onStop func()) (func(), bool, error) {
 	if err := os.MkdirAll(stoppedDir, 0700); err != nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // Fall back to polling when kqueue dir setup fails.
 	}
 	dirFD, err := unix.Open(stoppedDir, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // Fall back to polling when kqueue open fails.
 	}
 	kq, err := unix.Kqueue()
 	if err != nil {
 		_ = unix.Close(dirFD)
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // Fall back to polling when kqueue creation fails.
 	}
 	unix.CloseOnExec(kq)
 
@@ -41,7 +41,7 @@ func watchJobStopKqueue(stoppedDir string, stopped func() bool, onStop func()) (
 	if _, err := unix.Kevent(kq, changes, nil, nil); err != nil {
 		_ = unix.Close(kq)
 		_ = unix.Close(dirFD)
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // Fall back to polling when kqueue registration fails.
 	}
 
 	// Re-check after arming EVFILT_VNODE to close the TOCTOU window between

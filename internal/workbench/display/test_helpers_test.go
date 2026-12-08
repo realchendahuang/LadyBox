@@ -2,14 +2,8 @@ package display
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/pem"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -17,10 +11,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
-	"golang.org/x/crypto/ssh"
 )
 
 func init() {
@@ -213,122 +205,4 @@ func newTestRouter(rt *fakeRuntime, svc *Service, sessionSecret string) http.Han
 	svc.RegisterRoutes(reg)
 	reg.Mount(engine)
 	return engine
-}
-
-func newFakeMacSSH(t *testing.T, rt *fakeRuntime, handleCmd func(ssh.Channel, string) (uint32, bool)) *fakeGuestExecutor {
-	t.Helper()
-	sshBin, err := exec.LookPath("ssh")
-	if err != nil {
-		t.Skip("OpenSSH is unavailable")
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := ssh.MarshalPrivateKey(key, "test-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(t.TempDir(), "id_ed25519")
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(identity), 0600); err != nil {
-		t.Fatal(err)
-	}
-	knownHostsPath := filepath.Join(t.TempDir(), "known_hosts")
-	if err := os.WriteFile(knownHostsPath, []byte("cage-guest "+string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := &ssh.ServerConfig{NoClientAuth: true}
-	cfg.AddHostKey(signer)
-
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func(c net.Conn) {
-				defer c.Close()
-				_, chans, reqs, err := ssh.NewServerConn(c, cfg)
-				if err != nil {
-					return
-				}
-				go ssh.DiscardRequests(reqs)
-				for newChan := range chans {
-					if newChan.ChannelType() != "session" {
-						_ = newChan.Reject(ssh.UnknownChannelType, "unsupported")
-						continue
-					}
-					ch, chReqs, err := newChan.Accept()
-					if err != nil {
-						continue
-					}
-					go func(channel ssh.Channel, requests <-chan *ssh.Request) {
-						defer channel.Close()
-						for req := range requests {
-							if req.Type != "exec" {
-								_ = req.Reply(false, nil)
-								continue
-							}
-							if len(req.Payload) < 4 {
-								_ = req.Reply(false, nil)
-								continue
-							}
-							n := int(req.Payload[0])<<24 | int(req.Payload[1])<<16 | int(req.Payload[2])<<8 | int(req.Payload[3])
-							if 4+n > len(req.Payload) {
-								_ = req.Reply(false, nil)
-								continue
-							}
-							command := string(req.Payload[4 : 4+n])
-							_ = req.Reply(true, nil)
-							code, handled := handleCmd(channel, command)
-							if !handled {
-								code = 1
-							}
-							_, _ = channel.SendRequest("exit-status", false, []byte{byte(code >> 24), byte(code >> 16), byte(code >> 8), byte(code)})
-							return
-						}
-					}(ch, chReqs)
-				}
-			}(conn)
-		}
-	}()
-
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = cage.DefaultConfig()
-	return &fakeGuestExecutor{
-		sshCmdFn: func(ctx context.Context, args ...string) *exec.Cmd {
-			baseArgs := []string{
-				"-F", "/dev/null",
-				"-o", "BatchMode=yes",
-				"-o", "StrictHostKeyChecking=yes",
-				"-o", "UserKnownHostsFile=" + knownHostsPath,
-				"-o", fmt.Sprintf("Port=%d", port),
-				"-o", "HostKeyAlias=cage-guest",
-				"-i", keyPath,
-				"-l", "devuser",
-				"-p", fmt.Sprintf("%d", port),
-				"127.0.0.1",
-			}
-			// Extract the remote command after "--" if present.
-			cmdArgs := args
-			for i, a := range args {
-				if a == "--" && i+1 < len(args) {
-					cmdArgs = args[i+1:]
-					break
-				}
-			}
-			return exec.CommandContext(ctx, sshBin, append(baseArgs, cmdArgs...)...)
-		},
-	}
 }

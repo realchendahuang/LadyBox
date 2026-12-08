@@ -792,16 +792,13 @@ func (s *Service) handleTicketRedemption(w http.ResponseWriter, r *http.Request,
 	if cleanPath == "" || !strings.HasPrefix(cleanPath, "/") || strings.HasPrefix(cleanPath, "//") || strings.Contains(cleanPath, "\\") {
 		cleanPath = "/"
 	}
-	targetURL := cleanPath
-	if encoded := q.Encode(); encoded != "" {
-		targetURL += "?" + encoded
-	}
+	targetURL := (&url.URL{Path: cleanPath, RawQuery: q.Encode()}).RequestURI()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("Content-Security-Policy", rewriteFrameAncestorsCSP("", wbOrigin, ideOrigin))
-	http.Redirect(w, r, targetURL, http.StatusFound)
+	http.Redirect(w, r, targetURL, http.StatusFound) //nolint:gosec // Same-origin relative path validated above (single leading "/", no host/scheme).
 }
 
 func rewriteRedirectLocation(loc, upstreamOrigin, ideOrigin string) (string, bool) {

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/gin-gonic/gin"
@@ -354,22 +353,6 @@ func (h *projectsHarness) requestContext(ctx context.Context, method, target, or
 	w := httptest.NewRecorder()
 	h.engine.ServeHTTP(w, r)
 	return w
-}
-
-func awaitJobSignal(t *testing.T, ch <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for signal")
-	}
-}
-
-func isolatedGitConfig(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "gitconfig")
-	t.Setenv("GIT_CONFIG_GLOBAL", path)
-	return path
 }
 
 func TestProjectSelectionKeepsExistingSharesAndPersistsGrants(t *testing.T) {

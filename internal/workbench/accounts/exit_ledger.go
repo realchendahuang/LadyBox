@@ -564,32 +564,6 @@ func (s *Service) handleGetExitLedger(c *gin.Context) {
 	c.JSON(http.StatusOK, view)
 }
 
-// writeBrowserAccountFile persists guestID into /etc/workbench/browser-account
-// without starting or restarting ws-browser.
-func (s *Service) writeBrowserAccountFile(ctx context.Context, guestID string) error {
-	guestID = strings.TrimSpace(guestID)
-	if guestID == "" {
-		guestID = "default"
-	}
-	if !core.ValidClaudeGuestID(guestID) {
-		return errors.New("浏览器账号标识无效")
-	}
-	if s.deps.Guest == nil || s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
-		return nil
-	}
-	writeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	script := fmt.Sprintf(
-		"set -euo pipefail\nsudo install -d -m 0755 /etc/workbench\nprintf '%%s\\n' %q | sudo tee /etc/workbench/browser-account >/dev/null\nsudo chmod 0644 /etc/workbench/browser-account\n",
-		guestID,
-	)
-	if _, err := s.deps.Guest.GuestControl(writeCtx, script, "accounts"); err != nil {
-		s.logger.Warn("write browser-account failed", "guest_id", guestID, "err", err)
-		return errors.New("写入独立浏览器账号配置失败，请确认隔离环境运行正常后重试")
-	}
-	return nil
-}
-
 // SwitchBrowserAccountProfile stops ws-browser, writes /etc/workbench/browser-account
 // inside the running guest VM, flushes DNS cache, restarts ws-browser on the target
 // account's isolated --user-data-dir=/home/webuser/profiles/<guestID>, and waits

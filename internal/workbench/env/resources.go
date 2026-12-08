@@ -164,10 +164,3 @@ func (s *Service) handleApplyResources(c *gin.Context) {
 		return s.StartEnvironment(false)
 	})
 }
-
-func (s *Service) checkNetworkIfWanted() error {
-	if s.deps.Safety == nil {
-		return nil
-	}
-	return s.deps.Safety.CheckNetworkIfWanted()
-}

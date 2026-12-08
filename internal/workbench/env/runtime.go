@@ -810,7 +810,7 @@ func (s *Service) InspectVMLayout() (bool, bool) {
 	}
 	var mounts []mountEntry
 	var mountType string
-	netConfined := true
+	var netConfined bool
 
 	if data, err := os.ReadFile(filepath.Join(instDir, "vz.json")); err == nil {
 		var vzSpec struct {

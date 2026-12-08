@@ -183,7 +183,7 @@ func (e *Engine) Get(ctx context.Context, name string) (*InstanceState, error) {
 	if cfgErr != nil {
 		st.Status = "Broken"
 		st.ConfigErr = cfgErr
-		return st, nil
+		return st, nil //nolint:nilerr // Config load error is surfaced on st.ConfigErr with Broken status.
 	}
 	st.CPUs = cfg.CPUs
 	st.Memory = cfg.MemoryBytes

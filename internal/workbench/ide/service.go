@@ -760,22 +760,7 @@ func (s *Service) publishStatus(ctx context.Context) {
 		return
 	}
 	st := s.Status(ctx)
-	s.deps.Events.Publish(string(controlws.EventIDEStatus), IDEStatusEventPayload{
-		Available:           st.Available,
-		Running:             st.Running,
-		Origin:              st.Origin,
-		Port:                st.Port,
-		Mode:                st.Mode,
-		ActiveProject:       st.ActiveProject,
-		ActiveAccountID:     st.ActiveAccountID,
-		ActiveMode:          st.ActiveMode,
-		ActiveProviderID:    st.ActiveProviderID,
-		ActiveProviderName:  st.ActiveProviderName,
-		ActiveProviderModel: st.ActiveProviderModel,
-		CodeServerVersion:   st.CodeServerVersion,
-		ClaudeExtVersion:    st.ClaudeExtVersion,
-		Error:               st.Error,
-	})
+	s.deps.Events.Publish(string(controlws.EventIDEStatus), IDEStatusEventPayload(st))
 }
 
 // RunSessionPollLoop periodically indexes guest Claude sessions and emits ide.sessions diffs on Control WS.

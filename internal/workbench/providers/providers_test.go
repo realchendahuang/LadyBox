@@ -83,7 +83,6 @@ type testGuest struct {
 	mu           sync.Mutex
 	scripts      []string
 	sshArgs      [][]string
-	sshStdin     [][]byte
 	controlFn    func(ctx context.Context, script, source string) ([]byte, error)
 	sshCmdFn     func(ctx context.Context, args ...string) *exec.Cmd
 	sshForwardFn func(ctx context.Context, args ...string) *exec.Cmd

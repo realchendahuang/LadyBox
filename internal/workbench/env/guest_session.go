@@ -185,7 +185,6 @@ func (g *guestSession) run(ctx context.Context, lifetime context.Context, comman
 
 		g.mu.Lock()
 		if g.conn != nil && g.conn.alive() {
-			conn = g.conn
 			g.mu.Unlock()
 			opened.close()
 			g.mu.Lock()

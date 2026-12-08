@@ -234,12 +234,10 @@ func (p *persistentVsockRPC) ReadGuestResources(ctx context.Context, probeScript
 			}
 			// If a mock/server returned structured metrics without Raw, fall back
 			// to probeScript so cage.parseResources always gets valid lines.
-			useLegacy = true
 		} else if isUnknownRPCMethodErr(err, "resources.sample") {
 			p.mu.Lock()
 			p.legacyNoResourcesSample = true
 			p.mu.Unlock()
-			useLegacy = true
 		} else {
 			return nil, err
 		}

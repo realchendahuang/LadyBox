@@ -31,8 +31,8 @@ import (
 )
 
 const (
-	vsockFDPassReqHeader  = "X-Vsock-FD-Pass"
-	vsockFDPassRespHeader = "X-Vsock-FD"
+	vsockFDPassReqHeader  = "X-Vsock-FD-Pass" //nolint:gosec // HTTP header name for SCM_RIGHTS FD passing, not a credential.
+	vsockFDPassRespHeader = "X-Vsock-FD"      //nolint:gosec // HTTP header name for SCM_RIGHTS FD passing, not a credential.
 	vsockFDPassRespMode   = "scm-rights"
 )
 

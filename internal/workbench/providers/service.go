@@ -1241,6 +1241,7 @@ func (s *Service) EnsureActiveBridge(ctx context.Context) error {
 	return err
 }
 
+//nolint:gosec // Embedded Python helper reads runtime env var names; contains no hardcoded credentials.
 const guestCheckBridgeTokenPython = `import hashlib, shlex, sys
 from pathlib import Path
 

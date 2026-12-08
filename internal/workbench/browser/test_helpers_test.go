@@ -234,7 +234,6 @@ type sharedProjectsFile struct {
 
 type fakeProjects struct {
 	core.ProjectResolver
-	mu         sync.Mutex
 	profile    string
 	prefs      *fakePreferences
 	connectErr error
@@ -270,19 +269,6 @@ func (p *fakeProjects) ConnectProject(ws string, _ bool) (string, error) {
 }
 
 func (p *fakeProjects) CLIWorkspace(ws string) string { return core.GuestPath(ws) }
-
-func (p *fakeProjects) projectWorkspace(guestPath string) (string, error) {
-	paths, err := p.ProjectPaths()
-	if err != nil {
-		return "", err
-	}
-	for _, hostPath := range paths {
-		if core.GuestPath(hostPath) == guestPath {
-			return hostPath, nil
-		}
-	}
-	return "", fmt.Errorf("unshared project path %s", guestPath)
-}
 
 type fakeFiles struct {
 	core.FilesBridge
@@ -414,17 +400,6 @@ func (e *testEnv) request(method, path, origin, body string, withAuth bool) *htt
 	if withAuth {
 		req.AddCookie(&http.Cookie{Name: core.SessionCookieName(e.origin), Value: e.session})
 	}
-	w := httptest.NewRecorder()
-	e.router().ServeHTTP(w, req)
-	return w
-}
-
-func (e *testEnv) trustedRequest(method, path string, body []byte) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, e.origin+path, bytes.NewReader(body))
-	req.Header.Set("Origin", e.origin)
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(e.origin), Value: e.session})
-	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(e.origin) + "-desktop", Value: core.TrustedViewProof(e.token)})
 	w := httptest.NewRecorder()
 	e.router().ServeHTTP(w, req)
 	return w

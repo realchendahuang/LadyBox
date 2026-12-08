@@ -546,10 +546,6 @@ func isHeadlessVMEnv() bool {
 		strings.EqualFold(strings.TrimSpace(os.Getenv("LADYBOX_HOST_BROWSER_MODE")), "electron")
 }
 
-func buildInstantResumeExecScript(workHome, browserHome string) string {
-	return buildInstantResumeExecScriptForMode(workHome, browserHome, false)
-}
-
 func buildInstantResumeExecScriptForMode(workHome, browserHome string, headless bool) string {
 	prefix := ""
 	if headless {
@@ -601,10 +597,6 @@ func allStringsEqual(vals []string, want string) bool {
 		}
 	}
 	return true
-}
-
-func validateInstantResumeProbeOutput(stdout []byte, cfg cage.Config, wantScale, wantLockStd string) bool {
-	return validateInstantResumeProbeOutputForMode(stdout, cfg, wantScale, wantLockStd, false)
 }
 
 func validateInstantResumeProbeOutputForMode(stdout []byte, cfg cage.Config, wantScale, wantLockStd string, headless bool) bool {
@@ -1020,11 +1012,10 @@ func runMaintenanceScriptWithConfig(ctx context.Context, configPath string, cfg 
 		}
 		return err
 	}
-	exitIP, traceLoc, reused := reusableVerifiedExitProbe(cfg, maintenanceNowFn())
+	_, _, reused := reusableVerifiedExitProbe(cfg, maintenanceNowFn())
 	if !reused {
 		probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
-		var probeErr error
-		exitIP, traceLoc, probeErr = probeExitIPWithLocFn(probeCtx, cfg)
+		exitIP, traceLoc, probeErr := probeExitIPWithLocFn(probeCtx, cfg)
 		cancelProbe()
 		if probeErr != nil {
 			if allowOffline {

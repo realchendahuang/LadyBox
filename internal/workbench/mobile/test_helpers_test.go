@@ -11,11 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -244,56 +242,6 @@ func request(h *testHarness, method, path, origin, body string, authed bool) *ht
 	w := httptest.NewRecorder()
 	h.handler().ServeHTTP(w, r)
 	return w
-}
-
-func grantTestGate(t *testing.T, gate *cage.EgressGate) {
-	t.Helper()
-	state := gate.Status()
-	report := cage.SafetyReport{
-		Policy:        cage.SafetyPolicyVersion,
-		ID:            "test-gate",
-		RunID:         state.RunID,
-		CheckID:       state.CheckID,
-		Configuration: state.Configuration,
-		CreatedAt:     time.Now(),
-	}
-	for _, check := range []string{"egress_policy", "proxy_transport", "dns_transport", "guest_settings", "browser_settings", "filesystem_boundary", "management_boundary", "fail_closed", "udp_policy", "ipv6_policy", "exit_consistency"} {
-		report.Checks = append(report.Checks, cage.SafetyCheck{
-			ID:        check,
-			Title:     check,
-			Critical:  true,
-			State:     cage.CheckPassed,
-			Evidence:  "isolated fixture",
-			CheckedAt: report.CreatedAt,
-		})
-	}
-	if err := gate.Grant(report); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func grantedToolUpdateServer(t *testing.T) (*testHarness, *cage.EgressGate) {
-	t.Helper()
-	h := testServer(t)
-	cfg, err := core.LoadConfig(h.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gate, err := cage.NewEgressGate(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := cage.StartGateControl(h.cfgPath, h.instDir, gate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(stop)
-	if err := gate.BeginCheck(); err != nil {
-		t.Fatal(err)
-	}
-	grantTestGate(t, gate)
-	h.runtime.SetReady(true)
-	return h, gate
 }
 
 type fakeRuntime struct {
@@ -562,14 +510,6 @@ func (b *fakeBrowser) BrowserStateForHost(body []byte) ([]byte, error) {
 	return body, nil
 }
 
-type fakeHTTPStatusErr struct {
-	status int
-	msg    string
-}
-
-func (e fakeHTTPStatusErr) Error() string   { return e.msg }
-func (e fakeHTTPStatusErr) HTTPStatus() int { return e.status }
-
 type fakeProjects struct {
 	h *testHarness
 }
@@ -581,16 +521,6 @@ func (p *fakeProjects) sharedList() []string {
 		_ = json.Unmarshal(data, &saved)
 	}
 	return saved
-}
-
-func (p *fakeProjects) rememberSharedProject(path string) error {
-	cleaned := filepath.Clean(path)
-	list := p.sharedList()
-	if slices.Contains(list, cleaned) {
-		return nil
-	}
-	list = append(list, cleaned)
-	return core.WritePrivate(filepath.Join(p.h.profile, "shared-projects.json"), list)
 }
 
 func (p *fakeProjects) ProjectPaths() ([]string, error) {
@@ -860,8 +790,7 @@ func (ft *fakeTerminals) CloseAll() {
 func (ft *fakeTerminals) Close() error { ft.CloseAll(); return nil }
 
 type fakeAccounts struct {
-	h  *testHarness
-	mu sync.Mutex
+	h *testHarness
 }
 
 func (a *fakeAccounts) ActiveAccounts() []string { return nil }

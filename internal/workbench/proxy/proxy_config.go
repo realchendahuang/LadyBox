@@ -201,7 +201,7 @@ func (s *Service) changeProxy(action string, in ProxyInput, resumeVersion *uint6
 				}
 				p.Port = in.Port
 			}
-			postAction, err = s.applyProxyLocked(nil, p, cfg, resumeVersion, action != "restart", true, nil)
+			postAction, err = s.applyProxyLocked(s.operationContext(), p, cfg, resumeVersion, action != "restart", true, nil)
 			return err
 		}
 		index := -1
@@ -352,7 +352,7 @@ func (s *Service) changeProxy(action string, in ProxyInput, resumeVersion *uint6
 				}
 				return nil
 			}
-			postAction, err = s.applyProxyLocked(nil, p, cfg, resumeVersion, false, true, nil)
+			postAction, err = s.applyProxyLocked(s.operationContext(), p, cfg, resumeVersion, false, true, nil)
 			return err
 		}
 		return p.Save(profile)
@@ -474,7 +474,7 @@ func (s *Service) ActivateProxy(_ managedproxy.Store, _ cage.Config) error {
 		if latestStore.Selected == "" || latestStore.Endpoint() != latestCfg.ProxyURL || latestStore.Revision != latestCfg.ProxyRevision {
 			return errors.New("内置代理配置未应用，请重新选择节点")
 		}
-		postAction, err = s.applyProxyLocked(nil, latestStore, latestCfg, nil, false, true, nil)
+		postAction, err = s.applyProxyLocked(s.operationContext(), latestStore, latestCfg, nil, false, true, nil)
 		return err
 	}()
 	if postAction != nil {
@@ -548,27 +548,6 @@ func (s *Service) SelectExitNodeWithBeforeCheck(ctx context.Context, nodeIDOrNam
 		}
 		return nil
 	}
-	if postAction != nil {
-		postErr := postAction()
-		if err == nil {
-			return postErr
-		}
-	}
-	return err
-}
-
-func (s *Service) applyProxy(p managedproxy.Store, old cage.Config, resumeVersion *uint64, selectExit bool) error {
-	return s.applyProxyWithContext(nil, p, old, resumeVersion, selectExit, true, nil)
-}
-
-func (s *Service) applyProxyWithOptions(p managedproxy.Store, old cage.Config, resumeVersion *uint64, selectExit, runSafetyCheck bool, beforeCheck func(context.Context) error) error {
-	return s.applyProxyWithContext(nil, p, old, resumeVersion, selectExit, runSafetyCheck, beforeCheck)
-}
-
-func (s *Service) applyProxyWithContext(callCtx context.Context, p managedproxy.Store, old cage.Config, resumeVersion *uint64, selectExit, runSafetyCheck bool, beforeCheck func(context.Context) error) error {
-	s.mutateMu.Lock()
-	postAction, err := s.applyProxyLocked(callCtx, p, old, resumeVersion, selectExit, runSafetyCheck, beforeCheck)
-	s.mutateMu.Unlock()
 	if postAction != nil {
 		postErr := postAction()
 		if err == nil {
@@ -725,7 +704,6 @@ func (s *Service) applyProxyLocked(callCtx context.Context, p managedproxy.Store
 							if err := beforeCheck(ctx); err != nil {
 								return nil, err
 							}
-							beforeCheckDone = true
 						}
 						if err := core.WritePrivate(configPath, nextCfg); err != nil {
 							return nil, err
@@ -762,7 +740,6 @@ func (s *Service) applyProxyLocked(callCtx context.Context, p managedproxy.Store
 			if err := beforeCheck(ctx); err != nil {
 				return nil, err
 			}
-			beforeCheckDone = true
 		}
 		paused, err := applySafetyIntent()
 		if err != nil {
@@ -785,7 +762,6 @@ func (s *Service) applyProxyLocked(callCtx context.Context, p managedproxy.Store
 		if err := beforeCheck(ctx); err != nil {
 			return nil, err
 		}
-		beforeCheckDone = true
 	}
 	if _, err := applySafetyIntent(); err != nil {
 		return nil, err

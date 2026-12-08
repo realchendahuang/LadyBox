@@ -457,7 +457,7 @@ func TestHasVsockGuestdCapabilityAndGuestControlExecV2FastPath(t *testing.T) {
 	foundDiag := false
 	_ = filepath.WalkDir(shortProfile, func(p string, d os.DirEntry, wErr error) error {
 		if wErr != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // Skip unreadable entries during test diagnostic scan.
 		}
 		if b, rErr := os.ReadFile(p); rErr == nil && strings.Contains(string(b), "vsock-ctrl-test") && strings.Contains(string(b), "diag-warn-line") {
 			foundDiag = true

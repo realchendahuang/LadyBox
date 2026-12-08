@@ -228,7 +228,7 @@ func ReadPIDFile(path string) (int, error) {
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || pid <= 0 {
-		return 0, nil
+		return 0, nil //nolint:nilerr // Corrupt or empty PID file means no active process.
 	}
 	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
 		return 0, nil

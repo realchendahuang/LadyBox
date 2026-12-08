@@ -504,8 +504,7 @@ func (s *Service) handleRestoreSnapshot(c *gin.Context) {
 	}
 	s.Launch(c, "snapshot-restore", func() error {
 		// Re-validate snapshot existence inside the serialized job before stopping the VM.
-		_, snapDisk, ok := s.findSnapshot(id)
-		if !ok {
+		if _, _, ok := s.findSnapshot(id); !ok {
 			return errors.New("未找到指定的环境快照（可能已被删除），未停止当前环境")
 		}
 		wasRunning := s.IsVMRunning()
@@ -539,7 +538,7 @@ func (s *Service) handleRestoreSnapshot(c *gin.Context) {
 			return err
 		}
 		// Re-verify snapshot under the exclusive storage lock.
-		_, snapDisk, ok = s.findSnapshot(id)
+		_, snapDisk, ok := s.findSnapshot(id)
 		if !ok {
 			return errors.New("未找到指定的环境快照，现有磁盘未受影响")
 		}

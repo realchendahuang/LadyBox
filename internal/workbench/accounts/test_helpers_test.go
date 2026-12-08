@@ -329,14 +329,6 @@ func (m *fakeMobile) MobileRecord(id string) (*core.MobileRecord, error) {
 	_ = json.Unmarshal(b, &cp)
 	return &cp, nil
 }
-func (m *fakeMobile) putRecord(rec *core.MobileRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b, _ := json.Marshal(rec)
-	var cp core.MobileRecord
-	_ = json.Unmarshal(b, &cp)
-	m.records[rec.ID] = &cp
-}
 func (m *fakeMobile) SaveMobileRecordTerminalID(id, termID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

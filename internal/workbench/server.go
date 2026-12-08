@@ -725,16 +725,6 @@ func (s *Server) setOrigin(origin string) {
 	}
 }
 
-func (s *Server) setIdentity(id core.ControllerIdentity) {
-	s.identity = id
-	if s.envSvc != nil {
-		s.envSvc.SetIdentity(id)
-	}
-	if s.remoteSvc != nil {
-		s.remoteSvc.SetIdentity(id)
-	}
-}
-
 func (s *Server) setProfilePaths(profile, configPath, exe string) {
 	s.profile = profile
 	s.configPath = configPath

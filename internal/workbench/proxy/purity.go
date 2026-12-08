@@ -53,37 +53,6 @@ type PurityReport struct {
 	CheckedAt          time.Time `json:"checked_at"`
 }
 
-var residentialKeywords = []string{
-	"comcast", "xfinity", "at&t", "verizon", "charter", "spectrum", "cox", "t-mobile", "frontier",
-	"ntt", "kddi", "softbank", "sony network", "ocn", "nifty", "biglobe", "rakuten",
-	"singtel", "starhub", "m1 limited", "myrepublic", "viewqwest",
-	"chunghwa", "hinet", "taiwan mobile", "far eastone", "kbro",
-	"bt ", "british telecom", "virgin media", "sky uk", "vodafone", "talktalk",
-	"deutsche telekom", "orange", "free sas", "sfr", "bouygues", "swisscom", "kpn",
-	"rogers", "bell canada", "telus", "shaw", "telstra", "optus", "tpg", "spark nz",
-	"sk broadband", "kt corp", "lg uplus", "residential", "broadband", "telecom", "fiber", "cable",
-}
-
-func classifyPurityExitClass(asn string) (class string, provider string) {
-	trimmed := strings.TrimSpace(asn)
-	if trimmed == "" {
-		return "unknown", ""
-	}
-	if p, ok := exitpolicy.ClassifyHostingASN(trimmed); ok {
-		return "hosting", p
-	}
-	if p, ok := exitpolicy.ClassifyHostingOrg(trimmed); ok {
-		return "hosting", p
-	}
-	lower := strings.ToLower(trimmed)
-	for _, kw := range residentialKeywords {
-		if strings.Contains(lower, kw) {
-			return "residential", ""
-		}
-	}
-	return "clean", ""
-}
-
 func probeNodeURLDelay(ctx context.Context, profile, nodeID, targetURL string) int {
 	var resp DelayResponse
 	probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)

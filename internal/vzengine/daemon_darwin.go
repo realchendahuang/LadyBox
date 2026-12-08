@@ -318,7 +318,7 @@ func runHostAgent(homeDir, instName string) error {
 
 	mux := http.NewServeMux()
 	registerDaemonRoutesWithGates(mux, instName, cfg, machine, netstack, &actionMu, &suspended, &vsockReadyGate, &bootstrapping, triggerStop, logger)
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(haLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Warn("ha.sock server exited", "err", err)

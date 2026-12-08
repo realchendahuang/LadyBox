@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -65,11 +64,6 @@ func (f *fakeRuntime) IsReady() bool           { f.mu.Lock(); defer f.mu.Unlock(
 func (f *fakeRuntime) SetReady(r bool)         { f.mu.Lock(); f.ready = r; f.mu.Unlock() }
 func (f *fakeRuntime) IsClosing() bool         { f.mu.Lock(); defer f.mu.Unlock(); return f.closing }
 func (f *fakeRuntime) SetClosing(c bool)       { f.mu.Lock(); f.closing = c; f.mu.Unlock() }
-func (f *fakeRuntime) beginClose() {
-	f.SetClosing(true)
-	f.cancel()
-	f.activities.Wait()
-}
 func (f *fakeRuntime) GuestCredentials() core.GuestCredentials {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -155,31 +149,6 @@ type fakeTerminalInspector struct {
 }
 
 func (f *fakeTerminalInspector) IsTerminalReady(id string) bool { return f.ready[id] }
-
-type fakeEventRecorder struct {
-	mu     sync.Mutex
-	events []publishedEvent
-}
-
-type publishedEvent struct {
-	Type    string
-	Payload controlws.DownloadsPayload
-}
-
-func (r *fakeEventRecorder) Publish(eventType string, payload any) uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if dl, ok := payload.(controlws.DownloadsPayload); ok {
-		r.events = append(r.events, publishedEvent{Type: eventType, Payload: dl})
-	}
-	return uint64(len(r.events))
-}
-
-func (r *fakeEventRecorder) snapshot() []publishedEvent {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]publishedEvent(nil), r.events...)
-}
 
 func newTestRouter(rt *fakeRuntime, svc *Service, sessionSecret string) http.Handler {
 	engine := gin.New()

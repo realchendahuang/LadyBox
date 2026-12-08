@@ -18,18 +18,6 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-type fakeArmorPrefs struct {
-	prefs core.Preferences
-}
-
-func (f *fakeArmorPrefs) GetPreferences() core.Preferences { return f.prefs }
-func (f *fakeArmorPrefs) Workspace() string                { return "" }
-func (f *fakeArmorPrefs) SetClientWorkspace(string)        {}
-func (f *fakeArmorPrefs) SaveWorkspace(string) error       { return nil }
-func (f *fakeArmorPrefs) BrowserHomeURL() string           { return core.DefaultBrowserHomeURL }
-func (f *fakeArmorPrefs) SaveBrowserHomeURL(string) error  { return nil }
-func (f *fakeArmorPrefs) ClaudeTerminalCommand() string    { return "claude" }
-
 type fakeArmorAccounts struct {
 	summaries     []core.AccountIsolationSummary
 	alerts        []core.ExitLedgerAlert

@@ -292,10 +292,6 @@ func (s *Service) SaveMobileRecord(record *core.MobileRecord) error {
 	return core.WritePrivate(mobileRecordPath(s.profile(), record.ID), record)
 }
 
-type policyLockedError struct{}
-
-func (*policyLockedError) Error() string { return "账号交接中，请等待完成后修改授权" }
-
 // CheckFoldersIdle verifies no active mobile turn or live running CLI conversation uses folders.
 func (s *Service) CheckFoldersIdle(ctx context.Context, projects, folders []string, ready bool) error {
 	return s.checkFoldersIdle(ctx, projects, folders, ready)

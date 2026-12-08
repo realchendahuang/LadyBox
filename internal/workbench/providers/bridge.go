@@ -1275,7 +1275,6 @@ func (b *HostBridge) superviseTunnel(
 			b.tunnelConnected = false
 			b.mu.Unlock()
 			if !notifiedFirst {
-				notifiedFirst = true
 				firstReady <- errors.New("隔离环境未运行")
 			}
 			return
@@ -1288,7 +1287,6 @@ func (b *HostBridge) superviseTunnel(
 			b.tunnelErr = err.Error()
 			b.mu.Unlock()
 			if !notifiedFirst {
-				notifiedFirst = true
 				firstReady <- err
 				return
 			}

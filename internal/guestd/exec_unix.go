@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-func configureExecProcessGroup(cmd *exec.Cmd) {
-	configureExecProcessGroupWithCred(cmd, nil)
-}
-
 func configureExecProcessGroupWithCred(cmd *exec.Cmd, cred *syscall.Credential) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid:    true,

@@ -83,7 +83,7 @@ func (s *Service) rebindProxyInterface(runSafetyCheck bool) error {
 		if err != nil {
 			return err
 		}
-		postAction, err = s.applyProxyLocked(nil, p, cfg, nil, false, runSafetyCheck, nil)
+		postAction, err = s.applyProxyLocked(s.operationContext(), p, cfg, nil, false, runSafetyCheck, nil)
 		return err
 	}()
 	if postAction != nil {

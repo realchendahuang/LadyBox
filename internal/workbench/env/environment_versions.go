@@ -244,7 +244,7 @@ func (s *Service) synchronizeEnvironment() error {
 	}
 	if cfg, err := core.LoadConfig(s.configPath); err != nil || cfg.RequireManagedProxy(s.profile) != nil {
 		s.publishOfflineGate(offlineNoProxyReason)
-		return nil
+		return nil //nolint:nilerr // Missing or unconfigured proxy keeps the environment in offline mode.
 	}
 	if s.deps.Safety == nil || s.deps.Safety.NetworkPaused() {
 		return nil
