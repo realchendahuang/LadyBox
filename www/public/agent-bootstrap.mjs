@@ -10,6 +10,9 @@ import { pathToFileURL } from 'node:url';
 
 const repo = 'realchendahuang/LadyBox';
 const protocol = 1;
+// Matches scripts/prepare-release-assets.mjs and www/scripts/sync-release.mjs
+// (512 MiB compressed DMG release gate; below Go catalog.MaxArchive 2 GiB ceiling).
+const maxReleaseAssetBytes = 512 * 1024 * 1024;
 export class BootstrapError extends Error {
   constructor(code, message, nextAction) { super(message); this.code = code; this.next_action = nextAction; }
 }
@@ -69,7 +72,7 @@ export function selectAsset(release, options) {
   const asset = release.assets?.find(a => a.name === `LadyBox-${version}-macos-arm64.dmg`);
   const sums = release.assets?.find(a => a.name === 'SHA256SUMS');
   if (!asset || !sums) fail('asset_unavailable', 'This release has no matching macOS ARM64 package and checksum manifest. Choose a published release containing both.');
-  if (!Number.isSafeInteger(asset.size) || asset.size <= 0) fail('invalid_release', 'The package has no valid published size.');
+  if (!Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maxReleaseAssetBytes) fail('invalid_release', 'The package has no valid published size.');
   for (const item of [asset, sums]) {
     if (item.browser_download_url !== `https://github.com/${repo}/releases/download/${tag}/${item.name}`) fail('invalid_release', 'Unexpected release asset origin.');
   }

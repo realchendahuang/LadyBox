@@ -93,27 +93,27 @@ check "plan: forwards arguments to bootstrap.mjs" "$(cat "$WF/node.log")" "node-
 out="$(WF="$WF" PATH="$WBIN:$PATH" sh "$INSTALLER" download --destination "$SB/dl" --version v0.1.8-rc 2>&1)"; rc=$?
 check "download: exits 0 and forwards args" "$rc:$(cat "$WF/node.log")" "0:node-file=bootstrap.mjs args=download --destination $SB/dl --version v0.1.8-rc"
 
-# 4. Download failure returns structured JSON error and exit 1.
-out="$(WF="$WF" STUB_CURL_FAIL=1 PATH="$WBIN:$PATH" sh "$INSTALLER" plan 2>&1)"; rc=$?
+# 4. Download failure returns structured JSON error on stdout (aligned with cage-install.sh) and exit 1.
+out="$(WF="$WF" STUB_CURL_FAIL=1 PATH="$WBIN:$PATH" sh "$INSTALLER" plan 2>/dev/null)"; rc=$?
 check "curl failure: exit 1" "$rc" "1"
 case "$out" in
   *'"code":"download_failed"'*"https://github.com/realchendahuang/LadyBox/releases"*)
-    pass "curl failure: emits download_failed JSON" ;;
+    pass "curl failure: emits download_failed JSON on stdout" ;;
   *) fail "curl failure: $out" ;;
 esac
 
-# 5. Missing node dependency returns structured JSON error and exit 1.
+# 5. Missing node dependency returns structured JSON error on stdout and exit 1.
 MINBIN="$SB/minbin"
 mkdir -p "$MINBIN"
 for cmd in sh printf rm mktemp; do
   p="$(command -v "$cmd" 2>/dev/null || true)"
   [ -n "$p" ] && ln -sf "$p" "$MINBIN/$cmd"
 done
-out="$(PATH="$MINBIN" sh "$INSTALLER" plan 2>&1)"; rc=$?
+out="$(PATH="$MINBIN" sh "$INSTALLER" plan 2>/dev/null)"; rc=$?
 check "missing node/curl: exit 1" "$rc" "1"
 case "$out" in
   *'"code":"dependency_missing"'*"https://ladybox.chendahuang.com/agent.md"*)
-    pass "missing node/curl: emits dependency_missing JSON" ;;
+    pass "missing node/curl: emits dependency_missing JSON on stdout" ;;
   *) fail "missing node/curl: $out" ;;
 esac
 

@@ -41,7 +41,7 @@ main() {
   case "${1:-}" in
     plan|download)
       if ! command -v node >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-        printf '%s\n' '{"protocol":1,"status":"error","error":{"code":"dependency_missing","message":"LadyBox bootstrap requires Node.js 20+ and curl. Read https://ladybox.chendahuang.com/agent.md","next_action":"install_dependencies"}}' >&2
+        printf '%s\n' '{"protocol":1,"status":"error","error":{"code":"dependency_missing","message":"LadyBox bootstrap requires Node.js 20+ and curl. Read https://ladybox.chendahuang.com/agent.md","next_action":"install_dependencies"}}'
         exit 1
       fi
       tmp_dir=$(mktemp -d)
@@ -49,7 +49,7 @@ main() {
       trap 'exit 1' HUP INT TERM
       if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --connect-timeout 15 --max-time 120 \
         "$BOOTSTRAP_URL" -o "$tmp_dir/bootstrap.mjs"; then
-        printf '%s\n' '{"protocol":1,"status":"error","error":{"code":"download_failed","message":"Could not download the public LadyBox bootstrap. Visit https://github.com/realchendahuang/LadyBox/releases","next_action":"check_connectivity"}}' >&2
+        printf '%s\n' '{"protocol":1,"status":"error","error":{"code":"download_failed","message":"Could not download the public LadyBox bootstrap. Visit https://github.com/realchendahuang/LadyBox/releases","next_action":"check_connectivity"}}'
         exit 1
       fi
       node "$tmp_dir/bootstrap.mjs" "$@"

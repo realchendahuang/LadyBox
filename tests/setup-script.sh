@@ -64,10 +64,15 @@ fi
 # Exercise the real package transaction without installing on the host.
 chromium_block="$(awk '/^if \[\[ "\$INSTALL_CHROMIUM" == "1" \]\]; then/,/^fi$/' "$SETUP_SH")"
 chromium_install="$(
+  # shellcheck disable=SC2034,SC2329 # read and invoked by evaluated chromium_block
   INSTALL_CHROMIUM=1 CLAUDE_CAGE=1
+  # shellcheck disable=SC2329 # invoked by evaluated chromium_block
   sudo() { :; }
+  # shellcheck disable=SC2329 # invoked by evaluated chromium_block
   apt_get() { printf 'install: %s\n' "$*"; }
+  # shellcheck disable=SC2329 # invoked by evaluated chromium_block
   has_prebaked_image() { return 1; }
+  # shellcheck disable=SC2329 # invoked by evaluated chromium_block
   cage_cache_chromium() { printf 'cache: %s\n' "$*"; }
   eval "$chromium_block"
 )"
@@ -80,7 +85,7 @@ esac
 # environment (#25): installed before the first apt call, and checked by
 # visudo first, since a broken sudoers file breaks sudo.
 proxy_line="$(grep -n '/etc/sudoers.d/10-agent-vm-proxy' "$SETUP_SH" | head -1 | cut -d: -f1)"
-visudo_line="$(grep -n 'sudo visudo -cqf /tmp/agent-vm-proxy.sudoers' "$SETUP_SH" | head -1 | cut -d: -f1)"
+visudo_line="$(grep -n 'sudo visudo -cqf ' "$SETUP_SH" | head -1 | cut -d: -f1)"
 apt_line="$(grep -nE '^[^#]*apt_get (update|install)' "$SETUP_SH" | head -1 | cut -d: -f1)"
 if [ -n "$proxy_line" ] && [ -n "$visudo_line" ] && [ "$visudo_line" -lt "$proxy_line" ] && [ "$proxy_line" -lt "$apt_line" ]; then
   pass "sudo keeps the proxy settings from before the first apt call, checked by visudo"
@@ -176,7 +181,7 @@ if ! command -v jq >/dev/null 2>&1; then
   printf '  skip Pi install tests (jq not installed)\n'
 else
   pi_block="$(awk '/^if \[\[ "\$INSTALL_PI" == "1" \]\]; then/,/^fi$/' "$SETUP_SH")"
-  # shellcheck disable=SC2034 # read by the eval'd block
+  # shellcheck disable=SC2034,SC2329 # read and invoked by the eval'd block
   run_pi_block() {
     ( HOME="$1"; INSTALL_PI=1 INSTALL_NODE="$2"
       sudo() { echo "sudo $*" >> "$HOME/sudo.log"; }
@@ -193,7 +198,7 @@ else
     "$(jq -r .enableInstallTelemetry "$PIH/.pi/agent/settings.json" 2>/dev/null)" "false"
   PIH0="$SB/pi-home-nonode"; mkdir -p "$PIH0"
   run_pi_block "$PIH0" 0
-  check "pi: skipped without node" "$( [ -e "$PIH0/sudo.log" ] || [ -e "$PIH0/.pi" ]; echo $?)" "1"
+  check "pi: skipped without node" "$(if [ -e "$PIH0/sudo.log" ] || [ -e "$PIH0/.pi" ]; then echo 0; else echo 1; fi)" "1"
 fi
 
 # =============================================================================
@@ -201,7 +206,7 @@ section "OpenCode install block"
 # =============================================================================
 # The extension needs the command line: either flag installs it.
 oc_block="$(awk '/^if \[\[ "\$INSTALL_OPENCODE" == "1" \|\| "\$INSTALL_CODE_OPENCODE" == "1" \]\]; then/,/^fi$/' "$SETUP_SH")"
-# shellcheck disable=SC2034 # read by the eval'd block
+# shellcheck disable=SC2034,SC2329 # read and invoked by the eval'd block
 run_oc_block() {
   ( HOME="$SB/oc-home"; mkdir -p "$HOME"; rm -f "$HOME/curl.log"
     INSTALL_OPENCODE="$1" INSTALL_CODE_OPENCODE="$2"
@@ -210,8 +215,18 @@ run_oc_block() {
     eval "$oc_block" ) >/dev/null 2>&1
   cat "$SB/oc-home/curl.log" 2>/dev/null
 }
-check "opencode: installed for the command line" "$(run_oc_block 1 0)" "curl -fsSL https://opencode.ai/install"
-check "opencode: installed for the extension alone" "$(run_oc_block 0 1)" "curl -fsSL https://opencode.ai/install"
+oc_cmd_cli="$(run_oc_block 1 0)"
+case "$oc_cmd_cli" in
+  "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL https://opencode.ai/install"|"curl -fsSL https://opencode.ai/install")
+    pass "opencode: installed for the command line" ;;
+  *) fail "opencode: installed for the command line ($oc_cmd_cli)" ;;
+esac
+oc_cmd_ext="$(run_oc_block 0 1)"
+case "$oc_cmd_ext" in
+  "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL https://opencode.ai/install"|"curl -fsSL https://opencode.ai/install")
+    pass "opencode: installed for the extension alone" ;;
+  *) fail "opencode: installed for the extension alone ($oc_cmd_ext)" ;;
+esac
 check "opencode: not installed for neither" "$(run_oc_block 0 0)" ""
 
 # =============================================================================
@@ -229,28 +244,39 @@ else
   echo '{"contributes":{"jsonValidation":[{"fileMatch":"b.json","url":"https://json.schemastore.org/b"},{"fileMatch":"g","url":"https://h.test/gone"}]}}' > "$SCH/ext/b/package.json"
   # a: an absolute ref, a relative one with ./ and a fragment, a local one,
   # and one to the editor's own schemas.
-  echo '{"$ref":"#/definitions/x","definitions":{"x":{"$ref":"https://h.test/abs.json"},"y":{"$ref":"./rel.json#/z"},"z":{"$ref":"vscode://schemas/settings"},"w":{"properties":{"$ref":{"type":"string"}}}}}' > "$SCH/web/$(web https://h.test/s/a)"
+  cat <<'JSON' > "$SCH/web/$(web https://h.test/s/a)"
+{"$ref":"#/definitions/x","definitions":{"x":{"$ref":"https://h.test/abs.json"},"y":{"$ref":"./rel.json#/z"},"z":{"$ref":"vscode://schemas/settings"},"w":{"properties":{"$ref":{"type":"string"}}}}}
+JSON
   # abs refers to a schema that is no object: true is a valid schema.
-  echo '{"type":"object","properties":{"t":{"$ref":"https://h.test/true.json"}}}' > "$SCH/web/$(web https://h.test/abs.json)"
+  cat <<'JSON' > "$SCH/web/$(web https://h.test/abs.json)"
+{"type":"object","properties":{"t":{"$ref":"https://h.test/true.json"}}}
+JSON
   echo 'true' > "$SCH/web/$(web https://h.test/true.json)"
-  echo '{"$ref":"../top.json"}' > "$SCH/web/$(web https://h.test/s/rel.json)"
+  cat <<'JSON' > "$SCH/web/$(web https://h.test/s/rel.json)"
+{"$ref":"../top.json"}
+JSON
   echo '{"type":"string"}' > "$SCH/web/$(web https://h.test/top.json)"
   echo '{"type":"number"}' > "$SCH/web/$(web https://www.schemastore.org/b)"
   # c: listed at one URL, its $id another, which its relative references
   # follow, as the editor's do. d: references up two folders.
   mkdir -p "$SCH/ext/c"
   echo '{"contributes":{"jsonValidation":[{"fileMatch":"c.json","url":"https://www.schemastore.org/package"},{"fileMatch":"d.json","url":"https://h.test/s/a/b/d.json"}]}}' > "$SCH/ext/c/package.json"
-  echo '{"$id":"https://json.schemastore.org/package.json","properties":{"e":{"$ref":"eslintrc.json#"}}}' > "$SCH/web/$(web https://www.schemastore.org/package)"
+  cat <<'JSON' > "$SCH/web/$(web https://www.schemastore.org/package)"
+{"$id":"https://json.schemastore.org/package.json","properties":{"e":{"$ref":"eslintrc.json#"}}}
+JSON
   echo '{"type":"boolean"}' > "$SCH/web/$(web https://www.schemastore.org/eslintrc.json)"
-  echo '{"$ref":"../../c.json"}' > "$SCH/web/$(web https://h.test/s/a/b/d.json)"
+  cat <<'JSON' > "$SCH/web/$(web https://h.test/s/a/b/d.json)"
+{"$ref":"../../c.json"}
+JSON
   echo '{"type":"null"}' > "$SCH/web/$(web https://h.test/s/c.json)"
+  # shellcheck disable=SC2329 # invoked by evaluated code_server_schemas
   out="$( ( curl() {
               local o="" st=0
               echo call >> "$SCH/calls"
               while [ $# -gt 0 ]; do
                 case "$1" in
                   -o) o="$2"; shift 2 ;;
-                  --parallel-max|--max-time) shift 2 ;;
+                  --parallel-max|--max-time|--proto|--proto-redir) shift 2 ;;
                   -*) shift ;;
                   *)
                     echo "$1" >> "$SCH/fetched"
@@ -293,7 +319,7 @@ $(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
   # Under set -e, as the script runs: a failing step must show here. Twice:
   # what it writes must not pile up when it runs again in the same VM. The
   # first run's state is kept in <home>/first.
-  # shellcheck disable=SC2034 # read by the eval'd block
+  # shellcheck disable=SC2034,SC2329 # read and invoked by the eval'd block
   run_cs_block() {
     mkdir -p "$1/.config/code-server"; echo "password: from-the-base" > "$1/.config/code-server/config.yaml"
     ( set -e
@@ -360,7 +386,7 @@ $(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
     "$(printf 'default_agent = "auto-approve"\n1')"
   check "opencode: everything allowed, next to the MCP server, written twice" \
     "$(jq -r '[.permission, (.mcp | keys | join(","))] | join(" ")' "$CSA/.config/opencode/opencode.json")" "allow chrome-devtools"
-  check "code-server alone: no OpenCode config" "$([ -e "$CSB/.config/opencode" ]; echo $?)" "1"
+  check "code-server alone: no OpenCode config" "$(if [ -e "$CSB/.config/opencode" ]; then echo 0; else echo 1; fi)" "1"
   if python3 -c 'import tomllib' 2>/dev/null; then
     check "codex: the file parses, keys at the top level" \
       "$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); print(d["approval_policy"], "chrome-devtools" in d["mcp_servers"])' "$CSA/.codex/config.toml")" \

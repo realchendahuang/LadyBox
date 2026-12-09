@@ -1,6 +1,6 @@
 ---
 title: Debian 13 隔离环境
-description: 了解 LadyBox 在 Apple Silicon macOS 上基于 Apple Virtualization.framework 运行的预烘焙 Debian 13 ARM64 隔离环境、磁盘布局、设备身份配置与渲染自检。
+description: 了解 LadyBox 在 Apple Silicon macOS 上基于 Apple Virtualization.framework 运行的 Debian 13 ARM64 隔离环境、预烘焙镜像与官方云镜像回退机制、磁盘布局与设备身份配置。
 group: 开始使用
 order: 1.5
 keywords: 隔离环境 Debian 13 trixie arm64 预烘焙 镜像 磁盘 userdata 设备配置 快照 WebGL Canvas Virtualization
@@ -19,7 +19,7 @@ LadyBox 专精于 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 Apple 
 
 隔离环境将系统镜像与个人数据分离管理：
 
-- **预烘焙黄金镜像**：由公开 CI 流水线基于官方 Debian 13 ARM64 镜像构建，发布时附带固定 SHA-512 摘要，首次启动校验后复用，不携带任何预设账号、SSH 密钥或固定机器标识。
+- **预烘焙黄金镜像与官方云镜像自动回退**：公开 CI 流水线可基于官方 Debian 13 ARM64 镜像构建预烘焙黄金镜像并附带固定 SHA-512 摘要，不携带任何预设账号、SSH 密钥或固定机器标识；当版本内置清单（`internal/vm/prebaked-debian-13.json`）包含已发布的预烘焙条目时，首次启动自动优先拉取校验；若清单暂为空（尚未随版发布预烘焙镜像），则无缝回退至经 SHA-512 校验的官方 Debian 13 ARM64 云镜像（含镜像源回退）并在首次启动自动完成工具链准备，后续启动均直接复用本地持久化磁盘。
 - **独立持久化个人数据磁盘**：按实例独立分配，保存浏览器资料、多账号目录、环境变量配置与开发依赖缓存；更新应用或刷新系统组件时保留个人数据不被清空。
 - **按需共享的项目目录（原生零重启热插拔）**：基于 Apple `Virtualization.framework` 预置 16 个原生 `virtiofs` 热插拔槽位，运行中添加项目无需重启环境，并支持对已挂载父目录下的子项目通过客机 `mount --bind` 自动复用共享而不额外占槽；移除热插拔或父目录复用项目时在客机内即时卸载并立刻释放宿主机授权。位于宿主机用户主目录下的项目路径在隔离环境内自动脱敏为 `/home/<工作账户>/Projects/<项目名>-<短哈希>`，文件读写双向即时同步，并默认对 `.git/hooks` 与 `.git/config` 挂载只读遮罩。
 - **自定义模型供应商独立配置目录**：在「设置 → 模型供应商」启用自定义接口时，真实 API Key 仅保存于宿主机并通过 `AF_VSOCK` 受控单端口桥接（客机 `127.0.0.1:18970`）转发；隔离环境内为每个供应商分配独立配置目录（`~/.local/share/workbench/claude-providers/<id>/config`），与官方订阅账号物理隔离。

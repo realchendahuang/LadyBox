@@ -14,7 +14,7 @@ keywords: Agent CLI 安装 校验 诊断 排障 doctor info status serve up stop
 
 ## 定位本机 CLI 可执行文件
 
-下文的 `cage` 代表 LadyBox 安装包内置的后台命令行入口（内部兼容名）。LadyBox 专精支持 Apple Silicon macOS（`darwin/arm64`，macOS 14+），请先定位本机实际可执行文件：
+下文的 `cage` 代表 LadyBox 安装包内置的后台命令行入口（包内实际可执行文件名保留内部兼容名 `cage`，不是 `ladybox`）。LadyBox 专精支持 Apple Silicon macOS（`darwin/arm64`，macOS 14+），请先定位本机实际可执行文件：
 
 | 安装来源 | 默认 CLI 位置 | 验证命令示例 |
 | --- | --- | --- |
@@ -32,7 +32,8 @@ curl --proto '=https' --proto-redir '=https' -fL \
   https://ladybox.chendahuang.com/agent-bootstrap.mjs -o agent-bootstrap.mjs
 node agent-bootstrap.mjs plan --platform darwin-arm64
 node agent-bootstrap.mjs download --platform darwin-arm64 \
-  --version v0.1.8-rc --destination /absolute/path/downloads
+  --destination /absolute/path/downloads
+# 如需指定某个已发布版本，可附加 --version vX.Y.Z
 ```
 
 省略 `--platform` 时自动校验当前宿主为 `darwin-arm64`（Apple Silicon macOS）。下载走宿主机网络，Node 24 可通过 `node --use-env-proxy agent-bootstrap.mjs ...` 使用用户明确配置的 `HTTPS_PROXY` / `HTTP_PROXY`。切勿回显代理凭据。
@@ -100,7 +101,7 @@ cage serve
 
 模型供应商配置、代理订阅导入与节点切换、多账号调度、隔离浏览器设置、热插拔项目管理、环境快照与三路网络核验均在 LadyBox 原生桌面工作台（运行 `cage desktop` 或从系统应用入口打开）中操作，并与 CLI 共用同一份 `~/.ladybox/config.json` 配置目录：
 
-1. **一键启动本地离线环境**：首次打开工作台时确认存储目录，直接点击「启动隔离环境」拉取经 SHA-512 校验的预烘焙 Debian 13 ARM64 镜像。未配置代理时外网保持关闭、不走宿主机直连，可立即使用无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区（按 `⌘⇧E` 切换完整 IDE）与持久 `tmux` 终端。
+1. **一键启动本地离线环境**：首次打开工作台时确认存储目录，直接点击「启动隔离环境」。发布清单包含 SHA-512 预烘焙镜像时会自动优先拉取，否则无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动完成组件准备。未配置代理时外网保持关闭、不走宿主机直连，可立即使用无外框 `code-server` + 官方 `anthropic.claude-code` 双栏工作区（按 `⌘⇧E` 切换完整 IDE）与持久 `tmux` 终端。
 2. **接入自定义模型供应商（无需官方订阅）**：进入「设置 → 模型供应商」，可直接启用 **Magpie 本机路由**（免外网代理直连宿主机网关），或配置 DeepSeek、智谱 GLM、MiniMax、Moonshot Kimi、阿里云百炼、火山方舟、OpenRouter、Anthropic API 等 10 项预设。真实 API Key 仅留存宿主机私有配置（`~/.ladybox/claude-providers.json`，`0600`），通过 `AF_VSOCK` 单端口受控桥接转发至隔离环境，并与官方订阅物理隔离。详见[设置参考](settings.md#模型供应商)。
 3. **配置代理与官方 Claude 订阅**：需要登录官方 Claude 账号、访问 `claude.ai` 或经代理上网时，前往「设置 → 网络与代理」导入 Clash / Mihomo YAML 订阅、本地 YAML 或手动 HTTP / SOCKS5 / SSH 节点，选择最终出口（或配置链式代理）并点击「应用代理」，等待三路网络与隔离检查全部通过。详见[网络与代理](network.md)与[多账号与额度](accounts.md)。
 4. **添加本机项目目录**：在左侧栏点击「添加项目」授权用户指定的宿主机文件夹。原生支持 16 槽位 VirtioFS 零重启热插拔与父目录复用，添加前自动执行 Git 隐私扫描并对 `.git/hooks` 与 `.git/config` 施加只读遮罩。详见[项目、终端与文件](workbench.md)。

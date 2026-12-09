@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import {
-  assembleRelease, expectedFiles, prepareRelease, publishRelease, releaseFiles,
+  assembleRelease, cleanupCandidateBranch, expectedFiles, prepareRelease, publishRelease, releaseFiles,
   verifyCandidate, versionPaths, workflowContext, releaseNotes,
 } from './release-control.mjs';
 
@@ -44,6 +44,8 @@ async function repositoryFixture(t) {
     await writeFile(join(root, directory, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     await writeFile(join(root, directory, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
   }
+  await mkdir(join(root, 'desktop-electron'));
+  await writeFile(join(root, 'desktop-electron', 'package.json'), JSON.stringify({ name: 'ladybox-desktop', version: currentVersion, private: true }, null, 2) + '\n');
   git(['add', '--', ...versionPaths]);
   git(['commit', '--quiet', '-m', 'Fixture source']);
   const sourceSha = git(['rev-parse', 'HEAD']);
@@ -104,6 +106,12 @@ async function repositoryFixture(t) {
     if (method === 'POST' && path === '/git/refs') {
       state.refs.set(body.ref.replace('refs/', ''), body.sha);
       return { object: { sha: body.sha } };
+    }
+    if (method === 'DELETE' && path.startsWith('/git/refs/')) {
+      const ref = path.slice('/git/refs/'.length);
+      if (!state.refs.has(ref)) return notFound();
+      state.refs.delete(ref);
+      return null;
     }
     // GitHub's tag lookup exposes published Releases only, even when this
     // token can list private drafts. Resume logic must use the list endpoint.
@@ -176,6 +184,14 @@ test('release context rejects ordinary pushes, forks and non-main dispatches', (
   for (const change of [{ GITHUB_EVENT_NAME: 'push' }, { GITHUB_REPOSITORY: 'someone/fork' }, { GITHUB_REF: 'refs/heads/feature' }, { GITHUB_ACTIONS: 'false' }, { GITHUB_SHA: 'main' }]) {
     assert.throws(() => workflowContext({ ...env, ...change }, event));
   }
+  assert.throws(
+    () => workflowContext(env, { repository: { default_branch: 'main' }, inputs: { bump: 'explicit' } }),
+    /Select a version bump/,
+  );
+  assert.equal(
+    workflowContext(env, { repository: { default_branch: 'main' }, inputs: { bump: 'explicit', version: 'v0.1.9' } }).requestedVersion,
+    '0.1.9',
+  );
 });
 
 test('prepare leaves the working version unchanged and reuses the same run candidate', async t => {
@@ -228,6 +244,43 @@ test('custom release notes come from the immutable source and are published with
   }
 });
 
+test('release notes under docs/releases/ must match target version filename and explicit bump requires version', async t => {
+  const f = await repositoryFixture(t);
+  await mkdir(join(f.root, 'docs/releases'), { recursive: true });
+  await writeFile(join(f.root, 'docs/releases/v99.1.0.md'), '# Stable 99.1.0\n');
+  await writeFile(join(f.root, 'docs/releases/99.1.0-rc.1.md'), '# Missing v prefix\n');
+  f.git(['add', 'docs/releases/v99.1.0.md', 'docs/releases/99.1.0-rc.1.md']);
+  f.git(['commit', '--quiet', '-m', 'Add release notes']);
+  f.context.sourceSha = f.state.main = f.git(['rev-parse', 'HEAD']);
+
+  // Default explicit bump without requested version is rejected before any GitHub API mutation.
+  await assert.rejects(
+    prepareRelease({ api: f.api, root: f.root, ...f.context, bump: 'explicit' }),
+    /Select a version bump/,
+  );
+
+  // Mismatched computed prerelease version vs stable release notes file is rejected before creating commit/branch.
+  await assert.rejects(
+    prepareRelease({ api: f.api, root: f.root, ...f.context, bump: 'prerelease', notesPath: 'docs/releases/v99.1.0.md' }),
+    /must match target version/,
+  );
+  assert.equal(f.state.calls.some(call => call.method !== 'GET'), false);
+
+  // Mismatched requested version or missing v prefix is rejected before any API call.
+  await assert.rejects(
+    prepareRelease({ api: f.api, root: f.root, ...f.context, requestedVersion: '99.1.0-rc.1', notesPath: 'docs/releases/v99.1.0.md' }),
+    /must match target version/,
+  );
+  await assert.rejects(
+    prepareRelease({ api: f.api, root: f.root, ...f.context, requestedVersion: '99.1.0-rc.1', notesPath: 'docs/releases/99.1.0-rc.1.md' }),
+    /must match target version/,
+  );
+
+  // Exact version match with explicit bump succeeds.
+  const ok = await prepareRelease({ api: f.api, root: f.root, ...f.context, bump: 'explicit', requestedVersion: '99.1.0', notesPath: 'docs/releases/v99.1.0.md' });
+  assert.equal(ok.version, '99.1.0');
+});
+
 test('main movement prevents candidate creation and later publication', async t => {
   const f = await repositoryFixture(t);
   f.state.main = 'b'.repeat(40);
@@ -254,7 +307,7 @@ test('candidate verification rejects extra files and dependency edits hidden in 
     const treeSha = await f.tree(f.git(['rev-parse', `${candidate.sourceSha}^{tree}`]), [...changed].map(([path, content]) => ({ path, content })));
     const message = f.git(['show', '-s', '--format=%B', candidate.commitSha]);
     const commitSha = f.git(['commit-tree', treeSha, '-p', candidate.sourceSha], { input: message });
-    await assert.rejects(verifyCandidate(f.api, { ...candidate, commitSha }, expected), /only the five|unexpected change/);
+    await assert.rejects(verifyCandidate(f.api, { ...candidate, commitSha }, expected), /only the 6|unexpected change/);
   });
 });
 
@@ -398,6 +451,7 @@ test('retrying this run after publication checks identical assets without upload
   const files = await uploadFiles(f.root, candidate.version);
   const first = await publish(f, candidate, files);
   assert.equal(first.draft, false);
+  assert.equal(f.state.refs.has(`heads/codex/release/${candidate.runId}`), false, 'temporary candidate branch should be removed after publication');
   const uploaded = [...f.state.uploads];
   const promotions = f.state.promotions.length;
   const mutations = f.state.calls.filter(call => call.method !== 'GET').length;
@@ -406,4 +460,23 @@ test('retrying this run after publication checks identical assets without upload
   assert.deepEqual(f.state.uploads, uploaded);
   assert.equal(f.state.promotions.length, promotions);
   assert.equal(f.state.calls.filter(call => call.method !== 'GET').length, mutations);
+});
+
+test('temporary candidate branch cleanup handles failures, idempotency, and commit mismatch protection', async t => {
+  const f = await repositoryFixture(t);
+  const candidate = await f.candidate();
+  const branchRef = `heads/codex/release/${candidate.runId}`;
+  assert.equal(f.state.refs.get(branchRef), candidate.commitSha);
+
+  // Refuses to delete if commitSha disagrees with remote ref.
+  await assert.rejects(
+    cleanupCandidateBranch({ api: f.api, ...candidate, commitSha: 'f'.repeat(40) }),
+    /unexpected commit/,
+  );
+  assert.equal(f.state.refs.has(branchRef), true);
+
+  // Deletes matching temporary branch and is idempotent afterwards.
+  assert.equal(await cleanupCandidateBranch({ api: f.api, ...candidate }), true);
+  assert.equal(f.state.refs.has(branchRef), false);
+  assert.equal(await cleanupCandidateBranch({ api: f.api, ...candidate }), false);
 });

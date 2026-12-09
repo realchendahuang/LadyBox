@@ -11,6 +11,10 @@ import { parseArgs } from "node:util";
 const repository = "realchendahuang/LadyBox";
 const repoURL = `https://github.com/${repository}`;
 const apiURL = `https://api.github.com/repos/${repository}/releases`;
+// Matches scripts/prepare-release-assets.mjs (512 MiB compressed DMG release gate,
+// deliberately stricter than Electron/Swift 1 GiB unpacked .app and Go catalog.MaxArchive 2 GiB
+// so published builds up to 0.1.8-rc can still self-update in place).
+const maxReleaseAssetBytes = 512 * 1024 * 1024;
 const sourceArchive = (name) => /^mihomo-v[\d.]+-source\.tar\.gz$/.test(name);
 
 export async function request(url, timeout = 180_000, { fetchImpl = fetch } = {}) {
@@ -82,8 +86,7 @@ export async function publicManifestRelease(tag, fetchImpl = fetch) {
       signal: AbortSignal.timeout(180_000),
     });
     const size = Number(response.headers.get("content-length"));
-    const maximum = 512 * 1024 * 1024;
-    if (!response.ok || !Number.isSafeInteger(size) || size <= 0 || size > maximum)
+    if (!response.ok || !Number.isSafeInteger(size) || size <= 0 || size > maxReleaseAssetBytes)
       throw new Error(`Missing or incomplete public asset: ${name}`);
     assets.push({
       name,
@@ -113,7 +116,7 @@ export function releaseAssets(release) {
       asset.state !== "uploaded" ||
       !Number.isSafeInteger(asset.size) ||
       asset.size <= 0 ||
-      asset.size > 512 * 1024 * 1024
+      asset.size > maxReleaseAssetBytes
     ) {
       throw new Error(
         `Release ${release.tag_name} is missing a complete DMG, checksum file, or Mihomo source`,
@@ -142,7 +145,7 @@ function optionalAsset(release, name) {
     asset.state === "uploaded" &&
     Number.isSafeInteger(asset.size) &&
     asset.size > 0 &&
-    asset.size <= 512 * 1024 * 1024 &&
+    asset.size <= maxReleaseAssetBytes &&
     asset.browser_download_url === `${repoURL}/releases/download/${release.tag_name}/${name}`
     ? asset
     : undefined;
@@ -274,9 +277,9 @@ async function main() {
   let releases;
   if (values.tag) {
     release = await (await request(`${apiURL}/tags/${encodeURIComponent(values.tag)}`)).json();
-    releases = values["archive-directory"] ? [release] : await publishedReleases();
-    const index = releases.findIndex((item) => item.tag_name === release.tag_name);
-    releases = index < 0 ? [release] : [release, ...releases.slice(index + 1)];
+    // LadyBox publishes Apple Silicon macOS assets together on the requested tag;
+    // avoid an extra unauthenticated /releases?per_page=100 listing that can hit 403 rate limits.
+    releases = [release];
   } else {
     releases = await publishedReleases();
     release = releases.find((item) => {

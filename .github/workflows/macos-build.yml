@@ -68,7 +68,8 @@ jobs:
           npm run --prefix ui typecheck
           npm test --prefix ui
           npm run --prefix ui test:scripts
-          node --test internal/cage/browser-audit.test.mjs internal/cage/browser-downloads.test.mjs internal/cage/browser-uploads.test.mjs internal/cage/browser-login.test.mjs internal/cage/browser-clipboard.test.mjs internal/cage/browser-input.test.mjs internal/cage/browser-visibility.test.mjs internal/cage/display-density.test.mjs internal/cage/browser-wheel.test.mjs
+          node --test internal/cage/*.test.mjs internal/cage/ws-editor-bridge/extension.test.mjs
+          node --test scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
           for f in internal/cage/*.test.py internal/workbench/*_test.py; do
             uv run --no-project "$f"
           done
@@ -99,6 +100,7 @@ jobs:
           [[ "$(lipo -archs "_output/LadyBox.app/Contents/MacOS/Cage")" == arm64 ]]
           test -f "_output/LadyBox.app/Contents/Resources/app/src/main.mjs"
           test -f "_output/LadyBox.app/Contents/Resources/licenses/electron/LICENSE"
+          test -f "_output/LadyBox.app/Contents/Resources/licenses/electron/LICENSES.chromium.html"
           test -x "_output/LadyBox.app/Contents/Frameworks/LadyBox Helper.app/Contents/MacOS/LadyBox Helper"
       - name: Archive a complete development App with executable permissions
         if: ${{ !inputs.release }}

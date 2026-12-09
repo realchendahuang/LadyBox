@@ -9,7 +9,14 @@ import { Readable } from 'node:stream';
 import { compareVersions, nextVersion, parseVersion, versionFiles } from './release-version.mjs';
 import { prepareReleaseAssets } from './prepare-release-assets.mjs';
 
-export const versionPaths = ['VERSION', 'ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json'];
+export const versionPaths = [
+  'VERSION',
+  'ui/package.json',
+  'ui/package-lock.json',
+  'www/package.json',
+  'www/package-lock.json',
+  'desktop-electron/package.json',
+];
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const shaPattern = /^[0-9a-f]{40}$/;
 const platforms = ['macos'];
@@ -49,6 +56,12 @@ export async function releaseNotes(root, context) {
     throw new Error('Release notes must be a committed Markdown file under docs/.');
   }
   if (!shaPattern.test(context.sourceSha)) throw new Error('Invalid release notes source.');
+  if (context.version && context.notesPath.startsWith('docs/releases/')) {
+    const expectedPath = `docs/releases/v${context.version}.md`;
+    if (context.notesPath !== expectedPath) {
+      throw new Error(`Release notes path ${context.notesPath} must match target version v${context.version} (${expectedPath}).`);
+    }
+  }
   const body = execFileSync('git', ['show', `${context.sourceSha}:${context.notesPath}`], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 20 }).trim();
   if (!body || Buffer.byteLength(body) > 100000) throw new Error('Release notes must contain 1–100000 UTF-8 bytes.');
   return body;
@@ -81,7 +94,7 @@ export async function verifyCandidate(api, context, expected) {
   const diff = await api('GET', `${base}/compare/${context.sourceSha}...${context.commitSha}`);
   if (diff.status !== 'ahead' || diff.ahead_by !== 1 || diff.files?.length !== versionPaths.length ||
       diff.files.some(file => file.status !== 'modified' || !versionPaths.includes(file.filename))) {
-    throw new Error('Release candidate must change only the five application version files.');
+    throw new Error(`Release candidate must change only the ${versionPaths.length} application version files.`);
   }
   for (const [path, content] of expected) {
     const file = await api('GET', `${base}/contents/${path}?ref=${context.commitSha}`);
@@ -91,10 +104,34 @@ export async function verifyCandidate(api, context, expected) {
   }
 }
 
+export async function cleanupCandidateBranch({ api, ...context }) {
+  checkContext(context);
+  if (context.commitSha && !shaPattern.test(context.commitSha)) {
+    throw new Error('Invalid candidate commit.');
+  }
+  const base = apiRoot(context);
+  const refPath = `heads/${branch(context.runId)}`;
+  const existing = await optional(api, `${base}/git/ref/${refPath}`);
+  if (!existing) return false;
+  if (context.commitSha && existing.object?.sha !== context.commitSha) {
+    throw new Error('Temporary release branch points to an unexpected commit; refusing to delete it.');
+  }
+  try {
+    await api('DELETE', `${base}/git/refs/${refPath}`);
+  } catch (error) {
+    if (error.status === 404 || error.status === 422) return false;
+    throw error;
+  }
+  return true;
+}
+
 export async function prepareRelease({ api, root, ...context }) {
   checkContext(context);
   if (context.requestedVersion) parseVersion(context.requestedVersion);
-  await releaseNotes(root, context);
+  if (!context.requestedVersion && (!context.bump || context.bump === 'explicit')) {
+    throw new Error('Select a version bump (prerelease, patch, minor, major) or provide an explicit version.');
+  }
+  await releaseNotes(root, { ...context, version: context.requestedVersion || undefined });
   const base = apiRoot(context);
   const main = await api('GET', `${base}/git/ref/heads/${context.defaultBranch}`);
   const existing = await optional(api, `${base}/git/ref/heads/${branch(context.runId)}`);
@@ -103,6 +140,7 @@ export async function prepareRelease({ api, root, ...context }) {
     const version = /^chore\(release\): v([^\n]+)\n\nCage-Release-Run: \d+$/.exec(commit.message)?.[1];
     parseVersion(version);
     if (context.requestedVersion && context.requestedVersion !== version) throw new Error('Existing candidate uses another requested version.');
+    await releaseNotes(root, { ...context, version });
     if (main.object.sha !== context.sourceSha && main.object.sha !== existing.object.sha) throw new Error('Main advanced; start a new explicitly requested release.');
     const result = { ...context, version, commitSha: existing.object.sha };
     await verifyCandidate(api, result, await expectedFiles(root, context.sourceSha, version));
@@ -118,6 +156,7 @@ export async function prepareRelease({ api, root, ...context }) {
     if (releases.length < 100) break;
   }
   const version = context.requestedVersion || nextVersion(current, context.bump, reserved);
+  await releaseNotes(root, { ...context, version });
   if (compareVersions(version, current) <= 0) throw new Error('Release version must advance.');
   if (context.requestedVersion) {
     for (const tag of reserved) {
@@ -140,7 +179,12 @@ export async function prepareRelease({ api, root, ...context }) {
   });
   await api('POST', `${base}/git/refs`, { ref: `refs/heads/${branch(context.runId)}`, sha: candidate.sha });
   const result = { ...context, version, commitSha: candidate.sha };
-  await verifyCandidate(api, result, files);
+  try {
+    await verifyCandidate(api, result, files);
+  } catch (error) {
+    await cleanupCandidateBranch({ api, ...result }).catch(() => {});
+    throw error;
+  }
   return result;
 }
 
@@ -235,7 +279,11 @@ export async function publishRelease({ api, upload, promote, root, files, ...con
     await upload(context.repository, release.id, file);
   }
   assertAssets(await api('GET', `${base}/releases/${release.id}/assets?per_page=100`), files);
-  return api('PATCH', `${base}/releases/${release.id}`, { draft: false, make_latest: context.version.includes('-') ? 'false' : 'true' });
+  const published = await api('PATCH', `${base}/releases/${release.id}`, { draft: false, make_latest: context.version.includes('-') ? 'false' : 'true' });
+  await cleanupCandidateBranch({ api, ...context }).catch(error => {
+    console.warn(`Warning: failed to remove temporary branch ${branch(context.runId)}: ${error.message}`);
+  });
+  return published;
 }
 
 export function workflowContext(env, event) {
@@ -248,6 +296,9 @@ export function workflowContext(env, event) {
   checkContext(context);
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main') {
     throw new Error('Release mutations require an explicit workflow dispatch on main.');
+  }
+  if (context.bump === 'explicit' && !context.requestedVersion) {
+    throw new Error('Select a version bump (prerelease, patch, minor, major) or provide an explicit version.');
   }
   return context;
 }
@@ -299,7 +350,10 @@ async function main() {
     });
     await output({ tag: `v${context.version}`, url: release.html_url });
     console.log(`Published ${release.html_url}`);
-  } else throw new Error('Usage: release-control.mjs prepare|publish (explicit release workflow only).');
+  } else if (process.argv[2] === 'cleanup') {
+    const removed = await cleanupCandidateBranch({ api, ...context });
+    console.log(removed ? `Removed temporary branch ${branch(context.runId)}.` : `Temporary branch ${branch(context.runId)} already removed.`);
+  } else throw new Error('Usage: release-control.mjs prepare|publish|cleanup (explicit release workflow only).');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

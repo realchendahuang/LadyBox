@@ -2,7 +2,7 @@ name: Website and public releases
 on:
   push:
     branches: [main]
-    paths: ['www/**', 'assets/**', 'README*.md', 'docs/guide/**', 'scripts/agent-*.mjs', '.github/workflows/www.yml']
+    paths: ['www/**', 'assets/**', 'README*.md', 'docs/guide/**', 'scripts/agent-*.mjs', '.github/workflows/www.yml', '.github/actions/build-website/**']
   release:
     types: [published]
   workflow_dispatch:
@@ -24,8 +24,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify-release:
-    if: (github.event_name == 'release' && !github.event.release.draft) || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    runs-on: macos-15
+    if: (github.event_name == 'release' && !github.event.release.draft && startsWith(github.event.release.tag_name, 'v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # Tags can predate this workflow. The verification tools live on main.
@@ -42,7 +42,7 @@ jobs:
         run: node www/scripts/sync-release.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release.json" --archive-directory "$RUNNER_TEMP/release"
   build:
     needs: verify-release
-    if: always() && !cancelled() && (needs.verify-release.result == 'success' || needs.verify-release.result == 'skipped')
+    if: always() && !cancelled() && (github.event_name != 'release' || (!github.event.release.draft && startsWith(github.event.release.tag_name, 'v'))) && (needs.verify-release.result == 'success' || needs.verify-release.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -58,7 +58,9 @@ jobs:
 
   deploy:
     needs: build
-    if: always() && needs.build.result == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    # Main pushes intentionally validate builds only; GitHub Pages deploys only on
+    # published LadyBox v* releases or explicit workflow_dispatch/workflow_call from main.
+    if: always() && needs.build.result == 'success' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && !github.event.release.draft && startsWith(github.event.release.tag_name, 'v'))) && (github.ref == 'refs/heads/main' || github.event_name == 'release')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:

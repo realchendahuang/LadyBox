@@ -66,7 +66,7 @@ const zhCopy = {
     ],
     [
       "多账号隔离、APFS 秒级快照与空闲休眠",
-      "每个官方 Claude 订阅独享独立浏览器 Partition 与运行命名空间，支持绑定专属出口节点、五小时 / 七天额度查询、出口 IP 风险账本与一键切号；搭配预烘焙 Debian 13 ARM64 环境、APFS 写时复制秒级快照回滚、空闲自动休眠与平滑时钟同步。",
+      "每个官方 Claude 订阅独享独立浏览器 Partition 与运行命名空间，支持绑定专属出口节点、五小时 / 七天额度查询、出口 IP 风险账本与一键切号；搭配 Debian 13 ARM64 隔离环境（优先自动拉取已发布的 SHA-512 预烘焙镜像，未发布时自动回退官方 Debian 13 云镜像）、APFS 写时复制秒级快照回滚、空闲自动休眠与平滑时钟同步。",
     ],
   ] as ReadonlyArray<readonly [string, string]>,
   evidenceTitle: "安全防护与三路网络核验",
@@ -109,7 +109,7 @@ const zhCopy = {
   steps: [
     [
       "一键启动隔离环境（默认离线可用）",
-      "安装打开后无需先配代理，直接点击「启动隔离环境」即可拉取经 SHA-512 校验的预烘焙 Debian 13 镜像并就绪；外网默认关闭且零本机直连泄露，可立即热插拔添加项目、使用无外框双栏工作区与持久终端，并在「设置 → 模型供应商」免代理直连 Magpie 等本机网关。",
+      "安装打开后无需先配代理，直接点击「启动隔离环境」即可自动拉取经 SHA-512 校验的预烘焙镜像（若尚未发布预烘焙条目，则无缝回退至官方 Debian 13 ARM64 云镜像并自动准备组件）；外网默认关闭且零本机直连泄露，可立即热插拔添加项目、使用无外框双栏工作区与持久终端，并在「设置 → 模型供应商」免代理直连 Magpie 等本机网关。",
     ],
     [
       "按需配置自定义供应商或官方订阅代理",
@@ -137,7 +137,7 @@ const zhCopy = {
   ] as ReadonlyArray<readonly [string, string]>,
   downloadTitle: "下载与安装",
   downloadText:
-    "安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时自动拉取经 SHA-512 校验的预烘焙 Debian 13 官方镜像。",
+    "安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时优先自动拉取已发布的 SHA-512 预烘焙镜像，否则无缝回退至经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备组件。",
   downloadNote: "支持 Apple Silicon Mac（macOS 14+）；Intel Mac 及其他桌面平台暂不支持。",
   updateNote:
     "支持应用内自动发现新版本与签名校验升级（正式签名发布版可一键断点续传下载、原子替换并带自动回滚，也可从 GitHub Releases 下载 .dmg 覆盖升级）；更新与卸载均保留全部个人数据与虚拟磁盘。",
@@ -156,7 +156,7 @@ const zhCopy = {
       href: "https://ladybox.chendahuang.com/docs/installation/",
     },
     {
-      title: "了解预烘焙 Debian 13 隔离环境与自动设备身份",
+      title: "了解 Debian 13 隔离环境、镜像回退机制与自动设备身份",
       label: "Debian 13 隔离环境",
       href: "https://ladybox.chendahuang.com/docs/guest-systems/",
     },

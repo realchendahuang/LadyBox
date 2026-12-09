@@ -6,7 +6,7 @@
 
 ## 自动生成项与字段规范
 
-LadyBox 在 Apple Silicon Mac 上通过 Apple `Virtualization.framework` 运行预烘焙的 Debian 13（`trixie`）ARM64 Linux 隔离环境，初始化时写入 `guest-profile.json` 的设备与身份字段如下：
+LadyBox 在 Apple Silicon Mac 上通过 Apple `Virtualization.framework` 运行 Debian 13（`trixie`）ARM64 Linux 隔离环境（优先拉取已发布的预烘焙镜像，未发布时自动回退官方 Debian 13 云镜像），初始化时写入 `guest-profile.json` 的设备与身份字段如下：
 
 | 字段 | 自动生成策略 | 规范与边界说明 |
 | --- | --- | --- |

@@ -12,7 +12,11 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const maxChecksums = 64 * 1024;
-// The in-place updater of every published App rejects a larger installer.
+// Compressed DMG release gate (512 MiB), mirrored in www/scripts/sync-release.mjs
+// and www/public/agent-bootstrap.mjs. Intentionally stricter than the 1 GiB unpacked
+// .app cap in desktop-electron/src/updater.mjs (MAX_APP_TREE_BYTES) and the 2 GiB
+// client ceiling in internal/appupdate/catalog/catalog.go (MaxArchive), so published
+// builds up to 0.1.8-rc can still self-update in place.
 const maxInstaller = 512 * 1024 * 1024;
 
 async function releaseNames() {

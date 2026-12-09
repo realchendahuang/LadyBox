@@ -2,7 +2,7 @@ name: Main pull request checks
 on:
   pull_request:
     branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
 permissions:
   contents: read
 concurrency:

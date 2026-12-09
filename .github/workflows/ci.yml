@@ -51,6 +51,7 @@ jobs:
             python3 "$f"
           done
           node --test scripts/native-bridge-contract.test.mjs
+          node --test scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
           npm --prefix desktop-electron test
       - name: Shell script lint
         run: shellcheck agent-vm.sh agent-vm.setup.sh internal/cage/*.sh scripts/*.sh deploy/image/bake-debian13.sh

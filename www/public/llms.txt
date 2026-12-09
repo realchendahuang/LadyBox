@@ -1,6 +1,6 @@
 # LadyBox
 
-> LadyBox is a local isolated development workbench powered by a unified pre-baked Debian 13 virtual machine. External agents can help users download, verify, install, inspect, start, and diagnose LadyBox using its real CLI commands and guide desktop workbench setup.
+> LadyBox is a local isolated development workbench powered by a unified Debian 13 ARM64 virtual machine (auto-fetching SHA-512 pre-baked images when published and seamlessly falling back to the SHA-512-verified official Debian 13 cloud image otherwise). External agents can help users download, verify, install, inspect, start, and diagnose LadyBox using its real CLI commands and guide desktop workbench setup.
 
 - [Agent guide](https://ladybox.chendahuang.com/agent.md): Read this first. Installation paths, verified release download, real CLI commands, desktop workbench setup, diagnostics, and user data boundaries.
 - [Full agent guide](https://ladybox.chendahuang.com/llms-full.txt): Plain-text copy of the same source.

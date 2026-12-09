@@ -3,17 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Version increment (prerelease continues the alpha/beta sequence)
+        description: Version increment (choose prerelease/patch/minor/major, or keep explicit and set exact version below)
         required: true
-        default: prerelease
+        default: explicit
         type: choice
-        options: [prerelease, patch, minor, major]
+        options: [explicit, prerelease, patch, minor, major]
       version:
-        description: Exact requested version (for example 0.1.7-rc.1); overrides bump
+        description: Exact requested version (for example 0.1.9 or 0.1.9-rc.1); overrides bump
         required: false
         type: string
       notes_path:
-        description: Committed Markdown release notes under docs/ (optional)
+        description: Committed Markdown release notes under docs/ (optional; docs/releases/v*.md must match target version)
         required: false
         type: string
 permissions:
@@ -46,8 +46,10 @@ jobs:
         run: node scripts/check-release-readiness.mjs
       - name: Validate versions and release behavior
         run: |
+          node scripts/check-repository-files.mjs
           node scripts/check-version.mjs
-          node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/prepare-release-assets.test.mjs
+          node scripts/update-prebaked-manifest.mjs --check
+          node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/prepare-release-assets.test.mjs scripts/update-prebaked-manifest.test.mjs scripts/native-bridge-contract.test.mjs scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
   prepare:
     needs: readiness
     runs-on: ubuntu-24.04
@@ -74,6 +76,11 @@ jobs:
   macos:
     needs: prepare
     uses: ./.github/workflows/macos-build.yml
+    # GitHub Actions does not allow setting `environment: cage-release` on a reusable
+    # workflow caller job; explicit `secrets:` mapping would evaluate environment-only
+    # signing/notarization secrets as empty. `secrets: inherit` is required so the
+    # callee's `release` job (which binds `environment: cage-release` and runs only on
+    # `inputs.release && github.event_name == 'workflow_dispatch'`) can resolve them.
     secrets: inherit
     with:
       ref: ${{ needs.prepare.outputs.commit_sha }}
@@ -118,3 +125,25 @@ jobs:
     uses: ./.github/workflows/www.yml
     with:
       release_tag: ${{ needs.publish.outputs.tag }}
+  cleanup:
+    needs: [prepare, macos, publish]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Clean up temporary release candidate branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          RELEASE_COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-control.mjs cleanup

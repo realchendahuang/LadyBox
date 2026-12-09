@@ -133,6 +133,13 @@ export function versionFiles(root, version) {
       result.set(path, replaceVersions(text, paths, version));
     }
   }
+  const desktopPkgPath = resolve(root, 'desktop-electron', 'package.json');
+  const desktopPkgText = readFileSync(desktopPkgPath, 'utf8');
+  const desktopPkg = JSON.parse(desktopPkgText);
+  if (desktopPkg?.version !== current) {
+    throw new Error(`desktop-electron/package.json: version fields must match VERSION (${current})`);
+  }
+  result.set(desktopPkgPath, replaceVersions(desktopPkgText, [['version']], version));
   return result;
 }
 

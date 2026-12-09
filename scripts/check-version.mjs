@@ -10,4 +10,6 @@ for(const directory of ['ui','www']){
  const lock=JSON.parse(fs.readFileSync(path.join(root,directory,'package-lock.json'),'utf8'));
  for(const actual of [pkg.version,lock.version,lock.packages[''].version]) assert.equal(actual,version,`${directory}: version differs from VERSION`);
 }
+const desktopPkg=JSON.parse(fs.readFileSync(path.join(root,'desktop-electron','package.json'),'utf8'));
+assert.equal(desktopPkg.version,version,'desktop-electron/package.json: version differs from VERSION');
 console.log(`Application package versions match VERSION: ${version}`);

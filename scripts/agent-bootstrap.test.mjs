@@ -36,6 +36,9 @@ test('select only exact Apple Silicon macOS artifacts and reject unsupported pla
   const wrong = release();
   wrong.assets[0].browser_download_url = 'https://example.org/package';
   assert.throws(() => selectAsset(wrong, { platform: 'darwin-arm64' }), { code: 'invalid_release' });
+  const oversized = release();
+  oversized.assets[0].size = 512 * 1024 * 1024 + 1;
+  assert.throws(() => selectAsset(oversized, { platform: 'darwin-arm64' }), { code: 'invalid_release' });
 });
 
 test('checksum manifest must identify exactly one package', () => {

@@ -8,9 +8,9 @@ Based on agent-vm.
 
 The LadyBox macOS desktop bundle additionally includes Electron (MIT),
 Chromium (BSD-3-Clause and third-party open-source components), React,
-xterm.js, Lucide, noVNC (MPL-2.0, including the modifications in
-internal/cage/novnc-patch.py), and the separately executed Mihomo core
-(GPL-3.0).
+Lucide, noVNC (MPL-2.0, including the local modifications vendored in
+ui/vendor/novnc and distributed under Contents/Resources/licenses/novnc-source),
+and the separately executed Mihomo core (GPL-3.0).
 Their license texts and source notices (including electron/LICENSE and
 electron/LICENSES.chromium.html) are distributed in Contents/Resources/licenses.
 Mihomo's corresponding source is distributed alongside the macOS release.

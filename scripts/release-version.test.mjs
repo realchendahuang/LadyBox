@@ -23,6 +23,8 @@ function fixture(t) {
       metadata: [{ version: '1.2.3-alpha.9' }, true, null, 1.2e-3],
     }, null, 4) + '\n');
   }
+  mkdirSync(join(root, 'desktop-electron'));
+  writeFileSync(join(root, 'desktop-electron', 'package.json'), '{\n  "name": "ladybox-desktop",\n  "version": "1.2.3-alpha.9",\n  "private": true\n}\n');
   return root;
 }
 
@@ -77,12 +79,12 @@ test('reserves existing tags including future draft tags and ignores noncanonica
   assert.equal(nextVersion('0.1.0', 'major', ['v2.4.9-rc.3']), '3.0.0');
 });
 
-test('returns five edits without writing files or changing dependency data and formatting', t => {
+test('returns six edits without writing files or changing dependency data and formatting', t => {
   const root = fixture(t);
-  const paths = ['VERSION', 'ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json'];
+  const paths = ['VERSION', 'ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json', 'desktop-electron/package.json'];
   const before = new Map(paths.map(path => [join(root, path), readFileSync(join(root, path), 'utf8')]));
   const edits = versionFiles(root, '1.2.3');
-  assert.equal(edits.size, 5);
+  assert.equal(edits.size, 6);
   assert.deepEqual([...edits.keys()], [...before.keys()]);
   assert.equal(edits.get(join(root, 'VERSION')), '1.2.3\r\n');
   for (const [path, original] of before) {
@@ -100,7 +102,7 @@ test('returns five edits without writing files or changing dependency data and f
 });
 
 test('rejects inconsistent versions in any package or lockfile root without writing', t => {
-  for (const path of ['ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json']) {
+  for (const path of ['ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json', 'desktop-electron/package.json']) {
     const root = fixture(t);
     const file = join(root, path);
     const original = readFileSync(file, 'utf8');

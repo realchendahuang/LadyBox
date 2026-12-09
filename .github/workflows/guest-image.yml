@@ -18,15 +18,53 @@ permissions:
   contents: read
 concurrency:
   group: ladybox-guest-image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      base_build: ${{ steps.meta.outputs.base_build }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Resolve image version and base build
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == refs/tags/guest-image-v* ]]; then
+            version="${GITHUB_REF_NAME#guest-image-v}"
+            should_publish="true"
+          else
+            raw_version="${INPUT_VERSION:-$(tr -d ' \r\n' < VERSION)}"
+            version="${raw_version#v}"
+            if [[ "$INPUT_PUBLISH_RELEASE" == "true" && -n "$INPUT_VERSION" ]]; then
+              should_publish="true"
+            else
+              should_publish="false"
+            fi
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid guest image version: $version" >&2
+            exit 1
+          fi
+          base_build="$(sed -n 's/^BASE_BUILD="\([^"]*\)"/\1/p' deploy/image/bake-debian13.sh | head -n 1)"
+          if [[ -z "$base_build" ]]; then
+            echo "Failed to extract BASE_BUILD from deploy/image/bake-debian13.sh" >&2
+            exit 1
+          fi
+          {
+            echo "version=${version}"
+            echo "tag=guest-image-v${version}"
+            echo "base_build=${base_build}"
+            echo "should_publish=${should_publish}"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -36,21 +74,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-utils cloud-guest-utils e2fsprogs util-linux curl
       - name: Build ws-sessiond (arm64)
         env:
-          LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
+          LADYBOX_IMAGE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          version="${LADYBOX_IMAGE_VERSION:-$(tr -d ' \r\n' < VERSION)}"
           mkdir -p internal/guestd/assets
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
-            -ldflags "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=${version}" \
+            -ldflags "-s -w -X github.com/sylvinus/agent-vm/internal/version.Version=${LADYBOX_IMAGE_VERSION}" \
             -o "internal/guestd/assets/ws-sessiond.Linux-aarch64" ./cmd/ws-sessiond
           gzip -9 -n -f "internal/guestd/assets/ws-sessiond.Linux-aarch64"
       - name: Bake Debian 13 (arm64) image
         env:
-          LADYBOX_IMAGE_VERSION: ${{ inputs.version }}
+          LADYBOX_IMAGE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          if [ -z "$LADYBOX_IMAGE_VERSION" ]; then
-            LADYBOX_IMAGE_VERSION="$(tr -d ' \r\n' < VERSION)"
-          fi
           sudo -E bash deploy/image/bake-debian13.sh arm64 dist/guest-image
           sudo chown -R "$USER:$USER" dist/guest-image
       - uses: actions/upload-artifact@v4
@@ -80,16 +114,22 @@ jobs:
           node-version: 24
       - name: Generate checksums and manifest
         env:
-          IMAGE_VERSION: ${{ inputs.version }}
+          IMAGE_VERSION: ${{ needs.build.outputs.version }}
+          IMAGE_TAG: ${{ needs.build.outputs.tag }}
+          BASE_BUILD: ${{ needs.build.outputs.base_build }}
           REPO: ${{ github.repository }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
           const path = require('node:path');
           const dir = 'dist/guest-image';
-          const version = process.env.IMAGE_VERSION || fs.readFileSync('VERSION', 'utf8').trim();
+          const version = process.env.IMAGE_VERSION;
+          const tag = process.env.IMAGE_TAG;
+          const baseBuild = process.env.BASE_BUILD;
           const repo = process.env.REPO;
-          const tag = `guest-image-v${version.replace(/^v/, '')}`;
+          if (!version || !tag || !baseBuild || !repo) {
+            throw new Error('Missing IMAGE_VERSION, IMAGE_TAG, BASE_BUILD, or REPO');
+          }
           const name = 'ladybox-debian-13-arm64.qcow2';
           const s256 = fs.readFileSync(path.join(dir, `${name}.sha256`), 'utf8').trim();
           const s512 = fs.readFileSync(path.join(dir, `${name}.sha512`), 'utf8').trim();
@@ -106,7 +146,7 @@ jobs:
             schema_version: 1,
             distro: 'debian-13',
             version,
-            base_build: '20260712-2537',
+            base_build: baseBuild,
             images: entries,
           }, null, 2) + '\n');
           EOF
@@ -128,7 +168,7 @@ jobs:
 
   publish:
     needs: [build, manifest]
-    if: ${{ inputs.publish_release && inputs.version != '' }}
+    if: ${{ needs.build.outputs.should_publish == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -142,11 +182,14 @@ jobs:
       - name: Upload to release when explicitly requested
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE_VERSION: ${{ inputs.version }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
         run: |
-          tag="guest-image-v${IMAGE_VERSION#v}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Guest Image ${tag}" --notes "Pre-baked Debian 13 (trixie) ARM64 guest image with SHA-512 checksums."
-          gh release upload "$tag" --clobber \
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --latest=false \
+              --title "Guest Image ${RELEASE_TAG}" \
+              --notes "Pre-baked Debian 13 (trixie) ARM64 guest image with SHA-512 checksums."
+          gh release upload "$RELEASE_TAG" --clobber \
             dist/guest-image/ladybox-debian-13-arm64.qcow2 \
             dist/guest-image/SHA256SUMS \
             dist/guest-image/SHA512SUMS \

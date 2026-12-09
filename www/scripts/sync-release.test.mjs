@@ -306,3 +306,70 @@ test("website CLI discovers paginated releases, verifies downloads and writes ma
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("website CLI --tag succeeds under API 403 rate limit without requesting /releases list", () => {
+  const directory = mkdtempSync(join(tmpdir(), "cage-macos-sync-ratelimit-"));
+  const target = fixture("0.3.1");
+  const payloads = {};
+  for (const asset of target.assets.filter((item) => item.name !== "SHA256SUMS")) {
+    const bytes = Buffer.from(`rate-limited fixture for ${asset.name}\n`);
+    asset.size = bytes.length;
+    asset.digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    payloads[asset.browser_download_url] = bytes.toString("base64");
+  }
+  const text = target.assets
+    .filter((item) => item.name !== "SHA256SUMS")
+    .map((item) => `${item.digest.slice(7)}  ${item.name}\n`)
+    .join("");
+  const checksums = target.assets.find((item) => item.name === "SHA256SUMS");
+  checksums.size = Buffer.byteLength(text);
+  payloads[checksums.browser_download_url] = Buffer.from(text).toString("base64");
+
+  const mock = join(directory, "fetch-ratelimit.mjs");
+  writeFileSync(
+    mock,
+    `
+    const payloads = ${JSON.stringify(payloads)};
+    globalThis.fetch = async (url, options = {}) => {
+      if (options.headers?.Authorization) throw new Error("Public download used authentication");
+      if (String(url).includes("/releases?")) {
+        throw new Error("Unexpected /releases list request when --tag is specified: " + url);
+      }
+      if (String(url).startsWith("https://api.github.com/")) {
+        return new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+      }
+      if (payloads[url]) {
+        const bytes = Buffer.from(payloads[url], "base64");
+        if (options.method === "HEAD") {
+          return new Response("", { headers: { "content-length": String(bytes.length) } });
+        }
+        return new Response(bytes);
+      }
+      throw new Error("Unexpected request: " + url);
+    };
+  `,
+  );
+  try {
+    const output = join(directory, "release.json");
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        mock,
+        fileURLToPath(new URL("./sync-release.mjs", import.meta.url)),
+        "--tag",
+        target.tag_name,
+        "--output",
+        output,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const metadata = JSON.parse(readFileSync(output, "utf8"));
+    assert.equal(metadata.version, "0.3.1");
+    assert.equal(metadata.platforms.macos.version, "0.3.1");
+    assert.equal(metadata.platforms.macos.downloadURL, target.assets[0].browser_download_url);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

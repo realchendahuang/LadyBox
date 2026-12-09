@@ -40,7 +40,7 @@
 - **宿主机原生内嵌隔离 Chromium 浏览器（`WebContentsView`）。** 基于 Electron 45 桌面壳提供高帧率原生渲染，告别传统 VNC 像素压缩模糊；强制 `host-resolver-rules: MAP * ~NOTFOUND` 禁用本地 DNS、阻断 QUIC 与 WebRTC UDP 泄露、启用 Fail-Closed 死洞回环（`127.0.0.1:1`）；全部公网流量经 Go `HostBrowserProxy` 按账号独立代理出站，仅白名单允许 VM `localhost` 预览与 OAuth 回调经 `AF_VSOCK` 透传，并支持无痕会话、Cookie 管理与 Manifest V3 扩展。
 - **自定义模型供应商与宿主机零密钥安全桥接。** 内置「设置 → 模型供应商」工作室，提供 **Magpie 本机路由**（免外网代理直连）以及 DeepSeek、智谱 GLM、MiniMax、Moonshot Kimi、阿里云百炼、火山方舟、OpenRouter、Anthropic API 与自定义接口共 10 项预设；真实 API Key 仅留存宿主机私有配置（`0600`），经 `AF_VSOCK` 单端口受控反向代理转发至隔离环境，并与官方订阅物理隔离。
 - **零重启原生 VirtioFS 热插拔与项目隐私防护。** 基于 Apple `Virtualization.framework` 原生支持 16 槽位 `virtiofs` 零重启热插拔与父目录挂载复用，移除热插拔项目即时释放授权不断网；添加项目前自动扫描宿主机邮箱、凭据与 `.env` 泄露风险，脱敏宿主机用户名路径，支持配置**客机专属虚拟 Git 身份**，并默认对 `.git/hooks` 与 `.git/config` 挂载只读遮罩。
-- **预烘焙 Debian 13 ARM64、APFS 秒级快照与空闲休眠。** 专为 Apple Silicon Mac（macOS 14+）优化，内置预烘焙 Debian 13（`trixie`）ARM64 环境（预装 `code-server`、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code），结合 `AF_VSOCK` 零中继传输、基于 APFS `clonefile` 的秒级快照回滚、空闲自动休眠与平滑时钟同步。
+- **Debian 13 ARM64、APFS 秒级快照与空闲休眠。** 专为 Apple Silicon Mac（macOS 14+）优化，运行精简 Debian 13（`trixie`）ARM64 隔离环境（发布清单包含 SHA-512 预烘焙镜像时自动优先拉取，未发布时无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备 `code-server`、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code），结合 `AF_VSOCK` 零中继传输、基于 APFS `clonefile` 的秒级快照回滚、空闲自动休眠与平滑时钟同步。
 - **动态满分安全评分与多源出口 IP 纯净度情报。** 内置 Mihomo 受管代理核心与动态满分安全评分（自动排除离线模式、Magpie 等本机供应商及 Apple Silicon 虚拟化下不适用的检测项），自动保障强制代理隔离、UDP / IPv6 阻断、加密 DoH DNS 与宿主边界；融合 `ipquery.io` 与权威 RIR `RDAP` 识别住宅 / 机房 / 代理 / 原生 IP 与广播 IP，并提供实时连接监控。
 - **单环境多账号隔离与一键切号。** 每个官方 Claude 订阅拥有独立 Chromium Partition 与 `ws-account-ns` 命名空间，支持绑定专属出口节点（Fail-Closed）、出口 IP 风险账本提醒、五小时 / 七天额度查询与一键切号，详见[多账号与额度](docs/guide/accounts.md)。
 
@@ -81,7 +81,7 @@ flowchart LR
 <details>
 <summary>底层实现与命名边界说明</summary>
 
-- **原生 Apple `Virtualization.framework` 与零重启热插拔**：专为 Apple Silicon Mac（`darwin/arm64`）构建，运行预烘焙 Debian 13（`trixie`）ARM64 镜像，配合独立 `userdata` 持久化磁盘；预置 16 槽位原生 `virtiofs` 热插拔与父目录 `mount --bind` 复用，移除热插拔或复用项目时在客机即时卸载并立即释放宿主机授权不断网。
+- **原生 Apple `Virtualization.framework` 与零重启热插拔**：专为 Apple Silicon Mac（`darwin/arm64`）构建，运行 Debian 13（`trixie`）ARM64 镜像（优先拉取已发布的 SHA-512 预烘焙镜像，否则自动回退官方 Debian 13 云镜像），配合独立 `userdata` 持久化磁盘；预置 16 槽位原生 `virtiofs` 热插拔与父目录 `mount --bind` 复用，移除热插拔或复用项目时在客机即时卸载并立即释放宿主机授权不断网。
 - **宿主机零密钥 `AF_VSOCK` 单端口安全桥接**：自定义模型供应商的真实 API Key 仅保存在宿主机私有配置（`~/.ladybox/claude-providers.json`，`0600`），绝不进入客机文件系统、环境变量或诊断包；启用后由宿主机单源回环反向代理配合 `ws-sessiond` 的 `AF_VSOCK` 反向通道（客机 `127.0.0.1:18970`）仅转发至当前配置的单一上游目标。
 - **宿主机防泄露原生隔离浏览器**：Chromium 启动前强制注入 `host-resolver-rules: MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost`、`--disable-quic` 与 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`；离线或外网门禁关闭时绑定死洞代理 `http://127.0.0.1:1` 并禁用 `<-loopback>` 绕过；仅白名单允许的 VM `localhost` 预览端口与 OAuth 回调经 `AF_VSOCK:9002` 透传进虚拟机。
 - **命名分层**：产品对外统一为 **LadyBox**；内部后台 CLI、原生桥接与历史兼容符号保留 `cage`；Go Module 路径保留上游基础 `github.com/sylvinus/agent-vm`；旧实例目录 `~/.ladybox/state/lima/<name>/` 与 `lima.yaml` → `vz.json` 自动迁移逻辑继续保留。
@@ -94,7 +94,7 @@ flowchart LR
 
 安装并打开 LadyBox，无需先配置代理即可直接启动隔离环境，**2 步**即可开展本地开发或开始使用 Claude Code：
 
-1. **一键启动隔离环境（默认离线可用）**：确认存储位置后直接点击「启动隔离环境」，等待预烘焙 Debian 13 ARM64 镜像就绪（进度与日志可在「操作详情」查看，后续启动直接复用原环境与个人数据磁盘）。未配置代理时外网默认保持关闭、零本机直连泄露，你已可热插拔添加本机项目、使用双栏工作区与持久终端，并在隔离浏览器中预览 `localhost` 服务。
+1. **一键启动隔离环境（默认离线可用）**：确认存储位置后直接点击「启动隔离环境」，等待 Debian 13 ARM64 镜像拉取与环境就绪（已发布预烘焙镜像时自动拉取 SHA-512 预烘焙镜像，未发布时自动回退经 SHA-512 校验的官方 Debian 13 云镜像并自动准备组件；进度与日志可在「操作详情」查看，后续启动直接复用原环境与个人数据磁盘）。未配置代理时外网默认保持关闭、零本机直连泄露，你已可热插拔添加本机项目、使用双栏工作区与持久终端，并在隔离浏览器中预览 `localhost` 服务。
 2. **按需接入模型供应商或配置代理节点**：
    - **使用自定义模型供应商（无需官方订阅）**：前往「设置 → 模型供应商」，启用 **Magpie 本机路由**即可免外网代理直连本机网关使用 Claude Code；也可配置 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设接口，真实密钥仅保存在宿主机并通过 `AF_VSOCK` 单端口安全桥接转发。
    - **使用官方 Claude 订阅或隔离上网**：需要登录官方 Claude 账号、访问 `claude.ai` 或经代理调用云端服务时，前往「设置 → 网络与代理」导入 Clash / Mihomo YAML 订阅、本地配置或手动填写 HTTP / SOCKS5 / SSH 节点，选中最终出口并点击「应用代理」（首次在运行中启用代理将按提示重启环境并执行三路网络与隔离检查；需要中转时可配置链式代理）。详见[网络与代理](docs/guide/network.md)。
@@ -119,7 +119,7 @@ LadyBox 专精支持 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 App
 
 1. 从[项目主页下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`。
 2. 打开 `.dmg`，将 **LadyBox** 拖入 **Applications（应用程序）** 后从「应用程序」启动。
-3. 安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时自动拉取经 SHA-512 校验的预烘焙 Debian 13 ARM64 官方镜像（[镜像构建说明](deploy/image/README.md)）。
+3. 安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时优先自动拉取已发布的 SHA-512 预烘焙镜像，否则无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备组件（[镜像构建说明](deploy/image/README.md)）。
 
 > **升级说明**：LadyBox 支持应用内自动发现更新（定期静默检查，也可通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动触发）。对于正式签名的 Apple Developer ID 发布版，应用内可一键完成断点续传下载、独立 SHA-256 哈希 / Apple 签名与公证（`spctl`）校验，并交由 `CageUpdateInstaller` 执行带自动回滚保护的原子替换与重启；本地源码编译的无签名开发版仍支持应用内版本发现，升级时请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 `.dmg` 替换。全部个人配置（`~/.ladybox/`）、项目与虚拟磁盘完整保留，详见[维护、资源与数据](docs/guide/maintenance.md)。
 

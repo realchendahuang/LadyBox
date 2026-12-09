@@ -21,7 +21,7 @@ body:
     attributes:
       label: LadyBox 版本号
       description: 填写发生问题时使用的完整版本号，包括预发行或开发版本后缀。
-      placeholder: 例如 v0.1.8 或 v0.1.8-rc
+      placeholder: 例如 v0.1.9
     validations:
       required: true
   - type: input
@@ -69,9 +69,9 @@ body:
     id: steps
     attributes:
       label: 复现步骤
-      description: 从打开 Cage 开始按顺序说明，包含相关设置和必要前提。偶发问题请说明已知触发条件与出现频率。
+      description: 从打开 LadyBox 开始按顺序说明，包含相关设置和必要前提。偶发问题请说明已知触发条件与出现频率。
       placeholder: |
-        1. 打开 Cage，选择……
+        1. 打开 LadyBox，选择……
         2. 设置……
         3. 点击……
         4. 出现……（每次出现 / 偶尔出现）
@@ -93,4 +93,4 @@ body:
     id: context
     attributes:
       label: 补充信息
-      description: 如涉及 Claude Code、Claude Desktop、浏览器或手机，请注明对应版本；也可补充已尝试的处理方法、最近的配置变化及此前可用的版本。
+      description: 如涉及 Claude Code、模型供应商、内置隔离浏览器或代理节点，请注明对应版本与配置方式；也可补充已尝试的处理方法、最近的配置变化及此前可用的版本。

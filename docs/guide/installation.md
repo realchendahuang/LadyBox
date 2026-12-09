@@ -13,7 +13,7 @@ keywords: 下载 安装 隔离环境 macOS Debian Apple Silicon Virtualization �
 | --- | --- |
 | macOS（Apple Silicon） | Apple Silicon（`arm64`）、macOS 14+。打开 `.dmg`，将 **LadyBox** 拖入「应用程序」后从 `/Applications/LadyBox.app` 启动（源码本机安装位于 `~/Applications/LadyBox.app`）。不支持 Intel Mac、Windows 或 Linux 桌面宿主。 |
 
-LadyBox 基于 Apple `Virtualization.framework` 运行预烘焙的精简 **Debian 13（`trixie`）ARM64** 隔离环境，详见 [Debian 13 隔离环境](guest-systems.md)。
+LadyBox 基于 Apple `Virtualization.framework` 运行精简 **Debian 13（`trixie`）ARM64** 隔离环境（优先自动拉取已发布的 SHA-512 预烘焙镜像，未发布时自动回退经 SHA-512 校验的官方 Debian 13 云镜像），详见 [Debian 13 隔离环境](guest-systems.md)。
 
 ## 初始化存储位置
 
@@ -28,7 +28,7 @@ LadyBox 基于 Apple `Virtualization.framework` 运行预烘焙的精简 **Debia
 LadyBox 不强制要求先配置代理才能启动环境。安装后可直接启动本地离线隔离环境体验双栏工作区、热插拔添加项目、运行终端，甚至直接接入宿主机 **Magpie** 等本机模型网关；在登录官方 Claude 账号或需要经代理访问外网前再配置代理节点：
 
 1. 确认存储目录后，直接在主屏或顶栏点击「启动隔离环境」。
-2. 查看预烘焙 Debian 13 镜像拉取、SHA-512 校验与环境启动进度。点击「操作详情」可查看详细日志；若中途中断，修复网络或空间后点击「继续安装」即可续传。
+2. 查看 Debian 13 镜像拉取（已发布预烘焙镜像时优先拉取，否则自动回退官方 Debian 13 ARM64 云镜像）、SHA-512 校验与环境启动进度。点击「操作详情」可查看详细日志；若中途中断，修复网络或空间后点击「继续安装」即可续传。
 3. 隔离环境就绪后即可进入工作台。若尚未配置代理，环境默认以**离线模式**运行（外网保持关闭、绝不回退宿主机直连），可先添加本机项目、使用无外框双栏工作区与终端，在内置隔离浏览器预览本地 `localhost` 服务，或在「设置 → 模型供应商」启用本机 Magpie 网关免代理使用 Claude Code。
 4. 需要登录官方 Claude 账号、访问 `claude.ai` 或经代理调用云端服务时，按应用内提示前往「设置 → 网络与代理」导入 Clash / Mihomo YAML 订阅、本地配置或手动 HTTP / SOCKS5 / SSH 节点，选中最终出口并点击「应用代理」（首次在运行中的离线环境启用代理会提示平滑重启以应用网络隔离配置）。详见[网络与代理](network.md)。
 5. 代理就绪并通过 11 项关键网络与隔离检查后，顶栏显示「已联网」。以后打开 LadyBox 会直接复用原环境与个人数据磁盘。
@@ -39,9 +39,9 @@ LadyBox 不强制要求先配置代理才能启动环境。安装后可直接启
 
 ## 第一次启动需要等待什么
 
-首次创建环境会自动拉取与架构匹配的预烘焙 Debian 13 官方镜像（初始虚拟磁盘容量上限为 24 GB，详见[下载量与磁盘空间](guest-systems.md#下载量与磁盘空间)）。镜像已预装 Chromium、`code-server`（含官方 `anthropic.claude-code` 扩展）、多语种字体、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code，大幅缩短首次等待时间。
+首次创建环境会自动优先拉取发布清单中经 SHA-512 校验的预烘焙 Debian 13 ARM64 镜像（已预装 Chromium、`code-server` 及官方 `anthropic.claude-code` 扩展、多语种字体、Node.js 24、Python 3、Docker CE、Git、`gh`、`mise`、`tmux` 与 Claude Code，可显著缩短首次等待时间）；若当前版本的 `prebaked-debian-13.json` 尚未随附预烘焙条目，则无缝回退至经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并在首次启动时自动准备上述工具链（初始虚拟磁盘容量上限为 24 GB，详见[下载量与磁盘空间](guest-systems.md#下载量与磁盘空间)）。
 
-首次预烘焙镜像拉取与基础环境准备遵循宿主机网络与主机代理配置（未配置 LadyBox 代理也可完成）；正式隔离环境启动后，环境内工具更新（Claude Code、Chromium、`code-server` 与扩展等）严格仅经 LadyBox 已应用的托管代理出站（离线或未配置代理时自动禁用、永不回退宿主机直连），详见[区分三种更新](maintenance.md#区分三种更新)与[系统镜像的下载网络](network.md#系统镜像的下载网络)。
+首次基础镜像拉取与环境准备遵循宿主机网络与主机代理配置（未配置 LadyBox 代理也可完成）；正式隔离环境启动后，环境内工具更新（Claude Code、Chromium、`code-server` 与扩展等）严格仅经 LadyBox 已应用的托管代理出站（离线或未配置代理时自动禁用、永不回退宿主机直连），详见[区分三种更新](maintenance.md#区分三种更新)与[系统镜像的下载网络](network.md#系统镜像的下载网络)。
 
 固定摘要的镜像与工具包在剩余体积达到 8 MB 时支持最多 4 连接分段下载，收齐后统一校验完整摘要。下载中断时保留已有进度，点击「继续安装」即可续传；若校验失败或服务器不支持断点续传，会自动重新下载。切勿通过清空 `~/.ladybox` 来处理下载中断。
 
