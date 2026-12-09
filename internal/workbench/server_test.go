@@ -25,6 +25,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/env"
+	"github.com/sylvinus/agent-vm/internal/workbench/providers"
 	"github.com/sylvinus/agent-vm/internal/workbench/proxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/remote"
 )
@@ -905,5 +906,109 @@ func TestStartupSelfHealsCorruptConfigEnvironmentAndProjectsJSON(t *testing.T) {
 	}
 	if cfg.RequireManagedProxy(profile) == nil {
 		t.Fatalf("recovered config.json must stay fail-closed offline: %+v", cfg)
+	}
+}
+
+func TestServerProviderHostBridgeEnforcesLiveEgressGate(t *testing.T) {
+	s := testServer(t)
+	cfg, err := core.LoadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := cage.NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close("test complete")
+
+	instDir := s.envSvc.InstanceDir()
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stopControl, err := cage.StartGateControl(s.configPath, instDir, gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopControl()
+
+	target, err := providers.ParseAndValidateBaseURL("https://api.anthropic.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	grantGate := func(tb testing.TB) {
+		tb.Helper()
+		if err := gate.BeginCheck(); err != nil {
+			tb.Fatal(err)
+		}
+		st := gate.Status()
+		var checks []cage.SafetyCheck
+		for _, id := range []string{"egress_policy", "proxy_transport", "dns_transport", "guest_settings", "browser_settings", "filesystem_boundary", "management_boundary", "fail_closed", "udp_policy", "ipv6_policy", "exit_consistency"} {
+			checks = append(checks, cage.SafetyCheck{ID: id, Title: id, Critical: true, State: cage.CheckPassed, Evidence: "synthetic unit-test evidence", CheckedAt: st.CheckStartedAt})
+		}
+		if err := gate.Grant(cage.SafetyReport{
+			ID:            "rpt-srv-" + time.Now().Format("150405.000000000"),
+			RunID:         st.RunID,
+			CheckID:       st.CheckID,
+			Policy:        st.Policy,
+			Configuration: st.Configuration,
+			CreatedAt:     st.CheckStartedAt,
+			Checks:        checks,
+		}); err != nil {
+			tb.Fatal(err)
+		}
+	}
+
+	for _, mode := range []string{providers.NetworkModeProxy, providers.NetworkModeAuto} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			tok := "bridge-tok-server-" + mode
+			if err := s.providersSvc.Bridge().Configure(context.Background(), providers.StoredProvider{
+				ID:          "prov-" + mode,
+				NetworkMode: mode,
+				AuthMode:    providers.AuthModeAPIKey,
+				APIKey:      "sk-test-secret",
+			}, target, tok, false); err != nil {
+				t.Fatalf("Bridge.Configure: %v", err)
+			}
+
+			doBridgeReq := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+				req.Header.Set("x-api-key", tok)
+				w := httptest.NewRecorder()
+				s.providersSvc.Bridge().ServeHTTP(w, req)
+				return w
+			}
+
+			// 1. GateClosed -> must reject with 503 egress_gate_closed.
+			wClosed := doBridgeReq()
+			if wClosed.Code != http.StatusServiceUnavailable || !strings.Contains(wClosed.Body.String(), "egress_gate_closed") {
+				t.Fatalf("mode=%s GateClosed: code=%d body=%s, want 503 egress_gate_closed", mode, wClosed.Code, wClosed.Body.String())
+			}
+
+			// 2. GateChecking -> must still reject with 503 egress_gate_closed.
+			if err := gate.BeginCheck(); err != nil {
+				t.Fatal(err)
+			}
+			wChecking := doBridgeReq()
+			if wChecking.Code != http.StatusServiceUnavailable || !strings.Contains(wChecking.Body.String(), "egress_gate_closed") {
+				t.Fatalf("mode=%s GateChecking: code=%d body=%s, want 503 egress_gate_closed", mode, wChecking.Code, wChecking.Body.String())
+			}
+
+			// 3. Grant GateOpen -> EgressGateCheck passes (reaches proxy check which fails with 502 because mock proxy port isn't running, NOT 503 egress_gate_closed).
+			grantGate(t)
+			wOpen := doBridgeReq()
+			if strings.Contains(wOpen.Body.String(), "egress_gate_closed") && strings.Contains(wOpen.Body.String(), "外网安全门控未放行") {
+				t.Fatalf("mode=%s GateOpen unexpectedly blocked by EgressGateCheck: code=%d body=%s", mode, wOpen.Code, wOpen.Body.String())
+			}
+
+			// 4. RevokeNetworkNow (safety check failure, pause=false) -> immediately rejects with 503 egress_gate_closed again!
+			if err := s.safetySvc.RevokeNetworkNow("出口安全检查失败，外网已关闭", false); err != nil {
+				t.Fatalf("RevokeNetworkNow: %v", err)
+			}
+			wRevoked := doBridgeReq()
+			if wRevoked.Code != http.StatusServiceUnavailable || !strings.Contains(wRevoked.Body.String(), "egress_gate_closed") {
+				t.Fatalf("mode=%s after RevokeNetworkNow: code=%d body=%s, want 503 egress_gate_closed", mode, wRevoked.Code, wRevoked.Body.String())
+			}
+		})
 	}
 }

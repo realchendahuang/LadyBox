@@ -711,33 +711,86 @@ func (s Store) Route() ([]string, error) {
 	return reversed, nil
 }
 
-// runtimeRules blocks unspecified, loopback, RFC1918 private, link-local/cloud-metadata,
-// CGNAT, and private/mapped IPv6 destinations at the Mihomo rule layer before routing
-// dedicated listeners (via IN-NAME) and all remaining public traffic through Group.
-// Rules omit no-resolve so domain requests resolved via encrypted DoH are also checked
-// against blocked CIDRs.
+// reservedIPv4CIDRs and reservedIPv6CIDRs align Mihomo's REJECT rule layer
+// with internal/netguard/netguard.go (unspecified, loopback, RFC1918 private,
+// link-local/cloud-metadata, CGNAT, IETF protocol/documentation/benchmarking,
+// multicast, class E/broadcast, IPv4-compatible/mapped, NAT64, discard, Teredo,
+// 6to4, unique-local, and deprecated site-local ranges).
+var reservedIPv4CIDRs = []string{
+	"0.0.0.0/8",
+	"10.0.0.0/8",
+	"100.64.0.0/10",
+	"127.0.0.0/8",
+	"169.254.0.0/16",
+	"172.16.0.0/12",
+	"192.0.0.0/24",
+	"192.0.2.0/24",
+	"192.168.0.0/16",
+	"198.18.0.0/15",
+	"198.51.100.0/24",
+	"203.0.113.0/24",
+	"224.0.0.0/4",
+	"240.0.0.0/4",
+}
+
+var reservedIPv6CIDRs = []string{
+	"::/128",
+	"::1/128",
+	"::/96",
+	"::ffff:0:0/96",
+	"64:ff9b::/96",
+	"64:ff9b:1::/48",
+	"100::/64",
+	"2001::/32",
+	"2001:db8::/32",
+	"2002::/16",
+	"fc00::/7",
+	"fe80::/10",
+	"fec0::/10",
+	"ff00::/8",
+}
+
+func appendReservedCIDRRules(rules []string, noResolve bool) []string {
+	suffix := ",REJECT"
+	if noResolve {
+		suffix = ",REJECT,no-resolve"
+	}
+	for _, cidr := range reservedIPv4CIDRs {
+		rules = append(rules, "IP-CIDR,"+cidr+suffix)
+	}
+	for _, cidr := range reservedIPv6CIDRs {
+		rules = append(rules, "IP-CIDR6,"+cidr+suffix)
+	}
+	return rules
+}
+
+// runtimeRules blocks all netguard-reserved IPv4/IPv6 ranges at the Mihomo rule layer.
+// When dedicated per-account listeners are present:
+//  1. no-resolve IP-CIDR/IP-CIDR6 REJECT rules run first to immediately block literal
+//     private/reserved IP targets on ALL listeners without triggering #CAGE DoH.
+//  2. Independent account IN-NAME rules run BEFORE resolving IP-CIDR rules so domain
+//     requests from dedicated accounts are forwarded directly to their bound node
+//     and never resolved via the primary CAGE group's DoH transport.
+//  3. Resolving IP-CIDR/IP-CIDR6 REJECT rules run before MATCH,CAGE so primary-group
+//     domain requests resolved via #CAGE DoH still fail closed on DNS rebinding.
 func runtimeRules() []string {
 	return runtimeRulesFor(nil)
 }
 
 func runtimeRulesFor(listeners []DedicatedListener) []string {
-	rules := []string{
-		"IP-CIDR,0.0.0.0/8,REJECT",
-		"IP-CIDR,127.0.0.0/8,REJECT",
-		"IP-CIDR,10.0.0.0/8,REJECT",
-		"IP-CIDR,172.16.0.0/12,REJECT",
-		"IP-CIDR,192.168.0.0/16,REJECT",
-		"IP-CIDR,169.254.0.0/16,REJECT",
-		"IP-CIDR,100.64.0.0/10,REJECT",
-		"IP-CIDR6,::/128,REJECT",
-		"IP-CIDR6,::1/128,REJECT",
-		"IP-CIDR6,::ffff:0:0/96,REJECT",
-		"IP-CIDR6,fc00::/7,REJECT",
-		"IP-CIDR6,fe80::/10,REJECT",
+	cidrCount := len(reservedIPv4CIDRs) + len(reservedIPv6CIDRs)
+	if len(listeners) == 0 {
+		rules := make([]string, 0, cidrCount+1)
+		rules = appendReservedCIDRRules(rules, false)
+		rules = append(rules, "MATCH,"+Group)
+		return rules
 	}
+	rules := make([]string, 0, cidrCount*2+len(listeners)+1)
+	rules = appendReservedCIDRRules(rules, true)
 	for _, l := range listeners {
 		rules = append(rules, fmt.Sprintf("IN-NAME,cage-dedicated-%s,%s", l.ID, l.NodeID))
 	}
+	rules = appendReservedCIDRRules(rules, false)
 	rules = append(rules, "MATCH,"+Group)
 	return rules
 }

@@ -253,8 +253,8 @@ func newServer(opts serverOptions) *Server {
 		Terminal: &terminalBridge{s},
 		Auth:     s.auth,
 		Events:   s.hub,
-		Assets: assets,
-		Logger: domainLogger("safety"),
+		Assets:   assets,
+		Logger:   domainLogger("safety"),
 		OnGatePublished: func(_ cage.GateStatus) {
 			if s.providersSvc != nil {
 				s.providersSvc.CloseIdleConnections()
@@ -372,7 +372,7 @@ func newServer(opts serverOptions) *Server {
 		Local:                          opts.localDesktop,
 		DiagnosticMu:                   s.envSvc.OpLocker(),
 		MergeDesktopDiagnosticResponse: s.envSvc.AddDesktopDiagnosticResponse,
-		HandoffLocked: s.envSvc.HandoffLocked,
+		HandoffLocked:                  s.envSvc.HandoffLocked,
 		OnHostBrowserRegistered: func(rawURL, token, mode string) error {
 			if s.browserSvc == nil {
 				return errors.New("浏览器控制服务未就绪")
@@ -436,6 +436,40 @@ func newServer(opts serverOptions) *Server {
 		IDEOrigin:       opts.ideOrigin,
 		NetworkPaused: func() bool {
 			return s.safetySvc != nil && s.safetySvc.NetworkPaused()
+		},
+		EgressGateCheck: func(ctx context.Context) error {
+			if s.safetySvc == nil {
+				return errors.New("外网安全服务未就绪")
+			}
+			if s.safetySvc.NetworkPaused() {
+				return errors.New("当前外网已暂停")
+			}
+			client, err := s.safetySvc.GateClient()
+			if err != nil {
+				if snap := s.safetySvc.SafetySnapshot(); snap.Gate != nil && snap.Gate.Mode != cage.GateOpen {
+					if reason := strings.TrimSpace(snap.Gate.Reason); reason != "" {
+						return fmt.Errorf("外网安全门控未放行（%s）", reason)
+					}
+					return errors.New("外网安全门控未放行，请先完成安全检查")
+				}
+				return errors.New("外网安全门控未就绪，请先启动隔离环境并完成安全检查")
+			}
+			checkCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+			defer cancel()
+			state, err := client.Status(checkCtx)
+			if err != nil {
+				return errors.New("无法验证外网安全门控状态，已拒绝代理连接")
+			}
+			if state.Mode != cage.GateOpen || state.Fault {
+				if reason := strings.TrimSpace(state.Reason); reason != "" {
+					return fmt.Errorf("外网安全门控未放行（%s）", reason)
+				}
+				return errors.New("外网安全门控未放行，请先完成安全检查")
+			}
+			if !state.Until.IsZero() && !time.Now().Before(state.Until) {
+				return errors.New("外网安全门控授权已到期，请重新完成安全检查")
+			}
+			return nil
 		},
 		OnProviderSessionSwitch: func(activeMode, activeProviderID string) {
 			if s.terminalSvc != nil {

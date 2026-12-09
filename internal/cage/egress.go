@@ -139,6 +139,34 @@ func isBlockedLocalDomain(name string) bool {
 		n == "home.arpa" || strings.HasSuffix(n, ".home.arpa")
 }
 
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isNumericIPv4Label(s string) bool {
+	if isAllASCIIDigits(s) {
+		return true
+	}
+	if len(s) > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
+		for i := 2; i < len(s); i++ {
+			ch := s[i]
+			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func validProxyDomain(name string) bool {
 	if len(name) == 0 || len(name) > 253 || isBlockedLocalDomain(name) {
 		return false
@@ -146,7 +174,9 @@ func validProxyDomain(name string) bool {
 	if _, err := netip.ParseAddr(name); err == nil {
 		return false
 	}
-	for _, label := range strings.Split(name, ".") {
+	labels := strings.Split(name, ".")
+	allNumeric := true
+	for _, label := range labels {
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
@@ -156,6 +186,15 @@ func validProxyDomain(name string) bool {
 				return false
 			}
 		}
+		if !isNumericIPv4Label(label) {
+			allNumeric = false
+		}
+	}
+	// Reject non-standard numeric IPv4 shorthands (e.g. 0177.0.0.1, 127.1,
+	// 0x7f.0.0.1, 0x7f.1, 2130706433) and all-numeric/hex TLDs that OS
+	// resolvers or upstream proxies may parse as loopback/private IPv4 literals.
+	if allNumeric || isNumericIPv4Label(labels[len(labels)-1]) {
+		return false
 	}
 	return true
 }

@@ -338,26 +338,40 @@ func TestRuntimePrependsSSRFRejectCIDRRulesBeforeMatch(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	wantPrefixes := []string{
-		"IP-CIDR,0.0.0.0/8,REJECT",
-		"IP-CIDR,127.0.0.0/8,REJECT",
-		"IP-CIDR,10.0.0.0/8,REJECT",
-		"IP-CIDR,172.16.0.0/12,REJECT",
-		"IP-CIDR,192.168.0.0/16,REJECT",
-		"IP-CIDR,169.254.0.0/16,REJECT",
-		"IP-CIDR,100.64.0.0/10,REJECT",
-		"IP-CIDR6,::/128,REJECT",
-		"IP-CIDR6,::1/128,REJECT",
-		"IP-CIDR6,::ffff:0:0/96,REJECT",
-		"IP-CIDR6,fc00::/7,REJECT",
-		"IP-CIDR6,fe80::/10,REJECT",
-	}
+	wantPrefixes := appendReservedCIDRRules(nil, false)
 	if len(parsed.Rules) != len(wantPrefixes)+1 {
-		t.Fatalf("unexpected rules count: %v", parsed.Rules)
+		t.Fatalf("unexpected rules count: got %d want %d (%v)", len(parsed.Rules), len(wantPrefixes)+1, parsed.Rules)
 	}
 	for i, want := range wantPrefixes {
 		if parsed.Rules[i] != want {
 			t.Fatalf("rule[%d] = %q, want %q", i, parsed.Rules[i], want)
+		}
+	}
+	// Verify netguard-aligned reserved CIDRs are explicitly present (documentation, benchmarking/fake-IP, multicast, class-E, NAT64, Teredo, 6to4).
+	ruleSet := make(map[string]bool, len(parsed.Rules))
+	for _, r := range parsed.Rules {
+		ruleSet[r] = true
+	}
+	for _, mustBlock := range []string{
+		"IP-CIDR,192.0.0.0/24,REJECT",
+		"IP-CIDR,192.0.2.0/24,REJECT",
+		"IP-CIDR,198.18.0.0/15,REJECT",
+		"IP-CIDR,198.51.100.0/24,REJECT",
+		"IP-CIDR,203.0.113.0/24,REJECT",
+		"IP-CIDR,224.0.0.0/4,REJECT",
+		"IP-CIDR,240.0.0.0/4,REJECT",
+		"IP-CIDR6,::/96,REJECT",
+		"IP-CIDR6,64:ff9b::/96,REJECT",
+		"IP-CIDR6,64:ff9b:1::/48,REJECT",
+		"IP-CIDR6,100::/64,REJECT",
+		"IP-CIDR6,2001::/32,REJECT",
+		"IP-CIDR6,2001:db8::/32,REJECT",
+		"IP-CIDR6,2002::/16,REJECT",
+		"IP-CIDR6,fec0::/10,REJECT",
+		"IP-CIDR6,ff00::/8,REJECT",
+	} {
+		if !ruleSet[mustBlock] {
+			t.Fatalf("missing netguard-aligned reserved CIDR rule %q in %v", mustBlock, parsed.Rules)
 		}
 	}
 	if parsed.Rules[len(parsed.Rules)-1] != "MATCH,"+Group {

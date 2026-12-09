@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import contextlib
 import errno
+import hashlib
 import importlib.util
 import io
 import os
@@ -1048,26 +1049,269 @@ class AccountNamespaceUnitTests(unittest.TestCase):
             res.stdout = "default via 192.168.105.1 dev eth0\n"
             return res
 
-        def fake_open(path, _flags):
-            opened_paths.append(os.fsdecode(path))
-            return 99
+        real_open = os.open
+        real_close = os.close
 
-        with (
-            mock.patch.object(ns.subprocess, "run", side_effect=fake_run),
-            mock.patch.object(ns.os, "open", side_effect=fake_open),
-            mock.patch.object(ns.os, "close"),
-            mock.patch.object(ns.Path, "exists", return_value=False),
-        ):
-            entered = ns.enter_account_netns(NetnsLibc(), acct, entry=entry)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_parent = Path(tmp) / "stage"
+            netns_dir = Path(tmp) / "netns"
+            netns_dir.mkdir()
 
-        self.assertTrue(entered)
-        self.assertFalse(ns.enter_account_netns(NetnsLibc(), acct, entry=None))
-        add_cmds = [cmd for cmd in recorded_cmds if len(cmd) >= 4 and cmd[1:3] == ["netns", "add"]]
-        self.assertEqual(len(add_cmds), 1)
-        ns_name = add_cmds[0][3]
-        self.assertTrue(ns_name.startswith("ws-"))
-        self.assertEqual(opened_paths, [f"/run/netns/{ns_name}"])
-        self.assertEqual(setns_calls, [(99, ns.CLONE_NEWNET)])
+            def fake_open(path, flags, *args, **kwargs):
+                decoded = os.fsdecode(path)
+                if decoded.startswith(str(netns_dir)):
+                    opened_paths.append(decoded)
+                    return 99
+                return real_open(path, flags, *args, **kwargs)
+
+            def fake_close(fd):
+                if fd == 99:
+                    return None
+                return real_close(fd)
+
+            with (
+                mock.patch.object(ns.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(ns.os, "open", side_effect=fake_open),
+                mock.patch.object(ns.os, "close", side_effect=fake_close),
+            ):
+                entered = ns.enter_account_netns(
+                    NetnsLibc(),
+                    acct,
+                    entry=entry,
+                    netns_dir=netns_dir,
+                    stage_parent=stage_parent,
+                )
+
+            self.assertTrue(entered)
+            self.assertFalse(ns.enter_account_netns(NetnsLibc(), acct, entry=None))
+            add_cmds = [cmd for cmd in recorded_cmds if len(cmd) >= 4 and cmd[1:3] == ["netns", "add"]]
+            self.assertEqual(len(add_cmds), 1)
+            ns_name = add_cmds[0][3]
+            self.assertTrue(ns_name.startswith("ws-"))
+            self.assertEqual(opened_paths, [str(netns_dir / ns_name)])
+            self.assertEqual(setns_calls, [(99, ns.CLONE_NEWNET)])
+
+    def test_enter_account_netns_reconciles_existing_netns_ip_gateway_and_missing_link(self):
+        ns = load_ns_module()
+        acct = "b" * 24
+        short = hashlib.sha256(acct.encode("ascii")).hexdigest()[:10]
+        ns_name = f"ws-{short}"
+        dev_name = f"ipv-{short[:8]}"
+        real_open = os.open
+        real_close = os.close
+
+        class NetnsLibc:
+            def __init__(self):
+                self.calls = []
+
+            def setns(self, fd, nstype):
+                self.calls.append((fd, nstype))
+                return 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_parent = Path(tmp) / "stage"
+            netns_dir = Path(tmp) / "netns"
+            netns_dir.mkdir()
+            (netns_dir / ns_name).write_text("", encoding="utf-8")
+
+            def make_open_close(fake_fd: int):
+                def _open(path, flags, *args, **kwargs):
+                    if os.fsdecode(path).startswith(str(netns_dir)):
+                        return fake_fd
+                    return real_open(path, flags, *args, **kwargs)
+
+                def _close(fd):
+                    if fd == fake_fd:
+                        return None
+                    return real_close(fd)
+
+                return _open, _close
+
+            # Case 1: Existing netns already matches desired IP and gateway -> idempotent no-op (no flush/add/replace).
+            cmds_match: list[list[str]] = []
+
+            def fake_run_match(cmd, **_kwargs):
+                cmds_match.append(list(cmd))
+                res = mock.Mock(returncode=0, stdout="")
+                if cmd[1:4] == ["-4", "route", "show"]:
+                    res.stdout = "default via 192.168.105.1 dev eth0\n"
+                elif "addr" in cmd and "show" in cmd:
+                    res.stdout = f"3: {dev_name}    inet 192.168.105.105/24 scope global {dev_name}\\       valid_lft forever\n"
+                elif "route" in cmd and "show" in cmd:
+                    res.stdout = f"default via 192.168.105.1 dev {dev_name}\n"
+                return res
+
+            libc = NetnsLibc()
+            o1, c1 = make_open_close(77)
+            with (
+                mock.patch.object(ns.subprocess, "run", side_effect=fake_run_match),
+                mock.patch.object(ns.os, "open", side_effect=o1),
+                mock.patch.object(ns.os, "close", side_effect=c1),
+            ):
+                ok = ns.enter_account_netns(
+                    libc,
+                    acct,
+                    entry={"ip": "192.168.105.105", "gateway": "192.168.105.1"},
+                    netns_dir=netns_dir,
+                    stage_parent=stage_parent,
+                )
+            self.assertTrue(ok)
+            self.assertFalse(any("flush" in c for c in cmds_match))
+            self.assertFalse(any("addr" in c and "add" in c for c in cmds_match))
+            self.assertFalse(any("route" in c and "replace" in c for c in cmds_match))
+
+            # Case 2: Existing netns has STALE IP (.100 instead of .105) -> flushes stale IP, adds .105, replaces default route!
+            cmds_stale_ip: list[list[str]] = []
+
+            def fake_run_stale_ip(cmd, **_kwargs):
+                cmds_stale_ip.append(list(cmd))
+                res = mock.Mock(returncode=0, stdout="")
+                if cmd[1:4] == ["-4", "route", "show"]:
+                    res.stdout = "default via 192.168.105.1 dev eth0\n"
+                elif "addr" in cmd and "show" in cmd:
+                    res.stdout = f"3: {dev_name}    inet 192.168.105.100/24 scope global {dev_name}\\       valid_lft forever\n"
+                return res
+
+            o2, c2 = make_open_close(78)
+            with (
+                mock.patch.object(ns.subprocess, "run", side_effect=fake_run_stale_ip),
+                mock.patch.object(ns.os, "open", side_effect=o2),
+                mock.patch.object(ns.os, "close", side_effect=c2),
+            ):
+                ns.enter_account_netns(
+                    libc,
+                    acct,
+                    entry={"ip": "192.168.105.105", "gateway": "192.168.105.1"},
+                    netns_dir=netns_dir,
+                    stage_parent=stage_parent,
+                )
+            self.assertIn(
+                ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "-4", "addr", "flush", "dev", dev_name],
+                cmds_stale_ip,
+            )
+            self.assertIn(
+                ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "addr", "add", "192.168.105.105/24", "dev", dev_name],
+                cmds_stale_ip,
+            )
+            self.assertIn(
+                ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", "192.168.105.1", "dev", dev_name],
+                cmds_stale_ip,
+            )
+
+            # Case 3: Existing netns has matching IP but STALE gateway -> replaces default route without flushing IP!
+            cmds_stale_gw: list[list[str]] = []
+
+            def fake_run_stale_gw(cmd, **_kwargs):
+                cmds_stale_gw.append(list(cmd))
+                res = mock.Mock(returncode=0, stdout="")
+                if cmd[1:4] == ["-4", "route", "show"]:
+                    res.stdout = "default via 192.168.105.1 dev eth0\n"
+                elif "addr" in cmd and "show" in cmd:
+                    res.stdout = f"3: {dev_name}    inet 192.168.105.105/24 scope global {dev_name}\\       valid_lft forever\n"
+                elif "route" in cmd and "show" in cmd:
+                    res.stdout = f"default via 192.168.105.9 dev {dev_name}\n"
+                return res
+
+            o3, c3 = make_open_close(79)
+            with (
+                mock.patch.object(ns.subprocess, "run", side_effect=fake_run_stale_gw),
+                mock.patch.object(ns.os, "open", side_effect=o3),
+                mock.patch.object(ns.os, "close", side_effect=c3),
+            ):
+                ns.enter_account_netns(
+                    libc,
+                    acct,
+                    entry={"ip": "192.168.105.105", "gateway": "192.168.105.1"},
+                    netns_dir=netns_dir,
+                    stage_parent=stage_parent,
+                )
+            self.assertFalse(any("flush" in c for c in cmds_stale_gw))
+            self.assertIn(
+                ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", "192.168.105.1", "dev", dev_name],
+                cmds_stale_gw,
+            )
+
+            # Case 4: Existing netns missing ipvlan device -> repairs link + IP + route.
+            cmds_missing_dev: list[list[str]] = []
+
+            def fake_run_missing_dev(cmd, **_kwargs):
+                cmds_missing_dev.append(list(cmd))
+                res = mock.Mock(returncode=0, stdout="")
+                if cmd[1:4] == ["-4", "route", "show"]:
+                    res.stdout = "default via 192.168.105.1 dev eth0\n"
+                elif "addr" in cmd and "show" in cmd:
+                    res.returncode = 1
+                return res
+
+            o4, c4 = make_open_close(80)
+            with (
+                mock.patch.object(ns.subprocess, "run", side_effect=fake_run_missing_dev),
+                mock.patch.object(ns.os, "open", side_effect=o4),
+                mock.patch.object(ns.os, "close", side_effect=c4),
+            ):
+                ns.enter_account_netns(
+                    libc,
+                    acct,
+                    entry={"ip": "192.168.105.105", "gateway": "192.168.105.1"},
+                    netns_dir=netns_dir,
+                    stage_parent=stage_parent,
+                )
+            self.assertIn(
+                ["/usr/sbin/ip", "link", "add", dev_name, "link", "eth0", "type", "ipvlan", "mode", "l2"],
+                cmds_missing_dev,
+            )
+            self.assertIn(
+                ["/usr/sbin/ip", "link", "set", dev_name, "netns", ns_name],
+                cmds_missing_dev,
+            )
+
+    def test_enter_account_netns_rolls_back_and_unlocks_on_link_failure(self):
+        ns = load_ns_module()
+        acct = "c" * 24
+        short = hashlib.sha256(acct.encode("ascii")).hexdigest()[:10]
+        ns_name = f"ws-{short}"
+        dev_name = f"ipv-{short[:8]}"
+
+        for fail_stage, expect_link_del in (("link_add", False), ("link_set_netns", True), ("addr_add", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                stage_parent = Path(tmp) / "stage"
+                netns_dir = Path(tmp) / "netns"
+                netns_dir.mkdir()
+                cmds: list[list[str]] = []
+                flock_ops: list[int] = []
+
+                def fake_run(cmd, **_kwargs):
+                    cmds.append(list(cmd))
+                    if cmd[1:4] == ["-4", "route", "show"]:
+                        return mock.Mock(returncode=0, stdout="default via 192.168.105.1 dev eth0\n")
+                    if fail_stage == "link_add" and cmd[1:3] == ["link", "add"]:
+                        raise ns.subprocess.CalledProcessError(2, cmd)
+                    if fail_stage == "link_set_netns" and cmd[1:3] == ["link", "set"] and "netns" in cmd:
+                        raise ns.subprocess.CalledProcessError(2, cmd)
+                    if fail_stage == "addr_add" and "addr" in cmd and "add" in cmd:
+                        raise ns.subprocess.CalledProcessError(2, cmd)
+                    return mock.Mock(returncode=0, stdout="")
+
+                def fake_flock(_fd, op):
+                    flock_ops.append(op)
+
+                with (
+                    mock.patch.object(ns.subprocess, "run", side_effect=fake_run),
+                    mock.patch.object(ns.fcntl, "flock", side_effect=fake_flock),
+                ):
+                    with self.assertRaises(ns.subprocess.CalledProcessError):
+                        ns.enter_account_netns(
+                            mock.Mock(),
+                            acct,
+                            entry={"ip": "192.168.105.106", "gateway": "192.168.105.1"},
+                            netns_dir=netns_dir,
+                            stage_parent=stage_parent,
+                        )
+
+                self.assertIn(["/usr/sbin/ip", "netns", "del", ns_name], cmds, msg=f"fail_stage={fail_stage}")
+                if expect_link_del:
+                    self.assertIn(["/usr/sbin/ip", "link", "del", dev_name], cmds, msg=f"fail_stage={fail_stage}")
+                self.assertEqual(flock_ops, [ns.fcntl.LOCK_EX, ns.fcntl.LOCK_UN], msg=f"fail_stage={fail_stage}")
 
 
 if __name__ == "__main__":

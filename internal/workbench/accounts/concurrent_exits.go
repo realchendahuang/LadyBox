@@ -1,9 +1,12 @@
 package accounts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,11 +18,23 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/proxy"
 )
+
+const (
+	accountNetnsSlotsFile    = "account-netns-slots.json"
+	maxAccountNetnsSlots     = 150 // slots 0..149 -> 192.168.105.100..249
+	maxAccountNetnsSlotsSize = 1 << 20
+)
+
+type accountNetnsSlotRegistry struct {
+	Version int            `json:"version"`
+	Slots   map[string]int `json:"slots"`
+}
 
 type guestAccountNetnsEntry struct {
 	IP       string `json:"ip"`
@@ -608,10 +623,112 @@ func (s *Service) hasActiveConcurrentExit(accountID, targetNodeID string) bool {
 	return s.concurrentExits != nil && s.concurrentExits[accountID] == targetNodeID
 }
 
+func defaultAccountNetnsSlotRegistry() accountNetnsSlotRegistry {
+	return accountNetnsSlotRegistry{
+		Version: 1,
+		Slots:   make(map[string]int),
+	}
+}
+
+func (s *Service) loadAccountNetnsSlots(profileDir string) accountNetnsSlotRegistry {
+	reg := defaultAccountNetnsSlotRegistry()
+	if strings.TrimSpace(profileDir) == "" {
+		return reg
+	}
+	path := filepath.Join(profileDir, accountNetnsSlotsFile)
+	for attempt := 0; attempt < 2; attempt++ {
+		lstatInfo, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		if err != nil {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		if err := host.CheckPrivateFile(path); err != nil {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		if err != nil {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		openInfo, statErr := f.Stat()
+		if statErr != nil || !openInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, openInfo) {
+			_ = f.Close()
+			if attempt == 0 {
+				continue
+			}
+			return defaultAccountNetnsSlotRegistry()
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(f, maxAccountNetnsSlotsSize+1))
+		_ = f.Close()
+		if readErr != nil || len(raw) > maxAccountNetnsSlotsSize {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		empty := len(bytes.TrimSpace(raw)) == 0
+		var parsed accountNetnsSlotRegistry
+		var unmarshalErr error
+		if !empty {
+			unmarshalErr = json.Unmarshal(raw, &parsed)
+		}
+		if empty || (unmarshalErr != nil && cage.IsCorruptJSON(unmarshalErr)) {
+			backup, qErr := cage.QuarantineCorruptJSONFile(path, openInfo)
+			if qErr == nil && backup == "" && attempt == 0 {
+				if _, checkErr := os.Lstat(path); checkErr == nil {
+					continue
+				}
+			}
+			if backup != "" && s.logger != nil {
+				s.logger.Warn("quarantined corrupt account-netns-slots.json, regenerating slot registry",
+					"backup", filepath.Base(backup))
+			}
+			return defaultAccountNetnsSlotRegistry()
+		}
+		if unmarshalErr != nil || parsed.Slots == nil {
+			return defaultAccountNetnsSlotRegistry()
+		}
+		// Sanitize deterministically by sorted account ID so invalid/duplicate
+		// slots can never assign colliding GuestIPs.
+		ids := make([]string, 0, len(parsed.Slots))
+		for id := range parsed.Slots {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		used := make(map[int]bool, len(ids))
+		clean := defaultAccountNetnsSlotRegistry()
+		for _, id := range ids {
+			trimmed := strings.TrimSpace(id)
+			slot := parsed.Slots[id]
+			if trimmed == "" || slot < 0 || slot >= maxAccountNetnsSlots || used[slot] {
+				continue
+			}
+			used[slot] = true
+			clean.Slots[trimmed] = slot
+		}
+		return clean
+	}
+	return reg
+}
+
+func saveAccountNetnsSlots(profileDir string, reg accountNetnsSlotRegistry) error {
+	if strings.TrimSpace(profileDir) == "" {
+		return nil
+	}
+	if reg.Version == 0 {
+		reg.Version = 1
+	}
+	if reg.Slots == nil {
+		reg.Slots = make(map[string]int)
+	}
+	return core.WritePrivate(filepath.Join(profileDir, accountNetnsSlotsFile), reg)
+}
+
 // SyncConcurrentAccountExits allocates per-account dedicated Mihomo listeners
-// (17900-17999) and deterministic guest netns IPs (192.168.105.100+) for every
-// enabled account with a BoundExitNode, hot-loads the source-IP routing table
-// into vz-hostagent over ha.sock (zero VM restart), and syncs
+// (17900-17999) and persistent, non-drifting guest netns IPs (192.168.105.100..249)
+// for every enabled account with a BoundExitNode, hot-loads the source-IP routing
+// table into vz-hostagent over ha.sock (zero VM restart), and syncs
 // /etc/workbench/account-netns.json (including per-account timezone & locale)
 // inside the running guest.
 func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.AccountRouteSpec, error) {
@@ -622,6 +739,9 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	if strings.TrimSpace(profileDir) == "" {
 		return nil, nil
 	}
+	s.concurrentExitsSyncMu.Lock()
+	defer s.concurrentExitsSyncMu.Unlock()
+
 	store, err := managedproxy.Load(profileDir)
 	if err != nil {
 		return nil, err
@@ -650,14 +770,15 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	ledger := s.loadExitLedgerLocked()
 	s.state.mu.Unlock()
 
-	routes := make([]cage.AccountRouteSpec, 0)
-	guestNetns := make(map[string]guestAccountNetnsEntry)
-	activeMap := make(map[string]string)
-	desiredListenerIDs := make(map[string]bool)
-	beforeListeners, _ := json.Marshal(store.Listeners)
-	slot := 0
-
+	type eligibleAccount struct {
+		acct ClaudeAccount
+		node managedproxy.Node
+	}
+	knownAccounts := make(map[string]bool, len(list.Accounts))
+	eligible := make([]eligibleAccount, 0, len(list.Accounts))
+	eligibleSet := make(map[string]bool, len(list.Accounts))
 	for _, acct := range list.Accounts {
+		knownAccounts[acct.ID] = true
 		bound := strings.TrimSpace(acct.BoundExitNode)
 		if !acct.Enabled || acct.Archived || acct.Banned || bound == "" {
 			continue
@@ -666,6 +787,69 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 		if !ok {
 			continue
 		}
+		eligible = append(eligible, eligibleAccount{acct: acct, node: node})
+		eligibleSet[acct.ID] = true
+	}
+
+	// Load and reconcile persistent GuestIP slots:
+	// - Active/persisted assignments are NEVER mutated or shifted when other
+	//   accounts are added, enabled, disabled, unbound, archived, or deleted.
+	// - Slots belonging to genuinely removed accounts (no longer in claude-accounts.json)
+	//   are freed and eligible for reuse by genuinely new assignments.
+	slotReg := s.loadAccountNetnsSlots(profileDir)
+	beforeSlots, _ := json.Marshal(slotReg)
+	for id := range slotReg.Slots {
+		if !knownAccounts[id] {
+			delete(slotReg.Slots, id)
+		}
+	}
+	usedSlots := make(map[int]string, len(slotReg.Slots))
+	reclaimable := make([]string, 0)
+	for id, slot := range slotReg.Slots {
+		usedSlots[slot] = id
+		if !eligibleSet[id] {
+			reclaimable = append(reclaimable, id)
+		}
+	}
+	sort.Strings(reclaimable)
+
+	assignStableSlot := func(accountID string) (int, bool) {
+		if slot, ok := slotReg.Slots[accountID]; ok && slot >= 0 && slot < maxAccountNetnsSlots {
+			return slot, true
+		}
+		for cand := 0; cand < maxAccountNetnsSlots; cand++ {
+			if _, taken := usedSlots[cand]; !taken {
+				slotReg.Slots[accountID] = cand
+				usedSlots[cand] = accountID
+				return cand, true
+			}
+		}
+		// Only when all 150 slots are occupied, reclaim an inactive
+		// (disabled/archived/unbound) reservation rather than mutating an active slot.
+		for len(reclaimable) > 0 {
+			victim := reclaimable[0]
+			reclaimable = reclaimable[1:]
+			slot, ok := slotReg.Slots[victim]
+			if !ok || eligibleSet[victim] {
+				continue
+			}
+			delete(slotReg.Slots, victim)
+			slotReg.Slots[accountID] = slot
+			usedSlots[slot] = accountID
+			return slot, true
+		}
+		return -1, false
+	}
+
+	routes := make([]cage.AccountRouteSpec, 0, len(eligible))
+	guestNetns := make(map[string]guestAccountNetnsEntry, len(eligible))
+	activeMap := make(map[string]string, len(eligible))
+	desiredListenerIDs := make(map[string]bool, len(eligible))
+	beforeListeners, _ := json.Marshal(store.Listeners)
+
+	for _, item := range eligible {
+		acct := item.acct
+		node := item.node
 		listenerID := "acct-" + acct.ID
 		if len(listenerID) > 48 {
 			listenerID = listenerID[:48]
@@ -678,12 +862,15 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 		if err != nil {
 			continue
 		}
-		desiredListenerIDs[listenerID] = true
+		slot, ok := assignStableSlot(acct.ID)
+		if !ok {
+			continue
+		}
 		guestIP, err := vzengine.AccountGuestIP(slot)
 		if err != nil {
-			break
+			continue
 		}
-		slot++
+		desiredListenerIDs[listenerID] = true
 		tz, loc := resolveAccountExitRegion(acct, node, store, activeCfg, activeLoc, ledger)
 		routes = append(routes, cage.AccountRouteSpec{
 			AccountID: acct.ID,
@@ -697,6 +884,13 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 			Locale:   loc,
 		}
 		activeMap[acct.ID] = node.ID
+	}
+
+	afterSlots, _ := json.Marshal(slotReg)
+	if string(beforeSlots) != string(afterSlots) {
+		if err := saveAccountNetnsSlots(profileDir, slotReg); err != nil {
+			return nil, fmt.Errorf("save account guest IP slots: %w", err)
+		}
 	}
 
 	// Prune stale per-account dedicated listeners whose account was unbound/disabled/removed.

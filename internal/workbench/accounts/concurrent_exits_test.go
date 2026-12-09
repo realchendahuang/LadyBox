@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -333,5 +334,182 @@ func TestCountryDefaultTimezoneTableValidAndAlignedWithProxyLocale(t *testing.T)
 		if validGuestIANATimezone(bad) {
 			t.Fatalf("expected invalid timezone %q to be rejected", bad)
 		}
+	}
+}
+
+func TestSyncConcurrentAccountExitsPersistsStableGuestIPAcrossMutations(t *testing.T) {
+	h := newTestHarness(t)
+	profile := h.runtime.Profile()
+
+	store := managedproxy.Store{
+		Version:  1,
+		Selected: "node-1",
+		Port:     17890,
+		Auth:     managedproxy.Token(),
+		Sources: []managedproxy.Source{{
+			ID:   "src-1",
+			Name: "stable-slots",
+			Nodes: []managedproxy.Node{
+				{ID: "node-1", Name: "US-1", Type: "socks5", Config: map[string]any{"name": "US-1", "type": "socks5", "server": "1.1.1.1", "port": 1080}},
+				{ID: "node-2", Name: "JP-2", Type: "socks5", Config: map[string]any{"name": "JP-2", "type": "socks5", "server": "2.2.2.2", "port": 1080}},
+				{ID: "node-3", Name: "DE-3", Type: "socks5", Config: map[string]any{"name": "DE-3", "type": "socks5", "server": "3.3.3.3", "port": 1080}},
+				{ID: "node-4", Name: "SG-4", Type: "socks5", Config: map[string]any{"name": "SG-4", "type": "socks5", "server": "4.4.4.4", "port": 1080}},
+			},
+		}},
+	}
+	if err := store.Save(profile); err != nil {
+		t.Fatalf("save managedproxy store: %v", err)
+	}
+
+	var guestMu sync.Mutex
+	var lastNetnsScript string
+	h.svc.deps.Guest = &mockConcurrentGuest{
+		guestFn: func(_ context.Context, cmd string) ([]byte, error) {
+			if strings.Contains(cmd, "account-netns.json") {
+				guestMu.Lock()
+				lastNetnsScript = cmd
+				guestMu.Unlock()
+			}
+			return nil, nil
+		},
+	}
+
+	routeIPMap := func(routes []cage.AccountRouteSpec) map[string]string {
+		m := make(map[string]string, len(routes))
+		for _, r := range routes {
+			m[r.AccountID] = r.GuestIP
+		}
+		return m
+	}
+
+	acctA := ClaudeAccount{ID: "111111111111111111111111", Source: "managed", ProfileID: "111111111111111111111111", Enabled: true, BoundExitNode: "node-3"}
+	acctB := ClaudeAccount{ID: "bbbbbbbbbbbbbbbbbbbbbbbb", Source: "managed", ProfileID: "bbbbbbbbbbbbbbbbbbbbbbbb", Enabled: true, BoundExitNode: "node-1"}
+	acctC := ClaudeAccount{ID: "cccccccccccccccccccccccc", Source: "managed", ProfileID: "cccccccccccccccccccccccc", Enabled: true, BoundExitNode: "node-2"}
+	acctD := ClaudeAccount{ID: "dddddddddddddddddddddddd", Source: "managed", ProfileID: "dddddddddddddddddddddddd", Enabled: true, BoundExitNode: "node-4"}
+
+	// Step 1: Initial accounts B and C get slots 0 (.100) and 1 (.101).
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{Accounts: []ClaudeAccount{acctB, acctC}}); err != nil {
+		t.Fatal(err)
+	}
+	routes1, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync #1: %v", err)
+	}
+	ip1 := routeIPMap(routes1)
+	if ip1[acctB.ID] != "192.168.105.100" || ip1[acctC.ID] != "192.168.105.101" {
+		t.Fatalf("initial IP assignment unexpected: %+v", ip1)
+	}
+
+	// Step 2: Add an EARLIER-sorted account A (1111... < bbbb...).
+	// B and C MUST NOT shift; A receives the next free slot (.102).
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{Accounts: []ClaudeAccount{acctA, acctB, acctC}}); err != nil {
+		t.Fatal(err)
+	}
+	routes2, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync #2: %v", err)
+	}
+	ip2 := routeIPMap(routes2)
+	if ip2[acctB.ID] != "192.168.105.100" || ip2[acctC.ID] != "192.168.105.101" || ip2[acctA.ID] != "192.168.105.102" {
+		t.Fatalf("adding earlier-sorted account shifted GuestIPs: got %+v", ip2)
+	}
+
+	// Step 3: Disable/unbind/archive B (still present in accounts list).
+	// A and C MUST NOT shift!
+	acctBDisabled := acctB
+	acctBDisabled.Enabled = false
+	acctBDisabled.Archived = true
+	acctBDisabled.BoundExitNode = ""
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{Accounts: []ClaudeAccount{acctA, acctBDisabled, acctC}}); err != nil {
+		t.Fatal(err)
+	}
+	routes3, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync #3: %v", err)
+	}
+	ip3 := routeIPMap(routes3)
+	if len(ip3) != 2 || ip3[acctC.ID] != "192.168.105.101" || ip3[acctA.ID] != "192.168.105.102" {
+		t.Fatalf("disabling/archiving B shifted remaining GuestIPs: got %+v", ip3)
+	}
+
+	// Step 4: Re-enabling/re-binding B restores its exact original GuestIP (.100).
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{Accounts: []ClaudeAccount{acctA, acctB, acctC}}); err != nil {
+		t.Fatal(err)
+	}
+	routes4, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync #4: %v", err)
+	}
+	ip4 := routeIPMap(routes4)
+	if ip4[acctB.ID] != "192.168.105.100" || ip4[acctC.ID] != "192.168.105.101" || ip4[acctA.ID] != "192.168.105.102" {
+		t.Fatalf("re-enabling B did not preserve original GuestIPs: got %+v", ip4)
+	}
+
+	// Step 5: Permanently delete B from claude-accounts.json -> frees slot 0 without shifting A or C.
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{Accounts: []ClaudeAccount{acctA, acctC}}); err != nil {
+		t.Fatal(err)
+	}
+	routes5, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync #5: %v", err)
+	}
+	ip5 := routeIPMap(routes5)
+	if ip5[acctC.ID] != "192.168.105.101" || ip5[acctA.ID] != "192.168.105.102" {
+		t.Fatalf("deleting B shifted remaining GuestIPs: got %+v", ip5)
+	}
+
+	// Step 6: Add genuinely new account D -> reuses freed slot 0 (.100), never mutating A or C.
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{Accounts: []ClaudeAccount{acctA, acctC, acctD}}); err != nil {
+		t.Fatal(err)
+	}
+	routes6, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync #6: %v", err)
+	}
+	ip6 := routeIPMap(routes6)
+	if ip6[acctD.ID] != "192.168.105.100" || ip6[acctC.ID] != "192.168.105.101" || ip6[acctA.ID] != "192.168.105.102" {
+		t.Fatalf("new account D did not cleanly reuse freed slot 0 without shifting A/C: got %+v", ip6)
+	}
+
+	// Step 7: Reload from disk with a fresh Service instance (workbench restart) -> exact same IPs!
+	restarted := New(Deps{
+		Runtime: h.runtime,
+		Safety:  h.safety,
+		Guest:   h.svc.deps.Guest,
+	})
+	defer restarted.Close()
+	routes7, err := restarted.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("Sync after restart: %v", err)
+	}
+	ip7 := routeIPMap(routes7)
+	if ip7[acctD.ID] != "192.168.105.100" || ip7[acctC.ID] != "192.168.105.101" || ip7[acctA.ID] != "192.168.105.102" {
+		t.Fatalf("persisted GuestIPs drifted across restart: got %+v", ip7)
+	}
+
+	// Step 8: Concurrent SyncConcurrentAccountExits calls remain race-free and stable.
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, rErr := restarted.SyncConcurrentAccountExits(context.Background())
+			if rErr != nil {
+				t.Errorf("concurrent sync err: %v", rErr)
+				return
+			}
+			m := routeIPMap(r)
+			if m[acctD.ID] != "192.168.105.100" || m[acctC.ID] != "192.168.105.101" || m[acctA.ID] != "192.168.105.102" {
+				t.Errorf("concurrent sync drifted IPs: %+v", m)
+			}
+		}()
+	}
+	wg.Wait()
+
+	guestMu.Lock()
+	netns := extractGuestNetnsJSON(t, lastNetnsScript)
+	guestMu.Unlock()
+	if netns[acctD.ID].IP != "192.168.105.100" || netns[acctC.ID].IP != "192.168.105.101" || netns[acctA.ID].IP != "192.168.105.102" {
+		t.Fatalf("account-netns.json guest IPs mismatch: %+v", netns)
 	}
 }

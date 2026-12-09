@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
+	"github.com/miekg/dns"
 )
 
 type fakeConnectProxy struct {
@@ -408,6 +411,7 @@ func TestAccountEgressRouterSelfCloseUntracksWithoutLeak(t *testing.T) {
 		t.Fatalf("NewEgressGate: %v", err)
 	}
 	defer gate.Close("test complete")
+	fixtureGrant(t, gate)
 
 	router := NewAccountEgressRouter(gate, DefaultConfig().DNSURL)
 	defer router.Close()
@@ -469,6 +473,7 @@ func TestAccountEgressRouterConcurrentDialAndSetRoutesRace(t *testing.T) {
 		t.Fatalf("NewEgressGate: %v", err)
 	}
 	defer gate.Close("test complete")
+	fixtureGrant(t, gate)
 
 	router := NewAccountEgressRouter(gate, DefaultConfig().DNSURL)
 	router.SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -565,6 +570,7 @@ func TestAccountEgressRouterBlocksPrivateIPv6NonTCPAndRoutesDiagnostic(t *testin
 		t.Fatalf("NewEgressGate: %v", err)
 	}
 	defer gate.Close("test complete")
+	fixtureGrant(t, gate)
 
 	router := NewAccountEgressRouter(gate, DefaultConfig().DNSURL)
 	defer router.Close()
@@ -634,7 +640,16 @@ func TestAccountEgressRouterBlocksPrivateIPv6NonTCPAndRoutesDiagnostic(t *testin
 		t.Fatalf("expected 400 on leaked X-Forwarded-For header, got %d", diagResp.StatusCode)
 	}
 
-	// Clean public TCP dial succeeds and suppresses Go-http-client/1.1 User-Agent on CONNECT.
+	// During GateChecking (initial unverified boot), public dials from dedicated accounts
+	// MUST stay blocked fail-closed even while the synthetic diagnostic target works.
+	if _, err := router.DialContext(ctxA, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("expected dedicated public dial during initial GateChecking to fail closed, got %v", err)
+	}
+
+	// Once safety check grants GateOpen, clean public TCP dial succeeds and suppresses Go-http-client/1.1 User-Agent.
+	if err := gate.Grant(fixtureSafetyReport(gate)); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
 	pubConn, err := router.DialContext(ctxA, "tcp", "1.1.1.1:443")
 	if err != nil {
 		t.Fatalf("public dial via dedicated route: %v", err)
@@ -642,5 +657,405 @@ func TestAccountEgressRouterBlocksPrivateIPv6NonTCPAndRoutesDiagnostic(t *testin
 	_ = pubConn.Close()
 	if sawConnectUA.Load() {
 		t.Fatal("expected CONNECT request not to leak Go-http-client User-Agent")
+	}
+}
+
+func startFakeDoHAndConnectProxy(t *testing.T) (proxyURL string, dohURL string, dohTLS *http.Transport, dohHits *atomic.Int64, upstreamBytes *atomic.Int64) {
+	t.Helper()
+	var hits atomic.Int64
+	var bytesSent atomic.Int64
+	doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		wire, _ := io.ReadAll(r.Body)
+		var q dns.Msg
+		if err := q.Unpack(wire); err != nil || len(q.Question) != 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		ans := new(dns.Msg)
+		ans.SetReply(&q)
+		ans.Answer = []dns.RR{&dns.A{
+			Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.ParseIP("93.184.216.34").To4(),
+		}}
+		packed, _ := ans.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(packed)
+	}))
+	t.Cleanup(doh.Close)
+
+	dohHost := doh.Listener.Addr().String()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen proxy: %v", err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, accErr := ln.Accept()
+			if accErr != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+			go func(conn net.Conn) {
+				defer conn.Close()
+				br := bufio.NewReader(conn)
+				req, reqErr := http.ReadRequest(br)
+				if reqErr != nil || req.Method != http.MethodConnect {
+					return
+				}
+				if req.Host == dohHost {
+					remote, dialErr := net.Dial("tcp", dohHost)
+					if dialErr != nil {
+						_, _ = io.WriteString(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+						return
+					}
+					defer remote.Close()
+					_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+					go func() { _, _ = io.Copy(remote, br); _ = remote.Close() }()
+					_, _ = io.Copy(conn, remote)
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+				buf := make([]byte, 256)
+				for {
+					n, readErr := br.Read(buf)
+					if n > 0 {
+						bytesSent.Add(int64(n))
+						_, _ = conn.Write(buf[:n])
+					}
+					if readErr != nil {
+						return
+					}
+				}
+			}(c)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		mu.Unlock()
+	})
+	return "http://" + ln.Addr().String(), doh.URL, doh.Client().Transport.(*http.Transport), &hits, &bytesSent
+}
+
+func grantWithClock(t *testing.T, gate *EgressGate) {
+	t.Helper()
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatalf("BeginCheck: %v", err)
+	}
+	s := gate.Status()
+	report := fixtureSafetyReport(gate)
+	report.CreatedAt = s.CheckStartedAt
+	for i := range report.Checks {
+		report.Checks[i].CheckedAt = report.CreatedAt
+	}
+	if err := gate.Grant(report); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+}
+
+func TestAccountEgressRouterEnforcesGlobalGateRevokePauseLeaseExpiryAndClockDrift(t *testing.T) {
+	proxyDefURL, dohURL, dohBaseTr, _, _ := startFakeDoHAndConnectProxy(t)
+	proxyDedURL, dedDOHURL, dedDOHBaseTr, dedDOHHits, dedBytes := startFakeDoHAndConnectProxy(t)
+
+	cfg := DefaultConfig()
+	cfg.ProxyURL = proxyDefURL
+	cfg.DNSURL = dohURL
+	cfg.ProxyRevision = "rev-1"
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatalf("NewEgressGate: %v", err)
+	}
+	defer gate.Close("test complete")
+
+	clk := newSyntheticClock()
+	gate.clock = clk.sample
+	gate.raw.client.Transport.(*http.Transport).TLSClientConfig = dohBaseTr.TLSClientConfig.Clone()
+
+	router := NewAccountEgressRouter(gate, dohURL)
+	defer router.Close()
+
+	ipDed := netip.MustParseAddr("192.168.105.101")
+	ipDef := netip.MustParseAddr("192.168.105.2")
+	if err := router.SetRoutes([]AccountRouteSpec{{
+		AccountID: "acct-dedicated",
+		GuestIP:   ipDed.String(),
+		ProxyURL:  proxyDedURL,
+		DNSURL:    dedDOHURL,
+	}}); err != nil {
+		t.Fatalf("SetRoutes: %v", err)
+	}
+	// Trust local test DoH TLS cert on dedicated route egress transport.
+	entry := router.lookupByIP(ipDed)
+	entry.egress.client.Transport.(*http.Transport).TLSClientConfig = dedDOHBaseTr.TLSClientConfig.Clone()
+
+	ctxDed := types.WithSourceIP(context.Background(), ipDed)
+	ctxDef := types.WithSourceIP(context.Background(), ipDef)
+	pubDst := netip.MustParseAddrPort("1.1.1.1:443")
+	dnsQuery := func(name string) *dns.Msg {
+		return new(dns.Msg).SetQuestion(name, dns.TypeA)
+	}
+
+	// 1. Initial GateClosed: Allows, DialContext, and ExchangeDNS MUST fail closed for dedicated accounts.
+	if router.Allows("tcp", pubDst) {
+		t.Fatal("Allows returned true while initial gate is closed")
+	}
+	if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("initial closed DialContext = %v, want ErrGateClosed", err)
+	}
+	if _, err := router.ExchangeDNS(ctxDed, dnsQuery("init-closed.example.")); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("initial closed ExchangeDNS = %v, want ErrGateClosed", err)
+	}
+
+	// 2. Grant GateOpen: dedicated TCP & DNS work.
+	grantWithClock(t, gate)
+	if !router.Allows("tcp", pubDst) {
+		t.Fatal("Allows returned false while GateOpen")
+	}
+	connPause, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("DialContext under GateOpen: %v", err)
+	}
+	assertConnEcho(t, connPause, "live-before-pause")
+	if ans, err := router.ExchangeDNS(ctxDed, dnsQuery("open.example.")); err != nil || ans == nil || len(ans.Answer) != 1 {
+		t.Fatalf("ExchangeDNS under GateOpen failed: ans=%v err=%v", ans, err)
+	}
+
+	// Start a blocked reader on connPause to verify proactive teardown on gate.Close (no new client I/O needed).
+	readUnblocked := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 16)
+		_, rErr := connPause.Read(buf)
+		readUnblocked <- rErr
+	}()
+	time.Sleep(10 * time.Millisecond)
+
+	// 3. Global Pause / Revoke (gate.Close): immediately severs live dedicated conns & blocks TCP/DNS.
+	gate.Close("已手动暂停外网；离线终端和文件仍可使用")
+	select {
+	case rErr := <-readUnblocked:
+		if rErr == nil {
+			t.Fatal("blocked Read on dedicated conn unexpectedly succeeded after pause")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked Read on live dedicated conn was NOT torn down after gate.Close")
+	}
+	_ = connPause.Close()
+
+	if router.Allows("tcp", pubDst) {
+		t.Fatal("Allows returned true after manual pause")
+	}
+	if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("DialContext after pause = %v, want ErrGateClosed", err)
+	}
+	beforeHits := dedDOHHits.Load()
+	if _, err := router.ExchangeDNS(ctxDed, dnsQuery("after-pause.example.")); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("ExchangeDNS after pause = %v, want ErrGateClosed", err)
+	}
+	if dedDOHHits.Load() != beforeHits {
+		t.Fatal("DoH request leaked upstream after pause")
+	}
+
+	// 4. Re-grant, verify Host Sleep / Clock Drift synchronously blocks with zero leaked bytes.
+	grantWithClock(t, gate)
+	connSleep, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("DialContext before sleep: %v", err)
+	}
+	defer connSleep.Close()
+	assertConnEcho(t, connSleep, "before-sleep")
+	bytesBeforeSleep := dedBytes.Load()
+
+	// 15s wall jump vs 10ms mono (within 90s lease, exceeds 5s skew limit).
+	clk.advanceSleep(15*time.Second, 10*time.Millisecond)
+	if n, err := connSleep.Write([]byte("secret-after-sleep")); !errors.Is(err, ErrGateClosed) || n != 0 {
+		t.Fatalf("dedicated conn Write after sleep = (%d, %v), want (0, ErrGateClosed)", n, err)
+	}
+	if dedBytes.Load() != bytesBeforeSleep {
+		t.Fatalf("bytes leaked over dedicated conn after sleep: before=%d after=%d", bytesBeforeSleep, dedBytes.Load())
+	}
+	if router.Allows("tcp", pubDst) {
+		t.Fatal("Allows returned true after host sleep clock drift")
+	}
+	if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("DialContext after sleep = %v, want ErrGateClosed", err)
+	}
+	if _, err := router.ExchangeDNS(ctxDed, dnsQuery("after-sleep.example.")); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("ExchangeDNS after sleep = %v, want ErrGateClosed", err)
+	}
+
+	// 5. Re-grant, verify 90s Lease Expiry tears down active dedicated conn & blocks TCP/DNS.
+	grantWithClock(t, gate)
+	connLease, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("DialContext before lease expiry: %v", err)
+	}
+	defer connLease.Close()
+	assertConnEcho(t, connLease, "before-expiry")
+
+	clk.advanceAwake(GateLease + time.Second)
+	if n, err := connLease.Write([]byte("after-expiry")); !errors.Is(err, ErrGateClosed) || n != 0 {
+		t.Fatalf("dedicated conn Write after lease expiry = (%d, %v), want (0, ErrGateClosed)", n, err)
+	}
+	if router.Allows("tcp", pubDst) {
+		t.Fatal("Allows returned true after lease expiry")
+	}
+	if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("DialContext after lease expiry = %v, want ErrGateClosed", err)
+	}
+	if _, err := router.ExchangeDNS(ctxDed, dnsQuery("after-expiry.example.")); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("ExchangeDNS after lease expiry = %v, want ErrGateClosed", err)
+	}
+
+	// 6. Global default node switch (SyncProxyRevision) keeps dedicated account alive,
+	//    while default conn is closed; if subsequent safety check FAILS (gate.Close),
+	//    dedicated account is immediately torn down and blocked!
+	grantWithClock(t, gate)
+	connDef, err := router.DialContext(ctxDef, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("DialContext default: %v", err)
+	}
+	defer connDef.Close()
+	connSwitch, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("DialContext dedicated before switch: %v", err)
+	}
+	defer connSwitch.Close()
+	assertConnEcho(t, connDef, "def-ok")
+	assertConnEcho(t, connSwitch, "ded-ok")
+
+	nextCfg := cfg
+	nextCfg.ProxyRevision = "rev-2"
+	if err := gate.SyncProxyRevision(nextCfg); err != nil {
+		t.Fatalf("SyncProxyRevision: %v", err)
+	}
+	assertConnClosed(t, connDef, "default conn after SyncProxyRevision")
+	assertConnEcho(t, connSwitch, "ded-survives-switch")
+	if !router.Allows("tcp", pubDst) {
+		t.Fatal("Allows must remain true for dedicated routes during SyncProxyRevision grace window")
+	}
+	if ans, err := router.ExchangeDNS(ctxDed, dnsQuery("during-switch.example.")); err != nil || ans == nil || len(ans.Answer) != 1 {
+		t.Fatalf("dedicated ExchangeDNS during SyncProxyRevision failed: ans=%v err=%v", ans, err)
+	}
+	// Default IP must still fail closed during SyncProxyRevision.
+	if _, err := router.DialContext(ctxDef, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("default DialContext during SyncProxyRevision = %v, want ErrGateClosed", err)
+	}
+	// BeginCheck during switch keeps dedicated connection alive.
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatalf("BeginCheck during switch: %v", err)
+	}
+	assertConnEcho(t, connSwitch, "ded-survives-check")
+	// Safety check fails -> gate.Close immediately tears down dedicated conn & blocks TCP/DNS!
+	gate.Close("出口位于受限地区（CN），外网已关闭")
+	assertConnClosed(t, connSwitch, "dedicated conn after failed safety check")
+	if router.Allows("tcp", pubDst) {
+		t.Fatal("Allows returned true after safety check failure")
+	}
+	if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("DialContext after safety check failure = %v, want ErrGateClosed", err)
+	}
+	if _, err := router.ExchangeDNS(ctxDed, dnsQuery("after-safety-fail.example.")); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("ExchangeDNS after safety check failure = %v, want ErrGateClosed", err)
+	}
+
+	// 7. Calling gate.Close with proxyRevisionSwitchReason WITHOUT changing Configuration MUST NOT spoof default switch!
+	grantWithClock(t, gate)
+	connSpoof, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatalf("DialContext before spoof check: %v", err)
+	}
+	defer connSpoof.Close()
+	assertConnEcho(t, connSpoof, "before-spoof")
+	gate.Close(proxyRevisionSwitchReason)
+	assertConnClosed(t, connSpoof, "dedicated conn after spoofed Close(proxyRevisionSwitchReason)")
+	if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("spoofed Close(proxyRevisionSwitchReason) did not block DialContext: %v", err)
+	}
+}
+
+func TestAccountEgressRouterConcurrentDialDNSAndGlobalRevokeRace(t *testing.T) {
+	proxyDefURL, dohURL, dohBaseTr, _, _ := startFakeDoHAndConnectProxy(t)
+	proxyDedURL, _, _, _, _ := startFakeDoHAndConnectProxy(t)
+
+	cfg := DefaultConfig()
+	cfg.ProxyURL = proxyDefURL
+	cfg.DNSURL = dohURL
+	cfg.ProxyRevision = "rev-0"
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatalf("NewEgressGate: %v", err)
+	}
+	defer gate.Close("test complete")
+	gate.raw.client.Transport.(*http.Transport).TLSClientConfig = dohBaseTr.TLSClientConfig.Clone()
+
+	router := NewAccountEgressRouter(gate, dohURL)
+	router.SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	ipA := netip.MustParseAddr("192.168.105.101")
+	if err := router.SetRoutes([]AccountRouteSpec{{
+		AccountID: "acct-race",
+		GuestIP:   ipA.String(),
+		ProxyURL:  proxyDedURL,
+		DNSURL:    dohURL,
+	}}); err != nil {
+		t.Fatalf("SetRoutes: %v", err)
+	}
+	router.lookupByIP(ipA).egress.client.Transport.(*http.Transport).TLSClientConfig = dohBaseTr.TLSClientConfig.Clone()
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	pubDst := netip.MustParseAddrPort("1.1.1.1:443")
+	for gIdx := 0; gIdx < 4; gIdx++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			ctxA := types.WithSourceIP(context.Background(), ipA)
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = router.Allows("tcp", pubDst)
+				if c, err := router.DialContext(ctxA, "tcp", "1.1.1.1:443"); err == nil {
+					_ = c.SetDeadline(time.Now().Add(30 * time.Millisecond))
+					_, _ = c.Write([]byte("z"))
+					buf := make([]byte, 1)
+					_, _ = c.Read(buf)
+					_ = c.Close()
+				}
+				q := new(dns.Msg).SetQuestion(fmt.Sprintf("race-%d-%d.example.", id, i%5), dns.TypeA)
+				_, _ = router.ExchangeDNS(ctxA, q)
+			}
+		}(gIdx)
+	}
+
+	for iter := 1; iter <= 12; iter++ {
+		fixtureGrant(t, gate)
+		time.Sleep(3 * time.Millisecond)
+		if iter%2 == 0 {
+			nextCfg := cfg
+			nextCfg.ProxyRevision = fmt.Sprintf("rev-%d", iter)
+			_ = gate.SyncProxyRevision(nextCfg)
+			cfg = nextCfg
+		} else {
+			gate.Close("concurrent pause")
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+
+	close(stop)
+	wg.Wait()
+	router.Close()
+	if router.TotalActiveConns() != 0 {
+		t.Fatalf("expected 0 active conns after race test, got %d", router.TotalActiveConns())
 	}
 }

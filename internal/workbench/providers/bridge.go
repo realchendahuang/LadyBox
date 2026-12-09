@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -54,6 +55,13 @@ type TunnelStarter func(ctx context.Context, guestPort int, hostAddr string) (Tu
 // ProxyResolver looks up the currently active & running managed SOCKS5 proxy endpoint.
 type ProxyResolver func(ctx context.Context) (*url.URL, bool, error)
 
+// EgressGateCheck verifies that the primary EgressGate is actively GateOpen
+// (neither paused, checking, faulted, revoked, nor lease-expired).
+type EgressGateCheck func(ctx context.Context) error
+
+// EgressDialer dials an outbound TCP target through vz-hostagent's fail-closed EgressGate.
+type EgressDialer func(ctx context.Context, network, addr string) (net.Conn, error)
+
 // IPLookupFunc resolves hostnames to IP addresses for SSRF verification.
 type IPLookupFunc func(ctx context.Context, host string) ([]netip.Addr, error)
 
@@ -72,6 +80,7 @@ type bridgeConfig struct {
 
 type managedProxyErr struct {
 	configured bool
+	gateClosed bool
 	msg        string
 }
 
@@ -80,6 +89,9 @@ func (e managedProxyErr) Error() string { return e.msg }
 // ProxyConfigured reports whether the user has a configured & applied managed proxy
 // even if the proxy core is momentarily stopped, reloading, or unreachable.
 func (e managedProxyErr) ProxyConfigured() bool { return e.configured }
+
+// GateClosed reports whether this error was caused by EgressGate not being GateOpen.
+func (e managedProxyErr) GateClosed() bool { return e.gateClosed }
 
 type proxyResolveCache struct {
 	mu        sync.Mutex
@@ -101,21 +113,41 @@ func (c *proxyResolveCache) Invalidate() {
 	c.mu.Unlock()
 }
 
-func (c *proxyResolveCache) Resolve(ctx context.Context, profile, configPath string, networkPaused func() bool) (*url.URL, bool, error) {
+func formatEgressGateClosedMsg(err error) string {
+	if err != nil {
+		if msg := strings.TrimSpace(err.Error()); msg != "" && isCleanUserMessage(msg) {
+			return msg
+		}
+	}
+	return "外网安全门控未放行，请先完成安全检查"
+}
+
+func (c *proxyResolveCache) Resolve(ctx context.Context, profile, configPath string, networkPaused func() bool, egressGateCheck EgressGateCheck) (*url.URL, bool, error) {
 	if networkPaused != nil && networkPaused() {
 		return nil, false, managedProxyErr{configured: true, msg: "当前外网已暂停"}
 	}
 	const positiveTTL = 2 * time.Second
 	if c != nil {
 		c.mu.Lock()
-		if c.ok && !c.checkedAt.IsZero() && time.Since(c.checkedAt) < positiveTTL && c.proxyURL != nil {
-			u := *c.proxyURL
-			c.mu.Unlock()
-			return &u, true, nil
+		cachedHit := c.ok && !c.checkedAt.IsZero() && time.Since(c.checkedAt) < positiveTTL && c.proxyURL != nil
+		var cachedURL url.URL
+		if cachedHit {
+			cachedURL = *c.proxyURL
 		}
 		c.mu.Unlock()
+		if cachedHit {
+			// Always re-verify live EgressGate status even on cache hit so lease expiry,
+			// safety check failure, or revocation takes effect immediately with zero stale window.
+			if egressGateCheck != nil {
+				if gateErr := egressGateCheck(ctx); gateErr != nil {
+					c.Invalidate()
+					return nil, false, managedProxyErr{configured: true, gateClosed: true, msg: formatEgressGateClosedMsg(gateErr)}
+				}
+			}
+			return &cachedURL, true, nil
+		}
 	}
-	u, ok, err := resolveActiveManagedProxy(ctx, profile, configPath, networkPaused)
+	u, ok, err := resolveActiveManagedProxy(ctx, profile, configPath, networkPaused, egressGateCheck)
 	if c != nil {
 		c.mu.Lock()
 		if ok && u != nil {
@@ -138,15 +170,17 @@ func (c *proxyResolveCache) Resolve(ctx context.Context, profile, configPath str
 // HostBridge runs a strict single-origin loopback reverse proxy on the host and
 // supervises the managed SSH reverse tunnel into guest 127.0.0.1:18970.
 type HostBridge struct {
-	logger         *slog.Logger
-	guest          core.GuestExecutor
-	runtime        core.RuntimeContext
-	proxyResolver  ProxyResolver
-	networkPaused  func() bool
-	ipLookup       IPLookupFunc
-	tlsConfig      *tls.Config
-	tunnelStarter  TunnelStarter
-	forbiddenPorts func() []int
+	logger          *slog.Logger
+	guest           core.GuestExecutor
+	runtime         core.RuntimeContext
+	proxyResolver   ProxyResolver
+	useHASockEgress bool
+	networkPaused   func() bool
+	egressGateCheck EgressGateCheck
+	ipLookup        IPLookupFunc
+	tlsConfig       *tls.Config
+	tunnelStarter   TunnelStarter
+	forbiddenPorts  func() []int
 
 	mu              sync.Mutex
 	listener        net.Listener
@@ -168,15 +202,17 @@ type HostBridge struct {
 }
 
 type hostBridgeOptions struct {
-	Logger         *slog.Logger
-	Guest          core.GuestExecutor
-	Runtime        core.RuntimeContext
-	ProxyResolver  ProxyResolver
-	NetworkPaused  func() bool
-	IPLookup       IPLookupFunc
-	TLSConfig      *tls.Config
-	TunnelStarter  TunnelStarter
-	ForbiddenPorts func() []int
+	Logger          *slog.Logger
+	Guest           core.GuestExecutor
+	Runtime         core.RuntimeContext
+	ProxyResolver   ProxyResolver
+	UseHASockEgress bool
+	NetworkPaused   func() bool
+	EgressGateCheck EgressGateCheck
+	IPLookup        IPLookupFunc
+	TLSConfig       *tls.Config
+	TunnelStarter   TunnelStarter
+	ForbiddenPorts  func() []int
 }
 
 func newHostBridge(opts hostBridgeOptions) *HostBridge {
@@ -189,7 +225,9 @@ func newHostBridge(opts hostBridgeOptions) *HostBridge {
 		guest:            opts.Guest,
 		runtime:          opts.Runtime,
 		proxyResolver:    opts.ProxyResolver,
+		useHASockEgress:  opts.UseHASockEgress,
 		networkPaused:    opts.NetworkPaused,
+		egressGateCheck:  opts.EgressGateCheck,
 		ipLookup:         opts.IPLookup,
 		tlsConfig:        opts.TLSConfig,
 		tunnelStarter:    opts.TunnelStarter,
@@ -200,7 +238,7 @@ func newHostBridge(opts hostBridgeOptions) *HostBridge {
 	}
 }
 
-func resolveActiveManagedProxy(ctx context.Context, profile, configPath string, networkPaused func() bool) (*url.URL, bool, error) {
+func resolveActiveManagedProxy(ctx context.Context, profile, configPath string, networkPaused func() bool, egressGateCheck EgressGateCheck) (*url.URL, bool, error) {
 	if networkPaused != nil && networkPaused() {
 		return nil, false, managedProxyErr{configured: true, msg: "当前外网已暂停"}
 	}
@@ -213,6 +251,11 @@ func resolveActiveManagedProxy(ctx context.Context, profile, configPath string, 
 	}
 	if strings.TrimSpace(cfg.ProxyURL) == "" || strings.TrimSpace(cfg.ProxyRevision) == "" {
 		return nil, false, managedProxyErr{configured: false, msg: "尚未配置或应用托管代理节点"}
+	}
+	if egressGateCheck != nil {
+		if gateErr := egressGateCheck(ctx); gateErr != nil {
+			return nil, false, managedProxyErr{configured: true, gateClosed: true, msg: formatEgressGateClosedMsg(gateErr)}
+		}
 	}
 	p, err := managedproxy.Applied(profile, cfg.ProxyURL, cfg.ProxyRevision)
 	if err != nil {
@@ -231,15 +274,17 @@ func resolveActiveManagedProxy(ctx context.Context, profile, configPath string, 
 }
 
 type transportOptions struct {
-	Target         ParsedTarget
-	NetworkMode    string
-	SelfPort       int
-	ForbiddenPorts []int
-	ProxyResolver  ProxyResolver
-	NetworkPaused  func() bool
-	IPLookup       IPLookupFunc
-	TLSConfig      *tls.Config
-	Timeout        time.Duration
+	Target          ParsedTarget
+	NetworkMode     string
+	SelfPort        int
+	ForbiddenPorts  []int
+	ProxyResolver   ProxyResolver
+	NetworkPaused   func() bool
+	EgressGateCheck EgressGateCheck
+	EgressDialer    EgressDialer
+	IPLookup        IPLookupFunc
+	TLSConfig       *tls.Config
+	Timeout         time.Duration
 }
 
 // buildUpstreamTransport creates an http.Transport locked to the single validated target
@@ -319,6 +364,11 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 
 		// Cloud target routing: auto | direct | proxy.
 		if opts.NetworkMode == NetworkModeProxy || opts.NetworkMode == NetworkModeAuto {
+			if opts.NetworkMode == NetworkModeProxy && opts.EgressGateCheck != nil {
+				if gateErr := opts.EgressGateCheck(ctx); gateErr != nil {
+					return nil, fmt.Errorf("此供应商设置为强制经托管代理访问，但外网安全门控未放行：%s", formatEgressGateClosedMsg(gateErr))
+				}
+			}
 			var (
 				proxyURL *url.URL
 				ok       bool
@@ -328,6 +378,25 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 				proxyURL, ok, proxyErr = opts.ProxyResolver(ctx)
 			}
 			if ok && proxyURL != nil {
+				if opts.EgressGateCheck != nil {
+					if gateErr := opts.EgressGateCheck(ctx); gateErr != nil {
+						if opts.NetworkMode == NetworkModeProxy {
+							return nil, fmt.Errorf("此供应商设置为强制经托管代理访问，但外网安全门控未放行：%s", formatEgressGateClosedMsg(gateErr))
+						}
+						return nil, fmt.Errorf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「强制直连」", formatEgressGateClosedMsg(gateErr))
+					}
+				}
+				if opts.EgressDialer != nil {
+					lastRoute.Store("proxy")
+					conn, dialErr := opts.EgressDialer(ctx, "tcp", addr)
+					if dialErr != nil {
+						if errors.Is(dialErr, cage.ErrGateClosed) {
+							return nil, errors.New("外网安全门控未放行，已拒绝经托管代理转发请求；请先完成安全检查")
+						}
+						return nil, dialErr
+					}
+					return conn, nil
+				}
 				// Do NOT call host plaintext DNS (lookup) before dialing the managed SOCKS5 proxy:
 				// static literal-IP and local/ambiguous-domain SSRF checks above already ran, while
 				// remote DNS resolution and CIDR REJECT enforcement happen inside Mihomo (#CAGE DoH).
@@ -348,10 +417,16 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 				return nil, errors.New("此供应商设置为强制经托管代理访问，请先配置并启动托管代理")
 			} else if opts.NetworkMode == NetworkModeAuto {
 				// Fail closed if the user HAS a configured managed proxy that is momentarily
-				// stopped/reloading/unreachable: never silently fall back to host direct IP.
+				// stopped/reloading/unreachable or blocked by EgressGate: never silently fall
+				// back to host direct IP.
 				var cfgErr interface{ ProxyConfigured() bool }
 				if proxyErr != nil && errors.As(proxyErr, &cfgErr) && cfgErr.ProxyConfigured() {
 					return nil, fmt.Errorf("已配置托管代理但当前不可用（%s），为防止意外回退宿主机直连已拦截请求；请恢复代理或将该供应商设为「强制直连」", proxyErr.Error())
+				}
+				if opts.ProxyResolver == nil && opts.EgressGateCheck != nil {
+					if gateErr := opts.EgressGateCheck(ctx); gateErr != nil {
+						return nil, fmt.Errorf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「强制直连」", formatEgressGateClosedMsg(gateErr))
+					}
 				}
 			}
 		}
@@ -819,6 +894,55 @@ func (b *HostBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Enforce live NetworkPaused & EgressGate checks BEFORE forwarding to ReverseProxy so
+	// pooled HTTP/1.1 keep-alive and HTTP/2 connections can never bypass a closed or expired gate.
+	if cfg.target.Kind == TargetKindCloud {
+		if b.networkPaused != nil && b.networkPaused() {
+			if cfg.transport != nil {
+				cfg.transport.CloseIdleConnections()
+			}
+			writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_paused", "当前外网已暂停，已拦截云端供应商请求；请恢复外网或改用本机回环供应商")
+			return
+		}
+		if b.egressGateCheck != nil && (cfg.networkMode == NetworkModeProxy || cfg.networkMode == NetworkModeAuto) {
+			if cfg.networkMode == NetworkModeProxy {
+				if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
+					if cfg.transport != nil {
+						cfg.transport.CloseIdleConnections()
+					}
+					writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_gate_closed", fmt.Sprintf("此供应商设置为强制经托管代理访问，但外网安全门控未放行：%s", formatEgressGateClosedMsg(gateErr)))
+					return
+				}
+			} else {
+				// Auto mode: fail closed whenever a managed proxy is configured/active
+				// (or no ProxyResolver exists) and EgressGate is not GateOpen.
+				var blockedMsg string
+				if b.proxyResolver != nil {
+					proxyURL, ok, proxyErr := b.proxyResolver(r.Context())
+					if ok && proxyURL != nil {
+						if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
+							blockedMsg = formatEgressGateClosedMsg(gateErr)
+						}
+					} else {
+						var gateErr interface{ GateClosed() bool }
+						if proxyErr != nil && errors.As(proxyErr, &gateErr) && gateErr.GateClosed() {
+							blockedMsg = proxyErr.Error()
+						}
+					}
+				} else if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
+					blockedMsg = formatEgressGateClosedMsg(gateErr)
+				}
+				if blockedMsg != "" {
+					if cfg.transport != nil {
+						cfg.transport.CloseIdleConnections()
+					}
+					writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_gate_closed", fmt.Sprintf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「强制直连」", blockedMsg))
+					return
+				}
+			}
+		}
+	}
+
 	cfg.proxy.ServeHTTP(w, r)
 }
 
@@ -867,15 +991,28 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 	if b.forbiddenPorts != nil {
 		forbidden = b.forbiddenPorts()
 	}
+	var egressDialer EgressDialer
+	if b.useHASockEgress && b.guest != nil {
+		if instDir := strings.TrimSpace(b.guest.InstanceDir()); instDir != "" {
+			haSock := filepath.Join(instDir, vzengine.HostAgentSock)
+			if st, err := os.Stat(haSock); err == nil && !st.IsDir() {
+				egressDialer = func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+					return vzengine.DialEgressViaHASock(ctx, haSock, "", addr)
+				}
+			}
+		}
+	}
 	tr, _ := buildUpstreamTransport(transportOptions{
-		Target:         target,
-		NetworkMode:    provider.NetworkMode,
-		SelfPort:       selfPort,
-		ForbiddenPorts: forbidden,
-		ProxyResolver:  b.proxyResolver,
-		NetworkPaused:  b.networkPaused,
-		IPLookup:       b.ipLookup,
-		TLSConfig:      b.tlsConfig,
+		Target:          target,
+		NetworkMode:     provider.NetworkMode,
+		SelfPort:        selfPort,
+		ForbiddenPorts:  forbidden,
+		ProxyResolver:   b.proxyResolver,
+		NetworkPaused:   b.networkPaused,
+		EgressGateCheck: b.egressGateCheck,
+		EgressDialer:    egressDialer,
+		IPLookup:        b.ipLookup,
+		TLSConfig:       b.tlsConfig,
 	})
 
 	apiKey := strings.TrimSpace(provider.APIKey)

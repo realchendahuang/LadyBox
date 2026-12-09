@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
@@ -2993,5 +2994,197 @@ func TestP2SuspendResumeTokenReuseAndSessionSwitchCallback(t *testing.T) {
 	wantEvents := []string{"provider:" + created.Provider.ID, "subscription:"}
 	if strings.Join(switchedEvents, ",") != strings.Join(wantEvents, ",") {
 		t.Fatalf("unexpected OnProviderSessionSwitch events: got %v want %v", switchedEvents, wantEvents)
+	}
+}
+
+func TestHostBridgeProxyAndAutoFailClosedWhenEgressGateClosed(t *testing.T) {
+	// Start an upstream HTTPS API server reachable only through a mock SOCKS5 proxy.
+	var upstreamHits atomic.Int32
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+	upAddr := upstream.Listener.Addr().String()
+
+	socksLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socksLn.Close()
+	go func() {
+		for {
+			c, accErr := socksLn.Accept()
+			if accErr != nil {
+				return
+			}
+			go func(clientConn net.Conn) {
+				defer clientConn.Close()
+				hdr := make([]byte, 3)
+				if _, rErr := io.ReadFull(clientConn, hdr[:2]); rErr != nil || hdr[0] != 0x05 {
+					return
+				}
+				methods := make([]byte, hdr[1])
+				if _, rErr := io.ReadFull(clientConn, methods); rErr != nil {
+					return
+				}
+				_, _ = clientConn.Write([]byte{0x05, 0x00})
+				req := make([]byte, 4)
+				if _, rErr := io.ReadFull(clientConn, req); rErr != nil || req[1] != 0x01 {
+					return
+				}
+				switch req[3] {
+				case 0x01:
+					b := make([]byte, 4)
+					_, _ = io.ReadFull(clientConn, b)
+				case 0x03:
+					l := make([]byte, 1)
+					_, _ = io.ReadFull(clientConn, l)
+					b := make([]byte, l[0])
+					_, _ = io.ReadFull(clientConn, b)
+				default:
+					return
+				}
+				portBuf := make([]byte, 2)
+				_, _ = io.ReadFull(clientConn, portBuf)
+				upConn, dErr := net.DialTimeout("tcp", upAddr, 3*time.Second)
+				if dErr != nil {
+					return
+				}
+				defer upConn.Close()
+				_, _ = clientConn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
+				done := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(upConn, clientConn)
+					close(done)
+				}()
+				_, _ = io.Copy(clientConn, upConn)
+				<-done
+			}(c)
+		}
+	}()
+
+	proxyURL, _ := url.Parse("socks5://" + socksLn.Addr().String())
+	cloudTarget, err := ParseAndValidateBaseURL("https://api.anthropic.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseTLS := upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	baseTLS.InsecureSkipVerify = true
+
+	for _, mode := range []string{NetworkModeProxy, NetworkModeAuto} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			var gateOpen atomic.Bool
+			gateOpen.Store(true)
+			var hostDNSLookups atomic.Int32
+
+			gateCheck := func(context.Context) error {
+				if gateOpen.Load() {
+					return nil
+				}
+				return errors.New("出口安全检查失败，外网已关闭")
+			}
+
+			hb := newHostBridge(hostBridgeOptions{
+				ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+					return proxyURL, true, nil
+				},
+				EgressGateCheck: gateCheck,
+				IPLookup: func(context.Context, string) ([]netip.Addr, error) {
+					hostDNSLookups.Add(1)
+					return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+				},
+				TLSConfig: baseTLS,
+			})
+			cfg := hb.buildConfig(StoredProvider{
+				ID:          "prov-gate-" + mode,
+				NetworkMode: mode,
+				AuthMode:    AuthModeAPIKey,
+				APIKey:      "sk-ant-real",
+			}, cloudTarget, "bridge-tok-gate", "", nil, 0)
+			defer cfg.transport.CloseIdleConnections()
+			hb.active.Store(cfg)
+
+			// 1. While EgressGate is open, request succeeds and warms the keep-alive connection pool.
+			beforeHits := upstreamHits.Load()
+			req1 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+			req1.Header.Set("x-api-key", "bridge-tok-gate")
+			w1 := httptest.NewRecorder()
+			hb.ServeHTTP(w1, req1)
+			if w1.Code != http.StatusOK || upstreamHits.Load() != beforeHits+1 {
+				t.Fatalf("expected 200 while EgressGate open, got code=%d body=%s", w1.Code, w1.Body.String())
+			}
+
+			// 2. Flip EgressGate closed (safety check failure / lease expiry):
+			//    Even with warm pooled connections, ServeHTTP AND transport DialContext MUST fail closed
+			//    and NEVER fall back to host direct IP or DNS!
+			gateOpen.Store(false)
+			req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+			req2.Header.Set("x-api-key", "bridge-tok-gate")
+			w2 := httptest.NewRecorder()
+			hb.ServeHTTP(w2, req2)
+			if w2.Code != http.StatusServiceUnavailable {
+				t.Fatalf("mode=%s expected 503 when EgressGate closed, got %d body=%s", mode, w2.Code, w2.Body.String())
+			}
+			if upstreamHits.Load() != beforeHits+1 {
+				t.Fatalf("mode=%s leaked request to upstream after EgressGate closed", mode)
+			}
+			if hostDNSLookups.Load() != 0 {
+				t.Fatalf("mode=%s leaked host direct DNS lookup (%d calls) after EgressGate closed", mode, hostDNSLookups.Load())
+			}
+
+			// 3. Direct transport DialContext also fails closed (no proxy dial, no direct fallback).
+			tr, _ := buildUpstreamTransport(transportOptions{
+				Target:      cloudTarget,
+				NetworkMode: mode,
+				ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+					return proxyURL, true, nil
+				},
+				EgressGateCheck: gateCheck,
+				IPLookup: func(context.Context, string) ([]netip.Addr, error) {
+					hostDNSLookups.Add(1)
+					return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+				},
+			})
+			if _, dialErr := tr.DialContext(context.Background(), "tcp", "api.anthropic.com:443"); dialErr == nil || !strings.Contains(dialErr.Error(), "外网安全门控未放行") {
+				t.Fatalf("mode=%s expected DialContext EgressGate rejection, got %v", mode, dialErr)
+			}
+			if hostDNSLookups.Load() != 0 {
+				t.Fatalf("mode=%s DialContext fell back to host DNS lookup (%d calls)", mode, hostDNSLookups.Load())
+			}
+		})
+	}
+
+	// 4. proxyResolveCache MUST NOT serve a stale 2-second positive cache entry once EgressGate closes!
+	cache := &proxyResolveCache{
+		checkedAt: time.Now(),
+		proxyURL:  proxyURL,
+		ok:        true,
+	}
+	u, ok, err := cache.Resolve(context.Background(), "", "", nil, func(context.Context) error {
+		return errors.New("外网安全门控授权已到期")
+	})
+	if ok || u != nil || err == nil {
+		t.Fatalf("proxyResolveCache bypassed closed EgressGate via positive cache: u=%v ok=%v err=%v", u, ok, err)
+	}
+	var cfgErr interface{ ProxyConfigured() bool }
+	if !errors.As(err, &cfgErr) || !cfgErr.ProxyConfigured() {
+		t.Fatalf("expected managedProxyErr{configured:true} so auto mode fails closed, got %v", err)
+	}
+
+	// 5. EgressDialer returning cage.ErrGateClosed fails closed without falling back.
+	trHA, _ := buildUpstreamTransport(transportOptions{
+		Target:      cloudTarget,
+		NetworkMode: NetworkModeAuto,
+		ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+			return proxyURL, true, nil
+		},
+		EgressDialer: func(context.Context, string, string) (net.Conn, error) {
+			return nil, cage.ErrGateClosed
+		},
+	})
+	if _, err := trHA.DialContext(context.Background(), "tcp", "api.anthropic.com:443"); err == nil || !strings.Contains(err.Error(), "外网安全门控未放行") {
+		t.Fatalf("expected ha.sock ErrGateClosed failure, got %v", err)
 	}
 }

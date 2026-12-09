@@ -21,6 +21,70 @@ import (
 
 var errAccountRouteRevoked = errors.New("account egress route revoked")
 
+// proxyRevisionSwitchReason matches the exact reason set by EgressGate.SyncProxyRevision
+// when switching only the global default proxy node. All other GateClosed transitions
+// (manual pause, safety check failure, lease expiry, sleep/clock drift, config tamper)
+// must globally revoke dedicated per-account routes and tear down active connections.
+const proxyRevisionSwitchReason = "代理节点已变更，等待重新检查"
+
+type globalGateSnapshot struct {
+	epoch              uint64
+	allowed            bool
+	fault              bool
+	defaultSwitchGrace bool
+	primaryEpoch       uint64
+	until              time.Time
+	anchorWall         time.Time
+	anchorRaw          time.Time
+	anchorMono         time.Duration
+	clock              func() (wall time.Time, mono time.Duration)
+}
+
+type globalGateDecision struct {
+	epoch              uint64
+	allowed            bool
+	fault              bool
+	defaultSwitchGrace bool
+	globalCtx          context.Context
+}
+
+type primaryGateObservation struct {
+	epoch      uint64
+	epochCtx   context.Context
+	mode       string
+	fault      bool
+	reason     string
+	configFP   string
+	until      time.Time
+	anchorWall time.Time
+	anchorRaw  time.Time
+	anchorMono time.Duration
+	clock      func() (wall time.Time, mono time.Duration)
+	valid      bool
+}
+
+func clockWindowValid(until, anchorWall, anchorRaw time.Time, anchorMono time.Duration, clock func() (time.Time, time.Duration)) bool {
+	if until.IsZero() {
+		return false
+	}
+	var wall time.Time
+	var skew time.Duration
+	if clock != nil {
+		w, m := clock()
+		wall = w.Round(0)
+		if !anchorWall.IsZero() {
+			skew = wall.Sub(anchorWall) - (m - anchorMono)
+		}
+	} else {
+		raw := time.Now()
+		wall = raw.Round(0)
+		if !anchorWall.IsZero() {
+			skew = wall.Sub(anchorWall) - raw.Sub(anchorRaw)
+		}
+	}
+	return skew <= GateClockSkewLimit && skew >= -GateClockSkewLimit && wall.Before(until)
+}
+
 // AccountRouteSpec defines a live per-account egress route mapping a dedicated
 // guest namespace IP (e.g. 192.168.105.101) to a dedicated local Mihomo SOCKS5
 // listener endpoint (e.g. socks5://cage:<auth>@127.0.0.1:17901).
@@ -52,16 +116,45 @@ type accountRouteEntry struct {
 
 type trackedConn struct {
 	net.Conn
-	router *AccountEgressRouter
-	srcIP  netip.Addr
-	entry  *accountRouteEntry // nil when dialed via primary default route
-	once   sync.Once
+	router      *AccountEgressRouter
+	srcIP       netip.Addr
+	entry       *accountRouteEntry // nil when dialed via primary default route
+	globalEpoch uint64             // non-zero when bound to router's dedicated-account global gate epoch
+	onClose     func()
+	once        sync.Once
+}
+
+func (c *trackedConn) checkValid() error {
+	if c.entry != nil {
+		if c.entry.revoked.Load() || c.entry.ctx.Err() != nil {
+			return errAccountRouteRevoked
+		}
+	}
+	if c.globalEpoch == 0 {
+		return nil
+	}
+	snap := c.router.globalSnap.Load()
+	if snap != nil && snap.epoch == c.globalEpoch && snap.allowed && !snap.fault &&
+		clockWindowValid(snap.until, snap.anchorWall, snap.anchorRaw, snap.anchorMono, snap.clock) {
+		if c.router.primary != nil {
+			pSnap := c.router.primary.snapshot.Load()
+			if pSnap != nil && pSnap.epoch == snap.primaryEpoch &&
+				(snap.defaultSwitchGrace || pSnap.mode == GateOpen) {
+				return nil
+			}
+		}
+	}
+	dec := c.router.syncPrimaryGate()
+	if !dec.allowed || dec.epoch != c.globalEpoch {
+		return ErrGateClosed
+	}
+	return nil
 }
 
 func (c *trackedConn) Read(p []byte) (int, error) {
-	if c.entry != nil && c.entry.revoked.Load() {
+	if err := c.checkValid(); err != nil {
 		_ = c.Close()
-		return 0, errAccountRouteRevoked
+		return 0, err
 	}
 	n, err := c.Conn.Read(p)
 	if errors.Is(err, ErrGateClosed) {
@@ -71,9 +164,9 @@ func (c *trackedConn) Read(p []byte) (int, error) {
 }
 
 func (c *trackedConn) Write(p []byte) (int, error) {
-	if c.entry != nil && c.entry.revoked.Load() {
+	if err := c.checkValid(); err != nil {
 		_ = c.Close()
-		return 0, errAccountRouteRevoked
+		return 0, err
 	}
 	n, err := c.Conn.Write(p)
 	if errors.Is(err, ErrGateClosed) {
@@ -91,6 +184,9 @@ func (c *trackedConn) Close() error {
 	c.once.Do(func() {
 		_ = c.Conn.SetDeadline(time.Now())
 		err = c.Conn.Close()
+		if c.onClose != nil {
+			c.onClose()
+		}
 		c.router.untrackConn(c)
 	})
 	return err
@@ -109,15 +205,46 @@ type connKillBatch struct {
 // traffic from a registered per-account namespace IP exits strictly through that
 // account's dedicated Mihomo listener (with fail-closed netguard enforcement),
 // while all other guest traffic continues through the primary EgressGate.
+//
+// Dedicated per-account routes obey the global safety gate fail-closed:
+//   - Initial boot / offline mode, manual pause (RevokeNetworkNow / Close),
+//     safety check failures, lease expiry, and host sleep/clock drift immediately
+//     block new dedicated TCP/DNS requests and tear down all live dedicated conns.
+//   - Switching only the global default proxy node (EgressGate.SyncProxyRevision)
+//     from a previously open gate preserves live dedicated-account connections
+//     within the remaining lease & clock window while revoking default-route traffic.
 type AccountEgressRouter struct {
 	primary    *EgressGate
 	defaultDNS string
 
-	// Lock ordering: always acquire mu before connMu, and never hold either lock
-	// while closing underlying net.Conn instances.
-	mu     sync.RWMutex
-	logger *slog.Logger
-	routes map[netip.Addr]*accountRouteEntry
+	// Lock ordering: syncMu -> primary.mu (release primary.mu) -> mu -> connMu.
+	// Never hold any lock while closing underlying net.Conn instances.
+	syncMu     sync.Mutex
+	globalSnap atomic.Pointer[globalGateSnapshot]
+
+	mu                   sync.RWMutex
+	closed               bool
+	logger               *slog.Logger
+	routes               map[netip.Addr]*accountRouteEntry
+	globalEpoch          uint64
+	globalAllowed        bool
+	globalRevoked        bool
+	defaultSwitchGrace   bool
+	globalFault          bool
+	globalCtx            context.Context
+	globalCancel         context.CancelFunc
+	lastPrimaryEpoch     uint64
+	hasPrimaryEpoch      bool
+	lastAuthorizedConfig string
+	lastSwitchConfig     string
+	graceUntil           time.Time
+	graceAnchorWall      time.Time
+	graceAnchorRaw       time.Time
+	graceAnchorMono      time.Duration
+	graceClock           func() (wall time.Time, mono time.Duration)
+	graceTimer           *time.Timer
+	watchedPrimaryCtx    context.Context
+	stopPrimaryWatch     func() bool
 
 	connMu      sync.Mutex
 	activeConns map[netip.Addr]map[*trackedConn]struct{}
@@ -128,13 +255,288 @@ func NewAccountEgressRouter(primary *EgressGate, defaultDNS string) *AccountEgre
 	if strings.TrimSpace(defaultDNS) == "" {
 		defaultDNS = DefaultConfig().DNSURL
 	}
-	return &AccountEgressRouter{
-		primary:     primary,
-		defaultDNS:  defaultDNS,
-		logger:      slog.Default(),
-		routes:      make(map[netip.Addr]*accountRouteEntry),
-		activeConns: make(map[netip.Addr]map[*trackedConn]struct{}),
+	initCtx, initCancel := context.WithCancel(context.Background())
+	initCancel() // Closed by default until primary gate is observed open.
+	r := &AccountEgressRouter{
+		primary:      primary,
+		defaultDNS:   defaultDNS,
+		logger:       slog.Default(),
+		routes:       make(map[netip.Addr]*accountRouteEntry),
+		globalCtx:    initCtx,
+		globalCancel: initCancel,
+		activeConns:  make(map[netip.Addr]map[*trackedConn]struct{}),
 	}
+	r.publishGlobalSnapshotLocked(0)
+	if primary != nil {
+		_ = r.syncPrimaryGate()
+	}
+	return r
+}
+
+func (r *AccountEgressRouter) publishGlobalSnapshotLocked(primaryEpoch uint64) {
+	r.globalSnap.Store(&globalGateSnapshot{
+		epoch:              r.globalEpoch,
+		allowed:            r.globalAllowed && !r.closed,
+		fault:              r.globalFault,
+		defaultSwitchGrace: r.defaultSwitchGrace,
+		primaryEpoch:       primaryEpoch,
+		until:              r.graceUntil,
+		anchorWall:         r.graceAnchorWall,
+		anchorRaw:          r.graceAnchorRaw,
+		anchorMono:         r.graceAnchorMono,
+		clock:              r.graceClock,
+	})
+}
+
+func (r *AccountEgressRouter) graceClockWindowValidLocked() bool {
+	return clockWindowValid(r.graceUntil, r.graceAnchorWall, r.graceAnchorRaw, r.graceAnchorMono, r.graceClock)
+}
+
+func (r *AccountEgressRouter) stopGraceTimerLocked() {
+	if r.graceTimer != nil {
+		r.graceTimer.Stop()
+		r.graceTimer = nil
+	}
+}
+
+func (r *AccountEgressRouter) armGraceTimerLocked() {
+	if r.graceTimer != nil || r.graceUntil.IsZero() {
+		return
+	}
+	var now time.Time
+	if r.graceClock != nil {
+		now, _ = r.graceClock()
+		now = now.Round(0)
+	} else {
+		now = time.Now().Round(0)
+	}
+	delay := r.graceUntil.Sub(now)
+	if delay < 0 {
+		delay = 0
+	}
+	epoch := r.globalEpoch
+	r.graceTimer = time.AfterFunc(delay, func() {
+		r.mu.RLock()
+		stillSame := !r.closed && r.globalEpoch == epoch && r.defaultSwitchGrace
+		r.mu.RUnlock()
+		if stillSame {
+			_ = r.syncPrimaryGate()
+		}
+	})
+}
+
+func (r *AccountEgressRouter) observePrimaryGate() (primaryGateObservation, []*gateConn) {
+	g := r.primary
+	g.mu.Lock()
+	expired := g.checkClockLocked()
+	obs := primaryGateObservation{
+		epoch:      g.epoch,
+		epochCtx:   g.epochContext,
+		mode:       g.state.Mode,
+		fault:      g.state.Fault,
+		reason:     g.state.Reason,
+		configFP:   g.state.Configuration,
+		until:      g.state.Until,
+		anchorWall: g.anchorWall,
+		anchorRaw:  g.anchorRaw,
+		anchorMono: g.anchorMono,
+		clock:      g.clock,
+		valid:      g.validLocked(g.epoch),
+	}
+	g.mu.Unlock()
+	return obs, expired
+}
+
+func (r *AccountEgressRouter) syncPrimaryGate() globalGateDecision {
+	if r == nil || r.primary == nil {
+		return globalGateDecision{}
+	}
+	r.syncMu.Lock()
+
+	obs, expiredPrimary := r.observePrimaryGate()
+	closeGateConnections(expiredPrimary)
+
+	var (
+		oldGlobalCancel context.CancelFunc
+		killedConns     []*trackedConn
+		egressesToFlush []*Egress
+		revokeReason    string
+		logger          *slog.Logger
+		decision        globalGateDecision
+	)
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		r.syncMu.Unlock()
+		return globalGateDecision{}
+	}
+
+	if obs.epochCtx != nil && obs.epochCtx != r.watchedPrimaryCtx {
+		if r.stopPrimaryWatch != nil {
+			r.stopPrimaryWatch()
+		}
+		r.watchedPrimaryCtx = obs.epochCtx
+		r.stopPrimaryWatch = context.AfterFunc(obs.epochCtx, func() {
+			_ = r.syncPrimaryGate()
+		})
+	}
+
+	if r.hasPrimaryEpoch && obs.epoch < r.lastPrimaryEpoch {
+		decision = globalGateDecision{
+			epoch:              r.globalEpoch,
+			allowed:            r.globalAllowed,
+			fault:              r.globalFault,
+			defaultSwitchGrace: r.defaultSwitchGrace,
+			globalCtx:          r.globalCtx,
+		}
+		r.mu.Unlock()
+		r.syncMu.Unlock()
+		return decision
+	}
+	r.hasPrimaryEpoch = true
+	r.lastPrimaryEpoch = obs.epoch
+
+	graceValid := r.globalAllowed && r.graceClockWindowValidLocked()
+	isDefaultProxySwitch := obs.mode == GateClosed && !obs.fault &&
+		obs.reason == proxyRevisionSwitchReason &&
+		graceValid &&
+		obs.configFP != "" &&
+		obs.configFP != r.lastAuthorizedConfig &&
+		obs.configFP != r.lastSwitchConfig
+
+	switch {
+	case obs.mode == GateOpen && obs.valid && !obs.fault:
+		if !r.globalAllowed {
+			r.globalEpoch++
+			r.globalCtx, r.globalCancel = context.WithCancel(context.Background())
+			r.globalAllowed = true
+			r.globalRevoked = false
+		}
+		r.defaultSwitchGrace = false
+		r.globalFault = false
+		r.lastAuthorizedConfig = obs.configFP
+		r.lastSwitchConfig = ""
+		r.graceUntil = obs.until
+		r.graceAnchorWall = obs.anchorWall
+		r.graceAnchorRaw = obs.anchorRaw
+		r.graceAnchorMono = obs.anchorMono
+		r.graceClock = obs.clock
+		r.stopGraceTimerLocked()
+
+	case isDefaultProxySwitch:
+		// Global default node switch via EgressGate.SyncProxyRevision: keep
+		// dedicated per-account routes alive within the remaining lease & clock
+		// window while the primary gate drops default-route traffic.
+		r.defaultSwitchGrace = true
+		r.globalFault = false
+		r.lastSwitchConfig = obs.configFP
+		r.armGraceTimerLocked()
+
+	case obs.mode == GateClosed && !obs.fault && obs.reason == proxyRevisionSwitchReason && r.defaultSwitchGrace && graceValid && obs.configFP != "" && obs.configFP == r.lastSwitchConfig:
+		// Repeated observation of the same in-progress default proxy switch epoch.
+		r.globalFault = false
+		r.armGraceTimerLocked()
+
+	case obs.mode == GateChecking && obs.valid && r.defaultSwitchGrace && graceValid:
+		// Re-verification immediately following a global default node switch.
+		// Fault drills still block new dials/DNS while fault==true.
+		r.globalFault = obs.fault
+		r.armGraceTimerLocked()
+
+	default:
+		// Global pause, safety revocation, check failure, lease expiry, clock drift,
+		// config tamper, or unverified initial/offline boot: fail closed immediately
+		// and tear down all live dedicated-account connections.
+		r.stopGraceTimerLocked()
+		wasActive := r.globalAllowed || r.defaultSwitchGrace
+		r.globalAllowed = false
+		r.defaultSwitchGrace = false
+		r.globalFault = obs.fault
+		r.lastSwitchConfig = ""
+		r.graceUntil = time.Time{}
+		r.graceAnchorWall = time.Time{}
+		r.graceAnchorRaw = time.Time{}
+		r.graceAnchorMono = 0
+		r.graceClock = nil
+		if wasActive {
+			r.globalRevoked = true
+			r.globalEpoch++
+			oldGlobalCancel = r.globalCancel
+			r.globalCtx, r.globalCancel = context.WithCancel(context.Background())
+			r.globalCancel()
+			revokeReason = obs.reason
+			if revokeReason == "" {
+				revokeReason = "primary_gate_closed"
+			}
+		} else if obs.mode == GateClosed && obs.reason != "" {
+			r.globalRevoked = true
+		}
+
+		r.connMu.Lock()
+		for ip, conns := range r.activeConns {
+			for tc := range conns {
+				killedConns = append(killedConns, tc)
+			}
+			delete(r.activeConns, ip)
+		}
+		r.connMu.Unlock()
+
+		if wasActive || len(killedConns) > 0 {
+			for _, entry := range r.routes {
+				if entry != nil && entry.egress != nil {
+					egressesToFlush = append(egressesToFlush, entry.egress)
+				}
+			}
+			logger = r.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+		}
+	}
+
+	r.publishGlobalSnapshotLocked(obs.epoch)
+	decision = globalGateDecision{
+		epoch:              r.globalEpoch,
+		allowed:            r.globalAllowed,
+		fault:              r.globalFault,
+		defaultSwitchGrace: r.defaultSwitchGrace,
+		globalCtx:          r.globalCtx,
+	}
+	r.mu.Unlock()
+	r.syncMu.Unlock()
+
+	if oldGlobalCancel != nil {
+		oldGlobalCancel()
+	}
+	for _, eg := range egressesToFlush {
+		eg.ClearDNSCache()
+		if eg.client != nil {
+			if tr, ok := eg.client.Transport.(*http.Transport); ok {
+				tr.CloseIdleConnections()
+			}
+		}
+	}
+	for _, tc := range killedConns {
+		_ = tc.Close()
+	}
+	if logger != nil && len(killedConns) > 0 {
+		logger.Info("account egress global gate kill-switch",
+			slog.String("reason", revokeReason),
+			slog.Int("closed_conns", len(killedConns)),
+		)
+	}
+	return decision
+}
+
+// GlobalRevoked reports whether the global safety gate is currently closed/revoked
+// for dedicated per-account routes.
+func (r *AccountEgressRouter) GlobalRevoked() bool {
+	if r == nil {
+		return true
+	}
+	dec := r.syncPrimaryGate()
+	return !dec.allowed || dec.fault
 }
 
 // SetLogger overrides the structured logger used for route kill-switch events.
@@ -167,28 +569,41 @@ func (r *AccountEgressRouter) TotalActiveConns() int {
 	return total
 }
 
-func (r *AccountEgressRouter) trackConn(srcIP netip.Addr, entry *accountRouteEntry, conn net.Conn) (net.Conn, error) {
+func (r *AccountEgressRouter) trackConn(srcIP netip.Addr, entry *accountRouteEntry, conn net.Conn, globalEpoch uint64, onClose func()) (net.Conn, error) {
 	ip := srcIP.Unmap()
 	r.mu.RLock()
 	r.connMu.Lock()
-	routeValid := false
-	if entry != nil {
-		routeValid = !entry.revoked.Load() && entry.ctx.Err() == nil && r.routes[ip] == entry
+	var failErr error
+	if r.closed {
+		failErr = ErrGateClosed
+	} else if entry != nil {
+		if entry.revoked.Load() || entry.ctx.Err() != nil || r.routes[ip] != entry {
+			failErr = errAccountRouteRevoked
+		} else if globalEpoch != 0 && (!r.globalAllowed || r.globalEpoch != globalEpoch || !r.graceClockWindowValidLocked()) {
+			failErr = ErrGateClosed
+		}
 	} else {
-		routeValid = r.routes[ip] == nil
+		if r.routes[ip] != nil {
+			failErr = errAccountRouteRevoked
+		}
 	}
-	if !routeValid {
+	if failErr != nil {
 		r.connMu.Unlock()
 		r.mu.RUnlock()
 		_ = conn.SetDeadline(time.Now())
 		_ = conn.Close()
-		return nil, errAccountRouteRevoked
+		if onClose != nil {
+			onClose()
+		}
+		return nil, failErr
 	}
 	tc := &trackedConn{
-		Conn:   conn,
-		router: r,
-		srcIP:  ip,
-		entry:  entry,
+		Conn:        conn,
+		router:      r,
+		srcIP:       ip,
+		entry:       entry,
+		globalEpoch: globalEpoch,
+		onClose:     onClose,
 	}
 	conns := r.activeConns[ip]
 	if conns == nil {
@@ -411,8 +826,50 @@ func (r *AccountEgressRouter) Routes() []AccountRouteStatus {
 	return out
 }
 
-// Close cancels all active account egress contexts and closes their active connections.
+// Close cancels all active account egress contexts, stops primary gate watchers,
+// and closes all tracked active connections.
 func (r *AccountEgressRouter) Close() {
+	if r == nil {
+		return
+	}
+	var (
+		stopWatch       func() bool
+		oldGlobalCancel context.CancelFunc
+		remainingConns  []*trackedConn
+	)
+	r.mu.Lock()
+	r.closed = true
+	r.globalAllowed = false
+	r.defaultSwitchGrace = false
+	r.globalRevoked = true
+	r.globalEpoch++
+	stopWatch = r.stopPrimaryWatch
+	r.stopPrimaryWatch = nil
+	r.watchedPrimaryCtx = nil
+	r.stopGraceTimerLocked()
+	oldGlobalCancel = r.globalCancel
+	r.globalCtx, r.globalCancel = context.WithCancel(context.Background())
+	r.globalCancel()
+	r.publishGlobalSnapshotLocked(r.lastPrimaryEpoch)
+	r.connMu.Lock()
+	for ip, conns := range r.activeConns {
+		for tc := range conns {
+			remainingConns = append(remainingConns, tc)
+		}
+		delete(r.activeConns, ip)
+	}
+	r.connMu.Unlock()
+	r.mu.Unlock()
+
+	if stopWatch != nil {
+		stopWatch()
+	}
+	if oldGlobalCancel != nil {
+		oldGlobalCancel()
+	}
+	for _, tc := range remainingConns {
+		_ = tc.Close()
+	}
 	_ = r.SetRoutes(nil)
 }
 
@@ -448,28 +905,29 @@ func (r *AccountEgressRouter) lookup(ctx context.Context) *accountRouteEntry {
 }
 
 // Allows delegates outbound policy checks to primary, enforcing fail-closed rules
-// (public IPv4 TCP only, no LAN/host/UDP/IPv6). When the primary gate is closed
-// for offline mode, registered per-account dedicated routes remain blocked too
-// unless the primary gate allows outbound or a dedicated route is active with
-// valid non-private public TCP target.
+// (public IPv4 TCP only, no LAN/host/UDP/IPv6). When the global safety gate is
+// closed (initial boot, offline mode, manual pause, safety check failure, lease
+// expiry, or clock drift), registered per-account dedicated routes are ALSO
+// blocked. Only during a bounded global default-node switch (SyncProxyRevision)
+// from a previously open gate may dedicated account routes continue to pass
+// public IPv4 TCP checks while default-IP traffic remains rejected in DialContext.
 func (r *AccountEgressRouter) Allows(network string, dst netip.AddrPort) bool {
-	if r.primary == nil {
+	if r == nil || r.primary == nil {
 		return false
 	}
-	if r.primary.Allows(network, dst) {
-		return true
+	dec := r.syncPrimaryGate()
+	if dec.allowed && !dec.fault && dec.defaultSwitchGrace && network == "tcp" && !isDiagnosticAddress(dst.String()) {
+		r.mu.RLock()
+		hasRoutes := len(r.routes) > 0
+		r.mu.RUnlock()
+		if hasRoutes {
+			var pub Egress
+			if pub.Allows(network, dst) {
+				return true
+			}
+		}
 	}
-	// If primary gate is closed solely because no global default proxy is set,
-	// allow public TCP destinations when at least one dedicated account route is active;
-	// DialContext will still strictly reject non-account source IPs via primary.DialContext.
-	r.mu.RLock()
-	hasRoutes := len(r.routes) > 0
-	r.mu.RUnlock()
-	if hasRoutes && network == "tcp" {
-		var pub Egress
-		return pub.Allows(network, dst)
-	}
-	return false
+	return r.primary.Allows(network, dst)
 }
 
 // DialContext routes TCP connections originating from a dedicated account IP
@@ -512,20 +970,24 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 				}
 				return nil, ErrGateClosed
 			}
-			if r.primary != nil {
-				// Still enforce the global kill-switch / offline gate when explicitly paused/closed
-				// if there is a fault, while respecting per-account dedicated listeners.
-				if status := r.primary.Status(); status.Fault {
-					return nil, ErrGateClosed
+			dec := r.syncPrimaryGate()
+			if !dec.allowed || dec.fault {
+				if r.primary != nil {
+					r.primary.mu.Lock()
+					r.primary.state.Counters.TCPDenied++
+					r.primary.mu.Unlock()
 				}
+				return nil, ErrGateClosed
 			}
-			dialCtx, cancel := mergeCancel(ctx, entry.ctx)
-			defer cancel()
-			conn, err := entry.egress.DialContextWithLifetime(dialCtx, entry.ctx, network, dst.String())
+			dialCtx, cancelDial := mergeCancel3(ctx, entry.ctx, dec.globalCtx)
+			defer cancelDial()
+			connCtx, cancelConn := mergeCancel(entry.ctx, dec.globalCtx)
+			conn, err := entry.egress.DialContextWithLifetime(dialCtx, connCtx, network, dst.String())
 			if err != nil {
+				cancelConn()
 				return nil, err
 			}
-			return r.trackConn(srcIP, entry, conn)
+			return r.trackConn(srcIP, entry, conn, dec.epoch, cancelConn)
 		}
 	}
 	if r.primary == nil {
@@ -536,7 +998,7 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 		return nil, err
 	}
 	if hasSrcIP {
-		return r.trackConn(srcIP, nil, conn)
+		return r.trackConn(srcIP, nil, conn, 0, nil)
 	}
 	return conn, nil
 }
@@ -616,17 +1078,18 @@ func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accoun
 	dialCtx, cancelDial := mergeCancel(gateDialCtx, entry.ctx)
 	defer cancelDial()
 	connCtx, cancelConn := mergeCancel(gateEpochCtx, entry.ctx)
-	defer cancelConn()
 
 	rawConn, err := entry.egress.DialContextWithLifetime(dialCtx, connCtx, network, target)
 	if err != nil {
+		cancelConn()
 		return nil, err
 	}
 	gateTracked, err := r.primary.track(rawConn, epoch)
 	if err != nil {
+		cancelConn()
 		return nil, err
 	}
-	return r.trackConn(entry.guestIP, entry, gateTracked)
+	return r.trackConn(entry.guestIP, entry, gateTracked, 0, cancelConn)
 }
 
 // ExchangeDNS routes DNS queries from a dedicated account IP through that
@@ -636,14 +1099,26 @@ func (r *AccountEgressRouter) ExchangeDNS(ctx context.Context, query *dns.Msg) (
 		if entry.revoked.Load() || entry.ctx.Err() != nil {
 			return nil, errAccountRouteRevoked
 		}
-		if r.primary != nil {
-			if status := r.primary.Status(); status.Fault {
-				return nil, ErrGateClosed
+		dec := r.syncPrimaryGate()
+		if !dec.allowed || dec.fault {
+			if r.primary != nil {
+				r.primary.mu.Lock()
+				r.primary.state.Counters.DNSDenied++
+				r.primary.mu.Unlock()
 			}
+			return nil, ErrGateClosed
 		}
-		dnsCtx, cancel := mergeCancel(ctx, entry.ctx)
+		dnsCtx, cancel := mergeCancel3(ctx, entry.ctx, dec.globalCtx)
 		defer cancel()
-		return entry.egress.ExchangeDNS(dnsCtx, query)
+		reply, err := entry.egress.ExchangeDNS(dnsCtx, query)
+		if err != nil {
+			return nil, err
+		}
+		after := r.syncPrimaryGate()
+		if !after.allowed || after.fault || after.epoch != dec.epoch || entry.revoked.Load() || entry.ctx.Err() != nil {
+			return nil, ErrGateClosed
+		}
+		return reply, nil
 	}
 	if r.primary == nil {
 		return nil, ErrGateClosed
@@ -656,6 +1131,17 @@ func mergeCancel(parent, routeCtx context.Context) (context.Context, context.Can
 	stop := context.AfterFunc(routeCtx, cancel)
 	return ctx, func() {
 		stop()
+		cancel()
+	}
+}
+
+func mergeCancel3(parent, ctxA, ctxB context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	stopA := context.AfterFunc(ctxA, cancel)
+	stopB := context.AfterFunc(ctxB, cancel)
+	return ctx, func() {
+		stopB()
+		stopA()
 		cancel()
 	}
 }

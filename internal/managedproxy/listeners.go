@@ -19,9 +19,9 @@ var (
 
 // DedicatedListener binds a dedicated loopback mixed (SOCKS5/HTTP) port inside
 // the single managed Mihomo core and routes its traffic through IN-NAME rules
-// placed after all private-CIDR REJECT rules to one proxy node with its own
-// random credential, enabling concurrent isolated profiles/accounts without
-// running multiple proxy cores or crossing exit IPs.
+// placed after no-resolve reserved-CIDR REJECT rules and before resolving
+// IP-CIDR REJECT rules, so literal private IPs are blocked while dedicated-account
+// domain requests never trigger DoH via the primary CAGE group.
 type DedicatedListener struct {
 	ID     string `json:"id"`
 	Label  string `json:"label,omitempty"`

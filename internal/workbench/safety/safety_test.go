@@ -1,12 +1,15 @@
 package safety
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/gin-gonic/gin"
+	"github.com/miekg/dns"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
@@ -688,5 +693,169 @@ func TestBrowserExitObservationRetriesTransientFailureAndChecksMismatch(t *testi
 		Platform:         "Linux x86_64",
 	}, cage.Config{Timezone: cfg.Timezone, BrowserLanguage: "ja-JP"}); mismatch != "" {
 		t.Fatalf("Chromium ja tag for ja-JP rejected: %s", mismatch)
+	}
+}
+
+func TestRevokeNetworkNowTearsDownDedicatedAccountConnectionsAndBlocksDNS(t *testing.T) {
+	h := newSafetyHarness(t)
+
+	// Start a mock HTTP CONNECT proxy for both the primary gate and the dedicated account route.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen proxy: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, accErr := ln.Accept()
+			if accErr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				br := bufio.NewReader(conn)
+				req, reqErr := http.ReadRequest(br)
+				if reqErr != nil || req.Method != http.MethodConnect {
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+				_, _ = io.Copy(conn, br)
+			}(c)
+		}
+	}()
+
+	// Configure a managed proxy store matching config.json so StartGateControl accepts Grant/Close.
+	p, err := managedproxy.Load(h.rt.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Import("test", "", []byte(`proxies: [{name: us, type: socks5, server: 1.1.1.1, port: 1080}]`), "src1", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	p.Selected = p.Sources[0].Nodes[0].ID
+	p.Revision = "rev-test-1"
+	if err := p.Save(h.rt.profile); err != nil {
+		t.Fatal(err)
+	}
+	cfg := cage.DefaultConfig()
+	cfg.ProxyURL = p.Endpoint()
+	cfg.ProxyRevision = p.Revision
+	if err := core.WritePrivate(h.rt.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	gateCfg := cfg
+	gateCfg.ProxyURL = "http://" + ln.Addr().String()
+	gate, err := cage.NewEgressGate(gateCfg)
+	if err != nil {
+		t.Fatalf("NewEgressGate: %v", err)
+	}
+	defer gate.Close("test complete")
+
+	instDir := h.guest.instanceDir
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stopControl, err := cage.StartGateControl(h.rt.configPath, instDir, gate)
+	if err != nil {
+		t.Fatalf("StartGateControl: %v", err)
+	}
+	defer stopControl()
+
+	router := cage.NewAccountEgressRouter(gate, gateCfg.DNSURL)
+	defer router.Close()
+
+	ipDed := netip.MustParseAddr("192.168.105.101")
+	if err := router.SetRoutes([]cage.AccountRouteSpec{{
+		AccountID: "acct-dedicated-safety",
+		GuestIP:   ipDed.String(),
+		ProxyURL:  "http://" + ln.Addr().String(),
+	}}); err != nil {
+		t.Fatalf("SetRoutes: %v", err)
+	}
+
+	grantGate := func(tb testing.TB) {
+		tb.Helper()
+		if err := gate.BeginCheck(); err != nil {
+			tb.Fatalf("BeginCheck: %v", err)
+		}
+		st := gate.Status()
+		var checks []cage.SafetyCheck
+		for _, id := range []string{"egress_policy", "proxy_transport", "dns_transport", "guest_settings", "browser_settings", "filesystem_boundary", "management_boundary", "fail_closed", "udp_policy", "ipv6_policy", "exit_consistency"} {
+			checks = append(checks, cage.SafetyCheck{ID: id, Title: id, Critical: true, State: cage.CheckPassed, Evidence: "synthetic unit-test evidence", CheckedAt: st.CheckStartedAt})
+		}
+		report := cage.SafetyReport{
+			ID:            "rpt-" + time.Now().Format("150405.000000000"),
+			RunID:         st.RunID,
+			CheckID:       st.CheckID,
+			Policy:        st.Policy,
+			Configuration: st.Configuration,
+			CreatedAt:     st.CheckStartedAt,
+			Checks:        checks,
+		}
+		if err := gate.Grant(report); err != nil {
+			tb.Fatalf("Grant: %v", err)
+		}
+	}
+
+	ctxDed := types.WithSourceIP(context.Background(), ipDed)
+	pubDst := netip.MustParseAddrPort("1.1.1.1:443")
+
+	for _, tc := range []struct {
+		name  string
+		pause bool
+		msg   string
+	}{
+		{"PauseNetworkNow", true, "已手动暂停外网"},
+		{"RevokeNetworkNow safety failure", false, "出口位于受限地区（CN），外网已关闭"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grantGate(t)
+			conn, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443")
+			if err != nil {
+				t.Fatalf("DialContext under GateOpen: %v", err)
+			}
+			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+			if _, err := io.WriteString(conn, "ping"); err != nil {
+				t.Fatalf("write ping: %v", err)
+			}
+			buf := make([]byte, 4)
+			if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ping" {
+				t.Fatalf("read echo: %q %v", buf, err)
+			}
+			_ = conn.SetDeadline(time.Time{})
+
+			// Park a reader to prove proactive teardown without any new client write.
+			readDone := make(chan error, 1)
+			go func() {
+				b := make([]byte, 16)
+				_, rErr := conn.Read(b)
+				readDone <- rErr
+			}()
+			time.Sleep(10 * time.Millisecond)
+
+			if err := h.svc.RevokeNetworkNow(tc.msg, tc.pause); err != nil {
+				t.Fatalf("RevokeNetworkNow: %v", err)
+			}
+			select {
+			case rErr := <-readDone:
+				if rErr == nil {
+					t.Fatal("expected live dedicated conn Read to fail after RevokeNetworkNow")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("live dedicated conn was not severed by RevokeNetworkNow")
+			}
+			_ = conn.Close()
+
+			if router.Allows("tcp", pubDst) {
+				t.Fatal("Allows still permitted traffic after RevokeNetworkNow")
+			}
+			if _, err := router.DialContext(ctxDed, "tcp", "1.1.1.1:443"); !errors.Is(err, cage.ErrGateClosed) {
+				t.Fatalf("DialContext after RevokeNetworkNow = %v, want ErrGateClosed", err)
+			}
+			if _, err := router.ExchangeDNS(ctxDed, new(dns.Msg).SetQuestion("claude.ai.", dns.TypeA)); !errors.Is(err, cage.ErrGateClosed) {
+				t.Fatalf("ExchangeDNS after RevokeNetworkNow = %v, want ErrGateClosed", err)
+			}
+		})
 	}
 }

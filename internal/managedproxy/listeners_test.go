@@ -87,32 +87,69 @@ func TestDedicatedListenersMultiPortSingleCoreAndMihomoValidation(t *testing.T) 
 			t.Fatalf("listener violated isolation contract (proxy must be empty so REJECT rules apply): %+v", l)
 		}
 	}
-	// Verify all 12 REJECT rules come BEFORE IN-NAME listener rules, followed by MATCH,CAGE.
-	rejectCount := 0
-	inNameIdx := -1
+	// Verify rule ordering for dedicated listeners:
+	// 1. All no-resolve reserved CIDR REJECT rules appear BEFORE IN-NAME (blocking literal
+	//    private/reserved IPs on every listener without triggering primary-group #CAGE DoH).
+	// 2. All IN-NAME listener rules appear BEFORE all resolving IP-CIDR/IP-CIDR6 REJECT rules
+	//    so dedicated account domain lookups are never routed via the primary CAGE DoH group.
+	// 3. Resolving IP-CIDR/IP-CIDR6 REJECT rules appear AFTER IN-NAME and BEFORE MATCH,CAGE.
+	cidrCount := len(reservedIPv4CIDRs) + len(reservedIPv6CIDRs)
+	noResolveCount := 0
+	resolvingCount := 0
+	firstInNameIdx := -1
+	lastInNameIdx := -1
+	firstResolvingIdx := -1
 	for idx, r := range parsed.Rules {
-		if strings.HasSuffix(r, ",REJECT") {
-			if inNameIdx >= 0 {
-				t.Fatalf("REJECT rule %q appeared after IN-NAME rule: %v", r, parsed.Rules)
+		switch {
+		case strings.HasSuffix(r, ",REJECT,no-resolve"):
+			if firstInNameIdx >= 0 {
+				t.Fatalf("no-resolve REJECT rule %q appeared after IN-NAME rule: %v", r, parsed.Rules)
 			}
-			rejectCount++
-		}
-		if strings.HasPrefix(r, "IN-NAME,") && inNameIdx < 0 {
-			inNameIdx = idx
+			noResolveCount++
+		case strings.HasPrefix(r, "IN-NAME,"):
+			if firstResolvingIdx >= 0 {
+				t.Fatalf("IN-NAME rule %q appeared after resolving IP-CIDR rule: %v", r, parsed.Rules)
+			}
+			if firstInNameIdx < 0 {
+				firstInNameIdx = idx
+			}
+			lastInNameIdx = idx
+		case strings.HasSuffix(r, ",REJECT"):
+			if firstInNameIdx < 0 {
+				t.Fatalf("resolving IP-CIDR REJECT rule %q appeared BEFORE IN-NAME rule (would trigger primary-group DoH): %v", r, parsed.Rules)
+			}
+			if firstResolvingIdx < 0 {
+				firstResolvingIdx = idx
+			}
+			resolvingCount++
 		}
 	}
-	if rejectCount != 12 {
-		t.Fatalf("expected 12 REJECT rules before IN-NAME rules, got %d (%v)", rejectCount, parsed.Rules)
+	if noResolveCount != cidrCount || resolvingCount != cidrCount {
+		t.Fatalf("expected %d no-resolve and %d resolving REJECT rules, got noResolve=%d resolving=%d (%v)",
+			cidrCount, cidrCount, noResolveCount, resolvingCount, parsed.Rules)
 	}
 	wantRuleA := "IN-NAME,cage-dedicated-acct-alpha," + nodeA
 	wantRuleB := "IN-NAME,cage-dedicated-acct-beta," + nodeB
-	if parsed.Rules[12] != wantRuleA || parsed.Rules[13] != wantRuleB || parsed.Rules[14] != "MATCH,"+Group {
-		t.Fatalf("unexpected trailing rules: %v", parsed.Rules[12:])
+	if parsed.Rules[cidrCount] != wantRuleA || parsed.Rules[cidrCount+1] != wantRuleB {
+		t.Fatalf("unexpected IN-NAME rules at [%d:%d]: %v", cidrCount, cidrCount+2, parsed.Rules[cidrCount:cidrCount+2])
+	}
+	if lastInNameIdx >= firstResolvingIdx {
+		t.Fatalf("expected all IN-NAME rules (last=%d) before first resolving IP-CIDR rule (%d)", lastInNameIdx, firstResolvingIdx)
+	}
+	if parsed.Rules[len(parsed.Rules)-1] != "MATCH,"+Group {
+		t.Fatalf("last rule = %q, want MATCH,%s", parsed.Rules[len(parsed.Rules)-1], Group)
 	}
 
-	// If local bundled mihomo binary exists, run `mihomo -t` against the generated YAML!
+	// If local mihomo binary exists (bundled or PATH), run `mihomo -t` against the generated YAML!
 	mihomoBin := filepath.Join("..", "..", "_output", "proxy-core", "mihomo")
-	if st, err := os.Stat(mihomoBin); err == nil && !st.IsDir() {
+	if st, err := os.Stat(mihomoBin); err != nil || st.IsDir() {
+		if found, lookErr := exec.LookPath("mihomo"); lookErr == nil {
+			mihomoBin = found
+		} else {
+			mihomoBin = ""
+		}
+	}
+	if mihomoBin != "" {
 		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 		if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
 			t.Fatal(err)

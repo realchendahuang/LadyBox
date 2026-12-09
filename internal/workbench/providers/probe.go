@@ -27,16 +27,17 @@ const (
 )
 
 type probeInput struct {
-	BaseURL        string
-	APIKey         string
-	AuthMode       string
-	NetworkMode    string
-	Model          string
-	ForbiddenPorts []int
-	ProxyResolver  ProxyResolver
-	NetworkPaused  func() bool
-	IPLookup       IPLookupFunc
-	TLSConfig      *tls.Config
+	BaseURL         string
+	APIKey          string
+	AuthMode        string
+	NetworkMode     string
+	Model           string
+	ForbiddenPorts  []int
+	ProxyResolver   ProxyResolver
+	NetworkPaused   func() bool
+	EgressGateCheck EgressGateCheck
+	IPLookup        IPLookupFunc
+	TLSConfig       *tls.Config
 }
 
 // listingURLs returns the ordered candidate model-listing URLs for baseURL,
@@ -167,14 +168,15 @@ func runProviderProbe(ctx context.Context, in probeInput) (ProviderTestResponse,
 	}
 
 	tr, routeGetter := buildUpstreamTransport(transportOptions{
-		Target:         target,
-		NetworkMode:    networkMode,
-		ForbiddenPorts: in.ForbiddenPorts,
-		ProxyResolver:  in.ProxyResolver,
-		NetworkPaused:  in.NetworkPaused,
-		IPLookup:       in.IPLookup,
-		TLSConfig:      in.TLSConfig,
-		Timeout:        10 * time.Second,
+		Target:          target,
+		NetworkMode:     networkMode,
+		ForbiddenPorts:  in.ForbiddenPorts,
+		ProxyResolver:   in.ProxyResolver,
+		NetworkPaused:   in.NetworkPaused,
+		EgressGateCheck: in.EgressGateCheck,
+		IPLookup:        in.IPLookup,
+		TLSConfig:       in.TLSConfig,
+		Timeout:         10 * time.Second,
 	})
 	defer tr.CloseIdleConnections()
 

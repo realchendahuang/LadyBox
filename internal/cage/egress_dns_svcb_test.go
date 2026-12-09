@@ -3,7 +3,6 @@ package cage
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/miekg/dns"
 )
@@ -69,7 +67,7 @@ func TestExchangeDNSSuppressesIPv6AndSVCBAndBlocksReversePTR(t *testing.T) {
 	}
 }
 
-func TestGateProxyPreservesDomainAndBlocksDNSRebinding(t *testing.T) {
+func TestEgressGatePreservesDomainAndBlocksDNSRebinding(t *testing.T) {
 	doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wire, _ := io.ReadAll(r.Body)
 		var q dns.Msg
@@ -145,59 +143,29 @@ func TestGateProxyPreservesDomainAndBlocksDNSRebinding(t *testing.T) {
 	g.raw.client.Transport.(*http.Transport).TLSClientConfig = baseTLS
 	fixtureGrant(t, g)
 
-	token := strings.Repeat("b", 64)
-	var allowPeer atomic.Bool
-	handler, err := GateProxyWithPeerCheck(g, token, func(string) bool { return allowPeer.Load() })
+	// Public domain resolves cleanly via encrypted DoH and preserves domain name on DialHostContext.
+	pubReply, err := g.ExchangeDNS(context.Background(), new(dns.Msg).SetQuestion("api.anthropic.com.", dns.TypeA))
+	if err != nil || pubReply == nil || pubReply.Rcode != dns.RcodeSuccess || len(pubReply.Answer) != 1 {
+		t.Fatalf("public DoH query failed: reply=%v err=%v", pubReply, err)
+	}
+	conn, err := g.DialHostContext(context.Background(), "tcp", "api.anthropic.com:443")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("DialHostContext public domain failed: %v", err)
 	}
-	broker := httptest.NewServer(handler)
-	defer broker.Close()
-
-	doConnect := func(target, authHeader string) int {
-		conn, err := net.DialTimeout("tcp", broker.Listener.Addr().String(), 2*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-		req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
-		if authHeader != "" {
-			req += "Proxy-Authorization: " + authHeader + "\r\n"
-		}
-		req += "\r\n"
-		_, _ = io.WriteString(conn, req)
-		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.StatusCode
-	}
-
-	// Unverified peer without header -> 407.
-	if code := doConnect("api.anthropic.com:443", ""); code != http.StatusProxyAuthRequired {
-		t.Fatalf("unverified peer got %d, want 407", code)
-	}
-	// Verified peer with forged wrong header -> still 407.
-	allowPeer.Store(true)
-	if code := doConnect("api.anthropic.com:443", "Basic "+base64.StdEncoding.EncodeToString([]byte("proxy:wrong"))); code != http.StatusProxyAuthRequired {
-		t.Fatalf("wrong credentials got %d, want 407", code)
-	}
-	// Verified peer without header -> 200 AND preserves domain name!
-	if code := doConnect("api.anthropic.com:443", ""); code != http.StatusOK {
-		t.Fatalf("verified peer connect got %d, want 200", code)
-	}
+	_ = conn.Close()
 	if len(connectedTargets) != 1 || connectedTargets[0] != "api.anthropic.com:443" {
 		t.Fatalf("upstream proxy did not receive preserved domain name: %v", connectedTargets)
 	}
-	// DNS rebinding to loopback or mixed public+private A records -> 403 Forbidden, 0 upstream connects!
-	for _, host := range []string{"rebind-loopback.example:443", "rebind-mixed.example:443"} {
-		if code := doConnect(host, ""); code != http.StatusForbidden {
-			t.Fatalf("rebinding target %s got %d, want 403", host, code)
+
+	// DNS rebinding to loopback or mixed public+private A records must be rejected outright with NXDOMAIN.
+	for _, host := range []string{"rebind-loopback.example.", "rebind-mixed.example."} {
+		reply, err := g.ExchangeDNS(context.Background(), new(dns.Msg).SetQuestion(host, dns.TypeA))
+		if err != nil || reply == nil || reply.Rcode != dns.RcodeNameError || len(reply.Answer) != 0 {
+			t.Fatalf("rebinding target %s was not rejected with NXDOMAIN: reply=%v err=%v", host, reply, err)
 		}
 	}
 	if len(connectedTargets) != 1 {
-		t.Fatalf("rebinding target reached upstream proxy: %v", connectedTargets)
+		t.Fatalf("rebinding target unexpectedly reached upstream proxy: %v", connectedTargets)
 	}
 }
 

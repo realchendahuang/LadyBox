@@ -41,6 +41,7 @@ type Service struct {
 	browserPreparedForExitSwitch atomic.Bool
 	pendingRemovalsMu            sync.Mutex
 	pendingRemovalsFlushing      atomic.Bool
+	concurrentExitsSyncMu        sync.Mutex
 	concurrentExitsMu            sync.Mutex
 	concurrentExits              map[string]string
 	ctx                          context.Context

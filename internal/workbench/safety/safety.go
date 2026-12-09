@@ -709,6 +709,27 @@ func (s *Service) PauseNetworkNow(reason string) error {
 	return s.RevokeNetworkNow(reason, true)
 }
 
+// invalidateCachedOpenGate immediately marks any cached non-closed gate status
+// as closed locally and notifies subscribers so host-side consumers (HostBridge,
+// host browser) fail closed even when the gate control socket cannot be reached.
+func (s *Service) invalidateCachedOpenGate(reason string) {
+	var closedCopy *cage.GateStatus
+	s.mu.Lock()
+	if s.gate != nil && s.gate.Mode != cage.GateClosed {
+		copied := *s.gate
+		copied.Mode = cage.GateClosed
+		copied.Reason = reason
+		copied.Until = time.Time{}
+		s.gate = &copied
+		cp := copied
+		closedCopy = &cp
+	}
+	s.mu.Unlock()
+	if closedCopy != nil && s.deps.OnGatePublished != nil {
+		s.deps.OnGatePublished(*closedCopy)
+	}
+}
+
 // RevokeNetworkNow cancels active checks/monitors and closes the egress gate immediately.
 func (s *Service) RevokeNetworkNow(reason string, pause bool) error {
 	var intentErr error
@@ -732,6 +753,7 @@ func (s *Service) RevokeNetworkNow(reason string, pause bool) error {
 	defer lock.Unlock()
 	client, err := s.GateClient()
 	if err != nil {
+		s.invalidateCachedOpenGate(reason)
 		s.publishSafety()
 		return errors.Join(intentErr, err)
 	}
@@ -739,6 +761,7 @@ func (s *Service) RevokeNetworkNow(reason string, pause bool) error {
 	if err == nil {
 		s.PublishGate(state)
 	} else {
+		s.invalidateCachedOpenGate(reason)
 		s.publishSafety()
 	}
 	return errors.Join(intentErr, err)

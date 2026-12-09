@@ -3,6 +3,7 @@
 import contextlib
 import ctypes
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -1124,41 +1125,198 @@ def detect_default_uplink_iface() -> str:
     return "eth0"
 
 
-def enter_account_netns(libc, account_id: str, entry: dict | None = None) -> bool:
-    """Optionally attach the account process to a dedicated L2 ipvlan network
-    namespace so its source IP routes to its dedicated host Mihomo exit port."""
-    if entry is None:
-        entry = load_account_netns_entry(account_id)
-    if not entry:
-        return False
-    ip_addr = entry["ip"]
-    gateway = entry["gateway"]
-    short = hashlib.sha256(account_id.encode("ascii")).hexdigest()[:10]
-    ns_name = f"ws-{short}"
-    ns_path = Path("/run/netns") / ns_name
-    dev_name = f"ipv-{short[:8]}"
-    parent = detect_default_uplink_iface()
+_ACCOUNT_NETNS_IP_RE = re.compile(r"^192\.168\.105\.(?:1\d\d|2[0-4]\d)$")
+_ACCOUNT_NETNS_GW_RE = re.compile(r"^192\.168\.105\.\d{1,3}$")
 
-    if not ns_path.exists():
-        subprocess.run(["/usr/sbin/ip", "netns", "add", ns_name], check=True, capture_output=True, timeout=5)
+
+@contextlib.contextmanager
+def _account_netns_lock(stage_parent: Path = DEFAULT_STAGE_PARENT):
+    """Serialize account network namespace creation and reconciliation with an exclusive flock."""
+    lock_dir = ensure_root_stage_parent(stage_parent)
+    lock_path = lock_dir / ".netns.lock"
+    refuse_symlink(lock_path)
+    lock_file = open(lock_path, "a+b")
+    try:
+        fd = lock_file.fileno()
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError("unsafe netns lock file")
+        if os.geteuid() == 0 and st.st_uid != 0:
+            raise PermissionError("unsafe netns lock file ownership")
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        lock_file.close()
+
+
+def _parse_ipv4_cidrs(ip_addr_output: str) -> list[str]:
+    cidrs: list[str] = []
+    for line in (ip_addr_output or "").splitlines():
+        parts = line.split()
+        for idx, tok in enumerate(parts):
+            if tok == "inet" and idx + 1 < len(parts):
+                cidrs.append(parts[idx + 1])
+    return cidrs
+
+
+def _default_route_matches(route_output: str, gateway: str, dev_name: str) -> bool:
+    lines = [line.strip() for line in (route_output or "").splitlines() if line.strip()]
+    if len(lines) != 1:
+        return False
+    parts = lines[0].split()
+    if not parts or parts[0] != "default":
+        return False
+    via_ok = "via" in parts and parts.index("via") + 1 < len(parts) and parts[parts.index("via") + 1] == gateway
+    dev_ok = "dev" in parts and parts.index("dev") + 1 < len(parts) and parts[parts.index("dev") + 1] == dev_name
+    return via_ok and dev_ok
+
+
+def _create_and_attach_ipvlan(ns_name: str, dev_name: str, parent: str) -> None:
+    created_in_root = False
+    try:
         subprocess.run(
             ["/usr/sbin/ip", "link", "add", dev_name, "link", parent, "type", "ipvlan", "mode", "l2"],
             check=True,
             capture_output=True,
             timeout=5,
         )
+        created_in_root = True
         subprocess.run(
             ["/usr/sbin/ip", "link", "set", dev_name, "netns", ns_name],
             check=True,
             capture_output=True,
             timeout=5,
         )
-        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", "lo", "up"], check=True, capture_output=True, timeout=5)
-        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "addr", "add", f"{ip_addr}/24", "dev", dev_name], check=True, capture_output=True, timeout=5)
-        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", dev_name, "up"], check=True, capture_output=True, timeout=5)
-        subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", gateway, "dev", dev_name], check=True, capture_output=True, timeout=5)
+        created_in_root = False
+    except Exception:
+        if created_in_root:
+            subprocess.run(["/usr/sbin/ip", "link", "del", dev_name], check=False, capture_output=True, timeout=5)
+        raise
 
-    ns_fd = os.open(os.fsencode(ns_path), os.O_RDONLY | os.O_CLOEXEC)
+
+def _reconcile_account_netns(ns_name: str, dev_name: str, ip_addr: str, gateway: str, parent: str) -> None:
+    """Idempotently verify and reconcile ipvlan device, IPv4 CIDR, link state, and default route."""
+    desired_cidr = f"{ip_addr}/24"
+    addr_res = subprocess.run(
+        ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "-4", "-o", "addr", "show", "dev", dev_name],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if addr_res.returncode != 0:
+        # Existing netns is missing its ipvlan link (e.g. broken leftover): clean any stale root link and attach.
+        subprocess.run(["/usr/sbin/ip", "link", "del", dev_name], check=False, capture_output=True, timeout=5)
+        _create_and_attach_ipvlan(ns_name, dev_name, parent)
+        current_cidrs: list[str] = []
+    else:
+        current_cidrs = _parse_ipv4_cidrs(addr_res.stdout)
+
+    subprocess.run(
+        ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", "lo", "up"],
+        check=True,
+        capture_output=True,
+        timeout=5,
+    )
+
+    route_needs_update = False
+    if current_cidrs != [desired_cidr]:
+        if current_cidrs:
+            subprocess.run(
+                ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "-4", "addr", "flush", "dev", dev_name],
+                check=True,
+                capture_output=True,
+                timeout=5,
+            )
+        subprocess.run(
+            ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "addr", "add", desired_cidr, "dev", dev_name],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+        route_needs_update = True
+
+    subprocess.run(
+        ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", dev_name, "up"],
+        check=True,
+        capture_output=True,
+        timeout=5,
+    )
+
+    if not route_needs_update:
+        route_res = subprocess.run(
+            ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "-4", "route", "show", "default"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        route_needs_update = route_res.returncode != 0 or not _default_route_matches(route_res.stdout, gateway, dev_name)
+
+    if route_needs_update:
+        subprocess.run(
+            ["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", gateway, "dev", dev_name],
+            check=True,
+            capture_output=True,
+            timeout=5,
+        )
+
+
+def enter_account_netns(
+    libc,
+    account_id: str,
+    entry: dict | None = None,
+    *,
+    netns_dir: Path = Path("/run/netns"),
+    stage_parent: Path = DEFAULT_STAGE_PARENT,
+) -> bool:
+    """Optionally attach the account process to a dedicated L2 ipvlan network
+    namespace so its source IP routes to its dedicated host proxy port.
+
+    Acquires an exclusive advisory lock, creates or idempotently reconciles the
+    ipvlan IP/gateway against account-netns.json on every entry, and rolls back
+    partially created netns/link state on any setup failure.
+    """
+    if entry is None:
+        entry = load_account_netns_entry(account_id)
+    if not entry:
+        return False
+    ip_addr = str(entry.get("ip", "")).strip()
+    gateway = str(entry.get("gateway", "")).strip()
+    if not _ACCOUNT_NETNS_IP_RE.fullmatch(ip_addr) or not _ACCOUNT_NETNS_GW_RE.fullmatch(gateway):
+        raise ValueError("invalid account netns ip or gateway")
+
+    short = hashlib.sha256(account_id.encode("ascii")).hexdigest()[:10]
+    ns_name = f"ws-{short}"
+    ns_path = netns_dir / ns_name
+    dev_name = f"ipv-{short[:8]}"
+    parent = detect_default_uplink_iface()
+
+    with _account_netns_lock(stage_parent=stage_parent):
+        if not ns_path.exists():
+            created_ns = False
+            try:
+                subprocess.run(["/usr/sbin/ip", "netns", "add", ns_name], check=True, capture_output=True, timeout=5)
+                created_ns = True
+                _create_and_attach_ipvlan(ns_name, dev_name, parent)
+                subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", "lo", "up"], check=True, capture_output=True, timeout=5)
+                subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "addr", "add", f"{ip_addr}/24", "dev", dev_name], check=True, capture_output=True, timeout=5)
+                subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "link", "set", dev_name, "up"], check=True, capture_output=True, timeout=5)
+                subprocess.run(["/usr/sbin/ip", "netns", "exec", ns_name, "/usr/sbin/ip", "route", "replace", "default", "via", gateway, "dev", dev_name], check=True, capture_output=True, timeout=5)
+            except Exception:
+                if created_ns:
+                    subprocess.run(["/usr/sbin/ip", "netns", "del", ns_name], check=False, capture_output=True, timeout=5)
+                raise
+        else:
+            _reconcile_account_netns(ns_name, dev_name, ip_addr, gateway, parent)
+
+        ns_fd = os.open(os.fsencode(ns_path), os.O_RDONLY | os.O_CLOEXEC)
+
     try:
         check_call(libc.setns(ns_fd, CLONE_NEWNET), "setns-net")
     finally:

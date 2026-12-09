@@ -652,3 +652,55 @@ func TestBufferedConnDrainsAndSwitchesToDirectRead(t *testing.T) {
 		t.Fatalf("direct read = %q (%v), want -direct-tail", buf[:n2], err)
 	}
 }
+
+func TestValidProxyDomainRejectsNonStandardNumericIPv4(t *testing.T) {
+	rejected := []string{
+		"",
+		"localhost",
+		"sub.localhost",
+		"printer.local",
+		"metadata.internal",
+		"127.0.0.1",
+		"1.1.1.1",
+		"::1",
+		"0177.0.0.1",
+		"0177.0.0.01",
+		"0177.1",
+		"127.1",
+		"127.0.1",
+		"2130706433",
+		"0x7f000001",
+		"0x7f.0.0.1",
+		"0x7f.1",
+		"0x7f.0x0.0x0.0x1",
+		"0177.0x0.0.0x1",
+		"192.168.0x0101",
+		"foo.123",
+		"foo.0x1a",
+		"0177.0.0.1.",
+		"127.1.",
+	}
+	for _, host := range rejected {
+		if ValidProxyDomain(host) {
+			t.Fatalf("ValidProxyDomain(%q) = true, want false", host)
+		}
+		if validProxyDomain(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))) {
+			t.Fatalf("validProxyDomain(%q) = true, want false", host)
+		}
+	}
+
+	accepted := []string{
+		"claude.ai",
+		"api.anthropic.com",
+		"1.2.3.4.nip.io",
+		"01.example.com",
+		"0x1.example.com",
+		"xn--bcher-kva.example",
+		"claude.ai.",
+	}
+	for _, host := range accepted {
+		if !ValidProxyDomain(host) {
+			t.Fatalf("ValidProxyDomain(%q) = false, want true", host)
+		}
+	}
+}

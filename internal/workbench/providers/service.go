@@ -41,6 +41,7 @@ type Deps struct {
 	WorkbenchOrigin string
 	IDEOrigin       string
 	NetworkPaused   func() bool
+	EgressGateCheck EgressGateCheck
 
 	// Optional test hooks & cross-domain callbacks.
 	OnProviderSessionSwitch func(activeMode, activeProviderID string)
@@ -113,22 +114,26 @@ func New(deps Deps) *Service {
 	s.syncDiagnosticSecretsLocked()
 
 	proxyResolver := deps.ProxyResolver
+	useHASockEgress := false
 	if proxyResolver == nil {
+		useHASockEgress = true
 		proxyResolver = func(ctx context.Context) (*url.URL, bool, error) {
-			return s.proxyCache.Resolve(ctx, s.profile(), s.configPath(), deps.NetworkPaused)
+			return s.proxyCache.Resolve(ctx, s.profile(), s.configPath(), deps.NetworkPaused, deps.EgressGateCheck)
 		}
 	}
 
 	s.bridge = newHostBridge(hostBridgeOptions{
-		Logger:         logger,
-		Guest:          deps.Guest,
-		Runtime:        deps.Runtime,
-		ProxyResolver:  proxyResolver,
-		NetworkPaused:  deps.NetworkPaused,
-		IPLookup:       deps.IPLookup,
-		TLSConfig:      deps.TLSConfig,
-		TunnelStarter:  deps.TunnelStarter,
-		ForbiddenPorts: s.forbiddenLoopbackPorts,
+		Logger:          logger,
+		Guest:           deps.Guest,
+		Runtime:         deps.Runtime,
+		ProxyResolver:   proxyResolver,
+		UseHASockEgress: useHASockEgress,
+		NetworkPaused:   deps.NetworkPaused,
+		EgressGateCheck: deps.EgressGateCheck,
+		IPLookup:        deps.IPLookup,
+		TLSConfig:       deps.TLSConfig,
+		TunnelStarter:   deps.TunnelStarter,
+		ForbiddenPorts:  s.forbiddenLoopbackPorts,
 	})
 	return s
 }
@@ -426,7 +431,7 @@ func (s *Service) proxyResolver() ProxyResolver {
 		return s.deps.ProxyResolver
 	}
 	return func(ctx context.Context) (*url.URL, bool, error) {
-		return s.proxyCache.Resolve(ctx, s.profile(), s.configPath(), s.deps.NetworkPaused)
+		return s.proxyCache.Resolve(ctx, s.profile(), s.configPath(), s.deps.NetworkPaused, s.deps.EgressGateCheck)
 	}
 }
 
@@ -1057,11 +1062,13 @@ func (s *Service) Activate(ctx context.Context, id string) (ProviderActivateResp
 	warning := ""
 	if target.Kind == TargetKindCloud && provider.NetworkMode == NetworkModeProxy {
 		paused := s.deps.NetworkPaused != nil && s.deps.NetworkPaused()
-		_, proxyOK, _ := s.proxyResolver()(ctx)
+		_, proxyOK, proxyErr := s.proxyResolver()(ctx)
 		if paused || !proxyOK {
 			proxyOffline = true
 			if paused {
 				warning = "当前外网已暂停，该供应商已配置为仅经托管代理访问；恢复外网前模型请求将被拦截。"
+			} else if proxyErr != nil && isCleanUserMessage(proxyErr.Error()) {
+				warning = fmt.Sprintf("该供应商已配置为仅经托管代理访问，但当前不可用：%s；恢复前模型请求将被拦截。", proxyErr.Error())
 			} else {
 				warning = "当前处于离线模式或尚未启用托管代理，该供应商已配置为仅经托管代理访问；配置并启用代理节点前模型请求将无法连通。"
 			}
@@ -1443,16 +1450,17 @@ func (s *Service) TestSaved(ctx context.Context, id string, override *ProviderTe
 	}
 
 	res, err := runProviderProbe(ctx, probeInput{
-		BaseURL:        baseURL,
-		APIKey:         apiKey,
-		AuthMode:       authMode,
-		NetworkMode:    networkMode,
-		Model:          model,
-		ForbiddenPorts: s.forbiddenLoopbackPorts(),
-		ProxyResolver:  s.proxyResolver(),
-		NetworkPaused:  s.deps.NetworkPaused,
-		IPLookup:       s.deps.IPLookup,
-		TLSConfig:      s.deps.TLSConfig,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
+		AuthMode:        authMode,
+		NetworkMode:     networkMode,
+		Model:           model,
+		ForbiddenPorts:  s.forbiddenLoopbackPorts(),
+		ProxyResolver:   s.proxyResolver(),
+		NetworkPaused:   s.deps.NetworkPaused,
+		EgressGateCheck: s.deps.EgressGateCheck,
+		IPLookup:        s.deps.IPLookup,
+		TLSConfig:       s.deps.TLSConfig,
 	})
 	if err != nil {
 		return res, err
@@ -1519,16 +1527,17 @@ func (s *Service) TestDraft(ctx context.Context, req ProviderTestRequest) (Provi
 	}
 
 	res, err := runProviderProbe(ctx, probeInput{
-		BaseURL:        baseURL,
-		APIKey:         apiKey,
-		AuthMode:       authMode,
-		NetworkMode:    networkMode,
-		Model:          model,
-		ForbiddenPorts: s.forbiddenLoopbackPorts(),
-		ProxyResolver:  s.proxyResolver(),
-		NetworkPaused:  s.deps.NetworkPaused,
-		IPLookup:       s.deps.IPLookup,
-		TLSConfig:      s.deps.TLSConfig,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
+		AuthMode:        authMode,
+		NetworkMode:     networkMode,
+		Model:           model,
+		ForbiddenPorts:  s.forbiddenLoopbackPorts(),
+		ProxyResolver:   s.proxyResolver(),
+		NetworkPaused:   s.deps.NetworkPaused,
+		EgressGateCheck: s.deps.EgressGateCheck,
+		IPLookup:        s.deps.IPLookup,
+		TLSConfig:       s.deps.TLSConfig,
 	})
 	if err == nil && res.OK && len(res.Models) > 0 {
 		if pid := strings.TrimSpace(req.ProviderID); pid != "" && ValidProviderID(pid) {
