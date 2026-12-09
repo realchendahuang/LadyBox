@@ -20,9 +20,11 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 try self.readPlan()
-                let directory = URL(fileURLWithPath: self.plan.target).deletingLastPathComponent()
+                let targetURL = URL(fileURLWithPath: self.plan.target)
+                let directory = targetURL.deletingLastPathComponent()
                 DispatchQueue.main.async {
-                    if FileManager.default.isWritableFile(atPath: directory.path) { self.prepare() }
+                    if FileManager.default.isWritableFile(atPath: directory.path) &&
+                       FileManager.default.isWritableFile(atPath: targetURL.path) { self.prepare() }
                     else {
                         NSWorkspace.shared.requestAuthorization(to: .replaceFile) { authorization, _ in
                             DispatchQueue.main.async {
@@ -51,11 +53,23 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
         parent = running
         let selfURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
         let ownTeam = try CageUpdateFiles.signingInfo(selfURL, bundle: false)
-        guard ownTeam == plan.team,
-              URL(fileURLWithPath: plan.candidate).resolvingSymlinksInPath().path == directory.appendingPathComponent("LadyBox.app").path,
-              plan.backup == directory.appendingPathComponent("previous.app").path,
-              plan.resultPath == directory.deletingLastPathComponent().appendingPathComponent("last-result.json").path,
+        let resolvedCandidate = URL(fileURLWithPath: plan.candidate).resolvingSymlinksInPath().path
+        guard let resolvedBackup = CageUpdateFiles.canonicalPlannedFilePath(plan.backup),
+              let resolvedResult = CageUpdateFiles.canonicalPlannedFilePath(plan.resultPath),
+              ownTeam == plan.team,
+              resolvedCandidate == directory.appendingPathComponent("LadyBox.app").path,
+              resolvedBackup == directory.appendingPathComponent("previous.app").path,
+              resolvedResult == directory.deletingLastPathComponent().appendingPathComponent("last-result.json").path,
               selfURL.deletingLastPathComponent() == directory else { throw CageUpdateError("安装任务路径或签名不匹配") }
+        plan = CageUpdatePlan(
+            version: plan.version,
+            team: plan.team,
+            target: plan.target,
+            candidate: resolvedCandidate,
+            backup: resolvedBackup,
+            parentPID: plan.parentPID,
+            resultPath: resolvedResult
+        )
         let target = URL(fileURLWithPath: plan.target)
         guard target == target.resolvingSymlinksInPath(), target.pathExtension == "app", !target.path.hasPrefix("/Volumes/") else { throw CageUpdateError("安装位置不支持自动更新") }
         _ = try CageUpdateFiles.signingInfo(target, bundle: true, expectedTeam: ownTeam)
@@ -120,7 +134,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 while !app.isTerminated && Date() < terminationDeadline { Thread.sleep(forTimeInterval: 0.1) }
                 if app.isTerminated { self.recover("新版本工作台未能就绪，正在恢复原应用") }
                 else {
-                    self.record(success: false, message: "新版本未确认就绪，请退出 LadyBox 后重试；原应用备份已保留")
+                    self.record(success: false, message: "新版本未确认就绪，请退出 LadyBox 后重试；原应用备份已保留。备份位置：\(self.plan.backup)")
                     self.exitHelper()
                 }
             }

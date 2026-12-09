@@ -8,7 +8,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, extname, join } from "node:path";
 import os from "node:os";
@@ -19,11 +19,14 @@ const ACTIVE_LIMIT = 50;
 const GUID_RE = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const TERMINAL_STATES = new Set(["saved", "failed", "canceled"]);
 
-function applyQuarantineAttr(filePath) {
+export function applyQuarantineAttr(filePath, { runSync = execFileSync } = {}) {
   if (process.platform !== "darwin") return;
   const stamp = Math.floor(Date.now() / 1000).toString(16);
   const value = `0081;${stamp};LadyBox;`;
-  execFile("/usr/bin/xattr", ["-w", "com.apple.quarantine", value, filePath], () => {});
+  runSync("/usr/bin/xattr", ["-w", "com.apple.quarantine", value, "--", filePath], {
+    stdio: "ignore",
+    timeout: 5000,
+  });
 }
 
 function uniqueDestPath(dir, filename) {
@@ -39,14 +42,16 @@ function uniqueDestPath(dir, filename) {
 }
 
 export class HostDownloadManager {
-  constructor({ stateDir, changed = () => {} }) {
+  constructor({ stateDir, changed = () => {}, applyQuarantine = applyQuarantineAttr }) {
     this.stateDir = stateDir;
     this.stagingDir = join(stateDir, "downloads-staging");
     this.manifest = join(stateDir, "download-state.json");
     this.downloadsDir = join(os.homedir(), "Downloads");
     this.changed = changed;
+    this.applyQuarantine = applyQuarantine;
     this.records = new Map();
     this.activeItems = new Map(); // id -> Electron DownloadItem
+    this.attachedSessions = new WeakSet();
     this.lastProgress = 0;
     mkdirSync(this.stagingDir, { recursive: true, mode: 0o700 });
     this.restore();
@@ -156,6 +161,8 @@ export class HostDownloadManager {
   }
 
   attachSession(ses) {
+    if (!ses || this.attachedSessions.has(ses)) return;
+    this.attachedSessions.add(ses);
     ses.on("will-download", (_event, item) => {
       const id = randomUUID();
       const suggested = sanitizeDownloadName(item.getFilename(), item.getMimeType());
@@ -207,8 +214,18 @@ export class HostDownloadManager {
         record.receivedBytes = item.getReceivedBytes() || record.receivedBytes;
         record.totalBytes = item.getTotalBytes() || record.totalBytes;
         if (state === "completed") {
-          record.sourceReady = true;
-          this._saveToDownloadsDir(record);
+          try {
+            this.applyQuarantine(this.sourcePath(id));
+            record.sourceReady = true;
+            this._saveToDownloadsDir(record);
+          } catch (error) {
+            record.state = "failed";
+            record.sourceReady = false;
+            record.retryable = false;
+            record.error = String(error?.message || "无法设置下载隔离属性").slice(0, 300);
+            this.removeSource(id);
+            this.publish(record);
+          }
         } else if (state === "cancelled") {
           record.state = "canceled";
           record.sourceReady = false;
@@ -241,16 +258,22 @@ export class HostDownloadManager {
     delete record.error;
     this.publish(record);
 
+    let dest = "";
     try {
       mkdirSync(this.downloadsDir, { recursive: true });
-      const dest = uniqueDestPath(this.downloadsDir, record.name);
+      dest = uniqueDestPath(this.downloadsDir, record.name);
       copyFileSync(this.sourcePath(record.id), dest);
-      applyQuarantineAttr(dest);
+      this.applyQuarantine(dest);
       record.state = "saved";
       record.path = dest;
       record.name = basename(dest);
       this.publish(record);
     } catch (error) {
+      if (dest) {
+        try {
+          unlinkSync(dest);
+        } catch {}
+      }
       record.state = "failed";
       record.retryable = this.sourceExists(record.id);
       record.error = String(error?.message || "保存下载文件失败").slice(0, 300);

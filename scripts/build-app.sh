@@ -189,6 +189,15 @@ plist_path, app_name, bundle_id, build_version, short_version, cage_version = sy
 with open(plist_path, "rb") as f:
     data = plistlib.load(f)
 data.pop("ElectronAsarIntegrity", None)
+for unused_usage_key in (
+    "NSAudioCaptureUsageDescription",
+    "NSBluetoothAlwaysUsageDescription",
+    "NSBluetoothPeripheralUsageDescription",
+    "NSCameraUsageDescription",
+    "NSMicrophoneUsageDescription",
+    "NSLocationUsageDescription",
+):
+    data.pop(unused_usage_key, None)
 data["CFBundleName"] = app_name
 data["CFBundleDisplayName"] = app_name
 data["CFBundleIdentifier"] = bundle_id

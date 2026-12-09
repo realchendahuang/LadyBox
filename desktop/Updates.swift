@@ -68,16 +68,19 @@ struct CageUpdatePlan: Codable {
 }
 
 enum CageUpdateVersion {
+    private static func parts(_ text: String) -> ([Int], [String])? {
+        guard text.range(of: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$", options: .regularExpression) != nil else { return nil }
+        let sections = text.split(separator: "-", maxSplits: 1).map(String.init)
+        let numbers = sections[0].split(separator: ".").compactMap { Int($0) }
+        guard numbers.count == 3 else { return nil }
+        let pre = sections.count == 2 ? sections[1].split(separator: ".").map(String.init) : []
+        if pre.contains(where: { $0.count > 1 && $0.first == "0" && $0.allSatisfy(\.isNumber) }) { return nil }
+        return (numbers, pre)
+    }
+    static func isValid(_ text: String) -> Bool {
+        parts(text) != nil
+    }
     static func isNewer(_ candidate: String, than current: String) -> Bool {
-        func parts(_ text: String) -> ([Int], [String])? {
-            guard text.range(of: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$", options: .regularExpression) != nil else { return nil }
-            let sections = text.split(separator: "-", maxSplits: 1).map(String.init)
-            let numbers = sections[0].split(separator: ".").compactMap { Int($0) }
-            guard numbers.count == 3 else { return nil }
-            let pre = sections.count == 2 ? sections[1].split(separator: ".").map(String.init) : []
-            if pre.contains(where: { $0.count > 1 && $0.first == "0" && $0.allSatisfy(\.isNumber) }) { return nil }
-            return (numbers, pre)
-        }
         guard let (a, ap) = parts(candidate), let (b, bp) = parts(current) else { return false }
         for i in 0..<3 where a[i] != b[i] { return a[i] > b[i] }
         if ap.isEmpty || bp.isEmpty { return ap.isEmpty && !bp.isEmpty }
@@ -155,7 +158,22 @@ enum CageUpdateFiles {
         guard process.terminationStatus == 0, data.count <= 1024 * 1024 else { throw CageUpdateError("本机更新验证未完成，请重试") }
         return data
     }
+    static func canonicalPlannedFilePath(_ rawPath: String) -> String? {
+        guard !rawPath.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+        let leaf = url.lastPathComponent
+        guard !leaf.isEmpty, leaf != ".", leaf != "..", leaf != "/" else { return nil }
+        var st = stat()
+        if lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+            return nil
+        }
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        return parent.appendingPathComponent(leaf).path
+    }
     static func signingInfo(_ url: URL, bundle: Bool, expectedTeam: String? = nil) throws -> String {
+        if let expectedTeam, expectedTeam.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) == nil {
+            throw CageUpdateError("更新应用的发布者标识无效")
+        }
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { throw CageUpdateError("无法读取应用签名") }
         var requirement: SecRequirement?
@@ -200,16 +218,43 @@ enum CageUpdateFiles {
         try validation?.checkCancellation()
     }
     static func validateTree(_ app: URL, validation: CageUpdateValidation? = nil) throws {
-        let base = app.resolvingSymlinksInPath().path + "/"
+        guard let basePtr = realpath(app.path, nil) else {
+            throw CageUpdateError("无法检查更新包内容")
+        }
+        let baseRoot = String(cString: basePtr)
+        free(basePtr)
+        let base = baseRoot.hasSuffix("/") ? baseRoot : baseRoot + "/"
         guard let items = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey], options: []) else { throw CageUpdateError("无法检查更新包内容") }
         var total: Int64 = 0
         var count = 0
         for case let entry as URL in items {
             try validation?.checkCancellation()
             count += 1
-            guard count <= 50000, entry.resolvingSymlinksInPath().path.hasPrefix(base) else { throw CageUpdateError("更新包包含越界文件或过多文件") }
-            let values = try entry.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            if values.isRegularFile == true { total += Int64(values.fileSize ?? 0) }
+            guard count <= 50000 else { throw CageUpdateError("更新包包含越界文件或过多文件") }
+            var st = stat()
+            guard lstat(entry.path, &st) == 0 else {
+                throw CageUpdateError("更新包包含越界文件或过多文件")
+            }
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                guard let resolvedPtr = realpath(entry.path, nil) else {
+                    throw CageUpdateError("更新包包含越界文件或过多文件")
+                }
+                let resolved = String(cString: resolvedPtr)
+                free(resolvedPtr)
+                guard resolved == baseRoot || resolved.hasPrefix(base) else {
+                    throw CageUpdateError("更新包包含越界文件或过多文件")
+                }
+                continue
+            }
+            guard let resolvedPtr = realpath(entry.path, nil) else {
+                throw CageUpdateError("更新包包含越界文件或过多文件")
+            }
+            let resolved = String(cString: resolvedPtr)
+            free(resolvedPtr)
+            guard resolved.hasPrefix(base) else {
+                throw CageUpdateError("更新包包含越界文件或过多文件")
+            }
+            if (st.st_mode & S_IFMT) == S_IFREG { total += Int64(st.st_size) }
             guard total <= 1024 * 1024 * 1024 else { throw CageUpdateError("解包后的应用超过 1 GiB") }
         }
     }
@@ -238,7 +283,7 @@ enum CageUpdateFiles {
                   let range = hint.range(of: "备份位置：") else { return nil }
             let rawPath = String(hint[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !rawPath.isEmpty else { return nil }
-            return URL(fileURLWithPath: rawPath).deletingLastPathComponent().standardizedFileURL.path
+            return URL(fileURLWithPath: rawPath).deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
         }()
         var stale: [URL] = []
         for entry in entries {
@@ -246,7 +291,7 @@ enum CageUpdateFiles {
             guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
                   values.isDirectory == true,
                   values.isSymbolicLink != true else { continue }
-            if let preservedDir, entry.standardizedFileURL.path == preservedDir {
+            if let preservedDir, entry.resolvingSymlinksInPath().standardizedFileURL.path == preservedDir {
                 continue
             }
             stale.append(entry)
@@ -313,11 +358,20 @@ final class CageAppUpdater {
         if let data = try? Data(contentsOf: root.appendingPathComponent("last-result.json")), data.count < 16384,
            let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let resultMessage = result["message"] as? String ?? ""
-            state["message"] = resultMessage
+            let resultVersion = (result["version"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if result["success"] as? Bool == false {
-                state["phase"] = "failed"
-                state["retryable"] = true
-                preservingHint = resultMessage
+                let isStaleFailure =
+                    CageUpdateVersion.isValid(resultVersion) &&
+                    CageUpdateVersion.isValid(version) &&
+                    !CageUpdateVersion.isNewer(resultVersion, than: version)
+                if !isStaleFailure {
+                    state["message"] = resultMessage
+                    state["phase"] = "failed"
+                    state["retryable"] = true
+                    preservingHint = resultMessage
+                }
+            } else {
+                state["message"] = resultMessage
             }
         }
         let staleVerified = CageUpdateFiles.staleVerifiedDirectories(in: root, preservingPathHint: preservingHint)

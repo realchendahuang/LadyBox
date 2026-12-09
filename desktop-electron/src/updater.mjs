@@ -161,6 +161,25 @@ export function writePrivateFileAtomic(filePath, content) {
   }
 }
 
+function canonicalizePath(target) {
+  const abs = resolve(target);
+  try {
+    return realpathSync(abs);
+  } catch {
+    const parts = [];
+    let cur = abs;
+    while (true) {
+      const parent = dirname(cur);
+      if (parent === cur) return abs;
+      parts.unshift(basename(cur));
+      cur = parent;
+      try {
+        return join(realpathSync(cur), ...parts);
+      } catch {}
+    }
+  }
+}
+
 export function findStaleVerifiedDirectories(updatesRoot, preservingPathHint = "") {
   if (!updatesRoot || !existsSync(updatesRoot)) return [];
   let preservedDir = "";
@@ -170,7 +189,7 @@ export function findStaleVerifiedDirectories(updatesRoot, preservingPathHint = "
     if (idx >= 0) {
       const rawPath = preservingPathHint.slice(idx + marker.length).trim();
       if (rawPath) {
-        preservedDir = resolve(dirname(rawPath));
+        preservedDir = canonicalizePath(dirname(rawPath));
       }
     }
   }
@@ -187,7 +206,7 @@ export function findStaleVerifiedDirectories(updatesRoot, preservingPathHint = "
     try {
       const lst = lstatSync(full);
       if (!lst.isDirectory() || lst.isSymbolicLink()) continue;
-      if (preservedDir && resolve(full) === preservedDir) continue;
+      if (preservedDir && canonicalizePath(full) === preservedDir) continue;
       stale.push(full);
     } catch {}
   }
@@ -312,14 +331,19 @@ export async function inspectSigningInfo(
   targetPath,
   { isBundle = true, expectedTeam = "", runCommand = defaultRunCommand, signal = null } = {},
 ) {
+  if (expectedTeam !== "" && expectedTeam !== undefined && expectedTeam !== null) {
+    if (typeof expectedTeam !== "string" || !TEAM_ID_RE.test(expectedTeam)) {
+      throw new AppUpdateError("更新应用的发布者标识无效");
+    }
+  }
   const identityClause = isBundle ? ` and identifier "${BUNDLE_ID}"` : "";
   const teamClause = expectedTeam ? ` and certificate leaf[subject.OU] = "${expectedTeam}"` : "";
-  const requirement = `=designated => anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists${identityClause}${teamClause}`;
+  const requirement = `=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists${identityClause}${teamClause}`;
 
   try {
     await runCommand(
       "/usr/bin/codesign",
-      ["--verify", "--deep", "--strict", "--requirements", requirement, targetPath],
+      ["--verify", "--deep", "--strict", "--test-requirement", requirement, targetPath],
       { timeoutMs: 60_000, signal },
     );
   } catch (err) {
@@ -604,8 +628,8 @@ export class AppUpdateController {
 
     const resolvedConfigPath =
       configPath || env?.LADYBOX_CONFIG || join(os.homedir(), ".ladybox", "config.json");
-    this.configPath = resolvedConfigPath;
-    this.updatesRoot = join(dirname(resolvedConfigPath), "updates");
+    this.configPath = canonicalizePath(resolvedConfigPath);
+    this.updatesRoot = canonicalizePath(join(dirname(this.configPath), "updates"));
 
     const fallbackVersion = electron?.app?.getVersion?.() || "dev";
     const currentVersion = readCurrentBundleVersion(this.bundlePath, fallbackVersion);
@@ -641,11 +665,19 @@ export class AppUpdateController {
       if (existsSync(lastResultPath) && statSync(lastResultPath).size < MAX_RESULT_JSON_BYTES) {
         const result = JSON.parse(readFileSync(lastResultPath, "utf8"));
         const resultMessage = typeof result?.message === "string" ? result.message : "";
+        const resultVersion = typeof result?.version === "string" ? result.version.trim() : "";
+        const isStaleFailure =
+          result?.success === false &&
+          SEMVER_RE.test(resultVersion) &&
+          SEMVER_RE.test(currentVersion) &&
+          !isNewerSemver(resultVersion, currentVersion);
         if (result?.success === false) {
-          this.currentState.phase = "failed";
-          this.currentState.message = resultMessage;
-          this.currentState.retryable = true;
-          preservingHint = resultMessage;
+          if (!isStaleFailure) {
+            this.currentState.phase = "failed";
+            this.currentState.message = resultMessage;
+            this.currentState.retryable = true;
+            preservingHint = resultMessage;
+          }
         } else if (result?.success === true && resultMessage) {
           this.currentState.message = resultMessage;
         }
@@ -1279,16 +1311,19 @@ export class AppUpdateController {
           signal: abortController.signal,
         });
 
+        const realPreparedDir = canonicalizePath(prepared.directory);
+        const realCandidate = canonicalizePath(prepared.appPath);
+        const realUpdatesRoot = canonicalizePath(this.updatesRoot);
         const plan = {
           version: prepared.version,
           team: prepared.team,
           target: this.bundlePath,
-          candidate: prepared.appPath,
-          backup: join(prepared.directory, "previous.app"),
+          candidate: realCandidate,
+          backup: join(realPreparedDir, "previous.app"),
           parentPID: this.parentPID,
-          resultPath: join(this.updatesRoot, "last-result.json"),
+          resultPath: join(realUpdatesRoot, "last-result.json"),
         };
-        planPath = join(prepared.directory, "install.json");
+        planPath = join(realPreparedDir, "install.json");
         writePrivateFileAtomic(planPath, JSON.stringify(plan));
         if (abortController.signal.aborted) throw new AppUpdateError("更新验证已取消");
       } catch (err) {
@@ -1333,6 +1368,7 @@ export class AppUpdateController {
     }
 
     this.installer = helper;
+    helper.stdin?.on("error", () => {});
     let buf = Buffer.alloc(0);
     let settled = false;
 
@@ -1477,15 +1513,34 @@ export class AppUpdateController {
       }
 
       if (result.status === "prepared" && code === 0) {
-        if (!this.installer || this.installer.exitCode !== null || this.installer.killed) {
+        const helper = this.installer;
+        if (!helper || helper.exitCode !== null || helper.killed || !helper.stdin || helper.stdin.destroyed) {
           this._abortInstaller();
           this._failure("安装程序已退出，原应用已保留");
           this.onReconnect();
           return;
         }
         try {
-          this.installer.stdin.write("COMMIT\n");
-          this.installer.stdin.end();
+          await new Promise((resolveWrite, rejectWrite) => {
+            let done = false;
+            const settle = (err) => {
+              if (done) return;
+              done = true;
+              helper.stdin?.off?.("error", onErr);
+              if (err) rejectWrite(err);
+              else resolveWrite();
+            };
+            const onErr = (err) => settle(err);
+            helper.stdin.once("error", onErr);
+            try {
+              helper.stdin.end("COMMIT\n", "utf8", (err) => settle(err || null));
+            } catch (err) {
+              settle(err);
+            }
+          });
+          if (this.waitingForTermination || this.generation !== operation || this.installer !== helper) {
+            return;
+          }
           this.installationCommitted = true;
           this._change({
             phase: "installing",

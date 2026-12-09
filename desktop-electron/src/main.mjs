@@ -29,8 +29,10 @@ import {
 import {
   CHROMIUM_ANTI_LEAK_SWITCHES,
   DEFAULT_PAGE_ZOOM,
+  evaluateWorkbenchRequest,
   isControlledMainFrameURL,
   isControlledSubframeURL,
+  isControlledWorkbenchPermissionOrigin,
   isRoutableExternalURL,
   isSplashPageURL,
   isTrustedMainWindowSender,
@@ -38,6 +40,7 @@ import {
   normalizedWindowTitle,
   resolveDesktopEnvironment,
   sanitizeDownloadName,
+  WORKBENCH_ALLOWED_PERMISSIONS,
 } from "./policy.mjs";
 import { AppUpdateController } from "./updater.mjs";
 
@@ -596,6 +599,40 @@ function rebuildMenus() {
 }
 
 // ---- 5. Main Window Creation & Security Policies ----
+function setupWorkbenchSessionSecurity() {
+  const defaultSes = session.defaultSession;
+  try {
+    defaultSes.setSpellCheckerEnabled(false);
+  } catch {}
+
+  defaultSes.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const origin = details?.requestingUrl || wc?.getURL?.() || "";
+    const allowed =
+      wc === mainWindow?.webContents &&
+      WORKBENCH_ALLOWED_PERMISSIONS.has(permission) &&
+      isControlledWorkbenchPermissionOrigin(origin, expectedPort, expectedIdePort);
+    callback(allowed);
+  });
+
+  defaultSes.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
+    const origin = requestingOrigin || wc?.getURL?.() || "";
+    return (
+      wc === mainWindow?.webContents &&
+      WORKBENCH_ALLOWED_PERMISSIONS.has(permission) &&
+      isControlledWorkbenchPermissionOrigin(origin, expectedPort, expectedIdePort)
+    );
+  });
+
+  defaultSes.webRequest.onBeforeRequest((details, callback) => {
+    const verdict = evaluateWorkbenchRequest(details.url, {
+      expectedPort,
+      expectedIdePort,
+      splashPath: SPLASH_FILE_PATH,
+    });
+    callback(verdict.allow ? {} : { cancel: true });
+  });
+}
+
 function setupWorkbenchDownloads() {
   session.defaultSession.on("will-download", async (_event, item) => {
     const url = item.getURL();
@@ -620,67 +657,90 @@ function setupWorkbenchDownloads() {
       return;
     }
 
-    const stagingDir = join(os.tmpdir(), `ladybox-download-${randomUUID()}`);
-    mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
-    const stagingPath = join(stagingDir, suggested);
-    item.setSavePath(stagingPath);
-    activeWorkbenchDownloads.add(item);
+    let stagingDir = "";
+    try {
+      stagingDir = join(os.tmpdir(), `ladybox-download-${randomUUID()}`);
+      mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
+      const stagingPath = join(stagingDir, suggested);
+      item.setSavePath(stagingPath);
+      activeWorkbenchDownloads.add(item);
 
-    const saveRes = await nativeBridge._withNativePanel(() =>
-      dialog.showSaveDialog(win, {
-        title: "保存文件",
-        buttonLabel: "保存",
-        defaultPath: suggested,
-      }),
-    );
+      const saveRes = await nativeBridge._withNativePanel(() =>
+        dialog.showSaveDialog(win, {
+          title: "保存文件",
+          buttonLabel: "保存",
+          defaultPath: suggested,
+        }),
+      );
 
-    if (saveRes.canceled || !saveRes.filePath) {
-      activeWorkbenchDownloads.delete(item);
-      item.cancel();
-      rmSync(stagingDir, { recursive: true, force: true });
-      dispatchNativeDownloadEvent({ status: "canceled", filename: suggested, suggestedFilename: suggested });
-      return;
-    }
+      if (saveRes.canceled || !saveRes.filePath) {
+        activeWorkbenchDownloads.delete(item);
+        item.cancel();
+        rmSync(stagingDir, { recursive: true, force: true });
+        dispatchNativeDownloadEvent({ status: "canceled", filename: suggested, suggestedFilename: suggested });
+        return;
+      }
 
-    const finalPath = saveRes.filePath;
-    const finalize = (state) => {
-      activeWorkbenchDownloads.delete(item);
-      if (state === "completed") {
-        try {
+      const finalPath = saveRes.filePath;
+      let finalized = false;
+      const finalize = (state) => {
+        if (finalized) return;
+        finalized = true;
+        activeWorkbenchDownloads.delete(item);
+        if (state === "completed") {
           try {
-            renameSync(stagingPath, finalPath);
-          } catch {
-            copyFileSync(stagingPath, finalPath);
+            try {
+              renameSync(stagingPath, finalPath);
+            } catch {
+              copyFileSync(stagingPath, finalPath);
+            }
+            dispatchNativeDownloadEvent({
+              status: "saved",
+              filename: basename(finalPath),
+              suggestedFilename: suggested,
+            });
+          } catch (err) {
+            recordNativeDiagnostic(`Download finalization failed: ${err?.message || err}`);
+            dispatchNativeDownloadEvent({
+              status: "failed",
+              filename: basename(finalPath),
+              suggestedFilename: suggested,
+              error: "文件写入目标位置失败，请检查目录权限或磁盘空间。",
+            });
           }
-          dispatchNativeDownloadEvent({
-            status: "saved",
-            filename: basename(finalPath),
-            suggestedFilename: suggested,
-          });
-        } catch (err) {
-          recordNativeDiagnostic(`Download finalization failed: ${err?.message || err}`);
+        } else if (state !== "cancelled") {
           dispatchNativeDownloadEvent({
             status: "failed",
-            filename: basename(finalPath),
+            filename: suggested,
             suggestedFilename: suggested,
-            error: "文件写入目标位置失败，请检查目录权限或磁盘空间。",
+            error: `未能保存「${suggested}」，请重试或检查目标目录权限。`,
           });
         }
-      } else if (state !== "cancelled") {
-        dispatchNativeDownloadEvent({
-          status: "failed",
-          filename: suggested,
-          suggestedFilename: suggested,
-          error: `未能保存「${suggested}」，请重试或检查目标目录权限。`,
-        });
-      }
-      rmSync(stagingDir, { recursive: true, force: true });
-    };
+        rmSync(stagingDir, { recursive: true, force: true });
+      };
 
-    if (item.getState() === "completed" || item.getState() === "interrupted" || item.getState() === "cancelled") {
-      finalize(item.getState());
-    } else {
-      item.once("done", (_e, state) => finalize(state));
+      if (item.getState() === "completed" || item.getState() === "interrupted" || item.getState() === "cancelled") {
+        finalize(item.getState());
+      } else {
+        item.once("done", (_e, state) => finalize(state));
+      }
+    } catch (err) {
+      activeWorkbenchDownloads.delete(item);
+      try {
+        item.cancel();
+      } catch {}
+      if (stagingDir) {
+        try {
+          rmSync(stagingDir, { recursive: true, force: true });
+        } catch {}
+      }
+      recordNativeDiagnostic(`Workbench download failed: ${err?.message || err}`);
+      dispatchNativeDownloadEvent({
+        status: "failed",
+        filename: suggested,
+        suggestedFilename: suggested,
+        error: String(err?.message || `未能保存「${suggested}」，请重试。`).slice(0, 300),
+      });
     }
   });
 }
@@ -741,6 +801,18 @@ function createMainWindow() {
     if (event.isMainFrame) return;
     const url = event.url;
     if (isControlledSubframeURL(url, expectedPort, expectedIdePort)) return;
+    event.preventDefault();
+    if (isRoutableExternalURL(url, expectedPort, expectedIdePort)) {
+      dispatchExternalURL(url);
+    }
+  });
+
+  wc.on("will-redirect", (event, url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) {
+      if (isSplashPageURL(url, SPLASH_FILE_PATH) || isControlledMainFrameURL(url, expectedPort)) return;
+    } else if (isControlledSubframeURL(url, expectedPort, expectedIdePort)) {
+      return;
+    }
     event.preventDefault();
     if (isRoutableExternalURL(url, expectedPort, expectedIdePort)) {
       dispatchExternalURL(url);
@@ -1279,6 +1351,7 @@ app.whenReady().then(async () => {
   });
 
   registerIpcHandlers();
+  setupWorkbenchSessionSecurity();
   setupWorkbenchDownloads();
 
   nativeTheme.on("updated", () => {

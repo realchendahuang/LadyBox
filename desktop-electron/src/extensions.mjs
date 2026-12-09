@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 const runFile = promisify(execFile);
 const EXTENSION_ID_RE = /^[a-p]{32}$/;
 export const EXTENSION_UPLOAD_LIMIT = 32 << 20;
+export const EXTENSION_EXTRACTED_LIMIT = 128 << 20;
 
 function idForBuffer(buf) {
   return createHash("sha256")
@@ -24,27 +25,36 @@ function idForBuffer(buf) {
 }
 
 /**
- * Extracts and validates a Chrome extension ZIP safely (anti zip-slip, validates manifest.json).
+ * Extracts and validates a Chrome extension ZIP safely (anti zip-slip, streaming
+ * bounded decompression against Zip Bombs, validates manifest.json).
  */
-async function extractExtensionZip(archivePath, destinationDir) {
+export async function extractExtensionZip(
+  archivePath,
+  destinationDir,
+  { maxExtractedBytes = EXTENSION_EXTRACTED_LIMIT } = {},
+) {
   const pyScript = `
 import json, os, sys, zipfile
 archive, dest = sys.argv[1], os.path.realpath(sys.argv[2])
-total = 0
+max_total = int(sys.argv[3])
+max_manifest = 1 * 1024 * 1024
+chunk_size = 64 * 1024
+written_total = 0
 with zipfile.ZipFile(archive, "r") as zf:
     infos = zf.infolist()
     if len(infos) > 4000:
         raise ValueError("扩展包内文件数量过多")
     for info in infos:
-        if info.filename.startswith("/") or ".." in info.filename.split("/"):
+        name = info.filename
+        if not name or name.startswith("/") or "\\\\" in name or ".." in name.split("/"):
             raise ValueError("扩展压缩包包含非法路径")
         mode = (info.external_attr >> 16) & 0o170000
         if mode == 0o120000:
             raise ValueError("扩展压缩包不支持符号链接")
-        total += info.file_size
-        if total > 128 * 1024 * 1024:
+        # Fast-fail on obviously oversized header, but enforce actual decompressed byte count below.
+        if info.file_size > max_total or written_total + info.file_size > max_total:
             raise ValueError("扩展解压后体积不能超过 128 MB")
-        target = os.path.realpath(os.path.join(dest, info.filename))
+        target = os.path.realpath(os.path.join(dest, name))
         if target != dest and not target.startswith(dest + os.sep):
             raise ValueError("扩展压缩包路径越界")
         if info.is_dir():
@@ -52,7 +62,15 @@ with zipfile.ZipFile(archive, "r") as zf:
         else:
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with zf.open(info, "r") as src, open(target, "wb") as dst:
-                dst.write(src.read())
+                while True:
+                    remaining = max_total - written_total
+                    chunk = src.read(min(chunk_size, remaining + 1))
+                    if not chunk:
+                        break
+                    written_total += len(chunk)
+                    if written_total > max_total:
+                        raise ValueError("扩展解压后体积不能超过 128 MB")
+                    dst.write(chunk)
 
 candidates = []
 for root, dirs, files in os.walk(dest):
@@ -67,6 +85,8 @@ if not candidates:
     raise ValueError("未找到 manifest.json，请确认上传的是有效的 Chrome 扩展 ZIP")
 candidates.sort(key=lambda item: item[0])
 _, rel, manifest_path = candidates[0]
+if os.path.getsize(manifest_path) > max_manifest:
+    raise ValueError("manifest.json 文件过大")
 with open(manifest_path, "r", encoding="utf-8") as fh:
     manifest = json.load(fh)
 if not isinstance(manifest, dict) or not manifest.get("name") or not manifest.get("version"):
@@ -82,10 +102,14 @@ out = {
 }
 print(json.dumps(out))
 `;
-  const { stdout } = await runFile("/usr/bin/python3", ["-c", pyScript, archivePath, destinationDir], {
-    maxBuffer: 1 << 20,
-    timeout: 15000,
-  });
+  const { stdout } = await runFile(
+    "/usr/bin/python3",
+    ["-c", pyScript, archivePath, destinationDir, String(maxExtractedBytes)],
+    {
+      maxBuffer: 1 << 20,
+      timeout: 15000,
+    },
+  );
   return JSON.parse(stdout);
 }
 

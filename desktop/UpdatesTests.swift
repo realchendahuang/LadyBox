@@ -77,6 +77,37 @@ enum UpdatesTests {
         try FileManager.default.createSymbolicLink(at: escaped.appendingPathComponent("outside"), withDestinationURL: hashFile)
         try rejects("app symlink escape") { try CageUpdateFiles.validateTree(escaped) }
 
+        let dangling = root.appendingPathComponent("dangling.app")
+        try CageUpdateFiles.privateDirectory(dangling)
+        try FileManager.default.createSymbolicLink(atPath: dangling.appendingPathComponent("broken-link").path, withDestinationPath: "./does-not-exist")
+        try rejects("dangling symlink rejected by validateTree") { try CageUpdateFiles.validateTree(dangling) }
+
+        let internalLink = root.appendingPathComponent("internal-link.app")
+        try CageUpdateFiles.privateDirectory(internalLink)
+        try Data("ok".utf8).write(to: internalLink.appendingPathComponent("target.txt"))
+        try FileManager.default.createSymbolicLink(atPath: internalLink.appendingPathComponent("alias.txt").path, withDestinationPath: "target.txt")
+        try CageUpdateFiles.validateTree(internalLink)
+
+        // Symlinked config dir canonicalization for planned backup/resultPath
+        let realCfgDir = root.appendingPathComponent("real-cfg-dir")
+        let verifiedSub = realCfgDir.appendingPathComponent("updates/verified-1")
+        try CageUpdateFiles.privateDirectory(verifiedSub)
+        let linkCfgDir = root.appendingPathComponent("link-cfg-dir")
+        try FileManager.default.createSymbolicLink(at: linkCfgDir, withDestinationURL: realCfgDir)
+        let plannedBackup = linkCfgDir.appendingPathComponent("updates/verified-1/previous.app").path
+        let plannedResult = linkCfgDir.appendingPathComponent("updates/last-result.json").path
+        try expect(
+            CageUpdateFiles.canonicalPlannedFilePath(plannedBackup) == verifiedSub.resolvingSymlinksInPath().appendingPathComponent("previous.app").path,
+            "symlinked parent dir resolved for non-existent backup path"
+        )
+        try expect(
+            CageUpdateFiles.canonicalPlannedFilePath(plannedResult) == realCfgDir.resolvingSymlinksInPath().appendingPathComponent("updates/last-result.json").path,
+            "symlinked parent dir resolved for non-existent resultPath"
+        )
+        let leafSymlink = verifiedSub.appendingPathComponent("symlink-leaf")
+        try FileManager.default.createSymbolicLink(atPath: leafSymlink.path, withDestinationPath: "/tmp/nowhere")
+        try expect(CageUpdateFiles.canonicalPlannedFilePath(leafSymlink.path) == nil, "leaf symlink rejected")
+
         let old = root.appendingPathComponent("LadyBox.app"), next = root.appendingPathComponent("next.app"), backup = root.appendingPathComponent("backup.app")
         for location in [old, next, backup] { try CageUpdateFiles.privateDirectory(location) }
         try Data("old".utf8).write(to: old.appendingPathComponent("marker"))
@@ -522,6 +553,35 @@ enum UpdatesTests {
             try expect(failedStagingDir.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false, "failed verification removed staging directory")
             try expect(!FileManager.default.fileExists(atPath: corruptDir.path), "failed verification removed untrusted download directory")
             print("PASS: verification cancellation preserves download-resume archive while cleaning staging; genuine failure cleans both")
+        }
+
+        // Stale last-result.json failures with version <= current app version are ignored.
+        do {
+            let verApp = root.appendingPathComponent("versioned.app")
+            try CageUpdateFiles.privateDirectory(verApp.appendingPathComponent("Contents"))
+            let plistXML = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+              <key>CFBundleIdentifier</key><string>io.github.realchendahuang.ladybox</string>
+              <key>CageVersion</key><string>0.1.9</string>
+            </dict></plist>
+            """
+            try Data(plistXML.utf8).write(to: verApp.appendingPathComponent("Contents/Info.plist"))
+            let lastResURL = root.appendingPathComponent("profile/updates/last-result.json")
+            try CageUpdateFiles.privateDirectory(lastResURL.deletingLastPathComponent())
+
+            try Data("{\"success\":false,\"version\":\"0.1.8\",\"message\":\"old fail\"}".utf8).write(to: lastResURL)
+            let updOld = CageAppUpdater(bundleURL: verApp, onChange: { _ in }, quit: {}, reconnect: {})
+            try expect(updOld.currentState["phase"] as? String == "idle", "older failed version ignored on startup")
+
+            try Data("{\"success\":false,\"version\":\"0.1.9\",\"message\":\"same fail\"}".utf8).write(to: lastResURL)
+            let updSame = CageAppUpdater(bundleURL: verApp, onChange: { _ in }, quit: {}, reconnect: {})
+            try expect(updSame.currentState["phase"] as? String == "idle", "equal failed version ignored on startup")
+
+            try Data("{\"success\":false,\"version\":\"0.2.0\",\"message\":\"newer fail\"}".utf8).write(to: lastResURL)
+            let updNewer = CageAppUpdater(bundleURL: verApp, onChange: { _ in }, quit: {}, reconnect: {})
+            try expect(updNewer.currentState["phase"] as? String == "failed", "newer failed version preserved on startup")
+            try? FileManager.default.removeItem(at: lastResURL)
         }
 
         if CommandLine.arguments.count == 2 {

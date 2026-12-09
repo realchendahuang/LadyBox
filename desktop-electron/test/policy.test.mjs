@@ -9,16 +9,20 @@ import {
   CHROMIUM_ANTI_LEAK_SWITCHES,
   DEAD_PROXY_RULES,
   evaluateIsolatedRequest,
+  evaluateWorkbenchRequest,
   expandAcceptLanguages,
   fileCommandProtectsQuit,
   formatAcceptLanguageHeader,
   ISOLATED_PROXY_BYPASS_RULES,
   isControlledMainFrameURL,
   isControlledSubframeURL,
+  isControlledWorkbenchPermissionOrigin,
+  isLoopbackOrLocalHost,
   isRoutableExternalURL,
   isSplashPageURL,
   isTrustedMainWindowSender,
   normalizeRuntimePolicy,
+  parseBrowserSettingsURL,
   partitionForAccount,
   partitionForAudit,
   partitionForIncognito,
@@ -135,13 +139,29 @@ test("evaluateIsolatedRequest blocks Fail-Closed egress, host ports, and local n
   assert.equal(evaluateIsolatedRequest("http://127.0.0.1:18443/", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://127.0.0.1:19999/tabs", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://127.0.0.1:54321/", open, 19999).allow, false);
-  // Non-whitelisted loopback / local / IPv6 variants are denied.
+  // Non-whitelisted loopback / local / IPv6 variants (including trailing dots and IPv4-translated IPv6) are denied.
   assert.equal(evaluateIsolatedRequest("http://127.0.0.2:8080/", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://[::1]:8080/", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://0.0.0.0:8080/", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://sub.localhost:8080/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://localhost.:8080/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://sub.localhost.:8080/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://[::ffff:0:127.0.0.1]:8080/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://[::ffff:127.0.0.1]:8080/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://[0:0:0:0:ffff:0:7f00:1]:8080/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://[fe80::1]:8080/", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://printer.local/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://printer.local./", open, 19999).allow, false);
   assert.equal(evaluateIsolatedRequest("http://metadata.internal/", open, 19999).allow, false);
+  assert.equal(evaluateIsolatedRequest("http://metadata.internal./", open, 19999).allow, false);
+
+  assert.equal(isLoopbackOrLocalHost("localhost."), true);
+  assert.equal(isLoopbackOrLocalHost("::ffff:0:127.0.0.1"), true);
+  assert.equal(isLoopbackOrLocalHost("::ffff:0:7f00:1"), true);
+  assert.equal(isLoopbackOrLocalHost("0:0:0:0:0:ffff:127.0.0.1"), true);
+  assert.equal(isLoopbackOrLocalHost("64:ff9b::127.0.0.1"), true);
+  assert.equal(isLoopbackOrLocalHost("example.com"), false);
+  assert.equal(isLoopbackOrLocalHost("2606:4700:4700::1111"), false);
 });
 
 test("User-Agent and Sec-CH-UA completely strip Electron and LadyBox markers", () => {
@@ -165,6 +185,13 @@ test("URL, Host header, login allowlist, and filename sanitization policies", ()
   assert.equal(validateHostHeader("evil.com:45678", 45678), false);
 
   assert.equal(checkedBrowserURL("https://example.com/path"), "https://example.com/path");
+  assert.equal(checkedBrowserURL("ladybox://settings#privacy"), "ladybox://settings#privacy");
+  assert.equal(checkedBrowserURL("cage://settings#about"), "ladybox://settings#about");
+  assert.equal(checkedBrowserURL("cage://settings"), "ladybox://settings#general");
+  assert.equal(parseBrowserSettingsURL("ladybox://settings#extensions"), "extensions");
+  assert.equal(parseBrowserSettingsURL("cage://settings#appearance"), "appearance");
+  assert.equal(parseBrowserSettingsURL("cage://settings#unknown"), null);
+  assert.throws(() => checkedBrowserURL("ladybox://settings#unknown"));
   assert.throws(() => checkedBrowserURL("https://user:pass@example.com/"));
   assert.throws(() => checkedBrowserURL("file:///etc/hosts"));
 
@@ -235,6 +262,15 @@ test("isTrustedMainWindowSender enforces mainWindow, mainFrame, controlled origi
   );
   assert.equal(
     isTrustedMainWindowSender({ sender: {}, senderFrame: mainFrame }, mainWindow, 17777),
+    false,
+  );
+  // Fail closed when senderFrame is null/undefined
+  assert.equal(
+    isTrustedMainWindowSender({ sender: webContents, senderFrame: null }, mainWindow, 17777),
+    false,
+  );
+  assert.equal(
+    isTrustedMainWindowSender({ sender: webContents }, mainWindow, 17777),
     false,
   );
 
@@ -311,4 +347,35 @@ test("resolveDesktopEnvironment ignores sandboxed HOME overrides on macOS unless
   assert.equal(allowEnv.homeDir, sandboxHome);
   assert.equal(allowEnv.configPath, `${sandboxHome}/.ladybox/config.json`);
   assert.equal(allowEnv.normalizeHome, false);
+});
+
+test("evaluateWorkbenchRequest and isControlledWorkbenchPermissionOrigin enforce defaultSession allowlist", () => {
+  const splashPath = "/Applications/LadyBox.app/Contents/Resources/app/src/splash.html";
+  const opts = { expectedPort: 17777, expectedIdePort: 18443, splashPath };
+
+  assert.equal(evaluateWorkbenchRequest("http://localhost:17777/api/status", opts).allow, true);
+  assert.equal(evaluateWorkbenchRequest("ws://localhost:17777/ws/terminal", opts).allow, true);
+  assert.equal(evaluateWorkbenchRequest("http://localhost:18443/ide/", opts).allow, true);
+  assert.equal(evaluateWorkbenchRequest("ws://localhost:18443/stable", opts).allow, true);
+  assert.equal(evaluateWorkbenchRequest("blob:http://localhost:17777/1234", opts).allow, true);
+  assert.equal(evaluateWorkbenchRequest(`file://${splashPath}`, opts).allow, true);
+  assert.equal(
+    evaluateWorkbenchRequest("file:///Applications/LadyBox.app/Contents/Resources/app/src/crest.webp", opts).allow,
+    true,
+  );
+  assert.equal(evaluateWorkbenchRequest("about:blank", opts).allow, true);
+  assert.equal(evaluateWorkbenchRequest("data:image/png;base64,AAAA", opts).allow, true);
+
+  assert.equal(evaluateWorkbenchRequest("https://example.com/pixel.png", opts).allow, false);
+  assert.equal(evaluateWorkbenchRequest("wss://evil.example/ws", opts).allow, false);
+  assert.equal(evaluateWorkbenchRequest("http://127.0.0.1:17777/api/status", opts).allow, false);
+  assert.equal(evaluateWorkbenchRequest("http://localhost:9999/other", opts).allow, false);
+  assert.equal(evaluateWorkbenchRequest("file:///etc/passwd", opts).allow, false);
+  assert.equal(evaluateWorkbenchRequest("blob:https://example.com/uuid", opts).allow, false);
+
+  assert.equal(isControlledWorkbenchPermissionOrigin("http://localhost:17777", 17777, 18443), true);
+  assert.equal(isControlledWorkbenchPermissionOrigin("http://localhost:18443/ide", 17777, 18443), true);
+  assert.equal(isControlledWorkbenchPermissionOrigin("https://example.com", 17777, 18443), false);
+  assert.equal(isControlledWorkbenchPermissionOrigin("http://localhost:9999", 17777, 18443), false);
+  assert.equal(isControlledWorkbenchPermissionOrigin("", 17777, 18443), false);
 });

@@ -3,6 +3,16 @@ import os from "node:os";
 import { pathToFileURL } from "node:url";
 
 export const BUNDLE_ID = "io.github.realchendahuang.ladybox";
+export const BROWSER_SETTINGS_URL_PREFIX = "ladybox://settings#";
+export const BROWSER_SETTINGS_SECTIONS = Object.freeze(
+  new Set(["general", "appearance", "privacy", "extensions", "about"]),
+);
+export const ISOLATED_ALLOWED_PERMISSIONS = Object.freeze(
+  new Set(["clipboard-sanitized-write", "fullscreen", "pointerLock", "mediaKeySystem"]),
+);
+export const WORKBENCH_ALLOWED_PERMISSIONS = Object.freeze(
+  new Set(["clipboard-sanitized-write", "clipboard-read", "fullscreen"]),
+);
 export const MAX_EXTERNAL_URL_LENGTH = 8192;
 export const DEFAULT_PAGE_ZOOM = 1.0;
 export const MIN_PAGE_ZOOM = 0.5;
@@ -287,8 +297,67 @@ export function buildProxyConfig(policy) {
   };
 }
 
+function parseIPv4Octets(text) {
+  const parts = text.split(".");
+  if (parts.length !== 4) return null;
+  const out = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    out.push(n);
+  }
+  return out;
+}
+
+function parseIPv6Groups(raw) {
+  if (typeof raw !== "string" || !raw.includes(":")) return null;
+  // Strip optional zone id (%en0)
+  const zoneIdx = raw.indexOf("%");
+  const addr = zoneIdx >= 0 ? raw.slice(0, zoneIdx) : raw;
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const groups = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return null;
+        const octets = parseIPv4Octets(tok);
+        if (!octets) return null;
+        groups.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+        groups.push(Number.parseInt(tok, 16));
+      }
+    }
+    return groups;
+  };
+
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = parseSide(halves[1]);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isIPv4LoopbackOrUnspecified(hi, lo) {
+  const firstOctet = (hi >> 8) & 0xff;
+  return firstOctet === 127 || (hi === 0 && lo === 0);
+}
+
 export function isLoopbackOrLocalHost(hostname) {
-  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const raw = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const host = raw.replace(/\.+$/, "");
   if (!host) return true;
   if (
     host === "localhost" ||
@@ -306,9 +375,58 @@ export function isLoopbackOrLocalHost(hostname) {
   if (/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host)) {
     return true;
   }
-  // IPv4-mapped IPv6 loopback (::ffff:127.0.0.1 or ::ffff:7f00:1)
-  if (/^::ffff:(?:127\.|7f[0-9a-f]{2}:|0\.0\.0\.0|0:0$)/i.test(host)) {
-    return true;
+  const v6 = parseIPv6Groups(host);
+  if (v6) {
+    const allZeroPrefix6 =
+      v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0;
+    // Unspecified :: or loopback ::1
+    if (allZeroPrefix6 && v6[6] === 0 && (v6[7] === 0 || v6[7] === 1)) {
+      return true;
+    }
+    // IPv4-compatible ::w.x.y.z
+    if (allZeroPrefix6 && isIPv4LoopbackOrUnspecified(v6[6], v6[7])) {
+      return true;
+    }
+    // IPv4-mapped ::ffff:w.x.y.z
+    if (
+      v6[0] === 0 &&
+      v6[1] === 0 &&
+      v6[2] === 0 &&
+      v6[3] === 0 &&
+      v6[4] === 0 &&
+      v6[5] === 0xffff &&
+      isIPv4LoopbackOrUnspecified(v6[6], v6[7])
+    ) {
+      return true;
+    }
+    // IPv4-translated ::ffff:0:w.x.y.z (RFC 2765 / SIIT)
+    if (
+      v6[0] === 0 &&
+      v6[1] === 0 &&
+      v6[2] === 0 &&
+      v6[3] === 0 &&
+      v6[4] === 0xffff &&
+      v6[5] === 0 &&
+      isIPv4LoopbackOrUnspecified(v6[6], v6[7])
+    ) {
+      return true;
+    }
+    // NAT64 well-known prefix 64:ff9b::w.x.y.z
+    if (
+      v6[0] === 0x0064 &&
+      v6[1] === 0xff9b &&
+      v6[2] === 0 &&
+      v6[3] === 0 &&
+      v6[4] === 0 &&
+      v6[5] === 0 &&
+      isIPv4LoopbackOrUnspecified(v6[6], v6[7])
+    ) {
+      return true;
+    }
+    // Link-local fe80::/10
+    if ((v6[0] & 0xffc0) === 0xfe80) {
+      return true;
+    }
   }
   return false;
 }
@@ -491,12 +609,25 @@ export function buildSecChUaHeaders(chromeVersion = "134.0.0.0") {
   };
 }
 
+export function parseBrowserSettingsURL(value) {
+  if (typeof value !== "string") return null;
+  const match = /^(?:ladybox|cage):\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/i.exec(
+    value.trim(),
+  );
+  if (!match) return null;
+  return (match[1] || "general").toLowerCase();
+}
+
 export function checkedBrowserURL(value) {
   if (typeof value !== "string") {
     throw new Error("Only HTTP(S) URLs and supported browser pages are accepted");
   }
   const trimmed = value.trim();
   if (trimmed === "about:blank") return trimmed;
+  const settingsSection = parseBrowserSettingsURL(trimmed);
+  if (settingsSection) {
+    return `${BROWSER_SETTINGS_URL_PREFIX}${settingsSection}`;
+  }
   if (/^https?:\/\//i.test(trimmed)) {
     const url = new URL(trimmed);
     if (url.username || url.password) {
@@ -613,12 +744,90 @@ export function isTrustedMainWindowSender(
   if (!event || !mainWindow || mainWindow.isDestroyed?.()) return false;
   const mainWebContents = mainWindow.webContents;
   if (!mainWebContents || event.sender !== mainWebContents) return false;
-  const isMainFrame = event.senderFrame ? event.senderFrame === mainWebContents.mainFrame : true;
-  if (!isMainFrame) return false;
-  const senderUrl = event.senderFrame?.url || event.sender?.getURL?.() || "";
+  if (
+    !event.senderFrame ||
+    !mainWebContents.mainFrame ||
+    event.senderFrame !== mainWebContents.mainFrame
+  ) {
+    return false;
+  }
+  const senderUrl = event.senderFrame.url || "";
   if (isControlledMainFrameURL(senderUrl, expectedPort)) return true;
   if (allowSplash && isSplashPageURL(senderUrl, splashPath)) return true;
   return false;
+}
+
+/**
+ * Defense-in-depth `webRequest.onBeforeRequest` allowlist for the main workbench
+ * `defaultSession`. Permits only the local workbench/IDE loopback servers,
+ * bundled splash files, and non-network internal schemes (about/data/blob/devtools).
+ */
+export function evaluateWorkbenchRequest(
+  rawUrl,
+  { expectedPort = 0, expectedIdePort = 0, splashPath = "" } = {},
+) {
+  if (typeof rawUrl !== "string" || !rawUrl) {
+    return { allow: false, reason: "invalid_url" };
+  }
+  if (rawUrl === "about:blank" || rawUrl === "about:srcdoc") {
+    return { allow: true, reason: "internal_scheme" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { allow: false, reason: "invalid_url" };
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  if (protocol === "data:" || protocol === "devtools:") {
+    return { allow: true, reason: "internal_scheme" };
+  }
+  if (protocol === "blob:") {
+    if (
+      (expectedPort > 0 && rawUrl.startsWith(`blob:http://localhost:${expectedPort}/`)) ||
+      (expectedIdePort > 0 && rawUrl.startsWith(`blob:http://localhost:${expectedIdePort}/`))
+    ) {
+      return { allow: true, reason: "controlled_blob" };
+    }
+    return { allow: false, reason: "untrusted_blob" };
+  }
+  if (protocol === "file:") {
+    if (!splashPath) return { allow: false, reason: "file_blocked" };
+    const splashDir = dirname(resolve(splashPath));
+    const allowedFiles = new Set([
+      pathToFileURL(resolve(splashPath)).pathname,
+      pathToFileURL(join(splashDir, "crest.webp")).pathname,
+    ]);
+    if (allowedFiles.has(parsed.pathname)) {
+      return { allow: true, reason: "splash_asset" };
+    }
+    return { allow: false, reason: "file_blocked" };
+  }
+  if (protocol === "http:" || protocol === "ws:") {
+    if (parsed.hostname.toLowerCase() !== "localhost" || parsed.username || parsed.password) {
+      return { allow: false, reason: "external_blocked" };
+    }
+    const port = Number(parsed.port);
+    if ((expectedPort > 0 && port === expectedPort) || (expectedIdePort > 0 && port === expectedIdePort)) {
+      return { allow: true, reason: "controlled_local" };
+    }
+    return { allow: false, reason: "port_blocked" };
+  }
+  return { allow: false, reason: "unsupported_scheme" };
+}
+
+export function isControlledWorkbenchPermissionOrigin(rawOrigin, expectedPort, expectedIdePort) {
+  if (typeof rawOrigin !== "string" || !rawOrigin) return false;
+  try {
+    const parsed = new URL(rawOrigin);
+    if (parsed.protocol !== "http:" || parsed.hostname.toLowerCase() !== "localhost" || parsed.username || parsed.password) {
+      return false;
+    }
+    const port = Number(parsed.port);
+    return (expectedPort > 0 && port === expectedPort) || (expectedIdePort > 0 && port === expectedIdePort);
+  } catch {
+    return false;
+  }
 }
 
 export function isControlledSubframeURL(rawUrl, expectedPort, expectedIdePort) {

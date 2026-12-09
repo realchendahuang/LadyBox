@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, lstatSync, readFileSync, statSync, writeFileS
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { applyQuarantineAttr } from "./downloads.mjs";
 import {
   fileCommandProtectsQuit,
   isControlledMainFrameURL,
@@ -31,14 +32,24 @@ const MAX_CLIPBOARD_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_CLIPBOARD_IMAGE_PIXELS = 40_000_000;
 const MAX_THEME_BYTES = 256 * 1024;
 
-export function resolveCageBinary() {
-  if (process.env.CAGE_BINARY && existsSync(process.env.CAGE_BINARY)) {
-    return process.env.CAGE_BINARY;
+export function resolveCageBinary({
+  electron = defaultElectron,
+  env = process.env,
+  resourcesPath = process.resourcesPath || "",
+  exists = existsSync,
+} = {}) {
+  const isPackaged = Boolean(electron?.app?.isPackaged);
+  if (!isPackaged && env?.CAGE_BINARY && exists(env.CAGE_BINARY)) {
+    return env.CAGE_BINARY;
   }
-  const bundled = join(process.resourcesPath || "", "cage");
-  if (existsSync(bundled)) return bundled;
-  const devBin = resolve(import.meta.dirname, "../../_output/bin/cage");
-  if (existsSync(devBin)) return devBin;
+  if (resourcesPath) {
+    const bundled = join(resourcesPath, "cage");
+    if (exists(bundled)) return bundled;
+  }
+  if (!isPackaged) {
+    const devBin = resolve(import.meta.dirname, "../../_output/bin/cage");
+    if (exists(devBin)) return devBin;
+  }
   return "";
 }
 
@@ -154,8 +165,10 @@ export class NativeBridgeController {
     onQuitNow,
     onShowMainWindow,
     electron = defaultElectron,
+    applyQuarantine = applyQuarantineAttr,
   }) {
     this.electron = electron;
+    this.applyQuarantine = applyQuarantine;
     this.stateDir = stateDir;
     this.appearanceFile = join(stateDir, "desktop-appearance.json");
     this.getMainWindow = getMainWindow;
@@ -385,8 +398,10 @@ export class NativeBridgeController {
 
   async handle(event, body) {
     const expectedPort = this.getExpectedPort?.() || 0;
-    const senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
-    const isMainFrame = event?.senderFrame ? event.senderFrame === event.sender.mainFrame : true;
+    const isMainFrame = Boolean(
+      event?.senderFrame && event?.sender?.mainFrame && event.senderFrame === event.sender.mainFrame,
+    );
+    const senderUrl = event?.senderFrame?.url || "";
     if (!isMainFrame || !isControlledMainFrameURL(senderUrl, expectedPort) || !body || typeof body !== "object") {
       throw new Error("请求来源无效");
     }
@@ -653,6 +668,7 @@ export class NativeBridgeController {
           const src = this.browserManager?.downloads?.sourceFile?.(id);
           if (src) {
             copyFileSync(src, res.filePath);
+            this.applyQuarantine(res.filePath);
             return { ok: true, path: res.filePath };
           }
           throw err;

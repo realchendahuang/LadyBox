@@ -102,8 +102,19 @@ test('schema oneOf covers all platform-scoped bridge actions', () => {
   }
 });
 
-test('macOS WKWebView bridge matches desktop/native-bridge.schema.json', () => {
-  const swift = fs.readFileSync(path.join(root, 'desktop', 'Cage.swift'), 'utf8');
+test('production macOS Electron bridge matches desktop/native-bridge.schema.json', () => {
+  const electronBridge = fs.readFileSync(
+    path.join(root, 'desktop-electron', 'src', 'native-bridge.mjs'),
+    'utf8',
+  );
+  const actual = extractSwitchCases(electronBridge, 'switch (action) {');
+  assertSetParity('macOS Electron (desktop-electron/src/native-bridge.mjs)', actual, expectedForPlatform('macos'));
+});
+
+test('legacy macOS WKWebView bridge matches desktop/native-bridge.schema.json', () => {
+  const swiftPath = path.join(root, 'desktop', 'Cage.swift');
+  if (!fs.existsSync(swiftPath)) return;
+  const swift = fs.readFileSync(swiftPath, 'utf8');
   const actual = extractSwitchCases(swift, 'switch action {');
   assertSetParity('macOS (desktop/Cage.swift)', actual, expectedForPlatform('macos'));
 });

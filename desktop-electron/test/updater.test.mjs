@@ -14,13 +14,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { NativeBridgeController } from "../src/native-bridge.mjs";
 import {
   AppUpdateController,
   AppUpdateError,
+  defaultRunCommand,
   findStaleVerifiedDirectories,
+  inspectSigningInfo,
   isNewerSemver,
   isVersionAtLeast,
   readCurrentBundleVersion,
@@ -383,7 +386,7 @@ test("full install lifecycle: download -> verify -> installer handshake -> stop 
   assert.equal(capturedPlan.team, "TEAM123456");
   assert.equal(capturedPlan.target, realpathSync(appPath));
   assert.equal(capturedPlan.parentPID, 42424);
-  assert.equal(capturedPlan.resultPath, join(updatesRoot, "last-result.json"));
+  assert.equal(capturedPlan.resultPath, join(realpathSync(updatesRoot), "last-result.json"));
 
   // Second install attempt: reuses verified bundle, user confirms stop, writes COMMIT and quits
   ctrl.handle("install", { manual: true });
@@ -562,4 +565,224 @@ test("NativeBridgeController forwards manual flag to appUpdater.handle", async (
     { op: "check", opts: { manual: false } },
     { op: "install", opts: { manual: true } },
   ]);
+});
+
+test("inspectSigningInfo uses --test-requirement (not --requirements), validates expectedTeam, and fails on real macOS binary with mismatched requirement", async () => {
+  const calls = [];
+  const fakeRunCommand = async (exe, args) => {
+    calls.push({ exe, args });
+    if (args.includes("-dv")) {
+      return { stdout: "", stderr: "TeamIdentifier=TEAM123456\n" };
+    }
+    return { stdout: "", stderr: "" };
+  };
+
+  // 1. Bundle check without expectedTeam
+  const team1 = await inspectSigningInfo("/Applications/LadyBox.app", {
+    isBundle: true,
+    runCommand: fakeRunCommand,
+  });
+  assert.equal(team1, "TEAM123456");
+  assert.equal(calls[0].exe, "/usr/bin/codesign");
+  assert.deepEqual(calls[0].args, [
+    "--verify",
+    "--deep",
+    "--strict",
+    "--test-requirement",
+    '=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier "io.github.realchendahuang.ladybox"',
+    "/Applications/LadyBox.app",
+  ]);
+  assert.ok(!calls[0].args.includes("--requirements"));
+  assert.ok(!calls[0].args[4].includes("designated =>"));
+
+  // 2. Standalone binary check with expectedTeam
+  calls.length = 0;
+  const team2 = await inspectSigningInfo("/Applications/LadyBox.app/Contents/Resources/cage", {
+    isBundle: false,
+    expectedTeam: "TEAM123456",
+    runCommand: fakeRunCommand,
+  });
+  assert.equal(team2, "TEAM123456");
+  assert.deepEqual(calls[0].args, [
+    "--verify",
+    "--deep",
+    "--strict",
+    "--test-requirement",
+    '=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "TEAM123456"',
+    "/Applications/LadyBox.app/Contents/Resources/cage",
+  ]);
+
+  // 3. Invalid expectedTeam rejected BEFORE invoking codesign
+  calls.length = 0;
+  for (const badTeam of ['TEAM" or true', "lowercase1", "SHORT", "12345678901", "TEAM 12345"]) {
+    await assert.rejects(
+      () => inspectSigningInfo("/bin/ls", { isBundle: true, expectedTeam: badTeam, runCommand: fakeRunCommand }),
+      /发布者标识无效/,
+    );
+  }
+  assert.equal(calls.length, 0, "invalid expectedTeam must fail before executing codesign");
+
+  // 4. Real macOS codesign integration test against /bin/ls proving mismatched requirement fails (EXIT != 0)
+  if (process.platform === "darwin") {
+    let rawErr = null;
+    try {
+      await defaultRunCommand("/usr/bin/codesign", [
+        "--verify",
+        "--deep",
+        "--strict",
+        "--test-requirement",
+        '=anchor apple generic and identifier "com.fake.impossible.bundle"',
+        "/bin/ls",
+      ]);
+    } catch (err) {
+      rawErr = err;
+    }
+    assert.ok(rawErr, "real codesign --test-requirement must fail on mismatched bundle identifier");
+    assert.notEqual(rawErr.cause?.code, 0);
+    assert.match(String(rawErr.stderr || ""), /test-requirement: code failed to satisfy/);
+
+    await assert.rejects(
+      () => inspectSigningInfo("/bin/ls", { isBundle: true }),
+      /Developer ID/,
+    );
+    await assert.rejects(
+      () => inspectSigningInfo("/bin/ls", { isBundle: true, expectedTeam: "ZZZZZZZZZZ" }),
+      /签名无效|发布者不匹配/,
+    );
+  }
+});
+
+test("AppUpdateController canonicalizes symlinked config dir and ignores stale last-result.json failures", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-sym-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const realProfile = join(root, "real-profile");
+  const linkProfile = join(root, "link-profile");
+  mkdirSync(join(realProfile, "updates"), { recursive: true });
+  symlinkSync(realProfile, linkProfile);
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.9" });
+
+  // Failure recorded for version <= currentVersion (0.1.8 and 0.1.9) must be ignored
+  writeFileSync(
+    join(realProfile, "updates", "last-result.json"),
+    JSON.stringify({ success: false, version: "0.1.8", message: "旧版本失败记录" }),
+  );
+  const ctrlOld = new AppUpdateController({ configPath: join(linkProfile, "config.json"), bundlePath: appPath });
+  assert.equal(ctrlOld.updatesRoot, join(realpathSync(realProfile), "updates"));
+  assert.equal(ctrlOld.getState().phase, "idle");
+  assert.equal(ctrlOld.getState().message, "");
+
+  writeFileSync(
+    join(realProfile, "updates", "last-result.json"),
+    JSON.stringify({ success: false, version: "0.1.9", message: "同版本失败记录" }),
+  );
+  const ctrlEq = new AppUpdateController({ configPath: join(linkProfile, "config.json"), bundlePath: appPath });
+  assert.equal(ctrlEq.getState().phase, "idle");
+
+  // Failure recorded for version > currentVersion (0.2.0) must still be shown
+  writeFileSync(
+    join(realProfile, "updates", "last-result.json"),
+    JSON.stringify({ success: false, version: "0.2.0", message: "新版本安装失败" }),
+  );
+  const ctrlNew = new AppUpdateController({ configPath: join(linkProfile, "config.json"), bundlePath: appPath });
+  assert.equal(ctrlNew.getState().phase, "failed");
+  assert.equal(ctrlNew.getState().message, "新版本安装失败");
+});
+
+test("updater waits for COMMIT flush before calling onCommitQuit and handles installer stdin EPIPE safely", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-commit-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const appPath = makeFakeAppBundle(root, { version: "0.1.8" });
+  const configPath = join(root, "config.json");
+
+  // Case A: delayed stdin flush -> onCommitQuit must only fire AFTER write/end callback completes
+  let commitFlushed = false;
+  let commitQuitFiredAfterFlush = false;
+  const ctrlA = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    inspectSigning: async () => "TEAM123456",
+    verifyApp: async () => {},
+    onCommitQuit: () => {
+      commitQuitFiredAfterFlush = commitFlushed;
+    },
+    spawnProcess: (cmd, args) => {
+      const child = makeFakeChild();
+      if (cmd.endsWith("CageUpdateInstaller")) {
+        const delayedChunks = [];
+        child.stdin = new Writable({
+          write(chunk, _enc, cb) {
+            delayedChunks.push(chunk.toString("utf8"));
+            setTimeout(() => {
+              commitFlushed = true;
+              cb();
+            }, 25);
+          },
+        });
+        child.stdinChunks = delayedChunks;
+        queueMicrotask(() => child.stdout.write('{"status":"ready"}\n'));
+      } else if (args[0] === "prepare-update") {
+        queueMicrotask(() => {
+          child.stdout.write('{"status":"prepared"}');
+          child.finish(0);
+        });
+      }
+      return child;
+    },
+  });
+  const stagedA = join(ctrlA.updatesRoot, "verified-flush");
+  const candA = makeFakeAppBundle(stagedA, { version: "0.1.9" });
+  ctrlA.prepared = { directory: stagedA, appPath: candA, version: "0.1.9", team: "TEAM123456" };
+  ctrlA.handle("install", { manual: true });
+  await new Promise((r) => {
+    const tick = () => (ctrlA.installationCommitted ? r() : setTimeout(tick, 10));
+    tick();
+  });
+  assert.equal(commitFlushed, true);
+  assert.equal(commitQuitFiredAfterFlush, true, "onCommitQuit must wait for COMMIT flush");
+
+  // Case B: stdin emits EPIPE during COMMIT -> fails cleanly and triggers onReconnect without crashing
+  let reconnectCalls = 0;
+  let quitCalls = 0;
+  const ctrlB = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    inspectSigning: async () => "TEAM123456",
+    verifyApp: async () => {},
+    onCommitQuit: () => {
+      quitCalls += 1;
+    },
+    onReconnect: () => {
+      reconnectCalls += 1;
+    },
+    spawnProcess: (cmd, args) => {
+      const child = makeFakeChild();
+      if (cmd.endsWith("CageUpdateInstaller")) {
+        child.stdin = new Writable({
+          write(_chunk, _enc, cb) {
+            const err = new Error("write EPIPE");
+            err.code = "EPIPE";
+            cb(err);
+          },
+        });
+        queueMicrotask(() => child.stdout.write('{"status":"ready"}\n'));
+      } else if (args[0] === "prepare-update") {
+        queueMicrotask(() => {
+          child.stdout.write('{"status":"prepared"}');
+          child.finish(0);
+        });
+      }
+      return child;
+    },
+  });
+  const stagedB = join(ctrlB.updatesRoot, "verified-epipe");
+  const candB = makeFakeAppBundle(stagedB, { version: "0.1.9" });
+  ctrlB.prepared = { directory: stagedB, appPath: candB, version: "0.1.9", team: "TEAM123456" };
+  ctrlB.handle("install", { manual: true });
+  const failedState = await ctrlB.waitForSettled(3000);
+  assert.equal(quitCalls, 0);
+  assert.equal(reconnectCalls, 1);
+  assert.equal(failedState.phase, "failed");
+  assert.equal(ctrlB.installationCommitted, false);
 });

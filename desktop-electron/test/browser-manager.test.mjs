@@ -24,6 +24,8 @@ function createFakeElectron(userDataDir) {
         spellCheckerEnabled: true,
         beforeRequestHook: null,
         beforeSendHeadersHook: null,
+        permissionRequestHandler: null,
+        permissionCheckHandler: null,
         cookieJar: [],
         cookies: {
           async get() {
@@ -39,8 +41,12 @@ function createFakeElectron(userDataDir) {
         setUserAgent(ua, lang) {
           this.userAgents.push({ ua, lang });
         },
-        setPermissionRequestHandler() {},
-        setPermissionCheckHandler() {},
+        setPermissionRequestHandler(fn) {
+          this.permissionRequestHandler = fn;
+        },
+        setPermissionCheckHandler(fn) {
+          this.permissionCheckHandler = fn;
+        },
         async setProxy(cfg) {
           this.proxyConfigs.push(cfg);
         },
@@ -158,15 +164,17 @@ function createFakeElectron(userDataDir) {
     },
     WebContentsView: FakeWebContentsView,
     sessions,
+    net: null,
+    nativeImage: null,
   };
 }
 
-function makeManagerHarness(t, { onNativeAction = () => {} } = {}) {
+function makeManagerHarness(t, { onNativeAction = () => {}, maxTabs = undefined, electronOverrides = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ladybox-bm-test-"));
   const stateDir = join(root, "state");
   const userDataDir = join(root, "userData");
   mkdirSync(userDataDir, { recursive: true });
-  const fakeElectron = createFakeElectron(userDataDir);
+  const fakeElectron = Object.assign(createFakeElectron(userDataDir), electronOverrides);
   const attachedEmulation = [];
   const fakeEmulation = {
     async attach(wc, policy) {
@@ -201,6 +209,7 @@ function makeManagerHarness(t, { onNativeAction = () => {} } = {}) {
     getMainWindow: () => null,
     getHostControlPort: () => 19999,
     onNativeAction,
+    ...(maxTabs !== undefined ? { maxTabs } : {}),
   });
   t.after(() => {
     bm.shutdown();
@@ -497,4 +506,219 @@ test("handleCookies supports session-level normal/private queries without tab UR
   // stopTab invokes webContents.stop() cleanly.
   await bm.stopTab(tab.id);
   assert.equal(tab.wc.stopCalls, 1);
+});
+
+test("isolated session permissions fail-closed (denies clipboard-read & media) and app.on('login') never falls back on null webContents", async (t) => {
+  const { bm, fakeElectron } = makeManagerHarness(t);
+  await bm.applyRuntimePolicy({
+    account_id: "aaaaaaaaaaaaaaaaaaaaaaaa",
+    proxy_enabled: true,
+    proxy_port: 54321,
+    proxy_token: "tok-perm",
+    egress_open: true,
+  });
+
+  const ses = fakeElectron.sessions.get(partitionForAccount("aaaaaaaaaaaaaaaaaaaaaaaa"));
+  assert.ok(ses.permissionRequestHandler);
+  assert.ok(ses.permissionCheckHandler);
+
+  const checkReq = (perm) => {
+    let granted = null;
+    ses.permissionRequestHandler(null, perm, (ok) => {
+      granted = ok;
+    });
+    return granted;
+  };
+
+  // Sensitive and unknown permissions MUST fail closed
+  for (const denied of [
+    "clipboard-read",
+    "media",
+    "geolocation",
+    "notifications",
+    "openExternal",
+    "hid",
+    "usb",
+    "display-capture",
+    "unknown-future-permission",
+  ]) {
+    assert.equal(checkReq(denied), false, `request handler must deny ${denied}`);
+    assert.equal(ses.permissionCheckHandler(null, denied), false, `check handler must deny ${denied}`);
+  }
+
+  // Strictly allowlisted permissions pass
+  for (const allowed of ["clipboard-sanitized-write", "fullscreen", "pointerLock", "mediaKeySystem"]) {
+    assert.equal(checkReq(allowed), true, `request handler must allow ${allowed}`);
+    assert.equal(ses.permissionCheckHandler(null, allowed), true, `check handler must allow ${allowed}`);
+  }
+
+  // app.on('login') with webContents === null MUST fail closed (no fallback to active account exit)
+  const nullAuth = fakeElectron.app.simulateProxyLogin(null, "127.0.0.1", 54321);
+  assert.deepEqual(nullAuth, { username: undefined, password: undefined, prevented: true });
+
+  // Untracked webContents (e.g. defaultSession) MUST also fail closed
+  const untrackedAuth = fakeElectron.app.simulateProxyLogin({ id: 999999, session: {} }, "127.0.0.1", 54321);
+  assert.deepEqual(untrackedAuth, { username: undefined, password: undefined, prevented: true });
+});
+
+test("HostBrowserManager enforces max tab cap and standardizes ladybox://settings# with cage://settings# alias", async (t) => {
+  const { bm } = makeManagerHarness(t, { maxTabs: 3 });
+  await bm.applyRuntimePolicy({
+    account_id: "default",
+    proxy_enabled: true,
+    proxy_port: 54321,
+    proxy_token: "tok-cap",
+    egress_open: true,
+  });
+
+  // Tab 1 created automatically by applyRuntimePolicy
+  assert.equal(bm.tabs.size, 1);
+  const tab2 = await bm.newTab("https://example.com/2", false);
+  assert.equal(bm.tabs.size, 2);
+
+  // Legacy cage://settings#privacy opens canonical ladybox://settings#privacy (tab 3)
+  const settingsRes = await bm.newTab("cage://settings#privacy", false);
+  assert.equal(settingsRes.kind, "browser-settings");
+  assert.equal(settingsRes.url, "ladybox://settings#privacy");
+  assert.equal(bm.tabs.size, 3);
+
+  // 4th tab exceeds maxTabs=3 and must be rejected
+  await assert.rejects(() => bm.newTab("https://example.com/4", false), /标签页数量已达上限/);
+
+  // Popup at cap must also be denied without exceeding cap
+  const t2 = bm.tabs.get(tab2.id);
+  const popupResult = t2.wc.triggerPopup("https://example.com/popup");
+  assert.deepEqual(popupResult, { action: "deny" });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(bm.tabs.size, 3);
+
+  // Navigating to ladybox://settings#about or legacy cage://settings#extensions updates existing settings tab
+  await bm.navigateTab(tab2.id, "ladybox://settings#about");
+  assert.equal(bm.tabs.get(settingsRes.id).url, "ladybox://settings#about");
+  await bm.navigateTab(tab2.id, "cage://settings#extensions");
+  assert.equal(bm.tabs.get(settingsRes.id).url, "ladybox://settings#extensions");
+
+  // Homepage still rejects settings URLs
+  await assert.rejects(() => bm.setHomepage("ladybox://settings#general"), /HTTP\(S\)/);
+});
+
+test("external site favicons are fetched strictly through isolated tab session and encoded to data:image/png;base64", async (t) => {
+  const PNG_1X1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const requests = [];
+  let responseMode = "png";
+
+  const fakeNet = {
+    request(opts) {
+      const req = new EventEmitter();
+      req.aborted = false;
+      req.abort = () => {
+        req.aborted = true;
+      };
+      req.followRedirect = () => {
+        req.followed = true;
+      };
+      req.end = () => {
+        const entry = { opts, auth: null, req };
+        requests.push(entry);
+        queueMicrotask(() => {
+          // Simulate proxy 407 auth challenge to verify per-request isolated account credentials
+          req.emit("login", { isProxy: true, host: "127.0.0.1", port: 54321 }, (user, pass) => {
+            entry.auth = { user, pass };
+          });
+          if (responseMode === "redirect-loopback") {
+            req.emit("redirect", 302, "GET", "http://127.0.0.1:17777/secret.png");
+            return;
+          }
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.resume = () => {};
+          if (responseMode === "svg-disguised") {
+            res.headers = { "content-type": "image/png" };
+            req.emit("response", res);
+            res.emit("data", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
+            res.emit("end");
+            return;
+          }
+          res.headers = { "content-type": "image/png" };
+          req.emit("response", res);
+          res.emit("data", PNG_1X1);
+          res.emit("end");
+        });
+      };
+      return req;
+    },
+  };
+
+  const fakeNativeImage = {
+    createFromBuffer(buf) {
+      const isPng = buf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      return {
+        isEmpty: () => !isPng,
+        resize: () => ({ toPNG: () => PNG_1X1 }),
+        toPNG: () => PNG_1X1,
+      };
+    },
+  };
+
+  const acctA = "aaaaaaaaaaaaaaaaaaaaaaaa";
+  const { bm } = makeManagerHarness(t, {
+    electronOverrides: { net: fakeNet, nativeImage: fakeNativeImage },
+  });
+
+  await bm.applyRuntimePolicy({
+    account_id: acctA,
+    proxy_enabled: true,
+    proxy_port: 54321,
+    proxy_token: "tok-fav",
+    egress_open: true,
+  });
+
+  const tabRes = await bm.newTab("https://example.com/", false);
+  const tab = bm.tabs.get(tabRes.id);
+
+  // 1. SVG URL skipped, PNG fetched strictly via tab.wc.session with acctA proxy credentials -> PNG data URL
+  tab.wc.emit("page-favicon-updated", {}, [
+    "https://example.com/icon.svg",
+    "https://cdn.example.com/favicon.png",
+  ]);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].opts.url, "https://cdn.example.com/favicon.png");
+  assert.equal(requests[0].opts.session, tab.wc.session);
+  assert.equal(requests[0].opts.credentials, "omit");
+  assert.deepEqual(requests[0].auth, { user: acctA, pass: "tok-fav" });
+  assert.match(tab.favicon, /^data:image\/png;base64,[A-Za-z0-9+/=]+$/);
+  assert.ok(!tab.favicon.startsWith("http"));
+
+  // 2. Disguised SVG payload is rejected and never exposed
+  tab.favicon = "";
+  responseMode = "svg-disguised";
+  tab.wc.emit("page-favicon-updated", {}, ["https://evil.example/fake.png"]);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(tab.favicon, "");
+
+  // 3. Redirect to host loopback is aborted
+  responseMode = "redirect-loopback";
+  tab.wc.emit("page-favicon-updated", {}, ["https://evil.example/redir.png"]);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(requests.at(-1).req.aborted, true);
+  assert.equal(tab.favicon, "");
+
+  // 4. When egress is closed, no favicon network request is sent at all
+  const countBeforeClosed = requests.length;
+  responseMode = "png";
+  await bm.applyRuntimePolicy({
+    account_id: acctA,
+    proxy_enabled: true,
+    proxy_port: 54321,
+    proxy_token: "tok-fav",
+    egress_open: false,
+  });
+  tab.wc.emit("page-favicon-updated", {}, ["https://example.com/favicon.png"]);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(requests.length, countBeforeClosed);
+  assert.equal(tab.favicon, "");
 });

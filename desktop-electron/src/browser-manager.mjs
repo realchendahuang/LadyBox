@@ -8,6 +8,8 @@ import { HostDownloadManager } from "./downloads.mjs";
 import { EmulationController } from "./emulation.mjs";
 import { HostExtensionsManager } from "./extensions.mjs";
 import {
+  BROWSER_SETTINGS_SECTIONS,
+  BROWSER_SETTINGS_URL_PREFIX,
   buildCleanChromeUserAgent,
   buildProxyConfig,
   buildSecChUaHeaders,
@@ -16,11 +18,13 @@ import {
   evaluateIsolatedRequest,
   expandAcceptLanguages,
   formatAcceptLanguageHeader,
+  ISOLATED_ALLOWED_PERMISSIONS,
   isStrictAccountId,
   isValidDownloadName,
   MAX_PAGE_ZOOM,
   MIN_PAGE_ZOOM,
   normalizeRuntimePolicy,
+  parseBrowserSettingsURL,
   partitionForAccount,
   partitionForIncognito,
   partitionForLogin,
@@ -42,10 +46,29 @@ const defaultElectron = (() => {
 
 const UPLOAD_LIMIT = 2 * 1024 * 1024 * 1024;
 const LOGIN_TTL_MS = 15 * 60 * 1000;
+export const MAX_TOTAL_TABS = 40;
 const MAX_TAB_CONSOLE_ERRORS = 50;
 const MAX_CONSOLE_MESSAGE_LENGTH = 1000;
 const MAX_CONSOLE_SOURCE_LENGTH = 512;
-const SETTINGS_SECTIONS = new Set(["general", "appearance", "privacy", "extensions", "about"]);
+const MAX_FAVICON_FETCH_BYTES = 512 * 1024;
+const MAX_FAVICON_DATA_URL_LENGTH = 8192;
+const MAX_FAVICON_REDIRECTS = 3;
+const FAVICON_FETCH_TIMEOUT_MS = 8000;
+const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const RASTER_DATA_URL_RE =
+  /^data:(image\/(?:png|jpeg|jpg|webp|gif|bmp|x-icon|vnd\.microsoft\.icon|avif));base64,([A-Za-z0-9+/=\s]+)$/i;
+const ALLOWED_RASTER_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+  "image/bmp",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+  "image/avif",
+]);
+const SETTINGS_SECTIONS = BROWSER_SETTINGS_SECTIONS;
 const SENSITIVE_QUERY_PARAM_RE =
   /([?&](?:token|access[_-]?token|auth[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|secret|password|session[_-]?key|cf[_-]?clearance|csrf[_-]?token|code|state)=)[^&#\s"']+/gi;
 
@@ -122,12 +145,14 @@ export class HostBrowserManager {
     extensions = null,
     auditRunner = null,
     initialPolicy = {},
+    maxTabs = MAX_TOTAL_TABS,
   }) {
     if (!electron?.app || !electron?.session || !electron?.WebContentsView) {
       throw new Error("Electron runtime APIs are required");
     }
     this.electron = electron;
     this.auditRunner = auditRunner;
+    this.maxTabs = Math.max(1, Number(maxTabs) || MAX_TOTAL_TABS);
     this.stateDir = stateDir;
     mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
     this.homepageFile = join(this.stateDir, "homepage.json");
@@ -215,12 +240,20 @@ export class HostBrowserManager {
       ) {
         return;
       }
-      const meta = webContents ? this.wcMeta.get(webContents.id) : null;
+      // Fail closed when webContents is null (background/unassociated request) or untracked:
+      // NEVER blindly fall back to the active account's exit node.
+      let meta = webContents ? this.wcMeta.get(webContents.id) || null : null;
+      if (!meta && webContents?.session) {
+        for (const entry of this.configuredSessions.values()) {
+          if (entry.ses === webContents.session) {
+            meta = entry.meta;
+            break;
+          }
+        }
+      }
       if (!meta) {
-        // Fallback only for isolated background workers when policy has an active account.
-        if (webContents) return;
         event.preventDefault();
-        callback(this.policy.account_id || "default", this.policy.proxy_token);
+        callback();
         return;
       }
       event.preventDefault();
@@ -252,21 +285,10 @@ export class HostBrowserManager {
     ses.setUserAgent(this.cleanUA, expandAcceptLanguages(this.policy.accept_languages));
 
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
-      const allowed = new Set([
-        "clipboard-read",
-        "clipboard-sanitized-write",
-        "fullscreen",
-        "pointerLock",
-        "media",
-        "mediaKeySystem",
-      ]);
-      callback(allowed.has(permission));
+      callback(ISOLATED_ALLOWED_PERMISSIONS.has(permission));
     });
     ses.setPermissionCheckHandler((_wc, permission) => {
-      if (permission === "geolocation" || permission === "notifications" || permission === "openExternal") {
-        return false;
-      }
-      return true;
+      return ISOLATED_ALLOWED_PERMISSIONS.has(permission);
     });
 
     // Defense-in-depth Fail-Closed request firewall + anti-loopback-escape lock.
@@ -483,6 +505,9 @@ export class HostBrowserManager {
     kind = "web",
     settingsSection = "",
   }) {
+    if ((!login && this.tabs.size >= this.maxTabs) || this.tabs.size >= this.maxTabs + 4) {
+      throw new Error(`标签页数量已达上限（最多 ${this.maxTabs} 个），请先关闭部分标签页`);
+    }
     const safeAccount = validateAccountId(accountId);
     let partition;
     let meta;
@@ -534,9 +559,10 @@ export class HostBrowserManager {
       settingsSection,
       view,
       wc,
-      url: kind === "browser-settings" ? `cage://settings#${settingsSection || "general"}` : url,
+      url: kind === "browser-settings" ? `${BROWSER_SETTINGS_URL_PREFIX}${settingsSection || "general"}` : url,
       title: "",
       favicon: "",
+      faviconSeq: 0,
       loading: false,
       documentSeq: 0,
       back: false,
@@ -719,9 +745,8 @@ export class HostBrowserManager {
     });
 
     wc.on("page-favicon-updated", (_ev, favicons) => {
-      if (Array.isArray(favicons) && favicons[0] && typeof favicons[0] === "string") {
-        tab.favicon = favicons[0].slice(0, 2048);
-        this.broadcastState();
+      if (Array.isArray(favicons) && favicons.length > 0) {
+        void this._refreshTabFavicon(tab, favicons);
       }
     });
 
@@ -777,6 +802,251 @@ export class HostBrowserManager {
       this.wcMeta.delete(wc.id);
       this.emulation.detach(wc);
     });
+  }
+
+  async _refreshTabFavicon(tab, rawFavicons) {
+    if (!tab || tab.kind === "browser-settings" || tab.login || tab.wc.isDestroyed()) return;
+    const candidates = rawFavicons
+      .filter((item) => typeof item === "string" && item.trim().length > 0 && item.trim().length <= 2048)
+      .map((item) => item.trim())
+      .filter((item) => !/^data:image\/svg\+xml/i.test(item) && !/\.svg(?:[?#]|$)/i.test(item))
+      .slice(0, 3);
+    if (!candidates.length) return;
+
+    const docSeq = tab.documentSeq;
+    const reqSeq = (tab.faviconSeq || 0) + 1;
+    tab.faviconSeq = reqSeq;
+    const isStillValid = () =>
+      this.tabs.get(tab.id) === tab &&
+      !tab.wc.isDestroyed() &&
+      tab.documentSeq === docSeq &&
+      tab.faviconSeq === reqSeq;
+
+    for (const candidate of candidates) {
+      if (!isStillValid()) return;
+      let dataUrl = "";
+      try {
+        const dataMatch = RASTER_DATA_URL_RE.exec(candidate);
+        if (dataMatch) {
+          const mime = dataMatch[1].toLowerCase();
+          const b64 = dataMatch[2].replace(/\s+/g, "");
+          if (Math.ceil((b64.length * 3) / 4) <= MAX_FAVICON_FETCH_BYTES) {
+            const buf = Buffer.from(b64, "base64");
+            if (buf.length > 0 && buf.length <= MAX_FAVICON_FETCH_BYTES) {
+              dataUrl = await this._encodeFaviconBufferToPngDataUrl(tab, buf, mime);
+            }
+          }
+        } else if (/^https?:\/\//i.test(candidate)) {
+          const fetched = await this._fetchFaviconViaIsolatedSession(tab, candidate);
+          if (fetched && isStillValid()) {
+            dataUrl = await this._encodeFaviconBufferToPngDataUrl(tab, fetched.buf, fetched.mime);
+          }
+        }
+      } catch {
+        dataUrl = "";
+      }
+
+      if (!isStillValid()) return;
+      if (dataUrl && PNG_DATA_URL_RE.test(dataUrl) && dataUrl.length <= MAX_FAVICON_DATA_URL_LENGTH) {
+        if (tab.favicon !== dataUrl) {
+          tab.favicon = dataUrl;
+          this.broadcastState();
+        }
+        return;
+      }
+    }
+  }
+
+  _fetchFaviconViaIsolatedSession(tab, rawUrl) {
+    const netApi = this.electron?.net;
+    if (!netApi || typeof netApi.request !== "function" || !tab?.wc?.session) {
+      return Promise.resolve(null);
+    }
+    const hostControlPort = this.getHostControlPort?.() || 0;
+    const initialVerdict = evaluateIsolatedRequest(rawUrl, this.policy, hostControlPort);
+    if (!initialVerdict.allow) {
+      return Promise.resolve(null);
+    }
+
+    return new Promise((resolvePromise) => {
+      let settled = false;
+      let redirects = 0;
+      let req = null;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolvePromise(value);
+      };
+
+      const timer = setTimeout(() => {
+        try {
+          req?.abort?.();
+        } catch {}
+        done(null);
+      }, FAVICON_FETCH_TIMEOUT_MS);
+      timer.unref?.();
+
+      try {
+        req = netApi.request({
+          url: rawUrl,
+          session: tab.wc.session,
+          credentials: "omit",
+          redirect: "manual",
+        });
+      } catch {
+        done(null);
+        return;
+      }
+
+      req.on("login", (authInfo, callback) => {
+        if (
+          authInfo?.isProxy &&
+          authInfo.host === "127.0.0.1" &&
+          this.policy.proxy_port > 0 &&
+          authInfo.port === this.policy.proxy_port &&
+          this.policy.proxy_token
+        ) {
+          callback(proxyUsernameForPartition(tab.meta), this.policy.proxy_token);
+        } else {
+          callback();
+        }
+      });
+
+      req.on("redirect", (_statusCode, _method, redirectUrl) => {
+        redirects += 1;
+        const verdict =
+          redirects <= MAX_FAVICON_REDIRECTS
+            ? evaluateIsolatedRequest(redirectUrl, this.policy, this.getHostControlPort?.() || 0)
+            : { allow: false };
+        if (!verdict.allow) {
+          try {
+            req.abort();
+          } catch {}
+          done(null);
+          return;
+        }
+        req.followRedirect();
+      });
+
+      req.on("response", (res) => {
+        const status = Number(res.statusCode) || 0;
+        if (status < 200 || status >= 300) {
+          res.resume?.();
+          done(null);
+          return;
+        }
+        const rawCt = Array.isArray(res.headers?.["content-type"])
+          ? res.headers["content-type"][0]
+          : res.headers?.["content-type"] || "";
+        const mime = String(rawCt).split(";")[0].trim().toLowerCase();
+        if (mime && (mime.includes("svg") || mime.startsWith("text/") || mime.includes("html") || mime.includes("xml"))) {
+          res.resume?.();
+          done(null);
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        res.on("data", (chunk) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > MAX_FAVICON_FETCH_BYTES) {
+            try {
+              req.abort();
+            } catch {}
+            done(null);
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          if (total === 0) {
+            done(null);
+            return;
+          }
+          done({
+            buf: Buffer.concat(chunks, total),
+            mime: ALLOWED_RASTER_MIMES.has(mime) ? mime : "image/x-icon",
+          });
+        });
+        res.on("error", () => done(null));
+      });
+
+      req.on("error", () => done(null));
+      req.end();
+    });
+  }
+
+  async _encodeFaviconBufferToPngDataUrl(tab, buf, mime = "image/png") {
+    if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.length > MAX_FAVICON_FETCH_BYTES) {
+      return "";
+    }
+    // Reject SVG/HTML/XML payloads by content sniff regardless of Content-Type.
+    const head = buf.subarray(0, Math.min(256, buf.length)).toString("utf8");
+    if (/^\s*(?:<\?xml|<svg|<!doctype\s+(?:svg|html)|<html)/i.test(head)) {
+      return "";
+    }
+
+    const nativeImage = this.electron?.nativeImage;
+    if (nativeImage && typeof nativeImage.createFromBuffer === "function") {
+      try {
+        const img = nativeImage.createFromBuffer(buf);
+        if (img && !img.isEmpty()) {
+          for (const dim of [32, 24, 16]) {
+            const resized = typeof img.resize === "function" ? img.resize({ width: dim, height: dim }) : img;
+            const png = resized?.toPNG?.();
+            if (png && png.length > 0) {
+              const dataUrl = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+              if (PNG_DATA_URL_RE.test(dataUrl) && dataUrl.length <= MAX_FAVICON_DATA_URL_LENGTH) {
+                return dataUrl;
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // Fallback for ICO/WebP/GIF/AVIF/BMP: decode inside the tab's already-sandboxed renderer
+    // from an in-memory Blob (zero extra network requests, zero cross-origin canvas taint).
+    if (tab?.wc && !tab.wc.isDestroyed() && typeof tab.wc.executeJavaScript === "function") {
+      const safeMime = ALLOWED_RASTER_MIMES.has(mime) ? mime : "image/x-icon";
+      const b64 = buf.toString("base64");
+      try {
+        const result = await tab.wc.executeJavaScript(
+          `(async () => {
+            try {
+              const raw = atob(${JSON.stringify(b64)});
+              const bytes = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+              const blob = new Blob([bytes], { type: ${JSON.stringify(safeMime)} });
+              const bmp = await createImageBitmap(blob);
+              try {
+                for (const dim of [32, 24, 16]) {
+                  const canvas = document.createElement("canvas");
+                  canvas.width = dim;
+                  canvas.height = dim;
+                  const ctx = canvas.getContext("2d");
+                  if (!ctx) return "";
+                  ctx.drawImage(bmp, 0, 0, dim, dim);
+                  const out = canvas.toDataURL("image/png");
+                  if (out.length <= ${MAX_FAVICON_DATA_URL_LENGTH}) return out;
+                }
+                return "";
+              } finally {
+                bmp.close?.();
+              }
+            } catch {
+              return "";
+            }
+          })()`,
+          false,
+        );
+        if (typeof result === "string" && PNG_DATA_URL_RE.test(result) && result.length <= MAX_FAVICON_DATA_URL_LENGTH) {
+          return result;
+        }
+      } catch {}
+    }
+    return "";
   }
 
   _pushTabConsoleEntry(tab, { level, message, source, line, timestamp }) {
@@ -1163,6 +1433,10 @@ export class HostBrowserManager {
 
   async newTab(url, incognito = false) {
     return this._mutate(async () => {
+      const settingsSection = parseBrowserSettingsURL(url);
+      if (settingsSection) {
+        return this._openBrowserSettingsInternal(settingsSection);
+      }
       const address = url ? checkedBrowserURL(url) : this.homeURL;
       const tab = await this._createTabInternal({ url: address, incognito: Boolean(incognito), activate: true });
       return { id: tab.id, ...(incognito ? { incognito: true } : {}) };
@@ -1200,6 +1474,11 @@ export class HostBrowserManager {
 
   async navigateTab(id, rawUrl) {
     return this._mutate(async () => {
+      const settingsSection = parseBrowserSettingsURL(rawUrl);
+      if (settingsSection) {
+        await this._openBrowserSettingsInternal(settingsSection);
+        return { ok: true };
+      }
       const tab = this._resolveTab(id);
       const url = checkedBrowserURL(rawUrl);
       if (tab.kind === "browser-settings") {
@@ -1301,7 +1580,7 @@ export class HostBrowserManager {
   async setHomepage(rawUrl) {
     return this._mutate(async () => {
       const url = checkedBrowserURL(rawUrl);
-      if (url === "about:blank") {
+      if (url === "about:blank" || parseBrowserSettingsURL(url)) {
         throw new Error("Homepage must be an HTTP(S) URL");
       }
       writeFileSync(this.homepageFile, JSON.stringify({ url }), { mode: 0o600 });
@@ -1316,29 +1595,31 @@ export class HostBrowserManager {
     });
   }
 
+  async _openBrowserSettingsInternal(section = "general") {
+    const existing = this._tabsForActiveAccount().find((t) => t.kind === "browser-settings");
+    if (existing) {
+      existing.settingsSection = section;
+      existing.url = `${BROWSER_SETTINGS_URL_PREFIX}${section}`;
+      this.activeId = existing.id;
+      this.activeByAccount.set(existing.accountId, existing.id);
+      this._syncAttachedViews();
+      this.broadcastState(true);
+      return { id: existing.id, kind: "browser-settings", title: "设置", url: existing.url };
+    }
+    const created = await this._createTabInternal({
+      url: `${BROWSER_SETTINGS_URL_PREFIX}${section}`,
+      kind: "browser-settings",
+      settingsSection: section,
+      activate: true,
+    });
+    return { id: created.id, kind: "browser-settings", title: "设置", url: created.url };
+  }
+
   async openBrowserSettings(section = "general") {
     if (!SETTINGS_SECTIONS.has(section)) {
       throw new Error("设置分类无效");
     }
-    return this._mutate(async () => {
-      const existing = this._tabsForActiveAccount().find((t) => t.kind === "browser-settings");
-      if (existing) {
-        existing.settingsSection = section;
-        existing.url = `cage://settings#${section}`;
-        this.activeId = existing.id;
-        this.activeByAccount.set(existing.accountId, existing.id);
-        this._syncAttachedViews();
-        this.broadcastState(true);
-        return { id: existing.id, kind: "browser-settings", title: "设置", url: existing.url };
-      }
-      const created = await this._createTabInternal({
-        url: `cage://settings#${section}`,
-        kind: "browser-settings",
-        settingsSection: section,
-        activate: true,
-      });
-      return { id: created.id, kind: "browser-settings", title: "设置", url: created.url };
-    });
+    return this._mutate(() => this._openBrowserSettingsInternal(section));
   }
 
   async openLogin(login, rawUrl, rawAccountId) {
